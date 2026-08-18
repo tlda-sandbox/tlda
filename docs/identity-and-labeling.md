@@ -402,3 +402,29 @@ So: grep for writers of a table **by table name** before concluding who maintain
 it. Enumerate, then conclude. "I found a writer" is not "I found the writers," and
 a caveat about a check you did not run is not a substitute for finishing the
 search.
+
+### Name rotation makes one repeating failure look like many unrelated ones
+
+A mint that collides is assigned an alternate name rather than being rejected,
+and its bot goes inert. That is the design and nothing here asks to change it.
+But it has a consequence for reading logs that has now cost real time, so it is
+worth knowing before you are looking at one.
+
+**A process that fails before it becomes addressable never occupies its name.**
+So the next attempt collides with the *previous attempt* rather than reusing it,
+takes the next alternate, fails the same way, and so on. What that produces is
+one fault repeating under a **different name every time**.
+
+On 2026-08-18 the dev bot's notification canary parked at a permission prompt
+and never joined. Every sweep spawned another, and the accumulation surfaced as
+`dev-…`, `aev-…`, `bev-…`, `cev-…`, then `-20` through `-35` — **thirty-seven
+instances of one thing failing, reading as thirty-seven different things.** The
+count was found by someone measuring `tmux` sessions, not by anyone reading the
+names, because the names were the disguise.
+
+**So when you see a family of near-identical short-lived agents, count them
+before you characterise them.** The tells: same prefix shape, same cwd, same
+creation cadence, and each one dying or hanging at the same point. Group by what
+they were *trying* to do, never by what they are called. And if a bot spawns a
+named helper, a rising number of alternates for that name is the signal that it
+is failing to start one — not that it started many.
