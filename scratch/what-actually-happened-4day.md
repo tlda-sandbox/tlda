@@ -607,7 +607,7 @@ like rather than debris. **`tex-deps.mjs` on `main` has neither.** `e9c3ba890`, 
 
 ## More changes, 2026-08-15 onward
 
-*Written by `agent-x3kj`, marks measured against `old-sync-deletion-land` @ `387de3255`.*
+*Written by `agent-x3kj`, marks measured by whether the strip's own diff (`merge-base..387de3255`) removes the code.*
 
 ### #38 [retained] A message you typed into a terminal before 2026-08-01 no longer shows that it came from one
 
@@ -790,20 +790,45 @@ alone. `217132a11`, `claude-fleet-reliability`
 
 ## The server's own database
 
-### #43 [should have been cut] The scan that froze the server for 77 seconds got an index
+### #43 [should have been cut] Your server froze for 77 seconds doing one query. It was fixed with an index — and twelve hours later the last thing that ran that query was deleted
 
-**2026-08-17 04:26.** `pendingEditActivities` ran an unindexed scan of the whole events table with three
-`json_extract` calls per row. Measured on the testing box and quoted from the commit:
-**76,698 ms for 1,769 rows**, blocking the event loop the whole time.
+**2026-08-17 04:26.** One query was freezing the whole server: **76,698 ms for 1,769 rows**, measured on
+the testing box, blocking everything else the entire time. Nothing else could be answered while it ran.
 
-The fix is five lines: a partial expression index matching the query's own `WHERE` clause, built the same
-shape as the two indexes directly above it. Live on `main` as `idx_events_pending_edit_activity`
-(`server/lib/fleet-store.mjs:483`).
+**The fix worked and is five lines.** `pendingEditActivities` was scanning the whole events table with
+three `json_extract` calls per row and no index it could use; this adds a partial index matching the
+query's own `WHERE` clause, the same shape as the two above it. It is
+`idx_events_pending_edit_activity`, at `server/lib/fleet-store.mjs:483`.
 
-**This is the change that entry #25 documents.** #25 (`4a051ab77`, 07:51 the same morning) added the
-comment explaining why the index exists — three and a half hours *after* this commit created it. Reading
-the two together: this one is the repair, #25 is the note left beside it, and the comment now sits at
-`server/lib/fleet-store.mjs:469`. `ed52460f1`, `bhief-of-staff`
+**Then the caller went away.** At **16:55 the same day** — twelve hours and twenty-nine minutes later —
+`4fc9005f0` deleted `server/lib/edit-activity-projector.mjs`, and its line 63 was **the only thing in the
+codebase that called this query**. That commit is already in this report as entry **#17**, where it reads
+as a clean removal of a duplicate — which it was. **This is what it also did, and #17 does not mention it.**
+
+**So the state now, on `main` and after the strip, is an index maintained on every single write for a
+query that nothing calls.** The method survives, its RPC allowlist entry survives, the index survives, and
+the only remaining mentions are the definition, the allowlist line, and the comment explaining why the
+index exists:
+
+```
+server/lib/fleet-store-methods.mjs:191:  'pendingEditActivities',
+server/lib/fleet-store.mjs:469:      -- pendingEditActivities() had no index it could use, so it scanned the
+server/lib/fleet-store.mjs:5259:  pendingEditActivities(project = null) {
+```
+
+*(Positive control: the identical query for `getAgentsByIds` returns real call sites in
+`filter-subscriptions.mjs` and `fleet-store-client.mjs`, so the absence of callers is a fact about the
+tree and not a broken search. One caveat I will not overstate: the method is in the RPC allowlist, so it
+is **reachable** by name over the store RPC — but nothing anywhere names it.)*
+
+**This is the same thing as existing entry #21**, which found `lastSourceFileChange` maintaining a partial
+index for a query nobody ran. **That one was deleted** by `35143d4e7` — recorded in entry #36. **This one
+was not, and is still there.**
+
+**Entry #25 is now describing something that no longer happens.** #25 (`4a051ab77`, 07:51 the same
+morning) added the comment explaining why this index exists — written nine hours before the caller was
+deleted, and still sitting at `server/lib/fleet-store.mjs:469` asserting the justification. `ed52460f1`,
+`bhief-of-staff`
 
 ---
 
@@ -841,10 +866,13 @@ it. `0e17f9ea2`, `bhief-of-staff`
 
 ### #45 [retained] The server stopped holding every document anyone had ever opened
 
-**2026-08-17 07:23.** The `rooms` map was unbounded for the life of the process — an entry left it only
-by being replaced or by a full shutdown — so **server memory tracked every document ever opened rather
-than the ones in use.** On 2026-08-17 the testing server sat at a **1.9 GB floor on a 3.9 GB machine with
-no swap**, 97% of it anonymous, with 5,914 projects on the box. Only a restart brought it down.
+**2026-08-17 07:23.** **Every document anyone opened stayed in memory forever.** Not the ones in use —
+every one, since the process started. On 2026-08-17 the testing server sat at a **1.9 GB floor on a 3.9 GB
+machine with no swap**, 97% of it anonymous, with 5,914 projects on the box, and **only a restart brought
+it down.** So yes: documents can now go back to disk when nobody is in them, and that is the change.
+
+The mechanism: the `rooms` map was unbounded for the life of the process — an entry left it only by being
+replaced or by a full shutdown.
 
 Each resident document costs twice: the Yjs room, and `prevSnapshots`, which holds a full copy of every
 record as the changelog diff baseline. A room with no live sessions, untouched past the idle threshold,
@@ -1047,7 +1075,14 @@ records how that question got answered instead, and it is the cautionary half:
 **The design detail that matters:** an absent measurement reports `{unavailable: true}` rather than zero,
 because *"nobody measured"* and *"nothing resident"* are different answers **and the second is the one
 that misleads**. The tests assert the count follows an actual eviction, that unmeasured never reads as
-zero, and that a genuine zero still reports as zero. `6bd604eeb`, `mini-maintenance-pm`
+zero, and that a genuine zero still reports as zero.
+
+**One small piece of residue, and it is the function this commit is about.** The fix added a **new**
+function, `roomResidency()`, and left `listActiveRooms()` — the one the commit opens by saying already
+existed and was never surfaced — **still unsurfaced.** It is imported into `server/unified-server.mjs:74`
+and **never called there**; only tests call it. So the dead import the commit was written about is still
+dead, beside the live replacement. *(Positive control: `roomResidency` returns a real call site at
+`server/unified-server.mjs:4269` from the identical query.)* `6bd604eeb`, `mini-maintenance-pm`
 
 ---
 
@@ -1411,12 +1446,16 @@ the same diagnostic that made #60's deletion safe. **The open question is named 
 anything reads its two routes is a separate question and a separate, safe deletion."* `b6e9ad313`,
 `bhief-of-staff`
 
-*Written by `agent-xkrt`, marks measured against `old-sync-deletion-land` @ `387de3255`.*
+*Written by `agent-xkrt`, marks measured by whether the strip's own diff (`merge-base..387de3255`) removes the code.*
 
-### #63 [retained] A stalled copy of your paper to one machine stops being re-sent forever
+### #63 [retained] One machine that stopped answering was making every later save do 54 MB of pointless work
 
-**2026-08-17 20:16.** When the server accepts a push it records a *replica* per linked machine,
-carrying the command — which is base64 of every changed file. If a daemon never answers, that replica
+**2026-08-17 20:16.** **One stuck copy of your paper was 54 MB, and it got re-sent on every push you
+made — and re-read on every app load — for seventeen hours.** It now gets given up on after six
+hours.
+
+The mechanism: when the server accepts a push it records a *replica* per linked machine, carrying the
+command — which is base64 of every changed file. If a daemon never answers, that replica
 stayed `pending` and kept its payload, and the fan-out re-sent it on every accepted revision.
 `expireStalePendingReplicas` in `server/lib/source-lifecycle.mjs` now marks such a replica `expired`
 and drops the command, keeping its binding, its daemon key, and a result saying to re-materialise from
@@ -1432,9 +1471,13 @@ made it almost a no-op, since a stuck replica is by definition on an older revis
 
 Addressed an actual problem. `d0c2aac49`, `bhief-of-staff`
 
-### #64 [retained] A 621 MB table that had never once been deleted from gets swept
+### #64 [retained] A table nobody had ever deleted a row from had reached 621 MB of the 9.6 GB database
 
-**2026-08-17 20:25.** `daemon_outbox_processed` is the at-most-once ledger — a daemon redelivers an
+**2026-08-17 20:25.** **You would not have seen this one.** Nothing was slow because of it yet and
+nothing was wrong on screen — it is disk, on the box that ran out of disk. It is here because a table
+that only ever grows is the same shape as several things in this report that *did* become visible.
+
+`daemon_outbox_processed` is the at-most-once ledger — a daemon redelivers an
 envelope it did not see acked, and this is how the server recognises one it already handled. The
 commit reports the table had **a CREATE, a SELECT and an INSERT, and no DELETE anywhere in the tree**,
 and had reached **6,376,523 rows and 621 MB**, spanning 2026-07-10 onward, inside a 9.6 GB database.
@@ -1604,9 +1647,13 @@ Measured in the commit: `balancing-act` 951 commits, **986.8 ms → 28.8 ms**; t
 
 Addressed an actual problem. `006036217`, `app-lockup`
 
-### #73 [retained] The journals that had already grown huge got shrunk too, not only new ones
+### #73 [retained] Without this, #71 would have made the app no faster at all
 
-**2026-08-18 01:07.** Same author, an hour after #71, correcting his own report of it: *"0a1f70e6d
+**2026-08-18 01:07.** **#71 stopped the app writing 13 MB of junk into a file it reads on every load.
+It did not shrink the 13 MB already there, so loading would have stayed exactly as slow.** This is the
+half that reclaimed it — the first push after it landed rewrote the file to 21 KB.
+
+Same author, an hour after #71, correcting his own report of it: *"0a1f70e6d
 stopped WRITING inline file bytes and the unread descriptor. It did not remove the ones already
 stored, and I reported it as though it had."*
 
@@ -1689,9 +1736,13 @@ Addressed an actual problem, and the commit ran the counterfactual rather than r
 without the check the test sends nothing at all, which is the reported loss exactly.
 `0ce9b6722`, `edits-dont-reach-the-file`
 
-### #77 [retained] The refusal evidence stopped being stored twice, without losing the copy that existed
+### #77 [retained] Another 4 MB out of the file the app reads on every load — and this one could only be done after #69
 
-**2026-08-18 01:52.** A refused push's `terminalResult` carried the whole stale-base evidence object —
+**2026-08-18 01:52.** **Same file, same app-load cost as #71 and #73: 3.95 MB of it was a second copy
+of a conflict report already sitting on disk beside it.** What makes this entry worth reading is not
+the megabytes — it is that **doing it a day earlier would have destroyed the only copy.**
+
+A refused push's `terminalResult` carried the whole stale-base evidence object —
 one classification entry per file in the project, **3.95 MB across 13 records** on `bregman` — in the
 file `GET /api/projects` parses synchronously. `submit` already writes that object to
 `evidence/<id>.json`. `evidenceReference` now stores a `evidenceId` instead, and `hydrateOperation`
@@ -1986,7 +2037,7 @@ The agent's own words for what it wanted, quoted in the commit: *"a correct inst
 
 Addressed an actual problem. `9c5b74942`, `msgid-reference`
 
-*Written by `agent-ya3n`, marks measured against `old-sync-deletion-land` @ `387de3255`.*
+*Written by `agent-ya3n`, marks measured by whether the strip's own diff (`merge-base..387de3255`) removes the code.*
 
 ### #88 [retained] Work the server refuses now lands in your checkout where you can look at it
 
@@ -2095,7 +2146,12 @@ Addressed an actual problem. **Worth noticing on its own:** the commit also reco
 existing real-daemon test's shell assertion had never once run to completion, because every mint
 failed above it. `945d7df89`, `mint-attaches-its-task`
 
-### #92 [retained] Old tool-call exhaust is now swept, and only that
+### #92 [retained] Searching what agents did got slower every day forever, because nothing ever deleted anything
+
+**Every search over agent activity walked a 1.03 GB index, taking 273–698 ms, and more than half of
+what it walked was over a month old.** Nothing had ever removed anything from it, so the cost grew
+with the age of the project rather than with what you were looking for. Old tool calls are now
+dropped after 30 days; **nothing anyone said is touched.**
 
 **2026-08-18 07:10.** `activity_events_fts` indexes tool-call exhaust — text, tool, description,
 command — and **nothing had ever swept it.** On the live database: 1,092,963 activity events,
@@ -2124,7 +2180,13 @@ Addressed an actual problem. `server/lib/fleet-store.mjs`. **It does not shrink 
 `auto_vacuum` is `NONE`, so freed pages go to a freelist that already held 501 MB. `48abaff67`,
 `fleet-db-blocking`
 
-### #93 [retained] A test that crosses the socket, because that is where the last one broke
+### #93 [retained] Nothing you can see — a test, added because the feature two entries up shipped broken
+
+**This changes nothing about the app and is here because the thing it tests was silently dead for a
+day.** #88 built a way for a refused push to reach your checkout; #90 found that the connection
+between the two halves dropped the field, so it would have done nothing at all. This is the check
+that would have caught that, and it works by actually sending the message over a real socket to a
+real checkout and then looking at the disk.
 
 **2026-08-18 07:16.** Adds `bin/a-refused-push-reaches-the-checkout.test.mjs` (164 lines) and
 changes no production code.
@@ -2232,10 +2294,13 @@ parts broadcast, a project read and a `doc-arrived` event, and **any of them thr
 `buildStatus: 'error'` onto a project whose document was already built and whose page count was
 already right.**
 
-**160 projects were in that state on 2026-08-18, 157 of them Markdown.** Six sampled at random
-fetched 200 with 33–37 KB of rendered content while their stored status said the build had failed.
-The main source is present for 159 of the 160 and `output/page-info.json` for 158 — nothing about
-them is broken except the field.
+**The commit reports 160 projects in that state on 2026-08-18, 157 of them Markdown** — six sampled
+at random fetching 200 with 33–37 KB of rendered content while their stored status said the build
+had failed. **That number is the commit author's and I did not reproduce it.** It matters that it is
+attributed rather than stated: measured against the live server on 2026-08-19 the API reports **3**
+projects in `error`, and the two figures are not comparable, because **the API serves a *computed*
+status and never exposes the stored field at all** — `server/routes/projects.mjs:186` and `:359`
+both spread the stored project and then overwrite `buildStatus` with `durableStatus.status`.
 
 The fix is two-argument `.then`: the rejection handler now sees only the dispatch, and the
 announcement gets its own `try`/`catch` that logs and touches no project state.
@@ -2254,14 +2319,29 @@ separate pass. It also says plainly that it is not covered by a test, and why.
 
 **`[cut]`: this fix lives inside `processProjectPushSerialized`, which the strip deletes** — the
 string `announcing it failed` is absent from `server/routes/projects.mjs` post-strip, and
-`POST /:name/push` is gone with it. **Two things about that are worth saying rather than leaving to
-inference.** The defect is not carried forward by the deletion: the new accept path does not share
-the `.then(announce).catch(stampError)` shape this was fixing. **But the 160 projects still carrying
-a false `buildStatus: 'error'` are a stored-data problem, not a code one, and deleting the code that
-caused it does not repair a single row.** That repair pass was already outstanding before the strip
-and still is. `0e76a1401`, `sync-manifest-reconcile`
+`POST /:name/push` is gone with it. The defect is not carried forward: the new accept path does not
+share the `.then(announce).catch(stampError)` shape this was fixing.
 
-### #98 [should have been cut] A daemon stopped taking the server's word for which server to talk to — and the guard the commit is about is not in it
+**What is left behind is a stored-data question nobody has answered, and it turns out to be a
+stranger one than "repair the rows."** Chasing the count above, I looked for who reads the stored
+`buildStatus`: **in `server/`, `daemon/` and `bin/` the answer is nobody.** Zero reads, against a
+control — the identical query over `cli/`, `mcp-server/` and `src/` returns eleven hits, so the
+search works, and **all eleven read it from a route that has already overwritten it.** Meanwhile
+nine code paths *write* it: `build-runner`, `build-markdown`, `build-qmd`, `format-builders`,
+`classroom.mjs`, `build-worker`, and this push route.
+
+**So a field that several subsystems maintain appears to be read by nothing** — the same shape as
+#21 and #98. **If that is right, repairing the rows fixes nothing anyone can see and the real work
+is deleting the writes.** I have not established the one thing that would settle it: whether a
+stored value reaches a person by some path outside those directories. `0e76a1401`,
+`sync-manifest-reconcile`
+
+### #98 [should have been cut] The check written to stop features shipping dead is itself dead in the tree
+
+**Three times, a feature here has shipped where one side sent something, the other side read it, and
+nothing in between carried it — so it did nothing, and every test passed.** This commit's message is
+about the tool built to catch that, and says of it, emphasised, *"So this runs."* **It does not run.
+It is 326 lines that nothing invokes.** What the commit actually contains is nine unrelated lines.
 
 **2026-08-18 08:00.** **Read the diff for this one, because the message and the change are about
 different things.**
@@ -2411,7 +2491,13 @@ throughput. A row leaves the window on ack, not on send — so that only holds w
 arriving. **Measured, 112 rows were pinned against a window of 100 and throughput was exactly
 zero.** This fix clears the gated rows; #103 is what ends the outage. `2e858a233`, `msgid-reference`
 
-### #102 [retained] Reading a label's chat history stopped looking up recipients for rows it was about to throw away
+### #102 [retained] Scrolling back through a busy channel's history took between two and eight seconds
+
+**Opening the history for a label like `fleet` took 8.1 seconds, `bot` 5.6, `ops` 2.4** — and most
+of that work was spent looking up who received messages that were never going to be shown to you.
+It now looks them up only for the page you get: 8.1 seconds becomes 6.1. **Still slow, and the
+commit says so plainly** — this is not the fix for the multi-minute stalls and should not be read
+as one.
 
 **2026-08-18 09:03.** `queryChatHistoryBlocks` selected the full row list in every branch of its
 union, and that list carries a correlated `to_json` subquery — **a probe into a 2.58 M-row
@@ -2555,7 +2641,13 @@ invisible until someone measured a real paper. Worth someone confirming delibera
 assuming the rewrite inherited the fix — the rewrite inherits the *feature*, not the eight-hour-old
 patch to it. `7c8239bb1`, `actual-versioning`
 
-### #106 [retained] A new way to accept a push exists, and nothing has called it since
+### #106 [retained] The way your edits get accepted was rebuilt on git's own rule, and this is it
+
+**Saving a file from your machine now goes through this**, on the stripped tree — it is what
+replaces the route that has been accepting your pushes until now. What changes for you is what
+happens when two people have edited: instead of the server attempting a merge and having its own
+answer to whether your work conflicts, **it asks git, and the answer is only ever "your copy was
+current" or "rebase and send it again."**
 
 **2026-08-18 08:23.** A checkout proposes a commit as a git bundle; the server ingests it into a
 quarantine ref and **accepts it iff it descends from what the project already holds.**
@@ -2610,7 +2702,12 @@ against `expectedRevision`, same post-accept effects — only the carrier differ
 interesting fact than a second accept path would be, and the reason the browser needs one is that
 git is not available to it. `cfc1cdb43`, `actual-versioning`
 
-### #107 [cut] That new path says out loud that it does not do the rest of the job
+### #107 [cut] A one-line admission that the new path accepted your work without preserving it yet
+
+**Nothing you could see, and that is the point of it** — it is a sign hung on the half-built path in
+#106 saying *this takes your push and does not yet build it, mirror it, or tell the other machines*.
+It mattered because the alternative to hanging the sign was wiring it up early and losing work
+silently.
 
 **2026-08-18 08:32.** #106's endpoint accepts a commit and **does nothing else.** The old push route
 also mirrors into the author's checkout, dispatches a build, and fans the revision out to other
