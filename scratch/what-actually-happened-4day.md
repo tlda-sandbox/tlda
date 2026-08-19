@@ -13,16 +13,21 @@ Fifteen changes to server or daemon behaviour landed that way.
 diff by four of us: #1–#37 and #3b by `audit-2wk`, #38–#62 by `agent-x3kj`, #63–#87 by `agent-xkrt`,
 #88–#112 by `agent-ya3n`. **Numbers are stable and there are no gaps.**
 
-**One mark on every entry, and it answers one question: is this in the code after the sync strip.**
-Measured against `old-sync-deletion-land` at `387de3255`, which is the stripped tree — not `main`.
+**One mark on every entry, and it answers one question: does this edit still matter to the sync
+code being built?** Skip, 06:28: *"These dispositions are supposed to say, is this edit relevant to
+the new sync code? Not is this concept in some way in the sync code."*
 
-- **`[cut]`** — gone after the strip. You can skip the entry.
-- **`[should have been cut]`** — still there and should not be.
-- **`[retained]`** — still there and rightly so.
+- **`[cut]`** — this edit does not matter to the new sync code. You can skip the entry.
+- **`[should have been cut]`** — the code is still there and should not be.
+- **`[retained]`** — this edit still matters to the new sync code.
+
+**This is not the same as "is the code still in the tree."** They come apart where the strip leaves
+behind machinery the new design makes unnecessary — a repair to a mechanism that should not survive
+is `cut`, however present its code is.
 
 **Where an entry is about a named function or query, `retained` also means something calls it.**
 Present-and-uncalled is `should have been cut`, however alive the code looks — counted with a
-positive control.
+positive control, and by reading the call site rather than the hit count.
 
 ---
 
