@@ -184,6 +184,33 @@ prompt detection does not work and the cards it produces are unresponsive.
 happens at all** — and a record of a mechanism that does not fire is worse than no record, because
 it reads as coverage. Owner: `agent-p6mm`, 04:42.
 
+### From #31 — nothing in this app deletes anything
+
+**His words, 2026-08-19 04:41–04:44 EDT:**
+
+> Okay. Regarding 31, like, this is a rule we do not ever delete anything in this fucking app.
+
+> Meaning, like, the problem is not lack of materialization. The problem is that someone fucking
+> deleted fucking anything.
+
+> So this should be, like, pretty easy to find out. As a broader investigation. Because you can just
+> look for fucking SQL [delete statements]
+
+**Written into `AGENTS.md` as §"NOTHING IN THIS APP DELETES ANYTHING", in his words**, directly
+above §"Names and labels are one namespace". It is the general form of §"DEATH IS A FLAG IN THE
+DATABASE".
+
+**Two pieces of work, both `agent-gd1r`, 04:44:**
+
+1. **Remove the hard deletes from the task table.** `removeTask()` and `pruneDoneTasks()` destroy
+   rows whose `success_criteria`, `blocked_by`, `metadata` and timestamps have no other copy.
+   `b18d29862` corrected the *comment* from *"cache, rebuilt from events"* to *"THE RECORD"* and
+   changed nothing about the deletes — **it fixed the wrong half.**
+2. **The tree-wide sweep he asked for:** every `DELETE FROM` and helper equivalent across `server/`,
+   `daemon/`, `shared/`, `cli/`, `agent-launch/`, with `file:line`, table, caller, and whether
+   anything else holds that data. Written to a file in `scratch/`. **Only the task-table ones are
+   cut without my answer** — some deletes will be legitimate and the list is the deliverable.
+
 ## Correction to §"One fact, one encoding" in `the-list-2026-08-19.md` {#one-encoding-correction}
 
 **That section's account of the daemon-route churn is wrong, and the corrected version is better for
