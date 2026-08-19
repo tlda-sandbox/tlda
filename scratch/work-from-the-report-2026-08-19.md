@@ -156,6 +156,31 @@ the id the system hands out everywhere — `id:2923649` in `inbox()`, what `chat
 `approval_id` and `amend_id` take — became readable back. **His ask is that `search` accept that id
 too.** Owner: unassigned as of 04:41.
 
+## Correction to §"One fact, one encoding" in `the-list-2026-08-19.md` {#one-encoding-correction}
+
+**That section's account of the daemon-route churn is wrong, and the corrected version is better for
+the argument rather than worse.** Established by `agent-vtlr` against `main` = `35143d4e7`; full
+report at `scratch/daemon-route-one-encoding-2026-08-19.md`.
+
+- **The precedence chain is already gone from `main`.** `unified-server.mjs:1117` is
+  `ownerRoute?.daemon_key || null` and a 409 naming `agent-route` as the repair.
+- **`4979c5108` did not add the fallbacks.** Its diff is one line: the
+  `|| before.daemon_key || daemonAddress(...)` tail was **pre-existing**, and that commit put the
+  route table *in front* of it. `4c2b7fd60` then cut the tail. **Two steps of one migration, not two
+  commits fighting.**
+- **And the tail was dead when it was written.** The `agents` table has had no `daemon_key`,
+  `machine_id` or `env_name` columns since `4cdbb55b8` (2026-07-28) dropped them at
+  `fleet-store.mjs:845-849`. So `before.daemon_key` was `undefined` on every path from that date.
+
+**What survives, and it is the same shape one layer down:** `permission_grants.machine_id` +
+`.env_name` + `.daemon_key` (`agent-launch/permission-ledger.mjs:425-427`), on the side that is
+actually authoritative. Needs a migration; a mistake there costs routes, not a display string.
+**Separate task, unowned.**
+
+Approved and in progress: dropping the split-then-rejoin of `route.daemon_key`
+(`unified-server.mjs:481`, `:3323-3330`, `:3334`) and then the `machine_id`/`env_name` projection.
+Behaviour-neutral.
+
 ## Activity cards — closed, and it is neither a setting nor a defect
 
 Measured by `agent-sk2b` from Skip's own session (read-only CDP) plus the deployed bundle
