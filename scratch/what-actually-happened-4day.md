@@ -20,6 +20,10 @@ Measured against `old-sync-deletion-land` at `387de3255`, which is the stripped 
 - **`[should have been cut]`** — still there and should not be.
 - **`[retained]`** — still there and rightly so.
 
+**Where an entry is about a named function or query, `retained` also means something calls it.**
+Present-and-uncalled is `should have been cut`, however alive the code looks — counted with a
+positive control.
+
 ---
 
 ## Your documents reaching the server
@@ -378,7 +382,7 @@ wrote it to disk — and `textBuffer()`, the check that decided a file was safe 
 
 *Appended after #22, same reason as above.*
 
-### #25 [retained] Why one index exists is now written next to it
+### #25 [should have been cut] Why one index exists is now written next to it
 
 **2026-08-17 07:51.** A comment was added to the schema in `server/lib/fleet-store.mjs` recording
 what the pending-edit-activity index is for: `pendingEditActivities()` had no index it could use, so
@@ -389,6 +393,15 @@ The comment records what that did: it wedged the single store worker for two min
 the main thread stayed healthy, **so every store call behind it — login, fleet-search, chat — timed
 out while every aggregate measure said the server was fine.** Observed at queue depth 61 with this
 method at the head and its elapsed time still climbing past 118 seconds. `4a051ab77`, `bhief-of-staff`
+
+**Re-marked `should have been cut` after you asked what `pendingEditActivities` is for. Nothing
+calls it.** Three occurrences on `main`, whole tree: the RPC allowlist entry at
+`server/lib/fleet-store-methods.mjs:191`, this comment, and the definition at
+`server/lib/fleet-store.mjs:5259`. **No production caller anywhere.** Positive control: `retireTask`
+returns four files with the same query.
+
+**So the 77-second freeze was real and the function it froze on has no consumer.** #43 added an index
+to make a query nobody runs faster; this entry documented why that index exists.
 
 ### #26 [retained] Unresolved merge markers that had been committed into the schema were removed
 
@@ -777,7 +790,7 @@ alone. `217132a11`, `claude-fleet-reliability`
 
 ## The server's own database
 
-### #43 [retained] The scan that froze the server for 77 seconds got an index
+### #43 [should have been cut] The scan that froze the server for 77 seconds got an index
 
 **2026-08-17 04:26.** `pendingEditActivities` ran an unindexed scan of the whole events table with three
 `json_extract` calls per row. Measured on the testing box and quoted from the commit:
