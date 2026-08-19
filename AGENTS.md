@@ -1066,6 +1066,43 @@ the name of this section is a regression:
 The test: authorization asks *who is calling*. These ask *how expensive is this*,
 *which file is it*, or *which machine owns it*.
 
+#### Nothing here protects people from bad decisions
+
+Skip, 2026-08-19 03:12 EDT: **"nothing in this app exists to protect people from making
+stupid decisions. For the most part."** And the operational form of it, a minute earlier:
+
+> **don't run the fucking bot, if you don't want the fucking bot to run.**
+
+**This is the same rule as §"We do not do auth between agents", one layer down.** That
+section says no gate on what an agent may *do to another agent*; this one says no gate on
+what a component may do at all, added because it felt dangerous to whoever wrote it.
+
+**The specific shape to recognise, because it cost a day: a component that refuses to
+start.** Two guards in `dev-bot.mjs` were cut on 2026-08-19 —
+
+- `ALLOWED_ENVIRONMENTS`, which asked *"do any environments declare me?"* and threw **at
+  module load** when the answer was none. A single missing line in `bots.yaml` therefore
+  did not merely un-supervise the bot; **it made the bot unable to run at all, even by
+  hand.**
+- a `/stable/i` hostname refusal, kept by an agent — and defended by a chief — as "a bound
+  on destructive work". It bounded nothing that could be destroyed, since `dev`'s
+  destructive work is on the machine, and it could stop the bot entirely.
+
+**Both were switched off for a day with nobody knowing.** `dev` is the bot that reclaims
+disk; while it was inert the box reached 120 MB free and Skip's own processes were killed.
+**A safety bound implemented as "the component declines to start" is an invisible off
+switch, and it fails silently in the direction of doing nothing.**
+
+**So: whether something runs is a declaration, not a branch inside it.** If a bot should
+not run somewhere, do not declare it there. **What a component may do once running is a
+different question, and a bound on the action is not the same as a bound on startup** —
+but reach for it only when the action is genuinely irreversible, and expect to justify it.
+
+**And when he says cut it, cut it.** A finding that the guard protects something real is
+worth reporting; it is not grounds for holding after he has ruled. That happened here and
+it cost a round trip at 3am — see the global contract's *"if you raise a concern and the
+user reaffirms, treat that as their decision and proceed"*.
+
 ## Repository workflow
 
 - Temporary plans and reports belong under `scratch/`, not in the repository
