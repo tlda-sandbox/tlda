@@ -26,13 +26,13 @@ arrive, the daemon **unbinds and fails the link**:
 
 Before, the binding registered on the daemon side and waited for a reconnect to reach the server, so
 a project could be linked on one side and unknown on the other. `bin/fleet-daemon.mjs`,
-`server/unified-server.mjs`. No reason recorded. `2f6d4b90b`
+`server/unified-server.mjs`. No reason recorded. `2f6d4b90b`, `sync-control-plane-build`
 
 ### An agent's configured preamble is now carried with its source edits
 
 **2026-08-15 17:17.** New `configuredAgentPreambleRef(agent)` reads `agent.metadata.chatPreamble` and
 threads a `preambleRef` — document and version — through source edit activity. Nothing was carried
-there before. No reason recorded. `594688d9c`
+there before. No reason recorded. `594688d9c`, `manual-preamble-wire`
 
 ### After an Overleaf pull, a linked checkout is told about it
 
@@ -40,7 +40,7 @@ there before. No reason recorded. `594688d9c`
 checkout gets a **pending** source-update command. Before, an external pull told nobody — the test
 covering it is called `a-remote-pull-tells-nobody-test.mjs`. Adds `setSourceBindingTargetProvider` to
 `server/routes/projects.mjs`, changes five lines of `server/lib/overleaf-sync.mjs`, and adds a
-262-line repair script `bin/repair-source-replica-target.mjs`. No reason recorded. `f450b989e`
+262-line repair script `bin/repair-source-replica-target.mjs`. No reason recorded. `f450b989e`, `claude-bregman-sync-owner`
 
 ### Files nothing references are declared as project source again
 
@@ -86,7 +86,7 @@ remote's git removals with paths in the prior authority that are already absent 
 that second kind was reconciled only on the **initial** snapshot and an ordinary poll left them in
 place. The test renamed from *"initial remote snapshot explicitly deletes prior source absent
 upstream"* to *"ordinary remote poll deletes both git removals and prior-authority files already
-absent upstream."* No reason recorded. `0488cbac8`
+absent upstream."* No reason recorded. `0488cbac8`, `sync-control-plane-build`
 
 ---
 
@@ -111,7 +111,7 @@ const daemonKey = ownerRoute?.daemon_key || before.daemon_key
 stdout as a failed prompt delivery, because a resumed Codex pane contains the previous process's
 transcript. The paste-marker check became the only authority for whether delivery worked.
 
-No reason recorded. `4979c5108`
+No reason recorded. `4979c5108`, `lifecycle-reanimate-owner`
 
 ### A failed wake now always marks the agent dead
 
@@ -124,7 +124,7 @@ if (!currentRoute) { await fleetStore.markDead(before.id); … }
 ```
 
 Now `markDead`, `markAgentNotAlive` and `broadcastState` run unconditionally.
-`server/unified-server.mjs`. No reason recorded. `37bf5ad3b`
+`server/unified-server.mjs`. No reason recorded. `37bf5ad3b`, `lifecycle-reanimate-owner`
 
 ### Reanimate can no longer find a daemon from an agent's machine and environment
 
@@ -136,7 +136,7 @@ const daemonKey = ownerRoute?.daemon_key || null
 
 Still current at `server/unified-server.mjs:1118`. An agent with no owner route but carrying a
 `daemon_key`, or a `machine_id` and `env_name`, was reanimatable through those and is not now.
-No reason recorded. `4c2b7fd60`
+No reason recorded. `4c2b7fd60`, `lifecycle-reanimate-owner`
 
 ### A daemon can now report agents as absent, and they can be retired
 
@@ -144,7 +144,7 @@ No reason recorded. `4c2b7fd60`
 `running_agent_ids`, `absent_agent_ids`, `snapshot_complete`, `daemon_boot_id`, `report_seq` and
 `report_reason`. An agent a daemon reports absent in a sequenced, authoritative snapshot can be
 retired. Adds 16 lines to `server/lib/fleet-store.mjs` and a new method to the RPC allowlist in
-`server/lib/fleet-store-methods.mjs`. No reason recorded. `702fb7e2a`
+`server/lib/fleet-store-methods.mjs`. No reason recorded. `702fb7e2a`, `fleet-ops-manager`
 
 ---
 
@@ -159,7 +159,7 @@ wake carries `params.notification_failure`, and `bin/fleet-daemon.mjs` supplies 
 wake fallback for <agent> after notification failure: channel=… reason=… deadline_ms=…
 ```
 
-Before, that path produced no record at all. No reason recorded. `6a6545ed4`
+Before, that path produced no record at all. No reason recorded. `6a6545ed4`, `fleet-delivery-owner`
 
 ### The terminal-origin check was moved onto the field that still carries the answer
 
@@ -173,7 +173,7 @@ Before, that path produced no record at all. No reason recorded. `6a6545ed4`
 This is the consumer half of splitting `metadata.source` into `via` and `source`. **Without it the
 check would have kept compiling, kept running, and silently stopped matching anything.** The rest of
 the commit is tests, including a two-writer interleave over the daemon wire. No reason recorded.
-`c2cc1564f`
+`c2cc1564f`, `classroom-demo-student`
 
 ### A failed daemon message that is not permanent now retries forever
 
@@ -188,7 +188,7 @@ this.outbox.markError(outboxId, …, { deadLetterEligible: false })
 
 A permanent failure now dies at once instead of after N attempts — and **every non-permanent failure
 is marked ineligible, so the attempt cap never ends it.** Still current at
-`daemon/delivery-runtime.mjs:157`. No reason recorded. `dedc9cf72`
+`daemon/delivery-runtime.mjs:157`. No reason recorded. `dedc9cf72`, `sync-control-plane-build`
 
 ---
 
@@ -205,14 +205,14 @@ the mint throws:
 mint <id> bot recipe repair refused: existing harness process is still live
 ```
 
-No reason recorded. `298ff6617`
+No reason recorded. `298ff6617`, `fleet-ops-manager`
 
 ### That was removed again two and a half hours later
 
 **2026-08-15 04:28.** The parameter, the `updateLaunchRecipe` branch and the live-process refusal all
 go. The mint always calls `store.setFact(id, 'launch_recipe', …)` and **always reuses a live existing
 process**. Across the four days the net change is nothing, plus a guard that existed for two and a
-half hours of it. No reason recorded. `0b01a218e`
+half hours of it. No reason recorded. `0b01a218e`, `fleet-ops-manager`
 
 ---
 
@@ -229,7 +229,7 @@ full read on every call. The server's own lag profiler had measured that read at
 ```
 
 That measurement is quoted from the commit — I did not re-measure it, and the code it measured no
-longer exists. `0fffd2e14`
+longer exists. `0fffd2e14`, `bhief-of-staff`
 
 ### The route behind the editing line stopped reading the whole history
 
@@ -237,7 +237,7 @@ longer exists. `0fffd2e14`
 `readEditEvents(name, { limit: Infinity })` — a full synchronous read and `JSON.parse` of an
 append-only log, on the main thread, **once per second per open source file**, to render one line of
 text. It was replaced by `lastSourceFileChange()`: one row via `ORDER BY id DESC LIMIT 1` over a new
-partial index. `1cda18c10`
+partial index. `1cda18c10`, `bhief-of-staff`
 
 ### The second copy of edit activity was deleted
 
@@ -245,14 +245,14 @@ partial index. `1cda18c10`
 activity with `fleetStore.share(activity)`. Two lines later, the same activity was written back out
 to **another JSONL**, storing `fleet_activity_event_id` — the primary key of the row it was
 duplicating — beside the duplicate. `server/lib/edit-events.mjs` and
-`server/lib/edit-activity-projector.mjs` are deleted, and neither is on `main`. `4fc9005f0`
+`server/lib/edit-activity-projector.mjs` are deleted, and neither is on `main`. `4fc9005f0`, `bhief-of-staff`
 
 ### A check now fails the lint if a server module writes a file carrying a store row's id
 
 **2026-08-17 17:14.** `bin/no-second-ingester-test.mjs`, present on `main` and wired into
 `npm run lint`. A second guard added in the same commit, `bin/sync-io-guard.mjs`, was deleted 25
 minutes later as blind: it patched `fs` on the namespace object, which an ESM named import never
-sees. `4117363f0`
+sees. `4117363f0`, `bhief-of-staff`
 
 ### The budget of synchronous calls gained an entry — and the deploy never checks it
 
@@ -262,13 +262,13 @@ totals nineteen synchronous calls across six server files.
 
 **That guard runs in `npm run lint`. `scripts/live-deploy.mjs` — the wrapper that puts code on your
 box — runs only `npm run build`.** `.github/workflows/release.yml` runs both. So the check exists,
-is correct, and nothing on the path that ships invokes it. `65ffe50c4`
+is correct, and nothing on the path that ships invokes it. `65ffe50c4`, `bhief-of-staff`
 
 ### The editing line now comes from events the client already has
 
 **2026-08-17 22:13.** `BuildProgressPill` derives it from delivered events
 (`src/pills/source-activity-from-events.ts`) instead of polling. No client calls
-`/:name/source-activity` on `main`, and the route is gone. `879173af6`
+`/:name/source-activity` on `main`, and the route is gone. `879173af6`, `bhief-of-staff`
 
 ### Left behind by that sequence
 
@@ -285,4 +285,4 @@ is still maintained on every write for a query nobody runs.
 
 **2026-08-15 03:40.** Touches `shared/message-processing.mjs` (`processMessageText`) and `src/`.
 **I have not read this closely enough to say what it does.** A wrong one-line summary of a
-text-processing change is worse than none. `15c442a04`
+text-processing change is worse than none. `15c442a04`, `version-mapping-current`
