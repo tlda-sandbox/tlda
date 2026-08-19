@@ -189,6 +189,39 @@ numbers" ruling an hour earlier.
 
 **Order: 1, then 3, then 2. Nothing ships until 1 lands.**
 
+## Overleaf is another working copy with another daemon {#overleaf-is-a-participant}
+
+**His words, 2026-08-19 06:15–06:16 EDT, reading report entry #40:**
+
+> Okay. Tell your fuckers that the fucking rule is: Overleaf is another fucking working copy with
+> another fucking daemon.
+
+> If anything is fucking different, for fucking Overleaf other than the way we fucking resolve
+> conflicts, and the fact we fucking pull and push on the fucking server.
+
+> Etcetera. Is it not in the fucking spec?
+
+**So Overleaf is a participant, not a carrier with its own model.** The allowed differences are a
+**closed list of two**:
+
+1. how conflicts are resolved
+2. that the pull and push happen on the server rather than on a machine
+
+**Anything else that differs is out of spec.** The burden is to show a difference is one of those
+two, not to show it is reasonable.
+
+**What prompted it.** He asked what a manifest is doing in a system whose commit tree *is* the list.
+Measured: `sourceManifest` 87 on `main` / 89 on the strip branch, `overleafSourceManifest` 4 on both
+— threaded through `source-lifecycle.mjs`, `project-store.mjs`, `project-files-store.worker.mjs`,
+`daemon/source-sync.mjs`, `overleaf-sync.mjs` and `shared/source-manifest.mjs`. **A manifest is a
+second answer to what is in a project**, which is his 03:41 one-fact-one-encoding ruling in the most
+load-bearing path in the app.
+
+**Owners:** `actual-versioning` answers whether `overleafSourceManifest` is the conflict-resolution
+difference in disguise or is out of spec, and puts the rule in the design doc. `agent-tx07`
+enumerates every departure of the Overleaf path from the ordinary participant path and marks each
+against the two. Both behind 7.3 and §10.
+
 ## Tasks he gave while reading the report, in his words {#his-asks}
 
 **He asked at 04:39 EDT that these be written down as he says them:** *"You understand that you're
