@@ -10,20 +10,6 @@ inside a section run oldest to newest.
 Fifteen changes to server or daemon behaviour landed that way, and those fifteen are what is written
 up here. The other 110 are not in this file yet.
 
-**None of the fifteen below is exclusively about the old sync mechanism, so nothing here is marked
-skippable.** Six of them touch `processProjectPush`, `/:name/push`, `sourceManifest` or
-`deletedFiles` at all, and every one of those six also touches something that survives the deletion
-— Overleaf, replica targets, source bindings, the generic daemon outbox — or, in the case of the
-edit-event log removal, is the answer to a question you asked. **When a change was ambiguous I left
-it unmarked**, on the grounds that an unmarked entry costs you a few seconds and a wrongly marked one
-**3 entries removed — 0 old sync being deleted, 3 superseded by the redesign.** They are in
-`scratch/what-actually-happened-4day-removed.md` with their numbers, if you want to pull on the
-judgement. **Numbers are stable: a missing number means an entry was removed, not renumbered.**
-
-**What is left in this file is live** — not being deleted with the old sync path, not superseded by
-the redesign. Every entry below was checked against the design at `21eebd289`, §2.4's list of what
-stops being state and §7's argument that a tree cannot disagree with itself.
-
 ---
 
 ## Your documents reaching the server
@@ -47,6 +33,63 @@ a project could be linked on one side and unknown on the other. `bin/fleet-daemo
 **2026-08-15 17:17.** New `configuredAgentPreambleRef(agent)` reads `agent.metadata.chatPreamble` and
 threads a `preambleRef` — document and version — through source edit activity. Nothing was carried
 there before. No reason recorded. `594688d9c`, `manual-preamble-wire`
+
+### #3. An Overleaf edit now reaches the copy on your machine
+
+**2026-08-15 21:20.** Replica targets are now retained across an external pull, so the copy of the
+project on a linked machine gets a **pending** source-update command. Before, an edit that arrived
+from Overleaf updated the server and told nobody — the test covering it is called
+`a-remote-pull-tells-nobody-test.mjs`.
+
+Adds `setSourceBindingTargetProvider` to `server/routes/projects.mjs`, changes five lines of
+`server/lib/overleaf-sync.mjs`, and adds a 262-line repair script
+`bin/repair-source-replica-target.mjs`. No reason recorded. `f450b989e`, `claude-bregman-sync-owner`
+
+### #4. Files your paper does not reference are synced as part of it again
+
+**2026-08-17 14:58, reverted 22:59 the same night. The reverted version is what runs.**
+
+You said this to `bhief-of-staff` that morning:
+
+> **04:32:51** — since there's usually a ton of junk in my colaborator's git repos most of which
+> should either not be there or be blob versioned
+>
+> **04:33:27** — wait what?
+>
+> **04:33:45** — **dude no. it's the transitive closure of the document roots**
+>
+> **04:33:46** — **that's it**
+
+At **14:58** `doc-sync-pm` built exactly that: the daemon's file list became the transitive closure
+of the document roots, and a path that left the closure was **deleted** rather than left declared
+forever (`daemon/source-sync.mjs`, `shared/tex-deps.mjs`). `22fb6182b`
+
+At **22:59** `bhief-of-staff` reverted it — the same agent you had said it to, eight hours later,
+with **no message body at all**. `e9c3ba890`
+
+What runs today is the reverted behaviour: the daemon re-declares whatever the server said it owned,
+so a file no document `\input{}`s stays on the list and keeps being sent. On `main` now,
+`bin/source-manifest-contract-test.mjs:273` asserts *"daemon sourceManifest must preserve inherited
+ownership"*, and `shared/tex-deps.mjs` is 6,129 bytes where the closure version was 7,183. That
+mechanism is how a 240 KB `.bak-before-deletion.tex` stayed part of a project for eleven days.
+
+**Whether the revert was right is the one thing the repository cannot tell you.** It records no
+reason, so there is no way to know what problem, if any, it was solving.
+
+## Overleaf
+
+### #5. A file deleted in Overleaf now disappears from your project on any check, not just the first
+
+**2026-08-15 01:44.** `server/lib/overleaf-sync.mjs` replaces `missingRemoteSourcePaths(…)` with
+`completeRemoteDeletedPaths(deletedPaths, previousManifest, remoteManifest)`, which combines the
+files git says were removed with files the project still claims that are already gone from Overleaf.
+
+Before, that second kind was only reconciled on the **first** snapshot of a remote; an ordinary
+check left them in place. The test renamed from *"initial remote snapshot explicitly deletes prior
+source absent upstream"* to *"ordinary remote poll deletes both git removals and prior-authority
+files already absent upstream."* No reason recorded. `0488cbac8`, `sync-control-plane-build`
+
+---
 
 ## Agents: waking, dying, and being found
 
