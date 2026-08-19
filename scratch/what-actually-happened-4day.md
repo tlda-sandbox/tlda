@@ -14,7 +14,13 @@ diff by four of us: #1–#37 and #3b by `audit-2wk`, #38–#62 by `agent-x3kj`, 
 #88–#112 by `agent-ya3n`. **Numbers are stable and there are no gaps.**
 
 **One mark on every entry, and it answers one question: is this in the code after the sync strip.**
-Measured against `old-sync-deletion-land` at `387de3255`, which is the stripped tree — not `main`.
+**Which tree a mark was measured against decides what it says, and the tree has moved three times
+while this was written.** Non-sync marks were measured at `old-sync-deletion-land` @ `387de3255`;
+the strip does not reach that code, so they are unaffected. **Sync marks were re-judged against the
+design at `accept-path-daemon-push` @ `fb6ef0a56`** — `bb3defb0f` (the server rebases) and
+`fb6ef0a56` landed after the earlier sha, and `bc66c000c` after that. **Measuring the same entry at
+`387de3255` can say a design you rejected shipped; measuring it at `fb6ef0a56` says the correction
+did.**
 
 - **`[cut]`** — gone after the strip. You can skip the entry.
 - **`[should have been cut]`** — still there and should not be.
@@ -2181,7 +2187,14 @@ appears in five files rather than four — the occurrence count that would have 
 seconds.
 
 Addressed an actual problem. Verified live: `refusedRevision` is in
-`server/lib/shadow-mirror-rpc.mjs` on `main`. `ae248d55e`, `actual-versioning`
+`server/lib/shadow-mirror-rpc.mjs` on `main`.
+
+**`[retained]`** — the mirror still carries the field on the sync branch
+(`server/lib/shadow-mirror-rpc.mjs:66` forwards it, `daemon/shadow-mirror.mjs` consumes it and writes
+the ref). **`agent-tx07` adds that there is now a second route to the same ref**: `GET /source-bundle`
+bundles it with `includeRefused: true` and the proposer fetches it. **Two routes carrying one
+pointer** — not a reason to cut this fix, and worth someone deciding whether both are meant.
+`ae248d55e`, `actual-versioning`
 
 ### #91 [retained] Asking for an agent and giving it a job stopped losing the job every time
 
@@ -2573,7 +2586,11 @@ Addressed an actual problem. **The commit also corrects its own author's earlier
 in the message: they had told chief a pinned row costs one slot of a hundred, so seven cost 7% of
 throughput. A row leaves the window on ack, not on send — so that only holds while acks are
 arriving. **Measured, 112 rows were pinned against a window of 100 and throughput was exactly
-zero.** This fix clears the gated rows; #103 is what ends the outage. `2e858a233`, `msgid-reference`
+zero.** This fix clears the gated rows; #103 is what ends the outage.
+
+**`[retained]`, for the same reason as #99** — the `source-change` envelope this settles is still the
+fallback carrier and the only retry path on the sync branch, so a refusal that never settles would
+still pin a row there. `2e858a233`, `msgid-reference`
 
 ### #102 [retained] Scrolling back through a busy channel's history took between two and eight seconds
 
@@ -2852,10 +2869,21 @@ being true. `6f6a18117`, `actual-versioning`
 
 ### #108 [retained] A machine says who its agents are once, instead of 36,000 times a day
 
-**2026-08-18 17:56.** The commit quotes you: *"demon route says / here i am and these ate my agents
-/ 1 message"*, and on the volume, *"that needs to happen like 200 times a day / once per mint / how
-often does it happen now"*. **That quote is the commit author's; I did not check it against the
-message record.**
+**2026-08-18 17:56.** The commit quotes you, and **I checked it against the record: it holds, in
+context.** You said it to `chief-night` on 2026-08-18, reading the message volume yourself:
+
+> **17:39:46** — *"seems like we have a junk messages issue more than anything. thats a protocol fix
+> not a batching one"*
+> **17:40:05–17:40:26** — *"that needs to happen like / 200 times a day / once per mint / how often
+> does it happen now"*
+> **17:42:17** — *"well ok. 1 thats unnecessary and 2 thats entirely unproblematic"*
+> **17:42:25–17:42:40** — *"change the type / demon route says / here i am and these ate my agents /
+> 1 message"*
+
+**And you endorsed it five minutes later** — 17:47:22, *"i mean im pretty sure the here i am message
+is a good idea fwiw"* — which is the part a quotation of the design sentence alone would lose. **So
+this is a citation and not a claim:** the words are yours, you were looking at the volume when you
+said them, and you did not take it back.
 
 The answer it measured, on the live testing daemon between 16:00:05Z and 21:40:55Z: **8,532 distinct
 `agent-route` messages, about 36,000 a day, against the ~200 a day of real mints.** Both call sites
@@ -2889,10 +2917,20 @@ would not have the method at all. `3f69ce005`, `pm-mint-comms`
 
 ### #109 [retained] Liveness pings stopped taking delivery slots ahead of your cards
 
-**2026-08-18 18:42.** The commit quotes you twice: **"a heartbeat is not activity"**, and on
-everything else in that queue, **"we dont drop activity dude"** — a lost activity event is data loss,
-*"mostly ignorable but if its the wrong event not good"*, and nothing at write time knows which one
-will matter. **Both quotes are the commit author's; I did not check them against the record.**
+**2026-08-18 18:42.** The commit quotes you twice and **both check out against the record**, said to
+`chief-night` on 2026-08-18:
+
+> **17:49:44** — *"we dont drop activity dude"*
+> **17:50:13** — *"nothing rhay communicates an event that is used for anything but transient
+> display pn the server can ve disposable"*
+> **17:50:33** — *"a heartbeat is not activity"*
+> **18:29:24–18:29:34** — *"its data loss / mostly ifnorable but if its the wrong event not good"*
+
+**The sentence at 17:50:13 is the actual rule and the commit does not quote it** — *transient
+display on the server* is the test that decides which messages may be dropped, and it is a sharper
+statement than either line that was quoted. **You also authorised the wipe this entry describes**, at
+18:24:43: *"i grant you the one tome permission to wipe all status updates if thats whats clogging
+things"* — one time, which is why it is a wipe in the record and not a mechanism.
 
 So activity stays durable and **only the heartbeat moves.** `activity-health` is a periodic liveness
 claim, and the server assigns it to a single overwritten field, `metadata.activityHealth` — so every
@@ -2956,10 +2994,19 @@ per-tick cost, not how much can be queued. `c8103d849`, `pm-mint-comms`
 
 ### #111 [retained] Asking for a conversation stopped silently answering a different question
 
-**2026-08-18 15:53.** The commit quotes you: **"`to:me` is not supposed to be implicit when you use
-`filter`"**; **"`thread` filter is supposed to be like another view on search results; same query"**;
-**"`thread agent` is supposed to be `filter: me <> agent`"**. **Those quotes are the commit author's;
-I did not check them against the record.**
+**2026-08-18 15:53.** The commit quotes you and **all three check out**, said to `bhief-of-staff` on
+2026-08-18 — and the context is that **you had just hit the bug yourself**, which the commit does not
+mention:
+
+> **15:08:46** — *"fucking search bug"*
+> **15:08:55** — *"to:me is not supposed to be implicit when you use filter"*
+> **15:09:33** — *"dude thread filter is supposed to be loike another view on search results; same
+> query"*
+> **15:09:44** — *"thread agent is to supposed to be filter: me<>agent"*
+
+**So this is not a design preference volunteered in the abstract — it is a bug report with the
+correct behaviour attached**, which is the difference between "he asked for it" and "he told us what
+it was supposed to do while it was failing in front of him."
 
 Three defects, **all of which returned zero rather than an error, which is indistinguishable from a
 quiet world.** Measured through the real MCP calls against the deployed testing server, before and
@@ -2990,9 +3037,10 @@ rather than only asserted. `74b101852`, `read-one-grammar`
 
 ### #112 [retained] A search for what you said all day returned one 28-minute conversation, and said nothing about the rest
 
-**2026-08-18 21:44.** Same ruling as #111 — *"`thread` filter is supposed to be like another view on
-search results; same query"*, again the commit author's quote and again unchecked by me — and this is
-the other half of it. **They were not the same query, and the way they came apart was the limit.**
+**2026-08-18 21:44.** Same ruling as #111 — *"dude thread filter is supposed to be loike another view
+on search results; same query"*, **verified: 2026-08-18 15:09:33 EDT to `bhief-of-staff`, two
+sentences into a bug report you opened with "fucking search bug"** — and this is the other half of
+it. **They were not the same query, and the way they came apart was the limit.**
 
 `fleet-search` ran the filter **twice, in two languages.** SQL narrowed to the union of every agent id
 the filter mentions, took the newest `limit` rows of that, and JavaScript applied the filter
@@ -3029,10 +3077,6 @@ rows.
 lives** — the id prefilter is a superset only while every mention is positive — and deliberately left
 alone, because removing it turns a rarely-used negated filter into a scan of a 2.7 GB table.
 `d725bc6d0`, `one-query-grammar-fix`
-
----
-
-## Code that is written and never read
 
 ### #113 [should have been cut] A guard built to catch the exact bug that has shipped three times is invoked by nothing
 
