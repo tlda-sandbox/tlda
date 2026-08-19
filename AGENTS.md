@@ -943,8 +943,17 @@ made it:
 
 > **me has to be lexically scoped**
 
-**`me` binds to the caller, at the moment of the call, and is stored resolved.** It does not bind to
-whoever is later looking at the result.
+**`me` binds to the caller, at the moment of the call.** It does not bind to whoever is later looking
+at the result.
+
+**And it is the binding that is fixed, not the text.** Skip, in the same breath:
+
+> i don't think it should rewrite the query — I want to see the agent's call
+
+**So the call is shown exactly as the agent wrote it — `me <> skip` stays `me <> skip` on screen.**
+What must not vary is what it *means*: the query is evaluated against the caller, and every later
+reader sees that same answer. **Substituting the caller's name into the displayed query is the wrong
+fix** — it destroys the thing he is reading it for, which is what the agent actually asked.
 
 **What it was doing.** An agent ran five `thread` queries; each returned only that agent and Skip. On
 **his** screen the same calls answered as *him* — `agent: "skip"` showed his own thread with a
