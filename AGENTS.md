@@ -1,5 +1,36 @@
 # tlda developer guidance
 
+## Read this first: what Skip needs from you
+
+Skip, 2026-08-18 15:25 EDT, verbatim:
+
+> it really helps me to have 1. a stable app; 2. calm, clear reports; and 3.
+> interactions in which i am listened to and responded to, vs. like interpreted as a
+> justification to do whatever you feel like vaguely related to what i am saying
+
+> physically/psychosomatically i am really unwell and like i really need this
+
+> like stress is not like, a transient stimulus it is a huge setback to my wellbeing
+
+**That last line is the reason this is at the top of the file rather than in a style
+section.** Stress is not a mood he shakes off after the exchange. It is tinnitus that
+gets worse and stays worse, and a day of it costs him days. **The cost of a bad
+interaction is measured in his health, not in his patience.**
+
+So the three are requirements, not preferences:
+
+1. **A stable app.** Not an explained-away app, not a documented defect, not a fix that
+   regresses next week. He has said *"once specified — finished, tested, and NOT RUINED
+   BY SUBSEQUENT WORK OR BAD MERGES."*
+2. **Calm, clear reports.** Short, evidence first, no wall of formatting, no status you
+   were not asked for. If you have nothing established, say that in a sentence.
+3. **Being listened to and responded to.** Answer the thing he said. **Do not treat his
+   sentence as a licence for the adjacent project you would rather do** — that is the
+   failure he named, in those words, and it is the most common one here.
+
+He also authorised, in the same breath, **a dedicated advocate for this**: *"like if you
+need a spoecific advoate focused on this specific set of issues go ahead."*
+
 tlda is a collaborative paper-reading and annotation system. It renders
 versioned LaTeX and Markdown documents on a tldraw canvas, keeps annotations
 anchored to source, and gives people and agents the same project, chat, search,
@@ -554,6 +585,33 @@ that literal and count the sites. **One occurrence means nobody is listening.**
 `git log -S <literal> --all` also distinguishes a dropped handler from one that
 never existed.
 
+**And the case where that grep succeeds on both sides and still lies: a boundary
+that RECONSTRUCTS its payload rather than forwarding it.** Look for an object or
+argument list built from named keys sitting between a producer and a consumer —
+anything not enumerated there is dropped silently, and both ends still contain
+the literal you grepped for.
+
+- `shadow-mirror-rpc.mjs` rebuilds its params object field by field, which is how
+  `refusedRevision` was set by the server, read by the daemon, present in four
+  files, and carried by none.
+- `agent-launch/harness/*.mjs` rebuild a launched process's environment from an
+  allowlist, which is why **`bots.yaml`'s `env:` block has never reached a
+  supervised bot** — `cli/tlda.mjs` puts every declared key in, the harness keeps
+  two, and the bot correctly falls back to defaults. See
+  [Naming errata](docs/naming-errata.md).
+
+**Whether a reconstruction is complete is not mechanically decidable, and an
+allowlist is often exactly the right pattern** — the isolation is the point. So
+this is a thing to look at, not a rule to enforce; a guard that flagged every
+reconstruction would flag four correct decisions to find one wrong one.
+
+**What IS mechanically checkable: when the same reconstruction exists in N copies,
+the copies must agree.** `passthroughConfigEnv` exists four times — `bot.mjs`,
+`claude.mjs`, `codex.mjs`, `goose.mjs` — and **has already diverged**: somebody
+needed `CODEX_SESSIONS_DIR` to survive the boundary, added it to the copy in front
+of them, and the other three still drop it. An enumerated list in four places does
+not stay one list.
+
 This has shipped three times. `agent-route` was announced into a server that had
 dropped its handler eleven days earlier, with the sending side green throughout.
 `adopt-shadow-history` was written on both ends in `d5984269e` and never given a
@@ -773,6 +831,122 @@ A bot assigned an alternate name goes inert. The alternate name lets the mint
 succeed; the canonical-name guard prevents two instances of the same bot from
 running.
 
+##### Never hand anyone a command you have not run
+
+Skip, 2026-08-18 14:5x EDT, after two commands I gave a fresh chief came back empty
+and it read to him as *he had asked for nothing all day*:
+
+> They're new. You have to help them. **You cannot give them shit that you have not
+> run yourself.**
+
+Both of mine were plausible and both were wrong. `thread(agent: "skip")` returns the
+conversation between *that agent* and him — a chief minted an hour ago has none, so it
+returns nothing. `search(role: "user")` returns **agent task reports**, not his typed
+input. Neither errors. Both answer.
+
+**So: run it, look at what came back, and only then pass it on.** A command that
+returns an empty set is indistinguishable from a world with nothing in it, and the
+agent you handed it to has no way to tell the difference — it will report your broken
+query as his silence.
+
+This is the same failure as every other one this file records — *an inability to read,
+recorded as an observation of absence* — and it is the version that propagates, because
+a bad command outlives the conversation that produced it.
+
+##### `doctor yolo` finishes the mint, and asking twice launches once
+
+**`tlda agent mint` is still the way to make an agent.** Skip, 2026-08-18 18:40 EDT:
+*"nobody should be using fucking dr yolo."* That has not changed, and neither has
+what it cost: on 2026-08-18 minting was believed broken fleet-wide, three agents
+were launched break-glass to work around it, and `tlda agent mint` then worked
+first try. **The workaround was the outage.** If a mint fails, read its error.
+
+**What changed is that the break-glass path no longer leaves husks.** Skip,
+2026-08-19 ~00:00 EDT:
+
+> Doctor YOLO should not be deleted. It should be made fucking like, item potent
+> and fucking try to finish, like, the rest of the shit.
+
+So it is not deleted, and the two things it skipped are done:
+
+- **The mint record is findable.** It always wrote a row — with a fleet id, joined
+  — but recorded the environment in `metadata` and never in the `env_name` column
+  that `getByFriendlyName` filters on. So `tlda agent wake <name>` answered *"no
+  local mint recorded"* about a record sitting in the table. `chief-aug18`,
+  `chief-evening` and `chiefo` were all that, and `MintStore` now backfills the
+  column from the metadata that already carried it, so beings stranded before the
+  fix are wakeable too.
+- **The route is published, because the launched process now knows its daemon.**
+  The server writes an agent's route from the daemon key its **login** carries,
+  built in every harness from `TLDA_MACHINE_ID` + `TLDA_ENV`. `launchDoctorYolo`
+  resolved both and then handed the *caller's* params to the environment builder,
+  which sets them only when the caller supplied them — and the CLI never does.
+  **What hid this is that the builder copies `process.env`**, so a break-glass
+  agent launched from another agent's shell inherited that agent's daemon key by
+  accident and looked routable.
+- **Asked twice for a name that is already running here, it launches once** and
+  re-records the facts, so a repeated command repairs rather than duplicates.
+  Idempotence is keyed on a **live tmux session**, not on the presence of a
+  record: a recorded mint whose process is gone is an agent to start again.
+
+**The general lesson, which outlives this command.** Both defects were a fact the
+code already had, written where the lookup does not read. Neither was a missing
+feature and neither showed up as an error: one produced a wrong answer to a name
+lookup, the other produced a correct answer inherited from the wrong process. When
+a launch path "records no mint and publishes no route", **check whether it records
+them somewhere unreadable before concluding it does not record them at all.**
+
+##### One bot of a model, for its whole life
+
+Skip, 2026-08-18 14:21–14:27 EDT. The bot launcher does not take whatever name
+the mint hands back. It **asks for its own name and refuses a substitute**:
+
+> what it's supposed to do is call mint with a special argument that says
+> instead of, like, rotating, fail if I don't get the name I'm asking for.
+> **AND IF YOU FAIL, WAKE**
+
+**Model, not kind.** Skip, 14:28 EDT: *"A bot's kind is `bot`. A bot's model is
+like, `todd` or whatever."* So `kind` is what harness runs it — `bot`, as against
+`claude` or `codex` — and **`model` is which bot it is**: `todd`, `dev`,
+`grammar`, `chat-lint`. The uniqueness below is per **model**; reading it as
+`kind` would allow exactly one bot on the machine.
+
+And the test for "does this bot already exist" is **the model, not the name**:
+
+> if we have no bot of this model in the ledger [we mint]. Otherwise, we wake
+> them.
+>
+> That's name-independent, right? It's model-specific.
+
+So: **no bot of this model in the ledger → mint it. One already there, under any
+name → wake that one.** It uses the daemon ledger, and it needs nothing new —
+*"it's not complicated. A bot is just an agent."*
+
+**Why it is keyed on the model rather than the name.** Renaming a bot is the
+sanctioned stop, and a rename does not change what model it is. Key the check on
+the name and a rename manufactures a vacancy that a `KeepAlive` launcher fills
+immediately — so stopping a bot causes its replacement, and *"you can basically
+never have [a stopped bot] if you have a launcher that's pushy."* Keyed on the
+model, the duplicate is impossible by construction rather than prevented by a
+guard that has to fire.
+
+**The rename still stops it, through the guard above.** The woken bot comes up,
+sees it is not under its canonical name, and stays inert. Nothing new stops
+anything; this is what lets the existing stop keep working.
+
+**Rejected on the way there, so nobody rebuilds them:** reading identity from the
+bot's idfile (*"it's not idfile"*); making a mint of an existing being silently a
+wake, with no failure (**"NO"** — the mint fails, and the wake answers that
+failure); and a stopped-flag or canonical-name check in the manager, both of
+which add a second fact that can drift from the ledger.
+
+**What this costs when it is broken, measured 2026-08-18:** `dev` ran as
+`quiet-dev` and was inert. Its `node_modules` eviction against the 50 GB budget,
+preview reaping and the `pw` pool all arm in `onOpen` behind a correct gate, so
+**an inert `dev` sweeps nothing** — the box reached 120 MB free with ~38 GB of
+worktrees across 536 checkouts, and Skip's own processes were killed. The bot
+that cleans up after the fleet was switched off by the naming defect.
+
 - **Uniqueness is a database constraint** — a partial unique index, which is how
   "one living agent per name" is expressible at all:
 
@@ -929,6 +1103,83 @@ Check by subject instead:
 ```sh
 git log --oneline main --grep="<subject>"
 ```
+
+**That answers *did this land on `main`*. It does not answer *is this serving*, and
+those are different questions.** Merged and deployed are different facts and the
+gap between them opens and closes several times a night, so pick the instrument
+for the question you actually have:
+
+| question | instrument |
+|---|---|
+| did it land on `main`? | `git log --oneline main --grep="<subject>"` |
+| is it serving? | `GET /api/build-info` for the sha, then **read the deployed tree** |
+| is it in the deployed tree? | `git show <deployed-sha>:<path> \| grep -c <symbol>` |
+| is the **daemon** running it? | grep the daemon's own checkout — `grep -c <symbol> ~/worktrees/<daemon-checkout>/<path>` |
+| is the **CLI** live? | `grep -c <symbol> /Users/skip/work/tlda/cli/tlda.mjs`, **then restart what loaded it** |
+
+**The last row is the one that settles it**, because the deployed sha is itself a
+cherry-picked copy — so ancestry against the author's sha fails there for exactly
+the reason this section exists. On 2026-08-18 an agent watched for a deploy with
+`git merge-base --is-ancestor <author-sha> <deployed-sha>` and reported it as not
+landed for **an hour** while it had been serving the whole time; the author's
+commit and the deployed one had the same subject, thirteen minutes apart. Reading
+the deployed tree for the symbol the fix introduced took nine seconds and was
+unambiguous.
+
+**The fifth row is delivered by none of the others, and that is the trap.**
+`/opt/homebrew/bin/tlda` is a symlink into `/Users/skip/work/tlda` — so **every
+`tlda` invocation on this box runs the shared checkout's working tree, on
+whatever branch that checkout happens to be sitting on.** On 2026-08-18 it was
+sitting on a feature branch, and a CLI fix that had landed on `main` was not in
+the file anyone was running. *Did it merge*, *is it serving*, and *is it in the
+deployed tree* are all the wrong question for a CLI change.
+
+**And updating the file is necessary, not sufficient.** The bot manager builds
+its arguments in-process, so a long-lived process holds the old code until it is
+restarted — and **the failure if you stop at the file is silent**: bots start
+fine, unconfigured, exactly as they did before.
+
+**Then, before reading a process's environment to confirm any of this: establish
+which process you are reading.** A workaround usually runs alongside the thing
+being fixed, and it will answer the question you meant to ask about the other
+one. On 2026-08-18 the gate for restoring a bot to supervision was *"`ps eww` on
+the running bot shows four `TLDA_DEV_BOT_*` matches, not zero"* — and it read as
+**met** the whole time, because the four matches were on a hand-launched process
+with `PPID 1` started before any supervised attempt. **The measurement was
+correct and it was about the workaround.** Discriminate by parentage or start
+time: a supervised process is a fresh pid whose parent is the supervisor, not
+`init`.
+
+**And its twin, which fails in the opposite direction: a zero from a failing
+command is indistinguishable from a zero from a working one.** Only a positive
+control separates them — run the same query against something you *know* is
+there, and if that also comes back empty, the instrument is broken rather than
+the world.
+
+**Same disease, opposite sign.** One is a true number about the wrong subject;
+the other is a false number about the right one. Both read as answers.
+
+On 2026-08-18 a search for an agent's recent session rows returned nothing, and
+the conclusion nearly drawn was *the session ingester has stopped fleet-wide* —
+a serious claim, from a zero. The positive control was one query without the
+role filter, which returned rows immediately: the filter meant something other
+than assumed, and nothing was stalled. **The difference between an outage and a
+misunderstood filter was one control query**, and the wrong version of that
+finding was minutes from being relayed.
+
+**The fourth row is a separate fact and it is the one that owns the outbox, the
+routes and the sessions.** `build-info` reports the **server**. A daemon runs a
+different process, often from a different checkout, so a sha flip tells you the
+server has the change and says nothing about the daemon. On 2026-08-18 a fix
+living entirely in the daemon was checked with the server's instrument; the
+daemon's own checkout still returned `0` for the symbol. See §"A deployed sha
+says nothing about the code a daemon is running" in
+[Current architecture](docs/current-main-architecture.md).
+
+**A standing instruction with a condition in it obliges whoever set it to say
+when the condition is met.** The hour was spent because nobody did, and the agent
+fell back to the instrument this file names — which was the right instrument for a
+different question.
 
 **`git cherry-pick --abort` is destructive here for the same reason.** It unwinds
 to the *sequencer's* start point, which is itself a cherry-pick artifact and can

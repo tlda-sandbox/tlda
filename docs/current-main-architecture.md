@@ -82,6 +82,41 @@ operations such as source synchronization, agent lifecycle, terminal access,
 and artifact materialization. If the owning daemon route is unavailable, the
 operation fails. The server does not fall back to processing a local lookalike.
 
+### A duration needs an event to start from, and a birth time is not that event
+
+Three instruments reported wrong durations on 2026-08-18, all the same shape,
+and each one nearly destroyed a true finding:
+
+- the dev bot said a bot had been deaf for **34,962 minutes** — 24 days — because
+  it measured from the heartbeat *file's* creation, and those files live for
+  weeks. The process had been deaf for twenty minutes.
+- the client reported his tab disconnected for **62 minutes**, then **2h40m**,
+  from `disconnectedForMs` — measured from the *first* disconnect the page ever
+  had, because `_disconnectedAt` is set with `||` in `onclose` and never cleared
+  in `onopen`.
+- a noticer called a four-hour outage **16 minutes**, the same error inverted.
+
+**The number is what a reader uses to decide whether it is urgent.** 24 days
+reads as broken instrumentation and gets discounted; 16 minutes reads as a blip
+and gets ignored. **Either way the finding is thrown out with the arithmetic**,
+and the finding was correct in all three cases.
+
+What makes this class survive review is that **the field is plausible whenever
+you look at it**. A duration is never obviously wrong at a glance — only wrong
+against a fact you have to go and get.
+
+So, when writing one:
+
+- **Measure from the event, not from the container.** File creation, page load
+  and process start are containers. "When the cursor stopped advancing", "when
+  the socket closed", "when the first failure was seen" are events.
+- **Reset it when the condition clears.** The `||` in `_disconnectedAt` is the
+  whole bug in the second case: it never took a second reading.
+- **Say what it is measured from, in the message.** Then the next wrong number is
+  diagnosable by whoever reads the alarm rather than by whoever reads the source.
+- **If the window is bounded by what you could read, say "at least".** Better an
+  understated true number than a confident wrong one.
+
 ### A deployed sha says nothing about the code a daemon is running
 
 Every environment's daemon executes the same file out of Skip's shared checkout.

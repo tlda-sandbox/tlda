@@ -21,6 +21,72 @@ is its meaning" for how naming decisions are actually made here.
 
 ---
 
+## `bots.yaml` `env:` — reaches nothing
+
+**What it looks like:** per-bot environment configuration. `bots.yaml` accepts an `env:` block
+under a bot, `cli/tlda.mjs:1596` reads it (`for (const [key, value] of Object.entries(bot.env || {}))`)
+and puts every key into the environment of the `agent mint` process. Everything about it reads
+as working, on both sides.
+
+**What it does:** nothing, for a supervised bot. `agent-launch/harness/bot.mjs:13` rebuilds the
+environment from scratch for the tmux launch, and its passthrough list is exactly two keys:
+
+```js
+function passthroughConfigEnv(env = {}) {
+  return ['TLDA_CONFIG_DIR', 'TLDA_DAEMON_CONFIG_DIR']
+```
+
+**Every key from `bots.yaml` is dropped there.** The bot then reads `process.env`, finds nothing,
+and correctly falls back to its defaults. Sender right, receiver right, transport rebuilds the
+payload field by field and does not carry it — the same shape as `agent-route` and
+`refusedRevision`.
+
+**Why it is worth writing down rather than only fixing:** it is invisible to every check that
+would normally find it. A grep for the key finds it on *both* sides and looks connected. The
+config parses. The bot starts. Nothing errors. It is the `settings-controls.md` failure in a
+YAML file instead of a settings panel.
+
+**What it has already cost.** On 2026-08-17 01:47 `claude-fleet-reliability` observed that
+`bots.yaml` declared `TLDA_DEV_BOT_LINKED_REMOTE_ENABLED: "true"` for `dev` while the running
+process had no override and was defaulting to false. It reported the discrepancy, said it
+invalidated its own earlier "no flooding risk" finding, and nobody closed it — because read as a
+discrepancy it is unresolvable, and read as this defect it is obvious. The probe that flag
+controls has never run. `TLDA_DEV_BOT_SERVER_IMPORTS_REPO` has never arrived either.
+
+**And it makes a bot unsupervisable when its safety depends on config.** On 2026-08-18 `dev` was
+handed to the supervisor with four checks held out in `bots.yaml`; it came up canonical, on one
+start, with **all** of them running, and spawned a live agent within two minutes. It is back
+hand-launched for that reason.
+
+**The fix is a decision, not a patch.** Either the passthrough carries the block, or `bots.yaml`
+stops accepting an `env:` key that does nothing. A fixed launch environment is a defensible
+thing to want; a config file that silently discards half of itself is not.
+
+**If you are here to edit "the allowlist": there are four of it.** `passthroughConfigEnv` is
+copy-pasted once per harness, and one copy has already diverged —
+
+```
+agent-launch/harness/bot.mjs      ['TLDA_CONFIG_DIR', 'TLDA_DAEMON_CONFIG_DIR']
+agent-launch/harness/claude.mjs   ['TLDA_CONFIG_DIR', 'TLDA_DAEMON_CONFIG_DIR']
+agent-launch/harness/codex.mjs    ['TLDA_CONFIG_DIR', 'TLDA_DAEMON_CONFIG_DIR', 'CODEX_SESSIONS_DIR']
+agent-launch/harness/goose.mjs    ['TLDA_CONFIG_DIR', 'TLDA_DAEMON_CONFIG_DIR']
+```
+
+Somebody needed `CODEX_SESSIONS_DIR` across the boundary and added it to the copy in front of
+them. **An enumerated list in four places does not stay one list** — the same shape as
+`loadOrCreateFleetId` existing separately in each bot repo. **A change to one of these is not a
+change to the launch environment**; a key added to `bot.mjs` alone reaches a supervised bot and
+not a claude seat.
+
+**And `getManagedBots` accepts any key silently.** `shared/config.mjs:596` returns
+`{ name, ...value }` — whatever the YAML held, unvalidated. A misspelled `scrpit:` or `envs:` is
+accepted and does nothing, with no error and no log line. **The other half of the same file is
+strict**: `getManagedBotEnvironments` throws on an unknown bot name. So `bots.yaml` validates the
+environment list rigorously and the bot definitions not at all, which is the opposite of where
+the silent failure hurts.
+
+---
+
 ## `markAgentNotAlive` — `server/unified-server.mjs:559`
 
 **What it does:** records that an agent stopped being reachable, drops it from the live set,
