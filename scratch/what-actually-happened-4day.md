@@ -280,7 +280,8 @@ twice, visible as adjacent pairs with identical subjects.
 
 **Skip, 2026-08-19 02:02 EDT: *"It says what it said it did. But it doesn't say what it did."*** He
 is right about §3 — that column was the commit subject, which is the author's claim, in a report
-whose premise is that the claim cannot be carry the weight. **These rows are read from the diff.**
+whose whole premise is that the author's claim cannot be trusted. **These rows are read from the
+diff instead.**
 Each names the file and the symbol so it can be disagreed with.
 
 **Eight of the fifteen are below. The other seven are not yet read** — listed at the end, unread,
