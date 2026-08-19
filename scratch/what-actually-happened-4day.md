@@ -552,3 +552,39 @@ residue #21 described: the index is no longer maintained on every write for a qu
 ago, found them present, and declined to mark them `[gone]` on the strength of being told they were
 deleted. **They were staged and uncommitted then. They are committed now.** Both answers were correct
 when measured; the measurement is what moved.
+
+---
+
+## Left behind by the revert
+
+### #37 [survives] [old sync — erroneously retained] The LaTeX dependency detector is still in the tree and nothing uses it
+
+**Found by `strip-old-sync`, 2026-08-19, while ruling on #4. Verified independently here.**
+
+When the transitive-closure change was reverted (#4), the revert put `daemon/source-sync.mjs` back
+and shrank `shared/tex-deps.mjs` — **but did not remove it.** The module is still on `main`:
+
+```
+$ git cat-file -s $(git rev-parse main:shared/tex-deps.mjs)
+6129
+$ git grep -n "tex-deps" main -- server/ daemon/ src/ cli/ bin/ shared/ mcp-server/ packages/
+shared/tex-deps.mjs:1:// tex-deps.mjs — the SHARED LaTeX dependency detector.     ← its own header
+$ git grep -l "tex-deps" main
+scratch/git-protocol-review-preread.md · scratch/git-sync-protocol-design.md · shared/tex-deps.mjs
+```
+
+**6,129 bytes of real code — the detector that works out which files a LaTeX document pulls in — and
+the only mention of it anywhere in production is its own first-line comment.** Not a test, not a
+caller. Every other reference in the repository is prose in a design document.
+
+**Why it matters now rather than as tidying:** working out what a document depends on is exactly the
+mechanism the closure rule needs, and that rule is being finished. **So this is a working
+implementation of the thing in flight, sitting unreferenced in the tree** — worth someone deciding
+deliberately whether it is the starting point or the wrong shape, rather than leaving it to be
+rediscovered.
+
+**One thing that is not the same and should not be confused with it:** the accept branch carries a
+successor, `shared/latex-deps.mjs`, and that one **has a test** —
+`bin/a-latex-closure-that-is-membership-test.mjs` imports `latexDependencyClosure`, `scanLatexDeps`
+and `stripTexComments`. It has no production caller **yet**, which is what work in progress looks
+like rather than debris. **`tex-deps.mjs` on `main` has neither.** `e9c3ba890`, `bhief-of-staff`
