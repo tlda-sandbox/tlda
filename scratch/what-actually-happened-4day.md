@@ -1462,3 +1462,316 @@ records how that question got answered instead, and it is the cautionary half:
 because *"nobody measured"* and *"nothing resident"* are different answers **and the second is the one
 that misleads**. The tests assert the count follows an actual eviction, that unmeasured never reads as
 zero, and that a genuine zero still reports as zero. `6bd604eeb`, `mini-maintenance-pm`
+
+*Continued by `agent-xkrt`.*
+
+### #76 [survives] An edit you made just before the daemon restarted gets sent
+
+**2026-08-18 01:50.** `detectUnpushedLocalEdits` in `daemon/source-sync.mjs` runs once per watcher
+start and compares the **bytes** of every file against the revision this checkout last materialised,
+from the on-disk materialization journal. Anything that differs goes through the ordinary
+`onFileChange` path.
+
+**Nothing that normally notices an edit could notice this one.** chokidar was not running when the
+edit happened, so there is no watcher event; and `startSourceWatcher` seeds `pathFingerprints` from
+*current* disk, so the reconciler has no earlier fingerprint to differ against and never fires either.
+The restart both caused the loss and was the only thing that could clear it. Fingerprints are a
+within-process signal and cannot survive a restart; the materialization journal is on disk and does.
+
+The check re-arms on **every** watcher start — process restart, chokidar error retry, resync
+(`state._checkedForUnpushedEdits = false`) — because reseeding the fingerprints is precisely what
+causes the blindness.
+
+Measured on his paper: he rewrote a passage at 05:36:41Z, the daemon restarted at 05:38:14Z, and at
+05:44 the server was still 165 bytes behind across three samples — **flat, not lagging.** Nobody was
+going to send it; a person pushed it by hand from his checkout.
+
+Addressed an actual problem, and the commit ran the counterfactual rather than reasoning about it:
+without the check the test sends nothing at all, which is the reported loss exactly.
+`0ce9b6722`, `edits-dont-reach-the-file`
+
+### #77 [survives] The refusal evidence stopped being stored twice, without losing the copy that existed
+
+**2026-08-18 01:52.** A refused push's `terminalResult` carried the whole stale-base evidence object —
+one classification entry per file in the project, **3.95 MB across 13 records** on `bregman` — in the
+file `GET /api/projects` parses synchronously. `submit` already writes that object to
+`evidence/<id>.json`. `evidenceReference` now stores a `evidenceId` instead, and `hydrateOperation`
+reads the file back on every path that returns an operation.
+
+**The ordering constraint is the interesting part and the commit is explicit about it.** This could
+not be done before #69 landed: rollback used to `rm -rf` the whole `.source-lifecycle` tree, which
+deleted the evidence file the same refused request had just written — so **the inline copy was the
+only copy**, and referencing it would have lost it. Measured against that cutover on the live volume:
+of the evidence ids inline in the journal, **0 of 13 written before it have a file on disk, and 2 of 2
+written after it do.**
+
+So where the referent is missing the file is **written from the inline copy first**, which restores
+what rollback destroyed rather than discarding it. `hydrateOperation` returns the record without its
+evidence rather than throwing when the file is gone, because the caller is a replay answering a push.
+
+Addressed an actual problem. `b9593f59f`, `app-lockup`
+
+### #78 [survives] A line in your paper stopped reverting to its old wording under you
+
+**2026-08-18 02:27.** He said it, that day, and the commit quotes him: *"you just dont use a earlier
+build even if it ends later."* A line in his paper changed from what he had just asked for back to its
+previous wording, and **he spent half an hour arguing with an agent that had done nothing wrong** —
+the source was correct throughout and the render went backwards underneath him.
+
+`runBuild` serialises builds per project, so two never overlap, but the lock orders them by
+**invocation**, not by source: a build started from an older accepted revision can still be the last to
+reach the publish step. `_runBuildInner` in `server/lib/build-runner.mjs` now reads
+`readPublishedAcceptSeq(outDir)` from `build.stamp` and discards its own publish when
+`isSupersededByPublished`.
+
+**It could not heal itself, which is why it lasted.** Of the three publish points, the DVI publish was
+the only one with no ordering guard; the doc-version sentinel and the persistent build status both
+compare `acceptSeq` already. So the older build's DVI overwrote the newer one and wiped that target's
+SVG cache, and every later page request re-rendered older text — while the guarded sentinel kept the
+*newer* hash, so the viewer's reload observer saw nothing to correct.
+
+Two decisions worth reading in the diff: `acceptSeq` is the ordering key because `sourceRevision` is a
+content hash and cannot rank two revisions; and a missing or unparseable stamp reads as `null` rather
+than `0`, since `0` would rank older than every real build and silently discard the first one after a
+wipe. Equal still publishes, so a forced rebuild stays idempotent.
+
+**He asked for it** — his words, same day, quoted in the commit — and it addressed a real defect he had
+already paid half an hour for. `5296f6867`, `msgid-reference`
+
+### #79 [survives] A push stopped being able to delete prose the server held and your machine did not
+
+**2026-08-18 01:23.** The subject says *"reproduce, over the wire"*; the diff also **fixes it**. Two
+lines in `daemon/source-sync.mjs` change the base of a source push from `serverHeadRevision` — what
+the server said exists — to `materializedRevision`, what this machine actually wrote down.
+
+The mechanism, and every step of it is a component behaving as designed:
+
+1. The server holds text that exists only there.
+2. Materialization plans to write it down. He is editing that file, so the guard from `7c13e1052` /
+   `cf6e30cf0` **correctly** declines and leaves his file untouched.
+3. His checkout therefore never contains that text.
+4. The daemon pushes that file. A source-change carries **whole file contents**, and its base was the
+   hash of what the server said exists rather than of what this machine holds. The base matched, the
+   server accepted as-is, and the text was gone.
+
+**Three passages of his writing were deleted from the server that day by a push the server accepted** —
+`acceptSeq` up by one, no error on any surface. The commit's own line: *"the guard prevents local loss
+by creating server loss."*
+
+Basing on what we hold makes the base stale **by construction** after a declined materialization, so
+the server answers stale-base and the three-way merge that already exists runs and keeps both sides.
+Nothing new decides this — the honest number was already sitting beside the dishonest one.
+
+The other half of the commit is `server/lib/push-base-means-content.test.mjs` plus a harness extracted
+verbatim from an existing test: a spawned real `unified-server` child process, a real daemon-side
+`createSourceSync`, and the daemon's own composed source-change delivered **over the socket**. That is
+the wire, not the two ends — the commit says so in as many words, and ran the counterfactual.
+
+Addressed an actual problem. `a896569ec`, `edits-dont-reach-the-file`
+
+### #80 [survives] The written spec of how sync resolves a conflict stopped describing behaviour removed months earlier
+
+**2026-08-18 03:24.** No production code in this commit — `docs/source-authority-state-machine.md` and
+three test files.
+
+Two separate things were asserting the wrong contract:
+
+**The document said the daemon writes conflict markers into your checkout.** It stopped doing that in
+`cf6e30cf0`, because it was overwriting a file its owner was editing — the doc's own new line says it
+**replaced voice-dictated text four times in one session on 2026-08-17.** The live acceptance gate at
+the bottom of that document read *"the linked checkout must contain both sides as conflict markers"*;
+it now reads that the checkout must be **byte-identical to what its owner wrote**. The commit states
+the consequence plainly: *"No implementation could have passed it since `cf6e30cf0`, and nothing
+complained."*
+
+**And it records a gap rather than papering over it:** the merged text is on the server and **is not
+currently surfaced anywhere a person can see it.** That sentence is now in the document.
+
+**The three tests required the defect #79 fixed** — that after a stale-base rejection the daemon
+re-push against the authority revision the rejection named. A rejection teaches the server's head
+*hash*, not its content, so that base is a claim the checkout cannot honour. The commit is explicit
+that this is not a test rewritten until it went green: what those tests protect — two-machine
+contention clearing itself without a human — was re-established independently on the real wire
+*before* any of them was touched, and the diffs are one assertion apiece.
+
+Addressed an actual problem. `b9d4302ae`, `edits-dont-reach-the-file`
+
+### #81 [survives] A version of your paper became a git commit instead of a directory of snapshots
+
+**2026-08-18 03:45.** The lifecycle store kept a directory per revision holding a snapshot file and a
+parallel sha256 blob store. A revision is now a **commit in the project's own bare repository**: the
+tree is the manifest, a file is a blob, the commit sha is the revision id
+(`server/lib/source-git-store.mjs`, `server/lib/source-lifecycle.mjs`, 386 lines of it).
+
+**This closes a loop `#44` left open.** That entry covers the commit that built the git-backed
+revision store, whose own message says it is *"not wired to anything yet."* **It is wired now** —
+`server/lib/source-lifecycle.mjs` imports `createSourceGitStore`, verified on `main` — **and this is
+the change that wired it.**
+
+**The stated point is the history, not the storage:** the commits are the project's versions in
+accepted order, and that is what gets mirrored into the author's checkout — *"their work is versioned
+because accepting it IS committing it, not because something later remembered to."*
+
+Three things in the diff that are decisions rather than mechanics:
+
+- Advancing the head is a **compare-and-swap on `refs/tlda/source`**, so two overlapping accepts
+  cannot interleave and the loser fails loudly.
+- Identical content accepted twice is **two revisions**, because a commit carries when it happened and
+  what it followed. Bootstrap's agreement check therefore compares manifests rather than ids — the
+  commit says comparing ids would have held every bootstrap as a disagreement.
+- `replaceTree` builds a tree from the given files alone rather than over the parent's, for a caller
+  holding the complete manifest: a path that left the manifest is then absent **because it was not
+  named**, rather than absent because somebody remembered to list it as deleted. *"Forgetting is how a
+  file outlives its own removal."*
+
+Revisions accepted before this stay readable at their `sha256:` ids and no project needs a migration
+pass. The sharp edge the commit names itself: the two eras hash differently, so `revisionFileHash`
+answers in git's blob space for both — otherwise the one push crossing the cutover would classify
+every untouched file as changed.
+
+**Neither** — nobody is quoted asking for this and no defect is named in the message. It is a
+foundation the next four entries stand on, and #82 is where a user-visible loss gets fixed by it.
+`6001197b4`, `actual-versioning`
+
+### #82 [survives] Your prose gets committed to your own checkout when the server accepts it, not when the paper builds
+
+**2026-08-18 03:58.** The only caller of the mirror was **the tail of a successful build**. So a paper
+that did not build was a paper whose author's disk was never committed — the commit says that is how
+**three hours of somebody's prose came to exist only in a working directory.**
+
+The trigger moves to the accept. Same sender, same `mirror-shadow-ref`, same daemon receiver, same
+`preserveAuthorCommit` compare-and-swap onto their branch — reached from the event that actually means
+there is new work to preserve. The commit is explicit that nothing here is a second mirror.
+
+Two things about how it sends:
+
+- `refs/tlda/mirrored` is a **have**, so the bundle is `mirrored..source` rather than the project's
+  whole history. The whole history in one base64 RPC body is what **timed out at 53 s on 2026-08-17
+  and stopped mirroring `bregman`**. The ref advances only when a daemon took it, so a failed attempt
+  bundles from the same basis next time rather than assuming this one landed.
+- **Mirroring never rejects a push.** The revision is durable either way, and *"a sleeping machine is
+  not a reason to refuse somebody's writing."*
+
+The commit also collapses one hash formula into `shared/git-blob-id.mjs`, because manifests now name
+git blobs and the materializer, the watcher's drift check and the replica payload all have to agree —
+*"the formula had been written out five times by the end of this, and five copies disagree."* While a
+daemon is older than its server the comparison **fails closed**: the blob checks throw and
+materialization refuses, which is the safe direction.
+
+Addressed an actual problem. `67a109593`, `actual-versioning`
+
+### #83 [survives] The old build-time mirror is gone, and so is the per-project switch that existed to stop it damaging your history
+
+**2026-08-18 04:11.** With #82 driving mirroring from the accept, the copy in the build's tail is the
+old mechanism. 65 lines out of `finalizeBuildVersion`, the mirror phase recordings in
+`build-dispatch.mjs`, and the part of the push route that only made sense while the build owned it.
+The mirror phase now has one writer.
+
+**`mirrorPaused` goes with it, and this is the part worth reading.** That switch was a lever for
+turning sync off for one project. It existed because the build mirror committed the **shadow's**
+content, which lags the accepted source and does not converge — while a render was wedged it
+re-applied its stale copy on every build. On 2026-08-17 **four mirror commits took the same two
+changes out of `bregman`'s HEAD**, and disk was untouched, which is why nothing surfaced it: `git log`
+showed the work landed and `git show HEAD:file` showed it gone. The accept mirror commits the accepted
+revision, which **is** the head, so it cannot be stale by construction.
+
+**I checked the revert went all the way.** `mirrorPaused` appears twice on `main` — once in
+`docs/source-authority-state-machine.md` and once in a `build-runner.mjs` comment, both explaining its
+removal. No route, no project field write, no settings control. `git grep mirrorPaused main -- src
+server/routes` is empty.
+
+The surface travelled with the mechanism rather than being left behind: `lastMirrorSuccess`,
+`lastMirrorFailure` and the doc-version sentinel write are in `mirrorAcceptedRevision` now, so
+`SyncErrorPill` still learns about a failed checkpoint.
+
+Addressed an actual problem. `c16e8472a`, `actual-versioning`
+
+### #84 [survives] The app stopped telling you your paper failed to compile when it had compiled
+
+**2026-08-18 05:27.** `projectRevisionStatus` in `server/lib/source-lifecycle.mjs` counted `mirror`
+among the phases deciding a document's build status, so `mirror_failed` set `buildStatus: error` with
+`buildPhase: mirror` — **on a build whose log ended `Build complete in 20.8s` over 88 rendered pages,
+with a null error field.** The phase list is now `['build', 'version']`.
+
+The mirror stopped being a build phase when #82 moved it to the accept, and it fails for reasons that
+say nothing about the document: a laptop asleep, a staged conflict in a checkout, a machine that does
+not hold the project. A *pending* mirror had the same problem one notch quieter — it reported the
+document as still building, forever.
+
+The mirror's own state is still returned. It just does not get to answer *"did this document build."*
+
+Addressed an actual problem. `53718a35b`, `actual-versioning`
+
+### #85 [survives] Two pushes close together stopped producing a message saying you had staged something you had not
+
+**2026-08-18 05:43.** `mirrorAcceptedRevision` is kicked off per accepted push and never awaited, so
+two mirrors for one project ran concurrently and collided inside `preserveAuthorCommit` **on the
+author's real git index**. The later one committed and pointed the index at its own blobs; the earlier
+one then found an index matching neither the HEAD it captured nor its own shadow entry, and refused.
+`serializeProjectMirror` in `server/routes/projects.mjs` now chains them one at a time per project.
+
+**The refusal read as the author having staged something, and they had not.** By the time anyone
+looked the winner had finished and `git diff --cached` was empty — which is what made it invisible from
+outside. It produced `cannot preserve bregman@394f283: staged bregman-lower-bound.tex differs from
+shadow` on his live paper at 09:24:51Z.
+
+Reproduced with two concurrent `mirrorShadowRef` calls on one checkout: one of the two fails every
+run, and which guard catches it depends on interleaving. **The guards are correct and stay** — the
+commit's own line is that they must not be handed a race to adjudicate.
+
+Addressed an actual problem. `d89d20bb8`, `actual-versioning`
+
+### #86 [survives] Activity cards stopped showing you what was happening seven minutes ago
+
+**2026-08-18 06:10.** He said it that day, quoted at the top of the commit: *"why are activity cards
+fucking brokeb"*. **The cards were correct and painting in 6–22 ms. They were describing up to seven
+minutes ago.**
+
+`inflight` in `daemon/delivery-runtime.mjs` keeps a row from being sent twice in one flush pass. It
+was cleared by an ack, an error, a failed send, or a reconnect — **and by nothing else.** A message the
+server *received* and never answered stayed in it forever, was skipped on every pass, and kept its
+slot in the 100-row window `flushDurable` draws from. It is now a Map of id → send time, and a row
+held past `outboxInflightDeadlineSeconds` (default 120) releases its slot and is offered again, with a
+`log.warn` naming the wait.
+
+Measured on `mini:testing` at 09:59Z: **1,496 pending, oldest 09:36:54Z — a 22-minute-deep queue.**
+The seven oldest rows were `source-change`, ~325 KB each, attempts=3, last attempted 09:54:34 and
+never again — his `bregman` pushes, rejected with a conflict the daemon logged ten times. **387 of the
+rows behind them were the activity events he was watching.** `daemon_sent_at_ms` is stamped when the
+message is built, so the 65 s → 428 s client-side latency was queue residency, not network time.
+
+The commit is explicit about its own scope: this is a backstop, not a retry policy, and *"the cure for
+a rejection that never acks belongs on the server side, where the rejection is, and is not in this
+commit."*
+
+**He reported it** — his words, that morning — and it addressed a measured defect.
+`7390a7ba5`, `msgid-reference`
+
+### #87 [survives] An agent told it has no preamble now gets told the macros could not be read
+
+**2026-08-18 05:49.** An agent working in `bregman-lower-bound` was told *"you have no project
+preamble set"* while **56 macros sat in that project's artifact** and `configuration()` reported all
+of them. It made two redundant `configuration()` calls and filed a report. **Skip set his preamble
+twice for the same sentence.**
+
+The lint decided its wording from `Object.keys(macros).length`, and **every** upstream failure produced
+`{}` — a 2 s fetch timeout, a non-ok response, a thrown error, a project that resolved to nothing, and
+the route answering `200 {macros:{}}` for a missing project, a missing artifact and a parse failure
+alike. The commit counts nine ways to be empty, one of which meant what the sentence claimed.
+
+Two halves:
+
+- `checkChatRender` in `shared/chat-render-check.mjs` now defaults `macros` to **`null`**, not `{}`.
+  Null means *could not be determined*; `{}` means *measured, and empty*. When it is null the message
+  says the preamble could not be read and that the math may render correctly for him anyway, instead of
+  telling an agent to set something it already has. The default matters on its own: a caller that
+  passes nothing has measured nothing, which also corrects `daemon/local-artifacts.mjs`, which never
+  asked the server anything and was still reporting a preamble unset.
+- `GET /:name/macros` in `server/routes/projects.mjs` now answers **404** for no such project, **404**
+  for an artifact that does not exist because the project has never been built, and **500** for one it
+  cannot parse. An empty body is only ever a document that really has no macros.
+
+The agent's own words for what it wanted, quoted in the commit: *"a correct instrument would have said
+'macros didn't load' and I'd have shrugged and used plain LaTeX immediately."*
+
+Addressed an actual problem. `9c5b74942`, `msgid-reference`
