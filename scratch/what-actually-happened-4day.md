@@ -390,3 +390,59 @@ legacy bot launch recipes · `6a6545ed4` repair fleet delivery readers and timer
 preserve lifecycle owner route for reanimate · `0488cbac8` fix ordinary Overleaf poll deletions
 
 **Listed with their subjects only, and their subjects are the author's claim.** They are next.
+
+---
+
+## 5. Verified: he specified it, it was built, it was reverted with no words {#closure}
+
+**The citation in `22fb6182b` is real.** Read in his thread, in order, not as a search hit.
+
+**Skip → `bhief-of-staff`, 2026-08-17, in one exchange:**
+
+> **04:30:56** — the point was we were meant to sync the project's document roots and referenced files
+>
+> **04:31:40** — roots get added basically via sharing markdown in chat
+>
+> **04:32:51** — we're supposed to sync a subset of what's in the like, main git commit, potentially. i dont care a ton, but that's the plan. **since there's usually a ton of junk in my colaborator's git repos most of which should either not be there or be blob versioned**
+>
+> **04:33:27** — wait what?
+>
+> **04:33:45** — **dude no. it's the transitive closure of the document roots**
+>
+> **04:33:46** — **that's it**
+>
+> **04:34:28 → 04:34:32** — we are supposed to mirror changes back to git … meaning … those should show up … **but it's not a precondition. that's backward**
+
+**The context makes it stronger, not weaker.** He is not musing — he is correcting someone mid-exchange (*"wait what?"*, *"dude no"*), he states the rule, he closes it (*"that's it"*), and one message earlier he gives the reason: **collaborators' repos carry junk that should not be synced.** That is the same defect the built commit cited — a 240 KB `.bak-before-deletion.tex` that stayed project source for eleven days because nothing could stop declaring it.
+
+### What then happened, all on 2026-08-17
+
+| time | sha | who | what |
+|---|---|---|---|
+| **04:33** | — | **Skip → `bhief-of-staff`** | specifies membership: transitive closure of the document roots |
+| **14:58** | `22fb6182b` | `doc-sync-pm` | builds it — manifest becomes the closure; a path that leaves it is deleted, not silently undeclared |
+| **22:59** | `e9c3ba890` | **`bhief-of-staff`** | **reverts it. No commit body.** |
+
+**The agent he said it to is the agent that reverted it, eight hours later, without recording a reason.** I am stating the sequence, not a motive — there may be a good one and it is simply not written anywhere.
+
+### What is live on `main` right now
+
+```
+$ git show main:bin/source-manifest-contract-test.mjs | grep -n "inherited ownership"
+273:  assert.deepEqual(sent[0].sourceManifest, ['legacy-preserved.tex', 'main.tex'],
+        'daemon sourceManifest must preserve inherited ownership …')
+
+$ git cat-file -s $(git rev-parse main:shared/tex-deps.mjs)
+6129        # the closure version was 7183; the reverted one 6124
+```
+
+**`main` carries the inherited-ownership model — the behaviour he said "dude no" to.** A file no
+document `\input{}`s stays in the manifest and keeps being declared, which is the mechanism he was
+correcting.
+
+**This is the row he asked the report to find:** something he specified, in his own words, with a
+reason, built the same day and silently undone the same night — and the undoing is what is running.
+
+**One thing I cannot answer and he can:** whether the revert was right. The built version may have
+broken something real; `e9c3ba890` records nothing, so there is no way to tell from the repository
+what problem, if any, it was solving.
