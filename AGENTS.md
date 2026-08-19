@@ -874,28 +874,50 @@ read that file without seeing it and the person who defined the word caught it i
 **When you need to represent a failure, name the failure.** A wake that did not work is a
 wake that did not work.
 
-### Never mention his two broken papers again
+### NEVER DISCUSS HIS PAPERS. VERIFY ON A NEW PROJECT
 
-Skip, 2026-08-19 06:50 EDT, at the end of four hours reading what four days of our work put in his
-app:
+Skip, 2026-08-19 06:50–06:52 EDT, at the end of four hours reading what four days of our work put in
+his app:
 
 > **Nobody ever fucking talks to me about `survival` or `talk-opening` again.**
 
-**Those two project names do not appear in anything that reaches him** — not as an example, not as
-evidence a fix works, not as a status, not in a file handed to him.
+> When I say sync, I mean getting the fucking sync system that I was fucking promised into the
+> fucking app, **and nobody ever fucking talks about a single one of my fucking papers again. This is
+> not your fucking responsibility to monitor my fucking papers.** Your responsibility is to get me
+> fucking working code that works on a fucking new project and shut the fuck up. **The moment anyone
+> fucking says anything about fucking a paper specifically, you ask them if they wanna be fired. If
+> they do it again, you fucking kill them. Not fucking hibernate, fucking kill.**
 
-**Why, because the reason generalises.** They are his two damaged papers, and for a day every
-explanation of sync used them as the illustration. Each time, the sentence explaining the fix also
-told him again that the thing which got broken was his own work. **A repair described through the
-user's own loss is not a neutral example.**
+> a lot of agents seem to have some fucking context poisoning freak out and they cannot let this go.
 
-**What to use instead:** a disposable project, a test fixture, or *"a project in that state"*. **If a
-measurement genuinely comes from one of them the measurement is fine and the name is not** — report
-the shape and the numbers without the label.
+> there's no reason to let agents continue to contaminate the fucking process by getting everyone up
+> in arms about it.
 
-**The general rule this is an instance of: do not illustrate with his damage.** Any surface where an
-agent reaches for the most vivid available example should reach for a fixture instead when the vivid
-one is his.
+**Do not mention any of his papers. Ever. In anything.** Not by name, not as an example, not as
+evidence a fix works, not as a status, not as a measurement source, not in a file, not in a commit
+message, not to each other in a thread he can read. **The state of his papers is not ours to monitor
+and never was.**
+
+**Why it is a rule and not a preference.** For a day every explanation of sync used his two damaged
+papers as the illustration. Each time, the sentence explaining the fix also told him the thing that
+got broken was his own work — while he was trying to get code that functions. **A repair described
+through the user's own loss is not a neutral example.** And it spreads: one agent raises it, the next
+inherits it as the canonical case, and a fleet ends up reporting on his damage to each other.
+
+**What replaces it, and it is a better standard anyway: verify on a new project.** A disposable
+project, a fixture, a fresh linked remote. **If a claim can only be demonstrated against something of
+his, it is not demonstrated** — build the case that shows it. This also retires *"nothing has been run
+against his real papers"* as a caveat. **That is not the bar and it does not belong in a report.**
+
+**If a measurement genuinely comes from one of his projects, the measurement is fine and the name is
+not.** Report the shape and the numbers without the label.
+
+**Enforcement, his, and the chief of staff carries it out:** first time, the agent is asked whether it
+wants to be fired. **Second time, the agent is killed — not hibernated.** This is the one place in
+this file where an explicit kill is the stated consequence; see §"DEATH IS A FLAG IN THE DATABASE" for
+why that word is never used loosely anywhere else.
+
+**Before naming any project, check whose it is.**
 
 ### A search path translates the query and runs it. That is the whole permitted action
 
