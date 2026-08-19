@@ -33,7 +33,7 @@ handler. That marker will do work in the remaining 110, where those live.
 
 ## Your documents reaching the server
 
-### Linking a project now either works or tells you it failed
+### #1. Linking a project now either works or tells you it failed
 
 **2026-08-15 02:16.** The daemon sends `{ type: 'source-bindings-set', source_bindings: … }` when you
 link a project, and the server records them and replies `{ ok: true }`. If that reply does not
@@ -47,13 +47,13 @@ Before, the binding registered on the daemon side and waited for a reconnect to 
 a project could be linked on one side and unknown on the other. `bin/fleet-daemon.mjs`,
 `server/unified-server.mjs`. No reason recorded. `2f6d4b90b`, `sync-control-plane-build`
 
-### When an agent edits your paper, the record now says which instructions it was running
+### #2. When an agent edits your paper, the record now says which instructions it was running
 
 **2026-08-15 17:17.** New `configuredAgentPreambleRef(agent)` reads `agent.metadata.chatPreamble` and
 threads a `preambleRef` — document and version — through source edit activity. Nothing was carried
 there before. No reason recorded. `594688d9c`, `manual-preamble-wire`
 
-### An Overleaf edit now reaches the copy on your machine  *(superseded by the sync redesign — skip)*
+### #3. An Overleaf edit now reaches the copy on your machine  *(superseded by the sync redesign — skip)*
 
 **2026-08-15 21:20.** Replica targets are now retained across an external pull, so the linked
 checkout gets a **pending** source-update command. Before, an external pull told nobody — the test
@@ -63,7 +63,7 @@ covering it is called `a-remote-pull-tells-nobody-test.mjs`. Adds `setSourceBind
 
 **Why it is marked skip:** you retired this one yourself at 03:20 — *"irrelevant, given redesign — since overleaf is just a daemon."* In the new design every participant receives a revision through one path, so there is no Overleaf-shaped case left to tell anyone about.
 
-### Files your paper does not reference are synced as part of it again  *(superseded by the sync redesign — skip)*
+### #4. Files your paper does not reference are synced as part of it again  *(superseded by the sync redesign — skip)*
 
 **2026-08-17 14:58, reverted 22:59 the same night. The reverted version is what runs.**
 
@@ -104,7 +104,7 @@ all, so neither the change nor its revert has anything left to decide.
 
 ## Overleaf
 
-### A file deleted in Overleaf now disappears from your project on any check, not just the first  *(superseded by the sync redesign — skip)*
+### #5. A file deleted in Overleaf now disappears from your project on any check, not just the first  *(superseded by the sync redesign — skip)*
 
 **2026-08-15 01:44.** `server/lib/overleaf-sync.mjs` replaces `missingRemoteSourcePaths(…)` with
 `completeRemoteDeletedPaths(deletedPaths, previousManifest, remoteManifest)`, which unions the
@@ -120,7 +120,7 @@ absent upstream."* No reason recorded. `0488cbac8`, `sync-control-plane-build`
 
 ## Agents: waking, dying, and being found
 
-### Deleting an agent now also removes how the fleet reaches it, and waking one asks that first
+### #6. Deleting an agent now also removes how the fleet reaches it, and waking one asks that first
 
 **2026-08-15 01:48.** Three changes in one commit.
 
@@ -141,7 +141,7 @@ transcript. The paste-marker check became the only authority for whether deliver
 
 No reason recorded. `4979c5108`, `lifecycle-reanimate-owner`
 
-### An agent that fails to wake is now always marked dead
+### #7. An agent that fails to wake is now always marked dead
 
 **2026-08-15 03:24.** Before, reanimate marked an agent dead on wake failure **only if it had no
 daemon route** — holding a route kept it out of the dead state:
@@ -154,7 +154,7 @@ if (!currentRoute) { await fleetStore.markDead(before.id); … }
 Now `markDead`, `markAgentNotAlive` and `broadcastState` run unconditionally.
 `server/unified-server.mjs`. No reason recorded. `37bf5ad3b`, `lifecycle-reanimate-owner`
 
-### Waking an agent no longer falls back to its machine name, so some can no longer be woken
+### #8. Waking an agent no longer falls back to its machine name, so some can no longer be woken
 
 **2026-08-15 04:28**, six hours after the lookup above was added. The expression became:
 
@@ -166,7 +166,7 @@ Still current at `server/unified-server.mjs:1118`. An agent with no owner route 
 `daemon_key`, or a `machine_id` and `env_name`, was reanimatable through those and is not now.
 No reason recorded. `4c2b7fd60`, `lifecycle-reanimate-owner`
 
-### A machine can now report which of its agents are gone, so they can be cleared out
+### #9. A machine can now report which of its agents are gone, so they can be cleared out
 
 **2026-08-15 18:18.** The daemon protocol gains `agent-liveness-snapshot`, carrying
 `running_agent_ids`, `absent_agent_ids`, `snapshot_complete`, `daemon_boot_id`, `report_seq` and
@@ -178,7 +178,7 @@ retired. Adds 16 lines to `server/lib/fleet-store.mjs` and a new method to the R
 
 ## Message delivery
 
-### When an agent is woken because a notification failed, the log now says so
+### #10. When an agent is woken because a notification failed, the log now says so
 
 **2026-08-15 01:50.** New `observeNotificationFailure` hook: `daemon/wake-core.mjs` calls it when a
 wake carries `params.notification_failure`, and `bin/fleet-daemon.mjs` supplies one that logs
@@ -189,7 +189,7 @@ wake fallback for <agent> after notification failure: channel=… reason=… dea
 
 Before, that path produced no record at all. No reason recorded. `6a6545ed4`, `fleet-delivery-owner`
 
-### Messages you type in a terminal are still recognised as coming from one
+### #11. Messages you type in a terminal are still recognised as coming from one
 
 **2026-08-15 02:26.** One production line, in `mcp-server/fleet-tools.mjs`:
 
@@ -203,7 +203,7 @@ check would have kept compiling, kept running, and silently stopped matching any
 the commit is tests, including a two-writer interleave over the daemon wire. No reason recorded.
 `c2cc1564f`, `classroom-demo-student`
 
-### A message that fails for a temporary reason now retries forever
+### #12. A message that fails for a temporary reason now retries forever
 
 **2026-08-15 04:45.** `daemon/delivery-runtime.mjs`, `handleError()`. Before, every failure went
 through `outbox.markError(id, err, { deadLetterEligible: permanent })`, and `daemon/outbox.mjs:118`
@@ -222,7 +222,7 @@ is marked ineligible, so the attempt cap never ends it.** Still current at
 
 ## Bots
 
-### A bot's start-up settings became fixable, but not while it was running
+### #13. A bot's start-up settings became fixable, but not while it was running
 
 **2026-08-15 01:52.** `cli/tlda.mjs` gains `repairExistingBot` / `repair_existing_bot` (+46 lines),
 mapped to `replace_launch_recipe` in `daemon/mint-core.mjs`. With it set, the recipe is written
@@ -235,7 +235,7 @@ mint <id> bot recipe repair refused: existing harness process is still live
 
 No reason recorded. `298ff6617`, `fleet-ops-manager`
 
-### Two and a half hours later, bot start-up settings stopped being fixable again
+### #14. Two and a half hours later, bot start-up settings stopped being fixable again
 
 **2026-08-15 04:28.** The parameter, the `updateLaunchRecipe` branch and the live-process refusal all
 go. The mint always calls `store.setFact(id, 'launch_recipe', …)` and **always reuses a live existing
@@ -246,7 +246,7 @@ half hours of it. No reason recorded. `0b01a218e`, `fleet-ops-manager`
 
 ## What the app shows about a document being edited
 
-### The record of who edited what stopped being re-read from the start every time
+### #15. The record of who edited what stopped being re-read from the start every time
 
 **2026-08-17 16:05.** `server/lib/edit-events.mjs` gained tailing from a saved offset instead of a
 full read on every call. The server's own lag profiler had measured that read at
@@ -259,7 +259,7 @@ full read on every call. The server's own lag profiler had measured that read at
 That measurement is quoted from the commit — I did not re-measure it, and the code it measured no
 longer exists. `0fffd2e14`, `bhief-of-staff`
 
-### The “who is editing this” line stopped reading the whole history once a second
+### #16. The “who is editing this” line stopped reading the whole history once a second
 
 **2026-08-17 16:43.** `/:name/source-activity` had answered with
 `readEditEvents(name, { limit: Infinity })` — a full synchronous read and `JSON.parse` of an
@@ -267,7 +267,7 @@ append-only log, on the main thread, **once per second per open source file**, t
 text. It was replaced by `lastSourceFileChange()`: one row via `ORDER BY id DESC LIMIT 1` over a new
 partial index. `1cda18c10`, `bhief-of-staff`
 
-### The duplicate copy of every edit was deleted
+### #17. The duplicate copy of every edit was deleted
 
 **2026-08-17 16:55.** The daemon already tailed each session JSONL and the server stored every
 activity with `fleetStore.share(activity)`. Two lines later, the same activity was written back out
@@ -275,14 +275,14 @@ to **another JSONL**, storing `fleet_activity_event_id` — the primary key of t
 duplicating — beside the duplicate. `server/lib/edit-events.mjs` and
 `server/lib/edit-activity-projector.mjs` are deleted, and neither is on `main`. `4fc9005f0`, `bhief-of-staff`
 
-### A check now catches anyone building that duplicate again
+### #18. A check now catches anyone building that duplicate again
 
 **2026-08-17 17:14.** `bin/no-second-ingester-test.mjs`, present on `main` and wired into
 `npm run lint`. A second guard added in the same commit, `bin/sync-io-guard.mjs`, was deleted 25
 minutes later as blind: it patched `fs` on the namespace object, which an ESM named import never
 sees. `4117363f0`, `bhief-of-staff`
 
-### The count of calls that freeze the server gained one — and deploying never checks it
+### #19. The count of calls that freeze the server gained one — and deploying never checks it
 
 **2026-08-17 17:22.** `bin/sync-on-event-loop-guard.mjs` now budgets
 `server/lib/source-room-daemon.mjs: 1`, for a `spawnSync` added on 2026-08-12. The budget on `main`
@@ -292,13 +292,13 @@ totals nineteen synchronous calls across six server files.
 box — runs only `npm run build`.** `.github/workflows/release.yml` runs both. So the check exists,
 is correct, and nothing on the path that ships invokes it. `65ffe50c4`, `bhief-of-staff`
 
-### The “who is editing this” line stopped asking the server at all
+### #20. The “who is editing this” line stopped asking the server at all
 
 **2026-08-17 22:13.** `BuildProgressPill` derives it from delivered events
 (`src/pills/source-activity-from-events.ts`) instead of polling. No client calls
 `/:name/source-activity` on `main`, and the route is gone. `879173af6`, `bhief-of-staff`
 
-### Left behind: a lookup nobody uses, still costing every save
+### #21. Left behind: a lookup nobody uses, still costing every save
 
 `lastSourceFileChange()` still exists at `server/lib/fleet-store.mjs:5256`, with an SQL comment at
 `:487` saying the index serves it — and **nothing calls it.** It is not in the
@@ -309,7 +309,7 @@ is still maintained on every write for a query nobody runs.
 
 ## Chat
 
-### An image in chat no longer breaks when the app does not expand it, and old messages still work
+### #22. An image in chat no longer breaks when the app does not expand it, and old messages still work
 
 **2026-08-15 03:40.** An image attachment in a chat message used to be written into the text as
 `![alt]({{att:N}})`. It is now written as `![alt](image#N)` — `shared/message-processing.mjs`,
