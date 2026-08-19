@@ -709,3 +709,441 @@ remote has, not the unioned authority."*
 ruling out the tighter alternative: `balancing-act` has 33 git-tracked files against 107 untracked,
 `eiv-paper` 7 against 22 — so a git-tracked-only manifest would have dropped most of both projects.
 `a9074bc8e`, `claude-bregman-repair`
+
+*Written by `agent-xkrt`, merged in allocation order.*
+
+### #63 [survives] A stalled copy of your paper to one machine stops being re-sent forever
+
+**2026-08-17 20:16.** When the server accepts a push it records a *replica* per linked machine,
+carrying the command — which is base64 of every changed file. If a daemon never answers, that replica
+stayed `pending` and kept its payload, and the fan-out re-sent it on every accepted revision.
+`expireStalePendingReplicas` in `server/lib/source-lifecycle.mjs` now marks such a replica `expired`
+and drops the command, keeping its binding, its daemon key, and a result saying to re-materialise from
+the source revision. Six hours by default, `TLDA_PENDING_REPLICA_EXPIRY_HOURS`.
+
+Measured in the commit, on the live volume: `replica.command` was **108,491,928 of the 130,251,627
+bytes** of every lifecycle journal on the box, and one replica accepted at 06:55:31Z and still pending
+seventeen hours later held **54,374,893** of that — 42% of the total. It was re-read by every
+`GET /api/projects` and re-sent on every fan-out.
+
+The commit says plainly that the first version scoped the sweep to the revision being written, which
+made it almost a no-op, since a stuck replica is by definition on an older revision.
+
+Addressed an actual problem. `d0c2aac49`, `bhief-of-staff`
+
+### #64 [survives] A 621 MB table that had never once been deleted from gets swept
+
+**2026-08-17 20:25.** `daemon_outbox_processed` is the at-most-once ledger — a daemon redelivers an
+envelope it did not see acked, and this is how the server recognises one it already handled. The
+commit reports the table had **a CREATE, a SELECT and an INSERT, and no DELETE anywhere in the tree**,
+and had reached **6,376,523 rows and 621 MB**, spanning 2026-07-10 onward, inside a 9.6 GB database.
+
+`_pruneDaemonOutboxLedger` in `server/lib/fleet-store.mjs` now deletes rows older than seven days
+(`TLDA_DAEMON_OUTBOX_LEDGER_RETENTION_DAYS`). The sweep is rate-limited to once an hour rather than
+run per envelope, because it is on the store's single worker thread — the same thread a 76-second scan
+wedged earlier the same night.
+
+**The ledger is pruned, not removed**, and the commit says why: a ledger that forgets too eagerly
+processes redelivered work twice.
+
+Addressed an actual problem. `b25dc9bf8`, `bhief-of-staff`
+
+### #65 [survives] The sweep in #63 actually reclaimed the 54 MB it was written for
+
+**2026-08-17 20:47.** #63 aged a replica from its own `updatedAt`. Run dry against the live volume it
+reported *"pending expired: 0"* and reclaimed nothing from the one replica that mattered — because the
+fan-out re-sends a pending replica on every accepted revision and each attempt refreshes `updatedAt`.
+**A replica that has never once succeeded therefore looked permanently fresh, and the expiry could
+never fire on exactly the replicas it exists for.** The clock is now the revision's `acceptedAt`.
+
+This is 31 minutes after #63 and it is the entry to read if you want to know why this report's numbers
+are worth anything: *"the fixture passed with the wrong clock. What caught it was a dry run against
+real data, which is the only reason this is not shipped and silently doing nothing."*
+
+Addressed an actual problem — the defect being its own predecessor. `f8719ca7e`, `bhief-of-staff`
+
+### #66 [survives] Seeking in a recorded lecture stopped freezing the app for everyone else
+
+**2026-08-17 21:08.** Both audio routes in `server/routes/projects.mjs` did `readFileSync(audioPath)`
+then `.send(buf)` with `Accept-Ranges: none`, against a 500 MB upload limit — a synchronous read of an
+entire lecture on the event loop, so one student opening one recording blocked every other request,
+every socket message and every daemon RPC for the length of that read. The new `sendRecordingAudio`
+uses `res.sendFile` with `acceptRanges: true`, so it streams, and seeking fetches the bytes around the
+seek instead of the whole file.
+
+Two smaller things carried in it: a corrupt metadata file no longer makes the audio unplayable (the
+mime lookup falls back rather than throwing), and the error callback carries `sendFile`'s own status —
+without which a player asking for a range past the end of the file, which is ordinary during seeking,
+got a 500.
+
+The commit records that its first test drove a **replica** of the handler, passed six for six, and
+proved nothing about the route; importing the real function immediately failed the 416 case.
+
+Addressed an actual problem. `1946a553b`, `bhief-of-staff`
+
+### #67 [survives] A lecture whose metadata is broken shows up as broken instead of vanishing
+
+**2026-08-17 21:09.** Both recording listings wrapped their per-file read in `catch { return null }`,
+so a recording whose metadata would not parse was dropped and the endpoint answered
+`200 {"recordings":[]}` whether there were none or one was corrupt. Unreadable entries now log
+server-side and appear in the listing as `{ id, unreadable: true, error }`, with the id taken from the
+filename.
+
+The commit's own account of why this class matters: *"nothing is slow, so the lag profiler never sees
+it, and nothing throws outward, so no guard does either. The only thing that finds it is a person
+noticing their lecture is gone"* — and since recordings are for a class, that person is a student.
+
+Addressed an actual problem, found by review while probing the audio path for something else.
+`f92dfdef7`, `bhief-of-staff`
+
+### #68 [survives] A file you deleted eleven days ago stopped blocking every edit you made
+
+**2026-08-17 23:44.** The daemon now compares what the server says it holds against what is actually
+on your disk — at bind and at every resync — and sends a deletion for anything missing.
+`queueServerHeldButMissing` in `daemon/source-sync.mjs` walks `state.authorityManifest`, and any path
+with no file behind it goes into `state.pending`, which the existing flush turns into `deletedFiles`.
+A second hunk removes those paths from `authorityManifest` before the manifest is built, because a
+path declared and deleted in the same push is refused outright.
+
+Before this, nothing could notice. The watcher only reports paths it is watching, so a file deleted
+while the daemon was down — or a dotfile, outside the watch set — was never reported, and its entry
+sat in the server's manifest forever.
+
+**The commit states the cost and it is the largest single number in this report:**
+`.bak-before-deletion.tex` did this to `bregman` from **2026-08-07**, and every source push was
+refused with `sourceManifest contains nonexistent authored file` for **eleven days** — still refusing
+at 04:43 that morning. That is a claim about the log, not something I re-measured.
+
+Addressed an actual problem. `c504ae687`, `bhief-of-staff`
+
+### #69 [survives] Saving a paragraph stopped waiting on a 14 GB copy of your paper's history
+
+**2026-08-18 01:12.** A push snapshots the project before the server judges it. That snapshot used to
+be `cp -r` of the whole `.source-lifecycle` directory — the entire revision history, every revision
+carrying its files' content. `snapshotLifecycleMutableState` in `server/lib/project-store.mjs` now
+copies exactly two files, `authority.json` and `operations.json` (`LIFECYCLE_MUTABLE_FILES`),
+on the ground that `revisions/`, `blobs/` and `evidence/` are content-addressed and append-only, so
+nothing damages them and copying them protects nothing.
+
+**The second half is the one that matters more.** Rollback used to `rm -rf` the live
+`.source-lifecycle` and copy the snapshot back over it. Narrowing the snapshot alone would therefore
+have *deleted the project's revision history* on the next stale-base push.
+`restoreLifecycleMutableState` puts the two files back one at a time through a rename and never
+unlinks the tree.
+
+Measured, per the commit: on `bregman` the copy was **14 GB against a 33 MB source tree**, taken
+before the server had decided anything and again in reverse on rollback — and the daemon allows one
+in-flight source request per project, so the author's next edit queued behind it. Rejection latencies
+on 08-17: **14m 26s, 21m 10s, 53m 47s.** It got worse the more the paper was written, because every
+accepted push appends another revision to copy.
+
+Addressed an actual problem. `9b5dcaafe`, `sync-manifest-reconcile`
+
+### #70 [survives] A push the server never answers stops swallowing everything you type after it
+
+**2026-08-18 01:02.** An in-flight source push had no deadline. One reply that never matched pinned
+its project in `pendingProjects` for the life of the daemon process, and every later edit merged into
+the queued payload and was never sent. `expireStalePending` in `daemon/source-sync.mjs` now releases a
+project whose request has gone unanswered past `sourceChangeSettleDeadlineSeconds` and **hands back
+the payload that queued behind it** so those edits go out.
+
+Expiry is loud on purpose: `log.error` plus a `severity: 'critical'` `daemon-warning` that lights the
+SyncErrorPill, because the give-up path beside it had dead-lettered three of his edits silently.
+
+Two other things in the same commit, both about being able to see this at all:
+
+- A `source-change-result` whose `requestId` is not one we hold used to be dropped in silence. It now
+  logs a warning. The comment notes both server replay paths answer with the *stored* operation's
+  requestId, so a mismatch is a real shape.
+- The conflict message stopped telling you to *"resolve the markers"*. Nothing writes conflict markers
+  any more, so that sentence sent you looking for text that is not in your file. It now says your copy
+  was not modified and the server's version is on the server.
+
+**The default deadline is 5400 s and the reasoning is worth reading in `shared/config.mjs`:** the
+server is very late rather than silent — every rejected `bregman` operation eventually did get its
+terminal result, up to 53m 47s later — so a short deadline would expire requests that were going to be
+answered and put two concurrent pushes in flight against a server already struggling with one.
+
+`createSourceSync` now **throws** if it is constructed without a positive deadline, so this cannot
+silently default to nothing.
+
+Addressed an actual problem: the commit measures the wedge holding `bregman` from 03:15 to 04:48 UTC
+that morning, and a restart re-arming it within three minutes from the durable outbox.
+`c9bfa258e`, `edits-dont-reach-the-file`
+
+### #71 [survives] The app stopped storing a second copy of every file you ever pushed
+
+**2026-08-18 00:23.** `GET /api/projects` reads every project's `operations.json` in full,
+synchronously, on the event loop. `withoutFileContent` in `server/lib/source-lifecycle.mjs` strips
+`content` and `encoding` from each stored effect's file entries — the bytes are already in `blobs/` —
+and `descriptor` is no longer stored at all: it is hashed into `payloadFingerprint`, and the commit
+reports a grep across server, shared, cli, daemon and mcp-server finding no reader.
+
+Numbers from the commit, same 20 pushes of a 376 KB file through the real store: journal
+**10,073,035 B → 26,164 B**, `JSON.parse` per call **52.16 ms → 1.55 ms**, `listRevisionLifecycles`
+**139.76 ms → 1.16 ms**.
+
+Addressed an actual problem. `ee508ca17`, `app-lockup`
+
+### #72 [survives] Loading the app stopped reading the entire history of all 758 saved projects
+
+**2026-08-18 01:00.** `readShadowIndexInfo` in `server/lib/shadow-changelog.mjs` wanted two facts —
+how many versions a project has and which is oldest — and read the whole `git log` with subjects to
+get them, discarding everything but the length and the first entry. Reading a subject means reading
+the commit object, so it cost one object read per commit per project, on every app load, across 758
+shadow repos. It now counts with `rev-list HEAD` and reads only the two oldest commits, since only
+they can be the answer.
+
+The comment records a trap worth keeping: `git log --reverse -n 2` applies the limit *before* the
+reverse and returns the two **newest**, which is why the oldest pair comes off `rev-list`.
+
+Measured in the commit: `balancing-act` 951 commits, **986.8 ms → 28.8 ms**; the full request
+**38,289 ms → 7,501 ms** cold. It also reports the warm-cache case getting *worse* — 2,587 ms → 5,241 ms
+— and does not hide it.
+
+Addressed an actual problem. `006036217`, `app-lockup`
+
+### #73 [survives] The journals that had already grown huge got shrunk too, not only new ones
+
+**2026-08-18 01:07.** Same author, an hour after #71, correcting his own report of it: *"0a1f70e6d
+stopped WRITING inline file bytes and the unread descriptor. It did not remove the ones already
+stored, and I reported it as though it had."*
+
+Every caller reads the whole journal, mutates one key and writes the object back, so a record written
+before that change carried its bytes forward verbatim on every subsequent write, forever.
+`journalStorageShape` now applies the shape to **every** record inside `writeOperationJournal`, so the
+first push after this landed rewrote the file lean.
+
+Measured in the commit: a journal built to 15 pushes on `main` — 7,554,935 B — handed one more push by
+this code became **21,072 B**. Without it `bregman`'s 12.2 MB across 41 records would never have been
+rewritten and `GET /api/projects` would have gone on parsing 13.3 MB, which is what #71 was for.
+
+Addressed an actual problem. `218d50751`, `app-lockup`
+
+### #74 [survives] A refused push now says which way your file list and the server's disagreed
+
+**2026-08-18 01:13.** `processProjectPushSerialized` in `server/routes/projects.mjs` refused a push
+with *"Proposed snapshot does not match sourceManifest"* and nothing else. The two directions are
+opposite bugs: a path the manifest declares and the snapshot lacks is a file the daemon never sent; a
+path the snapshot holds and the manifest omits is one it should have deleted. The error now carries
+both counts and names up to eight paths on each side.
+
+Behaviour is unchanged — same condition, same 409. This is only the message.
+
+Addressed an actual problem: the commit quotes three log lines repeating unchanged four times in two
+and a half hours while none of his edits reached the paper, and says telling the two apart meant
+reading the live volume by hand every time the sets moved.
+
+`9b5bed9f1`, `bhief-of-staff`
+
+### #75 [survives] Reading a conversation stopped taking 39 seconds and returning the oldest messages
+
+**2026-08-18 01:56.** `_queryAgentEventsForSearch` in `server/lib/fleet-store.mjs` found received
+events with `events.id IN (SELECT event_id FROM recipients WHERE agent_id = ?)`. Nothing bounded that
+subquery, so SQLite materialised **every id the agent had ever received — 110,759 for `fleet:skip`** —
+probed `events` by rowid once per id across a 2.7 GB table, temp-b-tree sorted it, and only then
+applied the LIMIT. All of that is paid before the limit, so the cost did not depend on the answer:
+**one measured call took 39,450 ms to return 0 rows.** It runs on the store worker, which is what took
+chat, inbox and search away while the app kept serving.
+
+It now joins `recipients` and orders on that table's columns, so SQLite walks
+`idx_recipients_agent_ts` in the order already wanted and stops at LIMIT. Measured on the live 9.5 GB
+database for `fleet:skip`: **34 ms cold, 4 ms warm.**
+
+**A second, separate behaviour change rides in the same commit and is worth its own line:** the
+uncursored default ordered `timestamp ASC`, so the LIMIT took the *oldest* page of a busy agent's
+entire traffic, and `searchAll` narrows to the counterparty in JS afterwards and cannot recover rows
+the SQL never fetched. That is why reading a thread returned a handful of ancient messages instead of
+recent ones. It now reads newest-first.
+
+Addressed an actual problem. `ec83ccdaa`, `fleet-db-blocking`
+
+### #76 [survives] An edit you made just before the daemon restarted gets sent
+
+**2026-08-18 01:50.** `detectUnpushedLocalEdits` in `daemon/source-sync.mjs` runs once per watcher
+start and compares the **bytes** of every file against the revision this checkout last materialised,
+from the on-disk materialization journal. Anything that differs goes through the ordinary
+`onFileChange` path.
+
+**Nothing that normally notices an edit could notice this one.** chokidar was not running when the
+edit happened, so there is no watcher event; and `startSourceWatcher` seeds `pathFingerprints` from
+*current* disk, so the reconciler has no earlier fingerprint to differ against and never fires either.
+The restart both caused the loss and was the only thing that could clear it. Fingerprints are a
+within-process signal and cannot survive a restart; the materialization journal is on disk and does.
+
+The check re-arms on **every** watcher start — process restart, chokidar error retry, resync
+(`state._checkedForUnpushedEdits = false`) — because reseeding the fingerprints is precisely what
+causes the blindness.
+
+Measured on his paper: he rewrote a passage at 05:36:41Z, the daemon restarted at 05:38:14Z, and at
+05:44 the server was still 165 bytes behind across three samples — **flat, not lagging.** Nobody was
+going to send it; a person pushed it by hand from his checkout.
+
+Addressed an actual problem, and the commit ran the counterfactual rather than reasoning about it:
+without the check the test sends nothing at all, which is the reported loss exactly.
+`0ce9b6722`, `edits-dont-reach-the-file`
+
+### #77 [survives] The refusal evidence stopped being stored twice, without losing the copy that existed
+
+**2026-08-18 01:52.** A refused push's `terminalResult` carried the whole stale-base evidence object —
+one classification entry per file in the project, **3.95 MB across 13 records** on `bregman` — in the
+file `GET /api/projects` parses synchronously. `submit` already writes that object to
+`evidence/<id>.json`. `evidenceReference` now stores a `evidenceId` instead, and `hydrateOperation`
+reads the file back on every path that returns an operation.
+
+**The ordering constraint is the interesting part and the commit is explicit about it.** This could
+not be done before #69 landed: rollback used to `rm -rf` the whole `.source-lifecycle` tree, which
+deleted the evidence file the same refused request had just written — so **the inline copy was the
+only copy**, and referencing it would have lost it. Measured against that cutover on the live volume:
+of the evidence ids inline in the journal, **0 of 13 written before it have a file on disk, and 2 of 2
+written after it do.**
+
+So where the referent is missing the file is **written from the inline copy first**, which restores
+what rollback destroyed rather than discarding it. `hydrateOperation` returns the record without its
+evidence rather than throwing when the file is gone, because the caller is a replay answering a push.
+
+Addressed an actual problem. `b9593f59f`, `app-lockup`
+
+### #78 [survives] A line in your paper stopped reverting to its old wording under you
+
+**2026-08-18 02:27.** He said it, that day, and the commit quotes him: *"you just dont use a earlier
+build even if it ends later."* A line in his paper changed from what he had just asked for back to its
+previous wording, and **he spent half an hour arguing with an agent that had done nothing wrong** —
+the source was correct throughout and the render went backwards underneath him.
+
+`runBuild` serialises builds per project, so two never overlap, but the lock orders them by
+**invocation**, not by source: a build started from an older accepted revision can still be the last to
+reach the publish step. `_runBuildInner` in `server/lib/build-runner.mjs` now reads
+`readPublishedAcceptSeq(outDir)` from `build.stamp` and discards its own publish when
+`isSupersededByPublished`.
+
+**It could not heal itself, which is why it lasted.** Of the three publish points, the DVI publish was
+the only one with no ordering guard; the doc-version sentinel and the persistent build status both
+compare `acceptSeq` already. So the older build's DVI overwrote the newer one and wiped that target's
+SVG cache, and every later page request re-rendered older text — while the guarded sentinel kept the
+*newer* hash, so the viewer's reload observer saw nothing to correct.
+
+Two decisions worth reading in the diff: `acceptSeq` is the ordering key because `sourceRevision` is a
+content hash and cannot rank two revisions; and a missing or unparseable stamp reads as `null` rather
+than `0`, since `0` would rank older than every real build and silently discard the first one after a
+wipe. Equal still publishes, so a forced rebuild stays idempotent.
+
+**He asked for it** — his words, same day, quoted in the commit — and it addressed a real defect he had
+already paid half an hour for. `5296f6867`, `msgid-reference`
+
+### #79 [survives] A push stopped being able to delete prose the server held and your machine did not
+
+**2026-08-18 01:23.** The subject says *"reproduce, over the wire"*; the diff also **fixes it**. Two
+lines in `daemon/source-sync.mjs` change the base of a source push from `serverHeadRevision` — what
+the server said exists — to `materializedRevision`, what this machine actually wrote down.
+
+The mechanism, and every step of it is a component behaving as designed:
+
+1. The server holds text that exists only there.
+2. Materialization plans to write it down. He is editing that file, so the guard from `7c13e1052` /
+   `cf6e30cf0` **correctly** declines and leaves his file untouched.
+3. His checkout therefore never contains that text.
+4. The daemon pushes that file. A source-change carries **whole file contents**, and its base was the
+   hash of what the server said exists rather than of what this machine holds. The base matched, the
+   server accepted as-is, and the text was gone.
+
+**Three passages of his writing were deleted from the server that day by a push the server accepted** —
+`acceptSeq` up by one, no error on any surface. The commit's own line: *"the guard prevents local loss
+by creating server loss."*
+
+Basing on what we hold makes the base stale **by construction** after a declined materialization, so
+the server answers stale-base and the three-way merge that already exists runs and keeps both sides.
+Nothing new decides this — the honest number was already sitting beside the dishonest one.
+
+The other half of the commit is `server/lib/push-base-means-content.test.mjs` plus a harness extracted
+verbatim from an existing test: a spawned real `unified-server` child process, a real daemon-side
+`createSourceSync`, and the daemon's own composed source-change delivered **over the socket**. That is
+the wire, not the two ends — the commit says so in as many words, and ran the counterfactual.
+
+Addressed an actual problem. `a896569ec`, `edits-dont-reach-the-file`
+
+### #80 [survives] The written spec of how sync resolves a conflict stopped describing behaviour removed months earlier
+
+**2026-08-18 03:24.** No production code in this commit — `docs/source-authority-state-machine.md` and
+three test files.
+
+Two separate things were asserting the wrong contract:
+
+**The document said the daemon writes conflict markers into your checkout.** It stopped doing that in
+`cf6e30cf0`, because it was overwriting a file its owner was editing — the doc's own new line says it
+**replaced voice-dictated text four times in one session on 2026-08-17.** The live acceptance gate at
+the bottom of that document read *"the linked checkout must contain both sides as conflict markers"*;
+it now reads that the checkout must be **byte-identical to what its owner wrote**. The commit states
+the consequence plainly: *"No implementation could have passed it since `cf6e30cf0`, and nothing
+complained."*
+
+**And it records a gap rather than papering over it:** the merged text is on the server and **is not
+currently surfaced anywhere a person can see it.** That sentence is now in the document.
+
+**The three tests required the defect #79 fixed** — that after a stale-base rejection the daemon
+re-push against the authority revision the rejection named. A rejection teaches the server's head
+*hash*, not its content, so that base is a claim the checkout cannot honour. The commit is explicit
+that this is not a test rewritten until it went green: what those tests protect — two-machine
+contention clearing itself without a human — was re-established independently on the real wire
+*before* any of them was touched, and the diffs are one assertion apiece.
+
+Addressed an actual problem. `b9d4302ae`, `edits-dont-reach-the-file`
+
+### #81 [survives] A version of your paper became a git commit instead of a directory of snapshots
+
+**2026-08-18 03:45.** The lifecycle store kept a directory per revision holding a snapshot file and a
+parallel sha256 blob store. A revision is now a **commit in the project's own bare repository**: the
+tree is the manifest, a file is a blob, the commit sha is the revision id
+(`server/lib/source-git-store.mjs`, `server/lib/source-lifecycle.mjs`, 386 lines of it).
+
+**The stated point is the history, not the storage:** the commits are the project's versions in
+accepted order, and that is what gets mirrored into the author's checkout — *"their work is versioned
+because accepting it IS committing it, not because something later remembered to."*
+
+Three things in the diff that are decisions rather than mechanics:
+
+- Advancing the head is a **compare-and-swap on `refs/tlda/source`**, so two overlapping accepts
+  cannot interleave and the loser fails loudly.
+- Identical content accepted twice is **two revisions**, because a commit carries when it happened and
+  what it followed. Bootstrap's agreement check therefore compares manifests rather than ids — the
+  commit says comparing ids would have held every bootstrap as a disagreement.
+- `replaceTree` builds a tree from the given files alone rather than over the parent's, for a caller
+  holding the complete manifest: a path that left the manifest is then absent **because it was not
+  named**, rather than absent because somebody remembered to list it as deleted. *"Forgetting is how a
+  file outlives its own removal."*
+
+Revisions accepted before this stay readable at their `sha256:` ids and no project needs a migration
+pass. The sharp edge the commit names itself: the two eras hash differently, so `revisionFileHash`
+answers in git's blob space for both — otherwise the one push crossing the cutover would classify
+every untouched file as changed.
+
+**Neither** — nobody is quoted asking for this and no defect is named in the message. It is a
+foundation the next four entries stand on, and #82 is where a user-visible loss gets fixed by it.
+`6001197b4`, `actual-versioning`
+
+### #82 [survives] Your prose gets committed to your own checkout when the server accepts it, not when the paper builds
+
+**2026-08-18 03:58.** The only caller of the mirror was **the tail of a successful build**. So a paper
+that did not build was a paper whose author's disk was never committed — the commit says that is how
+**three hours of somebody's prose came to exist only in a working directory.**
+
+The trigger moves to the accept. Same sender, same `mirror-shadow-ref`, same daemon receiver, same
+`preserveAuthorCommit` compare-and-swap onto their branch — reached from the event that actually means
+there is new work to preserve. The commit is explicit that nothing here is a second mirror.
+
+Two things about how it sends:
+
+- `refs/tlda/mirrored` is a **have**, so the bundle is `mirrored..source` rather than the project's
+  whole history. The whole history in one base64 RPC body is what **timed out at 53 s on 2026-08-17
+  and stopped mirroring `bregman`**. The ref advances only when a daemon took it, so a failed attempt
+  bundles from the same basis next time rather than assuming this one landed.
+- **Mirroring never rejects a push.** The revision is durable either way, and *"a sleeping machine is
+  not a reason to refuse somebody's writing."*
+
+The commit also collapses one hash formula into `shared/git-blob-id.mjs`, because manifests now name
+git blobs and the materializer, the watcher's drift check and the replica payload all have to agree —
+*"the formula had been written out five times by the end of this, and five copies disagree."* While a
+daemon is older than its server the comparison **fails closed**: the blob checks throw and
+materialization refuses, which is the safe direction.
+
+Addressed an actual problem. `67a109593`, `actual-versioning`
