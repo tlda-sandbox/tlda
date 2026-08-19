@@ -16,18 +16,13 @@ skippable.** Six of them touch `processProjectPush`, `/:name/push`, `sourceManif
 — Overleaf, replica targets, source bindings, the generic daemon outbox — or, in the case of the
 edit-event log removal, is the answer to a question you asked. **When a change was ambiguous I left
 it unmarked**, on the grounds that an unmarked entry costs you a few seconds and a wrongly marked one
-**Every entry has been judged against the design at `21eebd289`, §2 and §7.** Counts: **3 marked
-superseded by the redesign**, **0 marked old-sync-being-deleted**, **0 undecided**, **19 live**.
+**3 entries removed — 0 old sync being deleted, 3 superseded by the redesign.** They are in
+`scratch/what-actually-happened-4day-removed.md` with their numbers, if you want to pull on the
+judgement. **Numbers are stable: a missing number means an entry was removed, not renumbered.**
 
-**Nothing is unmarked merely because nobody looked at it.** The three superseded ones each say in
-their body why, so you can disagree with the marking rather than take it. The nineteen live ones were
-each checked against §2.4's list of what stops being state and §7's argument that a tree cannot
-disagree with itself, and none of them reconciles two descriptions of what a project contains or
-special-cases one participant — which is the shape that dissolves.
-
-**The old-sync-being-deleted marker is on nothing, and that is a real result for these fifteen.**
-None of them touches the `/push` route, `processProjectPush`, or the `PUT /:name/source/:file`
-handler. That marker will do work in the remaining 110, where those live.
+**What is left in this file is live** — not being deleted with the old sync path, not superseded by
+the redesign. Every entry below was checked against the design at `21eebd289`, §2.4's list of what
+stops being state and §7's argument that a tree cannot disagree with itself.
 
 ---
 
@@ -52,71 +47,6 @@ a project could be linked on one side and unknown on the other. `bin/fleet-daemo
 **2026-08-15 17:17.** New `configuredAgentPreambleRef(agent)` reads `agent.metadata.chatPreamble` and
 threads a `preambleRef` — document and version — through source edit activity. Nothing was carried
 there before. No reason recorded. `594688d9c`, `manual-preamble-wire`
-
-### #3. An Overleaf edit now reaches the copy on your machine  *(superseded by the sync redesign — skip)*
-
-**2026-08-15 21:20.** Replica targets are now retained across an external pull, so the linked
-checkout gets a **pending** source-update command. Before, an external pull told nobody — the test
-covering it is called `a-remote-pull-tells-nobody-test.mjs`. Adds `setSourceBindingTargetProvider` to
-`server/routes/projects.mjs`, changes five lines of `server/lib/overleaf-sync.mjs`, and adds a
-262-line repair script `bin/repair-source-replica-target.mjs`. No reason recorded. `f450b989e`, `claude-bregman-sync-owner`
-
-**Why it is marked skip:** you retired this one yourself at 03:20 — *"irrelevant, given redesign — since overleaf is just a daemon."* In the new design every participant receives a revision through one path, so there is no Overleaf-shaped case left to tell anyone about.
-
-### #4. Files your paper does not reference are synced as part of it again  *(superseded by the sync redesign — skip)*
-
-**2026-08-17 14:58, reverted 22:59 the same night. The reverted version is what runs.**
-
-You said this to `bhief-of-staff` that morning:
-
-> **04:32:51** — since there's usually a ton of junk in my colaborator's git repos most of which
-> should either not be there or be blob versioned
->
-> **04:33:27** — wait what?
->
-> **04:33:45** — **dude no. it's the transitive closure of the document roots**
->
-> **04:33:46** — **that's it**
-
-At **14:58** `doc-sync-pm` built exactly that: the daemon's manifest became the transitive closure of
-the document roots, and a path that left the closure was **deleted** rather than left declared
-forever (`daemon/source-sync.mjs`, `shared/tex-deps.mjs`). `22fb6182b`
-
-At **22:59** `bhief-of-staff` reverted it — the same agent you had said it to, eight hours later,
-with **no message body at all**. `e9c3ba890`
-
-What runs today is the reverted behaviour: the daemon re-declares whatever the server said it owned,
-so a file no document `\input{}`s stays in the manifest and keeps being declared. On `main` now,
-`bin/source-manifest-contract-test.mjs:273` asserts *"daemon sourceManifest must preserve inherited
-ownership"*, and `shared/tex-deps.mjs` is 6,129 bytes where the closure version was 7,183. That
-declaration mechanism is how a 240 KB `.bak-before-deletion.tex` stayed project source for eleven
-days.
-
-**Whether the revert was right is the one thing the repository cannot tell you.** It records no
-reason, so there is no way to know what problem, if any, it was solving.
-
-**Why it is marked skip:** you flagged this one yourself. The design makes the argument moot — §7.1
-calls a manifest beside the bytes *"two representations of one fact"* and §7.2 that *"a tree cannot
-disagree with itself."* Once the tree **is** the list, a file nobody references cannot be declared at
-all, so neither the change nor its revert has anything left to decide.
-
----
-
-## Overleaf
-
-### #5. A file deleted in Overleaf now disappears from your project on any check, not just the first  *(superseded by the sync redesign — skip)*
-
-**2026-08-15 01:44.** `server/lib/overleaf-sync.mjs` replaces `missingRemoteSourcePaths(…)` with
-`completeRemoteDeletedPaths(deletedPaths, previousManifest, remoteManifest)`, which unions the
-remote's git removals with paths in the prior authority that are already absent upstream. Before,
-that second kind was reconciled only on the **initial** snapshot and an ordinary poll left them in
-place. The test renamed from *"initial remote snapshot explicitly deletes prior source absent
-upstream"* to *"ordinary remote poll deletes both git removals and prior-authority files already
-absent upstream."* No reason recorded. `0488cbac8`, `sync-control-plane-build`
-
-**Why it is marked skip:** this works by comparing `previousManifest` against `remoteManifest`, and the design deletes both — §2.4 names `previousManifest`, `remoteBaseline` and `nonRemotePaths` in `overleaf-sync.mjs` as per-remote bookkeeping that stops being state. Deletion becomes a path being absent from the tree, so there is nothing left to reconcile.
-
----
 
 ## Agents: waking, dying, and being found
 
