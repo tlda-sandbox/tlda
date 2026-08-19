@@ -130,6 +130,37 @@ Five agents held `on-call` at 04:27 — `claude-chief`, `app-chief4-2`, `chiefso
 `bhief-of-staff`, and the seat. Stripped from the other four on his instruction and all four stood
 down. The seat holds it.
 
+## Activity cards — closed, and it is neither a setting nor a defect
+
+Measured by `agent-sk2b` from Skip's own session (read-only CDP) plus the deployed bundle
+`f94c5b957` / `/assets/index-Bd_rHazD.js`. **Not re-measured by me.**
+
+**The `quiet` rung question is closed as *not* the cause.** His working panel
+`shape:fleet-chat-0-skip-b4de2877` reads `data-composer-rail-current-value="agent"` — *"All traffic
+for this agent"* — so `quietTrafficSuppressesActivity` (`shared/filter-semantics.mjs:326`) returns
+false; it needs `trafficMode === 'quiet'` **and** a dm filter.
+
+**Nothing drops or unmounts a card after one render.** Two sites in
+`src/shapes/FleetChatShape.tsx` account for the low count, both working as written: the fold at
+`3459–3466`, where consecutive activity from one agent accumulates and `flushActivity` (`3381`)
+emits **one card per run**, keyed `activity:<first event id>` so it re-renders in place rather than
+remounting; and virtualization at `2649–2656` with `ANCHORED_OVERSCAN_PX = 800` (`140`).
+
+**The number that explains it: his panel is 510px tall and his message rows measured 817, 1024,
+1443 and 3158px.** Activity cards measured 26–190px. One agent report can be six panel-heights, so
+a card enters and leaves the window while a single neighbouring message fills the panel.
+
+**"Never above 1 across 42 samples" is falsified** — 3 cards were observed in the DOM at once on
+the first read, 2 on the next.
+
+**One thing to write down, not a cause:** `3383`,
+`if (!activityGroupHasVisible) { activityGroup = []; return }` discards a group unrendered, but
+`3466` sets that flag true on every push, so the branch is **unreachable**. Dead code sitting
+exactly where the next person hunting this will land.
+
+**This is an argument for shorter agent messages, not for a code change.** His cards are being
+pushed off his screen by the size of what agents write to him.
+
 ## Two observations parked, not chased
 
 **One fact, two answers, during the rename.** `label` set the seat's friendly name to `chief-night`
