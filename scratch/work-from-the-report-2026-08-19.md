@@ -184,6 +184,25 @@ prompt detection does not work and the cards it produces are unresponsive.
 happens at all** — and a record of a mechanism that does not fire is worse than no record, because
 it reads as coverage. Owner: `agent-p6mm`, 04:42.
 
+### From #35 — no magic numbers, and he should not have to say it again
+
+**His words, 2026-08-19 04:59 EDT:**
+
+> Cool. So for 35, like, and maybe this is just like maybe I don't need to say this every fucking
+> time anything happens. Values like this go in the fucking configuration file. They just be
+> constants in code. There should not be magic numbers in the fucking code,
+
+**Entry #35** hardcodes `MIRROR_ATTEMPT_TIMEOUT_MS = 60000` and `MIRROR_TOTAL_DEADLINE_MS = 150000`
+at `server/unified-server.mjs:1529`, passed at `:1535`, consumed at `:1413`.
+
+**This is already a standing rule** — it is a row on `the-list-2026-08-19.md` under Deploy and
+infrastructure, marked `⏸` *"Zero magic numbers; limits in config files"*, tabled. **He has now said
+it again, unprompted, reading a fresh instance.** The clause that matters is *"maybe I don't need to
+say this every fucking time"* — it is general, not about these two constants.
+
+### From #30, answered — the permission-prompt system exists on both ends and is essentially not
+working. `agent-p6mm` established it; see its report.
+
 ### From #31 — nothing in this app deletes anything
 
 **His words, 2026-08-19 04:41–04:44 EDT:**
