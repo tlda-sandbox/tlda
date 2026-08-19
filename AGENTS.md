@@ -305,6 +305,40 @@ auditing what drifted, weight effort toward the parts of the tree whose diffs ha
 his chat, and away from the paths he has watched go by for weeks. Spreading attention evenly
 over every commit spends most of it on work he already vetted in passing.
 
+### Telling him what is in it is not optional, and it is not a filtered summary
+
+Skip, 2026-08-19 01:12 EDT: **"Agents do not fucking develop this app without telling me what is
+in it. That is how it is."**
+
+**And in the same breath, the shape it has to take** — he had just been handed a report organised
+around *behaviour that broke in something you designed*:
+
+> it's not behavior that broke invisibly in something I designed, **because you don't know that.**
+>
+> **What changed. Telling me what changed.** Like, **that's how I identify whether you know what
+> I mean?**
+
+**So the unit is the change, not your verdict on the change.** Selecting for what looks broken
+makes you the judge of what contradicts his design, and **you cannot be** — the design is in his
+head and in his messages, not in the code. He reads what changed and does the identifying. That
+is the division of labour, and it is the only one that works when he does not read the code.
+
+**When you sort such a list, sort it by why**, which he asked for in the same message: *"associate
+them with things I asked for or actual problems they were meant to address."* Three buckets —
+
+| bucket | the standard |
+|---|---|
+| **he asked for it** | his words, with a timestamp, read in context. §"Never tell him he blessed something" governs: a commit message claiming he wanted it is the author's claim, not a citation. |
+| **it addressed an actual problem** | name the defect and show it was real — a measurement, a log line, a report from him. *"This looked inefficient"* is not this bucket. |
+| **neither** | nobody asked and no problem is identifiable. **Distinguish this from "I could not establish a reason"**, which is a different and honest entry. |
+
+**The third bucket only means anything because the first two are also shown.** A list of just the
+suspicious ones is an accusation he has to adjudicate; a sorted list of everything is a record he
+can read.
+
+**Do not preprocess it down.** He asked for a full list three times on 2026-08-12 and got a
+one-screen digest each time. Brevity belongs in each row, never in which rows survive.
+
 ## Your team is your team
 
 An agent Skip spawned and briefed himself is his, not yours. Do not re-brief it,
@@ -853,48 +887,29 @@ This is the same failure as every other one this file records — *an inability 
 recorded as an observation of absence* — and it is the version that propagates, because
 a bad command outlives the conversation that produced it.
 
-##### `doctor yolo` finishes the mint, and asking twice launches once
+##### Nobody uses `doctor yolo`
 
-**`tlda agent mint` is still the way to make an agent.** Skip, 2026-08-18 18:40 EDT:
-*"nobody should be using fucking dr yolo."* That has not changed, and neither has
-what it cost: on 2026-08-18 minting was believed broken fleet-wide, three agents
-were launched break-glass to work around it, and `tlda agent mint` then worked
-first try. **The workaround was the outage.** If a mint fails, read its error.
+Skip, 2026-08-18 18:40 EDT: *"nobody should be using fucking dr yolo."*
 
-**What changed is that the break-glass path no longer leaves husks.** Skip,
-2026-08-19 ~00:00 EDT:
+`tlda doctor yolo` launches a process directly. It **records no mint and publishes
+no route**, so what it produces is a running process the fleet cannot wake, cannot
+route to, and cannot reanimate — `tlda agent wake` answers *"no local mint recorded"*
+and mail to it is accepted and never delivered.
 
-> Doctor YOLO should not be deleted. It should be made fucking like, item potent
-> and fucking try to finish, like, the rest of the shit.
+**Every unwakeable row on 2026-08-18 came from that path**, including the chief of
+staff that ran the evening. Measured the same night, both commands, minutes apart:
 
-So it is not deleted, and the two things it skipped are done:
+| | mint record | route | wakeable |
+|---|---|---|---|
+| `tlda agent mint <name> --model opus` | yes | published | yes |
+| `env -u FLEET_ID tlda doctor yolo …` | no | none | **no** |
 
-- **The mint record is findable.** It always wrote a row — with a fleet id, joined
-  — but recorded the environment in `metadata` and never in the `env_name` column
-  that `getByFriendlyName` filters on. So `tlda agent wake <name>` answered *"no
-  local mint recorded"* about a record sitting in the table. `chief-aug18`,
-  `chief-evening` and `chiefo` were all that, and `MintStore` now backfills the
-  column from the metadata that already carried it, so beings stranded before the
-  fix are wakeable too.
-- **The route is published, because the launched process now knows its daemon.**
-  The server writes an agent's route from the daemon key its **login** carries,
-  built in every harness from `TLDA_MACHINE_ID` + `TLDA_ENV`. `launchDoctorYolo`
-  resolved both and then handed the *caller's* params to the environment builder,
-  which sets them only when the caller supplied them — and the CLI never does.
-  **What hid this is that the builder copies `process.env`**, so a break-glass
-  agent launched from another agent's shell inherited that agent's daemon key by
-  accident and looked routable.
-- **Asked twice for a name that is already running here, it launches once** and
-  re-records the facts, so a repeated command repairs rather than duplicates.
-  Idempotence is keyed on a **live tmux session**, not on the presence of a
-  record: a recorded mint whose process is gone is an agent to start again.
+**Use `tlda agent mint`.** If it fails, read its error — on that night minting was
+believed broken fleet-wide, three agents were launched break-glass to work around it,
+and `tlda agent mint` then worked first try. The workaround was the outage.
 
-**The general lesson, which outlives this command.** Both defects were a fact the
-code already had, written where the lookup does not read. Neither was a missing
-feature and neither showed up as an error: one produced a wrong answer to a name
-lookup, the other produced a correct answer inherited from the wrong process. When
-a launch path "records no mint and publishes no route", **check whether it records
-them somewhere unreadable before concluding it does not record them at all.**
+Do not pass the `doctor yolo` recipe to another agent, and do not reach for it because
+a mint "looks broken" — the husks it leaves outlive the problem it was meant to dodge.
 
 ##### One bot of a model, for its whole life
 
