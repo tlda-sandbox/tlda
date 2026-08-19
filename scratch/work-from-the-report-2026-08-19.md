@@ -166,6 +166,24 @@ the id the system hands out everywhere — `id:2923649` in `inbox()`, what `chat
 `approval_id` and `amend_id` take — became readable back. **His ask is that `search` accept that id
 too.** Owner: unassigned as of 04:41.
 
+### From #30 — is the permission-prompt system even real
+
+**His words, 2026-08-19 04:40 EDT:**
+
+> My experience is that detect prompt basically doesn't work And the, like, cards it creates, like,
+> are kind of unresponsive. So I'm curious about number 30. I definitely didn't ask for that. And
+> that sounds nice, but I'm just like, is this system even real?
+
+> So that's, like, a broader question that needs answering.
+
+**Entry #30** is *"A permission prompt answered by the machine now leaves a record — it never did
+before."* **He did not ask for it**, and his standing experience of the surface it records is that
+prompt detection does not work and the cards it produces are unresponsive.
+
+**So the question is not whether #30 records correctly. It is whether the thing being recorded
+happens at all** — and a record of a mechanism that does not fire is worse than no record, because
+it reads as coverage. Owner: `agent-p6mm`, 04:42.
+
 ## Correction to §"One fact, one encoding" in `the-list-2026-08-19.md` {#one-encoding-correction}
 
 **That section's account of the daemon-route churn is wrong, and the corrected version is better for
