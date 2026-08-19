@@ -1101,6 +1101,42 @@ the name of this section is a regression:
 The test: authorization asks *who is calling*. These ask *how expensive is this*,
 *which file is it*, or *which machine owns it*.
 
+#### You cannot test for someone having written bad code. That is review
+
+Skip, 2026-08-19 04:0x EDT:
+
+> **You cannot automate making sure agents didn't produce shitty code.** What you can do is have
+> a fucking code review process.
+
+> you're trying to **test for the nonexistence of things that should be deleted. Delete them.**
+
+> **I can write a second ingester if I want, in obfuscated code. Your test is never gonna catch me.**
+
+**So: no guard whose job is to prove that nobody has done something.** A test can establish that a
+specific behaviour holds. It cannot establish that no one has built a thing, because the space of
+ways to build it is not enumerable — and a grep for the shape you happen to have seen is a proxy
+for the claim, not the claim.
+
+**Two failures follow, and both have shipped here.**
+
+**A test that asserts an absence reads as coverage.** `bin/no-second-ingester-test.mjs` grepped for
+a server module writing a file carrying a store row's id, and was added as the guard against the
+duplicate-ingester class. **It was deleted on his instruction the night it came up**: it proves
+nothing about a second ingester written any other way, while looking like the class is handled.
+
+**And a test guarding a deletion is machinery instead of the deletion.** When something should not
+exist, **delete it and say so in the commit message** — do not leave a sentinel behind asserting
+that it is gone. The commit is the record.
+
+**What a test is for:** a behaviour that must hold, checked by exercising it. *A refused push leaves
+nothing behind.* *A reference outside the project root is not a member.* *An accepted revision
+reaches the room with its bytes.* **Those are properties of the running system, and they fail when
+someone breaks them, whatever they wrote.**
+
+**What review is for:** whether the code should exist at all, whether it duplicates something,
+whether it is what he asked for. **No automation reaches those**, and pretending otherwise is how
+eleven days of an unwanted mechanism survived a green suite.
+
 #### Nothing here protects people from bad decisions
 
 Skip, 2026-08-19 03:12 EDT: **"nothing in this app exists to protect people from making
