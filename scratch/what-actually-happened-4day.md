@@ -1512,7 +1512,7 @@ anything reads its two routes is a separate question and a separate, safe deleti
 
 *Written by `agent-xkrt`, marks measured by whether the strip's own diff (`merge-base..387de3255`) removes the code.*
 
-### #63 [retained] One machine that stopped answering was making every later save do 54 MB of pointless work
+### #63 [retained, on a path the design replaces] One machine that stopped answering was making every later save do 54 MB of pointless work
 
 **2026-08-17 20:16.** **One stuck copy of your paper was 54 MB, and it got re-sent on every push you
 made — and re-read on every app load — for seventeen hours.** It now gets given up on after six
@@ -1556,7 +1556,7 @@ processes redelivered work twice.
 
 Addressed an actual problem. `b25dc9bf8`, `bhief-of-staff`
 
-### #65 [retained] The sweep in #63 actually reclaimed the 54 MB it was written for
+### #65 [retained, on a path the design replaces] The sweep in #63 actually reclaimed the 54 MB it was written for
 
 **2026-08-17 20:47.** #63 aged a replica from its own `updatedAt`. Run dry against the live volume it
 reported *"pending expired: 0"* and reclaimed nothing from the one replica that mattered — because the
@@ -1604,7 +1604,7 @@ noticing their lecture is gone"* — and since recordings are for a class, that 
 Addressed an actual problem, found by review while probing the audio path for something else.
 `f92dfdef7`, `bhief-of-staff`
 
-### #68 [retained] A file you deleted eleven days ago stopped blocking every edit you made
+### #68 [retained, on a path the design replaces] A file you deleted eleven days ago stopped blocking every edit you made
 
 **2026-08-17 23:44.** The daemon now compares what the server says it holds against what is actually
 on your disk — at bind and at every resync — and sends a deletion for anything missing.
@@ -1624,7 +1624,7 @@ at 04:43 that morning. That is a claim about the log, not something I re-measure
 
 Addressed an actual problem. `c504ae687`, `bhief-of-staff`
 
-### #69 [retained] Saving a paragraph stopped waiting on a 14 GB copy of your paper's history
+### #69 [retained, on a path the design replaces] Saving a paragraph stopped waiting on a 14 GB copy of your paper's history
 
 **2026-08-18 01:12.** A push snapshots the project before the server judges it. That snapshot used to
 be `cp -r` of the whole `.source-lifecycle` directory — the entire revision history, every revision
@@ -1647,7 +1647,7 @@ accepted push appends another revision to copy.
 
 Addressed an actual problem. `9b5dcaafe`, `sync-manifest-reconcile`
 
-### #70 [retained] A push the server never answers stops swallowing everything you type after it
+### #70 [retained, on a path the design replaces] A push the server never answers stops swallowing everything you type after it
 
 **2026-08-18 01:02.** An in-flight source push had no deadline. One reply that never matched pinned
 its project in `pendingProjects` for the life of the daemon process, and every later edit merged into
@@ -1679,7 +1679,7 @@ Addressed an actual problem: the commit measures the wedge holding `bregman` fro
 that morning, and a restart re-arming it within three minutes from the durable outbox.
 `c9bfa258e`, `edits-dont-reach-the-file`
 
-### #71 [retained] The app stopped storing a second copy of every file you ever pushed
+### #71 [retained, on a path the design replaces] The app stopped storing a second copy of every file you ever pushed
 
 **2026-08-18 00:23.** `GET /api/projects` reads every project's `operations.json` in full,
 synchronously, on the event loop. `withoutFileContent` in `server/lib/source-lifecycle.mjs` strips
@@ -1711,7 +1711,7 @@ Measured in the commit: `balancing-act` 951 commits, **986.8 ms → 28.8 ms**; t
 
 Addressed an actual problem. `006036217`, `app-lockup`
 
-### #73 [retained] Without this, #71 would have made the app no faster at all
+### #73 [retained, on a path the design replaces] Without this, #71 would have made the app no faster at all
 
 **2026-08-18 01:07.** **#71 stopped the app writing 13 MB of junk into a file it reads on every load.
 It did not shrink the 13 MB already there, so loading would have stayed exactly as slow.** This is the
@@ -1775,7 +1775,7 @@ recent ones. It now reads newest-first.
 
 Addressed an actual problem. `ec83ccdaa`, `fleet-db-blocking`
 
-### #76 [retained] An edit you made just before the daemon restarted gets sent
+### #76 [retained, on a path the design replaces] An edit you made just before the daemon restarted gets sent
 
 **2026-08-18 01:50.** `detectUnpushedLocalEdits` in `daemon/source-sync.mjs` runs once per watcher
 start and compares the **bytes** of every file against the revision this checkout last materialised,
@@ -1800,7 +1800,7 @@ Addressed an actual problem, and the commit ran the counterfactual rather than r
 without the check the test sends nothing at all, which is the reported loss exactly.
 `0ce9b6722`, `edits-dont-reach-the-file`
 
-### #77 [retained] Another 4 MB out of the file the app reads on every load — and this one could only be done after #69
+### #77 [retained, on a path the design replaces] Another 4 MB out of the file the app reads on every load — and this one could only be done after #69
 
 **2026-08-18 01:52.** **Same file, same app-load cost as #71 and #73: 3.95 MB of it was a second copy
 of a conflict report already sitting on disk beside it.** What makes this entry worth reading is not
@@ -1848,6 +1848,12 @@ Two decisions worth reading in the diff: `acceptSeq` is the ordering key because
 content hash and cannot rank two revisions; and a missing or unparseable stamp reads as `null` rather
 than `0`, since `0` would rank older than every real build and silently discard the first one after a
 wipe. Equal still publishes, so a forced rebuild stays idempotent.
+
+**Checked against your 06:3x ruling that three edits in sequence descend rather than race, and are
+not invalidated by the first: this entry is consistent with it.** The discard fires only on
+`acceptSeq < publishedSeq` strictly. A build descending from the winner carries a *higher*
+`acceptSeq` and is never discarded; equal still publishes. Only a competing older base loses, which
+is what the ruling permits.
 
 **He asked for it** — his words, same day, quoted in the commit — and it addressed a real defect he had
 already paid half an hour for. `5296f6867`, `msgid-reference`
@@ -2108,8 +2114,6 @@ The agent's own words for what it wanted, quoted in the commit: *"a correct inst
 'macros didn't load' and I'd have shrugged and used plain LaTeX immediately."*
 
 Addressed an actual problem. `9c5b74942`, `msgid-reference`
-
-*Written by `agent-ya3n`, marks measured by whether the strip's own diff (`merge-base..387de3255`) removes the code.*
 
 ### #88 [retained] Work the server refuses now lands in your checkout where you can look at it
 
