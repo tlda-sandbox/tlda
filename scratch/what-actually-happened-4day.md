@@ -10,6 +10,15 @@ inside a section run oldest to newest.
 Fifteen changes to server or daemon behaviour landed that way, and those fifteen are what is written
 up here. The other 110 are not in this file yet.
 
+**None of the fifteen below is exclusively about the old sync mechanism, so nothing here is marked
+skippable.** Six of them touch `processProjectPush`, `/:name/push`, `sourceManifest` or
+`deletedFiles` at all, and every one of those six also touches something that survives the deletion
+— Overleaf, replica targets, source bindings, the generic daemon outbox — or, in the case of the
+edit-event log removal, is the answer to a question you asked. **When a change was ambiguous I left
+it unmarked**, on the grounds that an unmarked entry costs you a few seconds and a wrongly marked one
+hides a live change. The marker will do real work in the remaining 110, where the `/push` route and
+its handlers live.
+
 ---
 
 ## Your documents reaching the server
@@ -279,10 +288,29 @@ is still maintained on every write for a query nobody runs.
 
 ---
 
-## Not read
+## Chat
 
-### Short namespaced chat image references
+### Image attachments carry a shorter reference, and messages already sent still render
 
-**2026-08-15 03:40.** Touches `shared/message-processing.mjs` (`processMessageText`) and `src/`.
-**I have not read this closely enough to say what it does.** A wrong one-line summary of a
-text-processing change is worse than none. `15c442a04`, `version-mapping-current`
+**2026-08-15 03:40.** An image attachment in a chat message used to be written into the text as
+`![alt]({{att:N}})`. It is now written as `![alt](image#N)` — `shared/message-processing.mjs`,
+`detectAttachments()`.
+
+The reason it matters is what the two do when expansion does **not** happen. `{{att:N}}` is not a
+valid URL, so `marked` renders `<img src="{{att:N}}">`, DOMPurify strips the invalid `src`, and you
+get a broken-image icon. `image#N` is a valid relative reference and survives sanitising.
+
+`src/fleet/chat-render.mjs` accepts **both** forms, so messages already stored with the old
+placeholder still render:
+
+```js
+processed.replace(/!\[([^\]]*)\]\((?:image#(\d+)|\{\{att:(\d+)\}\})\)/g,
+  (match, alt, imageIdx, legacyIdx) => { const idx = imageIdx ?? legacyIdx; … })
+```
+
+The same commit removes a duplicate: `renderChatLine` carried its own copy of the expansion, and
+both now call one new `resolveMarkdownImages(text, inlineAttachments)`.
+
+**This one reached this report through a test path** — it changes `shared/` and `src/`, and appears
+among the server changes only because it added `server/lib/short-image-reference-wire.test.mjs`.
+No reason recorded. `15c442a04`, `version-mapping-current`
