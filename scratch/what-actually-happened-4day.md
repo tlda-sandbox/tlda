@@ -928,7 +928,7 @@ was not one `rm` away from gone. `2b65d4575`, `mint-seat-retry-fix`
 
 ## Records the server keeps about what happened
 
-### #47 [retained] Calling an agent "wedged" now leaves a trace; nothing still receives the verdict
+### #47 [should have been cut] Calling an agent "wedged" now leaves a trace; nothing still receives the verdict
 
 **2026-08-17 03:11.** Twenty-three added lines, diagnostics only, and the finding is much larger than the
 change.
@@ -960,6 +960,12 @@ open.**
 
 It also records being wrong once: an earlier draft asserted the status-line consumer on the strength of
 that stale comment, and credits `history-wire-audit` with catching it. `ecf5b8f3d`, `history-integrity-pm`
+
+**Marked `should have been cut` by Skip's own ruling while reading this entry — *"Yeah. Okay.
+Should have been cut."*** The logging this commit added works and is retained; **what it observes is
+dead in both directions.** Nothing in `src/` receives the verdict, and the only path that could clear
+one is fed by an event with no sender. The commit declined to repair it and said the decision belonged
+to whoever took it; nobody did.
 
 ### #48 [cut] The last thing that could have reloaded your tab is gone
 
