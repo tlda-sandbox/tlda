@@ -128,7 +128,7 @@ files already absent upstream."* No reason recorded. `0488cbac8`, `sync-control-
 
 ## Agents: waking, dying, and being found
 
-### #6 [retained] Deleting an agent now also removes how the fleet reaches it, and waking one asks that first
+### #6 Deleting an agent now also removes how the fleet reaches it, and waking one asks that first
 
 **2026-08-15 01:48.** Three changes in one commit.
 
@@ -149,7 +149,7 @@ transcript. The paste-marker check became the only authority for whether deliver
 
 No reason recorded. `4979c5108`, `lifecycle-reanimate-owner`
 
-### #7 [retained] An agent that fails to wake is now always marked dead
+### #7 An agent that fails to wake is now always marked dead
 
 **2026-08-15 03:24.** Before, reanimate marked an agent dead on wake failure **only if it had no
 daemon route** — holding a route kept it out of the dead state:
@@ -162,7 +162,7 @@ if (!currentRoute) { await fleetStore.markDead(before.id); … }
 Now `markDead`, `markAgentNotAlive` and `broadcastState` run unconditionally.
 `server/unified-server.mjs`. No reason recorded. `37bf5ad3b`, `lifecycle-reanimate-owner`
 
-### #8 [retained] Waking an agent no longer falls back to its machine name, so some can no longer be woken
+### #8 Waking an agent no longer falls back to its machine name, so some can no longer be woken
 
 **2026-08-15 04:28**, six hours after the lookup above was added. The expression became:
 
@@ -174,7 +174,7 @@ Still current at `server/unified-server.mjs:1118`. An agent with no owner route 
 `daemon_key`, or a `machine_id` and `env_name`, was reanimatable through those and is not now.
 No reason recorded. `4c2b7fd60`, `lifecycle-reanimate-owner`
 
-### #9 [retained] A machine can now report which of its agents are gone, so they can be cleared out
+### #9 A machine can now report which of its agents are gone, so they can be cleared out
 
 **2026-08-15 18:18.** The daemon protocol gains `agent-liveness-snapshot`, carrying
 `running_agent_ids`, `absent_agent_ids`, `snapshot_complete`, `daemon_boot_id`, `report_seq` and
@@ -186,7 +186,7 @@ retired. Adds 16 lines to `server/lib/fleet-store.mjs` and a new method to the R
 
 ## Message delivery
 
-### #10 [retained] When an agent is woken because a notification failed, the log now says so
+### #10 When an agent is woken because a notification failed, the log now says so
 
 **2026-08-15 01:50.** New `observeNotificationFailure` hook: `daemon/wake-core.mjs` calls it when a
 wake carries `params.notification_failure`, and `bin/fleet-daemon.mjs` supplies one that logs
@@ -197,7 +197,7 @@ wake fallback for <agent> after notification failure: channel=… reason=… dea
 
 Before, that path produced no record at all. No reason recorded. `6a6545ed4`, `fleet-delivery-owner`
 
-### #11 [retained] Messages you type in a terminal are still recognised as coming from one
+### #11 Messages you type in a terminal are still recognised as coming from one
 
 **2026-08-15 02:26.** One production line, in `mcp-server/fleet-tools.mjs`:
 
@@ -211,7 +211,7 @@ check would have kept compiling, kept running, and silently stopped matching any
 the commit is tests, including a two-writer interleave over the daemon wire. No reason recorded.
 `c2cc1564f`, `classroom-demo-student`
 
-### #12 [retained] A message that fails for a temporary reason now retries forever
+### #12 A message that fails for a temporary reason now retries forever
 
 **2026-08-15 04:45.** `daemon/delivery-runtime.mjs`, `handleError()`. Before, every failure went
 through `outbox.markError(id, err, { deadLetterEligible: permanent })`, and `daemon/outbox.mjs:118`
@@ -230,7 +230,7 @@ is marked ineligible, so the attempt cap never ends it.** Still current at
 
 ## Bots
 
-### #13 [cut] A bot's start-up settings became fixable, but not while it was running
+### #13 A bot's start-up settings became fixable, but not while it was running
 
 **2026-08-15 01:52.** `cli/tlda.mjs` gains `repairExistingBot` / `repair_existing_bot` (+46 lines),
 mapped to `replace_launch_recipe` in `daemon/mint-core.mjs`. With it set, the recipe is written
@@ -245,7 +245,7 @@ mint <id> bot recipe repair refused: existing harness process is still live
 
 No reason recorded. `298ff6617`, `fleet-ops-manager`
 
-### #14 [retained] Two and a half hours later, bot start-up settings stopped being fixable again
+### #14 Two and a half hours later, bot start-up settings stopped being fixable again
 
 **2026-08-15 04:28.** The parameter, the `updateLaunchRecipe` branch and the live-process refusal all
 go. The mint always calls `store.setFact(id, 'launch_recipe', …)` and **always reuses a live existing
@@ -256,7 +256,7 @@ half hours of it. No reason recorded. `0b01a218e`, `fleet-ops-manager`
 
 ## What the app shows about a document being edited
 
-### #15 [cut] The record of who edited what stopped being re-read from the start every time
+### #15 The record of who edited what stopped being re-read from the start every time
 
 **2026-08-17 16:05.** `server/lib/edit-events.mjs` gained tailing from a saved offset instead of a
 full read on every call. The server's own lag profiler had measured that read at
@@ -272,7 +272,7 @@ longer exists.
 **Marked `[gone]`: `4fc9005f0` deleted `server/lib/edit-events.mjs` outright three hours later, so the
 tailing it added went with the file.** `0fffd2e14`, `bhief-of-staff`
 
-### #16 [cut] The “who is editing this” line stopped reading the whole history once a second
+### #16 The “who is editing this” line stopped reading the whole history once a second
 
 **2026-08-17 16:43.** `/:name/source-activity` had answered with
 `readEditEvents(name, { limit: Infinity })` — a full synchronous read and `JSON.parse` of an
@@ -280,7 +280,7 @@ append-only log, on the main thread, **once per second per open source file**, t
 text. It was replaced by `lastSourceFileChange()`: one row via `ORDER BY id DESC LIMIT 1` over a new
 partial index. `1cda18c10`, `bhief-of-staff`
 
-### #17 [retained] The duplicate copy of every edit was deleted
+### #17 The duplicate copy of every edit was deleted
 
 **2026-08-17 16:55.** The daemon already tailed each session JSONL and the server stored every
 activity with `fleetStore.share(activity)`. Two lines later, the same activity was written back out
@@ -288,14 +288,14 @@ to **another JSONL**, storing `fleet_activity_event_id` — the primary key of t
 duplicating — beside the duplicate. `server/lib/edit-events.mjs` and
 `server/lib/edit-activity-projector.mjs` are deleted, and neither is on `main`. `4fc9005f0`, `bhief-of-staff`
 
-### #18 [cut] A check now catches anyone building that duplicate again
+### #18 A check now catches anyone building that duplicate again
 
 **2026-08-17 17:14.** `bin/no-second-ingester-test.mjs`, present on `main` and wired into
 `npm run lint`. A second guard added in the same commit, `bin/sync-io-guard.mjs`, was deleted 25
 minutes later as blind: it patched `fs` on the namespace object, which an ESM named import never
 sees. `4117363f0`, `bhief-of-staff`
 
-### #19 [retained] The count of calls that freeze the server gained one — and deploying never checks it
+### #19 The count of calls that freeze the server gained one — and deploying never checks it
 
 **2026-08-17 17:22.** `bin/sync-on-event-loop-guard.mjs` now budgets
 `server/lib/source-room-daemon.mjs: 1`, for a `spawnSync` added on 2026-08-12. The budget on `main`
@@ -305,13 +305,13 @@ totals nineteen synchronous calls across six server files.
 box — runs only `npm run build`.** `.github/workflows/release.yml` runs both. So the check exists,
 is correct, and nothing on the path that ships invokes it. `65ffe50c4`, `bhief-of-staff`
 
-### #20 [retained] The “who is editing this” line stopped asking the server at all
+### #20 The “who is editing this” line stopped asking the server at all
 
 **2026-08-17 22:13.** `BuildProgressPill` derives it from delivered events
 (`src/pills/source-activity-from-events.ts`) instead of polling. No client calls
 `/:name/source-activity` on `main`, and the route is gone. `879173af6`, `bhief-of-staff`
 
-### #21 [cut] Left behind: a lookup nobody uses, still costing every save
+### #21 Left behind: a lookup nobody uses, still costing every save
 
 `lastSourceFileChange()` still exists at `server/lib/fleet-store.mjs:5256`, with an SQL comment at
 `:487` saying the index serves it — and **nothing calls it.** It is not in the
@@ -322,7 +322,7 @@ is still maintained on every write for a query nobody runs.
 
 ## Chat
 
-### #22 [retained] An image in chat no longer breaks when the app does not expand it, and old messages still work
+### #22 An image in chat no longer breaks when the app does not expand it, and old messages still work
 
 **2026-08-15 03:40.** An image attachment in a chat message used to be written into the text as
 `![alt]({{att:N}})`. It is now written as `![alt](image#N)` — `shared/message-processing.mjs`,
@@ -387,7 +387,7 @@ wrote it to disk — and `textBuffer()`, the check that decided a file was safe 
 
 *Appended after #22, same reason as above.*
 
-### #25 [should have been cut] Why one index exists is now written next to it
+### #25 Why one index exists is now written next to it
 
 **2026-08-17 07:51.** A comment was added to the schema in `server/lib/fleet-store.mjs` recording
 what the pending-edit-activity index is for: `pendingEditActivities()` had no index it could use, so
@@ -408,7 +408,7 @@ returns four files with the same query.
 **So the 77-second freeze was real and the function it froze on has no consumer.** #43 added an index
 to make a query nobody runs faster; this entry documented why that index exists.
 
-### #26 [retained] Unresolved merge markers that had been committed into the schema were removed
+### #26 Unresolved merge markers that had been committed into the schema were removed
 
 **2026-08-17 08:10**, nineteen minutes after #25 and cleaning up after it. The commit that added that
 comment left a git conflict in the file — literal `<<<<<<< HEAD` and `=======` lines, with the
@@ -417,14 +417,14 @@ comment present twice. This removes 18 lines: the markers and the duplicate copy
 **Nothing was lost.** The explanation survives on `main` at `server/lib/fleet-store.mjs:488`, and the
 commit adds no lines at all — it is a pure deletion. `950a922e2`, `bhief-of-staff`
 
-### #27 [retained] Sending fleet state stopped making one database round-trip per agent
+### #27 Sending fleet state stopped making one database round-trip per agent
 
 **2026-08-17 04:12.** `_broadcastStateNow` looped over changed agents calling
 `fleetStore.getAgent(id)` once each, and every one of those crosses to the store worker. Under churn
 that serialised N round-trips behind every other store read. It now makes one bounded
 `getAgentsByIds(pendingIds)` call and reads from the resulting map. `93c83710b`, `bhief-of-staff`
 
-### #28 [retained] A batched read of agents returns the same information as reading them one at a time
+### #28 A batched read of agents returns the same information as reading them one at a time
 
 **2026-08-17 04:16**, four minutes after #27 and required by it. `getAgentsByIds` had been building
 its own narrower query than `getAgent` — no `agent_daemon_routes` join and neither runtime subquery.
@@ -440,7 +440,7 @@ queries now select the same row shape. `2850506a5`, `mini-maintenance-pm`
 
 *Appended after #22, same reason as above.*
 
-### #29 [retained] A message id you are given can now be read back
+### #29 A message id you are given can now be read back
 
 **2026-08-18 01:18.** The number the system hands out everywhere — `id:2923649` in `inbox()`, what
 `chat()` returns, what `approval_id` and `amend_id` take — had no read path. This adds an
@@ -455,7 +455,7 @@ read."* `ed300a58c`, `msgid-reference`
 
 *Appended after #29. Append-only, so these sit here rather than beside related earlier entries.*
 
-### #30 [retained] A permission prompt answered by the machine now leaves a record — it never did before
+### #30 A permission prompt answered by the machine now leaves a record — it never did before
 
 **2026-08-17 07:39.** When a prompt appears in an agent's terminal, `detectPrompt` classifies it two
 ways: `surface`, meaning tell a human, or `auto-accept`, meaning **the daemon presses the key itself
@@ -469,7 +469,7 @@ This adds the missing case, so an auto-accepted prompt is recorded like the othe
 is the good news; the three months are the finding.** No reason recorded beyond the code comment.
 `0e030ff17`, `history-integrity-pm`
 
-### #31 [retained] The task table was documented as a rebuildable cache, and it is not one
+### #31 The task table was documented as a rebuildable cache, and it is not one
 
 **2026-08-17 07:39.** The schema comment said *"Materialized task state (cache, rebuilt from
 events)"*, and it had said so for as long as git can see. **Nothing rebuilds that table from events.**
@@ -484,7 +484,7 @@ lost here is lost."* The same commit adds synchronous transition recording so a 
 inside the same transaction as the row. **Nothing about the deletes changed here — only the claim
 that made them look safe.** No reason recorded. `b18d29862`, `history-integrity-pm`
 
-### #32 [retained] Loading the app stopped opening every saved version of every project just to count them
+### #32 Loading the app stopped opening every saved version of every project just to count them
 
 **2026-08-18 01:18.** Every project keeps a history of saved versions. Two facts about that history
 are shown per project — **how many versions there are, and when the oldest one was** — and the app
@@ -509,7 +509,7 @@ commit writes that down as the line that predicted it if one is ever created.
 **This is the only change in this file that measured a behaviour change across the whole population
 before landing.** No reason recorded beyond the code comment. `2787cc075`, `app-lockup`
 
-### #33 [retained] An empty function and the test that proved it did nothing were deleted
+### #33 An empty function and the test that proved it did nothing were deleted
 
 **2026-08-17 20:07.** `scheduleSubscriptionWakes()` had a body consisting only of a comment — observer
 subscriptions keep messages discoverable but never create turns, so the function did nothing. It and
@@ -552,7 +552,7 @@ Bounding the attempt is what makes the existing retry reachable. On `main` the v
 
 ---
 
-### #36 [record, not a change] Two things in this file became gone while it was being written
+### #36 Two things in this file became gone while it was being written
 
 **2026-08-19, `35143d4e7` — "Delete a guard that cannot work and an index nobody queries."** This
 landed on `main` in the last few minutes and makes two earlier entries obsolete. **They are recorded
@@ -614,7 +614,7 @@ like rather than debris. **`tex-deps.mjs` on `main` has neither.** `e9c3ba890`, 
 
 *Written by `agent-x3kj`, marks measured by whether the strip's own diff (`merge-base..387de3255`) removes the code.*
 
-### #38 [retained] A message you typed into a terminal before 2026-08-01 no longer shows that it came from one
+### #38 A message you typed into a terminal before 2026-08-01 no longer shows that it came from one
 
 **2026-08-15 (authored 2026-08-01 21:54).** `metadata.source` on a chat message had been answering two
 different questions depending on who wrote it: the string `'terminal'`, meaning *how the message was
@@ -649,7 +649,7 @@ running, and silently stopped matching anything."* Both halves are on `main`. `1
 
 ## Recording a session, and classroom lectures
 
-### #39 [retained] You can now record a session in the app, keep it private, and publish part of it
+### #39 You can now record a session in the app, keep it private, and publish part of it
 
 **2026-08-15 05:36.** Committed with the subject *"Compose accepted classroom lecture delta"* and **no
 message body**, this is 104 files and 5,534 added lines — by a wide margin the largest change in the
@@ -733,7 +733,7 @@ ruling out the tighter alternative: `balancing-act` has 33 git-tracked files aga
 
 ## Minting agents, and the duplicates
 
-### #41 [retained] Three ways the fleet reported a failure that had not happened
+### #41 Three ways the fleet reported a failure that had not happened
 
 **2026-08-16 21:04.** Three unrelated false alarms, one commit, each with a test that fails against the
 old code.
@@ -758,7 +758,7 @@ The commit also records a negative result honestly: the originally suspected rac
 path was already closed on 2026-08-09, *"traced and confirmed before writing this fix."*
 `daemon/terminal-rpc.mjs`, `mcp-server/fleet-tools.mjs`. `da1d76f0a`, `claude-fleet-reliability`
 
-### #42 [retained] The shadow agents with the almost-right names were one mint being run twice
+### #42 The shadow agents with the almost-right names were one mint being run twice
 
 **2026-08-17 00:18.** This is the entry that explains a name you have been looking at all week.
 
@@ -795,7 +795,7 @@ alone. `217132a11`, `claude-fleet-reliability`
 
 ## The server's own database
 
-### #43 [should have been cut] Your server froze for 77 seconds doing one query. It was fixed with an index — and twelve hours later the last thing that ran that query was deleted
+### #43 Your server froze for 77 seconds doing one query. It was fixed with an index — and twelve hours later the last thing that ran that query was deleted
 
 **2026-08-17 04:26.** One query was freezing the whole server: **76,698 ms for 1,769 rows**, measured on
 the testing box, blocking everything else the entire time. Nothing else could be answered while it ran.
@@ -869,7 +869,7 @@ it. `0e17f9ea2`, `bhief-of-staff`
 
 ## The server running out of memory
 
-### #45 [retained] The server stopped holding every document anyone had ever opened
+### #45 The server stopped holding every document anyone had ever opened
 
 **2026-08-17 07:23.** **Every document anyone opened stayed in memory forever.** Not the ones in use —
 every one, since the process started. On 2026-08-17 the testing server sat at a **1.9 GB floor on a 3.9 GB
@@ -901,7 +901,7 @@ difference between memory management and data loss."* `2af5db002`, `mini-mainten
 
 ## Minting agents (continued)
 
-### #46 [retained] A mint that failed to bind stopped creating a new empty agent every 30 seconds
+### #46 A mint that failed to bind stopped creating a new empty agent every 30 seconds
 
 **2026-08-17 06:52.** `recordSeat` ended by calling `join()`, whose first act is a local worker-thread
 write with a timeout of its own. That call sat inside the seat-request `try`, so **a failed local write
@@ -933,7 +933,7 @@ was not one `rm` away from gone. `2b65d4575`, `mint-seat-retry-fix`
 
 ## Records the server keeps about what happened
 
-### #47 [should have been cut] Calling an agent "wedged" now leaves a trace; nothing still receives the verdict
+### #47 Calling an agent "wedged" now leaves a trace; nothing still receives the verdict
 
 **2026-08-17 03:11.** Twenty-three added lines, diagnostics only, and the finding is much larger than the
 change.
@@ -972,7 +972,7 @@ dead in both directions.** Nothing in `src/` receives the verdict, and the only 
 one is fed by an event with no sender. The commit declined to repair it and said the decision belonged
 to whoever took it; nobody did.
 
-### #48 [cut] The last thing that could have reloaded your tab is gone
+### #48 The last thing that could have reloaded your tab is gone
 
 **2026-08-17 03:29.** `POST /api/fleet/reload-client` answered `{ok: true, matched, sent}` for something
 that **provably could not happen**. It sent `{type: 'reload', …}`; the browser dispatches on `msg.event`,
@@ -998,7 +998,7 @@ The client branch went too, on the same rule as §"A revert is not done until th
 unreachable reload handler sitting in the client is what made this pair read as wired."* `3dcf02b9f`,
 `history-integrity-pm`
 
-### #49 [retained] One retried request stopped doing the work twice — for all 82 kinds of request, not just the two already patched
+### #49 One retried request stopped doing the work twice — for all 82 kinds of request, not just the two already patched
 
 **2026-08-17 07:15.** The general form of #42, seven hours later, and it names what #42 alone would have
 left behind.
@@ -1038,7 +1038,7 @@ failing against stock `main` and passing with the fix, and asserting that **both
 because a coalesce that strands the retry would hide the duplicate and make the client retry again.
 `cacc361d7`, `history-integrity-pm`
 
-### #50 [should have been cut] The agent rows in your panel that showed no model can now say what they are
+### #50 The agent rows in your panel that showed no model can now say what they are
 
 **2026-08-17 03:25.** An earlier fix made a newly minted seat record its model, which does nothing for
 rows that predate it. This backfills them from a fact the daemon already had —
@@ -1070,7 +1070,7 @@ is not an invocation.** Nothing runs it. *(That allowlist hit is its own positiv
 find the path, so the absence of a caller is a fact about the tree and not a broken query.)* Same shape as
 the 262-line repair script in entry #3b. `8687158d6`, `panel-model-row`
 
-### #51 [retained] You can now ask the server how many documents it is holding in memory
+### #51 You can now ask the server how many documents it is holding in memory
 
 **2026-08-17 07:59.** `/api/runtime-status` gained `rooms_resident` and `rooms_idle`
 (`server/lib/runtime-status.mjs:115` on `main`). This is the instrument for #45.
@@ -1243,7 +1243,7 @@ describes is independently checkable and real.
 
 ## A guard that was built, armed, and deleted in 25 minutes
 
-### #56 [cut] The guard from entry #18 was finally connected to the server
+### #56 The guard from entry #18 was finally connected to the server
 
 **2026-08-17 18:45.** Entry **#18** covers `4117363f0`, which added a guard meant to catch synchronous
 file reads happening while the server is answering a request — and **said in its own message that it was
@@ -1271,7 +1271,7 @@ file, so the grep reaches it.)* `7dc160471`, `bhief-of-staff`
 
 ## Notes in the code, and one rule added to AGENTS.md
 
-### #57 [retained] A new rule in AGENTS.md: an out-of-date note is as misleading as out-of-date code
+### #57 A new rule in AGENTS.md: an out-of-date note is as misleading as out-of-date code
 
 **2026-08-17 18:58.** A review had flagged two commits as contradicting recorded behaviour. **Both were
 the repairs** — each note described the behaviour *before its own fix*.
@@ -1292,7 +1292,7 @@ added after the comment was written. *"The conclusion still holds; the reason gi
 is precisely the shape that misleads whoever reads it to decide something adjacent."* Corrected in place
 as an erratum rather than quietly rewritten. `216789abf`, `bhief-of-staff`
 
-### #58 [retained] The correction in #57 was itself stale within the hour
+### #58 The correction in #57 was itself stale within the hour
 
 **2026-08-17 19:00, two minutes later.** The erratum #57 had just added cited the two call sites **by line
 number**. Those line numbers were already wrong: `7dc160471` (#56) had shifted them 19 lines by installing
@@ -1311,7 +1311,7 @@ the fix's own instance of the bug it names, and the correction, inside eighteen 
 
 ## What the app shows about a document being edited (continued)
 
-### #59 [cut] The editing indicator was pushed instead of polled — then that push was replaced too
+### #59 The editing indicator was pushed instead of polled — then that push was replaced too
 
 **2026-08-17 18:42.** `BuildProgressPill` polled `/:name/source-activity` **every 1000 ms, one timer per
 open source file**, for a question that only has a new answer when an agent starts or stops editing. Entry
@@ -1364,7 +1364,7 @@ person think the signal exists. `ef7085929`, `review-routes-mcp`
 
 ## The guard from #56, deleted
 
-### #60 [cut] …and 25 minutes later it was deleted, because it could not see the file it was written for
+### #60 …and 25 minutes later it was deleted, because it could not see the file it was written for
 
 **2026-08-17 19:10.** Two independent reasons, either sufficient.
 
@@ -1398,7 +1398,7 @@ minutes later as blind."* `02716242a`, `bhief-of-staff`
 
 ## Where the disk actually went
 
-### #61 [retained] Loading the project list was reading 130 MB, and 99.998% of one record was a second copy of your files
+### #61 Loading the project list was reading 130 MB, and 99.998% of one record was a second copy of your files
 
 **2026-08-17 19:50.** This is the repair for what arming the guard in #56 exposed. `GET /api/projects`
 reads every project's lifecycle journal in full, synchronously, on every request — **172 journals, 130 MB
