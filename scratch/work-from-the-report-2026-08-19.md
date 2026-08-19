@@ -151,6 +151,16 @@ t[asks]."* Each row is his words, with the entry number he was on. **Append only
 **So: both surfaces — his search in the app and agents' `search` — and it is a term in the query
 grammar, not a separate parameter.**
 
+**And the design point he raised on it a minute later, 04:39 EDT:**
+
+> I mean, I guess the one issue is if search usually returns like a snippet instead of the whole
+> thing. Then I guess that's not good. So I don't know. I don't know. Someone should think about
+> that issue. More on 29. That's what I'm saying.
+
+**The tension is real: an id is a reference, and dereferencing it to a snippet is not a
+dereference.** He has not decided it — he asked that someone think about it. It belongs to whoever
+builds the term, and the answer has to be settled before the term ships, not after.
+
 **Entry #29** (`ed300a58c`, `msgid-reference`, 2026-08-18 01:18) added an `event-by-id` request:
 the id the system hands out everywhere — `id:2923649` in `inbox()`, what `chat()` returns, what
 `approval_id` and `amend_id` take — became readable back. **His ask is that `search` accept that id
