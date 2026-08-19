@@ -874,6 +874,38 @@ read that file without seeing it and the person who defined the word caught it i
 **When you need to represent a failure, name the failure.** A wake that did not work is a
 wake that did not work.
 
+### A search path translates the query and runs it. That is the whole permitted action
+
+Skip, 2026-08-19 06:48 EDT, reading report entry #89:
+
+> Like just translate the fucking query and fucking run it. **That is the only fucking permissible
+> action in a fucking search path.**
+
+> Like, if we are doing anything at all with our query language, other than fucking running it in
+> SQL — **we better have a good fucking explanation for that.**
+
+**What he was looking at.** `A <> B` means `(from:A & to:B) | (from:B & to:A)`. That pair test **ran
+in JavaScript, after the database had already cut the result to the page size** — so the store
+returned the newest N events involving *one* participant and the pair test threw most of them away.
+Measured on the deployed box: `thread(agent: app-lockup, page_size: 5)` returned **0 of 4 messages**;
+the same query at `page_size: 400` returned all four.
+
+**A post-filter after a `LIMIT` does not make a query slow. It makes it wrong**, and it is wrong
+exactly for the people with the most history — which is why nobody hit it in testing and he hit it
+constantly.
+
+**So: a filter term compiles to SQL, or there is a written explanation for why it cannot.** The
+explanation is a sentence next to the code, not an absence. Some genuinely cannot — a tokenizer rule,
+a membership join over a JSON array — and saying which and why is the deliverable, because the next
+person will otherwise assume the JS path is a shortcut rather than a necessity.
+
+**Two shapes to recognise while reading a search path:**
+
+- **Evaluated after the limit** — the correctness class above. The rows the predicate never saw are
+  gone.
+- **Two authorities that can disagree** — a JS evaluator and a SQL compiler for the same grammar.
+  That is §"One fact, one encoding" in the query layer, and the tell is a term implemented twice.
+
 ### The three things he found in four days of our work
 
 Skip read 92 of the 115 entries in the four-day change report on 2026-08-19, between 03:00 and
