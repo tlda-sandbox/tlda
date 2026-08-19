@@ -16,8 +16,18 @@ skippable.** Six of them touch `processProjectPush`, `/:name/push`, `sourceManif
 — Overleaf, replica targets, source bindings, the generic daemon outbox — or, in the case of the
 edit-event log removal, is the answer to a question you asked. **When a change was ambiguous I left
 it unmarked**, on the grounds that an unmarked entry costs you a few seconds and a wrongly marked one
-hides a live change. The marker will do real work in the remaining 110, where the `/push` route and
-its handlers live.
+**Every entry has been judged against the design at `21eebd289`, §2 and §7.** Counts: **3 marked
+superseded by the redesign**, **0 marked old-sync-being-deleted**, **0 undecided**, **19 live**.
+
+**Nothing is unmarked merely because nobody looked at it.** The three superseded ones each say in
+their body why, so you can disagree with the marking rather than take it. The nineteen live ones were
+each checked against §2.4's list of what stops being state and §7's argument that a tree cannot
+disagree with itself, and none of them reconciles two descriptions of what a project contains or
+special-cases one participant — which is the shape that dissolves.
+
+**The old-sync-being-deleted marker is on nothing, and that is a real result for these fifteen.**
+None of them touches the `/push` route, `processProjectPush`, or the `PUT /:name/source/:file`
+handler. That marker will do work in the remaining 110, where those live.
 
 ---
 
@@ -53,7 +63,7 @@ covering it is called `a-remote-pull-tells-nobody-test.mjs`. Adds `setSourceBind
 
 **Why it is marked skip:** you retired this one yourself at 03:20 — *"irrelevant, given redesign — since overleaf is just a daemon."* In the new design every participant receives a revision through one path, so there is no Overleaf-shaped case left to tell anyone about.
 
-### Files your paper does not reference are synced as part of it again
+### Files your paper does not reference are synced as part of it again  *(superseded by the sync redesign — skip)*
 
 **2026-08-17 14:58, reverted 22:59 the same night. The reverted version is what runs.**
 
@@ -84,6 +94,11 @@ days.
 
 **Whether the revert was right is the one thing the repository cannot tell you.** It records no
 reason, so there is no way to know what problem, if any, it was solving.
+
+**Why it is marked skip:** you flagged this one yourself. The design makes the argument moot — §7.1
+calls a manifest beside the bytes *"two representations of one fact"* and §7.2 that *"a tree cannot
+disagree with itself."* Once the tree **is** the list, a file nobody references cannot be declared at
+all, so neither the change nor its revert has anything left to decide.
 
 ---
 
