@@ -946,6 +946,48 @@ and `tlda agent mint` then worked first try. The workaround was the outage.
 Do not pass the `doctor yolo` recipe to another agent, and do not reach for it because
 a mint "looks broken" — the husks it leaves outlive the problem it was meant to dodge.
 
+##### A bot is an agent. There is no bot recipe
+
+Skip, 2026-08-19 03:44–03:46 EDT:
+
+> **bots are agents. Just treat bots like agents.** They run in the environments where they are
+> minted. They ask for a name. They get the name they get.
+
+> The whole recipe garbage is just a **recipe for disaster. Use the infrastructure that exists for
+> everything else.**
+
+> **All of the problems we are dealing with is people not following the abstraction. Strip garbage.**
+
+**`bots.yaml` declares the bot. The ledger says whether it exists. There is no third place.**
+
+**What was deleted on 2026-08-19** — `ca5d89397`, subject line his: six keys that were a second copy
+of the declaration, snapshotted at mint time and read at wake time — `botScript`, `botName`,
+`botPidFile`, `botHeartbeatFile`, `botWaitChannel`, `botEnv`. Wake now resolves them from `bots.yaml`
+through the mint id, which already encodes the model as `bot:<env>:<model>`.
+
+**What was NOT deleted, and the distinction is the finding.** `launch_recipe` itself has 29
+production references and **is how `wake` relaunches every agent** — harness, model, cwd, permission
+grant, and the session id without which a mint is not resumable at all. **Deleting it stops claude
+and codex agents waking.** An agent asked to cut it established that first and refused; the bot
+recipe and the wake recipe were two different things sharing a field, which is the same disease as
+`dead` meaning two things.
+
+**So the test for this class is not "does it look bot-specific" but "is there another place this
+fact already lives."** Six keys duplicated `bots.yaml`. The rest duplicate nothing.
+
+##### `wake` refuses a dead agent; `reanimate` is the other verb
+
+Skip, 2026-08-19 03:33 EDT: **"wake should fail for dead agents. W a k e. That's why there's a
+different verb."** And: **"It shouldn't be possible really to have a process for a dead agent."**
+
+**`reanimate` is the transition out of dead. `wake` is the transition out of hibernating.** A failed
+reanimate is a failed wake — the flag is cleared because that was the explicit request, and the
+agent is left **hibernating**, which is what a live row with no process already means. The error says
+so: *"the wake phase of the reanimate failed. Agent left hibernating."*
+
+**`dead` and having a process are mutually exclusive** — not a source of inference in either
+direction, but a state the pair must not be able to reach.
+
 ##### One bot of a model, for its whole life
 
 Skip, 2026-08-18 14:21–14:27 EDT. The bot launcher does not take whatever name
