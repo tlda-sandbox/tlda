@@ -273,3 +273,119 @@ filter (`packages/bot/index.mjs`) matched on the pattern alone, not on any such 
 
 **So: inert re-picks, no effect.** They do inflate the 125 — several rows above are the same work
 twice, visible as adjacent pairs with identical subjects.
+
+---
+
+## 4. What the bodiless changes actually did, read from the diff {#didwhat}
+
+**Skip, 2026-08-19 02:02 EDT: *"It says what it said it did. But it doesn't say what it did."*** He
+is right about §3 — that column was the commit subject, which is the author's claim, in a report
+whose premise is that the claim cannot be carry the weight. **These rows are read from the diff.**
+Each names the file and the symbol so it can be disagreed with.
+
+**Eight of the fifteen are below. The other seven are not yet read** — listed at the end, unread,
+rather than described from their subjects.
+
+### `dedc9cf72` — `Terminate permanent source replay failures` · sync-control-plane-build
+
+**`daemon/delivery-runtime.mjs`, `handleError()`.** Before, every failure went through
+`outbox.markError(id, err, { deadLetterEligible: permanent })`, and `outbox.mjs:118` dead-letters a
+row once `attempts >= maxAttempts` **if eligible**. After, a `permanent` failure calls
+`outbox.deadLetter()` immediately, and **every non-permanent failure passes
+`deadLetterEligible: false`.**
+
+**Behaviour:** a permanently-rejected message now dies at once instead of after N attempts — and **a
+non-permanent failure is no longer dead-lettered by attempt count at all.** It retries indefinitely.
+Still the state on `main` (`delivery-runtime.mjs:157`).
+
+**I am not claiming this caused anything.** It is the mechanism by which an outbox row can retry
+without limit; whether any row did is a separate measurement I have not made here.
+
+### `4c2b7fd60` — `Remove legacy reanimate authority fallback` · lifecycle-reanimate-owner
+
+**`server/unified-server.mjs:1118`.** Before:
+
+```js
+const daemonKey = ownerRoute?.daemon_key || before.daemon_key
+  || (before.machine_id && before.env_name ? daemonAddress(before.machine_id, before.env_name) : null)
+```
+
+After: `const daemonKey = ownerRoute?.daemon_key || null`.
+
+**Behaviour:** reanimate now resolves a daemon **only** from the owner route. An agent whose owner
+route is missing but which still carries `daemon_key`, or `machine_id` + `env_name`, was previously
+reanimatable through those fields and is no longer.
+
+### `0b01a218e` — `Remove permanent bot repair runtime` · fleet-ops-manager
+
+**Removes the `replace_launch_recipe` parameter and its branch.** Before: a caller could pass it to
+replace a bot's stored launch recipe via `store.updateLaunchRecipe(id, …)`, and the path **threw**
+if the harness process was still live (`bot recipe repair refused: existing harness process is
+still live`). After: always `store.setFact(id, 'launch_recipe', …)`, and a live existing process is
+**always reused** (`reuseExistingProcess`).
+
+**Behaviour:** the repair path that could rewrite a launch recipe is gone, and with it the guard
+that refused to do so under a live process.
+
+### `e9c3ba890` — `Revert "Make LaTeX membership the closure of the document's roots"` · bhief-of-staff
+
+**Exact inverse of `22fb6182b`** — same three files, inverse line counts, `shared/tex-deps.mjs`
+back from 7,183 to 6,124 bytes. Restores `normalizeWatchSet()` in `daemon/source-sync.mjs` and the
+inherited-ownership membership model.
+
+**Behaviour:** the daemon again declares whatever the server said it owned, so **a file no document
+`\input{}`s stays in the manifest instead of being dropped and deleted.** The contract test's
+assertion goes back from `sourceManifest == ['main.tex']` with `deletedFiles == ['legacy-preserved.tex']`
+to `sourceManifest == ['legacy-preserved.tex','main.tex']`.
+
+**Worth his eye:** the commit being reverted carried a dated quote of him —
+*2026-08-17, "it's the transitive closure of the document roots. that's it"* — and its own note said
+the restored mechanism is how a 240 KB `.bak-before-deletion.tex` stayed project source for eleven
+days. **The revert has no body at all.** I am not asserting he asked for either one; the quote is
+the original author's claim and I have not verified it.
+
+### `f450b989e` — `Retain replica targets for external source pulls` · claude-bregman-sync-owner
+
+**Adds `setSourceBindingTargetProvider` (exported from `server/routes/projects.mjs`), changes 5
+lines of `server/lib/overleaf-sync.mjs`, and adds a new 262-line script
+`bin/repair-source-replica-target.mjs`.**
+
+**Behaviour:** after an external (Overleaf) pull, replica targets are retained, so a linked
+checkout gets a **pending** source-update command. Its test asserts
+`revision.replicas[bindingId].state === 'pending'` — and that test file is named
+`a-remote-pull-tells-nobody-test.mjs`, which is the defect it addresses.
+
+### `702fb7e2a` — `Conditionally retire absent pending shells` · fleet-ops-manager
+
+**`server/lib/fleet-store.mjs` +16, `server/lib/fleet-store-methods.mjs` +1 (a new method added to
+the RPC allowlist), `server/unified-server.mjs` 1 line.** The daemon protocol gains an
+`agent-liveness-snapshot` carrying `running_agent_ids`, `absent_agent_ids`, `snapshot_complete`,
+`daemon_boot_id`, `report_seq`, `report_reason`.
+
+**Behaviour:** an agent a daemon reports as absent in an authoritative, sequenced snapshot can be
+retired. **This is the one bodiless commit that adds an entry to the `fleet-store-methods` allowlist**
+— relevant because §3 established the doubled cherry-picks touch no allowlist, and this one is not a
+double.
+
+### `594688d9c` — `Apply manual preambles to source edit activity` · manual-preamble-wire
+
+**Adds `configuredAgentPreambleRef(agent)`** reading `agent.metadata.chatPreamble` (`doc`,
+`version`), and threads a `preambleRef` through source edit activity.
+
+**Behaviour:** an agent's configured preamble document and version are attached to its source edit
+activity, where before nothing was.
+
+### `15c442a04` — `Use short namespaced chat image references` · version-mapping-current
+
+**Touches `shared/message-processing.mjs` (`processMessageText`) plus `src/`.** **I have not read
+this diff closely enough to state its before-and-after honestly** — it is a text-processing change
+and a wrong one-line summary is worse than none. Flagged rather than guessed.
+
+### Not yet read — 7 of the 15
+
+`37bf5ad3b` restore dead state on reanimate wake failure · `c2cc1564f` interleaved source writers
+over daemon wire · `2f6d4b90b` register source bindings without reconnect · `298ff6617` repair
+legacy bot launch recipes · `6a6545ed4` repair fleet delivery readers and timers · `4979c5108`
+preserve lifecycle owner route for reanimate · `0488cbac8` fix ordinary Overleaf poll deletions
+
+**Listed with their subjects only, and their subjects are the author's claim.** They are next.
