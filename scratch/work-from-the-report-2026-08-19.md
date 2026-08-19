@@ -130,6 +130,52 @@ Five agents held `on-call` at 04:27 — `claude-chief`, `app-chief4-2`, `chiefso
 `bhief-of-staff`, and the seat. Stripped from the other four on his instruction and all four stood
 down. The seat holds it.
 
+## THE SYNC RELEASE IS STOPPED, 2026-08-19 05:15 EDT {#release-stopped}
+
+**Nothing shipped.** The deploy repo is still `f94c5b95`; the box is still serving `f94c5b957`; no
+lock held. A push of the merge commit `9cf1b1430` (worktree `~/worktrees/release-2026-08-19-sync`,
+unpushed) timed out without landing before he ruled.
+
+**He ruled against the design, 05:07–05:14 EDT:**
+
+> This is not what I specified So tell the fucking agent who implemented it to either explain why or
+> go fuck themself.
+
+> So like, there was supposed to be, like, a rebase on server, but, like, no. Apparently.
+
+> Because, like, what I'm seeing here, this new scheme where nothing has ever merged on the fucking
+> server, is fundamentally, like, incompatible with our build system. And, basically, you can just
+> get, like, rejected and rejected and rejected because other people are editing code. Like, you
+> can't have a priority queue that works this way.
+
+**`actual-versioning` answered and conceded all three. Their words: *"Nobody asked me for
+fast-forward-only. I read §7.8 as the decision and never implemented 1492."***
+
+**1. The server-side rebase — specified, half built.** Design `21eebd289`, quoting him: line 1492
+**"Rebase when it is mechanical; refuse when it is a judgement"**; 1485 *"The server rebases the
+losers and requeues them, in order"*; 1497 says the daemon needs no rebase logic on the common path
+— and the rebase was built on the daemon, the side that doc rules out.
+
+**And it is a regression, not a missing feature.** The older JSON carrier already rebases on the
+server: `submit()` on a stale base derives the three-way and returns `accepted-clean-rebase`. The
+new bundle carrier `acceptBundle()` marks refused and 409s. Same server, same file, two carriers,
+one rebases. **The fix is calling what already exists.**
+
+**2. The LaTeX closure.** *"Written and not connected"* is, in his words, broken. Being wired into
+membership — server member set and daemon proposal — not noted in a doc.
+
+**3. The landing path — his instruction reverses the shipped behaviour**, 05:14:
+
+> if you have to do a merge, into a working copy that isn't committed, commit the fucking working
+> copy and do a fucking merge. Right?
+
+**So "stop, do not touch your file" is not what he wants.** Commit the working copy first, then
+merge — safe *and* the file updates, instead of the checkout sitting between two revisions.
+**This supersedes the materializer explanation given to him at 04:35 EDT**, which described the code
+accurately and is now overruled.
+
+**Order: 1, then 3, then 2. Nothing ships until 1 lands.**
+
 ## Tasks he gave while reading the report, in his words {#his-asks}
 
 **He asked at 04:39 EDT that these be written down as he says them:** *"You understand that you're
