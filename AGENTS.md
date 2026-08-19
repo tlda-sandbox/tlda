@@ -934,6 +934,34 @@ returns zero tells you nothing until you know the set you swept for is the right
 set first**, from the system rather than from the conversation — and say how you established it, so
 the next person can check the set rather than re-running your grep.
 
+### `me` IS LEXICALLY SCOPED
+
+Skip, 2026-08-19 15:33–15:34 EDT, after watching an agent's `thread` call answer as though he had
+made it:
+
+> dynamically bound, me is skip and there are no skip<>skip messages
+
+> **me has to be lexically scoped**
+
+**`me` binds to the caller, at the moment of the call, and is stored resolved.** It does not bind to
+whoever is later looking at the result.
+
+**What it was doing.** An agent ran five `thread` queries; each returned only that agent and Skip. On
+**his** screen the same calls answered as *him* — `agent: "skip"` showed his own thread with a
+different agent, and `filter: "me <> skip"` showed nothing at all, because for him that reads
+skip-to-skip and no such messages exist.
+
+**This is §"Notation is borrowed, and so is its meaning" again, one term over.** That section already
+rules that *membership is lexical, not dynamic* — a filter over history asks who held the label **at
+each event's timestamp**, because reading current state would make the same query answer differently
+depending on **when** it ran. **`me` is that defect with the viewer in place of the clock:** the same
+query answers differently depending on **who** is looking.
+
+**Why it matters more than a display bug.** He does not read the code; watching what an agent queries
+and what came back is one of the few checks he has. **A query that re-answers itself for the reader
+destroys that check** — and it cost a false regression report and eight exchanges before the cause
+was named. He named it.
+
 ### A search path translates the query and runs it. That is the whole permitted action
 
 Skip, 2026-08-19 06:48 EDT, reading report entry #89:
