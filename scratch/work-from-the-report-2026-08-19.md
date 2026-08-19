@@ -174,6 +174,19 @@ merge — safe *and* the file updates, instead of the checkout sitting between t
 **This supersedes the materializer explanation given to him at 04:35 EDT**, which described the code
 accurately and is now overruled.
 
+**And he added the subtlety that makes 3 safe**, 05:18 EDT:
+
+> Like, the subtlety is you don't want, like, mid keystroke. For shit to happen, like, for a fucking
+> merge to happen, like, all of a fucking sudden.
+
+> So just, like, wait for the fucking file to you know, like, just just find a moment. You know? It's
+> like if if agents are editing, like, then you can just do whatever. Right?
+
+**So: commit-then-merge, but not under his keystrokes — wait for a quiet moment in the file. If an
+agent is the editor, do it immediately.** The wait exists only to stop text moving under a human
+mid-keystroke. **How long a quiet moment is goes in the configuration file**, per his §"no magic
+numbers" ruling an hour earlier.
+
 **Order: 1, then 3, then 2. Nothing ships until 1 lands.**
 
 ## Tasks he gave while reading the report, in his words {#his-asks}
