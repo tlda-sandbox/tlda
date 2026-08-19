@@ -189,6 +189,69 @@ numbers" ruling an hour earlier.
 
 **Order: 1, then 3, then 2. Nothing ships until 1 lands.**
 
+## The build queue: a descendant is not a competitor {#descendant-not-competitor}
+
+**His words, 2026-08-19 06:37–06:38 EDT:**
+
+> Literally, if I submit three edits in sequence, you don't kill the fucking second and third.
+
+> They're not invalidated by the first.
+
+> Like, that was — I can't imagine that wasn't in the fucking specs. So tell the fucking asshole
+> responsible for this. They need to do the fucking reading.
+
+**The rule: cancellation applies to a competing base, never to a build that descends from the
+winner.** Cancel-all is about builds that lost a race — different bases, only one can be head. Three
+edits in sequence are not racing, they **descend**: edit 2 sits on top of edit 1, so when 1 wins and
+becomes head, 2 and 3 are valid work **on the new head**.
+
+**And the design's own argument for killing does not reach that case.** *"Letting one finish holds a
+slot against the rebased resubmission that replaces it"* (design ~line 1670) is sound for a
+competitor. **A descendant has nothing to rebase onto — it is already on the winner.**
+
+**Owners:** `actual-versioning` checks whether the design already says it (he expects it does) and
+quotes the line either way; `agent-tx07` rows it against every §10 row assuming cancel-all is
+unconditional; `queue-theory` now has three cases to separate rather than two — supersession,
+preemption of a worthless result, and preemption of a still-valid descendant.
+
+### Withdrawn: the cancel-all question I put to him
+
+**I asked him to choose between cancel-all and never-cancel-in-service at 06:12. That question came
+from an incomplete read of his own design** — `actual-versioning` found the rebuttal 170 lines below
+where they had stopped, and withdrew their recommendation:
+
+> **Kill, do not let finish.** Once someone has won, no other in-flight build can — the winner is
+> already head. So letting one run … **holds one of the `k` slots against the rebased resubmission
+> that replaces it.**
+
+> at `k = 1` … a collaborator with finished, buildable work never gets to run it while someone
+> upstream keeps typing. **At `k ≥ 2` their build runs concurrently and promotes normally.** **So
+> `k ≥ 2` is a correctness bound, not a throughput preference.**
+
+**`buildMaxConcurrency: 2` ships commented out at `shared/config.mjs:371`, so the effective default
+is 1 — the starving case.** Turning it on means two LaTeX runs on his box where there was one;
+flagged to him rather than slipped in.
+
+## Retention sweeps are held {#retention-held}
+
+**His words, 2026-08-19 06:36 EDT, on report entries #64 and #65:**
+
+> Hold this, like, 64/65. Shit, I'm pretty skeptical of the, like, just plan to, like, delete shit
+> whenever the fuck you feel like it. But, like, I don't know, man. I don't have the energy to do all
+> this bullshit.
+
+**Nothing is deleted on a timer.** `daemon_outbox_processed`, `transport_operations` and
+`daemon_rpc_executions` stay exactly as they are. **`daemon_outbox_processed` was measured at 6.4
+million rows and 621 MB and its sweep is the only thing that has ever deleted from it** — so this is
+a live disk exposure held open deliberately.
+
+**And it does not come back to him entry by entry.** *What is allowed to delete data, and on whose
+say-so* is one question; he has answered its general form tonight three times. **The collision
+between that and disk gets designed once and put to him in one piece.**
+
+**Approved deletions are a different class and stand:** a caller that no longer exists, a function
+nothing calls, a write that destroys the record. Each commit says *who asked*.
+
 ## Overleaf is another working copy with another daemon {#overleaf-is-a-participant}
 
 **His words, 2026-08-19 06:15–06:16 EDT, reading report entry #40:**
