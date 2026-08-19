@@ -82,3 +82,65 @@ no three-way merge, so same-path concurrent edits would silently lose one.
 
 103 of 125 server/daemon entries unwritten — `audit-2wk`. The 46 UI commits — `agent-i3jm`.
 Marking `[gone]` on facts only: the code is not on `main`, or a named later sha undid it.
+
+---
+
+# Added 2026-08-19 04:35 EDT by `chief-night` (the seat, formerly `chief-dawn`) {#0435}
+
+## His instruction on the report, given at 04:29–04:30 EDT
+
+> I'm going to go. And when I come back, you're going to have marked things that are fucking part
+> of the old fucking sync system part of the old fucking sink system, plus a disposition:
+> trashed | erroneously retained | useful and retained
+
+> have it done by someone who works on the new sync system
+
+Owner: `strip-old-sync`, woken for it because they did the strip. Appended, not edited — his
+append-only rule stands. **This is a different question from `audit-2wk`'s appended section**,
+which answers *does the strip delete this code*; a row can survive the strip and still be
+`erroneously retained`.
+
+## Three findings from `app-chief4-2`, recorded before it stood down — no owner yet
+
+Verified by that agent from the heartbeat files and the project record, not from the noticer.
+**Not independently re-measured by me.**
+
+**Todd is alive and deaf, and the mechanism is located.** `/Users/skip/.config/tlda/todd.testing.heartbeat`
+shows 114 distinct fleet-event ids across 200 beats, then a `ws-open` at 03:44:56Z with
+`lastFleetEventId: 0` and every beat after it still 0. **The reconnect resets the cursor instead of
+restoring it.** Process alive, pid 11804, ~18h. **Do not restart it** — a restart silences the
+notice storm and destroys the evidence. This is also why Skip's own trial, *"one line to confirm
+Todd hears you"*, has sat unanswered: the silence is the trial's result.
+
+**`debt` is a different failure under identical noticer wording.** Todd beats on `bot-watch` with a
+pinned cursor; `debt`'s last beat was `reason: fleet-event`, `eventType: projects-updated`, and then
+it stopped writing at all. Both processes alive, so neither is a restart case. One wording, two
+causes.
+
+**`talk-opening` — a cleared check that means dropped, not resolved.** `push-liveness` raised 04:09
+and cleared 04:24 with `buildStatus: unknown`, `lastBuild 2026-08-04T10:38:51Z` and
+`lastEditedByAt 2026-08-03T07:05:17Z` all unchanged. The check fires on *source activity arriving*
+AND *accepted revision not moving*; the revision never moved, so what changed is that the edits
+stopped arriving. **Whether anything of his was lost is not established** — it could be in a local
+checkout, a browser buffer, or nowhere. The project itself has not been edited since 08-03.
+
+## One on-call
+
+Five agents held `on-call` at 04:27 — `claude-chief`, `app-chief4-2`, `chiefsoso`,
+`bhief-of-staff`, and the seat. Stripped from the other four on his instruction and all four stood
+down. The seat holds it.
+
+## Two observations parked, not chased
+
+**One fact, two answers, during the rename.** `label` set the seat's friendly name to `chief-night`
+and confirmed it; the very next `chat()` receipt named the recipient `chief-dusk`; the roster showed
+`chief-night`. Cosmetic here, but **if `chat()`'s receipt caches the name rather than resolving it at
+send time, any receipt naming a recipient can be stale** — and receipts are what agents read to
+decide whether a message landed. Unestablished which surface was wrong.
+
+**The login-timeout notice is not a defect.** Both agents minted at 04:31–04:33 were reported as
+*"has not answered yet … did not log in before the deadline"* while both were live —
+`tmux list-panes` → pane pid → `claude` with a node MCP child and `caffeinate`, the same signature as
+a seated agent. The notice's own wording says *"it may still arrive"*, so it is accurate; **the
+deadline is just shorter than claude's startup.** Recorded so nobody reports it as the mint/wake
+defect, which is what happened during the handoff itself.
