@@ -130,6 +130,25 @@ Five agents held `on-call` at 04:27 — `claude-chief`, `app-chief4-2`, `chiefso
 `bhief-of-staff`, and the seat. Stripped from the other four on his instruction and all four stood
 down. The seat holds it.
 
+## Tasks he gave while reading the report, in his words {#his-asks}
+
+**He asked at 04:39 EDT that these be written down as he says them:** *"You understand that you're
+supposed to fucking write down what I'm fucking saying. Yes? As, like, these are additional
+t[asks]."* Each row is his words, with the entry number he was on. **Append only.**
+
+### From #29 — `search` must take an id
+
+> Okay. So for 29, I think we need to go a little further.
+
+> For 29, we need to have fucking search take an ID.
+
+> It's like the easiest query in the world.
+
+**Entry #29** (`ed300a58c`, `msgid-reference`, 2026-08-18 01:18) added an `event-by-id` request:
+the id the system hands out everywhere — `id:2923649` in `inbox()`, what `chat()` returns, what
+`approval_id` and `amend_id` take — became readable back. **His ask is that `search` accept that id
+too.** Owner: unassigned as of 04:41.
+
 ## Activity cards — closed, and it is neither a setting nor a defect
 
 Measured by `agent-sk2b` from Skip's own session (read-only CDP) plus the deployed bundle
