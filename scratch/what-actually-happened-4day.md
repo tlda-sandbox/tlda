@@ -33,7 +33,9 @@ positive control, and by reading the call site rather than the hit count.
 
 ## Your documents reaching the server
 
-### #1 [retained] Linking a project now either works or tells you it failed
+### #1 Linking a project now either works or tells you it failed
+
+**No mark: whether this edit still matters to the new sync code is a question about the design, not the tree, and `agent-tx07` holds that answer. Not defaulted to `retained`.**
 
 **2026-08-15 02:16.** The daemon sends `{ type: 'source-bindings-set', source_bindings: … }` when you
 link a project, and the server records them and replies `{ ok: true }`. If that reply does not
@@ -47,13 +49,15 @@ Before, the binding registered on the daemon side and waited for a reconnect to 
 a project could be linked on one side and unknown on the other. `bin/fleet-daemon.mjs`,
 `server/unified-server.mjs`. No reason recorded. `2f6d4b90b`, `sync-control-plane-build`
 
-### #2 [retained] When an agent edits your paper, the record now says which instructions it was running
+### #2 When an agent edits your paper, the record now says which instructions it was running
 
 **2026-08-15 17:17.** New `configuredAgentPreambleRef(agent)` reads `agent.metadata.chatPreamble` and
 threads a `preambleRef` — document and version — through source edit activity. Nothing was carried
 there before. No reason recorded. `594688d9c`, `manual-preamble-wire`
 
-### #3 [retained] An Overleaf edit now reaches the copy on your machine
+### #3 An Overleaf edit now reaches the copy on your machine
+
+**No mark: whether this edit still matters to the new sync code is a question about the design, not the tree, and `agent-tx07` holds that answer. Not defaulted to `retained`.**
 
 **2026-08-15 21:20.** Replica targets are now retained across an external pull, so the copy of the
 project on a linked machine gets a **pending** source-update command. Before, an edit that arrived
@@ -113,7 +117,9 @@ reason, so there is no way to know what problem, if any, it was solving.
 
 ## Overleaf
 
-### #5 [retained] A file deleted in Overleaf now disappears from your project on any check, not just the first
+### #5 A file deleted in Overleaf now disappears from your project on any check, not just the first
+
+**No mark: whether this edit still matters to the new sync code is a question about the design, not the tree, and `agent-tx07` holds that answer. Not defaulted to `retained`.**
 
 **2026-08-15 01:44.** `server/lib/overleaf-sync.mjs` replaces `missingRemoteSourcePaths(…)` with
 `completeRemoteDeletedPaths(deletedPaths, previousManifest, remoteManifest)`, which combines the
@@ -533,7 +539,9 @@ that removed it, and a branch copy of the removal. **A caller would have appeare
 **Marked `[gone]`: `c16e8472a` deleted the route with the build-era mirror**, and `main` carries no
 `mirror-paused` in `server/routes/projects.mjs`. No reason recorded. `60bac395d`, `bhief-of-staff`
 
-### #35 [retained] A mirror that lost its reply used to wait forever; now it gives up and retries
+### #35 A mirror that lost its reply used to wait forever; now it gives up and retries
+
+**No mark: whether this edit still matters to the new sync code is a question about the design, not the tree, and `agent-tx07` holds that answer. Not defaulted to `retained`.**
 
 **2026-08-17 13:37.** The mirror was sent with a durable sender chosen so a dropped connection would
 retry — but it passed no timeout, and `attemptTimeoutMs` defaults to `null`, so **each attempt waited
@@ -697,7 +705,9 @@ stat, not from reading each diff, and I am marking that rather than filling it i
 
 ## Overleaf
 
-### #40 [retained] A linked Overleaf project stopped being able to delete files it had never seen
+### #40 A linked Overleaf project stopped being able to delete files it had never seen
+
+**No mark: whether this edit still matters to the new sync code is a question about the design, not the tree, and `agent-tx07` holds that answer. Not defaulted to `retained`.**
 
 **2026-08-16 19:59.** This is the one that explains the Bregman collapse, and the commit says so
 plainly — the mechanism was *"executing exactly as written, not a bug in the sense of code diverging
@@ -1099,7 +1109,7 @@ dead, beside the live replacement. *(Positive control: `roomResidency` returns a
 
 ## Your edits reaching the server
 
-### #52 [retained] A project whose sync got stuck stopped silently dropping every edit after it
+### #52 [cut] A project whose sync got stuck stopped silently dropping every edit after it
 
 **2026-08-17 12:02.** After two stale-base rejections a project entered `blocked`. From then on `prepare()`
 returned null for **every later payload**, and a single `log.warn` was the only trace. **Terminal until
@@ -1134,7 +1144,9 @@ replay of every project's source to make an assertion green would have been the 
 first send — only the self-heal path re-reads. *"So the stale-byte replay is narrowed to a single hop
 rather than eliminated."* `daemon/source-sync.mjs`. `485bb115e`, `doc-sync-pm`
 
-### #53 [retained] The state where every build stopped and no restart fixed it
+### #53 The state where every build stopped and no restart fixed it
+
+**No mark: whether this edit still matters to the new sync code is a question about the design, not the tree, and `agent-tx07` holds that answer. Not defaulted to `retained`.**
 
 **2026-08-17 13:06.** A build could wait without limit on the server, and the server could wait without
 limit on a daemon. Neither had a deadline, **and the two compose into a state no restart clears.**
@@ -1169,7 +1181,9 @@ Live on `main`: `MIRROR_KEY_TIMEOUT_MS` at `server/lib/shadow-mirror-rpc.mjs:32`
 build that starts by itself 30 seconds after boot. *"It stops one unreachable daemon from being able to
 stop every build on the server."* `61ee6f1f7`, `doc-sync-pm`
 
-### #54 [retained] The same author, next day: those deadlines were too short, and a working mirror was being reported as refused
+### #54 The same author, next day: those deadlines were too short, and a working mirror was being reported as refused
+
+**No mark: whether this edit still matters to the new sync code is a question about the design, not the tree, and `agent-tx07` holds that answer. Not defaulted to `retained`.**
 
 **2026-08-17 14:13.** The author of #53 came back and said the numbers were wrong, and **why they were
 wrong is the reusable part**: *"I sized them by measuring the payload — a 450KB bundle that transfers in
@@ -1399,6 +1413,8 @@ minutes later as blind."* `02716242a`, `bhief-of-staff`
 ## Where the disk actually went
 
 ### #61 Loading the project list was reading 130 MB, and 99.998% of one record was a second copy of your files
+
+**No mark: whether this edit still matters to the new sync code is a question about the design, not the tree, and `agent-tx07` holds that answer. Not defaulted to `retained`.**
 
 **2026-08-17 19:50.** This is the repair for what arming the guard in #56 exposed. `GET /api/projects`
 reads every project's lifecycle journal in full, synchronously, on every request — **172 journals, 130 MB
