@@ -43,13 +43,15 @@ a project could be linked on one side and unknown on the other. `bin/fleet-daemo
 threads a `preambleRef` — document and version — through source edit activity. Nothing was carried
 there before. No reason recorded. `594688d9c`, `manual-preamble-wire`
 
-### An Overleaf edit now reaches the copy on your machine
+### An Overleaf edit now reaches the copy on your machine  *(superseded by the sync redesign — skip)*
 
 **2026-08-15 21:20.** Replica targets are now retained across an external pull, so the linked
 checkout gets a **pending** source-update command. Before, an external pull told nobody — the test
 covering it is called `a-remote-pull-tells-nobody-test.mjs`. Adds `setSourceBindingTargetProvider` to
 `server/routes/projects.mjs`, changes five lines of `server/lib/overleaf-sync.mjs`, and adds a
 262-line repair script `bin/repair-source-replica-target.mjs`. No reason recorded. `f450b989e`, `claude-bregman-sync-owner`
+
+**Why it is marked skip:** you retired this one yourself at 03:20 — *"irrelevant, given redesign — since overleaf is just a daemon."* In the new design every participant receives a revision through one path, so there is no Overleaf-shaped case left to tell anyone about.
 
 ### Files your paper does not reference are synced as part of it again
 
@@ -87,7 +89,7 @@ reason, so there is no way to know what problem, if any, it was solving.
 
 ## Overleaf
 
-### A file deleted in Overleaf now disappears from your project on any check, not just the first
+### A file deleted in Overleaf now disappears from your project on any check, not just the first  *(superseded by the sync redesign — skip)*
 
 **2026-08-15 01:44.** `server/lib/overleaf-sync.mjs` replaces `missingRemoteSourcePaths(…)` with
 `completeRemoteDeletedPaths(deletedPaths, previousManifest, remoteManifest)`, which unions the
@@ -96,6 +98,8 @@ that second kind was reconciled only on the **initial** snapshot and an ordinary
 place. The test renamed from *"initial remote snapshot explicitly deletes prior source absent
 upstream"* to *"ordinary remote poll deletes both git removals and prior-authority files already
 absent upstream."* No reason recorded. `0488cbac8`, `sync-control-plane-build`
+
+**Why it is marked skip:** this works by comparing `previousManifest` against `remoteManifest`, and the design deletes both — §2.4 names `previousManifest`, `remoteBaseline` and `nonRemotePaths` in `overleaf-sync.mjs` as per-remote bookkeeping that stops being state. Deletion becomes a path being absent from the tree, so there is nothing left to reconcile.
 
 ---
 
