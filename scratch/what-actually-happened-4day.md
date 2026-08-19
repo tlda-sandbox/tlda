@@ -318,3 +318,96 @@ both now call one new `resolveMarkdownImages(text, inlineAttachments)`.
 **This one reached this report through a test path** — it changes `shared/` and `src/`, and appears
 among the server changes only because it added `server/lib/short-image-reference-wire.test.mjs`.
 No reason recorded. `15c442a04`, `version-mapping-current`
+
+---
+
+## Your files on disk when two people edit at once
+
+*Appended after #22. These sit here rather than being slotted into an earlier section, because the
+list is append-only.*
+
+### #23. The app stopped writing its own merge over the file you are editing
+
+**2026-08-17 06:55.** `daemon/source-sync.mjs` used to call `fs.writeFileSync(full, merged)` when a
+push conflicted — writing the server's merged version straight over your copy. That line is gone.
+
+The comment left in its place says why, and names the cost:
+
+> *"The merge was computed against the server's view of this path, not against the bytes on this
+> disk, and the person owning this checkout is editing it — that is why there is a conflict at all.
+> Writing here discards whatever they have typed since the push went out. On 2026-08-17 this replaced
+> voice-dictated text four times in one session."*
+
+The merged version stays on the server and is still retrievable. The warning changed to match:
+`conflict on <files> — your copy is untouched; the merged version is on the server`, where it used
+to say `conflict written to <files> — resolve the markers; the next save syncs`. No reason recorded
+beyond that comment. `cf6e30cf0`, `bhief-of-staff`
+
+### #24. A file you are editing no longer gets conflict markers written into it
+
+**2026-08-17 06:39**, sixteen minutes before #23 and the same class of thing.
+`daemon/source-materializer.mjs` deletes `conflictText()`, which built a buffer of
+`<<<<<<< local checkout`, your bytes, `=======`, the accepted bytes, `>>>>>>> accepted source` and
+wrote it to disk — and `textBuffer()`, the check that decided a file was safe to do that to.
+
+**So the materialiser no longer edits a file whose owner is in it.** No reason recorded.
+`7c13e1052`, `bhief-of-staff`
+
+---
+
+## The server's own database
+
+*Appended after #22, same reason as above.*
+
+### #25. Why one index exists is now written next to it
+
+**2026-08-17 07:51.** A comment was added to the schema in `server/lib/fleet-store.mjs` recording
+what the pending-edit-activity index is for: `pendingEditActivities()` had no index it could use, so
+it scanned the whole events table — the largest one — evaluating `json_extract` twice per row with no
+`LIMIT`, **on every accepted source change.**
+
+The comment records what that did: it wedged the single store worker for two minutes at a time while
+the main thread stayed healthy, **so every store call behind it — login, fleet-search, chat — timed
+out while every aggregate measure said the server was fine.** Observed at queue depth 61 with this
+method at the head and its elapsed time still climbing past 118 seconds. `4a051ab77`, `bhief-of-staff`
+
+### #26. Unresolved merge markers that had been committed into the schema were removed
+
+**2026-08-17 08:10**, nineteen minutes after #25 and cleaning up after it. The commit that added that
+comment left a git conflict in the file — literal `<<<<<<< HEAD` and `=======` lines, with the
+comment present twice. This removes 18 lines: the markers and the duplicate copy.
+
+**Nothing was lost.** The explanation survives on `main` at `server/lib/fleet-store.mjs:488`, and the
+commit adds no lines at all — it is a pure deletion. `950a922e2`, `bhief-of-staff`
+
+### #27. Sending fleet state stopped making one database round-trip per agent
+
+**2026-08-17 04:12.** `_broadcastStateNow` looped over changed agents calling
+`fleetStore.getAgent(id)` once each, and every one of those crosses to the store worker. Under churn
+that serialised N round-trips behind every other store read. It now makes one bounded
+`getAgentsByIds(pendingIds)` call and reads from the resulting map. `93c83710b`, `bhief-of-staff`
+
+### #28. A batched read of agents returns the same information as reading them one at a time
+
+**2026-08-17 04:16**, four minutes after #27 and required by it. `getAgentsByIds` had been building
+its own narrower query than `getAgent` — no `agent_daemon_routes` join and neither runtime subquery.
+
+That was survivable while it only fed callers wanting a name, and **silently wrong the moment it
+stood in for `getAgent`**, which #27 had just made it do: without `runtime_open_status` every agent
+hydrates as **HIBERNATING**, and without the route join there is no daemon route to project. Both
+queries now select the same row shape. `2850506a5`, `mini-maintenance-pm`
+
+---
+
+## Messages
+
+*Appended after #22, same reason as above.*
+
+### #29. A message id you are given can now be read back
+
+**2026-08-18 01:18.** The number the system hands out everywhere — `id:2923649` in `inbox()`, what
+`chat()` returns, what `approval_id` and `amend_id` take — had no read path. This adds an
+`event-by-id` request that takes a positive integer `event_id` and returns the event, or `null`.
+
+As the comment puts it: that id *"is only a real reference if it can be read back. This is the
+read."* `ed300a58c`, `msgid-reference`
