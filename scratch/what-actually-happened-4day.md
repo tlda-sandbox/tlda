@@ -494,7 +494,7 @@ projects at a time).
 
 **To get those two numbers it used to read every version of every project, in full**, including each
 one's message text — then throw all of it away except the count and the oldest. Measured on the live
-volume that day: **758 project histories**, and for a big one like `balancing-act`, 951 versions
+volume that day: **758 project histories**, and for a large one, 951 versions
 taking **986 ms** on its own.
 
 It now counts the versions without opening them, and opens only the two oldest — the only ones that
@@ -541,7 +541,7 @@ retry — but it passed no timeout, and `attemptTimeoutMs` defaults to `null`, s
 indefinitely. An attempt that never ends never fails, so the retry never ran.**
 
 What that cost, from the commit: on 2026-08-17 a daemon received a mirror at 17:25:50, did the whole
-job in two seconds, committed it and logged `mirrored bregman@edc2989`. **Its reply was lost in a
+job in two seconds, committed it and logged `mirrored <project>@edc2989`. **Its reply was lost in a
 reconnect. The server waited on an attempt with no deadline, the build worker waited on the server,
 the queue never released, and a mirror that had succeeded was recorded as "no daemon accepted the
 mirror."**
@@ -700,7 +700,7 @@ stat, not from reading each diff, and I am marking that rather than filling it i
 
 ### #40 [retained] A linked Overleaf project stopped being able to delete files it had never seen
 
-**2026-08-16 19:59.** This is the one that explains the Bregman collapse, and the commit says so
+**2026-08-16 19:59.** This is the one that explains the 461-to-7 collapse, and the commit says so
 plainly — the mechanism was *"executing exactly as written, not a bug in the sense of code diverging
 from intent."*
 
@@ -710,7 +710,7 @@ project that this remote did not have got deleted. But the manifest holds paths 
 the project — a local push's directory walk, a different remote — and a remote has no knowledge of
 those. So **any linked remote could delete content it had never introduced**, simply by not having it.
 
-The commit names the cost in your own project: *"the Bregman 461-to-7-file collapse was this
+The commit names the cost in your own project: *"the 461-to-7-file collapse was this
 mechanism"* — 461 files down to 7.
 
 **What it does now.** Each project persists `overleafSourceManifest`: what *that remote itself* last
@@ -726,8 +726,8 @@ Live at `server/lib/overleaf-sync.mjs:494` and `:549` on `main`, with
 remote has, not the unioned authority."*
 
 **Local-push manifest computation is deliberately untouched**, and the commit says it checked before
-ruling out the tighter alternative: `balancing-act` has 33 git-tracked files against 107 untracked,
-`eiv-paper` 7 against 22 — so a git-tracked-only manifest would have dropped most of both projects.
+ruling out the tighter alternative: one project had 33 git-tracked files against 107 untracked and another 7 against 22 — so a
+git-tracked-only manifest would have dropped most of both.
 
 ---
 
@@ -1228,7 +1228,7 @@ Measured that day, quoted from the commit:
 ```
 18:02:36  build starts, phase=mirror
 18:03:11  server: RPC timeout after 4998ms (op=mirror-shadow-ref)
-18:03:15  daemon: mirrored bregman@edc2989 into /Users/skip/work/...
+18:03:15  daemon: mirrored <project>@edc2989 into /Users/skip/work/...
 ```
 
 Three attempts abandoned, one mirror completed, ~35 seconds end to end. **Nothing was lost and no ack was
@@ -1263,7 +1263,7 @@ working copy it re-applied that stale content on every build, so committed work 
 left HEAD. In the commit's words: *"Disk is never touched, which is exactly why nothing surfaces it: `git
 log` shows the work landed and `git show HEAD:file` shows it gone."*
 
-On 2026-08-17 **four mirror commits took the same two changes out of `bregman`'s HEAD** — a compactness
+On 2026-08-17 **four mirror commits took the same two changes out of that project's HEAD** — a compactness
 argument and two proof headings — and another agent restored them by hand **twice**. It does not converge:
 the mirror is stale because the render is wedged, and re-applies its stale copy on every build.
 
@@ -1618,7 +1618,7 @@ while the daemon was down — or a dotfile, outside the watch set — was never 
 sat in the server's manifest forever.
 
 **The commit states the cost and it is the largest single number in this report:**
-`.bak-before-deletion.tex` did this to `bregman` from **2026-08-07**, and every source push was
+`.bak-before-deletion.tex` did this to one project from **2026-08-07**, and every source push was
 refused with `sourceManifest contains nonexistent authored file` for **eleven days** — still refusing
 at 04:43 that morning. That is a claim about the log, not something I re-measured.
 
@@ -1639,7 +1639,7 @@ have *deleted the project's revision history* on the next stale-base push.
 `restoreLifecycleMutableState` puts the two files back one at a time through a rename and never
 unlinks the tree.
 
-Measured, per the commit: on `bregman` the copy was **14 GB against a 33 MB source tree**, taken
+Measured, per the commit: on one project the copy was **14 GB against a 33 MB source tree**, taken
 before the server had decided anything and again in reverse on rollback — and the daemon allows one
 in-flight source request per project, so the author's next edit queued behind it. Rejection latencies
 on 08-17: **14m 26s, 21m 10s, 53m 47s.** It got worse the more the paper was written, because every
@@ -1668,14 +1668,14 @@ Two other things in the same commit, both about being able to see this at all:
   was not modified and the server's version is on the server.
 
 **The default deadline is 5400 s and the reasoning is worth reading in `shared/config.mjs`:** the
-server is very late rather than silent — every rejected `bregman` operation eventually did get its
+server is very late rather than silent — every rejected operation on that project eventually did get its
 terminal result, up to 53m 47s later — so a short deadline would expire requests that were going to be
 answered and put two concurrent pushes in flight against a server already struggling with one.
 
 `createSourceSync` now **throws** if it is constructed without a positive deadline, so this cannot
 silently default to nothing.
 
-Addressed an actual problem: the commit measures the wedge holding `bregman` from 03:15 to 04:48 UTC
+Addressed an actual problem: the commit measures the wedge holding that project from 03:15 to 04:48 UTC
 that morning, and a restart re-arming it within three minutes from the durable outbox.
 `c9bfa258e`, `edits-dont-reach-the-file`
 
@@ -1705,7 +1705,7 @@ they can be the answer.
 The comment records a trap worth keeping: `git log --reverse -n 2` applies the limit *before* the
 reverse and returns the two **newest**, which is why the oldest pair comes off `rev-list`.
 
-Measured in the commit: `balancing-act` 951 commits, **986.8 ms → 28.8 ms**; the full request
+Measured in the commit: one large project, 951 commits, **986.8 ms → 28.8 ms**; the full request
 **38,289 ms → 7,501 ms** cold. It also reports the warm-cache case getting *worse* — 2,587 ms → 5,241 ms
 — and does not hide it.
 
@@ -1727,7 +1727,7 @@ before that change carried its bytes forward verbatim on every subsequent write,
 first push after this landed rewrote the file lean.
 
 Measured in the commit: a journal built to 15 pushes on `main` — 7,554,935 B — handed one more push by
-this code became **21,072 B**. Without it `bregman`'s 12.2 MB across 41 records would never have been
+this code became **21,072 B**. Without it one project’s 12.2 MB across 41 records would never have been
 rewritten and `GET /api/projects` would have gone on parsing 13.3 MB, which is what #71 was for.
 
 Addressed an actual problem. `218d50751`, `app-lockup`
@@ -1807,7 +1807,7 @@ of a conflict report already sitting on disk beside it.** What makes this entry 
 the megabytes — it is that **doing it a day earlier would have destroyed the only copy.**
 
 A refused push's `terminalResult` carried the whole stale-base evidence object —
-one classification entry per file in the project, **3.95 MB across 13 records** on `bregman` — in the
+one classification entry per file in the project, **3.95 MB across 13 records** on one project — in the
 file `GET /api/projects` parses synchronously. `submit` already writes that object to
 `evidence/<id>.json`. `evidenceReference` now stores a `evidenceId` instead, and `hydrateOperation`
 reads the file back on every path that returns an operation.
@@ -1986,7 +1986,7 @@ Two things about how it sends:
 
 - `refs/tlda/mirrored` is a **have**, so the bundle is `mirrored..source` rather than the project's
   whole history. The whole history in one base64 RPC body is what **timed out at 53 s on 2026-08-17
-  and stopped mirroring `bregman`**. The ref advances only when a daemon took it, so a failed attempt
+  and stopped mirroring that project**. The ref advances only when a daemon took it, so a failed attempt
   bundles from the same basis next time rather than assuming this one landed.
 - **Mirroring never rejects a push.** The revision is durable either way, and *"a sleeping machine is
   not a reason to refuse somebody's writing."*
@@ -2010,7 +2010,7 @@ The mirror phase now has one writer.
 turning sync off for one project. It existed because the build mirror committed the **shadow's**
 content, which lags the accepted source and does not converge — while a render was wedged it
 re-applied its stale copy on every build. On 2026-08-17 **four mirror commits took the same two
-changes out of `bregman`'s HEAD**, and disk was untouched, which is why nothing surfaced it: `git log`
+changes out of that project's HEAD**, and disk was untouched, which is why nothing surfaced it: `git log`
 showed the work landed and `git show HEAD:file` showed it gone. The accept mirror commits the accepted
 revision, which **is** the head, so it cannot be stale by construction.
 
@@ -2051,7 +2051,7 @@ one then found an index matching neither the HEAD it captured nor its own shadow
 
 **The refusal read as the author having staged something, and they had not.** By the time anyone
 looked the winner had finished and `git diff --cached` was empty — which is what made it invisible from
-outside. It produced `cannot preserve bregman@394f283: staged bregman-lower-bound.tex differs from
+outside. It produced `cannot preserve <project>@394f283: a staged .tex differs from
 shadow` on his live paper at 09:24:51Z.
 
 Reproduced with two concurrent `mirrorShadowRef` calls on one checkout: one of the two fails every
@@ -2075,7 +2075,7 @@ held past `outboxInflightDeadlineSeconds` (default 120) releases its slot and is
 
 Measured on `mini:testing` at 09:59Z: **1,496 pending, oldest 09:36:54Z — a 22-minute-deep queue.**
 The seven oldest rows were `source-change`, ~325 KB each, attempts=3, last attempted 09:54:34 and
-never again — his `bregman` pushes, rejected with a conflict the daemon logged ten times. **387 of the
+never again — his pushes on that project, rejected with a conflict the daemon logged ten times. **387 of the
 rows behind them were the activity events he was watching.** `daemon_sent_at_ms` is stamped when the
 message is built, so the 65 s → 428 s client-side latency was queue residency, not network time.
 
@@ -2088,7 +2088,7 @@ commit."*
 
 ### #87 [retained] An agent told it has no preamble now gets told the macros could not be read
 
-**2026-08-18 05:49.** An agent working in `bregman-lower-bound` was told *"you have no project
+**2026-08-18 05:49.** An agent working in one of the projects was told *"you have no project
 preamble set"* while **56 macros sat in that project's artifact** and `configuration()` reported all
 of them. It made two redundant `configuration()` calls and filed a report. **Skip set his preamble
 twice for the same sentence.**
@@ -2559,7 +2559,7 @@ make is still being made on the path that replaces the old one. `e1f368753`, `ac
 row, so a refused source-change was re-offered on every inflight deadline, re-sent, refused again,
 and never removed.
 
-Measured on `bregman` at 13:39:25Z — **35 pending rows, the oldest from 09:36:54Z, ~105 attempts
+Measured on one project at 13:39:25Z — **35 pending rows, the oldest from 09:36:54Z, ~105 attempts
 each, and `last_error: null` on all of them**, because nothing had ever recorded that the server
 replied at all. That is why the deadline warning said *"the server received it and never answered"*
 while **the server had answered about 3,500 times.**
