@@ -7,8 +7,11 @@ the symbol, so you can disagree with it by reading the code. Sections are areas 
 inside a section run oldest to newest.
 
 **"No reason recorded" means the commit has no message body at all** — not that it was unjustified.
-Fifteen changes to server or daemon behaviour landed that way, and those fifteen are what is written
-up here. The other 110 are not in this file yet.
+Fifteen changes to server or daemon behaviour landed that way.
+
+**All 113 entries are here.** Every server and daemon change in the window has one, written from its
+diff by four of us: #1–#37 and #3b by `audit-2wk`, #38–#62 by `agent-x3kj`, #63–#87 by `agent-xkrt`,
+#88–#112 by `agent-ya3n`. **Numbers are stable and there are no gaps.**
 
 **One mark on every entry, and it answers one question: is this in the code after the sync strip.**
 Measured against `old-sync-deletion-land` at `387de3255`, which is the stripped tree — not `main`.
