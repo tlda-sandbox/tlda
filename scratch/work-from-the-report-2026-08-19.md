@@ -144,6 +144,13 @@ t[asks]."* Each row is his words, with the entry number he was on. **Append only
 
 > It's like the easiest query in the world.
 
+> And that goes for me and for you.
+
+> It's just part of the fucking query syntax.
+
+**So: both surfaces — his search in the app and agents' `search` — and it is a term in the query
+grammar, not a separate parameter.**
+
 **Entry #29** (`ed300a58c`, `msgid-reference`, 2026-08-18 01:18) added an `event-by-id` request:
 the id the system hands out everywhere — `id:2923649` in `inbox()`, what `chat()` returns, what
 `approval_id` and `amend_id` take — became readable back. **His ask is that `search` accept that id
