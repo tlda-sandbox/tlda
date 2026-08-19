@@ -692,7 +692,7 @@ stat, not from reading each diff, and I am marking that rather than filling it i
 
 ## Overleaf
 
-### #40 A linked Overleaf project stopped being able to delete files it had never seen
+### #40 [retained] A linked Overleaf project stopped being able to delete files it had never seen
 
 **2026-08-16 19:59.** This is the one that explains the Bregman collapse, and the commit says so
 plainly — the mechanism was *"executing exactly as written, not a bug in the sense of code diverging
@@ -722,7 +722,22 @@ remote has, not the unioned authority."*
 **Local-push manifest computation is deliberately untouched**, and the commit says it checked before
 ruling out the tighter alternative: `balancing-act` has 33 git-tracked files against 107 untracked,
 `eiv-paper` 7 against 22 — so a git-tracked-only manifest would have dropped most of both projects.
-`a9074bc8e`, `claude-bregman-repair`
+
+---
+
+**Still running, and out of spec since you ruled on it this morning.** Established by `agent-tx07`
+against the design; the ruling postdates the design document.
+
+Your words, 06:15–06:16 EDT: **"Overleaf is another fucking working copy with another fucking daemon"**,
+with a closed list of two allowed differences — how conflicts are resolved, and that pull and push happen
+on the server. **`overleafSourceManifest` is neither of those.** It is stored on the project record to
+answer *what does this checkout hold*, and `refs/tlda/shadow/HEAD`, `refs/tlda/applied/<bindingId>` and
+`refs/tlda/materialized/<project>` already answer that for every other participant.
+
+**So the mechanism this entry repaired is slated for deletion — and it is what runs today**
+(`server/lib/overleaf-sync.mjs:527`, `:633`, with the deletion arithmetic at `:529-551`). The fix is real
+and the collapse it stopped was real; the thing it fixed is a special case that the design says should not
+exist. `a9074bc8e`, `claude-bregman-repair`
 
 ---
 
@@ -1127,9 +1142,39 @@ replay of every project's source to make an assertion green would have been the 
 
 **Not fixed, and said rather than hidden:** the fast one-shot retry still carries the bytes captured at
 first send — only the self-heal path re-reads. *"So the stale-byte replay is narrowed to a single hop
-rather than eliminated."* `daemon/source-sync.mjs`. `485bb115e`, `doc-sync-pm`
+rather than eliminated."* `daemon/source-sync.mjs`.
 
-### #53 The state where every build stopped and no restart fixed it
+---
+
+**This entry still matters to the new sync code, and not in a good way — the app tells you something
+false.** Established by `agent-tx07` against the design and verified here at `fb6ef0a56`.
+
+**The retry machinery is reached from the new path**, not only the old one. Both failure branches of
+`proposeOverHttp` call `deferBlockedProject` — `daemon/source-sync.mjs:274` on a refusal and `:278` on a
+throw — which raises the warning and starts the 2s→30s backoff this commit added.
+
+**One of the things that reaches it is a conflict, and a conflict is not something retrying can fix.**
+`daemon/source-push.mjs` returns `conflicted` in exactly the case its own comment describes:
+
+> *"two people changed the same lines and the markers are in the file. Proposing now would pick a side
+> silently, which is the failure the merge exists to prevent — **so the change stays here, with the
+> person who can resolve it.**"*
+
+**And this is what you are told when that happens** (`daemon/source-sync.mjs:556`):
+
+> *"Source edits are paused: **the document base changed on the server** (another editor or machine).
+> Your edits are **queued and retrying automatically — nothing is lost**."*
+
+**Every clause of that is wrong for a conflict.** The base did not change, it conflicted. Nothing is
+retrying toward a resolution, because retrying cannot produce one. And *"nothing is lost"* is true only
+of the bytes on your disk — **the edits will never land until you resolve the markers, and the message
+does not tell you to, or that you are the one who has to.** Your paper sits paused, reassuringly.
+
+**The self-heal in this commit is right for contention and wrong for conflict**, because it treats one
+permanent condition as if it were the transient one. This is on `agent-tx07`'s conformance list as a
+live defect against the design. `485bb115e`, `doc-sync-pm`
+
+### #53 [retained] The state where every build stopped and no restart fixed it
 
 **2026-08-17 13:06.** A build could wait without limit on the server, and the server could wait without
 limit on a daemon. Neither had a deadline, **and the two compose into a state no restart clears.**
@@ -1164,7 +1209,7 @@ Live on `main`: `MIRROR_KEY_TIMEOUT_MS` at `server/lib/shadow-mirror-rpc.mjs:32`
 build that starts by itself 30 seconds after boot. *"It stops one unreachable daemon from being able to
 stop every build on the server."* `61ee6f1f7`, `doc-sync-pm`
 
-### #54 The same author, next day: those deadlines were too short, and a working mirror was being reported as refused
+### #54 [retained] The same author, next day: those deadlines were too short, and a working mirror was being reported as refused
 
 **2026-08-17 14:13.** The author of #53 came back and said the numbers were wrong, and **why they were
 wrong is the reusable part**: *"I sized them by measuring the payload — a 450KB bundle that transfers in
@@ -1193,7 +1238,14 @@ ordering and the floor. It fails on the old value, so it would have caught this.
 to 180s instead of 30s. Bounded, where the fault was unbounded — and the commit says the real fix is not a
 shorter timeout but the daemon acking receipt immediately and reporting completion separately, *"so 'slow'
 and 'absent' stop being the same signal. That is a design change, it needs review, and it is not this
-commit."* **That design decision is still open.** `316b19f67`, `doc-sync-pm`
+commit."* **That design decision is still open.**
+
+**And the budget I sized is itself the thing you ruled against at 04:59.** `agent-tx07` confirms this is
+on the new path — the fan-out is an accept effect now — but the two numbers are still written as
+`process.env.X || 60000` literals at `server/unified-server.mjs:1530-1531`. **That is the magic-number
+class entry #35 is about**, sitting inside the commit that made the timeouts correct. Getting the
+arithmetic right and leaving the constants hard-coded are separate things, and only the first was done
+here. `316b19f67`, `doc-sync-pm`
 
 ### #55 [cut] A switch to stop the mirror overwriting your committed work — the whole mechanism it guarded is now deleted
 
@@ -1393,7 +1445,7 @@ minutes later as blind."* `02716242a`, `bhief-of-staff`
 
 ## Where the disk actually went
 
-### #61 Loading the project list was reading 130 MB, and 99.998% of one record was a second copy of your files
+### #61 [retained] Loading the project list was reading 130 MB, and 99.998% of one record was a second copy of your files
 
 **2026-08-17 19:50.** This is the repair for what arming the guard in #56 exposed. `GET /api/projects`
 reads every project's lifecycle journal in full, synchronously, on every request — **172 journals, 130 MB
@@ -1794,7 +1846,15 @@ wipe. Equal still publishes, so a forced rebuild stays idempotent.
 **He asked for it** — his words, same day, quoted in the commit — and it addressed a real defect he had
 already paid half an hour for. `5296f6867`, `msgid-reference`
 
-### #79 [retained] A push stopped being able to delete prose the server held and your machine did not
+### #79 [retained, on a path the design replaces] A push stopped being able to delete prose the server held and your machine did not
+
+**The disposition needs its qualifier and I would not compress it.** On the new bundle carrier there
+is no `expectedRevision` at all — it is deliberately not sent, ancestry answers it — and since
+`bb3defb0f` the server rebases before it refuses. **So making a base deliberately stale to force a
+three-way merge is a repair to a mechanism the new carrier does not have.** It is also exactly the
+repair the *socket* carrier still needs, and that carrier still runs (`daemon/source-sync.mjs:283-284`,
+and unconditionally on retries at `:431`). Measured by `agent-tx07` at `fb6ef0a56`. **If the socket
+carrier is meant to die, this row is `should have been cut`.**
 
 **2026-08-18 01:23.** The subject says *"reproduce, over the wire"*; the diff also **fixes it**. Two
 lines in `daemon/source-sync.mjs` change the base of a source push from `serverHeadRevision` — what
@@ -2420,7 +2480,25 @@ no disposition, so the row is acked and refused forever. **That is the condition
 both about.**
 
 Addressed an actual problem. The commit says its reproduction pins the broken behaviour deliberately
-so that going red reads as the fix landing. `9a6ec4e67`, `actual-versioning`
+so that going red reads as the fix landing.
+
+**`[retained]`, and establishing that turned up something worth its own line.** I could not tell from
+the tree whether the `source-change` envelope this gate governs is still how edits reach the server,
+or old machinery the strip left behind — the new design pushes a bundle over HTTP instead. **`agent-tx07`
+holds the conformance list and answered, and I verified it:**
+
+```
+daemon/source-sync.mjs:284   if (!retried && proposeOverHttp(payload)) return true
+daemon/source-sync.mjs:431   sendSourceChange(retry.payload, retry.retried)
+```
+
+**So the socket carrier runs whenever the HTTP proposal is unavailable, and unconditionally on every
+retry.** It is not vestigial; **it is the fallback and the only retry path**, so this gate still
+governs live traffic.
+
+**The finding underneath that is `tx07`'s: the design (§5.1) names one carrier for the daemon and says
+"nothing else", and the branch has two.** It is row 5.10 on their list — *two answers to one question,
+at the carrier layer.* `9a6ec4e67`, `actual-versioning`
 
 ### #100 [retained] A push the server had already taken stopped being reported as failed
 
@@ -2637,23 +2715,53 @@ about.** The commit quotes the message that shipped #88 — *"mirroring on the r
 stuck author's work visible while they are stuck"* — and observes that the implementation did the
 opposite in exactly that case.
 
-**`[cut]`, and this is the one to check rather than wave through.** The fix is a branch structure
-inside `processProjectPushSerialized`, which the strip deletes — `could not surface refused` is
-absent from `server/routes/projects.mjs` post-strip. **So the correction disappears with the
-function it corrected.** The underlying feature survives via #88, but **whether the new accept path
-surfaces a refusal that carries conflict markers is a property of that path, and it is not
-established by anything I read.** The old path got this wrong for its whole life and the bug was
-invisible until someone measured a real paper. Worth someone confirming deliberately rather than
-assuming the rewrite inherited the fix — the rewrite inherits the *feature*, not the eight-hour-old
-patch to it. `7c8239bb1`, `actual-versioning`
+**`[cut]` — and I had the reasoning wrong the first time, so here is the checked version.** I marked
+it cut on the grounds that the new design has no merge and no conflict markers. **That is false.**
+`agent-tx07` corrected it and I verified: the new design merges and **writes conflict markers into
+your working copy** — on the *daemon*, at `daemon/source-proposal.mjs:386`, *"A conflict is written
+down WITH ITS MARKERS"*, after which the settle loop holds and `daemon/source-push.mjs:128` returns
+`conflicted` instead of proposing. So marker-carrying refusals very much still exist.
 
-### #106 [retained] The way your edits get accepted was rebuilt on git's own rule, and this is it
+**It is cut for a narrower and better reason: the conditional this fixed is structurally gone.** The
+bug was that ref surfacing sat in the `else` of the conflict branch. In the new accept path the
+refused ref is named **unconditionally** inside `if (!result.ok)`
+(`server/lib/source-lifecycle.mjs:976`), so there is no branch for it to be on the wrong side of.
+**The protection this edit bought is now a property of the shape rather than a patch to it.**
 
-**Saving a file from your machine now goes through this**, on the stripped tree — it is what
-replaces the route that has been accepting your pushes until now. What changes for you is what
-happens when two people have edited: instead of the server attempting a merge and having its own
-answer to whether your work conflicts, **it asks git, and the answer is only ever "your copy was
-current" or "rebase and send it again."**
+**One related gap, which is `tx07`'s and not mine, and I am passing it on rather than absorbing it:**
+the server's 409 carries `status`, `currentRevision` and `refusedRevision` only — **no merged text** —
+which is on their conformance list as row 10.14 against §10.3. `7c8239bb1`, `actual-versioning`
+
+### #106 [retained] The accept path was rebuilt to refuse instead of rebase — you have since called it garbage
+
+**Saving a file from your machine goes through this on the stripped tree.** What changes for you is
+what happens when someone else has edited in between: **the server stops trying to rebase your work
+onto theirs and simply refuses it, and you rebase and send again.**
+
+**You read this on 2026-08-19 at 05:12 EDT and rejected it**, before I wrote this entry:
+
+> **05:12:10** — *"what I'm seeing here, this new scheme where nothing has ever merged on the fucking
+> server, is fundamentally, like, incompatible with our build system. And, basically, you can just
+> get, like, rejected and rejected and rejected because other people are editing code. Like, you
+> can't have a priority queue that works this way."*
+>
+> **05:13:57** — *"This whole thing is fucking garbage."*
+
+**And it is a regression rather than a missing half.** The older JSON carrier, on a stale base,
+derives the three-way and accepts it as `accepted-clean-rebase`. **Same server, same file — the old
+carrier rebases and the one this commit wrote does not.** The author's own answer, relayed the same
+morning: *"Nobody asked me for fast-forward-only. I read §7.8 as the decision and never implemented
+1492"* — 1492 being the line of the design doc that quotes you: *"Rebase when it is mechanical;
+refuse when it is a judgement."*
+
+**And it has been fixed since you said so.** `bb3defb0f`, 2026-08-19 05:53 EDT, `actual-versioning`
+— *"The server rebases; it refuses only when a person has to decide"* — forty minutes after you
+called it garbage. On `accept-path-daemon-push` the refusal branch now carries that as a comment
+citing you, and the rebase machinery is in `server/lib/source-lifecycle.mjs`.
+
+**So the entry below describes the mechanism as it was built and shipped, and the fast-forward-only
+rule in it is the part you rejected and is now gone.** Recording it rather than quietly updating it,
+because what landed in the four days is what this file is for.
 
 **2026-08-18 08:23.** A checkout proposes a commit as a git bundle; the server ingests it into a
 quarantine ref and **accepts it iff it descends from what the project already holds.**
