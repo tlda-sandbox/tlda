@@ -2921,3 +2921,58 @@ rows.
 lives** — the id prefilter is a superset only while every mention is positive — and deliberately left
 alone, because removing it turns a rarely-used negated filter into a scan of a 2.7 GB table.
 `d725bc6d0`, `one-query-grammar-fix`
+
+---
+
+## Code that is written and never read
+
+### #113 [should have been cut] A guard built to catch the exact bug that has shipped three times is invoked by nothing
+
+**Found by `agent-ya3n`.** `bin/wire-boundary-guard.mjs` is **326 lines**, written to catch the
+produced-here/consumed-there class — a field one side sends and the other never reads — after that
+class had already shipped three times.
+
+**Its own commit message says, in its own emphasis, "So this runs."** It does not.
+
+```
+$ git grep -n "wire-boundary-guard" main
+bin/wire-boundary-guard.mjs:301:  console.log('wire-boundary-guard')     ← the only mention anywhere
+```
+
+Not in `npm run lint`, not in `lint:guards`, not in the release workflow. **Positive control:** the
+same query for `websocket-boundary-guard` returns its two `package.json` entries, so the absence is
+the tree and not the query.
+
+**It is also not the only one.** The count of blocking calls in `#19` runs in `npm run lint`, and
+`scripts/live-deploy.mjs` — the wrapper that puts code on your box — runs `npm run build` and nothing
+else. **Two guards for two different classes, both correct, both never invoked on the path that
+ships.** `74caf2378` / `01c2752f0`, `edits-dont-reach-the-file`
+
+### #114 [should have been cut] Nine pieces of code write down whether your project built; nothing reads it
+
+**Found by `agent-ya3n` while checking a number in #97.** Each project's `project.json` stores a
+`buildStatus`. **Nine code paths write it** — `build-runner`, `build-markdown`, `build-qmd`,
+`format-builders`, `classroom.mjs`, `build-worker` and the push route among them.
+
+**Nothing reads it back.** Zero reads in `server/`, `daemon/` and `bin/`. **Positive control:** the
+identical query over `cli/`, `mcp-server/` and `src/` returns 11 hits — and every one of those gets
+its data from a route that has **already overwritten** the field:
+
+```
+server/routes/projects.mjs:186   listProjectsWithLifecycleStatus   { ...project, buildStatus: durableStatus.status }
+server/routes/projects.mjs:359   GET /:name                        { ...project, buildStatus: durableStatus.status }
+```
+
+The stored value goes in with the spread and the computed one overwrites it. **So no HTTP route
+exposes the stored field at all.**
+
+**Why this is in the report rather than on the migrations list.** `0e76a1401` says *"160 projects
+were in that state"* carrying a false `error`, which sounds like rows needing repair. **That number
+is the commit author's and nobody has reproduced it** — the live API reports 3, and the two are not
+comparable because the API serves the computed status.
+
+**If a stored `error` reaches nobody, repairing those rows fixes nothing.** The work is deleting the
+writes, not correcting the values. **What would change that**, and is not established: whether a
+stored value reaches a person by some path nobody has found — a Yjs doc, a room payload, a saved
+shape prop. `shared/shapes/doc-version-migrations.mjs:4` strips `buildStatus` out of shape props,
+which points the same way without proving it. `0e76a1401`, `sync-manifest-reconcile`
