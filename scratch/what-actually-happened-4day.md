@@ -63,7 +63,7 @@ from Overleaf updated the server and told nobody — the test covering it is cal
 
 Adds `setSourceBindingTargetProvider` to `server/routes/projects.mjs`, changes five lines of
 `server/lib/overleaf-sync.mjs`, and adds a 262-line repair script
-`bin/repair-source-replica-target.mjs`. No reason recorded. `f450b989e`, `claude-bregman-sync-owner`
+`bin/repair-source-replica-target.mjs`. No reason recorded. `f450b989e`, `fleet:ce75215d`
 
 ### #3b [should have been cut] A one-off repair script from that fix is still in the tree, and nothing runs it
 
@@ -77,7 +77,7 @@ time.
 
 **It is listed separately from #3 on purpose:** #3's own change is live and the strip builds on it,
 so a single mark on that entry would tell you the wrong thing about this half. `f450b989e`,
-`claude-bregman-sync-owner`
+`fleet:ce75215d`
 
 ### #4 [cut] Files your paper does not reference are synced as part of it again
 
@@ -710,7 +710,7 @@ project that this remote did not have got deleted. But the manifest holds paths 
 the project — a local push's directory walk, a different remote — and a remote has no knowledge of
 those. So **any linked remote could delete content it had never introduced**, simply by not having it.
 
-The commit names the cost in your own project: *"the 461-to-7-file collapse was this
+The commit names the cost: *"the 461-to-7-file collapse was this
 mechanism"* — 461 files down to 7.
 
 **What it does now.** Each project persists `overleafSourceManifest`: what *that remote itself* last
@@ -743,7 +743,7 @@ answer *what does this checkout hold*, and `refs/tlda/shadow/HEAD`, `refs/tlda/a
 **So the mechanism this entry repaired is slated for deletion — and it is what runs today**
 (`server/lib/overleaf-sync.mjs:527`, `:633`, with the deletion arithmetic at `:529-551`). The fix is real
 and the collapse it stopped was real; the thing it fixed is a special case that the design says should not
-exist. `a9074bc8e`, `claude-bregman-repair`
+exist. `a9074bc8e`, `fleet:74f83659`
 
 ---
 
@@ -1792,7 +1792,7 @@ The check re-arms on **every** watcher start — process restart, chokidar error
 (`state._checkedForUnpushedEdits = false`) — because reseeding the fingerprints is precisely what
 causes the blindness.
 
-Measured on his paper: he rewrote a passage at 05:36:41Z, the daemon restarted at 05:38:14Z, and at
+Measured on a live project: he rewrote a passage at 05:36:41Z, the daemon restarted at 05:38:14Z, and at
 05:44 the server was still 165 bytes behind across three samples — **flat, not lagging.** Nobody was
 going to send it; a person pushed it by hand from his checkout.
 
@@ -1828,7 +1828,7 @@ Addressed an actual problem. `b9593f59f`, `app-lockup`
 ### #78 [retained] A line in your paper stopped reverting to its old wording under you
 
 **2026-08-18 02:27.** He said it, that day, and the commit quotes him: *"you just dont use a earlier
-build even if it ends later."* A line in his paper changed from what he had just asked for back to its
+build even if it ends later."* A line in a live document changed from what he had just asked for back to its
 previous wording, and **he spent half an hour arguing with an agent that had done nothing wrong** —
 the source was correct throughout and the render went backwards underneath him.
 
@@ -2052,7 +2052,7 @@ one then found an index matching neither the HEAD it captured nor its own shadow
 **The refusal read as the author having staged something, and they had not.** By the time anyone
 looked the winner had finished and `git diff --cached` was empty — which is what made it invisible from
 outside. It produced `cannot preserve <project>@394f283: a staged .tex differs from
-shadow` on his live paper at 09:24:51Z.
+shadow` on a live project at 09:24:51Z.
 
 Reproduced with two concurrent `mirrorShadowRef` calls on one checkout: one of the two fails every
 run, and which guard catches it depends on interleaving. **The guards are correct and stay** — the
