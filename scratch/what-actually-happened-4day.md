@@ -447,18 +447,30 @@ lost here is lost."* The same commit adds synchronous transition recording so a 
 inside the same transaction as the row. **Nothing about the deletes changed here — only the claim
 that made them look safe.** No reason recorded. `b18d29862`, `history-integrity-pm`
 
-### #32 [survives] A counting change that could have miscounted was checked against every repository first
+### #32 [survives] Loading the app stopped opening every saved version of every project just to count them
 
-**2026-08-18 01:18.** `readShadowIndexInfo` was rewritten, and one behaviour genuinely changed: the
-old form looked for an `init` commit across the whole log, the new one can only see it in the oldest
-two. A repository carrying an `init`-messaged commit in mid-history would now be counted where it
-previously was not.
+**2026-08-18 01:18.** Every project keeps a history of saved versions. Two facts about that history
+are shown per project — **how many versions there are, and when the oldest one was** — and the app
+asks for all of them together when it loads (`POST /history/shadow/changelog/batch`, up to 500
+projects at a time).
 
-**Both implementations were run over all 758 shadow repositories on the live volume on 2026-08-18 and
-agreed on every one**, so no such repository exists today. The commit writes that down as the line
-that predicted it, should one ever be created. **This is the opposite of the pattern in most of this
-file: a behaviour change measured across the whole population before landing.** No reason recorded.
-`2787cc075`, `app-lockup`
+**To get those two numbers it used to read every version of every project, in full**, including each
+one's message text — then throw all of it away except the count and the oldest. Measured on the live
+volume that day: **758 project histories**, and for a big one like `balancing-act`, 951 versions
+taking **986 ms** on its own.
+
+It now counts the versions without opening them, and opens only the two oldest — the only ones that
+can be the answer. **987 ms became 29 ms** for that project; between 34× and 55× cheaper across the
+ones measured.
+
+**One behaviour genuinely changed:** the old form looked for the synthetic starting commit anywhere
+in a history, the new one can only see it in the oldest two. A project whose starting commit sat in
+the middle of its history would now be counted where it was not before. **Both versions were run over
+all 758 histories on the live volume and agreed on every one**, so no such project exists — and the
+commit writes that down as the line that predicted it if one is ever created.
+
+**This is the only change in this file that measured a behaviour change across the whole population
+before landing.** No reason recorded beyond the code comment. `2787cc075`, `app-lockup`
 
 ### #33 [survives] An empty function and the test that proved it did nothing were deleted
 
