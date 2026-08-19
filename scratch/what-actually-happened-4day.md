@@ -411,3 +411,92 @@ queries now select the same row shape. `2850506a5`, `mini-maintenance-pm`
 
 As the comment puts it: that id *"is only a real reference if it can be read back. This is the
 read."* `ed300a58c`, `msgid-reference`
+
+---
+
+## Records the server keeps about what happened
+
+*Appended after #29. Append-only, so these sit here rather than beside related earlier entries.*
+
+### #30. A permission prompt answered by the machine now leaves a record — it never did before
+
+**2026-08-17 07:39.** When a prompt appears in an agent's terminal, `detectPrompt` classifies it two
+ways: `surface`, meaning tell a human, or `auto-accept`, meaning **the daemon presses the key itself
+on the agent's behalf** and reports that it did.
+
+The server had a handler for the first and **no handler at all for the second, from 2026-05-19 —
+when the sender was added — until this commit.** So for three months the branch that asks a human was
+durably recorded, and **the branch that acts without one left no trace anywhere.**
+
+This adds the missing case, so an auto-accepted prompt is recorded like the other kind. **The change
+is the good news; the three months are the finding.** No reason recorded beyond the code comment.
+`0e030ff17`, `history-integrity-pm`
+
+### #31. The task table was documented as a rebuildable cache, and it is not one
+
+**2026-08-17 07:39.** The schema comment said *"Materialized task state (cache, rebuilt from
+events)"*, and it had said so for as long as git can see. **Nothing rebuilds that table from events.**
+
+That matters because `removeTask()` and `pruneDoneTasks()` **hard-delete rows** — which is safe if
+the row can be rebuilt and is not safe in fact: `success_criteria`, `blocked_by`, `metadata` and the
+timestamps have no other copy. Transitions are separately recorded as `task_update` events, but those
+carry the transition, not the row.
+
+The comment now reads *"THE RECORD, not a cache: nothing rebuilds this table from events, so a column
+lost here is lost."* The same commit adds synchronous transition recording so a transition is written
+inside the same transaction as the row. **Nothing about the deletes changed here — only the claim
+that made them look safe.** No reason recorded. `b18d29862`, `history-integrity-pm`
+
+### #32. A counting change that could have miscounted was checked against every repository first
+
+**2026-08-18 01:18.** `readShadowIndexInfo` was rewritten, and one behaviour genuinely changed: the
+old form looked for an `init` commit across the whole log, the new one can only see it in the oldest
+two. A repository carrying an `init`-messaged commit in mid-history would now be counted where it
+previously was not.
+
+**Both implementations were run over all 758 shadow repositories on the live volume on 2026-08-18 and
+agreed on every one**, so no such repository exists today. The commit writes that down as the line
+that predicted it, should one ever be created. **This is the opposite of the pattern in most of this
+file: a behaviour change measured across the whole population before landing.** No reason recorded.
+`2787cc075`, `app-lockup`
+
+### #33. An empty function and the test that proved it did nothing were deleted
+
+**2026-08-17 20:07.** `scheduleSubscriptionWakes()` had a body consisting only of a comment — observer
+subscriptions keep messages discoverable but never create turns, so the function did nothing. It and
+its test are removed. **No runtime behaviour changes**, which is the point of the entry: there was
+nothing there to change. `3193e0c36`, `bhief-of-staff`
+
+---
+
+## Switches and levers
+
+*Appended after #29.*
+
+### #34. A switch to turn the working-copy mirror off was added, and nothing could ever set it  `[gone]`
+
+**2026-08-17 15:40.** `PATCH /:name/mirror-paused` was added so a project could stop the mirror
+writing the server's copy into your working directory. **No client ever called it.**
+
+`git log -S "mirror-paused" --all` returns three commits: the one that added the literal, the one
+that removed it, and a branch copy of the removal. **A caller would have appeared as a fourth.**
+
+**Marked `[gone]`: `c16e8472a` deleted the route with the build-era mirror**, and `main` carries no
+`mirror-paused` in `server/routes/projects.mjs`. No reason recorded. `60bac395d`, `bhief-of-staff`
+
+### #35. A mirror that lost its reply used to wait forever; now it gives up and retries
+
+**2026-08-17 13:37.** The mirror was sent with a durable sender chosen so a dropped connection would
+retry — but it passed no timeout, and `attemptTimeoutMs` defaults to `null`, so **each attempt waited
+indefinitely. An attempt that never ends never fails, so the retry never ran.**
+
+What that cost, from the commit: on 2026-08-17 a daemon received a mirror at 17:25:50, did the whole
+job in two seconds, committed it and logged `mirrored bregman@edc2989`. **Its reply was lost in a
+reconnect. The server waited on an attempt with no deadline, the build worker waited on the server,
+the queue never released, and a mirror that had succeeded was recorded as "no daemon accepted the
+mirror."**
+
+Bounding the attempt is what makes the existing retry reachable. On `main` the values are
+`MIRROR_ATTEMPT_TIMEOUT_MS = 60000` and `MIRROR_TOTAL_DEADLINE_MS = 150000`
+(`server/unified-server.mjs:1529`), passed at `:1535` and consumed at `:1413`. No reason recorded.
+`1c0ba3aff`, `doc-sync-pm`
