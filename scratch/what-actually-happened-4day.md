@@ -588,3 +588,124 @@ successor, `shared/latex-deps.mjs`, and that one **has a test** —
 `bin/a-latex-closure-that-is-membership-test.mjs` imports `latexDependencyClosure`, `scanLatexDeps`
 and `stripTexComments`. It has no production caller **yet**, which is what work in progress looks
 like rather than debris. **`tex-deps.mjs` on `main` has neither.** `e9c3ba890`, `bhief-of-staff`
+
+---
+
+## More changes, 2026-08-15 onward
+
+*Written by `agent-x3kj`, merged in allocation order.*
+
+### #38 [survives] A message you typed into a terminal before 2026-08-01 no longer shows that it came from one
+
+**2026-08-15 (authored 2026-08-01 21:54).** `metadata.source` on a chat message had been answering two
+different questions depending on who wrote it: the string `'terminal'`, meaning *how the message was
+typed*, and the object `{ file, selector, url }`, meaning *where its body came from*. The only thing
+telling them apart in the renderer was that a string has no `.file`.
+
+This splits them. Transport becomes `metadata.via`; location stays `metadata.source` and is now always
+an object. The server writes `metadata: { via: 'terminal' }` (`server/unified-server.mjs:9438` on
+`main`), and the renderer's shape test goes away — the terminal mark reads `via`, the provenance chip
+reads `source`.
+
+**The part worth your attention is the one the commit flags and does not fix.** Its own message says:
+
+> Rows stored before this carry `source: 'terminal'`. Whether to rewrite them is Skip's call and is
+> asked separately; either way **no reader accepts both shapes**.
+
+I checked that on `main` and it holds: the one reader of this field is
+`mcp-server/fleet-tools.mjs:5719`, and it tests `via` only. So **every terminal message stored before
+this commit silently lost its terminal mark** — the rows are intact, nothing displays them as
+terminal-typed any more. I found no backfill.
+
+*(Three `source === 'terminal'` hits do survive on `main` in `mcp-server/dashboard/search-index.mjs`,
+but those read a database column named `source`, not `metadata.source`, and are byte-identical before
+and after this commit — they are not a reader of this field. That is the positive control for the
+zero: the string is present in the tree, so the grep works; it is absent from the readers that matter.)*
+
+This is the **producer** half of the split. The consumer half is already in this file as **#11**, which
+landed separately — that entry notes that without it the check *"would have kept compiling, kept
+running, and silently stopped matching anything."* Both halves are on `main`. `10eb76da9`, `source-split`
+
+---
+
+## Recording a session, and classroom lectures
+
+### #39 [survives] You can now record a session in the app, keep it private, and publish part of it
+
+**2026-08-15 05:36.** Committed with the subject *"Compose accepted classroom lecture delta"* and **no
+message body**, this is 104 files and 5,534 added lines — by a wide margin the largest change in the
+four days. The subject describes how it was assembled, not what is in it, so here is what is in it.
+
+**A recording feature that did not exist before.** `src/recording/` is new — `recorder.ts` (443 lines),
+`playbackEngine.ts`, `playbackController.ts`, `draftOutbox.ts`, `recordingApi.ts` — with
+`RecordingsButton` and `RecordingViewer` as the surfaces you would see. Ten new server routes in
+`server/routes/projects.mjs` back it, including a **500 MB** raw audio upload
+(`POST /:name/recording/:id/audio`).
+
+**Private drafts are separated from published recordings**, and that is the real shape of it: a
+recording is a private draft first (`/recording-drafts`, `/recording-draft/:id`) and becomes visible to
+readers only through `POST /:name/recording/:id/publish`. `server/lib/recording-publication.mjs` and
+`recording-audio-clip.mjs` do the publishing and the clipping, both with tests.
+
+**An agent can propose which slice of a recording is the class, and cannot publish it.** New MCP tool
+`propose_lecture_interval` takes a project, a recording id and a start/end in milliseconds. Its own
+description states the boundary: *"The server records the authenticated fleet agent as proposer; **this
+tool cannot publish**."* Publishing stays behind `PUT /:name/recording/:id/owner-interval` and the
+publish route, both `requireRw`.
+
+**One line in it is a name that does not mean what it says.** `server/lib/auth.mjs` ends with
+
+```js
+export const requireRecordingPrivateRead = requireRw
+```
+
+Four routes guard your private recording drafts with it. It reads like a distinct capability for
+private material; it **is** the read-write token, exactly. Nothing is weaker than it looks — a private
+draft needs RW, not the read token — but nothing is stronger either, and the name suggests a separate
+permission that does not exist. This is the shape [Naming errata](docs/naming-errata.md) is for.
+
+**Also folded into the same commit, unrelated to recording:** the window manager is extracted into
+`packages/tldraw-wm/` — `wm-core.ts` moves nearly wholesale (592 lines in, 599 out of `src/wm/`), with
+`layer-model.ts`, `gesture-policy.ts`, `viewport-coordinates.ts` and `managed-surfaces.ts` alongside it,
+plus `tests/wm-package-boundary.test.mjs` to hold the line. Still on `main`.
+
+**I have read this commit's server and MCP halves closely; I have not read its 60-odd client files line
+by line.** What I say above about the canvas and window-manager side is from the file moves and the
+stat, not from reading each diff, and I am marking that rather than filling it in. `5ab19281f`,
+`testing-release-ops`
+
+---
+
+## Overleaf
+
+### #40 [survives] A linked Overleaf project stopped being able to delete files it had never seen
+
+**2026-08-16 19:59.** This is the one that explains the Bregman collapse, and the commit says so
+plainly — the mechanism was *"executing exactly as written, not a bug in the sense of code diverging
+from intent."*
+
+**What it used to do.** When a pull came in from Overleaf, the server worked out what to delete by
+diffing the remote's tracked files against the **whole project's** authority manifest. Anything in the
+project that this remote did not have got deleted. But the manifest holds paths from every route into
+the project — a local push's directory walk, a different remote — and a remote has no knowledge of
+those. So **any linked remote could delete content it had never introduced**, simply by not having it.
+
+The commit names the cost in your own project: *"the Bregman 461-to-7-file collapse was this
+mechanism"* — 461 files down to 7.
+
+**What it does now.** Each project persists `overleafSourceManifest`: what *that remote itself* last
+reported having. Deletions are diffed against that baseline, so only paths the remote once had and now
+does not are its business. The manifest that gets pushed is the union of the remote's own tree with
+whatever authority held outside the remote's territory. The comment in
+`server/lib/overleaf-sync.mjs:494` states the rule in one line:
+
+> *"A remote can only be authoritative over paths it itself introduced."*
+
+Live at `server/lib/overleaf-sync.mjs:494` and `:549` on `main`, with
+`server/lib/overleaf-sync-remote-provenance.test.mjs` asserting the baseline is *"exactly what the
+remote has, not the unioned authority."*
+
+**Local-push manifest computation is deliberately untouched**, and the commit says it checked before
+ruling out the tighter alternative: `balancing-act` has 33 git-tracked files against 107 untracked,
+`eiv-paper` 7 against 22 — so a git-tracked-only manifest would have dropped most of both projects.
+`a9074bc8e`, `claude-bregman-repair`
