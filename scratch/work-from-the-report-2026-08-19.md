@@ -259,6 +259,20 @@ infrastructure, marked `⏸` *"Zero magic numbers; limits in config files"*, tab
 it again, unprompted, reading a fresh instance.** The clause that matters is *"maybe I don't need to
 say this every fucking time"* — it is general, not about these two constants.
 
+### Raised, not specified — a dropped scratch card was supposed to make a HUD shape
+
+**His words, 2026-08-19 05:0x EDT**, on the scratch/auxiliary-file removal carried in the sync
+branch (`76e477ca7` + `5e8f968f8`):
+
+> That's something I asked to be fucking removed.
+
+> In fact, it was supposed to create something else to clarify. It was supposed to create a fucking
+> HUD shape.
+
+**The removal is confirmed by him and lands.** The second sentence is a separate thing — what
+dropping such a card *should* do — and it is **raised, not specified.** Nobody is building it.
+Recorded so it is not lost and not invented.
+
 ### From #30, answered — the permission-prompt system exists on both ends and is essentially not
 working. `agent-p6mm` established it; see its report.
 
