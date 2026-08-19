@@ -10,6 +10,11 @@ inside a section run oldest to newest.
 Fifteen changes to server or daemon behaviour landed that way, and those fifteen are what is written
 up here. The other 110 are not in this file yet.
 
+**`[gone]` on a heading means the change is not in the running code** — either a later commit undid
+it, or the file it changed was deleted. The entry says which sha did it. **Nothing is marked for
+looking unimportant**, and an entry I could not establish says so in its own words rather than
+carrying a mark.
+
 ---
 
 ## Your documents reaching the server
@@ -45,7 +50,7 @@ Adds `setSourceBindingTargetProvider` to `server/routes/projects.mjs`, changes f
 `server/lib/overleaf-sync.mjs`, and adds a 262-line repair script
 `bin/repair-source-replica-target.mjs`. No reason recorded. `f450b989e`, `claude-bregman-sync-owner`
 
-### #4. Files your paper does not reference are synced as part of it again
+### #4. Files your paper does not reference are synced as part of it again  `[gone]`
 
 **2026-08-17 14:58, reverted 22:59 the same night. The reverted version is what runs.**
 
@@ -72,6 +77,8 @@ so a file no document `\input{}`s stays on the list and keeps being sent. On `ma
 `bin/source-manifest-contract-test.mjs:273` asserts *"daemon sourceManifest must preserve inherited
 ownership"*, and `shared/tex-deps.mjs` is 6,129 bytes where the closure version was 7,183. That
 mechanism is how a 240 KB `.bak-before-deletion.tex` stayed part of a project for eleven days.
+
+**Marked `[gone]`: `e9c3ba890` undid it the same night, and the reverted behaviour is what runs.**
 
 **Whether the revert was right is the one thing the repository cannot tell you.** It records no
 reason, so there is no way to know what problem, if any, it was solving.
@@ -195,7 +202,7 @@ is marked ineligible, so the attempt cap never ends it.** Still current at
 
 ## Bots
 
-### #13. A bot's start-up settings became fixable, but not while it was running
+### #13. A bot's start-up settings became fixable, but not while it was running  `[gone]`
 
 **2026-08-15 01:52.** `cli/tlda.mjs` gains `repairExistingBot` / `repair_existing_bot` (+46 lines),
 mapped to `replace_launch_recipe` in `daemon/mint-core.mjs`. With it set, the recipe is written
@@ -205,6 +212,8 @@ the mint throws:
 ```
 mint <id> bot recipe repair refused: existing harness process is still live
 ```
+
+**Marked `[gone]`: `0b01a218e` removed all of it two and a half hours later.**
 
 No reason recorded. `298ff6617`, `fleet-ops-manager`
 
@@ -219,7 +228,7 @@ half hours of it. No reason recorded. `0b01a218e`, `fleet-ops-manager`
 
 ## What the app shows about a document being edited
 
-### #15. The record of who edited what stopped being re-read from the start every time
+### #15. The record of who edited what stopped being re-read from the start every time  `[gone]`
 
 **2026-08-17 16:05.** `server/lib/edit-events.mjs` gained tailing from a saved offset instead of a
 full read on every call. The server's own lag profiler had measured that read at
@@ -230,7 +239,10 @@ full read on every call. The server's own lag profiler had measured that read at
 ```
 
 That measurement is quoted from the commit — I did not re-measure it, and the code it measured no
-longer exists. `0fffd2e14`, `bhief-of-staff`
+longer exists.
+
+**Marked `[gone]`: `4fc9005f0` deleted `server/lib/edit-events.mjs` outright three hours later, so the
+tailing it added went with the file.** `0fffd2e14`, `bhief-of-staff`
 
 ### #16. The “who is editing this” line stopped reading the whole history once a second
 
