@@ -1147,3 +1147,318 @@ daemon is older than its server the comparison **fails closed**: the blob checks
 materialization refuses, which is the safe direction.
 
 Addressed an actual problem. `67a109593`, `actual-versioning`
+
+*Continued by `agent-x3kj`.*
+
+### #41 [survives] Three ways the fleet reported a failure that had not happened
+
+**2026-08-16 21:04.** Three unrelated false alarms, one commit, each with a test that fails against the
+old code.
+
+**A mint that worked said it had not.** `mint({delegate: …})` reported *"mint joined, but returned no
+agent id"* whenever the client's 15-second wait ran out while the daemon was still starting a slow
+harness. The queued acknowledgement carries no `agent_id` field, and the mint branch read that absence
+as a hard failure instead of checking `spawnResult.queued`.
+
+**A ready terminal said it was not ready.** `terminalInputReady()` scanned only the last six non-blank
+lines of a pane looking for a prompt glyph. A terminal whose prompt is followed by footer content — the
+context-usage line, a rotating tip, the permission indicator — pushed the prompt out of that window and
+was reported as not ready. It now scans the whole capture and uses ordering rather than a fixed window
+to tell a current prompt from stale busy text.
+
+**And the one that cost duplicate messages.** `chat()`'s queued branch told the caller only *"no server
+ACK yet"* and did not say **don't resend** — unlike the sibling branch a few lines below it, which
+already used `describeDurableOutcome()` for exactly that. Every resend mints a fresh `_tempId`, which is
+invisible to every server-side idempotency check, so it **lands as a genuine duplicate message**.
+
+The commit also records a negative result honestly: the originally suspected race in the chat insert
+path was already closed on 2026-08-09, *"traced and confirmed before writing this fix."*
+`daemon/terminal-rpc.mjs`, `mcp-server/fleet-tools.mjs`. `da1d76f0a`, `claude-fleet-reliability`
+
+### #42 [survives] The shadow agents with the almost-right names were one mint being run twice
+
+**2026-08-17 00:18.** This is the entry that explains a name you have been looking at all week.
+
+The server's spawn handler ran `performSpawnRelay` with nothing marking an operation as **in flight**.
+The only deduplication available recognised an *already-completed* spawn, because the row it checks is
+written after the relay finishes. So under load — *"670 pending agents in the roster tonight"* — a spawn
+slow enough to outlive the client's 15-second deadline got retried about a second later by the client's
+own outbox, under the same operation id, while the first spawn was still running.
+
+The retry ran a second, fully independent spawn for the same requested name, collided with the agent the
+first one had just created, and was **name-rotated**. The commit's own description of the result:
+
+> every mint tonight under load produced exactly this ~16s-later, first-letter-decremented shadow agent
+> (`claude-X` → `blaude-X`, `synth-X` → `rynth-X`, etc), reproduced live against the testing env.
+
+**I checked the rotation itself rather than taking the commit's word for it.** `allocateFreshFriendlyName`
+at `server/lib/fleet-store.mjs:3665` on `main` walks the first letter *downward* through the alphabet on
+collision — `for (let next = code - 1; next >= base; next--)`. So the signature is exactly as described:
+a duplicate carries the requested name with its first letter stepped back one.
+
+**Name rotation on collision is the design, not the bug** — `AGENTS.md` records you saying so, and it is
+what stops a mint being rejected. The bug is that a retry of one mint *manufactured* the collision. The
+fix is `coalesceInflight()` in the new `shared/inflight-coalesce.mjs`, the same check-then-set shape chat
+already used, so a retry now joins the in-flight promise instead of running the relay twice. Live at
+`server/unified-server.mjs` on `main`.
+
+**One thing I did not establish.** A great many commits in this report — #15 through #21, #23, #24, #26,
+#33, #34 and more — are authored by `bhief-of-staff`, and `b` is one letter below `c`. The *mechanism*
+that produces such a name is the one above, and that is certain from the code. **Which collision produced
+that particular agent I have not checked**, and I am not going to assert it from the shape of the name
+alone. `217132a11`, `claude-fleet-reliability`
+
+---
+
+## The server's own database
+
+### #43 [survives] The scan that froze the server for 77 seconds got an index
+
+**2026-08-17 04:26.** `pendingEditActivities` ran an unindexed scan of the whole events table with three
+`json_extract` calls per row. Measured on the testing box and quoted from the commit:
+**76,698 ms for 1,769 rows**, blocking the event loop the whole time.
+
+The fix is five lines: a partial expression index matching the query's own `WHERE` clause, built the same
+shape as the two indexes directly above it. Live on `main` as `idx_events_pending_edit_activity`
+(`server/lib/fleet-store.mjs:483`).
+
+**This is the change that entry #25 documents.** #25 (`4a051ab77`, 07:51 the same morning) added the
+comment explaining why the index exists — three and a half hours *after* this commit created it. Reading
+the two together: this one is the repair, #25 is the note left beside it, and the comment now sits at
+`server/lib/fleet-store.mjs:469`. `ed52460f1`, `bhief-of-staff`
+
+---
+
+## How your paper's history is stored
+
+### #44 [survives] A new way of storing revisions that does not keep a whole copy of your paper each time
+
+**2026-08-17 07:07.** The store this replaces kept **every revision as a directory holding a complete
+inline copy of the project** — the commit measures it at **13 GB for one paper whose entire history is
+22 MB of git objects** — and recorded lifecycle state in a single JSON file read and rewritten in full on
+every update: **85 MB, 815 ms per touch, synchronous, on the server's main thread.** Builds waited on
+those writes through an RPC with no timeout and hung; the commit says four did that day.
+
+The replacement puts the whole model on git, and the mapping is one line: *"A revision is a commit, its
+manifest is the tree, a file's bytes are a blob, and applied/built/mirrored are refs. Nothing stores
+content and nothing rewrites a file to record a fact."*
+
+Two details worth having. Refs live under `refs/tlda/`, so **no branch a person looks at is touched**.
+And every move is a compare-and-swap, so a lost race fails loudly instead of leaving an
+`activeTargetRevision` that nothing can clear — *"the state that wedged a paper for three hours and had
+to be hand-edited out of a journal file."*
+
+The load-bearing test asserts that twenty revisions of a 200 KB file add no second copy of it, which is
+precisely the property the old store lacked.
+
+**The commit lands it unwired** — *"Not wired to anything yet: `source-lifecycle.mjs` has 13 production
+consumers and they change one at a time."* **That is no longer the state.** On `main` today
+`server/lib/source-lifecycle.mjs:7` reads `import { createSourceGitStore } from './source-git-store.mjs'`,
+so something has since connected it. Which commit did that is not in my allocation and I have not traced
+it. `0e17f9ea2`, `bhief-of-staff`
+
+---
+
+## The server running out of memory
+
+### #45 [survives] The server stopped holding every document anyone had ever opened
+
+**2026-08-17 07:23.** The `rooms` map was unbounded for the life of the process — an entry left it only
+by being replaced or by a full shutdown — so **server memory tracked every document ever opened rather
+than the ones in use.** On 2026-08-17 the testing server sat at a **1.9 GB floor on a 3.9 GB machine with
+no swap**, 97% of it anonymous, with 5,914 projects on the box. Only a restart brought it down.
+
+Each resident document costs twice: the Yjs room, and `prevSnapshots`, which holds a full copy of every
+record as the changelog diff baseline. A room with no live sessions, untouched past the idle threshold,
+is now flushed, closed and dropped along with its baseline; the next access reloads it from disk.
+`evictIdleRooms()` is live at `server/lib/sync-rooms.mjs:468`.
+
+**The two things it deliberately does not do are the interesting half**, because each cheap shortcut
+costs history rather than memory:
+
+- It does not drop `prevSnapshots` without the room. `getOrCreateRoom` would hand back the live room
+  without re-baselining, so the next edit would re-baseline instead of diffing and **never reach the
+  changelog** — "the cheap half silently costs history."
+- It does not treat a server-side read as liveness. Most rooms are created by reads that open no session,
+  so a touch refreshes the idle mark rather than clearing it, and **only a live session prevents
+  eviction**.
+
+The commit names which test carries the weight: *"drop the flush before close and it fails, which is the
+difference between memory management and data loss."* `2af5db002`, `mini-maintenance-pm`
+
+---
+
+## Minting agents (continued)
+
+### #46 [survives] A mint that failed to bind stopped creating a new empty agent every 30 seconds
+
+**2026-08-17 06:52.** `recordSeat` ended by calling `join()`, whose first act is a local worker-thread
+write with a timeout of its own. That call sat inside the seat-request `try`, so **a failed local write
+was caught by the seat-request handler, which asked the server for another seat.** The server has no
+memory of a mint id, so every retry minted a fresh shell row and orphaned the previous one: *"alive,
+named, never logged in, referenced by nothing, never marked dead."*
+
+The count, from the commit: **171 rows with an empty `joined_at` since 08-06**, produced at the 30-second
+backoff cap.
+
+Four changes, one per link: recording a seat no longer joins; the seat-request loop returns as soon as a
+`fleet_id` is recorded, so a mint holding a seat can never ask for a second; both unbounded `for (;;)`
+loops take a deadline (`mintRegistrationDeadlineSeconds`, defaulting to the server's five-minute spawn
+mailbox deadline, consumed at `daemon/mint-core.mjs:208`); and the pre-reserved bot seat is cleaned up
+when `mint()` *returns* un-joined, not only when it throws — a branch that was unreachable while the
+loops were unbounded, so **bounding them is what makes the cleanup reachable.**
+
+**The cleanup has a guard worth stating**, because it is the difference between tidying and killing
+something live: it runs only when no process is alive under the mint. An un-joined mint with a live
+process is an agent that has not bound yet and can still bind through the login marker — *"marking its
+seat dead would retire a live agent's identity."* That is `AGENTS.md`'s rule about `dead` being set only
+explicitly, observed in a place where it would have been easy to miss.
+
+**One line of provenance the commit volunteers.** The code is `mint-delegate-fix`'s, *"written into the
+shared checkout and left uncommitted when it hibernated"* — committed here under a separate branch so it
+was not one `rm` away from gone. `2b65d4575`, `mint-seat-retry-fix`
+
+---
+
+## Records the server keeps about what happened
+
+### #47 [survives] Calling an agent "wedged" now leaves a trace; nothing still receives the verdict
+
+**2026-08-17 03:11.** Twenty-three added lines, diagnostics only, and the finding is much larger than the
+change.
+
+**Before this, the question "did an agent get called wedged?" could not be answered from any instrument.**
+`broadcastEvent` appends a control-plane trace only when the payload carries a trace id, and the
+`agent_wedged` payload has none — so there was no log line, no trace and no persisted event. This adds the
+warning line at `server/unified-server.mjs:1925`.
+
+**And the broadcast reaches nothing.** The comment beside it claimed the event is *"consumed by the
+per-agent status line"*; there is no such consumer. I checked this on `main` rather than taking it:
+`git grep agent-wedged main -- src/` returns **zero**. *(Positive control: the same grep for symbols I know
+are in `src/` returns hits, so the query works — the absence is real.)*
+
+So the detector runs, decides, broadcasts, and **the verdict dies on the wire**, while `broadcastState`
+still refreshes the roster row — meaning **a wedged agent looks ordinary rather than stuck**.
+
+**The other half is worse and is why the entry matters.** The path that would *clear* a wedged verdict is
+also unreachable: the only thing that clears one is `SpawnLibrarian.observeActivity`, whose single caller
+is the `agent-activity` dispatcher case, and **nothing anywhere sends `agent-activity`** — the commit says
+it has had no sender for as long as `git log -S` can see, and it is still zero in `src/` on `main`.
+Meanwhile the branch that *declares* an agent wedged is live. **So the verdict can be reached and cannot
+be taken back, and goes nowhere either way.**
+
+The commit deliberately stops there and says why: repairing either half changes what the fleet reports
+about an agent, so *"whoever takes that decides both together"* — feed `observeActivity` from the live
+successor event, and either give `agent-wedged` a receiver or delete the detector. **That decision is still
+open.**
+
+It also records being wrong once: an earlier draft asserted the status-line consumer on the strength of
+that stale comment, and credits `history-wire-audit` with catching it. `ecf5b8f3d`, `history-integrity-pm`
+
+### #48 [survives] The last thing that could have reloaded your tab is gone
+
+**2026-08-17 03:29.** `POST /api/fleet/reload-client` answered `{ok: true, matched, sent}` for something
+that **provably could not happen**. It sent `{type: 'reload', …}`; the browser dispatches on `msg.event`,
+and its only `msg.type` branch is the request/reply path gated on `msg.id`. So the reload branch was
+unreachable — the route counted the socket write, saw `sent > 0`, and reported success.
+
+**Its only test asserted the fan-out arithmetic and never that a client acted, so the suite was green
+over it.**
+
+It was deleted rather than repaired, and the commit gives your ruling as the reason: forced auto-reload
+was removed deliberately, and `AGENTS.md` §"An open user tab is not a deployment target" carries it. So
+*"the correct end state is that no surface can reload his tab. Making the `ok` conditional would leave a
+working forced-reload behind a corrected return value, which is the opposite of what was decided."*
+
+The whole set went: the route, its import, `server/lib/targeted-client-control.mjs`, its test, and the
+dead branch in the client. **I verified the deletion holds** — `reloadHumanFleetClients`,
+`targeted-client-control` and `reload-client` all return **zero** on `main` across `server/` and `src/`.
+*(Positive control: `signal:reload` — a different mechanism with a confusingly similar name, the live Yjs
+signal for LaTeX rebuilds — still returns hits in `src/useYjsSync.ts` and `server/lib/build-runner.mjs`,
+unchanged. So the grep works, and the right thing survived while the wrong thing went.)*
+
+The client branch went too, on the same rule as §"A revert is not done until the control goes too": *"an
+unreachable reload handler sitting in the client is what made this pair read as wired."* `3dcf02b9f`,
+`history-integrity-pm`
+
+### #49 [survives] One retried request stopped doing the work twice — for all 82 kinds of request, not just the two already patched
+
+**2026-08-17 07:15.** The general form of #42, seven hours later, and it names what #42 alone would have
+left behind.
+
+Two frames carrying the same `operation_id` are the same logical operation — that is what the id means —
+so the work behind them must run once. It did not. The client's outbox retries under that id whenever its
+wait passes 15 seconds, so **any slow operation is routinely delivered twice**, and the second delivery
+ran the whole handler again. The only deduplication read a row written *after* the handler returns, so a
+retry landing mid-flight sailed past it.
+
+**What that cost, measured:** one `delegate()` of a recurring task produced **four notifications** — two
+`delegate` events with consecutive ids from the two runs, then two `timer` events, because each run wrote
+a pending reminder with the same `fire_at` and both fired later. *"One call, one task row, four events."*
+
+**The reasoning for where the fix goes is worth reading**, because it is the rule you keep having to
+restate: `217132a11` (#42) had fixed exactly this for `spawn` two hours earlier, inline, and chat had its
+own copy. Fixing `delegate` the same way *"would have been a third copy of one guard with the other 79
+operation types still exposed — a pile of special cases where the rule is general."* So the guard goes in
+the dispatcher, once, and covers every type.
+
+**And it is not the same helper as #42, for a stated reason.** `coalesceInflight` hands both callers the
+same promise, which cannot work here: handlers reply by side effect to a specific request id, so the
+second frame would never be answered. Instead the second frame waits for the first attempt and then
+re-dispatches, answered from storage against its own id. The wrapper awaits the **recorded result**, not
+merely the handler, because `reply()` fires the record write without awaiting it — so *"the handler
+returned"* does not yet mean *"the result is readable"*. Live on `main` at `server/unified-server.mjs:6271`
+and `:6300`.
+
+**Two things it says plainly rather than hiding.** `_spawnInflight` is now redundant and is **left in
+place on purpose** — removing it here would mean a revert of this wrapper silently un-protects spawn, the
+one case already known to have cost real duplicate agents. *(Still 2 occurrences on `main`.)* And the
+known limit: an operation that returns without calling `reply()` or `error()` records nothing, so a retry
+re-runs it.
+
+**Proved over the wire, not in-process** — a real server, two same-`operation_id` frames down one socket,
+failing against stock `main` and passing with the fix, and asserting that **both frames are answered**,
+because a coalesce that strands the retry would hide the duplicate and make the client retry again.
+`cacc361d7`, `history-integrity-pm`
+
+### #50 [survives] The agent rows in your panel that showed no model can now say what they are
+
+**2026-08-17 03:25.** An earlier fix made a newly minted seat record its model, which does nothing for
+rows that predate it. This backfills them from a fact the daemon already had —
+`launch_recipe.modelSpec.alias` in `daemon-mints.sqlite`, the spec the daemon actually resolved and
+launched.
+
+The server gains an `agent-model` handler because **the daemon owns the fact and the server records it**,
+which is the boundary `AGENTS.md` states. It is fill-only: a row that already has a model keeps the
+seat's own record.
+
+**It reports what it cannot do rather than claiming a clean sweep:** *"556 of the 1701 modelless live
+agents are nameable from this daemon's store; the script says so."* The other ~1,145 stay blank.
+
+**The wire test is the right shape and says why** — it sends over a real socket and reads the row back off
+disk, *"with an unrecognised type the server replies ok and writes nothing, so a handler-shaped assertion
+in one process would prove nothing."* That is `AGENTS.md` §"Prove the wire, not the two ends" being
+applied rather than cited.
+
+**One flag on the reason.** The commit says *"Skip's panel is full of rows that predate it — those are the
+expansions he was looking at."* **That is the author's account of what you were looking at, not a
+citation**, and I did not find the message behind it. The defect is real and checkable either way: rows
+existed with no model and the daemon held the answer. `8687158d6`, `panel-model-row`
+
+### #51 [survives] You can now ask the server how many documents it is holding in memory
+
+**2026-08-17 07:59.** `/api/runtime-status` gained `rooms_resident` and `rooms_idle`
+(`server/lib/runtime-status.mjs:115` on `main`). This is the instrument for #45.
+
+`listActiveRooms()` already existed and **nothing surfaced it**, so on 2026-08-17 nobody could answer
+*"how many rooms are resident"* about a server whose memory was dominated by resident rooms. The commit
+records how that question got answered instead, and it is the cautionary half:
+
+> The question got answered from a `fly logs --no-tail` window instead — which is roughly two minutes,
+> reports "no rooms created" for a process holding hundreds, and **produced a confidently wrong
+> measurement that went upward before it was caught.**
+
+**The design detail that matters:** an absent measurement reports `{unavailable: true}` rather than zero,
+because *"nobody measured"* and *"nothing resident"* are different answers **and the second is the one
+that misleads**. The tests assert the count follows an actual eviction, that unmeasured never reads as
+zero, and that a genuine zero still reports as zero. `6bd604eeb`, `mini-maintenance-pm`
