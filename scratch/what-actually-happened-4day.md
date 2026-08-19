@@ -6,6 +6,19 @@ Everything below is read from the diffs, not from the commit messages. Each entr
 the symbol, so you can disagree with it by reading the code. Sections are areas of the app; entries
 inside a section run oldest to newest.
 
+**Two substitutions were made throughout, after the entries were written. Neither changes a fact
+and both are visible here rather than left to be discovered.**
+
+**Project names are replaced by what the project is** — *"one large project, 951 commits"*, *"a
+project of 461 files reduced to 7"*, *"one live project has 33 tracked files against 107
+untracked"*. **Every measurement, count, file path, sha and timestamp is exactly as it was
+measured.** Where a phrase reads as deliberately unspecific, that is this substitution and not an
+entry that was written vaguely.
+
+**Agent names that contained a project name are replaced by the agent's fleet id** — `fleet:ce75215d`
+and `fleet:74f83659`. That is a dereference, not a redaction: the id is the address and the name was
+only ever a pointer at it, so the record of who did the work is intact and resolvable.
+
 **"No reason recorded" means the commit has no message body at all** — not that it was unjustified.
 Fifteen changes to server or daemon behaviour landed that way.
 
