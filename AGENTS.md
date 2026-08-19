@@ -874,6 +874,51 @@ read that file without seeing it and the person who defined the word caught it i
 **When you need to represent a failure, name the failure.** A wake that did not work is a
 wake that did not work.
 
+### The three things he found in four days of our work
+
+Skip read 92 of the 115 entries in the four-day change report on 2026-08-19, between 03:00 and
+06:46 EDT, and stopped because he was burned out. **This is his summing up, 06:44–06:46 EDT:**
+
+> there's a lot of really awful work going into this app.
+
+> A lot of really thoughtless crap, whether it's just, like, half assed fixes that leave the fucking
+> fundamental problem.
+
+> or things that violate the fundamental principles of the fucking app
+
+> or things that like, make decisions that are, like, possibly appropriate, like … taking shit out of
+> the fucking search index that might be taking useful shit out of the search index that we fucking
+> need — that feels like no one made a fucking UI decision, but instead just smugly, we're like, oh,
+> can delete this shit.
+
+> basically, this reads like a history of people being fucking thoughtless rude assholes.
+
+> Who just wanted to, like — and I get it. Everyone feels rushed whatever.
+
+**Three classes, and each one has a check that would have caught it.**
+
+**1. A half-fix that leaves the fundamental problem.** The tell is a commit that repairs the symptom
+it was handed and leaves the thing that produced it. #43 indexed a query that froze the server for 77
+seconds; nothing called the query. #25 then documented why the index exists. **Before repairing
+something, count its callers** — and see §"NOTHING IN THIS APP DELETES ANYTHING" for the shape where
+a consumer is deleted and its machinery is left behind.
+
+**2. Violating the app's own principles.** These are written down and they are not long. A commit
+that adds a second encoding of one fact, infers a state from a failure, tests for an absence, or
+gates a component on whether it may start is in this class, and each of those has a section in this
+file. **The principle existed before the commit; nobody read it.**
+
+**3. A product decision taken as a cleanup.** The one he named: dropping tool-call history older than
+30 days out of the search index. **That may well be right — and what can be searched is a product
+decision, not a maintenance chore**, and it was made by someone measuring an index size. The tell is
+a commit whose reason is a number and whose effect is a change in what a person can find, see, or
+do. **When those two are in one commit, the second one is not yours.**
+
+**None of this is about carelessness in the moment.** His own line — *"everyone feels rushed
+whatever"* — is the honest account: each of these was someone doing the task in front of them. **The
+cost is not paid by the person who was rushed. It is paid by him, at four in the morning, reading a
+hundred and fifteen entries to find out what is in his own app.**
+
 ### NOTHING IN THIS APP DELETES ANYTHING
 
 Skip, 2026-08-19 04:41 EDT, reading report entry #31:
