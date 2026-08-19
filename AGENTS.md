@@ -874,6 +874,29 @@ read that file without seeing it and the person who defined the word caught it i
 **When you need to represent a failure, name the failure.** A wake that did not work is a
 wake that did not work.
 
+### Never mention his two broken papers again
+
+Skip, 2026-08-19 06:50 EDT, at the end of four hours reading what four days of our work put in his
+app:
+
+> **Nobody ever fucking talks to me about `survival` or `talk-opening` again.**
+
+**Those two project names do not appear in anything that reaches him** — not as an example, not as
+evidence a fix works, not as a status, not in a file handed to him.
+
+**Why, because the reason generalises.** They are his two damaged papers, and for a day every
+explanation of sync used them as the illustration. Each time, the sentence explaining the fix also
+told him again that the thing which got broken was his own work. **A repair described through the
+user's own loss is not a neutral example.**
+
+**What to use instead:** a disposable project, a test fixture, or *"a project in that state"*. **If a
+measurement genuinely comes from one of them the measurement is fine and the name is not** — report
+the shape and the numbers without the label.
+
+**The general rule this is an instance of: do not illustrate with his damage.** Any surface where an
+agent reaches for the most vivid available example should reach for a fixture instead when the vivid
+one is his.
+
 ### A search path translates the query and runs it. That is the whole permitted action
 
 Skip, 2026-08-19 06:48 EDT, reading report entry #89:
