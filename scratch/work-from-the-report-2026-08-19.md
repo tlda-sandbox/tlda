@@ -130,6 +130,42 @@ Five agents held `on-call` at 04:27 — `claude-chief`, `app-chief4-2`, `chiefso
 `bhief-of-staff`, and the seat. Stripped from the other four on his instruction and all four stood
 down. The seat holds it.
 
+## WHERE THIS STANDS, 2026-08-19 07:05 EDT {#standing}
+
+**Everything is stopped except sync.** His words, 06:49–06:57 EDT:
+
+> Get me a sync that does something at all and doesn't fucking deadlock and doesn't destroy code. And
+> I will be happier than I am now.
+
+> If sync doesn't work, I don't have an app. If sync does work, I do have an app.
+
+> **I will not write another fucking line of text until I am on this new fucking sync.**
+
+> Sync has to happen. It doesn't have to have the best fucking priority queue. **Everything else can
+> just stop.**
+
+**And a budget:** *"you have 2% of the big claude max weekly budget + $50 before stuff stalls out."*
+
+**The three gates, and they replace the 169-row conformance list as the release bar:**
+
+1. **It works at all** — **MET, 07:04, `a27aa6dda`.** An edit typed on one machine read back off
+   another machine's disk, twice, on a fresh project.
+2. **It does not deadlock** — open. `blocked` is the state to look at: 6 occurrences on both trees and
+   the design has no terminal state.
+3. **It does not destroy code** — open. Includes his two instructions from 05:14 and 05:18: the
+   landing path **commits the working copy before merging**, and **waits for a quiet moment when a
+   human is typing**.
+
+**Running: `actual-versioning` (building) and `agent-tx07` (holding the design against the code).
+Nobody else.** Fourteen agents stood down at 06:58, each having committed and named its branch.
+
+**Verification standard, his, and it retires the old caveat:** *"working code that works on a fucking
+new project."* **Nothing of his is ever the test case**, and *"not run against his real papers"* does
+not appear in a report again. See `AGENTS.md` §"NEVER DISCUSS HIS PAPERS."
+
+**On `main` and undeployed: 26+ commits**, including everything he reported tonight and the
+death-is-a-flag cut (`3f8bc031f`). **He has said not to deploy now** — it all goes out with sync.
+
 ## THE SYNC RELEASE IS STOPPED, 2026-08-19 05:15 EDT {#release-stopped}
 
 **Nothing shipped.** The deploy repo is still `f94c5b95`; the box is still serving `f94c5b957`; no
