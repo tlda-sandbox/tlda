@@ -446,3 +446,101 @@ reason, built the same day and silently undone the same night — and the undoin
 **One thing I cannot answer and he can:** whether the revert was right. The built version may have
 broken something real; `e9c3ba890` records nothing, so there is no way to tell from the repository
 what problem, if any, it was solving.
+
+---
+
+## 6. The remaining seven bodiless changes, read from the diff {#didwhat2}
+
+**All fifteen are now read.** Same standard as §4 — file and symbol, so the line can be disagreed
+with by reading the code.
+
+### `37bf5ad3b` — `Restore dead state on reanimate wake failure` · lifecycle-reanimate-owner
+
+**`server/unified-server.mjs`.** Before, a failed reanimate wake marked the agent dead **only if it
+had no daemon route**:
+
+```js
+const currentRoute = await fleetStore.getAgentDaemonRoute?.(before.id)
+if (!currentRoute) { await fleetStore.markDead(before.id); markAgentNotAlive(…); broadcastState(…) }
+```
+
+After, those three calls run unconditionally.
+
+**Behaviour: an agent whose wake fails is now always marked dead and broadcast, even when it still
+holds a daemon route.** Before, having a route kept it out of the dead state.
+
+### `4979c5108` — `Preserve lifecycle owner route for reanimate` · lifecycle-reanimate-owner
+
+**Three separate changes in one commit.**
+
+1. **`agent-launch/tmux.mjs`** — deletes the branch that treated `MCP startup interrupted` /
+   `MCP startup cancelled` appearing in stdout as a failed prompt delivery. **A resumed Codex pane
+   contains its durable transcript, so those warnings may belong to the previous process.** The
+   paste-marker check becomes the sole authority for delivery.
+2. **`server/lib/fleet-store.mjs`** — `deleteAgent` now runs
+   `_deleteAgentDaemonRoute` and `_deleteAgent` inside one `db.transaction(…)`. **Deleting an agent
+   now removes its daemon route with it**, atomically.
+3. **`server/unified-server.mjs`** — reanimate gains an owner-route lookup:
+   `ownerRoute?.daemon_key || before.daemon_key || daemonAddress(before.machine_id, before.env_name)`.
+
+**Note the pair:** `4c2b7fd60` (§4) later strips the two fallbacks from that same expression,
+leaving `ownerRoute?.daemon_key || null`. **Both are inside this window and neither records a
+reason.**
+
+### `2f6d4b90b` — `Register source bindings without reconnect` · sync-control-plane-build
+
+**Adds a `source-bindings-set` request/reply.** `bin/fleet-daemon.mjs` now sends
+`{ type: 'source-bindings-set', source_bindings: sourceSync.bindingRecords() }` when linking, and
+**aborts the link if the server does not confirm** — unbinding and throwing
+`"<project> was not linked: its source binding could not be registered"`. `server/unified-server.mjs`
+handles the type by calling `recordDaemonSourceBindings(ws._daemonKey, …)` and replying `{ ok: true }`.
+
+**Behaviour: linking a project now requires a server acknowledgement of its source binding, and a
+failure fails the link instead of leaving it registered on one side only.** The name says the point
+— registration no longer waits for a reconnect.
+
+### `298ff6617` — `Repair legacy bot launch recipes` · fleet-ops-manager
+
+**This is the commit that *added* `replace_launch_recipe`** — the thing `0b01a218e` (§4) later
+removed. `cli/tlda.mjs` (+46) gains `repairExistingBot` / `repair_existing_bot`, which
+`daemon/mint-core.mjs` maps to `replace_launch_recipe`. When set, it calls
+`store.updateLaunchRecipe(id, …)` rather than `store.setFact(id, 'launch_recipe', …)`, and
+**throws** `mint <id> bot recipe repair refused: existing harness process is still live`.
+
+**Added and removed inside the same four days, both commits with no body.**
+
+### `6a6545ed4` — `Repair fleet delivery readers and timers` · fleet-delivery-owner
+
+**Adds an `observeNotificationFailure` hook.** `daemon/wake-core.mjs` calls it when a wake carries
+`params.notification_failure`; `bin/fleet-daemon.mjs` supplies one that logs
+`wake fallback for <agent> after notification failure: channel=… reason=… deadline_ms=…`.
+One line added to `server/lib/fleet-store.mjs`.
+
+**Behaviour: a wake that happens because a notification failed now says so in the daemon log, naming
+the channel, the reason and the deadline.** Before, that path produced no record.
+
+### `0488cbac8` — `Fix ordinary Overleaf poll deletions` · sync-control-plane-build
+
+**`server/lib/overleaf-sync.mjs`** replaces `missingRemoteSourcePaths(…)` with
+`completeRemoteDeletedPaths(deletedPaths, previousManifest, remoteManifest)`, which unions the
+remote's git removals with paths in the prior authority that are **already absent upstream**.
+
+**Behaviour: an ordinary Overleaf poll now deletes both kinds.** Before, a file that had vanished
+upstream without a git removal was only reconciled on the *initial* snapshot — the renamed test says
+exactly that: *"initial remote snapshot…"* became *"ordinary remote poll deletes both git removals
+and prior-authority files already absent upstream."*
+
+### `c2cc1564f` — `Prove interleaved source writers over daemon wire` · classroom-demo-student
+
+**Almost entirely a test** — a two-writer interleave over the daemon wire, plus two other test files.
+**Its whole production change is one line in `mcp-server/fleet-tools.mjs`:**
+
+```diff
+-  if (data.metadata?.source === 'terminal') return;
++  if (data.metadata?.via === 'terminal') return;
+```
+
+**Behaviour: the terminal-origin check now reads `metadata.via` instead of `metadata.source`.** That
+is the consumer half of `10eb76da9` *"Split metadata.source into via and source"* — **so this line
+is what keeps the check working after that split, and without it the check would have silently
+stopped matching.**
