@@ -919,6 +919,21 @@ why that word is never used loosely anywhere else.
 
 **Before naming any project, check whose it is.**
 
+#### A clean sweep is only as good as the set you swept for
+
+**Fifteen agents were told this rule and every one replied that their files were clean. Every one of
+those answers was true and useless** — they had all checked the two project names that had been said
+out loud, and there were more. `bregman`, `balancing-act` and `eiv-paper` were sitting in the report
+twenty times while the whole fleet reported itself clear.
+
+**Two agents found it, in the same minute, by enumerating what was his instead of matching the names
+they had been handed.**
+
+**This is the positive-control rule pointed at a query's INPUT rather than its output.** A sweep that
+returns zero tells you nothing until you know the set you swept for is the right set. **Establish the
+set first**, from the system rather than from the conversation — and say how you established it, so
+the next person can check the set rather than re-running your grep.
+
 ### A search path translates the query and runs it. That is the whole permitted action
 
 Skip, 2026-08-19 06:48 EDT, reading report entry #89:
