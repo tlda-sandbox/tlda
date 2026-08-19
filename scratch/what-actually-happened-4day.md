@@ -10,6 +10,12 @@ inside a section run oldest to newest.
 Fifteen changes to server or daemon behaviour landed that way, and those fifteen are what is written
 up here. The other 110 are not in this file yet.
 
+**Two marks, and they answer different questions.** The first — `[survives]` or `[gone]` — is
+about **the change this entry describes**: is it still in the running code. The second, where it
+appears, is `strip-old-sync`'s ruling on **the old sync machinery the entry touches**: `trashed`
+means that machinery is gone from `main` and you can skip the entry. **So `[survives] [old sync —
+trashed]` is not a contradiction**: the fix is still there, and the bad behaviour it removed is not.
+
 **`[gone]` on a heading means the change is not in the running code** — either a later commit undid
 it, or the file it changed was deleted. The entry says which sha did it. **Nothing is marked for
 looking unimportant**, and an entry I could not establish says so in its own words rather than
@@ -19,7 +25,7 @@ carrying a mark.
 
 ## Your documents reaching the server
 
-### #1 [survives] Linking a project now either works or tells you it failed
+### #1 [survives] [old sync — useful and retained] Linking a project now either works or tells you it failed
 
 **2026-08-15 02:16.** The daemon sends `{ type: 'source-bindings-set', source_bindings: … }` when you
 link a project, and the server records them and replies `{ ok: true }`. If that reply does not
@@ -39,7 +45,7 @@ a project could be linked on one side and unknown on the other. `bin/fleet-daemo
 threads a `preambleRef` — document and version — through source edit activity. Nothing was carried
 there before. No reason recorded. `594688d9c`, `manual-preamble-wire`
 
-### #3 [survives] An Overleaf edit now reaches the copy on your machine
+### #3 [survives] [old sync — useful and retained] An Overleaf edit now reaches the copy on your machine
 
 **2026-08-15 21:20.** Replica targets are now retained across an external pull, so the copy of the
 project on a linked machine gets a **pending** source-update command. Before, an edit that arrived
@@ -50,7 +56,21 @@ Adds `setSourceBindingTargetProvider` to `server/routes/projects.mjs`, changes f
 `server/lib/overleaf-sync.mjs`, and adds a 262-line repair script
 `bin/repair-source-replica-target.mjs`. No reason recorded. `f450b989e`, `claude-bregman-sync-owner`
 
-### #4 [gone] Files your paper does not reference are synced as part of it again
+### #3b [survives] [old sync — erroneously retained] A one-off repair script from that fix is still in the tree, and nothing runs it
+
+**Ruled by `strip-old-sync`, 2026-08-19.** The same change that made an Overleaf edit reach your
+machine also added `bin/repair-source-replica-target.mjs` — 262 lines, executable, still in `main`'s
+tree four days later.
+
+**Nothing invokes it.** Its only other mention in production is a comment at
+`server/lib/overleaf-sync.mjs:492`. It was a one-off repair for a bug that was fixed at the same
+time.
+
+**It is listed separately from #3 on purpose:** #3's own change is live and the strip builds on it,
+so a single mark on that entry would tell you the wrong thing about this half. `f450b989e`,
+`claude-bregman-sync-owner`
+
+### #4 [gone] [old sync — trashed] Files your paper does not reference are synced as part of it again
 
 **2026-08-17 14:58, reverted 22:59 the same night. The reverted version is what runs.**
 
@@ -85,7 +105,7 @@ reason, so there is no way to know what problem, if any, it was solving.
 
 ## Overleaf
 
-### #5 [survives] A file deleted in Overleaf now disappears from your project on any check, not just the first
+### #5 [survives] [old sync — useful and retained] A file deleted in Overleaf now disappears from your project on any check, not just the first
 
 **2026-08-15 01:44.** `server/lib/overleaf-sync.mjs` replaces `missingRemoteSourcePaths(…)` with
 `completeRemoteDeletedPaths(deletedPaths, previousManifest, remoteManifest)`, which combines the
@@ -326,7 +346,7 @@ No reason recorded. `15c442a04`, `version-mapping-current`
 *Appended after #22. These sit here rather than being slotted into an earlier section, because the
 list is append-only.*
 
-### #23 [survives] The app stopped writing its own merge over the file you are editing
+### #23 [survives] [old sync — trashed] The app stopped writing its own merge over the file you are editing
 
 **2026-08-17 06:55.** `daemon/source-sync.mjs` used to call `fs.writeFileSync(full, merged)` when a
 push conflicted — writing the server's merged version straight over your copy. That line is gone.
@@ -343,7 +363,7 @@ The merged version stays on the server and is still retrievable. The warning cha
 to say `conflict written to <files> — resolve the markers; the next save syncs`. No reason recorded
 beyond that comment. `cf6e30cf0`, `bhief-of-staff`
 
-### #24 [survives] A file you are editing no longer gets conflict markers written into it
+### #24 [survives] [old sync — trashed] A file you are editing no longer gets conflict markers written into it
 
 **2026-08-17 06:39**, sixteen minutes before #23 and the same class of thing.
 `daemon/source-materializer.mjs` deletes `conflictText()`, which built a buffer of
@@ -485,7 +505,7 @@ nothing there to change. `3193e0c36`, `bhief-of-staff`
 
 *Appended after #29.*
 
-### #34 [gone] A switch to turn the working-copy mirror off was added, and nothing could ever set it
+### #34 [gone] [old sync — trashed] A switch to turn the working-copy mirror off was added, and nothing could ever set it
 
 **2026-08-17 15:40.** `PATCH /:name/mirror-paused` was added so a project could stop the mirror
 writing the server's copy into your working directory. **No client ever called it.**
@@ -496,7 +516,7 @@ that removed it, and a branch copy of the removal. **A caller would have appeare
 **Marked `[gone]`: `c16e8472a` deleted the route with the build-era mirror**, and `main` carries no
 `mirror-paused` in `server/routes/projects.mjs`. No reason recorded. `60bac395d`, `bhief-of-staff`
 
-### #35 [survives] A mirror that lost its reply used to wait forever; now it gives up and retries
+### #35 [survives] [old sync — useful and retained] A mirror that lost its reply used to wait forever; now it gives up and retries
 
 **2026-08-17 13:37.** The mirror was sent with a durable sender chosen so a dropped connection would
 retry — but it passed no timeout, and `attemptTimeoutMs` defaults to `null`, so **each attempt waited
