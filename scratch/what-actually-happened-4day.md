@@ -503,57 +503,6 @@ Bounding the attempt is what makes the existing retry reachable. On `main` the v
 
 ---
 
-## Is any of this still relevant, given the sync strip
-
-**Short answer: yes, all of it. The strip has not shipped, and when it does it deletes almost none
-of this.**
-
-**The strip is one branch, `accept-path-daemon-push`, tip `1993df6dc`.** `main` is `35143d4e7` and
-does not contain it. **So every entry above describes code running right now.**
-
-**What the strip actually removes is the server's push route** — `processProjectPush` goes from 5
-occurrences in `server/routes/projects.mjs` on `main` to 1 on the branch. **It does not remove the
-daemon's watcher or the file writer on your machine:** `daemon/source-sync.mjs` and
-`daemon/source-materializer.mjs` are both present on the branch.
-
-Checked by reading the branch, file by file, not by reasoning about what the strip is for.
-
-| entry | after the strip | evidence |
-|---|---|---|
-| #1 | survives | `source-bindings-set` in `unified-server.mjs`, on both |
-| #2 | survives | `configuredAgentPreambleRef` in `daemon-activity-ingest.mjs`, on both |
-| #3 | survives | `setSourceBindingTargetProvider` in `routes/projects.mjs`, on both |
-| #4 | survives | `daemon/source-sync.mjs` unchanged on the branch — and already reverted on `main` |
-| #5 | survives | `completeRemoteDeletedPaths` in `overleaf-sync.mjs`, on both (file changes, symbol stays) |
-| #6 | survives | `_deleteAgentDaemonRoute` in `fleet-store.mjs`, on both |
-| #7 | survives | `markAgentNotAlive` ×18 in `unified-server.mjs`, on both |
-| #8 | survives | `ownerRoute?.daemon_key` in `unified-server.mjs`, on both |
-| #9 | survives | `agent-liveness-snapshot` in `unified-server.mjs`, on both |
-| #10 | survives | `daemon/wake-core.mjs` not touched by the branch |
-| #11 | survives | `metadata?.via` in `mcp-server/fleet-tools.mjs`, on both |
-| #12 | survives | `deadLetterEligible` in `daemon/delivery-runtime.mjs`, on both |
-| #13, #14 | already gone | removed on `main` before the strip, by `0b01a218e` |
-| #15 | already gone | its file deleted on `main` before the strip, by `4fc9005f0` |
-| #16, #21 | **gone as of tonight** | see the note below — removed from `main` by `35143d4e7` |
-| #17 | survives | the deletion it performed stands on both |
-| #18 | **gone as of tonight** | see the note below — removed from `main` by `35143d4e7` |
-| #19 | survives | `source-room-daemon.mjs` budget entry in `sync-on-event-loop-guard.mjs`, on both |
-| #20 | survives | `src/pills/` not touched by the branch |
-| #22 | survives | `image#` ×2 in `shared/message-processing.mjs`, on both |
-| #23 | survives | `daemon/source-sync.mjs` unchanged on the branch |
-| #24 | survives | `daemon/source-materializer.mjs` present on both |
-| #25, #26 | survives | `fleet-store.mjs` schema comment, on both |
-| #27, #28 | survives | `unified-server.mjs` and `fleet-store.mjs`, on both |
-| #29 | survives | `event-by-id` ×2 in `unified-server.mjs`, on both |
-| #30 | survives | the auto-accept handler in `unified-server.mjs`, on both |
-| #31 | survives | task schema comment in `fleet-store.mjs`, on both |
-| #32 | survives | `readShadowIndexInfo` in the same 4 files on both |
-| #33 | already gone | deleted on `main` before the strip, by `3193e0c36` itself |
-| #34 | already gone | route removed from `main` before the strip, by `c16e8472a` |
-| #35 | survives | `MIRROR_ATTEMPT_TIMEOUT_MS` ×2 in `unified-server.mjs`, on both |
-
-**No row is unclassified.** Every one was checked against `accept-path-daemon-push` at `1993df6dc`.
-
 ### #36. Two things in this file became gone while it was being written
 
 **2026-08-19, `35143d4e7` — "Delete a guard that cannot work and an index nobody queries."** This
