@@ -839,6 +839,41 @@ ruling: `chat()` is not gated on hibernation or current wake state.
 and the MCP task-report schema says messaging is not gated on recipient wake
 state. Preserve that unless Skip gives a new ruling.
 
+### DEATH IS A FLAG IN THE DATABASE, SET ONLY EXPLICITLY
+
+Skip, 2026-08-19 03:31 EDT, prefaced with *"if this isn't in all caps in the code in,
+like, 27 places, I will be pissed"*:
+
+> **DEATH IS A FUCKING FLAG IN THE DATABASE. A FLAG THAT IS ONLY SET EXPLICITLY.**
+
+> **NO ONE DESTROYS ANYTHING EVER.**
+
+**`dead` is a column. It is set because somebody asked for the agent to be killed, and by
+nothing else.** Not a failed wake. Not a failed reanimate. Not a timeout, an absent
+process, a closed socket, an unreadable pane, or a missing pidfile. **A wake that fails
+leaves the agent exactly as it was.**
+
+**Nothing infers death from a failure, and nothing destroys anything.**
+
+**Why this is not tidiness.** Death is close to irreversible here: it destroys the daemon
+route, a dead agent cannot be woken — only reanimated, which is a different and lossier
+path — and seat loss is one-way. **So an inferred death converts a transient failure into
+a permanently lost seat.**
+
+**The change that prompted it**, found by Skip reading a four-day report of what had
+landed: **`37bf5ad3b`, which marks an agent dead when a wake fails, and which shipped with
+no commit message at all.** On the night he found it the fleet had an unreachable server, a
+37-second store-queue stall, and wakes that reported success while producing no process —
+**every one of those a candidate for killing a healthy seat.**
+
+**And it is a naming failure as much as a logic one.** `dead` meant *somebody killed this*;
+somebody needed a state for *this wake did not work*, and the existing word absorbed a
+meaning it never had. **Every line looked correct in isolation**, which is why five agents
+read that file without seeing it and the person who defined the word caught it in one line.
+
+**When you need to represent a failure, name the failure.** A wake that did not work is a
+wake that did not work.
+
 ### Names and labels are one namespace
 
 A friendly name is a label with a unique living occupant. That is the only
