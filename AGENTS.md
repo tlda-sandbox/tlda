@@ -874,6 +874,34 @@ read that file without seeing it and the person who defined the word caught it i
 **When you need to represent a failure, name the failure.** A wake that did not work is a
 wake that did not work.
 
+### NOTHING IN THIS APP DELETES ANYTHING
+
+Skip, 2026-08-19 04:41 EDT, reading report entry #31:
+
+> Okay. Regarding 31, like, **this is a rule we do not ever delete anything in this fucking app.**
+
+> Meaning, like, **the problem is not lack of materialization. The problem is that someone fucking
+> deleted fucking anything.**
+
+**This is the general form of §"DEATH IS A FLAG IN THE DATABASE", and it is the same rule.** That
+section says a being is never destroyed; this one says **no row is.** A hard delete is not made safe
+by the row being rebuildable, and *"it's only a cache"* is not a licence — it is usually a claim
+nobody checked.
+
+**What he was looking at.** The task table's schema comment said *"Materialized task state (cache,
+rebuilt from events)"* and had said so for as long as git can see. **Nothing rebuilds it from
+events.** `removeTask()` and `pruneDoneTasks()` **hard-delete rows**, and `success_criteria`,
+`blocked_by`, `metadata` and the timestamps have no other copy anywhere. `b18d29862` corrected the
+comment to *"THE RECORD, not a cache"* and **changed nothing about the deletes** — so the sentence
+that made them look safe went away and the deletes stayed.
+
+**His point is that the correction fixed the wrong half.** The defect is not that the table cannot
+be rebuilt. The defect is that something deletes.
+
+**So: do not write a hard delete, and when you find one, remove it rather than documenting why it is
+survivable.** Where a row must stop being current, mark it — the same shape as `dead` being a flag
+somebody sets, never a row that vanishes.
+
 ### Names and labels are one namespace
 
 A friendly name is a label with a unique living occupant. That is the only
