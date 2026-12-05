@@ -34,6 +34,7 @@ import { FormatToolbar } from '../toolbar/FormatToolbar'
 import { DarkModeSync, PenHelperButtons } from '../toolbar/ToolbarComponents'
 import { classroomToolIds } from './classroomTools'
 import { BookLayersControl } from './BookLayersControl'
+import { ClassroomCourseButton } from './ClassroomCourseButton'
 import { presentationPath } from '../presentationRoute'
 import { PublishedBookContext, usePublicationPageInfo } from './usePublicationPageInfo'
 import { useFleetTheme } from '../hooks/useFleetTheme'
@@ -235,7 +236,7 @@ export function ClassroomApp() {
   const homeworkInView = !page || !!assignment
   if (params().get('workspace') === 'classroom-register') return <ClassroomRegistration />
   return <ClassroomReaderConnection><main className="classroom-app">
-    <header className="classroom-toolbar">
+    <ClassroomCourseButton label={status?.course.title || 'Classroom'}>
       <strong>{status?.course.title || 'Classroom'}</strong>
       {page && <button type="button" onClick={() => void saveSticky().then(saved => { if (saved) { setPage(null); setAssignmentId(''); setSubmission(null); reload() } })}>Course</button>}
       {identity && <span>{identity.role === 'student' ? identity.displayName || 'Your work' : 'Instructor'}</span>}
@@ -267,7 +268,7 @@ export function ClassroomApp() {
         <label>Continue with your existing Classroom credential <input aria-label="Existing Classroom credential" type="password" value={heldCredential} onChange={event => setHeldCredential(event.target.value)} autoComplete="off" /></label>
         <button type="submit" disabled={busy || !heldCredential.trim()}>Continue</button>
       </form>}
-    </header>
+    </ClassroomCourseButton>
     {credentialError && <div role="alert" className="classroom-message">{credentialError}</div>}
     {error && <div role="alert" className="classroom-message">{error}<button type="button" onClick={routeReady ? reload : () => window.location.reload()}>Retry connection</button></div>}
     {identity && !page && <details className="classroom-device-settings"><summary>Classroom access</summary><ClassroomDeviceTransferSettings /></details>}
