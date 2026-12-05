@@ -94,3 +94,29 @@ test('the Classroom book panel has a settings tab with the reader settings and n
     'the panel search narrows the settings')
   await act(async () => { root.unmount() })
 })
+
+// Skip: the strip's controls "can be there. I just don't know why it's styled
+// like that", then: they go where his controls are in testing, the faded icon
+// stack at the bottom right.
+test('the course controls sit behind one bottom-right icon, not a strip across the page', async () => {
+  const source = readFileSync(new URL('../src/classroom/ClassroomApp.tsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(source, /className="classroom-toolbar"/, 'no strip across the top')
+  assert.match(source, /<ClassroomCourseButton label=/)
+  const React = await import('react')
+  ;(globalThis as { React?: unknown }).React = React
+  const { act } = React
+  const { createRoot } = await import('react-dom/client')
+  const { ClassroomCourseButton } = await import('../src/classroom/ClassroomCourseButton')
+  const host = dom.window.document.createElement('div')
+  dom.window.document.body.append(host)
+  const root = createRoot(host)
+  await act(async () => { root.render(React.createElement(ClassroomCourseButton, { label: 'QTM 285' }, React.createElement('a', { href: '#register' }, 'Register for this class'))) })
+  const button = host.querySelector('button.classroom-course-btn') as HTMLButtonElement
+  assert.ok(button, 'one icon button')
+  assert.equal(host.textContent, '', 'closed, only the icon shows')
+  await act(async () => { button.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
+  assert.match(host.querySelector('[role=dialog]')?.textContent || '', /Register for this class/, 'open, the course controls show')
+  await act(async () => { dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape' })) })
+  assert.equal(host.querySelector('[role=dialog]'), null, 'Escape closes it')
+  await act(async () => { root.unmount() })
+})
