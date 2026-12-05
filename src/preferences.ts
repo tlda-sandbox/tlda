@@ -321,4 +321,25 @@ export async function loadPrefs(userId: string): Promise<void> {
   }
 }
 
+/**
+ * Keep these prefs in this browser, for a reader with no fleet login to load
+ * them from (the Classroom app). Saved values are read into the cache now, and
+ * every later change to one of them is written back. Storage that cannot be
+ * read or written leaves the in-memory value, as `writeLocalVoiceBackend` does.
+ */
+export function keepPrefsInBrowser(keys: readonly PrefKey[], storageKey: string): () => void {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) || '{}') as Partial<typeof DEFAULTS>
+    for (const key of keys) if (key in saved) (_cache as Record<string, unknown>)[key] = saved[key]
+    _notify()
+  } catch {
+    // Unreadable or malformed storage: the defaults stand.
+  }
+  return subscribePref(() => {
+    const kept: Record<string, unknown> = {}
+    for (const key of keys) if (key in _cache) kept[key] = _cache[key]
+    try { localStorage.setItem(storageKey, JSON.stringify(kept)) } catch { /* the session keeps the value */ }
+  })
+}
+
 export { DEFAULTS }
