@@ -95,6 +95,26 @@ An item picks up a newer book config at its next settle, not at the moment the
 book changes. Rebuilding every item whenever the book's `_quarto.yml` changes
 would be a new trigger and is not part of this proposal.
 
+## Open question: a change to a non-member build input never reaches a build
+
+The daemon settles an item when a watched file changes: a revision member, or
+a file its disk walk watches (`watchedMembers`, `daemon/git-project-sync.mjs`).
+Startup recovery skips a checkout that is unchanged since its last proposal. A
+file that the build reads from the build tree but that is neither, such as a
+render profile like `_quarto-slides.yml`, therefore never triggers a settle when
+it alone changes, and the item keeps building from the build tree its last
+revision named.
+
+Measured on an item worktree: an ordinary `git merge` of course `main` that
+changed only `_quarto-slides.yml` (and removed untracked generated output)
+produced no settle and no build. `tlda project reline <item> --onto <commit>
+--apply` moved the branch and settled at once, and the new revision named the
+merged tree as its build tree.
+
+Neither the proposal above nor today's behaviour gives an item a way to learn
+that such a file changed. Whether a change to one should trigger a settle, and
+how the daemon would know which non-member files a build reads, is not decided.
+
 ## Verification, once built
 
 It needs a daemon deploy (the change is in `daemon/git-project-sync.mjs` and its
