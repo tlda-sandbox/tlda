@@ -31,9 +31,12 @@ import { solutionEntry } from './solutionEntry'
 import { ClassroomDeckNavigator } from './ClassroomDeck'
 import { handedInBeside, receivedPage } from './handedInBeside'
 import { FormatToolbar } from '../toolbar/FormatToolbar'
+import { DarkModeSync, PenHelperButtons } from '../toolbar/ToolbarComponents'
+import { classroomToolIds } from './classroomTools'
 import { BookLayersControl } from './BookLayersControl'
 import { presentationPath } from '../presentationRoute'
 import { PublishedBookContext, usePublicationPageInfo } from './usePublicationPageInfo'
+import { useFleetTheme } from '../hooks/useFleetTheme'
 
 const PublishedBookPanel = lazy(() => import('./PublishedBookPanel'))
 
@@ -51,8 +54,10 @@ const documentUrl = (page: ClassroomPage) => page.sourceUrl || `${STORE_HTTP}/do
 const annotationVisibility = (shape: TLShape) => ['html-page', 'svg-page', 'doc-version', 'doc-clip', 'inline-doc'].includes(shape.type as string) || (shape.type as string).startsWith('fleet-') ? 'hidden' as const : 'inherit' as const
 // Testing's presentation chrome (SvgDocument): no page, main or share menus, no
 // cursor chat, and the compact layout that folds the style panel into the toolbar.
+// The toolbar is testing's, limited to presenting and annotating tools.
+const CLASSROOM_TOOL_IDS = classroomToolIds()
 const readerComponents = { PageMenu: null, MainMenu: null, SharePanel: null, CursorChatBubble: null,
-  Toolbar: () => <FormatToolbar toolIds={['select', 'draw', 'highlight', 'eraser']} /> }
+  Toolbar: () => <FormatToolbar toolIds={CLASSROOM_TOOL_IDS} />, HelperButtons: () => <PenHelperButtons /> }
 
 export async function openClassroomPage(): Promise<ClassroomPage | null> {
   const documentKey = params().get('document')
@@ -85,6 +90,9 @@ export async function openClassroomPage(): Promise<ClassroomPage | null> {
 }
 
 export function ClassroomApp() {
+  // The reader's stored theme: the body class, `data-theme`, and the system
+  // scheme when that is the choice. Settings change it; this applies it.
+  useFleetTheme()
   const [identity, setIdentity] = useState<ClassroomIdentity | null>(null)
   const [status, setStatus] = useState<CourseStatus | null>(null)
   const [error, setError] = useState('')
@@ -449,6 +457,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
         } else if (!media) documentEditor.updateShape({ id: shapeId, type: 'html-page', props: { url: appendToken(documentUrl(page)) } } as unknown as TLShapePartial)
         return () => setEditor(null)
       }}>
+      <DarkModeSync />
       {page.sourceUrl && <Suspense><PublishedBookPanel page={page} shapeId={shapeId}
         onOpen={(file, anchor) => void openTocPage(file, anchor).catch(error => setMediaError(error.message))} /></Suspense>}
     </Tldraw></PublishedBookContext.Provider>

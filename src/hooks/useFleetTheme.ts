@@ -14,6 +14,23 @@ import { useEffect, useState } from 'react'
 export type ThemeFamily = 'fog' | 'warm' | 'power' | 'lilac' | 'mono' | 'blue' | null
 export type ColorScheme = 'dark' | 'light' | 'system'
 
+export const SCHEME_OPTIONS: ReadonlyArray<{ value: ColorScheme; label: string }> = [
+  { value: 'system', label: 'System' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+]
+
+export const THEME_FAMILY_OPTIONS: ReadonlyArray<{ value: string; family: ThemeFamily; label: string }> = [
+  // "One", not "Default" — Skip, 2026-08-12 17:29:07 EDT. Stored family stays null.
+  { value: '', family: null, label: 'One' },
+  { value: 'fog', family: 'fog', label: 'Fog' },
+  { value: 'lilac', family: 'lilac', label: 'Lilac' },
+  { value: 'warm', family: 'warm', label: 'Warm' },
+  { value: 'power', family: 'power', label: 'Power Company' },
+  { value: 'mono', family: 'mono', label: 'Mono' },
+  { value: 'blue', family: 'blue', label: 'Blue' },
+]
+
 export const FAMILY_KEY = 'tlda-theme-family'
 export const SCHEME_KEY = 'tlda-color-scheme'
 

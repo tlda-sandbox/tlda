@@ -32,6 +32,8 @@ import {
   setStoredFamily,
   setStoredScheme,
   subscribeFleetTheme,
+  SCHEME_OPTIONS,
+  THEME_FAMILY_OPTIONS,
   type ColorScheme,
   type ThemeFamily,
 } from '../hooks/useFleetTheme'
@@ -50,23 +52,6 @@ import '../DocumentPanel.css'
 type DeviceRecord = { lastSeen: string }
 
 const COLOR_OPTIONS = Object.keys(NOTE_COLORS)
-
-const SCHEME_OPTIONS: ReadonlyArray<{ value: ColorScheme; label: string }> = [
-  { value: 'system', label: 'System' },
-  { value: 'light', label: 'Light' },
-  { value: 'dark', label: 'Dark' },
-]
-
-const THEME_FAMILY_OPTIONS: ReadonlyArray<{ value: string; family: ThemeFamily; label: string }> = [
-  // "One", not "Default" — Skip, 2026-08-12 17:29:07 EDT. Stored family stays null.
-  { value: '', family: null, label: 'One' },
-  { value: 'fog', family: 'fog', label: 'Fog' },
-  { value: 'lilac', family: 'lilac', label: 'Lilac' },
-  { value: 'warm', family: 'warm', label: 'Warm' },
-  { value: 'power', family: 'power', label: 'Power Company' },
-  { value: 'mono', family: 'mono', label: 'Mono' },
-  { value: 'blue', family: 'blue', label: 'Blue' },
-]
 
 const CHAT_MODE_OPTIONS: ReadonlyArray<{ value: 'dm' | 'dm-quiet' | 'dm-chat' | 'agent'; label: string }> = [
   { value: 'dm', label: 'DM (with tools)' },

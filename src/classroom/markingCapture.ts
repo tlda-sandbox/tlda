@@ -20,8 +20,14 @@
  *
  * Erasers belong here because they act on marks that live on this layer; an
  * eraser that passed through would erase the wrong thing.
+ *
+ * Arrows, text, shapes (`geo`, which the rectangle and ellipse buttons select)
+ * and lines are marks too. Passed through, they were drawn on the book: in
+ * testing they landed there whatever layer was the write target, and in
+ * Classroom the shape was moved to the layer the moment it was created, which
+ * ends a drag or a text edit that had only just begun.
  */
-const MARK_MAKING_TOOLS = new Set(['draw', 'highlight', 'eraser', 'math-note', 'voice-note'])
+const MARK_MAKING_TOOLS = new Set(['draw', 'highlight', 'eraser', 'math-note', 'voice-note', 'arrow', 'text', 'geo', 'line'])
 
 /** Whether a composited marking layer takes the pointer for this tool. */
 export function markingLayerCaptures(toolId: string): boolean {

@@ -6,6 +6,7 @@ import { TocTab } from '../panels/TocTab'
 import { WorkshopEffectsContext } from '../workshopEffects'
 import type { ClassroomPage } from './ClassroomApp'
 import { PublishedBookContext } from './usePublicationPageInfo'
+import { ClassroomSettings } from './ClassroomSettings'
 
 /** The published book has one canvas page at a time. Its TOC numbers the whole book. */
 export default function PublishedBookPanel({ page, shapeId, onOpen }: {
@@ -19,7 +20,7 @@ export default function PublishedBookPanel({ page, shapeId, onOpen }: {
       pages: [{ shapeId, file: page.file, width, height, bounds: { x: 16, y: 16, width, height } }] }
   }, [page, shapeId])
   return <ProjectContext.Provider value={project}><WorkshopEffectsContext.Provider value={false}>
-    <DocumentPanel resetOnClose documentTab={query => publication.loading ? <div role="status">Loading book contents…</div>
+    <DocumentPanel resetOnClose prefsTab={query => <ClassroomSettings query={query} />} documentTab={query => publication.loading ? <div role="status">Loading book contents…</div>
       : !publication.pages ? <div role="alert">{publication.error || 'The publication has no book manifest.'}
         <button type="button" onClick={publication.retry}>Retry</button></div>
       : <TocTab query={query} pageFilesOverride={files} onOpenPublishedPage={onOpen} />} />

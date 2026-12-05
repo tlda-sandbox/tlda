@@ -7,8 +7,11 @@ import { ClassroomApp } from './ClassroomApp'
 import { classroomCourseId, selectClassroomAccount, watchClassroomAccountChange } from './classroomToken'
 import { PaperReader } from './PaperReader'
 import { ACTIVE_CONFIG } from '../activeConfig'
+import { keepPrefsInBrowser } from '../preferences'
+import { CLASSROOM_PREF_KEYS, CLASSROOM_PREFS_STORAGE_KEY } from './classroomPrefs'
 import 'tldraw/tldraw.css'
 import '../tldrawChrome.css'
+import '../themes.css'
 import './ClassroomApp.css'
 
 // This entry initializes no writing/fleet/operator service. A published paper
@@ -24,6 +27,8 @@ else {
     }
   }
   watchClassroomAccountChange()
+  // No fleet login loads a Classroom reader's settings, so this browser keeps them.
+  keepPrefsInBrowser(CLASSROOM_PREF_KEYS, CLASSROOM_PREFS_STORAGE_KEY)
   installClassroomTransport()
   createRoot(document.getElementById('root')!).render(<ClassroomApp />)
 }
