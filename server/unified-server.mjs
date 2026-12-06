@@ -7879,6 +7879,10 @@ if (existsSync(katexDir)) {
 }
 
 // ---------- Viewer SPA ----------
+if (process.env.TLDA_DEV_SERVER === '1' && process.env.TLDA_SIGNALS_PROTOTYPE_STAGE) {
+  const { mountSignalsPhonePrototype } = await import('./lib/signals-phone-prototype.mjs')
+  mountSignalsPhonePrototype(app)
+}
 // Only the configured file-reading role wraps its existing publication here.
 // The authoring store retains its project routes and classroom boundary.
 if (serveCourseContent && resolveConfig().pages === 'files' && process.env.TLDA_STATIC_DIR) {
