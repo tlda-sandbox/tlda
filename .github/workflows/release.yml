@@ -24,7 +24,8 @@ jobs:
 
       - name: Run discovered test suite
         run: |
-          npm ci
+          # npm 10 must not "prepare" the prebuilt tldraw fork (see Dockerfile.selfhost).
+          _PACOTE_NO_PREPARE_="$(node -p 'require("./package-lock.json").packages["node_modules/@tldraw/editor"].resolved')" npm ci
           npm test
 
   release:
@@ -41,7 +42,8 @@ jobs:
 
       - name: Verify release
         run: |
-          npm ci
+          # npm 10 must not "prepare" the prebuilt tldraw fork (see Dockerfile.selfhost).
+          _PACOTE_NO_PREPARE_="$(node -p 'require("./package-lock.json").packages["node_modules/@tldraw/editor"].resolved')" npm ci
           npm run build
           npm run lint
           node --test \
