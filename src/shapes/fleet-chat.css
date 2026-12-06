@@ -1,32 +1,5 @@
 /* fleet-chat.css — Chat styles for FleetChatShape (extracted from fleet dashboard) */
 
-/* --- Theme variables (default dark theme) --- */
-.fleet-deck-library,
-.fleet-chat-shape,
-.fleet-agents-shape {
-  --bg: #0f0f1a;
-  --surface: #161625;
-  --text: #a8a8c0;
-  --text-dim: #9999b2;
-  --accent: #9370db;
-  --green: #7ab8a0;
-  --yellow: #c8b060;
-  --blue: #7a9ec8;
-  --purple: #9370db;
-  --orange: #c8956a;
-  --cyan: #6aafb0;
-  --red: #e55;
-  --border: #1e1e32;
-  --nick-pink: #b87a95;
-  --glass-1: rgba(255,255,255,0.02);
-  --glass-2: rgba(255,255,255,0.03);
-  --glass-3: rgba(255,255,255,0.04);
-  --glass-4: rgba(255,255,255,0.05);
-  --glass-5: rgba(255,255,255,0.06);
-  --glass-6: rgba(255,255,255,0.08);
-  --shadow-lg: rgba(0,0,0,0.4);
-}
-
 .fleet-agents-shape {
   /* Skip, 2026-08-25: "contrast in the agents panel is super low ... like text
      contrast", and then "its contrast/styling should be consistent with chat."
@@ -59,7 +32,7 @@
 .cluster-shape {
   background-color: transparent;
   color: var(--text);
-  border: 1px solid rgba(128, 128, 128, 0.1);
+  border: 1px solid var(--border);
 }
 
 .fleet-chat-shape .fleet-unread-agent-rail {
@@ -286,7 +259,8 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
   padding: 0;
   font-family: inherit;
 }
-.fleet-btn-group button:hover {
+.fleet-btn-group button:is(:hover, :focus-visible) {
+  color: var(--text-bright);
   opacity: var(--ui-tone-full);
   font-weight: bold;
 }
@@ -297,8 +271,8 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 .fleet-shape .fleet-layout-btn {
   letter-spacing: -1px;
 }
-.fleet-shape .fleet-layout-btn:hover {
-  opacity: var(--ui-tone-rest);
+.fleet-shape .fleet-layout-btn:is(:hover, :focus-visible) {
+  opacity: var(--ui-tone-full);
   background: rgba(128, 128, 128, 0.15);
 }
 .fleet-shape:hover .fleet-layout-btn {
@@ -308,7 +282,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 /* --- Filter mode --- */
 .fleet-chat-shape .fleet-filter-mode,
 .fleet-inbox-shape .fleet-filter-mode {
-  --fleet-filter-scroll-column-bg: rgba(0, 0, 0, 0.025);
+  --fleet-filter-scroll-column-bg: var(--glass-2);
   position: relative;
   z-index: 15;
   padding: 12px;
@@ -322,10 +296,6 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 .fleet-inbox-shape .fleet-filter-mode-overlay {
   position: absolute;
   inset: 0;
-}
-.tl-theme__dark .fleet-chat-shape .fleet-filter-mode,
-.tl-theme__dark .fleet-inbox-shape .fleet-filter-mode {
-  --fleet-filter-scroll-column-bg: rgba(255, 255, 255, 0.035);
 }
 .fleet-chat-shape .fleet-filter-mode-overlay {
   position: absolute;
@@ -354,13 +324,13 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
   min-width: 0;
   font: inherit;
   color: inherit;
-  background: rgba(128, 128, 128, 0.08);
-  border: 1px solid rgba(128, 128, 128, 0.15);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
   border-radius: 4px;
   padding: 4px 8px;
   outline: none;
 }
-.tl-theme__dark .fleet-chat-shape .fleet-chat-to-file input { color-scheme: dark; }
+.fleet-chat-shape .fleet-chat-to-file :focus-visible { outline: 1px solid var(--accent); }
 /* --- Filter AND group boxes (ported from dashboard .filter-and-group) --- */
 .fleet-chat-shape .fleet-filter-group-container,
 .fleet-inbox-shape .fleet-filter-group-container {
@@ -772,37 +742,6 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
   content: '';
   position: absolute;
   inset: -7px -5px;
-}
-
-/* Light theme overrides */
-.tl-theme__light .fleet-deck-library,
-.tl-theme__light .fleet-chat-shape,
-.tl-theme__light .fleet-agents-shape {
-  --bg: #fafafa;
-  --surface: #f0f0f5;
-  --text: #444;
-  --text-dim: #555;
-  --border: #ddd;
-  --accent: #7c8aff;
-  --glass-1: rgba(0,0,0,0.02);
-  --glass-2: rgba(0,0,0,0.03);
-  --glass-3: rgba(0,0,0,0.04);
-  --glass-4: rgba(0,0,0,0.05);
-  --glass-5: rgba(0,0,0,0.06);
-  --glass-6: rgba(0,0,0,0.08);
-}
-
-.fleet-chat-shape.fleet-faint,
-.fleet-agents-shape.fleet-faint {
-  --text-dim: #8888a0;
-  --ui-tone-dormant: 0.15;
-  --ui-tone-rest: 0.4;
-  --ui-tone-active: 0.65;
-}
-
-.tl-theme__light .fleet-chat-shape.fleet-faint,
-.tl-theme__light .fleet-agents-shape.fleet-faint {
-  --text-dim: #888;
 }
 
 .fleet-chat-shape strong { color: var(--text-bright); font-weight: 500; }
@@ -2237,7 +2176,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .chat-activity-card {
   position: relative;
   margin: 3px 0;
-  border: 1px solid rgba(128, 128, 128, 0.1);
+  border: 1px solid var(--border);
   border-radius: 4px;
   font-size: var(--fleet-base-font, 11px);
   cursor: text;
@@ -2279,8 +2218,17 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .activity-expand {
   justify-self: center;
-  font-size: 1.2em;
-  line-height: 1;
+  width: 0.4em;
+  height: 0.4em;
+  border: solid currentColor;
+  border-width: 1px 1px 0 0;
+  transform: rotate(45deg);
+  color: var(--text-muted);
+  opacity: var(--ui-tone-rest);
+}
+.fleet-chat-shape .activity-header:is(:hover, :focus-visible) .activity-expand {
+  color: var(--text-bright);
+  opacity: var(--ui-tone-full);
 }
 .fleet-chat-shape .activity-expand-label {
   position: absolute;
@@ -3179,10 +3127,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-row-main {
   /* A real row cell stays aligned while scrolling. Only this lane pans;
      names and labels are immediate drag handles, including on hybrid iPads. */
   .fleet-agents-shape {
-    --fleet-filter-scroll-column-bg: rgba(0, 0, 0, 0.025);
-  }
-  .tl-theme__dark .fleet-agents-shape {
-    --fleet-filter-scroll-column-bg: rgba(255, 255, 255, 0.035);
+    --fleet-filter-scroll-column-bg: var(--glass-2);
   }
   :is(.fleet-agents-shape .fleet-agents-body, .fleet-chat-shape .fleet-filter-choices) .fleet-agents-row-main > *,
   :is(.fleet-agents-shape .fleet-agents-body, .fleet-chat-shape .fleet-filter-choices) .fleet-agents-row-main > * * {
@@ -3795,6 +3740,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   border: 1px solid rgba(128, 128, 128, 0.16);
   border-radius: 4px;
   background: rgba(22, 24, 30, 0.96);
+  color: var(--autocomplete-text);
   box-shadow: 0 8px 18px rgba(0, 0, 0, 0.22);
   padding: 2px;
 }
@@ -4593,23 +4539,8 @@ a[data-doc-url][data-link-state="unavailable"],
 /* --- ClusterShape --- */
 
 .cluster-shape {
-  --bg: #0f0f1a;
-  --surface: #161625;
-  --text: #a8a8c0;
-  --text-dim: #8888a0;
-  --text-bright: #c0c0d4;
-  --border: #1e1e32;
   display: flex;
   flex-direction: column;
-}
-
-.tl-theme__light .cluster-shape {
-  --bg: #fafafa;
-  --surface: #f0f0f5;
-  --text: #444;
-  --text-dim: #888;
-  --text-bright: #222;
-  --border: #ddd;
 }
 
 .cluster-header {
@@ -6601,19 +6532,10 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 /* --- Doc Clip Shape --- */
 
 .doc-clip-shape {
-  --surface: #161625;
   overflow: hidden;
   border: 1px solid rgba(128, 128, 128, 0.15);
   border-radius: 2px;
   background: var(--surface);
-}
-
-.tl-theme__dark .doc-clip-shape {
-  --surface: #161625;
-}
-
-.tl-theme__light .doc-clip-shape {
-  --surface: #f0f0f5;
 }
 
 .doc-clip-bar {

@@ -14,23 +14,6 @@
   color: var(--text-bright) !important;
 }
 
-/* Default-family ink, above <body> so a theme family's own value wins. */
-html {
-  --text-bright: #c0c0d4;
-}
-html[data-theme="light"] {
-  --text-bright: #222;
-}
-/* data-theme is written from an effect, so the first paint has none. A stored
-   scheme of 'system' — what anyone who has not chosen gets — resolves through
-   prefers-color-scheme, so CSS can answer it before the effect does. The :not
-   keeps this to that first paint rather than fighting the attribute after. */
-@media (prefers-color-scheme: light) {
-  html:not([data-theme]) {
-    --text-bright: #222;
-  }
-}
-
 /* Pan mode: override cursor to grab when active */
 body.tlda-pan-mode,
 body.tlda-pan-mode * {
@@ -51,10 +34,7 @@ body.tlda-pan-mode iframe {
 
 /* Ribbon lane — subtle base strip, theme-adaptive */
 .ribbon-lane {
-  background: rgba(0, 0, 0, 0.12);
-}
-.tl-theme__dark .ribbon-lane {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--glass-6);
 }
 
 
@@ -209,21 +189,21 @@ body.tlda-pan-mode iframe {
   width: 30px;
   height: 30px;
   padding: 0;
-  border: 1px solid rgba(15, 23, 42, 0.1);
+  border: 1px solid var(--border);
   border-radius: 7px;
-  background: rgba(255, 255, 255, 0.72);
-  color: rgba(15, 23, 42, 0.62);
+  background: var(--toolbar-bg);
+  color: var(--chrome-rest);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   cursor: pointer;
   transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
 }
 
-.index-settings-btn:hover,
+.index-settings-btn:is(:hover, :focus-visible),
 .index-settings-btn.is-open {
-  color: rgba(15, 23, 42, 0.92);
-  background: rgba(255, 255, 255, 0.94);
-  border-color: rgba(15, 23, 42, 0.22);
+  color: var(--text-bright);
+  background: var(--surface-raised);
+  border-color: var(--input-border);
 }
 
 /* The settings drawer IS the workspace's settings panel (.doc-panel
@@ -251,19 +231,6 @@ body.tlda-pan-mode iframe {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-}
-
-.tl-theme__dark .index-settings-btn {
-  border-color: rgba(255, 255, 255, 0.12);
-  background: rgba(24, 24, 32, 0.72);
-  color: rgba(255, 255, 255, 0.65);
-}
-
-.tl-theme__dark .index-settings-btn:hover,
-.tl-theme__dark .index-settings-btn.is-open {
-  color: rgba(255, 255, 255, 0.95);
-  background: rgba(28, 28, 38, 0.94);
-  border-color: rgba(255, 255, 255, 0.24);
 }
 
 .tl-theme__dark .doc-panel.index-settings-drawer {
@@ -1346,8 +1313,8 @@ body.text-select-mode ::selection {
   display: flex;
   gap: 2px;
   padding: 4px 8px;
-  background: #f1f5f9;
-  border-bottom: 1px solid #e2e8f0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
   overflow-x: auto;
   z-index: 1001;
@@ -1357,7 +1324,7 @@ body.text-select-mode ::selection {
   padding: 6px 14px;
   border: none;
   background: transparent;
-  color: #64748b;
+  color: var(--text-dim);
   font: 13px/1 system-ui, -apple-system, sans-serif;
   cursor: pointer;
   border-radius: 6px;
@@ -1365,14 +1332,14 @@ body.text-select-mode ::selection {
   transition: background 0.15s, color 0.15s;
 }
 
-.book-tab:hover {
-  background: #e2e8f0;
-  color: #334155;
+.book-tab:is(:hover, :focus-visible) {
+  background: var(--surface-raised);
+  color: var(--text);
 }
 
 .book-tab--active {
-  background: white;
-  color: #0f172a;
+  background: var(--surface-raised);
+  color: var(--text-bright);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
@@ -1400,26 +1367,6 @@ body.text-select-mode ::selection {
 
 [data-theme="dark"] .book-load-error {
   color: #fbbf24;
-}
-
-[data-theme="dark"] .book-tab-bar {
-  background: #1e1e2e;
-  border-bottom-color: #2e2e3e;
-}
-
-[data-theme="dark"] .book-tab {
-  color: #94a3b8;
-}
-
-[data-theme="dark"] .book-tab:hover {
-  background: #2e2e3e;
-  color: #cbd5e1;
-}
-
-[data-theme="dark"] .book-tab--active {
-  background: #2e2e3e;
-  color: #f1f5f9;
-  box-shadow: none;
 }
 
 /* Make the tldraw editor fill remaining space in book viewer */
@@ -1483,15 +1430,15 @@ body.text-select-mode ::selection {
 .identity-picker input {
   flex: 1;
   padding: 10px 14px;
-  border: 1px solid #333;
+  border: 1px solid var(--input-border);
   border-radius: 8px;
-  background: #0f0f1a;
-  color: #fff;
+  background: var(--input-bg);
+  color: var(--text);
   font-size: 16px;
   outline: none;
 }
 .identity-picker input:focus {
-  border-color: #667;
+  border-color: var(--accent);
 }
 .identity-picker button {
   padding: 10px 20px;

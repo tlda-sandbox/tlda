@@ -145,7 +145,8 @@ test('a collapsed activity preview has one expand button and puts the agent in t
   const header = html.match(/<button[^>]+class="activity-header"[\s\S]*?<\/button>/)?.[0]
   assert.ok(header)
   assert.match(header, /aria-expanded="false"/)
-  assert.match(header, /class="activity-expand"/)
+  assert.match(header, /<span class="activity-expand" aria-hidden="true"><\/span>/)
+  assert.match(header, /class="activity-expand-label">Expand activity</)
   assert.match(header, /Latest line/)
   assert.doesNotMatch(header, /Example Agent|activity-signal|First line/)
   assert.match(html, /class="activity-agent [^"]*">Example Agent<\/span>/)

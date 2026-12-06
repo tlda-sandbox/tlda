@@ -56,7 +56,7 @@ export function ClassroomSettings({ query = '' }: { query?: string }) {
     <Subsection title="Color scheme" terms="appearance dark light system" query={query}>
       <Segments label="Color scheme" value={scheme} options={SCHEME_OPTIONS} onChange={selectScheme} />
     </Subsection>
-    <Subsection title="Theme" terms="appearance colour color one fog lilac warm power mono blue" query={query}>
+    <Subsection title="Theme" terms="appearance colour color one fog warm power company" query={query}>
       <select aria-label="Theme" className="prefs-select" value={family ?? ''} onChange={event => selectFamily(event.target.value)}>
         {THEME_FAMILY_OPTIONS.map(option => <option key={option.value || 'one'} value={option.value}>{option.label}</option>)}
       </select>

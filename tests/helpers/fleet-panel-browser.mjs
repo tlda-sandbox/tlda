@@ -74,12 +74,12 @@ export async function mountAgentsPanel(t, browser, { phone = false, narrow = pho
   }, narrow)
   const shape = page.locator('.tl-shape[data-shape-id="shape:panel-control"]:visible .fleet-agents-shape').first()
   await shape.waitFor()
-  // Bring the document's left margin (where this HUD panel lives) into view.
+  // Position the projected panel inside the viewport on both axes.
   const bounds = await shape.boundingBox()
-  await page.evaluate(dx => {
+  await page.evaluate(({ dx, dy }) => {
     const editor = window.__tldraw_editor__
-    const camera = editor.getCamera()
-    editor.setCamera({ ...camera, x: camera.x + dx / camera.z })
-  }, 35 - bounds.x)
+    const panel = editor.getShape('shape:panel-control')
+    editor.updateShape({ id: panel.id, type: panel.type, x: panel.x + dx, y: panel.y + dy })
+  }, { dx: 35 - bounds.x, dy: 160 - bounds.y })
   return { page, shape, press: locator => phone ? locator.tap() : locator.click() }
 }

@@ -23,7 +23,7 @@
 .scrolly-figure-wrap {
   max-width: 92vw;
   max-height: calc(100vh - 200px);
-  background: #0f0f1a;
+  background: var(--tlda-canvas-background);
   overflow: hidden;
 }
 

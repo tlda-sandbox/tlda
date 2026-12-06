@@ -70,10 +70,11 @@ for (const reverse of [false, true]) for (const drag of [false, true]) {
       const tier = name => Number(rootStyle.getPropertyValue(name))
       assert.ok(tier('--tlda-z-managed-surface') < tier('--tlda-z-top-control'), 'shared-context controls clear the navigator')
       const popover = dom.window.getComputedStyle(doc.querySelector('.managed-surface-overlay-owner')).zIndex
-      assert.equal(popover, 'var(--tlda-z-top-control-popover)')
-      assert.ok(tier('--tlda-z-top-control') < tier('--tlda-z-top-control-popover'), 'shared-context annotation popovers retain precedence')
+      assert.equal(popover, 'var(--tlda-z-modal-popover)', 'annotations open above maximized panels')
+      assert.ok(tier('--tlda-z-top-control') < tier('--tlda-z-top-control-popover'), 'control popovers stay above their triggers')
       assert.equal(dom.window.getComputedStyle(doc.querySelector('.fleet-maximized-panel')).zIndex, 'var(--tlda-z-modal)')
       assert.ok(tier('--tlda-z-top-control-popover') < tier('--tlda-z-modal'))
+      assert.ok(tier('--tlda-z-modal') < tier('--tlda-z-modal-popover'))
     } finally { dom.window.close() }
   })
 }

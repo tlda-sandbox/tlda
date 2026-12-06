@@ -48,7 +48,7 @@ const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.
 const luminance = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05) }
 
-const THEMES = ['fog-dark-mode', 'fog-light-mode', 'warm-light-mode', 'mono-light-mode']
+const THEMES = ['fog-dark-mode', 'fog-light-mode', 'warm-light-mode', 'warm-dark-mode', 'power-light-mode', 'power-dark-mode']
 
 test('pill palette no longer hard-codes a white background', () => {
   for (const severity of ['forbidden', 'advisory']) {

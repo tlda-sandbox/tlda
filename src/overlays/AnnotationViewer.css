@@ -2,17 +2,13 @@
 
 .annotation-viewer {
   position: fixed;
-  border: 1px solid var(--color-panel-contrast);
+  border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
-  background: var(--tlda-canvas-background, var(--color-background, var(--tl-color-background, #f8fafb)));
+  background: var(--tlda-canvas-background);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
   user-select: none;
   z-index: var(--tlda-z-managed-surface);
-}
-
-.tl-theme__dark .annotation-viewer {
-  background: var(--tlda-canvas-background, var(--color-background, var(--tl-color-background, #0f0f1a)));
 }
 
 .annotation-viewer--hovering {
@@ -30,28 +26,18 @@
 .annotation-viewer-canvas {
   position: relative;
   overflow: hidden;
-  background: var(--tlda-canvas-background, var(--color-background, var(--tl-color-background, #f8fafb)));
+  background: var(--tlda-canvas-background);
 }
 
 .annotation-viewer-clip {
   width: 100%;
   height: 100%;
-  background: var(--tlda-canvas-background, var(--color-background, var(--tl-color-background, #f8fafb)));
-}
-
-.tl-theme__dark .annotation-viewer-canvas,
-.tl-theme__dark .annotation-viewer-clip {
-  background: var(--tlda-canvas-background, var(--color-background, var(--tl-color-background, #0f0f1a)));
+  background: var(--tlda-canvas-background);
 }
 
 .annotation-viewer .clip-panel,
 .annotation-viewer .clip-panel-canvas {
-  background: var(--tlda-canvas-background, var(--color-background, var(--tl-color-background, #f8fafb)));
-}
-
-.tl-theme__dark .annotation-viewer .clip-panel,
-.tl-theme__dark .annotation-viewer .clip-panel-canvas {
-  background: var(--tlda-canvas-background, var(--color-background, var(--tl-color-background, #0f0f1a)));
+  background: var(--tlda-canvas-background);
 }
 
 .annotation-viewer iframe {
@@ -60,24 +46,15 @@
 
 .annotation-viewer-open-status {
   padding: 8px 12px;
-  color: var(--color-text);
+  color: var(--text);
   font: 13px system-ui, sans-serif;
   overflow-wrap: anywhere;
 }
 
 /* Click anywhere on canvas to pin — no button needed */
 
-/* Nav buttons — corner hit targets so the clipped canvas remains interactive.
-   These are deliberately faint: the target is 72px so it stays easy to hit, and
-   the glyph is what stays out of the way. `90ddb7805` set the pair to 0.0375
-   resting / 0.225 on hover ("Tone down nav arrow opacity"), and `40923f404`
-   raised them to 0.55/0.9 while changing camera behaviour — a tone change in a
-   commit about navigation, which is what made the go-there arrow and the × read
-   as prominent. Resting alpha is the load-bearing one; hover may be findable. */
+/* Keep the large corner hit targets independent of the glyph's resting tone. */
 .annotation-viewer-nav-btn {
-  /* Scaled rather than written twice so the faint preference below has one
-     number to move and the resting/hover ratio survives it. */
-  --annotation-viewer-nav-scale: 1;
   position: absolute;
   z-index: 999;
   top: 0;
@@ -87,8 +64,9 @@
   border: none;
   cursor: pointer;
   pointer-events: all;
-  color: rgba(140, 140, 140, calc(0.0375 * var(--annotation-viewer-nav-scale)));
-  transition: color 0.2s;
+  color: var(--text-muted);
+  opacity: calc(0.2 * var(--ui-tone-dormant));
+  transition: opacity 0.2s;
   padding: 0;
   overflow: visible;
 }
@@ -97,14 +75,9 @@
   width: 72px;
   height: 72px;
 }
-.annotation-viewer-nav-btn:hover {
-  color: rgba(140, 140, 140, calc(0.225 * var(--annotation-viewer-nav-scale)));
-}
-
-/* The Appearance modifier tones down this overlay as well as chat chrome. */
-.annotation-viewer.fleet-faint .annotation-viewer-nav-btn,
-.annotation-viewer-return-hud.fleet-faint .annotation-viewer-nav-btn {
-  --annotation-viewer-nav-scale: 0.5;
+.annotation-viewer-nav-btn:is(:hover, :focus-visible) {
+  color: var(--text-bright);
+  opacity: var(--ui-tone-active);
 }
 
 .annotation-viewer-nav-left {

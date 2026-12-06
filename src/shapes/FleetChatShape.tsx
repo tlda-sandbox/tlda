@@ -28,7 +28,7 @@ import { updateReferenceDocviews } from '../docviewReference'
 import { allLabels } from '../sourceMap'
 import { composerMicAppearance } from '../composerMicAppearance'
 import { isPhoneViewport } from '../phoneViewport'
-import { getReadabilityProfile, readabilityStyleVars } from '../readabilityProfile'
+import { readabilityStyleVars } from '../readabilityProfile'
 // @ts-ignore — vanilla JS module
 import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
 // @ts-ignore — vanilla JS module
@@ -4698,7 +4698,6 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
   const doc = useContext(ProjectContext)
   const panel = useContext(PanelContext)
   const fleetStyleVars = useFleetStyleVars()
-  const [readabilityProfile, setReadabilityProfile] = useState(getReadabilityProfile)
   const { w, h, filter, trafficMode = 'normal' } = shape.props as { w: number; h: number; filter: [string, string][][]; trafficMode?: ChatTrafficMode }
   const quietDmTraffic = quietTrafficSuppressesActivity(filter, trafficMode)
   const chatOnlyDmTraffic = chatOnlyTrafficSuppressesRows(filter, trafficMode)
@@ -4732,7 +4731,6 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
   const prevAgentNamesRef = useRef<Record<string, string>>({})
 
   const activeBullets = useSyncExternalStore(subscribeBulletContext, getBulletContexts)
-  useEffect(() => subscribePref(() => setReadabilityProfile(getReadabilityProfile())), [])
 
   // DNF filter: [[[role,label],...],...]  — OR of AND-groups of [role, label] tuples
   const dnfFilter = filter.length > 0 ? filter : null
@@ -9342,7 +9340,7 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
         }}
         onPointerUp={(event) => { if (event.button === 2) allowNativeLinkContextMenu(event) }}
         onContextMenu={allowNativeLinkContextMenu}
-        className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${readabilityProfile.faint ? ' fleet-faint' : ''}${highlighterActive ? ' fleet-highlight-mode' : ''}`}
+        className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${highlighterActive ? ' fleet-highlight-mode' : ''}`}
         style={{
           ...fleetStyleVars,
           width: '100%',

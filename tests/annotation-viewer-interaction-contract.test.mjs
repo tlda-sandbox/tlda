@@ -73,7 +73,7 @@ test('annotation viewer has one layout and interaction path at every viewport wi
   assert.match(source, /setSize\(\{ w: request\.extent\.w, h: request\.extent\.h \}\)/)
   assert.match(source, /maxHeightFraction=\{0\.5\}/)
   assert.match(documentSource, /<div className="managed-surface-overlay-owner">\s*<AnnotationViewer/)
-  assert.match(appCss, /\.managed-surface-overlay-owner\s*\{[^}]*z-index: var\(--tlda-z-top-control-popover\)/)
+  assert.match(appCss, /\.managed-surface-overlay-owner\s*\{[^}]*z-index: var\(--tlda-z-modal-popover\)/)
 
   const base = {
     surfaceKey: 'test',

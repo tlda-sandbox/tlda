@@ -15,7 +15,7 @@ async function openIndex(t, viewport, mobile, dead = false, { voice = false } = 
   page.setDefaultTimeout(8000)
   if (voice) await page.addInitScript(() => { window.SpeechRecognition = class { start() {} stop() {} abort() {} } })
   await page.addInitScript(() => {
-    localStorage.setItem('tlda-theme-family', 'lilac')
+    localStorage.setItem('tlda-theme-family', 'fog')
     localStorage.setItem('tlda-color-scheme', 'dark')
   })
   const origin = 'http://index.test'
@@ -82,6 +82,48 @@ async function openIndex(t, viewport, mobile, dead = false, { voice = false } = 
   return { page, chat, terminals, sends, errors }
 }
 
+test('Quiet chrome changes metadata and borders across all eight palettes', async t => {
+  const { page, chat } = await openIndex(t, { width: 1100, height: 760 }, false)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const quiet = page.getByRole('checkbox', { name: 'Quiet chrome', exact: true })
+  const family = page.getByRole('combobox', { name: 'Theme', exact: true })
+  const font = page.getByRole('spinbutton', { name: 'Font size', exact: true })
+  const timestamp = chat.locator('.chat-ts').first()
+  await timestamp.waitFor()
+  const color = el => getComputedStyle(el).color
+  const palettes = new Set()
+  for (const scheme of ['Light', 'Dark']) {
+    await page.getByRole('button', { name: scheme, exact: true }).click()
+    for (const theme of ['', 'fog', 'warm', 'power']) {
+      await family.selectOption(theme)
+      const prose = chat.locator('.chat-line').first()
+      const foreground = await prose.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).opacity])
+      const meta = await timestamp.evaluate(color)
+      const border = await chat.evaluate(el => getComputedStyle(el).borderTopColor)
+      const [surface, nativeScheme] = await font.evaluate(el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).colorScheme])
+      assert.equal(nativeScheme, scheme.toLowerCase())
+      assert.equal(await family.evaluate(el => getComputedStyle(el).backgroundColor), surface)
+      if (scheme === 'Dark') assert.ok(surface.match(/[\d.]+/g).slice(0, 3).every(v => Number(v) < 90))
+      palettes.add(surface)
+      await quiet.check()
+      await page.waitForFunction(() => document.body.classList.contains('ui-faint'))
+      assert.notEqual(await timestamp.evaluate(color), meta)
+      assert.notEqual(await chat.evaluate(el => getComputedStyle(el).borderTopColor), border)
+      assert.deepEqual(await prose.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).opacity]), foreground)
+      await quiet.uncheck()
+      await page.waitForFunction(() => !document.body.classList.contains('ui-faint'))
+      assert.equal(await timestamp.evaluate(color), meta)
+    }
+  }
+  assert.equal(palettes.size, 8)
+  await page.getByRole('button', { name: 'System', exact: true }).click()
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme })
+    await page.waitForFunction(scheme => document.documentElement.dataset.theme === scheme, colorScheme)
+    assert.equal(await font.evaluate(el => getComputedStyle(el).colorScheme), colorScheme)
+  }
+})
+
 function firstVisibleRow(previousKey) {
   const log = document.querySelector('.index-top-chat .fleet-chat-log')
   const top = log.getBoundingClientRect().top + log.clientTop
@@ -137,7 +179,7 @@ for (const [device, viewport] of [['phone', { width: 390, height: 844 }], ['desk
     const before = await chat.boundingBox()
     const appearance = el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor, getComputedStyle(el).getPropertyValue('--tlda-canvas-background')]
     const theme = await chat.evaluate(appearance)
-    assert.equal(await page.locator('body').evaluate(el => el.classList.contains('lilac-dark-mode')), true)
+    assert.equal(await page.locator('body').evaluate(el => el.classList.contains('fog-dark-mode')), true)
     const originalInput = await composer.elementHandle()
     if (mobile) await maximize.tap()
     else await maximize.click()

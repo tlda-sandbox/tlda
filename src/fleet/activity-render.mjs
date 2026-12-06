@@ -1694,7 +1694,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
   const foldAttrs = foldSummary ? ` data-fold-id="${esc(proseFoldId)}" data-live-activity-at="${liveActivityAt}"` : ''
   const foldClass = foldSummary ? ' activity-prose-fold fold-collapsible collapsed' : ''
   const header = foldSummary ? `<button type="button" class="activity-header" aria-expanded="false">
-      <span class="activity-expand" aria-hidden="true">▸</span>
+      <span class="activity-expand" aria-hidden="true"></span>
       <span class="activity-expand-label">Expand activity</span>
       <span class="activity-latest-prose">${esc(foldSummary)}</span>
     </button>` : ''

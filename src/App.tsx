@@ -62,7 +62,6 @@ import { fleetChatTargetForMode, type FleetChatDefaultMode } from './shapes/flee
 import { manifestLaunch } from './manifestLaunch.mjs'
 import { maybeShowRadioSubtitleForIncomingChat, setRadioReplyHandler, setRadioDraftText, commitRadioDraft, setVoiceTarget, completeMessageSend } from './voice.mjs'
 import './App.css'
-import './themes.css'
 import './shapes/fleet-chat.css'
 
 // Initialize auth token from URL query param — patches fetch() to inject Authorization header
@@ -243,6 +242,11 @@ function DocumentApp() {
   const [classroomRole, setClassroomRole] = useState<ClassroomIdentity['role'] | null>(null)
   const [initialCamera] = useState(parseInitialCamera)
   const isDark = useFleetTheme()
+  const quietChrome = useSyncExternalStore(subscribePref, () => getReadabilityProfile().faint)
+  useEffect(() => {
+    document.body.classList.toggle('ui-faint', quietChrome)
+    return () => { document.body.classList.remove('ui-faint') }
+  }, [quietChrome])
   const recordingPermission = useSyncExternalStore(subscribeCanPresent, canPublishRecording)
   const presenterPermissionKnown = useSyncExternalStore(subscribeCanPresent, isPresentPermissionKnown)
   const captureDoc = state?.phase === 'book'

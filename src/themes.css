@@ -1,184 +1,74 @@
-/* Fog Dark — desaturated cool gray, teal undertone */
-
-body.fog-dark-mode,
-body.fog-dark-mode .tl-theme__dark {
-  --tlda-canvas-background: #1a2024;
-}
-
-body.fog-dark-mode .tl-background {
-  background-color: #1a2024 !important;
-}
-body.fog-dark-mode .svg-page-background {
-  background: transparent;
-}
-body.fog-dark-mode [data-shape-type="fleet-search"] input,
-body.fog-dark-mode [data-shape-type="fleet-chat"] textarea {
-  background: rgba(140, 190, 200, 0.06) !important;
-}
-
-body.fog-dark-mode { --text-bright: #c8dade; }
-body.fog-dark-mode .fleet-deck-library,
-body.fog-dark-mode .fleet-chat-shape,
-body.fog-dark-mode .fleet-agents-shape {
-  --bg: #1a2024;
-  --surface: #222a2e;
-  --text: #a0b8bc;
-  --text-dim: #6e8890;
-  --border: #2e3a3e;
-  --accent: #60b8a8;
-  --green: #68b898;
-  --yellow: #b8b468;
-  --blue: #68a0c0;
-  --cyan: #58c0b8;
-  --purple: #9090c0;
-  --orange: #c09868;
-  --glass-1: rgba(140,190,200,0.03);
-  --glass-2: rgba(140,190,200,0.05);
-  --glass-3: rgba(140,190,200,0.06);
-  --glass-4: rgba(140,190,200,0.08);
-  --glass-5: rgba(140,190,200,0.10);
-  --glass-6: rgba(140,190,200,0.12);
-}
-
-body.fog-dark-mode .cluster-shape {
-  --bg: #1a2024;
-  --surface: #222a2e;
-  --text: #a0b8bc;
-  --text-dim: #6e8890;
-  --text-bright: #c8dade;
-  --border: #2e3a3e;
-}
-
-body.fog-dark-mode .identity-picker input {
-  background: #1a2024;
-  border-color: #2e3a3e;
-}
-
-body.fog-dark-mode .scrolly-figure-wrap {
-  background: #1a2024;
-}
-
-/* Fog dark — doc viewer shape (clip-panel) uses canvas bg, not generic dark */
-html body.fog-dark-mode .clip-panel {
-  background: #1a2024;
-}
-html body.fog-dark-mode .clip-panel-canvas {
-  background: #1a2024;
-}
-
-/* Fog dark — ribbon lane: white-transparent on dark canvas */
-body.fog-dark-mode .ribbon-lane {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-/* Bottom-row icon color — fog-dark canvas needs light icons */
-body.fog-dark-mode {
-  --pill-icon-color: rgba(255, 255, 255, 1);
-  --pill-icon-color-hover: rgba(255, 255, 255, 1);
-}
-
-/* Fog dark — bottom-row buttons need higher opacity on dark canvas */
-body.fog-dark-mode .phone-hl-btn,
-body.fog-dark-mode .voice-note-btn,
-body.fog-dark-mode .mic-toggle-btn {
-  opacity: 0.35;
-}
-body.fog-dark-mode .phone-hl-btn:hover,
-body.fog-dark-mode .voice-note-btn:hover,
-body.fog-dark-mode .mic-toggle-btn:hover {
-  opacity: 0.7;
-}
-
-/* Teal dark — toolbar/panel overrides */
-body.fog-dark-mode .tl-theme__dark [class*="tlui-"][class*="actions"],
-body.fog-dark-mode .tl-theme__dark [class*="tlui-"][class*="extras"],
-body.fog-dark-mode .tl-theme__dark [class*="tlui-"][class*="buttons"],
-body.fog-dark-mode .tl-theme__dark [class*="tlui-"][class*="panel"],
-body.fog-dark-mode .tl-theme__dark [class*="tlui-"][class*="menu"],
-body.fog-dark-mode .tl-theme__dark .tlui-toolbar {
-  background: rgba(26, 32, 36, 0.75) !important;
-}
-
-/* Teal dark — doc panel (html prefix for specificity over generic [data-theme="dark"]) */
-html body.fog-dark-mode .doc-panel {
-  background: transparent;
-  color: rgba(200, 218, 222, 0.1);
-}
-html body.fog-dark-mode .doc-panel:hover,
-html body.fog-dark-mode .doc-panel-open {
-  background: rgba(34, 42, 46, 0.92);
-  color: rgba(200, 218, 222, 0.6);
-}
-html body.fog-dark-mode .doc-panel-tabs {
-  border-bottom-color: rgba(46, 58, 62, 0.4);
-}
-html body.fog-dark-mode .doc-panel:hover .doc-panel-content,
-html body.fog-dark-mode .doc-panel:hover .doc-panel-tabs,
-html body.fog-dark-mode .doc-panel:hover .search-input-wrap,
-html body.fog-dark-mode .doc-panel-open .doc-panel-content,
-html body.fog-dark-mode .doc-panel-open .doc-panel-tabs,
-html body.fog-dark-mode .doc-panel-open .search-input-wrap {
-  color: #c8dade;
-}
-html body.fog-dark-mode .doc-panel:hover .doc-panel-tab.active,
-html body.fog-dark-mode .doc-panel-open .doc-panel-tab.active {
-  color: #c8dade;
-}
-html body.fog-dark-mode .toc-item:hover,
-html body.fog-dark-mode .search-result:hover,
-html body.fog-dark-mode .note-item:hover,
-html body.fog-dark-mode .proof-item:hover,
-html body.fog-dark-mode .toc-diff-hint:hover {
-  background: rgba(46, 58, 62, 0.5);
-}
-
-/* Teal dark — book tabs */
-body.fog-dark-mode .book-tab-bar {
-  background: #222a2e;
-  border-bottom-color: #2e3a3e;
-}
-body.fog-dark-mode .book-tab {
-  color: #6e8890;
-}
-body.fog-dark-mode .book-tab:hover {
-  background: #283234;
-  color: #a0b8bc;
-}
-body.fog-dark-mode .book-tab--active {
-  background: #283234;
-  color: #c8dade;
-}
-
-/* ------------------------------------------------------------------ */
-/* Fog Light — blue-teal mist, unified surfaces                      */
-/* ------------------------------------------------------------------ */
-
-body.fog-light-mode,
-body.fog-light-mode .tl-theme__dark {
+/* One is the base palette. A named family changes values on the same body. */
+body {
+  color-scheme: light;
   --tlda-canvas-background: #d2dfe3;
+  --text-bright: #222;
+  --bg: #fafafa;
+  --surface: #f0f0f5;
+  --text: #444;
+  --text-muted: #555;
+  --accent: #7c8aff;
+  --green: #7ab8a0;
+  --yellow: #c8b060;
+  --blue: #7a9ec8;
+  --purple: #9370db;
+  --orange: #c8956a;
+  --cyan: #6aafb0;
+  --red: #e55;
+  --border-base: #ddd;
+  --nick-pink: #b87a95;
+  --glass-1: rgba(0,0,0,0.02);
+  --glass-2: rgba(0,0,0,0.03);
+  --glass-3: rgba(0,0,0,0.04);
+  --glass-4: rgba(0,0,0,0.05);
+  --glass-5: rgba(0,0,0,0.06);
+  --glass-6: rgba(0,0,0,0.08);
+  --shadow-lg: rgba(0,0,0,0.4);
+  --autocomplete-text: #a8a8c0;
+  --ui-tone-hidden: 0;
+  --ui-tone-dormant: 0.2;
+  --ui-tone-rest: 0.55;
+  --ui-tone-active: 0.85;
+  --ui-tone-full: 1;
+  --surface-raised: color-mix(in srgb, var(--surface) 93%, var(--text));
+  --text-dim: var(--text-muted);
+  --border: var(--border-base);
+  --input-bg: var(--surface);
+  --input-border: color-mix(in srgb, var(--border-base) 68%, var(--text-muted));
+  --chrome-rest: color-mix(in srgb, var(--text-bright) calc(var(--ui-tone-rest) * 100%), transparent);
+  --toolbar-ink: color-mix(in srgb, var(--text-bright) calc(var(--ui-tone-dormant) * 100%), transparent);
+  --toolbar-bg: color-mix(in srgb, var(--surface) 65%, transparent);
+  --pill-icon-color: var(--text-bright);
+  --pill-icon-color-hover: var(--text-bright);
 }
 
-body.fog-light-mode .tl-background {
-  background-color: #d2dfe3 !important;
-}
-body.fog-light-mode .svg-page-background {
-  background: transparent;
-}
-body.fog-light-mode [data-shape-type="fleet-search"] input,
-body.fog-light-mode [data-shape-type="fleet-chat"] textarea {
-  background: rgba(0, 40, 55, 0.05) !important;
+:where(html[data-theme="dark"]) body,
+:where(html:not([data-theme])) body:where(:has(.tl-theme__dark)) {
+  color-scheme: dark;
+  --tlda-canvas-background: #0f0f1a;
+  --text-bright: #c0c0d4;
+  --bg: #0f0f1a;
+  --surface: #161625;
+  --text: #a8a8c0;
+  --text-muted: #9999b2;
+  --accent: #9370db;
+  --border-base: #1e1e32;
+  --glass-1: rgba(255,255,255,0.02);
+  --glass-2: rgba(255,255,255,0.03);
+  --glass-3: rgba(255,255,255,0.04);
+  --glass-4: rgba(255,255,255,0.05);
+  --glass-5: rgba(255,255,255,0.06);
+  --glass-6: rgba(255,255,255,0.08);
 }
 
-body.fog-light-mode { --text-bright: #0a2530; }
-body.fog-light-mode .fleet-deck-library,
-body.fog-light-mode .fleet-chat-shape,
-body.fog-light-mode .fleet-agents-shape,
-body.fog-light-mode .fleet-search-shape {
-  --bg: #d2dfe3;
+body.fog-light-mode {
+  --tlda-canvas-background: #d2dfe3;
+  --bg: var(--tlda-canvas-background);
+  --text-bright: #0a2530;
   --surface: #e8eef0;
   --text: #1a3540;
-  --text-dim: #3d5c68;
-  --border: #c8d4d8;
+  --text-muted: #3d5c68;
+  --border-base: #c8d4d8;
   --accent: #1a7888;
   --green: #1a8068;
   --yellow: #807020;
@@ -192,640 +82,123 @@ body.fog-light-mode .fleet-search-shape {
   --glass-5: rgba(0,40,55,0.10);
   --glass-6: rgba(0,40,55,0.12);
   --shadow-lg: rgba(0,30,40,0.12);
+  --autocomplete-text: #a0b8bc;
 }
 
-body.fog-light-mode .cluster-shape {
-  --bg: #d2dfe3;
-  --surface: #e8eef0;
-  --text: #1a3540;
-  --text-dim: #3d5c68;
-  --text-bright: #0a2530;
-  --border: #c8d4d8;
-}
-
-body.fog-light-mode .identity-picker input {
-  background: #e8eef0;
-  border-color: #c8d4d8;
-  color: #1a3540;
-}
-
-body.fog-light-mode .scrolly-figure-wrap {
-  background: #d2dfe3;
-}
-
-/* Fog light — ribbon lane: dark-transparent on light canvas */
-body.fog-light-mode .ribbon-lane {
-  background: rgba(0, 40, 55, 0.12);
-}
-
-/* Bottom-row icon color — fog-light canvas needs deep-teal icons */
-body.fog-light-mode {
-  --pill-icon-color: rgba(0, 40, 55, 1);
-  --pill-icon-color-hover: rgba(0, 40, 55, 1);
-}
-
-/* Teal light — toolbar/panel glass */
-body.fog-light-mode .tlui-layout__bottom {
-  --tl-color-low: rgba(232, 238, 240, 0.5);
-  --tl-color-panel: rgba(232, 238, 240, 0.5);
-}
-body.fog-light-mode [data-radix-popper-content-wrapper]:not(:has(.tlui-tooltip)) > * {
-  --tl-color-low: rgba(232, 238, 240, 0.5);
-  --tl-color-panel: rgba(232, 238, 240, 0.5);
-}
-body.fog-light-mode [class*="tlui-"][class*="actions"],
-body.fog-light-mode [class*="tlui-"][class*="extras"],
-body.fog-light-mode [class*="tlui-"][class*="buttons"],
-body.fog-light-mode [class*="tlui-"][class*="panel"],
-body.fog-light-mode [class*="tlui-"][class*="menu"],
-body.fog-light-mode .tlui-toolbar {
-  background: rgba(232, 238, 240, 0.6) !important;
-}
-
-/* Teal light — doc panel (override white backgrounds) */
-body.fog-light-mode .doc-panel {
-  background: transparent;
-  color: rgba(26, 53, 64, 0.1);
-}
-body.fog-light-mode .doc-panel:hover,
-body.fog-light-mode .doc-panel-open {
-  background: rgba(235, 240, 242, 0.92);
-  color: rgba(26, 53, 64, 0.6);
-}
-body.fog-light-mode .doc-panel-tabs {
-  border-bottom-color: rgba(180, 200, 210, 0.4);
-}
-body.fog-light-mode .doc-panel:hover .doc-panel-content,
-body.fog-light-mode .doc-panel:hover .doc-panel-tabs,
-body.fog-light-mode .doc-panel:hover .search-input-wrap,
-body.fog-light-mode .doc-panel-open .doc-panel-content,
-body.fog-light-mode .doc-panel-open .doc-panel-tabs,
-body.fog-light-mode .doc-panel-open .search-input-wrap {
-  color: #1a3540;
-}
-body.fog-light-mode .toc-item:hover,
-body.fog-light-mode .search-result:hover,
-body.fog-light-mode .note-item:hover,
-body.fog-light-mode .proof-item:hover,
-body.fog-light-mode .toc-diff-hint:hover {
-  background: rgba(180, 200, 210, 0.5);
-}
-
-/* Teal light — eliminate white surfaces */
-body.fog-light-mode .canvas-clip-panel,
-body.fog-light-mode .canvas-clip-panel__content {
-  background: #d2dfe3;
-}
-body.fog-light-mode .prefs-select {
-  background: #e8eef0;
-  border-color: #c8d4d8;
-}
-body.fog-light-mode .fleet-chat-shape .doc-link-preview-clip {
-  background: #d2dfe3;
-}
-body.fog-light-mode .history-panel {
-  background: rgba(235, 240, 242, 0.95);
-  border-left-color: rgba(200, 212, 218, 0.3);
-}
-
-/* Teal light — book tabs */
-body.fog-light-mode .book-tab-bar {
-  background: #e8eef0;
-  border-bottom-color: #ccd6da;
-}
-body.fog-light-mode .book-tab {
-  color: #3d5c68;
-}
-body.fog-light-mode .book-tab:hover {
-  background: #dce4e6;
-  color: #1a3540;
-}
-body.fog-light-mode .book-tab--active {
-  background: #dce4e6;
-  color: #0a2530;
-  box-shadow: none;
-}
-
-/* ------------------------------------------------------------------ */
-/* Warm — muted clay and parchment, with a true dark counterpart      */
-/* ------------------------------------------------------------------ */
-
-body.warm-light-mode,
-body.warm-light-mode .tl-theme__dark { --tlda-canvas-background: #f1ece4; }
-body.warm-light-mode .tl-background { background: #f1ece4 !important; }
-body.warm-light-mode .svg-page-background { background: transparent; }
-body.warm-light-mode { --text-bright: #211f1c; }
-body.warm-light-mode .fleet-deck-library,
-body.warm-light-mode .fleet-chat-shape,
-body.warm-light-mode .fleet-agents-shape,
-body.warm-light-mode .fleet-search-shape,
-body.warm-light-mode .fleet-inbox-shape {
-  --bg: #f1ece4; --surface: #fbf8f2; --text: #34312d; --text-dim: #6f6962;
-  --border: #ded7cc; --accent: #806a94; --purple: #806a94;
-  --glass-1: rgba(33,31,28,.03); --glass-2: rgba(33,31,28,.04); --glass-3: rgba(33,31,28,.06);
-  --glass-4: rgba(33,31,28,.08); --glass-5: rgba(33,31,28,.10); --glass-6: rgba(33,31,28,.12);
-}
-body.warm-light-mode .cluster-shape { --bg: #f1ece4; --surface: #fbf8f2; --text: #34312d; --text-dim: #6f6962; --text-bright: #211f1c; --border: #ded7cc; }
-body.warm-light-mode .scrolly-figure-wrap,
-body.warm-light-mode .canvas-clip-panel,
-body.warm-light-mode .canvas-clip-panel__content { background: #f1ece4; }
-body.warm-light-mode { --pill-icon-color: #34312d; --pill-icon-color-hover: #806a94; }
-body.warm-light-mode .tlui-toolbar { background: rgba(251,248,242,.68) !important; }
-body.warm-light-mode .doc-panel { color: rgba(52,49,45,.1); }
-body.warm-light-mode .doc-panel:hover,
-body.warm-light-mode .doc-panel-open { background: rgba(251,248,242,.94); color: rgba(52,49,45,.62); }
-body.warm-light-mode .doc-panel:hover .doc-panel-content,
-body.warm-light-mode .doc-panel:hover .doc-panel-tabs,
-body.warm-light-mode .doc-panel:hover .search-input-wrap,
-body.warm-light-mode .doc-panel-open .doc-panel-content,
-body.warm-light-mode .doc-panel-open .doc-panel-tabs,
-body.warm-light-mode .doc-panel-open .search-input-wrap { color: #34312d; }
-
-body.warm-dark-mode,
-body.warm-dark-mode .tl-theme__dark { --tlda-canvas-background: #1f1e1c; }
-body.warm-dark-mode .tl-background { background: #1f1e1c !important; }
-body.warm-dark-mode .svg-page-background { background: transparent; }
-body.warm-dark-mode { --text-bright: #f3ede4; }
-body.warm-dark-mode .fleet-deck-library,
-body.warm-dark-mode .fleet-chat-shape,
-body.warm-dark-mode .fleet-agents-shape,
-body.warm-dark-mode .fleet-inbox-shape {
-  --bg: #1f1e1c; --surface: #2a2825; --text: #d6d0c7; --text-dim: #918a81;
-  --border: #3c3833; --accent: #a996bd; --purple: #a996bd;
-  --glass-1: rgba(243,237,228,.03); --glass-2: rgba(243,237,228,.05); --glass-3: rgba(243,237,228,.06);
-  --glass-4: rgba(243,237,228,.08); --glass-5: rgba(243,237,228,.10); --glass-6: rgba(243,237,228,.12);
-}
-body.warm-dark-mode .cluster-shape { --bg: #1f1e1c; --surface: #2a2825; --text: #d6d0c7; --text-dim: #918a81; --text-bright: #f3ede4; --border: #3c3833; }
-body.warm-dark-mode .scrolly-figure-wrap,
-html body.warm-dark-mode .clip-panel,
-html body.warm-dark-mode .clip-panel-canvas { background: #1f1e1c; }
-body.warm-dark-mode { --pill-icon-color: #f3ede4; --pill-icon-color-hover: #a996bd; }
-body.warm-dark-mode .tlui-toolbar { background: rgba(31,30,28,.78) !important; }
-body.warm-dark-mode .doc-panel { color: rgba(243,237,228,.1); }
-body.warm-dark-mode .doc-panel:hover,
-body.warm-dark-mode .doc-panel-open { background: rgba(42,40,37,.94); color: rgba(243,237,228,.62); }
-body.warm-dark-mode .doc-panel:hover .doc-panel-content,
-body.warm-dark-mode .doc-panel:hover .doc-panel-tabs,
-body.warm-dark-mode .doc-panel:hover .search-input-wrap,
-body.warm-dark-mode .doc-panel-open .doc-panel-content,
-body.warm-dark-mode .doc-panel-open .doc-panel-tabs,
-body.warm-dark-mode .doc-panel-open .search-input-wrap { color: #f3ede4; }
-
-/* ------------------------------------------------------------------ */
-/* Power Company — black and white with lime and hot-pink accents     */
-/* ------------------------------------------------------------------ */
-
-body.power-light-mode,
-body.power-light-mode .tl-theme__dark { --tlda-canvas-background: #ffffff; }
-body.power-light-mode .tl-background { background: #ffffff !important; }
-body.power-light-mode .svg-page-background { background: transparent; }
-body.power-light-mode { --text-bright: #000000; }
-body.power-light-mode .fleet-deck-library,
-body.power-light-mode .fleet-chat-shape,
-body.power-light-mode .fleet-agents-shape,
-body.power-light-mode .fleet-search-shape,
-body.power-light-mode .fleet-inbox-shape {
-  --bg: #ffffff; --surface: #f4f4f4; --text: #131516; --text-dim: #4e5153;
-  --border: #d8d8d8; --accent: #d100d1;
-  --green: #159a15; --purple: #d100d1; --cyan: #008d8d; --blue: #265fbd;
-  --glass-1: rgba(0,0,0,.02); --glass-2: rgba(0,0,0,.03); --glass-3: rgba(0,0,0,.04);
-  --glass-4: rgba(0,0,0,.06); --glass-5: rgba(0,0,0,.08); --glass-6: rgba(0,0,0,.10);
-}
-body.power-light-mode .cluster-shape { --bg: #ffffff; --surface: #f4f4f4; --text: #131516; --text-dim: #4e5153; --text-bright: #000000; --border: #d8d8d8; }
-body.power-light-mode .scrolly-figure-wrap,
-body.power-light-mode .canvas-clip-panel,
-body.power-light-mode .canvas-clip-panel__content { background: #ffffff; }
-body.power-light-mode { --pill-icon-color: #131516; --pill-icon-color-hover: #d100d1; }
-body.power-light-mode .tlui-toolbar { background: rgba(255,255,255,.72) !important; }
-body.power-light-mode .doc-panel { color: rgba(19,21,22,.1); }
-body.power-light-mode .doc-panel:hover,
-body.power-light-mode .doc-panel-open { background: rgba(255,255,255,.94); color: rgba(19,21,22,.68); }
-body.power-light-mode .doc-panel:hover .doc-panel-content,
-body.power-light-mode .doc-panel:hover .doc-panel-tabs,
-body.power-light-mode .doc-panel:hover .search-input-wrap,
-body.power-light-mode .doc-panel-open .doc-panel-content,
-body.power-light-mode .doc-panel-open .doc-panel-tabs,
-body.power-light-mode .doc-panel-open .search-input-wrap { color: #131516; }
-
-body.power-dark-mode,
-body.power-dark-mode .tl-theme__dark { --tlda-canvas-background: #000000; }
-body.power-dark-mode .tl-background { background: #000000 !important; }
-body.power-dark-mode .svg-page-background { background: transparent; }
-body.power-dark-mode { --text-bright: #ffffff; }
-body.power-dark-mode .fleet-deck-library,
-body.power-dark-mode .fleet-chat-shape,
-body.power-dark-mode .fleet-agents-shape,
-body.power-dark-mode .fleet-inbox-shape {
-  --bg: #000000; --surface: #101010; --text: #eeeeee; --text-dim: #a8a8a8;
-  --border: #2c2c2c; --accent: #00ff00;
-  --green: #00ff00; --purple: #ff00ff; --cyan: #00ffff; --blue: #65a3ff;
-  --yellow: #eaff00; --red: #ff4f73;
-  --glass-1: rgba(255,255,255,.02); --glass-2: rgba(255,255,255,.03); --glass-3: rgba(255,255,255,.04);
-  --glass-4: rgba(255,255,255,.06); --glass-5: rgba(255,255,255,.08); --glass-6: rgba(255,255,255,.10);
-}
-body.power-dark-mode .cluster-shape { --bg: #000000; --surface: #101010; --text: #eeeeee; --text-dim: #a8a8a8; --text-bright: #ffffff; --border: #2c2c2c; }
-body.power-dark-mode .scrolly-figure-wrap,
-html body.power-dark-mode .clip-panel,
-html body.power-dark-mode .clip-panel-canvas { background: #000000; }
-body.power-dark-mode { --pill-icon-color: #ffffff; --pill-icon-color-hover: #00ff00; }
-body.power-dark-mode .tlui-toolbar { background: rgba(0,0,0,.84) !important; }
-body.power-dark-mode .doc-panel { color: rgba(255,255,255,.12); }
-body.power-dark-mode .doc-panel:hover,
-body.power-dark-mode .doc-panel-open { background: rgba(16,16,16,.96); color: rgba(255,255,255,.72); }
-body.power-dark-mode .doc-panel:hover .doc-panel-content,
-body.power-dark-mode .doc-panel:hover .doc-panel-tabs,
-body.power-dark-mode .doc-panel:hover .search-input-wrap,
-body.power-dark-mode .doc-panel-open .doc-panel-content,
-body.power-dark-mode .doc-panel-open .doc-panel-tabs,
-body.power-dark-mode .doc-panel-open .search-input-wrap { color: #ffffff; }
-
-/* ------------------------------------------------------------------ */
-/* Mono — neutral paper and graphite                                  */
-/* ------------------------------------------------------------------ */
-
-body.mono-light-mode,
-body.mono-light-mode .tl-theme__dark { --tlda-canvas-background: #e4e4e4; }
-body.mono-light-mode .tl-background { background: #e4e4e4 !important; }
-body.mono-light-mode .svg-page-background { background: transparent; }
-body.mono-light-mode { --text-bright: #202020; }
-body.mono-light-mode .fleet-deck-library,
-body.mono-light-mode .fleet-chat-shape,
-body.mono-light-mode .fleet-agents-shape,
-body.mono-light-mode .fleet-search-shape { --bg: #e4e4e4; --surface: #f0f0f0; --text: #303030; --text-dim: #606060; --border: #d0d0d0; --accent: #555; }
-body.mono-light-mode .cluster-shape { --bg: #e4e4e4; --surface: #f0f0f0; --text: #303030; --text-dim: #606060; --text-bright: #202020; --border: #d0d0d0; }
-body.mono-light-mode .scrolly-figure-wrap { background: #e4e4e4; }
-body.mono-light-mode { --pill-icon-color: #303030; --pill-icon-color-hover: #303030; }
-body.mono-light-mode .tlui-toolbar { background: rgba(240,240,240,.6) !important; }
-body.mono-light-mode .doc-panel { color: rgba(48,48,48,.1); }
-body.mono-light-mode .doc-panel:hover,
-body.mono-light-mode .doc-panel-open { background: rgba(240,240,240,.92); color: rgba(48,48,48,.6); }
-
-body.mono-dark-mode,
-body.mono-dark-mode .tl-theme__dark { --tlda-canvas-background: #202020; }
-body.mono-dark-mode .tl-background { background: #202020 !important; }
-body.mono-dark-mode .svg-page-background { background: transparent; }
-body.mono-dark-mode { --text-bright: #e5e5e5; }
-body.mono-dark-mode .fleet-deck-library,
-body.mono-dark-mode .fleet-chat-shape,
-body.mono-dark-mode .fleet-agents-shape { --bg: #202020; --surface: #2c2c2c; --text: #c7c7c7; --text-dim: #858585; --border: #3c3c3c; --accent: #aaa; }
-body.mono-dark-mode .cluster-shape { --bg: #202020; --surface: #2c2c2c; --text: #c7c7c7; --text-dim: #858585; --text-bright: #e5e5e5; --border: #3c3c3c; }
-body.mono-dark-mode .scrolly-figure-wrap,
-html body.mono-dark-mode .clip-panel,
-html body.mono-dark-mode .clip-panel-canvas { background: #202020; }
-body.mono-dark-mode { --pill-icon-color: #fff; --pill-icon-color-hover: #fff; }
-body.mono-dark-mode .tlui-toolbar { background: rgba(32,32,32,.75) !important; }
-body.mono-dark-mode .doc-panel { color: rgba(229,229,229,.1); }
-body.mono-dark-mode .doc-panel:hover,
-body.mono-dark-mode .doc-panel-open { background: rgba(44,44,44,.92); color: rgba(229,229,229,.6); }
-
-/* ------------------------------------------------------------------ */
-/* Blue — a clearer, less green companion to Fog                      */
-/* ------------------------------------------------------------------ */
-
-body.blue-light-mode,
-body.blue-light-mode .tl-theme__dark { --tlda-canvas-background: #d5e1ec; }
-body.blue-light-mode .tl-background { background: #d5e1ec !important; }
-body.blue-light-mode .svg-page-background { background: transparent; }
-body.blue-light-mode { --text-bright: #172a37; }
-body.blue-light-mode .fleet-deck-library,
-body.blue-light-mode .fleet-chat-shape,
-body.blue-light-mode .fleet-agents-shape,
-body.blue-light-mode .fleet-search-shape { --bg: #d5e1ec; --surface: #e7eff6; --text: #263947; --text-dim: #4f6778; --border: #c7d4df; --accent: #427b9d; }
-body.blue-light-mode .cluster-shape { --bg: #d5e1ec; --surface: #e7eff6; --text: #263947; --text-dim: #4f6778; --text-bright: #172a37; --border: #c7d4df; }
-body.blue-light-mode .scrolly-figure-wrap { background: #d5e1ec; }
-body.blue-light-mode { --pill-icon-color: #263947; --pill-icon-color-hover: #263947; }
-body.blue-light-mode .tlui-toolbar { background: rgba(231,239,246,.6) !important; }
-body.blue-light-mode .doc-panel { color: rgba(38,57,71,.1); }
-body.blue-light-mode .doc-panel:hover,
-body.blue-light-mode .doc-panel-open { background: rgba(231,239,246,.92); color: rgba(38,57,71,.6); }
-
-body.blue-dark-mode,
-body.blue-dark-mode .tl-theme__dark { --tlda-canvas-background: #18232e; }
-body.blue-dark-mode .tl-background { background: #18232e !important; }
-body.blue-dark-mode .svg-page-background { background: transparent; }
-body.blue-dark-mode { --text-bright: #d3e0e8; }
-body.blue-dark-mode .fleet-deck-library,
-body.blue-dark-mode .fleet-chat-shape,
-body.blue-dark-mode .fleet-agents-shape { --bg: #18232e; --surface: #22313f; --text: #b5c6d2; --text-dim: #7d94a4; --border: #304352; --accent: #70a6c5; }
-body.blue-dark-mode .cluster-shape { --bg: #18232e; --surface: #22313f; --text: #b5c6d2; --text-dim: #7d94a4; --text-bright: #d3e0e8; --border: #304352; }
-body.blue-dark-mode .scrolly-figure-wrap,
-html body.blue-dark-mode .clip-panel,
-html body.blue-dark-mode .clip-panel-canvas { background: #18232e; }
-body.blue-dark-mode { --pill-icon-color: #fff; --pill-icon-color-hover: #fff; }
-body.blue-dark-mode .tlui-toolbar { background: rgba(24,35,46,.75) !important; }
-body.blue-dark-mode .doc-panel { color: rgba(211,224,232,.1); }
-body.blue-dark-mode .doc-panel:hover,
-body.blue-dark-mode .doc-panel-open { background: rgba(34,49,63,.92); color: rgba(211,224,232,.6); }
-
-/* ------------------------------------------------------------------ */
-/* Lilac Dark — near-neutral gray with a faint violet undertone       */
-/* ------------------------------------------------------------------ */
-
-body.lilac-dark-mode,
-body.lilac-dark-mode .tl-theme__dark {
-  --tlda-canvas-background: #1c1a21;
-}
-
-body.lilac-dark-mode .tl-background {
-  background-color: #1c1a21 !important;
-}
-body.lilac-dark-mode .svg-page-background {
-  background: transparent;
-}
-body.lilac-dark-mode [data-shape-type="fleet-search"] input,
-body.lilac-dark-mode [data-shape-type="fleet-chat"] textarea {
-  background: rgba(188, 182, 204, 0.06) !important;
-}
-
-body.lilac-dark-mode { --text-bright: #ccc7d4; }
-body.lilac-dark-mode .fleet-deck-library,
-body.lilac-dark-mode .fleet-chat-shape,
-body.lilac-dark-mode .fleet-agents-shape {
-  --bg: #1c1a21;
-  --surface: #26232c;
-  --text: #a6a1af;
-  --text-dim: #787386;
-  --border: #322f39;
-  --accent: #9384a6;
+body.fog-dark-mode {
+  --tlda-canvas-background: #1a2024;
+  --bg: var(--tlda-canvas-background);
+  --text-bright: #c8dade;
+  --surface: #222a2e;
+  --text: #a0b8bc;
+  --text-muted: #6e8890;
+  --border-base: #2e3a3e;
+  --accent: #60b8a8;
   --green: #68b898;
   --yellow: #b8b468;
-  --blue: #7c9cd0;
-  --cyan: #78b0d0;
-  --purple: #a389c0;
+  --blue: #68a0c0;
+  --cyan: #58c0b8;
+  --purple: #9090c0;
   --orange: #c09868;
-  --glass-1: rgba(188, 182, 204, 0.03);
-  --glass-2: rgba(188, 182, 204, 0.05);
-  --glass-3: rgba(188, 182, 204, 0.06);
-  --glass-4: rgba(188, 182, 204, 0.08);
-  --glass-5: rgba(188, 182, 204, 0.10);
-  --glass-6: rgba(188, 182, 204, 0.12);
+  --glass-1: rgba(140,190,200,0.03);
+  --glass-2: rgba(140,190,200,0.05);
+  --glass-3: rgba(140,190,200,0.06);
+  --glass-4: rgba(140,190,200,0.08);
+  --glass-5: rgba(140,190,200,0.10);
+  --glass-6: rgba(140,190,200,0.12);
+  --autocomplete-text: #a0b8bc;
 }
 
-body.lilac-dark-mode .cluster-shape {
-  --bg: #1c1a21;
-  --surface: #26232c;
-  --text: #a6a1af;
-  --text-dim: #787386;
-  --text-bright: #ccc7d4;
-  --border: #322f39;
+body.warm-light-mode {
+  --tlda-canvas-background: #f1ece4;
+  --bg: var(--tlda-canvas-background);
+  --text-bright: #211f1c;
+  --surface: #fbf8f2;
+  --text: #34312d;
+  --text-muted: #6f6962;
+  --border-base: #ded7cc;
+  --accent: #806a94;
+  --purple: #806a94;
+  --glass-1: rgba(33,31,28,.03);
+  --glass-2: rgba(33,31,28,.04);
+  --glass-3: rgba(33,31,28,.06);
+  --glass-4: rgba(33,31,28,.08);
+  --glass-5: rgba(33,31,28,.10);
+  --glass-6: rgba(33,31,28,.12);
+  --autocomplete-text: #d6d0c7;
 }
 
-body.lilac-dark-mode .identity-picker input {
-  background: #1c1a21;
-  border-color: #322f39;
+body.warm-dark-mode {
+  --tlda-canvas-background: #1f1e1c;
+  --bg: var(--tlda-canvas-background);
+  --text-bright: #f3ede4;
+  --surface: #2a2825;
+  --text: #d6d0c7;
+  --text-muted: #918a81;
+  --border-base: #3c3833;
+  --accent: #a996bd;
+  --purple: #a996bd;
+  --glass-1: rgba(243,237,228,.03);
+  --glass-2: rgba(243,237,228,.05);
+  --glass-3: rgba(243,237,228,.06);
+  --glass-4: rgba(243,237,228,.08);
+  --glass-5: rgba(243,237,228,.10);
+  --glass-6: rgba(243,237,228,.12);
+  --autocomplete-text: #d6d0c7;
 }
 
-body.lilac-dark-mode .scrolly-figure-wrap {
-  background: #1c1a21;
+body.power-light-mode {
+  --tlda-canvas-background: #ffffff;
+  --bg: var(--tlda-canvas-background);
+  --text-bright: #000000;
+  --surface: #f4f4f4;
+  --text: #131516;
+  --text-muted: #4e5153;
+  --border-base: #d8d8d8;
+  --accent: #d100d1;
+  --green: #159a15;
+  --purple: #d100d1;
+  --cyan: #008d8d;
+  --blue: #265fbd;
+  --glass-1: rgba(0,0,0,.02);
+  --glass-2: rgba(0,0,0,.03);
+  --glass-3: rgba(0,0,0,.04);
+  --glass-4: rgba(0,0,0,.06);
+  --glass-5: rgba(0,0,0,.08);
+  --glass-6: rgba(0,0,0,.10);
+  --autocomplete-text: #eeeeee;
 }
 
-html body.lilac-dark-mode .clip-panel,
-html body.lilac-dark-mode .clip-panel-canvas {
-  background: #1c1a21;
+body.power-dark-mode {
+  --tlda-canvas-background: #000000;
+  --bg: var(--tlda-canvas-background);
+  --text-bright: #ffffff;
+  --surface: #101010;
+  --text: #eeeeee;
+  --text-muted: #a8a8a8;
+  --border-base: #2c2c2c;
+  --accent: #00ff00;
+  --green: #00ff00;
+  --purple: #ff00ff;
+  --cyan: #00ffff;
+  --blue: #65a3ff;
+  --yellow: #eaff00;
+  --red: #ff4f73;
+  --glass-1: rgba(255,255,255,.02);
+  --glass-2: rgba(255,255,255,.03);
+  --glass-3: rgba(255,255,255,.04);
+  --glass-4: rgba(255,255,255,.06);
+  --glass-5: rgba(255,255,255,.08);
+  --glass-6: rgba(255,255,255,.10);
+  --autocomplete-text: #eeeeee;
 }
 
-body.lilac-dark-mode .ribbon-lane {
-  background: rgba(255, 255, 255, 0.08);
+body.ui-faint {
+  --ui-tone-dormant: 0.11;
+  --ui-tone-rest: 0.36;
+  --text-dim: color-mix(in srgb, var(--text-muted) 76%, var(--surface));
+  --border: color-mix(in srgb, var(--border-base) 52%, transparent);
 }
-
-body.lilac-dark-mode {
-  --pill-icon-color: rgba(255, 255, 255, 1);
-  --pill-icon-color-hover: rgba(255, 255, 255, 1);
-}
-
-body.lilac-dark-mode .phone-hl-btn,
-body.lilac-dark-mode .voice-note-btn,
-body.lilac-dark-mode .mic-toggle-btn {
-  opacity: 0.35;
-}
-body.lilac-dark-mode .phone-hl-btn:hover,
-body.lilac-dark-mode .voice-note-btn:hover,
-body.lilac-dark-mode .mic-toggle-btn:hover {
-  opacity: 0.7;
-}
-
-body.lilac-dark-mode .tl-theme__dark [class*="tlui-"][class*="actions"],
-body.lilac-dark-mode .tl-theme__dark [class*="tlui-"][class*="extras"],
-body.lilac-dark-mode .tl-theme__dark [class*="tlui-"][class*="buttons"],
-body.lilac-dark-mode .tl-theme__dark [class*="tlui-"][class*="panel"],
-body.lilac-dark-mode .tl-theme__dark [class*="tlui-"][class*="menu"],
-body.lilac-dark-mode .tl-theme__dark .tlui-toolbar {
-  background: rgba(28, 26, 33, 0.75) !important;
-}
-
-html body.lilac-dark-mode .doc-panel {
-  background: transparent;
-  color: rgba(204, 200, 212, 0.1);
-}
-html body.lilac-dark-mode .doc-panel:hover,
-html body.lilac-dark-mode .doc-panel-open {
-  background: rgba(38, 36, 44, 0.92);
-  color: rgba(204, 200, 212, 0.6);
-}
-html body.lilac-dark-mode .doc-panel-tabs {
-  border-bottom-color: rgba(48, 45, 55, 0.4);
-}
-html body.lilac-dark-mode .doc-panel:hover .doc-panel-content,
-html body.lilac-dark-mode .doc-panel:hover .doc-panel-tabs,
-html body.lilac-dark-mode .doc-panel:hover .search-input-wrap,
-html body.lilac-dark-mode .doc-panel-open .doc-panel-content,
-html body.lilac-dark-mode .doc-panel-open .doc-panel-tabs,
-html body.lilac-dark-mode .doc-panel-open .search-input-wrap {
-  color: #ccc7d4;
-}
-html body.lilac-dark-mode .doc-panel:hover .doc-panel-tab.active,
-html body.lilac-dark-mode .doc-panel-open .doc-panel-tab.active {
-  color: #ccc7d4;
-}
-html body.lilac-dark-mode .toc-item:hover,
-html body.lilac-dark-mode .search-result:hover,
-html body.lilac-dark-mode .note-item:hover,
-html body.lilac-dark-mode .proof-item:hover,
-html body.lilac-dark-mode .toc-diff-hint:hover {
-  background: rgba(48, 45, 55, 0.5);
-}
-
-body.lilac-dark-mode .book-tab-bar {
-  background: #26232c;
-  border-bottom-color: #322f39;
-}
-body.lilac-dark-mode .book-tab {
-  color: #787386;
-}
-body.lilac-dark-mode .book-tab:hover {
-  background: #2b2833;
-  color: #a6a1af;
-}
-body.lilac-dark-mode .book-tab--active {
-  background: #2b2833;
-  color: #ccc7d4;
-}
-
-/* ------------------------------------------------------------------ */
-/* Lilac Light — soft gray-lilac, unified surfaces                    */
-/* ------------------------------------------------------------------ */
-
-body.lilac-light-mode,
-body.lilac-light-mode .tl-theme__dark {
-  --tlda-canvas-background: #dcd9e3;
-}
-
-body.lilac-light-mode .tl-background {
-  background-color: #dcd9e3 !important;
-}
-body.lilac-light-mode .svg-page-background {
-  background: transparent;
-}
-body.lilac-light-mode [data-shape-type="fleet-search"] input,
-body.lilac-light-mode [data-shape-type="fleet-chat"] textarea {
-  background: rgba(64, 56, 82, 0.05) !important;
-}
-
-body.lilac-light-mode { --text-bright: #272332; }
-body.lilac-light-mode .fleet-deck-library,
-body.lilac-light-mode .fleet-chat-shape,
-body.lilac-light-mode .fleet-agents-shape,
-body.lilac-light-mode .fleet-search-shape {
-  --bg: #dcd9e3;
-  --surface: #eae8ef;
-  --text: #3a3646;
-  --text-dim: #565267;
-  --border: #d3ced9;
-  --accent: #6d6086;
-  --green: #1a8068;
-  --yellow: #807020;
-  --blue: #4a5aa0;
-  --cyan: #4a6898;
-  --purple: #6d6086;
-  --glass-1: rgba(64, 56, 82, 0.03);
-  --glass-2: rgba(64, 56, 82, 0.04);
-  --glass-3: rgba(64, 56, 82, 0.06);
-  --glass-4: rgba(64, 56, 82, 0.08);
-  --glass-5: rgba(64, 56, 82, 0.10);
-  --glass-6: rgba(64, 56, 82, 0.12);
-  --shadow-lg: rgba(54, 48, 72, 0.12);
-}
-
-body.lilac-light-mode .cluster-shape {
-  --bg: #dcd9e3;
-  --surface: #eae8ef;
-  --text: #3a3646;
-  --text-dim: #565267;
-  --text-bright: #272332;
-  --border: #d3ced9;
-}
-
-body.lilac-light-mode .identity-picker input {
-  background: #eae8ef;
-  border-color: #d3ced9;
-  color: #3a3646;
-}
-
-body.lilac-light-mode .scrolly-figure-wrap {
-  background: #dcd9e3;
-}
-
-body.lilac-light-mode .ribbon-lane {
-  background: rgba(64, 56, 82, 0.12);
-}
-
-body.lilac-light-mode {
-  --pill-icon-color: rgba(64, 56, 82, 1);
-  --pill-icon-color-hover: rgba(64, 56, 82, 1);
-}
-
-body.lilac-light-mode .tlui-layout__bottom {
-  --tl-color-low: rgba(234, 232, 239, 0.5);
-  --tl-color-panel: rgba(234, 232, 239, 0.5);
-}
-body.lilac-light-mode [data-radix-popper-content-wrapper]:not(:has(.tlui-tooltip)) > * {
-  --tl-color-low: rgba(234, 232, 239, 0.5);
-  --tl-color-panel: rgba(234, 232, 239, 0.5);
-}
-body.lilac-light-mode [class*="tlui-"][class*="actions"],
-body.lilac-light-mode [class*="tlui-"][class*="extras"],
-body.lilac-light-mode [class*="tlui-"][class*="buttons"],
-body.lilac-light-mode [class*="tlui-"][class*="panel"],
-body.lilac-light-mode [class*="tlui-"][class*="menu"],
-body.lilac-light-mode .tlui-toolbar {
-  background: rgba(234, 232, 239, 0.6) !important;
-}
-
-body.lilac-light-mode .doc-panel {
-  background: transparent;
-  color: rgba(58, 54, 70, 0.1);
-}
-body.lilac-light-mode .doc-panel:hover,
-body.lilac-light-mode .doc-panel-open {
-  background: rgba(234, 232, 239, 0.92);
-  color: rgba(58, 54, 70, 0.6);
-}
-body.lilac-light-mode .doc-panel-tabs {
-  border-bottom-color: rgba(206, 201, 214, 0.4);
-}
-body.lilac-light-mode .doc-panel:hover .doc-panel-content,
-body.lilac-light-mode .doc-panel:hover .doc-panel-tabs,
-body.lilac-light-mode .doc-panel:hover .search-input-wrap,
-body.lilac-light-mode .doc-panel-open .doc-panel-content,
-body.lilac-light-mode .doc-panel-open .doc-panel-tabs,
-body.lilac-light-mode .doc-panel-open .search-input-wrap {
-  color: #3a3646;
-}
-body.lilac-light-mode .toc-item:hover,
-body.lilac-light-mode .search-result:hover,
-body.lilac-light-mode .note-item:hover,
-body.lilac-light-mode .proof-item:hover,
-body.lilac-light-mode .toc-diff-hint:hover {
-  background: rgba(206, 201, 214, 0.5);
-}
-
-body.lilac-light-mode .canvas-clip-panel,
-body.lilac-light-mode .canvas-clip-panel__content {
-  background: #dcd9e3;
-}
-body.lilac-light-mode .prefs-select {
-  background: #eae8ef;
-  border-color: #d3ced9;
-}
-body.lilac-light-mode .fleet-chat-shape .doc-link-preview-clip {
-  background: #dcd9e3;
-}
-body.lilac-light-mode .history-panel {
-  background: rgba(234, 232, 239, 0.95);
-  border-left-color: rgba(206, 201, 214, 0.3);
-}
-
-body.lilac-light-mode .book-tab-bar {
-  background: #eae8ef;
-  border-bottom-color: #d6d1dc;
-}
-body.lilac-light-mode .book-tab {
-  color: #565267;
-}
-body.lilac-light-mode .book-tab:hover {
-  background: #e2dde9;
-  color: #3a3646;
-}
-body.lilac-light-mode .book-tab--active {
-  background: #e2dde9;
-  color: #272332;
-  box-shadow: none;
-}
-
-/* The search autocomplete keeps its near-black panel in every theme (Skip's
-   open question — he hasn't decided whether he likes the black), so in light
-   themes its text wears the dark sibling's --text and the dropdown looks
-   exactly as it does in the dark. Without this the portal wrapper's
-   .fleet-chat-shape class pulls the light --text in and the dropdown reads
-   dark-on-dark. Dark themes are untouched: they already wear their own
-   --text. Values must equal the dark --text above — enforced by
-   test/fleet-search-light-theme.test.mjs. */
-body.fog-light-mode .fleet-search-autocomplete { color: #a0b8bc; }
-body.warm-light-mode .fleet-search-autocomplete { color: #d6d0c7; }
-body.power-light-mode .fleet-search-autocomplete { color: #eeeeee; }
-body.mono-light-mode .fleet-search-autocomplete { color: #c7c7c7; }
-body.blue-light-mode .fleet-search-autocomplete { color: #b5c6d2; }
-body.lilac-light-mode .fleet-search-autocomplete { color: #a6a1af; }
 
 /* Native PDFs rendered via pdftocairo -svg emit explicit rgb(0%, 0%, 0%) ink
    and rgb(100%, 100%, 100%) figure/panel fills rather than inheriting fill.
