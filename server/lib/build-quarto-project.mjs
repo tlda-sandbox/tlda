@@ -822,15 +822,22 @@ function primaryPageIn(staged) {
   return pages[0]
 }
 
-async function stageReaderCompanion({ readerSource, root, name, staged, buildId, sourceRevision, log }) {
+export async function stageReaderCompanion({ readerSource, root, name, staged, buildId, sourceRevision, log, compile = compileQuartoRoot }) {
   // Reader and slides may use the same <stem>_files names; Quarto can move
   // those trees between formats. Render in a disposable copy of this build's
   // inputs and stage both outputs before selecting either as a new artifact.
+  //
+  // THE SAME PRE-RENDER AS THE PRIMARY. The copy is snapshotted before the
+  // primary render, so an input a pre-render step generates (the course's
+  // gitignored class library, written by its build-class-library step) is not
+  // in it. Rendering it with pre-render disabled left the reader without that
+  // input: a deck that requires its library failed ("class library missing"),
+  // and one that tolerates its absence rendered its reading page without it.
   let readerStage
   try {
-    const result = await withProjectPreRenderDisabled(
-      readerSource,
-      () => compileQuartoRoot({ projectDir: readerSource, root, name, log, reader: true }),
+    const result = await withFilteredProjectPreRender(
+      readerSource, root,
+      () => compile({ projectDir: readerSource, root, name, log, reader: true }),
     )
     if (hasSlidesContainer(readFileSync(result.outputPath, 'utf8'))) {
       throw new Error(`[qmd] ${root}: reader profile returned slides instead of a reading page`)
