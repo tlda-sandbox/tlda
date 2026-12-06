@@ -2502,6 +2502,99 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .code-block-wrap.code-card-bash > .code-block-header-fold ~ pre {
   border-radius: 0 0 3px 3px;
 }
+
+/* --- Checklist (TodoWrite / update_steps / update_plan), manage_task, and subagent cards --- */
+.fleet-chat-shape .tool-line.tool-line-checklist,
+.fleet-chat-shape .tool-line.tool-line-manage-task,
+.fleet-chat-shape .tool-line.tool-line-subagent {
+  align-items: baseline;
+}
+.fleet-chat-shape .tool-checklist-progress {
+  color: var(--text-dim);
+  opacity: var(--ui-tone-rest);
+  font-size: var(--fleet-font-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.fleet-chat-shape .tool-checklist {
+  list-style: none;
+  margin: 1px 0 4px;
+  padding: 2px 6px 2px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: var(--fleet-font-secondary);
+}
+.fleet-chat-shape .checklist-item {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  line-height: 1.4;
+}
+.fleet-chat-shape .checklist-mark {
+  flex-shrink: 0;
+  width: 1em;
+  text-align: center;
+}
+.fleet-chat-shape .checklist-done {
+  color: var(--text-dim);
+  opacity: var(--ui-tone-rest);
+}
+.fleet-chat-shape .checklist-active {
+  color: var(--text);
+}
+.fleet-chat-shape .checklist-active .checklist-mark {
+  color: var(--accent);
+}
+.fleet-chat-shape .checklist-pending {
+  color: var(--text-dim);
+  opacity: var(--ui-tone-active);
+}
+.fleet-chat-shape .checklist-skipped {
+  color: var(--text-dim);
+  opacity: var(--ui-tone-rest);
+  text-decoration: line-through;
+}
+.fleet-chat-shape .checklist-failed {
+  color: var(--red, #e88);
+}
+.fleet-chat-shape .tool-manage-task-target {
+  color: var(--text-dim);
+  opacity: var(--ui-tone-active);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fleet-chat-shape .tool-subagent-role {
+  color: var(--text);
+  opacity: var(--ui-tone-active);
+}
+.fleet-chat-shape .tool-subagent-meta {
+  color: var(--text-dim);
+  opacity: var(--ui-tone-rest);
+  font-size: var(--fleet-font-secondary);
+}
+.fleet-chat-shape .tool-subagent-link {
+  font-size: var(--fleet-font-secondary);
+}
+.fleet-chat-shape .subagent-brief-inline {
+  margin: 1px 6px 4px 22px;
+  padding: 2px 0 2px 8px;
+  border-left: 1px solid var(--border);
+  font-size: var(--fleet-font-secondary);
+  color: var(--text-dim);
+}
+.fleet-chat-shape .code-block-wrap.subagent-brief-wrap {
+  margin: 1px 0 4px;
+}
+.fleet-chat-shape .code-block-wrap.subagent-brief-wrap > .code-block-header-fold {
+  justify-content: flex-end;
+  padding: 1px 6px;
+}
+.fleet-chat-shape .code-block-wrap.subagent-brief-wrap .subagent-brief-body {
+  padding: 4px 8px;
+  font-size: var(--fleet-font-secondary);
+}
 .fleet-chat-shape .code-block-wrap pre {
   margin: 0;
   padding: 4px 8px;

@@ -79,10 +79,10 @@ export const FOLDS = [
     isOpen: f => f.evaluate(el => !el.classList.contains('activity-reasoning-folded')),
   },
   {
-    name: 'tool-call row argument (invoke_subagent, activity#10669117)',
-    fold: '.tool-line.tool-line-expandable[data-tool-name="invoke_subagent"]',
-    open: f => f.locator('.tool-arg').click(),
-    isOpen: f => f.evaluate(el => el.classList.contains('tool-line-expanded')),
+    name: 'subagent brief card (invoke_subagent, activity#10669117)',
+    fold: '.subagent-brief-wrap:has(.code-block-toggle)',
+    open: f => f.locator('.code-block-toggle').click(),
+    isOpen: f => f.evaluate(el => !el.querySelector(':scope > .code-collapsed')),
   },
   {
     name: 'bash command block (Bash, activity#10680918)',

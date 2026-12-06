@@ -1884,3 +1884,41 @@ test('agy-native tools extract non-blank arg when toolSummary/toolAction are abs
     assert.equal(evt.arg, expectedArg, `${name} arg`)
   }
 })
+
+test('update_steps maps to TodoWrite with normalized todos, and settled invoke_subagent attaches _semanticSubagentSessionId', () => {
+  const [todoEvt] = agyStepEvents(nativeCall('update_steps', {
+    steps: [
+      { status: 'done', title: 'Inspect wiring' },
+      { status: 'in_progress', title: 'Implement cards' },
+      { status: 'skipped', title: 'Optional check' },
+      { status: 'failed', title: 'Broken step' },
+      { status: 'pending', title: 'Commit' },
+    ],
+  }), () => false)
+  assert.equal(todoEvt.tool, 'TodoWrite')
+  assert.equal(todoEvt.arg, '1/5 — Implement cards')
+  assert.deepEqual(todoEvt.input.todos, [
+    { text: 'Inspect wiring', status: 'completed' },
+    { text: 'Implement cards', status: 'in_progress' },
+    { text: 'Optional check', status: 'skipped' },
+    { text: 'Broken step', status: 'failed' },
+    { text: 'Commit', status: 'pending' },
+  ])
+
+  const childConvId = '11111111-2222-3333-4444-555555555555'
+  const subagentStep = toolStepWithOutcome(
+    'invoke_subagent',
+    { Role: 'Codebase Researcher', TypeName: 'research', Model: 'flash', Prompt: 'Inspect code' },
+    {
+      idx: 20,
+      status: 3,
+      callId: 'call_sub_1',
+      outcome: 'Success',
+      resultText: `Created the following subagent:\n{"conversationId":"${childConvId}","role":"Codebase Researcher"}`,
+    },
+  )
+  const [subEvt] = agyStepEvents(subagentStep, () => false)
+  assert.equal(subEvt.tool, 'invoke_subagent')
+  assert.equal(subEvt.arg, 'Codebase Researcher (research)')
+  assert.equal(subEvt.input._semanticSubagentSessionId, childConvId)
+})

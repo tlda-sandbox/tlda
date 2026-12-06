@@ -195,6 +195,7 @@ const AGY_NATIVE_NAME_MAP = Object.freeze({
   find_by_name: 'Glob',
   search_web: 'WebSearch',
   schedule: 'ScheduleWakeup',
+  update_steps: 'TodoWrite',
 })
 
 // Deliberately NOT mapped, because the name would promise a card the data
@@ -248,16 +249,21 @@ function agyNativeToolArg(rawName, input) {
     return [action, shortId].filter(Boolean).join(' ')
   }
   if (rawName === 'update_steps') {
-    const steps = Array.isArray(input.steps) ? input.steps : []
+    const steps = Array.isArray(input.todos)
+      ? input.todos
+      : (Array.isArray(input.steps) ? input.steps : [])
     if (steps.length > 0) {
-      const done = steps.filter(s => s?.status === 'done').length
-      const active = steps.filter(s => s?.status === 'in_progress' && typeof s?.title === 'string' && s.title.trim())
+      const done = steps.filter(s => s?.status === 'done' || s?.status === 'completed').length
+      const labelOf = s => (typeof s?.text === 'string' && s.text.trim())
+        ? s.text.trim()
+        : (typeof s?.title === 'string' && s.title.trim() ? s.title.trim() : '')
+      const active = steps.filter(s => s?.status === 'in_progress' && labelOf(s))
       if (active.length > 0) {
-        const titles = active.slice(0, 2).map(s => s.title.trim()).join(', ')
+        const titles = active.slice(0, 2).map(labelOf).join(', ')
         return `${done}/${steps.length} — ${titles}`
       }
       if (done === steps.length) return `${steps.length}/${steps.length} done`
-      const firstTitle = steps.find(s => typeof s?.title === 'string' && s.title.trim())?.title?.trim() || ''
+      const firstTitle = steps.map(labelOf).find(Boolean) || ''
       return firstTitle ? `${done}/${steps.length} — ${firstTitle}` : `${done}/${steps.length} steps`
     }
   }
@@ -355,6 +361,27 @@ export function agyNativeToolInput(name, args, ts = null) {
         ...keep,
         ...withDefined({ delaySeconds, fireAt, cron, reason, timerCondition }),
       }
+    }
+    case 'update_steps': {
+      if (!Array.isArray(args.steps)) return null
+      const todos = args.steps
+        .map((step) => {
+          const text = String(step?.title ?? step?.text ?? step?.content ?? '').replace(/\s+/g, ' ').trim()
+          if (!text) return null
+          const rawStatus = String(step?.status || 'pending').trim().toLowerCase()
+          const status = rawStatus === 'done' || rawStatus === 'completed' || rawStatus === 'complete'
+            ? 'completed'
+            : rawStatus === 'in_progress' || rawStatus === 'working'
+              ? 'in_progress'
+              : rawStatus === 'failed'
+                ? 'failed'
+                : rawStatus === 'skipped' || rawStatus === 'cancelled' || rawStatus === 'canceled'
+                  ? 'skipped'
+                  : 'pending'
+          return { text, status }
+        })
+        .filter(Boolean)
+      return { ...keep, todos }
     }
     default:
       return args
@@ -656,6 +683,15 @@ export function agyStepEvents(step, isNoise, now = () => new Date().toISOString(
     input = {
       ...(input && typeof input === 'object' ? input : {}),
       cancelled: true,
+    }
+  }
+  if (rawName === 'invoke_subagent' && !isUnsettled) {
+    const childConvId = /"conversationId"\s*:\s*"([\da-f-]{36})"/i.exec(rawResultText)?.[1]
+    if (childConvId) {
+      input = {
+        ...(input && typeof input === 'object' ? input : {}),
+        _semanticSubagentSessionId: childConvId,
+      }
     }
   }
   const durationMs = isUnsettled ? null : parseAgyDurationMs(rawResultText)

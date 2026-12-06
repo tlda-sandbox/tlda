@@ -443,3 +443,180 @@ test('single short prose-only or reasoning-only activity cards do not wrap in ac
   assert.match(toolBearingHtml, /class="chat-activity-card activity-prose-fold fold-collapsible collapsed"/)
   assert.match(toolBearingHtml, /class="activity-latest-prose">Short status line\.<\/span>/)
 })
+
+test('TodoWrite, update_steps, and update_plan render a compact deduplicated checklist instead of raw JSON', () => {
+  const groupCtx = {
+    ...makeCtx(),
+    agentLabel: () => 'agy-neon',
+    getNickClass: () => '',
+    getAgents: () => [],
+  }
+  const tick1 = convertChatEvent(buildDaemonActivityRecord(activityEventMessage('fleet:agy', {
+    tool: 'TodoWrite',
+    arg: '1/3 — Implement',
+    ts: '2026-12-06T12:10:00.000Z',
+    id: 'call_todo_1',
+    status: 'completed',
+    input: {
+      todos: [
+        { text: 'Inspect', status: 'completed' },
+        { text: 'Implement', status: 'in_progress' },
+        { text: 'Verify', status: 'pending' },
+      ],
+    },
+    result: { line: 'OK' },
+  })))
+  const readBetween = convertChatEvent(buildDaemonActivityRecord(activityEventMessage('fleet:agy', {
+    tool: 'Read',
+    arg: '/example/a.mjs',
+    ts: '2026-12-06T12:10:05.000Z',
+    id: 'call_read_1',
+    status: 'completed',
+    input: { file_path: '/example/a.mjs' },
+  })))
+  const tick2 = convertChatEvent(buildDaemonActivityRecord(activityEventMessage('fleet:agy', {
+    tool: 'TodoWrite',
+    arg: '2/3 — Verify',
+    ts: '2026-12-06T12:10:10.000Z',
+    id: 'call_todo_2',
+    status: 'completed',
+    input: {
+      todos: [
+        { text: 'Inspect', status: 'completed' },
+        { text: 'Implement', status: 'completed' },
+        { text: 'Verify', status: 'in_progress' },
+      ],
+    },
+    result: { line: 'OK' },
+  })))
+  const html = renderActivityGroup([tick1, readBetween, tick2], groupCtx)
+  assert.equal((html.match(/tool-line-checklist/g) || []).length, 1, 'repeated TodoWrite snapshots dedup to one checklist')
+  assert.match(html, /class="tool-name">Checklist<\/span>/)
+  assert.match(html, /class="tool-checklist-progress">2\/3<\/span>/)
+  assert.match(html, /checklist-done"><span class="checklist-mark" aria-hidden="true">✓<\/span><span class="checklist-text">Implement<\/span>/)
+  assert.match(html, /checklist-active"><span class="checklist-mark" aria-hidden="true">▸<\/span><span class="checklist-text">Verify<\/span>/)
+  assert.doesNotMatch(html, /tool-count|todos:|steps:|tool-detail">OK/)
+  assert.doesNotMatch(html.match(/<div class="tool-line tool-line-checklist"[\s\S]*?<\/div>/)?.[0] || '', /tool-arg/)
+
+  // Historical agy `update_steps` / `Update Steps` and Codex `update_plan` shapes render identically.
+  const historicalStepsHtml = renderActivityGroup([{
+    from: 'fleet:agy',
+    timestamp: '2026-12-06T12:11:00.000Z',
+    _toolName: 'Update Steps',
+    _toolStatus: 'completed',
+    _toolInput: {
+      steps: [
+        { title: 'Step A', status: 'done' },
+        { title: 'Step B', status: 'pending' },
+      ],
+    },
+  }], groupCtx)
+  assert.match(historicalStepsHtml, /class="tool-checklist-progress">1\/2<\/span>/)
+  assert.match(historicalStepsHtml, /checklist-done[^>]*><span[^>]*>✓<\/span><span class="checklist-text">Step A<\/span>/)
+  assert.match(historicalStepsHtml, /checklist-pending[^>]*><span[^>]*>○<\/span><span class="checklist-text">Step B<\/span>/)
+
+  const codexPlanHtml = renderActivityGroup([{
+    from: 'fleet:codex',
+    timestamp: '2026-12-06T12:11:05.000Z',
+    _toolName: 'TodoWrite',
+    _toolStatus: 'completed',
+    _toolInput: {
+      explanation: 'Moving to verification',
+      plan: [
+        { step: 'Patch renderer', status: 'completed' },
+        { step: 'Run tests', status: 'in_progress' },
+      ],
+    },
+  }], groupCtx)
+  assert.match(codexPlanHtml, /class="tool-checklist-progress">1\/2<\/span>/)
+  assert.match(codexPlanHtml, /class="tool-bash-summary"[^>]*>Moving to verification<\/span>/)
+  assert.match(codexPlanHtml, /Patch renderer/)
+})
+
+test('manage_task renders concise single-line actions without raw UUID args', () => {
+  const groupCtx = {
+    ...makeCtx(),
+    agentLabel: () => 'agy-neon',
+    getNickClass: () => '',
+    getAgents: () => [],
+  }
+  const cases = [
+    [{ Action: 'status', TaskId: 'd8f0d7e2-d569-4844-a2bc-bd26b226be4a/task-213' }, 'Task status', 'task-213'],
+    [{ Action: 'kill', TaskId: 'd8f0d7e2-d569-4844-a2bc-bd26b226be4a/task-214' }, 'Stop task', 'task-214'],
+    [{ Action: 'list' }, 'List background tasks', ''],
+    [{ Action: 'send_input', TaskId: 'd8f0d7e2-d569-4844-a2bc-bd26b226be4a/task-215', Input: 'yes' }, 'Send input', 'task-215 · yes'],
+  ]
+  for (const [input, expectedLabel, expectedTarget] of cases) {
+    const html = renderActivityGroup([{
+      from: 'fleet:agy',
+      timestamp: '2026-12-06T12:12:00.000Z',
+      _toolName: 'manage_task',
+      _toolStatus: 'completed',
+      _toolInput: input,
+      _toolResult: input.Action === 'status' ? { line: 'Status: RUNNING' } : null,
+    }], groupCtx)
+    assert.match(html, new RegExp(`class="tool-name">${expectedLabel}<\\/span>`))
+    if (expectedTarget) {
+      assert.match(html, new RegExp(`class="tool-manage-task-target"[^>]*>${expectedTarget}<\\/span>`))
+    }
+    assert.doesNotMatch(html, /d8f0d7e2-d569-4844-a2bc-bd26b226be4a|Action:|TaskId:/)
+    if (input.Action === 'status') {
+      assert.match(html, /class="tool-detail">Status: RUNNING<\/div>/)
+    }
+  }
+})
+
+test('invoke_subagent renders role, metadata, wrapped fleet subagent link, and foldable brief', () => {
+  const childSessionId = '11111111-2222-3333-4444-555555555555'
+  const groupCtx = {
+    ...makeCtx(),
+    agentLabel: id => (id === 'fleet:child1' ? 'agy-neon:researcher' : 'agy-neon'),
+    getNickClass: id => (id === 'fleet:child1' ? 'nick-subagent' : ''),
+    getAgents: () => [{
+      id: 'fleet:child1',
+      name: 'agy-neon:researcher',
+      parent_agent_id: 'fleet:agy',
+      session_id: childSessionId,
+    }],
+  }
+  const shortHtml = renderActivityGroup([{
+    from: 'fleet:agy',
+    timestamp: '2026-12-06T12:13:00.000Z',
+    _toolName: 'invoke_subagent',
+    _toolStatus: 'completed',
+    _toolInput: {
+      Role: 'Codebase Researcher',
+      TypeName: 'research',
+      Model: 'flash',
+      Prompt: 'Check every caller of renderActivityGroup.',
+      _semanticSubagentSessionId: childSessionId,
+    },
+    _toolResult: { line: `Created the following subagent: {"conversationId":"${childSessionId}"}` },
+  }], groupCtx)
+  assert.match(shortHtml, /class="tool-line tool-line-subagent"/)
+  assert.match(shortHtml, /class="tool-name">Subagent<\/span>/)
+  assert.match(shortHtml, /class="tool-subagent-role">Codebase Researcher<\/span>/)
+  assert.match(shortHtml, /class="tool-subagent-meta">research<\/span>/)
+  assert.match(shortHtml, /class="tool-subagent-meta">flash<\/span>/)
+  assert.match(shortHtml, /class="agent-nick nick-subagent" data-agent-id="fleet:child1" data-agent-name="agy-neon:researcher">agy-neon:researcher<\/span>/)
+  assert.match(shortHtml, /class="subagent-brief-inline"/)
+  assert.match(shortHtml, /Check every caller of renderActivityGroup\./)
+  assert.doesNotMatch(shortHtml, /subagent-brief-wrap|Created the following subagent|Role:|TypeName:|Prompt:/)
+
+  const longPrompt = Array.from({ length: 12 }, (_, i) => `Requirement ${i + 1}: verify invariant carefully.`).join('\n')
+  const longHtml = renderActivityGroup([{
+    from: 'fleet:agy',
+    timestamp: '2026-12-06T12:14:00.000Z',
+    _toolName: 'invoke_subagent',
+    _toolStatus: 'started',
+    _toolInput: {
+      Role: 'Verifier',
+      Model: 'inherit',
+      Prompt: longPrompt,
+    },
+  }], groupCtx)
+  assert.match(longHtml, /class="tool-waiting-badge" data-waiting-since="/)
+  assert.match(longHtml, /class="code-block-wrap code-card subagent-brief-wrap fold-collapsible"/)
+  assert.match(longHtml, /12 lines — show all/)
+  assert.doesNotMatch(longHtml, /tool-subagent-meta">inherit/, 'default inherit model is omitted')
+})

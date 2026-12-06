@@ -835,6 +835,134 @@ function bashCardSummary(input) {
   return clean
 }
 
+function isChecklistTool(toolName) {
+  const n = normalizedToolName(toolName).replace(/[\s-]+/g, '_')
+  return n === 'todowrite' || n === 'update_steps' || n === 'update_plan' || n === 'write_todos'
+}
+
+function extractChecklistItems(input) {
+  if (!input || typeof input !== 'object') return null
+  const raw = Array.isArray(input.todos)
+    ? input.todos
+    : (Array.isArray(input.steps) ? input.steps : (Array.isArray(input.plan) ? input.plan : null))
+  if (!raw) return null
+  return raw
+    .map((item) => {
+      const text = String(item?.text ?? item?.title ?? item?.content ?? item?.step ?? '').replace(/\s+/g, ' ').trim()
+      if (!text) return null
+      const rawStatus = String(item?.status || 'pending').trim().toLowerCase()
+      const status = rawStatus === 'done' || rawStatus === 'completed' || rawStatus === 'complete'
+        ? 'completed'
+        : rawStatus === 'in_progress' || rawStatus === 'working'
+          ? 'in_progress'
+          : rawStatus === 'failed'
+            ? 'failed'
+            : rawStatus === 'skipped' || rawStatus === 'cancelled' || rawStatus === 'canceled'
+              ? 'skipped'
+              : 'pending'
+      return { text, status }
+    })
+    .filter(Boolean)
+}
+
+function renderChecklistItemsHtml(items) {
+  if (!Array.isArray(items) || items.length === 0) return ''
+  const marks = {
+    completed: ['checklist-done', '✓'],
+    in_progress: ['checklist-active', '▸'],
+    failed: ['checklist-failed', '✗'],
+    skipped: ['checklist-skipped', '–'],
+    pending: ['checklist-pending', '○'],
+  }
+  const rows = items.map((item) => {
+    const [cls, mark] = marks[item.status] || marks.pending
+    return `<li class="checklist-item ${cls}"><span class="checklist-mark" aria-hidden="true">${mark}</span><span class="checklist-text">${esc(item.text)}</span></li>`
+  }).join('')
+  return `<ul class="tool-checklist">${rows}</ul>`
+}
+
+function isChecklistBoilerplateResultLine(line) {
+  if (typeof line !== 'string') return false
+  const trimmed = line.trim()
+  if (!trimmed) return true
+  if (/^ok\.?$/i.test(trimmed)) return true
+  if (/^(?:todos?|plan|steps?)\s+(?:have\s+been\s+)?updated\.?$/i.test(trimmed)) return true
+  return false
+}
+
+function isManageTaskTool(toolName) {
+  return normalizedToolName(toolName).replace(/[\s-]+/g, '_') === 'manage_task'
+}
+
+function manageTaskPresentation(input) {
+  const action = String(input?.Action ?? input?.action ?? '').trim().toLowerCase()
+  const rawTaskId = String(input?.TaskId ?? input?.taskId ?? input?.task_id ?? '').trim()
+  const shortId = rawTaskId.includes('/') ? rawTaskId.split('/').pop() : rawTaskId
+  const rawInput = typeof (input?.Input ?? input?.input) === 'string'
+    ? String(input?.Input ?? input?.input).replace(/\s+/g, ' ').trim()
+    : ''
+  const snippet = rawInput.length > 60 ? `${rawInput.slice(0, 59)}…` : rawInput
+  if (action === 'status') return { label: 'Task status', target: shortId }
+  if (action === 'kill') return { label: 'Stop task', target: shortId }
+  if (action === 'list') return { label: 'List background tasks', target: '' }
+  if (action === 'send_input') return { label: 'Send input', target: [shortId, snippet].filter(Boolean).join(' · ') }
+  return { label: 'Background task', target: [action, shortId].filter(Boolean).join(' ') }
+}
+
+function isInvokeSubagentTool(toolName) {
+  return normalizedToolName(toolName).replace(/[\s-]+/g, '_') === 'invoke_subagent'
+}
+
+function extractSubagentSessionId(t) {
+  const fromInput = t?._toolInput?._semanticSubagentSessionId || t?._toolInput?.subagentSessionId || ''
+  if (typeof fromInput === 'string' && fromInput.trim()) return fromInput.trim()
+  const raw = String(t?._toolResult?.line || t?._prettyResult || '')
+  const match = raw.match(/"conversationId"\s*:\s*"([\da-f-]{36})"/i)
+  return match ? match[1] : ''
+}
+
+function findWrappedSubagent(t, ctx) {
+  const agents = typeof ctx?.getAgents === 'function' ? ctx.getAgents() : []
+  if (!Array.isArray(agents) || agents.length === 0) return null
+  const sessionId = extractSubagentSessionId(t)
+  if (sessionId) {
+    const bySession = agents.find(a => a && String(a.session_id || '') === sessionId)
+    if (bySession) return bySession
+  }
+  const role = String(t?._toolInput?.Role ?? t?._toolInput?.role ?? '').trim()
+  if (!role || !t?.from) return null
+  const roleLower = role.toLowerCase()
+  const roleNorm = roleLower.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  const children = agents.filter(a => a && a.parent_agent_id === t.from)
+  if (!children.length) return null
+  return children.find((a) => {
+    const name = String(a.name || a.friendly_name || '').toLowerCase()
+    return name.endsWith(`:${roleLower}`) || (roleNorm && name.endsWith(`:${roleNorm}`))
+  }) || null
+}
+
+function renderSubagentBriefHtml(t, ctx) {
+  const prompt = String(t?._toolInput?.Prompt ?? t?._toolInput?.prompt ?? '').trim()
+  if (!prompt) return ''
+  const body = resolveInlineAttachments(prompt, t._inlineAttachments || [], ctx.renderMarkdown || (text => text), t)
+  const shouldFold = foldsPastText(prompt, { lines: 6, chars: 480 })
+  if (!shouldFold) {
+    return `<div class="subagent-brief-inline"><div class="pretty-msg-body subagent-brief-body">${body}</div></div>`
+  }
+  const lines = prompt.split('\n')
+  const toggleLabel = lines.length > 1 ? `${lines.length} lines — show all` : 'show all'
+  const escapedToggleLabel = esc(toggleLabel).replace(/'/g, '&#39;')
+  return `<div class="code-block-wrap code-card subagent-brief-wrap fold-collapsible">${foldCollapseShell('code')}`
+    + `<div class="code-block-header code-block-header-fold"><span class="code-block-toggle" onclick="(function(e){var w=e.closest('.code-block-wrap'),p=w.querySelector('.fold-body');if(p.classList.contains('code-collapsed')){p.classList.remove('code-collapsed');p.style.maxHeight='';e.textContent='collapse'}else{p.classList.add('code-collapsed');p.style.maxHeight='8.4em';e.textContent='${escapedToggleLabel}'}})(this)">${esc(toggleLabel)}</span></div>`
+    + `<div class="pretty-msg-body subagent-brief-body fold-body code-collapsed" style="max-height:8.4em">${body}</div>`
+    + `</div>`
+}
+
+function isSubagentBoilerplateResultLine(line) {
+  if (typeof line !== 'string') return false
+  return /^created the following subagent\b/i.test(line.trim())
+}
+
 // The digest drawn under the row: why it failed and what it produced.
 // `shownResult` is the result text when the card draws it in full; its first
 // line is then already on the card, and the digest of it is not repeated.
@@ -846,7 +974,9 @@ function renderResultDigest(result, ctx, failed, shownResult = '', options = {})
     const trimmed = String(result.line).trim()
     const isPromotedDuration = Boolean(resultLineDurationString(trimmed))
     const isSuppressedBashSuccess = Boolean(options.isBash) && isBashBoilerplateResultLine(trimmed)
-    if (!isPromotedDuration && !isSuppressedBashSuccess) {
+    const isSuppressedChecklist = Boolean(options.isChecklist) && isChecklistBoilerplateResultLine(trimmed)
+    const isSuppressedSubagent = Boolean(options.isSubagent) && isSubagentBoilerplateResultLine(trimmed)
+    if (!isPromotedDuration && !isSuppressedBashSuccess && !isSuppressedChecklist && !isSuppressedSubagent) {
       html += `<div class="tool-detail">${esc(result.line)}</div>`
     }
   }
@@ -1472,6 +1602,24 @@ export function dedupTools(toolItems) {
       if (t._toolResult && !keepRecordedError) sameCall._toolResult = t._toolResult
       continue
     }
+    // Repeated step-checklist snapshots within one run segment represent ticks
+    // of the same live checklist: update the existing row in place rather than
+    // printing multiple copies of the same list.
+    if (isChecklistTool(t._toolName) && extractChecklistItems(t._toolInput) !== null) {
+      const host = result.find(r => isChecklistTool(r._toolName) && extractChecklistItems(r._toolInput) !== null)
+      if (host) {
+        host._toolName = t._toolName || host._toolName
+        host._toolArg = t._toolArg || host._toolArg
+        host._toolInput = t._toolInput
+        if (t._toolCallId) host._toolCallId = t._toolCallId
+        if (t._toolStatus) host._toolStatus = t._toolStatus
+        if (t._toolDuration != null) host._toolDuration = t._toolDuration
+        if (t._toolResult) host._toolResult = t._toolResult
+        if (t.timestamp) host.timestamp = t.timestamp
+        mergePrettyResultOntoHost(host, t)
+        continue
+      }
+    }
     // Different thread inputs often have the same empty argument summary.
     // Only the descriptor or the actual call ID above can join these reads.
     if (!isThread && prev && prev._key === key) {
@@ -1756,6 +1904,79 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
           })()
         : ''
       const failed = toolFailed(t)
+      const foldId = t._toolCallId || t._dbId || t._tempId || (t.timestamp && `${t.from}:${t.timestamp}`)
+      const checklistItems = isChecklistTool(t._toolName) ? extractChecklistItems(t._toolInput) : null
+      if (checklistItems !== null) {
+        const doneCount = checklistItems.filter(item => item.status === 'completed').length
+        const explanation = typeof t._toolInput?.explanation === 'string'
+          ? t._toolInput.explanation.replace(/\s+/g, ' ').trim()
+          : ''
+        const explanationHtml = explanation
+          ? `<span class="tool-bash-summary" title="${esc(explanation)}">${esc(explanation)}</span>`
+          : ''
+        const checklistResultHtml = renderResultDigest(t._toolResult, ctx, failed, '', { isChecklist: true })
+        return `<div class="tool-line tool-line-checklist${failed ? ' tool-failed' : ''}"${t._toolCallId ? ` data-tool-id="${esc(String(t._toolCallId))}"` : ''} data-fold-id="${esc(String(foldId ?? ''))}" data-line="${num}" data-tool-name="${esc(t._toolName || '')}">`
+          + `<span class="drag-handle" title="Drag tool call"></span>`
+          + `<span class="tool-linenum">${num}</span>`
+          + `<span class="tool-name">Checklist</span>`
+          + `<span class="tool-sep">·</span>`
+          + `<span class="tool-checklist-progress">${doneCount}/${checklistItems.length}</span>`
+          + explanationHtml
+          + waitingBadgeHtml
+          + durationHtml
+          + `</div>`
+          + renderChecklistItemsHtml(checklistItems)
+          + checklistResultHtml
+      }
+      if (isManageTaskTool(t._toolName)) {
+        const { label, target } = manageTaskPresentation(t._toolInput)
+        const manageResultHtml = renderResultDigest(t._toolResult, ctx, failed)
+        return `<div class="tool-line tool-line-manage-task${failed ? ' tool-failed' : ''}"${t._toolCallId ? ` data-tool-id="${esc(String(t._toolCallId))}"` : ''} data-fold-id="${esc(String(foldId ?? ''))}" data-line="${num}" data-tool-name="${esc(t._toolName || '')}">`
+          + `<span class="drag-handle" title="Drag tool call"></span>`
+          + `<span class="tool-linenum">${num}</span>`
+          + `${countHtml}`
+          + `<span class="tool-name">${esc(label)}</span>`
+          + (target ? `<span class="tool-sep">·</span> <span class="tool-manage-task-target" title="${esc(target)}">${esc(target)}</span>` : '')
+          + waitingBadgeHtml
+          + durationHtml
+          + `</div>`
+          + manageResultHtml
+      }
+      if (isInvokeSubagentTool(t._toolName)) {
+        const role = String(t._toolInput?.Role ?? t._toolInput?.role ?? '').trim()
+        const typeName = String(t._toolInput?.TypeName ?? t._toolInput?.typeName ?? t._toolInput?.type_name ?? '').trim()
+        const model = String(t._toolInput?.Model ?? t._toolInput?.model ?? '').trim()
+        const workspace = String(t._toolInput?.Workspace ?? t._toolInput?.workspace ?? '').trim()
+        const metaParts = []
+        if (typeName && typeName.toLowerCase() !== role.toLowerCase()) metaParts.push(typeName)
+        if (model && model !== 'inherit') metaParts.push(model)
+        if (workspace && workspace !== 'inherit') metaParts.push(workspace)
+        const metaHtml = metaParts.map(part => `<span class="tool-subagent-meta">${esc(part)}</span>`).join('')
+        const childAgent = findWrappedSubagent(t, ctx)
+        const childLinkHtml = childAgent
+          ? (() => {
+              const childCls = ctx.getNickClass ? ctx.getNickClass(childAgent.id) : ''
+              const childName = childAgent.name || childAgent.friendly_name || childAgent.id
+              const childLabel = ctx.agentLabel ? ctx.agentLabel(childAgent.id) : childName
+              return `<span class="tool-subagent-link"><span class="agent-nick ${esc(childCls)}" data-agent-id="${esc(childAgent.id)}" data-agent-name="${esc(childName)}">${esc(childLabel)}</span></span>`
+            })()
+          : ''
+        const briefHtml = renderSubagentBriefHtml(t, ctx)
+        const subagentResultHtml = renderResultDigest(t._toolResult, ctx, failed, '', { isSubagent: true })
+        return `<div class="tool-line tool-line-subagent${failed ? ' tool-failed' : ''}"${t._toolCallId ? ` data-tool-id="${esc(String(t._toolCallId))}"` : ''} data-fold-id="${esc(String(foldId ?? ''))}" data-line="${num}" data-tool-name="${esc(t._toolName || '')}">`
+          + `<span class="drag-handle" title="Drag tool call"></span>`
+          + `<span class="tool-linenum">${num}</span>`
+          + `${countHtml}`
+          + `<span class="tool-name">Subagent</span>`
+          + (role ? `<span class="tool-sep">·</span> <span class="tool-subagent-role">${esc(role)}</span>` : '')
+          + metaHtml
+          + childLinkHtml
+          + waitingBadgeHtml
+          + durationHtml
+          + `</div>`
+          + briefHtml
+          + subagentResultHtml
+      }
       // For a propose_edit the diff card already shows the change; its result text
       // ("**Proposal proposal-N**…") is only consumed to extract the id above, so
       // don't also render it as a raw result block under the card.
@@ -1774,7 +1995,6 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       const resultHtml = (prettyHtml && isScheduleWakeup && !failed)
         ? ''
         : renderResultDigest(t._toolResult, ctx, failed, prettyHtml && isDelegationHelpCall(t._toolName, t._toolInput) ? t._prettyResult : '', { isBash: tnLower === 'bash' })
-      const foldId = t._toolCallId || t._dbId || t._tempId || (t.timestamp && `${t.from}:${t.timestamp}`)
       return `<div class="tool-line${isBashCodeCard ? ' tool-line-bash' : ''}${hasDiff}${failed ? ' tool-failed' : ''}${isArgShortened ? ' tool-line-expandable fold-collapsible' : ''}"${cmdAttr}${t._toolCallId ? ` data-tool-id="${esc(String(t._toolCallId))}"` : ''} data-fold-id="${esc(String(foldId ?? ''))}" data-line="${num}" data-tool-name="${esc(t._toolName || '')}" data-tool-arg="${esc(t._toolArg || '')}"${expandLineAttrs}>`
         + (isArgShortened ? foldCollapseShell('tool-line') : '')
         + `<span class="drag-handle" title="Drag tool call"></span>`
