@@ -500,6 +500,42 @@ test('a homework master renders in its own place in a book\'s chapter list, with
   }
 })
 
+// chat#11204621: a chapter omitted from book.chapters in _quarto.yml (e.g.
+// chapters/chapter-joint-distributions-and-independence.qmd) still renders
+// under the book project, so it must be temporarily added to book.chapters
+// for Quarto to resolve `_extensions/r-wasm/live/` (`live-html`), while a
+// deck root stays outside book.chapters.
+test('an unlisted book chapter joins book.chapters during render for live extension discovery and restores _quarto.yml', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'quarto-unlisted-chapter-'))
+  const configPath = join(dir, '_quarto.yml')
+  const original = [
+    '# authored config', 'project:', '  type: tlda',
+    'book:', '  title: Course', '  chapters:',
+    '    - index.qmd',
+    '    - chapters/intro.qmd',
+    'format: live-html', '',
+  ].join('\n')
+  try {
+    writeFileSync(configPath, original)
+    const unlistedChapter = 'chapters/chapter-joint-distributions-and-independence.qmd'
+    await withFilteredProjectPreRender(dir, unlistedChapter, async () => {
+      const roots = bookRootsFrom(parseYaml(readFileSync(configPath, 'utf8')))
+      assert.ok(roots.includes(unlistedChapter), 'unlisted chapter is temporarily in book.chapters for extension discovery')
+      assert.equal(roots.at(-1), unlistedChapter)
+    }, { bookMember: true })
+    assert.equal(readFileSync(configPath, 'utf8'), original, '_quarto.yml is restored byte-for-byte')
+
+    // Verify buildQuartoProject wires bookMember: !profileRoots.includes(root)
+    // so every non-deck, non-supplemental chapter gets book membership while
+    // decks remain profile renders.
+    const buildSrc = readFileSync(new URL('./build-quarto-project.mjs', import.meta.url), 'utf8')
+    assert.match(buildSrc, /const isBookRenderRoot = !profileRoots\.includes\(root\)/)
+    assert.match(buildSrc, /withFilteredProjectPreRender\(projectDir, root, runMasterRender, \{ bookMember: isBookRenderRoot \}\)/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('buildQuartoProject runs generate-shared-code.py once upfront whenever compiling or staging a reader companion', async () => {
   assert.equal(projectPreRenderGeneratesSharedCode({ project: { 'pre-render': ['python3 bin/generate-shared-code.py'] } }), true)
   assert.equal(projectPreRenderGeneratesSharedCode({ project: { 'pre-render': ['bin/generate-index.py'] } }), false)

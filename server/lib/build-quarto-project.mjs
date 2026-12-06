@@ -393,17 +393,20 @@ export function filterAuthoringPreRenderEntries(entries, root) {
 // this render, joining its end when the authored list leaves it out. Outside
 // the list a book cannot resolve the format's `live` extension
 // (homework-comparing-estimators, commented out of course main's
-// book.chapters, 2026-11-15). The authored config is restored afterwards.
+// book.chapters, 2026-11-15; unlisted chapter-joint-distributions-and-independence,
+// 2026-12-06). The authored config is restored afterwards.
 export async function withFilteredProjectPreRender(projectDir, root, render, { bookMember = false } = {}) {
   const found = readEditableQuartoConfigDocument(projectDir)
   if (!found) return render()
   const { configPath, original, document } = found
-  const member = bookMember && document.hasIn(['book', 'chapters'])
-  if (!member && !document.hasIn(['project', 'pre-render'])) return render()
-  const current = [document.toJSON()?.project?.['pre-render'] ?? []].flat().filter(Boolean)
+  const normalizedRoot = String(root || '').replace(/\\/g, '/').replace(/^\.?\/+/, '')
+  const parsed = document.toJSON()
+  const needsBookMember = bookMember && document.hasIn(['book', 'chapters']) && !bookRootsFrom(parsed).includes(normalizedRoot)
+  if (!needsBookMember && !document.hasIn(['project', 'pre-render'])) return render()
+  const current = [parsed?.project?.['pre-render'] ?? []].flat().filter(Boolean)
   const filtered = filterAuthoringPreRenderEntries(current, root)
-  if (!member && filtered.length === current.length) return render()
-  if (member) substituteBookChapter(document, root, root)
+  if (!needsBookMember && filtered.length === current.length) return render()
+  if (needsBookMember) substituteBookChapter(document, normalizedRoot, normalizedRoot)
   if (filtered.length !== current.length) document.setIn(['project', 'pre-render'], filtered)
   writeFileSync(configPath, document.toString())
   try {
@@ -595,9 +598,10 @@ export async function buildQuartoProject(name, log = console.log, {
             withholdSolutions: false,
           } : {}),
         })
+        const isBookRenderRoot = !profileRoots.includes(root)
         results = [supplementalRoots.includes(root)
           ? await withProjectPreRenderDisabled(projectDir, runMasterRender)
-          : await withFilteredProjectPreRender(projectDir, root, runMasterRender, { bookMember: isHomeworkMaster })]
+          : await withFilteredProjectPreRender(projectDir, root, runMasterRender, { bookMember: isBookRenderRoot })]
       } finally {
         try {
           restoreMarkedQuartoRoot(projectDir, root, marked, log)
