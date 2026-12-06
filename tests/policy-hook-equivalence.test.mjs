@@ -178,4 +178,36 @@ test('several verdicts combine as separate hooks do: any block blocks with every
   ]), { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'one\n\ntwo' } })
 })
 
+test('policy-hook translates Agy PreToolUse payloads to allow/deny while keeping Claude and Codex unchanged', async () => {
+  const policy = [{
+    id: 'bash-guard',
+    matcher: 'Bash|bash|exec_command|shell|local_shell|exec|run_command',
+    run: `hook-node ${guard('bash-guard.mjs')} all`,
+  }]
+  // Agy blocked call -> { decision: 'deny', reason }
+  const agyBlocked = await runPolicy('PreToolUse', policy, JSON.stringify({
+    toolCall: { name: 'run_command', args: { CommandLine: FORCE_PUSH } },
+    workspacePaths: [work],
+  }))
+  assert.equal(agyBlocked?.decision, 'deny')
+  assert.match(agyBlocked?.reason || '', /force/i)
+
+  // Agy clean call -> { decision: 'allow' }
+  const agyClean = await runPolicy('PreToolUse', policy, JSON.stringify({
+    toolCall: { name: 'run_command', args: { CommandLine: 'ls -la' } },
+    workspacePaths: [work],
+  }))
+  assert.deepEqual(agyClean, { decision: 'allow' })
+
+  // Codex exec_command blocked call -> Claude/Codex { decision: 'block', reason }
+  const codexBlocked = await runPolicy('PreToolUse', policy, JSON.stringify({
+    hook_event_name: 'PreToolUse',
+    tool_name: 'exec_command',
+    tool_input: { cmd: FORCE_PUSH },
+    cwd: work,
+  }))
+  assert.equal(codexBlocked?.decision, 'block')
+  assert.match(codexBlocked?.reason || '', /force/i)
+})
+
 test.after(() => fs.rmSync(work, { recursive: true, force: true }))

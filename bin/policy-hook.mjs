@@ -124,6 +124,31 @@ export function combineVerdicts(event, verdicts) {
   return out
 }
 
+export function isAgyHookInput(input) {
+  return Boolean(input && typeof input === 'object' && input.toolCall && !input.tool_name)
+}
+
+export function formatAgyVerdict(event, verdict) {
+  if (event !== 'PreToolUse') return verdict
+  if (verdict == null || verdict === '') return { decision: 'allow' }
+  if (typeof verdict === 'string') return { decision: 'allow' }
+  const top = String(verdict.decision || '').toLowerCase()
+  const perm = String(verdict.hookSpecificOutput?.permissionDecision || '').toLowerCase()
+  const reason = String(
+    verdict.hookSpecificOutput?.permissionDecisionReason
+    || verdict.reason
+    || verdict.systemMessage
+    || '',
+  ).trim()
+  if (top === 'block' || top === 'deny' || perm === 'deny' || perm === 'block') {
+    return { decision: 'deny', reason: reason || 'Blocked by policy hook.' }
+  }
+  if (top === 'ask' || perm === 'ask') {
+    return { decision: 'ask', reason: reason || 'Confirmation requested by policy hook.' }
+  }
+  return { decision: 'allow' }
+}
+
 export async function runPolicy(event, policy, rawInput) {
   let input
   try { input = JSON.parse(rawInput) } catch { return null }
@@ -133,7 +158,8 @@ export async function runPolicy(event, policy, rawInput) {
     if (hook.matcher !== undefined && !matcherMatches(hook.matcher, toolName)) continue
     verdicts.push(await runHook(hook, input, rawInput))
   }
-  return combineVerdicts(event, verdicts)
+  const combined = combineVerdicts(event, verdicts)
+  return isAgyHookInput(input) ? formatAgyVerdict(event, combined) : combined
 }
 
 async function main() {

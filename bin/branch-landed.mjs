@@ -1,68 +1,99 @@
 #!/usr/bin/env node
-// Did this branch land? Answered from content, so a squash cannot hide it.
+// Did this branch land, and what is the on-disk retirement status of its
+// feature worktree?
 //
-// `main` here is assembled by cherry-pick, so every landed change exists as two
-// shas — the author's and the copy — and `git merge-base --is-ancestor` reports
-// fully-landed work as unmerged. AGENTS.md already says to check by commit
-// SUBJECT instead. That works for a cherry-pick, which preserves the message,
-// and fails for a SQUASH, which does not: `rc/anchored-list`'s component landed
-// as one squashed commit, `ba3031d23`, and the check called the branch
-// unlanded. On 2026-08-12 this class produced six false negatives in one night
-// and sent agents chasing work that had already shipped; four of the five
-// owners flagged were the artifact and one was real.
-//
-// A squash preserves the TREE, not the message — so ask git about content.
-//
-// The derivation, and it needs no new metadata because git already stores all
-// of it:
-//
-//   A patch-id is a hash of a diff with whitespace and line numbers normalised.
-//   Cherry-picking preserves it. Rebasing preserves it. And a squash commit's
-//   diff IS the branch's NET diff, so the branch's net patch-id equals the
-//   squash commit's patch-id. That is the whole trick: compare the branch's net
-//   diff against every commit on main, not its commits one at a time.
-//
-//   `git cherry` already compares commits one at a time, which is exactly why
-//   it misses a squash: no individual commit of the branch matches the one
-//   combined commit on main.
-//
-// So three questions, cheapest first, and each names how it landed:
+// `main` here was historically assembled by cherry-pick, so every landed change
+// could exist as two shas — the author's and the copy — and
+// `git merge-base --is-ancestor` reported cherry-picked/squashed work as
+// unmerged. This checks:
 //
 //   1. is-ancestor            -> merged, the ordinary way
 //   2. net patch-id on main   -> landed squashed, or picked as one commit
 //   3. every commit's patch-id on main -> landed cherry-pick by cherry-pick
 //
-// and if only some commits match, it says how many rather than "unlanded",
-// because a partially-landed branch is a different problem from an ignored one
-// and today they look identical.
+// For every branch (and any detached linked worktree), it also reports:
+//   - retained branch status
+//   - on-disk checkout status (`absent`, `retirable`, `held-dirty`,
+//     `held-dependency`, `held-locked`, `held-unmerged`, `missing-prunable`,
+//     `retirable-non-ancestor`)
+//   - exact hold reason (remaining local edits or live binding / external
+//     worktree / alternate / active preview dependency)
 //
-// COST. One `git log -p | git patch-id` pass builds the index for every branch
-// at once: about 25s for 1200 commits here, versus 70s to patch-id 300 commits
-// one process at a time. Per branch after that is a pass over its own commits,
-// which are few. That is what makes it runnable in a check table.
-//
-// WHAT IT CANNOT DO, stated rather than discovered later: a patch-id is a hash
-// of the diff, so if the copy on `main` was edited on its way in — a conflict
-// resolved differently, a rebase that shifted context beyond the normalisation
-// — no id matches and this reports `open`. It is wrong in the safe direction:
-// it never calls unlanded work landed. Treat `open` as "not proven landed".
+// Flags:
+//   --fast              ancestor check only (skip 25s patch-id indexing)
+//   --landed-only       show only merged/landed/empty entries
+//   --post-merge-report fast report-only summary of landed linked worktrees
+//   --retire            retire clean, dependency-free, ancestor-merged worktrees
+//                       and delete their merged branch refs (never dirty/held)
+//   --keep-branch       with --retire, keep the merged branch ref
+//   --json              structured JSON output
+//   --window=N          patch-id commit window on trunk (default 2000)
+//   --repo=<dir>        target git repository (default cwd)
+//   --config-dir=<dir>  tlda config directory for binding dependency checks
+//   --env=<name>        scope binding checks to source-bindings.<name>.json
+//   --dev-worktree-dir=<dir>  preview state dir (default ~/.config/tlda/dev-worktree)
 import { execFile as execFileCb, spawn } from 'node:child_process'
+import os from 'node:os'
+import path from 'node:path'
 import { promisify } from 'node:util'
+import {
+  evaluateWorktreeRetirement,
+  formatPostMergeWorktreeReport,
+  inspectLandedWorktrees,
+  listGitWorktrees,
+  retireLandedWorktree,
+} from '../shared/worktree-retirement.mjs'
 
 const execFile = promisify(execFileCb)
 const MAX = 4 * 1024 * 1024
 
-async function git(args) {
-  const { stdout } = await execFile('git', args, { maxBuffer: 64 * 1024 * 1024 })
+function parseArgs(argv) {
+  const opts = {
+    trunk: process.env.TLDA_TRUNK || 'main',
+    window: '2000',
+    repoDir: process.cwd(),
+    fast: false,
+    landedOnly: false,
+    postMergeReport: false,
+    retire: false,
+    keepBranch: false,
+    json: false,
+    configDir: process.env.TLDA_CONFIG_DIR || path.join(os.homedir(), '.config', 'tlda'),
+    envs: [],
+    devWorktreeBaseDir: path.join(os.homedir(), '.config', 'tlda', 'dev-worktree'),
+    branches: [],
+  }
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--fast') { opts.fast = true; continue }
+    if (a === '--landed-only') { opts.landedOnly = true; continue }
+    if (a === '--post-merge-report') { opts.postMergeReport = true; opts.fast = true; continue }
+    if (a === '--retire') { opts.retire = true; continue }
+    if (a === '--keep-branch') { opts.keepBranch = true; continue }
+    if (a === '--json') { opts.json = true; continue }
+    if (a.startsWith('--window=')) { opts.window = a.slice('--window='.length); continue }
+    if (a.startsWith('--trunk=')) { opts.trunk = a.slice('--trunk='.length); continue }
+    if (a.startsWith('--repo=')) { opts.repoDir = a.slice('--repo='.length); continue }
+    if (a === '--repo') { opts.repoDir = argv[++i]; continue }
+    if (a.startsWith('--config-dir=')) { opts.configDir = a.slice('--config-dir='.length); continue }
+    if (a === '--config-dir') { opts.configDir = argv[++i]; continue }
+    if (a.startsWith('--env=')) { opts.envs.push(a.slice('--env='.length)); continue }
+    if (a === '--env') { opts.envs.push(argv[++i]); continue }
+    if (a.startsWith('--dev-worktree-dir=')) { opts.devWorktreeBaseDir = a.slice('--dev-worktree-dir='.length); continue }
+    if (a === '--dev-worktree-dir') { opts.devWorktreeBaseDir = argv[++i]; continue }
+    if (!a.startsWith('--')) opts.branches.push(a)
+  }
+  return opts
+}
+
+async function git(repoDir, args) {
+  const { stdout } = await execFile('git', ['-C', repoDir, ...args], { maxBuffer: 64 * 1024 * 1024 })
   return stdout
 }
 
-// `git log -p` into `git patch-id` in ONE pipe. Spawning a process per commit
-// is the obvious way and is ~15x slower, which is the difference between a
-// check that runs and a check nobody enables.
-function patchIdIndex(revRange, extra = []) {
+function patchIdIndex(repoDir, revRange, extra = []) {
   return new Promise((resolve, reject) => {
-    const log = spawn('git', ['log', '-p', '--no-color', '--no-textconv', ...extra, revRange], { stdio: ['ignore', 'pipe', 'ignore'] })
+    const log = spawn('git', ['-C', repoDir, 'log', '-p', '--no-color', '--no-textconv', ...extra, revRange], { stdio: ['ignore', 'pipe', 'ignore'] })
     const ids = spawn('git', ['patch-id', '--stable'], { stdio: [log.stdout, 'pipe', 'ignore'] })
     let out = ''
     let size = 0
@@ -83,9 +114,9 @@ function patchIdIndex(revRange, extra = []) {
   })
 }
 
-function netPatchId(base, tip) {
+function netPatchId(repoDir, base, tip) {
   return new Promise((resolve, reject) => {
-    const diff = spawn('git', ['diff', '--no-color', base, tip], { stdio: ['ignore', 'pipe', 'ignore'] })
+    const diff = spawn('git', ['-C', repoDir, 'diff', '--no-color', base, tip], { stdio: ['ignore', 'pipe', 'ignore'] })
     const ids = spawn('git', ['patch-id', '--stable'], { stdio: [diff.stdout, 'pipe', 'ignore'] })
     let out = ''
     ids.stdout.on('data', c => { out += c })
@@ -94,52 +125,181 @@ function netPatchId(base, tip) {
   })
 }
 
-const args = process.argv.slice(2)
-const trunk = process.env.TLDA_TRUNK || 'main'
-const windowArg = args.find(a => a.startsWith('--window='))
-const window = windowArg ? windowArg.split('=')[1] : '2000'
-const branches = args.filter(a => !a.startsWith('--'))
+const opts = parseArgs(process.argv.slice(2))
+const dependencyCheckOptions = {
+  configDir: opts.configDir,
+  envs: opts.envs.length ? opts.envs : null,
+}
 
-const targets = branches.length
-  ? branches
-  : (await git(['for-each-ref', '--format=%(refname:short)', 'refs/heads/']))
-      .split('\n').map(s => s.trim()).filter(b => b && b !== trunk)
+if (opts.postMergeReport) {
+  const items = await inspectLandedWorktrees(opts.repoDir, {
+    trunk: opts.trunk,
+    dependencyCheckOptions,
+    devWorktreeBaseDir: opts.devWorktreeBaseDir,
+  })
+  if (opts.json) {
+    console.log(JSON.stringify({ trunk: opts.trunk, landedWorktrees: items }, null, 2))
+  } else {
+    const text = formatPostMergeWorktreeReport(items, { trunk: opts.trunk })
+    if (text) process.stderr.write(`${text}\n`)
+  }
+  process.exit(0)
+}
 
-process.stderr.write(`indexing ${window} commits of ${trunk}…\n`)
-const index = await patchIdIndex(trunk, [`--max-count=${window}`])
-process.stderr.write(`indexed ${index.size} patch-ids\n`)
+const worktrees = await listGitWorktrees(opts.repoDir)
+const worktreeByBranch = new Map()
+const detachedWorktrees = []
+for (const wt of worktrees) {
+  if (wt.isPrimary || wt.bare) continue
+  if (wt.branch) worktreeByBranch.set(wt.branch, wt)
+  else detachedWorktrees.push(wt)
+}
+
+const targets = opts.branches.length
+  ? opts.branches
+  : (await git(opts.repoDir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/']))
+      .split('\n').map(s => s.trim()).filter(b => b && b !== opts.trunk)
+
+let index = null
+if (!opts.fast) {
+  if (!opts.json) process.stderr.write(`indexing ${opts.window} commits of ${opts.trunk}…\n`)
+  index = await patchIdIndex(opts.repoDir, opts.trunk, [`--max-count=${opts.window}`])
+  if (!opts.json) process.stderr.write(`indexed ${index.size} patch-ids\n`)
+}
 
 const rows = []
 for (const branch of targets) {
   let base
-  try { base = (await git(['merge-base', trunk, branch])).trim() } catch { rows.push({ branch, state: 'no-merge-base' }); continue }
-  const tip = (await git(['rev-parse', branch])).trim()
-  if (base === tip) { rows.push({ branch, state: 'empty' }); continue }
-
-  const ancestor = await execFile('git', ['merge-base', '--is-ancestor', branch, trunk]).then(() => true).catch(() => false)
-  if (ancestor) { rows.push({ branch, state: 'merged', how: 'ancestor' }); continue }
-
-  const net = await netPatchId(base, tip)
-  if (net && index.has(net)) {
-    rows.push({ branch, state: 'landed', how: 'squashed-or-single-pick', at: index.get(net).slice(0, 9) })
+  try {
+    base = (await git(opts.repoDir, ['merge-base', opts.trunk, branch])).trim()
+  } catch {
+    rows.push({ branch, branchRetained: true, state: 'no-merge-base', how: null, at: null, worktree: worktreeByBranch.get(branch) || null })
     continue
   }
-
-  const own = await patchIdIndex(`${base}..${branch}`)
-  const total = own.size
-  const found = [...own.keys()].filter(id => index.has(id))
-  if (total > 0 && found.length === total) {
-    rows.push({ branch, state: 'landed', how: 'cherry-picked', at: `${total} commit(s)` })
-  } else if (found.length > 0) {
-    rows.push({ branch, state: 'partial', how: `${found.length}/${total} commit(s) on ${trunk}` })
+  const tip = (await git(opts.repoDir, ['rev-parse', branch])).trim()
+  let row
+  if (base === tip) {
+    row = { branch, branchRetained: true, state: 'empty', how: 'at-trunk', at: null }
   } else {
-    rows.push({ branch, state: 'open', how: `${total} commit(s), none on ${trunk}` })
+    const ancestor = await execFile('git', ['-C', opts.repoDir, 'merge-base', '--is-ancestor', branch, opts.trunk]).then(() => true).catch(() => false)
+    if (ancestor) {
+      row = { branch, branchRetained: true, state: 'merged', how: 'ancestor', at: null }
+    } else if (opts.fast || !index) {
+      row = { branch, branchRetained: true, state: 'open', how: 'not-ancestor', at: null }
+    } else {
+      const net = await netPatchId(opts.repoDir, base, tip)
+      if (net && index.has(net)) {
+        row = { branch, branchRetained: true, state: 'landed', how: 'squashed-or-single-pick', at: index.get(net).slice(0, 9) }
+      } else {
+        const own = await patchIdIndex(opts.repoDir, `${base}..${branch}`)
+        const total = own.size
+        const found = [...own.keys()].filter(id => index.has(id))
+        if (total > 0 && found.length === total) {
+          row = { branch, branchRetained: true, state: 'landed', how: 'cherry-picked', at: `${total} commit(s)` }
+        } else if (found.length > 0) {
+          row = { branch, branchRetained: true, state: 'partial', how: `${found.length}/${total} commit(s) on ${opts.trunk}`, at: null }
+        } else {
+          row = { branch, branchRetained: true, state: 'open', how: `${total} commit(s), none on ${opts.trunk}`, at: null }
+        }
+      }
+    }
+  }
+  row.worktree = worktreeByBranch.get(branch) || null
+  rows.push(row)
+}
+
+// Include detached linked worktrees when scanning the full repo.
+if (opts.branches.length === 0) {
+  for (const wt of detachedWorktrees) {
+    const isAnc = wt.head
+      ? await execFile('git', ['-C', opts.repoDir, 'merge-base', '--is-ancestor', wt.head, opts.trunk]).then(() => true).catch(() => false)
+      : false
+    rows.push({
+      branch: null,
+      branchRetained: false,
+      state: isAnc ? 'merged' : 'open',
+      how: isAnc ? 'detached-ancestor' : 'detached-unmerged',
+      at: wt.head ? wt.head.slice(0, 9) : null,
+      worktree: wt,
+    })
   }
 }
 
-const order = { merged: 0, landed: 1, partial: 2, open: 3 }
-rows.sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9) || a.branch.localeCompare(b.branch))
-for (const r of rows) console.log(`${r.state.padEnd(8)} ${r.branch}${r.how ? `  (${r.how}${r.at ? ` ${r.at}` : ''})` : ''}`)
+const finalRows = []
+for (const row of rows) {
+  if (opts.landedOnly && !['merged', 'landed', 'empty'].includes(row.state)) continue
+  let checkout = {
+    checkoutStatus: 'absent',
+    path: null,
+    holdReason: null,
+    owner: null,
+    dirtyEntries: [],
+    dependencies: [],
+    unresolved: [],
+  }
+  let retirement = null
 
-const counts = rows.reduce((acc, r) => ({ ...acc, [r.state]: (acc[r.state] || 0) + 1 }), {})
-console.log(`\n${Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join('  ')}`)
+  if (row.worktree) {
+    checkout = await evaluateWorktreeRetirement(row.worktree, {
+      repoDir: opts.repoDir,
+      trunk: opts.trunk,
+      landedState: row.state,
+      dependencyCheckOptions,
+      devWorktreeBaseDir: opts.devWorktreeBaseDir,
+    })
+    if (opts.retire && checkout.checkoutStatus === 'retirable') {
+      retirement = await retireLandedWorktree(row.worktree, {
+        repoDir: opts.repoDir,
+        trunk: opts.trunk,
+        keepBranch: opts.keepBranch,
+        dependencyCheckOptions,
+        devWorktreeBaseDir: opts.devWorktreeBaseDir,
+      })
+      checkout.checkoutStatus = retirement.checkoutStatus
+      checkout.holdReason = retirement.holdReason
+      if (retirement.branchDeleted) row.branchRetained = false
+    }
+  } else if (opts.retire && !opts.keepBranch && row.branch && ['merged', 'empty'].includes(row.state)) {
+    const branchAnc = await execFile('git', ['-C', opts.repoDir, 'merge-base', '--is-ancestor', `refs/heads/${row.branch}`, opts.trunk]).then(() => true).catch(() => false)
+    if (branchAnc) {
+      await execFile('git', ['-C', opts.repoDir, 'branch', '-d', row.branch])
+      row.branchRetained = false
+      retirement = { ok: true, path: null, branch: row.branch, checkoutStatus: 'absent', worktreeRemoved: false, branchDeleted: true, branchRetained: false }
+    }
+  }
+
+  finalRows.push({
+    branch: row.branch,
+    branchRetained: row.branchRetained,
+    state: row.state,
+    how: row.how,
+    at: row.at,
+    checkoutPath: checkout.path,
+    checkoutStatus: checkout.checkoutStatus,
+    holdReason: checkout.holdReason,
+    owner: checkout.owner,
+    retirement,
+  })
+}
+
+const order = { merged: 0, empty: 1, landed: 2, partial: 3, open: 4 }
+finalRows.sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9) || String(a.branch || a.checkoutPath || '').localeCompare(String(b.branch || b.checkoutPath || '')))
+
+if (opts.json) {
+  console.log(JSON.stringify({ trunk: opts.trunk, rows: finalRows }, null, 2))
+  process.exit(0)
+}
+
+for (const r of finalRows) {
+  const refLabel = r.branch ? `${r.branch}${r.branchRetained ? '' : ' [branch deleted]'}` : '(detached)'
+  const howLabel = r.how ? ` (${r.how}${r.at ? ` ${r.at}` : ''})` : ''
+  const wtLabel = r.checkoutPath ? `  wt:${r.checkoutStatus} ${r.checkoutPath}` : `  wt:${r.checkoutStatus}`
+  const ownerLabel = r.owner ? ` [owner:${r.owner}]` : ''
+  const holdLabel = r.holdReason ? `  hold: ${r.holdReason}` : ''
+  console.log(`${r.state.padEnd(8)} ${refLabel}${howLabel}${wtLabel}${ownerLabel}${holdLabel}`)
+}
+
+const stateCounts = finalRows.reduce((acc, r) => ({ ...acc, [r.state]: (acc[r.state] || 0) + 1 }), {})
+const wtCounts = finalRows.reduce((acc, r) => ({ ...acc, [r.checkoutStatus]: (acc[r.checkoutStatus] || 0) + 1 }), {})
+console.log(`\nbranches: ${Object.entries(stateCounts).map(([k, v]) => `${k}: ${v}`).join('  ') || 'none'}`)
+console.log(`checkouts: ${Object.entries(wtCounts).map(([k, v]) => `${k}: ${v}`).join('  ') || 'none'}`)

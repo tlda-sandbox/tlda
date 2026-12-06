@@ -29,6 +29,14 @@ branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)"
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 [ -n "$REPO_ROOT" ] || exit 0
 
+# Report any linked feature worktrees whose tip just landed on main, citing
+# retained branch, on-disk status, and any local edits or live dependencies.
+# Strictly report-only: never blocks or deletes automatically.
+LANDED_REPORT="$REPO_ROOT/bin/branch-landed.mjs"
+if [ -f "$LANDED_REPORT" ]; then
+  node "$LANDED_REPORT" --post-merge-report --repo "$REPO_ROOT" || true
+fi
+
 # No TypeScript means a fresh or partial checkout, not a landing to vet.
 # Staying silent beats crying wolf about a tree that was never set up.
 [ -d "$REPO_ROOT/node_modules/typescript" ] || exit 0

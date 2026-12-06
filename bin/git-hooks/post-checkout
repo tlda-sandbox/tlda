@@ -24,13 +24,38 @@ here=$(pwd -P)
 want=$(cd "$HOME" 2>/dev/null && pwd -P)/worktrees
 
 # The primary working copy is not a worktree and is not subject to this.
-git rev-parse --git-dir 2>/dev/null | grep -q '/worktrees/' || exit 0
+git_dir=$(git rev-parse --path-format=absolute --git-dir 2>/dev/null) || exit 0
+case "$git_dir" in
+  */worktrees/*) ;;
+  *) exit 0 ;;
+esac
+
+branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+
+# Stamp lightweight owner and close-condition metadata inside this worktree's
+# own gitdir. Git deletes `<git_dir>` automatically on `git worktree remove`,
+# so there is no external registry to drift.
+if [ -d "$git_dir" ]; then
+  node -e '
+    const fs = require("node:fs")
+    const path = require("node:path")
+    const [gitDir, branch, wtPath] = process.argv.slice(1)
+    const meta = {
+      owner: process.env.FLEET_NAME || process.env.USER || "unknown",
+      fleetId: process.env.FLEET_ID || process.env.FLEET_LOCAL_ID || null,
+      branch: branch || null,
+      worktreePath: wtPath,
+      createdAt: new Date().toISOString(),
+      closeCondition: "retire after branch lands on main",
+    }
+    try { fs.writeFileSync(path.join(gitDir, "tlda-owner.json"), JSON.stringify(meta, null, 2) + "\n") } catch {}
+  ' "$git_dir" "$branch" "$here" 2>/dev/null || true
+fi
 
 case "$here" in
   "$want"/*) exit 0 ;;
 esac
 
-branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
 dest="$want/$(basename "$here")"
 
 cat >&2 <<EOF
