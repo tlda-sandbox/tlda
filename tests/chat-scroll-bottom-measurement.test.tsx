@@ -1,0 +1,424 @@
+/**
+ * Regression tests for AnchoredChatList bottom-scroll measurement and down-arrow
+ * (`onAtBottomChange`) synchronization:
+ *   1. Unfolding / acted growth at the bottom disengages follow AND reports
+ *      `onAtBottomChange(false)` so the down-arrow appears; scrolling down reaches
+ *      the true bottom.
+ *   2. Off-tail row growth (both commit-time item updates like streaming/activity
+ *      groups and async ResizeObserver growth) while within `tailEps` reports
+ *      `onAtBottomChange(false)` and extends the scroll sensor cleanly.
+ *   3. Bottom status row (`__status__`, ThinkingStatus) height growth updates
+ *      `tailTop()`, sensor extent, `onAtBottomChange(false)` when off-tail, and
+ *      stays pinned when following.
+ *   4. `scrollToTail()` and `isAtTail()` always measure live DOM flow geometry
+ *      and never stop short on a stale `lastRowBoxCacheRef`.
+ *   5. Viewport shrink (e.g. composer growing taller) while slightly off-tail
+ *      reports `onAtBottomChange(false)`.
+ */
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === 'xterm') return { url: 'data:text/javascript,export class Terminal {}', shortCircuit: true }
+    return nextResolve(specifier, context)
+  },
+  load(url, context, nextLoad) {
+    if (url.endsWith('.css')) return { format: 'module', shortCircuit: true, source: 'export default {}' }
+    return nextLoad(url, context)
+  },
+})
+
+const ROW_H = 100
+const INITIAL_STATUS_H = 24
+const ROWS = 30
+
+async function setupAnchoredHarness() {
+  const { JSDOM } = await import('jsdom')
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
+  Object.assign(dom.window, {
+    __TLDA_CONFIG__: {
+      name: 'testing',
+      database: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
+      store: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
+      licenseKey: '',
+    },
+  })
+
+  let viewportH = 600
+  let rowObserverCb: ResizeObserverCallback | null = null
+  let scrollerObserverCb: ResizeObserverCallback | null = null
+  const observedRows = new Set<Element>()
+
+  class ControlledResizeObserver {
+    cb: ResizeObserverCallback
+    constructor(cb: ResizeObserverCallback) { this.cb = cb }
+    observe(el: Element) {
+      if (el.hasAttribute('data-chat-item-key')) {
+        rowObserverCb = this.cb
+        observedRows.add(el)
+      } else if (el.classList?.contains('fleet-chat-log-anchored')) {
+        scrollerObserverCb = this.cb
+      }
+    }
+    unobserve(el: Element) { observedRows.delete(el) }
+    disconnect() { observedRows.clear() }
+  }
+
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    location: dom.window.location,
+    Event: dom.window.Event,
+    MouseEvent: dom.window.MouseEvent,
+    PointerEvent: dom.window.MouseEvent,
+    Blob: dom.window.Blob,
+    MutationObserver: dom.window.MutationObserver,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    ResizeObserver: ControlledResizeObserver,
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { userAgent: 'Mozilla/5.0 Chrome/125 Safari/537.36', maxTouchPoints: 0, sendBeacon: () => true },
+  })
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: dom.window.localStorage })
+  const realSetInterval = globalThis.setInterval
+  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
+    const timer = realSetInterval(...args)
+    if (typeof (timer as { unref?: () => void }).unref === 'function') (timer as { unref: () => void }).unref()
+    return timer
+  }) as typeof setInterval
+  const RealBroadcastChannel = globalThis.BroadcastChannel
+  if (RealBroadcastChannel) {
+    globalThis.BroadcastChannel = class extends RealBroadcastChannel {
+      constructor(name: string) {
+        super(name)
+        if (typeof (this as { unref?: () => void }).unref === 'function') (this as { unref: () => void }).unref()
+      }
+    }
+  }
+
+  const keys = [...Array.from({ length: ROWS }, (_, i) => `m${i}`), '__status__']
+  const html = new Map<string, string>(keys.map(k => [k, k === '__status__' ? '' : `msg ${k}`]))
+  const realHeights = new Map<string, number>(keys.map(k => [k, k === '__status__' ? INITIAL_STATUS_H : ROW_H]))
+  const buildItems = () => keys.map(key => (
+    key === '__status__'
+      ? { key, html: '', _status: true }
+      : { key, html: html.get(key)! }
+  ))
+
+  Object.defineProperty(dom.window.Element.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value(this: Element) {
+      const key = this.getAttribute?.('data-chat-item-key')
+      if (key) {
+        const h = realHeights.get(key) ?? 0
+        return { x: 0, y: 0, top: 0, left: 0, bottom: h, right: 400, width: 400, height: h, toJSON: () => ({}) }
+      }
+      if (this.classList?.contains('fleet-chat-log-anchored')) {
+        return { x: 0, y: 0, top: 0, left: 0, bottom: viewportH, right: 400, width: 400, height: viewportH, toJSON: () => ({}) }
+      }
+      return { x: 0, y: 0, top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0, toJSON: () => ({}) }
+    },
+  })
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get(this: HTMLElement) { return this.classList?.contains('fleet-chat-log-anchored') ? viewportH : 0 },
+  })
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'scrollHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      if (!this.classList?.contains('fleet-chat-log-anchored')) return 0
+      const sensor = this.querySelector<HTMLElement>('.fleet-chat-scroll-sensor')
+      return Number.parseFloat(sensor?.style.height || '0') || 0
+    },
+  })
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get(this: HTMLElement) { return realHeights.get(this.getAttribute?.('data-chat-item-key') ?? '') ?? 0 },
+  })
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetTop', {
+    configurable: true,
+    get(this: HTMLElement) {
+      const key = this.getAttribute?.('data-chat-item-key') ?? ''
+      const slice = this.closest('.fleet-chat-anchored-slice')
+      const topSpacer = slice?.querySelector<HTMLElement>('[data-anchor-spacer="top"]')
+      let top = Number.parseFloat(topSpacer?.style.height || '0') || 0
+      const rendered = Array.from(slice?.querySelectorAll<HTMLElement>('[data-chat-item-key]') ?? [])
+      for (const node of rendered) {
+        if (node === this) return top
+        const k = node.getAttribute('data-chat-item-key') ?? ''
+        top += realHeights.get(k) ?? 0
+      }
+      return top
+    },
+  })
+
+  const React = await import('react')
+  Object.assign(globalThis, { React })
+  const { act, createElement, createRef } = React
+  const { createRoot } = await import('react-dom/client')
+  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+
+  const atBottomEvents: boolean[] = []
+  let latestAtBottom = true
+  const tailModeEvents: boolean[] = []
+  let latestTailMode = true
+
+  const root = createRoot(document.getElementById('root')!)
+  const listRef = createRef<{ scrollToTail: () => void; isAtTail: () => boolean }>()
+  const ListComponent = AnchoredChatList as unknown as React.ComponentType<Record<string, unknown>>
+
+  const render = () => root.render(createElement(ListComponent, {
+    ref: listRef,
+    items: buildItems(),
+    resetKey: 'bottom-measurement',
+    onAtBottomChange: (atBottom: boolean) => {
+      latestAtBottom = atBottom
+      atBottomEvents.push(atBottom)
+    },
+    onTailModeChange: (following: boolean) => {
+      latestTailMode = following
+      tailModeEvents.push(following)
+    },
+    renderItem: (item: { key: string, html: string, _status?: boolean }) => (
+      item._status
+        ? createElement('div', { className: 'thinking-status-stub' }, 'status')
+        : createElement('div', null, createElement('button', { type: 'button', className: 'fold-toggle' }, item.html))
+    ),
+    onStartReached: () => false,
+  }))
+
+  await act(async () => render())
+  await act(async () => { listRef.current!.scrollToTail() })
+
+  const scroller = document.querySelector('.fleet-chat-log-anchored') as HTMLElement
+  const sensor = document.querySelector('.fleet-chat-scroll-sensor') as HTMLElement
+  const slice = document.querySelector('.fleet-chat-anchored-slice') as HTMLElement
+
+  const getSliceTranslateY = () => {
+    const match = /translateY\((-?\d+(?:\.\d+)?)px\)/.exec(slice.style.transform || '')
+    return match ? Number.parseFloat(match[1]) : Number.NaN
+  }
+
+  const getSensorHeight = () => Number.parseFloat(sensor.style.height || '0') || 0
+
+  const fireRowResize = async (key: string, nextHeight: number) => {
+    realHeights.set(key, nextHeight)
+    const rowEl = document.querySelector(`[data-chat-item-key="${key}"]`) as HTMLElement
+    assert.ok(rowObserverCb && rowEl, `row ${key} should be mounted and observed`)
+    await act(async () => {
+      rowObserverCb!([{ target: rowEl, borderBoxSize: [{ blockSize: nextHeight, inlineSize: 400 }] } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+    })
+  }
+
+  const fireViewportResize = async (nextHeight: number) => {
+    viewportH = nextHeight
+    assert.ok(scrollerObserverCb, 'scroller ResizeObserver should be registered')
+    await act(async () => {
+      scrollerObserverCb!([{
+        target: scroller,
+        contentBoxSize: [{ blockSize: nextHeight, inlineSize: 400 }],
+        borderBoxSize: [{ blockSize: nextHeight, inlineSize: 400 }],
+        contentRect: { height: nextHeight, width: 400 },
+      } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+    })
+  }
+
+  const scrollByDelta = async (delta: number) => {
+    await act(async () => {
+      scroller.scrollTop = scroller.scrollTop + delta
+      scroller.dispatchEvent(new dom.window.Event('scroll'))
+    })
+  }
+
+  const cleanup = async () => {
+    await act(async () => { root.unmount() })
+    dom.window.close()
+  }
+
+  return {
+    dom,
+    act,
+    keys,
+    html,
+    realHeights,
+    listRef,
+    scroller,
+    sensor,
+    slice,
+    render,
+    fireRowResize,
+    fireViewportResize,
+    scrollByDelta,
+    getSliceTranslateY,
+    getSensorHeight,
+    getLatestAtBottom: () => latestAtBottom,
+    getLatestTailMode: () => latestTailMode,
+    atBottomEvents,
+    tailModeEvents,
+    cleanup,
+  }
+}
+
+test('unfolding a card at the bottom fires onAtBottomChange(false) and extends sensor so scrolling reaches the true bottom', async () => {
+  const h = await setupAnchoredHarness()
+  try {
+    assert.equal(h.listRef.current!.isAtTail(), true)
+    assert.equal(h.getLatestAtBottom(), true)
+    const sensorBefore = h.getSensorHeight()
+
+    // User clicks an ordinary fold control inside the bottom message row.
+    const row29 = document.querySelector('[data-chat-item-key="m29"] .fold-toggle') as HTMLElement
+    assert.ok(row29)
+    await h.act(async () => {
+      row29.dispatchEvent(new h.dom.window.MouseEvent('pointerdown', { bubbles: true }))
+    })
+
+    // The card unfolds by +320px (100 -> 420) via ResizeObserver.
+    await h.fireRowResize('m29', 420)
+
+    assert.equal(h.getLatestTailMode(), false, 'acted growth past panel disengages tail follow')
+    assert.equal(h.listRef.current!.isAtTail(), false, 'reader is now off the bottom after unfolding')
+    assert.equal(h.getLatestAtBottom(), false, 'onAtBottomChange(false) must fire so the down-arrow appears')
+    assert.equal(h.getSensorHeight(), sensorBefore + 320, 'sensor extent grows by the full unfold height')
+
+    // Scrolling down by the unfolded amount reaches the true bottom and hides the down-arrow.
+    await h.scrollByDelta(320)
+    assert.equal(h.listRef.current!.isAtTail(), true, 'scrolling down reaches the true bottom')
+    assert.equal(h.getLatestAtBottom(), true, 'onAtBottomChange(true) fires upon returning to bottom')
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('off-tail row growth (commit-time update and ResizeObserver) while within tailEps fires onAtBottomChange(false) and extends sensor', async () => {
+  const h = await setupAnchoredHarness()
+  try {
+    // Scroll up 20px: past departEps (1px) so follow turns off after settle,
+    // but still inside tailEps (40px) so atBottom starts as true.
+    await h.scrollByDelta(-20)
+    await new Promise(resolve => setTimeout(resolve, 320))
+    assert.equal(h.getLatestTailMode(), false, 'departure settled after 250ms')
+    assert.equal(h.getLatestAtBottom(), true, '20px up is still within 40px tailEps')
+
+    // 1. Commit-time growth on an existing row key (streaming/activity group appending lines).
+    const sensorBeforeCommit = h.getSensorHeight()
+    h.html.set('m29', 'msg m29 with 300px more activity output')
+    h.realHeights.set('m29', 400)
+    await h.act(async () => h.render())
+
+    assert.equal(h.listRef.current!.isAtTail(), false, 'row growth pushed tail 320px below reader')
+    assert.equal(h.getLatestAtBottom(), false, 'commit-time off-tail growth must fire onAtBottomChange(false)')
+    assert.equal(h.getSensorHeight(), sensorBeforeCommit + 300, 'sensor extends by commit-time growth')
+
+    // Scroll back to 20px above the new bottom (still off-tail? wait: downward scroll into tailEps re-engages follow).
+    // Scroll to bottom, then up 20px again to test the ResizeObserver off-tail path.
+    await h.scrollByDelta(320)
+    assert.equal(h.getLatestAtBottom(), true)
+    await h.scrollByDelta(-20)
+    await new Promise(resolve => setTimeout(resolve, 320))
+    assert.equal(h.getLatestTailMode(), false)
+    assert.equal(h.getLatestAtBottom(), true)
+
+    // 2. Async ResizeObserver growth on an existing row while off-tail.
+    const sensorBeforeRo = h.getSensorHeight()
+    await h.fireRowResize('m28', 360)
+
+    assert.equal(h.listRef.current!.isAtTail(), false)
+    assert.equal(h.getLatestAtBottom(), false, 'ResizeObserver off-tail growth must fire onAtBottomChange(false)')
+    assert.equal(h.getSensorHeight(), sensorBeforeRo + 260, 'sensor extends by ResizeObserver growth')
+
+    await h.scrollByDelta(280)
+    assert.equal(h.listRef.current!.isAtTail(), true)
+    assert.equal(h.getLatestAtBottom(), true)
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('bottom ThinkingStatus (__status__) row growth updates tailTop, sensor extent, onAtBottomChange, and scrollToTail', async () => {
+  const h = await setupAnchoredHarness()
+  try {
+    const translateBefore = h.getSliceTranslateY()
+    // 1. While following, __status__ grows from 24px to 120px (+96px).
+    await h.fireRowResize('__status__', 120)
+    assert.equal(h.listRef.current!.isAtTail(), true, 'still pinned to bottom when __status__ grows while following')
+    assert.equal(h.getLatestAtBottom(), true)
+    assert.equal(h.getSliceTranslateY(), translateBefore - 96, 'slice shifts up by +96px to keep __status__ bottom on panel bottom')
+
+    // 2. Scroll up 20px and let departure settle (atBottom still true inside 40px tailEps).
+    await h.scrollByDelta(-20)
+    await new Promise(resolve => setTimeout(resolve, 320))
+    assert.equal(h.getLatestTailMode(), false)
+    assert.equal(h.getLatestAtBottom(), true)
+
+    // __status__ grows again (+140px, e.g. suggestion chips appearing).
+    const sensorBefore = h.getSensorHeight()
+    await h.fireRowResize('__status__', 260)
+    assert.equal(h.listRef.current!.isAtTail(), false, '__status__ growth moved tail 160px below reader')
+    assert.equal(h.getLatestAtBottom(), false, '__status__ growth while off-tail fires onAtBottomChange(false)')
+    assert.equal(h.getSensorHeight(), sensorBefore + 140, 'sensor extends by __status__ growth')
+
+    // scrollToTail lands on the exact new bottom.
+    await h.act(async () => { h.listRef.current!.scrollToTail() })
+    assert.equal(h.listRef.current!.isAtTail(), true)
+    assert.equal(h.getLatestAtBottom(), true)
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('scrollToTail() and isAtTail() bypass stale lastRowBoxCacheRef when DOM grows before ResizeObserver fires', async () => {
+  const h = await setupAnchoredHarness()
+  try {
+    // Warm the last-row box cache via an unchanged re-render.
+    await h.act(async () => h.render())
+    assert.equal(h.listRef.current!.isAtTail(), true)
+    const translateBefore = h.getSliceTranslateY()
+
+    // Mutate DOM row heights directly WITHOUT firing ResizeObserver yet
+    // (simulates ChatMessageRow useEffect fold restore or ThinkingStatus render
+    // happening before goToTail's rAF step runs).
+    h.realHeights.set('m29', 480) // +380px
+    h.realHeights.set('__status__', 110) // +86px
+
+    // isAtTail() must read live DOM and report false, not hit the stale cache.
+    assert.equal(h.listRef.current!.isAtTail(), false, 'isAtTail() must not trust stale lastRowBoxCacheRef')
+
+    // scrollToTail() must jump all the way to the true live bottom (+466px).
+    await h.act(async () => { h.listRef.current!.scrollToTail() })
+    assert.equal(h.listRef.current!.isAtTail(), true, 'scrollToTail() lands on true live bottom')
+    assert.equal(h.getLatestAtBottom(), true)
+    assert.equal(
+      h.getSliceTranslateY(),
+      translateBefore - 466,
+      'slice transform reflects live +466px DOM growth rather than stopping short on stale cache',
+    )
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('viewport shrink while slightly off-tail fires onAtBottomChange(false)', async () => {
+  const h = await setupAnchoredHarness()
+  try {
+    // Scroll up 20px and settle departure (still within 40px tailEps, so atBottom is true).
+    await h.scrollByDelta(-20)
+    await new Promise(resolve => setTimeout(resolve, 320))
+    assert.equal(h.getLatestTailMode(), false)
+    assert.equal(h.getLatestAtBottom(), true)
+
+    // Composer grows taller by 100px -> chat viewport shrinks from 600px to 500px.
+    // Tail is now 120px below modelTop (> 40px tailEps).
+    await h.fireViewportResize(500)
+    assert.equal(h.listRef.current!.isAtTail(), false, 'shrinking viewport pushed tail past reader')
+    assert.equal(h.getLatestAtBottom(), false, 'viewport shrink must fire onAtBottomChange(false)')
+  } finally {
+    await h.cleanup()
+  }
+})
