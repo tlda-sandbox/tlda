@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,9 +12,13 @@ let pending = Promise.resolve()
 export const isHomeworkMaster = root => /^homework\/[^/]+\.qmd$/i.test(root) && !/\.(?:handout|solutions)\.qmd$/i.test(root)
 export const classroomDeliveryCache = publicationDir => `${publicationDir}.delivery-cache/handouts`
 
-export function classroomDeliveryPath({ cacheRoot, project, root, sourceRevision }) {
+export function classroomDeliveryPath({ cacheRoot, project, root, sourceRevision, referencedSources = [] }) {
   if (!cacheRoot || !/^[a-z0-9][a-z0-9._:-]*$/i.test(project || '') || !isHomeworkMaster(root || '') || !/^[a-f0-9]{40}$/.test(sourceRevision || '')) throw new Error('Classroom delivery requires a cache, homework root and exact recorded source revision')
-  return join(cacheRoot, encodeURIComponent(project), encodeURIComponent(root), sourceRevision)
+  const key = referencedSources.length
+    ? sourceRevision + '-' + createHash('sha256').update(JSON.stringify(referencedSources.map(({ project, path, sourceRevision }) =>
+      [project, path, sourceRevision]).sort())).digest('hex')
+    : sourceRevision
+  return join(cacheRoot, encodeURIComponent(project), encodeURIComponent(root), key)
 }
 
 export async function readClassroomDelivery(request) {
@@ -27,13 +32,19 @@ export async function readClassroomDelivery(request) {
   return { ...receipt, output: join(directory, 'output') }
 }
 
-/** Preview starts this and carries its previous checked page; an explicit post awaits it. */
-export function startClassroomDelivery(request, log = console.log) {
-  const key = classroomDeliveryPath(request)
-  if (running.has(key)) return running.get(key)
-  // A cold course must not start a Node process for every homework just to
-  // wait at the host lock. Start one child here; the lock also serializes peers.
-  const result = pending.then(() => new Promise((resolve, reject) => {
+async function runClassroomDelivery(request, readReferencedSource, log) {
+  const referencedSources = request.referencedSources || []
+  let bookMetadata = []
+  if (referencedSources.length) {
+    const { bookRenderMetadata } = await import('./book-render-metadata.mjs')
+    bookMetadata = await Promise.all(referencedSources.map(async (reference) => {
+      const source = await readReferencedSource(reference)
+      const { project, path, sourceRevision } = reference
+      if (source == null) throw new Error(`Classroom ${request.project}: ${project}/${path} unavailable at recorded revision ${sourceRevision}`)
+      return { ...reference, ...bookRenderMetadata(source.toString('utf8'), `${project}/${path} at ${sourceRevision}`) }
+    }))
+  }
+  return new Promise((resolve, reject) => {
     // The utility clamp is the same scheduling class used by ordinary utility
     // builds. Apply it before Node or any Quarto/R descendant starts work.
     const command = process.platform === 'darwin' ? '/usr/sbin/taskpolicy' : 'nice'
@@ -52,8 +63,17 @@ export function startClassroomDelivery(request, log = console.log) {
       } catch (error) { reject(error) }
     })
     child.stdin.on('error', reject)
-    child.stdin.end(JSON.stringify(request))
-  })).finally(() => running.delete(key))
+    child.stdin.end(JSON.stringify({ ...request, bookMetadata }))
+  })
+}
+
+/** Preview starts this and carries its previous checked page; an explicit post awaits it. */
+export function startClassroomDelivery({ readReferencedSource, ...request }, log = console.log) {
+  const key = classroomDeliveryPath(request)
+  if (running.has(key)) return running.get(key)
+  // A cold course must not start a Node process for every homework just to
+  // wait at the host lock. Start one child here; the lock also serializes peers.
+  const result = pending.then(() => runClassroomDelivery(request, readReferencedSource, log)).finally(() => running.delete(key))
   // The caller receives each failure; it must not poison later items' work.
   pending = result.catch(() => {})
   running.set(key, result)

@@ -12,13 +12,14 @@ import { materializeBuildInstance } from './build-instance.mjs'
 import { cacheFromInstanceAsync } from './build-executor-cache.mjs'
 import { generateSharedCode, stageRootOutput, withProjectPreRenderDisabled } from './build-quarto-project.mjs'
 import { compileQuartoRoot } from './build-quarto-root.mjs'
+import { withBookRenderMetadata } from './book-render-metadata.mjs'
 import { assertCleanHandoutArchive, assertCleanStudentPage, stripStudentArtifacts } from './student-companions.mjs'
 import { classroomDeliveryPath, isHomeworkMaster, readClassroomDelivery } from './classroom-delivery.mjs'
 
 const exec = promisify(execFile)
 
 export async function deriveClassroomDelivery(request, { signal } = {}) {
-  const { cacheRoot, project, sourceRevision, root, gitDir, buildId } = request
+  const { cacheRoot, project, sourceRevision, root, gitDir, buildId, bookMetadata = [] } = request
   const target = classroomDeliveryPath(request)
   if (!isHomeworkMaster(root) || !gitDir || !buildId) throw new Error('Classroom delivery needs the recorded homework master and its Git repository')
   await mkdir(cacheRoot, { recursive: true })
@@ -69,7 +70,8 @@ export async function deriveClassroomDelivery(request, { signal } = {}) {
     await timed('generatorMs', () => exec('python3', ['bin/build-handouts.py', '--only', stem], { cwd: instance.source, maxBuffer: 32 * 1024 * 1024 }))
     const handoutRoot = root.replace(/\.qmd$/i, '.handout.qmd')
     const rendered = await timed('renderMs', () => withProjectPreRenderDisabled(instance.source,
-      () => compileQuartoRoot({ projectDir: instance.source, root: handoutRoot, name: project }), handoutRoot, root))
+      () => withBookRenderMetadata(instance.source, [root, handoutRoot], bookMetadata,
+        () => compileQuartoRoot({ projectDir: instance.source, root: handoutRoot, name: project })), handoutRoot, root))
     const archivePath = join(dirname(root), 'handouts', `${stem}-handout.zip`)
     const archive = join(instance.source, archivePath)
     await timed('stripAndCheckMs', async () => {
@@ -99,7 +101,7 @@ export async function deriveClassroomDelivery(request, { signal } = {}) {
     // Exactly two completed revisions and one warm compiler state per item.
     const revisions = []
     for (const entry of await readdir(itemDir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !/^[a-f0-9]{40}$/.test(entry.name)) continue
+      if (!entry.isDirectory() || !/^[a-f0-9]{40}(?:-[a-f0-9]{64})?$/.test(entry.name)) continue
       const receipt = JSON.parse(await readFile(join(itemDir, entry.name, 'checked.json'), 'utf8'))
       revisions.push({ name: entry.name, at: receipt.checkedAt })
     }

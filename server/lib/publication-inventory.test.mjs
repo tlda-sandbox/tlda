@@ -119,15 +119,16 @@ test('a solutions entry with no student page in the build is refused by name', (
 test('classroom inventory returns the master snapshot tuple without requiring or exposing student or solutions bytes', () => {
   const output = mkdtempSync(join(tmpdir(), 'rendered-inventory-'))
   const sourceRevision = 'b'.repeat(40)
+  const referencedSources = [{ project: 'chapter-intro', path: 'chapters/intro.qmd', sourceRevision: 'a'.repeat(40) }]
   const page = { file: 'homework/hw-solutions.html', variant: 'solutions',
-    source: { file: 'homework/hw.qmd' }, build: { sourceRevision, buildId: 'retained-1' } }
+    source: { file: 'homework/hw.qmd' }, build: { sourceRevision, buildId: 'retained-1', referencedSources } }
   try {
     mkdirSync(join(output, 'homework'))
     writeFileSync(join(output, page.file), '<div class="callout-solution">answer</div>')
     writeFileSync(join(output, 'page-info.json'), JSON.stringify([page]))
     assert.throws(() => inventoryRenderedDocuments(output), /student page .* is not in this build/)
     assert.deepEqual(inventoryRenderedDocuments(output, { deriveHomework: true }), {
-      files: [], missing: [], homeworkInputs: [{ root: page.source.file, sourceRevision, buildId: 'retained-1' }],
+      files: [], missing: [], homeworkInputs: [{ root: page.source.file, sourceRevision, buildId: 'retained-1', referencedSources }],
     })
     writeFileSync(join(output, 'chapter.html'), '<p>Another item</p>')
     writeFileSync(join(output, 'page-info.json'), JSON.stringify([page, { file: 'chapter.html' }]))

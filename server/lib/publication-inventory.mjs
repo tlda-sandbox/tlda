@@ -30,9 +30,9 @@ export function inventoryRenderedDocuments(output, { deriveHomework = false } = 
   const pages = JSON.parse(readFileSync(join(output, 'page-info.json'), 'utf8'))
   const homework = deriveHomework ? pages.filter(page => isHomeworkMaster(page.source?.file || '') && isSolutionPage({ file: page.file, page })) : []
   const homeworkInputs = homework.map(page => {
-    const { sourceRevision, buildId } = page.build || {}
+    const { sourceRevision, buildId, referencedSources } = page.build || {}
     if (!/^[a-f0-9]{40}$/.test(sourceRevision || '') || !buildId) throw new Error(`${page.file}: the retained homework master has no exact build provenance`)
-    return { root: page.source.file, sourceRevision, buildId }
+    return { root: page.source.file, sourceRevision, buildId, ...(referencedSources?.length ? { referencedSources } : {}) }
   })
   // A classroom caller derives student outputs from these exact recorded
   // inputs. Master HTML is never included in the publication file inventory.

@@ -243,8 +243,18 @@ export async function runServedPublish(argv) {
       const binding = bindings.find(row => row.documentRoots.some(value => (typeof value === 'string' ? value : value?.path) === root))
       const sourceDir = localMountedPath(binding.sourceDir)
       const gitDir = localMountedPath(bookGit(sourceDir, ['rev-parse', '--absolute-git-dir']).trim())
+      const recordedBuild = record.pageInfo?.find(page => page.source?.file === root &&
+        page.build?.sourceRevision === master.sourceRevision && page.build?.buildId === master.buildId)?.build
       const request = { cacheRoot: guarded ? join(reviewRoot, 'delivery') : classroomDeliveryCache(destination), project, root, gitDir,
-        sourceRevision: master.sourceRevision, buildId: master.buildId }
+        sourceRevision: master.sourceRevision, buildId: master.buildId,
+        referencedSources: master.referencedSources ?? recordedBuild?.referencedSources,
+        readReferencedSource: async ({ project: sibling, path, sourceRevision }) => {
+          const response = await fetch(`${base}/api/projects/${encodeURIComponent(sibling)}/source/${encodeURIComponent(path)}?revision=${encodeURIComponent(sourceRevision)}`, { headers })
+          if (!response.ok || response.headers.get('X-TLDA-Source-Revision') !== sourceRevision) {
+            throw new Error(`Classroom ${project}: project source API returned HTTP ${response.status} at revision ${response.headers.get('X-TLDA-Source-Revision') ?? 'unreported'} for ${sibling}/${path}; expected ${sourceRevision}`)
+          }
+          return response.text()
+        } }
       let checked = await readClassroomDelivery(request)
       if (!checked) {
         const started = performance.now()

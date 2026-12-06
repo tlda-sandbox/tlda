@@ -38,6 +38,7 @@ import { assertNoSolutionLeak, isHomeworkHandoutPage } from '../../shared/soluti
 import { copyTree } from './clone-tree.mjs'
 import { readAcceptedCourseSources } from './course-preview-sources.mjs'
 import { classroomDeliveryCache, isHomeworkMaster, readClassroomDelivery, startClassroomDelivery } from './classroom-delivery.mjs'
+import { createSourceGitStore } from './source-git-store.mjs'
 
 export const PREVIEW_PUBLIC_BASE_URL = 'https://imac.cormorant-matrix.ts.net:10000'
 
@@ -136,7 +137,11 @@ export async function preparePreviewIntegration({ courseDir, projectsDir, storeR
       if (deliveryCache && isHomeworkMaster(item.root)) {
         const request = { cacheRoot: deliveryCache, project: item.project, root: item.root,
           sourceRevision: entry.provenance.sourceRevision, buildId: entry.buildId,
-          gitDir: join(projectsDir, item.project, '.source-lifecycle', 'git') }
+          referencedSources: entry.provenance.referencedSources,
+          gitDir: join(projectsDir, item.project, '.source-lifecycle', 'git'),
+          readReferencedSource: ({ project, path, sourceRevision }) =>
+            createSourceGitStore({ gitDir: join(projectsDir, project, '.source-lifecycle', 'git') })
+              .readRevisionFile(sourceRevision, path) }
         let checked
         try { checked = await readClassroomDelivery(request) }
         catch (error) {
