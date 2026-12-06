@@ -460,7 +460,11 @@ export function createRemoteTransport({
   readProject,
   publishedHead,
   expectedRevision,
-  connect = url => new WebSocket(url, { headers: { authorization: `Bearer ${token}` } }),
+  fallbackOnUnavailable = false,
+  connect = url => new WebSocket(url, {
+    headers: { authorization: `Bearer ${token}` },
+    ...(fallbackOnUnavailable ? { handshakeTimeout: 1500 } : {}),
+  }),
   fetchImpl = fetch,
   logError = console.error,
   cancelTimeoutMs = 30_000,
@@ -601,6 +605,10 @@ export function createRemoteTransport({
         onError?.(new Error(message))
         finish(1, null, message)
       }
+      const lost = message => finish(1, null, message, {
+        executorLost: true,
+        ...(fallbackOnUnavailable ? { retryOnDefaultExecutor: true } : {}),
+      })
 
       /**
        * Replace every path the executor named with one the server chose.
@@ -696,14 +704,29 @@ export function createRemoteTransport({
         //
         // Pre-connect scope only: `localizePaths` below runs mid-build with the
         // worker waiting on an RPC deadline, and retrying there holds a slot.
-        const executor = await checkExecutorHealthWithRetry({
-          url: `${httpUrl}/health`,
-          fetchImpl, expectedRevision,
-          budgetMs: healthRetryBudgetMs, baseDelayMs: healthRetryBaseDelayMs, sleepImpl,
-        })
-        if (!colocated && !executor?.rsync?.port) {
-          throw new Error(`remote build for ${job.name} needs the executor rsync endpoint, and the executor reports none`)
+        let executor
+        try {
+          executor = await checkExecutorHealthWithRetry({
+            url: `${httpUrl}/health`,
+            fetchImpl: fallbackOnUnavailable
+              ? url => fetchImpl(url, { signal: AbortSignal.timeout(1500) })
+              : fetchImpl,
+            expectedRevision,
+            budgetMs: fallbackOnUnavailable ? 0 : healthRetryBudgetMs,
+            baseDelayMs: healthRetryBaseDelayMs, sleepImpl,
+          })
+          if (!colocated && !executor?.rsync?.port) {
+            throw new Error(`remote build for ${job.name} needs the executor rsync endpoint, and the executor reports none`)
+          }
+          if (fallbackOnUnavailable && executor.protocol !== EXECUTOR_PROTOCOL_VERSION) {
+            throw new Error(`executor protocol ${executor.protocol} does not match ${EXECUTOR_PROTOCOL_VERSION}`)
+          }
+        } catch (error) {
+          if (!fallbackOnUnavailable) throw error
+          lost(`book executor at ${executorUrl} unavailable for ${job.name}: ${error.message}`)
+          return
         }
+        if (finished) return
         rsyncEndpoint = executor?.rsync || null
 
         mkdirSync(stagingRoot, { recursive: true })
@@ -715,12 +738,22 @@ export function createRemoteTransport({
           stagePath = join(stagingRoot, `${COLOCATED_STAGE_PREFIX}${randomUUID()}`)
         }
 
-        socket = connect(socketUrl)
-        socket.on('error', error => fail(`remote build executor at ${executorUrl} failed for ${job.name}: ${error.message}`))
+        try {
+          socket = connect(socketUrl)
+        } catch (error) {
+          if (!fallbackOnUnavailable) throw error
+          lost(`remote build executor at ${executorUrl} failed for ${job.name}: ${error.message}`)
+          return
+        }
+        socket.on('error', error => {
+          const message = `remote build executor at ${executorUrl} failed for ${job.name}: ${error.message}`
+          if (fallbackOnUnavailable) lost(message)
+          else fail(message)
+        })
         // Before the worker's own exit message, a close means the executor went
         // away mid-build -- in practice a deploy stopping it -- not that the
         // build failed. The queue runs such a build again.
-        socket.on('close', () => finish(1, null, `remote build executor closed the connection for ${job.name} before the build finished`, { executorLost: true }))
+        socket.on('close', () => lost(`remote build executor closed the connection for ${job.name} before the build finished`))
         socket.on('open', () => send({
           t: 'job',
           version: EXECUTOR_PROTOCOL_VERSION,

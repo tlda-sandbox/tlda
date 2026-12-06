@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { reasonWithStack } from './child-output.mjs'
 import { boundPreviewIntegrationOptions, refreshPreviewFromIntegration } from './preview-integration.mjs'
+import { isActivePrimaryBookProject } from './book-collections.mjs'
 import { broadcastSignal, putShape, updateShape, emitGlobalEvent, getOrCreateRoom } from './sync-rooms.mjs'
 import { parse as parseYaml } from 'yaml'
 import { updateProject, getProjectsDir, listProjects, sourceLifecycleStore, projectDir, deleteProject, readProject, STALE_LATEX_LOG_ERROR_PREFIX } from './project-store.mjs'
@@ -1715,13 +1716,13 @@ export function createDispatcherWithOptions(transport, options = {}) {
   // line stream; queue and ToC consumers refresh on state changes here.
   // Signal failures propagate so the build cannot report a
   // queue state it failed to publish.
-  const relayBuildQueueToRoom = (project, event) => {
+  const relayBuildQueueToRoom = (project, event, selectedExecutor) => {
     const pending = queue.inspect().pending
       .filter(row => row.name === project)
       .map(row => ({ revision: row.sourceRevision, acceptSeq: row.acceptSeq }))
     sinks.broadcastSignal(`doc-${project}`, 'signal:build-queue', {
       ...(event && typeof event === 'object' ? event : {}),
-      executor: executorInfo,
+      executor: selectedExecutor || executorInfo,
       pendingJobs: pending.slice(0, 5),
       pendingCount: pending.length,
       timestamp: Date.now(),
@@ -1854,7 +1855,7 @@ export function createDispatcherWithOptions(transport, options = {}) {
           console.log(`[build:${name}] queue ${event?.stage || 'event'}`
             + (event?.reason ? ` (${event.reason})` : '')
             + (event?.disposition ? ` ${event.disposition}` : ''))
-          relayBuildQueueToRoom(name, event)
+          relayBuildQueueToRoom(name, event, job.executorInfo)
         }
         return null
       }
@@ -2113,7 +2114,7 @@ export async function notifyBuildViewingChanged() {
  * first thing a reader needs when a build behaves unexpectedly, and it is
  * otherwise invisible in every log the build itself writes.
  */
-export function buildTransportFor(config, makeRemote = createRemoteTransport) {
+function defaultBuildTransport(config, makeRemote) {
   const executor = config.buildExecutor
   if (!executor?.url) return ForkTransport
   console.log(`[build] builds for this deployment run on ${executor.url}, not on this machine`)
@@ -2156,6 +2157,54 @@ export function buildTransportFor(config, makeRemote = createRemoteTransport) {
     publishedHead: async name => (await (await sourceLifecycleStore(name)).gitRepository()).head(name),
     expectedRevision,
   })
+}
+
+export function buildTransportFor(config, makeRemote = createRemoteTransport, isBookProject = isActivePrimaryBookProject) {
+  const fallback = defaultBuildTransport(config, makeRemote)
+  const book = config.primaryBookBuildExecutor
+  if (!book) return fallback
+
+  const token = process.env.TLDA_PRIMARY_BOOK_EXECUTOR_TOKEN
+  const gitToken = process.env.TLDA_PRIMARY_BOOK_EXECUTOR_GIT_TOKEN
+  const buildInfo = readBuildInfo(join(dirname(fileURLToPath(import.meta.url)), '..', 'build-info.json'))
+  if (!token || !gitToken || !buildInfo.ok) {
+    console.warn('[build] primary book executor needs both dedicated tokens and server build info; using the default executor')
+    return fallback
+  }
+  const remote = makeRemote({
+    executorUrl: book.url,
+    token,
+    git: { url: book.git.url, daemonId: 'primary-book-executor', token: gitToken },
+    stagingRoot: join(getProjectsDir(), '.primary-book-build-instances'),
+    fallbackOnUnavailable: true,
+    readProject,
+    publishedHead: async name => (await (await sourceLifecycleStore(name)).gitRepository()).head(name),
+    expectedRevision: buildInfo.buildInfo.gitSha,
+  })
+  return routePrimaryBookBuilds({ fallback, remote, book, primaryBook: config.primaryBook, isBookProject,
+    revision: buildInfo.buildInfo.gitSha })
+}
+
+export function routePrimaryBookBuilds({ fallback, remote, book, primaryBook, isBookProject, revision }) {
+  return {
+    async start(job, handlers) {
+      if (!job.retryOnDefaultExecutor) {
+        let offload = false
+        try {
+          offload = await isBookProject(job.name, primaryBook)
+        } catch (error) {
+          console.warn(`[build] ${job.name}: could not resolve primary book membership: ${error.message}`)
+          return fallback.start(job, handlers)
+        }
+        if (offload) {
+          console.log(`[build] ${job.name}: using primary book executor at ${book.url}`)
+          handlers.onExecutorSelected?.({ label: 'primary book executor', revision })
+          return remote.start(job, handlers)
+        }
+      }
+      return fallback.start(job, handlers)
+    },
+  }
 }
 
 export function initBuildDispatcher() {

@@ -91,7 +91,7 @@ export function createBuildQueue({
   const running = new Map()
   // Submissions already run again once after losing their executor, so an
   // executor that keeps dying fails the build instead of looping.
-  const requeuedAfterExecutorLoss = new Set()
+  const requeuedAfterExecutorLoss = new Map()
   let activeCount = 0
   let shuttingDown = false
 
@@ -239,7 +239,9 @@ export function createBuildQueue({
 
   async function start(row) {
     const job = jobFromRow(row)
+    if (requeuedAfterExecutorLoss.get(row.id)) job.retryOnDefaultExecutor = true
     let workerFailure = null
+    let publicationOutcome = null
     let cancelled = false
     let budgetExceeded = false
     let budgetTimer = null
@@ -300,6 +302,12 @@ export function createBuildQueue({
         if (message?.t === 'rpc') {
           try {
             const result = await relayMessage?.(job.name, message, job)
+            if (message.m === 'publishBuildInstance' && typeof result?.published === 'boolean') {
+              publicationOutcome = {
+                error: result.refused ? `publish refused: ${result.reason || 'the staged tree failed the publish boundary'}`
+                  : result.published && typeof message.a?.[6] === 'string' ? message.a[6] : null,
+              }
+            }
             channel?.send?.({ t: 'rpc-result', id: message.id, ok: true, result })
           } catch (error) {
             channel?.send?.(failedBuildRpcResult(message.id, error))
@@ -332,18 +340,27 @@ export function createBuildQueue({
       // server together, and the server used to record the build failed in the
       // second before it stopped) did not fail. Put it back as recovery at
       // startup would; a server that is also stopping finds it pending at boot.
-      if (exit.executorLost && !workerFailure && !cancelled && !requeuedAfterExecutorLoss.has(row.id)) {
-        requeuedAfterExecutorLoss.add(row.id)
+      if (exit.retryOnDefaultExecutor && publicationOutcome && !workerFailure && !cancelled) {
+        // A successful swap may still have retained the last good render after
+        // an adapter failure. Preserve that outcome if the worker lost its reply.
+        if (publicationOutcome.error) workerFailure = new Error(publicationOutcome.error)
+        else {
+          code = 0
+          signal = null
+        }
+      } else if (exit.executorLost && !workerFailure && !cancelled && !requeuedAfterExecutorLoss.has(row.id)) {
+        requeuedAfterExecutorLoss.set(row.id, !!exit.retryOnDefaultExecutor)
         const requeued = await transition(async () => {
           const pending = store.requeue(row.id)
           if (pending) await drain()
           return pending
         })
         if (requeued) {
-          console.log(`[build-queue] ${job.name}: the build executor closed the connection before ${job.sourceRevision} finished; queued to build again`)
+          console.log(`[build-queue] ${job.name}: ${output || 'executor connection ended'}; queued ${job.sourceRevision} again${exit.retryOnDefaultExecutor ? ' on the default executor' : ''}`)
           return
         }
       }
+      requeuedAfterExecutorLoss.delete(row.id)
       if (!workerFailure && !cancelled && (code || signal)) {
         // A worker that died WITHOUT reporting leaves this as the only account,
         // and on its own it says nothing: "exited with code 1" is what the
@@ -409,7 +426,12 @@ export function createBuildQueue({
         ...job,
         projectsDir: getProjectsDir(),
         osPriority: entry.osPriority,
-      }, { onMessage: relay, onError: error => logError(job.name, error), onExit })
+      }, {
+        onMessage: relay,
+        onError: error => logError(job.name, error),
+        onExit,
+        onExecutorSelected: info => { job.executorInfo = info },
+      })
     } catch (error) {
       // `transport.start` rejected, so nothing will call `onExit` on its own and the failure
       // would otherwise go unreported — no disposition written, no account of why.

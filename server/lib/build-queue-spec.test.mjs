@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import { createBuildQueue } from './build-queue.mjs'
 
-function harness({ slots = 1, draws = [0.5], heads = {}, ancestors = {} } = {}) {
+function harness({ slots = 1, draws = [0.5], heads = {}, ancestors = {}, relayMessage = () => {} } = {}) {
   const started = []
   const dispositions = []
   const signals = []
@@ -17,7 +17,7 @@ function harness({ slots = 1, draws = [0.5], heads = {}, ancestors = {} } = {}) 
       },
     },
     getProjectsDir: () => '/projects',
-    relayMessage() {},
+    relayMessage,
     recordDisposition(job, state, result) { dispositions.push({ revision: job.sourceRevision, state, result }) },
     getCurrentHead: async name => heads[name] ?? null,
     isAncestor: async (a, b, name) => Object.prototype.hasOwnProperty.call(ancestors, `${a}>${b}`)
@@ -344,8 +344,44 @@ test('a worker failure is not run again because its connection also closed', asy
   await h.submit('r1', 'a')
   await h.flush()
   h.started[0].handlers.onMessage({ t: 'done', ok: false, error: 'render failed' })
-  await h.started[0].handlers.onExit(1, null, '', { executorLost: true })
+  await h.started[0].handlers.onExit(1, null, '', { executorLost: true, retryOnDefaultExecutor: true })
   await h.flush()
   assert.equal(h.started.length, 1)
   assert.equal(h.dispositions.find(item => item.revision === 'r1').state, 'failed')
+})
+
+test('loss of the book executor marks exactly one retry for the default transport', async () => {
+  const h = harness()
+  await h.submit('r1', 'a')
+  await h.started[0].handlers.onExit(1, null, 'allocation ended', { executorLost: true, retryOnDefaultExecutor: true })
+  assert.equal(h.started.length, 2)
+  assert.equal(h.started[1].job.retryOnDefaultExecutor, true)
+  assert.equal(h.started[1].job.sourceRevision, 'r1')
+  await h.started[1].handlers.onExit(1, null, 'default executor also stopped', { executorLost: true })
+  assert.equal(h.started.length, 2)
+  assert.equal(h.dispositions[0].state, 'failed')
+})
+
+test('loss of the book executor after publication does not run the revision again', async () => {
+  const h = harness({ relayMessage: async () => ({ published: true }) })
+  await h.submit('r1', 'a')
+  h.started[0].handlers.onMessage({ t: 'rpc', m: 'publishBuildInstance', id: 1 })
+  await h.started[0].handlers.onExit(1, null, 'allocation ended', { executorLost: true, retryOnDefaultExecutor: true })
+  assert.equal(h.started.length, 1)
+  assert.equal(h.dispositions[0].state, 'complete')
+})
+
+test('loss of the book executor preserves failure after the publication boundary', async () => {
+  for (const [publication, renderError, expected] of [
+    [{ published: false, refused: true, reason: 'staged tree too thin' }, null, 'publish refused: staged tree too thin'],
+    [{ published: true }, 'render failed', 'render failed'],
+  ]) {
+    const h = harness({ relayMessage: async () => publication })
+    await h.submit('r1', 'a')
+    h.started[0].handlers.onMessage({ t: 'rpc', m: 'publishBuildInstance', id: 1, a: ['a', 'r1', 1, '/stage', [], null, renderError] })
+    await h.started[0].handlers.onExit(1, null, 'allocation ended', { executorLost: true, retryOnDefaultExecutor: true })
+    assert.equal(h.started.length, 1)
+    assert.equal(h.dispositions[0].state, 'failed')
+    assert.equal(h.dispositions[0].result.error, expected)
+  }
 })
