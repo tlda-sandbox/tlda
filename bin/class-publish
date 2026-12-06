@@ -36,22 +36,26 @@ if [ -n "$RECONCILE" ]; then
   export TLDA_COURSE_REVIEW_READBACK="$RECONCILE" GIT_OPTIONAL_LOCKS=0
 fi
 [ -n "$REMOTE" ] || die 'no default website remote is configured; use class-publish <website-remote> [--dry-run]'
-INDEX=$(tlda book path index) || exit 1
-INDEX=$(cd "$INDEX" && pwd -P)
 APP=$(python3 -c 'import os,sys; print(os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[1]))))' "$0")
-[ "$(basename "$(dirname "$INDEX")")" = _projects ] || die "bound index $INDEX is not inside a course's _projects directory"
-# The publisher and its helpers are course main's, read from the worktree that
-# has main checked out; the course root checkout is another branch entirely.
-COURSE=$(node --input-type=module - "$APP" "$INDEX" <<'JS'
-import { pathToFileURL } from 'node:url'
-const [app, index] = process.argv.slice(2)
-const { courseMainWorktree } = await import(pathToFileURL(`${app}/shared/course-book-spec.mjs`))
-const { bookGit, localMountedPath } = await import(pathToFileURL(`${app}/cli/lib/book-path.mjs`))
-const main = courseMainWorktree(index, { git: bookGit })
-if (main) console.log(localMountedPath(main))
-JS
-)
-[ -n "$COURSE" ] || die "no worktree of course main exists; create one with: git -C $INDEX worktree add <path> main"
+# Use the bound `_projects/index` checkout when `index` is active; when `index`
+# has been completed and unbound (`tlda book complete index`), fall back to the
+# unambiguous course `main` worktree so future publishes keep working.
+BOUND_INDEX=
+if BOUND_INDEX=$(tlda book path index 2>/dev/null) && [ -n "$BOUND_INDEX" ]; then
+  BOUND_INDEX=$(cd "$BOUND_INDEX" && pwd -P)
+else
+  BOUND_INDEX=
+fi
+if [ -n "$BOUND_INDEX" ]; then
+  RESOLVED=$(node "$APP/bin/class-publish-spec.mjs" --resolve-worktrees --bound-index "$BOUND_INDEX") || exit 1
+elif [ -n "$REFRESH" ]; then
+  RESOLVED=$(node "$APP/bin/class-publish-spec.mjs" --resolve-worktrees --refresh "$REFRESH") || exit 1
+else
+  RESOLVED=$(node "$APP/bin/class-publish-spec.mjs" --resolve-worktrees) || exit 1
+fi
+INDEX=$(printf '%s\n' "$RESOLVED" | sed -n '1p')
+COURSE=$(printf '%s\n' "$RESOLVED" | sed -n '2p')
+[ -n "$INDEX" ] && [ -n "$COURSE" ] || die "cannot resolve course main and index worktrees"
 [ -f "$COURSE/bin/publish-item.sh" ] || die "$COURSE (course main) has no internal class publisher"
 # The course script must be the function library this wrapper sources. An
 # older executable version run by sourcing would execute its own main body
