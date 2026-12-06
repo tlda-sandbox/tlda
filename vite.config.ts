@@ -149,6 +149,8 @@ const classroomPdfAssets: Plugin = {
   name: 'classroom-pdf-assets',
   generateBundle() {
     this.emitFile({ type: 'asset', fileName: 'assets/pdfjs/LICENSE', source: readFileSync(resolve(__dirname, 'node_modules/pdfjs-dist/LICENSE')) })
+    this.emitFile({ type: 'asset', fileName: 'assets/pdfjs/pdf.min.mjs', source: readFileSync(resolve(__dirname, 'node_modules/pdfjs-dist/build/pdf.min.mjs')) })
+    this.emitFile({ type: 'asset', fileName: 'assets/pdfjs/pdf.worker.min.mjs', source: readFileSync(resolve(__dirname, 'node_modules/pdfjs-dist/build/pdf.worker.min.mjs')) })
     for (const directory of ['cmaps', 'standard_fonts', 'wasm']) {
       const root = resolve(__dirname, 'node_modules/pdfjs-dist', directory)
       for (const file of readdirSync(root)) if (statSync(join(root, file)).isFile())

@@ -222,7 +222,7 @@ function insertIntoAnswer(lines, answer, chunks, caret, insert, block) {
 }
 
 export function classroomImageMarkdown({ path, name }) {
-  if (typeof path !== 'string' || !/^photos\/[A-Za-z0-9_-]+\.(?:png|jpg|webp|heic|heif)$/.test(path)) {
+  if (typeof path !== 'string' || !/^photos\/[A-Za-z0-9_-]+\.(?:png|jpg|webp|heic|heif|svg)$/.test(path)) {
     throw new Error('Choose an image from the answer’s library.')
   }
   const alt = String(name || '').replace(/[\\\[\]]/g, '\\$&').replace(/[\r\n]+/g, ' ')

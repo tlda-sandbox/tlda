@@ -15,6 +15,7 @@ import { createClassroomSubmissionFiles } from './classroom-submission-files.mjs
 import { classroomPrincipal, createClassroomRouter } from '../routes/classroom-api.mjs'
 import {
   classroomAnswerChunkRanges,
+  classroomImageMarkdown,
   defaultClassroomChunkInfo,
   editClassroomQmdChunk,
   extractClassroomPreambleSetup,
@@ -28,6 +29,17 @@ import {
 import { classroomAttachmentLinked, classroomLinkedPaths } from './classroom-library-links.mjs'
 import { classroomImageAttributes, classroomImageCssWidth } from './classroom-image-width.mjs'
 import { classroomTableMarkdown } from './classroom-result-table.mjs'
+import {
+  chooseCropOutputMime,
+  clampCropRect,
+  computeCropOutputGeometry,
+  cropSvgMarkup,
+  formatCropProvenance,
+  rotateCropRectCCW,
+  rotateCropRectCW,
+  validateCropMeta,
+  validateSafeSvgMarkup,
+} from './classroom-crop.mjs'
 import {
   initClassroomDraftRepo,
   listClassroomDraftFiles,
@@ -403,7 +415,6 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
           kind: 'photo',
           name: 'handwritten-proof.pdf',
           data: TINY_PDF_DATA_URL,
-          meta: { page: 1, rotate: 0 },
         }),
       })
       assert.equal(addPdfRes.status, 200)
@@ -411,7 +422,7 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       assert.equal(hw6Lib.photos.length, 1)
       assert.equal(hw6Lib.photos[0].kind, 'pdf')
       assert.equal(hw6Lib.photos[0].path, 'photos/ratio-bias-01.pdf')
-      assert.deepEqual(hw6Lib.photos[0].meta, { page: 1, rotate: 0 })
+      assert.equal(hw6Lib.photos[0].meta, null)
 
       const photoId = crypto.randomUUID()
       const addPhotoRes = await fetch(`${base}/api/classroom/assignments/hw-06/draft/questions/exr-ratio-bias/library`, {
@@ -424,10 +435,127 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       assert.equal(hw6Lib2.photos.length, 2)
       assert.equal(hw6Lib2.photos[1].path, 'photos/ratio-bias-02.png')
 
-      // Insert both PDF embed and photo into HW6 answer and save
+      // Crop provenance validation & round-trip:
+      // 1. PDF crop missing page is rejected (422)
+      const badPdfCrop = await fetch(`${base}/api/classroom/assignments/hw-06/draft/questions/exr-ratio-bias/library`, {
+        method: 'POST',
+        headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: crypto.randomUUID(),
+          kind: 'photo',
+          data: TINY_PNG_DATA_URL,
+          meta: { parentId: pdfId, rect: { x: 0.1, y: 0.1, w: 0.5, h: 0.5 } },
+        }),
+      })
+      assert.equal(badPdfCrop.status, 422)
+
+      // 2. Nonexistent parentId is rejected (422)
+      const missingParent = await fetch(`${base}/api/classroom/assignments/hw-06/draft/questions/exr-ratio-bias/library`, {
+        method: 'POST',
+        headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: crypto.randomUUID(),
+          kind: 'photo',
+          data: TINY_PNG_DATA_URL,
+          meta: { parentId: crypto.randomUUID(), rect: { x: 0.1, y: 0.1, w: 0.5, h: 0.5 } },
+        }),
+      })
+      assert.equal(missingParent.status, 422)
+
+      // 3. Photo crop with page is rejected (422)
+      const photoCropWithPage = await fetch(`${base}/api/classroom/assignments/hw-06/draft/questions/exr-ratio-bias/library`, {
+        method: 'POST',
+        headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: crypto.randomUUID(),
+          kind: 'photo',
+          data: TINY_PNG_DATA_URL,
+          meta: { parentId: photoId, page: 1, rect: { x: 0.1, y: 0.1, w: 0.5, h: 0.5 } },
+        }),
+      })
+      assert.equal(photoCropWithPage.status, 422)
+
+      // 4. Valid PDF page-2 crop persists meta_json + resolves parentName cleanly
+      const pdfCropId = crypto.randomUUID()
+      const addPdfCropRes = await fetch(`${base}/api/classroom/assignments/hw-06/draft/questions/exr-ratio-bias/library`, {
+        method: 'POST',
+        headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: pdfCropId,
+          kind: 'photo',
+          data: TINY_PNG_DATA_URL,
+          meta: { parentId: pdfId, page: 2, rect: { x: 0.1, y: 0.2, w: 0.5, h: 0.4 }, rotate: 90 },
+        }),
+      })
+      assert.equal(addPdfCropRes.status, 200)
+      const hw6Lib3 = await addPdfCropRes.json()
+      const pdfCropItem = hw6Lib3.photos.find(item => item.id === pdfCropId)
+      assert.equal(pdfCropItem.path, 'photos/ratio-bias-03.png')
+      assert.equal(pdfCropItem.parentName, 'handwritten-proof.pdf')
+      assert.equal(pdfCropItem.parentRemoved, false)
+      assert.deepEqual(pdfCropItem.meta, {
+        parentId: pdfId,
+        page: 2,
+        rect: { x: 0.1, y: 0.2, w: 0.5, h: 0.4 },
+        rotate: 90,
+      })
+
+      // 5. Vector SVG R plot upload, CSP header, lossless SVG crop, and script rejection
+      const sampleSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="504pt" height="360pt" viewBox="0 0 504 360"><rect width="504" height="360" fill="white"/></svg>'
+      const svgPlotId = crypto.randomUUID()
+      const addSvgRes = await fetch(`${base}/api/classroom/assignments/hw-06/draft/questions/exr-ratio-bias/library`, {
+        method: 'POST',
+        headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: svgPlotId,
+          kind: 'plot',
+          data: `data:image/svg+xml;base64,${Buffer.from(sampleSvg, 'utf8').toString('base64')}`,
+        }),
+      })
+      assert.equal(addSvgRes.status, 200)
+      const svgLib = await addSvgRes.json()
+      const svgPlot = svgLib.photos.find(item => item.id === svgPlotId)
+      assert.equal(svgPlot.path, 'photos/ratio-bias-plot-04.svg')
+      assert.equal(svgPlot.mimeType, 'image/svg+xml')
+      const servedSvg = await fetch(`${base}/api/classroom/assignments/hw-06/draft/photos/ratio-bias-plot-04.svg`, {
+        headers: { 'x-tlda-student-token': aliceToken },
+      })
+      assert.equal(servedSvg.status, 200)
+      assert.match(servedSvg.headers.get('content-security-policy') || '', /sandbox/)
+
+      const badSvgRes = await fetch(`${base}/api/classroom/assignments/hw-06/draft/questions/exr-ratio-bias/library`, {
+        method: 'POST',
+        headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: crypto.randomUUID(),
+          kind: 'plot',
+          data: `data:image/svg+xml;base64,${Buffer.from('<svg viewBox="0 0 10 10"><script>alert(1)</script></svg>', 'utf8').toString('base64')}`,
+        }),
+      })
+      assert.equal(badSvgRes.status, 422)
+
+      // Cropped SVG plot saved with parentId & committed in Git tree
+      const croppedSvg = cropSvgMarkup(sampleSvg, { rect: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } })
+      const svgCropId = crypto.randomUUID()
+      const addSvgCropRes = await fetch(`${base}/api/classroom/assignments/hw-06/draft/questions/exr-ratio-bias/library`, {
+        method: 'POST',
+        headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: svgCropId,
+          kind: 'plot',
+          data: `data:image/svg+xml;base64,${Buffer.from(croppedSvg, 'utf8').toString('base64')}`,
+          meta: { parentId: svgPlotId, rect: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } },
+        }),
+      })
+      assert.equal(addSvgCropRes.status, 200)
+      const svgCropItem = (await addSvgCropRes.json()).photos.find(item => item.id === svgCropId)
+      assert.equal(svgCropItem.path, 'photos/ratio-bias-plot-05.svg')
+      assert.equal(svgCropItem.parentName, 'Plot 1')
+
+      // Insert PDF embed, photo, and cropped SVG plot into HW6 answer and save
       const { document: hw6WithPdf } = insertClassroomQmdContent(hw6Src.document, 'exr-ratio-bias', {
         caret: 0,
-        markdown: `<embed src="${hw6Lib.photos[0].path}" type="application/pdf" width="100%" height="600">\n\n![Photo 1](${hw6Lib2.photos[1].path})`,
+        markdown: `<embed src="${hw6Lib.photos[0].path}" type="application/pdf" width="100%" height="600">\n\n![Photo 1](${hw6Lib2.photos[1].path})\n\n![Plot 2](${svgCropItem.path})`,
         block: true,
       })
       const saveHw6 = await fetch(`${base}/api/classroom/assignments/hw-06/draft/source`, {
@@ -438,11 +566,12 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       assert.equal(saveHw6.status, 200)
       const savedHw6 = await saveHw6.json()
 
-      // Verify BOTH PDF and photo bytes are committed in Alice's Git tree under photos/
+      // Verify PDF, photo, and SVG bytes are committed in Alice's Git tree under photos/
       const aliceHw6Repo = draftManager.draftPaths('hw-06', 'qtm285:alice').repoPath
       const gitFiles = await listClassroomDraftFiles(aliceHw6Repo, savedHw6.revision)
       assert.equal(gitFiles.includes('photos/ratio-bias-01.pdf'), true)
       assert.equal(gitFiles.includes('photos/ratio-bias-02.png'), true)
+      assert.equal(gitFiles.includes('photos/ratio-bias-plot-05.svg'), true)
 
       // Bob cannot read Alice's PDF or photo
       const bobPdf = await fetch(`${base}/api/classroom/assignments/hw-06/draft/photos/ratio-bias-01.pdf`, {
@@ -520,6 +649,7 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       const pageHtml = await pageRes.text()
       assert.match(pageHtml, /data-assignment="hw-boot"/)
       assert.match(pageHtml, /data-api-base="\/api\/classroom\/assignments\/hw-boot\/draft"/)
+      assert.match(pageHtml, /data-pdfjs-base="\/classroom\/notebook-assets\/pdfjs\/"/)
 
       // Git HTTP clone & push over /git/classroom/assignments/hw-boot/draft.git
       const cloneDir = join(tmp, 'alice-clone')
@@ -579,6 +709,121 @@ test('classroom-notebook-bundle vite plugin emits classroom-notebook.js without 
       sentinel,
       'classroom-notebook-bundle must set publicDir: false so public/index.html does not overwrite built dist/index.html',
     )
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('classroom-crop validates provenance, clamps/rotates geometry, chooses formats, and crops SVGs losslessly', () => {
+  // Provenance validation
+  assert.deepEqual(validateCropMeta(null), { ok: true, value: null })
+  assert.deepEqual(validateCropMeta(undefined), { ok: true, value: null })
+  assert.deepEqual(validateCropMeta({}), { ok: true, value: null })
+  assert.equal(validateCropMeta('bad').ok, false)
+  assert.equal(validateCropMeta({ parentId: 'p1', rect: { x: 0, y: 0, w: 0.5, h: 0.5 }, extra: 1 }).ok, false)
+  assert.equal(validateCropMeta({ parentId: 'p1', rect: { x: -0.2, y: 0, w: 0.5, h: 0.5 } }).ok, false)
+  assert.equal(validateCropMeta({ parentId: 'p1', rect: { x: 0.6, y: 0, w: 0.6, h: 0.5 } }).ok, false)
+  assert.equal(validateCropMeta({ parentId: 'p1', rect: { x: 0, y: 0, w: 0, h: 0.5 } }).ok, false)
+  assert.equal(validateCropMeta({ parentId: 'p1', rect: { x: 0, y: 0, w: 0.5, h: 0.5 }, rotate: 45 }).ok, false)
+  assert.equal(validateCropMeta({ parentId: 'p1', page: 0, rect: { x: 0, y: 0, w: 0.5, h: 0.5 } }).ok, false)
+
+  const valid = validateCropMeta({ parentId: 'parent-1', page: 3, rect: { x: 0.1, y: 0.2, w: 0.4, h: 0.5 }, rotate: 270 })
+  assert.equal(valid.ok, true)
+  assert.deepEqual(valid.value, {
+    parentId: 'parent-1',
+    page: 3,
+    rect: { x: 0.1, y: 0.2, w: 0.4, h: 0.5 },
+    rotate: 270,
+  })
+  assert.equal(formatCropProvenance(valid.value, 'PDF 1'), 'Crop of PDF 1 p.3')
+  assert.equal(formatCropProvenance({ parentId: 'p1', rect: { x: 0, y: 0, w: 1, h: 1 } }, 'Photo 1'), 'Crop of Photo 1')
+
+  // Clamping & 90-degree rotation round-trips
+  const clamped = clampCropRect({ x: 0.9, y: -0.2, w: 0.5, h: 0.001 }, 0.05)
+  assert.equal(clamped.x + clamped.w <= 1, true)
+  assert.equal(clamped.y, 0)
+  assert.equal(clamped.h, 0.05)
+
+  const original = { x: 0.1, y: 0.2, w: 0.3, h: 0.4 }
+  assert.deepEqual(rotateCropRectCCW(rotateCropRectCW(original)), original)
+  let r = original
+  for (let i = 0; i < 4; i++) r = rotateCropRectCW(r)
+  assert.deepEqual(r, original)
+
+  // Pixel crop output geometry + 2400px long-edge cap
+  const geom = computeCropOutputGeometry({
+    sourceWidth: 4000,
+    sourceHeight: 3000,
+    rect: { x: 0, y: 0, w: 1, h: 1 },
+    rotate: 90,
+    maxEdge: 2400,
+  })
+  assert.equal(geom.rotatedWidth, 3000)
+  assert.equal(geom.rotatedHeight, 4000)
+  assert.equal(geom.outWidth, 1800)
+  assert.equal(geom.outHeight, 2400)
+
+  // Output format rules
+  assert.equal(chooseCropOutputMime({ sourceKind: 'photo', sourceMime: 'image/jpeg' }), 'image/jpeg')
+  assert.equal(chooseCropOutputMime({ sourceKind: 'photo', sourceMime: 'image/webp' }), 'image/jpeg')
+  assert.equal(chooseCropOutputMime({ sourceKind: 'photo', sourceMime: 'image/png' }), 'image/png')
+  assert.equal(chooseCropOutputMime({ sourceKind: 'pdf', sourceMime: 'application/pdf' }), 'image/png')
+  assert.equal(chooseCropOutputMime({ sourceKind: 'plot', sourceMime: 'image/png' }), 'image/png')
+  assert.equal(chooseCropOutputMime({ sourceKind: 'plot', sourceMime: 'image/svg+xml' }), 'image/svg+xml')
+
+  // Lossless SVG viewBox crop (0 deg & 90 deg) + safety check
+  const svg = '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="504pt" height="360pt" viewBox="0 0 504 360"><circle cx="100" cy="100" r="20"/></svg>'
+  const cropped0 = cropSvgMarkup(svg, { rect: { x: 0.25, y: 0.5, w: 0.5, h: 0.25 }, rotate: 0 })
+  assert.match(cropped0, /viewBox="126 180 252 90"/)
+  assert.match(cropped0, /width="252pt"/)
+  assert.match(cropped0, /height="90pt"/)
+  const cropped90 = cropSvgMarkup(svg, { rect: { x: 0.1, y: 0.2, w: 0.5, h: 0.5 }, rotate: 90 })
+  assert.match(cropped90, /viewBox="36 100\.8 180 252"/)
+  assert.match(cropped90, /<g transform="translate\(360 0\) rotate\(90\) translate\(0 0\)">/)
+  assert.equal(validateSafeSvgMarkup('<svg viewBox="0 0 10 10" onload="alert(1)"></svg>').ok, false)
+  assert.equal(validateSafeSvgMarkup('<svg viewBox="0 0 10 10"><foreignObject/></svg>').ok, false)
+  assert.equal(classroomImageMarkdown({ path: 'photos/hw3-4-plot-01.svg', name: 'Plot 1' }), '![Plot 1](photos/hw3-4-plot-01.svg)')
+})
+
+test('classroom draft page router serves PDF.js static assets safely and blocks traversal', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'tlda-pdfjs-route-'))
+  try {
+    const pdfjsDir = join(tmp, 'pdfjs')
+    mkdirSync(join(pdfjsDir, 'cmaps'), { recursive: true })
+    writeFileSync(join(pdfjsDir, 'pdf.min.mjs'), 'export const ok = true\n')
+    writeFileSync(join(pdfjsDir, 'cmaps', 'test.bcmap'), Buffer.from([1, 2, 3]))
+    writeFileSync(join(tmp, 'secret.txt'), 'secret')
+
+    const app = express()
+    app.use('/classroom', createClassroomDraftPageRouter({
+      store: {},
+      draftManager: {},
+      resolvePrincipal: () => null,
+      pdfjsDir,
+    }))
+    const server = http.createServer(app)
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    const base = `http://127.0.0.1:${server.address().port}`
+    try {
+      const mjs = await fetch(`${base}/classroom/notebook-assets/pdfjs/pdf.min.mjs`)
+      assert.equal(mjs.status, 200)
+      assert.match(mjs.headers.get('content-type') || '', /text\/javascript/)
+      assert.equal(await mjs.text(), 'export const ok = true\n')
+
+      const cmap = await fetch(`${base}/classroom/notebook-assets/pdfjs/cmaps/test.bcmap`)
+      assert.equal(cmap.status, 200)
+
+      const traversal = await fetch(`${base}/classroom/notebook-assets/pdfjs/%2e%2e/secret.txt`)
+      assert.equal(traversal.status, 404)
+
+      const encodedSlash = await fetch(`${base}/classroom/notebook-assets/pdfjs/%2e%2e%2fsecret.txt`)
+      assert.equal(encodedSlash.status, 404)
+
+      const nullByte = await fetch(`${base}/classroom/notebook-assets/pdfjs/pdf.min.mjs%00.txt`)
+      assert.equal(nullByte.status, 404)
+    } finally {
+      server.close()
+    }
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
