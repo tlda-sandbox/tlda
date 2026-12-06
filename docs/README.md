@@ -76,7 +76,7 @@ contributor architecture notes (see `.github/workflows/release.yml`).
   [What the promote endpoint does](promote-endpoint-what-it-does.md)
 - [Server-data disk health](server-data-disk-health.md) &
   [Fleet DB vacuum runbook](fleet-db-vacuum-runbook.md)
-- [Settings controls](settings-controls.md), [Frontend performance](frontend-performance.md),
+- [Settings controls](settings-controls.md), [UI stillness](ui-stillness.md), [Frontend performance](frontend-performance.md),
   [Performance profile provenance](performance-profile-provenance.md),
   [Vendored tldraw editor](vendored-tldraw-editor.md),
   [AV sticky transcripts](av-sticky-transcripts.md), and
