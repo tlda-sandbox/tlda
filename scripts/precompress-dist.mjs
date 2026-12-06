@@ -10,7 +10,7 @@ import { pipeline } from 'node:stream/promises'
 import { join, resolve } from 'node:path'
 import { createGzip, constants } from 'node:zlib'
 
-export const COMPRESSIBLE = /\.(?:js|mjs|css|svg|json|map|html|txt|wasm)$/i
+export const COMPRESSIBLE = /\.(?:js|mjs|css|svg|json|html|txt|wasm)$/i
 const MIN_BYTES = 1024
 
 // `gzip` is injectable so a test can make the write fail partway.

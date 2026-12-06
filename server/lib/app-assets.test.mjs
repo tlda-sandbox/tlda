@@ -160,3 +160,15 @@ test('an interrupted write leaves no copy, and a copy that is not whole is never
     }
   })
 })
+
+test('precompressDist does not gzip source maps', async t => {
+  const dist = mkdtempSync(join(tmpdir(), 'tlda-precompress-maps-'))
+  t.after(() => rmSync(dist, { recursive: true, force: true }))
+  mkdirSync(join(dist, 'assets'))
+  writeFileSync(join(dist, 'assets/index-AbCd1234.js'), BUNDLE)
+  writeFileSync(join(dist, 'assets/index-AbCd1234.js.map'), BUNDLE)
+  const summary = await precompressDist(dist)
+  assert.equal(summary.files, 1)
+  assert.equal(existsSync(join(dist, 'assets/index-AbCd1234.js.gz')), true)
+  assert.equal(existsSync(join(dist, 'assets/index-AbCd1234.js.map.gz')), false)
+})

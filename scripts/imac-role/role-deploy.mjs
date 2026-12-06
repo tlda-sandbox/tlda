@@ -75,12 +75,16 @@ function alive(pid, signature) { return Boolean(signature) && identity(pid) === 
 // build the first time it needs one. Asset names are content hashes, so the
 // previous build's chunks are carried into the candidate's dist/assets beside
 // its own; nothing the candidate built is replaced. A file keeps its original
-// time, and one older than a week is no longer carried.
+// time, and one older than a week is no longer carried. Source maps (.map and
+// .map.gz) are never carried: each build's own maps are archived by git sha in
+// CONFIG_DIR/source-maps/ on startup, so carrying old maps into dist/assets
+// duplicates gigabytes across deploys and pollutes later archive manifests.
 const CARRIED_ASSET_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 function carryPreviousAssets(fromAssets, toAssets, now = Date.now()) {
   if (!existsSync(fromAssets) || !existsSync(toAssets)) return 0
   let carried = 0
   for (const name of readdirSync(fromAssets)) {
+    if (name.endsWith('.map') || name.endsWith('.map.gz')) continue
     const from = join(fromAssets, name), to = join(toAssets, name)
     const stat = statSync(from)
     if (!stat.isFile() || existsSync(to) || now - stat.mtimeMs > CARRIED_ASSET_MAX_AGE_MS) continue
