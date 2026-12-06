@@ -37,14 +37,6 @@ export function resetUnreadRailIfEmpty(state: UnreadRailState, rowCount: number)
   return INITIAL_UNREAD_RAIL_STATE
 }
 
-export function isOnlyOwnedChat(
-  ownedFleetShapes: Array<{ id: string; type: string }>,
-  chatShapeId: string,
-): boolean {
-  const ownedChats = ownedFleetShapes.filter((shape) => shape.type === 'fleet-chat')
-  return ownedChats.length === 1 && ownedChats[0]?.id === chatShapeId
-}
-
 /** The four fields `lastActiveMs` reads. Agents are `any` throughout
  *  `FleetAgentDirectoryModel`; this types what this function touches. */
 type FleetAgentActivityFields = {
