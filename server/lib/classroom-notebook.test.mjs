@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import express from 'express'
 import { zipSync, strToU8 } from 'fflate'
+import { loadConfigFromFile } from 'vite'
 import { ClassroomStore } from './classroom-store.mjs'
 import { createClassroomSubmissionFiles } from './classroom-submission-files.mjs'
 import { classroomPrincipal, createClassroomRouter } from '../routes/classroom-api.mjs'
@@ -541,6 +543,42 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       server.close()
       store.close()
     }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('classroom-notebook-bundle vite plugin emits classroom-notebook.js without overwriting dist/index.html from public/', async () => {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+  const tmp = mkdtempSync(join(tmpdir(), 'classroom-notebook-vite-'))
+  try {
+    const outDir = join(tmp, 'dist')
+    mkdirSync(outDir, { recursive: true })
+    const sentinel = '<!doctype html><script type="module" src="/assets/fresh-build-sentinel.js"></script>\n'
+    writeFileSync(join(outDir, 'index.html'), sentinel)
+
+    const loaded = await loadConfigFromFile(
+      { command: 'build', mode: 'production' },
+      resolve(repoRoot, 'vite.config.ts'),
+      repoRoot,
+    )
+    assert.ok(loaded?.config, 'vite.config.ts should load for build')
+    const plugins = (loaded.config.plugins || []).flat()
+    const plugin = plugins.find(p => p && typeof p === 'object' && 'name' in p && p.name === 'classroom-notebook-bundle')
+    assert.ok(plugin, 'classroom-notebook-bundle plugin should be registered')
+
+    if (typeof plugin.configResolved === 'function') {
+      plugin.configResolved({ root: repoRoot, build: { outDir } })
+    }
+    assert.equal(typeof plugin.closeBundle, 'function')
+    await plugin.closeBundle()
+
+    assert.equal(existsSync(join(outDir, 'classroom-notebook.js')), true, 'classroom-notebook.js should be emitted into resolved outDir')
+    assert.equal(
+      readFileSync(join(outDir, 'index.html'), 'utf8'),
+      sentinel,
+      'classroom-notebook-bundle must set publicDir: false so public/index.html does not overwrite built dist/index.html',
+    )
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
