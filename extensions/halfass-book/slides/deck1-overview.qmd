@@ -1,0 +1,16 @@
+---
+title: "Lecture 1: Estimation Overview"
+format:
+  revealjs:
+    output-file: deck1-overview.html
+    html-math-method: katex
+---
+
+## Estimands vs. Estimators
+
+- **Estimand:** a target quantity defined on the population (e.g., $\mu$).
+- **Estimator:** a rule mapping observed data to an estimate (e.g., $\bar{X}_n$).
+
+## Uncertainty
+
+Standard errors summarize how much $\hat{\theta}$ varies across repeated samples.

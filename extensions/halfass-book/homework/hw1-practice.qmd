@@ -1,0 +1,7 @@
+# Homework 1: Practice {.unnumbered}
+
+::: {#exr-bias .callout-exercise}
+## Unbiasedness of the Sample Mean
+
+Show that $\mathbb{E}[\bar{X}_n] = \mu$ for an i.i.d. sample with mean $\mu$.
+:::

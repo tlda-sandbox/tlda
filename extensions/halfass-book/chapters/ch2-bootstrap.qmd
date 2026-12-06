@@ -1,0 +1,3 @@
+# The Bootstrap
+
+Given an observed sample, the nonparametric bootstrap resamples $n$ observations with replacement to approximate the sampling distribution of an estimator $\hat{\theta}$.

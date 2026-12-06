@@ -1,0 +1,3 @@
+# Preface {.unnumbered}
+
+Welcome to the sample `halfass-book` course site. This project mixes ordinary numbered chapters, a RevealJS lecture deck, and a homework page in one Quarto book with a canonical `halfass-manifest.json`.

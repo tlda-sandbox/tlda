@@ -282,20 +282,47 @@ export function createStandaloneLibraryState(initialRows = []) {
   return { listAll, add, remove, snapshot }
 }
 
+function normalizeArchiveRelativePath(rawPath) {
+  const clean = String(rawPath || '').replaceAll('\\', '/').replace(/^\.\//, '').trim()
+  if (!clean || clean.startsWith('/') || clean.includes('\0')) return null
+  const parts = clean.split('/')
+  if (parts.some(seg => !seg || seg === '.' || seg === '..')) return null
+  return parts.join('/')
+}
+
 /**
- * Package a standalone student draft `.qmd` plus every linked `photos/*` file
- * into a self-contained ZIP archive (`Uint8Array`) via `fflate`.
+ * Package a standalone student draft `.qmd`, any staged solution-free
+ * assignment dependencies (`baseFiles`, preserving relative paths), and every
+ * linked `photos/*` upload/crop into a self-contained ZIP archive (`Uint8Array`)
+ * via `fflate`. The edited `.qmd` and linked uploads overlay `baseFiles`.
  */
-export function buildStandaloneZipBytes({ stem = 'homework-draft', documentText = '', libraryRows = [] } = {}) {
+export function buildStandaloneZipBytes({
+  stem = 'homework-draft',
+  documentText = '',
+  libraryRows = [],
+  baseFiles = [],
+} = {}) {
   const folder = safeDownloadStem(stem)
-  const files = {
-    [`${folder}/${folder}.qmd`]: strToU8(String(documentText || '')),
+  const files = {}
+  if (Array.isArray(baseFiles)) {
+    for (const entry of baseFiles) {
+      const rel = normalizeArchiveRelativePath(entry?.path)
+      if (!rel) continue
+      if (/(?:^|[/. _-])solutions?(?:[/. _-]|$)/i.test(rel)) continue
+      const bytes = entry?.bytes instanceof Uint8Array
+        ? entry.bytes
+        : (typeof entry?.text === 'string' ? strToU8(entry.text) : null)
+      if (bytes) files[`${folder}/${rel}`] = bytes
+    }
   }
+  files[`${folder}/${folder}.qmd`] = strToU8(String(documentText || ''))
   const linked = classroomLinkedPaths(documentText)
   for (const row of libraryRows) {
     if (!row?.path || !linked.has(row.path)) continue
+    const rel = normalizeArchiveRelativePath(row.path)
+    if (!rel) continue
     const bytes = decodeDataUrlBytes(row.data)
-    if (bytes) files[`${folder}/${row.path}`] = bytes
+    if (bytes) files[`${folder}/${rel}`] = bytes
   }
   return zipSync(files)
 }

@@ -1,0 +1,6 @@
+_output/
+_site/
+.quarto/
+*_files/
+*.html
+_extensions/hw-notebook/assets/

@@ -1,0 +1,14 @@
+title: Homework Notebook
+author: tlda contributors
+version: 0.1.0
+quarto-required: ">=1.4.0"
+contributes:
+  formats:
+    html:
+      embed-resources: false
+      fig-format: svg
+      html-math-method: katex
+      callout-appearance: simple
+      callout-icon: false
+      filters:
+        - hw-notebook.lua

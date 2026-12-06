@@ -10,13 +10,22 @@ const STANDALONE_DB_NAME = 'tlda-standalone-notebook-v1'
 const DRAFT_STORE = 'drafts'
 const LIBRARY_STORE = 'library'
 
-function openStandaloneStore() {
+const UNSAVED_TAB_ONLY_MESSAGE = 'Browser storage unavailable — kept only in this tab, not saved (download .qmd or .zip before closing)'
+
+function openStandaloneStore({ indexedDbFactory, localStorageImpl } = {}) {
   const memory = new Map()
+  const idbFactory = indexedDbFactory !== undefined
+    ? indexedDbFactory
+    : (typeof indexedDB !== 'undefined' ? indexedDB : null)
+  const lsImpl = localStorageImpl !== undefined
+    ? localStorageImpl
+    : (typeof localStorage !== 'undefined' ? localStorage : null)
+
   let dbPromise = null
-  if (typeof indexedDB !== 'undefined') {
+  if (idbFactory && typeof idbFactory.open === 'function') {
     dbPromise = new Promise((resolve, reject) => {
       try {
-        const req = indexedDB.open(STANDALONE_DB_NAME, 1)
+        const req = idbFactory.open(STANDALONE_DB_NAME, 1)
         req.onupgradeneeded = () => {
           const db = req.result
           if (!db.objectStoreNames.contains(DRAFT_STORE)) db.createObjectStore(DRAFT_STORE)
@@ -30,42 +39,78 @@ function openStandaloneStore() {
     }).catch(() => null)
   }
 
-  async function idbOp(storeName, key, value) {
-    const db = dbPromise ? await dbPromise : null
-    if (!db) {
-      const storageKey = `${STANDALONE_DB_NAME}:${storeName}:${key}`
-      if (value === undefined) {
-        if (memory.has(storageKey)) return memory.get(storageKey)
-        try {
-          const raw = localStorage.getItem(storageKey)
-          return raw ? JSON.parse(raw) : null
-        } catch {
-          return null
-        }
-      }
-      memory.set(storageKey, value)
+  function readFallback(storageKey) {
+    if (memory.has(storageKey)) return { value: memory.get(storageKey), source: 'memory' }
+    if (lsImpl && typeof lsImpl.getItem === 'function') {
       try {
-        localStorage.setItem(storageKey, JSON.stringify(value))
+        const raw = lsImpl.getItem(storageKey)
+        if (raw) return { value: JSON.parse(raw), source: 'localstorage' }
       } catch {
-        // Quota exceeded or restricted storage; keep in-memory copy for this session.
+        /* localStorage denied or corrupted; fall back to empty memory state */
       }
-      return value
     }
-    return new Promise((resolve, reject) => {
-      const writing = value !== undefined
-      const tx = db.transaction(storeName, writing ? 'readwrite' : 'readonly')
-      const store = tx.objectStore(storeName)
-      const req = writing ? store.put(value, key) : store.get(key)
-      tx.oncomplete = () => resolve(req.result ?? null)
-      tx.onabort = () => reject(tx.error || new Error('Local browser storage closed.'))
-    })
+    return { value: null, source: 'none' }
+  }
+
+  function writeFallback(storageKey, value) {
+    memory.set(storageKey, value)
+    if (lsImpl && typeof lsImpl.setItem === 'function') {
+      try {
+        lsImpl.setItem(storageKey, JSON.stringify(value))
+        return { persisted: 'localstorage', error: null }
+      } catch (error) {
+        return { persisted: 'memory', error }
+      }
+    }
+    return { persisted: 'memory', error: new Error('Browser storage is unavailable in this environment.') }
+  }
+
+  async function idbRead(storeName, key) {
+    const storageKey = `${STANDALONE_DB_NAME}:${storeName}:${key}`
+    const db = dbPromise ? await dbPromise : null
+    if (db) {
+      try {
+        const value = await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly')
+          const req = tx.objectStore(storeName).get(key)
+          tx.oncomplete = () => resolve(req.result ?? null)
+          tx.onabort = () => reject(tx.error || new Error('Local browser storage closed.'))
+          tx.onerror = () => reject(tx.error || new Error('Local browser storage failed.'))
+        })
+        if (value !== null) return { value, source: 'indexeddb' }
+      } catch {
+        /* IndexedDB read failed; fall back to localStorage/memory */
+      }
+    }
+    return readFallback(storageKey)
+  }
+
+  async function idbWrite(storeName, key, value) {
+    const storageKey = `${STANDALONE_DB_NAME}:${storeName}:${key}`
+    memory.set(storageKey, value)
+    const db = dbPromise ? await dbPromise : null
+    if (db) {
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite')
+          tx.objectStore(storeName).put(value, key)
+          tx.oncomplete = () => resolve()
+          tx.onabort = () => reject(tx.error || new Error('Local browser storage closed.'))
+          tx.onerror = () => reject(tx.error || new Error('Local browser storage failed.'))
+        })
+        return { persisted: 'indexeddb', error: null }
+      } catch {
+        /* IndexedDB write failed; try localStorage before downgrading to memory-only */
+      }
+    }
+    return writeFallback(storageKey, value)
   }
 
   return {
-    getDraft: key => idbOp(DRAFT_STORE, key),
-    putDraft: (key, value) => idbOp(DRAFT_STORE, key, value),
-    getLibrary: key => idbOp(LIBRARY_STORE, key),
-    putLibrary: (key, value) => idbOp(LIBRARY_STORE, key, value),
+    getDraft: key => idbRead(DRAFT_STORE, key),
+    putDraft: (key, value) => idbWrite(DRAFT_STORE, key, value),
+    getLibrary: key => idbRead(LIBRARY_STORE, key),
+    putLibrary: (key, value) => idbWrite(LIBRARY_STORE, key, value),
   }
 }
 
@@ -103,42 +148,94 @@ function extractStarterFromAnswerDom(questionEl, templateEl) {
   return { starterCode: '', starterFence: '{r}' }
 }
 
+function readEmbeddedAssetPaths() {
+  if (typeof document === 'undefined') return []
+  const el = document.querySelector('script[type="application/json"][data-hw-notebook-assets]')
+  if (!el?.textContent?.trim()) return []
+  try {
+    const parsed = JSON.parse(el.textContent)
+    return Array.isArray(parsed) ? parsed.filter(item => typeof item === 'string' && item.trim()) : []
+  } catch {
+    /* malformed embedded asset manifest ignored; export falls back to QMD + linked uploads */
+    return []
+  }
+}
+
 /**
  * Built-in local storage adapter for standalone Quarto HTML / GitHub Pages
  * with zero backend required. Persists draft QMD and media/crops in IndexedDB
- * (falling back to localStorage/memory) and provides `.qmd` and `.zip` downloads.
+ * (falling back to localStorage, or honest in-tab-only memory mode when browser
+ * storage is denied) and provides `.qmd` and `.zip` downloads seeded from the
+ * staged solution-free assignment asset bundle.
  */
 export function createLocalStandaloneAdapter({
   notebookId = '',
   qmdUrl = '',
   documentTitle = '',
   questions = [],
+  assetPaths = null,
+  baseFiles = null,
+  indexedDbFactory = undefined,
+  localStorageImpl = undefined,
+  fetchImpl = undefined,
+  downloadImpl = triggerBrowserDownload,
 } = {}) {
-  const key = notebookId || location.pathname || 'standalone-homework'
-  const stem = safeDownloadStem(notebookId || location.pathname.split('/').pop() || documentTitle || 'homework-draft')
-  const backing = openStandaloneStore()
+  const pathname = typeof location !== 'undefined' ? (location.pathname || '') : ''
+  const key = notebookId || pathname || 'standalone-homework'
+  const stem = safeDownloadStem(notebookId || pathname.split('/').pop() || documentTitle || 'homework-draft')
+  const backing = openStandaloneStore({ indexedDbFactory, localStorageImpl })
+  const fetchFn = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null)
   let libraryState = null
   let libraryLoaded = null
+  let cachedBaseFiles = null
 
   async function ensureLibraryState() {
     if (libraryState) return libraryState
     if (!libraryLoaded) {
       libraryLoaded = backing.getLibrary(key).then(saved => {
-        libraryState = createStandaloneLibraryState(Array.isArray(saved) ? saved : [])
+        const rows = saved?.value
+        libraryState = createStandaloneLibraryState(Array.isArray(rows) ? rows : [])
         return libraryState
       })
     }
     return libraryLoaded
   }
 
+  async function loadBaseAssetFiles() {
+    if (Array.isArray(baseFiles)) return baseFiles
+    if (cachedBaseFiles) return cachedBaseFiles
+    const listed = Array.isArray(assetPaths) ? assetPaths : readEmbeddedAssetPaths()
+    if (!listed.length) return []
+    if (!fetchFn) {
+      throw new Error('Cannot bundle assignment assets: fetch is unavailable in this environment.')
+    }
+    const baseHref = typeof location !== 'undefined' && location.href ? location.href : undefined
+    const loaded = []
+    for (const relPath of listed) {
+      const targetUrl = baseHref ? new URL(relPath, baseHref).href : relPath
+      const res = await fetchFn(targetUrl, { credentials: 'same-origin' })
+      if (!res.ok) {
+        throw new Error(`Could not bundle assignment asset ${relPath} (HTTP ${res.status}).`)
+      }
+      loaded.push({
+        path: relPath,
+        bytes: new Uint8Array(await res.arrayBuffer()),
+      })
+    }
+    cachedBaseFiles = loaded
+    return loaded
+  }
+
   async function resolveInitialQmd() {
-    const embedded = document.querySelector('script[type="application/x-quarto-qmd"][data-hw-notebook-source]')
+    const embedded = typeof document !== 'undefined'
+      ? document.querySelector('script[type="application/x-quarto-qmd"][data-hw-notebook-source]')
+      : null
     if (embedded?.textContent?.trim()) {
       return prepareClassroomQmdDraft(embedded.textContent)
     }
-    if (qmdUrl) {
+    if (qmdUrl && fetchFn) {
       try {
-        const res = await fetch(qmdUrl, { credentials: 'same-origin' })
+        const res = await fetchFn(qmdUrl, { credentials: 'same-origin' })
         if (res.ok) return prepareClassroomQmdDraft(await res.text())
       } catch {
         // Fall through to DOM synthesis when sibling QMD is not reachable.
@@ -149,7 +246,7 @@ export function createLocalStandaloneAdapter({
       ...extractStarterFromAnswerDom(question, template),
     }))
     return prepareClassroomQmdDraft(synthesizeStandaloneQmd({
-      title: documentTitle || document.title || stem,
+      title: documentTitle || (typeof document !== 'undefined' ? document.title : '') || stem,
       questions: specs,
     }))
   }
@@ -165,11 +262,13 @@ export function createLocalStandaloneAdapter({
     linkPrefixes: [],
 
     async openDraft(updateStatus, { prepare }) {
-      const [stored, initialRaw] = await Promise.all([
-        backing.getDraft(key).catch(() => null),
+      const [storedResult, initialRaw] = await Promise.all([
+        backing.getDraft(key).catch(() => ({ value: null, source: 'none' })),
         resolveInitialQmd(),
       ])
-      let currentDoc = prepare(typeof stored?.document === 'string' && stored.document.trim() ? stored.document : initialRaw)
+      const stored = storedResult?.value
+      const restoredFromStorage = typeof stored?.document === 'string' && stored.document.trim().length > 0
+      let currentDoc = prepare(restoredFromStorage ? stored.document : initialRaw)
       let timer = null
       let writes = Promise.resolve()
 
@@ -180,17 +279,28 @@ export function createLocalStandaloneAdapter({
         const write = writes.then(() => backing.putDraft(key, { document: snapshot, updatedAt: new Date().toISOString() }))
         writes = write.catch(() => { /* keep write queue advancing after transient storage errors */ })
         try {
-          await write
-          updateStatus('Saved locally in this browser')
+          const outcome = await write
+          if (outcome?.persisted === 'memory') {
+            updateStatus(UNSAVED_TAB_ONLY_MESSAGE, true)
+          } else {
+            updateStatus('Saved locally in this browser')
+          }
         } catch (error) {
           updateStatus(`Could not save locally: ${error?.message || error}`, true)
         }
       }
 
-      updateStatus(stored?.document ? 'Restored local draft from this browser' : 'Local standalone draft (saved in this browser)')
-      if (!stored?.document) {
-        void backing.putDraft(key, { document: currentDoc, updatedAt: new Date().toISOString() })
-          .catch(() => { /* initial seed save is best-effort until the student edits */ })
+      if (restoredFromStorage) {
+        updateStatus('Restored local draft from this browser')
+      } else {
+        updateStatus('Checking browser storage…')
+        const seedOutcome = await backing.putDraft(key, { document: currentDoc, updatedAt: new Date().toISOString() })
+          .catch(error => ({ persisted: 'memory', error }))
+        if (seedOutcome?.persisted === 'memory') {
+          updateStatus(UNSAVED_TAB_ONLY_MESSAGE, true)
+        } else {
+          updateStatus('Local standalone draft (saved in this browser)')
+        }
       }
 
       return {
@@ -235,18 +345,26 @@ export function createLocalStandaloneAdapter({
 
     downloadQmd(documentText) {
       const blob = new Blob([String(documentText || '')], { type: 'text/markdown;charset=utf-8' })
-      triggerBrowserDownload(blob, `${stem}.qmd`)
+      downloadImpl(blob, `${stem}.qmd`)
     },
 
-    async downloadZip(documentText) {
-      const state = await ensureLibraryState()
-      const zipBytes = buildStandaloneZipBytes({
+    async buildZipBytes(documentText) {
+      const [state, resolvedBaseFiles] = await Promise.all([
+        ensureLibraryState(),
+        loadBaseAssetFiles(),
+      ])
+      return buildStandaloneZipBytes({
         stem,
         documentText,
         libraryRows: state.snapshot(),
+        baseFiles: resolvedBaseFiles,
       })
+    },
+
+    async downloadZip(documentText) {
+      const zipBytes = await this.buildZipBytes(documentText)
       const blob = new Blob([zipBytes], { type: 'application/zip' })
-      triggerBrowserDownload(blob, `${stem}.zip`)
+      downloadImpl(blob, `${stem}.zip`)
     },
   }
 }

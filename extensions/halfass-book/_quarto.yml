@@ -1,0 +1,12 @@
+project:
+  type: halfass-book
+
+book:
+  title: "Half-Ass Book Example"
+  author: "Course Author"
+  chapters:
+    - index.qmd
+    - chapters/ch1-intro.qmd
+    - chapters/ch2-bootstrap.qmd
+    - slides/deck1-overview.qmd
+    - homework/hw1-practice.qmd

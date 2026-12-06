@@ -1,0 +1,3 @@
+# Introduction to Estimation
+
+We estimate an unknown population mean $\mu$ from a sample $X_1, \dots, X_n$ using the sample mean $\bar{X}_n = \frac{1}{n} \sum_{i=1}^n X_i$.
