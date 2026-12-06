@@ -101,9 +101,24 @@ function untilText(targetMs, nowMs) {
   return days > 0 ? `${days}d ${hours}h` : hours > 0 ? `${hours}h ${mins}m` : `${mins}m`
 }
 
+const WINDOW_ORDER = ['5h', 'window', 'weekly', 'weekly opus', 'weekly sonnet']
+
+function windowRank(name) {
+  const idx = WINDOW_ORDER.indexOf(String(name || '').toLowerCase())
+  return idx >= 0 ? idx : WINDOW_ORDER.length
+}
+
+function formatSeatWindow(w, now) {
+  const left = Math.max(0, Math.round(100 - w.usedPercent))
+  const label = w.name ? `${w.name} ` : ''
+  const reset = Number.isFinite(w.resetsAtMs) && w.resetsAtMs > 0 ? ` (resets in ${untilText(w.resetsAtMs, now)})` : ''
+  return `${label}${left}% left${reset}`
+}
+
 // What to tell a person or agent choosing a seat, from `spawn-availability`'s
-// per-seat `usage` (agent-launch/provider-usage.mjs). The tightest window is
-// the one that decides: its remaining share, and when that window resets.
+// per-seat `usage` (agent-launch/provider-usage.mjs). Every active quota window
+// (e.g. both 5h and weekly) is shown with its remaining share and reset time;
+// `leftPercent` tracks the tightest window for low-seat policy.
 // `exhausted` is true only on a reading, never on an unknown.
 export function seatUsageSummary(usage, now = Date.now()) {
   if (!usage) return null
@@ -115,13 +130,17 @@ export function seatUsageSummary(usage, now = Date.now()) {
   // allowance has come back since the reading. When that leaves an exhausted
   // reading with no exhausted window (or any reading with no window), the seat
   // reads as unknown, which never refuses a mint, until it is read again.
-  const windows = read.filter(w => !(Number.isFinite(w?.resetsAtMs) && w.resetsAtMs <= now))
-  if (windows.length < read.length && (usage.status === 'exhausted' ? !windows.some(w => w.usedPercent >= 100) : !windows.length)) {
+  // Epoch 0 (e.g. agy's 1970-01-01T00:00:00Z on an unused 100% bucket) means
+  // no active reset window, not a past reset time.
+  const active = read.filter(w => !(Number.isFinite(w?.resetsAtMs) && w.resetsAtMs > 0 && w.resetsAtMs <= now))
+  if (active.length < read.length && (usage.status === 'exhausted' ? !active.some(w => w.usedPercent >= 100) : !active.length)) {
     return { exhausted: false, known: false, text: 'usage unknown', detail: 'the last reading is past its reset time; it is being read again' }
   }
+  const windows = active
+    .map((w, idx) => ({ w, idx }))
+    .sort((a, b) => windowRank(a.w?.name) - windowRank(b.w?.name) || a.idx - b.idx)
+    .map(entry => entry.w)
   const tightest = windows.reduce((worst, w) => (!worst || w.usedPercent > worst.usedPercent ? w : worst), null)
-  const reset = tightest?.resetsAtMs ? ` · resets in ${untilText(tightest.resetsAtMs, now)}` : ''
-  const left = tightest ? `${Math.max(0, Math.round(100 - tightest.usedPercent))}% left${windows.length > 1 ? ` (${tightest.name})` : ''}` : 'no usage this window'
   const stale = usage.stale
     ? (Number.isFinite(usage.observedAt)
         ? ` · as of ${now - usage.observedAt < 60_000 ? '<1m' : untilText(now, usage.observedAt)} ago`
@@ -129,7 +148,11 @@ export function seatUsageSummary(usage, now = Date.now()) {
     : ''
   const exhausted = usage.status === 'exhausted'
   const leftPercent = exhausted ? 0 : tightest ? Math.max(0, 100 - tightest.usedPercent) : 100
-  return { exhausted, known: true, leftPercent, text: `${exhausted ? 'exhausted' : left}${reset}${stale}`, detail: windows.map(w => `${w.name} ${w.usedPercent}% used`).join(', ') }
+  const windowText = windows.length ? windows.map(w => formatSeatWindow(w, now)).join(' · ') : ''
+  const body = exhausted
+    ? (windowText ? `exhausted · ${windowText}` : 'exhausted')
+    : (windowText || 'no usage this window')
+  return { exhausted, known: true, leftPercent, text: `${body}${stale}`, detail: windows.map(w => `${w.name} ${w.usedPercent}% used`).join(', ') }
 }
 
 // One line per seat on a machine's `spawn-availability` reply (asked with usage):

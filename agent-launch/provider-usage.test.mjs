@@ -179,6 +179,44 @@ test('agy usage --json parses both Gemini and 3p (Claude/GPT) buckets without re
   assert.deepEqual(thirdParty.windows.map(w => [w.name, w.usedPercent]), [['5h', 19], ['weekly', 13]])
 })
 
+test('agy usage --json treats epoch-0 reset_time on unused 100% buckets as null rather than expired', async () => {
+  const run = async (command, args) => (command === 'agy' && args?.[0] === 'usage'
+    ? {
+        ok: true,
+        stdout: JSON.stringify({
+          status: 'SUCCESS',
+          command: {
+            name: 'usage',
+            data: {
+              groups: [
+                {
+                  name: 'Gemini Models',
+                  buckets: [
+                    { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.87, reset_time: '2026-12-08T06:03:52Z' },
+                    { id: 'gemini-5h', window: '5h', remaining_fraction: 0.61, reset_time: '2026-11-29T13:00:00Z' },
+                  ],
+                },
+                {
+                  name: 'Claude and GPT models',
+                  buckets: [
+                    { id: '3p-weekly', window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+                    { id: '3p-5h', window: '5h', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+      }
+    : { ok: false })
+  const seats = await collectSeatUsage({ installed: { agy: true }, deps: { run, now: () => NOW } })
+  const thirdParty = seats.find(s => s.harness === 'agy' && s.account === '3p')
+  assert.deepEqual(thirdParty.windows, [
+    { name: '5h', usedPercent: 0, resetsAtMs: null },
+    { name: 'weekly', usedPercent: 0, resetsAtMs: null },
+  ])
+})
+
 test('persisted last-good cache survives a restart when Muse returns server_sent_no_usage', async t => {
   const root = mkdtempSync(join(tmpdir(), 'seat-usage-persist-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))

@@ -119,7 +119,7 @@ function claudeWindows(j) {
   for (const [name, w] of [['5h', j.five_hour], ['weekly', j.seven_day], ['weekly opus', j.seven_day_opus], ['weekly sonnet', j.seven_day_sonnet]]) {
     if (!w || !Number.isFinite(w.utilization)) continue
     const resets = w.resets_at ? Date.parse(w.resets_at) : NaN
-    windows.push({ name, usedPercent: w.utilization, resetsAtMs: Number.isFinite(resets) ? resets : null })
+    windows.push({ name, usedPercent: w.utilization, resetsAtMs: Number.isFinite(resets) && resets > 0 ? resets : null })
   }
   return windows
 }
@@ -201,7 +201,7 @@ function codexWindow(w) {
   if (!w || !Number.isFinite(w.used_percent)) return null
   const secs = Number.isFinite(w.limit_window_seconds) ? w.limit_window_seconds : null
   const name = secs === 18_000 ? '5h' : secs === 604_800 ? 'weekly' : (secs ? `${secs}s` : 'window')
-  return { name, usedPercent: w.used_percent, resetsAtMs: Number.isFinite(w.reset_at) ? w.reset_at * 1000 : null }
+  return { name, usedPercent: w.used_percent, resetsAtMs: Number.isFinite(w.reset_at) && w.reset_at > 0 ? w.reset_at * 1000 : null }
 }
 
 async function codexSeat(ctx) {
@@ -233,7 +233,7 @@ function agyWindow(name, b) {
   if (!Number.isFinite(frac)) return null
   const resetStr = typeof b.resetTime === 'string' ? b.resetTime : (typeof b.reset_time === 'string' ? b.reset_time : '')
   const resets = resetStr ? Date.parse(resetStr) : NaN
-  return { name, usedPercent: Math.round((1 - Math.max(0, Math.min(1, frac))) * 100), resetsAtMs: Number.isFinite(resets) ? resets : null }
+  return { name, usedPercent: Math.round((1 - Math.max(0, Math.min(1, frac))) * 100), resetsAtMs: Number.isFinite(resets) && resets > 0 ? resets : null }
 }
 
 function agyBucketId(b) {
@@ -360,7 +360,7 @@ async function museSeat(ctx) {
   // seat cache answers it from the last good reading.
   if (!allowance && parsed?.reason === 'server_sent_no_usage') return unknown(base, MUSE_NO_USAGE_REASON, ctx.now)
   if (!allowance) return unknown(base, 'muse reported no allowance', ctx.now)
-  const window = (name, w) => (w && Number.isFinite(w.usedPercent) ? { name, usedPercent: w.usedPercent, resetsAtMs: Number.isFinite(w.resetsAtMs) ? w.resetsAtMs : null } : null)
+  const window = (name, w) => (w && Number.isFinite(w.usedPercent) ? { name, usedPercent: w.usedPercent, resetsAtMs: Number.isFinite(w.resetsAtMs) && w.resetsAtMs > 0 ? w.resetsAtMs : null } : null)
   return seat(base, { windows: [window('window', allowance.window), window('weekly', allowance.weekly)].filter(Boolean), plan: nonEmpty(allowance.tier), now: ctx.now })
 }
 
@@ -415,7 +415,7 @@ function sanitizePersistedSeat(s) {
   const windows = Array.isArray(s.windows)
     ? s.windows
         .filter(w => w && typeof w.name === 'string' && Number.isFinite(w.usedPercent))
-        .map(w => ({ name: w.name, usedPercent: w.usedPercent, resetsAtMs: Number.isFinite(w.resetsAtMs) ? w.resetsAtMs : null }))
+        .map(w => ({ name: w.name, usedPercent: w.usedPercent, resetsAtMs: Number.isFinite(w.resetsAtMs) && w.resetsAtMs > 0 ? w.resetsAtMs : null }))
     : []
   return {
     harness: s.harness,

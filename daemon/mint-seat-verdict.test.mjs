@@ -23,7 +23,7 @@ test('a codex mint reads the codex seat: exhausted refuses, force mints with a w
 test('a Claude mint reads the account it bills, not the login in place', () => {
   assert.equal(mintSeatVerdictFrom(plan('claude', 'opus'), held, { now: NOW }).verdict, null, 'login in place: 80% left')
   assert.match(mintSeatVerdictFrom(plan('claude', 'opus', 'team'), held, { now: NOW }).verdict.refuse, /^opus's \(claude account team\) seat is exhausted/)
-  assert.match(mintSeatVerdictFrom(plan('claude', 'opus', 'max'), held, { now: NOW }).verdict.warn, /seat is low \(5% left/)
+  assert.match(mintSeatVerdictFrom(plan('claude', 'opus', 'max'), held, { now: NOW }).verdict.warn, /seat is low \(weekly 5% left/)
 })
 
 test('unknown, unread, and bot mints are never refused', () => {
