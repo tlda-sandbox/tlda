@@ -2186,7 +2186,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 }
 /* Thread messages — rendered like live chat lines inside a subtle frame */
 .fleet-chat-shape .tool-pretty-thread {
-  border-left: 2px solid var(--accent, #7a9ec8);
+  border-left: 2px solid color-mix(in srgb, var(--accent, #7a9ec8) 28%, transparent);
   border-radius: 4px;
   background: rgba(100, 140, 200, 0.02);
   padding: 2px 0;

@@ -464,3 +464,192 @@ test('AnchoredChatList batches reads before writes, caches tailTop, skips no-op 
   await act(async () => { root.unmount() })
   dom.window.close()
 })
+
+test('AnchoredChatList keeps trailing __status__ flush across arrivals, in-place growth, ResizeObserver oscillation, and bottom scroll without snap-back', async () => {
+  const { JSDOM } = await import('jsdom')
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'https://tlda.test/?project=testing' })
+  const PADDING_Y = 4
+  const realHeights = new Map<string, number>()
+  let rowObserverCb: ResizeObserverCallback | null = null
+
+  class TailResizeObserver {
+    cb: ResizeObserverCallback
+    constructor(cb: ResizeObserverCallback) { this.cb = cb }
+    observe(target: Element) {
+      if ((target as HTMLElement).hasAttribute?.('data-chat-item-key')) rowObserverCb = this.cb
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    location: dom.window.location,
+    Event: dom.window.Event,
+    MouseEvent: dom.window.MouseEvent,
+    PointerEvent: dom.window.MouseEvent,
+    ResizeObserver: TailResizeObserver,
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0) as unknown as number,
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })
+  Object.defineProperty(globalThis, 'getComputedStyle', {
+    configurable: true,
+    value: (el: Element) => {
+      const base = dom.window.getComputedStyle(el)
+      if (el.classList?.contains('fleet-chat-log')) {
+        return new Proxy(base, {
+          get(target, prop) {
+            if (prop === 'paddingTop' || prop === 'paddingBottom') return `${PADDING_Y}px`
+            return Reflect.get(target, prop)
+          },
+        })
+      }
+      return base
+    },
+  })
+
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get(this: HTMLElement) { return this.classList?.contains('fleet-chat-log') ? VIEWPORT_H + PADDING_Y * 2 : 0 },
+  })
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      const key = this.getAttribute?.('data-chat-item-key')
+      if (key) return realHeights.get(key) ?? 80
+      if (this.classList?.contains('fleet-chat-log')) return VIEWPORT_H + PADDING_Y * 2
+      return 0
+    },
+  })
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetTop', {
+    configurable: true,
+    get(this: HTMLElement) {
+      const key = this.getAttribute?.('data-chat-item-key')
+      if (!key) return 0
+      const slice = this.parentElement
+      if (!slice) return 0
+      let top = 0
+      for (const child of Array.from(slice.children) as HTMLElement[]) {
+        if (child === this) return top
+        const childKey = child.getAttribute('data-chat-item-key')
+        if (childKey) top += realHeights.get(childKey) ?? 80
+        else top += Number.parseFloat(child.style.height || '0') || 0
+      }
+      return top
+    },
+  })
+  Object.defineProperty(dom.window.Element.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value(this: Element) {
+      const key = this.getAttribute?.('data-chat-item-key')
+      if (key) {
+        const h = realHeights.get(key) ?? 80
+        return { x: 0, y: 0, top: 0, left: 0, bottom: h, right: 400, width: 400, height: h, toJSON: () => ({}) }
+      }
+      if (this.classList?.contains('fleet-chat-log')) {
+        return { x: 0, y: 0, top: 0, left: 0, bottom: VIEWPORT_H + PADDING_Y * 2, right: 400, width: 400, height: VIEWPORT_H + PADDING_Y * 2, toJSON: () => ({}) }
+      }
+      return { x: 0, y: 0, top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0, toJSON: () => ({}) }
+    },
+  })
+
+  const React = await import('react')
+  const { act } = React
+  const { createRoot } = await import('react-dom/client')
+  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+
+  const keys: string[] = []
+  const htmlByKey = new Map<string, string>()
+  for (let i = 0; i < 18; i++) {
+    const k = `m${i}`
+    keys.push(k)
+    htmlByKey.set(k, `message ${i}`)
+    realHeights.set(k, 80)
+  }
+  keys.push('__status__')
+  htmlByKey.set('__status__', 'status')
+  realHeights.set('__status__', 28)
+
+  const listRef: { current: any } = { current: null }
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  const render = () => {
+    const items = keys.map(k => ({ key: k, html: htmlByKey.get(k) || '', ...(k === '__status__' ? { _status: true } : {}) }))
+    root.render(
+      React.createElement(AnchoredChatList, {
+        ref: listRef,
+        items,
+        resetKey: 'tail-pin',
+        renderItem: (item: any) => React.createElement('div', null, item.html),
+      }),
+    )
+  }
+
+  await act(async () => render())
+  const scroller = dom.window.document.querySelector('.fleet-chat-log-anchored') as HTMLDivElement
+  const slice = dom.window.document.querySelector('.fleet-chat-anchored-slice') as HTMLDivElement
+  assert.ok(scroller && slice)
+
+  const parseTranslateY = (transform: string) => {
+    const m = /translateY\((-?[\d.]+)px\)/.exec(transform || '')
+    return m ? Number(m[1]) : Number.NaN
+  }
+  const assertStatusFlush = (label: string) => {
+    const statusEl = dom.window.document.querySelector('[data-chat-item-key="__status__"]') as HTMLElement
+    assert.ok(statusEl, `${label}: __status__ must be mounted`)
+    const ty = parseTranslateY(slice.style.transform)
+    assert.ok(Number.isFinite(ty), `${label}: slice transform must be finite (${slice.style.transform})`)
+    const visualBottom = (ty - scroller.scrollTop) + statusEl.offsetTop + statusEl.offsetHeight
+    assert.ok(
+      Math.abs(visualBottom - VIEWPORT_H) <= 1,
+      `${label}: __status__ bottom must sit flush at ${VIEWPORT_H}px, got ${visualBottom}px (ty=${ty}, scrollTop=${scroller.scrollTop}, offsetTop=${statusEl.offsetTop}, offsetHeight=${statusEl.offsetHeight})`,
+    )
+  }
+
+  assertStatusFlush('initial mount at tail')
+
+  // 1. In-place growth of the activity card right above __status__ (+36px).
+  htmlByKey.set('m17', 'activity card grew with schedule line')
+  realHeights.set('m17', 116)
+  await act(async () => render())
+  assertStatusFlush('after in-place growth above __status__')
+
+  // 2. Simultaneous new item arrival + existing row growth in the same commit.
+  keys.splice(keys.length - 1, 0, 'm18')
+  htmlByKey.set('m18', 'arrived item')
+  realHeights.set('m18', 124)
+  htmlByKey.set('m17', 'activity card grew again')
+  realHeights.set('m17', 142)
+  await act(async () => render())
+  assertStatusFlush('after simultaneous arrival + in-place growth')
+
+  // 3. ResizeObserver shrinks then regrows __status__ (empty <-> thinking oscillation).
+  const statusEl = dom.window.document.querySelector('[data-chat-item-key="__status__"]') as HTMLElement
+  assert.ok(rowObserverCb && statusEl)
+  realHeights.set('__status__', 22)
+  await act(async () => {
+    rowObserverCb!([{ target: statusEl, borderBoxSize: [{ blockSize: 22, inlineSize: 400 }] } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+  })
+  assertStatusFlush('after __status__ shrinks')
+  realHeights.set('__status__', 40)
+  await act(async () => {
+    rowObserverCb!([{ target: statusEl, borderBoxSize: [{ blockSize: 40, inlineSize: 400 }] } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+  })
+  assertStatusFlush('after __status__ grows to 40px')
+
+  // 4. Scrolling down past a stale sensorMax reconciles live tailTop() and does not snap back.
+  realHeights.set('__status__', 56)
+  const prevScrollTop = scroller.scrollTop
+  await act(async () => {
+    scroller.scrollTop = prevScrollTop + 16
+    scroller.dispatchEvent(new dom.window.Event('scroll'))
+  })
+  assertStatusFlush('after scrolling down past stale sensorMax')
+
+  await act(async () => render())
+  assertStatusFlush('after subsequent re-render (no 1s snap-back)')
+
+  await act(async () => { root.unmount() })
+  dom.window.close()
+})
