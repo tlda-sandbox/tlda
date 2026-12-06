@@ -41,6 +41,17 @@ import {
   validateSafeSvgMarkup,
 } from './classroom-crop.mjs'
 import {
+  bytesToHex,
+  computeWorkerLimit,
+  explicitParallelPlan,
+  explicitSequentialPlan,
+  hexToBytes,
+  needsFurrrPackage,
+  needsFutureParallel,
+  TLDA_WEBR_FUTURE_BACKEND_R,
+  TLDA_WEBR_WORKER_INIT_R,
+} from './classroom-webr-parallel.mjs'
+import {
   initClassroomDraftRepo,
   listClassroomDraftFiles,
   readClassroomDraftSource,
@@ -646,6 +657,8 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
         headers: { cookie: cookie.split(';')[0] },
       })
       assert.equal(pageRes.status, 200)
+      assert.equal(pageRes.headers.get('cross-origin-opener-policy'), 'same-origin')
+      assert.equal(pageRes.headers.get('cross-origin-embedder-policy'), 'credentialless')
       const pageHtml = await pageRes.text()
       assert.match(pageHtml, /data-assignment="hw-boot"/)
       assert.match(pageHtml, /data-api-base="\/api\/classroom\/assignments\/hw-boot\/draft"/)
@@ -808,6 +821,7 @@ test('classroom draft page router serves PDF.js static assets safely and blocks 
       const mjs = await fetch(`${base}/classroom/notebook-assets/pdfjs/pdf.min.mjs`)
       assert.equal(mjs.status, 200)
       assert.match(mjs.headers.get('content-type') || '', /text\/javascript/)
+      assert.equal(mjs.headers.get('cross-origin-resource-policy'), 'same-origin')
       assert.equal(await mjs.text(), 'export const ok = true\n')
 
       const cmap = await fetch(`${base}/classroom/notebook-assets/pdfjs/cmaps/test.bcmap`)
@@ -827,4 +841,40 @@ test('classroom draft page router serves PDF.js static assets safely and blocks 
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
+})
+
+test('classroom-webr-parallel detects furrr/future usage, computes worker limits, and round-trips hex payloads', () => {
+  // Detection ignores comments and ordinary R code
+  assert.equal(needsFutureParallel('mean(sample(1:100, 100, replace = TRUE))'), false)
+  assert.equal(needsFutureParallel('# future_map_dbl(1:10, ~ .x)\n1 + 1'), false)
+  assert.equal(needsFutureParallel('library(furrr)\nfuture_map_dbl(1:100, ~ mean(rnorm(10)))'), true)
+  assert.equal(needsFurrrPackage('future_map_dbl(1:10, ~ .x)'), true)
+  assert.equal(needsFurrrPackage('future::plan(multisession)'), false)
+  assert.equal(explicitSequentialPlan('plan(sequential)\nfuture_map_dbl(1:10, ~ .x)'), true)
+  assert.equal(explicitSequentialPlan('future::plan(future::sequential)'), true)
+  assert.equal(explicitSequentialPlan('# plan(sequential)\nfuture_map_dbl(1:10, ~ .x)'), false)
+  assert.equal(explicitParallelPlan('plan(multisession)'), true)
+  assert.equal(explicitParallelPlan('plan(sequential)'), false)
+
+  // Worker limits across devices and browser isolation states
+  assert.deepEqual(computeWorkerLimit({ hardwareConcurrency: 10, crossOriginIsolated: true, hasWorker: true, hasSharedArrayBuffer: true }), { max: 4, reason: '' })
+  assert.deepEqual(computeWorkerLimit({ hardwareConcurrency: 4, crossOriginIsolated: true, hasWorker: true, hasSharedArrayBuffer: true }), { max: 3, reason: '' })
+  assert.equal(computeWorkerLimit({ hardwareConcurrency: 2, crossOriginIsolated: true, hasWorker: true, hasSharedArrayBuffer: true }).max, 0)
+  assert.equal(computeWorkerLimit({ hardwareConcurrency: 10, crossOriginIsolated: false, hasWorker: true, hasSharedArrayBuffer: false }).max, 0)
+  assert.equal(computeWorkerLimit({ hardwareConcurrency: 10, crossOriginIsolated: true, hasWorker: true, hasSharedArrayBuffer: true, isPhone: true }).max, 0)
+  assert.equal(computeWorkerLimit({ hardwareConcurrency: 10, crossOriginIsolated: true, hasWorker: false, hasSharedArrayBuffer: true }).max, 0)
+
+  // Hex codec round-trip and validation
+  const sample = new Uint8Array([0, 1, 15, 16, 127, 128, 254, 255])
+  const encoded = bytesToHex(sample)
+  assert.equal(encoded, '00010f107f80feff')
+  assert.deepEqual(hexToBytes(encoded), sample)
+  assert.throws(() => hexToBytes('abc'))
+  assert.throws(() => hexToBytes('zz'))
+
+  // Embedded R scripts expose expected symbols and avoid baseenv() mutation
+  assert.match(TLDA_WEBR_WORKER_INIT_R, /\.tlda_worker_run/)
+  assert.match(TLDA_WEBR_FUTURE_BACKEND_R, /TldaWebrWorkersFutureBackend/)
+  assert.match(TLDA_WEBR_FUTURE_BACKEND_R, /options\(tlda\.webr_future = env\)/)
+  assert.doesNotMatch(TLDA_WEBR_FUTURE_BACKEND_R, /assign\([^)]*baseenv\(\)/)
 })
