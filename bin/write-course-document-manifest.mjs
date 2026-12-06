@@ -10,7 +10,7 @@ if (!siteDir || extra.length) {
 }
 const root = resolve(siteDir)
 const rendered = readTldaManifest(root)
-if (!rendered) throw new Error(`${root} has no tlda-manifest.json recording its ordered rendered pages; nothing written`)
+if (!rendered) throw new Error(`${root} has no tlda-manifest.json or halfass-manifest.json recording its ordered rendered pages; nothing written`)
 const manifest = createCourseDocumentManifest(rendered.pageInfo, '')
 writeDocumentManifest(root, manifest)
 console.log(`Wrote document-manifest.json for ${manifest.pages.length} published course pages`)

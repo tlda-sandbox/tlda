@@ -15,7 +15,7 @@ import { readReaderCompanion, READER_COMPANION_FILE } from './reader-companion.m
 import { copyReaderInputs } from './reader-inputs.mjs'
 import { injectQuartoSourceLines, stampQuartoSourceLines } from './quarto-source-lines.mjs'
 import { linkBook } from './book-link.mjs'
-import { bookRootsFrom, metadataChainFor } from '../../shared/quarto-project-config.mjs'
+import { bookRootsFrom, isAnyProjectConfig, isBookProjectType, metadataChainFor } from '../../shared/quarto-project-config.mjs'
 import { declaredResourcesFromMetadata, extractVfsResourcesFromHtml, isExternalResourceRef, isResourceDirCoveredBySpecific } from '../../shared/quarto-resources.mjs'
 import { quartoDocumentRootPaths } from '../../shared/document-roots.mjs'
 import { isDeckRoot, qmdSupplementalRenderRoots, readDeckHeader, wantsReaderCompanion } from '../../shared/qmd-deck-roots.mjs'
@@ -372,7 +372,7 @@ export async function withProjectPreRenderDisabled(projectDir, render, derivedRo
   }
 }
 
-const CLASSROOM_HANDOUT_PRE_RENDER_RE = /(?:^|\s|["'=/\\])bin\/(?:build-handouts|make-handout)\.py(?:\s|["']|$)/
+const CLASSROOM_HANDOUT_PRE_RENDER_RE = /(?:^|\s|["'=/\\])(?:bin\/(?:build-handouts|make-handout)\.py|_extensions\/(?:[^/\s"'=\\]+\/)?hw-notebook\/(?:render-handout|strip-solutions)\.mjs)(?:\s|["']|$)/
 const GENERATE_SHARED_CODE_PRE_RENDER_RE = /(?:^|\s|["'=/\\])bin\/generate-shared-code\.py(?:\s|["']|$)/
 const CHECK_MACROS_PRE_RENDER_RE = /(?:^|\s|["'=/\\])bin\/check-macros-defined\.mjs(?:\s|["']|$)/
 const GENERATE_INDEX_PRE_RENDER_RE = /(?:^|\s|["'=/\\])bin\/generate-index\.py(?:\s|["']|$)/
@@ -544,7 +544,7 @@ export async function buildQuartoProject(name, log = console.log, {
     await generateSharedCode(projectDir, name, log)
   }
   const profileRoots = [...deckRoots, ...supplementalRoots]
-  const nativeBookRender = ['book', 'tlda'].includes(quartoConfig?.project?.type)
+  const nativeBookRender = isBookProjectType(quartoConfig?.project?.type)
     && toCompile.some(root => !profileRoots.includes(root))
   const missingMembers = nativeBookRender ? declaredRootsOfRevision(projectDir)
     .filter(root => !protectedRoots.includes(root) && !existsSync(join(projectDir, root))) : []
@@ -952,8 +952,7 @@ export async function generateSharedCode(projectDir, name, log) {
 export const QUARTO_CONFIG_NAMES = ['_quarto.yml', '_quarto.yaml', '_quarto_book.yml', '_quarto_book.yaml']
 
 export function isEligibleQuartoConfig(parsed) {
-  return parsed?.project?.type === 'tlda' || parsed?.project?.type === 'book' || Boolean(parsed?.book)
-    || Boolean(parsed?.project)
+  return isAnyProjectConfig(parsed)
 }
 
 function readQuartoConfig(projectDir) {

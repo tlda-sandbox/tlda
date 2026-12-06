@@ -830,7 +830,14 @@ export function createClassroomDraftPageRouter({
 
       // Main student handout HTML page
       if (requested === resolved.relPage) {
-        const studentHtml = resolved.html.replace(/<!--tlda-file-app-switch-->[\s\S]*?<!--\/tlda-file-app-switch-->/g, '')
+        const studentHtml = resolved.html
+          .replace(/<!--tlda-file-app-switch-->[\s\S]*?<!--\/tlda-file-app-switch-->/g, '')
+          // When a student handout was rendered by `hw-notebook`, strip its
+          // standalone runtime tag before injecting Classroom's server-backed
+          // `<script data-api-base="...">` so the page never double-mounts or
+          // falls back to browser-only storage inside Classroom.
+          .replace(/<script\b[^>]*\bdata-hw-notebook\b[^>]*>[\s\S]*?<\/script>\s*/gi, '')
+          .replace(/<script\b(?![^>]*\bdata-api-base\b)[^>]*\bsrc=["'][^"']*(?:^|\/)classroom-notebook\.js(?:[?#][^"']*)?["'][^>]*>[\s\S]*?<\/script>\s*/gi, '')
         const apiBase = `/api/classroom/assignments/${encodeURIComponent(assignment.id)}/draft`
         const submitUrl = `/?workspace=classroom-work&assignment=${encodeURIComponent(assignment.id)}`
         const scriptSrc = bundleFilePath

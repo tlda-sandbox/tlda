@@ -12,7 +12,7 @@ import {
   qmdSupplementalRenderRoots,
   readDeckHeader,
 } from '../../shared/qmd-deck-roots.mjs'
-import { findQuartoProjectConfigSync, isAnyProjectConfig } from '../../shared/quarto-project-config.mjs'
+import { findQuartoProjectConfigSync, isAnyProjectConfig, isBookProjectType } from '../../shared/quarto-project-config.mjs'
 import { prepareWalkthroughRender, finishDeckWorkflowOutput } from './deck-workflow-output.mjs'
 import { prepareRenvEnvironment } from './build-renv.mjs'
 import { isMissingCommandError, missingToolchainError } from '../../shared/toolchain-errors.mjs'
@@ -148,7 +148,7 @@ export function deckProfileInvocation(projectDir, root) {
   }
   const targetFormat = deckRevealFormat(projectDir, root)
   const projectType = findQuartoProjectConfigSync(projectDir, { eligible: isAnyProjectConfig, fallback: true })?.parsed?.project?.type
-  const isBookProject = ['book', 'tlda'].includes(projectType)
+  const isBookProject = isBookProjectType(projectType)
   if (isBookProject) {
     return {
       isDeck: true,

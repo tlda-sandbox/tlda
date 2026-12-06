@@ -24,14 +24,16 @@ function resolveDefaultPdfjsBase(scriptEl, hasApiBase) {
 }
 
 function bootstrapNotebook() {
-  const scriptEl = document.currentScript
-    || document.querySelector('script[data-api-base]')
+  if (document.documentElement?.dataset?.tldaClassroomNotebookMounted === 'true') return
+  const scriptEl = document.querySelector('script[data-api-base]')
+    || document.currentScript
     || document.querySelector('script[data-hw-notebook]')
     || [...document.scripts].find(s => /(?:^|\/)classroom-notebook\.js(?:[?#]|$)/.test(s.src || ''))
   if (scriptEl?.hasAttribute('data-manual-mount')) return
 
   const questions = discoverHomeworkQuestions(document)
   if (!questions.length) return
+  if (document.documentElement) document.documentElement.dataset.tldaClassroomNotebookMounted = 'true'
 
   const apiBase = (scriptEl?.getAttribute('data-api-base') || '').replace(/\/+$/, '')
   const assignmentId = scriptEl?.getAttribute('data-assignment') || ''

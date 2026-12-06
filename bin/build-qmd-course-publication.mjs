@@ -9,6 +9,7 @@ import { deriveCourseAppSpec } from '../server/lib/course-app-build.mjs'
 import { deriveCourseBookSpec } from '../shared/course-book-spec.mjs'
 import { linkBook } from '../server/lib/book-link.mjs'
 import { declaredEntriesOfRevision, declaredRootsOfRevision } from '../server/lib/build-quarto-project.mjs'
+import { findQuartoProjectConfigSync, isAnyProjectConfig } from '../shared/quarto-project-config.mjs'
 
 function usage() {
   return 'usage: node bin/build-qmd-course-publication.mjs --source <course-checkout> --index <index-md> --output <dir> --static-builder <build-site.py> [--static-python <python>] [--figure-stamp N] [--source-revision <40-hex-sha>]'
@@ -76,9 +77,13 @@ try {
   writeFileSync(join(renderedDir, 'page-info.json'), `${JSON.stringify(publicationPages, null, 2)}\n`)
   writeFileSync(join(renderedDir, 'toc.json'), readFileSync(join(bookDir, 'toc.json'), 'utf8'))
   // The native manifest the published site reads, with paths relative to the
-  // book directory as its consumers expect.
-  writeFileSync(join(bookDir, 'tlda-manifest.json'), `${JSON.stringify({
-    version: 1, kind: 'tlda',
+  // book directory as its consumers expect. Match the course project's own
+  // book type (`halfass-book` vs `tlda`).
+  const courseProjectType = findQuartoProjectConfigSync(courseDir, { eligible: isAnyProjectConfig, fallback: true })?.parsed?.project?.type
+  const manifestFile = courseProjectType === 'halfass-book' ? 'halfass-manifest.json' : 'tlda-manifest.json'
+  const manifestKind = courseProjectType === 'halfass-book' ? 'halfass-book' : 'tlda'
+  writeFileSync(join(bookDir, manifestFile), `${JSON.stringify({
+    version: 1, kind: manifestKind,
     pages: bookPages.map(page => ({ file: page.file, title: page.title, source: page.source })),
   }, null, 2)}\n`)
   console.log(`[qmd] publication linked ${documentRoots.length} document(s) into _book`)

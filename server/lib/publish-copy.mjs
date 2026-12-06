@@ -5,6 +5,7 @@ import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } f
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
+import { BOOK_MANIFEST_FILES, BOOK_MANIFEST_KIND_BY_FILE } from './tlda-manifest.mjs'
 import { createCourseDocumentManifest } from './course-document-manifest.mjs'
 import { publishedAppRedirects } from '../../shared/publication-redirects.mjs'
 import { writeDocumentManifest } from './document-manifest.mjs'
@@ -281,15 +282,28 @@ async function enrichPublishedDeckPage(root, page, knownHtml = null) {
   return { ...page, ...info, title: page.title || info.title, variant: 'slides', map: page.map || page.file }
 }
 
-const BOOK_MANIFEST = 'static/book/tlda-manifest.json'
+const BOOK_MANIFEST_CANDIDATES = BOOK_MANIFEST_FILES.map(name => `static/book/${name}`)
+
+function resolvePublishedBookManifest(root) {
+  const found = BOOK_MANIFEST_CANDIDATES.filter(rel => existsSync(join(root, rel)))
+  if (found.length > 1) {
+    throw new Error(`Multiple book manifests found in published site: ${found.join(', ')}`)
+  }
+  return found[0] || null
+}
 
 const isRevealDeck = html => /<div\b[^>]*\bclass=["'][^"']*\breveal\b[^"']*["']/i.test(html)
 
 /** Reader metadata comes from the publication's actual files, never a render twin. */
 async function readPublishedSitePages(root, files) {
-  const manifest = JSON.parse(await readFile(join(root, 'static/book/tlda-manifest.json'), 'utf8'))
-  if (manifest.version !== 1 || manifest.kind !== 'tlda' || !Array.isArray(manifest.pages) || !manifest.pages.length) {
-    throw new Error('The published site has no existing version-1 book page manifest')
+  const manifestRel = resolvePublishedBookManifest(root)
+  if (!manifestRel) {
+    throw new Error(`The published site has no existing version-1 book page manifest (${BOOK_MANIFEST_CANDIDATES.join(' or ')})`)
+  }
+  const expectedKind = BOOK_MANIFEST_KIND_BY_FILE[basename(manifestRel)]
+  const manifest = JSON.parse(await readFile(join(root, manifestRel), 'utf8'))
+  if (manifest.version !== 1 || manifest.kind !== expectedKind || !Array.isArray(manifest.pages) || !manifest.pages.length) {
+    throw new Error(`The published site has no valid version-1 book page manifest at ${manifestRel} (expected kind "${expectedKind}")`)
   }
   const pages = manifest.pages.map(page => {
     if (typeof page.file !== 'string' || page.file.startsWith('/') || /[\\\0]/.test(page.file)
@@ -309,7 +323,7 @@ async function readPublishedSitePages(root, files) {
       // neither the slide address space the navigator pans across nor the
       // deck's authored size. Both come from the published deck's own bytes,
       // through the reader a deck build uses. See the note on the scan.
-      available.push(page.variant === 'slides'
+      available.push(page.variant === 'slides' || page.kind === 'deck'
         ? await enrichPublishedDeckPage(root, page)
         : page)
     } catch (error) {
@@ -402,8 +416,9 @@ async function decoratePublishedSitePages(root, pages, courseId) {
  * site, linked from the reading page, like any page outside the order.
  */
 async function writeBookManifest(root, entries = null) {
-  const path = join(root, BOOK_MANIFEST)
-  if (!existsSync(path)) return
+  const manifestRel = resolvePublishedBookManifest(root)
+  if (!manifestRel) return null
+  const path = join(root, manifestRel)
   const existing = JSON.parse(await readFile(path, 'utf8'))
   const previous = Array.isArray(existing?.pages) ? existing.pages : []
   const pages = []
@@ -441,12 +456,13 @@ async function writeBookManifest(root, entries = null) {
         if (page?.source?.file === sourceFile && typeof page.file === 'string') await add(page.file, sourceFile)
       }
     }
-    if (!pages.length) throw new Error(`None of the book's ${entries.length} declared entries has a posted page under static/book; ${BOOK_MANIFEST} left as it was`)
+    if (!pages.length) throw new Error(`None of the book's ${entries.length} declared entries has a posted page under static/book; ${manifestRel} left as it was`)
   } else {
     for (const page of previous) if (typeof page?.file === 'string') await add(page.file, page.source?.file)
   }
   const text = `${JSON.stringify({ ...existing, pages }, null, 2)}\n`
   if (text !== await readFile(path, 'utf8')) await writeFile(path, text)
+  return manifestRel
 }
 
 /**
@@ -458,9 +474,10 @@ async function writeBookManifest(root, entries = null) {
 export async function refreshPublishedSiteReader(siteDir, { decorateFiles = null, bookEntries = null } = {}) {
   const root = resolve(siteDir)
   if (!existsSync(join(root, 'app.html'))) return { files: [], pages: 0, skipped: [] }
-  const manifestBefore = existsSync(join(root, BOOK_MANIFEST)) ? await readFile(join(root, BOOK_MANIFEST), 'utf8') : null
+  const manifestRel = resolvePublishedBookManifest(root)
+  const manifestBefore = manifestRel ? await readFile(join(root, manifestRel), 'utf8') : null
   await writeBookManifest(root, bookEntries)
-  const manifestChanged = manifestBefore !== (existsSync(join(root, BOOK_MANIFEST)) ? await readFile(join(root, BOOK_MANIFEST), 'utf8') : null)
+  const manifestChanged = Boolean(manifestRel) && manifestBefore !== await readFile(join(root, manifestRel), 'utf8')
   const current = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'))
   const entries = Object.entries(current.documents || {})
   if (entries.length !== 1) throw new Error('Published-site reader must name exactly one existing document')
@@ -477,7 +494,7 @@ export async function refreshPublishedSiteReader(siteDir, { decorateFiles = null
     : available.filter(page => decorateFiles.includes(page.file)), courseId)
   await writePublishedSiteReader(root, document, courseId, available)
   const changed = await Promise.all(candidates.map(async file => before.get(file) !== await digest(file) ? file : null))
-  return { files: [...(manifestChanged ? [BOOK_MANIFEST] : []), ...changed.filter(Boolean)], pages: available.length, skipped }
+  return { files: [...(manifestChanged ? [manifestRel] : []), ...changed.filter(Boolean)], pages: available.length, skipped }
 }
 
 /** Prepare already-published bytes through the ordinary file-copy pipeline. */

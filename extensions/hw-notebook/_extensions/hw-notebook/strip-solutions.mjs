@@ -3,6 +3,10 @@
 // and can never write figures, files, or side effects into student outputs.
 // Zero external dependencies (runs in Node >= 18 or Deno).
 
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 const FENCE_RE = /^(:{3,})(.*)$/
 const CODE_FENCE_RE = /^[ \t]*(`{3,}|~{3,})/
 const SOLUTION_ONLY_MARKER_RE = /^\s*#\s*(?:hw|tlda)-solution-only:\s*(begin|end)\s*$/i
@@ -142,10 +146,9 @@ function normalizeStudentFrontMatterFormat(text) {
  * replacing each solution with a `#ans-<id>` `.callout-answer` div seeded with
  * any preceding `.callout-starter` content (or `*(your answer here)*`).
  */
-export function stripHomeworkSolutions(sourceText) {
-  const cleaned = normalizeStudentFrontMatterFormat(
-    stripSolutionOnlyRegions(stripAuthoringComments(sourceText)),
-  )
+export function stripHomeworkSolutions(sourceText, { preserveFormat = false } = {}) {
+  const withoutComments = stripSolutionOnlyRegions(stripAuthoringComments(sourceText))
+  const cleaned = preserveFormat ? withoutComments : normalizeStudentFrontMatterFormat(withoutComments)
   const lines = cleaned.split(/\r?\n/)
   const out = []
   const stack = []
@@ -425,4 +428,38 @@ export function collectStudentAssetRefs(qmdText) {
  */
 export function escapeScriptTagContent(text) {
   return String(text || '').replace(/<\/(script)/gi, '<\\/$1')
+}
+
+// CLI compatibility (`node strip-solutions.mjs [--web] <master.qmd> <output.qmd>`)
+// so tlda's Classroom handout derivation and course pipelines can invoke this
+// stripper directly as `--handout-generator` / `handoutFilter` without Python.
+if (
+  typeof process !== 'undefined'
+  && Array.isArray(process.argv)
+  && process.argv[1]
+  && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  const args = process.argv.slice(2)
+  let webMode = false
+  const positional = []
+  for (const arg of args) {
+    if (arg === '--web') webMode = true
+    else if (arg === '--help' || arg === '-h') {
+      console.log('Usage: node strip-solutions.mjs [--web] <master.qmd> <output.qmd>')
+      process.exit(0)
+    } else if (!arg.startsWith('-')) {
+      positional.push(arg)
+    } else {
+      throw new Error(`Unknown option: ${arg}`)
+    }
+  }
+  const [inputPath, outputPath] = positional
+  if (!inputPath || !outputPath) {
+    throw new Error('Usage: node strip-solutions.mjs [--web] <master.qmd> <output.qmd>')
+  }
+  const master = readFileSync(resolve(inputPath), 'utf8')
+  const { studentQmd } = stripHomeworkSolutions(master, { preserveFormat: webMode })
+  const dest = resolve(outputPath)
+  mkdirSync(dirname(dest), { recursive: true })
+  writeFileSync(dest, studentQmd, 'utf8')
 }

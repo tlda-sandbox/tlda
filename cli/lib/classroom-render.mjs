@@ -331,7 +331,7 @@ function declaredBookFilters(sourceRoot, sourceQuarto, homeworkPath) {
   push(sourceQuarto?.filters, '')
   const formats = sourceQuarto?.format
   const declaredHtml = formats && typeof formats === 'object' && !Array.isArray(formats)
-    ? formats.html ?? (Object.keys(formats).length === 1 && formats['live-html'] ? formats['live-html'] : null)
+    ? formats.html ?? (Object.keys(formats).length === 1 ? (formats['live-html'] ?? formats['hw-notebook-html'] ?? null) : null)
     : null
   push(declaredHtml?.filters, '')
   const chain = metadataChainFor(sourceRoot, homeworkPath).reverse()
@@ -908,8 +908,9 @@ export async function renderHomeworkVariants({
     fs.copyFileSync(path.join(outDir, supportFile), destination)
   }
 
+  const generatorCommand = /\.(?:m?js|cjs)$/i.test(fixture.handoutGenerator) ? process.execPath : 'python3'
   onProgress({ step: 'handout-source', message: `Generating handout source with ${handoutGenerator}` })
-  await runChild('python3', [fixture.handoutGenerator, fixture.homeworkPath, handoutSource], {
+  await runChild(generatorCommand, [fixture.handoutGenerator, fixture.homeworkPath, handoutSource], {
     cwd: outDir,
     env: process.env,
     onOutput,
@@ -922,7 +923,7 @@ export async function renderHomeworkVariants({
   // its output, so it can sit beside the master; the portable handout and
   // the pins taken from it stay exactly as they were.
   const webCompanion = path.join(masterDir, `${path.basename(masterName, path.extname(masterName))}.handout.qmd`)
-  await runChild('python3', [fixture.handoutGenerator, '--web', fixture.homeworkPath, webCompanion], {
+  await runChild(generatorCommand, [fixture.handoutGenerator, '--web', fixture.homeworkPath, webCompanion], {
     cwd: outDir,
     env: process.env,
     onOutput,

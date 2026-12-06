@@ -946,7 +946,7 @@ export class DocClosureBuilder {
       }
     } else {
       const book = await this.findBookConfig()
-      if (!book) this.fail(`no book config (_quarto.yml/_quarto_book.yml with project type tlda) in ${this.root}`)
+      if (!book) this.fail(`no book config (_quarto.yml/_quarto_book.yml with project type tlda or halfass-book) in ${this.root}`)
       // Only the render inputs are scanned AND carried: the book list, the
       // pre-render assembly, and publication resources stay with the course.
       // `render` scopes the standalone project to its document: without it

@@ -10,6 +10,7 @@
 -- false.
 
 local withhold_solutions = true
+local omit_starter = false
 local notebook_script = nil
 local pdfjs_base = nil
 local student_qmd_file = nil
@@ -55,8 +56,11 @@ local function titled_callout(div, callout_type, default_title, collapse)
 end
 
 function Meta(meta)
-  if meta["withhold-solutions"] == false then
+  if meta["withhold-solutions"] == false or stringify_meta(meta["withhold-solutions"]) == "false" then
     withhold_solutions = false
+  end
+  if meta["omit-starter"] == true or stringify_meta(meta["omit-starter"]) == "true" then
+    omit_starter = true
   end
   notebook_script = stringify_meta(meta["hw-notebook-script"])
   pdfjs_base = stringify_meta(meta["hw-notebook-pdfjs-base"])
@@ -118,6 +122,16 @@ function Meta(meta)
 end
 
 function Div(div)
+  if div.classes:includes("callout-starter") then
+    if omit_starter then
+      return {}
+    end
+    return quarto.Callout({
+      type = "note",
+      content = div.content,
+      title = "Template",
+    })
+  end
   if div.classes:includes("callout-exercise") then
     return titled_callout(div, "exercise", "", false)
   end

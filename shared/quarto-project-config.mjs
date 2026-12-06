@@ -60,15 +60,24 @@ export function metadataChainFor(root, doc) {
   return chain
 }
 
+export const BOOK_PROJECT_TYPES = ['book', 'tlda', 'halfass-book']
+
+/** Whether a Quarto `project.type` string names a book project (`book`, `tlda`, or `halfass-book`). */
+export function isBookProjectType(type) {
+  return BOOK_PROJECT_TYPES.includes(type)
+}
+
 /**
- * A tlda BOOK's config: `project.type: tlda`, or any config carrying a `book` key.
+ * A tlda or halfass-book BOOK's config: `project.type` of `tlda` or
+ * `halfass-book`, or any config carrying a `book` key.
  *
- * This is extraction's question — *"is this a tlda book"* — and it is deliberately
- * strict. Widening it would make extraction accept an ordinary Quarto project as a
- * book and then fail further in, where the error no longer names the cause.
+ * This is extraction's question — *"is this a tlda/halfass book"* — and it is
+ * deliberately strict. Widening it would make extraction accept an ordinary
+ * Quarto project as a book and then fail further in, where the error no longer
+ * names the cause.
  */
 export function isBookConfig(parsed) {
-  return parsed?.project?.type === 'tlda' || Boolean(parsed?.book)
+  return parsed?.project?.type === 'tlda' || parsed?.project?.type === 'halfass-book' || Boolean(parsed?.book)
 }
 
 /**
@@ -80,7 +89,7 @@ export function isBookConfig(parsed) {
  * build adapter has always used.
  */
 export function isAnyProjectConfig(parsed) {
-  return parsed?.project?.type === 'tlda' || parsed?.project?.type === 'book'
+  return isBookProjectType(parsed?.project?.type)
     || Boolean(parsed?.book) || Boolean(parsed?.project)
 }
 

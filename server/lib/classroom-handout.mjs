@@ -360,7 +360,8 @@ export async function deriveClassroomHandout(
     const handoutRoot = join(staging, basename(file, extname(file)))
     const output = join(handoutRoot, basename(file))
     await mkdir(handoutRoot, { recursive: true })
-    await execFileAsync('python3', [generator, source, output], { cwd: checkout, timeout: 30000, maxBuffer: 10 * 1024 * 1024 })
+    const generatorCommand = /\.(?:m?js|cjs)$/i.test(generator) ? process.execPath : 'python3'
+    await execFileAsync(generatorCommand, [generator, source, output], { cwd: checkout, timeout: 30000, maxBuffer: 10 * 1024 * 1024 })
     await copyHandoutReferences({ source, output, checkout, handoutRoot })
     await carryDeclaredEchoDefault({ checkout, handoutRoot })
     await copyHandoutResources({ source, checkout, handoutRoot, lifecycle, buildTree })
