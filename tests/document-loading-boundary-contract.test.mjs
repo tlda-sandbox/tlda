@@ -11,6 +11,10 @@ test('tldraw loading uses the theme resolved before editor onMount', () => {
   assert.match(css, /\.tl-loading\s*\{[\s\S]*background-color: var\(--tlda-canvas-background\) !important;[\s\S]*color: var\(--text-bright\) !important;/)
 })
 
+test('embedded document iframes stay on color-scheme: light so dark themes stay transparent', () => {
+  assert.match(themes, /\biframe\s*\{[^}]*\bcolor-scheme:\s*light\s*;/)
+})
+
 test('document version discovery lists local tips without a network fetch', () => {
   assert.match(sourceEditor, /fetch\(projectApiPath\(doc\.projectName, '\/remotes'\)\)/)
   assert.doesNotMatch(sourceEditor, /\/remotes\?fetch=true/)

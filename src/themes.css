@@ -75,6 +75,16 @@ body {
   --glass-6: rgba(255,255,255,0.08);
 }
 
+/* Embedded document iframes (Markdown, Quarto, slides, Lean) are light-authored
+   documents with transparent html/body (inverted via html.tlda-dark in dark
+   themes). Per the HTML/CSS Color Adjustment spec, an iframe whose used
+   color-scheme differs from its child document's color-scheme paints an opaque
+   white backdrop instead of staying transparent, so keep iframe elements on
+   light even when body uses color-scheme: dark. */
+iframe {
+  color-scheme: light;
+}
+
 body.fog-light-mode {
   --tlda-canvas-background: #d2dfe3;
   --bg: var(--tlda-canvas-background);
