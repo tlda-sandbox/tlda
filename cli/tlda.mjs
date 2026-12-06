@@ -104,6 +104,7 @@ import { callLocalDaemonRpc } from '../shared/local-daemon-rpc.mjs'
 import { rebuildAcceptedRevisionAndWait } from '../shared/accepted-revision-rebuild.mjs'
 import { namingEarlierChanges, requireServerQuietWindowClear, requireTeachingOperation } from '../shared/teaching-guard.mjs'
 import { bookSourceBindings, resolveBookProject, bookMainDirectory } from './lib/book-path.mjs'
+import { buildExecutorUpUsage, runBuildExecutorUp } from './lib/build-executor-up.mjs'
 
 // --- Argument parsing ---
 
@@ -134,6 +135,7 @@ const TOP_LEVEL_COMMANDS = [
   ['mcp', 'run the deployed MCP over stdio'],
   ['system', 'show server, daemon, deploy stamp, and fleet runtime identity'],
   ['build', 'rebuild a project, or cancel its pending and running builds'],
+  ['build-executor', 'open an attended QTM build allocation'],
   ['doctor', 'health check'],
   ['completions', 'output zsh completion script'],
 ]
@@ -263,6 +265,7 @@ const command = args[0]
 
 // Per-command help (shown with --help)
 const COMMAND_HELP = {
+  'build-executor': `${buildExecutorUpUsage}\n\n  Start an attended QTM allocation for the active primary book. Ctrl-C closes the allocation and its forwards.`,
   reline:  'tlda project reline <project> --onto <commit> [--apply]\n\n  Move the project\'s work branch, tlda/<project>, onto a commit in its linked\n  checkout -- a rebuild on the collaborator\'s history, say -- and settle the move\n  at once. Without --apply it only reports: the commits that leave the branch and\n  arrive, tracked edits no settle has taken, and files on disk the commit would\n  overwrite. --apply refuses, moving nothing, while either of those last two is\n  non-empty. Earlier revisions stay in the project\'s history, and the branch\n  line they carried stays reachable through them.',
   'merge-main': 'tlda project merge-main <project>\n\n  Merge the accepted book-item branch into course main. Keep the project active,\n  its source binding, worktree and branch. Conflicts refuse without closing it.',
   scratch: 'tlda project scratch <file.md> [--title "Title"]\n\n  Publish a scratch markdown file as a standalone page.\n  Creates a markdown project and pushes the file.\n  Subsequent edits are auto-pushed by watch-all.\n\n  --title    Display title (default: first heading or filename)',
@@ -9427,6 +9430,11 @@ async function main() {
       case 'build':
         if (hasFlag('accepted-revision')) await cmdBuild()
         else await finishCliOperation('build', cmdBuild)
+        break
+      case 'build-executor':
+        if (!args[1]) console.log(COMMAND_HELP['build-executor'])
+        else if (args[1] === 'up') process.exitCode = await runBuildExecutorUp(getPositionals().slice(1), getServer())
+        else throw new Error(`Unknown tlda build-executor subcommand ${args[1]}. ${buildExecutorUpUsage}`)
         break
       case 'classroom': await cmdClassroom(); break
       case 'outline': {

@@ -126,7 +126,7 @@ import { escapeSourcePartText, sourcePartHeader } from './lib/source-part-window
 import { projectRevisionStatus } from './lib/source-lifecycle.mjs'
 import { createSourceGitStore } from './lib/source-git-store.mjs'
 import { sendDaemonHelloProjectHeads } from './lib/daemon-hello-project-heads.mjs'
-import { bookNeighboursForMember, configuredPrimaryBook, deriveBookCollections, mayBeLinkedBookMember, servedMemberTitle } from './lib/book-collections.mjs'
+import { bookNeighboursForMember, configuredPrimaryBook, deriveBookCollections, isActivePrimaryBookProject, mayBeLinkedBookMember, servedMemberTitle } from './lib/book-collections.mjs'
 import { unpostedDecks, withUnpostedDecks } from './lib/unposted-decks.mjs'
 import { courseLocationWarnings } from './lib/course-location-warning.mjs'
 import { courseLockRows } from './lib/course-lock-rows.mjs'
@@ -142,6 +142,7 @@ import { createShadowMirrorRpcHandler } from './lib/shadow-mirror-rpc.mjs'
 import { admitProposal, buildQueueDatabase, withBuildAdmissionsHeld, buildWorkState, initBuildDispatcher, keptPublicationTransactions, isViewedFromViewing, killAllDispatchedBuilds, notifyBuildViewingChanged, recoverBuildPublications, recoverProposalBuilds, serializedPublication, setAdmissionOutcomeNotifier, setBuildHeadNotifier, setBuildIsViewedProvider, setBuildViewingEntriesProvider } from './lib/build-dispatch.mjs'
 import { migrateAllProjectParts } from './lib/migrate-project-parts.mjs'
 import { createGitHttpHandler } from './lib/git-http.mjs'
+import { createPrimaryBookExecutorGitApp } from './lib/primary-book-executor-git.mjs'
 import { parseHistorySeedRef } from '../shared/history-seed-ref.mjs'
 import { selfBaseUrl } from '../shared/self-base-url.mjs'
 import { listProposalRefs, parseDaemonProposalRef } from './lib/git-proposals.mjs'
@@ -4721,6 +4722,22 @@ app.use(createGitHttpHandler({
   reportAdmissionOutcome: detail => publishAdmissionOutcome(detail),
   renamedProject,
 }))
+
+const primaryBookExecutorGitToken = process.env.TLDA_PRIMARY_BOOK_EXECUTOR_GIT_TOKEN
+const primaryBookExecutorGit = serverRuntimeConfig.primaryBookBuildExecutor?.git
+const primaryBookGitServer = primaryBookExecutorGit && primaryBookExecutorGitToken
+  ? createServer(createPrimaryBookExecutorGitApp({
+      token: primaryBookExecutorGitToken,
+      isBookProject: name => isActivePrimaryBookProject(name, serverRuntimeConfig.primaryBook),
+      repositoryForProject: async name => (await sourceLifecycleStore(name)).gitRepository(),
+    }))
+  : null
+if (primaryBookGitServer) {
+  primaryBookGitServer.on('error', error => console.error(
+    `[build] primary book Git listener on 127.0.0.1:${primaryBookExecutorGit.listenPort} failed: ${error.message}`,
+  ))
+  primaryBookGitServer.listen(primaryBookExecutorGit.listenPort, '127.0.0.1')
+}
 
 app.use(express.json({ limit: '50mb' }))
 
@@ -14137,6 +14154,7 @@ function shutdown() {
   closeAllRooms()
 
   // 4. Close HTTP server, wait for in-flight requests (up to 5s)
+  primaryBookGitServer?.close()
   server.close(async () => {
     try {
       await continuousProfiler.cut()

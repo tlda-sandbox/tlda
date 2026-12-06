@@ -15,6 +15,27 @@ Push `main` by name, not `HEAD`: the shared checkout is often on a feature
 branch, and `HEAD` would deploy that branch's tip. The hook refuses any sha that
 is not canonical `main`.
 
+## Attended QTM builds
+
+An opted-in server can offload the active primary book and its linked items
+while QTM is available. Use the CLI from the serving iMac's installed `main`
+with `TLDA_CONFIG_DIR` set to the server configuration. The cluster checkout
+must be at the served revision, and the SSH host must be a compute node in
+the selected partition. [Configure the role and its dedicated secrets.](../scripts/imac-role/README.md#attended-primary-book-executor)
+
+```sh
+TLDA_CONFIG_DIR=/path/to/server-config tlda build-executor up \
+  account@cluster.example /path/to/canonical-main /path/to/private-scratch 17712 cpu-partition 60
+```
+
+When the executor passes its health check, the terminal prints `QTM building
+for … until …` with the Slurm job number and the end time in cluster time.
+The app's build queue identifies which executor handled a build. Keep the
+terminal open during use. Ctrl-C closes the session, releases the Slurm job,
+and closes its forwards. The iMac keeps all other builds and takes new book
+builds when the QTM executor is unavailable. A QTM connection loss before
+publication gets one iMac attempt. A published build stays settled.
+
 ## Before you deploy
 
 - **Deploy only when the person working in the app has been idle for 15 minutes

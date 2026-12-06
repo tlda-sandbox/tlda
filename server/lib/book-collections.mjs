@@ -182,7 +182,7 @@ function rootsOf(record) {
   return declared.map(root => String(root).replace(/^\.\//, ''))
 }
 
-async function deriveOne(name, records, boundProjects, primary = configuredPrimaryBook()) {
+async function readBookMembership(name, records, boundProjects, primary) {
   let status
   try {
     status = projectRevisionStatus((await sourceLifecycleStore(name)).listRevisionLifecycles(name))
@@ -215,6 +215,33 @@ async function deriveOne(name, records, boundProjects, primary = configuredPrima
     const live = await boundIndexManifest(name, items, records, boundProjects)
     if (live) ({ items, levels } = live)
   }
+  return { revision, config, items, levels }
+}
+
+export async function isActivePrimaryBookProject(name, primary = configuredPrimaryBook()) {
+  if (!primary) return false
+  const record = await readProject(name)
+  if (!record || record.archived) return false
+  if (name === primary) return true
+  if (!mayBeLinkedBookMember(name, record)) return false
+  const boundProjects = boundProjectSet()
+  if (!boundProjects?.has(name)) return false
+  const book = await readProject(primary)
+  if (!book || book.archived) return false
+  const records = new Map([[primary, book], [name, record]])
+  const index = bookItemProjectName('index.qmd')
+  if (!records.has(index) && boundProjects.has(index)) {
+    records.set(index, await readProject(index))
+  }
+  const membership = await readBookMembership(primary, records, boundProjects, primary)
+  return membership?.items?.some(item => bookItemProjectName(item) === name
+    && resolveBookMember(item, { records, boundProjects, owner: primary, primary }).state === 'linked') ?? false
+}
+
+async function deriveOne(name, records, boundProjects, primary = configuredPrimaryBook()) {
+  const membership = await readBookMembership(name, records, boundProjects, primary)
+  if (!membership || membership.error) return membership
+  const { revision, config, items, levels } = membership
   const members = []
   for (const item of items) {
     const resolved = resolveBookMember(item, { owner: name, primary, records, boundProjects })

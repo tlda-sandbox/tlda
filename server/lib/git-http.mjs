@@ -193,12 +193,19 @@ function logServiceFailure({ project, endpoint, service, daemonId, gitDir, resul
   console.error(`[git-http] ${project}: ${service} ${endpoint} for daemon ${daemonId || '?'} exited ${result.code} in ${gitDir}; answered 500. git stderr: ${stderr.slice(0, 4000)}`)
 }
 
-export function createGitHttpHandler({ resolveIdentity, repositoryForProject, admitProposal, reportAdmissionOutcome = null, renamedProject = async () => null }) {
+export function createGitHttpHandler({ resolveIdentity, repositoryForProject, admitProposal, reportAdmissionOutcome = null, renamedProject = async () => null, uploadPackOnly = false }) {
   return async function gitHttp(req, res, next) {
     const started = performance.now()
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`)
     const match = url.pathname.match(/^\/git\/([^/]+)\/(info\/refs|git-receive-pack|git-upload-pack)$/)
     if (!match) return next()
+    if (uploadPackOnly && !(
+      (req.method === 'GET' && match[2] === 'info/refs' && url.searchParams.get('service') === 'git-upload-pack')
+      || (req.method === 'POST' && match[2] === 'git-upload-pack')
+    )) {
+      res.status(403).end('primary book executor access is fetch-only')
+      return
+    }
     // One completion line per receive request, including early refusals. Null
     // means a boundary was not reached; discovery/fetch requests are not pushes.
     // Hook execution remains inside serviceStart..serviceClose: this process
@@ -266,7 +273,7 @@ export function createGitHttpHandler({ resolveIdentity, repositoryForProject, ad
       return
     }
     const gitDir = repository.gitDir
-    installProposalHooks(gitDir, hookScript)
+    if (!uploadPackOnly) installProposalHooks(gitDir, hookScript)
     if (!['git-receive-pack', 'git-upload-pack'].includes(service)) {
       res.status(400).end('unsupported git service')
       return

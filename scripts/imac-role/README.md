@@ -488,3 +488,32 @@ now: launchd runs it at the next boot.
 
 On a university-managed machine (Jamf, InvGate), FileVault and Sharing can be
 locked by management policy. A machine the owner controls avoids that.
+
+## Attended primary book executor
+
+An optional `primaryBookBuildExecutor` keeps the role's existing executor
+as the default and gives its active primary book builds an alternate.
+Leave the role configuration unmodified until an offload is approved. In the
+deployment-owned server configuration, set `primaryBook` and add the
+loopback endpoints. The following configuration uses example ports.
+
+```yaml
+primaryBook: example-book
+primaryBookBuildExecutor:
+  url: ws://127.0.0.1:17711
+  git:
+    url: http://127.0.0.1:17713
+    listenPort: 17714
+```
+
+The testing process reads `TLDA_PRIMARY_BOOK_EXECUTOR_TOKEN` and
+`TLDA_PRIMARY_BOOK_EXECUTOR_GIT_TOKEN` from separate private files with
+those names in the role's `config/secrets` directory. The first secret must
+match `TLDA_BUILD_EXECUTOR_TOKEN` in the private
+`primary-book-executor.env` file under the cluster scratch path. That file
+may also set the cluster's Node, Quarto and R paths. The Git secret stays
+with the app until it is needed by the remote worker. The Git listener serves
+only upload-pack for the active primary book and its members.
+
+See [Attended QTM builds](../../docs/live-deploy.md#attended-qtm-builds) for
+the command, its status line, and fallback behavior.

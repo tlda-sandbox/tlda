@@ -394,7 +394,8 @@ done
 # reaches another process, least of all the build executor, which runs document
 # code. The server takes the broker password out of its own environment as it
 # starts, so what it spawns does not inherit it either (server/lib/broker-password.mjs).
-TESTING_SECRETS="for f in '$ROLE/config/secrets'/TLDA_LAUNCH_TOKEN* '$ROLE/config/secrets/TLDA_BROKER_PASSWORD'; do [ -f \"\$f\" ] && [ ! -L \"\$f\" ] || continue; case \"\${f##*/}\" in *[!A-Z0-9_]*) continue ;; TLDA_LAUNCH_TOKEN|TLDA_LAUNCH_TOKEN_?*|TLDA_BROKER_PASSWORD) export \"\${f##*/}=\$(cat \"\$f\")\" ;; esac; done;"
+unset TLDA_PRIMARY_BOOK_EXECUTOR_TOKEN TLDA_PRIMARY_BOOK_EXECUTOR_GIT_TOKEN
+TESTING_SECRETS="for f in '$ROLE/config/secrets'/TLDA_LAUNCH_TOKEN* '$ROLE/config/secrets/TLDA_BROKER_PASSWORD' '$ROLE/config/secrets/TLDA_PRIMARY_BOOK_EXECUTOR_TOKEN' '$ROLE/config/secrets/TLDA_PRIMARY_BOOK_EXECUTOR_GIT_TOKEN'; do [ -f \"\$f\" ] && [ ! -L \"\$f\" ] || continue; case \"\${f##*/}\" in *[!A-Z0-9_]*) continue ;; TLDA_LAUNCH_TOKEN|TLDA_LAUNCH_TOKEN_?*|TLDA_BROKER_PASSWORD|TLDA_PRIMARY_BOOK_EXECUTOR_TOKEN|TLDA_PRIMARY_BOOK_EXECUTOR_GIT_TOKEN) export \"\${f##*/}=\$(cat \"\$f\")\" ;; esac; done;"
 
 PREVIEW_SECRETS=""
 if [ "$PREVIEW_BROKER" = 1 ]; then

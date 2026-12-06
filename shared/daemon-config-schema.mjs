@@ -144,6 +144,7 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // the additive way round; the three-stage recipe there covers removing a
   // field, and adding one has the opposite order.
   'buildExecutor',
+  'primaryBookBuildExecutor',
   // The subscription slots every agent is minted with, and how loud each one
   // starts. Read by the server at mint. It belongs here rather than in
   // daemon.yaml because the server is not allowed to read daemon.yaml, and
@@ -394,6 +395,24 @@ export function validateServerConfigTopLevel(root, label = 'server config') {
   }
   if (config.primaryBook !== undefined && (typeof config.primaryBook !== 'string' || !config.primaryBook.trim())) {
     throw new Error(`${label}: "primaryBook" must be a nonempty string naming a project`)
+  }
+  if (config.primaryBookBuildExecutor !== undefined) {
+    const executor = config.primaryBookBuildExecutor
+    if (!config.primaryBook || !isRecord(executor) || !isRecord(executor.git)) {
+      throw new Error(`${label}: "primaryBookBuildExecutor" requires primaryBook, url, and git { url, listenPort }`)
+    }
+    for (const [key, value, protocol] of [['url', executor.url, 'ws:'], ['git.url', executor.git.url, 'http:']]) {
+      let url
+      try { url = new URL(value) } catch { /* handled below */ }
+      if (!url || url.protocol !== protocol || url.hostname !== '127.0.0.1' || !url.port
+        || url.pathname !== '/' || url.search || url.hash || url.username || url.password) {
+        throw new Error(`${label}: "primaryBookBuildExecutor.${key}" must be a ${protocol}//127.0.0.1 URL with an explicit port and no credentials or path`)
+      }
+    }
+    validatePositiveInteger(executor.git.listenPort, 'primaryBookBuildExecutor.git.listenPort', label)
+    if (executor.git.listenPort > 65535 || executor.git.listenPort === Number(new URL(executor.url).port)) {
+      throw new Error(`${label}: "primaryBookBuildExecutor.git.listenPort" must be a valid port distinct from the executor forward`)
+    }
   }
   if (config.timezone !== undefined) validateTimeZone(config.timezone, label)
   if (config.telemetryUrl !== undefined) validateTelemetryUrl(config.telemetryUrl, label)

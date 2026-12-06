@@ -800,7 +800,11 @@ process.on('message', async (msg) => {
       + ` buildDocument ${beforeBuildDocumentAt === null || afterBuildDocumentAt === null ? 'n/a' : `${afterBuildDocumentAt - beforeBuildDocumentAt}ms`},`
       + ` buildDocument→publish ${afterBuildDocumentAt === null ? 'n/a' : `${Date.now() - afterBuildDocumentAt}ms`}`,
     )
-    const publication = await callParent('publishBuildInstance', [msg.name, msg.sourceRevision, msg.acceptSeq, instanceProject, stagedReports, replacedItems])
+    const publishArgs = [msg.name, msg.sourceRevision, msg.acceptSeq, instanceProject, stagedReports, replacedItems]
+    if (!documentOk) {
+      publishArgs.push(String(documentFailure?.error || 'unknown render failure'))
+    }
+    const publication = await callParent('publishBuildInstance', publishArgs)
     const publicationReturnedAt = Date.now()
     if (publication?.timings) currentTimings = publication.timings
     // Refused is failed, not superseded: the tree this build produced was

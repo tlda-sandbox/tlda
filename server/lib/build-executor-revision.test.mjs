@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
 import test from 'node:test'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { requireMatchingExecutorRevision } from './build-executor-protocol.mjs'
+import { EXECUTOR_PROTOCOL_VERSION, requireMatchingExecutorRevision } from './build-executor-protocol.mjs'
 import { createRemoteTransport } from './build-transport.mjs'
 
 test('remote builds require the executor to run the server revision', () => {
@@ -53,4 +55,64 @@ test('remote transport refuses a stale executor before opening the build socket'
   assert.equal(connected, false)
   assert.equal(result.code, 1)
   assert.match(result.output, /executor revision a877ada2bc does not match server revision b5704f3c6/)
+})
+
+test('down and stale book executors request the default executor without entering the normal retry backoff', async () => {
+  for (const unavailable of [
+    async () => { throw new Error('connection refused') },
+    async () => Response.json({ ok: true, protocol: 3, revision: 'stale', rsync: { port: 7712 } }),
+  ]) {
+    let probes = 0
+    let connected = false
+    const result = await new Promise(resolve => {
+      const transport = createRemoteTransport({
+        executorUrl: 'ws://127.0.0.1:7711',
+        stagingRoot: join(tmpdir(), `tlda-book-offload-health-${process.pid}`),
+        expectedRevision: 'current',
+        fallbackOnUnavailable: true,
+        readProject: async () => ({ name: 'course' }),
+        fetchImpl: (url, options) => { probes++; assert.ok(options.signal); return unavailable(url) },
+        connect: () => { connected = true; throw new Error('must not connect') },
+      })
+      transport.start({ name: 'course' }, {
+        onMessage() {},
+        onError() {},
+        onExit: (code, _signal, output, exit) => resolve({ code, output, exit }),
+      })
+    })
+    assert.equal(probes, 1)
+    assert.equal(connected, false)
+    assert.equal(result.code, 1)
+    assert.match(result.output, /unavailable/)
+    assert.deepEqual(result.exit, { executorLost: true, retryOnDefaultExecutor: true })
+  }
+})
+
+test('a ready book executor requests the default executor if its build socket closes', async t => {
+  const stagingRoot = await mkdtemp(join(tmpdir(), 'tlda-book-offload-stage-'))
+  t.after(() => rm(stagingRoot, { recursive: true, force: true }))
+  const socket = new EventEmitter()
+  const result = await new Promise(resolve => {
+    createRemoteTransport({
+      executorUrl: 'ws://127.0.0.1:7711',
+      stagingRoot,
+      expectedRevision: 'current',
+      fallbackOnUnavailable: true,
+      readProject: async () => ({ name: 'course' }),
+      fetchImpl: async () => Response.json({
+        ok: true, protocol: EXECUTOR_PROTOCOL_VERSION, revision: 'current', rsync: { port: 7712 },
+      }),
+      connect: () => {
+        queueMicrotask(() => socket.emit('close'))
+        return socket
+      },
+    }).start({ name: 'course' }, {
+      onMessage() {},
+      onError() {},
+      onExit: (code, _signal, output, exit) => resolve({ code, output, exit }),
+    })
+  })
+  assert.equal(result.code, 1)
+  assert.match(result.output, /closed the connection/)
+  assert.deepEqual(result.exit, { executorLost: true, retryOnDefaultExecutor: true })
 })
