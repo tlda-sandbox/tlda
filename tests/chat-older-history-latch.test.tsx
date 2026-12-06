@@ -205,6 +205,7 @@ test('departing the tail requests older rows only after the buffer stops trimmin
   requests.length = 0
   const scroller = document.querySelector('.fleet-chat-log-anchored') as HTMLElement
   await act(async () => {
+    ;(scroller as any).__tldaNoteWheelIntent?.(0, 0, 0) // the reader's wheel moved the list
     scroller.scrollTop -= 100_000
     scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
   })
@@ -221,6 +222,7 @@ test('departing the tail requests older rows only after the buffer stops trimmin
   }
   requests.length = 0
   await act(async () => {
+    ;(scroller as any).__tldaNoteWheelIntent?.(0, 0, 0) // the reader's wheel moved the list
     scroller.scrollTop -= 100_000
     scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
     ref.current.scrollToTail()
@@ -230,6 +232,7 @@ test('departing the tail requests older rows only after the buffer stops trimmin
   assert.deepEqual(requests, [], 'the cancelled departure does not request history later')
 
   await act(async () => {
+    ;(scroller as any).__tldaNoteWheelIntent?.(0, 0, 0) // the reader's wheel moved the list
     scroller.scrollTop -= 100_000
     scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
     assert.equal(ref.current.scrollToKey('departure-0'), true)

@@ -198,6 +198,7 @@ test('offscreen resizes hold the message during departure and history reading, p
   // mounted in the overscan window. We assert both instead of silently skipping
   // delivery if virtualization removed the card.
   await act(async () => {
+    ;(scroller as any).__tldaNoteWheelIntent?.(0, 0, 0) // the reader's wheel moved the list
     scroller.scrollTop += 1340 - tailPosition
     scroller.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }))
   })
@@ -261,6 +262,7 @@ test('offscreen resizes hold the message during departure and history reading, p
   await act(async () => { deliverResize(tailRow) })
   assert.equal(tailRow.offsetTop + tailRow.offsetHeight - readModelTop(), VIEWPORT_H, 'tail growth must keep the newest message at the bottom')
   await act(async () => {
+    ;(scroller as any).__tldaNoteWheelIntent?.(0, 0, 0) // the reader's wheel moved the list
     scroller.scrollTop -= 100
     scroller.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }))
   })

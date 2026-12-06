@@ -231,6 +231,7 @@ async function setupAnchoredHarness() {
 
   const scrollByDelta = async (delta: number) => {
     await act(async () => {
+      ;(scroller as any).__tldaNoteWheelIntent?.(0, 0, 0) // the reader's wheel moved the list
       scroller.scrollTop = scroller.scrollTop + delta
       scroller.dispatchEvent(new dom.window.Event('scroll'))
     })

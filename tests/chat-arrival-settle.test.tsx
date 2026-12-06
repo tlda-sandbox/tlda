@@ -214,13 +214,30 @@ async function mountList({ rowCount = 50 } = {}) {
   }
   // A wheel the canvas routes into the list, recorded the way CanvasClipPanel
   // records it before writing the scroll.
-  const noteWheel = (deltaX, deltaY) => scroller().__tldaNoteWheelIntent?.(deltaY, 0, deltaX)
-  const scrollBy = async (delta) => {
+  let wheelNoted = false
+  const noteWheel = (deltaX, deltaY) => {
+    wheelNoted = true
+    scroller().__tldaNoteWheelIntent?.(deltaY, 0, deltaX)
+  }
+  const moveScroller = async (delta) => {
     await act(async () => {
       const el = scroller()
       el.scrollTop = el.scrollTop + delta
       el.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }))
     })
+  }
+  // The reader's scroll: a wheel moves the list (one the test noted itself, or
+  // a plain vertical one).
+  const scrollBy = async (delta) => {
+    if (!wheelNoted) scroller().__tldaNoteWheelIntent?.(delta, 0, 0)
+    wheelNoted = false
+    await moveScroller(delta)
+  }
+  // The list moving with no input: layout, such as a clamp to a maximum that
+  // a one-frame resize made smaller.
+  const layoutScrollBy = async (delta) => {
+    wheelNoted = false
+    await moveScroller(delta)
   }
   const fireOnScroller = async (type, init = {}) => {
     await act(async () => {
@@ -311,7 +328,7 @@ async function mountList({ rowCount = 50 } = {}) {
     await act(async () => root.unmount())
     dom.window.close()
   }
-  return { listRef, transitions, readModelTop, scrollBy, noteWheel, fireOnScroller, appendRow, setItems, resizeRowAndFlush, growViewport, quiet, unmount }
+  return { listRef, transitions, readModelTop, scrollBy, layoutScrollBy, noteWheel, fireOnScroller, appendRow, setItems, resizeRowAndFlush, growViewport, quiet, unmount }
 }
 
 test('an arrival inside the follow-off settle window holds position', async () => {
@@ -567,3 +584,44 @@ for (const [label, deltaX, departs] of [['a horizontal pan', 30, false], ['the s
     }
   })
 }
+
+// A one-frame resize (the composer emptying on a voice send, then re-growing)
+// let the browser clamp scrollTop to a maximum that was gone by the time the
+// scroll handler read the geometry. Measured on a real desktop: scrollTop sat
+// at scrollHeight − (clientHeight + 6…346), with no wheel, touch or key input,
+// and each one turned follow off.
+for (const [label, withWheel, departs] of [['a layout move with no input', false, false], ['the same move from a wheel', true, true]]) {
+  test(`${label} over a following list ${departs ? 'leaves' : 'does not leave'} the bottom`, async () => {
+    const list = await mountList()
+    try {
+      const before = list.readModelTop()
+      if (withWheel) await list.scrollBy(-48)
+      else await list.layoutScrollBy(-48)
+      await list.quiet(SETTLE_MS)
+      assert.deepEqual(list.transitions.map(t => t.following), departs ? [false] : [], departs ? 'the reader left' : 'no follow-off')
+      if (!departs) {
+        assert.equal(list.readModelTop(), before, 'the content held where it was')
+        await list.appendRow('m50-after-clamp')
+        assert.equal(list.listRef.current.isAtTail(), true, 'the next arrival lands at the tail')
+      } else {
+        assert.equal(list.transitions[0].detail.site, 'gesture', 'the follow-off names its site')
+      }
+    } finally {
+      await list.unmount()
+    }
+  })
+}
+
+test('a scrollbar held longer than the attribution window before it moves is still the reader', async () => {
+  const list = await mountList()
+  try {
+    await list.fireOnScroller('pointerdown')
+    await sleep(600)
+    await list.layoutScrollBy(-48)
+    await list.fireOnScroller('pointerup')
+    await list.quiet(SETTLE_MS)
+    assert.deepEqual(list.transitions.map(t => t.following), [false], 'the drag carried the reader off the bottom')
+  } finally {
+    await list.unmount()
+  }
+})

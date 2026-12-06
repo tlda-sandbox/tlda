@@ -209,6 +209,7 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
   // the new window too.
   const scroller = document.querySelector('.fleet-chat-log-anchored') as HTMLElement
   await act(async () => {
+    ;(scroller as any).__tldaNoteWheelIntent?.(0, 0, 0) // the reader's wheel moved the list
     scroller.scrollTop = 10_000_000 - 2000
     scroller.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }))
   })
@@ -248,6 +249,7 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
   // is measured, then scroll up 150px and let follow-off settle cleanly.
   realHeights.set('e4', 400)
   await act(async () => {
+    ;(scroller as any).__tldaNoteWheelIntent?.(0, 0, 0) // the reader's wheel moved the list
     scroller.scrollTop = scroller.scrollTop + 5000
     scroller.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }))
   })
@@ -256,6 +258,7 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
   })
   assert.equal(followingTail, true, 'returned to tail with e4 measured at 400px')
   await act(async () => {
+    ;(scroller as any).__tldaNoteWheelIntent?.(0, 0, 0) // the reader's wheel moved the list
     scroller.scrollTop = scroller.scrollTop - 150
     scroller.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }))
   })
