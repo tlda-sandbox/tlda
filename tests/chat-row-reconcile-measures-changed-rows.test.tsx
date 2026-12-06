@@ -127,12 +127,14 @@ test('a long chat re-measures only the rows whose content changed', async () => 
 
   const root = createRoot(document.getElementById('root')!)
   const listRef = createRef<any>()
+  const last = keys[keys.length - 1]
   const render = () => root.render(createElement(AnchoredChatList as any, {
     ref: listRef,
     items: buildItems(),
     resetKey: 'reconcile-count',
     // A new function each render, as FleetChat passes one.
-    renderItem: (item: { key: string, html: string }) => createElement('div', { className: 'test-row-body' }, item.html),
+    renderItem: (item: { key: string, html: string }) => createElement('div', { className: 'test-row-body' }, item.html,
+      item.key === last && createElement('button', { className: 'activity-header' }, 'Expand activity')),
     onStartReached: () => false,
   }))
   const settle = async () => {
@@ -158,7 +160,6 @@ test('a long chat re-measures only the rows whose content changed', async () => 
   assert.equal(unchangedReads, 0, `an unchanged re-render measured ${unchangedReads} rows`)
 
   // 2. One row's content changes and it grows: that row, and only it.
-  const last = keys[keys.length - 1]
   html.set(last, 'a longer body that wraps')
   realHeights.set(last, 260)
   rowRectReads = 0
@@ -176,6 +177,30 @@ test('a long chat re-measures only the rows whose content changed', async () => 
   const lastRow = document.querySelector(`[data-chat-item-key="${last}"]`) as HTMLElement
   assert.equal(lastRow.offsetTop + lastRow.offsetHeight - modelTop, VIEWPORT_H, 'the grown newest row must sit on the panel bottom')
   assert.equal(listRef.current.isAtTail(), true)
+
+  const expand = lastRow.querySelector('button')!
+  expand.classList.remove('activity-header')
+  await act(async () => {
+    expand.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }))
+    realHeights.set(last, 490)
+    html.set(last, 'a much longer ordinary row')
+    render()
+  })
+  await settle()
+  assert.equal(listRef.current.isAtTail(), false, 'ordinary row controls still open in place')
+
+  await act(async () => { listRef.current.scrollToTail() })
+  await settle()
+  const activity = document.querySelector(`[data-chat-item-key="${last}"] button`)!
+  activity.classList.add('activity-header')
+  await act(async () => {
+    activity.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }))
+    realHeights.set(last, 720)
+    html.set(last, 'a much longer expanded activity')
+    render()
+  })
+  await settle()
+  assert.equal(listRef.current.isAtTail(), true, 'expanding while following keeps the viewer at the bottom')
 
   await act(async () => root.unmount())
   dom.window.close()

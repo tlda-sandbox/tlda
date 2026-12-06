@@ -101,11 +101,7 @@
   color: rgba(140, 140, 140, calc(0.225 * var(--annotation-viewer-nav-scale)));
 }
 
-/* The readability `faint` preference (PrefsTab → Appearance) reaches this
-   overlay. Inside a fleet shape the same preference works by dropping the
-   --fleet-dim-alpha-NN family from 1 to 0.NN; those variables are defined only
-   on the chat and agents shapes, so this surface takes the same halving as
-   --fleet-dim-alpha-50 rather than a number of its own. */
+/* The Appearance modifier tones down this overlay as well as chat chrome. */
 .annotation-viewer.fleet-faint .annotation-viewer-nav-btn,
 .annotation-viewer-return-hud.fleet-faint .annotation-viewer-nav-btn {
   --annotation-viewer-nav-scale: 0.5;

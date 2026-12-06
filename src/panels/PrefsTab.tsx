@@ -1,4 +1,4 @@
-import { useState, useCallback, useContext, useEffect, useRef, type ReactNode } from 'react'
+import { useState, useCallback, useContext, useEffect, useId, useRef, type ReactNode } from 'react'
 import { EditorContext } from 'tldraw'
 import { ProjectContext } from '../PanelContext'
 import {
@@ -75,13 +75,37 @@ const CHAT_MODE_OPTIONS: ReadonlyArray<{ value: 'dm' | 'dm-quiet' | 'dm-chat' | 
   { value: 'agent', label: 'All activity' },
 ]
 
-type PrefsSectionId = 'account' | 'appearance' | 'workspace' | 'voice' | 'advanced'
+type PrefsSectionId = 'account' | 'appearance' | 'chat-activity' | 'document-editor' | 'voice' | 'devices-system'
 const PREFS_SEARCH_TEXT: Record<PrefsSectionId, string> = {
   account: 'account user identity switch classroom device transfer',
-  appearance: 'appearance theme colour color scheme dark light system one fog lilac warm power mono blue text font size',
-  workspace: 'workspace agents project all chat default dm quiet tools only link previews eye hover click document panel toc button table of contents',
+  appearance: 'appearance theme colour color scheme dark light system one fog lilac warm power mono blue text font size faint',
+  'chat-activity': 'chat activity workspace agents project all default dm quiet tools only activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
+  'document-editor': 'document editor link previews eye hover click panel toc button table of contents compact vim follow build save cmd click local texsync',
   voice: 'voice microphone audio input system default bluetooth backend off browser deepgram toggle shortcut right shift f18 submit phrases dictation destination editor note color',
-  advanced: 'advanced devices rename per device override global line height faint opacity chrome content touch target editor vim follow build save cmd click local texsync layout height rail column preferred minimum margin aspect snap strength nudge tool output fold bash write markdown diff thread search cards messages compact toc hover region ribbon provenance pen tool circle wheel response curve radio subtitles dwell notifications browser bots self check countdown meter deepgram idle cutoff preroll resume rms offline buffer endpointing utterance',
+  'devices-system': 'devices system rename per device overrides global panel layout height rail column preferred minimum margin aspect snap strength nudge edge zone response curve bots self check countdown',
+}
+const ADVANCED_SEARCH_TEXT = {
+  appearance: 'advanced typography panel tone line height opacity chrome content touch target',
+  'chat-activity': 'advanced tool output fold bash writes markdown edit diffs agent reasoning thread search cards messages',
+  'document-editor': 'advanced reading toc hover region ribbon provenance pen tool circle wheel',
+  voice: 'advanced tuning meter deepgram idle cutoff pre-roll preroll resume rms offline buffer endpointing utterance',
+}
+type PrefsAdvancedId = keyof typeof ADVANCED_SEARCH_TEXT
+
+function PrefsAdvanced({ autoOpen, children }: { autoOpen: boolean; children: ReactNode }) {
+  const [expanded, setExpanded] = useState(false)
+  const bodyId = useId()
+  const open = autoOpen || expanded
+  return (
+    <div className="prefs-advanced">
+      <button type="button" className="prefs-section-toggle" aria-expanded={open}
+        aria-controls={bodyId} onClick={() => setExpanded(!expanded)}>
+        <span className="prefs-section-chevron" aria-hidden="true">{open ? '▾' : '▸'}</span>
+        <span>Advanced</span>
+      </button>
+      {open && <div className="prefs-section-body" id={bodyId}>{children}</div>}
+    </div>
+  )
 }
 
 type SpeechRecognitionWindow = Window & {
@@ -234,8 +258,12 @@ function CollapsiblePrefsSection({
 }
 
 function readAll() {
+  const storedSections = getPref('prefs-open-sections')
+  const openSections = storedSections.flatMap(section =>
+    section === 'workspace' ? ['chat-activity', 'document-editor']
+      : section === 'advanced' ? ['devices-system'] : [section])
   return {
-    openSections: getPref('prefs-open-sections') as PrefsSectionId[],
+    openSections: Array.from(new Set(openSections)),
     voiceColor: getPref('voice-note-color'),
     curve: getPref('response-curve'),
     knownDevices: getPref('known-devices'),
@@ -332,7 +360,7 @@ export function PrefsTab({
   // Labels are told apart against every name; this updates when a name does.
   const agents = useFleetChatAgents()
   const { backends: voiceBackends, status: voiceBackendsStatus } = useVoiceBackends(
-    prefs.openSections.includes('voice') || prefs.openSections.includes('advanced'),
+    prefs.openSections.includes('voice') || Boolean(query.trim()),
   )
 
   useEffect(() => subscribePref(() => setPrefs(readAll())), [])
@@ -453,9 +481,11 @@ export function PrefsTab({
   const normalizedQuery = query.trim().toLowerCase()
   const searchTerms = normalizedQuery ? normalizedQuery.split(/\s+/) : []
   const sectionVisible = (id: PrefsSectionId) =>
-    searchTerms.every(term => PREFS_SEARCH_TEXT[id].includes(term))
+    searchTerms.every(term => `${PREFS_SEARCH_TEXT[id]} ${ADVANCED_SEARCH_TEXT[id as PrefsAdvancedId] || ''}`.includes(term))
   const sectionOpen = (id: PrefsSectionId) =>
     Boolean(normalizedQuery) || prefs.openSections.includes(id)
+  const advancedOpen = (id: PrefsAdvancedId) =>
+    searchTerms.some(term => ADVANCED_SEARCH_TEXT[id].includes(term))
 
   const schemeLabel = SCHEME_OPTIONS.find(o => o.value === scheme)?.label || 'System'
   const familyLabel = THEME_FAMILY_OPTIONS.find(o => o.family === family)?.label || 'One'
@@ -517,6 +547,11 @@ export function PrefsTab({
           </select>
         </PrefSubsection>
 
+        <label className="prefs-check">
+          <input type="checkbox" checked={currentReadability.faint} onChange={e => setGlobalReadabilitySetting('faint', e.target.checked, currentDeviceId)} />
+          <span>Faint</span>
+        </label>
+
         <PrefSubsection title="Text">
           <div className="prefs-num-row">
             <span className="prefs-num-label">Font size</span>
@@ -532,13 +567,48 @@ export function PrefsTab({
             <span className="prefs-num-unit">px</span>
           </div>
         </PrefSubsection>
+
+        <PrefsAdvanced autoOpen={advancedOpen('appearance')}>
+          <PrefSubsection title="Typography & panel tone">
+            {isEditingDeviceOverride && (
+              <div className="prefs-hint">Editing {prefs.deviceNames[advancedScope] || (advancedScope === currentDeviceId ? 'this device' : advancedScope)}</div>
+            )}
+            {isEditingDeviceOverride && (
+              <div className="prefs-num-row">
+                <span className="prefs-num-label">Font size</span>
+                <input type="number" min={8} max={24} step={1} value={scopedReadability.fontSize} onChange={e => setScopedReadability('fontSize', Number(e.target.value))} className="prefs-num" />
+                <span className="prefs-num-unit">px</span>
+              </div>
+            )}
+            <div className="prefs-num-row">
+              <span className="prefs-num-label">Line height</span>
+              <input type="number" min={1.15} max={1.8} step={0.05} value={scopedReadability.lineHeight} onChange={e => setScopedReadability('lineHeight', Number(e.target.value))} className="prefs-num" />
+              <span className="prefs-num-unit">x</span>
+            </div>
+            <div className="prefs-num-row">
+              <span className="prefs-num-label">Touch target</span>
+              <input type="number" min={24} max={64} step={2} value={scopedReadability.touchTarget} onChange={e => setScopedReadability('touchTarget', Number(e.target.value))} className="prefs-num" />
+              <span className="prefs-num-unit">px</span>
+            </div>
+            <div className="prefs-num-row">
+              <span className="prefs-num-label">Chrome opacity</span>
+              <input type="number" min={0} max={150} step={5} value={Math.round(scopedReadability.chromeOpacity * 100)} onChange={e => setScopedReadability('chromeOpacity', Number(e.target.value) / 100)} className="prefs-num" />
+              <span className="prefs-num-unit">%</span>
+            </div>
+            <div className="prefs-num-row">
+              <span className="prefs-num-label">Content opacity</span>
+              <input type="number" min={0} max={100} step={5} value={Math.round(scopedReadability.contentOpacity * 100)} onChange={e => setScopedReadability('contentOpacity', Number(e.target.value) / 100)} className="prefs-num" />
+              <span className="prefs-num-unit">%</span>
+            </div>
+          </PrefSubsection>
+        </PrefsAdvanced>
       </CollapsiblePrefsSection>}
 
-      {sectionVisible('workspace') && <CollapsiblePrefsSection
-        id="workspace"
-        title="Workspace"
+      {sectionVisible('chat-activity') && <CollapsiblePrefsSection
+        id="chat-activity"
+        title="Chat & Activity"
         summary={`${prefs.agentsDefaultScope === 'project' ? 'Current project' : 'All projects'} · ${chatModeLabel}`}
-        open={sectionOpen('workspace')}
+        open={sectionOpen('chat-activity')}
         onToggle={toggleSection}
       >
         <PrefSubsection title="Agents panel default">
@@ -570,21 +640,22 @@ export function PrefsTab({
           </select>
         </PrefSubsection>
 
-        <PrefSubsection title="Link previews">
-          <div className="prefs-segment-row" role="group" aria-label="Link previews">
-            {([['click', 'Click the eye'], ['hover', 'Hover the eye']] as const).map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                className={`prefs-segment${currentReadability.linkPreview === mode ? ' active' : ''}`}
-                aria-pressed={currentReadability.linkPreview === mode}
-                onClick={() => setGlobalReadabilitySetting('linkPreview', mode, currentDeviceId)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </PrefSubsection>
+        <label className="prefs-num-row">
+          <span className="prefs-num-label">Activity text size</span>
+          <input type="number" min={75} max={150} step={5}
+            value={Math.round(currentReadability.activityTextScale * 100)}
+            onChange={e => setGlobalReadabilitySetting('activityTextScale', e.target.valueAsNumber / 100, currentDeviceId)}
+            className="prefs-num" />
+          <span className="prefs-num-unit">%</span>
+        </label>
+
+        <label className="prefs-num-row">
+          <span className="prefs-num-label">Auto-fold live activity</span>
+          <input type="number" min={0} step={1} value={prefs.activityAutoFoldSeconds}
+            title="Seconds after the latest prose or thinking. Use 0 to turn off."
+            onChange={e => setPref('activity-auto-fold-seconds', Math.max(0, Math.floor(e.target.valueAsNumber || 0)))} className="prefs-num" />
+          <span className="prefs-num-unit">{prefs.activityAutoFoldSeconds === 0 ? 'off' : 'seconds'}</span>
+        </label>
 
         <PrefSubsection title="Step cues">
           {([['cue-trigger-slides', 'Slides', prefs.cueTriggerSlides], ['cue-trigger-chapters', 'Chapters', prefs.cueTriggerChapters]] as const).map(([key, format, current]) => (
@@ -605,12 +676,169 @@ export function PrefsTab({
           ))}
         </PrefSubsection>
 
+        <PrefSubsection title="Subtitles & notifications">
+          <label className="prefs-check">
+            <input type="checkbox" checked={prefs.radioSubtitlesEnabled} onChange={e => setPref('radio-subtitles-enabled', e.target.checked)} />
+            <span>Agent subtitles</span>
+          </label>
+          {prefs.radioSubtitlesEnabled && (
+            <div className="prefs-num-row">
+              <label className="prefs-num-label" htmlFor="radio-subtitle-dwell">Card dwell</label>
+              <input
+                id="radio-subtitle-dwell"
+                type="number"
+                min={MIN_RADIO_SUBTITLE_DWELL_SEC}
+                max={MAX_RADIO_SUBTITLE_DWELL_SEC}
+                step={1}
+                value={prefs.radioSubtitleDwellSec}
+                onChange={e => setPref('radio-subtitle-dwell-sec', normalizeRadioSubtitleDwellSec(e.target.value))}
+                className="prefs-num"
+              />
+              <span className="prefs-num-unit">sec</span>
+            </div>
+          )}
+          <label className="prefs-check" style={{ marginTop: 4 }}>
+            <input type="checkbox" checked={prefs.webNotificationsEnabled} onChange={e => toggleWebNotifications(e.target.checked)} />
+            <span>Browser notifications</span>
+          </label>
+        </PrefSubsection>
+
+        <PrefsAdvanced autoOpen={advancedOpen('chat-activity')}>
+          <PrefSubsection title="Tool output & cards">
+            <div className="prefs-hint">
+              Collapse long tool output and agent reasoning past N lines. Use 0 to show it in full.
+            </div>
+            {([
+              ['Bash', 'fold-bash-lines', prefs.foldBash],
+              ['File writes', 'fold-write-lines', prefs.foldWrite],
+              ['Markdown writes', 'fold-md-lines', prefs.foldMd],
+              ['Edit diffs', 'fold-diff-lines', prefs.foldDiff],
+              ['Agent reasoning', 'fold-reasoning-lines', prefs.foldReasoning],
+            ] as const).map(([label, key, val]) => (
+              <div className="prefs-num-row" key={key}>
+                <span className="prefs-num-label">{label}</span>
+                <input type="number" min={0} step={1} value={val} onChange={e => setPref(key, Number(e.target.value))} className="prefs-num" />
+                <span className="prefs-num-unit">{val === 0 ? 'full' : 'lines'}</span>
+              </div>
+            ))}
+            <div className="prefs-num-row">
+              <span className="prefs-num-label">Thread/search cards</span>
+              <input type="number" min={5} step={5} value={prefs.semanticOperationPageSize} onChange={e => setPref('semantic-operation-page-size', Number(e.target.value))} className="prefs-num" />
+              <span className="prefs-num-unit">items</span>
+            </div>
+            <div className="prefs-num-row">
+              <span className="prefs-num-label">Thread card top</span>
+              <input type="number" min={0} step={1} value={prefs.threadFront} onChange={e => setPref('thread-front-messages', Number(e.target.value))} className="prefs-num" />
+              <span className="prefs-num-unit">messages</span>
+            </div>
+            <div className="prefs-num-row">
+              <span className="prefs-num-label">Thread card bottom</span>
+              <input type="number" min={0} step={1} value={prefs.threadTail} onChange={e => setPref('thread-tail-messages', Number(e.target.value))} className="prefs-num" />
+              <span className="prefs-num-unit">messages</span>
+            </div>
+          </PrefSubsection>
+        </PrefsAdvanced>
+      </CollapsiblePrefsSection>}
+
+      {sectionVisible('document-editor') && <CollapsiblePrefsSection
+        id="document-editor"
+        title="Document & Editor"
+        open={sectionOpen('document-editor')}
+        onToggle={toggleSection}
+      >
         <PrefSubsection title="Document panel">
           <label className="prefs-check">
             <input type="checkbox" checked={prefs.tocButtonMode} onChange={e => setPref('toc-button-mode', e.target.checked)} />
             <span>Open ToC with button</span>
           </label>
+          <label className="prefs-check">
+            <input type="checkbox" checked={prefs.tocControlsCompact} onChange={e => setPref('toc-controls-compact', e.target.checked)} />
+            <span>Compact ToC controls</span>
+          </label>
         </PrefSubsection>
+
+        <PrefSubsection title="Link previews">
+          <div className="prefs-segment-row" role="group" aria-label="Link previews">
+            {([['click', 'Click the eye'], ['hover', 'Hover the eye']] as const).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                className={`prefs-segment${currentReadability.linkPreview === mode ? ' active' : ''}`}
+                aria-pressed={currentReadability.linkPreview === mode}
+                onClick={() => setGlobalReadabilitySetting('linkPreview', mode, currentDeviceId)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </PrefSubsection>
+
+        <PrefSubsection title="Editor">
+          <VimModeToggle />
+          <div className="prefs-num-row">
+            <span className="prefs-num-label">Scroll follow</span>
+            <select
+              className="prefs-select"
+              value={prefs.sourceEditorMotion}
+              onChange={e => setPref('source-editor-motion', e.target.value as 'off' | 'follow')}
+            >
+              <option value="off">Off</option>
+              <option value="follow">Follow document</option>
+            </select>
+          </div>
+          <div className="prefs-num-row">
+            <span className="prefs-num-label">Send for build</span>
+            <select
+              className="prefs-select"
+              value={prefs.sourceSaveTrigger}
+              onChange={e => setPref('source-save-trigger', e.target.value as 'pause' | 'leave' | 'manual')}
+            >
+              <option value="pause">After typing pause</option>
+              <option value="leave">When leaving editor</option>
+              <option value="manual">Manual (Cmd-S)</option>
+            </select>
+          </div>
+          <div className="prefs-num-row">
+            <span className="prefs-num-label">Cmd-click opens</span>
+            <select
+              className="prefs-select"
+              value={prefs.sourceClickTarget}
+              onChange={e => setPref('source-click-target', e.target.value as 'browser' | 'browser-visible' | 'local')}
+            >
+              <option value="browser">Browser editor</option>
+              <option value="browser-visible">Browser when on screen</option>
+              <option value="local">Local editor (texsync)</option>
+            </select>
+          </div>
+        </PrefSubsection>
+
+        <PrefsAdvanced autoOpen={advancedOpen('document-editor')}>
+          <PrefSubsection title="Document & reading">
+            {/* The hover region is the hover entry path's width. With the button
+                opening the panel, the hover strip is inert (.doc-panel--button-mode)
+                and the slider would change nothing anyone can see. */}
+            {!prefs.tocButtonMode && <div className="prefs-zone-width-control">
+              <span className="prefs-num-label">ToC hover region</span>
+              <ZoneWidthThumbControl className="prefs-zone-width-slider" />
+            </div>}
+            <div className="prefs-num-row" style={{ marginTop: 4 }}>
+              <span className="prefs-num-label">Ribbon provenance</span>
+              <select className="prefs-select" value={prefs.provenanceMode} onChange={e => setPref('provenance-display-mode', e.target.value)}>
+                <option value="off">Off</option>
+                <option value="hover">Ribbon hover</option>
+                <option value="panel">Side panel</option>
+                <option value="inline">Inline pinned card</option>
+              </select>
+            </div>
+          </PrefSubsection>
+
+          <PrefSubsection title="Pen">
+            <label className="prefs-check">
+              <input type="checkbox" checked={prefs.penToolWheel} onChange={e => setPref('pen-tool-wheel', e.target.checked)} />
+              <span>Tool circle on pen hold</span>
+            </label>
+          </PrefSubsection>
+        </PrefsAdvanced>
       </CollapsiblePrefsSection>}
 
       {sectionVisible('voice') && <CollapsiblePrefsSection
@@ -677,13 +905,52 @@ export function PrefsTab({
             </PrefSubsection>
           </>
         )}
+
+        {voiceEnabled && (
+          <PrefsAdvanced autoOpen={advancedOpen('voice')}>
+            <PrefSubsection title="Voice tuning">
+              <div className="prefs-num-row">
+                <span className="prefs-num-label">Meter</span>
+                <select
+                  value={prefs.voiceHudMeter}
+                  onChange={e => setPref('voice-hud-meter', e.target.value)}
+                  className="prefs-select"
+                >
+                  <option value="background">Background</option>
+                  <option value="edge">Edge</option>
+                </select>
+              </div>
+              {selectedVoiceBackend === 'deepgram-sdk' && (
+                <>
+                  <div className="prefs-hint" style={{ marginTop: 4 }}>
+                    Deepgram tuning applies on the next voice session.
+                  </div>
+                  {([
+                    ['Idle cutoff', 'voice-idle-cutoff-ms', prefs.voiceIdleCutoffMs, 'ms'],
+                    ['Pre-roll', 'voice-preroll-ms', prefs.voicePrerollMs, 'ms'],
+                    ['Resume RMS', 'voice-resume-rms', prefs.voiceResumeRms, ''],
+                    ['Offline buffer', 'voice-pcm-backlog-mb', prefs.voicePcmBacklogMb, 'MB'],
+                    ['Endpointing', 'voice-endpointing', prefs.voiceEndpointing, 'ms'],
+                    ['Utterance end', 'voice-utterance-end-ms', prefs.voiceUtteranceEndMs, 'ms'],
+                  ] as const).map(([label, key, val, unit]) => (
+                    <div className="prefs-num-row" key={key}>
+                      <span className="prefs-num-label">{label}</span>
+                      <input type="number" min={0} step={1} value={val} onChange={e => setPref(key, Number(e.target.value))} className="prefs-num" />
+                      <span className="prefs-num-unit">{unit}</span>
+                    </div>
+                  ))}
+                </>
+              )}
+            </PrefSubsection>
+          </PrefsAdvanced>
+        )}
       </CollapsiblePrefsSection>}
 
-      {sectionVisible('advanced') && <CollapsiblePrefsSection
-        id="advanced"
-        title="Advanced"
-        summary="Devices, layout, editor, folds, bots"
-        open={sectionOpen('advanced')}
+      {sectionVisible('devices-system') && <CollapsiblePrefsSection
+        id="devices-system"
+        title="Devices & System"
+        summary="Devices, panel layout, bots"
+        open={sectionOpen('devices-system')}
         onToggle={toggleSection}
       >
         <PrefSubsection title="Per-device overrides">
@@ -708,9 +975,15 @@ export function PrefsTab({
           </div>
           <div className="prefs-hint">
             {isEditingDeviceOverride
-              ? 'Changes below override Global on this device only.'
+              ? 'Panel layout and Appearance → Advanced use this device’s override.'
               : 'Global applies to every device without its own override.'}
           </div>
+          {isEditingDeviceOverride && (
+            <label className="prefs-check">
+              <input type="checkbox" checked={scopedReadability.faint} onChange={e => setScopedReadability('faint', e.target.checked)} />
+              <span>Faint</span>
+            </label>
+          )}
           {scopedDeviceHasOverrides && (
             <button
               type="button"
@@ -721,40 +994,6 @@ export function PrefsTab({
               Reset device to global
             </button>
           )}
-        </PrefSubsection>
-
-        <PrefSubsection title="Typography & panel tone">
-          {isEditingDeviceOverride && (
-            <div className="prefs-num-row">
-              <span className="prefs-num-label">Font size</span>
-              <input type="number" min={8} max={24} step={1} value={scopedReadability.fontSize} onChange={e => setScopedReadability('fontSize', Number(e.target.value))} className="prefs-num" />
-              <span className="prefs-num-unit">px</span>
-            </div>
-          )}
-          <div className="prefs-num-row">
-            <span className="prefs-num-label">Line height</span>
-            <input type="number" min={1.15} max={1.8} step={0.05} value={scopedReadability.lineHeight} onChange={e => setScopedReadability('lineHeight', Number(e.target.value))} className="prefs-num" />
-            <span className="prefs-num-unit">x</span>
-          </div>
-          <div className="prefs-num-row">
-            <span className="prefs-num-label">Touch target</span>
-            <input type="number" min={24} max={64} step={2} value={scopedReadability.touchTarget} onChange={e => setScopedReadability('touchTarget', Number(e.target.value))} className="prefs-num" />
-            <span className="prefs-num-unit">px</span>
-          </div>
-          <label className="prefs-check">
-            <input type="checkbox" checked={scopedReadability.faint} onChange={e => setScopedReadability('faint', e.target.checked)} />
-            <span>Faint panels</span>
-          </label>
-          <div className="prefs-num-row">
-            <span className="prefs-num-label">Chrome opacity</span>
-            <input type="number" min={0} max={150} step={5} value={Math.round(scopedReadability.chromeOpacity * 100)} onChange={e => setScopedReadability('chromeOpacity', Number(e.target.value) / 100)} className="prefs-num" />
-            <span className="prefs-num-unit">%</span>
-          </div>
-          <div className="prefs-num-row">
-            <span className="prefs-num-label">Content opacity</span>
-            <input type="number" min={0} max={100} step={5} value={Math.round(scopedReadability.contentOpacity * 100)} onChange={e => setScopedReadability('contentOpacity', Number(e.target.value) / 100)} className="prefs-num" />
-            <span className="prefs-num-unit">%</span>
-          </div>
         </PrefSubsection>
 
         <PrefSubsection title="Panel layout & snap">
@@ -793,186 +1032,12 @@ export function PrefsTab({
           </div>
         </PrefSubsection>
 
-        <PrefSubsection title="Editor">
-          <VimModeToggle />
-          <div className="prefs-num-row">
-            <span className="prefs-num-label">Scroll follow</span>
-            <select
-              className="prefs-select"
-              value={prefs.sourceEditorMotion}
-              onChange={e => setPref('source-editor-motion', e.target.value as 'off' | 'follow')}
-            >
-              <option value="off">Off</option>
-              <option value="follow">Follow document</option>
-            </select>
-          </div>
-          <div className="prefs-num-row">
-            <span className="prefs-num-label">Send for build</span>
-            <select
-              className="prefs-select"
-              value={prefs.sourceSaveTrigger}
-              onChange={e => setPref('source-save-trigger', e.target.value as 'pause' | 'leave' | 'manual')}
-            >
-              <option value="pause">After typing pause</option>
-              <option value="leave">When leaving editor</option>
-              <option value="manual">Manual (Cmd-S)</option>
-            </select>
-          </div>
-          <div className="prefs-num-row">
-            <span className="prefs-num-label">Cmd-click opens</span>
-            <select
-              className="prefs-select"
-              value={prefs.sourceClickTarget}
-              onChange={e => setPref('source-click-target', e.target.value as 'browser' | 'browser-visible' | 'local')}
-            >
-              <option value="browser">Browser editor</option>
-              <option value="browser-visible">Browser when on screen</option>
-              <option value="local">Local editor (texsync)</option>
-            </select>
-          </div>
-        </PrefSubsection>
-
-        <PrefSubsection title="Tool output & cards">
-          <div className="prefs-hint">
-            Collapse long tool output and agent reasoning past N lines. Use 0 to show it in full.
-          </div>
-          {([
-            ['Bash', 'fold-bash-lines', prefs.foldBash],
-            ['File writes', 'fold-write-lines', prefs.foldWrite],
-            ['Markdown writes', 'fold-md-lines', prefs.foldMd],
-            ['Edit diffs', 'fold-diff-lines', prefs.foldDiff],
-            ['Agent reasoning', 'fold-reasoning-lines', prefs.foldReasoning],
-          ] as const).map(([label, key, val]) => (
-            <div className="prefs-num-row" key={key}>
-              <span className="prefs-num-label">{label}</span>
-              <input type="number" min={0} step={1} value={val} onChange={e => setPref(key, Number(e.target.value))} className="prefs-num" />
-              <span className="prefs-num-unit">{val === 0 ? 'full' : 'lines'}</span>
-            </div>
-          ))}
-          <label className="prefs-num-row">
-            <span className="prefs-num-label">Auto-fold live activity</span>
-            <input type="number" min={0} step={1} value={prefs.activityAutoFoldSeconds}
-              title="Seconds after the latest prose or thinking. Use 0 to turn off."
-              onChange={e => setPref('activity-auto-fold-seconds', Math.max(0, Math.floor(e.target.valueAsNumber || 0)))} className="prefs-num" />
-            <span className="prefs-num-unit">{prefs.activityAutoFoldSeconds === 0 ? 'off' : 'seconds'}</span>
-          </label>
-          <div className="prefs-num-row">
-            <span className="prefs-num-label">Thread/search cards</span>
-            <input type="number" min={5} step={5} value={prefs.semanticOperationPageSize} onChange={e => setPref('semantic-operation-page-size', Number(e.target.value))} className="prefs-num" />
-            <span className="prefs-num-unit">items</span>
-          </div>
-          <div className="prefs-num-row">
-            <span className="prefs-num-label">Thread card top</span>
-            <input type="number" min={0} step={1} value={prefs.threadFront} onChange={e => setPref('thread-front-messages', Number(e.target.value))} className="prefs-num" />
-            <span className="prefs-num-unit">messages</span>
-          </div>
-          <div className="prefs-num-row">
-            <span className="prefs-num-label">Thread card bottom</span>
-            <input type="number" min={0} step={1} value={prefs.threadTail} onChange={e => setPref('thread-tail-messages', Number(e.target.value))} className="prefs-num" />
-            <span className="prefs-num-unit">messages</span>
-          </div>
-        </PrefSubsection>
-
-        <PrefSubsection title="Document & reading">
-          <label className="prefs-check">
-            <input type="checkbox" checked={prefs.tocControlsCompact} onChange={e => setPref('toc-controls-compact', e.target.checked)} />
-            <span>Compact ToC controls</span>
-          </label>
-          {/* The hover region is the hover entry path's width. With the button
-              opening the panel, the hover strip is inert (.doc-panel--button-mode)
-              and the slider would change nothing anyone can see. */}
-          {!prefs.tocButtonMode && <div className="prefs-zone-width-control">
-            <span className="prefs-num-label">ToC hover region</span>
-            <ZoneWidthThumbControl className="prefs-zone-width-slider" />
-          </div>}
-          <div className="prefs-num-row" style={{ marginTop: 4 }}>
-            <span className="prefs-num-label">Ribbon provenance</span>
-            <select className="prefs-select" value={prefs.provenanceMode} onChange={e => setPref('provenance-display-mode', e.target.value)}>
-              <option value="off">Off</option>
-              <option value="hover">Ribbon hover</option>
-              <option value="panel">Side panel</option>
-              <option value="inline">Inline pinned card</option>
-            </select>
-          </div>
-        </PrefSubsection>
-
-        <PrefSubsection title="Pen">
-          <label className="prefs-check">
-            <input type="checkbox" checked={prefs.penToolWheel} onChange={e => setPref('pen-tool-wheel', e.target.checked)} />
-            <span>Tool circle on pen hold</span>
-          </label>
-        </PrefSubsection>
-
         <PrefSubsection title="Edge-zone response curve">
           <div className="prefs-hint">
             Drag handles to shape scroll/pan velocity near viewport edges (pan mode).
           </div>
           <CurveEditor value={prefs.curve} onChange={h => setPref('response-curve', h)} />
         </PrefSubsection>
-
-        <PrefSubsection title="Subtitles & notifications">
-          <label className="prefs-check">
-            <input type="checkbox" checked={prefs.radioSubtitlesEnabled} onChange={e => setPref('radio-subtitles-enabled', e.target.checked)} />
-            <span>Agent subtitles</span>
-          </label>
-          {prefs.radioSubtitlesEnabled && (
-            <div className="prefs-num-row">
-              <label className="prefs-num-label" htmlFor="radio-subtitle-dwell">Card dwell</label>
-              <input
-                id="radio-subtitle-dwell"
-                type="number"
-                min={MIN_RADIO_SUBTITLE_DWELL_SEC}
-                max={MAX_RADIO_SUBTITLE_DWELL_SEC}
-                step={1}
-                value={prefs.radioSubtitleDwellSec}
-                onChange={e => setPref('radio-subtitle-dwell-sec', normalizeRadioSubtitleDwellSec(e.target.value))}
-                className="prefs-num"
-              />
-              <span className="prefs-num-unit">sec</span>
-            </div>
-          )}
-          <label className="prefs-check" style={{ marginTop: 4 }}>
-            <input type="checkbox" checked={prefs.webNotificationsEnabled} onChange={e => toggleWebNotifications(e.target.checked)} />
-            <span>Browser notifications</span>
-          </label>
-        </PrefSubsection>
-
-        {voiceEnabled && (
-          <PrefSubsection title="Voice tuning">
-            <div className="prefs-num-row">
-              <span className="prefs-num-label">Meter</span>
-              <select
-                value={prefs.voiceHudMeter}
-                onChange={e => setPref('voice-hud-meter', e.target.value)}
-                className="prefs-select"
-              >
-                <option value="background">Background</option>
-                <option value="edge">Edge</option>
-              </select>
-            </div>
-            {selectedVoiceBackend === 'deepgram-sdk' && (
-              <>
-                <div className="prefs-hint" style={{ marginTop: 4 }}>
-                  Deepgram tuning applies on the next voice session.
-                </div>
-                {([
-                  ['Idle cutoff', 'voice-idle-cutoff-ms', prefs.voiceIdleCutoffMs, 'ms'],
-                  ['Pre-roll', 'voice-preroll-ms', prefs.voicePrerollMs, 'ms'],
-                  ['Resume RMS', 'voice-resume-rms', prefs.voiceResumeRms, ''],
-                  ['Offline buffer', 'voice-pcm-backlog-mb', prefs.voicePcmBacklogMb, 'MB'],
-                  ['Endpointing', 'voice-endpointing', prefs.voiceEndpointing, 'ms'],
-                  ['Utterance end', 'voice-utterance-end-ms', prefs.voiceUtteranceEndMs, 'ms'],
-                ] as const).map(([label, key, val, unit]) => (
-                  <div className="prefs-num-row" key={key}>
-                    <span className="prefs-num-label">{label}</span>
-                    <input type="number" min={0} step={1} value={val} onChange={e => setPref(key, Number(e.target.value))} className="prefs-num" />
-                    <span className="prefs-num-unit">{unit}</span>
-                  </div>
-                ))}
-              </>
-            )}
-          </PrefSubsection>
-        )}
 
         <PrefSubsection title="Devices">
           {devices.length === 0 && <div className="prefs-hint">No devices seen yet.</div>}

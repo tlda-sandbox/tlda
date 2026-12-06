@@ -2,6 +2,7 @@ export const GLOBAL_READABILITY_PROFILE_KEY = 'default'
 
 export type ReadabilityProfile = {
   fontSize: number
+  activityTextScale: number
   lineHeight: number
   touchTarget: number
   faint: boolean
@@ -58,6 +59,7 @@ export const DEFAULT_READABILITY_PROFILE: ReadabilityProfile = {
   // standard shit." He reads at 13 himself and did not want that to become the
   // default; where a conventional value exists it wins over his personal one.
   fontSize: 14,
+  activityTextScale: 1,
   lineHeight: 1.5,
   touchTarget: 28,
   faint: false,

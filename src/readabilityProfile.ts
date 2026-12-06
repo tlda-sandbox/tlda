@@ -32,6 +32,7 @@ export function cleanReadabilityProfile(value: Partial<ReadabilityProfile> | und
   const columnAspect = clamp(Number(p.columnAspect) || base.columnAspect, 0.2, 2)
   return {
     fontSize: clamp(Number(p.fontSize) || base.fontSize, 8, 24),
+    activityTextScale: clamp(Number(p.activityTextScale) || base.activityTextScale, 0.75, 1.5),
     lineHeight: clamp(Number(p.lineHeight) || base.lineHeight, 1.15, 1.8),
     touchTarget: clamp(Number(p.touchTarget) || base.touchTarget, 24, 64),
     faint: Boolean(p.faint),
@@ -169,6 +170,7 @@ export function readabilityStyleVars(deviceId?: string): CSSProperties {
   const p = getReadabilityProfile(deviceId)
   return {
     '--fleet-base-font': `${p.fontSize}px`,
+    '--fleet-activity-font': `${p.fontSize * p.activityTextScale}px`,
     '--fleet-line-height': String(p.lineHeight),
     '--fleet-touch-target': `${p.touchTarget}px`,
     '--fleet-chrome-alpha': String(p.chromeOpacity),

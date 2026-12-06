@@ -35,6 +35,7 @@ const {
   GLOBAL_READABILITY_PROFILE_KEY,
   applyDeviceReadabilityOverride,
   applyGlobalReadabilitySetting,
+  readabilityStyleVars,
   removeDeviceReadabilityOverrides,
   resolveReadabilityProfile,
 } = await import('../src/readabilityProfile.ts')
@@ -93,6 +94,20 @@ test('global readability profile applies across devices and per-device overrides
   profiles = removeDeviceReadabilityOverrides(profiles, 'phone-1')
   assert.equal(resolveReadabilityProfile(profiles, 'phone-1').faint, false)
   assert.equal('phone-1' in profiles, false)
+})
+
+test('Activity text size scales the chat font without changing the base font', () => {
+  const original = getPref('readability-profiles')
+  try {
+    setPref('readability-profiles', { default: { fontSize: 16 } })
+    assert.equal(readabilityStyleVars()['--fleet-activity-font'], '16px')
+    setPref('readability-profiles', { default: { fontSize: 16, activityTextScale: 1.25 } })
+    const vars = readabilityStyleVars() as Record<string, string>
+    assert.equal(vars['--fleet-activity-font'], '20px')
+    assert.equal(vars['--fleet-base-font'], '16px')
+  } finally {
+    setPref('readability-profiles', original)
+  }
 })
 
 test('agents panel defaults to current project when scope is project and all when scope is all', () => {
