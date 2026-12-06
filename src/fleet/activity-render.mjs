@@ -556,9 +556,15 @@ function callArgValue(value) {
 }
 
 function callArgEntries(input) {
-  return input && typeof input === 'object'
-    ? Object.entries(input).filter(([key]) => !key.startsWith('_semantic') && key !== '_unknownCodexToolKind' && key !== 'edit_operation')
-    : []
+  if (!input || typeof input !== 'object') return []
+  const dropSyntheticWaitingOn = typeof input._semanticOutputHandle === 'string'
+    && input._semanticOutputHandle.startsWith('agy-step:')
+  return Object.entries(input).filter(([key]) =>
+    !key.startsWith('_semantic')
+    && key !== '_unknownCodexToolKind'
+    && key !== 'edit_operation'
+    && !(dropSyntheticWaitingOn && key === 'waitingOn'),
+  )
 }
 
 // The task a report or delegate call is about: named in its arguments, or, for
@@ -801,14 +807,49 @@ export function resultActLine(result) {
   return ''
 }
 
+function resultLineDurationString(line) {
+  if (typeof line !== 'string') return ''
+  const match = line.trim().match(/^Duration:\s*(.+)$/i)
+  if (!match) return ''
+  return formatActivityDuration(match[1])
+}
+
+function isBashBoilerplateResultLine(line) {
+  if (typeof line !== 'string') return false
+  const trimmed = line.trim()
+  if (!trimmed) return true
+  if (/^(?:the\s+)?command\s+exited\s+with\s+code\s+0\.?$/i.test(trimmed)) return true
+  if (/^exit\s+(?:code\s+)?0\.?$/i.test(trimmed)) return true
+  if (resultLineDurationString(trimmed)) return true
+  return false
+}
+
+function bashCardSummary(input) {
+  if (!input || typeof input !== 'object') return ''
+  const raw = input.toolSummary || input.toolAction || input.description || ''
+  if (typeof raw !== 'string') return ''
+  const clean = raw.replace(/\s+/g, ' ').trim()
+  if (!clean) return ''
+  const cmd = typeof input.command === 'string' ? input.command.replace(/\s+/g, ' ').trim() : ''
+  if (cmd && clean === cmd) return ''
+  return clean
+}
+
 // The digest drawn under the row: why it failed and what it produced.
 // `shownResult` is the result text when the card draws it in full; its first
 // line is then already on the card, and the digest of it is not repeated.
-function renderResultDigest(result, ctx, failed, shownResult = '') {
+function renderResultDigest(result, ctx, failed, shownResult = '', options = {}) {
   if (!result || typeof result !== 'object') return failed ? '<div class="tool-detail tool-error">✗ failed</div>' : ''
   let html = ''
   if (failed) html += `<div class="tool-detail tool-error">✗ ${esc(result.error || 'failed')}</div>`
-  else if (result.line && !(shownResult && firstNonEmptyLine(shownResult) === result.line)) html += `<div class="tool-detail">${esc(result.line)}</div>`
+  else if (result.line && !(shownResult && firstNonEmptyLine(shownResult) === result.line)) {
+    const trimmed = String(result.line).trim()
+    const isPromotedDuration = Boolean(resultLineDurationString(trimmed))
+    const isSuppressedBashSuccess = Boolean(options.isBash) && isBashBoilerplateResultLine(trimmed)
+    if (!isPromotedDuration && !isSuppressedBashSuccess) {
+      html += `<div class="tool-detail">${esc(result.line)}</div>`
+    }
+  }
   return html
 }
 
@@ -1250,9 +1291,11 @@ export function renderCodeCard(toolName, input, ctx) {
     const toggleHtml = shouldFold
       ? `<span class="code-block-toggle" onclick="(function(e){var w=e.closest('.code-block-wrap'),p=w.querySelector('pre');if(p.classList.contains('code-collapsed')){p.classList.remove('code-collapsed');p.style.maxHeight='';e.textContent='collapse'}else{p.classList.add('code-collapsed');p.style.maxHeight='${(h * 1.4).toFixed(1)}em';e.textContent='${lines.length} lines — show all'}})(this)">${lines.length} lines — show all</span>`
       : ''
-    return `<div class="code-block-wrap code-card${shouldFold ? ' fold-collapsible' : ''}">${shouldFold ? foldCollapseShell('code') : ''}
-      <div class="code-block-header"><span class="code-block-lang">bash</span>${toggleHtml}<span class="code-block-copy" title="Copy">⎘</span></div>
-      ${copySourceTemplate(source)}<pre class="code-bash${foldClass}"${foldStyle}><code data-lang="bash" data-highlighted="1">${highlighted}</code></pre>
+    const headerHtml = shouldFold
+      ? `<div class="code-block-header code-block-header-fold">${toggleHtml}</div>`
+      : ''
+    return `<div class="code-block-wrap code-card code-card-bash${shouldFold ? ' fold-collapsible' : ''}">${shouldFold ? foldCollapseShell('code') : ''}
+      ${headerHtml}${copySourceTemplate(source)}<pre class="code-bash${foldClass}"${foldStyle}><code data-lang="bash" data-highlighted="1">${highlighted}</code></pre>
     </div>`
   }
 
@@ -1374,7 +1417,9 @@ export function dedupTools(toolItems) {
           host._toolInput = { ...host._toolInput, ...t._toolInput }
         }
         mergePrettyResultOntoHost(host, t)
-        if (t._toolStatus === 'completed') host._toolStatus = 'completed'
+        if (t._toolStatus === 'completed' || t._toolStatus === 'error' || t._toolStatus === 'cancelled') {
+          host._toolStatus = t._toolStatus
+        }
         continue
       }
       result.push({
@@ -1406,6 +1451,7 @@ export function dedupTools(toolItems) {
     const sameCall = t._toolCallId ? result.find(r => r._toolCallId === t._toolCallId) : null
     if (sameCall) {
       const isTerminal = t._toolStatus === 'completed' || t._toolStatus === 'error' || t._toolStatus === 'cancelled'
+      const wasStarted = sameCall._toolStatus === 'started'
       if (failedThread && toolFailed(t)) {
         sameCall._toolStatus = 'error'
         if (t._toolDuration != null) sameCall._toolDuration = t._toolDuration
@@ -1417,7 +1463,7 @@ export function dedupTools(toolItems) {
         if (t._toolDuration != null) sameCall._toolDuration = t._toolDuration
       }
       const isScheduleWakeup = normalizedToolName(sameCall._toolName) === 'schedulewakeup'
-      if (isTerminal && (sameCall._waitKey || isScheduleWakeup)) {
+      if (isTerminal && (sameCall._waitKey || isScheduleWakeup || wasStarted)) {
         if (t._toolArg) sameCall._toolArg = t._toolArg
         if (t._toolInput && !t._toolInput._semanticOutputHandle) sameCall._toolInput = t._toolInput
       }
@@ -1513,10 +1559,13 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
 
   let lineNum = 1
   let drawnTexts = 0
+  let drewTools = false
+  let hasFoldableText = false
   let latestProseLine = ''
   let drewReasoning = false
   let latestThoughtLabel = ''
   let liveActivityAt = 0
+  const reasoningLines = ctx?.foldHeights?.reasoning ?? 3
   const detailHtml = segments.map((seg, segIndex) => {
     if (seg.type === 'reasoning') {
       const fullText = seg.items.map(reasoningTextOf).filter(Boolean).join('\n').trim()
@@ -1537,10 +1586,10 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       // Folded like every other kind, at the reader's limit (Preferences, Tool
       // output & cards; 0 = never). The character limit keeps the 80 characters
       // a line the default of 3 lines / 240 characters always meant.
-      const reasoningLines = ctx?.foldHeights?.reasoning ?? 3
       if (!foldsPastText(fullText, { lines: reasoningLines, chars: reasoningLines * 80 })) {
         return `<div class="activity-reasoning-block">${thoughtHeader}<div class="reasoning-body">${body}</div></div>`
       }
+      hasFoldableText = true
       const previewText = allLines.length > reasoningLines ? allLines.slice(0, reasoningLines).join('\n') : `${fullText.slice(0, reasoningLines * 80)}…`
       const previewBody = ctx.renderMarkdown ? ctx.renderMarkdown(esc(previewText)) : esc(previewText)
       const first = seg.items[0]
@@ -1574,12 +1623,16 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       const long = foldsPastText(fullText, { lines: 12, chars: 800 })
       const body = resolveInlineAttachments(fullText, t._inlineAttachments || [], ctx.renderMarkdown || (text => text), t)
       if (!fullText) return ''
+      if (long || foldsPastText(fullText, { lines: reasoningLines, chars: reasoningLines * 80 })) {
+        hasFoldableText = true
+      }
       if (proseFoldId) latestProseLine = fullText.slice(fullText.lastIndexOf('\n') + 1).trim()
       liveActivityAt = Math.max(liveActivityAt, t._liveActivityReceivedAt || 0)
       drawnTexts++
       return `<div class="activity-text-block${long ? ' scrollable' : ''}"><div class="pretty-msg-body">${body}</div></div>`
     }
     const deduped = dedupTools(seg.items)
+    if (deduped.length > 0) drewTools = true
     const toolLines = deduped.map(t => {
       const num = lineNum++
       const taskCall = taskCallDescriptor(t)
@@ -1599,23 +1652,26 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
           + (pid ? `<span class="apply-ref" data-token="«${esc(pid)}#proposal:${esc(pid)}»">${esc(pid)}</span>` : '')
           + `</div>`
       }
-      // A run of polls draws as one live card: what is being waited on, and how
-      // long. It carries the id of the call that started the command so the
-      // reference can find that card; the text is there either way, so it still
-      // says what you are waiting on when the card is scrolled out of the
-      // mounted window. Skip, 2026-08-25: "can we have a hover to the actual
-      // cmd? like the bash card?"
-      if (t._waitKey && t._toolStatus !== 'completed' && t._toolStatus !== 'error' && t._toolStatus !== 'cancelled' && !t._prettyResult) {
-        const since = Date.parse(t._waitFirstTs || '') || Date.now()
-        const subject = t._toolInput?.waitingOn || ''
+      const isScheduleWakeup = normalizedToolName(t._toolName) === 'schedulewakeup'
+      const isTerminal = t._toolStatus === 'completed' || t._toolStatus === 'error' || t._toolStatus === 'cancelled'
+      const isInFlightWait = !isTerminal && !t._prettyResult && !isScheduleWakeup
+        && (t._toolStatus === 'started' || Boolean(t._waitKey))
+      // Explicit poll-waiting rows (e.g. Codex CodeOutput/BashOutput polling a
+      // background cell/session) link back to the parent call and carry an
+      // inline `waiting · Ns` badge instead of repeating "Waiting for output".
+      const isExplicitPollWait = isInFlightWait
+        && Boolean(t._waitKey)
+        && !t._toolInput?.command
+        && !String(t._toolInput?._semanticOutputHandle || '').startsWith('agy-step:')
+      if (isExplicitPollWait) {
+        const since = Date.parse(t._waitFirstTs || t.timestamp || '') || Date.now()
+        const subject = t._toolInput?.waitingOn || t._toolName || ''
         const parentId = t._toolInput?._semanticWaitingOnId || ''
-        return `<div class="tool-line tool-waiting-line" data-line="${num}" data-tool-name="${esc(t._toolName || '')}" data-waiting-since="${since}">`
+        return `<div class="tool-line tool-waiting-row" data-line="${num}" data-tool-name="${esc(t._toolName || '')}">`
+          + `<span class="drag-handle" title="Drag tool call"></span>`
           + `<span class="tool-linenum">${num}</span>`
-          + `<span class="waiting-label">Waiting for output</span>`
-          + (subject
-            ? `<span class="tool-sep">·</span> <span class="waiting-subject"${parentId ? ` data-waiting-on-id="${esc(parentId)}"` : ''} title="${esc(subject)}">${esc(subject)}</span>`
-            : '')
-          + `<span class="tool-sep">·</span> <span class="waiting-elapsed">${esc(waitingElapsedLabel(since))}</span>`
+          + `<span class="waiting-subject"${parentId ? ` data-waiting-on-id="${esc(parentId)}"` : ''} title="${esc(subject)}">${esc(subject)}</span>`
+          + `<span class="tool-waiting-badge" data-waiting-since="${since}">waiting · <span class="waiting-elapsed">${esc(waitingElapsedLabel(since))}</span></span>`
           + `</div>`
       }
       const countHtml = t._count > 1 ? `<span class="tool-count">×${t._count}</span>` : ''
@@ -1670,7 +1726,12 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
           : (isUnifiedEdit ? renderUnifiedEditDiff(t._toolInput, ctx) : '')
       const cmd = toolToCommand(t._toolName, t._toolInput)
       const cmdAttr = cmd ? ` data-cmd="${esc(cmd)}"` : ''
-      const copyBtn = cmd ? `<span class="tool-copy" title="Copy command">⎘</span>` : ''
+      const isBashCodeCard = tnLower === 'bash' && Boolean(codeCardHtml)
+      const bashSummary = isBashCodeCard ? bashCardSummary(t._toolInput) : ''
+      const bashSummaryHtml = bashSummary ? `<span class="tool-bash-summary" title="${esc(bashSummary)}">${esc(bashSummary)}</span>` : ''
+      const copyBtn = isBashCodeCard
+        ? `<span class="code-block-copy tool-line-copy" title="Copy command">⎘</span>`
+        : (cmd ? `<span class="tool-copy" title="Copy command">⎘</span>` : '')
       const showArg = arg && !codeCardHtml
       const taskAct = taskCallActLine(t._toolName, t._toolInput, t._resultTaskId)
       if (taskAct) arg = esc(taskAct)
@@ -1684,8 +1745,16 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       const expandLineAttrs = isArgShortened
         ? ` data-short-arg="${esc(shortArgRaw)}" data-full-arg="${esc(fullArgRaw)}" data-short-arg-html="${esc(attachmentArgs(esc(shortArgRaw)))}" data-full-arg-html="${esc(attachmentArgs(esc(fullArgRaw)))}" onclick="if(event.target.closest('.fold-collapse-shell'))return;if(event.target.closest('.ref-chip'))return;var a=this.querySelector('.tool-arg');if(a&&this.hasAttribute('data-full-arg')){var exp=this.classList.toggle('tool-line-expanded');a.innerHTML=exp?this.getAttribute('data-full-arg-html'):this.getAttribute('data-short-arg-html')}"`
         : ''
-      const durationStr = formatActivityDuration(t._toolDuration ?? t.duration)
+      const durationStr = isInFlightWait
+        ? ''
+        : (formatActivityDuration(t._toolDuration ?? t.duration) || resultLineDurationString(t._toolResult?.line))
       const durationHtml = durationStr ? `<span class="tool-duration">${esc(durationStr)}</span>` : ''
+      const waitingBadgeHtml = isInFlightWait
+        ? (() => {
+            const since = Date.parse(t._waitFirstTs || t.timestamp || '') || Date.now()
+            return `<span class="tool-waiting-badge" data-waiting-since="${since}">waiting · <span class="waiting-elapsed">${esc(waitingElapsedLabel(since))}</span></span>`
+          })()
+        : ''
       const failed = toolFailed(t)
       // For a propose_edit the diff card already shows the change; its result text
       // ("**Proposal proposal-N**…") is only consumed to extract the id above, so
@@ -1695,7 +1764,6 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       // re-reads the messages out of the database and nothing is truncated in
       // transit.
       const semanticKind = semanticOperationKind(t._toolName)
-      const isScheduleWakeup = normalizedToolName(t._toolName) === 'schedulewakeup'
       const prettyHtml = semanticKind
         ? renderSemanticOperationResult(t._toolName, '', ctx, t._toolInput, t.timestamp, t._toolArg, t.from)
         : (isScheduleWakeup && !failed && (t._prettyResult || t._toolInput))
@@ -1705,22 +1773,24 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
             : ''
       const resultHtml = (prettyHtml && isScheduleWakeup && !failed)
         ? ''
-        : renderResultDigest(t._toolResult, ctx, failed, prettyHtml && isDelegationHelpCall(t._toolName, t._toolInput) ? t._prettyResult : '')
+        : renderResultDigest(t._toolResult, ctx, failed, prettyHtml && isDelegationHelpCall(t._toolName, t._toolInput) ? t._prettyResult : '', { isBash: tnLower === 'bash' })
       const foldId = t._toolCallId || t._dbId || t._tempId || (t.timestamp && `${t.from}:${t.timestamp}`)
-      return `<div class="tool-line${hasDiff}${failed ? ' tool-failed' : ''}${isArgShortened ? ' tool-line-expandable fold-collapsible' : ''}"${cmdAttr}${t._toolCallId ? ` data-tool-id="${esc(String(t._toolCallId))}"` : ''} data-fold-id="${esc(String(foldId ?? ''))}" data-line="${num}" data-tool-name="${esc(t._toolName || '')}" data-tool-arg="${esc(t._toolArg || '')}"${expandLineAttrs}>`
+      return `<div class="tool-line${isBashCodeCard ? ' tool-line-bash' : ''}${hasDiff}${failed ? ' tool-failed' : ''}${isArgShortened ? ' tool-line-expandable fold-collapsible' : ''}"${cmdAttr}${t._toolCallId ? ` data-tool-id="${esc(String(t._toolCallId))}"` : ''} data-fold-id="${esc(String(foldId ?? ''))}" data-line="${num}" data-tool-name="${esc(t._toolName || '')}" data-tool-arg="${esc(t._toolArg || '')}"${expandLineAttrs}>`
         + (isArgShortened ? foldCollapseShell('tool-line') : '')
         + `<span class="drag-handle" title="Drag tool call"></span>`
         + `<span class="tool-linenum">${num}</span>`
         + `${countHtml}`
         + `<span class="tool-name">${esc(displayName)}</span>`
+        + bashSummaryHtml
         + (showArg ? `<span class="tool-sep">:</span> <span class="tool-arg">${arg}</span>` : '')
+        + waitingBadgeHtml
         + durationHtml
         + detail
         + copyBtn
         + `</div>`
-        + resultHtml
         + diffHtml
         + codeCardHtml
+        + resultHtml
         + prettyHtml
     }).join('')
     const cardId = stableId('tr', group[0]?._dbId ?? group[0]?._tempId ?? group[0]?.timestamp ?? '', segIndex)
@@ -1754,7 +1824,10 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
     .filter(([, value]) => value != null && value !== '')
     .map(([name, value]) => ` ${name}="${esc(String(value))}"`)
     .join('')
-  const foldSummary = latestProseLine || (proseFoldId && foldReasoningOnly && drewReasoning ? (latestThoughtLabel || 'Thinking') : '')
+  const shouldFoldCard = drewTools || drawnTexts > 1 || hasFoldableText
+  const foldSummary = shouldFoldCard
+    ? (latestProseLine || (proseFoldId && foldReasoningOnly && drewReasoning ? (latestThoughtLabel || 'Thinking') : ''))
+    : ''
   const foldAttrs = foldSummary ? ` data-fold-id="${esc(proseFoldId)}" data-live-activity-at="${liveActivityAt}"` : ''
   const foldClass = foldSummary ? ' activity-prose-fold fold-collapsible collapsed' : ''
   const header = foldSummary ? `<button type="button" class="activity-header" aria-expanded="false">

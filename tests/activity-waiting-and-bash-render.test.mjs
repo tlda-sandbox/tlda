@@ -47,6 +47,8 @@ test('a long one-liner is laid out at the joins, and copy keeps the original', (
   const copySource = doc.querySelector('template.code-block-copy-source')
   assert.ok(copySource, 'the card carries a copy source')
   assert.equal(copySource.content.textContent, ONE_LINER, 'copy hands over the original command')
+  assert.equal(doc.querySelectorAll('.code-block-lang').length, 0, 'Bash card does not repeat a second bash lang bar')
+  assert.equal(doc.querySelectorAll('.code-block-copy').length, 1, 'single copy button in the Bash header')
 })
 
 test('a run of polls is one waiting row, with what it waits on and for how long', () => {
@@ -71,19 +73,22 @@ test('a run of polls is one waiting row, with what it waits on and for how long'
     poll('2026-08-25T06:01:30.000Z', 'call_parent'),
   ])
 
-  const rows = doc.querySelectorAll('.tool-waiting-line')
+  const rows = doc.querySelectorAll('.tool-waiting-row')
   assert.equal(rows.length, 1, 'four polls, one row')
 
   const row = rows[0]
-  assert.equal(row.querySelector('.waiting-label').textContent, 'Waiting for output')
   assert.equal(row.querySelector('.waiting-subject').textContent, 'Bash: npm run build')
   assert.equal(
     row.querySelector('.waiting-subject').getAttribute('data-waiting-on-id'),
     'call_parent',
     'the row points at the call that started the command',
   )
-  assert.ok(row.getAttribute('data-waiting-since'), 'the ticker has an epoch to count from')
-  assert.ok(row.querySelector('.waiting-elapsed'), 'elapsed is shown')
+  const badge = row.querySelector('.tool-waiting-badge')
+  assert.ok(badge, 'inline waiting badge is shown')
+  assert.ok(badge.getAttribute('data-waiting-since'), 'the ticker has an epoch to count from')
+  assert.ok(badge.querySelector('.waiting-elapsed'), 'elapsed is shown inside the badge')
+  assert.match(badge.textContent, /^waiting · /)
+  assert.doesNotMatch(doc.body.textContent, /Waiting for output/)
 
   // The number on it is time, never a count of polls.
   assert.equal(doc.querySelectorAll('.tool-count').length, 0)
@@ -120,7 +125,7 @@ test('once the output lands the row is the result, not a wait', () => {
     { ...base, _toolStatus: 'started' },
     { ...base, timestamp: '2026-08-25T06:00:30.000Z', _toolStatus: 'completed', _prettyResult: 'build succeeded' },
   ])
-  assert.equal(doc.querySelectorAll('.tool-waiting-line').length, 0, 'the wait is over, so the waiting row is gone')
+  assert.equal(doc.querySelectorAll('.tool-waiting-row, .tool-waiting-badge').length, 0, 'the wait is over, so the waiting row is gone')
   assert.ok(doc.body.textContent.includes('build succeeded'))
 })
 
@@ -152,6 +157,8 @@ test('multi-line Bash and Write calls render their passive preview visibly inste
   assert.ok(longPre, '32-line Bash command renders pre.code-bash visibly')
   assert.equal(longPre.classList.contains('code-collapsed'), true, '32-line Bash command uses passive .code-collapsed preview')
   assert.match(longPre.getAttribute('style') || '', /max-height:14\.0em/)
+  assert.ok(longBashDoc.querySelector('.code-card-bash > .code-block-header.code-block-header-fold .code-block-toggle'), 'folded Bash card keeps fold toggle')
+  assert.equal(longBashDoc.querySelector('.code-block-lang'), null, 'folded Bash card omits duplicate bash lang label')
   assert.equal(longBashDoc.querySelector('[style*="display:none"]'), null, 'never hidden behind display:none')
 
   const writeBody = Array.from({ length: 12 }, (_, i) => `paragraph ${i + 1}`).join('\n')

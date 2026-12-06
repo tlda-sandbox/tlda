@@ -1570,8 +1570,9 @@ test('an in-flight background tool step does not block subsequent settled steps 
   assert.equal(emitted[0].tool, 'Bash')
   assert.equal(emitted[0].status, 'started')
   assert.equal(emitted[0].correlationId, 'agy-step-1')
-  assert.equal(emitted[0].input._semanticOutputHandle, 'agy-step:agy-step-1')
-  assert.match(emitted[0].input.waitingOn, /Bash:.*sleep 600/)
+  assert.equal(emitted[0].input.command, 'sleep 600')
+  assert.equal(emitted[0].input._semanticOutputHandle, undefined)
+  assert.equal(emitted[0].input.waitingOn, undefined)
   assert.equal(emitted[1].tool, 'Read')
   assert.equal(emitted[1].status, 'completed')
 
@@ -1590,6 +1591,55 @@ test('an in-flight background tool step does not block subsequent settled steps 
   assert.equal(emitted[2].status, 'completed')
   assert.equal(emitted[2].correlationId, 'agy-step-1')
   assert.equal(emitted[2].input._semanticOutputHandle, undefined)
+})
+
+test('run_command and background task_notification parse Duration lines into evt.duration and strip Duration from result.line', () => {
+  const stepSec = 1796561000
+  const bashStep = toolStepWithOutcome(
+    'run_command',
+    { CommandLine: 'npm test', toolSummary: 'Run unit tests' },
+    { idx: 10, status: 3, callId: 'call_dur_1', seconds: stepSec, outcome: 'Success', resultText: 'Duration: 13s\nCommand exited with code 0.\n' },
+  )
+  const [bashEvt] = agyStepEvents(bashStep, () => false)
+  assert.equal(bashEvt.tool, 'Bash')
+  assert.equal(bashEvt.duration, 13000)
+  assert.equal(bashEvt.input.toolSummary, 'Run unit tests')
+  assert.equal(bashEvt.result?.line, 'Command exited with code 0.')
+
+  const longBashStep = toolStepWithOutcome(
+    'run_command',
+    { CommandLine: 'make all' },
+    { idx: 11, status: 3, callId: 'call_dur_2', seconds: stepSec, outcome: 'Success', resultText: 'Duration: 1m 5s\nAll targets built.' },
+  )
+  const [longEvt] = agyStepEvents(longBashStep, () => false)
+  assert.equal(longEvt.duration, 65000)
+  assert.equal(longEvt.result?.line, 'All targets built.')
+
+  const noticeStep = {
+    idx: 12,
+    step_type: 101,
+    status: 3,
+    step_payload: Buffer.concat([
+      intField(1, 101),
+      intField(4, 3),
+      stamp(stepSec + 20, 0),
+      lenField(114, Buffer.concat([
+        lenField(2, Buffer.concat([
+          lenField(1, 'Run unit tests finished'),
+          lenField(10, lenField(3, Buffer.concat([lenField(1, 'npm test'), intField(3, 0)]))),
+        ])),
+        lenField(3, 'task_notification'),
+        lenField(4, Buffer.concat([
+          lenField(3, 'conv-1/task-10'),
+          lenField(4, 'Duration: 18s\nCommand exited with code 0.'),
+        ])),
+      ])),
+    ]),
+  }
+  const [noticeEvt] = agyStepEvents(noticeStep, () => false)
+  assert.equal(noticeEvt.tool, 'Bash')
+  assert.equal(noticeEvt.duration, 18000)
+  assert.equal(noticeEvt.result?.line, 'Command exited with code 0.')
 })
 
 test('schedule tool maps to ScheduleWakeup with fireAt/cron/prompt/TimerCondition, timer expiry notice emits, and agyPendingBackgroundWork tracks active timers', async t => {

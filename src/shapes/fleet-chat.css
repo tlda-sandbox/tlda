@@ -1846,13 +1846,39 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .tool-sep { color: var(--text-dim); opacity: var(--ui-tone-dormant); }
 .fleet-chat-shape .tool-arg { color: var(--text-dim); opacity: var(--ui-tone-active); }
 .fleet-chat-shape .tool-line-expandable { cursor: pointer; }
-.fleet-chat-shape .tool-duration {
+.fleet-chat-shape .tool-line.tool-line-bash {
+  align-items: baseline;
+}
+.fleet-chat-shape .tool-bash-summary {
+  color: var(--text-dim);
+  opacity: var(--ui-tone-rest);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fleet-chat-shape .tool-duration,
+.fleet-chat-shape .tool-waiting-badge {
   color: var(--text-dim);
   opacity: var(--ui-tone-rest);
   font-size: var(--fleet-font-secondary);
   font-variant-numeric: tabular-nums;
   margin-left: auto;
   flex-shrink: 0;
+  white-space: nowrap;
+}
+.fleet-chat-shape .tool-waiting-badge .waiting-elapsed {
+  margin-left: 0;
+  opacity: 1;
+}
+.fleet-chat-shape .tool-line > .tool-line-copy {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: var(--fleet-font-body);
+}
+.fleet-chat-shape .tool-line > .tool-duration ~ .tool-line-copy,
+.fleet-chat-shape .tool-line > .tool-waiting-badge ~ .tool-line-copy {
+  margin-left: 4px;
 }
 .fleet-chat-shape .tool-count { color: var(--text-dim); font-size: var(--fleet-font-secondary); }
 .fleet-chat-shape .tool-sep { color: var(--text-dim); opacity: var(--ui-tone-dormant); }
@@ -2429,7 +2455,8 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 /* Waiting for output — a live status, not a log entry. One row for a whole run
    of polls, saying what is being waited on and for how long. It is replaced by
    the result when the command returns, so it never becomes scrollback. */
-.fleet-chat-shape .tool-waiting-line { display: flex; align-items: baseline; gap: 4px; }
+.fleet-chat-shape .tool-waiting-line,
+.fleet-chat-shape .tool-waiting-row { display: flex; align-items: baseline; gap: 4px; }
 .fleet-chat-shape .waiting-label { opacity: var(--ui-tone-rest); }
 .fleet-chat-shape .waiting-subject {
   font-family: monospace;
@@ -2461,6 +2488,19 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   padding: 2px 6px;
   font-size: var(--fleet-font-secondary);
   opacity: var(--ui-tone-rest);
+}
+.fleet-chat-shape .code-block-wrap.code-card-bash {
+  margin: 1px 0 4px;
+}
+.fleet-chat-shape .code-block-wrap.code-card-bash pre {
+  border-radius: 3px;
+}
+.fleet-chat-shape .code-block-wrap.code-card-bash > .code-block-header-fold {
+  justify-content: flex-end;
+  padding: 1px 6px;
+}
+.fleet-chat-shape .code-block-wrap.code-card-bash > .code-block-header-fold ~ pre {
+  border-radius: 0 0 3px 3px;
 }
 .fleet-chat-shape .code-block-wrap pre {
   margin: 0;

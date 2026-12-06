@@ -361,6 +361,39 @@ export function agyNativeToolInput(name, args, ts = null) {
   }
 }
 
+const AGY_DURATION_LINE_RE = /^Duration:\s*(.+)$/im
+const AGY_DURATION_TOKEN_RE = /(\d+(?:\.\d+)?)\s*(ms|h|m|s)\b/gi
+
+export function parseDurationTextMs(raw) {
+  if (typeof raw !== 'string') return null
+  const text = raw.trim()
+  if (!text) return null
+  let totalMs = 0
+  let matched = false
+  let consumed = ''
+  for (const m of text.matchAll(AGY_DURATION_TOKEN_RE)) {
+    const val = Number(m[1])
+    if (!Number.isFinite(val)) return null
+    const unit = m[2].toLowerCase()
+    totalMs += unit === 'h' ? val * 3_600_000
+      : unit === 'm' ? val * 60_000
+      : unit === 's' ? val * 1000
+      : val
+    matched = true
+    consumed += m[0]
+  }
+  if (!matched) return null
+  if (text.replace(/\s+/g, '') !== consumed.replace(/\s+/g, '')) return null
+  const ms = Math.round(totalMs)
+  return Number.isFinite(ms) && ms > 0 ? ms : null
+}
+
+function parseAgyDurationMs(raw) {
+  if (typeof raw !== 'string') return null
+  const match = raw.match(AGY_DURATION_LINE_RE)
+  return match ? parseDurationTextMs(match[1]) : null
+}
+
 function cleanAgyResultText(raw) {
   if (typeof raw !== 'string') return ''
   return raw
@@ -373,6 +406,8 @@ function cleanAgyResultText(raw) {
       if (/^(?:Created|Completed) At:\s+\S+/.test(t)) return false
       if (/^(?:File Path|Total Lines|Total Bytes):\s+/.test(t)) return false
       if (/^Task id "[^"]+" (?:finished|was cancell?ed|failed) with result:?$/i.test(t)) return false
+      const durMatch = t.match(/^Duration:\s*(.+)$/i)
+      if (durMatch && parseDurationTextMs(durMatch[1]) != null) return false
       return true
     })
     .join('\n')
@@ -486,9 +521,11 @@ function agyTaskNotificationEvent(step, payload, ts, isNoise) {
   const status = errored ? 'error' : cancelled ? 'cancelled' : 'completed'
   const arg = exitCode != null ? `Finished: ${summary} (exit ${exitCode})` : `Finished: ${summary}`
   const id = textField(notice4, 3) || `agy-step-${step.idx ?? '?'}`
+  const durationMs = parseAgyDurationMs(rawResultText)
   const cleaned = cleanAgyResultText(rawResultText) || (exitCode != null ? `exit ${exitCode}` : '')
   const result = activityResult(errored ? { error: cleaned } : { line: cleaned })
   const evt = { tool: 'Bash', arg, ts, id, correlationId: id, status }
+  if (durationMs != null) evt.duration = durationMs
   if (result) evt.result = result
   return evt
 }
@@ -621,6 +658,7 @@ export function agyStepEvents(step, isNoise, now = () => new Date().toISOString(
       cancelled: true,
     }
   }
+  const durationMs = isUnsettled ? null : parseAgyDurationMs(rawResultText)
   const result = isUnsettled
     ? null
     : activityResult({
@@ -628,14 +666,6 @@ export function agyStepEvents(step, isNoise, now = () => new Date().toISOString(
         line: status === 'error' ? null : (cleanedResultText || (exitCode != null ? `exit ${exitCode}` : null)),
         read: parseAgyReadRange(rawName, input, rawResultText),
       })
-  if (isUnsettled && tool !== 'ScheduleWakeup') {
-    const subject = arg ? `${tool}: ${firstLineSnippet(String(arg), 120)}` : tool
-    input = {
-      ...(input && typeof input === 'object' ? input : {}),
-      waitingOn: subject,
-      _semanticOutputHandle: `agy-step:${id}`,
-    }
-  }
   // The record every other harness attaches, so a settle of this edit names
   // this agent (bin/fleet-daemon.mjs bufferActivity -> recordEdit).
   if (conversationId && status === 'completed' && (tool === 'Edit' || tool === 'Write') && mapped && input?.file_path) {
@@ -644,6 +674,7 @@ export function agyStepEvents(step, isNoise, now = () => new Date().toISOString(
     input.edit_operation = editOperation(tool, `agy:${conversationId}#${step.idx ?? '?'}:${callId || id}`, [file], [change])
   }
   const evt = { tool, arg: String(arg), ts, id, correlationId: id, status }
+  if (durationMs != null) evt.duration = durationMs
   if (input && Object.keys(input).length > 0) evt.input = input
   if (result) evt.result = result
   if (status !== 'error' && tool !== 'ScheduleWakeup' && !isUnsettled && isPrettyPrintTool(rawName, input)) {
