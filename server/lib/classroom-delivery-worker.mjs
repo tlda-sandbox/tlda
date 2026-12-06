@@ -13,10 +13,41 @@ import { cacheFromInstanceAsync } from './build-executor-cache.mjs'
 import { generateSharedCode, stageRootOutput, withProjectPreRenderDisabled } from './build-quarto-project.mjs'
 import { compileQuartoRoot } from './build-quarto-root.mjs'
 import { withBookRenderMetadata } from './book-render-metadata.mjs'
+import { resolveContainedPath } from './path-containment.mjs'
+import { bookRootsFrom, findQuartoProjectConfigSync, isAnyProjectConfig } from '../../shared/quarto-project-config.mjs'
 import { assertCleanHandoutArchive, assertCleanStudentPage, stripStudentArtifacts } from './student-companions.mjs'
 import { classroomDeliveryPath, isHomeworkMaster, readClassroomDelivery } from './classroom-delivery.mjs'
 
 const exec = promisify(execFile)
+
+/**
+ * Keep only pinned book-metadata stand-ins still needed for this build tree.
+ *
+ * When a newer revision reused an older retained authoring artifact (for
+ * example a packager-only `Tlda-Build-Tree` update), the artifact's recorded
+ * `referencedSources` may list book members that the newer build tree has
+ * since merged onto disk or removed from `_quarto.yml`. Keep only entries
+ * declared in `projectDir`'s current book config that are not compiled roots
+ * and are still absent from `projectDir` on disk.
+ */
+export function filterDeliveryBookMetadata(projectDir, declaredRoots, bookMetadata = []) {
+  if (!Array.isArray(bookMetadata) || bookMetadata.length === 0) return []
+  const config = findQuartoProjectConfigSync(projectDir, { eligible: isAnyProjectConfig, fallback: true })
+  const members = new Set(bookRootsFrom(config?.parsed))
+  if (members.size === 0) return []
+  const excluded = new Set(declaredRoots || [])
+  return bookMetadata.filter(input => {
+    const rel = input?.path
+    if (typeof rel !== 'string' || !members.has(rel) || excluded.has(rel)) return false
+    let full
+    try {
+      full = resolveContainedPath(projectDir, rel)
+    } catch {
+      return false
+    }
+    return !existsSync(full)
+  })
+}
 
 export async function deriveClassroomDelivery(request, { signal } = {}) {
   const { cacheRoot, project, sourceRevision, root, gitDir, buildId, bookMetadata = [] } = request
@@ -69,8 +100,9 @@ export async function deriveClassroomDelivery(request, { signal } = {}) {
     const stem = basename(root, '.qmd')
     await timed('generatorMs', () => exec('python3', ['bin/build-handouts.py', '--only', stem], { cwd: instance.source, maxBuffer: 32 * 1024 * 1024 }))
     const handoutRoot = root.replace(/\.qmd$/i, '.handout.qmd')
+    const applicableBookMetadata = filterDeliveryBookMetadata(instance.source, [root, handoutRoot], bookMetadata)
     const rendered = await timed('renderMs', () => withProjectPreRenderDisabled(instance.source,
-      () => withBookRenderMetadata(instance.source, [root, handoutRoot], bookMetadata,
+      () => withBookRenderMetadata(instance.source, [root, handoutRoot], applicableBookMetadata,
         () => compileQuartoRoot({ projectDir: instance.source, root: handoutRoot, name: project })), handoutRoot, root))
     const archivePath = join(dirname(root), 'handouts', `${stem}-handout.zip`)
     const archive = join(instance.source, archivePath)

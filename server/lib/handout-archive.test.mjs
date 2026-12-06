@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
@@ -20,6 +21,8 @@ import {
   scheduleHomeworkHandoutDelivery,
 } from './handout-archive.mjs'
 import { slug } from './build-artifacts.mjs'
+import { withBookRenderMetadata } from './book-render-metadata.mjs'
+import { filterDeliveryBookMetadata } from './classroom-delivery-worker.mjs'
 
 const REV_A = 'a'.repeat(40)
 const REV_B = 'b'.repeat(40)
@@ -489,4 +492,50 @@ test('homework delivery follows newer published revision when retained authoring
   assert.equal(freshLookup.status, 200)
   assert.equal(freshLookup.sourceRevision, REV_B)
   assert.equal(readFileSync(freshLookup.filePath, 'utf8'), 'NEW-ZIP')
+})
+
+test('filterDeliveryBookMetadata keeps only declared absent members for a newer build tree', async t => {
+  const base = mkdtempSync(join(tmpdir(), 'tlda-delivery-meta-filter-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  mkdirSync(join(base, 'chapters'), { recursive: true })
+  mkdirSync(join(base, 'homework'), { recursive: true })
+  writeFileSync(join(base, '_quarto.yml'), [
+    'project:',
+    '  type: book',
+    'book:',
+    '  chapters:',
+    '    - index.qmd',
+    '    - chapters/present-in-newer-tree.qmd',
+    '    - chapters/still-absent.qmd',
+    '    - homework/homework-comparing-estimators.qmd',
+    '',
+  ].join('\n'))
+  writeFileSync(join(base, 'chapters/present-in-newer-tree.qmd'), '# Real Chapter\n')
+  writeFileSync(join(base, 'homework/homework-comparing-estimators.qmd'), '# HW5\n')
+
+  const staleMetadata = [
+    { path: 'chapters/removed-from-book.qmd', metadata: { title: 'Removed' }, heading: '# Removed' },
+    { path: 'chapters/present-in-newer-tree.qmd', metadata: { title: 'Present' }, heading: '# Present' },
+    { path: 'chapters/still-absent.qmd', metadata: { title: 'Absent' }, heading: '# Absent' },
+    { path: 'homework/homework-comparing-estimators.qmd', metadata: { title: 'HW5' }, heading: '# HW5' },
+  ]
+  const declared = ['homework/homework-comparing-estimators.qmd', 'homework/homework-comparing-estimators.handout.qmd']
+
+  // Positive control: unfiltered metadata from an older retained artifact throws in withBookRenderMetadata.
+  await assert.rejects(
+    () => withBookRenderMetadata(base, declared, staleMetadata, async () => {}),
+    /metadata cannot replace a declared\/compiled root or an undeclared member/,
+  )
+
+  // Filtered metadata keeps only declared absent members and runs cleanly through withBookRenderMetadata.
+  const filtered = filterDeliveryBookMetadata(base, declared, staleMetadata)
+  assert.deepEqual(filtered.map(entry => entry.path), ['chapters/still-absent.qmd'])
+
+  let sawStub = false
+  await withBookRenderMetadata(base, declared, filtered, async () => {
+    sawStub = existsSync(join(base, 'chapters/still-absent.qmd'))
+  })
+  assert.equal(sawStub, true)
+  assert.equal(existsSync(join(base, 'chapters/still-absent.qmd')), false)
+  assert.equal(readFileSync(join(base, 'chapters/present-in-newer-tree.qmd'), 'utf8'), '# Real Chapter\n')
 })
