@@ -61,6 +61,27 @@
   align-items: center;
   justify-content: center;
 }
+.fleet-inbox-mark-all-read {
+  background: none;
+  border: none;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: inherit;
+  font-size: 9px;
+  color: inherit;
+  opacity: var(--ui-tone-rest);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 0.12s, background 0.12s;
+}
+.fleet-inbox-mark-all-read:hover:not(:disabled) {
+  opacity: var(--ui-tone-active);
+  background: rgba(128, 128, 128, 0.12);
+}
+.fleet-inbox-mark-all-read:disabled {
+  opacity: var(--ui-tone-dormant);
+  cursor: default;
+}
 .fleet-inbox-back {
   background: none;
   border: none;

@@ -295,6 +295,49 @@ export function applyFilterEvents(
   return added
 }
 
+/**
+ * Mark all held events addressed to `agentId` as read across the global event
+ * store and every subscribed panel buffer. Invoked after the server confirms
+ * `mark-all-read` (or broadcasts a `read-receipt` with `all: true`), avoiding
+ * thousands of per-event re-pushes while immediately clearing unread counts in
+ * Inbox and unread-sender rails.
+ */
+export function markAllHeldEventsReadForAgent(
+  agentId: string,
+  viewerId?: string | null,
+): number {
+  if (!agentId) return 0
+  const isViewer = viewerId != null && agentId === viewerId
+  const stores: LiveStore<FleetEvent>[] = [eventStore]
+  for (const buffer of eventBuffers.values()) stores.push(buffer.store)
+  let updated = 0
+  for (const store of stores) {
+    store.bulk((s) => {
+      for (const event of s.all()) {
+        const recipients = Array.isArray(event.recipients) ? (event.recipients as unknown[]) : []
+        const addressed = event.to === agentId || recipients.includes(agentId)
+        if (!addressed) continue
+        const prevReaders = Array.isArray(event.readers) ? (event.readers as unknown[]) : []
+        const alreadyReader = prevReaders.includes(agentId)
+        const needsViewerRead = isViewer && event.read !== true
+        if (alreadyReader && !needsViewerRead) continue
+        const nextReaders = alreadyReader ? prevReaders : [...prevReaders, agentId]
+        const nextReadBy = alreadyReader
+          ? event.readBy
+          : (typeof event.readBy === 'number' ? event.readBy : prevReaders.length) + 1
+        s.upsert(asFleetEvent({
+          ...event,
+          readers: nextReaders,
+          readBy: nextReadBy,
+          ...(isViewer ? { read: true } : {}),
+        }))
+        updated += 1
+      }
+    })
+  }
+  return updated
+}
+
 // Is this drop the unhydrated-participant case? Returns a diagnostic payload
 // when the buffer's filter names an agent BY NAME and one of the event's
 // participants is a fleet: id absent from the roster — the exact condition

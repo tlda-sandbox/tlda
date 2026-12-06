@@ -1567,6 +1567,21 @@ export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, 
     res.json({ ok: true, changed: !!changed })
   })
 
+  // --- POST /api/mark-all-read ---
+  // Mark every unread direct-addressed message read for a recipient.
+  // Body: { agent }
+  router.post('/api/mark-all-read', async (req, res) => {
+    const { agent: rawAgent } = req.body || {}
+    if (!rawAgent) { res.status(400).json({ error: 'agent required' }); return }
+    const agent = await fleetStore?.findAgent(rawAgent)
+    const agentId = agent?.id || rawAgent
+    const readIds = await fleetStore?.markRead?.(agentId) || []
+    if (readIds.length > 0) {
+      broadcastEvent('read-receipt', { agent: agentId, all: true, count: readIds.length })
+    }
+    res.json({ ok: true, count: readIds.length })
+  })
+
   // --- POST /api/terminal-card ---
   // Voluntary terminal-card request: an agent asks Skip to look at their
   // terminal — e.g., "I'm stuck on a permission prompt" or "please paste

@@ -378,6 +378,7 @@ interface DragState {
   startY: number
   started: boolean
   onTap?: (e: PointerEvent) => void
+  onDragComplete?: () => void
 }
 
 const DRAG_THRESHOLD = 5
@@ -529,6 +530,7 @@ export function usePillDrag() {
             // owned non-modal surface in this drag coordinator.
           }
         }, { history: 'ignore' })
+        drag.onDragComplete?.()
       },
       cancelDrag,
     )
@@ -541,6 +543,7 @@ export function usePillDrag() {
     displayName: string,
     color: string,
     onTap?: (e: PointerEvent) => void,
+    onDragComplete?: () => void,
   ) => {
     if (e.button !== 0) return
     if (e.pointerType === 'touch' && e.isPrimary === false) return
@@ -548,7 +551,7 @@ export function usePillDrag() {
     pendingTouchCleanupRef.current?.()
     const initialDrag: DragState = {
       pillId: null, pillType, value, displayName, color,
-      startX: e.clientX, startY: e.clientY, started: false, onTap,
+      startX: e.clientX, startY: e.clientY, started: false, onTap, onDragComplete,
     }
 
     // Directory rows have an explicit scroll lane. Names and label handles

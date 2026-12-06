@@ -50,7 +50,7 @@ import MarkdownIt from 'markdown-it'
 import { esc, timeShort } from '../fleet/chat-render.mjs'
 // @ts-ignore — vanilla JS module
 import { fleetDurable } from '../fleet/fleet-data.mjs'
-import { answerChoiceTask, dismissChoiceTask } from '../fleet-data-adapter'
+import { answerChoiceTask, dismissChoiceTask, markAllUnreadRead } from '../fleet-data-adapter'
 // @ts-ignore — vanilla JS module
 import { highlightSyntax, langFromFilePath } from '../fleet/utils.mjs'
 // @ts-ignore — vanilla JS module
@@ -695,6 +695,34 @@ function FleetInboxInner({ shape }: { shape: any }) {
     }
   }, [myId, resolveParticipant])
 
+  const [markingAllRead, setMarkingAllRead] = useState(false)
+  const [clearedOlderUnreads, setClearedOlderUnreads] = useState(false)
+  useEffect(() => {
+    setClearedOlderUnreads(false)
+  }, [myId])
+  useEffect(() => {
+    if (totalUnread > 0) setClearedOlderUnreads(false)
+  }, [totalUnread])
+
+  const markAllRead = useCallback(async () => {
+    if (!myId || markingAllRead) return
+    setMarkingAllRead(true)
+    try {
+      await markAllUnreadRead(myId)
+      setClearedOlderUnreads(true)
+    } catch (error) {
+      log.error('fleet-inbox', 'mark-all-read failed', {
+        agent: myId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      showError('Could not mark all messages read')
+    } finally {
+      setMarkingAllRead(false)
+    }
+  }, [myId, markingAllRead, showError])
+
+  const showMarkAllRead = !!myId && (totalUnread > 0 || (unreadIsFloor && !clearedOlderUnreads))
+
   const openThread = useCallback((t: Thread) => {
     setOpenPartner(t.partnerId)
     markThreadRead(t)
@@ -851,6 +879,23 @@ function FleetInboxInner({ shape }: { shape: any }) {
               )}
               {docNotes.length > 0 && (
                 <span className="fleet-inbox-note-total" title="Open notes">{docNotes.length}</span>
+              )}
+              {showMarkAllRead && (
+                <button
+                  type="button"
+                  className="fleet-inbox-mark-all-read"
+                  disabled={markingAllRead}
+                  title="Mark all unread messages as read"
+                  onPointerUp={(e) => { stopEventPropagation(e); void markAllRead() }}
+                  onClick={(e) => {
+                    if (e.detail === 0) {
+                      stopEventPropagation(e)
+                      void markAllRead()
+                    }
+                  }}
+                >
+                  {markingAllRead ? 'marking…' : 'mark all read'}
+                </button>
               )}
               {totalUnread > 0 && (
                 <span
