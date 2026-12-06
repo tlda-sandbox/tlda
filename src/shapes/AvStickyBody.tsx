@@ -18,6 +18,7 @@ import { STICKY_TRANSPORT_H } from '../sticky/stickyGeometry'
 import type { AvStickyShape } from './AvStickyShape'
 import './AvStickyShape.css'
 import { noteStickyPlayback, subscribeRecorder, type RecordingEvent } from '../recording/recorder'
+import { formatTranscriptTurns } from '../recording/recordingTranscript'
 import { nestedPlaybackAt } from '../recording/nestedPlayback'
 import { shapesAt } from '../recording/prelude'
 import type { LoadedRecording } from '../recording/useDocViewPlayback'
@@ -420,7 +421,11 @@ export function AvStickyBody({ shape }: { shape: AvStickyShape }) {
           style={{ bottom: STICKY_TRANSPORT_H }}
           onPointerDown={stopEventPropagation} onPointerUp={stopEventPropagation}
           onDoubleClick={stopEventPropagation} onWheel={stopEventPropagation}>
-          {meta.transcript.segments.length > 0 && <p>{meta.transcript.segments.map(segment => segment.text).join(' ')}</p>}
+          {meta.transcript.segments.length > 0 && formatTranscriptTurns(meta.transcript.segments).map((turn, index) => (
+            <p key={`${turn.participantId || 'speaker'}-${turn.startMs}-${index}`}>
+              {turn.participantName ? <><strong>{turn.participantName}:</strong> {turn.text}</> : turn.text}
+            </p>
+          ))}
           {meta.transcript.error && <p role="status">{meta.transcript.error}</p>}
           {meta.transcript.status === 'empty' && <p>No speech transcribed.</p>}
         </div>

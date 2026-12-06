@@ -74,8 +74,11 @@ import { getPref, normalizeRadioSubtitleDwellSec, parseCsvPref, subscribePref, w
 import { DEFAULT_PCM_BACKLOG_MAX_BYTES, PCM_BYTES_PER_SECOND, PcmBacklog, deliverVoiceComposition, externalMicSilentWarning, isPriorFinalSuffixEcho, normalizeTranscriptText as normalizeDeepgramText, partitionAtCursor, trimShownInterimFromDeepgramText, pcmHasNonZeroSample, pcmInputLevel, reclaimVoiceInterim, trimSubmittedPrefixFromDeepgramText, voiceIndicatorState } from './voice-indicator.mjs'
 import { agentKeytermNames } from './voice-keyterms.mjs'
 import { getFleetAgents, getFleetEvents } from './fleet/fleet-data.ts'
-import { getHumanId } from './fleet/fleet-data.mjs'
+import { getHumanId, getHumanName } from './fleet/fleet-data.mjs'
 import { terminalGlyphNode } from './fleet/terminal-glyph.mjs'
+import { getLiveCollaboratorAudioState } from './livekit/liveCollaboratorAudio.ts'
+import { createCollaboratorTranscriptCapture } from './recording/collaboratorTranscriptCapture.ts'
+import { formatAttributedTranscriptLine } from './recording/recordingTranscript.ts'
 import {
   acquireMicStreamWithPolicy,
   clearMicAudioConsumer,
@@ -94,8 +97,62 @@ import {
 const _recordingTranscripts = new Set()
 const _pcmClocks = new WeakMap()
 let _timedAudioSupported = false
+let _participantTranscriptsSupported = false
+let _collaboratorTranscriptCapture = null
 let _transcriptOnly = false
 let _transcriptVoiceOwner = null
+
+function shouldAttributeRecordingSpeakers() {
+  const collab = getLiveCollaboratorAudioState()
+  return Boolean(collab.inRoom && collab.includeCollaborators)
+}
+
+function localSpeakerIdentity() {
+  const id = getHumanId() || 'local'
+  const name = getHumanName() || getHumanId() || 'You'
+  return { participantId: id, participantName: name }
+}
+
+function canStreamCollaboratorTranscripts() {
+  return Boolean(
+    _backend === 'deepgram'
+    && _recording
+    && _deepgramRelayConnected
+    && _participantTranscriptsSupported
+    && (_recordingTranscripts.size > 0 || _documentRecording),
+  )
+}
+
+function ensureCollaboratorTranscriptCapture() {
+  const needed = _backend === 'deepgram' && (_recordingTranscripts.size > 0 || Boolean(_documentRecording))
+  if (!needed) {
+    if (_collaboratorTranscriptCapture) {
+      _collaboratorTranscriptCapture.stop()
+      _collaboratorTranscriptCapture = null
+    }
+    return
+  }
+  if (!_collaboratorTranscriptCapture) {
+    _collaboratorTranscriptCapture = createCollaboratorTranscriptCapture({
+      isActive: () => canStreamCollaboratorTranscripts(),
+      send: (msg) => {
+        if (!_deepgramWs || _deepgramWs.readyState !== WebSocket.OPEN) return false
+        try {
+          _deepgramWs.send(JSON.stringify(msg))
+          return true
+        } catch (err) {
+          vlog('collaborator audio send failed', { error: err?.message || String(err) })
+          return false
+        }
+      },
+      onUnavailable: (reason) => {
+        vlog('collaborator transcript capture unavailable; using local speaker only', { reason })
+      },
+    })
+  } else {
+    _collaboratorTranscriptCapture.reconcile()
+  }
+}
 
 export function subscribeRecordingTranscript(sink) {
   if (_backend !== 'deepgram') {
@@ -108,6 +165,7 @@ export function subscribeRecordingTranscript(sink) {
     _transcriptVoiceOwner = sink
     startRecording()
   }
+  ensureCollaboratorTranscriptCapture()
   return {
     flush() {
       if (!_recording || !_deepgramRelayConnected || !_timedAudioSupported) {
@@ -115,6 +173,7 @@ export function subscribeRecordingTranscript(sink) {
         return false
       }
       _deepgramWs.send(JSON.stringify({ type: 'finalize' }))
+      _collaboratorTranscriptCapture?.flush()
       return true
     },
     release() {
@@ -126,6 +185,7 @@ export function subscribeRecordingTranscript(sink) {
           _transcriptOnly = false
         }
       }
+      ensureCollaboratorTranscriptCapture()
     },
   }
 }
@@ -2383,6 +2443,7 @@ export function setRecordingDocumentTarget({ append, label }) {
   if (_backend === 'deepgram') resetDeepgramTextState()
   if (_backend === 'whisper-stream') flushWhisperBridge()
   startRecording()
+  ensureCollaboratorTranscriptCapture()
   if (_recording) showRecordingHud()
   emitVoiceTargetChange()
   return {
@@ -2390,12 +2451,19 @@ export function setRecordingDocumentTarget({ append, label }) {
       if (_documentRecording !== target) return
       const pending = (_interim || postProcessTranscript(_dgTrickleWords.join(' '))).trim()
       _dgTrickleFlush()
+      const attributeLocal = shouldAttributeRecordingSpeakers()
       _documentRecording = null
       _state = 'edit'
       _left = _interim = _right = ''
       _span = null
       if (_backend === 'deepgram') resetDeepgramTextState()
-      if (pending) target.append(pending)
+      if (pending) {
+        target.append(attributeLocal
+          ? formatAttributedTranscriptLine(pending, localSpeakerIdentity().participantName)
+          : pending)
+      }
+      _collaboratorTranscriptCapture?.flush()
+      ensureCollaboratorTranscriptCapture()
       stopRecording()
       emitVoiceTargetChange()
     },
@@ -3693,12 +3761,53 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
     // Before composer epoch/content guards: these words belong to captured
     // audio, including a late final after Wrap, not to the current text field.
     if (relay === _deepgramWs) {
-      if (msg.type === 'status' && msg.status === 'connected') _timedAudioSupported = msg.recordingTranscript === 1
+      if (msg.type === 'hello' && msg.participantTranscripts === 1) {
+        _participantTranscriptsSupported = true
+        _collaboratorTranscriptCapture?.reconcile()
+      }
+      if (msg.type === 'status' && msg.status === 'connected') {
+        _timedAudioSupported = msg.recordingTranscript === 1
+        _participantTranscriptsSupported = msg.participantTranscripts === 1
+        _collaboratorTranscriptCapture?.reconcile()
+      }
+      // Remote LiveKit collaborator transcripts belong ONLY to recording
+      // transcripts and transcript documents — never to local chat dictation.
+      if (msg.type === 'participant_transcript') {
+        const participantId = typeof msg.participantId === 'string' && msg.participantId.trim() ? msg.participantId.trim() : ''
+        const participantName = typeof msg.participantName === 'string' && msg.participantName.trim()
+          ? msg.participantName.trim()
+          : (participantId || 'Collaborator')
+        if (_recordingTranscripts.size && Array.isArray(msg.words)) {
+          const attributedWords = msg.words.map(word => ({
+            ...word,
+            participantId: word.participantId || participantId,
+            participantName: word.participantName || participantName,
+          }))
+          for (const sink of _recordingTranscripts) sink.result({ final: !!msg.is_final, words: attributedWords })
+        }
+        if (_documentRecording && msg.is_final && msg.text) {
+          const line = formatAttributedTranscriptLine(postProcessTranscript(msg.text), participantName)
+          if (line) _documentRecording.append(line)
+        }
+        return
+      }
+      if (msg.type === 'participant_error') {
+        vlog('collaborator transcript error; keeping local transcript active', {
+          participantId: msg.participantId || null,
+          error: msg.error || null,
+        })
+        return
+      }
       if (msg.type === 'transcript' && msg.text && _recordingTranscripts.size) {
         if (!Array.isArray(msg.words)) {
           recordingTranscriptError('This voice bridge cannot attach speech timing to a sticky yet.')
         } else {
-          for (const sink of _recordingTranscripts) sink.result({ final: !!msg.is_final, words: msg.words })
+          const attributeLocal = shouldAttributeRecordingSpeakers()
+          const localSpeaker = attributeLocal ? localSpeakerIdentity() : null
+          const words = localSpeaker
+            ? msg.words.map(word => ({ ...word, ...localSpeaker }))
+            : msg.words
+          for (const sink of _recordingTranscripts) sink.result({ final: !!msg.is_final, words })
         }
         if (_transcriptOnly) return
       }
@@ -4187,7 +4296,12 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
         return
       }
       _left += (_left.length && !_left.endsWith(' ') ? ' ' : '') + processed
-      if (_documentRecording) _documentRecording.append(processed)
+      if (_documentRecording) {
+        const line = shouldAttributeRecordingSpeakers()
+          ? formatAttributedTranscriptLine(processed, localSpeakerIdentity().participantName)
+          : processed
+        if (line) _documentRecording.append(line)
+      }
       _dgLastFinalNorm = normalizedFinal
       _dgFinalEchoPrefixNorm = rawFinalNorm || normalizedFinal
       _dgLastFinalAt = Date.now()
@@ -4493,10 +4607,14 @@ function connectDeepgramBridge(generation) {
 
 function disconnectDeepgramBridge() {
   invalidateDeepgramRelayAuthority()
+  if (_collaboratorTranscriptCapture) {
+    _collaboratorTranscriptCapture.stop()
+    _collaboratorTranscriptCapture = null
+  }
   stopDeepgramMic()
   if (_deepgramWs) {
     if (_deepgramRelayConnected) {
-      try { _deepgramWs.send(JSON.stringify({ type: 'stop' })) } catch {}
+      try { _deepgramWs.send(JSON.stringify({ type: 'stop' })) } catch { /* socket may already be closing during disconnect */ }
     }
     _deepgramWs.onclose = null
     stopDeepgramBacklogDrain()
@@ -4505,6 +4623,7 @@ function disconnectDeepgramBridge() {
     _deepgramWs = null
   }
   _deepgramRelayConnected = false
+  _participantTranscriptsSupported = false
   if (!_recording) clearDeepgramAudioBacklog('bridge disconnected while stopped')
 }
 
@@ -5835,6 +5954,15 @@ export const __test = {
     _lastVoiceRetargetAt = 0
     _deepgramWs = null
     _deepgramRelayConnected = false
+    _timedAudioSupported = false
+    _participantTranscriptsSupported = false
+    if (_collaboratorTranscriptCapture) {
+      _collaboratorTranscriptCapture.stop()
+      _collaboratorTranscriptCapture = null
+    }
+    _recordingTranscripts.clear()
+    _transcriptVoiceOwner = null
+    _transcriptOnly = false
     _deepgramRecognizerRelay = null
     _deepgramRecognizerStatus = null
     _deepgramReadyEpoch = null

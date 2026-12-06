@@ -147,6 +147,7 @@ function loadVoiceParamOverrides() {
 }
 
 const UPSTREAM_CONNECT_TIMEOUT_SEC = 10
+const MAX_PARTICIPANT_STREAMS = 12
 
 function isPermanentAuthOrBillingError(err) {
   return /\bUnexpected server response:\s*(?:401|402|403)\b/i.test(String(err?.message || ''))
@@ -239,7 +240,7 @@ const BRIDGE_INSTANCE = randomUUID()
 
 wss.on('connection', (browserWs) => {
   console.log(`[deepgram-sdk-bridge] browser connected (${wss.clients.size} total)`)
-  sendToBrowser(browserWs, { type: 'hello', implementation: 'sdk', instance: BRIDGE_INSTANCE })
+  sendToBrowser(browserWs, { type: 'hello', implementation: 'sdk', instance: BRIDGE_INSTANCE, participantTranscripts: 1 })
 
   const client = new DeepgramClient({ apiKey: API_KEY })
   let dg = null
@@ -304,6 +305,279 @@ wss.on('connection', (browserWs) => {
   let flushedChunks = 0
   const frameClocks = new WeakMap()
   const audioClocks = new WeakMap()
+  // Per-participant LiveKit collaborator streams, isolated from the local
+  // dictation stream and its epoch state. Each stream opens lazily only when
+  // real speech arrives (RMS >= resumeRms) and closes on idle/stop/disconnect.
+  const participantStreams = new Map()
+
+  function closeParticipantStream(participantId, reason = 'stopped') {
+    const stream = participantStreams.get(participantId)
+    if (!stream) return
+    participantStreams.delete(participantId)
+    stream.closed = true
+    stream.attemptId++
+    clearInterval(stream.keepAliveInterval)
+    stream.keepAliveInterval = null
+    clearInterval(stream.idleTimer)
+    stream.idleTimer = null
+    const old = stream.dg
+    stream.dg = null
+    stream.connecting = null
+    stream.pendingFrames = []
+    stream.pendingBytes = 0
+    stream.preroll = []
+    stream.prerollBytes = 0
+    if (old) {
+      try { sendDeepgramJson(old, { type: 'CloseStream' }) } catch { /* best-effort CloseStream on participant teardown */ }
+      closeConnection(old, `participant ${participantId} (${reason})`)
+    }
+  }
+
+  function closeAllParticipantStreams(reason = 'stopped') {
+    for (const participantId of Array.from(participantStreams.keys())) {
+      closeParticipantStream(participantId, reason)
+    }
+  }
+
+  function disconnectParticipantUpstream(stream, { idle = false } = {}) {
+    clearInterval(stream.keepAliveInterval)
+    stream.keepAliveInterval = null
+    clearInterval(stream.idleTimer)
+    stream.idleTimer = null
+    stream.idleClosed = idle
+    const old = stream.dg
+    stream.dg = null
+    stream.connecting = null
+    stream.pendingFrames = []
+    stream.pendingBytes = 0
+    if (old) {
+      try { sendDeepgramJson(old, { type: 'CloseStream' }) } catch { /* best-effort CloseStream on participant idle */ }
+      closeConnection(old, `participant ${stream.participantId} ${idle ? 'idle' : 'disconnect'}`)
+    }
+  }
+
+  function getOrCreateParticipantStream(participantId, participantName) {
+    let stream = participantStreams.get(participantId)
+    if (stream) {
+      if (participantName) stream.participantName = participantName
+      return stream
+    }
+    if (participantStreams.size >= MAX_PARTICIPANT_STREAMS) {
+      logDiscard('participant-stream-limit', 'participant stream cap reached', { participantId, cap: MAX_PARTICIPANT_STREAMS })
+      return null
+    }
+    stream = {
+      participantId,
+      participantName: participantName || participantId,
+      dg: null,
+      connecting: null,
+      keepAliveInterval: null,
+      idleTimer: null,
+      lastSpeechAt: 0,
+      idleClosed: true,
+      closed: false,
+      attemptId: 0,
+      lastConnectAt: 0,
+      reconnectFailures: 0,
+      preroll: [],
+      prerollBytes: 0,
+      pendingFrames: [],
+      pendingBytes: 0,
+      finalizeOnOpen: false,
+    }
+    participantStreams.set(participantId, stream)
+    return stream
+  }
+
+  function pushParticipantPreroll(stream, frame) {
+    stream.preroll.push(frame)
+    stream.prerollBytes += frame.length
+    while (stream.prerollBytes > prerollMaxBytes && stream.preroll.length > 1) {
+      stream.prerollBytes -= stream.preroll.shift().length
+    }
+  }
+
+  function connectParticipantStream(stream, initialFrames = []) {
+    if (stream.closed || authRejected) return null
+    if (stream.dg || stream.connecting) {
+      for (const frame of initialFrames) {
+        if (isDeepgramOpen(stream.dg)) {
+          sendDeepgramAudio(stream.dg, frame)
+        } else if (stream.pendingBytes + frame.length <= epochQueueMaxBytes()) {
+          stream.pendingFrames.push(frame)
+          stream.pendingBytes += frame.length
+        }
+      }
+      return stream.connecting
+    }
+    const backoff = stream.reconnectFailures > 0 ? Math.min(30000, 1000 * 2 ** (stream.reconnectFailures - 1)) : 0
+    if (backoff && Date.now() - stream.lastConnectAt < backoff) return null
+
+    const attemptId = ++stream.attemptId
+    stream.lastConnectAt = Date.now()
+    stream.idleClosed = false
+    for (const frame of initialFrames) {
+      if (stream.pendingBytes + frame.length <= epochQueueMaxBytes()) {
+        stream.pendingFrames.push(frame)
+        stream.pendingBytes += frame.length
+      }
+    }
+
+    stream.connecting = (async () => {
+      const connection = await client.listen.v1.connect(listenOptions(clientVoiceParams, clientKeyterms))
+      if (stream.closed || attemptId !== stream.attemptId) {
+        closeConnection(connection, `stale participant ${stream.participantId}`)
+        return null
+      }
+      const participantClock = new VoiceAudioClock(`${stream.participantId}:${randomUUID()}`)
+      audioClocks.set(connection, participantClock)
+      stream.dg = connection
+
+      connection.on('open', () => {
+        if (stream.closed || stream.dg !== connection || attemptId !== stream.attemptId) {
+          closeConnection(connection, `stale participant open ${stream.participantId}`)
+          return
+        }
+        stream.reconnectFailures = 0
+        stream.lastSpeechAt = Date.now()
+        const queued = stream.pendingFrames
+        stream.pendingFrames = []
+        stream.pendingBytes = 0
+        for (const frame of queued) {
+          sendDeepgramAudio(connection, frame)
+        }
+        if (stream.finalizeOnOpen) {
+          stream.finalizeOnOpen = false
+          sendDeepgramJson(connection, { type: 'Finalize' })
+        }
+        clearInterval(stream.keepAliveInterval)
+        stream.keepAliveInterval = setInterval(() => {
+          try { sendDeepgramJson(stream.dg, { type: 'KeepAlive' }) } catch { /* best-effort participant KeepAlive */ }
+        }, 3000)
+        clearInterval(stream.idleTimer)
+        stream.idleTimer = setInterval(() => {
+          if (!isDeepgramOpen(stream.dg)) return
+          if (Date.now() - stream.lastSpeechAt > idleMs) {
+            disconnectParticipantUpstream(stream, { idle: true })
+          }
+        }, 1000)
+      })
+
+      connection.on('message', (msg) => {
+        if (stream.closed || stream.dg !== connection || attemptId !== stream.attemptId) return
+        if (msg.type === 'Results') {
+          const alt = msg.channel?.alternatives?.[0]
+          if (!alt || !alt.transcript) return
+          const text = alt.transcript.trim()
+          if (!text) return
+          stream.lastSpeechAt = Date.now()
+          const words = participantClock.words(alt.words).map(word => ({
+            ...word,
+            participantId: stream.participantId,
+            participantName: stream.participantName,
+          }))
+          sendToBrowser(browserWs, {
+            type: 'participant_transcript',
+            participantId: stream.participantId,
+            participantName: stream.participantName,
+            text,
+            is_final: msg.is_final || false,
+            speech_final: msg.speech_final || false,
+            from_finalize: msg.from_finalize || false,
+            start: Number.isFinite(msg.start) ? msg.start : null,
+            duration: Number.isFinite(msg.duration) ? msg.duration : null,
+            timestamp: Date.now(),
+            words,
+          })
+          if (msg.is_final && Number.isFinite(msg.start)) participantClock.prune(msg.start * 1000)
+          return
+        }
+        if (msg.type === 'SpeechStarted') {
+          stream.lastSpeechAt = Date.now()
+        }
+      })
+
+      connection.on('close', () => {
+        if (stream.dg !== connection || attemptId !== stream.attemptId) return
+        clearInterval(stream.keepAliveInterval)
+        stream.keepAliveInterval = null
+        clearInterval(stream.idleTimer)
+        stream.idleTimer = null
+        stream.dg = null
+        stream.connecting = null
+        if (!stream.closed && !stream.idleClosed) stream.reconnectFailures++
+      })
+
+      connection.on('error', (err) => {
+        if (stream.closed || stream.dg !== connection || attemptId !== stream.attemptId) return
+        console.error(`[deepgram-sdk-bridge] participant ${stream.participantId} error:`, err.message)
+        sendToBrowser(browserWs, {
+          type: 'participant_error',
+          participantId: stream.participantId,
+          participantName: stream.participantName,
+          error: err.message,
+        })
+      })
+
+      connection.connect()
+      await connection.waitForOpen()
+      return connection
+    })().catch(err => {
+      if (attemptId === stream.attemptId) stream.connecting = null
+      stream.reconnectFailures++
+      if (isPermanentAuthOrBillingError(err)) authRejected = true
+      console.error(`[deepgram-sdk-bridge] participant ${stream.participantId} connect failed:`, err.message)
+      if (!stream.closed) {
+        sendToBrowser(browserWs, {
+          type: 'participant_error',
+          participantId: stream.participantId,
+          participantName: stream.participantName,
+          error: err.message,
+        })
+      }
+      return null
+    })
+    return stream.connecting
+  }
+
+  function receiveParticipantAudio(participantId, participantName, data, clock) {
+    const stream = getOrCreateParticipantStream(participantId, participantName)
+    if (!stream) return
+    const frame = Buffer.from(data)
+    if (clock) frameClocks.set(frame, clock)
+    if (isDeepgramOpen(stream.dg)) {
+      try {
+        sendDeepgramAudio(stream.dg, frame)
+      } catch (err) {
+        // Isolate collaborator socket write failures so local dictation/recording continues.
+        console.warn(`[deepgram-sdk-bridge] participant ${participantId} audio send failed:`, err.message)
+        sendToBrowser(browserWs, {
+          type: 'participant_error',
+          participantId,
+          participantName: stream.participantName,
+          error: err.message,
+        })
+      }
+      return
+    }
+    if (stream.connecting) {
+      if (stream.pendingBytes + frame.length <= epochQueueMaxBytes()) {
+        stream.pendingFrames.push(frame)
+        stream.pendingBytes += frame.length
+      }
+      return
+    }
+    // Lazy connect: keep idle/silent collaborators from opening billed sessions
+    // until real speech arrives, preserving a short pre-roll ahead of connect.
+    if (rmsOfPcm(frame) < resumeRms) {
+      pushParticipantPreroll(stream, frame)
+      return
+    }
+    const frames = [...stream.preroll, frame]
+    stream.preroll = []
+    stream.prerollBytes = 0
+    void connectParticipantStream(stream, frames)
+  }
 
   function closeConnection(connection, context) {
     try {
@@ -551,7 +825,7 @@ wss.on('connection', (browserWs) => {
         // which does NOT open the gate. This was silent.
         console.warn(`[deepgram-sdk-bridge] epoch_ready SUPPRESSED (stale transition) epoch=${epoch} activeEpoch=${activeEpoch} attemptId=${attemptId}/${connectionAttemptId}`)
       }
-      sendToBrowser(browserWs, { type: 'status', status: 'connected', implementation: 'sdk', epoch, recordingTranscript: 1 })
+      sendToBrowser(browserWs, { type: 'status', status: 'connected', implementation: 'sdk', epoch, recordingTranscript: 1, participantTranscripts: 1 })
       // Clear before re-arming: without this, an `open` that fires twice on one socket
       // (the SDK carries its own reconnectAttempts) orphans the previous 3s interval,
       // which then keeps a dead session alive forever and defeats the idle cutoff.
@@ -889,6 +1163,25 @@ wss.on('connection', (browserWs) => {
         if (typeof msg.audio === 'string' && Number.isFinite(msg.endMs)) {
           receiveAudio(Buffer.from(msg.audio, 'base64'), { endMs: msg.endMs })
         }
+      } else if (msg.type === 'participant_audio') {
+        const participantId = typeof msg.participantId === 'string' ? msg.participantId.trim() : ''
+        const participantName = typeof msg.participantName === 'string' ? msg.participantName.trim() : participantId
+        if (participantId && typeof msg.audio === 'string' && Number.isFinite(msg.endMs)) {
+          receiveParticipantAudio(participantId, participantName, Buffer.from(msg.audio, 'base64'), { endMs: msg.endMs })
+        }
+      } else if (msg.type === 'participant_finalize') {
+        const targetId = typeof msg.participantId === 'string' ? msg.participantId.trim() : ''
+        const targets = targetId
+          ? (participantStreams.has(targetId) ? [participantStreams.get(targetId)] : [])
+          : Array.from(participantStreams.values())
+        for (const stream of targets) {
+          if (isDeepgramOpen(stream.dg)) sendDeepgramJson(stream.dg, { type: 'Finalize' })
+          else if (stream.connecting) stream.finalizeOnOpen = true
+        }
+      } else if (msg.type === 'participant_stop') {
+        const targetId = typeof msg.participantId === 'string' ? msg.participantId.trim() : ''
+        if (targetId) closeParticipantStream(targetId, 'client stop')
+        else closeAllParticipantStreams('client stop')
       } else if (msg.type === 'finalize') {
         if (isDeepgramOpen()) sendDeepgramJson(dg, { type: 'Finalize' })
       } else if (msg.type === 'speech_epoch') {
@@ -962,6 +1255,7 @@ wss.on('connection', (browserWs) => {
         // the mic on stop but leaves this WS open for a later 'start', so tab
         // close is NOT a reliable end-of-session — disconnect upstream here.
         disconnectDeepgram()
+        closeAllParticipantStreams('session stop')
       } else if (msg.type === 'log') {
         console.log(`[voice] ${msg.text}`)
       }
@@ -977,6 +1271,7 @@ wss.on('connection', (browserWs) => {
   browserWs.on('close', () => {
     console.log(`[deepgram-sdk-bridge] browser disconnected (${wss.clients.size} total)`)
     disconnectDeepgram()
+    closeAllParticipantStreams('browser disconnect')
   })
 })
 

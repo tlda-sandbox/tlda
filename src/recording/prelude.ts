@@ -63,16 +63,33 @@ export async function splicePrelude<R extends RecordingMeta>(
     ...recording.events.map(shift),
   ]
   const transcript = recording.transcript || before.recording.transcript
-    ? {
-      source: (recording.transcript ?? before.recording.transcript)!.source,
-      status: (recording.transcript ?? before.recording.transcript)!.status,
-      segments: [
+    ? (() => {
+      const segments = [
         ...(before.recording.transcript?.segments ?? []).filter(segment => segment.startMs < until)
           .map(segment => ({ ...segment, endMs: Math.min(segment.endMs, until) })),
         ...(recording.transcript?.segments ?? []).map(segment => ({ ...segment, startMs: segment.startMs + until, endMs: segment.endMs + until })),
-      ],
-      ...(recording.transcript?.error ? { error: recording.transcript.error } : {}),
-    }
+      ]
+      const speakerMap = new Map<string, { participantId: string; participantName: string }>()
+      for (const speaker of [...(before.recording.transcript?.speakers ?? []), ...(recording.transcript?.speakers ?? [])]) {
+        speakerMap.set(speaker.participantId, speaker)
+      }
+      for (const segment of segments) {
+        if (segment.participantId && !speakerMap.has(segment.participantId)) {
+          speakerMap.set(segment.participantId, {
+            participantId: segment.participantId,
+            participantName: segment.participantName || segment.participantId,
+          })
+        }
+      }
+      const speakers = speakerMap.size > 0 ? [...speakerMap.values()] : undefined
+      return {
+        source: (recording.transcript ?? before.recording.transcript)!.source,
+        status: (recording.transcript ?? before.recording.transcript)!.status,
+        segments,
+        ...(speakers ? { speakers } : {}),
+        ...(recording.transcript?.error ? { error: recording.transcript.error } : {}),
+      }
+    })()
     : undefined
   const audio = [
     ...before.audio.filter(segment => segment.fromMs < until).map(segment => ({ ...segment, toMs: Math.min(segment.toMs, until) })),

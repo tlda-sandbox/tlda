@@ -130,7 +130,7 @@ export function VoiceMicrophonePicker({ browserManaged }: { browserManaged: bool
           <span>Include collaborators</span>
         </label>
         <div className="prefs-hint prefs-microphone-helper">
-          Record collaborators&apos; LiveKit audio tracks alongside your mic without muting the call.
+          Include collaborators&apos; LiveKit audio and attributed speech in recordings without muting the call.
         </div>
         <div role="status" className="prefs-section-summary prefs-microphone-substatus prefs-microphone-collaborators-status">
           {collaborators.includeCollaborators ? (
