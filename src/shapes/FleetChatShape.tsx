@@ -2946,6 +2946,31 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
     toggle.addEventListener('click', remember)
     roots.push({ unmount: () => toggle.removeEventListener('click', remember) })
   })
+  root.querySelectorAll<HTMLElement>('.schedule-loop').forEach((loop, index) => {
+    if (loop.closest('.semantic-operation-body') !== semanticBody) return
+    const toggle = loop.querySelector<HTMLButtonElement>(':scope > .schedule-loop-summary .schedule-loop-toggle')
+    const body = loop.querySelector<HTMLElement>(':scope > .schedule-loop-items')
+    if (!toggle || !body) return
+    const source = loop.dataset.foldId || ''
+    const key = JSON.stringify([source && !scope ? null : item, scope, result, 'schedule-loop', source || index])
+    const apply = (open: boolean) => {
+      loop.classList.toggle('schedule-loop-open', open)
+      body.style.display = open ? '' : 'none'
+      toggle.setAttribute('aria-expanded', String(open))
+      const chev = toggle.querySelector('.schedule-loop-chevron')
+      if (chev) chev.textContent = open ? '▾' : '▸'
+    }
+    if (expandedRows.has(key)) apply(true)
+    const onToggle = (event: MouseEvent) => {
+      event.stopPropagation()
+      const nextOpen = !loop.classList.contains('schedule-loop-open')
+      apply(nextOpen)
+      if (nextOpen) expandedRows.add(key)
+      else expandedRows.delete(key)
+    }
+    toggle.addEventListener('click', onToggle)
+    roots.push({ unmount: () => toggle.removeEventListener('click', onToggle) })
+  })
   root.querySelectorAll<HTMLElement>('.fold-collapse-shell, .lc-collapse-shell').forEach((shell, index) => {
     const fold = shell.parentElement
     if (!fold || shell.dataset.foldMounted || fold.closest('.semantic-operation-body') !== semanticBody) return
@@ -4944,7 +4969,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       onClickCapture={event => {
         // The remnant landing already positions this row. Keyboard activation
         // needs the same exemption from row-height compensation as a press.
-        if (event.detail === 0 && (event.target as Element).closest('.semantic-operation-collapse, .code-block-toggle, .reasoning-expand, .activity-header')) {
+        if (event.detail === 0 && (event.target as Element).closest('.semantic-operation-collapse, .code-block-toggle, .reasoning-expand, .activity-header, .schedule-loop-toggle')) {
           noteRowAction(event.target)
         }
       }}

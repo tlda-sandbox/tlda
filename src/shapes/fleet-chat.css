@@ -2325,7 +2325,9 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   opacity: var(--ui-tone-active);
 }
 .fleet-chat-shape .semantic-operation-more:hover { opacity: var(--ui-tone-full); }
-/* Schedule / timer cards — quiet inline tone matching .tool-waiting-line */
+/* Schedule / timer rows — calm unified inline row with legible contrast across
+   light, dark, Warm Dark, and Quiet chrome (never double-dimmed with --text-dim
+   + --ui-tone-rest). */
 .fleet-chat-shape .tool-pretty-schedule {
   display: flex;
   align-items: baseline;
@@ -2336,32 +2338,71 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   font-size: var(--fleet-font-secondary);
   flex-wrap: wrap;
 }
+.fleet-chat-shape .tool-line.tool-line-schedule {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0;
+  padding: 1px 6px;
+  border: 0;
+  background: transparent;
+  font-size: var(--fleet-font-secondary);
+  line-height: 1.5;
+}
 .fleet-chat-shape .schedule-icon {
   font-size: var(--fleet-font-secondary);
-  color: var(--text-dim);
-  opacity: var(--ui-tone-rest);
+  color: var(--text-muted);
   flex-shrink: 0;
 }
 .fleet-chat-shape .schedule-time {
   display: inline-block;
-  min-width: 5.5em;
+  min-width: 4.5em;
   line-height: 1.4;
-  font-weight: 500;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
   font-size: var(--fleet-font-secondary);
   color: var(--text);
-  opacity: var(--ui-tone-active);
 }
 .fleet-chat-shape .schedule-at {
   font-size: var(--fleet-font-secondary);
-  color: var(--text-dim);
-  opacity: var(--ui-tone-rest);
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 .fleet-chat-shape .schedule-reason {
   font-size: var(--fleet-font-secondary);
-  color: var(--text-dim);
-  opacity: var(--ui-tone-rest);
+  color: var(--text);
+  opacity: var(--ui-tone-active);
+}
+.fleet-chat-shape .schedule-loop-toggle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 0;
+  padding: 0 3px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.fleet-chat-shape .schedule-loop-toggle:hover {
+  color: var(--text);
+}
+.fleet-chat-shape .schedule-loop-chevron {
+  display: inline-block;
+  width: 0.9em;
+  color: var(--text-muted);
+}
+.fleet-chat-shape .schedule-loop-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.fleet-chat-shape .schedule-loop-items {
+  margin: 2px 0 3px 16px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
 }
 
 /* --- Activity cards --- */

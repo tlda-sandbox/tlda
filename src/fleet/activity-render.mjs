@@ -208,7 +208,7 @@ function renderPrettyResult(toolName, text, ctx, input, ts, arg = '', attachment
   if (tool.includes('screenshot')) {
     return renderScreenshotResult(text)
   }
-  if (tool === 'schedulewakeup') {
+  if (isScheduleTimerTool(toolName)) {
     return renderScheduleResult(text, input, ts)
   }
   if (tool === 'view' || tool.endsWith('/view')) {
@@ -319,57 +319,170 @@ export function scheduleTimeLabel(fireAt) {
   return min > 0 ? `in ${min}m ${sec}s` : `in ${sec}s`
 }
 
-function renderScheduleResult(text, input, ts, { status = null, result = null } = {}) {
-  const safeText = String(text || '')
-  const reason = input?.reason || ''
-  const label = input?.label || ''
-  const timerCondition = input?.timerCondition && input.timerCondition !== 'never'
-    ? String(input.timerCondition)
-    : ''
-  const reasonParts = []
-  if (label && !reason.startsWith(label)) reasonParts.push(label)
-  if (reason) reasonParts.push(reason)
-  const reasonText = reasonParts.join(': ')
-  const condHtml = timerCondition ? `<span class="schedule-at">(cancel on ${esc(timerCondition)})</span>` : ''
+function isScheduleTimerTool(toolName) {
+  const tool = normalizedToolName(toolName)
+  return tool === 'schedulewakeup'
+    || tool === 'schedule'
+    || tool === 'timer'
+    || tool.endsWith('/timer')
+}
 
-  const cancelled = input?.cancelled === true
-    || status === 'cancelled'
-    || /\bcancell?ed\b/i.test(String(result?.line || ''))
-  if (cancelled) {
-    return `<div class="tool-pretty-result tool-pretty-schedule">
-    <span class="schedule-icon">⏱</span>
-    <span class="schedule-time">cancelled</span>
-    ${reasonText ? `<span class="schedule-reason">— ${esc(reasonText)}</span>` : ''}
-  </div>`
+function formatTimerSpan(totalSeconds) {
+  const sec = Math.max(0, Math.round(Number(totalSeconds) || 0))
+  if (sec <= 0) return ''
+  const hrs = Math.floor(sec / 3600)
+  const mins = Math.floor((sec % 3600) / 60)
+  const rem = sec % 60
+  if (hrs > 0) return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`
+  if (mins > 0) return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`
+  return `${rem}s`
+}
+
+function parseTimerLabelSeconds(label) {
+  const s = String(label || '').trim().toLowerCase()
+  if (!s) return 0
+  let total = 0
+  let matched = false
+  for (const m of s.matchAll(/(\d+)\s*(h|hr|hrs|hour|hours|m|min|mins|minute|minutes|s|sec|secs|second|seconds)\b/g)) {
+    const val = parseInt(m[1], 10)
+    const unit = m[2][0]
+    if (unit === 'h') total += val * 3600
+    else if (unit === 'm') total += val * 60
+    else total += val
+    matched = true
   }
-  if (input?.fired === true) {
-    return `<div class="tool-pretty-result tool-pretty-schedule">
-    <span class="schedule-icon">⏱</span>
-    <span class="schedule-time">fired</span>
-    ${reasonText ? `<span class="schedule-reason">— ${esc(reasonText)}</span>` : ''}
-  </div>`
+  return matched ? total : 0
+}
+
+function normalizeScheduleReason(text) {
+  return String(text || '')
+    .replace(/^\d+[hms](?:\s+\d+[ms])?\s*timer\s*:\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+}
+
+function scheduleReasonsCompatible(a, b) {
+  const na = normalizeScheduleReason(a)
+  const nb = normalizeScheduleReason(b)
+  if (!na || !nb) return true
+  if (na === nb) return true
+  const minLen = Math.min(na.length, nb.length)
+  if (minLen >= 18 && (na.startsWith(nb) || nb.startsWith(na))) return true
+  return false
+}
+
+function parseEventEpochMs(ts) {
+  if (ts == null) return 0
+  const n = typeof ts === 'number'
+    ? ts
+    : /^\d+$/.test(String(ts)) ? Number(ts) : Date.parse(ts)
+  return Number.isFinite(n) && n > 0 ? n : 0
+}
+
+function isScheduleSettlementEvent(t) {
+  if (!t || !isScheduleTimerTool(t._toolName)) return false
+  const input = t._toolInput || {}
+  const settledFlag = input.fired === true || input.cancelled === true || t._toolStatus === 'cancelled'
+  if (!settledFlag) return false
+  const hasScheduleSpec = Number(input.delaySeconds) > 0
+    || Number(input.DurationSeconds) > 0
+    || Number(input.seconds) > 0
+    || Number(input.fireAt) > 0
+    || Boolean(input.cron || input.CronExpression)
+    || Number(input.every) > 0
+  return !hasScheduleSpec
+}
+
+function isUnsettledOneShotSchedule(t) {
+  if (!t || !isScheduleTimerTool(t._toolName) || t._scheduleSettled) return false
+  const input = t._toolInput || {}
+  if (input.fired === true || input.cancelled === true || t._toolStatus === 'cancelled') return false
+  if (input.cron || input.CronExpression || Number(input.every) > 0) return false
+  return Number(input.delaySeconds) > 0
+    || Number(input.DurationSeconds) > 0
+    || Number(input.seconds) > 0
+    || Number(input.fireAt) > 0
+    || /scheduled for [\d:]+/i.test(String(t._prettyResult || ''))
+}
+
+function canPairScheduleSetAndSettlement(host, settlement) {
+  if (!isUnsettledOneShotSchedule(host) || !isScheduleSettlementEvent(settlement)) return false
+  const hIn = host._toolInput || {}
+  const sIn = settlement._toolInput || {}
+  const hReason = hIn.reason || hIn.Prompt || hIn.message || ''
+  const sReason = sIn.reason || sIn.Prompt || sIn.message || ''
+  if (!scheduleReasonsCompatible(hReason, sReason)) return false
+  const hDelay = Number(hIn.delaySeconds ?? hIn.DurationSeconds ?? hIn.seconds ?? 0)
+  const sLabelSec = parseTimerLabelSeconds(sIn.label)
+  if (hDelay > 0 && sLabelSec > 0 && Math.abs(hDelay - sLabelSec) <= 2) return true
+  if (normalizeScheduleReason(hReason) && normalizeScheduleReason(sReason)) return true
+  const sTs = parseEventEpochMs(settlement.timestamp)
+  const hTs = parseEventEpochMs(host.timestamp)
+  const fireAt = Number(hIn.fireAt) > 0 ? Number(hIn.fireAt) : (hTs && hDelay > 0 ? hTs + hDelay * 1000 : 0)
+  if (sTs > 0 && fireAt > 0 && sTs >= hTs - 5000 && sTs <= fireAt + 120_000) return true
+  return true
+}
+
+function applyScheduleSettlement(host, settlement) {
+  const hIn = host._toolInput || {}
+  const sIn = settlement._toolInput || {}
+  const cancelled = sIn.cancelled === true
+    || settlement._toolStatus === 'cancelled'
+    || /\bcancell?ed\b/i.test(String(settlement._toolResult?.line || ''))
+  const hReason = String(hIn.reason || hIn.Prompt || hIn.message || '').trim()
+  const sReason = String(sIn.reason || sIn.Prompt || sIn.message || '').trim()
+  const mergedReason = sReason.length > hReason.length ? sReason : (hReason || sReason)
+  host._toolInput = {
+    ...hIn,
+    ...(mergedReason ? { reason: mergedReason } : {}),
+    ...(sIn.label && !hIn.label ? { label: sIn.label } : {}),
+    ...(cancelled ? { cancelled: true } : { fired: true }),
   }
+  host._toolStatus = cancelled ? 'cancelled' : 'completed'
+  host._scheduleSettled = true
+  if (settlement._toolResult && !host._toolResult) host._toolResult = settlement._toolResult
+}
+
+function pairScheduleEventsInGroup(group) {
+  const out = []
+  for (const item of group) {
+    if (isScheduleSettlementEvent(item)) {
+      let paired = false
+      for (let j = out.length - 1; j >= 0; j--) {
+        if (canPairScheduleSetAndSettlement(out[j], item)) {
+          applyScheduleSettlement(out[j], item)
+          paired = true
+          break
+        }
+      }
+      if (paired) continue
+    }
+    out.push({ ...item })
+  }
+  return out
+}
+
+function extractScheduleInfo(text, input, ts, { status = null, result = null } = {}) {
+  const safeText = String(text || '')
+  const rawInput = input && typeof input === 'object' ? input : {}
+  const reason = String(rawInput.reason || rawInput.Prompt || rawInput.message || '').trim()
+  const label = String(rawInput.label || '').trim()
+  const rawCond = rawInput.timerCondition ?? rawInput.TimerCondition
+  const timerCondition = rawCond && String(rawCond) !== 'never' ? String(rawCond).trim() : ''
 
   const timeMatch = safeText.match(/scheduled for ([\d:]+)\s*\(in (\d+)s\)/)
   let fireTime = timeMatch ? timeMatch[1] : ''
+  const rawDelay = rawInput.delaySeconds ?? rawInput.DurationSeconds ?? rawInput.seconds
   const delaySec = timeMatch
     ? parseInt(timeMatch[2], 10)
-    : (Number.isFinite(Number(input?.delaySeconds)) && Number(input?.delaySeconds) > 0 ? Number(input.delaySeconds) : 0)
-  // Absolute fire epoch = when the tool ran (the event timestamp) + the delay.
-  // Anchoring on the event timestamp keeps it correct and date-aware across
-  // re-renders; the clock-time string alone can't tell today from tomorrow.
-  let fireAt = Number.isFinite(Number(input?.fireAt)) && Number(input.fireAt) > 0
-    ? Math.round(Number(input.fireAt))
+    : (Number.isFinite(Number(rawDelay)) && Number(rawDelay) > 0 ? Number(rawDelay) : parseTimerLabelSeconds(label))
+
+  let fireAt = Number.isFinite(Number(rawInput.fireAt)) && Number(rawInput.fireAt) > 0
+    ? Math.round(Number(rawInput.fireAt))
     : 0
-  if (!fireAt && delaySec > 0) {
-    // timestamps come through as epoch ms (number/numeric-string) or ISO.
-    let base = Date.now()
-    if (ts != null) {
-      const n = typeof ts === 'number' ? ts
-        : /^\d+$/.test(String(ts)) ? Number(ts)
-        : Date.parse(ts)
-      if (Number.isFinite(n)) base = n
-    }
+  if (!fireAt && delaySec > 0 && !(rawInput.fired === true || rawInput.cancelled === true)) {
+    const base = parseEventEpochMs(ts) || Date.now()
     fireAt = base + Math.round(delaySec * 1000)
   }
   if (!fireTime && fireAt > 0) {
@@ -377,15 +490,142 @@ function renderScheduleResult(text, input, ts, { status = null, result = null } 
     const pad = n => String(n).padStart(2, '0')
     fireTime = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
   }
-  const cron = !fireAt && typeof input?.cron === 'string' && input.cron.trim() ? input.cron.trim() : ''
-  const timeLabel = fireAt ? scheduleTimeLabel(fireAt) : (cron ? `cron ${cron}` : 'scheduled')
-  return `<div class="tool-pretty-result tool-pretty-schedule"${fireAt ? ` data-fire-at="${fireAt}"` : ''}>
-    <span class="schedule-icon">⏱</span>
-    <span class="schedule-time">${esc(timeLabel)}</span>
-    ${fireTime ? `<span class="schedule-at">@ ${esc(fireTime)}</span>` : ''}
-    ${condHtml}
-    ${reasonText ? `<span class="schedule-reason">— ${esc(reasonText)}</span>` : ''}
-  </div>`
+
+  const cancelled = rawInput.cancelled === true
+    || rawInput.cancel != null
+    || status === 'cancelled'
+    || /\bcancell?ed\b/i.test(String(result?.line || ''))
+  const fired = !cancelled && rawInput.fired === true
+  const cron = !fireAt && typeof (rawInput.cron ?? rawInput.CronExpression) === 'string' && String(rawInput.cron ?? rawInput.CronExpression).trim()
+    ? String(rawInput.cron ?? rawInput.CronExpression).trim()
+    : ''
+  const everySec = !fireAt && !cron && Number.isFinite(Number(rawInput.every)) && Number(rawInput.every) > 0
+    ? Number(rawInput.every)
+    : 0
+
+  // Omit redundant "2m timer:" label prefix when we already have clock time from
+  // the paired set event, while keeping standalone notices readable.
+  const showLabel = Boolean(label) && !fireTime && !reason.toLowerCase().startsWith(label.toLowerCase())
+  const reasonParts = []
+  if (showLabel) reasonParts.push(label)
+  if (reason) reasonParts.push(reason)
+  const reasonText = reasonParts.join(': ')
+  const condHtml = timerCondition ? `<span class="schedule-at">(cancel on ${esc(timerCondition)})</span>` : ''
+
+  let timeLabel
+  let liveFireAt = 0
+  if (cancelled) {
+    timeLabel = 'cancelled'
+  } else if (fired) {
+    timeLabel = 'fired'
+  } else if (fireAt > 0) {
+    timeLabel = scheduleTimeLabel(fireAt)
+    liveFireAt = fireAt
+  } else if (cron) {
+    timeLabel = `cron ${cron}`
+  } else if (everySec > 0) {
+    timeLabel = `every ${formatTimerSpan(everySec)}`
+  } else {
+    timeLabel = 'scheduled'
+  }
+
+  return {
+    cancelled,
+    fired,
+    fireAt,
+    liveFireAt,
+    fireTime,
+    delaySec,
+    cron,
+    everySec,
+    timerCondition,
+    condHtml,
+    reasonText,
+    timeLabel,
+  }
+}
+
+function renderScheduleInnerHtml(info) {
+  return `<span class="schedule-icon" aria-hidden="true">⏱</span>`
+    + `<span class="schedule-time">${esc(info.timeLabel)}</span>`
+    + (info.fireTime ? `<span class="schedule-at">@ ${esc(info.fireTime)}</span>` : '')
+    + info.condHtml
+    + (info.reasonText ? `<span class="schedule-reason">— ${esc(info.reasonText)}</span>` : '')
+}
+
+function renderScheduleResult(text, input, ts, { status = null, result = null } = {}) {
+  const info = extractScheduleInfo(text, input, ts, { status, result })
+  return `<div class="tool-pretty-result tool-pretty-schedule"${info.liveFireAt ? ` data-fire-at="${info.liveFireAt}"` : ''}>`
+    + renderScheduleInnerHtml(info)
+    + `</div>`
+}
+
+function isRenderableScheduleTool(t) {
+  return Boolean(t && isScheduleTimerTool(t._toolName) && !toolFailed(t) && (t._prettyResult || t._toolInput))
+}
+
+function isQuietLoopCheckTool(t) {
+  if (!t || toolFailed(t)) return false
+  if (isScheduleTimerTool(t._toolName)) return false
+  if (semanticOperationKind(t._toolName)) return false
+  if (taskCallDescriptor(t)) return false
+  if (isChecklistTool(t._toolName) || isInvokeSubagentTool(t._toolName)) return false
+  const tnLower = (t._toolName || '').toLowerCase()
+  if (tnLower === 'edit' || tnLower === 'write' || tnLower === 'notebookedit' || tnLower.endsWith('propose_edit') || tnLower.endsWith('apply_proposal')) {
+    return false
+  }
+  if (t._toolInput?.old_string != null || t._toolInput?.new_string != null || t._toolInput?.content != null) {
+    return false
+  }
+  return true
+}
+
+// Collapse consecutive timer/poll runs (>= 2 timers, with 0..2 quiet check
+// calls between consecutive timers) into one expandable summary entry while
+// preserving every individual tick inside the expandable drawer.
+function groupTimerLoops(dedupedItems) {
+  const out = []
+  let i = 0
+  while (i < dedupedItems.length) {
+    if (!isRenderableScheduleTool(dedupedItems[i])) {
+      out.push(dedupedItems[i])
+      i++
+      continue
+    }
+    const runItems = [dedupedItems[i]]
+    const runTimers = [dedupedItems[i]]
+    let cursor = i + 1
+    while (cursor < dedupedItems.length) {
+      if (isRenderableScheduleTool(dedupedItems[cursor])) {
+        runItems.push(dedupedItems[cursor])
+        runTimers.push(dedupedItems[cursor])
+        cursor++
+        continue
+      }
+      // Look ahead across up to 2 quiet check calls to see if another timer follows.
+      let look = cursor
+      let checks = 0
+      while (look < dedupedItems.length && checks < 2 && isQuietLoopCheckTool(dedupedItems[look])) {
+        look++
+        checks++
+      }
+      if (checks > 0 && look < dedupedItems.length && isRenderableScheduleTool(dedupedItems[look])) {
+        for (let k = cursor; k < look; k++) runItems.push(dedupedItems[k])
+        runItems.push(dedupedItems[look])
+        runTimers.push(dedupedItems[look])
+        cursor = look + 1
+        continue
+      }
+      break
+    }
+    if (runTimers.length >= 2) {
+      out.push({ _scheduleLoop: true, items: runItems, timers: runTimers })
+    } else {
+      for (const item of runItems) out.push(item)
+    }
+    i = cursor
+  }
+  return out
 }
 
 // A view result is reader content: measured text plus captures referenced by
@@ -1595,15 +1835,34 @@ export function dedupTools(toolItems) {
         sameCall._toolStatus = 'completed'
         if (t._toolDuration != null) sameCall._toolDuration = t._toolDuration
       }
-      const isScheduleWakeup = normalizedToolName(sameCall._toolName) === 'schedulewakeup'
+      const isScheduleWakeup = isScheduleTimerTool(sameCall._toolName)
       if (isTerminal && (sameCall._waitKey || isScheduleWakeup || wasStarted)) {
         if (t._toolArg) sameCall._toolArg = t._toolArg
-        if (t._toolInput && !t._toolInput._semanticOutputHandle) sameCall._toolInput = t._toolInput
+        if (t._toolInput && !t._toolInput._semanticOutputHandle) {
+          sameCall._toolInput = isScheduleWakeup ? { ...(sameCall._toolInput || {}), ...t._toolInput } : t._toolInput
+        }
+        if (isScheduleWakeup && (sameCall._toolInput?.fired === true || sameCall._toolInput?.cancelled === true || sameCall._toolStatus === 'cancelled')) {
+          sameCall._scheduleSettled = true
+        }
       }
       mergePrettyResultOntoHost(sameCall, t)
       const keepRecordedError = failedThread && sameCall._toolResult?.error && !t._toolResult?.error
       if (t._toolResult && !keepRecordedError) sameCall._toolResult = t._toolResult
       continue
+    }
+    // Pair a timer expiry/cancellation notice (often carrying a separate task
+    // or step id from the original schedule call) onto its preceding unsettled
+    // one-shot timer so each timer renders once instead of set + fired twice.
+    if (isScheduleSettlementEvent(t)) {
+      let paired = false
+      for (let j = result.length - 1; j >= 0; j--) {
+        if (canPairScheduleSetAndSettlement(result[j], t)) {
+          applyScheduleSettlement(result[j], t)
+          paired = true
+          break
+        }
+      }
+      if (paired) continue
     }
     // Repeated step-checklist snapshots within one run segment represent ticks
     // of the same live checklist: update the existing row in place rather than
@@ -1623,9 +1882,11 @@ export function dedupTools(toolItems) {
         continue
       }
     }
-    // Different thread inputs often have the same empty argument summary.
-    // Only the descriptor or the actual call ID above can join these reads.
-    if (!isThread && prev && prev._key === key) {
+    // Different thread inputs or separate timer ticks often share the same
+    // argument summary. Only the descriptor, same-call ID, or set+settlement
+    // pairing above can join them; distinct timer ticks stay intact for
+    // groupTimerLoops so the latest live countdown is never dropped.
+    if (!isThread && !isScheduleTimerTool(t._toolName) && prev && prev._key === key) {
       // One call, not two. Every tool call is recorded when it starts and again
       // when its result lands, with the same name and the same arguments, so
       // counting both is how `x2` came to mean one Bash command. The completion
@@ -1687,9 +1948,10 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
   const ctxPct = m._ctxPct ?? agent?.context_pct
   const ctxHtml = ctxPct != null ? `<span class="activity-ctx">${ctxPct}%</span>` : ''
 
+  const pairedGroup = pairScheduleEventsInGroup(group)
   const segments = []
   let currentTools = []
-  for (const t of group) {
+  for (const t of pairedGroup) {
     if (isReasoningItem(t)) {
       if (!reasoningTextOf(t)) continue
       if (currentTools.length) { segments.push({ type: 'tools', items: currentTools }); currentTools = [] }
@@ -1786,7 +2048,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
     }
     const deduped = dedupTools(seg.items)
     if (deduped.length > 0) drewTools = true
-    const toolLines = deduped.map(t => {
+    const renderToolEntry = t => {
       const num = lineNum++
       const taskCall = taskCallDescriptor(t)
       if (taskCall) {
@@ -1806,7 +2068,16 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
           + (pid ? `<span class="apply-ref" data-token="«${esc(pid)}#proposal:${esc(pid)}»">${esc(pid)}</span>` : '')
           + `</div>`
       }
-      const isScheduleWakeup = normalizedToolName(t._toolName) === 'schedulewakeup'
+      const isScheduleWakeup = isScheduleTimerTool(t._toolName)
+      if (isScheduleWakeup && !toolFailed(t) && (t._prettyResult || t._toolInput)) {
+        const foldId = t._toolCallId || t._dbId || t._tempId || (t.timestamp && `${t.from}:${t.timestamp}`)
+        const info = extractScheduleInfo(t._prettyResult || '', t._toolInput, t.timestamp, { status: t._toolStatus, result: t._toolResult })
+        return `<div class="tool-line tool-line-schedule tool-pretty-result tool-pretty-schedule"${info.liveFireAt ? ` data-fire-at="${info.liveFireAt}"` : ''}${t._toolCallId ? ` data-tool-id="${esc(String(t._toolCallId))}"` : ''} data-fold-id="${esc(String(foldId ?? ''))}" data-line="${num}" data-tool-name="${esc(t._toolName || '')}">`
+          + `<span class="drag-handle" title="Drag tool call"></span>`
+          + `<span class="tool-linenum">${num}</span>`
+          + renderScheduleInnerHtml(info)
+          + `</div>`
+      }
       const isTerminal = t._toolStatus === 'completed' || t._toolStatus === 'error' || t._toolStatus === 'cancelled'
       const isInFlightWait = !isTerminal && !t._prettyResult && !isScheduleWakeup
         && (t._toolStatus === 'started' || Boolean(t._waitKey))
@@ -2021,6 +2292,44 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
         + codeCardHtml
         + resultHtml
         + prettyHtml
+    }
+    const entries = groupTimerLoops(deduped)
+    const toolLines = entries.map(entry => {
+      if (entry._scheduleLoop) {
+        const firstTimer = entry.timers[0]
+        const latestTimer = entry.timers[entry.timers.length - 1]
+        const firstNum = lineNum
+        const innerHtml = entry.items.map(renderToolEntry).join('')
+        const loopSeed = firstTimer._toolCallId || firstTimer._dbId || firstTimer._tempId || (firstTimer.timestamp && `${firstTimer.from}:${firstTimer.timestamp}`) || firstNum
+        const loopFoldId = `timer-loop:${loopSeed}`
+        const latestInfo = extractScheduleInfo(latestTimer._prettyResult || '', latestTimer._toolInput, latestTimer.timestamp, { status: latestTimer._toolStatus, result: latestTimer._toolResult })
+        let totalWaitSec = 0
+        for (const tm of entry.timers) {
+          const ti = extractScheduleInfo(tm._prettyResult || '', tm._toolInput, tm.timestamp, { status: tm._toolStatus, result: tm._toolResult })
+          if (ti.delaySec > 0) totalWaitSec += ti.delaySec
+        }
+        const totalWaitLabel = formatTimerSpan(totalWaitSec)
+        const checkCount = entry.items.length - entry.timers.length
+        const loopMeta = [totalWaitLabel, checkCount > 0 ? `${checkCount} ${checkCount === 1 ? 'check' : 'checks'}` : ''].filter(Boolean).join(', ')
+        return `<div class="schedule-loop" data-fold-id="${esc(loopFoldId)}" data-block-id="${esc(loopFoldId)}">`
+          + `<div class="tool-line tool-line-schedule tool-pretty-result tool-pretty-schedule schedule-loop-summary"${latestInfo.liveFireAt ? ` data-fire-at="${latestInfo.liveFireAt}"` : ''} data-line="${firstNum}" data-tool-name="${esc(latestTimer._toolName || 'ScheduleWakeup')}">`
+          + `<span class="drag-handle" title="Drag tool call"></span>`
+          + `<span class="tool-linenum">${firstNum}</span>`
+          + `<button type="button" class="schedule-loop-toggle" aria-expanded="false" title="Expand ${entry.timers.length} timer ticks">`
+          + `<span class="schedule-loop-chevron" aria-hidden="true">▸</span>`
+          + `<span class="schedule-icon" aria-hidden="true">⏱</span>`
+          + `<span class="schedule-loop-count">${entry.timers.length}×</span>`
+          + (loopMeta ? `<span class="schedule-at">(${esc(loopMeta)})</span>` : '')
+          + `</button>`
+          + `<span class="schedule-time">${esc(latestInfo.timeLabel)}</span>`
+          + (latestInfo.fireTime ? `<span class="schedule-at">@ ${esc(latestInfo.fireTime)}</span>` : '')
+          + latestInfo.condHtml
+          + (latestInfo.reasonText ? `<span class="schedule-reason">— ${esc(latestInfo.reasonText)}</span>` : '')
+          + `</div>`
+          + `<div class="schedule-loop-items" style="display:none">${innerHtml}</div>`
+          + `</div>`
+      }
+      return renderToolEntry(entry)
     }).join('')
     const cardId = stableId('tr', group[0]?._dbId ?? group[0]?._tempId ?? group[0]?.timestamp ?? '', segIndex)
     return `<div class="tool-run-card" data-card-id="${cardId}">

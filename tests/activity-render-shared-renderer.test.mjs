@@ -194,7 +194,8 @@ test('ScheduleWakeup countdown, cron, and fired/cancelled cards render through t
   const localFire = new Date(fireAt)
   const pad = n => String(n).padStart(2, '0')
   const expectedLocalClock = `${pad(localFire.getHours())}:${pad(localFire.getMinutes())}:${pad(localFire.getSeconds())}`
-  assert.match(schedHtml, /class="tool-pretty-result tool-pretty-schedule" data-fire-at="/)
+  assert.match(schedHtml, /class="tool-line tool-line-schedule tool-pretty-result tool-pretty-schedule" data-fire-at="/)
+  assert.doesNotMatch(schedHtml, /delaySeconds:|fireAt:|timerCondition:/, 'unified ScheduleWakeup row must omit raw JSON header dump')
   assert.match(schedHtml, new RegExp(`<span class="schedule-at">@ ${expectedLocalClock}</span>`))
   assert.match(schedHtml, /cancel on any/)
   assert.match(schedHtml, /Check inbox/)
