@@ -94,6 +94,7 @@ test('fly-entrypoint-selfhost.sh boots config, NATS broker, unified-server, and 
       TLDA_BROKER_WS_PORT: String(brokerWsPort),
     }
     delete env.TLDA_BROKER_PASSWORD
+    delete env.DEEPGRAM_API_KEY
     delete env.TLDA_CONFIG_DIR
     delete env.TLDA_ENV
     delete env.TLDA_MACHINE_ID
@@ -135,6 +136,9 @@ test('fly-entrypoint-selfhost.sh boots config, NATS broker, unified-server, and 
     assert.ok(existsSync(passFile))
     const pass1 = readFileSync(passFile, 'utf8')
     assert.equal(statSync(passFile).mode & 0o077, 0, 'broker password must be owner-only (0600)')
+    // No DEEPGRAM_API_KEY: no bridge, and server.yaml names none.
+    assert.doesNotMatch(logs.join(''), /deepgram bridge/)
+    assert.equal(parseYaml(readFileSync(join(persistDir, 'config/server.yaml'), 'utf8')).deepgramBridgeUrl, undefined)
 
     await stopChild()
 
@@ -166,6 +170,95 @@ test('fly-entrypoint-selfhost.sh boots config, NATS broker, unified-server, and 
     assert.equal(readFileSync(passFile, 'utf8'), pass1, 'second boot must preserve existing broker password')
   } finally {
     await stopChild()
+    rmSync(persistDir, { recursive: true, force: true })
+  }
+})
+
+test('configureSelfhostDaemonYaml points server.yaml at the Deepgram bridge only when it is given one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tlda-selfhost-dg-'))
+  try {
+    writeFileSync(join(dir, 'daemon.yaml'), 'environments:\n  default: local\n  values: {}\n', 'utf8')
+    writeFileSync(join(dir, 'server.yaml'), 'tokenGating: false\n', 'utf8')
+    configureSelfhostDaemonYaml({ configDir: dir, publicOrigin: 'https://tlda.example.com' })
+    assert.equal(readFileSync(join(dir, 'server.yaml'), 'utf8'), 'tokenGating: false\n', 'no bridge: server.yaml unchanged')
+    const result = configureSelfhostDaemonYaml({ configDir: dir, publicOrigin: 'https://tlda.example.com', deepgramBridgeUrl: 'ws://127.0.0.1:8180', deepgramDirectUrl: 'wss://tlda.example.com/voice/deepgram-sdk' })
+    assert.equal(result.deepgramBridgeUrl, 'ws://127.0.0.1:8180')
+    const server = parseYaml(readFileSync(join(dir, 'server.yaml'), 'utf8'))
+    assert.equal(server.deepgramBridgeUrl, 'ws://127.0.0.1:8180')
+    assert.equal(server.deepgramDirectUrl, 'wss://tlda.example.com/voice/deepgram-sdk')
+    assert.equal(server.tokenGating, false, 'the rest of server.yaml is kept')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('with DEEPGRAM_API_KEY the entrypoint starts the bridge, the server offers Deepgram, and a page on a separate frontend reaches it', async t => {
+  const nats = natsServerBinary()
+  if (!nats.path) {
+    t.skip(`nats-server not on PATH (${nats.error})`)
+    return
+  }
+  const persistDir = mkdtempSync(join(tmpdir(), 'tlda-selfhost-dg-vol-'))
+  const port = await findFreePort(18600, ['127.0.0.1'])
+  const brokerPort = await findFreePort(19522, ['127.0.0.1'])
+  const brokerWsPort = await findFreePort(brokerPort + 1, ['127.0.0.1'])
+  const bridgePort = await findFreePort(18680, ['127.0.0.1'])
+  const env = {
+    ...process.env, HOME: persistDir, TLDA_APP_DIR: ROOT, TLDA_PERSIST_DIR: persistDir,
+    TLDA_SELFHOST_SKIP_TAILSCALE: '1', TS_HOSTNAME: 'selfhost-dg-test', PORT: String(port),
+    TLDA_BROKER_PORT: String(brokerPort), TLDA_BROKER_WS_PORT: String(brokerWsPort),
+    // A placeholder: the bridge needs a key to start, and nothing here calls Deepgram.
+    DEEPGRAM_API_KEY: 'placeholder-not-a-key', TLDA_DEEPGRAM_BRIDGE_PORT: String(bridgePort),
+    // Read through a separate frontend, as a relay page does.
+    TLDA_FRONTEND_URL: 'https://frontend.example/',
+  }
+  for (const key of ['TLDA_BROKER_PASSWORD', 'TLDA_CONFIG_DIR', 'TLDA_ENV', 'TLDA_MACHINE_ID', 'FLEET_DAEMON_KEY']) delete env[key]
+  const logs = []
+  const child = spawn('/bin/sh', [join(ROOT, 'scripts/fly-entrypoint-selfhost.sh')], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  child.stdout.on('data', d => logs.push(String(d)))
+  child.stderr.on('data', d => logs.push(String(d)))
+  try {
+    const deadline = Date.now() + 60_000
+    let backends = null
+    while (Date.now() < deadline && !backends) {
+      if (child.exitCode != null) assert.fail(`entrypoint exited early (${child.exitCode}):\n${logs.join('')}`)
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/api/voice/backends`)
+        if (res.ok) backends = (await res.json()).backends
+      } catch { /* wait for boot */ }
+      if (!backends) await new Promise(r => setTimeout(r, 250))
+    }
+    assert.ok(backends, `server never answered /api/voice/backends:\n${logs.join('')}`)
+    assert.ok(backends.some(b => b.value === 'deepgram-sdk'), `Deepgram not offered: ${JSON.stringify(backends)}`)
+    const url = `ws://127.0.0.1:${bridgePort}`
+    assert.match(logs.join(''), new RegExp(`\\[selfhost\\] deepgram bridge started at ${url.replace(/[.]/g, '\\.')} \\(DEEPGRAM_API_KEY is set\\)`))
+    assert.equal(parseYaml(readFileSync(join(persistDir, 'config/server.yaml'), 'utf8')).deepgramBridgeUrl, url)
+    // The browser's address: the server's own voice relay at its public
+    // origin, as the start reply hands it to the page.
+    const directUrl = `ws://127.0.0.1:${port}/voice/deepgram-sdk`
+    assert.equal(parseYaml(readFileSync(join(persistDir, 'config/server.yaml'), 'utf8')).deepgramDirectUrl, directUrl)
+    const start = await (await fetch(`http://127.0.0.1:${port}/api/voice/deepgram-sdk/start`, { method: 'POST' })).json()
+    assert.equal(start.ok, true, JSON.stringify(start))
+    assert.equal(start.directUrl, directUrl)
+    // A page served from the frontend opens that address: the server relays it
+    // to the bridge, whose hello comes back through the relay.
+    const { WebSocket } = await import('ws')
+    const seen = []
+    const hello = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(start.directUrl, { headers: { Origin: 'https://frontend.example' } })
+      const timer = setTimeout(() => { ws.terminate(); reject(new Error(`no bridge hello through the voice relay within 10s; saw ${JSON.stringify(seen)}`)) }, 10_000)
+      ws.on('message', data => {
+        const message = JSON.parse(String(data))
+        seen.push(message)
+        if (message.type === 'hello') { clearTimeout(timer); ws.close(); resolve(message) }
+      })
+      ws.once('error', error => { clearTimeout(timer); reject(error) })
+    })
+    assert.equal(hello.type, 'hello')
+    assert.equal(hello.implementation, 'sdk')
+  } finally {
+    child.kill('SIGTERM')
+    await new Promise(resolve => { const timer = setTimeout(() => { try { child.kill('SIGKILL') } catch { /* the child already exited */ } resolve() }, 5000); child.once('exit', () => { clearTimeout(timer); resolve() }) })
     rmSync(persistDir, { recursive: true, force: true })
   }
 })

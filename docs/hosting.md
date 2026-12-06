@@ -338,12 +338,21 @@ Deepgram, and ordinary document collaboration works without LiveKit.
 ### Deepgram
 
 Deepgram is an alternative voice backend that happens to work better than
-browser voice. Create an API key in a Deepgram project, then export
-`DEEPGRAM_API_KEY` in the tlda server process environment. The key does not
-belong in `daemon.yaml` or client-side configuration.
+browser voice. Create an API key in a Deepgram project.
 
-A server may run the bridge beside itself and expose it through its
-authenticated, same-origin `/voice/deepgram-sdk` WebSocket.
+On the self-host image, set it as a secret and nothing else:
+`fly secrets set --app <your-app-name> DEEPGRAM_API_KEY="..."`. At start the
+image runs the Deepgram bridge beside the server on loopback and sets
+`deepgramBridgeUrl` (how the server reaches the bridge) and `deepgramDirectUrl`
+(how the browser reaches the server's `/voice/deepgram-sdk` relay, at the
+server's own address, which matters when you read through a separate
+frontend) in `server.yaml`, and logs one `[selfhost] deepgram bridge started`
+line. Without the secret it changes nothing.
+
+Anywhere else, the server does not start a bridge: run
+`bin/deepgram-runtime/deepgram-sdk-bridge.mjs` with `DEEPGRAM_API_KEY` in its
+environment, and set `deepgramBridgeUrl` in `server.yaml` to its address. The
+key does not belong in `daemon.yaml` or client-side configuration.
 
 Check setup without exposing the key:
 
@@ -353,9 +362,7 @@ curl -fsS https://<host>/api/voice/backends
 
 A configured server includes `{"value":"deepgram-sdk","label":"Deepgram"}` in
 the returned `backends` array, and the Settings voice-backend selector includes
-Deepgram. Without the secret, that option is absent. On 2026-07-27 this check
-passed on both project Fly environments; an end-to-end transcription was not
-performed as part of this documentation audit.
+Deepgram. Without `deepgramBridgeUrl`, that option is absent.
 
 ### LiveKit
 

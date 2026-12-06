@@ -112,6 +112,15 @@ const MINIFIED = /\.min\.js$/
 // a product site that has not been looked at yet.
 
 const ALLOWED = {
+  'test/fly-selfhost-entrypoint.test.mjs': {
+    count: 1,
+    category: 'tooling',
+    reason: 'Opens the browser voice relay, /voice/deepgram-sdk, at the address the self-host server '
+      + 'advertises as deepgramDirectUrl, with a separate frontend\'s Origin header, and waits for the '
+      + 'Deepgram bridge\'s hello relayed through it: the path a page on a relay frontend takes. Fleet '
+      + 'transport carries fleet envelopes, not this voice protocol, and would replace the upgrade and '
+      + 'relay being tested.',
+  },
   'tests/classroom-backend-retained-data.test.mjs': {
     count: 2,
     category: 'tooling',
