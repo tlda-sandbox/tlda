@@ -2144,37 +2144,43 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   opacity: var(--ui-tone-active);
 }
 .fleet-chat-shape .semantic-operation-more:hover { opacity: var(--ui-tone-full); }
-/* Schedule / timer cards */
+/* Schedule / timer cards — quiet inline tone matching .tool-waiting-line */
 .fleet-chat-shape .tool-pretty-schedule {
   display: flex;
   align-items: baseline;
-  gap: 6px;
-  padding: 4px 8px;
-  border-left: 2px solid rgba(120, 180, 120, 0.5);
-  background: rgba(120, 180, 120, 0.04);
-  border-radius: 3px;
+  gap: 5px;
+  padding: 1px 0 1px 6px;
+  border-left: 1px solid var(--border);
+  background: transparent;
+  font-size: var(--fleet-font-secondary);
   flex-wrap: wrap;
 }
 .fleet-chat-shape .schedule-icon {
-  font-size: var(--fleet-font-body);
+  font-size: var(--fleet-font-secondary);
+  color: var(--text-dim);
+  opacity: var(--ui-tone-rest);
   flex-shrink: 0;
 }
 .fleet-chat-shape .schedule-time {
   display: inline-block;
-  width: 8em;
+  min-width: 5.5em;
   line-height: 1.4;
-  font-weight: 600;
-  font-size: var(--fleet-font-body);
-  color: rgba(140, 200, 140, 0.9);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fleet-font-secondary);
+  color: var(--text);
+  opacity: var(--ui-tone-active);
 }
 .fleet-chat-shape .schedule-at {
   font-size: var(--fleet-font-secondary);
   color: var(--text-dim);
+  opacity: var(--ui-tone-rest);
+  font-variant-numeric: tabular-nums;
 }
 .fleet-chat-shape .schedule-reason {
   font-size: var(--fleet-font-secondary);
   color: var(--text-dim);
-  opacity: var(--ui-tone-active);
+  opacity: var(--ui-tone-rest);
 }
 
 /* --- Activity cards --- */
