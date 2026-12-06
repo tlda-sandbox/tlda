@@ -225,7 +225,7 @@ import { buildAsQueued, setBuildSubmissionReader } from './project-revision-stat
 import { planLifecycleReconciliation, summarizeReconciliation } from './lifecycle-reconciliation.mjs'
 import { reportBuildFailure } from './build-runner.mjs'
 import { emitBuildComplete } from './webhooks.mjs'
-import { buildFormatOf, defaultTexTarget } from '../../shared/document-roots.mjs'
+import { buildFormatOf, defaultTexTarget, normalizeDocumentRoots } from '../../shared/document-roots.mjs'
 
 async function patchShape(docName, shapeId, propsPatch) {
   try {
@@ -2696,11 +2696,18 @@ export async function rerunFailedRevision(project, expectedRevision) {
  * a repair asked for while that revision is already pending or running joins it
  * instead of displacing it.
  */
-export async function rebuildMissingArtifacts(project, { branch = 'main', storeRoot = configuredArtifactStoreRoot() } = {}) {
-  if (!await readProject(project)) return { ok: false, reason: 'no-project' }
+export async function rebuildMissingArtifacts(project, { branch = 'main', storeRoot = configuredArtifactStoreRoot(), queue: providedQueue = null } = {}) {
+  const record = await readProject(project)
+  if (!record) return { ok: false, reason: 'no-project' }
+  // Declared Quarto roots that predate `.build-artifacts` have no selection at
+  // all yet; pass them so `listArtifactCacheMisses` classifies them alongside
+  // lost selections while leaving non-Quarto formats untouched.
+  const declaredRoots = normalizeDocumentRoots(record.documentRoots)
+    .filter(root => root.format === 'qmd')
+    .map(root => root.path)
   // Reads and classifies. Corrupt metadata raises out of here rather than being
   // repaired by rendering over it.
-  const misses = listArtifactCacheMisses(project, branch, storeRoot || getProjectsDir())
+  const misses = listArtifactCacheMisses(project, branch, storeRoot || getProjectsDir(), { declaredRoots })
   const described = misses.map(miss => ({
     root: miss.root,
     cause: miss.cause,
@@ -2721,6 +2728,12 @@ export async function rebuildMissingArtifacts(project, { branch = 'main', storeR
   const git = await lifecycle.gitRepository()
   const unavailable = []
   for (const entry of described) {
+    if (entry.cause === 'no-retained-build') {
+      if (!(await git.readCommitMeta(sourceRevision)).date) {
+        unavailable.push({ ...entry, reason: `revision ${sourceRevision} is not in this project's source history` })
+      }
+      continue
+    }
     if (!entry.lostSourceRevision) {
       unavailable.push({ ...entry, reason: 'no source revision is recorded for the lost build' })
       continue
@@ -2730,7 +2743,7 @@ export async function rebuildMissingArtifacts(project, { branch = 'main', storeR
     }
   }
 
-  const queue = dispatcher()
+  const queue = providedQueue || dispatcher()
   const held = queue.store.get(project, sourceRevision)
   if (!held) return { ok: false, reason: 'no-build-record', revision: sourceRevision, misses: described, unavailable }
   // Already queued or running for this revision: that build will recompile the

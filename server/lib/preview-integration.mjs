@@ -37,7 +37,7 @@ import { declaredSolutionPages, patchStagedTreeForDestination, previewManifest, 
 import { assertNoSolutionLeak, isHomeworkHandoutPage } from '../../shared/solution-pages.mjs'
 import { copyTree } from './clone-tree.mjs'
 import { readAcceptedCourseSources } from './course-preview-sources.mjs'
-import { classroomDeliveryCache, isHomeworkMaster, readClassroomDelivery, startClassroomDelivery } from './classroom-delivery.mjs'
+import { classroomDeliveryCache, isHomeworkMaster, readClassroomDelivery, resolveDeliverySourceRevision, startClassroomDelivery } from './classroom-delivery.mjs'
 import { createSourceGitStore } from './source-git-store.mjs'
 
 export const PREVIEW_PUBLIC_BASE_URL = 'https://imac.cormorant-matrix.ts.net:10000'
@@ -135,8 +135,9 @@ export async function preparePreviewIntegration({ courseDir, projectsDir, storeR
       if (via === 'newest') log(`[preview-integration] ${item.project}: ${miss ? `selected build ${miss.buildId} has no compiled output; linking` : 'no selection; linking'} newest retained build ${entry.buildId}`)
       let deliveryOutput = null
       if (deliveryCache && isHomeworkMaster(item.root)) {
+        const deliveryRevision = await resolveDeliverySourceRevision(item.project, entry, { branch, projectsDir })
         const request = { cacheRoot: deliveryCache, project: item.project, root: item.root,
-          sourceRevision: entry.provenance.sourceRevision, buildId: entry.buildId,
+          sourceRevision: deliveryRevision, buildId: entry.buildId,
           referencedSources: entry.provenance.referencedSources,
           gitDir: join(projectsDir, item.project, '.source-lifecycle', 'git'),
           readReferencedSource: ({ project, path, sourceRevision }) =>
@@ -152,7 +153,7 @@ export async function preparePreviewIntegration({ courseDir, projectsDir, storeR
           // Do not await a Quarto render in a delivery pass. Cumulative static
           // assembly retains the previous checked page while other items move.
           startClassroomDelivery(request, log).catch(error => log(`[preview-integration] ${error.message}; keeping the previous checked homework`))
-          missing.push({ ...item, reason: `student derivation pending for ${entry.provenance.sourceRevision}; keeping the previous checked page` })
+          missing.push({ ...item, reason: `student derivation pending for ${deliveryRevision}; keeping the previous checked page` })
           continue
         }
         deliveryOutput = checked.output

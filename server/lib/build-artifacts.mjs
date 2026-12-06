@@ -394,6 +394,9 @@ export async function referenceArtifactOnBranch({ project, root, fromBranch, toB
  * build, which revision to rebuild from, and the path that is gone.
  */
 export function describeArtifactMiss(miss) {
+  if (miss.cause === 'no-retained-build') {
+    return `[artifact] ${miss.root}: no retained build exists on branch ${miss.branch} (${miss.cause})`
+  }
   const revision = miss.sourceRevision ? `, built from ${miss.sourceRevision}` : ', and no source revision is recorded for it'
   return `[artifact] ${miss.root}: selected build ${miss.buildId}${revision}, has no compiled output`
     + ` (${miss.cause}; nothing at ${miss.output}${miss.selectionPath ? `, selected by ${miss.selectionPath}` : ''})`
@@ -557,13 +560,42 @@ export function listRootArtifacts(project, root, branch = 'main', storeRoot = nu
  * cannot say what it holds is not a cache miss and must not be repaired by
  * rendering over it.
  */
-export function listArtifactCacheMisses(project, branch = 'main', storeRoot = null) {
+export function listArtifactCacheMisses(project, branch = 'main', storeRoot = null, { declaredRoots = [] } = {}) {
   const dir = join(artifactStoreDir(project, storeRoot), slug(branch))
-  if (!existsSync(dir)) return []
   const misses = []
-  for (const entry of readdirSync(dir)) {
-    const resolved = resolveArtifact(project, entry, branch, { storeRoot })
-    if (resolved?.miss) misses.push(resolved)
+  const seen = new Set()
+  if (existsSync(dir)) {
+    for (const entry of readdirSync(dir)) {
+      const resolved = resolveArtifact(project, entry, branch, { storeRoot })
+      if (resolved?.miss) {
+        misses.push(resolved)
+        seen.add(resolved.root)
+      }
+    }
+  }
+  for (const root of declaredRoots || []) {
+    if (!root || seen.has(root)) continue
+    const resolved = resolveArtifact(project, root, branch, { storeRoot })
+    if (resolved?.miss) {
+      misses.push(resolved)
+      seen.add(resolved.root)
+    } else if (!resolved) {
+      misses.push({
+        miss: true,
+        cause: 'no-retained-build',
+        root,
+        branch,
+        buildId: null,
+        heldOn: branch,
+        dir: null,
+        output: null,
+        provenance: null,
+        sourceRevision: null,
+        requestedBuildId: null,
+        selectionPath: null,
+      })
+      seen.add(root)
+    }
   }
   return misses
 }
