@@ -115,6 +115,34 @@ Neither the proposal above nor today's behaviour gives an item a way to learn
 that such a file changed. Whether a change to one should trigger a settle, and
 how the daemon would know which non-member files a build reads, is not decided.
 
+## Current evidence: how stale item revisions are, and what does not refresh them
+
+Measured on one course's testing deployment (2026-12-06), comparing each item's
+accepted revision with the course's current `main`, over book-level paths only:
+
+| Items | Book-level paths that differ from `main` |
+|---|---|
+| Three chapter and deck items never converted or relinked | 20 of 104, 20 of 104, 25 of 56 |
+| Fourteen items converted from standalone checkouts onto course branches | 6 to 22 each (one prototype with no book-level files: 0) |
+| Of those, the two whose base was a standalone draft repository | 7 of 41 and 11 of 45, and their `_quarto.yml` is still that repository's own draft configuration |
+
+So staleness is the ordinary state of every item, not a consequence of how an
+item was created.
+
+`tlda project reline <item> --onto <commit> --apply` does **not** refresh these
+entries. A reline settles a new revision whose build tree is the new branch tip,
+but the settle still takes book-level entries from the accepted base. One item
+relined twice onto the course `main` kept its draft `_quarto.yml` in both new
+revisions.
+
+Nothing measured here shows these entries reaching a render: the build
+assembles the build tree the revision names (`server/lib/build-instance.mjs`),
+an item whose revision carried the draft configuration built cleanly from its
+branch, and merge-main and completion no longer compare book-owned paths
+(`uncarriedAcceptedEntries`, `daemon/completed-book-item.mjs`). Two failures
+first attributed to the stale configuration were both a deck missing from the
+slides profile's `project.render`.
+
 ## Verification, once built
 
 It needs a daemon deploy (the change is in `daemon/git-project-sync.mjs` and its
