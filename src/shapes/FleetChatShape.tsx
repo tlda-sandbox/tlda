@@ -61,6 +61,21 @@ import { chatHistoryBoundary, chatHistoryContinuationVersion, subscribeChat, sub
 import { installChatImageRetry } from '../fleet/chat-image-retry.mjs'
 // @ts-ignore — vanilla JS module
 import { anchorChatScrollPosition, anchoredTailTop, chatScrollStartOf, chatScrollStoreKey, collapseLandingScrollTop, decideScrollRestore, isReaderInputInFlight, nextEarlierChatHistoryWindow, readChatScrollState, shouldPrefetchEarlierChatHistory, writeChatScrollState, CHAT_SCROLL_STORE_VERSION } from './chatViewportAnchor.mjs'
+// @ts-ignore — vanilla JS module
+import {
+  DEFAULT_INPUT_ATTRIBUTION_MS,
+  DEFAULT_MOMENTUM_CONTINUATION_MS,
+  captureStraddleSubBlockAnchor,
+  clampScrollGestureTop,
+  classifyRowHeightDelta,
+  cssHeightFromRowRect,
+  detectCssScale,
+  isScrollInputAttributed,
+  measureCssScale,
+  resolveStraddleSubBlockDelta,
+  rowHasTrackableSubBlocks,
+  shouldClampOffTailViewportResize,
+} from './anchoredScrollPhysics.mjs'
 import { createReversalDetector, createEngageWatcher } from './chatScrollDetectors.mjs'
 import { decideGestureFollowIntent } from './chatGestureFollowIntent.mjs'
 import { useProjectPreambleMacros } from '../fleet/useProjectPreambleMacros'
@@ -253,7 +268,8 @@ const ANCHORED_WHEEL_ATTRIBUTION_MS = 150
 // native scroll to be the reader's. A scroll with none is layout: the browser
 // clamping scrollTop to a maximum that a one-frame resize (the composer
 // emptying on send, a row measuring shorter) made smaller.
-const ANCHORED_INPUT_ATTRIBUTION_MS = 500
+const ANCHORED_INPUT_ATTRIBUTION_MS = DEFAULT_INPUT_ATTRIBUTION_MS
+const ANCHORED_MOMENTUM_CONTINUATION_MS = DEFAULT_MOMENTUM_CONTINUATION_MS
 
 type AnchoredUpScroll = {
   at: number
@@ -2359,17 +2375,21 @@ function threadRead(key: string, force: boolean, read: () => Promise<string>) {
 // the written offset rather than the stale one.
 function landCollapsedRemnant(scroller: HTMLElement | null, remnant: HTMLElement | null, controlViewportY: number | null) {
   if (!scroller || !remnant || controlViewportY == null) return
+  const scale = measureCssScale(scroller)
   const s = scroller.getBoundingClientRect()
   const r = remnant.getBoundingClientRect()
   const next = collapseLandingScrollTop({
-    remnantTop: r.top - s.top,
-    remnantBottom: r.bottom - s.top,
+    remnantTop: (r.top - s.top) / scale,
+    remnantBottom: (r.bottom - s.top) / scale,
     viewportHeight: scroller.clientHeight,
     controlViewportY,
     scrollTop: scroller.scrollTop,
     maxScrollTop: Math.max(0, scroller.scrollHeight - scroller.clientHeight),
   })
-  if (next != null) scroller.scrollTop = next
+  if (next != null) {
+    ;(scroller as HTMLElement & { __tldaInvalidateTailCache?: () => void }).__tldaInvalidateTailCache?.()
+    scroller.scrollTop = next
+  }
 }
 
 function foldScroller(host: HTMLElement) {
@@ -2380,7 +2400,8 @@ function collapseControlY(control: HTMLElement | null): number | null {
   if (!control || control.offsetParent === null) return null
   const scroller = foldScroller(control)
   if (!scroller) return null
-  return control.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+  const scale = measureCssScale(scroller)
+  return (control.getBoundingClientRect().top - scroller.getBoundingClientRect().top) / scale
 }
 
 // Every open card floats its own control, and a chat can hold many folds
@@ -2644,13 +2665,22 @@ function ThreadChatOperationView({
   const [error, setError] = useState('')
   const collapseRef = useFloatingCollapse(host)
   const viewRef = useRef<HTMLDivElement>(null)
+  const activeCacheKeyRef = useRef(cacheKey)
+  activeCacheKeyRef.current = cacheKey
 
   const load = useCallback(async (force = false) => {
-    if (!force && THREAD_HTML_CACHE.has(cacheKey)) return
+    const targetCacheKey = cacheKey
+    if (!force && THREAD_HTML_CACHE.has(targetCacheKey)) {
+      const hit = THREAD_HTML_CACHE.get(targetCacheKey) ?? ''
+      setHtml(prev => (prev === hit ? prev : hit))
+      setLoading(false)
+      setError('')
+      return
+    }
     setLoading(true)
     setError('')
     try {
-      const drawn = await threadRead(cacheKey, force, async () => {
+      const drawn = await threadRead(targetCacheKey, force, async () => {
         const view = descriptor?.view || {}
         const agentArg = view.agent || (view.task_id
           ? (await fleetEphemeral('task-by-id', { task_id: view.task_id }))?.task?.agent
@@ -2677,12 +2707,14 @@ function ThreadChatOperationView({
           ? renderThreadRows(threadRowsFromEvents(deduped, renderCtx.agentLabel), renderCtx)
           : ''
       })
-      rememberThreadHtml(cacheKey, drawn)
-      setHtml(drawn)
+      rememberThreadHtml(targetCacheKey, drawn)
+      if (activeCacheKeyRef.current !== targetCacheKey) return
+      setHtml(prev => (prev === drawn ? prev : drawn))
     } catch (err: any) {
+      if (activeCacheKeyRef.current !== targetCacheKey) return
       setError(err?.message || 'thread read failed')
     } finally {
-      setLoading(false)
+      if (activeCacheKeyRef.current === targetCacheKey) setLoading(false)
     }
   }, [currentProject, descriptor, renderCtx, cacheKey])
 
@@ -2744,7 +2776,7 @@ function ThreadChatOperationView({
       <div className="semantic-operation-view">
         {error ? <div className="semantic-operation-status">{error} <button type="button" className="semantic-operation-more" onPointerUp={(e) => { stopEventPropagation(e); void load(true) }}>Retry</button></div> : null}
         {!error && !loading && !html ? <div className="semantic-operation-status">no results</div> : null}
-        {loading ? <div className="semantic-operation-status">loading...</div> : null}
+        {loading && !html ? <div className="semantic-operation-status">loading...</div> : null}
         {html ? <div ref={viewRef} dangerouslySetInnerHTML={{ __html: html }} /> : null}
       </div>
     </div>
@@ -3390,9 +3422,18 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   const lastTouchRef = useRef<{ at: number } | null>(null)
   const lastKeyRef = useRef<{ at: number, key: string } | null>(null)
   // A pointer pressed on the list (a scrollbar drag among them) is input for
-  // as long as it is held, however long it rests before moving.
+  // as long as it is held, however long it rests before moving. On iOS, native
+  // touch scrolling fires pointercancel immediately, so touchHeldRef tracks the
+  // finger independently and lastUserScrollAtRef keeps momentum glides attributed.
   const lastPointerRef = useRef<{ at: number } | null>(null)
   const pointerHeldRef = useRef(false)
+  const touchHeldRef = useRef(false)
+  const lastUserScrollAtRef = useRef(0)
+  // Lazily captured visible sub-block anchor for the single row straddling
+  // modelTop while off-tail. Used so bottom appends to a tall live activity
+  // card shift modelTop by 0px while growth above the reader's eyes shifts
+  // modelTop by the exact pixel movement of the visible sub-block.
+  const straddleAnchorRef = useRef<{ rowKey: string; modelTop: number; entries: unknown[] } | null>(null)
   // What the last upward native scroll saw, and the copy kept when one arms a
   // departure. A follow-off snapshot is taken after the settle, when the sensor
   // extent has been re-synced, so it cannot show a clamp; this keeps the
@@ -3504,6 +3545,36 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   // syncSensorExtent, reversalDetector, onScroll, persist) as long as nothing
   // that can move flow inside `.fleet-chat-anchored-slice` has changed.
   const lastItemKey = itemKeys[itemKeys.length - 1]
+  const lastItemKeyRef = useRef(lastItemKey)
+  lastItemKeyRef.current = lastItemKey
+
+  // Pre-commit straddle capture: ONLY when off-tail AND the single row
+  // straddling modelTop is about to mutate its content in this render, capture
+  // its visible sub-block anchor while the pre-mutation DOM is still intact.
+  // Zero DOM reads while tail-following, on unchanged renders, or for plain rows.
+  if ((!tailModeRef.current || pendingDepartureRef.current) && rowElsRef.current.size > 0) {
+    const curTop = modelTopRef.current
+    for (const item of visibleItems) {
+      const key = String(item.key)
+      const rowTop = geometry.starts.get(key) ?? 0
+      const rowH = heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
+      if (rowTop < curTop - 0.5 && rowTop + rowH > curTop + 0.5) {
+        const prevItem = lastRowItemsRef.current.get(key)
+        if (prevItem && !sameAnchoredChatItem(prevItem, item)) {
+          const existing = straddleAnchorRef.current
+          if (!existing || existing.rowKey !== key || Math.abs(existing.modelTop - curTop) > 0.5) {
+            const rowEl = rowElsRef.current.get(key)
+            if (rowEl && rowHasTrackableSubBlocks(rowEl)) {
+              const entries = captureStraddleSubBlockAnchor(rowEl, curTop - rowTop, measureCssScale(scrollerRef.current))
+              straddleAnchorRef.current = entries ? { rowKey: key, modelTop: curTop, entries } : null
+            }
+          }
+        }
+        break
+      }
+      if (rowTop >= curTop - 0.5) break
+    }
+  }
   const commitSeqRef = useRef(0)
   const lastRowBoxCacheRef = useRef<{
     row: HTMLDivElement
@@ -3836,9 +3907,18 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   })
 
   const writeRecenteredSensor = useCallback((el: HTMLDivElement) => {
+    // Never write scrollTop while a finger or pointer owns the scroller;
+    // keep the slice and sensor extent synced without interrupting touch/momentum.
+    if (touchHeldRef.current || pointerHeldRef.current) {
+      const tail = syncSensorExtent()
+      syncSlice()
+      return tail
+    }
     sensorTopRef.current = ANCHORED_SENSOR_MID
     const tail = syncSensorExtent()
-    el.scrollTop = ANCHORED_SENSOR_MID
+    if (Math.abs(el.scrollTop - ANCHORED_SENSOR_MID) > 0.5) {
+      el.scrollTop = ANCHORED_SENSOR_MID
+    }
     const slice = sliceRef.current
     if (slice) {
       let total = 0
@@ -3846,7 +3926,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       slice.style.transform = `translateY(${ANCHORED_SENSOR_MID - modelTopRef.current + Math.max(0, viewportHeight - total)}px)`
     }
     return tail
-  }, [itemKeys, syncSensorExtent, viewportHeight])
+  }, [itemKeys, syncSensorExtent, syncSlice, viewportHeight])
 
   const recenterSensor = useCallback((el: HTMLDivElement) => {
     if (inCommitPhaseRef.current) {
@@ -3934,8 +4014,14 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     // ever listened for it (docs/chat-rendering.md errata). This DOM-attached
     // callback is the real one — anyone holding this exact node, without a
     // React ref into this instance, can call it.
-    const anchoredEl = scrollerRef.current as (HTMLDivElement & { __tldaNoteWheelIntent?: ((deltaY: number, deltaMode: number, deltaX?: number) => void) | null }) | null
-    if (anchoredEl) anchoredEl.__tldaNoteWheelIntent = null
+    const anchoredEl = scrollerRef.current as (HTMLDivElement & {
+      __tldaNoteWheelIntent?: ((deltaY: number, deltaMode: number, deltaX?: number) => void) | null
+      __tldaInvalidateTailCache?: (() => void) | null
+    }) | null
+    if (anchoredEl) {
+      anchoredEl.__tldaNoteWheelIntent = null
+      anchoredEl.__tldaInvalidateTailCache = null
+    }
     scrollerRef.current = el
     setScroller?.(el)
     if (el) {
@@ -3945,8 +4031,15 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       tailEpsRef.current = ANCHORED_BOTTOM_TOLERANCE_PX + paddingBottom
       departEpsRef.current = ANCHORED_FOLLOW_OFF_TOLERANCE_PX + paddingBottom
       setViewportHeight(nextHeight)
-      ;(el as HTMLDivElement & { __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX?: number) => void }).__tldaNoteWheelIntent = (deltaY, deltaMode, deltaX = 0) => {
+      const decorated = el as HTMLDivElement & {
+        __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX?: number) => void
+        __tldaInvalidateTailCache?: () => void
+      }
+      decorated.__tldaNoteWheelIntent = (deltaY, deltaMode, deltaX = 0) => {
         lastWheelRef.current = { at: Date.now(), deltaY, deltaMode, deltaX }
+      }
+      decorated.__tldaInvalidateTailCache = () => {
+        lastRowBoxCacheRef.current = null
       }
     }
   }, [setScroller])
@@ -3996,7 +4089,15 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     if (tailModeRef.current && !pendingDepartureRef.current) {
       modelTopRef.current = viewportResized ? nextTailTop : anchoredFollowPin(modelTopRef.current, nextTailTop, nextHeight)
     } else if (viewportResized) {
-      modelTopRef.current = Math.max(0, Math.min(modelTopRef.current, nextTailTop))
+      // Off-tail viewport resize (e.g. mobile URL bar or composer resize):
+      // never clamp against an unmeasured 80px-per-row estimate when the tail
+      // row is not rendered, and never clamp under an active touch/momentum scroll.
+      const tailRendered = !!lastItemKeyRef.current && rowElsRef.current.has(lastItemKeyRef.current)
+      const inputActive = touchHeldRef.current || pointerHeldRef.current
+        || (lastUserScrollAtRef.current > 0 && Date.now() - lastUserScrollAtRef.current < ANCHORED_MOMENTUM_CONTINUATION_MS)
+      if (shouldClampOffTailViewportResize({ nextTailTop, tailRendered, inputActive })) {
+        modelTopRef.current = Math.max(0, Math.min(modelTopRef.current, nextTailTop))
+      }
     }
     if (viewportResized || Math.abs(modelTopRef.current - previousTop) > 0.5) {
       setScrollVersion(version => version + 1)
@@ -4120,7 +4221,16 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       reversalDetector.noteCommit('arrival', tailTop() - modelTopRef.current)
       setModelTop(tailTop(), { forceTail: true, pinDown: true })
       const commitScroller = scrollerRef.current
-      if (commitScroller) recenterSensor(commitScroller)
+      if (commitScroller) {
+        // Only recenter el.scrollTop when drifted near an edge and no touch/
+        // pointer input is active; ordinary arrivals just sync the slice and
+        // sensor extent without touching scrollTop.
+        if (!touchHeldRef.current && !pointerHeldRef.current && Math.abs(sensorTopRef.current - ANCHORED_SENSOR_MID) > ANCHORED_SENSOR_EDGE) {
+          recenterSensor(commitScroller)
+        } else {
+          pendingSliceSyncRef.current = true
+        }
+      }
       return
     }
     const oldTop = modelTopRef.current
@@ -4264,7 +4374,13 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     const measureAll = measureAllRowsRef.current
     if (!measureAll && dirty.size === 0) return
     const measured: Array<[string, number]> = []
+    const preReadRects = new Map<string, DOMRect>()
     const retry: string[] = []
+    let detectedScale: number | null | undefined
+    const getDetectedScale = () => {
+      if (detectedScale === undefined) detectedScale = detectCssScale(scrollerRef.current)
+      return detectedScale
+    }
     const rows: Iterable<[string, HTMLDivElement]> = measureAll
       ? rowElsRef.current
       : [...dirty].flatMap(key => {
@@ -4272,10 +4388,16 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
           return row ? [[key, row] as [string, HTMLDivElement]] : []
         })
     for (const [key, row] of rows) {
-      // Prefer ResizeObserver's already-computed borderBoxSize when available
-      // (zero forced reflow); fall back to getBoundingClientRect() during
-      // commit measurement or in environments without borderBoxSize.
-      const nextHeight = observedHeights?.get(key) ?? row.getBoundingClientRect().height
+      // Prefer ResizeObserver's already-computed borderBoxSize (unscaled CSS px,
+      // zero forced reflow); when falling back to getBoundingClientRect() during
+      // commit measurement, normalize from viewport px to CSS px so zoomed
+      // canvases never introduce fake (1 - zoom) * h diffs against ResizeObserver.
+      let nextHeight = observedHeights?.get(key)
+      if (nextHeight === undefined) {
+        const rect = row.getBoundingClientRect()
+        preReadRects.set(key, rect)
+        nextHeight = cssHeightFromRowRect(row, rect, getDetectedScale())
+      }
       // Not measurable yet (detached, display:none): measured again next pass,
       // as it was when every pass measured every row.
       if (!Number.isFinite(nextHeight) || nextHeight <= 0) { retry.push(key); continue }
@@ -4285,15 +4407,14 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     dirty.clear()
     for (const key of retry) dirty.add(key)
     let topAdjustment = 0
+    let strictlyAboveAdjustment = 0
     let changed = false
     let actedGrowth = false
+    let reconciledStraddle: { key: string; oldRowTop: number } | null = null
     const modelTop = modelTopRef.current
+    const offTail = !tailModeRef.current || pendingDepartureRef.current
     let liveStarts: Map<string, number> | null = null
-    for (const [key, nextHeight] of measured) {
-      const previousHeight = heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
-      if (Math.abs(nextHeight - previousHeight) <= 0.5) continue
-      // Starts as they stood before this pass applied any height, built only
-      // when some row actually changed.
+    const getLiveStarts = () => {
       if (!liveStarts) {
         liveStarts = new Map<string, number>()
         let liveCursor = 0
@@ -4302,20 +4423,59 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
           liveCursor += heightByKeyRef.current.get(itemKey) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
         }
       }
-      const rowTop = liveStarts.get(key) ?? geometryStartsRef.current.get(key) ?? 0
+      return liveStarts
+    }
+    for (const [key, nextHeight] of measured) {
+      const previousHeight = heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
+      const heightChanged = Math.abs(nextHeight - previousHeight) > 0.5
+      // Even when outer row height is unchanged (e.g. +80px above the reader
+      // and -80px below in the same semantic refresh), a dirty straddling row
+      // must still reconcile its anchored visible sub-block independently.
+      const hasStraddleAnchor = offTail && straddleAnchorRef.current?.rowKey === key
+      if (!heightChanged && !hasStraddleAnchor) continue
+      const rowTop = getLiveStarts().get(key) ?? geometryStartsRef.current.get(key) ?? 0
       const acted = rowActedRef.current
       const pressed = !!acted && acted.key === key && Date.now() - acted.at < ROW_ACTED_WINDOW_MS
       if (pressed && nextHeight > previousHeight) actedGrowth = true
-      // A row that starts above the reader grows upward, one that starts on
-      // screen or below grows downward. Skip: "Things that are above you grow
-      // upward, things that are below you grow downward." That includes a row
-      // straddling the top edge, which used to grow down and shove what he was
-      // reading. The row he just pressed is the exception: it grows down so
-      // what he pressed stays under his hand.
-      if ((!tailModeRef.current || pendingDepartureRef.current) && rowTop < modelTop - 0.5 && !pressed) {
-        topAdjustment += nextHeight - previousHeight
+      // Physical law ("sheet of paper behind a fixed window"):
+      //   1. Strictly above viewport top: grows/shrinks upward (+delta).
+      //   2. Starts at or below viewport top: grows/shrinks downward (0).
+      //   3. Single straddling row: shifts ONLY by how much the visible
+      //      sub-block at the viewport top actually moved inside the row
+      //      (0px for bottom appends; exact +delta for above-window growth,
+      //      even when net outer height delta is 0).
+      // The row the reader just pressed is exempt so it expands under their hand.
+      let rowAdj = 0
+      if (offTail && !pressed) {
+        const rowBottom = rowTop + previousHeight
+        const straddles = rowTop < modelTop - 0.5 && rowBottom > modelTop + 0.5
+        let straddleDelta = 0
+        if (straddles) {
+          reconciledStraddle = { key, oldRowTop: rowTop }
+          const anchor = straddleAnchorRef.current?.rowKey === key ? straddleAnchorRef.current : null
+          const rowEl = rowElsRef.current.get(key)
+          if (anchor && rowEl) {
+            straddleDelta = resolveStraddleSubBlockDelta(
+              rowEl,
+              anchor.entries,
+              getDetectedScale() ?? 1,
+              preReadRects.get(key) ?? null,
+            )
+          }
+        }
+        rowAdj = classifyRowHeightDelta({
+          rowTop,
+          previousHeight,
+          nextHeight,
+          modelTop,
+          pressed,
+          straddleDelta,
+        })
+        topAdjustment += rowAdj
+        if (rowBottom <= modelTop + 0.5) strictlyAboveAdjustment += rowAdj
       }
-      heightByKeyRef.current.set(key, nextHeight)
+      if (!heightChanged && Math.abs(rowAdj) <= 0.5) continue
+      if (heightChanged) heightByKeyRef.current.set(key, nextHeight)
       changed = true
     }
     if (!changed) return
@@ -4347,51 +4507,25 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         modelTopRef.current = anchoredFollowPin(modelTopRef.current, tailTop(), viewportHeight)
       }
     }
-    // A bounded tail ceiling on this path, and that is the whole fix.
-    //
-    // clampTop bounds the result by tailTop(), which is `geometry.total -
-    // viewportHeight` — and `total` counts every UNMEASURED row as
-    // ANCHORED_ESTIMATED_ROW_HEIGHT. Measured in Skip's own tab on 2026-09-20,
-    // the median row is 239.7px against that 80px guess, and only 2-7 rows per
-    // pane are ever rendered and therefore ever measured. So `total` is mostly
-    // guesses, it is wrong by a large factor, and it MOVES every time an
-    // offscreen row is measured for the first time.
-    //
-    // Clamping the reader against that number means a row he cannot see
-    // changes where he is looking. With topAdjustment at 0 — nothing above him
-    // changed — clampTop could still return a smaller number than it was given
-    // and pull the content under him. That is precisely the invariant this file
-    // exists to hold, docs/chat-rendering.md § "The rule everything here
-    // serves": a gesture decides whether the reader is off the tail, "it does
-    // not authorize message arrival OR ROW MEASUREMENT to move the visible
-    // content".
-    //
-    // Skip states the exception himself, and it is the one to implement: a
-    // resize "resizes without moving what is in my screen, unless it is on my
-    // screen". Rows starting above him are absorbed by topAdjustment above, so
-    // the screen holds. Rows below him do not change any start before them, so
-    // the screen holds. A row he is looking at may move what is under it,
-    // because that is the thing he is watching happen.
-    //
-    // The floor stays: a negative model top is not a position. The ceiling is
-    // still enforced where it belongs — on scroll and on viewport resize, both
-    // of which are the reader acting, not the list discovering its own size.
-    //
-    // The cost, stated rather than hidden: rows can measure SMALLER than the
-    // guess (the same sample had a 25.9px row), so total can shrink and leave
-    // modelTop past the true tail — blank space below until the next scroll or
-    // resize re-clamps. That is a transient gap at the bottom instead of the
-    // content jumping under the reader, and between those two the choice is his
-    // and he has already made it.
-    //
-    // What that paragraph got wrong, and it is why he spent three days watching
-    // chats white out: the gap is not transient and it is not bounded by one
-    // row. Nothing lowers modelTop while following, so the gap is the whole
-    // drop in tailTop() since its high-water mark, and past a panel height the
-    // content paints above the panel and the panel is white. The pin therefore
-    // runs through anchoredFollowPin, which holds the gap this comment wants
-    // and refuses the one it did not foresee.
-    else modelTopRef.current = Math.max(0, modelTopRef.current + topAdjustment)
+    else {
+      modelTopRef.current = Math.max(0, modelTopRef.current + topAdjustment)
+      // Refresh the straddling row's sub-block anchor immediately from clean
+      // post-reconcile layout so consecutive updates inside the same row stay
+      // locked to the exact same visible sub-block.
+      if (reconciledStraddle) {
+        const sRow = rowElsRef.current.get(reconciledStraddle.key)
+        const nextRowTop = reconciledStraddle.oldRowTop + strictlyAboveAdjustment
+        const nextOffsetInRow = modelTopRef.current - nextRowTop
+        if (sRow && nextOffsetInRow > 0.5 && rowHasTrackableSubBlocks(sRow)) {
+          const refreshed = captureStraddleSubBlockAnchor(sRow, nextOffsetInRow, getDetectedScale() ?? 1)
+          straddleAnchorRef.current = refreshed
+            ? { rowKey: reconciledStraddle.key, modelTop: modelTopRef.current, entries: refreshed }
+            : null
+        } else {
+          straddleAnchorRef.current = null
+        }
+      }
+    }
     // The frame that grew the row is the frame that must show the correction.
     // Inside a commit, defer the slice transform write to the commit's single
     // write phase so subsequent read effects (reversalDetector, paintProbe)
@@ -4570,6 +4704,36 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     rowSizeObserverRef.current?.disconnect()
   }, [])
 
+  // Post-paint straddle anchor capture: runs after layout is already clean
+  // (zero forced reflow), strictly when off-tail and a multi-block row
+  // straddles modelTop, so async ResizeObserver mutations inside that row
+  // know the pre-mutation position of the visible sub-block.
+  useEffect(() => {
+    if (tailModeRef.current && !pendingDepartureRef.current) {
+      straddleAnchorRef.current = null
+      return
+    }
+    const curTop = modelTopRef.current
+    let found: { key: string; rowTop: number; rowEl: HTMLDivElement } | null = null
+    for (const [key, rowEl] of rowElsRef.current) {
+      const rowTop = geometryStartsRef.current.get(key)
+      if (rowTop === undefined) continue
+      const rowH = heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
+      if (rowTop < curTop - 0.5 && rowTop + rowH > curTop + 0.5) {
+        found = { key, rowTop, rowEl }
+        break
+      }
+    }
+    if (!found || !rowHasTrackableSubBlocks(found.rowEl)) {
+      straddleAnchorRef.current = null
+      return
+    }
+    const existing = straddleAnchorRef.current
+    if (existing && existing.rowKey === found.key && Math.abs(existing.modelTop - curTop) <= 0.5) return
+    const entries = captureStraddleSubBlockAnchor(found.rowEl, curTop - found.rowTop, measureCssScale(scrollerRef.current))
+    straddleAnchorRef.current = entries ? { rowKey: found.key, modelTop: curTop, entries } : null
+  }, [scrollVersion, heightVersion, itemKeySignature, viewportHeight])
+
   // One stable ref callback for every row, detached through its cleanup. A
   // fresh callback each render made React detach and re-attach every row on
   // every render: each row was unobserved and observed again, and a new
@@ -4623,10 +4787,19 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       const gestureDown = delta > 0.5
       const gestureUp = delta < -0.5
       const now = Date.now()
-      const recent = (input: { at: number } | null) => !!input && now - input.at < ANCHORED_INPUT_ATTRIBUTION_MS
-      const fromInput = pointerHeldRef.current
-        || recent(lastWheelRef.current) || recent(lastTouchRef.current)
-        || recent(lastKeyRef.current) || recent(lastPointerRef.current)
+      const fromInput = isScrollInputAttributed({
+        now,
+        pointerHeld: pointerHeldRef.current,
+        touchHeld: touchHeldRef.current,
+        lastWheelAt: lastWheelRef.current?.at ?? null,
+        lastTouchAt: lastTouchRef.current?.at ?? null,
+        lastKeyAt: lastKeyRef.current?.at ?? null,
+        lastPointerAt: lastPointerRef.current?.at ?? null,
+        lastUserScrollAt: lastUserScrollAtRef.current,
+        inputWindowMs: ANCHORED_INPUT_ATTRIBUTION_MS,
+        momentumWindowMs: ANCHORED_MOMENTUM_CONTINUATION_MS,
+      })
+      if (fromInput) lastUserScrollAtRef.current = now
       let upScrollHeight = 0
       let upClientHeight = 0
       let nativeMax = 0
@@ -4650,7 +4823,15 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         }
       }
       const previousTop = modelTopRef.current
-      const nextTop = clampTop(previousTop + delta)
+      // On an upward scroll, never clamp down to a shrunk tailTop (which can
+      // sit below previousTop after off-tail content below the reader shrank);
+      // move smoothly up by `delta`. Downward scrolls clamp at tailTop.
+      const nextTop = clampScrollGestureTop({
+        previousTop,
+        delta,
+        tailTop: gestureUp ? Number.POSITIVE_INFINITY : tailTop(),
+        gestureUp,
+      })
       // Native scroll movement is his hand (wheel, trackpad, touch, and the
       // momentum glides that continue them) — the one caller besides the
       // explicit jump that may change follow intent.
@@ -4674,7 +4855,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       const horizontalPan = !!wheel && Date.now() - wheel.at < ANCHORED_WHEEL_ATTRIBUTION_MS
         && Math.abs(wheel.deltaX) > Math.abs(wheel.deltaY)
       if (Math.abs(nextTop - previousTop) > 0.5) {
-        setModelTop(nextTop, { fromGesture: true, gestureDown, gestureUp, horizontalPan })
+        setModelTop(nextTop, { fromGesture: true, gestureDown, gestureUp, horizontalPan, clampToTail: !gestureUp })
       } else if (gestureDown) {
         // Fully clamped at the tail, which the native bottom now prevents
         // except when the tail moved up since the extent was written. Hold the
@@ -4701,7 +4882,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       setModelTop(modelTopRef.current, { fromGesture: true, gestureDown: true, gestureUp: false })
     }
     if (nextSensorTop < ANCHORED_SENSOR_EDGE || nextSensorTop > ANCHORED_SENSOR_HEIGHT - ANCHORED_SENSOR_EDGE) recenterSensor(el)
-  }, [clampTop, recenterSensor, setModelTop, syncSensorExtent, syncSlice])
+  }, [recenterSensor, setModelTop, syncSensorExtent, syncSlice, tailTop])
 
   function noteRowAction(target: EventTarget | null) {
     const element = target as Element | null
@@ -4723,8 +4904,19 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       onWheel={(event) => {
         lastWheelRef.current = { at: Date.now(), deltaY: event.deltaY, deltaMode: event.deltaMode, deltaX: event.deltaX }
       }}
-      onTouchStartCapture={() => { lastTouchRef.current = { at: Date.now() } }}
+      onTouchStartCapture={() => {
+        touchHeldRef.current = true
+        lastTouchRef.current = { at: Date.now() }
+      }}
       onTouchMoveCapture={() => { lastTouchRef.current = { at: Date.now() } }}
+      onTouchEndCapture={() => {
+        touchHeldRef.current = false
+        lastTouchRef.current = { at: Date.now() }
+      }}
+      onTouchCancelCapture={() => {
+        touchHeldRef.current = false
+        lastTouchRef.current = { at: Date.now() }
+      }}
       onKeyDownCapture={(event) => { lastKeyRef.current = { at: Date.now(), key: event.key } }}
       onPointerDownCapture={event => {
         noteRowAction(event.target)
@@ -4886,14 +5078,30 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     const nextCards = new Map<string, CardMount[]>()
     el.querySelectorAll<HTMLElement>('.semantic-operation-body').forEach(slot => {
       if (slot.parentElement?.closest('.semantic-operation-body') !== el.closest('.semantic-operation-body')) return
-      const identity = slot.dataset.semanticOperation
-      if (!identity) return
+      const rawOp = slot.dataset.semanticOperation
+      if (!rawOp) return
+      const descriptor = decodeSemanticOperation(slot)
+      if (!descriptor) return
+      // Key by stable semantic identity rather than the full JSON payload:
+      // merged repeat tlda/thread and tlda/search calls append to
+      // _semanticInspectedPages and update generatedAt, which used to change
+      // dataset.semanticOperation, unmount the rendered card to "loading...",
+      // and cause massive 20k-60kpx height swings.
+      const identity = slot.dataset.semanticKey
+        || slot.closest<HTMLElement>('[data-semantic-key]')?.dataset.semanticKey
+        || (descriptor.semanticKey ? String(descriptor.semanticKey) : '')
+        || (descriptor.kind === 'task-call' && descriptor.call
+          ? `task-call:${descriptor.call.callId || descriptor.call.eventId || descriptor.call.timestamp || ''}`
+          : '')
+        || rawOp
       // Identical operations in separate slots still own separate React roots.
       const retained = previousCards.get(identity)?.shift()
-      const descriptor = retained?.descriptor ?? decodeSemanticOperation(slot)
-      if (!descriptor) return
       const body = retained?.body ?? slot
-      if (body !== slot) slot.replaceWith(body)
+      if (body !== slot) {
+        body.dataset.semanticOperation = rawOp
+        if (slot.dataset.semanticKey) body.dataset.semanticKey = slot.dataset.semanticKey
+        slot.replaceWith(body)
+      }
       const root = retained?.root ?? createRoot(body)
       const mounts = nextCards.get(identity) ?? []
       mounts.push({ body, root, descriptor })
