@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 
 const branch = 'refs/heads/main'
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
-const attachmentPath = /^photos\/[a-z0-9_-]+\.(?:png|jpg|webp|heic|heif|pdf)$/i
+const attachmentPath = /^photos\/[a-z0-9_-]+\.(?:png|jpg|webp|heic|heif|svg|pdf)$/i
 
 function git(repository, args, { env = process.env, input } = {}) {
   return new Promise((resolve, reject) => {

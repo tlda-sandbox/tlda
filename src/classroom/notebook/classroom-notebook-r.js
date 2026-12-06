@@ -22,6 +22,39 @@ const captureTables = `local({
   tables
 })`
 
+const captureTablesAndSvg = `local({
+  svg_dir <- tempfile("tlda_svg_")
+  dir.create(svg_dir, recursive = TRUE)
+  old_dev <- getOption("device")
+  options(device = function(...) grDevices::svg(filename = file.path(svg_dir, "plot-%03d.svg"), width = 7, height = 5, onefile = FALSE))
+  on.exit({
+    while (length(dev.list()) > 0L) try(dev.off(), silent = TRUE)
+    options(device = old_dev)
+    unlink(svg_dir, recursive = TRUE)
+  }, add = TRUE)
+  tables <- list()
+  for (expression in parse(text = code)) {
+    result <- withVisible(eval(expression, envir = workspace))
+    if (!result$visible) next
+    value <- result$value
+    table <- NULL
+    if (is.data.frame(value) && ncol(value)) {
+      table <- tryCatch({
+        preview <- value[seq_len(min(nrow(value), 60L)), seq_len(min(ncol(value), 16L)), drop = FALSE]
+        columns <- lapply(preview, function(column) substr(format(column, trim = TRUE), 1L, 90L))
+        if (!all(lengths(columns) == nrow(preview))) stop("Unsupported table column")
+        list(headings = names(value)[seq_along(preview)], columns = columns,
+          numeric = vapply(preview, is.numeric, logical(1)), dimensions = dim(value))
+      }, error = function(error) NULL)
+    }
+    if (is.null(table)) print(value) else tables[[length(tables) + 1L]] <- table
+  }
+  while (length(dev.list()) > 0L) try(dev.off(), silent = TRUE)
+  files <- sort(list.files(svg_dir, pattern = "\\\\.svg$", full.names = TRUE))
+  svgs <- lapply(files, function(f) paste(readLines(f, warn = FALSE), collapse = "\\n"))
+  list(tables = tables, svgs = svgs)
+})`
+
 async function resultTable(table) {
   const headings = await (await table.get('headings')).toArray()
   const columns = await Promise.all((await (await table.get('columns')).toArray()).map(column => column.toArray()))
@@ -55,6 +88,7 @@ async function mountResourcesInWebR(webR, resources) {
 export function classroomNotebookR(setupByQuestion, { showTables = true, getPreamble = () => [], getResources = () => [] } = {}) {
   let session
   let preambleInitialized = false
+  let hasCairo = null
   const initialized = new Set()
 
   async function getSession() {
@@ -114,15 +148,21 @@ export function classroomNotebookR(setupByQuestion, { showTables = true, getPrea
         initialized.add(question)
       }
 
+      if (hasCairo === null) {
+        hasCairo = await webR.evalRBoolean('isTRUE(capabilities("cairo"))').catch(() => false)
+      }
+
       const shelter = await new webR.Shelter()
       try {
         const lastLine = source.trim().split('\n').at(-1)?.trim() || ''
         const withAutoprint = !(audio && lastLine === 'playback')
         const captureTableOutput = showTables && withAutoprint
-        const result = await shelter.captureR(captureTableOutput ? captureTables : source, {
+        const captureSvg = captureTableOutput && hasCairo
+        const rCode = captureSvg ? captureTablesAndSvg : captureTableOutput ? captureTables : source
+        const result = await shelter.captureR(rCode, {
           env: captureTableOutput ? { code: source, workspace: webR.objs.globalEnv } : webR.objs.globalEnv,
           withAutoprint: !captureTableOutput && withAutoprint,
-          captureGraphics: { width: 504, height: 360 },
+          captureGraphics: captureSvg ? false : { width: 504, height: 360 },
         })
         const output = (result.output || [])
           .filter(item => item.type === 'stdout' || item.type === 'stderr')
@@ -136,7 +176,19 @@ export function classroomNotebookR(setupByQuestion, { showTables = true, getPrea
           if (!png?.startsWith('data:image/png;base64,')) continue
           output.push({ output_type: 'display_data', data: { 'image/png': png.split(',')[1] }, metadata: {} })
         }
-        if (captureTableOutput) {
+        if (captureSvg) {
+          const svgs = await (await result.result.get('svgs')).toArray()
+          for (const svgItem of svgs) {
+            const svgText = await svgItem.toString()
+            if (svgText?.includes('<svg')) {
+              output.push({ output_type: 'display_data', data: { 'image/svg+xml': svgText }, metadata: {} })
+            }
+          }
+          const tables = await (await result.result.get('tables')).toArray()
+          for (const table of tables) {
+            output.push({ output_type: 'display_data', data: { 'text/markdown': await resultTable(table) }, metadata: {} })
+          }
+        } else if (captureTableOutput) {
           for (const table of await result.result.toArray()) {
             output.push({ output_type: 'display_data', data: { 'text/markdown': await resultTable(table) }, metadata: {} })
           }

@@ -3,6 +3,7 @@ import express from 'express'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, posix } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { unzipSync, strFromU8 } from 'fflate'
 import { assertCleanStudentPage } from './student-companions.mjs'
 import { lastBodyCloseIndex } from './html-body.mjs'
@@ -26,10 +27,13 @@ import {
   saveClassroomDraftSource,
 } from './classroom-draft-source.mjs'
 import { CLASSROOM_TABLE_LIMIT } from './classroom-result-table.mjs'
+import { validateCropMeta, validateSafeSvgMarkup } from './classroom-crop.mjs'
 import { FIRST_PARTY_CLASSROOM_COOKIE, setClassroomCookie } from './classroom-reader-session.mjs'
 
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024
+const MAX_SVG_BYTES = 4 * 1024 * 1024
 const MAX_PDF_BYTES = 16 * 1024 * 1024
+const DEFAULT_PDFJS_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../dist/assets/pdfjs')
 const MAX_QMD_CHARS = 512_000
 const DEVICE_TRANSFER_TTL_MS = 10 * 60 * 1000
 const UUID_OR_SHA = /^[a-f0-9-]{36,64}$/
@@ -101,12 +105,34 @@ function validateAttachment({ questionId, kind, data, name }) {
         pathForSeq: seq => `photos/${slug}-${String(seq).padStart(2, '0')}.pdf`,
       }
     }
+    const svgMatch = /^data:image\/svg\+xml(?:;charset=[^;,]*)?;base64,([A-Za-z0-9+/=\s]+)$/i.exec(raw)
+    if (svgMatch) {
+      if (kind !== 'plot') return { error: 'SVG uploads are supported only for R plots.' }
+      const cleaned = svgMatch[1].replace(/\s+/g, '')
+      if (cleaned.length > Math.ceil(MAX_SVG_BYTES * 4 / 3) + 64) {
+        return { error: 'The rendered SVG plot exceeds 4 MB.' }
+      }
+      const bytes = Buffer.from(cleaned, 'base64')
+      if (bytes.length === 0 || bytes.length > MAX_SVG_BYTES) {
+        return { error: 'The rendered SVG plot exceeds 4 MB.' }
+      }
+      const checkedSvg = validateSafeSvgMarkup(bytes.toString('utf8'))
+      if (!checkedSvg.ok) return { error: checkedSvg.error }
+      const normalizedBase64 = Buffer.from(checkedSvg.value, 'utf8').toString('base64')
+      return {
+        kind: 'plot',
+        mimeType: 'image/svg+xml',
+        name: null,
+        data: `data:image/svg+xml;base64,${normalizedBase64}`,
+        pathForSeq: seq => `photos/${slug}-plot-${String(seq).padStart(2, '0')}.svg`,
+      }
+    }
     const match = /^data:image\/(jpeg|png|webp|heic|heif);base64,([A-Za-z0-9+/=]+)$/i.exec(raw)
     if (!match || raw.length > Math.ceil(MAX_PHOTO_BYTES * 4 / 3) + 64) {
-      return { error: kind === 'plot' ? 'The rendered plot must be a PNG under 8 MB.' : 'Choose a JPEG, PNG, WebP, HEIF photo (under 8 MB) or PDF (under 16 MB).' }
+      return { error: kind === 'plot' ? 'The rendered plot must be a PNG or SVG under 8 MB.' : 'Choose a JPEG, PNG, WebP, HEIF photo (under 8 MB) or PDF (under 16 MB).' }
     }
     const subtype = match[1].toLowerCase()
-    if (kind === 'plot' && subtype !== 'png') return { error: 'The rendered plot must be a PNG under 8 MB.' }
+    if (kind === 'plot' && subtype !== 'png') return { error: 'The rendered plot must be a PNG or SVG under 8 MB.' }
     const suffix = subtype === 'jpeg' ? 'jpg' : subtype
     const tag = kind === 'plot' ? '-plot' : ''
     return {
@@ -150,6 +176,17 @@ function formatQuestionLibrary(items, apiBase) {
         markdown: item.data,
         name: `Table ${++tableCount}`,
       })
+    }
+  }
+  const byId = new Map(photos.map(item => [item.id, item]))
+  for (const photo of photos) {
+    if (photo.meta?.parentId) {
+      const parent = byId.get(photo.meta.parentId)
+      photo.parentName = parent?.name || null
+      photo.parentRemoved = parent ? parent.removed : true
+    } else {
+      photo.parentName = null
+      photo.parentRemoved = false
     }
   }
   return { photos, tables }
@@ -559,8 +596,23 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     if (typeof id !== 'string' || !UUID_OR_SHA.test(id)) {
       return res.status(422).json({ error: 'A library item requires a valid unique ID.' })
     }
-    if (meta !== undefined && meta !== null && (typeof meta !== 'object' || Array.isArray(meta))) {
-      return res.status(422).json({ error: 'Library item metadata must be an object.' })
+    const checkedMeta = validateCropMeta(meta)
+    if (!checkedMeta.ok) {
+      return res.status(422).json({ error: checkedMeta.error })
+    }
+    let normalizedMeta = checkedMeta.value
+    if (normalizedMeta?.parentId) {
+      const existingItems = store.listDraftLibrary(assignment.id, studentId, { questionId })
+      const parent = existingItems.find(item => item.id === normalizedMeta.parentId && item.kind !== 'table')
+      if (!parent) {
+        return res.status(422).json({ error: 'Crop parent item was not found in this question’s library.' })
+      }
+      if (parent.kind === 'pdf' && !normalizedMeta.page) {
+        return res.status(422).json({ error: 'Cropping a PDF requires a positive page number.' })
+      }
+      if (parent.kind !== 'pdf' && normalizedMeta.page !== undefined) {
+        return res.status(422).json({ error: 'Crop page number applies only to PDF sources.' })
+      }
     }
     const validated = validateAttachment({ questionId, kind, data, name })
     if (validated.error) return res.status(422).json({ error: validated.error })
@@ -574,7 +626,7 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
       mimeType: validated.mimeType,
       name: validated.name,
       data: validated.data,
-      meta: meta ?? null,
+      meta: normalizedMeta,
     })
     const items = store.listDraftLibrary(assignment.id, studentId, { questionId })
     res.set('Cache-Control', 'private, no-store')
@@ -615,15 +667,19 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     const assignment = req.classroomDraftAssignment
     const studentId = req.classroomPrincipal.studentId
     const name = String(req.params.name || '')
-    if (!/^[A-Za-z0-9_-]+\.(?:png|jpg|webp|heic|heif|pdf)$/i.test(name)) return res.sendStatus(404)
+    if (!/^[A-Za-z0-9_-]+\.(?:png|jpg|webp|heic|heif|svg|pdf)$/i.test(name)) return res.sendStatus(404)
     const record = store.getDraftLibraryAttachmentByPath(assignment.id, studentId, `${folder}/${name}`)
     if (!record) return res.sendStatus(404)
     const bytes = decodeBase64Payload(record.data)
     if (!bytes) return res.sendStatus(404)
-    res.set({
+    const headers = {
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
-    })
+    }
+    if (record.mimeType === 'image/svg+xml') {
+      headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    }
+    res.set(headers)
     return res.type(record.mimeType || 'application/octet-stream').send(bytes)
   }
 
@@ -663,8 +719,26 @@ export function createClassroomDraftPageRouter({
   resolvePrincipal,
   bundleScriptUrl = '/classroom-notebook.js',
   bundleFilePath = null,
+  pdfjsDir = null,
 }) {
   const router = express.Router()
+  const resolvedPdfjsDir = pdfjsDir || (bundleFilePath ? join(dirname(bundleFilePath), 'assets', 'pdfjs') : DEFAULT_PDFJS_DIR)
+
+  // Public PDF.js runtime/worker/cmap assets for in-browser PDF page cropping.
+  router.get('/notebook-assets/pdfjs/{*assetPath}', (req, res) => {
+    const rawParam = req.params.assetPath
+    const requested = Array.isArray(rawParam) ? rawParam.join('/') : String(rawParam || '')
+    if (!requested) return res.sendStatus(404)
+    const full = resolveContainedPath(resolvedPdfjsDir, requested)
+    if (!full || !existsSync(full) || !statSync(full).isFile()) return res.sendStatus(404)
+    const ext = extname(full).toLowerCase()
+    if (ext === '.mjs' || ext === '.js') res.type('text/javascript; charset=utf-8')
+    else if (ext === '.wasm') res.type('application/wasm')
+    else if (ext === '.json') res.type('application/json')
+    else res.type('application/octet-stream')
+    res.set('Cache-Control', 'public, max-age=3600')
+    return res.sendFile(full)
+  })
 
   router.use('/assignments/:assignmentId/draft', async (req, res, next) => {
     // Allow single-use device transfer redemption directly on the phone draft link.
@@ -756,7 +830,8 @@ export function createClassroomDraftPageRouter({
         const scriptSrc = bundleFilePath
           ? `/classroom/assignments/${encodeURIComponent(assignment.id)}/draft/classroom-notebook.js`
           : bundleScriptUrl
-        const controls = `<script src="${escapeAttr(scriptSrc)}" data-assignment="${escapeAttr(assignment.id)}" data-api-base="${escapeAttr(apiBase)}" data-submit-url="${escapeAttr(submitUrl)}" data-role="${escapeAttr(req.classroomPrincipal.role)}"></script>`
+        const pdfjsBase = '/classroom/notebook-assets/pdfjs/'
+        const controls = `<script src="${escapeAttr(scriptSrc)}" data-assignment="${escapeAttr(assignment.id)}" data-api-base="${escapeAttr(apiBase)}" data-submit-url="${escapeAttr(submitUrl)}" data-pdfjs-base="${escapeAttr(pdfjsBase)}" data-role="${escapeAttr(req.classroomPrincipal.role)}"></script>`
         const body = lastBodyCloseIndex(studentHtml)
         const html = body < 0 ? studentHtml + controls : studentHtml.slice(0, body) + controls + studentHtml.slice(body)
         return res.type('html').send(html)
@@ -773,6 +848,9 @@ export function createClassroomDraftPageRouter({
           const bytes = decodeBase64Payload(record.data)
           if (bytes) {
             res.set('X-Content-Type-Options', 'nosniff')
+            if (record.mimeType === 'image/svg+xml') {
+              res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+            }
             return res.type(record.mimeType || 'application/octet-stream').send(bytes)
           }
         }

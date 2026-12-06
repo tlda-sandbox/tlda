@@ -24,12 +24,15 @@ import {
   classroomPdfMarkdown,
   stripClassroomAnswerPlaceholders,
 } from '../../../server/lib/classroom-qmd-chunks.mjs'
+import { formatCropProvenance } from '../../../server/lib/classroom-crop.mjs'
+import { CROP_MODAL_STYLES, openClassroomCropModal } from './classroom-crop-modal'
 
 (() => {
   const scriptEl = document.currentScript || document.querySelector('script[data-api-base]')
   const apiBase = (scriptEl?.getAttribute('data-api-base') || '').replace(/\/+$/, '')
   const assignmentId = scriptEl?.getAttribute('data-assignment') || ''
   const submitUrl = scriptEl?.getAttribute('data-submit-url') || ''
+  const pdfjsBase = scriptEl?.getAttribute('data-pdfjs-base') || '/classroom/notebook-assets/pdfjs/'
   const viewerRole = scriptEl?.getAttribute('data-role') || 'student'
   if (!apiBase) return
 
@@ -100,7 +103,8 @@ import {
     .classroom-nb-pdf-preview-frame { inline-size: 100%; block-size: 26rem; border: 0; border-radius: .25rem; }
     .classroom-nb-media-tile { position: relative; min-inline-size: 0; }
     .classroom-nb-media-actions { position: absolute; z-index: 1; inset-block-start: .25rem; inset-inline-end: .25rem;
-      display: flex; gap: .2rem; opacity: 0; pointer-events: none; }
+      display: flex; flex-wrap: wrap; justify-content: flex-end; max-inline-size: calc(100% - .5rem);
+      gap: .2rem; opacity: 0; pointer-events: none; }
     .classroom-nb-media-tile:hover > .classroom-nb-media-actions,
     .classroom-nb-media-tile:focus-within > .classroom-nb-media-actions,
     .classroom-nb-media-actions:has(.classroom-nb-copy-feedback) { opacity: 1; pointer-events: auto; }
@@ -205,6 +209,22 @@ import {
     .classroom-nb-qr { inline-size: 132px; max-inline-size: 100%; display: block; }
     .classroom-nb-transfer { display: flex; align-items: center; gap: .75rem; margin-block: .75rem; flex-wrap: wrap; }
     .classroom-nb-audio-result audio { max-inline-size: 100%; }
+    .classroom-nb-crop-badge {
+      font-size: .74rem;
+      line-height: 1.25;
+      color: var(--bs-secondary-color, #58636c);
+      background: var(--bs-secondary-bg, #f1f3f5);
+      border: 1px solid var(--bs-border-color, #dee2e6);
+      border-radius: .25rem;
+      padding: .08rem .35rem;
+      margin-top: .18rem;
+      display: inline-block;
+      max-inline-size: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    ${CROP_MODAL_STYLES}
   `
   document.head.append(style)
 
@@ -499,6 +519,16 @@ import {
     }
   }
 
+  function utf8ToBase64(text) {
+    const bytes = new TextEncoder().encode(text)
+    let binary = ''
+    const chunk = 0x8000
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+    }
+    return btoa(binary)
+  }
+
   function renderInlineResults(questionId, output, results) {
     output.replaceChildren()
     for (const result of results) {
@@ -507,6 +537,19 @@ import {
         const display = element('div', '', { className: 'classroom-nb-result-table' })
         display.innerHTML = markdownPreview.render(table)
         if (tableLibraryAvailable) addSaveToLibrary(display, () => itemLibraries.get(questionId).addTable(table))
+        output.append(display)
+        continue
+      }
+      const svg = result.data?.['image/svg+xml']
+      if (svg) {
+        const src = `data:image/svg+xml;base64,${utf8ToBase64(svg)}`
+        const display = element('div', '', { className: 'classroom-nb-plot-output' })
+        display.append(element('img', '', { src, alt: 'R plot', className: 'img-fluid' }))
+        addSaveToLibrary(display, async () => {
+          const library = itemLibraries.get(questionId)
+          try { await library.addDataUrl(src, 'plot') }
+          catch (error) { library.error(error.message) }
+        })
         output.append(display)
         continue
       }
@@ -520,7 +563,7 @@ import {
       display.append(element('img', '', { src, alt: 'R plot', className: 'img-fluid' }))
       addSaveToLibrary(display, async () => {
         const library = itemLibraries.get(questionId)
-        try { await library.addFile(await (await fetch(src)).blob(), 'plot') }
+        try { await library.addDataUrl(src, 'plot') }
         catch (error) { library.error(error.message) }
       })
       output.append(display)
@@ -815,15 +858,46 @@ import {
       return [button]
     }
 
+    async function saveCropPayload(payload, { insert = false } = {}) {
+      const id = crypto.randomUUID()
+      const updated = await request(`questions/${encodeURIComponent(questionId)}/library`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, kind: payload.kind, data: payload.data, meta: payload.meta }),
+      })
+      renderLibrary(updated)
+      const saved = updated.photos?.find(candidate => candidate.id === id)
+      libraryStatus.textContent = saved ? `${saved.name} saved to the library.` : 'Crop saved to the library.'
+      if (insert && saved) {
+        insertMarkdown(classroomImageMarkdown(saved), false)
+      }
+      return saved
+    }
+
+    function openCropForItem(sourceItem, options = {}) {
+      openClassroomCropModal({
+        item: sourceItem,
+        title: options.title || null,
+        initialMeta: options.initialMeta || null,
+        pdfjsBase,
+        onSave: saveCropPayload,
+      })
+    }
+
     function renderLibrary(next) {
       const nextPhotos = next?.photos || []
       const nextTables = next?.tables || []
       const samePhotos = photos.length === nextPhotos.length && photos.every((photo, index) =>
-        photo.url === nextPhotos[index].url && photo.removed === nextPhotos[index].removed)
+        photo.url === nextPhotos[index].url
+        && photo.removed === nextPhotos[index].removed
+        && photo.parentName === nextPhotos[index].parentName
+        && photo.parentRemoved === nextPhotos[index].parentRemoved
+        && JSON.stringify(photo.meta || null) === JSON.stringify(nextPhotos[index].meta || null))
       const sameTables = tables.length === nextTables.length && tables.every((table, index) => table.id === nextTables[index].id)
       if (samePhotos && sameTables) return
       photos = nextPhotos
       tables = nextTables
+      const photosById = new Map(photos.map(item => [item.id, item]))
 
       const mediaTiles = photos.filter(photo => !photo.removed).map(photo => {
         const tile = element('figure')
@@ -836,6 +910,15 @@ import {
         } else {
           thumbnail.append(element('img', '', { src: photo.url, alt: photo.name, loading: 'lazy' }))
         }
+        const parent = photo.meta?.parentId ? photosById.get(photo.meta.parentId) : null
+        const adjustButtons = parent && !parent.removed
+          ? [mediaAction(
+            'Adjust crop',
+            `Adjust crop of ${photo.name}`,
+            'sliders',
+            () => openCropForItem(parent, { initialMeta: photo.meta, title: `Adjust crop of ${parent.name}` }),
+          )]
+          : []
         setMediaActions(thumbnail,
           copyMediaAction(
             isPdf ? 'Copy PDF link' : 'Copy Markdown image link',
@@ -844,9 +927,18 @@ import {
             isPdf ? 'PDF link copied' : 'Image link copied',
           ),
           mediaAction('Insert at cursor', `Insert ${photo.name}`, 'input-cursor-text', () => insertMarkdown(itemMarkdown, isPdf)),
+          mediaAction('Crop', `Crop ${photo.name}`, 'crop', () => openCropForItem(photo)),
+          ...adjustButtons,
           ...removeLibraryAction(photo, 'image'),
         )
         tile.append(thumbnail, caption)
+        if (photo.meta?.parentId) {
+          const badgeText = formatCropProvenance(photo.meta, parent?.name || photo.parentName)
+          if (badgeText) {
+            const badge = element('div', badgeText, { className: 'classroom-nb-crop-badge', title: badgeText })
+            tile.append(badge)
+          }
+        }
         return tile
       })
 
@@ -1051,7 +1143,12 @@ import {
       return flushLibraryQueue()
     }
 
-    itemLibraries.set(questionId, { addFile, addTable, error: showItemError })
+    async function addDataUrl(dataUrl, kind, meta = null) {
+      queuedAttachments.push({ id: crypto.randomUUID(), data: dataUrl, kind, ...(meta ? { meta } : {}) })
+      await flushLibraryQueue()
+    }
+
+    itemLibraries.set(questionId, { addFile, addDataUrl, addTable, error: showItemError })
   }
 
   if (phone) {
