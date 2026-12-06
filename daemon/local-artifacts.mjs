@@ -39,11 +39,14 @@ export function createLocalArtifacts({ getServerUrl, getFleetServerUrl, resolveA
   // fallback: a field that existed to be ignored. Which server this daemon
   // talks to is the daemon's own configuration, not something the server tells
   // it, so the fallback was the real behaviour and the parameter was the lie.
-  async function rechat({ text, agent_id }) {
+  async function rechat({ text, agent_id, maxBytes }) {
     const cwd = resolveAgentCwd?.(agent_id)
     if (!cwd) throw new Error(`agent cwd unavailable for ${agent_id || 'unknown agent'}`)
     const serverBase = getServerUrl()
-    const result = await processMessageText(text, cwd, serverBase)
+    const options = Number.isFinite(Number(maxBytes)) && Number(maxBytes) > 0
+      ? { maxBytes: Number(maxBytes) }
+      : {}
+    const result = await processMessageText(text, cwd, serverBase, options)
     const markdownRenderIssues = []
     for (const att of result.inlineAttachments || []) {
       const name = String(att?.name || att?.path || '')

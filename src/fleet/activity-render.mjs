@@ -169,6 +169,105 @@ function mergePrettyResultOntoHost(host, item) {
   if (!host._prettyResult) host._prettyResult = item._prettyResult
 }
 
+const READ_IMAGE_TOOL_RE = /^(?:read|read_file|view_file|view_image)$/i
+const READ_IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i
+
+function isReadToolName(toolName) {
+  return READ_IMAGE_TOOL_RE.test(String(toolName || '').trim())
+}
+
+function readToolPathOf(item) {
+  const input = item?._toolInput && typeof item._toolInput === 'object' ? item._toolInput : null
+  const candidates = [
+    input?.file_path,
+    input?.path,
+    input?.Path,
+    input?.AbsolutePath,
+    input?.image_path,
+    item?._toolArg,
+  ]
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim()) return c.trim()
+  }
+  return ''
+}
+
+function isSafeUploadedImageUrl(url) {
+  const raw = String(url || '').trim()
+  if (!raw) return false
+  return /^https?:\/\//i.test(raw) || /^\/api\/(?:file\?|files\/)/i.test(raw)
+}
+
+function isPreviewableImageAttachment(att) {
+  if (!att || att.broken) return false
+  if (!isSafeUploadedImageUrl(att.url)) return false
+  if (typeof att.mimeType === 'string' && /^image\/(?:png|jpe?g|webp|gif)$/i.test(att.mimeType)) return true
+  return READ_IMAGE_EXT_RE.test(String(att.name || att.path || ''))
+}
+
+function readImageAttachmentsOf(item) {
+  if (!isReadToolName(item?._toolName)) return []
+  if (!Array.isArray(item?._inlineAttachments) || !item._inlineAttachments.length) return []
+  const seen = new Set()
+  const out = []
+  for (const att of item._inlineAttachments) {
+    if (!isPreviewableImageAttachment(att)) continue
+    const dedupKey = att.url || att.sha256 || att.path
+    if (dedupKey && seen.has(dedupKey)) continue
+    if (dedupKey) seen.add(dedupKey)
+    out.push(att)
+  }
+  if (out.length > 1 && Array.isArray(item?._mergedArgs) && item._mergedArgs.length > 1) {
+    const orderIndex = att => {
+      const p = String(att?.path || '')
+      const exact = item._mergedArgs.indexOf(p)
+      if (exact >= 0) return exact
+      const name = String(att?.name || p.split('/').pop() || '')
+      const byBase = item._mergedArgs.findIndex(arg => String(arg || '').split('/').pop() === name)
+      return byBase >= 0 ? byBase : item._mergedArgs.length
+    }
+    out.sort((a, b) => orderIndex(a) - orderIndex(b))
+  }
+  return out
+}
+
+function isImageReadItem(item) {
+  if (!isReadToolName(item?._toolName)) return false
+  if (readImageAttachmentsOf(item).length > 0) return true
+  return READ_IMAGE_EXT_RE.test(readToolPathOf(item))
+}
+
+function mergeInlineAttachmentsOntoHost(host, item) {
+  if (toolFailed(item)) return
+  if (!Array.isArray(item?._inlineAttachments) || !item._inlineAttachments.length) return
+  const existing = Array.isArray(host._inlineAttachments) ? host._inlineAttachments : []
+  const seen = new Set(existing.map(a => a?.url || a?.sha256 || a?.path).filter(Boolean))
+  const added = item._inlineAttachments.filter(a => {
+    if (!a) return false
+    const key = a.url || a.sha256 || a.path
+    if (key && seen.has(key)) return false
+    if (key) seen.add(key)
+    return true
+  })
+  if (added.length) host._inlineAttachments = [...existing, ...added]
+}
+
+function renderReadImagePreviews(item, foldId, failed) {
+  if (failed) return ''
+  const images = readImageAttachmentsOf(item)
+  if (!images.length) return ''
+  const showCaptions = images.length > 1
+  const blockId = `read-img:${foldId ?? ''}`
+  const cards = images.map(att => {
+    const label = String(att.label || att.name || (att.path ? att.path.split('/').pop() : '') || 'image')
+    const captionHtml = showCaptions
+      ? `<figcaption class="tool-read-image-caption" title="${esc(label)}">${esc(label)}</figcaption>`
+      : ''
+    return `<figure class="tool-read-image-item"><img class="chat-image tool-read-image" src="${esc(att.url)}" alt="${esc(label)}" title="${esc(label)}" decoding="async">${captionHtml}</figure>`
+  }).join('')
+  return `<div class="tool-read-images" data-block-id="${esc(blockId)}" data-read-image-count="${images.length}">${cards}</div>`
+}
+
 function renderSemanticOperationResult(toolName, text, ctx, input, ts, arg = '', caller = '') {
   const kind = semanticOperationKind(toolName)
   const descriptor = semanticOperationDescriptor(toolName, input, arg, ts, caller)
@@ -1761,13 +1860,36 @@ export function dedupTools(toolItems) {
     const semanticKey = failedThread ? '' : operation?.semanticKey || ''
     const prev = result.length ? result[result.length - 1] : null
     const name = (t._toolName || '').toLowerCase()
-    if (name === 'read' && editedFiles.has(t._toolArg)) continue
-    if (name === 'read' && prev && (prev._toolName || '').toLowerCase() === 'read' && prev._toolArg !== t._toolArg) {
-      if (!prev._mergedArgs) prev._mergedArgs = [prev._toolArg]
-      prev._mergedArgs.push(t._toolArg)
-      prev._toolArg = prev._mergedArgs.map(a => (a || '').split('/').pop()).join(', ')
-      prev._count++
+    const tIsRead = isReadToolName(t._toolName)
+    const tIsImageRead = isImageReadItem(t)
+    const sameCall = t._toolCallId
+      ? result.find(r => r._toolCallId === t._toolCallId || r._mergedCallIds?.has(t._toolCallId))
+      : null
+    if (name === 'read' && editedFiles.has(t._toolArg) && !tIsImageRead) continue
+    if (sameCall && sameCall._mergedCallIds?.has(t._toolCallId)) {
+      if (t._toolStatus === 'completed' && sameCall._toolStatus !== 'completed') {
+        sameCall._toolStatus = 'completed'
+        if (t._toolDuration != null) sameCall._toolDuration = t._toolDuration
+      }
+      mergePrettyResultOntoHost(sameCall, t)
+      mergeInlineAttachmentsOntoHost(sameCall, t)
       continue
+    }
+    if (tIsRead && prev && isReadToolName(prev._toolName) && !sameCall && tIsImageRead === isImageReadItem(prev) && toolFailed(t) === toolFailed(prev)) {
+      const tPath = readToolPathOf(t)
+      const prevArgs = prev._mergedArgs || [readToolPathOf(prev)]
+      if (tPath && !prevArgs.includes(tPath)) {
+        if (!prev._mergedArgs) {
+          prev._mergedArgs = [...prevArgs]
+          prev._mergedCallIds = new Set(prev._toolCallId ? [prev._toolCallId] : [])
+        }
+        prev._mergedArgs.push(tPath)
+        if (t._toolCallId) prev._mergedCallIds.add(t._toolCallId)
+        prev._toolArg = prev._mergedArgs.map(a => (a || '').split('/').pop()).join(', ')
+        prev._count++
+        mergeInlineAttachmentsOntoHost(prev, t)
+        continue
+      }
     }
     // A pretty-print result can arrive as a SEPARATE follow-up event after its
     // tool_use (e.g. propose_edit's result lands a batch later, with an unrelated
@@ -1821,7 +1943,6 @@ export function dedupTools(toolItems) {
     }
     // The same call's later record, not adjacent because calls interleave: fold
     // it into the row for that call rather than drawing the call twice.
-    const sameCall = t._toolCallId ? result.find(r => r._toolCallId === t._toolCallId) : null
     if (sameCall) {
       const isTerminal = t._toolStatus === 'completed' || t._toolStatus === 'error' || t._toolStatus === 'cancelled'
       const wasStarted = sameCall._toolStatus === 'started'
@@ -1846,6 +1967,7 @@ export function dedupTools(toolItems) {
         }
       }
       mergePrettyResultOntoHost(sameCall, t)
+      mergeInlineAttachmentsOntoHost(sameCall, t)
       const keepRecordedError = failedThread && sameCall._toolResult?.error && !t._toolResult?.error
       if (t._toolResult && !keepRecordedError) sameCall._toolResult = t._toolResult
       continue
@@ -1902,8 +2024,9 @@ export function dedupTools(toolItems) {
         prev._count++
         prev._toolStatus = t._toolStatus ?? null
       }
-      // Merge prettyResult from follow-up event (e.g. _prettyResult events arriving after the tool_use)
+      // Merge prettyResult and uploaded attachments from follow-up event
       mergePrettyResultOntoHost(prev, t)
+      mergeInlineAttachmentsOntoHost(prev, t)
     } else {
       result.push({ ...t, _key: key, _semanticKey: semanticKey, _count: 1 })
     }
@@ -2163,7 +2286,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       const showArg = arg && !codeCardHtml
       const taskAct = taskCallActLine(t._toolName, t._toolInput, t._resultTaskId)
       if (taskAct) arg = esc(taskAct)
-      const resultAct = taskAct ? '' : (resultActLine(t._toolResult) || fileToolActLine(t._toolName, t._toolInput))
+      const resultAct = (taskAct || t._mergedArgs) ? '' : (resultActLine(t._toolResult) || fileToolActLine(t._toolName, t._toolInput))
       if (resultAct) arg = esc(resultAct)
       const attachmentArgs = html => html.replace(/\{\{att:(\d+)\}\}/g, (_, idx) => attachmentTokenHtml(t, t._inlineAttachments, idx).html)
       arg = attachmentArgs(arg)
@@ -2275,6 +2398,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       const resultHtml = (prettyHtml && isScheduleWakeup && !failed)
         ? ''
         : renderResultDigest(t._toolResult, ctx, failed, prettyHtml && isDelegationHelpCall(t._toolName, t._toolInput) ? t._prettyResult : '', { isBash: tnLower === 'bash' })
+      const readImagesHtml = renderReadImagePreviews(t, foldId ?? num, failed)
       return `<div class="tool-line${isBashCodeCard ? ' tool-line-bash' : ''}${hasDiff}${failed ? ' tool-failed' : ''}${isArgShortened ? ' tool-line-expandable fold-collapsible' : ''}"${cmdAttr}${t._toolCallId ? ` data-tool-id="${esc(String(t._toolCallId))}"` : ''} data-fold-id="${esc(String(foldId ?? ''))}" data-line="${num}" data-tool-name="${esc(t._toolName || '')}" data-tool-arg="${esc(t._toolArg || '')}"${expandLineAttrs}>`
         + (isArgShortened ? foldCollapseShell('tool-line') : '')
         + `<span class="drag-handle" title="Drag tool call"></span>`
@@ -2290,6 +2414,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
         + `</div>`
         + diffHtml
         + codeCardHtml
+        + readImagesHtml
         + resultHtml
         + prettyHtml
     }

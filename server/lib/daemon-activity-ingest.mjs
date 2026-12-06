@@ -1,11 +1,82 @@
 import { cardIsBuiltFromResult } from '../../shared/activity-tool-classification.mjs'
 import { boundActivityMetadata, boundActivityPayload } from '../../shared/activity-payload-bounds.mjs'
 import { hasExplicitLocalFileLink } from '../../shared/chat-local-link-safety.mjs'
+import { IMAGE_DELIVERY_MAX_BYTES, isImageAttachment } from '../../shared/image-attachments.mjs'
+
+const READ_IMAGE_TOOL_RE = /^(?:read|read_file|view_file|view_image)$/i
+const READ_IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i
+export const READ_IMAGE_MAX_BYTES = IMAGE_DELIVERY_MAX_BYTES
+
+export function isPreviewableImagePath(filePath) {
+  const raw = String(filePath || '').trim()
+  if (!raw || /[\r\n]/.test(raw)) return false
+  if (/^(?:https?:|data:|blob:)/i.test(raw)) return false
+  return READ_IMAGE_EXT_RE.test(raw)
+}
+
+export function readImagePathForUpload(msg) {
+  if (!msg || !READ_IMAGE_TOOL_RE.test(String(msg.tool || '').trim())) return null
+  if (Array.isArray(msg.inlineAttachments) && msg.inlineAttachments.length > 0) return null
+  // Upload once on settled successful reads; never on in-flight starts or failed/cancelled reads.
+  const status = typeof msg.status === 'string' ? msg.status.trim().toLowerCase() : ''
+  if (status === 'started' || status === 'error' || status === 'cancelled' || status === 'failed') return null
+  if (msg.result?.error) return null
+  const input = msg.input && typeof msg.input === 'object' ? msg.input : null
+  const candidates = [
+    input?.file_path,
+    input?.path,
+    input?.Path,
+    input?.AbsolutePath,
+    input?.image_path,
+    msg.arg,
+  ]
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue
+    const trimmed = candidate.trim()
+    if (isPreviewableImagePath(trimmed)) return trimmed
+  }
+  return null
+}
+
+function encodePathForMarkdownHref(filePath) {
+  return String(filePath)
+    .split('/')
+    .map((segment, index) => {
+      if (index === 0 && (segment === '' || segment === '~')) return segment
+      return encodeURIComponent(segment)
+        .replace(/\(/g, '%28')
+        .replace(/\)/g, '%29')
+    })
+    .join('/')
+}
 
 export async function resolveActivityFileLinks(msg, rechat) {
-  if (msg.tool !== '_text' || !hasExplicitLocalFileLink(msg.arg)) return msg
-  const resolved = await rechat({ agent_id: msg.agent_id, text: msg.arg })
-  return { ...msg, arg: resolved.resolvedMessage, inlineAttachments: resolved.inlineAttachments }
+  if (msg?.tool === '_text' && hasExplicitLocalFileLink(msg.arg)) {
+    const resolved = await rechat({ agent_id: msg.agent_id, text: msg.arg })
+    return { ...msg, arg: resolved.resolvedMessage, inlineAttachments: resolved.inlineAttachments }
+  }
+  const imagePath = readImagePathForUpload(msg)
+  if (!imagePath) return msg
+  try {
+    const resolved = await rechat({
+      agent_id: msg.agent_id,
+      text: `![image](${encodePathForMarkdownHref(imagePath)})`,
+      maxBytes: READ_IMAGE_MAX_BYTES,
+    })
+    const validImages = (resolved?.inlineAttachments || []).filter(att =>
+      att
+      && !att.broken
+      && typeof att.url === 'string'
+      && att.url.trim().length > 0
+      && (isImageAttachment(att) || isPreviewableImagePath(att.name || att.path)),
+    )
+    if (!validImages.length) return msg
+    return { ...msg, inlineAttachments: validImages.slice(0, 1) }
+  } catch {
+    // Missing, unreadable, oversized, or cwd-unavailable image reads fall back
+    // silently to the normal text Read row.
+    return msg
+  }
 }
 
 // The task a delegation created, as its result names it: "… delegated

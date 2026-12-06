@@ -230,11 +230,32 @@ export function missingLocalReferencesRefusal(missing, agentCwd) {
 
 // Upload all attachments to the server. Mutates att.url / att.broken in place.
 // If upload fails, marks att.broken = true so the renderer shows a broken-chip style.
-export async function uploadAttachments(inlineAttachments, serverBaseUrl) {
+export async function uploadAttachments(inlineAttachments, serverBaseUrl, options = {}) {
+  const maxBytes = Number.isFinite(Number(options?.maxBytes)) && Number(options.maxBytes) > 0
+    ? Number(options.maxBytes)
+    : null
   for (const att of inlineAttachments) {
     if (att.path && fs.existsSync(att.path)) {
       try {
         assertChatAttachmentPathAllowed(att.path)
+        const stat = fs.statSync(att.path)
+        if (!stat.isFile()) {
+          att.broken = true
+          att.error = `not a regular file: ${att.path}`
+          continue
+        }
+        if (stat.size === 0) {
+          att.broken = true
+          att.error = `empty file: ${att.path}`
+          continue
+        }
+        if (maxBytes != null && stat.size > maxBytes) {
+          att.broken = true
+          att.oversized = true
+          att.size = stat.size
+          att.error = `file exceeds max size (${stat.size} > ${maxBytes})`
+          continue
+        }
         // A shared markdown file goes up REWRITTEN, not byte-for-byte: its local
         // image/link refs are replaced with uploaded URLs, and those images are
         // uploaded too.
@@ -300,7 +321,7 @@ export async function uploadAttachments(inlineAttachments, serverBaseUrl) {
 // brokenPaths lists files that were referenced but don't exist or failed upload.
 export async function processMessageText(message, agentCwd, serverBaseUrl, options = {}) {
   const { resolvedMessage, inlineAttachments } = detectAttachments(message, agentCwd, serverBaseUrl, options)
-  await uploadAttachments(inlineAttachments, serverBaseUrl)
+  await uploadAttachments(inlineAttachments, serverBaseUrl, options)
   const brokenPaths = inlineAttachments.filter(a => a.broken).map(a => a.path)
   return { resolvedMessage, inlineAttachments, brokenPaths }
 }
