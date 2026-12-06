@@ -16,7 +16,11 @@ export interface PaperLeanReturnTarget {
 const STORAGE_PREFIX = 'tlda-paper-lean-visible:'
 const memoryVisible = new Map<string, boolean>()
 const listeners = new Set<() => void>()
-const editorColumn = new WeakMap<Editor, { project: string; sections: readonly SvgPage[] }>()
+interface PaperLeanPlacement {
+  minimumX: () => number
+  moveBy: (dx: number, dy: number) => boolean
+}
+const editorColumn = new WeakMap<Editor, { project: string; sections: readonly SvgPage[]; placement?: PaperLeanPlacement }>()
 const emptySections: readonly SvgPage[] = []
 const projectEditor = new Map<string, Editor>()
 const activeCounts = new Map<string, number>()
@@ -62,8 +66,8 @@ export function subscribePaperLeanVisibility(fn: () => void): () => void {
 }
 
 /** Record that `editor` currently displays a Paper ⇄ Lean column for `project`. */
-export function registerPaperLeanEditor(editor: Editor, project: string, sections: readonly SvgPage[] = emptySections): () => void {
-  const column = { project, sections }
+export function registerPaperLeanEditor(editor: Editor, project: string, sections: readonly SvgPage[] = emptySections, placement?: PaperLeanPlacement): () => void {
+  const column = { project, sections, placement }
   editorColumn.set(editor, column)
   projectEditor.set(project, editor)
   activeCounts.set(project, (activeCounts.get(project) ?? 0) + 1)
@@ -87,6 +91,10 @@ export function registerPaperLeanEditor(editor: Editor, project: string, section
 
 export function getPaperLeanSections(editor: Editor): readonly SvgPage[] {
   return editorColumn.get(editor)?.sections ?? emptySections
+}
+
+export function getPaperLeanPlacement(editor: Editor): PaperLeanPlacement | undefined {
+  return editorColumn.get(editor)?.placement
 }
 
 export function hasActivePaperLean(project: string): boolean {

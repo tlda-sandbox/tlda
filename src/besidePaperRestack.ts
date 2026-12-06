@@ -1,7 +1,7 @@
 import { createShapeId, type Editor, type TLShape, type TLShapeId } from 'tldraw'
 import type { SvgPage } from './loaders/types'
 import { BESIDE_PAPER_ROLE, besidePaperX, paperPageTop, stackBesidePaper } from './loaders/besidePaper'
-import { ColumnHandle } from './hooks/columnHandle'
+import { ColumnHandle, COLUMN_HANDLE_HEIGHT } from './hooks/columnHandle'
 import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from './wm/page-column-surface'
 import { requestManagedSurface } from './wm/managed-surfaces'
 import { getDeviceId, getHumanId, isDeviceReady, whenDeviceReady } from './fleet/fleet-data.mjs'
@@ -55,12 +55,15 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
   const tops = sections.map(part => paperPageTop(paper, part.paperPage))
   const start = paper[0].bounds.y
   const offset = readOffset(project)
-  const currentX = () => besidePaperX(paper, { compareColumnRight: compareColumnRightEdge(editor) }) + offset.dx
+  const readingOffset = { dx: 0, dy: 0 }
+  const minimumX = () => besidePaperX(paper, { compareColumnRight: compareColumnRightEdge(editor) })
+  const currentX = () => minimumX() + offset.dx + readingOffset.dx
+  const currentY = () => start + offset.dy + readingOffset.dy
+  const hasReadingOffset = () => readingOffset.dx !== 0 || readingOffset.dy !== 0
 
   let handle: ColumnHandle | null = null
   let disposed = false
   const handleId = createShapeId(`paper-lean-handle-${project}`)
-  const unregisterEditor = registerPaperLeanEditor(editor, project, sections)
 
   // Local-only visibility & drag-rail hover styling: never mutates shared Yjs shapes.
   const styleEl = typeof window !== 'undefined' && window.document?.head
@@ -85,25 +88,46 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
   const unsubVisibility = subscribePaperLeanVisibility(applyLocalVisibility)
   applyLocalVisibility()
 
-  const syncHandleX = (x: number) => {
+  const syncHandle = (x: number) => {
     if (!handle) return
     const shape = editor.getShape(handle.id)
     const targetX = x - 10
-    if (shape && Math.abs(shape.x - targetX) > 0.5) {
-      handle.moveTo(targetX, shape.y)
+    const targetY = currentY() - COLUMN_HANDLE_HEIGHT / 2
+    if (shape && (Math.abs(shape.x - targetX) > 0.5 || Math.abs(shape.y - targetY) > 0.5)) {
+      handle.moveTo(targetX, targetY)
     }
   }
 
-  const restack = () => {
+  const restack = (local = hasReadingOffset()) => {
     if (disposed) return
     const shapes = ids.map(id => editor.getShape(id))
     if (shapes.some(shape => !shape)) return
-    const ys = stackBesidePaper(tops.map(top => top === null ? null : top + offset.dy), shapes.map(shape => (shape!.props as { h: number }).h), start + offset.dy)
+    const dy = offset.dy + readingOffset.dy
+    const ys = stackBesidePaper(tops.map(top => top === null ? null : top + dy), shapes.map(shape => (shape!.props as { h: number }).h), currentY())
     const x = currentX()
     const moves = shapes.flatMap((shape, i) => shape!.y === ys[i] && shape!.x === x ? [] : [{ id: shape!.id, type: shape!.type, x, y: ys[i] }])
-    if (moves.length) editor.run(() => editor.updateShapes(moves), { history: 'ignore', ignoreShapeLock: true })
-    syncHandleX(x)
+    const apply = () => {
+      if (moves.length) editor.run(() => editor.updateShapes(moves), { history: 'ignore', ignoreShapeLock: true })
+      syncHandle(x)
+    }
+    // A paper citation adjusts this reader's view. Sync only sends user
+    // changes, so applying these positions as remote keeps them in this tab.
+    if (local) editor.store.mergeRemoteChanges(apply)
+    else apply()
   }
+
+  const unregisterEditor = registerPaperLeanEditor(editor, project, sections, {
+    minimumX,
+    moveBy(dx, dy) {
+      if (disposed || editor.getIsReadonly() || ids.some(id => !editor.getShape(id))) return false
+      if (dx || dy) {
+        readingOffset.dx += dx
+        readingOffset.dy += dy
+        restack(true)
+      }
+      return true
+    },
+  })
 
   let scheduled = false
   const scheduleRestack = () => {
@@ -115,7 +139,8 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
   const stops = [
     editor.store.sideEffects.registerAfterChangeHandler('shape', (before, after) => {
       if (ids.includes(after.id)) {
-        if ((before.props as { h?: number }).h !== (after.props as { h?: number }).h) restack()
+        if ((before.props as { h?: number }).h !== (after.props as { h?: number }).h ||
+          (hasReadingOffset() && (before.x !== after.x || before.y !== after.y))) scheduleRestack()
         return
       }
       if (isCompareColumnShape(after) && (before.x !== after.x || (before.props as { w?: number }).w !== (after.props as { w?: number }).w)) {
@@ -149,7 +174,7 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
     })
     const existing = editor.getShape(handle.id)
     if (existing) editor.deleteShapes([existing.id])
-    handle.create(currentX() - 10, start + offset.dy)
+    handle.create(currentX() - 10, currentY())
   }
   if (isDeviceReady()) createHandle()
   else void whenDeviceReady().then(createHandle)

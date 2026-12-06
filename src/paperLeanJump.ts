@@ -2,7 +2,7 @@ import type { Editor, TLShapeId } from 'tldraw'
 import { paperLeanAnchor } from '../shared/paper-lean-anchor.mjs'
 import { describeHtmlIframeLayout, htmlIframeElements, whenHtmlIframeLoaded } from './htmlIframeRegistry'
 import { ANCHOR_RESOLVE_TIMEOUT_MS } from './html-page-navigation-helpers'
-import { getPaperLeanSections, revealPaperLeanForEditor } from './paperLeanVisibility'
+import { getPaperLeanPlacement, getPaperLeanSections, revealPaperLeanForEditor } from './paperLeanVisibility'
 import type { SvgPage } from './loaders/types'
 import type { LeanCheck, ReadingEntry } from './leanReading'
 
@@ -119,6 +119,19 @@ function offsetTopInDoc(el: HTMLElement): number {
   return y
 }
 
+function declarationExtent(element: HTMLElement) {
+  const heading = element.closest<HTMLElement>('h3') ?? element
+  const top = offsetTopInDoc(heading)
+  let end = heading
+  // The first code block is the statement shown up front. Later blocks can
+  // include proof material or elaborated types.
+  for (let sibling = heading.nextElementSibling as HTMLElement | null; sibling; sibling = sibling.nextElementSibling as HTMLElement | null) {
+    if (sibling.matches('h1,h2,h3,h4,details')) break
+    if (sibling.matches('pre')) { end = sibling; break }
+  }
+  return { top, height: Math.max(60, offsetTopInDoc(end) + (end.offsetHeight || 0) - top) }
+}
+
 function findEntry(section: SvgPage, target: string, label: string): HTMLElement | undefined {
   const doc = htmlIframeElements.get(section.shapeId)?.contentDocument
   if (!doc) return undefined
@@ -162,6 +175,23 @@ export async function jumpToPaperLeanEntry(
   }
   revealPaperLeanForEditor(editor)
 
+  const paperBounds = paperShapeId ? editor.getShapePageBounds(paperShapeId) : null
+  const paperY = paperBounds ? paperBounds.y + (paperOffsetY ?? 0) : null
+  const placement = paperBounds && getPaperLeanPlacement(editor)
+  const keepPaperInPlace = (x: number, width: number, y: number, height: number) => {
+    if (!placement || !paperBounds || paperY === null) return false
+    const vp = editor.getViewportPageBounds()
+    const left = Math.max(vp.minX, placement.minimumX())
+    const right = vp.maxX - width
+    const columnFits = x >= vp.minX && x <= right && (x >= left || x + width <= paperBounds.x)
+    if ((!columnFits && left > right) || paperY < vp.minY || paperY >= vp.maxY) return false
+
+    const lastTop = vp.maxY - Math.min(height, vp.h)
+    const leanX = columnFits ? x : Math.max(left, Math.min(right, x))
+    const leanY = y >= vp.minY && y <= lastTop ? y : Math.max(vp.minY, Math.min(lastTop, paperY))
+    return placement.moveBy(leanX - x, leanY - y)
+  }
+
   let element = findEntry(section, target, label)
   if (!element) {
     const waiting = whenHtmlIframeLoaded(section.shapeId, '')
@@ -173,7 +203,8 @@ export async function jumpToPaperLeanEntry(
       const viewport = editor.getViewportPageBounds()
       const x = initialBounds.x + Math.min(260, initialBounds.w) / 2
       const y = initialBounds.y + Math.min(120, initialBounds.h) / 2
-      if (x < viewport.minX || x > viewport.maxX || y < viewport.minY || y > viewport.maxY) {
+      if ((x < viewport.minX || x > viewport.maxX || y < viewport.minY || y > viewport.maxY) &&
+        !keepPaperInPlace(initialBounds.x, initialBounds.w, initialBounds.y, Math.min(120, initialBounds.h))) {
         editor.centerOnPoint({ x, y }, { animation: { duration: 220 } })
       }
       const loaded = await waiting.loaded
@@ -201,8 +232,12 @@ export async function jumpToPaperLeanEntry(
   const leanX = bounds.x
   const leanW = bounds.w
   const leanY = bounds.y + offsetTopInDoc(element)
+  const extent = declarationExtent(element)
+  if (keepPaperInPlace(leanX, leanW, bounds.y + extent.top, extent.height)) {
+    pulseHeadingElement(element)
+    return true
+  }
 
-  const paperBounds = paperShapeId ? editor.getShapePageBounds(paperShapeId) : null
   const vp = editor.getViewportPageBounds()
   const leanReadWidth = Math.min(260, leanW, vp.w)
   const leanVisible = vp

@@ -143,6 +143,62 @@ test('attachPaperLeanSourceClick opens clicked file:line links and jumps on Uses
   assert.equal(listeners.size, 0)
 })
 
+test('wide paper citations bring the declaration into view without moving the paper camera', async () => {
+  const section = {
+    shapeId: 'shape:wide-lean',
+    paperPage: { target: 'main', page: 9 },
+    paperLeanEntries: [{ target: 'main', label: 'setting:one' }],
+  } as SvgPage
+  const paperBounds = { x: 0, y: 1000, w: 800, h: 1000 }
+  const leanBounds = { x: 1600, y: 3200, w: 800, h: 1200 }
+  const editor = {
+    getShapePageBounds: (id: string) => id === section.shapeId ? leanBounds : paperBounds,
+    getViewportPageBounds: () => ({ minX: 0, maxX: 2000, w: 2000, minY: 1000, maxY: 1700, h: 700 }),
+    centerOnPoint: () => assert.fail('the paper camera moved despite having room for the Lean column'),
+  } as any
+  const shifts: Array<{ dx: number; dy: number }> = []
+  const unregister = registerPaperLeanEditor(editor, 'wide', [section], {
+    minimumX: () => 848,
+    moveBy(dx, dy) {
+      if (dx || dy) shifts.push({ dx, dy })
+      leanBounds.x += dx
+      leanBounds.y += dy
+      return true
+    },
+  })
+  const heading = {
+    offsetTop: 380,
+    style: { backgroundColor: '', transition: '', borderRadius: '' },
+    nextElementSibling: { offsetTop: 420, offsetHeight: 180, matches: (selector: string) => selector === 'pre' },
+  }
+  const anchor = {
+    id: 'lean-label-setting-one',
+    dataset: { leanLabel: 'setting:one', leanTarget: 'main' },
+    parentElement: heading,
+    closest: () => heading,
+  }
+  const originalWindow = globalThis.window
+  ;(globalThis as any).window = { setTimeout: () => 0 }
+  try {
+    const citation = { target: 'main', label: 'setting:one', paperShapeId: 'shape:paper' as any, paperOffsetY: 200 }
+    const jumping = jumpToPaperLeanEntry(editor, citation)
+    assert.deepEqual(shifts, [{ dx: -400, dy: -2000 }], 'the unloaded page is brought into the visible side column')
+    noteHtmlIframeLoaded(section.shapeId, {
+      src: '/docs/wide/main-paper-lean/main-p9.html',
+      contentDocument: { querySelectorAll: () => [anchor] },
+    } as unknown as HTMLIFrameElement)
+    assert.equal(await jumping, true)
+    assert.deepEqual(shifts.at(-1), { dx: 0, dy: -380 }, 'clipped declaration is aligned to the paper passage')
+    assert.equal(leanBounds.y + heading.offsetTop, 1200)
+    assert.equal(await jumpToPaperLeanEntry(editor, citation), true)
+    assert.equal(shifts.length, 2, 'a readable declaration is highlighted in place')
+  } finally {
+    htmlIframeElements.delete(section.shapeId)
+    unregister()
+    ;(globalThis as any).window = originalWindow
+  }
+})
+
 test('Paper ⇄ Lean local visibility toggles per project and returns back after Uses jump', () => {
   const project = 'idio-vis-test'
   const restoredCameras: Array<{ x: number; y: number; z: number }> = []
