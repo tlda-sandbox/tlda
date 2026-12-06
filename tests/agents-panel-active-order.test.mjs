@@ -27,19 +27,25 @@ function panelOrder() {
   const end = source.indexOf('\n  }, [directoryContext, view', start)
   assert.ok(start > 0 && end > start, 'the panel computes its sorted rows in one memo')
   const params = ['directoryContext', 'view', 'orderKeys', 'tasks', 'getTasksForAgent',
-    'sortableRef', 'bandStateRef', 'formatFleetAgentRelativeTime', 'sortableAgent', 'orderFleetAgentDirectory', 'fleetAgentCategory']
+    'sortableRef', 'bandStateRef', 'previousRenderedOrder', 'formatFleetAgentRelativeTime', 'sortableAgent', 'orderFleetAgentDirectory', 'fleetAgentCategory']
   // Type-stripped as a whole function, since a bare body's return is not a program.
   const fn = stripTypeScriptTypes(`function sortedAgents(${params.join(', ')}) {${source.slice(source.indexOf('{', start) + 1, end)}\n}`)
   const compute = new Function(`${fn}\nreturn sortedAgents`)()
   // The refs persist across recomputes, as the component's do.
   const sortableRef = { current: new WeakMap() }
   const bandStateRef = { current: new Map() }
+  const previousRenderedOrder = { current: null }
   const orderKeys = { names: new Map(), models: new Map(), modelCatalog: new Map(), projects: new Map() }
-  return agents => compute({ agents }, { sort: 'active', asc: false }, orderKeys, [], () => [],
-    sortableRef, bandStateRef, formatFleetAgentRelativeTime, sortableAgent, orderFleetAgentDirectory, fleetAgentCategory).map(a => a.id)
+  return (agents, asc = false) => {
+    const view = { sort: 'active', asc }
+    const ids = compute({ agents }, view, orderKeys, [], () => [], sortableRef, bandStateRef,
+      previousRenderedOrder, formatFleetAgentRelativeTime, sortableAgent, orderFleetAgentDirectory, fleetAgentCategory).map(a => a.id)
+    previousRenderedOrder.current = { ...view, ranks: new Map(ids.map((id, index) => [id, index])) }
+    return ids
+  }
 }
 
-test('rows sort by the activity their recency label shows, and a background-only update moves none', () => {
+test('heartbeat, tool, and unrelated updates preserve the rendered order within a visible bin', () => {
   const realNow = Date.now
   const T = Date.parse('2026-11-29T12:00:00Z')
   let clock = T
@@ -47,24 +53,35 @@ test('rows sort by the activity their recency label shows, and a background-only
   try {
     const order = panelOrder()
     const iso = ms => new Date(ms).toISOString()
-    const c = { id: 'fleet:c', friendly_name: 'c', last_active: iso(T - 10_000) }
-    const dOld = { id: 'fleet:d', friendly_name: 'd', last_active: iso(T - 600_000) }
-    assert.deepEqual(order([c, dOld]), ['fleet:c', 'fleet:d'])
+    const c = { id: 'fleet:c', friendly_name: 'c', last_active: iso(T - 20_000) }
+    const d = { id: 'fleet:d', friendly_name: 'd', last_active: iso(T - 30_000) }
+    assert.deepEqual(order([d, c]), ['fleet:c', 'fleet:d'])
 
-    // D's real activity arrives: 30 s ago, older than C's. Both labels read "now",
-    // and the row with the later activity is above.
-    const d = { ...dOld, last_active: iso(T - 30_000) }
-    const afterActivity = order([c, d])
+    const afterHeartbeat = { ...d, last_active: iso(T - 10_000) }
+    assert.deepEqual(order([c, afterHeartbeat]), ['fleet:c', 'fleet:d'])
+    const afterTool = { ...afterHeartbeat, last_active: iso(T - 5_000) }
+    assert.deepEqual(order([afterTool, c]), ['fleet:c', 'fleet:d'])
 
-    // 55 s later an update arrives that changes neither agent (a third agent's
-    // context, say): the agents array is new, C and D are not.
-    clock = T + 55_000
     const other = { id: 'fleet:e', friendly_name: 'e', last_active: iso(T - 3_600_000 * 5) }
-    assert.deepEqual(order([c, d, other]).filter(id => id !== 'fleet:e'), afterActivity, 'a background-only update moves no row')
-    assert.deepEqual(afterActivity, ['fleet:c', 'fleet:d'], 'the label\'s timestamp decides, not when the row was recomputed')
+    assert.deepEqual(order([other, afterTool, c]), ['fleet:c', 'fleet:d', 'fleet:e'])
+    clock = T + 70_000
+    assert.deepEqual(order([other, c, afterTool]), ['fleet:c', 'fleet:d', 'fleet:e'], 'both now rows entered 1m together')
+    assert.deepEqual(order([c, afterTool], true), ['fleet:c', 'fleet:d'])
+    assert.deepEqual(order([c, afterTool], false), ['fleet:d', 'fleet:c'], 'an explicit sort starts with raw timestamp order')
+    assert.deepEqual(order([{ ...c, last_active: iso(clock) }, afterTool]), ['fleet:c', 'fleet:d'], 'a changed visible bin can move a row')
   } finally {
     Date.now = realNow
   }
+})
+
+test('a child in the same visible bin cannot move its family past another row', () => {
+  const order = panelOrder()
+  const now = Date.now()
+  const parent = { id: 'fleet:p', last_active: new Date(now - 20_000).toISOString() }
+  const other = { id: 'fleet:o', last_active: new Date(now - 10_000).toISOString() }
+  const child = { id: 'fleet:c', parent_agent_id: parent.id, last_active: new Date(now - 30_000).toISOString() }
+  assert.deepEqual(order([parent, other, child]), ['fleet:o', 'fleet:p', 'fleet:c'])
+  assert.deepEqual(order([parent, other, { ...child, last_active: new Date(now).toISOString() }]), ['fleet:o', 'fleet:p', 'fleet:c'])
 })
 
 test('equal activity times fall to the id, so the order is total', () => {

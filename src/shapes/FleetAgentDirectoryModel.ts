@@ -14,7 +14,7 @@ import { pretty_name_plain_text } from '../../shared/pretty_name.mjs'
 import { machineOfDaemonKey } from '../../shared/agent-move-target.mjs'
 // @ts-ignore - vanilla JS module
 import { resolveModelAlias } from '../../shared/model-alias-history.mjs'
-import { agentPanelColumnOrder, type AgentPanelSortKeys, type AgentPanelView } from './fleet-agent-panel-order.ts'
+import { agentPanelColumnOrder, compareFleetAgentActivityBins, fleetAgentActivityBin, type AgentPanelActivitySort, type AgentPanelSortKeys, type AgentPanelView } from './fleet-agent-panel-order.ts'
 
 const NICK_COLORS = ['#7a9ec8', '#9370db', '#c8956a', '#6aafb0', '#b87a95', '#c8b060']
 const nickMap = new Map<string, string>()
@@ -210,13 +210,13 @@ export function formatFleetAgentHoverOptions(meta: any): string {
   return hasRecordedFleetAgentSpawnOptions(meta) ? 'none' : 'not recorded'
 }
 
-export function formatFleetAgentRelativeTime(ts: number | undefined): string {
-  if (!ts) return ''
-  const delta = Date.now() - ts
-  if (delta < 60_000) return 'now'
-  if (delta < 3600_000) return `${Math.floor(delta / 60_000)}m`
-  if (delta < 86400_000) return `${Math.floor(delta / 3600_000)}h`
-  return `${Math.floor(delta / 86400_000)}d`
+export function formatFleetAgentRelativeTime(ts: number | undefined, now = Date.now()): string {
+  const bin = fleetAgentActivityBin(ts, now)
+  if (bin === null) return ''
+  if (bin === 0) return 'now'
+  if (bin < 60) return `${bin}m`
+  if (bin < 1440) return `${bin / 60}h`
+  return `${bin / 1440}d`
 }
 
 export function formatFleetAgentUserActivityHealth(health: any): string {
@@ -567,9 +567,10 @@ export function orderFleetAgentDirectory<T extends { id: string }>(
   agents: T[],
   view: Pick<AgentPanelView, 'sort' | 'asc'>,
   keys: AgentPanelSortKeys,
-  options: FleetAgentParentOptions = {},
+  options: FleetAgentParentOptions & { activity?: AgentPanelActivitySort } = {},
 ): T[] {
-  const sorted = [...agents].sort((a, b) => agentPanelColumnOrder(a, b, view, keys))
+  const activity = options.activity ?? { now: Date.now() }
+  const sorted = [...agents].sort((a, b) => agentPanelColumnOrder(a, b, view, keys, activity))
   // Active retains its family order; an explicit column sort must stay in
   // that column's order even when a child sorts before its parent.
   return view.sort === 'active' ? orderFleetAgentsByParent(sorted, options) : sorted
@@ -852,7 +853,7 @@ export function projectFleetAgentDirectoryFolding(
 
 /**
  * Which member placed each family under the Active sort: for each root whose
- * most-extreme-timestamp descendant beats the root's own timestamp in the
+ * best-ranked descendant beats the root's own displayed activity bin in the
  * current sort direction (`!asc` = newest first, `asc` = oldest first), that
  * descendant. Works on either pre-grouping or post-grouping (`shownAgents`,
  * root-first) arrays, so a parent placed by a subagent always shows that
@@ -862,6 +863,7 @@ export function familyPlacementLeads(
   ordered: readonly any[],
   parentByChildId: ReadonlyMap<string, string>,
   asc = false,
+  now = Date.now(),
 ): Map<string, any> {
   const rootOf = (id: string): string => {
     const seen = new Set<string>([id])
@@ -872,28 +874,27 @@ export function familyPlacementLeads(
     }
     return cur
   }
-  const byRoot = new Map<string, { rootAgent: any | null; best: any; bestTs: number }>()
+  const direction = asc ? 1 : -1
+  const byRoot = new Map<string, { rootAgent: any | null; best: any; bestBin: number | null }>()
   for (const agent of ordered) {
     const root = rootOf(agent.id)
-    const ts = agentTimestamp(agent)
+    const bin = fleetAgentActivityBin(agentTimestamp(agent), now)
     const entry = byRoot.get(root)
     if (!entry) {
-      byRoot.set(root, { rootAgent: agent.id === root ? agent : null, best: agent, bestTs: ts })
+      byRoot.set(root, { rootAgent: agent.id === root ? agent : null, best: agent, bestBin: bin })
       continue
     }
     if (agent.id === root) entry.rootAgent = agent
-    const beats = asc ? ts < entry.bestTs : ts > entry.bestTs
-    if (beats) {
+    if (compareFleetAgentActivityBins(bin, entry.bestBin, direction) < 0) {
       entry.best = agent
-      entry.bestTs = ts
+      entry.bestBin = bin
     }
   }
   const leads = new Map<string, any>()
   for (const [root, entry] of byRoot) {
     if (entry.best.id === root) continue
-    const rootTs = entry.rootAgent ? agentTimestamp(entry.rootAgent) : (asc ? Infinity : -Infinity)
-    const strictlyBeatsRoot = asc ? entry.bestTs < rootTs : entry.bestTs > rootTs
-    if (strictlyBeatsRoot) leads.set(root, entry.best)
+    const rootBin = entry.rootAgent ? fleetAgentActivityBin(agentTimestamp(entry.rootAgent), now) : null
+    if (compareFleetAgentActivityBins(entry.bestBin, rootBin, direction) < 0) leads.set(root, entry.best)
   }
   return leads
 }

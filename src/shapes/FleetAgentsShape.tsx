@@ -1119,17 +1119,28 @@ function FleetAgentsInner({ shape }: { shape: any }) {
 
   // Each agent's sortable copy, kept while its row object and bucket are the same.
   const sortableRef = useRef<WeakMap<object, any>>(new WeakMap())
+  const previousRenderedOrder = useRef<{ sort: AgentPanelView['sort']; asc: boolean; ranks: Map<string, number> } | null>(null)
+
+  // Rows are memoized (FleetAgentListItem), so they no longer re-render on every
+  // agents update; their relative times ("now", "3m", "activity unavailable:45s")
+  // advance on this clock instead.
+  const [rowClock, setRowClock] = useState(() => Date.now())
+  useEffect(() => {
+    const id = window.setInterval(() => setRowClock(Date.now()), ROW_CLOCK_MS)
+    return () => window.clearInterval(id)
+  }, [])
 
   const sortedAgents = useMemo(() => {
+    const now = Date.now()
+    const previous = previousRenderedOrder.current
+    const prevOrder = previous?.sort === view.sort && previous.asc === view.asc ? previous.ranks : undefined
     const list: any[] = []
     for (const a of directoryContext.agents) {
       // The same time the Active column shows (toFleetAgentDirectoryRow).
       const raw = a.last_active || a.last_seen || a.registered_at
       const parsed = raw ? new Date(raw).getTime() : 0
       const ts = Number.isFinite(parsed) ? parsed : 0
-      // The displayed time bucket: it decides when the row's copy is renewed,
-      // not where the row sorts (agentPanelActivityOrder reads `ts`).
-      const band = formatFleetAgentRelativeTime(ts)
+      const band = formatFleetAgentRelativeTime(ts, now)
       list.push(sortableAgent(sortableRef.current, a, ts, band, ts))
     }
     const taskOf = (agent: any) => {
@@ -1143,8 +1154,8 @@ function FleetAgentsInner({ shape }: { shape: any }) {
       modelCatalog: agent => orderKeys.modelCatalog.get(agent.id) || null,
       task: taskOf,
       project: agent => orderKeys.projects.get(agent.id) || '',
-    }, { tasks })
-  }, [directoryContext, view, orderKeys, tasks, getTasksForAgent])
+    }, { tasks, activity: { now, prevOrder } })
+  }, [directoryContext, view, orderKeys, tasks, getTasksForAgent, rowClock])
 
   const [childFoldOverrides, setChildFoldOverrides] = useState<Record<string, boolean>>({})
   // While the panel is hovered or a name is held, rows keep their places and
@@ -1152,6 +1163,9 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   // rows a filter edit adds take their sorted slot. Passive order resumes when
   // the interaction ends.
   const shownAgents = useHeldOrder(sortedAgents, panelHovered || grabbing, `${view.sort}:${view.asc}`, agentId)
+  useLayoutEffect(() => {
+    previousRenderedOrder.current = { sort: view.sort, asc: view.asc, ranks: new Map(shownAgents.map((agent, index) => [agent.id, index])) }
+  }, [shownAgents, view.sort, view.asc])
   const childFolding = useMemo(
     () => projectFleetAgentDirectoryFolding(shownAgents, childFoldOverrides, { tasks }),
     [shownAgents, childFoldOverrides, tasks],
@@ -1162,15 +1176,6 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     () => view.sort === 'active' ? familyPlacementLeads(shownAgents, childFolding.parentByChildId, view.asc) : new Map<string, any>(),
     [view.sort, view.asc, shownAgents, childFolding.parentByChildId],
   )
-
-  // Rows are memoized (FleetAgentListItem), so they no longer re-render on every
-  // agents update; their relative times ("now", "3m", "activity unavailable:45s")
-  // advance on this clock instead.
-  const [rowClock, setRowClock] = useState(() => Date.now())
-  useEffect(() => {
-    const id = window.setInterval(() => setRowClock(Date.now()), ROW_CLOCK_MS)
-    return () => window.clearInterval(id)
-  }, [])
 
   // One stable handler for every row's expand/fold control; each row passes its
   // own state.

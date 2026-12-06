@@ -13,6 +13,8 @@ type ListItemProps = {
   childrenFolded: boolean
   knownProjects: readonly string[]
   clock: number
+  placedByTs?: number
+  placedByName?: string
   onCycle: unknown
   startDrag: unknown
 }
@@ -21,6 +23,7 @@ export function sameListItemProps(a: ListItemProps, b: ListItemProps) {
   return a.agent === b.agent && a.capability === b.capability && a.spawnModels === b.spawnModels
     && a.expanded === b.expanded && a.isChild === b.isChild && a.childCount === b.childCount && a.childrenFolded === b.childrenFolded
     && a.knownProjects === b.knownProjects && a.clock === b.clock && a.onCycle === b.onCycle && a.startDrag === b.startDrag
+    && a.placedByTs === b.placedByTs && a.placedByName === b.placedByName
     && a.tasks.length === b.tasks.length && a.tasks.every((task, i) => task === b.tasks[i])
 }
 

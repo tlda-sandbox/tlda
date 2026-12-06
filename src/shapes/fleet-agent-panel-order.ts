@@ -42,15 +42,33 @@ export function agentPanelSortDescription(view: Pick<AgentPanelView, 'sort' | 'a
 
 type ActivityOrderAgent = { id: string; _ts: number }
 
-/**
- * The Active column's order: the timestamp its recency label shows, and only
- * that. It used to key on when an agent entered its displayed bucket, stamped
- * with the client clock whenever the list was recomputed, so an update to some
- * other agent could re-bucket two rows and swap them. Ties fall to the id
- * (agentPanelColumnOrder), so the order is total and nothing else moves a row.
- */
-export function agentPanelActivityOrder(a: ActivityOrderAgent, b: ActivityOrderAgent, direction = -1): number {
-  return direction * (a._ts - b._ts)
+export function fleetAgentActivityBin(ts: number | undefined, now = Date.now()): number | null {
+  if (!ts || !Number.isFinite(ts)) return null
+  const delta = now - ts
+  if (delta < 60_000) return 0
+  if (delta < 3_600_000) return Math.floor(delta / 60_000)
+  if (delta < 86_400_000) return Math.floor(delta / 3_600_000) * 60
+  return Math.floor(delta / 86_400_000) * 1440
+}
+
+export function compareFleetAgentActivityBins(a: number | null, b: number | null, direction: number): number {
+  if (a === null || b === null) return emptyLast(a === null, b === null)
+  return direction * (b - a)
+}
+
+export type AgentPanelActivitySort = { now: number; prevOrder?: ReadonlyMap<string, number> }
+
+/** Rows in the same displayed bin retain their previous rendered order. */
+export function agentPanelActivityOrder(a: ActivityOrderAgent, b: ActivityOrderAgent, direction = -1, activity?: AgentPanelActivitySort): number {
+  const now = activity?.now ?? Date.now()
+  const aBin = fleetAgentActivityBin(a._ts, now)
+  const bBin = fleetAgentActivityBin(b._ts, now)
+  const byBin = compareFleetAgentActivityBins(aBin, bBin, direction)
+  if (byBin) return byBin
+  const aPrevious = activity?.prevOrder?.get(a.id) ?? Infinity
+  const bPrevious = activity?.prevOrder?.get(b.id) ?? Infinity
+  if (aPrevious !== bPrevious) return aPrevious - bPrevious
+  return (aBin === null ? 0 : direction * (a._ts - b._ts)) || a.id.localeCompare(b.id)
 }
 
 /** What each column shows for an agent, as its sort reads it. Empty means the cell is blank. */
@@ -71,7 +89,7 @@ const emptyLast = (aEmpty: boolean, bEmpty: boolean) => (aEmpty === bEmpty ? 0 :
  * direction, so reversing a column never puts a screen of blanks first. Ties
  * fall to the name, then the id, so the order is total.
  */
-export function agentPanelColumnOrder(a: any, b: any, view: Pick<AgentPanelView, 'sort' | 'asc'>, keys: AgentPanelSortKeys): number {
+export function agentPanelColumnOrder(a: any, b: any, view: Pick<AgentPanelView, 'sort' | 'asc'>, keys: AgentPanelSortKeys, activity?: AgentPanelActivitySort): number {
   const dir = view.asc ? 1 : -1
   const byName = () => keys.name(a).localeCompare(keys.name(b)) || String(a.id).localeCompare(String(b.id))
   const text = (get: (agent: any) => string) => {
@@ -96,7 +114,7 @@ export function agentPanelColumnOrder(a: any, b: any, view: Pick<AgentPanelView,
       // First click (descending) puts the most active task first: rank 0.
       return -dir * (x.rank - y.rank) || x.text.localeCompare(y.text) || byName()
     }
-    default: return agentPanelActivityOrder(a, b, dir) || String(a.id).localeCompare(String(b.id))
+    default: return agentPanelActivityOrder(a, b, dir, activity)
   }
 }
 
