@@ -9433,7 +9433,10 @@ async function main() {
         break
       case 'build-executor':
         if (!args[1]) console.log(COMMAND_HELP['build-executor'])
-        else if (args[1] === 'up') process.exitCode = await runBuildExecutorUp(getPositionals().slice(1), getServer())
+        else if (args[1] === 'up') {
+          const positionals = getPositionals().slice(1)
+          process.exitCode = await runBuildExecutorUp(positionals, positionals.length ? getServer() : undefined)
+        }
         else throw new Error(`Unknown tlda build-executor subcommand ${args[1]}. ${buildExecutorUpUsage}`)
         break
       case 'classroom': await cmdClassroom(); break

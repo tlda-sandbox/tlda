@@ -1,24 +1,72 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { isAbsolute, join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { loadServerConfig } from '../../shared/config.mjs'
+import { CONFIG_DIR, loadServerConfig } from '../../shared/config.mjs'
 import { readBuildInfo } from '../../server/lib/build-info.mjs'
 import { EXECUTOR_PROTOCOL_VERSION } from '../../server/lib/build-executor-protocol.mjs'
 
-export const buildExecutorUpUsage = 'tlda build-executor up <account@cluster-host> <cluster-main-checkout> <cluster-scratch> <rsync-port> <partition> <minutes>'
+export const buildExecutorUpUsage = 'tlda build-executor up'
+const roleUsage = 'tlda build-executor up <account@cluster-host> <cluster-main-checkout> <cluster-scratch> <rsync-port> <partition> <minutes>'
+const shellQuote = value => "'" + String(value).replaceAll("'", "'\\''") + "'"
+const sshHost = value => typeof value === 'string' && /^[A-Za-z0-9_][A-Za-z0-9_.@-]*$/.test(value)
+const absolutePath = value => typeof value === 'string' && isAbsolute(value) && !/[\0\r\n]/.test(value)
+
+function parseClusterArgs([host, remoteCheckout, scratch, rsyncPortArg, partition, minutes, extra]) {
+  const rsyncPort = Number(rsyncPortArg)
+  if (extra !== undefined || !sshHost(host) || !absolutePath(remoteCheckout) || !absolutePath(scratch)
+    || !/^\d+$/.test(rsyncPortArg) || rsyncPort < 1024 || rsyncPort > 65535
+    || typeof partition !== 'string' || !/^[A-Za-z0-9_.-]+$/.test(partition) || !/^[1-9]\d{0,3}$/.test(minutes)) {
+    throw new Error(roleUsage)
+  }
+  return { host, remoteCheckout, scratch, rsyncPort, partition, minutes }
+}
+
+export function configuredBuildExecutorCommand({ imac, cluster, identityFile } = {}) {
+  if (!sshHost(imac?.host)) throw new Error('imac.host must be an SSH host or alias')
+  for (const [label, path] of Object.entries({
+    identityFile,
+    'imac.checkout': imac.checkout,
+    'imac.configDir': imac.configDir,
+    'imac.node': imac.node,
+    'imac.sshBin': imac.sshBin,
+  })) {
+    if (!absolutePath(path)) throw new Error(`${label} must be an absolute path`)
+  }
+  if (typeof imac.serverUrl !== 'string' || !/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(imac.serverUrl)) {
+    throw new Error('imac.serverUrl must be a loopback HTTP origin with a port')
+  }
+  const clusterArgs = [cluster?.host, cluster?.checkout, cluster?.scratch, cluster?.rsyncPort, cluster?.partition, cluster?.minutes]
+  parseClusterArgs(clusterArgs)
+  const remote = [
+    `export PATH=${shellQuote(`${imac.sshBin}:${dirname(imac.node)}`)}:$PATH`,
+    `export TLDA_CONFIG_DIR=${shellQuote(imac.configDir)}`,
+    `exec ${[imac.node, join(imac.checkout, 'cli/tlda.mjs'), 'build-executor', 'up', ...clusterArgs, '--server', imac.serverUrl].map(shellQuote).join(' ')}`,
+  ].join('; ')
+  return ['sh', '-c', 'ssh-add -q "$1" && shift && exec ssh "$@"', 'tlda-build-executor', identityFile,
+    '-A', '-tt', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=8', '--', imac.host, remote]
+}
 
 export async function runBuildExecutorUp(args, serverUrl) {
-  const [host, remoteCheckout, scratch, rsyncPortArg, partition, minutes] = args
-  const rsyncPort = Number(rsyncPortArg)
-  if (args.length !== 6 || !/^[A-Za-z0-9_][A-Za-z0-9_.@-]*$/.test(host)
-    || !isAbsolute(remoteCheckout) || !isAbsolute(scratch) || /[\0\r\n]/.test(remoteCheckout + scratch)
-    || !/^\d+$/.test(rsyncPortArg) || rsyncPort < 1024 || rsyncPort > 65535
-    || !/^[A-Za-z0-9_.-]+$/.test(partition) || !/^[1-9]\d{0,3}$/.test(minutes)) {
-    throw new Error(buildExecutorUpUsage)
-  }
   if (!process.stdin.isTTY) throw new Error('the attended build executor requires an attended terminal')
+  if (args.length === 0) {
+    const file = join(CONFIG_DIR, 'build-executor.json')
+    let launchArgs
+    try {
+      launchArgs = configuredBuildExecutorCommand(JSON.parse(readFileSync(file, 'utf8')))
+    } catch (error) {
+      throw new Error(`Cannot load the attended build executor settings at ${file}: ${error.message}`)
+    }
+    // The private agent owns just this identity and exits with the attached SSH session.
+    const child = spawn('ssh-agent', launchArgs, { stdio: 'inherit' })
+    return await new Promise((resolve, reject) => {
+      child.once('error', reject)
+      child.once('close', (code, signal) => resolve(code ?? (signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 1)))
+    })
+  }
+  const { host, remoteCheckout, scratch, rsyncPort, partition, minutes } = parseClusterArgs(args)
 
   const root = fileURLToPath(new URL('../../', import.meta.url))
   const git = (...gitArgs) => execFileSync('git', ['-C', root, ...gitArgs], { encoding: 'utf8' }).trim()
@@ -99,7 +147,6 @@ for field in $allocation; do
 done
 exec node bin/build-executor.mjs
 `
-  const quote = value => "'" + String(value).replaceAll("'", "'\\''") + "'"
   const child = spawn('ssh', [
     '-n', '-tt', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes', '-o', 'ForwardAgent=no',
     '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2',
@@ -107,7 +154,7 @@ exec node bin/build-executor.mjs
     '-L', `127.0.0.1:${rsyncPort}:127.0.0.1:${rsyncPort}`,
     '-R', `127.0.0.1:${clusterGitPort}:127.0.0.1:${gatewayPort}`,
     '--', host, ['sh', '-c', remote, 'attended-build-executor', remoteCheckout, scratch,
-      revision, executorPort, rsyncPort, partition, minutes, task].map(quote).join(' '),
+      revision, executorPort, rsyncPort, partition, minutes, task].map(shellQuote).join(' '),
   ], { stdio: ['ignore', 'pipe', 'inherit'] })
 
   let allocation = null

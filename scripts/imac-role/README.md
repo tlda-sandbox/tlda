@@ -514,5 +514,33 @@ may also set the cluster's Node, Quarto and R paths. The worker uses the
 dedicated Git secret to fetch from the loopback Git listener. The listener
 accepts only authenticated upload-pack for project source repositories.
 
+On the mini, put the launcher settings in `build-executor.json` under
+`TLDA_CONFIG_DIR` (default `~/.config/tlda`). Set the absolute paths for each
+host. `identityFile` names the authorized cluster SSH key, which remains on
+the mini. `imac.sshBin` names the iMac directory containing its SSH command
+with the cluster host key pinned. The mini must already trust the iMac host.
+
+```json
+{
+  "identityFile": "/path/to/authorized-key",
+  "imac": {
+    "host": "serving-mac.example",
+    "checkout": "/path/to/installed-main",
+    "configDir": "/path/to/server-config",
+    "node": "/path/to/node",
+    "sshBin": "/path/to/ssh-bin",
+    "serverUrl": "http://127.0.0.1:5176"
+  },
+  "cluster": {
+    "host": "account@compute.example",
+    "checkout": "/path/to/cluster-main",
+    "scratch": "/path/to/private-scratch",
+    "rsyncPort": 17712,
+    "partition": "cpu-partition",
+    "minutes": 60
+  }
+}
+```
+
 See [Attended QTM builds](../../docs/live-deploy.md#attended-qtm-builds) for
 the command, its status line, and fallback behavior.

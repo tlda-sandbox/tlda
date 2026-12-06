@@ -19,14 +19,14 @@ is not canonical `main`.
 
 An opted-in server sends project builds to QTM while an attended executor is
 reachable at the served revision. With the session down, builds use the iMac
-directly. Run the CLI from the serving iMac's installed `main` with
-`TLDA_CONFIG_DIR` set to the server configuration. The cluster checkout must
-be at the served revision, and the SSH host must be a compute node in the
-selected partition. [Configure the role and its dedicated secrets.](../scripts/imac-role/README.md#attended-build-executor)
+directly. Run the command on the mini after installing the private launch
+settings. The CLI opens an attended SSH session to the serving iMac using the
+configured identity in a session-scoped agent. The cluster checkout must be
+at the served revision, and the cluster SSH host must be a compute node in
+the selected partition. [Configure the role, launcher, and credentials.](../scripts/imac-role/README.md#attended-build-executor)
 
 ```sh
-TLDA_CONFIG_DIR=/path/to/server-config tlda build-executor up \
-  account@cluster.example /path/to/canonical-main /path/to/private-scratch 17712 cpu-partition 60
+tlda build-executor up
 ```
 
 When the executor passes its health check, the terminal prints its Slurm job
