@@ -344,6 +344,12 @@ in the application's separate public examples tree.
 The narrow selector reader requires bare keys in `[env]`; quoted environment
 keys refuse staging rather than silently omitting an optional preview target.
 
+Operator-invoked course publication tools (`bin/write-course-app-shell.mjs`,
+`bin/post-preview.mjs`) take their `<destination-config-directory>` from the
+same deployment-owned `<deploy-root>/config/deployments/<deployment>/` tree
+(for example `<deploy-root>/config/deployments/class-site`), not from the
+public examples under `config/deployments/`.
+
 Before the first cutover, capture the actual installed main and preview pairs
 through the selected app machine, review their effective values, and prepare
 identical private declarations. Do not seed them from public examples. The

@@ -4,6 +4,11 @@ The YAML files in this public tree are examples, not running configuration.
 Private server and daemon declarations belong to the deployment operator.
 Public branding assets in `dist-overrides/` remain part of the shared image.
 
+Operator-invoked publication tools (`bin/write-course-app-shell.mjs` and
+`bin/post-preview.mjs`) likewise take their destination config from the
+deployment-owned `<deploy-root>/config/deployments/<deployment>/` directory
+(for example `class-site/`), never from these public examples.
+
 The guarded Fly receiver stages complete private `server.yaml` and
 `daemon.yaml` pairs from its deployment-owned
 `config/deployments/<deployment>/` directory into the existing private authority

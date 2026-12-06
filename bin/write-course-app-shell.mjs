@@ -10,6 +10,10 @@
 //   assets/…               the built app
 //   manifest.json          the one document this copy carries
 //   document-manifest.json its ordered pages, from page-info.json
+//
+// Pass the deployment-owned destination config directory
+// (`<deploy-root>/config/deployments/<deployment>/`, e.g. `class-site`), not a
+// public example under `config/deployments/`.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { patchStagedTreeForDestination } from '../server/lib/publish-copy.mjs'
