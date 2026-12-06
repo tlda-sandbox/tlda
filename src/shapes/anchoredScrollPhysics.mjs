@@ -1,0 +1,395 @@
+/**
+ * Standalone, framework-agnostic scroll physics for an anchored message list
+ * ("sheet of paper behind a fixed window"):
+ *
+ *   - Things strictly above the window grow/shrink upward (away from the eyes).
+ *   - Things strictly below the window grow/shrink downward (away from the eyes).
+ *   - Inside a tall row straddling the window's top edge, growth/shrink is
+ *     measured against the exact visible sub-block at the window top — even
+ *     when net outer row height is unchanged (+80px above / -80px below).
+ *   - Only the reader's hand (scroll/touch/momentum) or an explicit tail jump
+ *     moves the window.
+ *   - Every measurement uses one consistent unscaled CSS-pixel coordinate
+ *     system (normalizing `getBoundingClientRect()` under CSS transform zoom).
+ *
+ * Zero app-specific imports so this module can be reused in any standalone
+ * read-quiet anchored list component.
+ */
+
+export const DEFAULT_INPUT_ATTRIBUTION_MS = 500
+export const DEFAULT_MOMENTUM_CONTINUATION_MS = 180
+
+export const DEFAULT_SUBBLOCK_CONFIG = Object.freeze({
+  topContainerSelectors: Object.freeze(['.activity-detail-inner', '.tool-pretty-thread']),
+  nestedContainerRules: Object.freeze([
+    Object.freeze({ hostClass: 'tool-run-card', childSelector: '.tool-run-body', tag: 'tool-run-body' }),
+    Object.freeze({ hostClass: 'semantic-operation-body', childSelector: '.tool-pretty-thread', tag: 'tool-pretty-thread' }),
+    Object.freeze({ hostClass: 'semantic-chat-operation', childSelector: '.tool-pretty-thread', tag: 'tool-pretty-thread' }),
+    Object.freeze({ hostClass: 'pretty-more-rows', childSelector: null, tag: 'pretty-more-rows' }),
+  ]),
+  ownerLineContainerTag: 'tool-run-body',
+  ownerLineClass: 'tool-line',
+})
+
+/**
+ * Detect the CSS-to-viewport transform scale factor (`viewportPx / cssPx`) for
+ * an element inside a potentially zoomed ancestor transform. Returns `null`
+ * when layout box dimensions are unavailable (e.g. unmocked jsdom elements).
+ */
+export function detectCssScale(el) {
+  if (!el || typeof el.getBoundingClientRect !== 'function') return null
+  const offsetH = el.offsetHeight
+  if (Number.isFinite(offsetH) && offsetH > 0) {
+    const rectH = el.getBoundingClientRect().height
+    if (Number.isFinite(rectH) && rectH > 0) return rectH / offsetH
+  }
+  const offsetW = el.offsetWidth
+  if (Number.isFinite(offsetW) && offsetW > 0) {
+    const rectW = el.getBoundingClientRect().width
+    if (Number.isFinite(rectW) && rectW > 0) return rectW / offsetW
+  }
+  return null
+}
+
+export function measureCssScale(el) {
+  return detectCssScale(el) ?? 1
+}
+
+/**
+ * Convert an already-measured row `DOMRect` height into unscaled CSS pixels
+ * without forcing an additional `getBoundingClientRect()` call on the row.
+ */
+export function cssHeightFromRowRect(row, rowRect, scrollerScale) {
+  const rectH = rowRect?.height
+  if (!Number.isFinite(rectH) || rectH <= 0) return 0
+  if (Number.isFinite(scrollerScale) && scrollerScale > 0) {
+    return rectH / scrollerScale
+  }
+  const offsetW = row?.offsetWidth
+  if (Number.isFinite(offsetW) && offsetW > 0 && Number.isFinite(rowRect.width) && rowRect.width > 0) {
+    return rectH / (rowRect.width / offsetW)
+  }
+  const offsetH = row?.offsetHeight
+  if (Number.isFinite(offsetH) && offsetH > 0 && Math.abs(rectH - offsetH) > 1) {
+    return offsetH
+  }
+  return rectH
+}
+
+/**
+ * The 3-case row-height compensation law ("sheet of paper behind a fixed window"):
+ *   1. Row strictly above viewport top (`rowTop + previousHeight <= modelTop + eps`):
+ *      grows/shrinks upward -> shift `modelTop` by full `nextHeight - previousHeight`.
+ *   2. Row starts at or below viewport top (`rowTop >= modelTop - eps`):
+ *      grows/shrinks downward -> shift `modelTop` by 0.
+ *   3. Single straddling row (`rowTop < modelTop - eps < rowTop + previousHeight`):
+ *      shift `modelTop` by ONLY `straddleDelta`, the exact CSS-px amount the
+ *      visible sub-block at the viewport top moved inside the row — evaluated
+ *      independently of net outer height so zero-net-height internal shifts
+ *      (+80px above / -80px below) still hold the painted content completely still.
+ */
+export function classifyRowHeightDelta({
+  rowTop,
+  previousHeight,
+  nextHeight,
+  modelTop,
+  pressed = false,
+  straddleDelta = 0,
+  eps = 0.5,
+}) {
+  if (pressed) return 0
+  const delta = nextHeight - previousHeight
+  const rowBottom = rowTop + previousHeight
+  if (rowBottom <= modelTop + eps) {
+    return Number.isFinite(delta) && Math.abs(delta) > eps ? delta : 0
+  }
+  if (rowTop >= modelTop - eps) return 0
+  return Number.isFinite(straddleDelta) && Math.abs(straddleDelta) > eps ? straddleDelta : 0
+}
+
+/**
+ * Determine whether a native scroll event belongs to the reader's hand rather
+ * than a browser layout clamp. Tracks touch-held independently of pointer-held
+ * (iOS fires `pointercancel` as soon as native touch scrolling begins) and
+ * keeps continuous momentum glides attributed across frames.
+ */
+export function isScrollInputAttributed({
+  now,
+  pointerHeld = false,
+  touchHeld = false,
+  lastWheelAt = null,
+  lastTouchAt = null,
+  lastKeyAt = null,
+  lastPointerAt = null,
+  lastUserScrollAt = 0,
+  inputWindowMs = DEFAULT_INPUT_ATTRIBUTION_MS,
+  momentumWindowMs = DEFAULT_MOMENTUM_CONTINUATION_MS,
+}) {
+  const recent = (at) => typeof at === 'number' && Number.isFinite(at) && now - at < inputWindowMs
+  const fromMomentum = typeof lastUserScrollAt === 'number' && lastUserScrollAt > 0 && now - lastUserScrollAt < momentumWindowMs
+  return pointerHeld === true
+    || touchHeld === true
+    || recent(lastWheelAt)
+    || recent(lastTouchAt)
+    || recent(lastKeyAt)
+    || recent(lastPointerAt)
+    || fromMomentum
+}
+
+/**
+ * Clamp a gesture's target modelTop without jumping when `previousTop` sits
+ * above a shrunk `tailTop` (e.g. after off-tail content below the reader shrank).
+ * Upward gestures clamp only at 0; downward gestures clamp at `tailTop`.
+ */
+export function clampScrollGestureTop({ previousTop, delta, tailTop, gestureUp }) {
+  const raw = previousTop + delta
+  if (gestureUp) return Math.max(0, raw)
+  return Math.max(0, Math.min(raw, tailTop))
+}
+
+/**
+ * Decide whether an off-tail viewport resize (e.g. composer or mobile URL bar
+ * resize) is allowed to clamp `modelTop` down to `nextTailTop`.
+ * Never clamp against an estimated total when the real tail row is unmounted,
+ * and never clamp while the reader's finger or momentum owns the scroller.
+ */
+export function shouldClampOffTailViewportResize({ nextTailTop, tailRendered, inputActive }) {
+  if (nextTailTop <= 0) return true
+  return tailRendered === true && inputActive !== true
+}
+
+function escapeAttrValue(value) {
+  return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+}
+
+function directSubBlockIdentity(el) {
+  const ds = el?.dataset
+  if (!ds) return null
+  if (ds.toolId) return { kind: 'tool', attr: 'data-tool-id', value: ds.toolId, id: `tool:${ds.toolId}` }
+  if (ds.semanticKey) return { kind: 'sem', attr: 'data-semantic-key', value: ds.semanticKey, id: `sem:${ds.semanticKey}` }
+  if (ds.blockId) return { kind: 'blk', attr: 'data-block-id', value: ds.blockId, id: `blk:${ds.blockId}` }
+  if (ds.foldId) return { kind: 'fold', attr: 'data-fold-id', value: ds.foldId, id: `fold:${ds.foldId}` }
+  if (ds.cardId) return { kind: 'card', attr: 'data-card-id', value: ds.cardId, id: `card:${ds.cardId}` }
+  if (ds.line) return { kind: 'line', attr: 'data-line', value: ds.line, id: `line:${ds.line}` }
+  return null
+}
+
+function subBlockIdentityForChild(el, children, index, containerTag, config) {
+  const direct = directSubBlockIdentity(el)
+  if (direct) return direct
+  if (containerTag === config.ownerLineContainerTag && config.ownerLineClass) {
+    let offset = 0
+    for (let i = index - 1; i >= 0; i--) {
+      offset++
+      const prev = children[i]
+      if (prev.classList?.contains(config.ownerLineClass)) {
+        const owner = directSubBlockIdentity(prev)
+        if (owner) {
+          return {
+            kind: 'after',
+            ownerAttr: owner.attr,
+            ownerValue: owner.value,
+            siblingOffset: offset,
+            id: `after:${owner.id}:${offset}`,
+          }
+        }
+        break
+      }
+    }
+  }
+  return { kind: 'pos', containerTag, index, id: `pos:${containerTag}:${index}` }
+}
+
+function topLevelSubBlockContainer(row, config = DEFAULT_SUBBLOCK_CONFIG) {
+  for (const selector of config.topContainerSelectors) {
+    const el = row.querySelector?.(selector)
+    if (el && el.children.length > 0) {
+      return { el, tag: selector.replace(/^\./, '') }
+    }
+  }
+  const first = row.firstElementChild
+  if (first && first.children.length > 1) {
+    return { el: first, tag: 'row-body' }
+  }
+  if (row.children.length > 1) {
+    return { el: row, tag: 'row' }
+  }
+  return null
+}
+
+function nestedSubBlockContainer(block, config = DEFAULT_SUBBLOCK_CONFIG) {
+  if (!block || typeof block.querySelector !== 'function') return null
+  for (const rule of config.nestedContainerRules) {
+    if (!block.classList?.contains(rule.hostClass)) continue
+    const target = rule.childSelector
+      ? (block.querySelector(`:scope > ${rule.childSelector}`) ?? block.querySelector(rule.childSelector))
+      : block
+    if (target && target.children.length > 0) return { el: target, tag: rule.tag }
+  }
+  return null
+}
+
+/**
+ * Pure DOM structure check (zero layout reads) for whether a row has multiple
+ * sub-blocks worth tracking across a straddle.
+ */
+export function rowHasTrackableSubBlocks(row, config = DEFAULT_SUBBLOCK_CONFIG) {
+  return topLevelSubBlockContainer(row, config) !== null
+}
+
+function measureChildBoxInRow(child, rowRectTop, scale) {
+  const rect = child.getBoundingClientRect()
+  const height = rect.height / scale
+  return {
+    top: (rect.top - rowRectTop) / scale,
+    bottom: (rect.bottom - rowRectTop) / scale,
+    height,
+  }
+}
+
+/**
+ * Binary-search visible children in vertical flow to locate the child covering
+ * `offsetInRow` (or the first visible child whose bottom exceeds `offsetInRow`).
+ * Skips zero-height / `display:none` siblings cleanly.
+ */
+function findCoveringChildIndex(children, rowRectTop, offsetInRow, scale) {
+  const n = children.length
+  if (n === 0) return null
+  const cache = new Map()
+  const boxOf = (i) => {
+    let b = cache.get(i)
+    if (!b) {
+      b = measureChildBoxInRow(children[i], rowRectTop, scale)
+      cache.set(i, b)
+    }
+    return b
+  }
+  const nearestVisible = (mid, lo, hi) => {
+    if (boxOf(mid).height > 0.5) return mid
+    for (let d = 1; mid - d >= lo || mid + d <= hi; d++) {
+      if (mid + d <= hi && boxOf(mid + d).height > 0.5) return mid + d
+      if (mid - d >= lo && boxOf(mid - d).height > 0.5) return mid - d
+    }
+    return -1
+  }
+  let lo = 0
+  let hi = n - 1
+  let candidate = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const vis = nearestVisible(mid, lo, hi)
+    if (vis < 0) break
+    const box = boxOf(vis)
+    if (box.bottom <= offsetInRow + 0.5) {
+      lo = vis + 1
+    } else if (box.top > offsetInRow + 0.5) {
+      candidate = vis
+      hi = vis - 1
+    } else {
+      return { index: vis, box }
+    }
+  }
+  if (candidate >= 0) return { index: candidate, box: boxOf(candidate) }
+  for (let i = n - 1; i >= 0; i--) {
+    const box = boxOf(i)
+    if (box.height > 0.5) return { index: i, box }
+  }
+  return null
+}
+
+/**
+ * Capture a lightweight ordered chain of visible sub-block anchors at
+ * `offsetInRow = modelTop - rowTop` inside the single straddling row.
+ * Returns `null` if the row has no measurable visible sub-blocks.
+ */
+export function captureStraddleSubBlockAnchor(row, offsetInRow, scale = 1, config = DEFAULT_SUBBLOCK_CONFIG) {
+  if (!row || !Number.isFinite(offsetInRow) || offsetInRow <= 0) return null
+  const topContainer = topLevelSubBlockContainer(row, config)
+  if (!topContainer) return null
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
+  const rowRect = row.getBoundingClientRect()
+  if (!Number.isFinite(rowRect.height) || rowRect.height <= 0) return null
+
+  const entries = []
+  const seen = new Set()
+  const pushEntry = (el, children, index, containerTag, box) => {
+    const ident = subBlockIdentityForChild(el, children, index, containerTag, config)
+    if (!ident || seen.has(ident.id)) return
+    seen.add(ident.id)
+    entries.push({ ...ident, topInRow: box.top })
+  }
+
+  const chain = []
+  let container = topContainer
+  for (let depth = 0; depth < 3 && container; depth++) {
+    const children = container.el.children
+    const hit = findCoveringChildIndex(children, rowRect.top, offsetInRow, safeScale)
+    if (!hit) break
+    chain.push({ container, children, hit })
+    const next = nestedSubBlockContainer(children[hit.index], config)
+    if (!next) break
+    container = next
+  }
+  if (chain.length === 0) return null
+
+  const deepest = chain[chain.length - 1]
+  pushEntry(deepest.children[deepest.hit.index], deepest.children, deepest.hit.index, deepest.container.tag, deepest.hit.box)
+  let addedSiblings = 0
+  for (let i = deepest.hit.index + 1; i < deepest.children.length && addedSiblings < 2; i++) {
+    const sib = deepest.children[i]
+    const box = measureChildBoxInRow(sib, rowRect.top, safeScale)
+    if (box.height > 0.5) {
+      pushEntry(sib, deepest.children, i, deepest.container.tag, box)
+      addedSiblings++
+    }
+  }
+  for (let d = chain.length - 2; d >= 0; d--) {
+    const level = chain[d]
+    pushEntry(level.children[level.hit.index], level.children, level.hit.index, level.container.tag, level.hit.box)
+  }
+  return entries.length > 0 ? entries : null
+}
+
+function locateSubBlockElement(row, entry) {
+  if (!row || !entry) return null
+  if (entry.attr && entry.value != null) {
+    return row.querySelector(`[${entry.attr}="${escapeAttrValue(entry.value)}"]`)
+  }
+  if (entry.kind === 'after' && entry.ownerAttr && entry.ownerValue != null) {
+    const owner = row.querySelector(`[${entry.ownerAttr}="${escapeAttrValue(entry.ownerValue)}"]`)
+    if (!owner) return null
+    let cur = owner
+    for (let i = 0; i < entry.siblingOffset && cur; i++) cur = cur.nextElementSibling
+    return cur
+  }
+  if (entry.kind === 'pos') {
+    let containerEl = null
+    if (entry.containerTag === 'row-body') containerEl = row.firstElementChild
+    else if (entry.containerTag === 'row') containerEl = row
+    else containerEl = row.querySelector(`.${entry.containerTag}`)
+    return containerEl?.children?.[entry.index] ?? null
+  }
+  return null
+}
+
+/**
+ * Given a previously captured straddle anchor list and the row's current DOM
+ * (after mutation/resize), return how many CSS pixels the visible sub-block
+ * moved inside the row (`newTopInRow - oldTopInRow`), or 0 if no anchored
+ * sub-block survived.
+ */
+export function resolveStraddleSubBlockDelta(row, entries, scale = 1, preReadRowRect = null) {
+  if (!row || !Array.isArray(entries) || entries.length === 0) return 0
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
+  const rowRect = preReadRowRect ?? row.getBoundingClientRect()
+  if (!Number.isFinite(rowRect.height) || rowRect.height <= 0) return 0
+  for (const entry of entries) {
+    const el = locateSubBlockElement(row, entry)
+    if (!el) continue
+    const rect = el.getBoundingClientRect()
+    if (!Number.isFinite(rect.height) || rect.height <= 0.5) continue
+    const newTopInRow = (rect.top - rowRect.top) / safeScale
+    if (Number.isFinite(newTopInRow)) return newTopInRow - entry.topInRow
+  }
+  return 0
+}

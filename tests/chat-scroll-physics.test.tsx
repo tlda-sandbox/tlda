@@ -1,0 +1,682 @@
+/**
+ * Principled AnchoredChatList scroll physics & semantic-card retention tests:
+ *   1. Pure 3-case physical law (`anchoredScrollPhysics.mjs`): above grows/shrinks,
+ *      below grows/shrinks, straddling row bottom append = 0px, above-viewport
+ *      growth = +delta, zero-net-height internal shift (+80 above / -80 below),
+ *      CSS-scale normalization, iOS touch/momentum attribution, and clamping.
+ *   2. Mounted AnchoredChatList inside a tall straddling live activity row:
+ *      bottom appends, below-marker shrinks, above-marker growth (commit +
+ *      ResizeObserver), zero-net-height internal shift (+80 / -80), and
+ *      hidden display:none descendants — asserting <= 0.5 CSS px marker drift.
+ *   3. Zoomed canvas (scale = 0.75 & 1.5): getBoundingClientRect() vs
+ *      ResizeObserver borderBoxSize coordinate unity (0px fake jump).
+ *   4. Merged tlda/thread card retention in ChatMessageRow: updating
+ *      _semanticInspectedPages / generatedAt keeps the same DOM node and React
+ *      root without unmounting or flashing a layout-shifting "loading..." row.
+ *   5. iOS touch scroll after pointercancel, no scrollTop write while touch is
+ *      held on arrival, and smooth upward scroll after below-viewport shrink.
+ */
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+import {
+  classifyRowHeightDelta,
+  clampScrollGestureTop,
+  cssHeightFromRowRect,
+  detectCssScale,
+  isScrollInputAttributed,
+  shouldClampOffTailViewportResize,
+} from '../src/shapes/anchoredScrollPhysics.mjs'
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === 'xterm') return { url: 'data:text/javascript,export class Terminal {}', shortCircuit: true }
+    return nextResolve(specifier, context)
+  },
+  load(url, context, nextLoad) {
+    if (url.endsWith('.css')) return { format: 'module', shortCircuit: true, source: 'export default {}' }
+    return nextLoad(url, context)
+  },
+})
+
+const noteReaderWheel = (el: Element) => (
+  el as HTMLElement & { __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX?: number) => void }
+).__tldaNoteWheelIntent?.(0, 0, 0)
+
+test('anchoredScrollPhysics pure 3-case law, zoom scale, clamping, and input attribution', () => {
+  // Case 1: strictly above viewport top -> absorbs full +/- delta
+  assert.equal(classifyRowHeightDelta({ rowTop: 0, previousHeight: 200, nextHeight: 350, modelTop: 500 }), 150)
+  assert.equal(classifyRowHeightDelta({ rowTop: 0, previousHeight: 200, nextHeight: 80, modelTop: 500 }), -120)
+
+  // Case 2: starts at or below viewport top -> 0 shift
+  assert.equal(classifyRowHeightDelta({ rowTop: 500, previousHeight: 200, nextHeight: 600, modelTop: 500 }), 0)
+  assert.equal(classifyRowHeightDelta({ rowTop: 700, previousHeight: 400, nextHeight: 100, modelTop: 500 }), 0)
+
+  // Case 3: straddling row -> shifts ONLY by straddleDelta
+  assert.equal(classifyRowHeightDelta({ rowTop: 300, previousHeight: 800, nextHeight: 1200, modelTop: 600, straddleDelta: 0 }), 0)
+  assert.equal(classifyRowHeightDelta({ rowTop: 300, previousHeight: 800, nextHeight: 1200, modelTop: 600, straddleDelta: 180 }), 180)
+  assert.equal(classifyRowHeightDelta({ rowTop: 300, previousHeight: 800, nextHeight: 650, modelTop: 600, straddleDelta: -150 }), -150)
+
+  // Zero-net-height internal shift (+80px above, -80px below): outer height
+  // delta is 0, yet visible sub-block moved +80px -> must shift +80px.
+  assert.equal(classifyRowHeightDelta({ rowTop: 300, previousHeight: 800, nextHeight: 800, modelTop: 600, straddleDelta: 80 }), 80)
+
+  // Pressed row stays under the reader's hand
+  assert.equal(classifyRowHeightDelta({ rowTop: 0, previousHeight: 200, nextHeight: 400, modelTop: 500, pressed: true }), 0)
+
+  // iOS touch-held survives pointercancel; momentum continues across >500ms glides
+  assert.equal(isScrollInputAttributed({ now: 2000, touchHeld: true, pointerHeld: false, lastTouchAt: 1000 }), true)
+  assert.equal(isScrollInputAttributed({ now: 2000, lastTouchAt: 1000, lastUserScrollAt: 1920 }), true)
+  assert.equal(isScrollInputAttributed({ now: 2000, lastTouchAt: 1000, lastUserScrollAt: 1500 }), false)
+
+  // Upward scroll never snaps down to a shrunk tailTop; downward scroll clamps
+  assert.equal(clampScrollGestureTop({ previousTop: 4000, delta: -20, tailTop: 3600, gestureUp: true }), 3980)
+  assert.equal(clampScrollGestureTop({ previousTop: 3500, delta: 200, tailTop: 3600, gestureUp: false }), 3600)
+
+  // Off-tail viewport resize clamp guard
+  assert.equal(shouldClampOffTailViewportResize({ nextTailTop: 0, tailRendered: false, inputActive: true }), true)
+  assert.equal(shouldClampOffTailViewportResize({ nextTailTop: 1200, tailRendered: false, inputActive: false }), false)
+  assert.equal(shouldClampOffTailViewportResize({ nextTailTop: 1200, tailRendered: true, inputActive: true }), false)
+  assert.equal(shouldClampOffTailViewportResize({ nextTailTop: 1200, tailRendered: true, inputActive: false }), true)
+
+  // CSS scale normalization
+  const scaledEl = { offsetHeight: 600, offsetWidth: 400, getBoundingClientRect: () => ({ height: 450, width: 300 }) }
+  assert.equal(detectCssScale(scaledEl), 0.75)
+  assert.equal(cssHeightFromRowRect({ offsetHeight: 200, offsetWidth: 400 }, { height: 150, width: 300 }, 0.75), 200)
+})
+
+type SubBlock = { id: string; height: number; hidden?: boolean }
+
+async function setupStraddleDomHarness(initialZoom = 1) {
+  const { JSDOM } = await import('jsdom')
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
+  Object.assign(dom.window, {
+    __TLDA_CONFIG__: {
+      name: 'testing',
+      database: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
+      store: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
+      licenseKey: '',
+    },
+  })
+
+  const VIEWPORT_H = 600
+  let zoom = initialZoom
+  let rowObserverCb: ResizeObserverCallback | null = null
+  const observedRows = new Set<Element>()
+
+  class ControlledResizeObserver {
+    cb: ResizeObserverCallback
+    constructor(cb: ResizeObserverCallback) { this.cb = cb }
+    observe(el: Element) {
+      if (el.hasAttribute('data-chat-item-key')) {
+        rowObserverCb = this.cb
+        observedRows.add(el)
+      }
+    }
+    unobserve(el: Element) { observedRows.delete(el) }
+    disconnect() { observedRows.clear() }
+  }
+
+  const pendingWsReplies: Array<() => void> = []
+  let mockSearchResults: Array<Record<string, unknown>> = []
+  let deferSearchReplies = false
+  class MockWebSocket {
+    static OPEN = 1
+    readyState = 1
+    onopen: (() => void) | null = null
+    onmessage: ((e: { data: string }) => void) | null = null
+    onclose: (() => void) | null = null
+    onerror: (() => void) | null = null
+    constructor() {
+      queueMicrotask(() => { this.onopen?.() })
+    }
+    send(raw: string) {
+      const msg = JSON.parse(raw)
+      const respond = () => {
+        if (!msg.id) return
+        if (msg.type === 'fleet-search') {
+          this.onmessage?.({ data: JSON.stringify({ id: msg.id, result: { results: mockSearchResults } }) })
+        } else {
+          this.onmessage?.({ data: JSON.stringify({ id: msg.id, result: { agents: [], tasks: [], items: [] } }) })
+        }
+      }
+      if (msg.type === 'fleet-search' && deferSearchReplies) {
+        pendingWsReplies.push(respond)
+      } else {
+        queueMicrotask(respond)
+      }
+    }
+    close() { this.readyState = 3 }
+  }
+
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    location: dom.window.location,
+    Event: dom.window.Event,
+    MouseEvent: dom.window.MouseEvent,
+    PointerEvent: dom.window.MouseEvent,
+    Blob: dom.window.Blob,
+    MutationObserver: dom.window.MutationObserver,
+    WebSocket: MockWebSocket,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    ResizeObserver: ControlledResizeObserver,
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })
+  Object.assign(dom.window, { WebSocket: MockWebSocket })
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { userAgent: 'Mozilla/5.0 Chrome/125 Safari/537.36', maxTouchPoints: 5, sendBeacon: () => true },
+  })
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: dom.window.localStorage })
+  const realSetInterval = globalThis.setInterval
+  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
+    const timer = realSetInterval(...args)
+    if (typeof (timer as { unref?: () => void }).unref === 'function') (timer as { unref: () => void }).unref()
+    return timer
+  }) as typeof setInterval
+  const realSetTimeout = globalThis.setTimeout
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, delay?: number, ...rest: unknown[]) => {
+    const timer = realSetTimeout(fn, delay, ...rest)
+    if (typeof delay === 'number' && delay >= 5000 && typeof (timer as { unref?: () => void }).unref === 'function') {
+      ;(timer as { unref: () => void }).unref()
+    }
+    return timer
+  }) as typeof setTimeout
+  const RealBroadcastChannel = globalThis.BroadcastChannel
+  if (RealBroadcastChannel) {
+    globalThis.BroadcastChannel = class extends RealBroadcastChannel {
+      constructor(name: string) {
+        super(name)
+        if (typeof (this as { unref?: () => void }).unref === 'function') (this as { unref: () => void }).unref()
+      }
+    }
+  }
+
+  const blockHeights = new Map<string, number>()
+  const blockHidden = new Set<string>()
+  const rowSimpleHeights = new Map<string, number>()
+  let currentItems: Array<{ key: string; html?: string; blocks?: SubBlock[] }> = []
+
+  const rowCssHeight = (key: string): number => {
+    const item = currentItems.find(it => it.key === key)
+    if (item?.blocks) {
+      let total = 0
+      for (const b of item.blocks) {
+        if (!blockHidden.has(b.id) && !b.hidden) total += blockHeights.get(b.id) ?? b.height
+      }
+      return total
+    }
+    return rowSimpleHeights.get(key) ?? 100
+  }
+
+  const rowCssTop = (key: string): number => {
+    let top = 0
+    for (const it of currentItems) {
+      if (it.key === key) return top
+      top += rowCssHeight(it.key)
+    }
+    return top
+  }
+
+  const sliceTranslateY = (): number => {
+    const slice = document.querySelector('.fleet-chat-anchored-slice') as HTMLElement | null
+    const m = /translateY\((-?[\d.]+)px\)/.exec(slice?.style.transform || '')
+    return m ? Number(m[1]) : 0
+  }
+
+  const scrollerEl = () => document.querySelector('.fleet-chat-log-anchored') as HTMLElement | null
+
+  // Compute realistic painted rect in zoomed viewport px relative to scroller top=0.
+  Object.defineProperty(dom.window.Element.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value(this: Element) {
+      if (this.classList?.contains('fleet-chat-log-anchored')) {
+        return { x: 0, y: 0, top: 0, left: 0, bottom: VIEWPORT_H * zoom, right: 400 * zoom, width: 400 * zoom, height: VIEWPORT_H * zoom, toJSON: () => ({}) }
+      }
+      const scroller = scrollerEl()
+      const scrollTop = scroller?.scrollTop ?? 0
+      const translate = sliceTranslateY()
+      const rowKey = this.getAttribute?.('data-chat-item-key')
+      if (rowKey) {
+        const topCss = translate + rowCssTop(rowKey) - scrollTop
+        const hCss = rowCssHeight(rowKey)
+        return {
+          x: 0, y: topCss * zoom, top: topCss * zoom, left: 0,
+          bottom: (topCss + hCss) * zoom, right: 400 * zoom,
+          width: 400 * zoom, height: hCss * zoom, toJSON: () => ({}),
+        }
+      }
+      const toolId = this.getAttribute?.('data-tool-id')
+      if (toolId) {
+        const parentRow = this.closest('[data-chat-item-key]')
+        const pKey = parentRow?.getAttribute('data-chat-item-key') ?? ''
+        const item = currentItems.find(it => it.key === pKey)
+        if (!item?.blocks || blockHidden.has(toolId)) {
+          return { x: 0, y: 0, top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0, toJSON: () => ({}) }
+        }
+        let offset = 0
+        let hCss = 0
+        for (const b of item.blocks) {
+          const hidden = blockHidden.has(b.id) || b.hidden
+          const bh = hidden ? 0 : (blockHeights.get(b.id) ?? b.height)
+          if (b.id === toolId) { hCss = bh; break }
+          offset += bh
+        }
+        const topCss = translate + rowCssTop(pKey) + offset - scrollTop
+        return {
+          x: 0, y: topCss * zoom, top: topCss * zoom, left: 0,
+          bottom: (topCss + hCss) * zoom, right: 400 * zoom,
+          width: 400 * zoom, height: hCss * zoom, toJSON: () => ({}),
+        }
+      }
+      if (this.classList?.contains('tool-run-card')) {
+        const parentRow = this.closest('[data-chat-item-key]')
+        const pKey = parentRow?.getAttribute('data-chat-item-key') ?? ''
+        const topCss = translate + rowCssTop(pKey) - scrollTop
+        const hCss = rowCssHeight(pKey)
+        return {
+          x: 0, y: topCss * zoom, top: topCss * zoom, left: 0,
+          bottom: (topCss + hCss) * zoom, right: 400 * zoom,
+          width: 400 * zoom, height: hCss * zoom, toJSON: () => ({}),
+        }
+      }
+      return { x: 0, y: 0, top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0, toJSON: () => ({}) }
+    },
+  })
+
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get(this: HTMLElement) { return this.classList?.contains('fleet-chat-log-anchored') ? VIEWPORT_H : 0 },
+  })
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      if (this.classList?.contains('fleet-chat-log-anchored')) return VIEWPORT_H
+      const key = this.getAttribute?.('data-chat-item-key')
+      return key ? rowCssHeight(key) : 0
+    },
+  })
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetWidth', {
+    configurable: true,
+    get(this: HTMLElement) {
+      if (this.classList?.contains('fleet-chat-log-anchored') || this.hasAttribute?.('data-chat-item-key')) return 400
+      return 0
+    },
+  })
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetTop', {
+    configurable: true,
+    get(this: HTMLElement) {
+      const key = this.getAttribute?.('data-chat-item-key')
+      return key ? rowCssTop(key) : 0
+    },
+  })
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'scrollHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      if (!this.classList?.contains('fleet-chat-log-anchored')) return 0
+      const sensor = this.querySelector<HTMLElement>('.fleet-chat-scroll-sensor')
+      return Number.parseFloat(sensor?.style.height || '0') || 0
+    },
+  })
+
+  const React = await import('react')
+  Object.assign(globalThis, { React })
+  const { act, createElement, createRef } = React
+  const { createRoot } = await import('react-dom/client')
+  const { AnchoredChatList, ChatMessageRow } = await import('../src/shapes/FleetChatShape.tsx')
+
+  return {
+    dom,
+    React,
+    act,
+    createElement,
+    createRef,
+    createRoot,
+    AnchoredChatList: AnchoredChatList as unknown as React.ComponentType<Record<string, unknown>>,
+    ChatMessageRow: ChatMessageRow as unknown as React.ComponentType<Record<string, unknown>>,
+    VIEWPORT_H,
+    setZoom: (z: number) => { zoom = z },
+    getZoom: () => zoom,
+    setMockSearchResults: (rows: Array<Record<string, unknown>>) => { mockSearchResults = rows },
+    setDeferSearchReplies: (defer: boolean) => { deferSearchReplies = defer },
+    flushSearchReplies: () => { for (const fn of pendingWsReplies.splice(0)) fn() },
+    blockHeights,
+    blockHidden,
+    rowSimpleHeights,
+    setItems: (next: typeof currentItems) => { currentItems = next },
+    fireRowResize: async (key: string) => {
+      const el = document.querySelector(`[data-chat-item-key="${key}"]`) as HTMLElement
+      assert.ok(rowObserverCb && el, `row ${key} must be observed`)
+      const h = rowCssHeight(key)
+      await act(async () => {
+        rowObserverCb!([{ target: el, borderBoxSize: [{ blockSize: h, inlineSize: 400 }] } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+      })
+    },
+    readModelTop: () => {
+      const scroller = scrollerEl()!
+      return scroller.scrollTop - sliceTranslateY()
+    },
+    paintedCssY: (selector: string) => {
+      const scroller = scrollerEl()!
+      const el = document.querySelector(selector) as HTMLElement
+      assert.ok(el, `element ${selector} must exist`)
+      return (el.getBoundingClientRect().top - scroller.getBoundingClientRect().top) / zoom
+    },
+    cleanup: async (root: ReturnType<typeof createRoot>) => {
+      await act(async () => root.unmount())
+      dom.window.close()
+    },
+  }
+}
+
+test('straddling live activity row holds visible sub-block at 0px across bottom appends, above growth, zero-net-height (+80/-80) shifts, and zoom != 1', async () => {
+  for (const zoom of [1, 0.75, 1.5]) {
+    const h = await setupStraddleDomHarness(zoom)
+    const root = h.createRoot(document.getElementById('root')!)
+    const listRef = h.createRef<{ scrollToTail: () => void; isAtTail: () => boolean }>()
+    try {
+      const blocks: SubBlock[] = [
+        { id: 't0', height: 100 },
+        { id: 't1', height: 100 },
+        { id: 't2-hidden', height: 0, hidden: true },
+        { id: 't3', height: 100 },
+        { id: 't4-marker', height: 150 },
+        { id: 't5', height: 150 },
+        { id: 't6', height: 150 },
+      ]
+      for (const b of blocks) {
+        h.blockHeights.set(b.id, b.height)
+        if (b.hidden) h.blockHidden.add(b.id)
+      }
+      const buildActivityHtml = (list: SubBlock[], rev: number) =>
+        `<div class="chat-activity-card"><div class="activity-detail"><div class="activity-detail-inner"><div class="tool-run-card" data-card-id="c0"><div class="tool-run-body">`
+        + list.map(b => `<div class="tool-line" data-tool-id="${b.id}" style="${b.hidden ? 'display:none' : ''}">rev ${rev} ${b.id}</div>`).join('')
+        + `</div></div></div></div></div>`
+
+      let rev = 1
+      const makeItems = () => [
+        { key: 'above0', html: 'above0' },
+        { key: 'above1', html: 'above1' },
+        { key: 'live-activity', html: buildActivityHtml(blocks, rev), blocks: [...blocks] },
+        { key: 'below0', html: 'below0' },
+        { key: 'below1', html: 'below1' },
+      ]
+      h.rowSimpleHeights.set('above0', 120)
+      h.rowSimpleHeights.set('above1', 360)
+      h.rowSimpleHeights.set('below0', 200)
+      h.rowSimpleHeights.set('below1', 200)
+
+      const render = () => {
+        const items = makeItems()
+        h.setItems(items)
+        root.render(h.createElement(h.AnchoredChatList, {
+          ref: listRef,
+          items,
+          resetKey: `straddle-zoom-${zoom}`,
+          renderItem: (item: { key: string; html: string }) => h.createElement('div', {
+            dangerouslySetInnerHTML: { __html: item.html },
+          }),
+          onStartReached: () => false,
+        }))
+      }
+
+      await h.act(async () => render())
+      await h.act(async () => { listRef.current!.scrollToTail() })
+      // Fire initial ResizeObserver at CSS px (unscaled) to verify zero fake zoom diff.
+      await h.fireRowResize('live-activity')
+
+      const scroller = document.querySelector('.fleet-chat-log-anchored') as HTMLElement
+      // Scroll up so viewport top sits 50px inside `t4-marker` (inside `live-activity`).
+      // above0(120) + above1(360) = 480; t0(100)+t1(100)+t3(100) = 300 -> t4-marker starts at 780.
+      const targetModelTop = 830
+      const tailBefore = h.readModelTop()
+      await h.act(async () => {
+        noteReaderWheel(scroller)
+        scroller.scrollTop += targetModelTop - tailBefore
+        scroller.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
+      })
+      await h.act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+      assert.equal(listRef.current!.isAtTail(), false)
+
+      const baselineY = h.paintedCssY('[data-tool-id="t4-marker"]')
+      assert.ok(Math.abs(baselineY - (-50)) <= 1, `zoom=${zoom}: expected marker at -50 CSS px, got ${baselineY}`)
+
+      // 1. Append 3 new tool lines to the BOTTOM of the straddling live activity row (+450px).
+      rev++
+      blocks.push({ id: 't7', height: 150 }, { id: 't8', height: 150 }, { id: 't9', height: 150 })
+      for (const id of ['t7', 't8', 't9']) h.blockHeights.set(id, 150)
+      await h.act(async () => render())
+      assert.ok(
+        Math.abs(h.paintedCssY('[data-tool-id="t4-marker"]') - baselineY) <= 0.5,
+        `zoom=${zoom}: bottom append to straddling row must hold marker at ${baselineY}, got ${h.paintedCssY('[data-tool-id="t4-marker"]')}`,
+      )
+      // Subsequent ResizeObserver (in CSS px) must also produce 0px drift at zoom != 1!
+      await h.fireRowResize('live-activity')
+      assert.ok(
+        Math.abs(h.paintedCssY('[data-tool-id="t4-marker"]') - baselineY) <= 0.5,
+        `zoom=${zoom}: ResizeObserver after commit must match CSS px with 0px drift`,
+      )
+
+      // 2. Shrink a block BELOW the marker inside the straddling row (-100px via ResizeObserver).
+      h.blockHeights.set('t6', 50)
+      await h.fireRowResize('live-activity')
+      assert.ok(
+        Math.abs(h.paintedCssY('[data-tool-id="t4-marker"]') - baselineY) <= 0.5,
+        `zoom=${zoom}: shrink below marker inside straddling row must hold marker still`,
+      )
+
+      // 3. Grow a block ABOVE the marker inside the SAME straddling row (+240px via commit).
+      rev++
+      h.blockHeights.set('t1', 340)
+      await h.act(async () => render())
+      assert.ok(
+        Math.abs(h.paintedCssY('[data-tool-id="t4-marker"]') - baselineY) <= 0.5,
+        `zoom=${zoom}: growth above marker inside straddling row must shift modelTop by +240px and hold marker still`,
+      )
+
+      // 4. Zero-net-height internal shift (dot's stillness fixture): grow t0 above
+      //    marker by +80 CSS px and shrink t5 below marker by -80 CSS px in the same
+      //    semantic refresh so outer row height delta is 0px!
+      rev++
+      h.blockHeights.set('t0', 180) // +80
+      h.blockHeights.set('t5', 70)  // -80
+      await h.act(async () => render())
+      assert.ok(
+        Math.abs(h.paintedCssY('[data-tool-id="t4-marker"]') - baselineY) <= 0.5,
+        `zoom=${zoom}: zero-net-height internal shift (+80 above / -80 below) must hold marker within 0.5px, got ${h.paintedCssY('[data-tool-id="t4-marker"]')}`,
+      )
+
+      // 5. Row strictly above (within overscan) grows (+300px) and shrinks (-100px) -> 0px drift.
+      h.rowSimpleHeights.set('above1', 660)
+      await h.fireRowResize('above1')
+      assert.ok(Math.abs(h.paintedCssY('[data-tool-id="t4-marker"]') - baselineY) <= 0.5)
+      h.rowSimpleHeights.set('above1', 560)
+      await h.fireRowResize('above1')
+      assert.ok(Math.abs(h.paintedCssY('[data-tool-id="t4-marker"]') - baselineY) <= 0.5)
+
+      // 6. Row strictly below grows (+500px) and shrinks (-400px) -> 0px drift.
+      h.rowSimpleHeights.set('below0', 700)
+      await h.fireRowResize('below0')
+      assert.ok(Math.abs(h.paintedCssY('[data-tool-id="t4-marker"]') - baselineY) <= 0.5)
+      h.rowSimpleHeights.set('below0', 300)
+      await h.fireRowResize('below0')
+      assert.ok(Math.abs(h.paintedCssY('[data-tool-id="t4-marker"]') - baselineY) <= 0.5)
+    } finally {
+      await h.cleanup(root)
+    }
+  }
+})
+
+test('ChatMessageRow retains merged semantic thread card by semanticKey without unmounting or collapsing', async () => {
+  const h = await setupStraddleDomHarness(1)
+  const root = h.createRoot(document.getElementById('root')!)
+  try {
+    const expandedRowsRef = { current: new Set<string>() }
+    const semanticKey = JSON.stringify({ kind: 'thread', agent: 'fleet:abc' })
+    const makeHtml = (pages: number, ts: string) => {
+      const desc = {
+        kind: 'thread',
+        semanticKey,
+        generatedAt: ts,
+        inspected: { limit: 20, offset: 0 },
+        view: { agent: 'fleet:abc', _semanticInspectedPages: Array.from({ length: pages }, (_, i) => ({ limit: 20, offset: i * 20 })) },
+      }
+      const attr = JSON.stringify(desc).replace(/"/g, '&quot;')
+      const keyAttr = semanticKey.replace(/"/g, '&quot;')
+      return `<div class="chat-activity-card"><div class="semantic-operation-body" data-semantic-key="${keyAttr}" data-semantic-operation="${attr}"></div></div>`
+    }
+
+    const renderRow = (html: string) => root.render(
+      h.createElement(
+        'div',
+        { className: 'fleet-chat-log fleet-chat-log-anchored' },
+        h.createElement(h.ChatMessageRow, {
+          html,
+          postProcess: (s: string) => s,
+          itemKey: 'row-thread-merge',
+          expandedRowsRef,
+          semanticRenderCtx: { viewerIsHuman: true, agentLabel: (id: string) => id },
+          hostShapeId: 'shape:chat-1',
+          semanticOperationPageSize: 10,
+          activityAutoFoldSeconds: 0,
+          editor: {},
+        }),
+      ),
+    )
+
+    h.setMockSearchResults([
+      { id: 101, source: 'fleet', timestamp: '2026-12-06T12:00:00Z', from: 'skip', to: 'agent-a', text: 'first thread message' },
+      { id: 102, source: 'fleet', timestamp: '2026-12-06T12:00:01Z', from: 'agent-a', to: 'skip', text: 'second thread message' },
+    ])
+    await h.act(async () => {
+      renderRow(makeHtml(1, '2026-12-06T12:00:00Z'))
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    const firstBody = document.querySelector('.semantic-operation-body') as HTMLElement
+    assert.ok(firstBody, 'initial semantic-operation-body must mount')
+    assert.ok(firstBody.textContent?.includes('first thread message'), 'initial thread HTML must render')
+
+    // Defer page-2 network reply to verify zero "loading..." banner or collapse mid-refresh!
+    h.setDeferSearchReplies(true)
+    h.setMockSearchResults([
+      { id: 101, source: 'fleet', timestamp: '2026-12-06T12:00:00Z', from: 'skip', to: 'agent-a', text: 'first thread message' },
+      { id: 102, source: 'fleet', timestamp: '2026-12-06T12:00:01Z', from: 'agent-a', to: 'skip', text: 'second thread message' },
+      { id: 103, source: 'fleet', timestamp: '2026-12-06T12:00:05Z', from: 'agent-a', to: 'skip', text: 'third merged message' },
+    ])
+    // Re-render with a merged repeat tlda/thread call (different generatedAt & _semanticInspectedPages, same semanticKey).
+    await h.act(async () => {
+      renderRow(makeHtml(2, '2026-12-06T12:00:05Z'))
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    const secondBody = document.querySelector('.semantic-operation-body') as HTMLElement
+    assert.equal(secondBody, firstBody, 'merged repeat semantic call must retain the exact DOM host and React root')
+    assert.ok(
+      secondBody.dataset.semanticOperation?.includes('2026-12-06T12:00:05Z'),
+      'retained semantic host must update its dataset.semanticOperation to the fresh descriptor',
+    )
+    assert.ok(secondBody.textContent?.includes('first thread message'), 'existing thread HTML must stay rendered while page 2 loads')
+    assert.equal(
+      secondBody.querySelector('.semantic-operation-status'),
+      null,
+      'background refresh of an already-rendered thread card must NOT insert a layout-shifting "loading..." status row',
+    )
+
+    // Complete page-2 reply and verify the updated merged rows land smoothly.
+    await h.act(async () => {
+      h.flushSearchReplies()
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    assert.ok(secondBody.textContent?.includes('third merged message'), 'merged page-2 thread rows must render into the retained host')
+  } finally {
+    await h.cleanup(root)
+  }
+})
+
+test('iOS touch scroll survives pointercancel, arrival never writes scrollTop while touch is held, and upward scroll after shrink moves smoothly', async () => {
+  const h = await setupStraddleDomHarness(1)
+  const root = h.createRoot(document.getElementById('root')!)
+  const listRef = h.createRef<{ scrollToTail: () => void; isAtTail: () => boolean }>()
+  try {
+    const items = Array.from({ length: 20 }, (_, i) => ({ key: `m${i}`, html: `msg ${i}` }))
+    for (const it of items) h.rowSimpleHeights.set(it.key, 120)
+    const render = () => {
+      h.setItems([...items])
+      root.render(h.createElement(h.AnchoredChatList, {
+        ref: listRef,
+        items: [...items],
+        resetKey: 'ios-touch',
+        renderItem: (item: { key: string; html: string }) => h.createElement('div', null, item.html),
+        onStartReached: () => false,
+      }))
+    }
+    await h.act(async () => render())
+    await h.act(async () => { listRef.current!.scrollToTail() })
+
+    const scroller = document.querySelector('.fleet-chat-log-anchored') as HTMLElement
+    assert.equal(listRef.current!.isAtTail(), true)
+
+    // 1. Touch down + pointerdown, then iOS fires pointercancel when taking over scroll.
+    let scrollTopWrites = 0
+    const rawDesc = Object.getOwnPropertyDescriptor(h.dom.window.Element.prototype, 'scrollTop')
+    let backingTop = scroller.scrollTop
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => backingTop,
+      set: (v: number) => {
+        scrollTopWrites++
+        backingTop = v
+        rawDesc?.set?.call(scroller, v)
+      },
+    })
+
+    await h.act(async () => {
+      scroller.dispatchEvent(new h.dom.window.Event('touchstart', { bubbles: true }))
+      scroller.dispatchEvent(new h.dom.window.MouseEvent('pointerdown', { bubbles: true }))
+      h.dom.window.dispatchEvent(new h.dom.window.Event('pointercancel', { bubbles: true }))
+    })
+
+    // Arrival while touch is held must NOT write scrollTop under the finger.
+    scrollTopWrites = 0
+    items.push({ key: 'm20', html: 'new arrival while finger held' })
+    h.rowSimpleHeights.set('m20', 120)
+    await h.act(async () => render())
+    assert.equal(scrollTopWrites, 0, 'live arrival while touch is held must not write scrollTop')
+
+    // Even after >500ms with finger still held (after pointercancel), scrolling up must move modelTop!
+    const topBeforeUp = h.readModelTop()
+    await h.act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 550))
+      backingTop -= 120
+      scroller.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
+    })
+    assert.equal(h.readModelTop(), topBeforeUp - 120, 'held touch after pointercancel must remain attributed past 500ms')
+    await h.act(async () => {
+      scroller.dispatchEvent(new h.dom.window.Event('touchend', { bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+    assert.equal(listRef.current!.isAtTail(), false)
+
+    // 2. Shrink bottom rows below the off-tail reader so tailTop drops below modelTop,
+    //    then scroll UP by 20px: modelTop must decrease by 20px (no jump-clamp to tailTop).
+    h.rowSimpleHeights.set('m19', 20)
+    h.rowSimpleHeights.set('m20', 20)
+    await h.fireRowResize('m19')
+    await h.fireRowResize('m20')
+    const topAfterShrink = h.readModelTop()
+    await h.act(async () => {
+      noteReaderWheel(scroller)
+      backingTop -= 20
+      scroller.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
+    })
+    assert.equal(
+      h.readModelTop(),
+      topAfterShrink - 20,
+      'upward scroll after below-viewport shrink must move smoothly by -20px without clamping to shrunk tailTop',
+    )
+  } finally {
+    await h.cleanup(root)
+  }
+})

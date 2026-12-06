@@ -198,7 +198,7 @@ function renderSemanticOperationResult(toolName, text, ctx, input, ts, arg = '',
   // a group exceeds its initial limit, and "More" when the server has another
   // page.
   return `<div class="semantic-chat-operation semantic-search-operation" data-semantic-key="${key}">
-    <div class="semantic-operation-body" data-semantic-operation="${json}"></div>
+    <div class="semantic-operation-body" data-semantic-key="${key}" data-semantic-operation="${json}"></div>
   </div>`
 }
 
@@ -448,12 +448,14 @@ function threadCounts(ctx) {
 // a tool-activity event ({ timestamp, activity }) whose `activity` is a
 // renderActivityGroup item, or an unparsed blob ({ raw }).
 function renderThreadMsg(msg, ctx) {
+  const msgBlockKey = msg.message?._dbId ?? msg.activity?._dbId ?? msg.timestamp
+  const blockAttr = msgBlockKey != null && msgBlockKey !== '' ? ` data-block-id="${esc(`tm:${msgBlockKey}`)}"` : ''
   if (msg.activity) {
-    return `<div class="pretty-thread-activity">${renderActivityGroup([msg.activity], ctx)}</div>`
+    return `<div class="pretty-thread-activity"${blockAttr}>${renderActivityGroup([msg.activity], ctx)}</div>`
   }
   if (msg.raw != null) {
     const rawText = String(msg.raw)
-    return `<div class="chat-line"><div class="pretty-msg-body">${ctx.renderMarkdown ? ctx.renderMarkdown(esc(rawText)) : esc(rawText)}</div></div>`
+    return `<div class="chat-line"${blockAttr}><div class="pretty-msg-body">${ctx.renderMarkdown ? ctx.renderMarkdown(esc(rawText)) : esc(rawText)}</div></div>`
   }
   const from = String(msg.from ?? '')
   const to = String(msg.to ?? '')
@@ -472,7 +474,7 @@ function renderThreadMsg(msg, ctx) {
     .replace(/\{\{att:(\d+)\}\}/g, (_, idx) => attachmentTokenHtml(msg.message, msg.message?._inlineAttachments, idx).html)
   const isFromUser = from === 'skip' || from === 'Skip'
   const userClass = isFromUser ? ' from-user' : ''
-  return `<div class="chat-line${userClass}" data-msg-from="${esc(from)}">
+  return `<div class="chat-line${userClass}"${blockAttr} data-msg-from="${esc(from)}">
       <span class="chat-ts">${esc(shortTs)}${verHtml}</span>
       <span class="chat-nick ${fromCls}">${agentNameHtml(from)}</span>
       <span class="chat-arrow">→</span>
@@ -1732,18 +1734,19 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       drawnTexts++
       const allLines = fullText.split('\n')
       const body = ctx.renderMarkdown ? ctx.renderMarkdown(esc(fullText)) : esc(fullText)
+      const first = seg.items[0]
+      const foldId = first._dbId ?? first._tempId ?? (first.timestamp && `${first.from}:${first.timestamp}`)
+      const reasoningBlockId = `r:${foldId || segIndex}`
       // Folded like every other kind, at the reader's limit (Preferences, Tool
       // output & cards; 0 = never). The character limit keeps the 80 characters
       // a line the default of 3 lines / 240 characters always meant.
       if (!foldsPastText(fullText, { lines: reasoningLines, chars: reasoningLines * 80 })) {
-        return `<div class="activity-reasoning-block">${thoughtHeader}<div class="reasoning-body">${body}</div></div>`
+        return `<div class="activity-reasoning-block" data-block-id="${esc(reasoningBlockId)}">${thoughtHeader}<div class="reasoning-body">${body}</div></div>`
       }
       hasFoldableText = true
       const previewText = allLines.length > reasoningLines ? allLines.slice(0, reasoningLines).join('\n') : `${fullText.slice(0, reasoningLines * 80)}…`
       const previewBody = ctx.renderMarkdown ? ctx.renderMarkdown(esc(previewText)) : esc(previewText)
-      const first = seg.items[0]
-      const foldId = first._dbId ?? first._tempId ?? (first.timestamp && `${first.from}:${first.timestamp}`)
-      return `<div class="activity-reasoning-block activity-reasoning-folded fold-collapsible" data-fold-id="${esc(String(foldId ?? ''))}" style="--fold-lines:${reasoningLines}">`
+      return `<div class="activity-reasoning-block activity-reasoning-folded fold-collapsible" data-block-id="${esc(reasoningBlockId)}" data-fold-id="${esc(String(foldId ?? ''))}" style="--fold-lines:${reasoningLines}">`
         + foldCollapseShell('reasoning')
         + thoughtHeader
         + `<div class="reasoning-body reasoning-short">${previewBody}</div>`
@@ -1756,9 +1759,10 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       const fullText = (t._text || '')
         .replace(/<(?:task-notification|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout)[^>]*>[\s\S]*?<\/(?:task-notification|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout)>/g, '')
         .trim()
+      const textBlockId = `t:${t._dbId ?? t._tempId ?? (t.timestamp ? `${t.from}:${t.timestamp}` : segIndex)}`
       if (fullText.includes('[Request interrupted by user]')) {
         drawnTexts++
-        return `<div class="activity-status-badge interrupt-badge">⏸ interrupted</div>`
+        return `<div class="activity-status-badge interrupt-badge" data-block-id="${esc(textBlockId)}">⏸ interrupted</div>`
       }
       if (isFullyMarked(fullText)) return ''
       // Render what the agent actually SAID/thought as markdown (code fences,
@@ -1778,7 +1782,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       if (proseFoldId) latestProseLine = fullText.slice(fullText.lastIndexOf('\n') + 1).trim()
       liveActivityAt = Math.max(liveActivityAt, t._liveActivityReceivedAt || 0)
       drawnTexts++
-      return `<div class="activity-text-block${long ? ' scrollable' : ''}"><div class="pretty-msg-body">${body}</div></div>`
+      return `<div class="activity-text-block${long ? ' scrollable' : ''}" data-block-id="${esc(textBlockId)}"><div class="pretty-msg-body">${body}</div></div>`
     }
     const deduped = dedupTools(seg.items)
     if (deduped.length > 0) drewTools = true
@@ -1787,7 +1791,8 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       const taskCall = taskCallDescriptor(t)
       if (taskCall) {
         const descriptor = esc(JSON.stringify({ kind: 'task-call', call: taskCall }))
-        return `<div class="semantic-operation-body task-call-operation" data-semantic-operation="${descriptor}">${renderTaskCallCard(taskCall, ctx, { loading: true })}</div>`
+        const taskKey = esc(`task-call:${taskCall.callId || taskCall.eventId || taskCall.timestamp || ''}`)
+        return `<div class="semantic-operation-body task-call-operation" data-semantic-key="${taskKey}" data-semantic-operation="${descriptor}">${renderTaskCallCard(taskCall, ctx, { loading: true })}</div>`
       }
       // apply_proposal: don't redraw the whole diff (the propose card already
       // showed it). A compact "✓ edit applied" line + a reference to the
