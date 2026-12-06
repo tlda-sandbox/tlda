@@ -288,13 +288,19 @@ test('the HTML shell and React document loader render the vector at 48 CSS pixel
       await img.waitFor()
       return img.evaluate(async el => {
         await el.decode()
-        const { width, height } = el.getBoundingClientRect()
-        return [new URL(el.currentSrc).pathname, width, height, el.naturalWidth]
+        const { top, left, width, height } = el.getBoundingClientRect()
+        return { path: new URL(el.currentSrc).pathname, top, left, width, height, naturalWidth: el.naturalWidth }
       })
     }
-    assert.deepEqual(await metric('.reader-boot img'), ['/tlda-mark.svg', 48, 48, 1024])
+    const boot = await metric('.reader-boot img')
+    assert.deepEqual([boot.path, boot.width, boot.height, boot.naturalWidth], ['/tlda-mark.svg', 48, 48, 1024])
     scripts.resolve()
-    assert.deepEqual(await metric('.LoadingScreen img'), ['/tlda-mark.svg', 48, 48, 1024])
+    const loading = await metric('.LoadingScreen img')
+    assert.deepEqual([loading.path, loading.width, loading.height, loading.naturalWidth], ['/tlda-mark.svg', 48, 48, 1024])
+    assert.ok(
+      Math.abs(boot.top - loading.top) <= 0.5 && Math.abs(boot.left - loading.left) <= 0.5,
+      `loading mark shifted between boot (${boot.left},${boot.top}) and LoadingScreen (${loading.left},${loading.top})`,
+    )
     resume()
     await readerReady(page)
     assert.equal(await page.locator('.reader-boot, .LoadingScreen').count(), 0)
