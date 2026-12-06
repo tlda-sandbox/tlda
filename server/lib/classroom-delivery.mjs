@@ -1,16 +1,56 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { readFile, statfs } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { UTILITY_BUILD_OS_PRIORITY } from './build-priority.mjs'
 
 const worker = fileURLToPath(new URL('./classroom-delivery-worker.mjs', import.meta.url))
 const running = new Map()
+const deliveryStates = new Map()
+const MAX_STATE_ENTRIES = 200
 let pending = Promise.resolve()
+
+// Post-build classroom delivery skips when free space on the delivery cache
+// volume is below 15 GiB, keeping headroom for live edits and builds.
+export const DEFAULT_MIN_FREE_BYTES = 15 * 1024 ** 3
 
 export const isHomeworkMaster = root => /^homework\/[^/]+\.qmd$/i.test(root) && !/\.(?:handout|solutions)\.qmd$/i.test(root)
 export const classroomDeliveryCache = publicationDir => `${publicationDir}.delivery-cache/handouts`
+
+function recordDeliveryState(key, entry) {
+  deliveryStates.delete(key)
+  deliveryStates.set(key, entry)
+  if (deliveryStates.size > MAX_STATE_ENTRIES) {
+    const oldest = deliveryStates.keys().next().value
+    if (oldest !== undefined) deliveryStates.delete(oldest)
+  }
+}
+
+export function classroomDeliveryStatus(request) {
+  const key = classroomDeliveryPath(request)
+  return deliveryStates.get(key) || null
+}
+
+export function resetClassroomDeliveryStatusForTests() {
+  deliveryStates.clear()
+}
+
+export async function availableFreeBytes(targetPath, measure = statfs) {
+  let dir = resolve(targetPath)
+  while (!existsSync(dir)) {
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  const s = await measure(dir)
+  const bytes = s.bavail * s.bsize
+  if (!Number.isSafeInteger(bytes) || bytes < 0) {
+    throw new Error(`statfs returned invalid free bytes (${bytes}) for ${dir}`)
+  }
+  return bytes
+}
 
 export function classroomDeliveryPath({ cacheRoot, project, root, sourceRevision, referencedSources = [] }) {
   if (!cacheRoot || !/^[a-z0-9][a-z0-9._:-]*$/i.test(project || '') || !isHomeworkMaster(root || '') || !/^[a-f0-9]{40}$/.test(sourceRevision || '')) throw new Error('Classroom delivery requires a cache, homework root and exact recorded source revision')
@@ -68,12 +108,67 @@ async function runClassroomDelivery(request, readReferencedSource, log) {
 }
 
 /** Preview starts this and carries its previous checked page; an explicit post awaits it. */
-export function startClassroomDelivery({ readReferencedSource, ...request }, log = console.log) {
+export function startClassroomDelivery({ readReferencedSource, minFreeBytes = 0, measureFreeBytes = null, runWorker = null, ...request }, log = console.log) {
   const key = classroomDeliveryPath(request)
   if (running.has(key)) return running.get(key)
+  recordDeliveryState(key, {
+    state: 'pending',
+    startedAt: new Date().toISOString(),
+    project: request.project,
+    root: request.root,
+    sourceRevision: request.sourceRevision,
+  })
   // A cold course must not start a Node process for every homework just to
   // wait at the host lock. Start one child here; the lock also serializes peers.
-  const result = pending.then(() => runClassroomDelivery(request, readReferencedSource, log)).finally(() => running.delete(key))
+  const result = pending.then(async () => {
+    if (minFreeBytes > 0) {
+      let free
+      try {
+        free = measureFreeBytes ? await measureFreeBytes(request.cacheRoot) : await availableFreeBytes(request.cacheRoot)
+      } catch (error) {
+        const reason = `could not measure free disk space for ${request.cacheRoot}: ${error?.message || error}`
+        recordDeliveryState(key, {
+          state: 'skipped',
+          reason,
+          skippedAt: new Date().toISOString(),
+          project: request.project,
+          root: request.root,
+          sourceRevision: request.sourceRevision,
+        })
+        log(`[classroom-delivery] skipped ${request.project} at ${request.sourceRevision.slice(0, 9)}: ${reason}`)
+        return { skipped: true, reason }
+      }
+      if (free < minFreeBytes) {
+        const gib = bytes => (bytes / 1024 ** 3).toFixed(1)
+        const reason = `only ${gib(free)} GiB free on delivery cache volume (requires at least ${gib(minFreeBytes)} GiB free)`
+        recordDeliveryState(key, {
+          state: 'skipped',
+          reason,
+          skippedAt: new Date().toISOString(),
+          project: request.project,
+          root: request.root,
+          sourceRevision: request.sourceRevision,
+        })
+        log(`[classroom-delivery] skipped ${request.project} at ${request.sourceRevision.slice(0, 9)}: ${reason}`)
+        return { skipped: true, reason }
+      }
+    }
+    try {
+      const checked = await (runWorker || runClassroomDelivery)(request, readReferencedSource, log)
+      deliveryStates.delete(key)
+      return checked
+    } catch (error) {
+      recordDeliveryState(key, {
+        state: 'failed',
+        reason: error?.message || String(error),
+        failedAt: new Date().toISOString(),
+        project: request.project,
+        root: request.root,
+        sourceRevision: request.sourceRevision,
+      })
+      throw error
+    }
+  }).finally(() => running.delete(key))
   // The caller receives each failure; it must not poison later items' work.
   pending = result.catch(() => {})
   running.set(key, result)

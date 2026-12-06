@@ -87,3 +87,27 @@ test('the primary book is asked first, as the canvas does', () => {
   assert.equal(collectionNames(COURSE, 'qtm285-book'), true)
   assert.equal(collectionNames(COURSE, 'a-standalone-paper'), false)
 })
+
+test('handout ZIP and PDF links redirect from the index and siblings to the owning homework, never solutions', () => {
+  assert.equal(bookMemberRedirect('index', 'homework/handouts/homework-calibration-handout.zip', { collections: BOOKS }),
+    '/docs/homework-calibration/homework/handouts/homework-calibration-handout.zip')
+  assert.equal(bookMemberRedirect('index', 'homework/handouts/homework-calibration-handout.pdf', { collections: BOOKS }),
+    '/docs/homework-calibration/homework/handouts/homework-calibration-handout.pdf')
+  assert.equal(bookMemberRedirect('chapter-sampling', 'homework/handouts/homework-calibration-handout.zip', { collections: BOOKS }),
+    '/docs/homework-calibration/homework/handouts/homework-calibration-handout.zip')
+  assert.equal(bookMemberRedirect('chapter-sampling', 'homework/handouts/homework-calibration-handout.pdf', { collections: BOOKS }),
+    '/docs/homework-calibration/homework/handouts/homework-calibration-handout.pdf')
+  // The owner handles its own handout derivative routes directly; never self-redirect.
+  assert.equal(bookMemberRedirect('homework-calibration', 'homework/handouts/homework-calibration-handout.zip', { collections: BOOKS }), null)
+  assert.equal(bookMemberRedirect('homework-calibration', 'homework/handouts/homework-calibration-handout.pdf', { collections: BOOKS }), null)
+  // Solutions, non-masters, arbitrary ZIPs/PDFs, and standalone projects stay 404.
+  assert.equal(bookMemberRedirect('index', 'homework/handouts/homework-calibration-solutions.zip', { collections: BOOKS }), null)
+  assert.equal(bookMemberRedirect('index', 'homework/handouts/homework-calibration-solutions.pdf', { collections: BOOKS }), null)
+  assert.equal(bookMemberRedirect('index', 'homework/handouts/homework-calibration-solutions-handout.zip', { collections: BOOKS }), null)
+  assert.equal(bookMemberRedirect('index', 'homework/handouts/homework-calibration-solutions-handout.pdf', { collections: BOOKS }), null)
+  assert.equal(bookMemberRedirect('index', 'homework/handouts/homework-calibration.handout-handout.zip', { collections: BOOKS }), null)
+  assert.equal(bookMemberRedirect('index', 'homework/handouts/other.zip', { collections: BOOKS }), null)
+  assert.equal(bookMemberRedirect('index', 'homework/handouts/other.pdf', { collections: BOOKS }), null)
+  assert.equal(bookMemberRedirect('a-standalone-paper', 'homework/handouts/homework-calibration-handout.zip', { collections: BOOKS }), null)
+  assert.equal(bookMemberRedirect('a-standalone-paper', 'homework/handouts/homework-calibration-handout.pdf', { collections: BOOKS }), null)
+})

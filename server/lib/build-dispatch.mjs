@@ -1939,6 +1939,12 @@ export function createDispatcherWithOptions(transport, options = {}) {
         } else {
           await refreshPreviewCopy(name)
         }
+        // Generate the checked student handout ZIP off the build's critical
+        // path for homework masters (utility priority, one at a time, skips
+        // under 15 GiB free). Non-fatal: the build has already published.
+        import('./handout-archive.mjs')
+          .then(({ scheduleHomeworkHandoutDelivery }) => scheduleHomeworkHandoutDelivery(name, job.sourceRevision))
+          .catch(error => console.error(`[handout-delivery] ${name}: post-build trigger failed: ${error?.message || error}`))
         return result
       }
       const sink = sinks[message.m]
