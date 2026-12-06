@@ -389,7 +389,8 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [] } = {}) 
     const chips = uses.map(entry => {
       const dep = entry.target
       const depPage = dep.clip?.page ?? dep.page ?? null
-      const pageLabel = depPage ? ` · p. ${depPage}` : ''
+      const samePage = dep.target === row.target && depPage === (row.clip?.page ?? row.page ?? null)
+      const pageLabel = depPage && !samePage ? ` · p. ${depPage}` : ''
       const labelText = entry.label || itemName(dep)
       const tip = entry.tip || (() => {
         const leanNames = dep.lean?.blocks?.map(b => b.name).filter(Boolean) || []
@@ -506,12 +507,10 @@ export function paperLeanSections(record) {
   }
   const usesForClaim = row => {
     if (row.kind !== 'claim') return []
-    const rowPageKey = `${row.target}\u0000${row.clip?.page ?? ''}`
     const seen = new Set([row.key])
     const result = []
     const usable = target =>
       target && shownKeys.has(target.key)
-      && `${target.target}\u0000${target.clip?.page ?? ''}` !== rowPageKey
       && !(target.kind === 'equation' && target.lean?.pairing === 'none')
     for (const edge of directChildren.get(row.key) || []) {
       if (edge.via !== 'statement' && edge.via !== 'lean') continue

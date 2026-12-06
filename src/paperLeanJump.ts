@@ -1,10 +1,11 @@
-import type { Editor, TLShapeId } from 'tldraw'
+import type { Editor, TLShape, TLShapeId } from 'tldraw'
 import { paperLeanAnchor } from '../shared/paper-lean-anchor.mjs'
 import { describeHtmlIframeLayout, htmlIframeElements, whenHtmlIframeLoaded } from './htmlIframeRegistry'
 import { ANCHOR_RESOLVE_TIMEOUT_MS } from './html-page-navigation-helpers'
 import { getPaperLeanPlacement, getPaperLeanSections, revealPaperLeanForEditor } from './paperLeanVisibility'
 import type { SvgPage } from './loaders/types'
 import type { LeanCheck, ReadingEntry } from './leanReading'
+import { isLeanVerificationDocView } from './shapes/docViewTarget'
 
 export const PAPER_LEAN_URL_RE = /-paper-lean\//
 
@@ -132,8 +133,8 @@ function declarationExtent(element: HTMLElement) {
   return { top, height: Math.max(60, offsetTopInDoc(end) + (end.offsetHeight || 0) - top) }
 }
 
-function findEntry(section: SvgPage, target: string, label: string): HTMLElement | undefined {
-  const doc = htmlIframeElements.get(section.shapeId)?.contentDocument
+function findEntry(section: SvgPage, target: string, label: string, frame = htmlIframeElements.get(section.shapeId)): HTMLElement | undefined {
+  const doc = frame?.contentDocument
   if (!doc) return undefined
   const anchor = paperLeanAnchor(label)
   return Array.from(doc.querySelectorAll<HTMLElement>('[data-lean-label]')).find(el =>
@@ -141,7 +142,87 @@ function findEntry(section: SvgPage, target: string, label: string): HTMLElement
   )
 }
 
+export function hintPaperLeanEntry(editor: Editor, target: string, label: string): (() => void) | undefined {
+  const section = paperLeanSection(getPaperLeanSections(editor), target, label)
+  if (!section) return
+  const viewport = editor.getViewportScreenBounds()
+  const frames = editor.getContainer().ownerDocument.querySelectorAll<HTMLIFrameElement>(
+    `[data-shape-id="${CSS.escape(section.shapeId)}"] iframe`,
+  )
+  const clear: Array<() => void> = []
+  for (const frame of frames) {
+    const heading = findEntry(section, target, label, frame)?.closest<HTMLElement>('h3')
+    if (!heading) continue
+    const local = heading.getBoundingClientRect()
+    const outer = frame.getBoundingClientRect()
+    const clip = frame.closest('.clip-panel-canvas')?.getBoundingClientRect()
+    const scale = outer.width / frame.offsetWidth
+    if (!local.height || !scale ||
+        outer.left + local.right * scale <= Math.max(viewport.minX, clip?.left ?? outer.left) ||
+        outer.left + local.left * scale >= Math.min(viewport.maxX, clip?.right ?? outer.right) ||
+        outer.top + local.bottom * scale <= Math.max(viewport.minY, clip?.top ?? outer.top) ||
+        outer.top + local.top * scale >= Math.min(viewport.maxY, clip?.bottom ?? outer.bottom)) continue
+    const oldOutline = heading.style.outline
+    const oldOffset = heading.style.outlineOffset
+    heading.style.outline = '2px solid #cb920c'
+    heading.style.outlineOffset = '-2px'
+    clear.push(() => { heading.style.outline = oldOutline; heading.style.outlineOffset = oldOffset })
+  }
+  if (clear.length) return () => clear.forEach(restore => restore())
+}
+
 const pendingJumps = new WeakMap<Editor, () => void>()
+
+export async function showPaperLeanDependency(
+  editor: Editor,
+  panel: TLShape,
+  target: string,
+  label: string,
+  onError: (message: string) => void,
+): Promise<void> {
+  const section = paperLeanSection(getPaperLeanSections(editor), target, label)
+  if (!section) {
+    onError(`Paper ⇄ Lean could not locate ${label} for ${target} at ${new Date().toISOString()}.`)
+    return
+  }
+
+  pendingJumps.get(editor)?.()
+  pendingJumps.delete(editor)
+  const write = (top: number, title: string) => {
+    if (editor.isDisposed) return
+    const shape = editor.getShape(panel.id)
+    if (!shape || !isLeanVerificationDocView(shape)) return
+    editor.run(() => {
+      if (shape.isLocked) editor.updateShape({ id: shape.id, type: shape.type, isLocked: false })
+      editor.updateShape({
+        id: shape.id, type: shape.type,
+        props: { targetShapeId: section.shapeId, label, yTop: top, yBottom: 0, title },
+      } as Parameters<Editor['updateShape']>[0])
+    }, { history: 'ignore' })
+  }
+  let element = findEntry(section, target, label)
+  if (!element) {
+    const waiting = whenHtmlIframeLoaded(section.shapeId, '')
+    const timeout = setTimeout(waiting.dispose, ANCHOR_RESOLVE_TIMEOUT_MS)
+    pendingJumps.set(editor, waiting.dispose)
+    try {
+      write(0, label)
+      const loaded = await waiting.loaded
+      if (pendingJumps.get(editor) !== waiting.dispose || editor.isDisposed || !editor.getShape(panel.id)) return
+      element = loaded ? findEntry(section, target, label) : undefined
+    } finally {
+      clearTimeout(timeout)
+      waiting.dispose()
+      if (pendingJumps.get(editor) === waiting.dispose) pendingJumps.delete(editor)
+    }
+  }
+  if (!element) {
+    onError(`DocView could not show ${label} at ${new Date().toISOString()}: ${describeHtmlIframeLayout(htmlIframeElements.get(section.shapeId))}.`)
+    return
+  }
+  const heading = element.closest<HTMLElement>('h3') ?? element
+  write(offsetTopInDoc(heading), heading.textContent?.trim() || label)
+}
 
 /**
  * Link from a position in the paper into the corresponding item in the
@@ -283,11 +364,12 @@ export function attachPaperLeanSourceClick(
   projectName: string,
   openFile: (project: string, file: string, line: number, column?: number, alternate?: boolean) => unknown,
   onJumpLabel?: (target: string, page: number, label: string, fromLabel: string) => void,
+  onHintLabel?: (target: string, label: string) => (() => void) | undefined,
 ) {
+  const useChip = (target: EventTarget | null) =>
+    (target as Element | null)?.closest?.<HTMLElement>('[data-lean-jump-label]')
   const activate = (target: EventTarget | null, shiftKey: boolean, event: Event) => {
-    const jumpEl = onJumpLabel
-      ? (target as Element | null)?.closest?.<HTMLElement>('[data-lean-jump-label]')
-      : null
+    const jumpEl = useChip(target)
     if (jumpEl && onJumpLabel) {
       const label = jumpEl.dataset.leanJumpLabel
       const docTarget = jumpEl.dataset.leanJumpTarget || ''
@@ -317,10 +399,31 @@ export function attachPaperLeanSourceClick(
     if (event.key !== 'Enter' && event.key !== ' ') return
     activate(event.target, event.shiftKey, event)
   }
+  let clearHint: (() => void) | undefined
+  let hintedChip: HTMLElement | null | undefined
+  const setHint = (target: EventTarget | null) => {
+    const chip = useChip(target)
+    if (chip === hintedChip) return
+    clearHint?.()
+    hintedChip = chip
+    const label = chip?.dataset.leanJumpLabel
+    clearHint = label ? onHintLabel?.(chip?.dataset.leanJumpTarget || '', label) : undefined
+  }
+  const onHintIn = (event: Event) => setHint(event.target)
+  const onHintOut = (event: MouseEvent | FocusEvent) => setHint(event.relatedTarget)
   doc.addEventListener('click', onClick, true)
   doc.addEventListener('keydown', onKeyDown, true)
+  doc.addEventListener('pointerover', onHintIn)
+  doc.addEventListener('pointerout', onHintOut)
+  doc.addEventListener('focusin', onHintIn)
+  doc.addEventListener('focusout', onHintOut)
   return () => {
+    clearHint?.()
     doc.removeEventListener('click', onClick, true)
     doc.removeEventListener('keydown', onKeyDown, true)
+    doc.removeEventListener('pointerover', onHintIn)
+    doc.removeEventListener('pointerout', onHintOut)
+    doc.removeEventListener('focusin', onHintIn)
+    doc.removeEventListener('focusout', onHintOut)
   }
 }

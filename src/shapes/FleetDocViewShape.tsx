@@ -45,7 +45,7 @@ import { optionalJson } from '../optionalJson'
 import { hasSourceMapping } from '../../shared/document-formats.mjs'
 import { documentBase } from '../pageSource'
 import { FleetHudRenderGate } from './useIsInViewport'
-import { resolveDocViewTargetShapeId } from './docViewTarget'
+import { isLeanVerificationDocView, resolveDocViewTargetShapeId } from './docViewTarget'
 import { isFleetDocviewContentShape } from './fleet-docview-shape-predicate'
 import { DocViewSpacetimeBody, DocViewTimeControls } from './DocViewSpacetime'
 import { useDocViewPlayback } from '../recording/useDocViewPlayback'
@@ -181,6 +181,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
     useFullBounds: useFullBoundsRaw,
   } = shape.props
   const explicitTargetShapeId = typeof targetShapeIdRaw === 'string' ? targetShapeIdRaw : ''
+  const leanVerification = isLeanVerificationDocView(shape)
   const documentView = parseSources(sourcesRaw).includes('document')
   const targetShapeId = documentView ? '' : resolveDocViewTargetShapeId({
     format: doc?.format,
@@ -545,6 +546,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
       ref={containerRef}
       className={`fleet-docview fleet-shape${strokeActive ? ' fleet-stroke-active' : ''}`}
       data-document-view={documentView || undefined}
+      data-lean-verification={leanVerification || undefined}
       style={{ width: w, height: h, position: 'relative' }}
       onPointerDown={stopEventPropagation}
     >
@@ -837,7 +839,8 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
           />
         ) : (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', opacity: 0.15, fontSize: 11 }}>
-            {activeSource === 'proof' ? 'scroll to a proof' :
+            {leanVerification ? 'Click a Uses link to compare a dependency' :
+             activeSource === 'proof' ? 'scroll to a proof' :
              activeSource === 'ref' ? 'click a ref' :
              sources.length === 0 ? 'no sources' : 'waiting…'}
           </div>

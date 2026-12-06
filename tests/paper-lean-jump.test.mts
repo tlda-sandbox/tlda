@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { attachPaperLeanSourceClick, collapsePaperLeanLinks, jumpToPaperLeanEntry } from '../src/paperLeanJump.ts'
+import { attachPaperLeanSourceClick, collapsePaperLeanLinks, jumpToPaperLeanEntry, showPaperLeanDependency } from '../src/paperLeanJump.ts'
 import { getPaperLeanReturn, hasActivePaperLean, isPaperLeanVisible, registerPaperLeanEditor, returnPaperLeanBack, setPaperLeanReturn, setPaperLeanVisible, togglePaperLeanVisible } from '../src/paperLeanVisibility.ts'
 import { htmlIframeElements, noteHtmlIframeLoaded } from '../src/htmlIframeRegistry.ts'
 import type { ReadingEntry } from '../src/leanReading.ts'
@@ -196,6 +196,41 @@ test('wide paper citations bring the declaration into view without moving the pa
     htmlIframeElements.delete(section.shapeId)
     unregister()
     ;(globalThis as any).window = originalWindow
+  }
+})
+
+test('a dependency outside the main viewport opens in DocView and resolves its exact heading', async () => {
+  const section = {
+    shapeId: 'shape:dependency', paperPage: { target: 'main', page: 12 },
+    paperLeanEntries: [{ target: 'main', label: 'as:dependency' }],
+  } as SvgPage
+  const panel = { id: 'shape:verification', type: 'fleet-docview', props: { mode: 'lean-verification' } } as any
+  const updates: any[] = []
+  const editor = {
+    getShape: () => panel,
+    run: (write: () => void) => write(),
+    updateShape: (shape: unknown) => updates.push(shape),
+    centerOnPoint: () => assert.fail('comparison moved the paper camera'),
+  } as any
+  const unregister = registerPaperLeanEditor(editor, 'verification', [section])
+  try {
+    const select = showPaperLeanDependency(editor, panel, 'main', 'as:dependency', assert.fail)
+    assert.equal(updates[0].props.targetShapeId, section.shapeId, 'DocView mounts the offscreen section')
+    assert.equal(updates[0].props.yTop, 0)
+    const heading = { offsetTop: 450, textContent: 'Assumption 7' }
+    const anchor = { id: 'lean-label-as-dependency', dataset: { leanLabel: 'as:dependency', leanTarget: 'main' }, closest: () => heading }
+    noteHtmlIframeLoaded(section.shapeId, {
+      src: '/docs/verification/main-paper-lean/main-p12.html',
+      contentDocument: { querySelectorAll: () => [anchor] },
+    } as unknown as HTMLIFrameElement)
+    await select
+    assert.deepEqual(updates.at(-1), {
+      id: panel.id, type: panel.type,
+      props: { targetShapeId: section.shapeId, label: 'as:dependency', yTop: 450, yBottom: 0, title: 'Assumption 7' },
+    })
+  } finally {
+    htmlIframeElements.delete(section.shapeId)
+    unregister()
   }
 })
 

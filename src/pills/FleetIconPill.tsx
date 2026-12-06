@@ -13,7 +13,7 @@
  * Inline SVG (fill="currentColor") so color-based opacity applies to icon + count together,
  * matching the single-color approach of .build-warning-badge.
  */
-import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
+import React, { useState, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { stopEventPropagation, useUniqueSafeId } from 'tldraw'
 import type { Editor } from 'tldraw'
 import { currentFleetAgents, currentFleetEvents, useAwakeFleetAgentCount, useFleetConnection, useFleetIdentity } from '../fleet-data-adapter'
@@ -27,6 +27,7 @@ import { CornerButtonSlider, pickCornerSliderIndex } from '../CornerButtonSlider
 import { isPhoneFleetDefaultViewport, selectAutoFleetDefaultLayout } from './fleet-phone-default'
 import { chromeConditionClass, useChromeConditionSeverity } from '../chrome/useChromeConditions'
 import { clearChromeCondition, setChromeCondition } from '../chrome/conditions'
+import { getPaperLeanSections, subscribePaperLeanVisibility } from '../paperLeanVisibility'
 import './FleetIconPill.css'
 
 // Basestar hull paths (drawn in a flipped coord system: translate(0,960) scale(1,-1)).
@@ -67,6 +68,7 @@ const LAYOUT_PRESETS: { id: LayoutId; title: string }[] = [
   { id: 'big-chat', title: 'Big chat: large chat over source editor' },
   { id: 'both-margins', title: 'Both margins: chat + docview | document | source editor' },
   { id: 'writing', title: 'Writing: document viewer | source editor' },
+  { id: 'verification', title: 'Verification: dependency | paper | Lean statement' },
 ]
 
 /** Mini SVG diagram showing the layout arrangement */
@@ -107,6 +109,13 @@ function LayoutIcon({ id, size = 20 }: { id: LayoutId; size?: number }) {
   )
 
   const layouts: Record<LayoutId, React.JSX.Element> = {
+    'verification': (
+      <>
+        <rect x={0} y={0} width={s * 0.30} height={s} rx={r} fill={dv} opacity={0.5} />
+        {docEl(s * 0.38)}
+        {editorEl(s * 0.68, 0, s * 0.32, s)}
+      </>
+    ),
     'writing': (
       <>
         <rect x={0} y={0} width={s * 0.48} height={s} rx={r} fill={dv} opacity={0.5} />
@@ -315,6 +324,8 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
   const countMaskId = useUniqueSafeId('fleet-count-mask')
   const badgeRef = useRef<HTMLSpanElement>(null)
   const identity = useFleetIdentity()
+  const hasLeanColumn = useSyncExternalStore(subscribePaperLeanVisibility, () => getPaperLeanSections(mainEditor).length > 0)
+  const presets = useMemo(() => LAYOUT_PRESETS.filter(preset => hasLeanColumn || preset.id !== 'verification'), [hasLeanColumn])
   const [hidden, setHidden] = useState(() => isFleetHidden())
   const [dragging, setDragging] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -349,7 +360,7 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
   const identifyingForUrlRef = useRef<string | null>(null)
 
   const applyPreset = useCallback((idx: number, source: LayoutSource = 'fan-preset') => {
-    const preset = LAYOUT_PRESETS[idx]
+    const preset = presets[idx]
     applyFleetLayoutPreset({
       mainEditor,
       agents: currentFleetAgents(),
@@ -359,13 +370,13 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
     })
     setPickerOpen(false)
     setSliderAnchor(null)
-  }, [mainEditor])
+  }, [mainEditor, presets])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const requested = params.get('fleetLayout') as LayoutId | null
     if (requested) {
-      const idx = LAYOUT_PRESETS.findIndex(p => p.id === requested)
+      const idx = presets.findIndex(p => p.id === requested)
       if (idx < 0) return
 
       const requestedName = cleanUrlName(params.get('name'))
@@ -458,7 +469,7 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
       if (!getDocumentPageBounds(mainEditor)) return
       const applyKey = `${defaultLayout}|${userId}|${ownerDeviceId}|vacuum`
       if (autoLayoutAppliedRef.current === applyKey) return
-      const idx = LAYOUT_PRESETS.findIndex(p => p.id === defaultLayout)
+      const idx = presets.findIndex(p => p.id === defaultLayout)
       if (idx < 0) return
       autoLayoutAppliedRef.current = applyKey
       applyPreset(idx, 'phone-default')
@@ -484,13 +495,13 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
       window.visualViewport?.removeEventListener('resize', schedule)
       window.removeEventListener('resize', schedule)
     }
-  }, [applyPreset, identity.id, identity.name, identity.needsIdentity, identity.login, identity.register, mainEditor])
+  }, [applyPreset, identity.id, identity.name, identity.needsIdentity, identity.login, identity.register, mainEditor, presets])
 
-  const layoutSliderOptions = useMemo(() => LAYOUT_PRESETS.map(preset => ({
+  const layoutSliderOptions = useMemo(() => presets.map(preset => ({
     id: preset.id,
     label: preset.title,
     render: () => <LayoutIcon id={preset.id} size={20} />,
-  })), [])
+  })), [presets])
 
   /** Click handler — desktop toggles HUD; touch opens the reachable layout slider. */
   const handleClick = useCallback((e: React.MouseEvent) => {
@@ -541,7 +552,7 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
         const idx = pickCornerSliderIndex({
           clientX: ev.clientX,
           anchorRect: anchor,
-          count: LAYOUT_PRESETS.length,
+          count: presets.length,
           slotWidth: ITEM_W,
           gap: ITEM_GAP,
         })

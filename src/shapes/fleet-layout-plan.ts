@@ -3,8 +3,9 @@ import { fleetPanelDefaultProps, type FleetPanelType } from './fleet-panel-regis
 import { singleChatViewportPanelSize } from './fleet-layout-sizing'
 import type { Axis } from './document-flow-axis'
 import type { FleetNudgeGridGuide } from './fleet-nudge-grid'
+import { LEAN_VERIFICATION_DOCVIEW } from './docViewTarget'
 
-export type FleetLayoutVariant = 'single-chat' | 'two-chat' | '3-col' | '2x2' | 'big-chat' | 'both-margins' | 'writing'
+export type FleetLayoutVariant = 'single-chat' | 'two-chat' | '3-col' | '2x2' | 'big-chat' | 'both-margins' | 'writing' | 'verification'
 
 export function isTwoMarginLayout(variant: unknown): boolean {
   return variant === 'both-margins' || variant === 'writing'
@@ -143,6 +144,23 @@ function planFleetLayoutInOwnerLane(input: FleetLayoutPlanInput): FleetLayoutPla
     defaultChatTrafficMode = 'normal',
     filters: [filter1, filter2, filter3, filter4],
   } = input
+
+  if (variant === 'verification') {
+    return {
+      shapes: [
+        panelShape('fleet-docview', {
+          id: makeSlotId('lean-verification'),
+          x: anchorX, y: anchorY, isLocked: false,
+          props: {
+            w: innerColumnW, h: totalH, mode: LEAN_VERIFICATION_DOCVIEW,
+            label: '', page: 0, yTop: 0, yBottom: 0, title: 'Lean dependency', sources: '[]',
+          },
+        }, myId, myDevice),
+      ],
+      dispatchHudReset: false,
+      permanentGuides: boxGuides(anchorX, anchorY, innerColumnW, totalH),
+    }
+  }
 
   if (variant === 'single-chat') {
     const size = singleChatViewportPanelSize(input.viewport)
