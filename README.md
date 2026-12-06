@@ -1,5 +1,8 @@
 <img src="public/logo.svg" width="260" height="160" alt="tlda">
 
+[![CI](https://github.com/tlda-app/tlda/actions/workflows/ci.yml/badge.svg)](https://github.com/tlda-app/tlda/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A shared canvas for reading and writing a LaTeX paper—with the people and AI
 agents working on it alongside you.
 
@@ -40,6 +43,7 @@ documents.</sub>
 tlda is voice- and touch-first so people can do mathematical work without
 depending on a keyboard or mouse.
 
+- [Quickstart](#quickstart) — local evaluation via Docker Compose or production Fly.io hosting
 - [Join someone’s project](#join-a-project)
 - [Run locally on localhost](#run-locally-on-localhost) — native `pnpm` client + server (no Docker)
 - [Host a project](#host-a-project)
@@ -483,6 +487,66 @@ names. The app pretty-prints the rotation like this:
 [^todd-history]: This was the first glimmer of tlda. Its predecessor's
     predecessor, `ama-mcp`, was written to do this and little else.
 
+## Quickstart
+
+Choose the tier that matches what you want to do:
+
+### 1. Local evaluation via Docker Compose (zero accounts)
+
+To evaluate tlda locally with no Tailscale account, cloud credentials, or host
+TeX Live installation, run the bundled [`docker-compose.yml`](docker-compose.yml)
+built on [`Dockerfile.selfhost`](Dockerfile.selfhost). It starts the NATS
+broker, unified server, in-container daemon, and a full pdfLaTeX/dvisvgm
+toolchain bound strictly to host loopback (`127.0.0.1:5176`):
+
+```bash
+git clone https://github.com/tlda-app/tlda
+cd tlda
+docker compose up --build
+```
+
+Wait for `[selfhost] ready — open http://localhost:5176/` (or check
+`curl -fsS http://localhost:5176/api/health`), then open
+**`http://localhost:5176/`**.
+
+To render and annotate a sample LaTeX paper inside the running container:
+
+```bash
+docker compose exec tlda sh -c '
+  mkdir -p /data/projects/hello-paper && cd /data/projects/hello-paper
+  cat > main.tex << "EOF"
+\documentclass{article}
+\usepackage{amsmath,amssymb}
+\title{A Minimal Paper}
+\author{Evaluator}
+\begin{document}
+\maketitle
+\section{Introduction}
+For $x \in \mathbb{R}$, Euler'\''s identity states $e^{i\pi} + 1 = 0$.
+\end{document}
+EOF
+  git init && git add main.tex && git commit -m "Initial paper"
+  TLDA_CONFIG_DIR=/data/config tlda --env loopback project link hello-paper main.tex
+'
+```
+
+Open **`http://localhost:5176/?project=hello-paper`** to inspect the compiled
+pages, source-anchored highlights, KaTeX sticky notes, browser source editor,
+and version history. Data persists in the `tlda-data` volume; stop and clean up
+with `docker compose down -v`.
+
+If you prefer a native install on your machine with direct access to local Git
+checkouts and local agent harnesses, see
+[Run locally on localhost](#run-locally-on-localhost) below.
+
+### 2. Production hosting on Fly.io (with Tailscale)
+
+For a private, persistent multi-collaborator deployment behind your own
+Tailscale tailnet (with optional Overleaf Git sync and cloud agent workers),
+follow the guided setup in [Start here](docs/start-here.md) or the manual
+deployment guide in
+[Hosting tlda](docs/hosting.md#self-hosting-on-flyio-with-tailscale).
+
 ## Run locally on localhost
 
 The fastest way to try tlda—or run it for yourself with full access to local
@@ -636,10 +700,13 @@ The full private-network, Fly, and collaborator-handoff procedures live in
 
 ## Reference
 
+- [Architecture](ARCHITECTURE.md)
 - [Using tlda](docs/using-tlda.md)
 - [Documentation map](docs/README.md)
 - [Hosting tlda](docs/hosting.md)
 - [Cloud agent setup](docs/cloud-fleet-workers.md)
+- [Contributing](CONTRIBUTING.md)
+- [Changelog](CHANGELOG.md)
 
 ## Third-party licenses
 

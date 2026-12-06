@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/tlda-app/tlda/blob/main/docs/README.md
+    about: Browse user guides, hosting docs, and architecture references before opening an issue.

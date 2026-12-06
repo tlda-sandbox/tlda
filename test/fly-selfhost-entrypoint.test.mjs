@@ -29,6 +29,22 @@ test('Dockerfile.selfhost builds cleanly from public repo with no private paths'
   assert.match(df, /@anthropic-ai\/claude-code/)
 })
 
+test('docker-compose.yml provides a zero-account loopback local evaluation harness on Dockerfile.selfhost', () => {
+  const raw = readFileSync(join(ROOT, 'docker-compose.yml'), 'utf8')
+  assert.doesNotMatch(raw, /deploy-teaching-authority|cormorant-matrix|\/Users\/skip/)
+  const compose = parseYaml(raw)
+  const svc = compose?.services?.tlda
+  assert.ok(svc, 'docker-compose.yml must define services.tlda')
+  assert.equal(svc.build?.dockerfile, 'Dockerfile.selfhost')
+  assert.equal(String(svc.environment?.TLDA_SELFHOST_SKIP_TAILSCALE), '1')
+  assert.ok(Array.isArray(svc.ports) && svc.ports.length > 0)
+  for (const portSpec of svc.ports) {
+    assert.match(String(portSpec), /^127\.0\.0\.1:/, 'local evaluation port must bind to host loopback only')
+  }
+  assert.ok(Array.isArray(svc.volumes) && svc.volumes.some(v => String(v).endsWith(':/data')))
+  assert.ok(svc.healthcheck?.test, 'docker-compose.yml must include a healthcheck')
+})
+
 test('configureSelfhostDaemonYaml sets tailnet public origin on local and loopback for in-container daemon', () => {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-selfhost-cfg-'))
   try {

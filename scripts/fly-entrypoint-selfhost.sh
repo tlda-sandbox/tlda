@@ -207,7 +207,11 @@ echo "[selfhost] starting fleet-daemon (env=loopback)"
 TLDA_ENV=loopback node "$APP_DIR/bin/fleet-daemon.mjs" >> "$TLDA_CONFIG_DIR/fleet-daemon.loopback.log" 2>&1 &
 DAEMON_PID=$!
 
-echo "[selfhost] ready — open $PUBLIC_ORIGIN/ from any device on your tailnet"
+if [ "${TLDA_SELFHOST_SKIP_TAILSCALE:-0}" = "1" ]; then
+  echo "[selfhost] ready — open $PUBLIC_ORIGIN/"
+else
+  echo "[selfhost] ready — open $PUBLIC_ORIGIN/ from any device on your tailnet"
+fi
 if [ -n "${TLDA_FRONTEND_URL:-}" ]; then
   FRONTEND_BASE="${TLDA_FRONTEND_URL%/}/"
   echo "[selfhost] relay frontend URL: ${FRONTEND_BASE}?server=${PUBLIC_ORIGIN}"

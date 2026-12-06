@@ -1,0 +1,29 @@
+name: Feature request
+description: Propose an improvement, workflow enhancement, or documentation addition for tlda
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow need
+      description: Describe the authoring, reading, teaching, or agent-collaboration problem this would solve.
+      placeholder: When reviewing a proof across two sections...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: What should change from the user's or agent's perspective?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered or workarounds
+      description: Have you tried another workflow or existing tlda feature (e.g. bots, MCP tools, settings)?
+    validations:
+      required: false
