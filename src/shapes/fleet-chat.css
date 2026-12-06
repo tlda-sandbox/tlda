@@ -1018,6 +1018,10 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 @media (prefers-reduced-motion: reduce) {
   .chip-opening { animation: none; opacity: 0.55; }
 }
+body.ui-faint .chip-opening {
+  animation: none;
+  opacity: 0.55;
+}
 
 /* Drag handle — thin left strip on activity cards, code block headers, tool lines.
    Same show/hide behavior as .fleet-btn-group: invisible by default, fades in on
@@ -2725,6 +2729,7 @@ html[data-theme="dark"] .fleet-chat-shape .tool-run-card {
 }
 .fleet-chat-shape .waiting-subject[data-waiting-on-id] { cursor: pointer; }
 .fleet-chat-shape .waiting-elapsed { margin-left: auto; opacity: var(--content-tone-muted); font-variant-numeric: tabular-nums; }
+body.ui-faint .fleet-chat-shape .waiting-elapsed { display: none; }
 /* The card a waiting row points at, while the row is hovered. */
 .fleet-chat-shape .tool-line.waiting-target {
   outline: 1px solid var(--tl-color-selected, #2f80ed);
@@ -3775,6 +3780,9 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
 }
 @keyframes fleet-spawn-spin {
   to { transform: rotate(360deg); }
+}
+body.ui-faint .fleet-agents-shape .fleet-agents-spawn-spinner {
+  animation: none;
 }
 
 /* --- Spawn input + button --- */
@@ -4869,6 +4877,12 @@ body.phone-mode .fleet-chat-shape .fleet-chat-input-underlay {
   color: var(--text-dim, #888);
   opacity: var(--ui-tone-active);
   font-size: inherit;
+}
+body.ui-faint .chat-thinking {
+  opacity: calc(var(--ui-tone-rest) * var(--fleet-chrome-alpha, 1));
+}
+body.ui-faint .chat-thinking .thinking-elapsed {
+  display: none;
 }
 
 /* Queued messages — sent to a thinking agent, awaiting their next read.

@@ -41,7 +41,7 @@ import { sortChatMessagesChronologically } from '../fleet/chat-ordering.mjs'
 // @ts-ignore — vanilla JS module
 import { activityPreambleDoc } from '../fleet/activity-preamble.mjs'
 // @ts-ignore — vanilla JS module
-import { foldCollapseShell, renderActivityGroup, renderThreadRows, renderTaskCallCard, resolveTaskCall, scheduleTimeLabel, waitingElapsedLabel } from '../fleet/activity-render.mjs'
+import { foldCollapseShell, renderActivityGroup, renderThreadRows, renderTaskCallCard, resolveTaskCall, scheduleTimeLabel, timerCountdownLabel, waitingElapsedLabel } from '../fleet/activity-render.mjs'
 import { foldToolCompletions } from '../fleet/activity-duplicate.mjs'
 import { projectViewResults } from '../fleet/view-result.mjs'
 import { activityGroupCacheKey } from './chat-render-cache-key'
@@ -1775,11 +1775,14 @@ function formatElapsedTime(startMs: number): string {
 
 // --- Elapsed time display (memoized leaf so only the ticker re-renders) ---
 const ElapsedTime = memo(function ElapsedTime({ startMs }: { startMs: number }) {
+  const quietChrome = useSyncExternalStore(subscribePref, () => getReadabilityProfile().faint)
   const [, setTick] = useState(0)
   useEffect(() => {
+    if (quietChrome) return
     const id = setInterval(() => setTick(t => t + 1), 1000)
     return () => clearInterval(id)
-  }, [startMs])
+  }, [startMs, quietChrome])
+  if (quietChrome) return null
   return <span className="thinking-elapsed">{`(${formatElapsedTime(startMs)})`}</span>
 })
 
@@ -7252,43 +7255,65 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
   // second we recompute remaining from data-timer-until and update the text in
   // place. Pure DOM — doesn't fight the dangerouslySetInnerHTML items. Terminal
   // states (cancelled/fired) arrive via event-update and re-render the item.
+  const quietChrome = useSyncExternalStore(subscribePref, () => getReadabilityProfile().faint)
+  const runTickersRef = useRef<(() => void) | null>(null)
   useEffect(() => {
     const logEl = chatLogEl
     if (!logEl) return
     const tick = () => {
+      const nowMs = Date.now()
+      const isQuiet = quietChrome || (typeof document !== 'undefined' && document.body.classList.contains('ui-faint'))
       const nodes = logEl.querySelectorAll<HTMLElement>('.chat-timer-countdown[data-timer-until], .lc-task-schedule[data-timer-until]')
       for (const node of nodes) {
         const until = node.getAttribute('data-timer-until')
         const span = node.querySelector<HTMLElement>('.ticker-countdown')
         if (!until || !span) continue
-        const r = Math.max(0, Math.ceil((new Date(until).getTime() - Date.now()) / 1000))
-        const mins = Math.floor(r / 60)
-        const secs = r % 60
-        const timeStr = mins > 0 ? `${mins}:${String(secs).padStart(2, '0')}` : `${secs}s`
-        setTickerText(span, timeStr)
+        const untilMs = new Date(until).getTime()
+        setTickerText(span, timerCountdownLabel(untilMs, { quiet: isQuiet, nowMs }))
       }
-      // ScheduleWakeup cards: same idea — recompute the "in Xm Ys" countdown each
-      // second from the absolute fire epoch baked into data-fire-at.
+      // ScheduleWakeup cards: recompute "in Xm Ys" each second normally; under
+      // Quiet chrome hold a calm static "scheduled" until fireAt elapses.
       const schedNodes = logEl.querySelectorAll<HTMLElement>('.tool-pretty-schedule[data-fire-at]')
       for (const node of schedNodes) {
         const fireAt = parseInt(node.getAttribute('data-fire-at') || '0', 10)
         const span = node.querySelector<HTMLElement>('.schedule-time')
         if (!fireAt || !span) continue
-        setTickerText(span, scheduleTimeLabel(fireAt))
+        setTickerText(span, scheduleTimeLabel(fireAt, { quiet: isQuiet, nowMs }))
       }
       // In-flight waiting badges and poll-waiting rows: a live status rather
-      // than a log entry, so the elapsed time counts up while the call runs.
+      // than a log entry. Silence the 1Hz elapsed ticker under Quiet chrome.
       const waitNodes = logEl.querySelectorAll<HTMLElement>('[data-waiting-since]')
       for (const node of waitNodes) {
         const since = parseInt(node.getAttribute('data-waiting-since') || '0', 10)
         const span = node.querySelector<HTMLElement>('.waiting-elapsed')
         if (!since || !span) continue
-        setTickerText(span, waitingElapsedLabel(since))
+        if (isQuiet) {
+          if (node.classList.contains('tool-waiting-badge') && node.firstChild?.nodeType === 3) {
+            if (node.firstChild.nodeValue !== 'waiting') node.firstChild.nodeValue = 'waiting'
+          }
+          setTickerText(span, '')
+        } else {
+          if (node.classList.contains('tool-waiting-badge') && node.firstChild?.nodeType === 3) {
+            if (node.firstChild.nodeValue !== 'waiting · ') node.firstChild.nodeValue = 'waiting · '
+          }
+          setTickerText(span, waitingElapsedLabel(since, nowMs))
+        }
       }
     }
+    runTickersRef.current = tick
+    tick()
     const id = setInterval(tick, 1000)
-    return () => clearInterval(id)
-  }, [chatLogEl])
+    return () => {
+      clearInterval(id)
+      if (runTickersRef.current === tick) runTickersRef.current = null
+    }
+  }, [chatLogEl, quietChrome])
+
+  // Apply Quiet chrome ticker suppression before paint whenever rows mount/update
+  // so new schedule/waiting cards never flash a 1Hz countdown while Quiet chrome is on.
+  useLayoutEffect(() => {
+    runTickersRef.current?.()
+  }, [allItems, quietChrome])
 
   // A waiting row points at the call it is waiting on. Hovering it marks that
   // card, when that card is mounted -- chat only mounts rows near the viewport,

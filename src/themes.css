@@ -220,23 +220,26 @@ body.warm-dark-mode {
 }
 
 body.power-light-mode {
+  /* Stark black-and-white mirror of Power Company Dark: pure white canvas,
+     pure black ink, neutral greys, and electric lime-green primary accent. */
   --tlda-canvas-background: #ffffff;
   --bg: var(--tlda-canvas-background);
   --text-bright: #000000;
-  --surface: #f4f4f4;
-  --text: #131516;
-  --text-muted: #4e5153;
-  --border-base: #d8d8d8;
-  --accent: #d100d1;
-  --green: #159a15;
-  --purple: #d100d1;
-  --cyan: #008d8d;
-  --blue: #265fbd;
-  --orange: #d95f02;
-  --yellow: #b08800;
-  --red: #d4003a;
-  --nick-pink: #c80088;
-  --pill-icon-color-hover: #d100d1;
+  --surface: #f2f2f2;
+  --text: #0a0a0a;
+  --text-muted: #555555;
+  --border-base: #c8c8c8;
+  --accent: #008a00;
+  --green: #008a00;
+  --purple: #cc00cc;
+  --cyan: #007a99;
+  --blue: #0055ff;
+  --yellow: #707a00;
+  --orange: #d45500;
+  --red: #e00034;
+  --nick-pink: #cc0088;
+  --pill-icon-color-hover: #008a00;
+  --toolbar-bg: rgba(242, 242, 242, 0.85);
   --glass-1: rgba(0,0,0,.02);
   --glass-2: rgba(0,0,0,.03);
   --glass-3: rgba(0,0,0,.04);
@@ -273,13 +276,11 @@ body.power-dark-mode {
   --autocomplete-text: #eeeeee;
 }
 
-/* Quiet chrome: softens chrome tones, borders, and toolbar fills without
-   touching reading ink (--text, --text-bright, --text-dim) or content tones. */
+/* Quiet chrome: silences live tickers, pulsing indicators, and ambient chrome
+   noise without touching static borders, reading ink, or content tones. */
 body.ui-faint {
   --ui-tone-dormant: 0.09;
   --ui-tone-rest: 0.28;
-  --border: color-mix(in srgb, var(--border-base) 42%, transparent);
-  --input-border: color-mix(in srgb, var(--border-base) 38%, transparent);
   --toolbar-bg: color-mix(in srgb, var(--surface) 40%, transparent);
 }
 

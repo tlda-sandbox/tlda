@@ -69,9 +69,14 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
 
   const now = Date.now()
   const actor = { id: 'fleet:control', name: 'control', friendly_name: 'control', human: true, status: 'idle', labels: [] }
-  const alpha = { id: 'fleet:alpha', name: 'alpha-agent', friendly_name: 'alpha-agent', status: 'working', _ts: now - 1000, last_active: new Date(now - 1000).toISOString(), labels: [] }
+  const alpha = { id: 'fleet:alpha', name: 'alpha-agent', friendly_name: 'alpha-agent', status: 'thinking', _ts: now - 1000, last_active: new Date(now - 1000).toISOString(), labels: [] }
   const beta = { id: 'fleet:beta', name: 'beta-agent', friendly_name: 'beta-agent', status: 'idle', _ts: now - 5000, last_active: new Date(now - 5000).toISOString(), labels: [] }
   const agents = [actor, alpha, beta]
+  const storedPrefs = {
+    'readability-profiles': {
+      default: { contentOpacity: 1, chromeOpacity: 1, faint: false },
+    },
+  }
 
   const actTs1 = new Date(now - 35_000).toISOString()
   const actTs2 = new Date(now - 25_000).toISOString()
@@ -211,6 +216,11 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
         if (msg.type === 'tasks-page') return reply({ tasks: [] })
         if (msg.type === 'items') return reply({ items: [] })
         if (msg.type === 'unread-count') return reply({ agent: msg.agent, count: 1, window_days: msg.window_days ?? 14 })
+        if (msg.type === 'prefs-get-all') return reply({ ...storedPrefs })
+        if (msg.type === 'prefs-set') {
+          storedPrefs[msg.key] = msg.value
+          return reply({ ok: true })
+        }
         reply({})
       })
     } else {
@@ -387,6 +397,16 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
       }
     }
 
+    if (scheme.slug === 'power-light') {
+      assert.equal(metrics.canvasBg, 'rgb(255, 255, 255)', 'Power Light canvas is stark white')
+      assert.equal(metrics.nickHumanColor, 'rgb(0, 138, 0)', 'Power Light human nick mirrors Power Dark electric lime')
+      assert.equal(metrics.pillHover, '#008a00', 'Power Light pill hover carries electric lime accent')
+    }
+    if (scheme.slug === 'power-dark') {
+      assert.equal(metrics.canvasBg, 'rgb(0, 0, 0)', 'Power Dark canvas preserved')
+      assert.equal(metrics.nickHumanColor, 'rgb(0, 255, 0)', 'Power Dark electric lime preserved')
+    }
+
     if (shotDir) {
       await page.screenshot({ path: resolve(shotDir, `theme-${scheme.slug}.png`) })
     }
@@ -458,6 +478,14 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
         restBtnOpacity: restCtrl ? Number(getComputedStyle(restCtrl).opacity) : null,
         inboxTitleOpacity: snap('.fleet-inbox-shape .fleet-inbox-title')?.opacity ?? null,
       },
+      tickers: {
+        scheduleTimeText: document.querySelector('.fleet-chat-shape .schedule-time')?.textContent?.trim() ?? null,
+        thinkingElapsedVisible: (() => {
+          const el = document.querySelector('.fleet-chat-shape .thinking-elapsed')
+          if (!el) return false
+          return getComputedStyle(el).display !== 'none'
+        })(),
+      },
       focused: isFocused ? {
         color: getComputedStyle(focusedCtrl).color,
         opacity: Number(getComputedStyle(focusedCtrl).opacity),
@@ -487,16 +515,45 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
     }, null, { timeout: 5000 })
   }
 
+  const setQuietChromeViaUi = async (enabled) => {
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('toc-toggle', { detail: { open: true } }))
+    })
+    const prefsTabBtn = page.locator('.doc-panel-tab--gear').first()
+    await prefsTabBtn.waitFor()
+    await prefsTabBtn.click()
+    const sectionHeader = page.locator('button[aria-controls="prefs-section-appearance"]').first()
+    await sectionHeader.waitFor()
+    if ((await sectionHeader.getAttribute('aria-expanded')) !== 'true') {
+      await sectionHeader.click()
+    }
+    const checkbox = page.locator('#prefs-section-appearance label.prefs-check', { hasText: 'Quiet chrome' }).locator('input[type="checkbox"]')
+    await checkbox.waitFor()
+    if ((await checkbox.isChecked()) !== enabled) {
+      await checkbox.click()
+    }
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('toc-toggle', { detail: { open: false } }))
+    })
+    await page.waitForFunction(
+      (want) => document.body.classList.contains('ui-faint') === want,
+      enabled,
+      { timeout: 5000 },
+    )
+    await page.waitForTimeout(150)
+  }
+
   for (const target of [
     { label: 'warm-dark', family: 'warm', dark: true },
     { label: 'one-light', family: '', dark: false },
   ]) {
     await applyTheme({ family: target.family, dark: target.dark, faint: false })
+    await setQuietChromeViaUi(false)
     await focusMarkAllRead()
     const off = await measureSurface()
     if (shotDir) await page.screenshot({ path: resolve(shotDir, `quiet-chrome-${target.label}-off.png`) })
 
-    await applyTheme({ family: target.family, dark: target.dark, faint: true })
+    await setQuietChromeViaUi(true)
     await focusMarkAllRead()
     const on = await measureSurface()
     if (shotDir) await page.screenshot({ path: resolve(shotDir, `quiet-chrome-${target.label}-on.png`) })
@@ -510,14 +567,26 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
     assert.ok(off.focused && on.focused, `${target.label}: focused control measured`)
     assert.deepEqual(on.focused, off.focused, `${target.label}: focused control must remain invariant under Quiet chrome`)
 
-    // Chrome controls, borders, and toolbars must visibly quiet.
+    // Static borders stay untouched under Quiet chrome (borders aren't moving).
+    assert.equal(on.tones.border, off.tones.border, `${target.label}: static --border stays invariant under Quiet chrome`)
+
+    // Live tickers silence cleanly under Quiet chrome and stop mutating over time.
+    assert.match(off.tickers.scheduleTimeText || '', /^in \d+/, `${target.label}: timer ticks live when Quiet chrome is OFF`)
+    assert.equal(on.tickers.scheduleTimeText, 'scheduled', `${target.label}: timer shows calm static 'scheduled' when Quiet chrome is ON`)
+    assert.equal(on.tickers.thinkingElapsedVisible, false, `${target.label}: thinking elapsed counter hidden under Quiet chrome`)
+    if (target.label === 'warm-dark') {
+      await page.waitForTimeout(1400)
+      const afterWait = await page.evaluate(() => document.querySelector('.fleet-chat-shape .schedule-time')?.textContent?.trim() ?? null)
+      assert.equal(afterWait, 'scheduled', 'timer text stays completely still under Quiet chrome across 1Hz tick boundary')
+    }
+
+    // Resting ambient chrome controls & toolbars still soften quietly.
     assert.ok(on.tones.dormant < off.tones.dormant, `${target.label}: --ui-tone-dormant drops`)
     assert.ok(on.tones.rest < off.tones.rest, `${target.label}: --ui-tone-rest drops`)
     assert.ok(on.chrome.inboxTitleOpacity < off.chrome.inboxTitleOpacity, `${target.label}: inbox title quiets`)
     if (off.chrome.restBtnOpacity !== null && on.chrome.restBtnOpacity !== null) {
       assert.ok(on.chrome.restBtnOpacity < off.chrome.restBtnOpacity, `${target.label}: resting chrome button quiets`)
     }
-    assert.ok(parseAlpha(on.tones.border) < parseAlpha(off.tones.border), `${target.label}: --border alpha softens`)
     assert.ok(parseAlpha(on.tones.toolbarBg) < parseAlpha(off.tones.toolbarBg), `${target.label}: --toolbar-bg alpha softens`)
   }
 })

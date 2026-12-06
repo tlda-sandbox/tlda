@@ -167,6 +167,11 @@
   50% { opacity: 1; }
 }
 
+body.ui-faint .live-room-audio--connected .live-room-audio__dot {
+  animation: none;
+  opacity: 0.7;
+}
+
 html[data-theme="dark"] .live-room-audio {
   color: rgba(52, 211, 153, 0.55);
 }

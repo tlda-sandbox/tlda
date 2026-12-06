@@ -410,12 +410,21 @@ export function waitingElapsedLabel(sinceMs, nowMs = Date.now()) {
   return `${hours}h ${minutes % 60}m`
 }
 
-export function scheduleTimeLabel(fireAt) {
-  const r = Math.ceil((fireAt - Date.now()) / 1000)
+export function scheduleTimeLabel(fireAt, { quiet = false, nowMs = Date.now() } = {}) {
+  const r = Math.ceil((fireAt - nowMs) / 1000)
   if (r <= 0) return 'fired'
+  if (quiet) return 'scheduled'
   const min = Math.floor(r / 60)
   const sec = r % 60
   return min > 0 ? `in ${min}m ${sec}s` : `in ${sec}s`
+}
+
+export function timerCountdownLabel(untilMs, { quiet = false, nowMs = Date.now() } = {}) {
+  const r = Math.max(0, Math.ceil((untilMs - nowMs) / 1000))
+  if (quiet) return r <= 0 ? '0s' : 'scheduled'
+  const mins = Math.floor(r / 60)
+  const secs = r % 60
+  return mins > 0 ? `${mins}:${String(secs).padStart(2, '0')}` : `${secs}s`
 }
 
 function isScheduleTimerTool(toolName) {
