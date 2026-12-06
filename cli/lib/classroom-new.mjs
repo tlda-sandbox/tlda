@@ -315,24 +315,48 @@ export function scaffoldCourseItem({ courseDir, kind, name, title = null, schedu
   if (gitOk(mainDir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])) {
     throw new Error(`Branch ${branch} already exists in ${mainDir}; the item has a project already`)
   }
-  const worktree = join(coursePrimaryWorktree(top), '_projects', name)
+  const primary = coursePrimaryWorktree(top)
+  const projectsRoot = join(primary, '_projects')
+  const worktree = join(projectsRoot, name)
   if (existsSync(worktree)) throw new Error(`${worktree} already exists; nothing was created`)
   // A copy written in some other item's checkout is the case this command
   // exists to prevent. For a new item the path is not on main, so any item
   // branch or checkout holding it holds a copy. For an existing one every
-  // checkout from main holds main's copy, so only a diverged copy counts. Say
-  // where instead of creating a second one.
+  // checkout from main holds main's copy (or an unmodified older revision from
+  // where that branch forked), so only a copy actively diverged in another
+  // course checkout or tlda/* branch counts — never stale preserved/scratch
+  // worktrees or active item branches that never touched this file.
   const mainBlob = onMain ? git(mainDir, ['rev-parse', `main:${path}`]).trim() : null
+  const isUntouchedAtMergeBase = (commitish, blob) => {
+    if (!onMain || !commitish || !blob) return false
+    try {
+      const base = git(mainDir, ['merge-base', commitish, 'main']).trim()
+      if (!base || !gitOk(mainDir, ['cat-file', '-e', `${base}:${path}`])) return false
+      return git(mainDir, ['rev-parse', `${base}:${path}`]).trim() === blob
+    } catch {
+      return false
+    }
+  }
+  const isCourseWorktree = (dir, wtBranch) => {
+    if (dir === mainDir || dir === primary) return true
+    if (wtBranch === 'refs/heads/main' || wtBranch?.startsWith('refs/heads/tlda/')) return true
+    return dir.startsWith(`${projectsRoot}/`) || dir.startsWith(`${projectsRoot}\\`)
+  }
   const elsewhere = []
   for (const block of git(mainDir, ['worktree', 'list', '--porcelain']).split('\n\n')) {
     const dir = block.match(/^worktree (.+)$/m)?.[1]
+    const head = block.match(/^HEAD ([a-f0-9]+)$/m)?.[1]
+    const wtBranch = block.match(/^branch (.+)$/m)?.[1] || null
     if (!dir || !existsSync(join(dir, path))) continue
-    if (mainBlob && git(mainDir, ['hash-object', '--', join(dir, path)]).trim() === mainBlob) continue
+    if (existing && !isCourseWorktree(dir, wtBranch)) continue
+    const blob = git(mainDir, ['hash-object', '--', join(dir, path)]).trim()
+    if (mainBlob && (blob === mainBlob || isUntouchedAtMergeBase(head, blob))) continue
     elsewhere.push(`checkout ${dir}`)
   }
   for (const ref of git(mainDir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/tlda/']).split('\n').filter(Boolean)) {
     if (!gitOk(mainDir, ['cat-file', '-e', `${ref}:${path}`])) continue
-    if (mainBlob && git(mainDir, ['rev-parse', `${ref}:${path}`]).trim() === mainBlob) continue
+    const blob = git(mainDir, ['rev-parse', `${ref}:${path}`]).trim()
+    if (mainBlob && (blob === mainBlob || isUntouchedAtMergeBase(ref, blob))) continue
     elsewhere.push(`branch ${ref}`)
   }
   if (elsewhere.length) {

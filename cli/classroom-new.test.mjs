@@ -426,3 +426,27 @@ test('--existing keeps every refusal: not on main, branch or checkout present, o
   assert.equal(existsSync(join(course, '_projects', 'shared-jan14')), true)
   assert.equal([...link.projects.keys()].join(','), 'shared-jan14')
 })
+
+test('--existing ignores historical preserved worktrees and older tlda item branches that never modified the file', async t => {
+  const { root, course } = courseClone(t)
+  const link = await transport(t, root)
+
+  // Put the deck on main, then fork both a preserved/non-tlda worktree AND an
+  // active tlda/* item branch before updating the deck on main.
+  deckOnMain(course, 'fall-sampling-slides', '---\ntitle: "Sampling (v1)"\nformat: revealjs\n---\n\n# V1\n')
+  const preserved = join(root, 'preserved-snapshot')
+  git(course, 'worktree', 'add', '-q', '--detach', preserved, 'main')
+  writeFileSync(join(preserved, 'decks', 'fall-sampling-slides.qmd'), '---\ntitle: "Edited in scratch/preserved"\n---\n')
+
+  git(course, 'branch', 'tlda/unrelated-hw', 'main')
+  const otherItem = join(course, '_projects', 'unrelated-hw')
+  git(course, 'worktree', 'add', '-q', otherItem, 'tlda/unrelated-hw')
+
+  // Advance main on the deck (both preserved and tlda/unrelated-hw now have an older blob).
+  deckOnMain(course, 'fall-sampling-slides', '---\ntitle: "Sampling (v2)"\nformat: revealjs\n---\n\n# V2\n')
+
+  const ok = await run(course, link, 'deck', 'fall-sampling-slides', '--unscheduled', '--existing')
+  assert.equal(ok.code, 0, ok.stderr)
+  assert.equal(existsSync(join(course, '_projects', 'fall-sampling-slides')), true)
+  assert.equal(link.projects.get('fall-sampling-slides').title, 'Sampling (v2)')
+})
