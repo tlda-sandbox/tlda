@@ -17,7 +17,7 @@ import { injectQuartoSourceLines, stampQuartoSourceLines } from './quarto-source
 import { linkBook } from './book-link.mjs'
 import { bookRootsFrom } from '../../shared/quarto-project-config.mjs'
 import { quartoDocumentRootPaths } from '../../shared/document-roots.mjs'
-import { qmdDeckRenderRoots, qmdSupplementalRenderRoots, wantsReaderCompanion } from '../../shared/qmd-deck-roots.mjs'
+import { DECK_PROFILE, qmdDeckRenderRoots, qmdSupplementalRenderRoots, wantsReaderCompanion } from '../../shared/qmd-deck-roots.mjs'
 import { withBookRenderMetadata } from './book-render-metadata.mjs'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { isMap, isScalar, isSeq, parse as parseYaml, parseDocument } from 'yaml'
@@ -470,6 +470,11 @@ export async function buildQuartoProject(name, log = console.log, {
   if (readerRoots.length && declared.length !== 1) {
     throw new Error(`[qmd] ${name}: a reader companion requires exactly one declared deck root`)
   }
+  // Refused before rendering, not after: a book renders a chapter that is not a
+  // deck render root as a page, so its reader companion can only fail once the
+  // whole render is done, and then without saying why.
+  const readerRefusal = readerRootRenderedAsPage(projectDir, readerRoots)
+  if (readerRefusal) throw new Error(`[qmd] ${name}: ${readerRefusal}`)
   // A ROOT WHOSE COMPILED BYTES ARE GONE HAS NO RETAINED BUILD, so it compiles
   // — which is already what `ordinaryRootsToCompile` does with a `false` here
   // (its `no-retained-artifact` branch). Reading the store with `readArtifact`
@@ -1531,6 +1536,34 @@ export function declaredEntriesOfRevision(projectDir) {
   }
   visit(readQuartoConfig(projectDir)?.book?.chapters, undefined)
   return entries
+}
+
+/**
+ * Why a root that opts into a reading view (`tlda.reader: true`) cannot have
+ * one here, or null when it can.
+ *
+ * A reader companion pairs a rendered Reveal deck with its reading page. In a
+ * book, a chapter renders as a Reveal deck only when the slides profile lists
+ * it as a render root (`qmdDeckRenderRoots`); any other chapter renders as a
+ * book page, whatever format its own front matter names. A project that is not
+ * a book renders a root by its own config, so it is not judged here.
+ */
+export function readerRootRenderedAsPage(projectDir, readerRoots) {
+  if (!readerRoots?.length) return null
+  const chapters = declaredRootsOfRevision(projectDir)
+  const decks = qmdDeckRenderRoots(projectDir)
+  const root = readerRoots.find(candidate => chapters.includes(candidate) && !decks.includes(candidate))
+  if (!root) return null
+  const profile = [`_quarto-${DECK_PROFILE}.yml`, `_quarto-${DECK_PROFILE}.yaml`].find(file => existsSync(join(projectDir, file)))
+  let listed = []
+  if (profile) {
+    const render = parseYaml(readFileSync(join(projectDir, profile), 'utf8'))?.project?.render
+    listed = Array.isArray(render) ? render.map(String) : []
+  }
+  const where = profile
+    ? `${profile} project.render lists ${listed.length ? listed.join(', ') : 'nothing'}`
+    : `this book has no _quarto-${DECK_PROFILE}.yml`
+  return `${root} sets tlda.reader: true, but this book renders it as a page, not as slides: it is a chapter of the book, and ${where}. Add ${root} to that render list to render it as slides with its reading view.`
 }
 
 export function declaredRootsOfRevision(projectDir) {
