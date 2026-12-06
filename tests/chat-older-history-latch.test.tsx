@@ -12,6 +12,10 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 
+// The reader's wheel moved the list: recorded the way CanvasClipPanel records a
+// wheel it routes into the list, so the scroll that follows is the reader's.
+const noteReaderWheel = (el: Element) => (el as HTMLElement & { __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX?: number) => void }).__tldaNoteWheelIntent?.(0, 0, 0)
+
 // The component imports its stylesheet the way the bundler expects. Node has
 // no loader for that, so stand one in: the test is about the rendered DOM,
 // not the styling, and without this the import fails before any assertion.
@@ -205,6 +209,7 @@ test('departing the tail requests older rows only after the buffer stops trimmin
   requests.length = 0
   const scroller = document.querySelector('.fleet-chat-log-anchored') as HTMLElement
   await act(async () => {
+    noteReaderWheel(scroller)
     scroller.scrollTop -= 100_000
     scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
   })
@@ -221,6 +226,7 @@ test('departing the tail requests older rows only after the buffer stops trimmin
   }
   requests.length = 0
   await act(async () => {
+    noteReaderWheel(scroller)
     scroller.scrollTop -= 100_000
     scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
     ref.current.scrollToTail()
@@ -230,6 +236,7 @@ test('departing the tail requests older rows only after the buffer stops trimmin
   assert.deepEqual(requests, [], 'the cancelled departure does not request history later')
 
   await act(async () => {
+    noteReaderWheel(scroller)
     scroller.scrollTop -= 100_000
     scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
     assert.equal(ref.current.scrollToKey('departure-0'), true)

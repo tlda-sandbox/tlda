@@ -19,6 +19,10 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 
+// The reader's wheel moved the list: recorded the way CanvasClipPanel records a
+// wheel it routes into the list, so the scroll that follows is the reader's.
+const noteReaderWheel = (el: Element) => (el as HTMLElement & { __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX?: number) => void }).__tldaNoteWheelIntent?.(0, 0, 0)
+
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === 'xterm') return { url: 'data:text/javascript,export class Terminal {}', shortCircuit: true }
@@ -231,6 +235,7 @@ async function setupAnchoredHarness() {
 
   const scrollByDelta = async (delta: number) => {
     await act(async () => {
+      noteReaderWheel(scroller)
       scroller.scrollTop = scroller.scrollTop + delta
       scroller.dispatchEvent(new dom.window.Event('scroll'))
     })

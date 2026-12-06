@@ -18,6 +18,10 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 
+// The reader's wheel moved the list: recorded the way CanvasClipPanel records a
+// wheel it routes into the list, so the scroll that follows is the reader's.
+const noteReaderWheel = (el: Element) => (el as HTMLElement & { __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX?: number) => void }).__tldaNoteWheelIntent?.(0, 0, 0)
+
 const VIEWPORT_H = 600
 
 // Same loader stand-ins as the sibling flow-layout harness: the component
@@ -198,6 +202,7 @@ test('offscreen resizes hold the message during departure and history reading, p
   // mounted in the overscan window. We assert both instead of silently skipping
   // delivery if virtualization removed the card.
   await act(async () => {
+    noteReaderWheel(scroller)
     scroller.scrollTop += 1340 - tailPosition
     scroller.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }))
   })
@@ -261,6 +266,7 @@ test('offscreen resizes hold the message during departure and history reading, p
   await act(async () => { deliverResize(tailRow) })
   assert.equal(tailRow.offsetTop + tailRow.offsetHeight - readModelTop(), VIEWPORT_H, 'tail growth must keep the newest message at the bottom')
   await act(async () => {
+    noteReaderWheel(scroller)
     scroller.scrollTop -= 100
     scroller.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }))
   })

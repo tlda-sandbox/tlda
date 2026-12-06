@@ -249,6 +249,11 @@ const ANCHORED_FOLLOW_OFF_SETTLE_MS = 250
 // How recent a wheel must be to be the one that moved the list. A wheel scrolls
 // the list within a frame, so this only has to cover one scroll event.
 const ANCHORED_WHEEL_ATTRIBUTION_MS = 150
+// How recent wheel, touch, key or pointer input on the list must be for a
+// native scroll to be the reader's. A scroll with none is layout: the browser
+// clamping scrollTop to a maximum that a one-frame resize (the composer
+// emptying on send, a row measuring shorter) made smaller.
+const ANCHORED_INPUT_ATTRIBUTION_MS = 500
 
 type AnchoredUpScroll = {
   at: number
@@ -3384,6 +3389,10 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   // so a follow-off snapshot shows whether any input preceded it.
   const lastTouchRef = useRef<{ at: number } | null>(null)
   const lastKeyRef = useRef<{ at: number, key: string } | null>(null)
+  // A pointer pressed on the list (a scrollbar drag among them) is input for
+  // as long as it is held, however long it rests before moving.
+  const lastPointerRef = useRef<{ at: number } | null>(null)
+  const pointerHeldRef = useRef(false)
   // What the last upward native scroll saw, and the copy kept when one arms a
   // departure. A follow-off snapshot is taken after the settle, when the sensor
   // extent has been re-synced, so it cannot show a clamp; this keeps the
@@ -3560,7 +3569,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
 
   const clampTop = useCallback((top: number) => Math.max(0, Math.min(top, tailTop())), [tailTop])
 
-  const scrollSnapshot = useCallback((requestedTop: number, nextTop: number) => {
+  const scrollSnapshot = useCallback((requestedTop: number, nextTop: number, site: string | null = null) => {
     const el = scrollerRef.current
     const style = el ? getComputedStyle(el) : null
     const lastKey = itemKeys[itemKeys.length - 1]
@@ -3572,6 +3581,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     const departure = departureScrollRef.current
     const now = Date.now()
     return {
+      site,
       requestedTop,
       modelTop: nextTop,
       tailTop: tailTop(),
@@ -3725,7 +3735,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
           // If it survives, commit the departure: row-size compensation can
           // put the model past the tail geometry captured when it was armed,
           // without the reader returning to the bottom.
-          setTailMode(false, () => scrollSnapshot(modelTopRef.current, modelTopRef.current))
+          setTailMode(false, () => scrollSnapshot(modelTopRef.current, modelTopRef.current, 'gesture'))
         }, ANCHORED_FOLLOW_OFF_SETTLE_MS)
       }
       // After the re-engage decision above, so a re-engaging sample resets
@@ -3866,7 +3876,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     if (start === null || !Number.isFinite(start) || start < 0) return false
     const top: number = start
     setModelTop(top)
-    setTailMode(false, () => scrollSnapshot(top, modelTopRef.current))
+    setTailMode(false, () => scrollSnapshot(top, modelTopRef.current, 'jump-to-message'))
     return true
   }, [itemKeys, scrollSnapshot, setModelTop, setTailMode])
 
@@ -3903,7 +3913,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     if (start === null) return
     const top = start + saved.anchor.anchorOffset
     setModelTop(top, { clampToTail: false })
-    setTailMode(false, () => scrollSnapshot(top, modelTopRef.current))
+    setTailMode(false, () => scrollSnapshot(top, modelTopRef.current, 'anchor-restore'))
   }, [indexMaximized, itemKeys, resetKey, scrollSnapshot, scrollToTail, setModelTop, setTailMode])
 
   useImperativeHandle(ref, () => ({ scrollToTail, isAtTail, scrollToKey }), [isAtTail, scrollToTail, scrollToKey])
@@ -4079,7 +4089,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         // setModelTop arms the follow-off settle timer, but the reader was
         // already away from the tail before the reload — commit that now,
         // or a live arrival inside the settle window yanks back to the tail.
-        setTailMode(false, () => scrollSnapshot(decision.top as number, modelTopRef.current))
+        setTailMode(false, () => scrollSnapshot(decision.top as number, modelTopRef.current, 'reload-restore'))
         pendingScrollRestoreRef.current = null
         return
       }
@@ -4331,7 +4341,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         // Grown down from where it was: the view holds, and if the row now
         // runs past the panel the reader is no longer at the bottom.
         if (tailTop() - modelTopRef.current > departEpsRef.current) {
-          setTailMode(false, () => scrollSnapshot(modelTopRef.current, modelTopRef.current))
+          setTailMode(false, () => scrollSnapshot(modelTopRef.current, modelTopRef.current, 'row-expanded'))
         }
       } else {
         modelTopRef.current = anchoredFollowPin(modelTopRef.current, tailTop(), viewportHeight)
@@ -4612,6 +4622,11 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       // arming departure or moving the model.
       const gestureDown = delta > 0.5
       const gestureUp = delta < -0.5
+      const now = Date.now()
+      const recent = (input: { at: number } | null) => !!input && now - input.at < ANCHORED_INPUT_ATTRIBUTION_MS
+      const fromInput = pointerHeldRef.current
+        || recent(lastWheelRef.current) || recent(lastTouchRef.current)
+        || recent(lastKeyRef.current) || recent(lastPointerRef.current)
       let upScrollHeight = 0
       let upClientHeight = 0
       let nativeMax = 0
@@ -4621,6 +4636,14 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         nativeMax = Math.max(0, upScrollHeight - upClientHeight)
         if (upScrollHeight > 0 && nativeMax < prevSensorTop - 0.5 && Math.abs(rawSensorTop - nativeMax) <= 1.5) {
           sensorMaxRef.current = nativeMax
+          syncSlice()
+          if (nextSensorTop < ANCHORED_SENSOR_EDGE || nextSensorTop > ANCHORED_SENSOR_HEIGHT - ANCHORED_SENSOR_EDGE) recenterSensor(el)
+          return
+        }
+        // The same clamp when the resize that caused it has already been
+        // undone: the geometry read here no longer shows it, but nothing the
+        // reader did moved the list. Hold the content the same way.
+        if (!fromInput && tailModeRef.current) {
           syncSlice()
           if (nextSensorTop < ANCHORED_SENSOR_EDGE || nextSensorTop > ANCHORED_SENSOR_HEIGHT - ANCHORED_SENSOR_EDGE) recenterSensor(el)
           return
@@ -4703,7 +4726,19 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       onTouchStartCapture={() => { lastTouchRef.current = { at: Date.now() } }}
       onTouchMoveCapture={() => { lastTouchRef.current = { at: Date.now() } }}
       onKeyDownCapture={(event) => { lastKeyRef.current = { at: Date.now(), key: event.key } }}
-      onPointerDownCapture={event => noteRowAction(event.target)}
+      onPointerDownCapture={event => {
+        noteRowAction(event.target)
+        lastPointerRef.current = { at: Date.now() }
+        pointerHeldRef.current = true
+        const release = () => {
+          pointerHeldRef.current = false
+          lastPointerRef.current = { at: Date.now() }
+          window.removeEventListener('pointerup', release, true)
+          window.removeEventListener('pointercancel', release, true)
+        }
+        window.addEventListener('pointerup', release, true)
+        window.addEventListener('pointercancel', release, true)
+      }}
       onClickCapture={event => {
         // The remnant landing already positions this row. Keyboard activation
         // needs the same exemption from row-height compensation as a press.
