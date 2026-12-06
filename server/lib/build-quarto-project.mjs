@@ -15,11 +15,12 @@ import { readReaderCompanion, READER_COMPANION_FILE } from './reader-companion.m
 import { copyReaderInputs } from './reader-inputs.mjs'
 import { injectQuartoSourceLines, stampQuartoSourceLines } from './quarto-source-lines.mjs'
 import { linkBook } from './book-link.mjs'
-import { bookRootsFrom } from '../../shared/quarto-project-config.mjs'
+import { bookRootsFrom, metadataChainFor } from '../../shared/quarto-project-config.mjs'
+import { declaredResourcesFromMetadata, extractVfsResourcesFromHtml, isExternalResourceRef, isResourceDirCoveredBySpecific } from '../../shared/quarto-resources.mjs'
 import { quartoDocumentRootPaths } from '../../shared/document-roots.mjs'
 import { isDeckRoot, qmdSupplementalRenderRoots, readDeckHeader, wantsReaderCompanion } from '../../shared/qmd-deck-roots.mjs'
 import { withBookRenderMetadata } from './book-render-metadata.mjs'
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { isMap, isScalar, isSeq, parse as parseYaml, parseDocument } from 'yaml'
 import { promisify } from 'node:util'
 import { authoredTldaRole } from '../../shared/course-item-role.mjs'
@@ -1312,6 +1313,181 @@ function copyTreeMaterialized(from, to, ancestors) {
   }
 }
 
+function parseFrontMatterYaml(text) {
+  const match = String(text || '').match(/^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
+  if (!match) return null
+  try {
+    return parseYaml(match[1]) ?? null
+  } catch {
+    return null
+  }
+}
+
+function isWithinRootDir(rootReal, targetReal) {
+  const rel = relative(rootReal, targetReal)
+  return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${sep}`)
+}
+
+function shouldSkipResourceDirEntry(name) {
+  return name.startsWith('.')
+    || name === 'node_modules'
+    || name === '_freeze'
+    || name === '_site'
+    || name === '_book'
+    || name.startsWith('_book-')
+    || name.endsWith('_files')
+    || name.endsWith('_cache')
+}
+
+function copyContainedResourceDirectory({ fromDir, toDir, root, ref, realProject, realRendered, stagedResources, staging, ancestors = [] }) {
+  const self = realpathSync(fromDir)
+  if (!isWithinRootDir(realProject, self) && !isWithinRootDir(realRendered, self)) {
+    throw new Error(`[qmd] ${root}: declared resource ${JSON.stringify(ref)} resolves outside the project root (${self})`)
+  }
+  if (ancestors.includes(self)) {
+    throw new Error(`[qmd] ${root}: declared resource ${JSON.stringify(ref)} contains a directory cycle at ${fromDir}`)
+  }
+  const stack = [...ancestors, self]
+  for (const entry of readdirSync(fromDir, { withFileTypes: true })) {
+    if (shouldSkipResourceDirEntry(entry.name)) continue
+    const childFrom = join(fromDir, entry.name)
+    const childTo = join(toDir, entry.name)
+    let childReal
+    try {
+      childReal = realpathSync(childFrom)
+    } catch (error) {
+      throw new Error(`[qmd] ${root}: declared resource ${JSON.stringify(ref)} has unreadable entry ${childFrom}: ${error?.message || error}`)
+    }
+    if (!isWithinRootDir(realProject, childReal) && !isWithinRootDir(realRendered, childReal)) {
+      throw new Error(`[qmd] ${root}: declared resource ${JSON.stringify(ref)} resolves outside the project root (${childReal})`)
+    }
+    const st = statSync(childReal)
+    if (st.isDirectory()) {
+      copyContainedResourceDirectory({
+        fromDir: childFrom, toDir: childTo, root, ref, realProject, realRendered, stagedResources, staging, ancestors: stack,
+      })
+      continue
+    }
+    if (!st.isFile() || /\.html?$/i.test(entry.name)) continue
+    if (!existsSync(childTo)) {
+      copyTreeMaterialized(childFrom, childTo, [])
+      stagedResources.push(relative(staging, childTo).split(sep).join('/'))
+    }
+  }
+}
+
+function stageDeclaredRootResources({ projectDir, root, rendered, outputDirectory, rootDirectory, staging, stagedPage, stagedHtml, log }) {
+  const specific = [...extractVfsResourcesFromHtml(stagedHtml)]
+  const general = []
+  const metaChain = existsSync(join(projectDir, root)) ? metadataChainFor(projectDir, root) : []
+  for (const rel of metaChain) {
+    try {
+      const parsed = parseYaml(readFileSync(join(projectDir, rel), 'utf8'))
+      const found = declaredResourcesFromMetadata(parsed)
+      specific.push(...found.specific)
+      general.push(...found.general)
+    } catch {
+      // Malformed metadata would already fail Quarto; do not mask here.
+    }
+  }
+  const rootPath = join(projectDir, root)
+  if (existsSync(rootPath)) {
+    const front = parseFrontMatterYaml(readFileSync(rootPath, 'utf8'))
+    const found = declaredResourcesFromMetadata(front)
+    specific.push(...found.specific)
+    general.push(...found.general)
+  }
+  const uniqueSpecific = [...new Set(specific)]
+  const uniqueGeneral = [...new Set(general)]
+  if (!uniqueSpecific.length && !uniqueGeneral.length) return []
+
+  const realProject = realpathSync(projectDir)
+  const realRendered = realpathSync(rendered)
+  const projectAbs = resolve(projectDir)
+  const renderedAbs = resolve(rendered)
+  const stagedPageDir = dirname(stagedPage)
+  const stagedResources = []
+  const specificStagedRels = []
+
+  const entryExistsOrLink = candidate => {
+    try {
+      lstatSync(candidate)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const processEntry = (rawRef, isGeneral) => {
+    const ref = String(rawRef || '').trim()
+    if (!ref || ref.startsWith('!') || isExternalResourceRef(ref)) return
+    if (ref.includes('\0') || ref.includes('\\') || ref.startsWith('/')) {
+      throw new Error(`[qmd] ${root}: declared resource ${JSON.stringify(ref)} escapes the project root`)
+    }
+    const cleanRef = ref.split(/[?#]/)[0]
+    if (!cleanRef) return
+    const destination = resolve(stagedPageDir, cleanRef)
+    const relStaged = relative(staging, destination)
+    if (!relStaged || relStaged === '..' || relStaged.startsWith(`..${sep}`)) {
+      throw new Error(`[qmd] ${root}: declared resource ${JSON.stringify(ref)} escapes the build root`)
+    }
+    const inProject = resolve(rootDirectory, cleanRef)
+    const relProject = relative(projectAbs, inProject)
+    if (!relProject || relProject === '..' || relProject.startsWith(`..${sep}`)) {
+      throw new Error(`[qmd] ${root}: declared resource ${JSON.stringify(ref)} escapes the project root`)
+    }
+    const relStagedPosix = relStaged.split(sep).join('/')
+    if (!isGeneral) specificStagedRels.push(relStagedPosix)
+
+    const inOutput = resolve(outputDirectory, cleanRef)
+    const relRendered = relative(renderedAbs, inOutput)
+    const outputWithinRendered = Boolean(relRendered) && relRendered !== '..' && !relRendered.startsWith(`..${sep}`)
+    let sourceCandidate = null
+    if (outputWithinRendered && entryExistsOrLink(inOutput)) sourceCandidate = inOutput
+    else if (entryExistsOrLink(inProject)) sourceCandidate = inProject
+
+    if (!sourceCandidate) {
+      if (!/[*?[\]{}]/.test(cleanRef)) {
+        log(`[qmd] ${root}: WARN: declared resource ${ref} not found in render output or build tree`)
+      }
+      return
+    }
+    let realSource
+    try {
+      realSource = realpathSync(sourceCandidate)
+    } catch (error) {
+      throw new Error(`[qmd] ${root}: declared resource ${JSON.stringify(ref)} cannot be resolved (${error?.message || error})`)
+    }
+    if (!isWithinRootDir(realProject, realSource) && !isWithinRootDir(realRendered, realSource)) {
+      throw new Error(`[qmd] ${root}: declared resource ${JSON.stringify(ref)} resolves outside the project root (${realSource})`)
+    }
+    const st = statSync(realSource)
+    if (st.isDirectory()) {
+      if (isGeneral && isResourceDirCoveredBySpecific(relStagedPosix, specificStagedRels)) return
+      copyContainedResourceDirectory({
+        fromDir: sourceCandidate,
+        toDir: destination,
+        root,
+        ref,
+        realProject,
+        realRendered,
+        stagedResources,
+        staging,
+      })
+      return
+    }
+    if (!st.isFile() || destination === stagedPage || /\.html?$/i.test(destination)) return
+    if (!existsSync(destination)) {
+      copyTreeMaterialized(sourceCandidate, destination, [])
+      stagedResources.push(relStagedPosix)
+    }
+  }
+
+  for (const ref of uniqueSpecific) processEntry(ref, false)
+  for (const ref of uniqueGeneral) processEntry(ref, true)
+  return stagedResources
+}
+
 export function stageRootOutput(projectDir, root, outputPath, log = () => {}, buildId = null) {
   if (typeof outputPath !== 'string' || !outputPath) {
     throw new Error(`[qmd] ${root}: the renderer did not provide its output path`)
@@ -1344,112 +1520,125 @@ export function stageRootOutput(projectDir, root, outputPath, log = () => {}, bu
   }
   const pageRelative = sourcePageRelative.replace(/\\/g, '/')
   const staging = mkdtempSync(join(tmpdir(), 'artifact-stage-'))
-  const stagedPage = join(staging, pageRelative)
-  mkdirSync(dirname(stagedPage), { recursive: true })
-  if (buildId) {
-    // The page is written with its shared references scoped to this build, and
-    // each referenced tree is copied in under that scope. So the artifact is
-    // self-contained: whatever a later build does to the shared trees, this
-    // page keeps pointing at the bytes it was built with.
-    const { html: withScopedAttributes, trees } = rewriteSharedAssetReferences({
-      rendered, pageRelative, buildId, log,
-    })
-    // The second pass reaches what the first cannot: asset paths held as string
-    // literals inside base64 ojs cells. Same page, same build id, same
-    // file-must-exist rule; chained on the value rather than re-reading.
-    const { html, trees: ojsTrees } = rewriteOjsModuleAssetReferences({
-      html: withScopedAttributes, rendered, pageRelative, buildId, log,
-    })
-    writeFileSync(stagedPage, html)
-    // UNION. A tree reached only from an ojs cell must be staged too, or its
-    // rewritten path points at bytes nobody copied.
-    for (const tree of new Set([...trees, ...ojsTrees])) {
-      copyTreeMaterialized(join(rendered, tree), join(staging, scopedAssetPrefix(buildId), tree), [])
+  try {
+    const stagedPage = join(staging, pageRelative)
+    mkdirSync(dirname(stagedPage), { recursive: true })
+    if (buildId) {
+      // The page is written with its shared references scoped to this build, and
+      // each referenced tree is copied in under that scope. So the artifact is
+      // self-contained: whatever a later build does to the shared trees, this
+      // page keeps pointing at the bytes it was built with.
+      const { html: withScopedAttributes, trees } = rewriteSharedAssetReferences({
+        rendered, pageRelative, buildId, log,
+      })
+      // The second pass reaches what the first cannot: asset paths held as string
+      // literals inside base64 ojs cells. Same page, same build id, same
+      // file-must-exist rule; chained on the value rather than re-reading.
+      const { html, trees: ojsTrees } = rewriteOjsModuleAssetReferences({
+        html: withScopedAttributes, rendered, pageRelative, buildId, log,
+      })
+      writeFileSync(stagedPage, html)
+      // UNION. A tree reached only from an ojs cell must be staged too, or its
+      // rewritten path points at bytes nobody copied.
+      for (const tree of new Set([...trees, ...ojsTrees])) {
+        copyTreeMaterialized(join(rendered, tree), join(staging, scopedAssetPrefix(buildId), tree), [])
+      }
+    } else {
+      // No build id: the page travels unmodified. Used only by the local staging
+      // check, which exercises the root-scoping rule on its own.
+      cpSync(page, stagedPage)
     }
-  } else {
-    // No build id: the page travels unmodified. Used only by the local staging
-    // check, which exercises the root-scoping rule on its own.
-    cpSync(page, stagedPage)
-  }
-  const outputStem = basename(page).replace(/\.html?$/i, '')
-  const stagedHtml = readFileSync(stagedPage, 'utf8')
-  // Only companion trees the page refers to. A render tree carries earlier
-  // builds' output, so a `<stem>_files` this page never names can be another
-  // page's stale figures: the handout renders into `<stem>.handout_files`
-  // beside an old `<stem>_files`, which then collided with the master's fresh
-  // one when the two were merged (homework-06 on testing, 2026-11-14). The
-  // page's own `<stem>_files` counts when named anywhere in it, scripts
-  // included.
-  const supportDirectories = new Set(stagedHtml.includes(`${outputStem}_files/`) ? [`${outputStem}_files`] : [])
-  // Quarto may name its companion tree after the source, even when output-file
-  // names the HTML differently (the generated .handout.qmd path does this).
-  // Follow only the page's actual adjacent *_files references, never its whole
-  // parent directory, which also contains other roots' rendered pages.
-  for (const match of stagedHtml.matchAll(/(?:data-src|src|href)="(?:\.\/)?([^/"?#]+_files)\//g)) {
-    supportDirectories.add(match[1])
-  }
-  const stagedCompanions = []
-  for (const support of supportDirectories) {
-    const assets = join(dirname(page), support)
-    if (!existsSync(assets)) continue
-    const supportRelative = join(dirname(pageRelative), support)
-    copyTreeMaterialized(assets, join(staging, supportRelative), [])
-    stagedCompanions.push(supportRelative)
-  }
-  // Student photos and other adjacent resources need not live in *_files.
-  // Carry referenced existing files individually; copying their parent would
-  // also retain unrelated sibling pages. Shared trees were scoped above.
-  for (const match of stagedHtml.matchAll(/(?:src|href)="([^"]+)"/g)) {
-    const [reference] = match[1].split(/[?#]/)
-    if (!reference || /^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(reference) || /\.html?$/i.test(reference)) continue
-    const target = resolve(outputDirectory, reference)
-    const local = relative(outputDirectory, target)
-    if (!local || local === '..' || local.startsWith(`..${sep}`) || !existsSync(target) || !statSync(target).isFile()) continue
-    const destination = resolve(dirname(stagedPage), local)
-    if (!existsSync(destination)) copyTreeMaterialized(target, destination, [])
-  }
-  // REFUSE A PAGE WHOSE OWN FIGURES ARE ABSENT. A warm render can return saved
-  // markup referencing figures nothing rewrote; retaining that page records
-  // broken plots as immutable. The shared passes above leave own-directory
-  // references untouched by design, so a reference resolving under this page's
-  // own <stem>_files must name a staged file. Read from the staged page's
-  // actual references -- no name is constructed here. SCOPE LIMIT, STATED:
-  // only this page's adjacent companion directories are checked; a figure path
-  // outside it is not covered by this refusal and is not claimed to be.
-  const stagedFigures = [...supportDirectories].map(support => join(dirname(stagedPage), support) + sep)
-  const missingOwn = []
-  for (const match of stagedHtml.matchAll(/(src|href)="([^"]+)"/g)) {
-    const [path] = match[2].split(/[?#]/)
-    if (!path || /^(https?:|data:|mailto:|#|\/\/)/i.test(path)) continue
-    if (/\.html?$/i.test(path)) continue
-    const target = resolve(dirname(stagedPage), path)
-    if (!stagedFigures.some(prefix => target.startsWith(prefix))) continue
-    if (!existsSync(target)) missingOwn.push(path)
-  }
-  if (missingOwn.length) {
-    // CLEAN THE ALLOCATED STAGING TREE. It is ours alone -- the caller
-    // retains from it on success and nothing else removes it -- so a
-    // refusal that leaks it fills tmp with one dead tree per failed build.
-    rmSync(staging, { recursive: true, force: true })
-    throw new Error(
-      `[qmd] ${root}: staged ${pageRelative} references ${missingOwn.length} missing own figure(s): `
-      + missingOwn.join(', '),
+    const outputStem = basename(page).replace(/\.html?$/i, '')
+    const stagedHtml = readFileSync(stagedPage, 'utf8')
+    // Only companion trees the page refers to. A render tree carries earlier
+    // builds' output, so a `<stem>_files` this page never names can be another
+    // page's stale figures: the handout renders into `<stem>.handout_files`
+    // beside an old `<stem>_files`, which then collided with the master's fresh
+    // one when the two were merged (homework-06 on testing, 2026-11-14). The
+    // page's own `<stem>_files` counts when named anywhere in it, scripts
+    // included.
+    const supportDirectories = new Set(stagedHtml.includes(`${outputStem}_files/`) ? [`${outputStem}_files`] : [])
+    // Quarto may name its companion tree after the source, even when output-file
+    // names the HTML differently (the generated .handout.qmd path does this).
+    // Follow only the page's actual adjacent *_files references, never its whole
+    // parent directory, which also contains other roots' rendered pages.
+    for (const match of stagedHtml.matchAll(/(?:data-src|src|href)="(?:\.\/)?([^/"?#]+_files)\//g)) {
+      supportDirectories.add(match[1])
+    }
+    const stagedCompanions = []
+    for (const support of supportDirectories) {
+      const assets = join(dirname(page), support)
+      if (!existsSync(assets)) continue
+      const supportRelative = join(dirname(pageRelative), support)
+      copyTreeMaterialized(assets, join(staging, supportRelative), [])
+      stagedCompanions.push(supportRelative)
+    }
+    // Student photos and other adjacent resources need not live in *_files.
+    // Carry referenced existing files individually; copying their parent would
+    // also retain unrelated sibling pages. Shared trees were scoped above.
+    for (const match of stagedHtml.matchAll(/(?:src|href)="([^"]+)"/g)) {
+      const [reference] = match[1].split(/[?#]/)
+      if (!reference || /^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(reference) || /\.html?$/i.test(reference)) continue
+      const target = resolve(outputDirectory, reference)
+      const local = relative(outputDirectory, target)
+      if (!local || local === '..' || local.startsWith(`..${sep}`) || !existsSync(target) || !statSync(target).isFile()) continue
+      const destination = resolve(dirname(stagedPage), local)
+      if (!existsSync(destination)) copyTreeMaterialized(target, destination, [])
+    }
+    // Declared Quarto / WebR / Pyodide resources (from `<script type="vfs-file">`
+    // and front matter / `_metadata.yml` `webr.resources`, `pyodide.resources`,
+    // `resources`) travel alongside the page so runtime `fetch()` resolves in
+    // both slide decks and reader companions.
+    const stagedResources = stageDeclaredRootResources({
+      projectDir, root, rendered, outputDirectory, rootDirectory, staging, stagedPage, stagedHtml, log,
+    })
+    // REFUSE A PAGE WHOSE OWN FIGURES ARE ABSENT. A warm render can return saved
+    // markup referencing figures nothing rewrote; retaining that page records
+    // broken plots as immutable. The shared passes above leave own-directory
+    // references untouched by design, so a reference resolving under this page's
+    // own <stem>_files must name a staged file. Read from the staged page's
+    // actual references -- no name is constructed here. SCOPE LIMIT, STATED:
+    // only this page's adjacent companion directories are checked; a figure path
+    // outside it is not covered by this refusal and is not claimed to be.
+    const stagedFigures = [...supportDirectories].map(support => join(dirname(stagedPage), support) + sep)
+    const missingOwn = []
+    for (const match of stagedHtml.matchAll(/(src|href)="([^"]+)"/g)) {
+      const [path] = match[2].split(/[?#]/)
+      if (!path || /^(https?:|data:|mailto:|#|\/\/)/i.test(path)) continue
+      if (/\.html?$/i.test(path)) continue
+      const target = resolve(dirname(stagedPage), path)
+      if (!stagedFigures.some(prefix => target.startsWith(prefix))) continue
+      if (!existsSync(target)) missingOwn.push(path)
+    }
+    if (missingOwn.length) {
+      throw new Error(
+        `[qmd] ${root}: staged ${pageRelative} references ${missingOwn.length} missing own figure(s): `
+        + missingOwn.join(', '),
+      )
+    }
+    // NO toc.json IS COPIED, and that is deliberate. `_book/<dir>/toc.json` is
+    // one file per DIRECTORY, so every root in a folder would copy the same file
+    // and the linker would then read it as that root's own headings -- the last
+    // cross-root item in the artifact, after the page and the assets were already
+    // scoped. Found by book-build-advocate-jr as F22.
+    //
+    // Where a root's own headings come from is a renderer-contract question the
+    // first real render settles, not one to guess: the linker already handles an
+    // absent `toc.json` by naming the absence on the row and in the report, so
+    // until then a chapter links with its sections reported missing rather than
+    // with a sibling's sections presented as its own. A wrong table of contents
+    // is worse than a named incomplete one.
+    log(
+      `[qmd] ${root}: staged ${pageRelative}${stagedCompanions.map(path => ` + ${path}`).join('')}`
+      + `${stagedResources.length ? ` + ${stagedResources.length} resource(s)` : ''} for retention`,
     )
+    return staging
+  } catch (error) {
+    // CLEAN THE ALLOCATED STAGING TREE on any refusal so failed builds never
+    // leak dead trees into tmpdir.
+    rmSync(staging, { recursive: true, force: true })
+    throw error
   }
-  // NO toc.json IS COPIED, and that is deliberate. `_book/<dir>/toc.json` is
-  // one file per DIRECTORY, so every root in a folder would copy the same file
-  // and the linker would then read it as that root's own headings -- the last
-  // cross-root item in the artifact, after the page and the assets were already
-  // scoped. Found by book-build-advocate-jr as F22.
-  //
-  // Where a root's own headings come from is a renderer-contract question the
-  // first real render settles, not one to guess: the linker already handles an
-  // absent `toc.json` by naming the absence on the row and in the report, so
-  // until then a chapter links with its sections reported missing rather than
-  // with a sibling's sections presented as its own. A wrong table of contents
-  // is worse than a named incomplete one.
-  log(`[qmd] ${root}: staged ${pageRelative}${stagedCompanions.map(path => ` + ${path}`).join('')} for retention`)
-  return staging
 }
 
 /** Stage several HTML outputs under one source root's retained artifact. */

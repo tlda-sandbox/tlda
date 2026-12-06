@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { describeArtifactMiss, listArtifacts, resolveArtifact } from './build-artifacts.mjs'
@@ -357,7 +357,16 @@ function moveMerged(from, to, root) {
     renameSync(from, to)
     return
   }
-  if (!statSync(from).isDirectory() || !statSync(to).isDirectory()) {
+  const fromStat = statSync(from)
+  const toStat = statSync(to)
+  if (fromStat.isFile() && toStat.isFile()) {
+    if (readFileSync(from).equals(readFileSync(to))) {
+      rmSync(from, { force: true })
+      return
+    }
+    throw new Error(`[link] ${root}: its reading view's ${from} would replace ${to}, which another linked root already placed`)
+  }
+  if (!fromStat.isDirectory() || !toStat.isDirectory()) {
     throw new Error(`[link] ${root}: its reading view's ${from} would replace ${to}, which another linked root already placed`)
   }
   for (const entry of readdirSync(from)) moveMerged(join(from, entry), join(to, entry), root)
