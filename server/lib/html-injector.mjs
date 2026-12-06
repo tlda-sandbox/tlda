@@ -1466,6 +1466,60 @@ const RENDERED_LINE_MEASUREMENT_BRIDGE = `
     });
   }
 
+  function tldaParseRgb(color) {
+    if (typeof color !== 'string') return null;
+    var s = color.trim();
+    var hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
+    if (hex) {
+      var h = hex[1];
+      if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+      return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+    }
+    var rgb = /^rgba?\\(\\s*(\\d+(?:\\.\\d+)?)\\s*[,\\s]\\s*(\\d+(?:\\.\\d+)?)\\s*[,\\s]\\s*(\\d+(?:\\.\\d+)?)(?:\\s*[,/]\\s*([0-9.]+%?))?\\s*\\)$/i.exec(s);
+    if (!rgb) return null;
+    if (rgb[4] !== undefined) {
+      var a = rgb[4].endsWith('%') ? parseFloat(rgb[4]) / 100 : parseFloat(rgb[4]);
+      if (!Number.isFinite(a) || a < 0.99) return null;
+    }
+    return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  }
+
+  function tldaRelativeLuminance(rgb) {
+    var lin = rgb.map(function(v) {
+      var c = Math.max(0, Math.min(255, v)) / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+  }
+
+  function tldaContrastRatio(a, b) {
+    var la = tldaRelativeLuminance(a);
+    var lb = tldaRelativeLuminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+
+  function tldaResolveRasterGround(requestedGround, themeGround, inkColor) {
+    var fallback = (typeof themeGround === 'string' && themeGround.trim()) || '#ffffff';
+    var requested = typeof requestedGround === 'string' ? requestedGround.trim() : '';
+    if (!requested) return fallback;
+    // A dark viewer canvas (e.g. Fog Dark #1a2024) sits behind an inverted
+    // iframe in the live app, never behind this un-inverted capture clone.
+    // When the requested ground collides with the slide's ink (< 3:1 contrast),
+    // fall back to the deck's authored --r-background-color (or white) if it
+    // restores readable contrast.
+    var inkRgb = tldaParseRgb(inkColor);
+    var reqRgb = tldaParseRgb(requested);
+    if (inkRgb && reqRgb) {
+      var reqContrast = tldaContrastRatio(inkRgb, reqRgb);
+      if (reqContrast < 3) {
+        var themeRgb = tldaParseRgb(fallback);
+        if (themeRgb && tldaContrastRatio(inkRgb, themeRgb) > reqContrast) return fallback;
+        if (tldaContrastRatio(inkRgb, [255, 255, 255]) > reqContrast) return '#ffffff';
+      }
+    }
+    return requested;
+  }
+
   function tldaRasterizeCurrentSlide(opts) {
     var snapshot = null;
     if (opts && opts.expectedState !== undefined) {
@@ -1521,11 +1575,15 @@ const RENDERED_LINE_MEASUREMENT_BRIDGE = `
         }
       }
       // The ground: the viewer canvas's own colour when the walk found an
-      // opaque one, else the deck theme's background (--r-background-color),
-      // which is what the canvas takes on from the deck. The deck document
-      // itself is transparent in deck mode, so neither comes from its boxes.
+      // opaque one with readable contrast against this un-inverted slide's ink,
+      // else the deck theme's background (--r-background-color), else white.
+      // The deck document itself is transparent in deck mode, so neither comes
+      // from its boxes.
+      var slideStyle = typeof getComputedStyle === 'function' ? getComputedStyle(slide) : null;
+      var bodyStyle = typeof getComputedStyle === 'function' && document.body ? getComputedStyle(document.body) : null;
+      var inkColor = (slideStyle && slideStyle.color) || (bodyStyle && bodyStyle.color) || '';
       var themeGround = getComputedStyle(document.documentElement).getPropertyValue('--r-background-color').trim();
-      var ground = (opts && typeof opts.ground === 'string' && opts.ground) || themeGround || '#ffffff';
+      var ground = tldaResolveRasterGround(opts && opts.ground, themeGround, inkColor);
       var sourceBoxes = opts && opts.sourceBoxes ? tldaRasterSourceBoxes(slide, w, h) : [];
       var frozenMarks = snapshot ? readRasterMarks() : null;
       function readRasterMarks() {

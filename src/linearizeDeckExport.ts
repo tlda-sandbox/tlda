@@ -507,8 +507,17 @@ async function collectFigures(driver: CloneDriver): Promise<LinearFigure[]> {
  * document is transparent in deck mode, so this is the color its slides are
  * seen on. The headless runner grounds its screenshots on the same two
  * elements (cli/lib/deck-capture.mjs), so both captures share a ground.
+ *
+ * When the viewer is in dark mode, its canvas color (e.g. Fog Dark #1a2024)
+ * sits behind an inverted (`html.tlda-dark`) live iframe, whereas the capture
+ * clone renders un-inverted in the deck's authored palette. Returning that
+ * dark canvas color would paint dark ink onto a dark ground; omit it so the
+ * deck rasterizer uses the deck's authored `--r-background-color` (or white).
  */
 export function viewerGround(): string | undefined {
+  if (document.documentElement.dataset.theme === 'dark' || document.querySelector('.tl-theme__dark')) {
+    return undefined
+  }
   for (const selector of ['.tl-background', '.tl-container']) {
     const el = document.querySelector(selector)
     if (!el) continue
