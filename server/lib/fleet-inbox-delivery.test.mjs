@@ -22,7 +22,7 @@ import {
   resolveMarkdownImagesForMcp,
 } from '../../mcp-server/fleet-tools.mjs'
 import { FleetStore } from './fleet-store.mjs'
-import { choiceTaskChips } from '../../src/shapes/fleet-task-inbox.mjs'
+import { choiceTaskChips, projectOwnedFleetTasks } from '../../src/shapes/fleet-task-inbox.mjs'
 import { NEED_NATS, startTestBroker } from './test-support/broker.mjs'
 import { openBrokerDaemon } from './test-support/broker-daemon.mjs'
 import { NOTIFY_STREAM, notifyDurable } from '../../shared/fleet-notify-subjects.mjs'
@@ -312,27 +312,29 @@ test('chat and roster expose broker channel health without changing awake or res
       try {
         await request(reader, 'register-reader', 'register', { agent_id: human, name: 'choice-reader', human: true })
         const options = [{ label: 'Proceed', command: 'go ahead' }, { label: 'Wait', command: 'Wait' }]
-        const sections = [1, 2, 3].map(sectionIndex => ({ sectionIndex, title: 'Next step', options }))
+        const sections = [1, 2, 3, 4].map(sectionIndex => ({ sectionIndex, title: 'Next step', options }))
         const chat = { from: author, to: human, message: 'Next step', choiceSections: sections, _tempId: 'three-choices' }
         const original = await request(ws, 'offer', 'chat', chat)
         assert.deepEqual((await request(ws, 'retry-offer', 'chat', chat)).event_ids, original.event_ids)
         const inbox = () => request(reader, crypto.randomUUID(), 'my-task', { agent: human })
         const rows = (await inbox()).tasks
         const chips = choiceTaskChips(rows, human)
-        assert.equal(chips.length, 6)
+        assert.equal(chips.length, 8)
         assert.equal(choiceTaskChips(rows, author).length, 0)
         assert.ok(chips.every(chip => chip.from === author && chip.messageId === original.event_ids[0]))
-        const [first, second, third] = rows.sort((a, b) => a.metadata.choice.sectionIndex - b.metadata.choice.sectionIndex)
+        const [first, second, third, fourth] = rows.sort((a, b) => a.metadata.choice.sectionIndex - b.metadata.choice.sectionIndex)
         const answer = (socket, task, choiceAnswer) => request(socket, crypto.randomUUID(), 'report-close', {
           agent: human, task_id: task.id, close: true, choiceAnswer, operation_id: crypto.randomUUID(),
         })
         await assert.rejects(answer(ws, first, { optionIndex: 0 }))
+        await assert.rejects(answer(ws, fourth, { dismissed: true }))
         const selected = chips.find(chip => chip.taskId === first.id)
         const results = await Promise.all([0, 1].map(offset => answer(reader, first, { optionIndex: selected.optionIndex + offset })))
         assert.deepEqual(results[0], results[1])
         const result = results[0]
         assert.equal(result.answer.text, options[result.answer.optionIndex].command)
         assert.deepEqual(await answer(reader, first, { text: 'Later' }), result)
+        await assert.rejects(answer(reader, first, { dismissed: true }))
         const until = Date.now() + 5000
         while (!observedNotices.some(n => n.event_ids?.includes(result.chat_event_id)) && Date.now() < until) await sleep(25)
         assert.deepEqual(observedNotices.filter(n => n.event_ids?.includes(result.chat_event_id)).map(n => n.recipient), [author])
@@ -346,7 +348,34 @@ test('chat and roster expose broker channel health without changing awake or res
           assert.ok(db.prepare('SELECT text FROM events WHERE id = ?').get(result.chat_event_id).text.endsWith(result.answer.text))
         } finally { db.close() }
         await request(reader, 'normal-chat', 'chat', { from: human, to: author, message: 'Unscoped reply' })
-        assert.equal(choiceTaskChips((await inbox()).tasks, human).length, 4)
+        assert.equal(choiceTaskChips((await inbox()).tasks, human).length, 6)
+        // Dismissing fourth closes it silently: zero chat/wake to author, idempotent on replay, rejects later answers.
+        const noticeCountBeforeDismiss = observedNotices.length
+        const dismissedRes = await answer(reader, fourth, { dismissed: true })
+        assert.equal(dismissedRes.ok, true)
+        assert.equal(dismissedRes.dismissed, true)
+        assert.equal(dismissedRes.task_id, fourth.id)
+        const dismissedReplay = await answer(reader, fourth, { dismissed: true })
+        assert.equal(dismissedReplay.ok, true)
+        assert.equal(dismissedReplay.dismissed, true)
+        assert.equal(dismissedReplay.replay, true)
+        await assert.rejects(answer(reader, fourth, { optionIndex: 0 }))
+        await assert.rejects(answer(reader, fourth, { text: 'Too late' }))
+        const afterDismissTasks = (await inbox()).tasks
+        assert.ok(!projectOwnedFleetTasks(afterDismissTasks, human).some(t => t.id === fourth.id))
+        assert.ok(!choiceTaskChips(afterDismissTasks, human).some(c => c.taskId === fourth.id))
+        assert.equal(choiceTaskChips(afterDismissTasks, human).length, 4)
+        const dbDismiss = new Database(dbPath, { readonly: true })
+        try {
+          const dTask = dbDismiss.prepare('SELECT status, metadata FROM tasks WHERE id = ?').get(fourth.id)
+          assert.equal(dTask.status, 'done')
+          const dMeta = JSON.parse(dTask.metadata)
+          assert.equal(dMeta.close_reason, 'dismissed')
+          assert.equal(dMeta.choice.dismissed, true)
+          assert.deepEqual(dbDismiss.prepare('SELECT type FROM events WHERE task_id = ? ORDER BY id').all(fourth.id).map(e => e.type),
+            ['delegate', 'task_done'])
+        } finally { dbDismiss.close() }
+        assert.equal(observedNotices.length, noticeCountBeforeDismiss, 'dismiss sends no wake/chat notice to delegator')
         await request(reader, 'other-close', 'task-done', { agent: human, task_id: second.id, skip_qa: true })
         assert.deepEqual(choiceTaskChips((await inbox()).tasks, human).map(c => c.taskId), [third.id, third.id])
         await assert.rejects(answer(reader, second, { optionIndex: 0 }))

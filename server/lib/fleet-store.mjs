@@ -15,7 +15,7 @@
  *   - lifecycle: name_change, deregister, cleanup, adopt, etc.
  */
 
-import { choiceTaskAnswer } from './choice-task.mjs';
+import { choiceTaskAnswer, validateChoiceTaskDismiss } from './choice-task.mjs';
 import { reviewDigest, actionTitles, destinationKey, checkResult, checkReconciliation } from './reviewed-fleet-action.mjs';
 import { renameDocHistory, renameFleetReferences } from './project-rename-references.mjs'
 import { docHistoryDbPath } from './doc-history-store.mjs'
@@ -2407,6 +2407,53 @@ export class FleetStore {
     })();
     for (const task of tasks) {
       this._queueTaskDocChange({ type: 'update', task, actor: event.from });
+      this._queueTaskDelta({ type: 'upsert', task: this.getTask(task.id) });
+    }
+    for (const history of events) this._notifyEvent(history);
+    return result;
+  }
+
+  // Dismiss a choice task silently: closes the task with close_reason='dismissed'
+  // and emits no chat message or wake to the delegator.
+  dismissChoiceTask({ taskId, actor, traceId = null, operationId = null, timestamp = new Date().toISOString() }) {
+    const tasks = [];
+    const events = [];
+    const result = this.db.transaction(() => {
+      const task = this.getTask(taskId);
+      const check = validateChoiceTaskDismiss(task, actor, { dismissed: true });
+      if (check.replay) return { replay: true, dismissed: true };
+      const choice = task.metadata.choice;
+      const closing = { close_reason: 'dismissed', closed_by: actor };
+      const done = this._writeEventRecord({
+        timestamp,
+        type: 'task_done',
+        from: actor,
+        agentId: actor,
+        taskId: task.id,
+        text: task.description,
+        metadata: {
+          ...(traceId ? { trace_id: traceId } : {}),
+          ...(operationId ? { client_operation_id: operationId } : {}),
+          ...closing,
+        },
+      });
+      const completed = {
+        ...task,
+        status: 'done',
+        completed_at: timestamp,
+        metadata: {
+          ...task.metadata,
+          ...closing,
+          choice: { ...choice, dismissed: true, dismissedAt: timestamp },
+        },
+      };
+      this._writeTask(completed);
+      tasks.push(completed);
+      events.push(done);
+      return { replay: false, dismissed: true, eventId: done.id };
+    })();
+    for (const task of tasks) {
+      this._queueTaskDocChange({ type: 'update', task, actor });
       this._queueTaskDelta({ type: 'upsert', task: this.getTask(task.id) });
     }
     for (const history of events) this._notifyEvent(history);
@@ -6050,6 +6097,8 @@ export class FleetStore {
     const existing = task.id ? this.getTask(task.id) : null;
     if (existing?.metadata?.choice?.answer && !task.metadata?.choice?.answer)
       throw new Error(`Choice task ${task.id} was already answered`);
+    if (existing?.metadata?.choice?.dismissed && (task.status !== 'done' || !task.metadata?.choice?.dismissed || task.metadata?.choice?.answer))
+      throw new Error(`Choice task ${task.id} was already dismissed`);
     const updatedAt = existing
       ? (task.updated_at && task.updated_at !== existing.updated_at ? task.updated_at : new Date().toISOString())
       : (task.updated_at || task.completed_at || task.last_checked || task.delegated_at || new Date().toISOString());
