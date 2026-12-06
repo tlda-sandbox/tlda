@@ -29,7 +29,9 @@ import {
   restoreMarkedQuartoRoot,
   stageRootOutput,
   stampRenderedQuartoRoot,
+  withFilteredProjectPreRender,
 } from './build-quarto-project.mjs'
+import { isDeckRoot, qmdSupplementalRenderRoots } from '../../shared/qmd-deck-roots.mjs'
 import { projectDir, sourceDir } from './project-store.mjs'
 import { shadowRepoDir } from './shadow-repo.mjs'
 import { overlayTree } from './tree-clone.mjs'
@@ -196,7 +198,13 @@ async function render(name, hash7, root, log) {
     const marked = prepareMarkedQuartoRoot(tree, root, log)
     let result
     try {
-      result = await compileQuartoRoot({ projectDir: tree, root, name: `${name}@${hash7}`, log })
+      const isBookRenderRoot = !isDeckRoot(tree, root) && !qmdSupplementalRenderRoots(tree).includes(root)
+      result = await withFilteredProjectPreRender(
+        tree,
+        root,
+        () => compileQuartoRoot({ projectDir: tree, root, name: `${name}@${hash7}`, log }),
+        { bookMember: isBookRenderRoot },
+      )
     } finally {
       restoreMarkedQuartoRoot(tree, root, marked, log)
     }
