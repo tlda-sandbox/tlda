@@ -42,10 +42,11 @@ test('a long chat re-measures only the rows whose content changed', async () => 
   // Initial observations are delivered on the next turn, the way the browser
   // reports a newly observed element at its next rendering opportunity.
   const pending: Array<() => void> = []
+  const observers: TestResizeObserver[] = []
   class TestResizeObserver {
     cb: ResizeObserverCallback
     els = new Set<Element>()
-    constructor(cb: ResizeObserverCallback) { this.cb = cb }
+    constructor(cb: ResizeObserverCallback) { this.cb = cb; observers.push(this) }
     observe(el: Element) {
       if (this.els.has(el)) return
       this.els.add(el)
@@ -177,6 +178,16 @@ test('a long chat re-measures only the rows whose content changed', async () => 
   const lastRow = document.querySelector(`[data-chat-item-key="${last}"]`) as HTMLElement
   assert.equal(lastRow.offsetTop + lastRow.offsetHeight - modelTop, VIEWPORT_H, 'the grown newest row must sit on the panel bottom')
   assert.equal(listRef.current.isAtTail(), true)
+
+  const rowObserver = observers.find(observer => observer.els.has(lastRow))!
+  assert.ok(rowObserver, 'the live row is observed')
+  rowRectReads = 0
+  await act(async () => {
+    realHeights.set(last, 310)
+    rowObserver.cb([{ target: lastRow, borderBoxSize: [{ blockSize: 310 }] } as unknown as ResizeObserverEntry], rowObserver as unknown as ResizeObserver)
+  })
+  assert.equal(rowRectReads, 0, 'a delivered border-box size needs no synchronous row rect read')
+  assert.equal(listRef.current.isAtTail(), true, 'an observed resize keeps the newest row pinned')
 
   const expand = lastRow.querySelector('button')!
   expand.classList.remove('activity-header')

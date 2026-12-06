@@ -2405,19 +2405,82 @@ function queuePlacement(read: FloatingPlacement, now = false) {
   if (!placementFrame) placementFrame = requestAnimationFrame(flushPlacements)
 }
 
+const openCollapseFolds = [
+  '.lifecycle-card.lc-open',
+  '.code-block-wrap:not(:has(> .code-collapsed))',
+  '.activity-prose-fold:not(.collapsed)',
+  '.activity-reasoning-block:not(.activity-reasoning-folded)',
+  '.tool-line.tool-line-expanded',
+  '.build-result-card.build-result-expanded',
+].join(', ')
+
+function observeFloatingCollapses(scroller: HTMLElement) {
+  const folds = new Map<Element, () => void>()
+  const active = new Set<FloatingPlacement>()
+  const schedule = () => { for (const place of active) queuePlacement(place) }
+  const resize = new ResizeObserver(schedule)
+  const classes = new MutationObserver(records => {
+    const changed = new Set<() => void>()
+    for (const { target } of records) {
+      const parent = (target as Element).parentElement
+      const update = folds.get(target as Element) ?? (parent ? folds.get(parent) : undefined)
+      if (update) changed.add(update)
+    }
+    for (const update of changed) update()
+  })
+  resize.observe(scroller)
+  classes.observe(scroller, { subtree: true, attributes: true, attributeFilter: ['class'] })
+  scroller.addEventListener('scroll', schedule, { passive: true })
+
+  return (gate: HTMLElement, shell: HTMLElement, isOpen: () => boolean, place: FloatingPlacement) => {
+    const update = () => {
+      if (isOpen()) {
+        if (active.has(place)) return
+        active.add(place)
+        resize.observe(shell)
+        queuePlacement(place, true)
+      } else if (active.delete(place)) {
+        resize.unobserve(shell)
+        pendingPlacements.delete(place)
+      }
+    }
+    folds.set(gate, update)
+    update()
+    return () => {
+      folds.delete(gate)
+      if (active.delete(place)) resize.unobserve(shell)
+      pendingPlacements.delete(place)
+      if (folds.size === 0) {
+        resize.disconnect()
+        classes.disconnect()
+        scroller.removeEventListener('scroll', schedule)
+        floatingCollapsesByScroller.delete(scroller)
+      }
+    }
+  }
+}
+
+const floatingCollapsesByScroller = new WeakMap<HTMLElement, ReturnType<typeof observeFloatingCollapses>>()
+
 function useFloatingCollapse(host: HTMLElement) {
   const ref = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
     const scroller = foldScroller(host)
-    if (!scroller) return
+    const btn = ref.current
+    const shell = btn?.closest<HTMLElement>('.semantic-operation-expanded-shell')
+    if (!scroller || !btn || !shell) return
+    const isResultFold = shell.matches('.fold-collapse-shell, .lc-collapse-shell')
+    const gate = isResultFold ? host : shell
+    const isThread = shell.classList.contains('thread-shell')
+    const isOpen = () => isResultFold
+      ? gate.matches(openCollapseFolds)
+      : !isThread || gate.classList.contains('thread-middle-open')
     // Reads only; the write it returns runs after every queued card is read.
     const place: FloatingPlacement = () => {
-      const btn = ref.current
       // Hidden while the middle is closed, and there is nothing to float then.
-      if (!btn || btn.offsetParent === null) return null
-      const shell = btn.closest('.semantic-operation-expanded-shell') as HTMLElement | null
-      if (!shell) return null
+      if (!isOpen()) return null
       const shellRect = shell.getBoundingClientRect()
+      if (shellRect.height === 0) return null
       const scrollerRect = scroller.getBoundingClientRect()
       // The control is rotated, so its painted height is its layout WIDTH. Use
       // the painted box to keep it inside the card and the layout box to place
@@ -2431,21 +2494,15 @@ function useFloatingCollapse(host: HTMLElement) {
       const top = `${Math.round(centre - btn.offsetHeight / 2)}px`
       return btn.style.top === top ? null : () => { btn.style.top = top }
     }
-    const schedule = () => queuePlacement(place)
-    queuePlacement(place, true)
-    scroller.addEventListener('scroll', schedule, { passive: true })
     // The card grows when the thread body arrives and when the middle opens,
     // and neither of those is a scroll. Opening the middle is a class toggle
     // written straight to the DOM, so there is no render to hang this off.
-    const observer = new ResizeObserver(schedule)
-    observer.observe(scroller)
-    const shell = ref.current?.closest('.semantic-operation-expanded-shell')
-    if (shell) observer.observe(shell)
-    return () => {
-      scroller.removeEventListener('scroll', schedule)
-      observer.disconnect()
-      pendingPlacements.delete(place)
+    let observe = floatingCollapsesByScroller.get(scroller)
+    if (!observe) {
+      observe = observeFloatingCollapses(scroller)
+      floatingCollapsesByScroller.set(scroller, observe)
     }
+    return observe(gate, shell, isOpen, place)
   }, [host])
   return ref
 }
@@ -3290,14 +3347,24 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   // Depending on that array re-runs the viewport effect, forcing layout and
   // another render in every chat panel. Only the last key is read here.
   const lastItemKey = itemKeys[itemKeys.length - 1]
+  // Scroll decisions and the sensor extent share the row's layout box within
+  // a commit. Outside the commit, an imperative scroll reads the live box.
+  const commitTailGeometry = useRef<{ row?: HTMLDivElement | null, top?: number, height?: number } | null>(null)
+  useLayoutEffect(() => { commitTailGeometry.current = {} })
   const tailTop = useCallback((nextViewportHeight = viewportHeight) => {
     const lastRow = lastItemKey ? rowElsRef.current.get(lastItemKey) : null
     // Rows lay out in flow inside the slice, so the last row's offsetTop IS
     // its slice coordinate — honest by construction, no estimate in it. The
     // slice is the offsetParent (position: absolute), so no chain to walk.
+    const cached = commitTailGeometry.current
+    if (lastRow && cached && cached.row !== lastRow) {
+      cached.row = lastRow
+      cached.top = lastRow.offsetTop
+      cached.height = lastRow.offsetHeight
+    }
     return anchoredTailTop({
-      renderedLastRowTop: lastRow?.offsetTop ?? Number.NaN,
-      renderedLastRowHeight: lastRow?.offsetHeight ?? Number.NaN,
+      renderedLastRowTop: lastRow ? cached?.top ?? lastRow.offsetTop : Number.NaN,
+      renderedLastRowHeight: lastRow ? cached?.height ?? lastRow.offsetHeight : Number.NaN,
       viewportHeight: nextViewportHeight,
       fallbackTotal: geometry.total,
     })
@@ -3560,15 +3627,9 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   // none of what the extent is computed from skips it: every chat panel
   // re-renders on unrelated fleet updates, and each one paid that layout.
   const sensorInputsRef = useRef<unknown[] | null>(null)
-  useLayoutEffect(() => {
-    const inputs = [sensorRef.current, sensorTopRef.current, modelTopRef.current, viewportHeight, heightVersion, scrollVersion, itemKeySignature, geometry.total]
-    const previous = sensorInputsRef.current
-    if (previous && inputs.every((value, i) => Object.is(value, previous[i]))) return
-    sensorInputsRef.current = inputs
-    syncSensorExtent()
-  })
 
-  const recenterSensor = useCallback((el: HTMLDivElement) => {
+  const commitRecenterRef = useRef<HTMLDivElement | null>(null)
+  const writeRecenteredSensor = useCallback((el: HTMLDivElement) => {
     sensorTopRef.current = ANCHORED_SENSOR_MID
     syncSensorExtent()
     el.scrollTop = ANCHORED_SENSOR_MID
@@ -3579,6 +3640,11 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       slice.style.transform = `translateY(${ANCHORED_SENSOR_MID - modelTopRef.current + Math.max(0, viewportHeight - total)}px)`
     }
   }, [itemKeys, syncSensorExtent, viewportHeight])
+
+  const recenterSensor = useCallback((el: HTMLDivElement) => {
+    if (commitTailGeometry.current) commitRecenterRef.current = el
+    else writeRecenteredSensor(el)
+  }, [writeRecenteredSensor])
 
   const scrollToTail = useCallback(() => {
     setModelTop(tailTop(), { forceTail: true })
@@ -3984,7 +4050,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   // measured, because any change to it fires `rowSizeObserverRef`. Measuring
   // every rendered row on every pass was 27–29% of the samples taken during
   // canvas pans in Skip's profile, re-reading heights it already had.
-  const reconcileRowHeights = useCallback(() => {
+  const reconcileRowHeights = useCallback((observedHeights?: ReadonlyMap<string, number>) => {
     const dirty = dirtyRowKeysRef.current
     const measureAll = measureAllRowsRef.current
     if (!measureAll && dirty.size === 0) return
@@ -4004,7 +4070,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       // The zoom-unit defect that motivated the change needs a chat panel on
       // the canvas layer, which he says he has never seen and is not supposed
       // to see. Do not trade this for that again.
-      const nextHeight = row.getBoundingClientRect().height
+      const nextHeight = observedHeights?.get(key) ?? row.getBoundingClientRect().height
       // Not measurable yet (detached, display:none): measured again next pass,
       // as it was when every pass measured every row.
       if (!Number.isFinite(nextHeight) || nextHeight <= 0) { retry.push(key); continue }
@@ -4124,6 +4190,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     // for a frame, measured on the real surface. So place the slice now.
     const slice = sliceRef.current
     if (slice) {
+      if (commitTailGeometry.current) tailTop()
       let total = 0
       for (const key of itemKeys) total += heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
       slice.style.transform = `translateY(${sensorTopRef.current - modelTopRef.current + Math.max(0, viewportHeight - total)}px)`
@@ -4157,7 +4224,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   // notePanelTail's failure and this one is about something to show that is not
   // on screen.
   const paintProbeAtRef = useRef(0)
-  useLayoutEffect(() => {
+  const samplePaint = () => {
     if (typeof document !== 'undefined' && document.hidden) return
     const el = scrollerRef.current
     if (!el || itemKeys.length === 0) return
@@ -4187,7 +4254,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       lastEventId: getLastEventId(),
       filterKey: resetKey,
     })
-  }, [itemKeySignature, heightVersion, viewportHeight, resetKey, persistKey])
+  }
 
   const effectiveWindowTop = Math.min(modelTopRef.current, Math.max(0, geometry.total - viewportHeight))
   const visibleStart = Math.max(0, effectiveWindowTop - ANCHORED_OVERSCAN_PX)
@@ -4238,6 +4305,21 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     // unmoved top and no-op inside noteSample, so this adds no real churn.
   }, [heightVersion, scrollVersion, emitChatScrollDetector, reversalDetector, tailTop])
 
+  useLayoutEffect(() => {
+    const recenter = commitRecenterRef.current
+    commitRecenterRef.current = null
+    if (recenter) writeRecenteredSensor(recenter)
+    const inputs = [sensorRef.current, sensorTopRef.current, modelTopRef.current, viewportHeight, heightVersion, scrollVersion, itemKeySignature, geometry.total]
+    const previous = sensorInputsRef.current
+    if (!previous || inputs.some((value, i) => !Object.is(value, previous[i]))) {
+      sensorInputsRef.current = inputs
+      if (!recenter) syncSensorExtent()
+    }
+    commitTailGeometry.current = null
+  })
+
+  useLayoutEffect(samplePaint, [itemKeySignature, heightVersion, viewportHeight, resetKey, persistKey])
+
   // One observer over the ROWS, not over the list.
   //
   // The Virtuoso-era observer watched the item list, and docs/chat-rendering.md
@@ -4260,11 +4342,15 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   const rowSizeObserverRef = useRef<ResizeObserver | null>(null)
   if (!rowSizeObserverRef.current && typeof ResizeObserver !== 'undefined') {
     rowSizeObserverRef.current = new ResizeObserver((entries) => {
+      const observedHeights = new Map<string, number>()
       for (const entry of entries) {
         const key = (entry.target as HTMLElement).getAttribute('data-chat-item-key')
-        if (key !== null && rowElsRef.current.get(key) === entry.target) dirtyRowKeysRef.current.add(key)
+        if (key === null || rowElsRef.current.get(key) !== entry.target) continue
+        dirtyRowKeysRef.current.add(key)
+        const height = entry.borderBoxSize?.[0]?.blockSize
+        if (height !== undefined) observedHeights.set(key, height)
       }
-      reconcileRowHeightsRef.current()
+      reconcileRowHeightsRef.current(observedHeights)
     })
   }
 
@@ -4283,7 +4369,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     if (previous !== el) dirtyRowKeysRef.current.add(key)
     rowElsRef.current.set(key, el)
     // Watched individually, so a growth reports which row grew.
-    rowSizeObserverRef.current?.observe(el)
+    rowSizeObserverRef.current?.observe(el, { box: 'border-box' })
     return () => {
       if (rowElsRef.current.get(key) === el) rowElsRef.current.delete(key)
       rowSizeObserverRef.current?.unobserve(el)

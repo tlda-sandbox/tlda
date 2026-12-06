@@ -2977,8 +2977,9 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  min-width: 0;
-  font-size: calc(1em * var(--fleet-compact-label-scale, 1));
+  flex: none;
+  transform: scale(var(--fleet-compact-label-scale, 1));
+  transform-origin: left center;
 }
 .fleet-agents-shape .fleet-agents-detail-label-chip.is-folder-label {
   color: var(--fleet-label-color);
