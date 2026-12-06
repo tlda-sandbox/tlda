@@ -7,5 +7,6 @@ import type { PrefKey } from '../preferences'
  */
 export const CLASSROOM_PREF_KEYS = [
   'cue-trigger-slides', 'cue-trigger-chapters', 'toc-button-mode', 'toc-controls-compact', 'toc-hover-zone-width',
+  'pen-tool-wheel',
 ] as const satisfies readonly PrefKey[]
 export const CLASSROOM_PREFS_STORAGE_KEY = 'tlda-classroom-prefs'

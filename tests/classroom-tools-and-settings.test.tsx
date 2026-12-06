@@ -65,8 +65,10 @@ test('Classroom reader settings survive a reload in this browser', async () => {
   const stop = prefs.keepPrefsInBrowser(CLASSROOM_PREF_KEYS, CLASSROOM_PREFS_STORAGE_KEY)
   assert.equal(prefs.getPref('cue-trigger-chapters'), 'click', 'a saved setting is read back')
   prefs.setPref('toc-button-mode', true)
+  prefs.setPref('pen-tool-wheel', false)
   const saved = JSON.parse(localStorage.getItem(CLASSROOM_PREFS_STORAGE_KEY)!)
   assert.equal(saved['toc-button-mode'], true, 'a change is written')
+  assert.equal(saved['pen-tool-wheel'], false, 'the pen tool wheel switches off in the Classroom browser')
   assert.ok(!('voice-backend' in saved), 'only Classroom settings are kept')
   stop()
 })
@@ -82,7 +84,8 @@ test('the Classroom book panel has a settings tab with the reader settings and n
   const root = createRoot(dom.window.document.getElementById('root')!)
   await act(async () => { root.render(React.createElement(ClassroomSettings)) })
   const titles = [...dom.window.document.querySelectorAll('.prefs-subsection-title')].map(node => node.textContent)
-  assert.deepEqual(titles, ['Color scheme', 'Theme', 'Step cues', 'Table of contents'])
+  assert.deepEqual(titles, ['Color scheme', 'Theme', 'Step cues', 'Table of contents', 'Pen'])
+  assert.match(dom.window.document.querySelector('.prefs-subsection:last-child')?.textContent || '', /Tool circle on pen hold/)
   const text = dom.window.document.body.textContent || ''
   for (const fleet of ['Agents panel', 'New chats', 'Voice', 'Bots', 'Account']) assert.ok(!text.includes(fleet), `${fleet} is not offered`)
   const dark = [...dom.window.document.querySelectorAll('button')].find(button => button.textContent === 'Dark')!

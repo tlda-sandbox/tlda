@@ -1,14 +1,12 @@
-/* The course controls' icon: the voice-note button's seat and look in testing's
-   bottom-right stack (DocumentPanel.css .voice-note-btn), which Classroom does
-   not otherwise fill. */
+/* The course controls sit above the tool selector and playback-note button. */
 .classroom-course-btn {
   display: flex;
   position: fixed;
-  bottom: 49px;
-  right: 16px;
+  bottom: calc(var(--classroom-corner-bottom) + 2 * var(--classroom-corner-step));
+  right: var(--classroom-corner-right);
   z-index: var(--tlda-z-top-control);
-  width: 27px;
-  height: 27px;
+  width: var(--classroom-corner-size);
+  height: var(--classroom-corner-size);
   align-items: center;
   justify-content: center;
   background: none;
@@ -25,34 +23,21 @@
 .classroom-course-btn[aria-expanded='true'] { opacity: var(--ui-tone-active); }
 html[data-theme="dark"] .classroom-course-btn { color: var(--pill-icon-color, rgba(255, 255, 255, 1)); }
 
-body.phone-mode .classroom-course-btn {
-  bottom: calc(76px + env(safe-area-inset-bottom) + var(--tlda-vv-bottom, 0px));
-  right: calc(max(4px, env(safe-area-inset-right)) + var(--tlda-vv-right, 0px));
-  width: 44px;
-  height: 44px;
-}
-@media (pointer: coarse) and (min-width: 601px) {
-  .classroom-course-btn {
-    bottom: calc(49px + env(safe-area-inset-bottom) + var(--tlda-vv-bottom, 0px));
-    right: calc(max(4px, env(safe-area-inset-right)) + var(--tlda-vv-right, 0px));
-  }
-}
-
 /* Opens upward and inward from the icon, in the page's own theme: the canvas
    colour and text colour of whatever theme the reader chose, not the browser's
    white. */
 .classroom-course-popup {
   position: fixed;
-  bottom: 82px;
-  right: 16px;
+  bottom: calc(var(--classroom-corner-bottom) + 2 * var(--classroom-corner-step));
+  right: calc(var(--classroom-corner-right) + var(--classroom-corner-size) + 6px);
   z-index: var(--tlda-z-top-control-popover);
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
   width: max-content;
-  max-width: min(320px, calc(100vw - 32px));
-  max-height: calc(100dvh - 120px);
+  max-width: min(320px, calc(100vw - var(--classroom-corner-right) - var(--classroom-corner-size) - 24px));
+  max-height: calc(100dvh - var(--classroom-corner-bottom) - 2 * var(--classroom-corner-step) - 24px);
   overflow-y: auto;
   padding: 8px 10px;
   border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
@@ -64,7 +49,6 @@ body.phone-mode .classroom-course-btn {
   pointer-events: all;
 }
 html[data-theme="dark"] .classroom-course-popup { color: #e6e6e6; box-shadow: 0 2px 8px rgb(0 0 0 / 40%); }
-body.phone-mode .classroom-course-popup { bottom: calc(128px + env(safe-area-inset-bottom) + var(--tlda-vv-bottom, 0px)); }
 
 .classroom-course-popup strong { font-size: 13px; }
 .classroom-course-popup label,

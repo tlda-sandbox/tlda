@@ -41,6 +41,7 @@ export function ClassroomSettings({ query = '' }: { query?: string }) {
   const cueChapters = useSyncExternalStore(subscribePref, () => getPref('cue-trigger-chapters'))
   const tocButton = useSyncExternalStore(subscribePref, () => getPref('toc-button-mode'))
   const tocCompact = useSyncExternalStore(subscribePref, () => getPref('toc-controls-compact'))
+  const penToolWheel = useSyncExternalStore(subscribePref, () => getPref('pen-tool-wheel'))
   const selectScheme = (next: ColorScheme) => {
     setStoredScheme(next)
     applyThemeClass(getStoredFamily(), next)
@@ -77,6 +78,12 @@ export function ClassroomSettings({ query = '' }: { query?: string }) {
         <span className="prefs-num-label">ToC hover region</span>
         <ZoneWidthThumbControl className="prefs-zone-width-slider" />
       </div>}
+    </Subsection>
+    <Subsection title="Pen" terms="tool circle wheel pencil hold" query={query}>
+      <label className="prefs-check">
+        <input type="checkbox" checked={penToolWheel} onChange={event => setPref('pen-tool-wheel', event.target.checked)} />
+        <span>Tool circle on pen hold</span>
+      </label>
     </Subsection>
   </div>
 }

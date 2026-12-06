@@ -4,6 +4,7 @@ import { DocViewSpacetimeBody, DocViewTimeControls } from '../shapes/DocViewSpac
 import { useDocViewPlayback } from '../recording/useDocViewPlayback'
 import { getRecorderState, startRecording, stopRecording, subscribeRecorder } from '../recording/recorder'
 import { ClassroomPlaybackIcon } from '../pills/ClassroomPlaybackIcon'
+import { VoiceNoteButton } from '../DocumentPanel'
 import '../pills/ClassroomPlaybackPill.css'
 
 /** Existing recorder and interval/player controls, bound to the instructor's own room. */
@@ -43,17 +44,20 @@ export function ClassroomLecture({ doc, documentEditor, mine, mineRoom, instruct
     } catch (failure) { setError((failure as Error).message) }
     finally { setBusy(false) }
   }
-  return <div className="classroom-playback-pill-container">
-    <button type="button" className="classroom-playback-pill-badge" title="Lecture recordings" aria-label="Lecture recordings"
-      onClick={() => setOpen(value => !value)} aria-expanded={open}><ClassroomPlaybackIcon active={!!activeToken} /></button>
-    {error && <span role="alert">{error}</span>}
-    {open && <section className="classroom-lecture-player" aria-label="Lecture playback">
-      {instructor && <button type="button" disabled={busy || !mine || recorder.status === 'saving'} onClick={() => void record()}>
-        {busy ? 'Saving…' : activeToken ? 'Stop lecture' : 'Record lecture'}</button>}
-      <button type="button" onClick={() => { playback.pause(); setOpen(false) }}>Close lecture</button>
-      <DocViewSpacetimeBody playback={playback} height={360} />
-      <DocViewTimeControls playback={playback} projectName={doc} mode="pinned" selected={selected} onSelect={select} publisher={instructor} />
-      {playback.loadError && <span role="alert">{playback.loadError}</span>}
-    </section>}
-  </div>
+  return <>
+    <VoiceNoteButton classroom={{ doc, recording: !!activeToken, toggleLecture: instructor && mine && mineRoom ? () => void record() : undefined }} />
+    <div className="classroom-playback-pill-container">
+      <button type="button" className="classroom-playback-pill-badge" title="Lecture recordings" aria-label="Lecture recordings"
+        onClick={() => setOpen(value => !value)} aria-expanded={open}><ClassroomPlaybackIcon active={!!activeToken} /></button>
+      {error && <span role="alert">{error}</span>}
+      {open && <section className="classroom-lecture-player" aria-label="Lecture playback">
+        {instructor && <button type="button" disabled={busy || !mine || recorder.status === 'saving'} onClick={() => void record()}>
+          {busy ? 'Saving…' : activeToken ? 'Stop lecture' : 'Record lecture'}</button>}
+        <button type="button" onClick={() => { playback.pause(); setOpen(false) }}>Close lecture</button>
+        <DocViewSpacetimeBody playback={playback} height={360} />
+        <DocViewTimeControls playback={playback} projectName={doc} mode="pinned" selected={selected} onSelect={select} publisher={instructor} />
+        {playback.loadError && <span role="alert">{playback.loadError}</span>}
+      </section>}
+    </div>
+  </>
 }

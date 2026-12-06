@@ -13,6 +13,7 @@ import { chapterHeadingInView } from './chapterHeadingInView'
 import { PublishedBookContext } from './usePublicationPageInfo'
 import { updateBookFooter } from './publishedBookOrder'
 import { FILES_BASE } from '../pageSource'
+import { attachBrowsePencilGestures } from '../tools/browsePencilGestures'
 
 /** The shared HTML frame and bridge, without the writing workspace composition. */
 type ClassroomPageShape = TLBaseShape<'html-page', { w: number; h: number; url: string }>
@@ -50,6 +51,7 @@ function ClassroomPage({ shape }: { shape: ClassroomPageShape }) {
   const pendingAnchor = useRef<string | null>(navigation?.anchor || null)
   const previousNavigation = useRef(navigation)
   const frame = useRef<HTMLIFrameElement | null>(null)
+  const detachPencil = useRef<(() => void) | undefined>(undefined)
   const showFooter = () => {
     const doc = frame.current?.contentDocument
     if (!doc || bookPages === undefined || navigation?.addressShape !== shape.id) return
@@ -157,6 +159,9 @@ function ClassroomPage({ shape }: { shape: ClassroomPageShape }) {
   return <HTMLContainer style={{ width: shape.props.w, height: shape.props.h, pointerEvents: active ? 'auto' : 'none' }}>
     <HtmlPageFrame url={source.href} title="Classroom document" active={active} frameRef={frame}
       onCommit={() => { if (frame.current) {
+        detachPencil.current?.()
+        const doc = frame.current.contentDocument
+        detachPencil.current = doc ? attachBrowsePencilGestures(editor, doc, frame.current) : undefined
         noteHtmlIframeLoaded(shape.id, frame.current); applyIframeDarkMode(frame.current, dark); applyIframeCueTrigger(frame.current, 'from-document'); setError('')
         showFooter()
         if (navigation?.initializeChapterCamera && navigation.addressShape === shape.id) {
@@ -168,7 +173,11 @@ function ClassroomPage({ shape }: { shape: ClassroomPageShape }) {
         frame.current.contentWindow?.postMessage({ type: 'tlda-request-figures' }, origin)
       } }}
       onError={(_url, failure) => setError(failure)} isFailed={() => false}
-      onDispose={element => { if (htmlIframeElements.get(shape.id) === element) htmlIframeElements.delete(shape.id) }} />
+      onDispose={element => {
+        detachPencil.current?.()
+        detachPencil.current = undefined
+        if (htmlIframeElements.get(shape.id) === element) htmlIframeElements.delete(shape.id)
+      }} />
     {error && <div role="alert">{error}<button type="button" onClick={() => setRetry(Date.now())}>Retry document</button></div>}
   </HTMLContainer>
 }

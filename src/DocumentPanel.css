@@ -2940,7 +2940,10 @@ body.phone-mode .phone-hl-btn.active::before {
 }
 
 .phone-hl-slider-pen-tab {
-  align-self: flex-end;
+  position: absolute;
+  bottom: calc(100% + 2px);
+  left: 50%;
+  transform: translateX(-50%);
   width: 28px;
   height: 14px;
   box-sizing: border-box;
@@ -2953,6 +2956,16 @@ body.phone-mode .phone-hl-btn.active::before {
   background: rgba(38, 38, 45, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.45);
   border-radius: 6px 6px 0 0;
+}
+.phone-hl-slider-pen-tab.active {
+  color: white;
+  background: color-mix(in srgb, var(--hl-color, #555) 55%, #26262d);
+  border-color: currentColor;
+}
+.phone-hl-slot.color .phone-hl-slider-pen-tab,
+.phone-hl-slot.color .phone-hl-slider-pen-tab span {
+  mix-blend-mode: normal;
+  opacity: 1;
 }
 
 .phone-hl-slider-pen-tab-arrow {
@@ -2967,9 +2980,8 @@ body.phone-mode .phone-hl-btn.active::before {
   background-color: currentColor;
 }
 
-.phone-hl-slider .phone-hl-current-pen {
+.phone-hl-slider-current {
   position: absolute;
-  left: calc(100% + 3px);
   top: 3px;
 }
 

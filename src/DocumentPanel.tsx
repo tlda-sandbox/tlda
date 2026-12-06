@@ -536,9 +536,11 @@ function PhoneHighlighterButton() {
       const filteredIndices = PHONE_HL_SLOTS.map((_, i) => i).filter(i => i !== activeOrigIdx)
       const { index: origIdx, pen } = pickButtonHighlightSlot(e.clientX, e.clientY, btnRect, filteredIndices, activeOrigIdx)
       dragSlotRef.current = origIdx; setDragSlot(origIdx)
-      dragPenRef.current = pen; setDragPen(pen)
+      const selectsPen = pen && !PHONE_HL_SLOTS[origIdx].svgIcon
+        && (e.clientX < btnRect.left || !HL_SLOTS[colorIdx]?.svgIcon)
+      dragPenRef.current = selectsPen; setDragPen(selectsPen)
     }
-  }, [])
+  }, [colorIdx])
 
   const handlePointerUp = useCallback((e: React.PointerEvent) => {
     if (pointerRef.current !== e.pointerId) return
@@ -628,7 +630,13 @@ function PhoneHighlighterButton() {
     ? (HL_SLOTS.find(s => s.id === activeColorName)?.color || '#1d1d1d')
     : (btnSlotDef?.color || HL_SLOTS[1].color)
   const isActive = mode !== 'hand'
-  const visibleRows = dragPen ? ['pen', 'highlight'] as const : ['highlight'] as const
+  const penTab = <span className={`phone-hl-slider-pen-tab${dragPen ? ' active' : ''}`} aria-hidden="true">
+    <span className="phone-hl-slider-pen-tab-arrow">↑</span>
+    <span className="phone-hl-slider-pen-tab-pencil" style={{
+      WebkitMask: `url("${TLDRAW_ICON_BASE}#tool-pencil") center / 100% no-repeat`,
+      mask: `url("${TLDRAW_ICON_BASE}#tool-pencil") center / 100% no-repeat`,
+    }} />
+  </span>
 
   return (
     <>
@@ -644,21 +652,10 @@ function PhoneHighlighterButton() {
           onPointerDown={stopEventPropagation}
           onTouchStart={stopEventPropagation}
         >
-          {dragPen && <div
-            className={`phone-hl-slot color phone-hl-current-pen${dragSlot === colorIdxRef.current ? ' active' : ''}`}
-            style={{ '--hl-color': HL_SLOTS[colorIdxRef.current].color } as React.CSSProperties}
-          ><span style={{ width: 20, height: 20, backgroundColor: 'currentColor', mask: `url("${TLDRAW_ICON_BASE}#tool-pencil") center / 100% no-repeat`, WebkitMask: `url("${TLDRAW_ICON_BASE}#tool-pencil") center / 100% no-repeat` }} /></div>}
-          {!dragPen && <div className="phone-hl-slider-pen-tab" aria-hidden="true">
-            <span className="phone-hl-slider-pen-tab-arrow">↑</span>
-            <span className="phone-hl-slider-pen-tab-pencil" style={{
-              WebkitMaskImage: `url("${TLDRAW_ICON_BASE}#tool-pencil")`,
-              maskImage: `url("${TLDRAW_ICON_BASE}#tool-pencil")`,
-              WebkitMaskSize: '100%', maskSize: '100%',
-              WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat',
-              WebkitMaskPosition: 'center', maskPosition: 'center',
-            }} />
+          {dragSlot === colorIdxRef.current && !btnSlotDef?.svgIcon && <div className="phone-hl-slider-current" style={{ left: `calc(100% + ${dragBtnRect.width / 2}px)` }}>
+            {penTab}
           </div>}
-          {visibleRows.map(row => <div className="phone-hl-slider-row" key={row}>
+          <div className="phone-hl-slider-row">
           {PHONE_HL_SLOTS.map((slot, i) => {
             if (i === colorIdxRef.current) return null // current color is the button
             const isToolSlot = !!slot.svgIcon // eraser, select, draw — ring style like inactive button
@@ -667,15 +664,16 @@ function PhoneHighlighterButton() {
               : slot.color
             return <div
               key={slot.id}
-              className={`phone-hl-slot${isToolSlot ? ' tool' : ' color'}${i === dragSlot && (row === 'pen') === dragPen ? ' active' : ''}`}
+              className={`phone-hl-slot${isToolSlot ? ' tool' : ' color'}${i === dragSlot && !dragPen ? ' active' : ''}`}
               style={{ '--hl-color': slotColor } as React.CSSProperties}
             >
+              {i === dragSlot && !isToolSlot && penTab}
               <span style={{
                 display: 'block',
                 width: 20,
                 height: 20,
-                WebkitMaskImage: `url("${row === 'pen' && !isToolSlot ? `${TLDRAW_ICON_BASE}#tool-pencil` : hlMaskUrl(slot)}")`,
-                maskImage: `url("${row === 'pen' && !isToolSlot ? `${TLDRAW_ICON_BASE}#tool-pencil` : hlMaskUrl(slot)}")`,
+                WebkitMaskImage: `url("${hlMaskUrl(slot)}")`,
+                maskImage: `url("${hlMaskUrl(slot)}")`,
                 WebkitMaskSize: '100%', maskSize: '100%',
                 WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat',
                 WebkitMaskPosition: 'center', maskPosition: 'center',
@@ -683,7 +681,7 @@ function PhoneHighlighterButton() {
               }} />
             </div>
           })}
-          </div>)}
+          </div>
         </div>
       )}
       {/* Color label is rendered by the shared ToolNameHud component;
@@ -1099,20 +1097,32 @@ function useVoiceNoteController() {
 type VoiceButtonMode = 'dictate-selection' | 'voice-note' | 'toggle-recording' | 'av-sticky'
 
 const VOICE_BUTTON_MODE_KEY = 'tlda-phone-voice-button-mode'
+const CLASSROOM_VOICE_BUTTON_MODE_KEY = 'tlda-classroom-voice-button-mode'
 
-function readVoiceButtonMode(): VoiceButtonMode {
+function readVoiceButtonMode(classroom: boolean): VoiceButtonMode {
   try {
+    if (classroom) return localStorage.getItem(CLASSROOM_VOICE_BUTTON_MODE_KEY) === 'toggle-recording' ? 'toggle-recording' : 'av-sticky'
     const stored = localStorage.getItem(VOICE_BUTTON_MODE_KEY)
     return stored === 'dictate-selection' || stored === 'toggle-recording' || stored === 'av-sticky' ? stored : 'voice-note'
   } catch {
-    return 'voice-note'
+    return classroom ? 'av-sticky' : 'voice-note'
   }
 }
 
-function VoiceNoteButtonInner() {
-  const { recording, isPlacing, triggerFromElement } = useVoiceNoteController()
+type ClassroomVoiceActions = {
+  doc: string
+  recording: boolean
+  toggleLecture?: () => void
+}
+
+function VoiceNoteButtonInner({ classroom, voiceNote }: {
+  classroom?: ClassroomVoiceActions
+  voiceNote?: ReturnType<typeof useVoiceNoteController>
+}) {
+  const { recording = false, isPlacing = false, triggerFromElement } = voiceNote ?? {}
   const doc = useContext(ProjectContext)
-  const lectureRecording = useSyncExternalStore(subscribeRecorder, () => getRecorderState().requested)
+  const anyRecording = useSyncExternalStore(subscribeRecorder, () => getRecorderState().requested)
+  const lectureRecording = classroom?.recording ?? anyRecording
   const stickyOpen = useSyncExternalStore(subscribeStickySession, () => getStickySession().status !== 'idle')
   const voiceConditionSeverity = useChromeConditionSeverity('voice')
   const btnRef = useRef<HTMLButtonElement>(null)
@@ -1123,7 +1133,7 @@ function VoiceNoteButtonInner() {
   const [dragging, setDragging] = useState(false)
   const [dragAnchor, setDragAnchor] = useState<DOMRect | null>(null)
   const [dragSlot, setDragSlot] = useState<number | null>(null)
-  const [selectedMode, setSelectedMode] = useState<VoiceButtonMode>(readVoiceButtonMode)
+  const [selectedMode, setSelectedMode] = useState<VoiceButtonMode>(() => readVoiceButtonMode(!!classroom))
 
   const voiceSlots = useMemo(() => [
     {
@@ -1145,7 +1155,7 @@ function VoiceNoteButtonInner() {
       id: 'voice-note',
       label: 'voice note',
       color: '#d7b950',
-      action: () => btnRef.current && triggerFromElement(btnRef.current),
+      action: () => btnRef.current && triggerFromElement?.(btnRef.current),
       render: () => (
         <svg width="20" height="20" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
           <path d="M11.5 2.5H4.2A1.7 1.7 0 0 0 2.5 4.2V13.8A1.7 1.7 0 0 0 4.2 15.5H13.8A1.7 1.7 0 0 0 15.5 13.8V6.5Z" />
@@ -1163,7 +1173,7 @@ function VoiceNoteButtonInner() {
       id: 'toggle-recording',
       label: lectureRecording ? 'stop recording' : 'toggle recording',
       color: '#d9342b',
-      action: () => setAppRecording(!isAppRecordingOn(), doc?.projectName ?? null, { userInitiated: true }),
+      action: classroom ? classroom.toggleLecture : () => setAppRecording(!isAppRecordingOn(), doc?.projectName ?? null, { userInitiated: true }),
       // The face says which way the next press goes: filled while recording,
       // an empty ring while not. Same mark either way, so it reads as one
       // control in two states rather than two controls.
@@ -1182,7 +1192,7 @@ function VoiceNoteButtonInner() {
       color: '#c46a1f',
       action: () => {
         if (getStickySession().status === 'idle') {
-          const projectName = doc?.projectName
+          const projectName = classroom?.doc ?? doc?.projectName
           if (projectName) void startSticky(projectName)
           else endStickySession('This view has no project, and a sticky\'s recording is stored under one; open a project to write a sticky.')
         } else {
@@ -1196,7 +1206,8 @@ function VoiceNoteButtonInner() {
         </svg>
       ),
     },
-  ], [triggerFromElement, doc?.projectName, lectureRecording, stickyOpen])
+  ].filter(slot => !classroom || slot.id === 'av-sticky' || (slot.id === 'toggle-recording' && classroom.toggleLecture)),
+  [triggerFromElement, doc?.projectName, classroom, lectureRecording, stickyOpen])
 
   // A second instance of the highlighter's slider behaviour, with voice slots.
   // Skip: "make the voice notes slider a second instance of that same
@@ -1209,13 +1220,14 @@ function VoiceNoteButtonInner() {
   // action() together on pointer-up, which is why choosing "voice note" also
   // fired it.
   const selectedSlot = Math.max(0, voiceSlots.findIndex(slot => slot.id === selectedMode))
+  const resolvedMode = voiceSlots[selectedSlot]?.id
   const selectedSlotRef = useRef(selectedSlot)
   selectedSlotRef.current = selectedSlot
 
   const selectMode = useCallback((mode: VoiceButtonMode) => {
     setSelectedMode(mode)
-    try { localStorage.setItem(VOICE_BUTTON_MODE_KEY, mode) } catch { /* private mode */ }
-  }, [])
+    try { localStorage.setItem(classroom ? CLASSROOM_VOICE_BUTTON_MODE_KEY : VOICE_BUTTON_MODE_KEY, mode) } catch { /* private mode */ }
+  }, [classroom])
 
   const resetDrag = useCallback(() => {
     dragStartRef.current = null
@@ -1232,7 +1244,7 @@ function VoiceNoteButtonInner() {
       suppressClickRef.current = false
       return
     }
-    voiceSlots[selectedSlot]?.action()
+    voiceSlots[selectedSlot]?.action?.()
   }, [selectedSlot, voiceSlots])
 
   const handlePointerDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
@@ -1250,7 +1262,7 @@ function VoiceNoteButtonInner() {
   const handlePointerMove = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
     const start = dragStartRef.current
     const anchor = dragAnchorRef.current
-    if (!start || !anchor) return
+    if (!start || !anchor || voiceSlots.length < 2) return
     const dx = e.clientX - start.x
     const dy = e.clientY - start.y
     if (!dragging && Math.hypot(dx, dy) <= 8) return
@@ -1276,13 +1288,13 @@ function VoiceNoteButtonInner() {
       const label = slot.id === 'dictate-selection'
         ? (isRecording() ? 'Toggle transcription off' : 'Toggle transcription on')
         : slot.id === 'toggle-recording'
-          ? (isAppRecordingOn() ? 'Stop recording' : 'Start recording')
+          ? ((classroom ? lectureRecording : isAppRecordingOn()) ? 'Stop recording' : 'Start recording')
           : slot.id === 'av-sticky'
             ? (getStickySession().status === 'idle' ? 'AV sticky' : 'Wrap sticky')
             : slot.label
       toolNameHud.show(label, slot.color)
     }
-  }, [dragging, voiceSlots])
+  }, [dragging, classroom, lectureRecording, voiceSlots])
 
   const handlePointerUp = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -1331,13 +1343,13 @@ function VoiceNoteButtonInner() {
         onPointerCancel={handlePointerCancel}
         onTouchStart={stopEventPropagation}
         onTouchEnd={stopEventPropagation}
-        aria-label={selectedMode === 'av-sticky' ? (stickyOpen ? 'Wrap AV sticky' : 'Start AV sticky') : undefined}
-        title={selectedMode === 'av-sticky'
-          ? (stickyOpen ? 'Wrap AV sticky' : 'AV sticky: record voice and writing. Drag left to choose a voice mode.')
-          : selectedMode === 'toggle-recording'
+        aria-label={resolvedMode === 'av-sticky' ? (stickyOpen ? 'Wrap AV sticky' : 'Start AV sticky') : undefined}
+        title={resolvedMode === 'av-sticky'
+          ? (stickyOpen ? 'Wrap AV sticky' : voiceSlots.length > 1 ? 'AV sticky: record voice and writing. Drag left to choose a voice mode.' : 'AV sticky: record voice and writing.')
+          : resolvedMode === 'toggle-recording'
           ? (lectureRecording ? 'Stop recording' : 'Start recording')
           : _isTouchDevice
-            ? (selectedMode === 'dictate-selection' ? 'Toggle transcription' : 'New voice note')
+            ? (resolvedMode === 'dictate-selection' ? 'Toggle transcription' : 'New voice note')
             : (recording ? 'Stop recording' : isPlacing ? 'Cancel placement' : 'Voice note. Drag left for AV sticky and other voice modes.')}
       >
         {voiceSlots[selectedSlot]?.render()}
@@ -1402,9 +1414,13 @@ export function VoiceTargetFollower() {
   return <VoiceTargetFollowsSelection />
 }
 
-export function VoiceNoteButton() {
+function TestingVoiceNoteButton() {
+  return <VoiceNoteButtonInner voiceNote={useVoiceNoteController()} />
+}
+
+export function VoiceNoteButton({ classroom }: { classroom?: ClassroomVoiceActions } = {}) {
   if (typeof window === 'undefined') return null
-  return <VoiceNoteButtonInner />
+  return classroom ? <VoiceNoteButtonInner classroom={classroom} /> : <TestingVoiceNoteButton />
 }
 
 // ======================

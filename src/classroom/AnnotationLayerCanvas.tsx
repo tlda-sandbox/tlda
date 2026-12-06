@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { CollaboratorCursorOverlayUtil, Tldraw, Vec, atom, react, useValue, type Editor, type TLShape, type TLStore, type TLStoreWithStatus } from 'tldraw'
+import { CollaboratorCursorOverlayUtil, DefaultColorStyle, Tldraw, Vec, atom, react, useValue, type Editor, type TLShape, type TLStore, type TLStoreWithStatus } from 'tldraw'
 import { LICENSE_KEY } from '../activeConfig'
 import { recordingElapsedMs } from '../recording/recorder'
 import { markingLayerCaptures } from './markingCapture'
@@ -268,10 +268,16 @@ export function AnnotationLayerCanvas({
   // and this canvas is that target or it is not.
   useEffect(() => {
     if (!bookEditor || !overlayEditor || !isWriteTarget) return
-    return mirror('follow book tool selection', () => bookEditor.getCurrentToolId(), () => {
+    const stopTool = mirror('follow book tool selection', () => bookEditor.getCurrentToolId(), () => {
       const toolId = bookEditor.getCurrentToolId()
       if (overlayEditor.getCurrentToolId() !== toolId) overlayEditor.setCurrentTool(toolId)
     })
+    const stopColor = mirror('follow book ink color', () => bookEditor.getStyleForNextShape(DefaultColorStyle), () => {
+      const color = bookEditor.getStyleForNextShape(DefaultColorStyle)
+      if (overlayEditor.getStyleForNextShape(DefaultColorStyle) !== color)
+        overlayEditor.setStyleForNextShapes(DefaultColorStyle, color)
+    })
+    return () => { stopTool(); stopColor() }
   }, [bookEditor, overlayEditor, isWriteTarget])
 
   useEffect(() => {

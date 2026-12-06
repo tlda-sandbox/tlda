@@ -7,8 +7,7 @@ import './ClassroomCourseButton.css'
  * controls. Skip, on the strip that held them across the top of the page:
  * "those controls can be there. I just don't know why it's styled like that",
  * and then that they go where his controls are in testing, the small faded
- * icons at the bottom right. The icon takes the voice-note button's seat,
- * which Classroom does not have; the Lectures pill keeps the seat above it.
+ * icons at the bottom right. The Lectures pill keeps the seat above it.
  */
 export function ClassroomCourseButton({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false)

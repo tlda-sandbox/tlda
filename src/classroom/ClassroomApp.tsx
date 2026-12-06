@@ -38,6 +38,10 @@ import { ClassroomCourseButton } from './ClassroomCourseButton'
 import { presentationPath } from '../presentationRoute'
 import { PublishedBookContext, usePublicationPageInfo } from './usePublicationPageInfo'
 import { useFleetTheme } from '../hooks/useFleetTheme'
+import { HighlighterButton } from '../DocumentPanel'
+import { PenToolWheel } from '../overlays/PenToolWheel'
+import { ToolNameHud } from '../overlays/ToolNameHud'
+import { ensureEditorPenWheel } from '../tools/penToolWheel'
 
 const PublishedBookPanel = lazy(() => import('./PublishedBookPanel'))
 
@@ -289,6 +293,9 @@ function SyncedLayer({ roomId, documentEditor, target, onEditor, visible = true 
   const store = useSync({ uri, shapeUtils: CLASSROOM_SHAPE_UTILS, bindingUtils: CLASSROOM_BINDING_UTILS, assets: INLINE_ASSETS })
   const [editor, setEditor] = useState<Editor | null>(null)
   useClassroomAnchors(editor, documentEditor)
+  useEffect(() => {
+    if (editor && documentEditor) ensureEditorPenWheel(editor, documentEditor)
+  }, [editor, documentEditor])
   return <AnnotationLayerCanvas store={store} shapeUtils={CLASSROOM_SHAPE_UTILS} tools={CLASSROOM_TOOLS} bookEditor={documentEditor}
     shapeVisibility={annotationVisibility} visible={visible} isWriteTarget={target} onEditorMount={editor => { setEditor(editor); onEditor?.(editor) }} />
 }
@@ -446,6 +453,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
     <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={readerComponents} forceMobile
       persistenceKey={`${readerKey}:${owner || 'local'}`}
       onMount={documentEditor => {
+        ensureEditorPenWheel(documentEditor, documentEditor)
         ;(window as Window & { __tldraw_shape_utils__?: typeof CLASSROOM_SHAPE_UTILS }).__tldraw_shape_utils__ = CLASSROOM_SHAPE_UTILS
         setEditor(documentEditor)
         freshChapterEditor.current = null
@@ -459,6 +467,9 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
         return () => setEditor(null)
       }}>
       <DarkModeSync />
+      <HighlighterButton />
+      <PenToolWheel />
+      <ToolNameHud />
       {page.sourceUrl && <Suspense><PublishedBookPanel page={page} shapeId={shapeId}
         onOpen={(file, anchor) => void openTocPage(file, anchor).catch(error => setMediaError(error.message))} /></Suspense>}
     </Tldraw></PublishedBookContext.Provider>

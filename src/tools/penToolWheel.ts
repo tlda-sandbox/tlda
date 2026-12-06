@@ -156,19 +156,25 @@ type ActiveWheelSession = {
 
 let activeWheel: ActiveWheelSession | null = null
 const hookedEditors = new WeakSet<Editor>()
+const nativeToolEditors = new WeakMap<Editor, Editor>()
 
 /** Ensure any active tool on `editor` (select, hand, text-select, note, math-note,
  * voice-note, arrow, geo, laser, etc.) opens the pen tool wheel on a 1s motionless
  * Pencil hold and rolls back any provisional mark/shape when the wheel solidifies. */
-export function ensureEditorPenWheel(editor: Editor) {
+export function ensureEditorPenWheel(editor: Editor, nativeToolEditor?: Editor) {
+  // Classroom uses tldraw's stock draw tools. Its annotation canvas receives
+  // the pen, but the reader owns the selected tool and color.
+  if (nativeToolEditor) nativeToolEditors.set(editor, nativeToolEditor)
   if (hookedEditors.has(editor)) return
   hookedEditors.add(editor)
   const origDispatch = editor.dispatch.bind(editor)
   editor.dispatch = ((info: TLPointerEventInfo | any) => {
     if (info?.type === 'pointer') {
+      const nativeTools = nativeToolEditors.get(editor)
+      const toolEditor = nativeTools ?? editor
       if (info.name === 'pointer_down') {
         const toolId = editor.getCurrentToolId()
-        const selfManaged = toolId === 'draw' || toolId === 'highlight' || toolId === 'eraser'
+        const selfManaged = !nativeTools && (toolId === 'draw' || toolId === 'highlight' || toolId === 'eraser')
         if (!selfManaged && isPlainPencil(info) && penToolWheel.enabled()) {
           const prevToolId = toolId
           const editingBefore = editor.getEditingShapeId()
@@ -189,7 +195,7 @@ export function ensureEditorPenWheel(editor: Editor) {
             }
           }
           const result = origDispatch(info)
-          beginPenToolWheel(editor, {
+          beginPenToolWheel(toolEditor, {
             pointerId: info.pointerId,
             start: { x: info.point.x, y: info.point.y },
             sources: [window],
@@ -201,11 +207,11 @@ export function ensureEditorPenWheel(editor: Editor) {
           return result
         }
       } else if (info.name === 'pointer_move') {
-        if (activeWheel && activeWheel.editor === editor && activeWheel.pointerId === info.pointerId && !activeWheel.isDone()) {
+        if (activeWheel && activeWheel.editor === toolEditor && activeWheel.pointerId === info.pointerId && !activeWheel.isDone()) {
           activeWheel.movePoint({ x: info.point.x, y: info.point.y })
         }
       } else if (info.name === 'pointer_up') {
-        if (activeWheel && activeWheel.editor === editor && activeWheel.pointerId === info.pointerId && !activeWheel.isDone()) {
+        if (activeWheel && activeWheel.editor === toolEditor && activeWheel.pointerId === info.pointerId && !activeWheel.isDone()) {
           activeWheel.upPoint({ x: info.point.x, y: info.point.y })
         }
       }
