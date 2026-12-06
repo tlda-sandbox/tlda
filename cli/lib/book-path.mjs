@@ -1,18 +1,15 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { isWithinPath, parseNfsMounts } from '../../shared/checkout-dependency-check.mjs'
 
 function within(root, path) {
-  const rel = relative(root, path)
-  return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
+  return isWithinPath(root, path)
 }
 
 function nfsMounts() {
   if (process.platform !== 'darwin') return []
-  return execFileSync('/sbin/mount', [], { encoding: 'utf8' }).split('\n').flatMap(line => {
-    const match = line.match(/^.+:(\/.*) on (.+) \(nfs[,)]/)
-    return match ? [{ remoteRoot: match[1], mountpoint: match[2] }] : []
-  })
+  return parseNfsMounts(execFileSync('/sbin/mount', [], { encoding: 'utf8' }))
 }
 
 // Git records the owning machine's paths. Resolve those through an existing

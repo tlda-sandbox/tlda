@@ -137,6 +137,12 @@ function commands(command, env) {
 
 const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'])
 const WORKTREE_ADD_VALUE_OPTIONS = new Set(['-b', '-B', '--reason'])
+const CLONE_VALUE_OPTIONS = new Set([
+  '-o', '--origin', '-b', '--branch', '-u', '--upload-pack',
+  '--reference', '--reference-if-able', '--depth', '--shallow-since',
+  '--shallow-exclude', '-c', '--config', '--separate-git-dir',
+  '--template', '--filter', '--bundle-uri', '-j', '--jobs', '--server-option',
+])
 
 /** The path `git worktree add` creates in one command's words, resolved, or null. */
 function worktreeAddPath(argv, cwd) {
@@ -154,6 +160,34 @@ function worktreeAddPath(argv, cwd) {
     if (WORKTREE_ADD_VALUE_OPTIONS.has(argv[i])) i++
   }
   return argv[i] ? path.resolve(dir, argv[i]) : null
+}
+
+/** The destination path `git clone` creates in one command's words, resolved, or null. */
+function cloneDestPath(argv, cwd) {
+  let i = 0
+  if (path.basename(argv[0] || '') !== 'git') return null
+  let dir = cwd
+  for (i++; i < argv.length && argv[i].startsWith('-'); i++) {
+    if (argv[i] === '-C') dir = path.resolve(dir, argv[i + 1] || '.')
+    if (GIT_VALUE_OPTIONS.has(argv[i])) i++
+  }
+  if (argv[i] !== 'clone') return null
+  const positionals = []
+  let endOpts = false
+  for (i += 1; i < argv.length; i++) {
+    const tok = argv[i]
+    if (!endOpts && tok === '--') { endOpts = true; continue }
+    if (!endOpts && tok.startsWith('-')) {
+      if (CLONE_VALUE_OPTIONS.has(tok)) i++
+      continue
+    }
+    positionals.push(tok)
+  }
+  if (positionals.length === 0) return null
+  if (positionals.length >= 2) return path.resolve(dir, positionals[1])
+  const repo = positionals[0].replace(/\/+$/, '')
+  const base = path.basename(repo.replace(/\.git$/i, '')) || 'repo'
+  return path.resolve(dir, base)
 }
 
 /** What one command's words write: `{ file, sources }` for each target. */
@@ -203,11 +237,18 @@ export function decideTempWork({ toolName, toolInput = {}, cwd = process.cwd(), 
   if (shellTools.includes(toolName)) {
     const raw = toolInput?.command ?? toolInput?.CommandLine ?? toolInput?.cmd ?? ''
     const command = Array.isArray(raw) ? raw.join(' ') : typeof raw === 'string' ? raw : ''
-    const dir = toolInput?.workdir || toolInput?.Cwd || cwd || '/'
+    let dir = toolInput?.workdir || toolInput?.Cwd || cwd || '/'
     for (const argv of commands(command, env)) {
+      if (argv[0] === 'cd' && argv[1] && argv[1] !== '-') {
+        dir = path.resolve(dir, argv[1])
+        continue
+      }
       const worktree = worktreeAddPath(argv, dir)
-      const root = worktree && tempRootOf(worktree, { tmpdir })
-      if (root) return { allow: false, reason: refusal('a git worktree', worktree, root) }
+      const wtRoot = worktree && tempRootOf(worktree, { tmpdir })
+      if (wtRoot) return { allow: false, reason: refusal('a git worktree', worktree, wtRoot) }
+      const cloned = cloneDestPath(argv, dir)
+      const cloneRoot = cloned && tempRootOf(cloned, { tmpdir })
+      if (cloneRoot) return { allow: false, reason: refusal('a git clone', cloned, cloneRoot) }
       for (const write of shellWrites(argv, dir)) {
         const reason = checkFile(write.file, write.sources)
         if (reason) return { allow: false, reason }

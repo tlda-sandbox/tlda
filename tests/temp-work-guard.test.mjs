@@ -51,6 +51,26 @@ test('rule 1 leaves worktrees outside temp alone', () => {
   ]) assert.equal(shell(command).allow, true, command)
 })
 
+test('rule 1: git clone into temp is refused across Claude, Codex, and Agy shell tools', () => {
+  const refused = shell('git clone /srv/work/tlda /tmp/tlda-clone')
+  assert.equal(refused.allow, false)
+  assert.match(refused.reason, /Temp guard: .*a git clone at \/tmp\/tlda-clone, which is under \/tmp/)
+  for (const command of [
+    'git clone https://github.com/example/repo.git /private/tmp/repo',
+    'git clone --depth 1 /srv/work/paper "$TMPDIR/paper-copy"',
+    'git clone /srv/work/paper "$(mktemp -d)/paper"',
+    'cd /tmp && git clone https://github.com/example/paper.git',
+    'git -C /var/folders/ab/cd1234/T clone /srv/work/paper',
+  ]) assert.equal(shell(command).allow, false, command)
+
+  // Codex exec_command and Agy run_command payloads
+  assert.equal(decide('exec_command', { cmd: 'git clone /srv/work/paper /tmp/c' }).allow, false)
+  assert.equal(decide('run_command', { CommandLine: 'git clone /srv/work/paper /tmp/c' }).allow, false)
+
+  // Negative control: git clone outside temp is allowed by the temp guard
+  assert.equal(shell('git clone https://github.com/example/tool.git /srv/scratch/tool').allow, true)
+})
+
 test('rule 2: .lean, .tex and .qmd files in temp are refused, from every file tool', () => {
   for (const file of ['/tmp/a/Main.lean', '/private/tmp/b/paper.tex', '/var/folders/ab/cd1234/T/deck.qmd']) {
     const refused = write(file)

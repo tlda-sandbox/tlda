@@ -3,6 +3,7 @@ import { lstat, mkdir, realpath, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { parseBuildTreeTrailer } from '../shared/build-tree-trailers.mjs'
+import { checkCheckoutDependencies } from '../shared/checkout-dependency-check.mjs'
 import { isBookLevelPath } from './disk-source-members.mjs'
 
 const run = promisify(execFile)
@@ -211,6 +212,22 @@ export async function closeCompletedBookItem({ project, completedBook, sourceSyn
     await cleanGeneratedUntracked(sourceDir)
     const status = await git(sourceDir, 'status', '--porcelain', '--untracked-files=all')
     if (status) throw new Error(`${project}: worktree ${sourceDir} was not removed because it has unsaved or untracked work: ${status}`)
+    const depReport = await checkCheckoutDependencies([sourceDir], {
+      includeLocalBindingFiles: false,
+      extraBindings: sourceSync.bindingRecords(),
+      ignoreProjects: [project],
+      ignoreSourceDirs: [sourceDir],
+    })
+    const target = depReport.targets[0]
+    if (!depReport.ok || !target?.ok) {
+      const reasons = [
+        ...depReport.bindingErrors.map(e => e.detail),
+        ...depReport.unresolvedBindings.map(e => `unresolved binding "${e.project}" (${e.sourceDir}): ${e.detail}`),
+        ...(target?.holds || []).map(h => h.detail),
+        ...(target?.unresolved || []),
+      ]
+      throw new Error(`${project}: worktree ${sourceDir} was not removed because live dependencies hold it: ${reasons.join('; ')}`)
+    }
   }
   if (boundDir && unlinkSource) {
     await unlinkSource({ project, sourceDir: boundDir })
