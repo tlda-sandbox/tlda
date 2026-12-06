@@ -592,10 +592,58 @@ body.phone-mode .doc-panel.doc-panel-open .doc-panel-header {
   border-radius: 3px;
   background: white;
 }
+.prefs-microphone-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
 .prefs-microphone-select { max-width: 100%; }
-.prefs-microphone-status { white-space: normal; overflow-wrap: anywhere; }
+.prefs-microphone-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.prefs-microphone-toggle {
+  gap: 6px;
+  line-height: 1.3;
+  align-items: flex-start;
+}
+.prefs-microphone-toggle input {
+  margin-top: 2px;
+  flex: 0 0 auto;
+}
+.prefs-microphone-helper {
+  font-size: 10.5px;
+  line-height: 1.35;
+  opacity: 0.72;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.prefs-microphone-status,
+.prefs-microphone-substatus { white-space: normal; overflow-wrap: anywhere; }
+.prefs-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+body.phone-mode .prefs-microphone-select { min-height: 40px; }
+body.phone-mode .prefs-microphone-toggle { min-height: 40px; padding: 4px 0; align-items: center; }
+body.phone-mode .prefs-microphone-toggle input { width: 18px; height: 18px; margin-top: 0; }
+body.phone-mode .prefs-inline-btn { min-height: 32px; padding: 4px 10px; }
 @media (any-pointer: coarse) {
   .prefs-microphone-select { min-height: 40px; }
+  .prefs-microphone-toggle { min-height: 40px; padding: 4px 0; align-items: center; }
+  .prefs-microphone-toggle input { width: 18px; height: 18px; margin-top: 0; }
+  .prefs-inline-btn { min-height: 32px; padding: 4px 10px; }
 }
 .prefs-color-swatch {
   width: 14px;

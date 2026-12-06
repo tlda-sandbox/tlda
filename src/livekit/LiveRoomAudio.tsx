@@ -3,10 +3,11 @@ import type { Editor, TLShapeId, TLViewportId } from 'tldraw'
 import { frameFromHudPresence } from '../wm/fleet-interaction-frame'
 import { getHudEditor } from '../wm/editor-host-bridge'
 import { FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
-import { Room, RoomEvent, Track } from 'livekit-client'
+import { LocalAudioTrack, Room, RoomEvent, Track, TrackEvent } from 'livekit-client'
 import { getLiveSession, subscribeLiveSession, setLiveRuntime, leaveLiveSession } from './liveSession'
-import { setCallMicState } from '../voice.mjs'
+import { setCallMicState, subscribeVoiceInput } from '../voice.mjs'
 import type {
+  AudioCaptureOptions,
   LocalTrackPublication,
   Participant,
   RemoteAudioTrack,
@@ -20,6 +21,33 @@ import { log } from '../logger'
 import { getDeviceId, getHumanId, getHumanName } from '../fleet/fleet-data.mjs'
 import { isMyFleetShape, placeFleetShapeAtScreenPoint } from '../shapes/fleet-utils'
 import { getLiveVideoTiles, removeLiveVideoTile, setLiveVideoTile } from './liveVideoRegistry'
+import {
+  acquireMicStreamWithPolicy,
+  buildLiveKitAudioCaptureOptions,
+  clearMicAudioConsumer,
+  getMicAudioPolicyIntentRevision,
+  getPlaybackSuppressionBlock,
+  inspectTrackEchoCancellation,
+  playbackSuppressionObservation,
+  preferredSuppressPlayback,
+  readStoredVoiceInputDeviceId,
+  reportMicAudioConsumer,
+  subscribeMicAudioPolicy,
+  watchPlaybackSuppressionTrackHealth,
+  type TrackHealthMonitor,
+} from '../micAudioPolicy'
+import {
+  classifyLiveKitAudioTrack,
+  getLiveCollaboratorAudioState,
+  removeLiveCollaboratorParticipant,
+  removeLiveCollaboratorTrack,
+  setLiveCollaboratorActiveSpeakers,
+  setLiveCollaboratorRoom,
+  setLiveCollaboratorTrackMuted,
+  syncLiveCollaboratorTracks,
+  upsertLiveCollaboratorTrack,
+  type LiveCollaboratorTrack,
+} from './liveCollaboratorAudio'
 import './LiveRoomAudio.css'
 
 type Status = 'idle' | 'connecting' | 'connected' | 'error'
@@ -206,6 +234,12 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
   const spatialAudioContextRef = useRef<AudioContext | null>(null)
   const spatialNodesRef = useRef(new Map<string, SpatialTrackState>())
   const disconnectSeqRef = useRef(0)
+  const micOpSeqRef = useRef(0)
+  const localAudioTrackRef = useRef<LocalAudioTrack | null>(null)
+  const localSuppressionMonitorRef = useRef<TrackHealthMonitor | null>(null)
+  const localAppliedSuppressRef = useRef(false)
+  const localAppliedDeviceIdRef = useRef('')
+  const localTrackRestartCleanupRef = useRef<(() => void) | null>(null)
   const videoShapeIdRef = useRef<string | null>(null)
   const autoVideoShapeRef = useRef(false)
   const localVideoKeyRef = useRef<string | null>(null)
@@ -326,6 +360,241 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
     return applied
   }, [applySpatialTrack, spatialEnabled])
 
+  const collaboratorTrackFromRemote = useCallback((
+    key: string,
+    track: RemoteAudioTrack,
+    publication: RemoteTrackPublication,
+    participant: RemoteParticipant,
+    subscribedAtMs = Date.now(),
+  ): LiveCollaboratorTrack | null => {
+    const mediaStreamTrack = (track as unknown as LiveKitMediaStreamTrackHolder | undefined)?.mediaStreamTrack
+    if (!mediaStreamTrack) return null
+    const classification = classifyLiveKitAudioTrack({
+      identity: participant.identity,
+      name: participant.name,
+      source: String(publication.source || ''),
+      trackSid: publication.trackSid || track.sid,
+      trackName: publication.trackName,
+      participantMetadata: (participant as { metadata?: string }).metadata,
+      publicationMetadata: (publication as { metadata?: string }).metadata,
+      participantAttributes: (participant as { attributes?: Record<string, string> }).attributes,
+      isLocal: false,
+    })
+    if (!classification.eligible) return null
+    return {
+      key,
+      participantId: classification.participantId,
+      participantName: classification.participantName,
+      trackSid: publication.trackSid || track.sid || key,
+      source: String(publication.source || ''),
+      muted: Boolean(publication.isMuted || track.isMuted),
+      speaking: Boolean((participant as { isSpeaking?: boolean }).isSpeaking),
+      subscribedAtMs,
+      mediaStreamTrack,
+    }
+  }, [])
+
+  const syncCollaboratorTracksFromRoom = useCallback((room: Room) => {
+    const next: LiveCollaboratorTrack[] = []
+    for (const participant of room.remoteParticipants.values()) {
+      for (const publication of participant.audioTrackPublications.values()) {
+        const track = publication.audioTrack
+        if (!track || !isRemoteAudio(track as RemoteTrack)) continue
+        const key = `${participant.identity}:${publication.trackSid || track.sid || track.kind}`
+        const existing = audioTracksRef.current.get(key)
+        const candidate = collaboratorTrackFromRemote(
+          key,
+          track as RemoteAudioTrack,
+          publication as RemoteTrackPublication,
+          participant,
+          existing?.subscribedAtMs ?? Date.now(),
+        )
+        if (candidate) next.push(candidate)
+      }
+    }
+    syncLiveCollaboratorTracks(next)
+  }, [collaboratorTrackFromRemote])
+
+  const cleanupLocalMicWatchers = useCallback(() => {
+    localSuppressionMonitorRef.current?.stop()
+    localSuppressionMonitorRef.current = null
+    localTrackRestartCleanupRef.current?.()
+    localTrackRestartCleanupRef.current = null
+  }, [])
+
+  const applyLocalMicPolicy = useCallback(async (
+    room: Room,
+    wantMic: boolean,
+    {
+      forceReplace = false,
+      suppressPlaybackOverride,
+    }: {
+      forceReplace?: boolean
+      suppressPlaybackOverride?: boolean
+    } = {},
+  ) => {
+    const opSeq = ++micOpSeqRef.current
+    const wantSuppress = suppressPlaybackOverride ?? preferredSuppressPlayback()
+    const wantedDeviceId = readStoredVoiceInputDeviceId()
+
+    // Keep Room.options.audioCaptureDefaults in sync so any LiveKit-initiated
+    // capture or reconnect uses the exact playback-suppression constraint.
+    const nextCaptureDefaults = buildLiveKitAudioCaptureOptions({
+      deviceId: wantedDeviceId,
+      suppressPlayback: wantSuppress,
+    })
+    room.options.audioCaptureDefaults = nextCaptureDefaults as unknown as AudioCaptureOptions
+
+    if (!wantMic) {
+      cleanupLocalMicWatchers()
+      const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone)
+      if (pub) {
+        await room.localParticipant.setMicrophoneEnabled(false)
+      }
+      if (opSeq !== micOpSeqRef.current || roomRef.current !== room) return false
+      localAppliedSuppressRef.current = false
+      clearMicAudioConsumer('livekit')
+      return false
+    }
+
+    const existingPub = room.localParticipant.getTrackPublication(Track.Source.Microphone)
+    const existingLocalTrack = (existingPub?.audioTrack as LocalAudioTrack | undefined) ?? localAudioTrackRef.current
+
+    const attachLocalTrackWatchers = (localTrack: LocalAudioTrack, appliedAll: boolean) => {
+      cleanupLocalMicWatchers()
+      const onRestarted = () => {
+        if (roomRef.current !== room) return
+        const currentTrack = localTrack.mediaStreamTrack
+        const inspection = inspectTrackEchoCancellation(currentTrack)
+        const desiredSuppress = preferredSuppressPlayback()
+        const blocked = getPlaybackSuppressionBlock()
+        if (desiredSuppress && !blocked.reason && !inspection.appliedAll) {
+          log.info('livekit', 'reapplying playback suppression after track restart', { projectName })
+          void applyLocalMicPolicy(room, true, { forceReplace: true })
+          return
+        }
+        localAppliedSuppressRef.current = inspection.appliedAll
+        reportMicAudioConsumer('livekit', {
+          requested: desiredSuppress,
+          applied: inspection.appliedAll ? 'all' : 'standard',
+          status: desiredSuppress
+            ? (inspection.appliedAll ? 'active' : (blocked.reason ?? 'failed'))
+            : 'standard',
+          reportedEchoCancellation: inspection.reportedEchoCancellation,
+          capabilities: inspection.capabilities,
+          deviceId: inspection.deviceId,
+          label: inspection.label,
+          detail: desiredSuppress && !inspection.appliedAll ? blocked.detail : null,
+        })
+      }
+      localTrack.on(TrackEvent.Restarted, onRestarted)
+      localTrackRestartCleanupRef.current = () => {
+        localTrack.off(TrackEvent.Restarted, onRestarted)
+      }
+
+      if (appliedAll && localTrack.mediaStreamTrack) {
+        localSuppressionMonitorRef.current = watchPlaybackSuppressionTrackHealth(
+          localTrack.mediaStreamTrack,
+          (reason) => {
+            if (roomRef.current !== room) return
+            log.warn('livekit', 'playback suppression track degraded; falling back to standard', { projectName, reason })
+            void applyLocalMicPolicy(room, true, { forceReplace: true, suppressPlaybackOverride: false })
+          },
+          { probeWithAnalyser: true },
+        )
+      }
+    }
+
+    if (existingLocalTrack && existingPub && !forceReplace) {
+      const currentRaw = existingLocalTrack.mediaStreamTrack
+      const inspection = inspectTrackEchoCancellation(currentRaw)
+      const deviceMatches = !wantedDeviceId || inspection.deviceId === wantedDeviceId
+      const blocked = getPlaybackSuppressionBlock()
+      const modeMatches = wantSuppress
+        ? (inspection.appliedAll || Boolean(blocked.reason))
+        : !inspection.appliedAll
+      if (inspection.live && deviceMatches && modeMatches) {
+        if (existingPub.isMuted) await existingPub.unmute()
+        if (opSeq !== micOpSeqRef.current || roomRef.current !== room) return true
+        localAudioTrackRef.current = existingLocalTrack
+        localAppliedSuppressRef.current = inspection.appliedAll
+        localAppliedDeviceIdRef.current = wantedDeviceId
+        reportMicAudioConsumer('livekit', {
+          requested: wantSuppress,
+          applied: inspection.appliedAll ? 'all' : 'standard',
+          status: wantSuppress
+            ? (inspection.appliedAll ? 'active' : (blocked.reason ?? 'failed'))
+            : 'standard',
+          reportedEchoCancellation: inspection.reportedEchoCancellation,
+          capabilities: inspection.capabilities,
+          deviceId: inspection.deviceId,
+          label: inspection.label,
+          detail: wantSuppress && !inspection.appliedAll ? blocked.detail : null,
+        })
+        attachLocalTrackWatchers(existingLocalTrack, inspection.appliedAll)
+        return true
+      }
+    }
+
+    // Acquire and verify the replacement track BEFORE touching any live published
+    // track, so a failure preserves the existing call stream intact.
+    const acquired = await acquireMicStreamWithPolicy({
+      consumer: 'livekit',
+      deviceId: wantedDeviceId,
+      suppressPlayback: wantSuppress,
+      base: {
+        autoGainControl: true,
+        noiseSuppression: true,
+        voiceIsolation: true,
+      },
+      includeDefaultDeviceId: true,
+      allowDeviceFallback: true,
+    })
+
+    if (opSeq !== micOpSeqRef.current || roomRef.current !== room || !acquired.track) {
+      acquired.stream.getTracks().forEach(t => { try { t.stop() } catch { /* superseded track cleanup */ } })
+      return false
+    }
+
+    room.options.audioCaptureDefaults = buildLiveKitAudioCaptureOptions({
+      deviceId: acquired.resolvedDeviceId,
+      suppressPlayback: acquired.appliedSuppressPlayback,
+    }) as unknown as AudioCaptureOptions
+
+    let publishedTrack: LocalAudioTrack
+    if (existingLocalTrack && existingPub && room.localParticipant.getTrackPublication(Track.Source.Microphone) === existingPub) {
+      await existingLocalTrack.replaceTrack(acquired.track, { userProvidedTrack: false })
+      // Preserve full constraints (including string echoCancellation & deviceId)
+      // on the LocalAudioTrack so LiveKit internal restarts never drop them.
+      ;(existingLocalTrack as unknown as { _constraints?: MediaTrackConstraints })._constraints =
+        acquired.appliedConstraints as unknown as MediaTrackConstraints
+      if (existingPub.isMuted) await existingPub.unmute()
+      publishedTrack = existingLocalTrack
+    } else {
+      const localTrack = new LocalAudioTrack(
+        acquired.track,
+        acquired.appliedConstraints as unknown as MediaTrackConstraints,
+        false,
+      )
+      await room.localParticipant.publishTrack(localTrack, { source: Track.Source.Microphone })
+      publishedTrack = localTrack
+    }
+
+    if (opSeq !== micOpSeqRef.current || roomRef.current !== room) return false
+    localAudioTrackRef.current = publishedTrack
+    localAppliedSuppressRef.current = acquired.appliedSuppressPlayback
+    localAppliedDeviceIdRef.current = acquired.resolvedDeviceId
+    attachLocalTrackWatchers(publishedTrack, acquired.appliedSuppressPlayback)
+    log.info('livekit', 'local mic policy applied', {
+      projectName,
+      requestedSuppressPlayback: acquired.requestedSuppressPlayback,
+      appliedSuppressPlayback: acquired.appliedSuppressPlayback,
+      status: acquired.status,
+      echoCancellation: acquired.inspection.reportedEchoCancellation ?? null,
+    })
+    return true
+  }, [cleanupLocalMicWatchers, projectName])
+
   const detachTrack = useCallback((track: RemoteTrack, key?: string) => {
     if (isRemoteAudio(track)) {
       const els = track.detach()
@@ -337,6 +606,7 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
     }
     if (key) {
       cleanupSpatialTrack(key)
+      removeLiveCollaboratorTrack(key)
       audioTracksRef.current.delete(key)
       audioElsRef.current.delete(key)
       removeLiveVideoTile(key)
@@ -416,6 +686,10 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
         element: el,
       }
       audioTracksRef.current.set(key, trackInfo)
+      const collaboratorTrack = collaboratorTrackFromRemote(key, track, publication, participant, trackInfo.subscribedAtMs)
+      if (collaboratorTrack) {
+        upsertLiveCollaboratorTrack(collaboratorTrack)
+      }
       void applySpatialTrack(trackInfo)
     } else if (isRemoteVideo(track)) {
       const mediaStreamTrack = (track as any).mediaStreamTrack as MediaStreamTrack | undefined
@@ -431,12 +705,19 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
     } else {
       return
     }
-  }, [applySpatialTrack, detachTrack])
+  }, [applySpatialTrack, collaboratorTrackFromRemote, detachTrack])
 
   const disconnect = useCallback(async (nextStatus: Status = 'idle') => {
     const seq = ++disconnectSeqRef.current
+    micOpSeqRef.current++
     const room = roomRef.current
     roomRef.current = null
+    cleanupLocalMicWatchers()
+    localAudioTrackRef.current = null
+    localAppliedSuppressRef.current = false
+    localAppliedDeviceIdRef.current = ''
+    clearMicAudioConsumer('livekit')
+    setLiveCollaboratorRoom(false, null)
     cleanupAllSpatialTracks(false)
     audioTracksRef.current.clear()
     for (const el of audioElsRef.current.values()) el.remove()
@@ -466,7 +747,7 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
     // re-trigger connect() via the intent effect.
     leaveLiveSession()
     if (seq === disconnectSeqRef.current) setStatus(nextStatus)
-  }, [cleanupAllSpatialTracks, editor])
+  }, [cleanupAllSpatialTracks, cleanupLocalMicWatchers, editor])
 
   const deleteVideoShape = useCallback((id: string) => {
     const shape = editor.getShape(asShapeId(id))
@@ -488,14 +769,30 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
       const room = new Room({
         adaptiveStream: false,
         dynacast: true,
+        audioCaptureDefaults: buildLiveKitAudioCaptureOptions({
+          deviceId: readStoredVoiceInputDeviceId(),
+          suppressPlayback: preferredSuppressPlayback(),
+        }) as unknown as AudioCaptureOptions,
       })
       roomRef.current = room
 
       room
         .on(RoomEvent.Connected, () => {
           setStatus('connected')
+          setLiveCollaboratorRoom(true, info.room)
+          syncCollaboratorTracksFromRoom(room)
           refreshParticipants()
           log.info('livekit', 'connected', { projectName, room: info.room })
+        })
+        .on(RoomEvent.Reconnected, () => {
+          setLiveCollaboratorRoom(true, info.room)
+          syncCollaboratorTracksFromRoom(room)
+          refreshParticipants()
+          if (!getLiveSession().muteIntent) {
+            void applyLocalMicPolicy(room, true, { forceReplace: false }).catch((e) => {
+              log.warn('livekit', 'reapply mic policy after reconnect failed', { error: String(e) })
+            })
+          }
         })
         .on(RoomEvent.Disconnected, () => {
           if (roomRef.current === room) void disconnect()
@@ -504,6 +801,7 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
           refreshParticipants()
         })
         .on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
+          removeLiveCollaboratorParticipant(participant.identity)
           for (const key of Array.from(audioTracksRef.current.keys())) {
             if (!key.startsWith(`${participant.identity}:`)) continue
             cleanupSpatialTrack(key)
@@ -529,6 +827,9 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
           detachTrack(track, key)
         })
         .on(RoomEvent.TrackMuted, (publication: TrackPublication, participant: Participant) => {
+          if (publication.kind === Track.Kind.Audio && participant !== room.localParticipant) {
+            setLiveCollaboratorTrackMuted(participant.identity, publication.trackSid, true)
+          }
           removePublicationVideo(publication, participant)
           if (participant === room.localParticipant && publication.source === Track.Source.Camera) {
             removeLocalVideoTile()
@@ -536,6 +837,10 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
           }
         })
         .on(RoomEvent.TrackUnmuted, (publication: TrackPublication, participant: Participant) => {
+          if (publication.kind === Track.Kind.Audio && participant !== room.localParticipant) {
+            setLiveCollaboratorTrackMuted(participant.identity, publication.trackSid, false)
+            return
+          }
           if (publication.kind !== Track.Kind.Video) return
           if (participant === room.localParticipant) {
             if (publication.source === Track.Source.Camera) setCameraOn(setLocalVideoTile(publication as LocalTrackPublication))
@@ -547,15 +852,31 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
           }
         })
         .on(RoomEvent.LocalTrackPublished, (publication: LocalTrackPublication) => {
+          if (publication.kind === Track.Kind.Audio && publication.source === Track.Source.Microphone) {
+            const audioTrack = publication.audioTrack as LocalAudioTrack | undefined
+            if (audioTrack) localAudioTrackRef.current = audioTrack
+            return
+          }
           if (publication.kind !== Track.Kind.Video || publication.source !== Track.Source.Camera) return
           setCameraOn(setLocalVideoTile(publication))
         })
         .on(RoomEvent.LocalTrackUnpublished, (publication: LocalTrackPublication) => {
+          if (publication.kind === Track.Kind.Audio && publication.source === Track.Source.Microphone) {
+            if (localAudioTrackRef.current === publication.audioTrack) {
+              localAudioTrackRef.current = null
+            }
+            cleanupLocalMicWatchers()
+            clearMicAudioConsumer('livekit')
+            return
+          }
           if (publication.kind !== Track.Kind.Video || publication.source !== Track.Source.Camera) return
           removeLocalVideoTile()
           setCameraOn(false)
         })
-        .on(RoomEvent.ActiveSpeakersChanged, () => {
+        .on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
+          setLiveCollaboratorActiveSpeakers(
+            speakers.filter(speaker => speaker !== room.localParticipant).map(speaker => speaker.identity),
+          )
           refreshParticipants()
         })
 
@@ -573,7 +894,9 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
       await disconnect('error')
     }
   }, [
+    applyLocalMicPolicy,
     attachTrack,
+    cleanupLocalMicWatchers,
     cleanupSpatialTrack,
     detachTrack,
     disconnect,
@@ -583,6 +906,7 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
     removePublicationVideo,
     setLocalVideoTile,
     status,
+    syncCollaboratorTracksFromRoom,
   ])
 
   // --- Entry point: react to the "Join voice/video" intent from the store ---
@@ -609,11 +933,49 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
     const wantMic = !session.muteIntent
     if (wantMic === micOn) return
     let cancelled = false
-    room.localParticipant.setMicrophoneEnabled(wantMic)
-      .then(() => { if (!cancelled) setMicOn(wantMic) })
+    applyLocalMicPolicy(room, wantMic)
+      .then((live) => { if (!cancelled) setMicOn(live) })
       .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)) })
     return () => { cancelled = true }
-  }, [session.muteIntent, status, micOn])
+  }, [applyLocalMicPolicy, session.muteIntent, status, micOn])
+
+  // Reapply playback suppression or saved mic choice while in a LiveKit call,
+  // preserving the active stream if replacement fails.
+  useEffect(() => {
+    if (status !== 'connected' || !micOn) return
+    const room = roomRef.current
+    if (!room) return
+    let handledRevision = getMicAudioPolicyIntentRevision()
+    const unsubPolicy = subscribeMicAudioPolicy(() => {
+      const nextRevision = getMicAudioPolicyIntentRevision()
+      if (nextRevision === handledRevision) return
+      handledRevision = nextRevision
+      if (roomRef.current !== room || getLiveSession().muteIntent) return
+      void applyLocalMicPolicy(room, true, { forceReplace: true }).catch((e) => {
+        log.warn('livekit', 'mic playback suppression switch failed', { error: String(e) })
+      })
+    })
+    const onInputOrDeviceChange = () => {
+      if (roomRef.current !== room || getLiveSession().muteIntent) return
+      const nextDevice = readStoredVoiceInputDeviceId()
+      const track = localAudioTrackRef.current?.mediaStreamTrack
+      const inspection = inspectTrackEchoCancellation(track)
+      const deviceChanged = nextDevice !== localAppliedDeviceIdRef.current
+      const lostSuppression = preferredSuppressPlayback() && !getPlaybackSuppressionBlock().reason && !inspection.appliedAll
+      if (deviceChanged || lostSuppression) {
+        void applyLocalMicPolicy(room, true, { forceReplace: true }).catch((e) => {
+          log.warn('livekit', 'mic reapply after device change failed', { error: String(e) })
+        })
+      }
+    }
+    const unsubVoiceInput = subscribeVoiceInput(onInputOrDeviceChange)
+    navigator.mediaDevices?.addEventListener?.('devicechange', onInputOrDeviceChange)
+    return () => {
+      unsubPolicy()
+      unsubVoiceInput()
+      navigator.mediaDevices?.removeEventListener?.('devicechange', onInputOrDeviceChange)
+    }
+  }, [applyLocalMicPolicy, micOn, status])
 
   // Camera intent mirrors the mic control: the TOC owns the intent, this
   // controller owns the LiveKit local publication and self-view tile.
@@ -719,6 +1081,20 @@ export function LiveRoomAudio({ projectName, editor }: LiveRoomAudioProps) {
           },
         })),
       }),
+      micPolicy: () => ({
+        summary: playbackSuppressionObservation(),
+        localTrackSettings: localAudioTrackRef.current?.mediaStreamTrack?.getSettings?.() ?? null,
+        localTrackConstraints: localAudioTrackRef.current?.mediaStreamTrack?.getConstraints?.() ?? null,
+      }),
+      collaborators: () => {
+        const collab = getLiveCollaboratorAudioState()
+        return {
+          inRoom: collab.inRoom,
+          roomName: collab.roomName,
+          includeCollaborators: collab.includeCollaborators,
+          participants: collab.participants,
+        }
+      },
     }
   }, [cameraOn, session.cameraIntent, spatialEnabled, spatialStatus])
 

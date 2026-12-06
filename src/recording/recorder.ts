@@ -27,6 +27,24 @@ import { discardDraft, persistAndDeliverDraft, persistDraftCheckpoint, retryPend
 import { WarpRecorder } from '../../shared/annotation-thread.mjs'
 import { cameraIsAppMade } from '../appCameraMoves'
 import type { RecordingTranscript, TranscriptCapture } from './recordingTranscript'
+import {
+  acquireMicStreamWithPolicy,
+  clearMicAudioConsumer,
+  getMicAudioPolicyIntentRevision,
+  inspectTrackEchoCancellation,
+  preferredSuppressPlayback,
+  readStoredVoiceInputDeviceId,
+  reportMicAudioConsumer,
+  subscribeMicAudioPolicy,
+  watchPlaybackSuppressionTrackHealth,
+  type TrackHealthMonitor,
+} from '../micAudioPolicy'
+import {
+  createRecordingAudioMixer,
+  type CollaboratorAudioEvent,
+  type RecordedCollaboratorSummary,
+  type RecordingAudioMixer,
+} from './recordingAudioMixer'
 
 // A Classroom recorder uses the console; the writing entry supplies its existing
 // server logger without making playback import that logger's startup graph.
@@ -73,7 +91,7 @@ export interface StickyPlaybackEvent {
   muted: boolean
 }
 
-export type RecordingEvent = StrokeEvent | CameraEvent | BaseEvent | StickyPlaybackEvent
+export type RecordingEvent = StrokeEvent | CameraEvent | BaseEvent | StickyPlaybackEvent | CollaboratorAudioEvent
 
 /**
  * Which student's answer to which problem a recording marks, when it marks one.
@@ -102,6 +120,8 @@ export interface RecordingMeta {
   audioMime: string
   /** Final recognized words on this recording's clock, saved with its media. */
   transcript?: RecordingTranscript
+  /** Explicitly included LiveKit collaborators and their recording-clock spans. */
+  collaborators?: RecordedCollaboratorSummary[]
   events: RecordingEvent[]
   baseSnapshot: ReturnType<typeof getSnapshot> | null
   /** Set when this recording is a layer in an answer's thread. */
@@ -233,6 +253,10 @@ interface Capture {
   own: RecorderState
   mediaRecorder: MediaRecorder | null
   mediaStream: MediaStream | null
+  audioMixer: RecordingAudioMixer | null
+  suppressionMonitor: TrackHealthMonitor | null
+  unsubMicPolicy: (() => void) | null
+  detachTrackEnded: (() => void) | null
   mediaStopped: Promise<Blob> | null
   completion: Promise<string | null> | null
   onInterrupted?: (interruption: RecordingInterruption) => void
@@ -473,6 +497,10 @@ export async function startRecording(
     own: { ...IDLE_STATE },
     mediaRecorder: null,
     mediaStream: null,
+    audioMixer: null,
+    suppressionMonitor: null,
+    unsubMicPolicy: null,
+    detachTrackEnded: null,
     mediaStopped: null,
     completion: null,
     onInterrupted,
@@ -514,10 +542,18 @@ export async function startRecording(
   // its own stop lifecycle (stopping the lecture never touches the live voice mic).
   // A recording alongside the lecture opens its own tap for the same reasons.
   let stream: MediaStream
+  let appliedSuppressPlayback = false
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+    const acquired = await acquireMicStreamWithPolicy({
+      consumer: 'recording',
+      deviceId: readStoredVoiceInputDeviceId(),
+      suppressPlayback: preferredSuppressPlayback(),
+      base: { channelCount: 1, noiseSuppression: true },
+      allowDeviceFallback: true,
+      skipFallbackOnGestureRefusal: !userInitiated && !navigator.userActivation?.isActive,
     })
+    stream = acquired.stream
+    appliedSuppressPlayback = acquired.appliedSuppressPlayback
     if (capture.main) micNeedsGesture = false
   } catch (err: unknown) {
     const detail = err as { message?: string; name?: string } | null
@@ -525,6 +561,7 @@ export async function startRecording(
     const speculative = await refusedForWantOfGesture(err, userInitiated)
     if (captures.get(token) === capture) {
       release(capture)
+      if (captures.size === 0) clearMicAudioConsumer('recording')
       if (speculative) {
         if (capture.main) {
           micNeedsGesture = true
@@ -542,13 +579,28 @@ export async function startRecording(
 
   if (captures.get(token) !== capture) {
     stream.getTracks().forEach((track) => track.stop())
+    if (captures.size === 0) clearMicAudioConsumer('recording')
     return null
   }
 
   capture.mediaStream = stream
 
+  // Mix local mic (keeping playback suppression active) + any explicitly
+  // included LiveKit collaborator tracks into a recording-only destination
+  // stream when WebAudio is available. Never plays to speakers or feeds back
+  // into the published LiveKit local mic.
+  const mixer = createRecordingAudioMixer({
+    localStream: stream,
+    nowMs: () => (capture.t0 ? now(capture) : 0),
+    onEvent: (event) => {
+      if (capture.paused || captures.get(token) !== capture) return
+      capture.events.push(event)
+    },
+  })
+  capture.audioMixer = mixer
+
   const mime = pickAudioMime()
-  const mediaRecorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined)
+  const mediaRecorder = new MediaRecorder(mixer.outputStream, mime ? { mimeType: mime } : undefined)
   capture.mediaRecorder = mediaRecorder
   // Listen before capture starts: all tracks ending can stop MediaRecorder
   // automatically. Calling stop() again must not wait for a second stop event.
@@ -576,6 +628,89 @@ export async function startRecording(
       .catch((error) => log.error('recording', 'checkpoint-failed', { error: String(error) }))
   }
 
+  let swappingMic = false
+  const attachMicWatchers = (activeStream: MediaStream, suppressedAll: boolean) => {
+    capture.detachTrackEnded?.()
+    capture.suppressionMonitor?.stop()
+    capture.suppressionMonitor = null
+
+    const endedHandlers: Array<{ track: MediaStreamTrack; fn: () => void }> = []
+    for (const track of activeStream.getAudioTracks()) {
+      const onEnded = () => {
+        if (capture.mediaStream !== activeStream) return
+        captureLost(token, 'Recording stopped — the microphone became unavailable')
+      }
+      track.addEventListener('ended', onEnded)
+      endedHandlers.push({ track, fn: onEnded })
+    }
+    capture.detachTrackEnded = () => {
+      for (const { track, fn } of endedHandlers) {
+        try { track.removeEventListener?.('ended', fn) } catch { /* ended listener cleanup on stream swap or stop */ }
+      }
+    }
+
+    if (suppressedAll && mixer.usesWebAudio) {
+      const primaryTrack = activeStream.getAudioTracks()[0]
+      capture.suppressionMonitor = watchPlaybackSuppressionTrackHealth(
+        primaryTrack,
+        (reason) => {
+          if (capture.mediaStream !== activeStream) return
+          log.warn('recording', 'playback-suppression-fallback', { doc, reason })
+          void replaceCaptureMicStream(false)
+        },
+        { probeWithAnalyser: true },
+      )
+    }
+  }
+
+  const replaceCaptureMicStream = async (wantSuppress: boolean) => {
+    if (swappingMic || !mixer.usesWebAudio) return
+    if (captures.get(token) !== capture || stateOf(capture).status !== 'recording') return
+    const previousStream = capture.mediaStream
+    if (!previousStream) return
+    swappingMic = true
+    try {
+      const acquired = await acquireMicStreamWithPolicy({
+        consumer: 'recording',
+        deviceId: readStoredVoiceInputDeviceId(),
+        suppressPlayback: wantSuppress,
+        base: { channelCount: 1, noiseSuppression: true },
+        allowDeviceFallback: true,
+      })
+      if (captures.get(token) !== capture || capture.mediaStream !== previousStream) {
+        acquired.stream.getTracks().forEach((track) => track.stop())
+        return
+      }
+      if (!mixer.replaceLocalStream(acquired.stream)) {
+        acquired.stream.getTracks().forEach((track) => track.stop())
+        return
+      }
+      capture.mediaStream = acquired.stream
+      attachMicWatchers(acquired.stream, acquired.appliedSuppressPlayback)
+      previousStream.getTracks().forEach((track) => { try { track.stop() } catch { /* superseded recording track cleanup */ } })
+    } catch (err) {
+      // Preserve the active recording stream when mode switching fails and report its actual state.
+      log.warn('recording', 'mic-stream-replace-failed', { doc, error: String(err) })
+      const keptTrack = previousStream.getAudioTracks()[0]
+      const inspection = inspectTrackEchoCancellation(keptTrack)
+      const requested = preferredSuppressPlayback()
+      reportMicAudioConsumer('recording', {
+        requested,
+        applied: inspection.appliedAll ? 'all' : 'standard',
+        status: requested ? (inspection.appliedAll ? 'active' : 'failed') : 'standard',
+        reportedEchoCancellation: inspection.reportedEchoCancellation,
+        capabilities: inspection.capabilities,
+        deviceId: inspection.deviceId,
+        label: inspection.label,
+        detail: requested && !inspection.appliedAll
+          ? 'Could not switch capture mode; keeping current recording microphone.'
+          : null,
+      })
+    } finally {
+      swappingMic = false
+    }
+  }
+
   // If the microphone goes away mid-lecture — unplugged, permission revoked,
   // the device taken by something else — the track ends and MediaRecorder goes
   // quiet, but nothing here noticed: status stayed 'recording' for the rest of
@@ -584,11 +719,14 @@ export async function startRecording(
   //
   // `track.stop()` does not fire 'ended', so stopping normally cannot come
   // through here.
-  for (const track of stream.getAudioTracks()) {
-    track.addEventListener('ended', () => {
-      captureLost(token, 'Recording stopped — the microphone became unavailable')
-    })
-  }
+  attachMicWatchers(stream, appliedSuppressPlayback)
+  let handledPolicyRevision = getMicAudioPolicyIntentRevision()
+  capture.unsubMicPolicy = subscribeMicAudioPolicy(() => {
+    const nextRevision = getMicAudioPolicyIntentRevision()
+    if (nextRevision === handledPolicyRevision) return
+    handledPolicyRevision = nextRevision
+    void replaceCaptureMicStream(preferredSuppressPlayback())
+  })
   mediaRecorder.onerror = (event) => {
     const reason = (event as unknown as { error?: { message?: string } })?.error?.message
     captureLost(token, `Recording stopped — ${reason ?? 'the recorder failed'}`)
@@ -661,6 +799,7 @@ function recordingMeta(capture: Capture, audioMime: string, duration: number): R
     ...(capture.transcriptError ? { transcript: {
       source: 'deepgram' as const, status: 'unavailable' as const, segments: [], error: capture.transcriptError,
     } } : {}),
+    ...(capture.audioMixer?.hadCollaborators() ? { collaborators: capture.audioMixer.collaborators() } : {}),
     events: [...capture.events],
     baseSnapshot: capture.events.find((event): event is BaseEvent => event.kind === 'base')?.snapshot ?? null,
     // A lecture has neither, and stays the shape it has always been on disk.
@@ -1135,14 +1274,27 @@ async function finalizeRecording(capture: Capture, mediaRecorder: MediaRecorder)
     if (mediaRecorder.state !== 'inactive') mediaRecorder.stop()
     const blob = await capture.mediaStopped!
 
-    // Release the mic.
+    // Release the mic and private mixer (without stopping LiveKit remote tracks).
+    capture.unsubMicPolicy?.()
+    capture.unsubMicPolicy = null
+    capture.suppressionMonitor?.stop()
+    capture.suppressionMonitor = null
+    capture.detachTrackEnded?.()
+    capture.detachTrackEnded = null
     capture.mediaStream?.getTracks().forEach((tr) => tr.stop())
     capture.mediaStream = null
     capture.mediaRecorder = null
+    const collaboratorsBeforeClose = capture.audioMixer?.hadCollaborators() ? capture.audioMixer.collaborators() : null
+    capture.audioMixer?.close()
+    capture.audioMixer = null
+    if (captures.size <= 1) clearMicAudioConsumer('recording')
 
     const { doc, recordingId: id } = capture
     await transcriptFinished
-    const meta = recordingMeta(capture, audioMime, duration)
+    const meta = {
+      ...recordingMeta(capture, audioMime, duration),
+      ...(collaboratorsBeforeClose ? { collaborators: collaboratorsBeforeClose } : {}),
+    }
 
     // Bounded, because a checkpoint can HANG rather than fail. `.catch()` on the
     // queue handles a rejected write; an IndexedDB transaction that never
@@ -1177,10 +1329,19 @@ async function finalizeRecording(capture: Capture, mediaRecorder: MediaRecorder)
     log.error('recording', 'save-failed', { error: String(e) })
     return null
   } finally {
+    capture.unsubMicPolicy?.()
+    capture.unsubMicPolicy = null
+    capture.suppressionMonitor?.stop()
+    capture.suppressionMonitor = null
+    capture.detachTrackEnded?.()
+    capture.detachTrackEnded = null
+    capture.audioMixer?.close()
+    capture.audioMixer = null
     capture.mediaStream?.getTracks().forEach(track => track.stop())
     capture.mediaStream = null
     capture.mediaRecorder = null
     release(capture)
+    if (captures.size === 0) clearMicAudioConsumer('recording')
     capture.editor = null
     capture.events = []
     capture.audioChunks = []
@@ -1208,9 +1369,17 @@ export function discardRecording(token: string): boolean {
   capture.checkpointsClosed = true
   stopWarpSampling(capture)
   detachListeners(capture)
+  capture.unsubMicPolicy?.()
+  capture.unsubMicPolicy = null
+  capture.suppressionMonitor?.stop()
+  capture.suppressionMonitor = null
+  capture.detachTrackEnded?.()
+  capture.detachTrackEnded = null
   try {
     if (capture.mediaRecorder && capture.mediaRecorder.state !== 'inactive') capture.mediaRecorder.stop()
   } catch { /* already stopped — teardown below is what matters */ }
+  capture.audioMixer?.close()
+  capture.audioMixer = null
   capture.mediaStream?.getTracks().forEach((track) => track.stop())
   capture.mediaStream = null
   capture.mediaRecorder = null
@@ -1218,6 +1387,7 @@ export function discardRecording(token: string): boolean {
   // would re-POST it over nothing, resurrecting a take that was thrown away.
   void discardDraft(capture.doc, capture.recordingId).catch(() => {})
   release(capture)
+  if (captures.size === 0) clearMicAudioConsumer('recording')
   capture.editor = null
   capture.events = []
   capture.audioChunks = []

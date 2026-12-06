@@ -76,6 +76,18 @@ import { agentKeytermNames } from './voice-keyterms.mjs'
 import { getFleetAgents, getFleetEvents } from './fleet/fleet-data.ts'
 import { getHumanId } from './fleet/fleet-data.mjs'
 import { terminalGlyphNode } from './fleet/terminal-glyph.mjs'
+import {
+  acquireMicStreamWithPolicy,
+  clearMicAudioConsumer,
+  getMicAudioPolicyIntentRevision,
+  getPlaybackSuppressionBlock,
+  inspectTrackEchoCancellation,
+  playbackSuppressionObservation,
+  preferredSuppressPlayback,
+  reportMicAudioConsumer,
+  subscribeMicAudioPolicy,
+  watchPlaybackSuppressionTrackHealth,
+} from './micAudioPolicy.ts'
 
 // A sticky observes recognized speech; it never becomes a textarea/accumulator
 // and never reads their edited contents. There is still one recognizer session.
@@ -3266,6 +3278,7 @@ export function voiceInputObservation() {
     error: _backend === 'deepgram' && _recording ? _deepgramHardFailure : null,
     // Set while the device's default mic stands in for a saved one that is not connected.
     fallback: _backend === 'deepgram' && _recording ? _voiceInputFallbackNote : null,
+    playbackSuppression: playbackSuppressionObservation(),
   }
 }
 let _voiceInputFallbackNote = null
@@ -3277,7 +3290,23 @@ const _deepgramAudioBacklog = new PcmBacklog()
 let _dgUpstreamPaused = false   // we've told the bridge to `stop` (routed-to-nowhere or tab backgrounded); not streaming
 let _deepgramStream = null      // MediaStream from getUserMedia
 let _deepgramContext = null      // AudioContext
+let _deepgramSource = null      // MediaStreamAudioSourceNode feeding _deepgramWorklet
 let _deepgramWorklet = null      // AudioWorkletNode — captures mic on the audio thread, posts Int16 PCM
+let _deepgramSuppressionMonitor = null // watches for macOS stopped/digital-zero track under echoCancellation:'all'
+let _deepgramAppliedSuppressPlayback = false
+let _deepgramSuppressSwapInFlight = false
+let _deepgramPolicyIntentRevision = getMicAudioPolicyIntentRevision()
+
+subscribeMicAudioPolicy(() => {
+  const nextRevision = getMicAudioPolicyIntentRevision()
+  if (nextRevision !== _deepgramPolicyIntentRevision) {
+    _deepgramPolicyIntentRevision = nextRevision
+    if (_recording && _backend === 'deepgram' && _deepgramStream && !_micPausedForBackground) {
+      void replaceDeepgramMicStream()
+    }
+  }
+  notifyVoiceInput()
+})
 let _deepgramInterim = ''        // current interim result (replaced on each interim)
 let _dgHasSeenInterim = false   // true after first interim in current session; guards against post-send final bleed
 let _lastAudioChunkTime = 0     // timestamp of last audio chunk sent to bridge (for heartbeat logging)
@@ -4514,10 +4543,195 @@ function resumeMicFromTap() {
   showRecordingHud()
 }
 
+function detachDeepgramDeviceListeners() {
+  if (_checkActiveVoiceInput) {
+    navigator.mediaDevices?.removeEventListener?.('devicechange', _checkActiveVoiceInput)
+    _checkActiveVoiceInput = null
+  }
+  if (_countDeviceChange) {
+    navigator.mediaDevices?.removeEventListener?.('devicechange', _countDeviceChange)
+    _countDeviceChange = null
+  }
+}
+
+function attachDeepgramTrackLifecycle(stream, selectedInput, appliedSuppressPlayback) {
+  detachDeepgramDeviceListeners()
+  _deepgramSuppressionMonitor?.stop()
+  _deepgramSuppressionMonitor = null
+
+  const track = deepgramMicTrack(stream)
+  if (!track) return
+
+  if (selectedInput) {
+    // Some routes change without ending the old track. A browser-reported
+    // change away from the exact input must also stop capture.
+    _checkActiveVoiceInput = () => {
+      if (_deepgramStream !== stream || track.getSettings?.().deviceId === selectedInput) return
+      // The saved mic went away mid-session: reopen, and the default
+      // stands in with a note, as at start.
+      vlog('selected microphone left mid-session; reopening')
+      stopDeepgramMic()
+      startDeepgramMic()
+    }
+    navigator.mediaDevices?.addEventListener?.('devicechange', _checkActiveVoiceInput)
+  } else {
+    _checkActiveVoiceInput = () => {
+      if (_deepgramStream !== stream) return
+      if (!preferredSuppressPlayback() || getPlaybackSuppressionBlock().reason) return
+      const inspection = inspectTrackEchoCancellation(track)
+      if (!inspection.appliedAll && _deepgramAppliedSuppressPlayback) {
+        vlog('default mic lost playback suppression after devicechange; reapplying')
+        void replaceDeepgramMicStream()
+      }
+    }
+    navigator.mediaDevices?.addEventListener?.('devicechange', _checkActiveVoiceInput)
+  }
+
+  if (appliedSuppressPlayback) {
+    _deepgramSuppressionMonitor = watchPlaybackSuppressionTrackHealth(track, reason => {
+      if (_deepgramStream !== stream) return
+      vlog('playback suppression track degraded; falling back to standard', { reason })
+      noteVoiceEvent(`playback suppression fallback (${reason})`)
+      void replaceDeepgramMicStream({ suppressPlayback: false })
+    })
+  }
+
+  track.onmute = () => {
+    _voiceTransitions.record('track', 'mute')
+    _trackMutedAt = Date.now()
+    noteVoiceEvent(`mic track muted by the OS (${track.label || 'mic'})`)
+    _micAudible = false
+    _micLevel = 0
+    vlog('mic track muted', { label: track.label || null, readyState: track.readyState || null })
+    _voiceHealthLabel = deepgramHealthLabel()
+    runVoiceLivenessWatchdog()
+    if (_recording) showRecordingHud()
+  }
+  track.onunmute = () => {
+    _voiceTransitions.record('track', 'unmute')
+    _trackMutedAt = null
+    noteVoiceEvent('mic track unmuted')
+    _checkActiveVoiceInput?.()
+    if (!_deepgramStream) return
+    _lastMicFrameTime = Date.now()
+    vlog('mic track unmuted', { label: track.label || null, readyState: track.readyState || null })
+    _voiceHealthLabel = deepgramHealthLabel()
+    runVoiceLivenessWatchdog()
+    if (_recording) showRecordingHud()
+  }
+  track.onended = () => {
+    if (_deepgramStream !== stream) return
+    _voiceTransitions.record('track', 'ended')
+    _trackEndedAt = Date.now()
+    noteVoiceEvent(`mic track ended by the OS (${track.label || 'mic'}${typeof document !== 'undefined' && document.hidden ? ', page hidden' : ', page visible'})`)
+    vlog('mic track ended — OS killed mic', { recording: _recording, backend: _backend })
+    if (typeof document !== 'undefined' && document.hidden && _recording && _backend === 'deepgram') {
+      pauseMicForTap('the OS ended the mic while the page was hidden')
+      return
+    }
+    showDontSpeak('mic stopped; restarting')
+    stopDeepgramMic()
+    if (_recording && _backend === 'deepgram') {
+      setTimeout(() => startDeepgramMic(), 500)
+    }
+  }
+  // Route and device changes, counted whether or not a specific input was
+  // chosen. Only the event: a track's deviceId names its source for the
+  // track's life, so it cannot say whether the OS rerouted.
+  _countDeviceChange = () => { _voiceTransitions.record('device', 'change') }
+  navigator.mediaDevices?.addEventListener?.('devicechange', _countDeviceChange)
+}
+
+/**
+ * Replace the live Deepgram microphone stream in place (e.g. when the user
+ * toggles "Suppress all computer audio" or a macOS permission quirk triggers
+ * fallback). Preserves the existing working stream until replacement succeeds.
+ */
+async function replaceDeepgramMicStream({ suppressPlayback = preferredSuppressPlayback() } = {}) {
+  if (_deepgramSuppressSwapInFlight) return false
+  if (!_recording || _backend !== 'deepgram' || !_deepgramStream || !_deepgramContext || !_deepgramWorklet || _micPausedForBackground) {
+    return false
+  }
+  const previousStream = _deepgramStream
+  const previousSource = _deepgramSource
+  const micAttempt = _deepgramMicAttempt
+  _deepgramSuppressSwapInFlight = true
+  try {
+    const acquired = await acquireMicStreamWithPolicy({
+      consumer: 'voice',
+      deviceId: _sessionVoiceInput,
+      suppressPlayback,
+      base: { channelCount: 1, sampleRate: 16000, noiseSuppression: true },
+      allowDeviceFallback: true,
+    })
+    if (micAttempt !== _deepgramMicAttempt || !_recording || _deepgramStream !== previousStream || !_deepgramContext || !_deepgramWorklet) {
+      acquired.stream.getTracks().forEach(t => { try { t.stop() } catch { /* stale replacement track cleanup */ } })
+      return false
+    }
+    const nextSource = _deepgramContext.createMediaStreamSource(acquired.stream)
+    nextSource.connect(_deepgramWorklet)
+    try { previousSource?.disconnect() } catch { /* previous source node already disconnected */ }
+
+    _deepgramSource = nextSource
+    _deepgramStream = acquired.stream
+    _deepgramAppliedSuppressPlayback = acquired.appliedSuppressPlayback
+    _micTrackLabel = acquired.track?.label || null
+    _micSawNonZeroPcm = false
+    _zeroPcmSince = Date.now()
+
+    if (acquired.usedDefaultDeviceFallback) {
+      const fallbackLabel = acquired.track?.label || 'the default mic'
+      _voiceInputFallbackNote = `saved mic not connected — using ${fallbackLabel}`
+    } else if (acquired.resolvedDeviceId) {
+      _voiceInputFallbackNote = null
+    }
+
+    attachDeepgramTrackLifecycle(acquired.stream, acquired.resolvedDeviceId, acquired.appliedSuppressPlayback)
+
+    for (const oldTrack of previousStream.getTracks()) {
+      oldTrack.onended = null
+      oldTrack.onmute = null
+      oldTrack.onunmute = null
+      try { oldTrack.stop() } catch { /* superseded dictation track cleanup */ }
+    }
+
+    vlog('mic stream replaced in place', {
+      requestedSuppressPlayback: acquired.requestedSuppressPlayback,
+      appliedSuppressPlayback: acquired.appliedSuppressPlayback,
+      status: acquired.status,
+      echoCancellation: acquired.inspection.reportedEchoCancellation ?? null,
+    })
+    notifyVoiceInput()
+    return true
+  } catch (err) {
+    // Replacement failed: preserve the existing working stream and restore its accurate status.
+    vlog('mic stream replacement failed; keeping existing stream', { error: err?.name || String(err) })
+    const existingTrack = deepgramMicTrack(previousStream)
+    const inspection = inspectTrackEchoCancellation(existingTrack)
+    reportMicAudioConsumer('voice', {
+      requested: preferredSuppressPlayback(),
+      applied: inspection.appliedAll ? 'all' : 'standard',
+      status: preferredSuppressPlayback() ? (inspection.appliedAll ? 'active' : 'failed') : 'standard',
+      reportedEchoCancellation: inspection.reportedEchoCancellation,
+      capabilities: inspection.capabilities,
+      deviceId: inspection.deviceId,
+      label: inspection.label,
+      detail: preferredSuppressPlayback() && !inspection.appliedAll
+        ? 'Could not switch capture mode; keeping current microphone stream.'
+        : null,
+    })
+    notifyVoiceInput()
+    return false
+  } finally {
+    _deepgramSuppressSwapInFlight = false
+  }
+}
+
 async function startDeepgramMic() {
   if (_deepgramStream || !_recording || _micPausedForBackground) return
 
   const requestedInput = _sessionVoiceInput
+  const requestedSuppress = preferredSuppressPlayback()
   const micAttempt = ++_deepgramMicAttempt
   const micStartPhase = (phase, detail = {}) => vlog('mic native start phase', {
     micAttempt,
@@ -4525,53 +4739,34 @@ async function startDeepgramMic() {
     ...detail,
   })
 
-  const openMic = async deviceId => {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1, sampleRate: 16000, echoCancellation: true, noiseSuppression: true,
-        ...(deviceId && { deviceId: { exact: deviceId } }),
-      }
-    })
-    const track = deepgramMicTrack(stream)
-    if (deviceId && track?.getSettings?.()?.deviceId !== deviceId) {
-      stream.getTracks().forEach(t => t.stop())
-      throw new DOMException('Browser did not confirm the selected microphone', 'OverconstrainedError')
-    }
-    return stream
-  }
-
+  let acquired
   try {
-    micStartPhase('get-user-media-request')
-    let stream
-    // The saved input in use this session; empty once the default stands in.
-    let selectedInput = requestedInput
-    try {
-      stream = await openMic(requestedInput)
-    } catch (err) {
-      // A saved microphone that is not connected (a receiver unplugged, a
-      // headset off) no longer stops capture: the device's default mic stands
-      // in, as it does for every other app, and the HUD says so. The saved
-      // choice is kept and used again once that device is back. Skip's S11,
-      // 2026-12-02: every start failed with OverconstrainedError and read
-      // "mic dead" while the tablet's own dictation worked.
-      if (!requestedInput || (err?.name !== 'OverconstrainedError' && err?.name !== 'NotFoundError')) throw err
-      micStartPhase('selected-input-unavailable', { error: err.name })
-      stream = await openMic('')
-      selectedInput = ''
-      const fallbackLabel = deepgramMicTrack(stream)?.label || 'the default mic'
+    micStartPhase('get-user-media-request', { suppressPlayback: requestedSuppress })
+    acquired = await acquireMicStreamWithPolicy({
+      consumer: 'voice',
+      deviceId: requestedInput,
+      suppressPlayback: requestedSuppress,
+      base: { channelCount: 1, sampleRate: 16000, noiseSuppression: true },
+      allowDeviceFallback: true,
+    })
+    const { stream, track: resolvedTrack, resolvedDeviceId: selectedInput } = acquired
+    if (micAttempt !== _deepgramMicAttempt || !_recording) {
+      stream.getTracks().forEach(track => track.stop())
+      clearMicAudioConsumer('voice')
+      return
+    }
+    if (acquired.usedDefaultDeviceFallback) {
+      const fallbackLabel = resolvedTrack?.label || 'the default mic'
       _voiceInputFallbackNote = `saved mic not connected — using ${fallbackLabel}`
       vlog('selected microphone unavailable; using the default', { fallbackLabel })
       showHud(_voiceInputFallbackNote, '#c8956a')
       fadeHud(5000)
+    } else if (selectedInput) {
+      _voiceInputFallbackNote = null
     }
-    if (micAttempt !== _deepgramMicAttempt || !_recording) {
-      stream.getTracks().forEach(track => track.stop())
-      return
-    }
-    if (selectedInput) _voiceInputFallbackNote = null
-    const resolvedTrack = deepgramMicTrack(stream)
     const resolvedSettings = resolvedTrack?.getSettings?.() || null
     _deepgramStream = stream
+    _deepgramAppliedSuppressPlayback = acquired.appliedSuppressPlayback
     _micTrackLabel = resolvedTrack?.label || null
     _micSawNonZeroPcm = false
     if (deepgramTrackHasLiveInput(_deepgramStream)) {
@@ -4586,19 +4781,15 @@ async function startDeepgramMic() {
       sampleRate: resolvedSettings?.sampleRate ?? null,
       channelCount: resolvedSettings?.channelCount ?? null,
     })
-    if (selectedInput) {
-      // Some routes change without ending the old track. A browser-reported
-      // change away from the exact input must also stop capture.
-      _checkActiveVoiceInput = () => {
-        if (_deepgramStream !== stream || resolvedTrack.getSettings?.().deviceId === selectedInput) return
-        // The saved mic went away mid-session: reopen, and the default
-        // stands in with a note, as at start.
-        vlog('selected microphone left mid-session; reopening')
-        stopDeepgramMic()
-        startDeepgramMic()
-      }
-      navigator.mediaDevices.addEventListener?.('devicechange', _checkActiveVoiceInput)
-    }
+    vlog('mic playback suppression', {
+      requested: acquired.requestedSuppressPlayback,
+      applied: acquired.appliedSuppressPlayback,
+      status: acquired.status,
+      echoCancellation: resolvedSettings?.echoCancellation ?? null,
+      capabilities: acquired.inspection.capabilities,
+    })
+    attachDeepgramTrackLifecycle(stream, selectedInput, acquired.appliedSuppressPlayback)
+    micStartPhase('track-ended-handler-attached')
     _deepgramHardFailure = null
     notifyVoiceInput()
   } catch (err) {
@@ -4623,55 +4814,6 @@ async function startDeepgramMic() {
     return
   }
 
-  // Auto-recover if the mic track ends unexpectedly
-  const track = _deepgramStream.getAudioTracks()[0]
-  if (track) {
-    track.onmute = () => {
-      _voiceTransitions.record('track', 'mute')
-      _trackMutedAt = Date.now()
-      noteVoiceEvent(`mic track muted by the OS (${track.label || 'mic'})`)
-      _micAudible = false
-      _micLevel = 0
-      vlog('mic track muted', { label: track.label || null, readyState: track.readyState || null })
-      _voiceHealthLabel = deepgramHealthLabel()
-      runVoiceLivenessWatchdog()
-      if (_recording) showRecordingHud()
-    }
-    track.onunmute = () => {
-      _voiceTransitions.record('track', 'unmute')
-      _trackMutedAt = null
-      noteVoiceEvent('mic track unmuted')
-      _checkActiveVoiceInput?.()
-      if (!_deepgramStream) return
-      _lastMicFrameTime = Date.now()
-      vlog('mic track unmuted', { label: track.label || null, readyState: track.readyState || null })
-      _voiceHealthLabel = deepgramHealthLabel()
-      runVoiceLivenessWatchdog()
-      if (_recording) showRecordingHud()
-    }
-    track.onended = () => {
-      _voiceTransitions.record('track', 'ended')
-      _trackEndedAt = Date.now()
-      noteVoiceEvent(`mic track ended by the OS (${track.label || 'mic'}${typeof document !== 'undefined' && document.hidden ? ', page hidden' : ', page visible'})`)
-      vlog('mic track ended — OS killed mic', { recording: _recording, backend: _backend })
-      if (typeof document !== 'undefined' && document.hidden && _recording && _backend === 'deepgram') {
-        pauseMicForTap('the OS ended the mic while the page was hidden')
-        return
-      }
-      showDontSpeak('mic stopped; restarting')
-      stopDeepgramMic()
-      if (_recording && _backend === 'deepgram') {
-        setTimeout(() => startDeepgramMic(), 500)
-      }
-    }
-    micStartPhase('track-ended-handler-attached')
-    // Route and device changes, counted whether or not a specific input was
-    // chosen. Only the event: a track's deviceId names its source for the
-    // track's life, so it cannot say whether the OS rerouted.
-    _countDeviceChange = () => { _voiceTransitions.record('device', 'change') }
-    navigator.mediaDevices?.addEventListener?.('devicechange', _countDeviceChange)
-  }
-
   micStartPhase('audio-context-create')
   _deepgramContext = new AudioContext()
   micStartPhase('audio-context-created', { state: _deepgramContext.state })
@@ -4686,6 +4828,7 @@ async function startDeepgramMic() {
   }
   micStartPhase('media-stream-source-create')
   const source = _deepgramContext.createMediaStreamSource(_deepgramStream)
+  _deepgramSource = source
   micStartPhase('media-stream-source-created')
 
   // Capture on the audio thread via an AudioWorklet. Unlike ScriptProcessor it
@@ -4726,7 +4869,9 @@ async function startDeepgramMic() {
     _micFrameCadenceMs = _lastMicFrameTime ? now - _lastMicFrameTime : null
     _lastMicFrameTime = now   // raw mic delivery — stamped BEFORE the route/idle gate so a paused-but-live mic still reads as live
     const pcm = e.data?.pcm ?? e.data
-    if (pcmHasNonZeroSample(pcm)) {
+    const hasNonZero = pcmHasNonZeroSample(pcm)
+    _deepgramSuppressionMonitor?.notePcmFrame(hasNonZero, now)
+    if (hasNonZero) {
       _zeroPcmSince = null
       _micSawNonZeroPcm = true
       _lastNonZeroMicFrameAt = now
@@ -4863,6 +5008,13 @@ function stopDeepgramMic() {
   _micTrackLabel = null
   _micSawNonZeroPcm = false
   _lastNonZeroMicFrameAt = 0
+  _deepgramAppliedSuppressPlayback = false
+  _deepgramSuppressionMonitor?.stop()
+  _deepgramSuppressionMonitor = null
+  if (_deepgramSource) {
+    try { _deepgramSource.disconnect() } catch { /* source node already disconnected during teardown */ }
+    _deepgramSource = null
+  }
   if (_deepgramWorklet) {
     try { _deepgramWorklet.port.onmessage = null; _deepgramWorklet.disconnect() } catch {}
     _deepgramWorklet = null
@@ -4871,14 +5023,7 @@ function stopDeepgramMic() {
     _deepgramContext.close().catch(e => console.warn('[voice] AudioContext close failed:', e.message))
     _deepgramContext = null
   }
-  if (_checkActiveVoiceInput) {
-    navigator.mediaDevices.removeEventListener?.('devicechange', _checkActiveVoiceInput)
-    _checkActiveVoiceInput = null
-  }
-  if (_countDeviceChange) {
-    navigator.mediaDevices?.removeEventListener?.('devicechange', _countDeviceChange)
-    _countDeviceChange = null
-  }
+  detachDeepgramDeviceListeners()
   if (_deepgramStream) {
     for (const track of _deepgramStream.getTracks()) {
       track.onended = null
@@ -4888,6 +5033,7 @@ function stopDeepgramMic() {
     }
     _deepgramStream = null
   }
+  clearMicAudioConsumer('voice')
   notifyVoiceInput()
 }
 
@@ -5660,6 +5806,8 @@ export const __test = {
   pendingMarkActive() { return _pendingMarkActive },
   visibilityChange() { onVoiceVisibilityChange() },
   setSessionVoiceInput(id) { _sessionVoiceInput = id },
+  replaceDeepgramMicStream(opts) { return replaceDeepgramMicStream(opts) },
+  noteDeepgramPcmFrameForTest(hasNonZero, atMs) { _deepgramSuppressionMonitor?.notePcmFrame(hasNonZero, atMs) },
   resetForVoiceTest() {
     _voiceFrames = newVoiceFrames()
     _voiceTransitions.reset()

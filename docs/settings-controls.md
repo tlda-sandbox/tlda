@@ -163,3 +163,26 @@ safe to introduce because the seven prose surfaces already declared `1.5` and th
 profile default *is* `1.5`, so nothing moved until the number moved. Where that is
 impossible, say the exact delta: making the touch target real took a coarse-pointer
 agents row from 24px to 28px.
+
+## Device-local microphone controls
+
+Audio device IDs, browser echo-cancellation capabilities, and OS system-audio
+permissions are per-device/browser, so Voice → Microphone controls live in
+`localStorage` rather than `fleet_prefs` (just like `tlda:device-pref:voice-backend`
+and `tlda:device-pref:voice-input`):
+
+- **`tlda:device-pref:mic-suppress-playback`** (**Suppress all computer audio**
+  in `src/panels/VoiceMicrophonePicker.tsx`, default `false` = **Standard mic
+  processing**). Read by `src/micAudioPolicy.ts` and applied to the actual
+  microphone capture track in Deepgram transcription (`src/voice.mjs`),
+  lecture/AV-sticky recording (`src/recording/recorder.ts`), and LiveKit room
+  audio (`src/livekit/LiveRoomAudio.tsx`). Tracks requested preference separately
+  from applied/verified `echoCancellation: "all"` mode and latches unsupported or
+  denied system-audio states per session to avoid permission-prompt loops.
+- **`tlda:device-pref:include-collaborators`** (**Include collaborators** in
+  `src/panels/VoiceMicrophonePicker.tsx`, default `false` = Microphone only).
+  Shown when TLDA is connected to a LiveKit room, independent of playback
+  suppression. Read by `src/livekit/liveCollaboratorAudio.ts` and mixed into
+  recordings by `src/recording/recordingAudioMixer.ts` (`src/recording/recorder.ts`)
+  using explicitly classified remote collaborator microphone tracks without
+  muting call playback or feeding audio back into the published local mic.
