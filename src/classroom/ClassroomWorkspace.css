@@ -37,6 +37,11 @@
 .classroomDeviceTransferSettings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .classroomDeviceTransferSettings select { width: 100%; min-width: 0; box-sizing: border-box; }
 .classroomDeviceTransferSettings .prefs-btn { max-width: 100%; white-space: normal; }
+.classroom-browser-accounts summary { cursor: pointer; }
+.classroom-browser-account-options, .classroom-browser-account-options form { display: grid; justify-items: start; gap: 7px; }
+.classroom-browser-account-options { margin-top: 7px; }
+.classroom-browser-account-options label { display: grid; gap: 4px; }
+.classroom-browser-account-options button { color: inherit; font: inherit; cursor: pointer; }
 .classroomDeviceTransferResult { display: grid; justify-items: start; gap: 7px; font-size: 10px; color: #6b7280; }
 .classroomDeviceTransferResult img { width: 150px; height: 150px; background: white; }
 .classroomDeviceTransferResult a { overflow-wrap: anywhere; color: inherit; }

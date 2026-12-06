@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { ClassroomStore, hashEnrollmentToken } from './classroom-store.mjs'
 import { classroomPrincipal, requireClassroomDocumentAccess } from '../routes/classroom.mjs'
 import { CLASSROOM_SESSION_MS, EMBEDDED_CLASSROOM_COOKIE, classroomReaderCors, classroomSocketOriginAllowed,
-  installClassroomReaderSessionRoutes, validatedReaderReturn } from './classroom-reader-session.mjs'
+  installClassroomAccountRoutes, installClassroomReaderSessionRoutes, validatedReaderReturn } from './classroom-reader-session.mjs'
 
 const reader = 'https://reader.example.test/course/'
 function storeFor(t) {
@@ -28,6 +28,54 @@ function response() {
     vary(k) { this.varied.push(k); return this }, type() { return this }, json(v) { this.body = v; return this }, send(v) { this.body = v; return this },
     redirect(n, v) { this.code = n; this.location = v; return this }, sendStatus(n) { this.code = n; return this } }
 }
+
+test('switching browser accounts replaces the active cookie and sign-out forgets only the selected account', t => {
+  const { store, instructor } = storeFor(t)
+  const routes = new Map()
+  installClassroomAccountRoutes({ get: (_, f) => routes.set('GET', f), post: (_, f) => routes.set('POST', f) }, { store })
+  const classroomCookie = 'tlda_classroom_token'
+  const cookies = new Map([[classroomCookie, 'first-party'], [EMBEDDED_CLASSROOM_COOKIE, 'embedded']])
+  const call = (method, body, origin = 'https://backend.example.test') => {
+    const request = req({ origin, cookie: [...cookies].map(pair => pair.join('=')).join('; ') })
+    request.method = method
+    request.body = body
+    const res = response()
+    routes.get(method)(request, res)
+    for (const setCookie of res.headers['Set-Cookie'] || []) {
+      const [pair] = setCookie.split(';')
+      const [name, value] = pair.split('=')
+      if (setCookie.includes('Max-Age=0')) cookies.delete(name)
+      else cookies.set(name, value)
+    }
+    return res
+  }
+  const principal = origin => classroomPrincipal(req({ origin,
+    cookie: [...cookies].filter(([name]) => [classroomCookie, EMBEDDED_CLASSROOM_COOKIE].includes(name)).map(pair => pair.join('=')).join('; '),
+  }), store)
+  const switchToStudent = { action: 'switch', token: 'student-token' }
+  const instructorId = `instructor:${instructor.id}`
+  assert.equal(call('POST', switchToStudent, 'https://unapproved.example.test').code, 403)
+  assert.equal(principal().instructorId, instructor.id)
+  assert.equal(call('POST', { ...switchToStudent, id: 'student:peer' }).code, 401)
+  assert.deepEqual(call('POST', switchToStudent).body, { account: { id: 'student:student', displayName: 'Student' } })
+  assert.equal(cookies.has(EMBEDDED_CLASSROOM_COOKIE), false)
+  assert.equal(principal().studentId, 'student')
+  assert.equal(call('POST', { action: 'switch', token: 'peer-token' }).code, 200)
+  assert.equal(principal().studentId, 'peer')
+  assert.deepEqual(new Set(call('GET').body.accounts.map(account => account.id)), new Set([instructorId, 'student:student', 'student:peer']))
+  assert.equal(call('POST', { action: 'switch', id: 'student:student' }).code, 200)
+  assert.equal(principal().studentId, 'student')
+  assert.equal(call('POST', { action: 'sign-out', id: 'student:student' }).code, 200)
+  assert.equal(principal(), null)
+  assert.deepEqual(new Set(call('GET').body.accounts.map(account => account.id)), new Set([instructorId, 'student:peer']))
+  assert.equal(call('POST', { action: 'switch', id: instructorId }).code, 200)
+  assert.equal(principal().instructorId, instructor.id)
+  assert.equal(principal(new URL(reader).origin).instructorId, instructor.id)
+  assert.equal(cookies.get(EMBEDDED_CLASSROOM_COOKIE), 'embedded')
+  assert.equal(call('POST', { action: 'sign-out', id: instructorId }).code, 200)
+  assert.equal(principal(new URL(reader).origin), null)
+  assert.deepEqual(call('GET').body.accounts, [{ id: 'student:peer', displayName: 'Peer' }])
+})
 
 test('student header survives an older embedded instructor; stale embedded does not override first-party', t => {
   const { store } = storeFor(t)
@@ -76,9 +124,9 @@ test('confirmation GET does not consume; POST is course/Origin bound, atomic and
   const nullOrigin = response(); routes.get(`POST ${path}`)(request, nullOrigin); assert.equal(nullOrigin.code, 403)
   request.headers.origin = 'https://backend.example.test'
   const post = response(); routes.get(`POST ${path}`)(request, post)
-  assert.equal(post.code, 303); assert.equal(post.location, returnTo)
+  assert.equal(post.code, 303); assert.equal(post.location, `${returnTo}&classroomSession=1`)
   assert.equal(post.headers['Referrer-Policy'], 'no-referrer')
-  assert.equal(post.headers['Set-Cookie'].length, 2)
+  assert.equal(post.headers['Set-Cookie'].length, 4)
   assert.match(post.headers['Set-Cookie'][1], /HttpOnly; Secure; SameSite=None; Path=\//)
   assert.ok(store.instructorForToken('first-party'))
   const replay = response(); routes.get(`POST ${path}`)(request, replay); assert.equal(replay.code, 409)

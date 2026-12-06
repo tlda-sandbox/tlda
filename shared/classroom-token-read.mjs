@@ -2,5 +2,10 @@
 export function readClassroomTokenFrom(search, courseId, getStored) {
   const fromUrl = new URLSearchParams(search).get('classroomToken')
   if (fromUrl) return fromUrl
-  try { return getStored(`tlda-classroom-token:${courseId}`) } catch { return null }
+  try {
+    const stored = getStored(`tlda-classroom-token:${courseId}`)
+    if (!stored?.startsWith('{')) return stored
+    const { activeToken } = JSON.parse(stored)
+    return typeof activeToken === 'string' ? activeToken : null
+  } catch { return null }
 }

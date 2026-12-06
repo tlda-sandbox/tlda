@@ -8,6 +8,7 @@ import { usePublicationPageInfo } from './usePublicationPageInfo'
 import { CLASSROOM_SESSION_READY } from './privateTransport'
 import { ExportArchiveButton } from './ExportArchiveButton'
 import { InstructorStudentPdfButton } from './OwnAssignmentPdfButton'
+import { ClassroomAccountMenu } from './ClassroomAccountMenu'
 import './ClassroomWorkspace.css'
 
 /**
@@ -132,7 +133,7 @@ export function GradebookWorkspace() {
     window.addEventListener(CLASSROOM_SESSION_READY, refresh)
     return () => window.removeEventListener(CLASSROOM_SESSION_READY, refresh)
   }, [refresh])
-  if (error && !data) return <main className="classroomWorkspace"><p className="classroomError" role="alert">{error}</p><button type="button" onClick={refresh}>Retry loading submissions</button></main>
+  if (error && !data) return <main className="classroomWorkspace"><p className="classroomError" role="alert">{error}</p><button type="button" onClick={refresh}>Retry loading submissions</button><ClassroomAccountMenu compact /></main>
   if (!data) return <main className="classroomWorkspace">Loading submissions…</main>
 
   const isStudent = data.viewer?.role === 'student'
@@ -199,7 +200,7 @@ export function GradebookWorkspace() {
     const mine = data.rows[0]
     const cells = new Map((mine?.assignments || []).map(cell => [cell.assignmentId, cell]))
     return <main className="classroomWorkspace">
-      <header><div><h1>{data.course.title}</h1><div>Your submissions</div></div>{counts}</header>
+      <header><div><h1>{data.course.title}</h1><div>Your submissions</div><ClassroomAccountMenu compact /></div>{counts}</header>
       {publicationNotice}
       <table className="classroomTable classroomSubmissionTable">
         <thead><tr><th>Assignment</th><th>Due</th><th>Handed in</th><th>Status</th><th>Work</th></tr></thead>
@@ -242,7 +243,7 @@ export function GradebookWorkspace() {
     .filter(cell => cell.contentRef)
     .map(cell => ({ student, cell, assignment: assignments.get(cell.assignmentId) })))
   return <main className="classroomWorkspace">
-    <header><div><h1>{data.course.title}</h1><div>Submissions and marking</div></div>{counts}</header>
+    <header><div><h1>{data.course.title}</h1><div>Submissions and marking</div><ClassroomAccountMenu compact /></div>{counts}</header>
     {publicationNotice}
     <ExportArchiveButton courseId={courseId} />
     <h2>Submitted homework</h2>

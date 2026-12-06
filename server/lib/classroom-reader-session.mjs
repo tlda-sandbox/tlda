@@ -1,8 +1,119 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { privatePageRefusalScript } from './private-page-capture.mjs'
 
 export const EMBEDDED_CLASSROOM_COOKIE = '__Host-tlda_classroom_embedded'
+export const FIRST_PARTY_CLASSROOM_COOKIE = 'tlda_classroom_token'
 export const CLASSROOM_SESSION_MS = 30 * 86400 * 1000
+const ACCOUNT_ROUTE = '/courses/:courseId/browser-accounts'
+const ACCOUNT_COOKIE = 'tlda_classroom_account_'
+
+export function setClassroomCookie(req, res, name, token, { path = '/', embedded = false } = {}) {
+  const secure = requestOrigin(req).startsWith('https:')
+  if (embedded && !secure) return
+  res.append('Set-Cookie', `${name}=${encodeURIComponent(token || '')}; HttpOnly; ${secure ? 'Secure; ' : ''}SameSite=${embedded ? 'None' : 'Lax'}; Path=${path}; Max-Age=${token ? CLASSROOM_SESSION_MS / 1000 : 0}`)
+}
+
+function accountCookiePath(courseId) {
+  return `/api/classroom/courses/${encodeURIComponent(courseId)}/browser-accounts`
+}
+
+function accountCookieName(id, embedded) {
+  return `${ACCOUNT_COOKIE}${embedded ? 'embedded' : 'first'}_${createHash('sha256').update(id).digest('hex')}`
+}
+
+function accountForToken(store, token, embedded = false) {
+  if (!token) return null
+  const student = !embedded && store.studentForToken(token)
+  const person = student || (embedded ? store.instructorForBrowserSession(token) : store.instructorForToken(token))
+  if (!person) return null
+  return { account: { id: `${student ? 'student' : 'instructor'}:${person.id}`, displayName: person.displayName }, courseId: person.courseId }
+}
+
+function rememberAccountCookie(req, res, { account, courseId }, token, embedded) {
+  setClassroomCookie(req, res, accountCookieName(account.id, embedded), token, { path: accountCookiePath(courseId), embedded })
+}
+
+function activeCookies(req, store) {
+  return [FIRST_PARTY_CLASSROOM_COOKIE, EMBEDDED_CLASSROOM_COOKIE].map((name, index) => {
+    const embedded = index === 1
+    const token = cookieValue(req, name)
+    return { name, token, embedded, owner: accountForToken(store, token, embedded) }
+  })
+}
+
+export function preserveClassroomCookies(req, res, store) {
+  for (const { token, embedded, owner } of activeCookies(req, store)) {
+    if (owner) rememberAccountCookie(req, res, owner, token, embedded)
+  }
+}
+
+function cookieAccounts(req, store, courseId) {
+  const accounts = new Map()
+  const add = (token, embedded, expectedName = null) => {
+    const owner = accountForToken(store, token, embedded)
+    if (owner?.courseId !== courseId) return
+    const { account } = owner
+    if (expectedName && expectedName !== accountCookieName(account.id, embedded)) return
+    const saved = accounts.get(account.id) || { account, first: null, embedded: null }
+    saved[embedded ? 'embedded' : 'first'] = token
+    accounts.set(account.id, saved)
+  }
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const name = part.trim().split('=', 1)[0]
+    if (!name.startsWith(ACCOUNT_COOKIE)) continue
+    add(cookieValue(req, name), name.startsWith(`${ACCOUNT_COOKIE}embedded_`), name)
+  }
+  add(cookieValue(req, FIRST_PARTY_CLASSROOM_COOKIE), false)
+  add(cookieValue(req, EMBEDDED_CLASSROOM_COOKIE), true)
+  return accounts
+}
+
+export function installClassroomAccountRoutes(router, { store }) {
+  router.get(ACCOUNT_ROUTE, (req, res) => {
+    res.set('Cache-Control', 'private, no-store')
+    const origin = req.headers.origin
+    if (origin && origin !== requestOrigin(req) && !approvedReaderOrigins(req).includes(origin)) {
+      return res.status(403).json({ error: 'This origin cannot read Classroom browser accounts' })
+    }
+    const saved = cookieAccounts(req, store, req.params.courseId)
+    return res.json({ accounts: [...saved.values()].map(({ account }) => account) })
+  })
+  router.post(ACCOUNT_ROUTE, (req, res) => {
+    res.set('Cache-Control', 'private, no-store')
+    const origin = req.headers.origin
+    if (origin !== requestOrigin(req) && !approvedReaderOrigins(req).includes(origin)) {
+      return res.status(403).json({ error: 'Classroom account changes require the owning backend or configured reader Origin' })
+    }
+    const { courseId } = req.params
+    const { action, id, token } = req.body || {}
+    if (!['switch', 'sign-out'].includes(action) || (action === 'sign-out' && typeof id !== 'string')) {
+      return res.status(400).json({ error: 'Select a Classroom account' })
+    }
+    const saved = cookieAccounts(req, store, courseId)
+    if (action === 'sign-out') {
+      const outgoing = saved.get(id)
+      if (outgoing) {
+        const owner = { account: outgoing.account, courseId }
+        rememberAccountCookie(req, res, owner, null, false)
+        rememberAccountCookie(req, res, owner, null, true)
+      }
+      for (const { name, token, embedded, owner } of activeCookies(req, store)) {
+        if (owner?.courseId !== courseId) continue
+        if (owner.account.id !== id) rememberAccountCookie(req, res, owner, token, embedded)
+        setClassroomCookie(req, res, name, null, { embedded })
+      }
+      return res.json({ account: null })
+    }
+    const held = saved.get(id)
+    const owner = typeof token === 'string' && accountForToken(store, token)
+    const account = token ? owner?.courseId === courseId && owner.account : held?.account
+    if (!account || (id && id !== account.id)) return res.status(401).json({ error: 'This Classroom credential was not accepted for this course.' })
+    preserveClassroomCookies(req, res, store)
+    setClassroomCookie(req, res, FIRST_PARTY_CLASSROOM_COOKIE, token || held?.first)
+    setClassroomCookie(req, res, EMBEDDED_CLASSROOM_COOKIE, held?.embedded, { embedded: true })
+    return res.json({ account })
+  })
+}
 
 /** Explicit deployment-owned reader bases; absence leaves this transport off. */
 export function classroomReaderUrls(value = []) {
@@ -76,7 +187,7 @@ export function classroomReaderCors(bases) {
     }
     res.set('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS')
     res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-tlda-student-token, x-filename')
-    const cookieAuth = cookieValue(req, EMBEDDED_CLASSROOM_COOKIE) || cookieValue(req, 'tlda_classroom_token')
+    const cookieAuth = cookieValue(req, EMBEDDED_CLASSROOM_COOKIE) || cookieValue(req, FIRST_PARTY_CLASSROOM_COOKIE)
     const explicitAuth = req.headers.authorization || req.headers['x-tlda-student-token'] || req.query?.classroomToken
     if (origins.length && cookieAuth && !explicitAuth && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)
       && origin !== requestOrigin(req) && !origins.includes(origin)) {
@@ -88,7 +199,7 @@ export function classroomReaderCors(bases) {
 }
 
 export function classroomSocketOriginAllowed(req) {
-  if (!cookieValue(req, EMBEDDED_CLASSROOM_COOKIE) && !cookieValue(req, 'tlda_classroom_token')) return true
+  if (!cookieValue(req, EMBEDDED_CLASSROOM_COOKIE) && !cookieValue(req, FIRST_PARTY_CLASSROOM_COOKIE)) return true
   if (!approvedReaderOrigins(req).length) return true
   return req.headers.origin === requestOrigin(req) || approvedReaderOrigins(req).includes(req.headers.origin)
 }
@@ -149,10 +260,16 @@ export function installClassroomReaderSessionRoutes(router, { store, bases }) {
     if (result.status !== 'redeemed') return res.status(result.status === 'used' ? 409 : result.status === 'expired' ? 410 : 404).json({ error: `Instructor handoff is ${result.status}` })
     // Existing browsers keep their first-party session. The freshly confirmed
     // browser establishes one only if it does not already hold one.
-    if (!cookieValue(req, 'tlda_classroom_token')) res.append('Set-Cookie', `tlda_classroom_token=${sessionToken}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${CLASSROOM_SESSION_MS / 1000}`)
-    res.append('Set-Cookie', `${EMBEDDED_CLASSROOM_COOKIE}=${embeddedSessionToken}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=${CLASSROOM_SESSION_MS / 1000}`)
+    preserveClassroomCookies(req, res, store)
+    if (!cookieValue(req, FIRST_PARTY_CLASSROOM_COOKIE)) setClassroomCookie(req, res, FIRST_PARTY_CLASSROOM_COOKIE, sessionToken)
+    setClassroomCookie(req, res, EMBEDDED_CLASSROOM_COOKIE, embeddedSessionToken, { embedded: true })
+    const owner = accountForToken(store, sessionToken)
+    rememberAccountCookie(req, res, owner, sessionToken, false)
+    rememberAccountCookie(req, res, owner, embeddedSessionToken, true)
     res.set('Cache-Control', 'private, no-store').set('Referrer-Policy', 'no-referrer')
-    return res.redirect(303, returnTo)
+    const reader = new URL(returnTo)
+    reader.searchParams.set('classroomSession', '1')
+    return res.redirect(303, reader.href)
   })
   router.get('/identity-frame', (req, res) => {
     const parentOrigin = req.query.parentOrigin

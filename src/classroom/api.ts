@@ -1,6 +1,6 @@
 import { ACTIVE_CONFIG, DATABASE_HTTP } from '../activeConfig'
 import { privateCredentials } from './privateTransport'
-import { readClassroomToken } from './classroomToken'
+import { readClassroomToken, type ClassroomAccount } from './classroomToken'
 
 export type GradingStatus = 'ungraded' | 'graded' | 'returned'
 export interface Assignment {
@@ -66,9 +66,18 @@ export type ClassroomIdentity =
   // string and nothing else in the instructor path reads it, so its absence must
   // not cost the caller their identity — the badge already shows no badge rather
   // than an empty name.
-  | { role: 'instructor'; instructorId: string; courseId: string; preferredName: string | null; pronouns?: string | null }
+  | { role: 'instructor'; instructorId: string; courseId: string; displayName?: string; preferredName: string | null; pronouns?: string | null }
 
 export const classroomApi = {
+  browserAccounts: (courseId: string) => request<{ accounts: ClassroomAccount[] }>(`/courses/${encodeURIComponent(courseId)}/browser-accounts`),
+  switchBrowserAccount: (courseId: string, options: { id?: string; token?: string }) =>
+    request<{ account: ClassroomAccount }>(`/courses/${encodeURIComponent(courseId)}/browser-accounts`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'switch', ...options }),
+    }),
+  signOutBrowserAccount: (courseId: string, id: string) =>
+    request<{ account: null }>(`/courses/${encodeURIComponent(courseId)}/browser-accounts`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'sign-out', id }),
+    }),
   classRoom: (documentKey: string) => request<ClassRoomAccess>(`/documents/${encodeURIComponent(documentKey)}/class-room`),
   // Who the caller is, from their token. The book surface needs this before it
   // can open the student's own annotation room, and there is no assignment in

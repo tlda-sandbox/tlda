@@ -4,6 +4,7 @@ import '../crashBeacon'
 import { createRoot } from 'react-dom/client'
 import { installClassroomTransport } from './privateTransport'
 import { ClassroomApp } from './ClassroomApp'
+import { classroomCourseId, selectClassroomAccount, watchClassroomAccountChange } from './classroomToken'
 import { PaperReader } from './PaperReader'
 import { ACTIVE_CONFIG } from '../activeConfig'
 import 'tldraw/tldraw.css'
@@ -14,6 +15,15 @@ import './ClassroomApp.css'
 // is read signed-out from its own files, so it installs no Classroom session.
 if (ACTIVE_CONFIG.publication === 'paper') createRoot(document.getElementById('root')!).render(<PaperReader />)
 else {
+  const url = new URL(window.location.href)
+  if (url.searchParams.get('classroomSession') === '1') {
+    url.searchParams.delete('classroomSession')
+    window.history.replaceState(null, '', url)
+    try { selectClassroomAccount(classroomCourseId(), null, null) } catch {
+      // The instructor is signed in through the HttpOnly cookie.
+    }
+  }
+  watchClassroomAccountChange()
   installClassroomTransport()
   createRoot(document.getElementById('root')!).render(<ClassroomApp />)
 }

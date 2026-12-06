@@ -5,9 +5,9 @@ import { ACTIVE_CONFIG } from '../activeConfig'
 import { classroomRegistrationHref } from './classroomRegistrationLink'
 import './ClassroomWorkspace.css'
 
-/** The class itself: the registration workspace dropped, the token carried. */
-function classUrl(project: string, enrollmentToken: string): string {
-  return classroomRegistrationHref(window.location.href, project, enrollmentToken, ACTIVE_CONFIG.classroomCourseUrl)
+/** The class itself: the registration workspace dropped. */
+function classUrl(project: string): string {
+  return classroomRegistrationHref(window.location.href, project, ACTIVE_CONFIG.classroomCourseUrl)
 }
 
 export function ClassroomRegistration() {
@@ -30,7 +30,7 @@ export function ClassroomRegistration() {
   const returning = Boolean(remembered && project && !registration)
   useEffect(() => {
     if (!returning || !project || !remembered) return
-    window.location.replace(classUrl(project, remembered))
+    window.location.replace(classUrl(project))
   }, [returning, project, remembered])
 
   // Arriving from a page's Register link, the way back is that page: the same
@@ -42,7 +42,7 @@ export function ClassroomRegistration() {
     url.searchParams.delete('workspace')
     return url.href
   })()
-  const continueUrl = registration ? (project ? classUrl(project, registration.enrollmentToken) : pageUrl) : null
+  const continueUrl = registration ? (project ? classUrl(project) : pageUrl) : null
 
   const register = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -54,7 +54,7 @@ export function ClassroomRegistration() {
       // Remembered before it is shown, so a student who closes the tab on the
       // token screen is still enrolled on this browser rather than locked out
       // of a value the server will not print again.
-      rememberClassroomToken(courseId, registered.enrollmentToken)
+      rememberClassroomToken(courseId, registered.enrollmentToken, { id: `student:${registered.student.id}`, displayName: registered.student.displayName })
       setRegistration(registered)
     } catch (nextError) {
       setError((nextError as Error).message)

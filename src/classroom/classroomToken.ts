@@ -18,6 +18,80 @@ import { DATABASE_HTTP } from '../activeConfig'
 
 const STORAGE_PREFIX = 'tlda-classroom-token'
 
+export interface ClassroomAccount {
+  id: string
+  displayName: string
+}
+
+interface RememberedAccount extends ClassroomAccount {
+  token: string
+}
+
+interface CourseAccounts {
+  activeId: string | null
+  activeToken: string | null
+  accounts: RememberedAccount[]
+}
+
+function storedAccounts(courseId: string): CourseAccounts {
+  const empty: CourseAccounts = { activeId: null, activeToken: null, accounts: [] }
+  try {
+    const raw = window.localStorage.getItem(`${STORAGE_PREFIX}:${courseId}`)
+    if (!raw?.startsWith('{')) return { ...empty, activeToken: raw }
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed?.accounts) ? parsed : empty
+  } catch { return empty }
+}
+
+function writeAccounts(courseId: string, state: CourseAccounts): void {
+  const key = `${STORAGE_PREFIX}:${courseId}`
+  if (state.activeId || state.activeToken || state.accounts.length) {
+    window.localStorage.setItem(key, JSON.stringify(state))
+  } else {
+    window.localStorage.removeItem(key)
+  }
+}
+
+export function rememberedClassroomAccounts(courseId: string): RememberedAccount[] {
+  return storedAccounts(courseId).accounts
+}
+
+export function selectClassroomAccount(courseId: string, id: string | null, token: string | null): void {
+  const state = storedAccounts(courseId)
+  preserveUnidentifiedAccount(state, token)
+  writeAccounts(courseId, { ...state, activeId: id, activeToken: token })
+}
+
+function preserveUnidentifiedAccount(state: CourseAccounts, nextToken: string | null): void {
+  const previous = state.activeToken
+  if (previous && previous !== nextToken && !state.accounts.some(row => row.token === previous)) {
+    state.accounts.push({ id: 'legacy', displayName: 'Previously signed-in account', token: previous })
+  }
+}
+
+export function signOutClassroomAccount(courseId: string, id: string): void {
+  const state = storedAccounts(courseId)
+  writeAccounts(courseId, { activeId: null, activeToken: null, accounts: state.accounts.filter(account => account.id !== id) })
+}
+
+export function watchClassroomAccountChange(): () => void {
+  const courseId = classroomCourseId()
+  const key = `${STORAGE_PREFIX}:${courseId}`
+  const identity = (stored: string | null) => {
+    const token = readClassroomTokenFrom('', courseId, () => stored)
+    if (token) return token
+    try { return stored && JSON.parse(stored)?.activeId } catch { return null }
+  }
+  const update = (event: StorageEvent) => {
+    if (event.key !== key || event.storageArea !== window.localStorage) return
+    if (new URLSearchParams(window.location.search).has('classroomToken')) return
+    if (identity(event.oldValue) === identity(event.newValue)) return
+    window.location.reload()
+  }
+  window.addEventListener('storage', update)
+  return () => window.removeEventListener('storage', update)
+}
+
 /**
  * The course this page is about. Registration already defaulted to `qtm285`
  * when the URL named none; that default lives here now so the page that stores
@@ -37,7 +111,8 @@ export function readClassroomToken(courseId = classroomCourseId()): string | nul
 }
 
 export function forgetClassroomToken(courseId: string): void {
-  window.localStorage.removeItem(`${STORAGE_PREFIX}:${courseId}`)
+  const state = storedAccounts(courseId)
+  writeAccounts(courseId, { activeId: null, activeToken: null, accounts: state.accounts })
 }
 
 /**
@@ -55,9 +130,15 @@ export function positronConnectUrl(enrollmentToken: string): string {
   return next.toString()
 }
 
-export function rememberClassroomToken(courseId: string, token: string): void {
+export function rememberClassroomToken(courseId: string, token: string, account: ClassroomAccount): void {
   try {
-    window.localStorage.setItem(`${STORAGE_PREFIX}:${courseId}`, token)
+    const state = storedAccounts(courseId)
+    preserveUnidentifiedAccount(state, token)
+    writeAccounts(courseId, {
+      activeId: account.id,
+      activeToken: token,
+      accounts: [...state.accounts.filter(row => row.id !== account.id && row.token !== token), { ...account, token }],
+    })
   } catch {
     // See above. Forgetting costs this student their Continue link, not their work.
   }

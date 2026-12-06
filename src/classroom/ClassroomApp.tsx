@@ -9,6 +9,7 @@ import { INLINE_ASSETS } from '../inlineAssets'
 import { appendToken } from '../authToken'
 import { classroomApi, type Assignment, type ClassroomIdentity, type ClassRoomAccess, type CourseStatus, type Submission } from './api'
 import { classroomCourseId, readClassroomToken, rememberClassroomToken } from './classroomToken'
+import { activateClassroomCredential, ClassroomAccountMenu } from './ClassroomAccountMenu'
 import { CLASSROOM_SESSION_READY } from './privateTransport'
 import { ClassroomReaderConnection } from './ClassroomReaderConnection'
 import { CLASSROOM_BINDING_UTILS, CLASSROOM_SHAPE_UTILS, CLASSROOM_TOOLS } from './classroomShapeUtils'
@@ -94,6 +95,8 @@ export function ClassroomApp() {
   const [page, setPage] = useState<ClassroomPage | null>(null)
   const [routeReady, setRouteReady] = useState(false)
   const [heldCredential, setHeldCredential] = useState('')
+  const [credentialsReady, setCredentialsReady] = useState(() => !params().has('classroomToken'))
+  const [credentialError, setCredentialError] = useState('')
   const [busy, setBusy] = useState(false)
   const courseId = classroomCourseId()
   const assignment = status?.assignments.find(row => row.id === assignmentId)
@@ -101,8 +104,14 @@ export function ClassroomApp() {
   useEffect(() => {
     const url = new URL(window.location.href)
     const credential = url.searchParams.get('classroomToken')
-    if (credential) { rememberClassroomToken(courseId, credential); url.searchParams.delete('classroomToken'); history.replaceState(null, '', url) }
     window.addEventListener(CLASSROOM_SESSION_READY, reload)
+    if (credential) {
+      url.searchParams.delete('classroomToken')
+      history.replaceState(null, '', url)
+      void activateClassroomCredential(courseId, credential)
+        .catch(failure => setCredentialError(failure.message))
+        .finally(() => setCredentialsReady(true))
+    }
     return () => window.removeEventListener(CLASSROOM_SESSION_READY, reload)
   }, [courseId, reload])
   useEffect(() => {
@@ -112,7 +121,7 @@ export function ClassroomApp() {
     setBusy(true)
     void classroomApi.redeemDeviceTransfer(courseId, transfer).then(result => {
       if (cancelled) return
-      rememberClassroomToken(courseId, result.enrollmentToken)
+      rememberClassroomToken(courseId, result.enrollmentToken, { id: `student:${result.student.id}`, displayName: result.student.displayName })
       const url = new URL(window.location.href)
       url.searchParams.delete('transfer'); url.searchParams.delete('workspace')
       history.replaceState(null, '', url); reload()
@@ -121,6 +130,7 @@ export function ClassroomApp() {
     return () => { cancelled = true }
   }, [courseId, reload])
   useEffect(() => {
+    if (!credentialsReady) return
     let cancelled = false
     setError('')
     void classroomApi.me().then(async actor => {
@@ -135,7 +145,7 @@ export function ClassroomApp() {
       else if (readClassroomToken(courseId)) setError('This Classroom credential was not accepted.')
     })
     return () => { cancelled = true }
-  }, [revision, courseId])
+  }, [credentialsReady, revision, courseId])
   useEffect(() => {
     if (!identity || !assignmentId) { setSubmission(null); return }
     if (identity.role === 'instructor' && !studentId) return
@@ -221,6 +231,7 @@ export function ClassroomApp() {
       <strong>{status?.course.title || 'Classroom'}</strong>
       {page && <button type="button" onClick={() => void saveSticky().then(saved => { if (saved) { setPage(null); setAssignmentId(''); setSubmission(null); reload() } })}>Course</button>}
       {identity && <span>{identity.role === 'student' ? identity.displayName || 'Your work' : 'Instructor'}</span>}
+      {(page || !identity) && <ClassroomAccountMenu identity={identity} compact />}
       {identity?.role === 'instructor' && status && homeworkInView && <label>Student <select aria-label="Student" value={studentId} onChange={event => {
         const id = event.target.value; void saveSticky().then(saved => { if (saved) setStudentId(id) })
       }}><option value="">Choose student</option>{status.rows.map(row => <option key={row.id} value={row.id}>{row.displayName}</option>)}</select></label>}
@@ -237,11 +248,19 @@ export function ClassroomApp() {
         && <a href={new URL(page.file.replace(/^(?:app|_book)\//, ''), ACTIVE_CONFIG.publicationUrl).href}
           onClick={event => { event.currentTarget.hash = location.hash }}>Static</a>}
       {!identity && <a href={registrationHref()}>Register for this class</a>}
-      {!identity && <form className="classroom-credential" onSubmit={event => { event.preventDefault(); rememberClassroomToken(courseId, heldCredential.trim()); setHeldCredential(''); reload() }}>
+      {!identity && <form className="classroom-credential" onSubmit={event => {
+        event.preventDefault()
+        setBusy(true); setCredentialError('')
+        void activateClassroomCredential(courseId, heldCredential.trim())
+          .then(() => { setHeldCredential(''); reload() })
+          .catch(failure => setCredentialError(failure.message))
+          .finally(() => setBusy(false))
+      }}>
         <label>Continue with your existing Classroom credential <input aria-label="Existing Classroom credential" type="password" value={heldCredential} onChange={event => setHeldCredential(event.target.value)} autoComplete="off" /></label>
-        <button type="submit" disabled={!heldCredential.trim()}>Continue</button>
+        <button type="submit" disabled={busy || !heldCredential.trim()}>Continue</button>
       </form>}
     </header>
+    {credentialError && <div role="alert" className="classroom-message">{credentialError}</div>}
     {error && <div role="alert" className="classroom-message">{error}<button type="button" onClick={routeReady ? reload : () => window.location.reload()}>Retry connection</button></div>}
     {identity && !page && <details className="classroom-device-settings"><summary>Classroom access</summary><ClassroomDeviceTransferSettings /></details>}
     {!page && status && <section className="classroom-gradebook"><table><thead><tr><th>Student</th>{status.assignments.map(row => <th key={row.id}>{row.title}</th>)}</tr></thead>

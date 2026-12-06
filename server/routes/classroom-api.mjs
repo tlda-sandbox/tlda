@@ -1,6 +1,7 @@
 import { Router, urlencoded } from 'express'
 import { extractToken, resolveIdentity, requireRead } from '../lib/auth.mjs'
-import { classroomReaderUrls, approvedReaderOrigins, requestOrigin, embeddedClassroomToken, installClassroomReaderSessionRoutes, sendClassroomReaderRefusal, validatedReaderReturn } from '../lib/classroom-reader-session.mjs'
+import { classroomReaderUrls, approvedReaderOrigins, requestOrigin, embeddedClassroomToken, installClassroomReaderSessionRoutes, sendClassroomReaderRefusal, validatedReaderReturn,
+  cookieValue, EMBEDDED_CLASSROOM_COOKIE, FIRST_PARTY_CLASSROOM_COOKIE, installClassroomAccountRoutes, preserveClassroomCookies, setClassroomCookie } from '../lib/classroom-reader-session.mjs'
 import { injectBridge } from '../lib/html-injector.mjs'
 import { carryClassroomTokenInStylesheet, carryClassroomTokenOnRelativeImports, carryClassroomTokenOnRelativeLinks } from '../lib/classroom-token-links.mjs'
 import { privatePageCapturePolicy, privatePageIdentityHeaders } from '../lib/private-page-policy.mjs'
@@ -150,18 +151,19 @@ function deviceTransferUrl(req, courseId, transferCode, { returnPath = '', proje
  * source, two carriers.
  */
 function studentToken(req) {
-  const cookie = String(req.headers?.cookie || '')
-    .split(';')
-    .map(part => part.trim())
-    .find(part => part.startsWith('tlda_classroom_token='))
-  const cookieToken = cookie ? decodeURIComponent(cookie.slice('tlda_classroom_token='.length)) : null
-  return req.headers['x-tlda-student-token'] || req.query?.classroomToken || cookieToken || null
+  return req.headers['x-tlda-student-token'] || req.query?.classroomToken || cookieValue(req, FIRST_PARTY_CLASSROOM_COOKIE)
 }
 
 function rememberStudentToken(req, res, token) {
-  const secure = req.protocol === 'https' || req.headers['x-forwarded-proto'] === 'https'
-  const flags = `HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 86400}${secure ? '; Secure' : ''}`
-  res.append('Set-Cookie', `tlda_classroom_token=${encodeURIComponent(token)}; ${flags}`)
+  setClassroomCookie(req, res, FIRST_PARTY_CLASSROOM_COOKIE, token)
+}
+
+function signInClassroomBrowser(req, res, store, token) {
+  preserveClassroomCookies(req, res, store)
+  rememberStudentToken(req, res, token)
+  if (cookieValue(req, EMBEDDED_CLASSROOM_COOKIE)) {
+    setClassroomCookie(req, res, EMBEDDED_CLASSROOM_COOKIE, null, { embedded: true })
+  }
 }
 
 /**
@@ -395,6 +397,7 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     return next()
   })
   installClassroomReaderSessionRoutes(router, { store, bases: readerUrls })
+  installClassroomAccountRoutes(router, { store })
   // Self-enrolment is the product: a student with no credential yet arrives and
   // leaves holding a per-person token. Gating this on a bearer would make the
   // class link the credential, which is exactly the model being removed. The
@@ -410,7 +413,7 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     const enrollmentToken = crypto.randomBytes(32).toString('hex')
     try {
       const student = store.registerStudent({ courseId: req.params.courseId, preferredName, pronouns, universityLogin, enrollmentToken })
-      rememberStudentToken(req, res, enrollmentToken)
+      signInClassroomBrowser(req, res, store, enrollmentToken)
       return res.status(201).json({ student, enrollmentToken })
     } catch (error) {
       if (String(error?.code || '').startsWith('SQLITE_CONSTRAINT')) return res.status(409).json({ error: 'That university login is already registered for this course' })
@@ -480,7 +483,7 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     if (result.status === 'invalid') return res.status(404).json({ error: 'Transfer link is invalid for this class' })
     if (result.status === 'expired') return res.status(410).json({ error: 'Transfer link has expired' })
     if (result.status === 'used') return res.status(409).json({ error: 'Transfer link has already been used' })
-    rememberStudentToken(req, res, enrollmentToken)
+    signInClassroomBrowser(req, res, store, enrollmentToken)
     return res.json({ student: result.student, enrollmentToken })
   })
   // Redeeming the instructor's handoff is the browser's first login, so it
@@ -507,7 +510,7 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     if (result.status === 'invalid') return res.status(404).json({ error: 'Handoff link is invalid for this class' })
     if (result.status === 'expired') return res.status(410).json({ error: 'Handoff link has expired' })
     if (result.status === 'used') return res.status(409).json({ error: 'Handoff link has already been used' })
-    rememberStudentToken(req, res, sessionToken)
+    signInClassroomBrowser(req, res, store, sessionToken)
     return res.json({ instructor: { id: result.instructor.id, courseId: result.instructor.courseId, displayName: result.instructor.displayName } })
   })
   // A bearer that is PRESENT and resolves. `resolveIdentity` alone answers

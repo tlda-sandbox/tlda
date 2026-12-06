@@ -5,6 +5,7 @@ import { presentationRoute } from '../presentationRoute'
 import { PAGES_FROM } from '../activeConfig'
 import { usePublicationPageInfo } from './usePublicationPageInfo'
 import { publishedSolutionForAssignment } from './assignmentMatch'
+import { ClassroomAccountMenu } from './ClassroomAccountMenu'
 import './ClassroomWorkspace.css'
 
 // The assignment this page is already about, when every carrier present
@@ -98,10 +99,10 @@ export function ClassroomDeviceTransferSettings() {
     return () => { live = false }
   }, [classroomToken, courseParam])
 
-  if (!identity) return null
+  if (!identity) return courseParam ? <ClassroomAccountMenu identity={null} compact /> : null
 
   if (identity.role === 'student') {
-    if (!classroomToken) return null
+    if (!classroomToken) return <ClassroomAccountMenu identity={identity} />
     const create = async () => {
       if (busy) return
       try {
@@ -120,6 +121,7 @@ export function ClassroomDeviceTransferSettings() {
     return <div className="prefs-subsection">
       <div className="prefs-subsection-title">Classroom</div>
       <div className="classroomDeviceTransferSettings">
+        <ClassroomAccountMenu identity={identity} />
         <button type="button" className="prefs-btn" onClick={create} disabled={busy}>
           {busy ? 'Creating…' : 'Add this class on another device'}
         </button>
@@ -162,6 +164,7 @@ export function ClassroomDeviceTransferSettings() {
   return <div className="prefs-subsection">
     <div className="prefs-subsection-title">Classroom</div>
     <div className="classroomDeviceTransferSettings">
+      <ClassroomAccountMenu identity={identity} />
       <label>
         Homework to mark
         <select className="prefs-select" value={assignmentId} disabled={busy} onChange={event => { chooseAssignment(event.target.value); setHandoff(null) }}>
@@ -198,7 +201,7 @@ export function ClassroomDeviceTransferRedeem() {
       .then(redeemed => {
         // Same reason registration remembers: this device is now the student's,
         // and a single-use transfer link cannot be replayed to get back in.
-        rememberClassroomToken(courseId, redeemed.enrollmentToken)
+        rememberClassroomToken(courseId, redeemed.enrollmentToken, { id: `student:${redeemed.student.id}`, displayName: redeemed.student.displayName })
         setRegistration(redeemed)
       })
       .catch(nextError => setError((nextError as Error).message))
@@ -218,7 +221,7 @@ export function ClassroomDeviceTransferRedeem() {
     next.searchParams.delete('landing')
     if (validLanding) next.searchParams.set('workspace', 'classroom-work')
     next.searchParams.set('course', courseId)
-    next.searchParams.set('classroomToken', registration.enrollmentToken)
+    next.searchParams.delete('classroomToken')
     return next.toString()
   }, [courseId, params, registration])
 

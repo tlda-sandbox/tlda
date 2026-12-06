@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { classroomCourseId, forgetClassroomToken } from './classroomToken'
+import { classroomCourseId, selectClassroomAccount, watchClassroomAccountChange } from './classroomToken'
 import './ClassroomWorkspace.css'
 import { ClassroomReaderConnection } from './ClassroomReaderConnection'
 
@@ -17,10 +17,15 @@ import { ClassroomReaderConnection } from './ClassroomReaderConnection'
 export function ClassroomInstructorHandoff({ children }: { children: ReactNode }) {
   const params = new URLSearchParams(window.location.search)
   const courseId = params.get('course') || classroomCourseId()
+  const hasCourse = params.has('course')
   const handoffCode = params.get('handoff') || ''
   const started = useRef(false)
   const [ready, setReady] = useState(!handoffCode)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (hasCourse) return watchClassroomAccountChange()
+  }, [courseId, hasCourse])
 
   useEffect(() => {
     if (started.current) return
@@ -37,7 +42,10 @@ export function ClassroomInstructorHandoff({ children }: { children: ReactNode }
     })
       .then(async response => {
         if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`)
-        forgetClassroomToken(courseId)
+        const { instructor } = await response.json()
+        try { selectClassroomAccount(courseId, `instructor:${instructor.id}`, null) } catch {
+          // The instructor is signed in through the HttpOnly cookie.
+        }
         // The spent code leaves the URL: replaying it answers 409, so keeping
         // it in history would turn every revisit into an error page.
         const next = new URL(window.location.href)
