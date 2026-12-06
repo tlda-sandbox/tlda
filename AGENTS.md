@@ -142,6 +142,24 @@ implementation with a settings control left behind creates an inert control.
 Use [Settings controls](docs/settings-controls.md) to check preference keys,
 conditional consumers, CSS-variable consumers, and runtime gating.
 
+## UI stillness
+
+Nothing painted under a person's eyes or pointer moves unless they asked for it.
+
+- Treat scrolling lists as a sheet of paper behind a fixed window: while
+  scrolled up, growth above the window expands upward, growth below expands
+  downward (including at the bottom of a tall row straddling the top edge), and
+  arrivals or measurements never move what is painted on screen or fight active
+  touch/momentum scrolling.
+- Hold visual landmarks fixed across boot, loading, and status transitions (add
+  or wrap status text in reserved space rather than shifting the logo or layout).
+- Update mounted cards and views in place by stable identity instead of tearing
+  them down to a `"loading..."` placeholder and jumping back; hold interactive
+  list order while a person is interacting with it.
+- Keep performance optimizations (caching, deferred writes, observer reads) in
+  one consistent coordinate unit and verify stillness invariants directly in the
+  browser. See [UI stillness](docs/ui-stillness.md).
+
 ## Investigate regressions from history
 
 When behavior that used to work disappears, treat it as a regression until the
