@@ -6,6 +6,7 @@ import { promisify } from 'util'
 import { walkTexDependencyClosure } from './disk-source-members.mjs'
 import { markdownReferencedSeedPaths, scanMarkdownDependencyClosure } from '../shared/markdown-deps.mjs'
 import { isQuartoRenderOutput, isSourceFilePath } from '../shared/source-manifest.mjs'
+import { isMissingCommandError, missingToolchainError } from '../shared/toolchain-errors.mjs'
 
 const execFileP = promisify(execFile)
 
@@ -393,7 +394,12 @@ export async function prepareProjectHistorySeed({ project, sourceDir, seedBranch
     await execFileP('git', ['update-ref', 'refs/heads/main', seed], { cwd: filteredDir, timeout: 5000 })
     await execFileP('git', ['symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd: filteredDir, timeout: 5000 })
     const filterArgs = [...members].sort().flatMap(file => ['--path', file])
-    await execFileP('git-filter-repo', [...filterArgs, '--force'], { cwd: filteredDir, timeout: 600000 })
+    try {
+      await execFileP('git-filter-repo', [...filterArgs, '--force'], { cwd: filteredDir, timeout: 600000 })
+    } catch (error) {
+      if (isMissingCommandError(error, 'git-filter-repo')) throw missingToolchainError('git-filter-repo', 'git-filter-repo', error)
+      throw error
+    }
     const { stdout: headOut } = await execFileP('git', ['rev-parse', '--verify', 'HEAD^{commit}'], { cwd: filteredDir, timeout: 5000 })
     const head = headOut.trim()
     await execFileP('git', ['update-ref', SHADOW_HEAD_REF, head], { cwd: filteredDir, timeout: 5000 })

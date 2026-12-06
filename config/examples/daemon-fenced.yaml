@@ -92,6 +92,9 @@ environments:
 
 terminalInputAllowed: false
 
+statusScanSeconds: 3
+jsonlTailIdleSeconds: 600
+
 regions:
   cwd:
     - cwd
@@ -213,4 +216,4 @@ profiles:
         - secrets
 
 grants:
-  fleet:skip: ops
+  fleet:example-person: ops

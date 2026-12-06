@@ -41,6 +41,7 @@ tlda is voice- and touch-first so people can do mathematical work without
 depending on a keyboard or mouse.
 
 - [Join someone’s project](#join-a-project)
+- [Run locally on localhost](#run-locally-on-localhost) — native `pnpm` client + server (no Docker)
 - [Host a project](#host-a-project)
 - [Start here](docs/start-here.md) — a private Fly.io + Tailscale server, Overleaf, and Claude Code on the web agents, set up by talking to Claude
 - [Use tlda seriously](docs/using-tlda.md)
@@ -282,22 +283,25 @@ browser. Work with your human and agent collaborators.
 
 ### Work on your own machine
 
-On macOS or Linux, with Node 22, install tlda from its repository, then link
-your paper.
+On macOS or Linux, with Node 22+ and `pnpm`, install tlda from its repository,
+point `~/.config/tlda/daemon.yaml` at the host's environment (or use
+`--env <host-env>`), start the daemon, and link your paper.
 
 ```bash
 git clone https://github.com/tlda-app/tlda
 cd tlda
-npm install --ignore-scripts
+pnpm install --frozen-lockfile --ignore-scripts
 node cli/tlda.mjs config init
-npm rebuild
-npm install
-npm link
+pnpm rebuild
+pnpm run postinstall
+pnpm run build
+pnpm link --global        # or run `node /path/to/tlda/cli/tlda.mjs` directly
 cd ..
 git clone <project-url>
 cd <project-directory>
-tlda config init
-tlda daemon start
+# Linux (detached): tlda daemon start --env <host-env>
+# macOS (foreground): tlda daemon run --env <host-env>
+# macOS (persistent launchd service): tlda daemon install --env <host-env>
 tlda project link <project-name> <main-file>
 ```
 
@@ -479,48 +483,102 @@ names. The app pretty-prints the rotation like this:
 [^todd-history]: This was the first glimmer of tlda. Its predecessor's
     predecessor, `ama-mcp`, was written to do this and little else.
 
-## Host a project
+## Run locally on localhost
 
-Hosting means running the document build, the tlda server, and a daemon on a
-machine your collaborators can reach. To set up your own private instance on
-Fly.io behind Tailscale with Overleaf and Claude cloud agents (including a
-step-by-step guide you can hand directly to Claude), see
-[Start here](docs/start-here.md).
+The fastest way to try tlda—or run it for yourself with full access to local
+Git repositories, LaTeX/Quarto toolchains, and local agents—is a native `pnpm`
+install on localhost (no Docker required). All JavaScript dependencies stay
+isolated inside the checkout's `node_modules/` via `pnpm install --frozen-lockfile`,
+so nothing pollutes your global environment.
 
-### Install the host
+For a containerized or cloud-hosted private instance instead, see
+[`Dockerfile.selfhost`](Dockerfile.selfhost),
+[Hosting tlda](docs/hosting.md#self-hosting-on-flyio-with-tailscale), or the
+guided Fly.io + Tailscale setup in [Start here](docs/start-here.md).
 
-You need Node 22, tlda, a TeX distribution with `latexmk` and `dvisvgm`, and
-`latexdiff`. Install tlda from its repository.
+### Prerequisites
+
+Every local install needs **Node 22+**, **`pnpm`**, **Git**,
+**`git-filter-repo`** (used by `tlda project link` to seed project history;
+macOS: `brew install git-filter-repo`, Debian/Ubuntu: `apt install git-filter-repo`,
+or `pip install git-filter-repo`), and **`nats-server` 2.11+** (the local
+message broker `tlda server start` launches automatically; macOS:
+`brew install nats-server`, Linux: install from the
+[NATS server releases](https://github.com/nats-io/nats-server/releases)).
+
+Document toolchains are optional—you only need the tools for the formats you
+actually build:
+
+| Document format | External tools required | Install hint |
+| --- | --- | --- |
+| Markdown (`.md`) and HTML (`.html`) | None (Node + `pnpm` only) | — |
+| PDF (`.pdf`) | Poppler (`pdfinfo`, `pdftocairo`, `pdftotext`) | macOS: `brew install poppler`; Debian/Ubuntu: `apt install poppler-utils` |
+| LaTeX (`.tex`) | TeX Live / MacTeX (`pdflatex`, `latexmk`, `dvisvgm`; plus `latexdiff` for history diffs) | macOS: `brew install --cask mactex-no-gui`; Debian/Ubuntu: `apt install texlive-latex-base texlive-latex-extra latexmk dvisvgm latexdiff` |
+| Quarto (`.qmd`) | Quarto (`quarto`); R or Python only if documents execute code | [quarto.org/docs/get-started](https://quarto.org/docs/get-started/) or macOS: `brew install --cask quarto` |
+
+tlda builds LaTeX papers with pdfLaTeX, so a paper that needs XeLaTeX or
+LuaLaTeX (one that loads `fontspec`, for example) will not build.
+
+### Install and build
 
 ```bash
 git clone https://github.com/tlda-app/tlda
 cd tlda
-npm install --ignore-scripts
+pnpm install --frozen-lockfile --ignore-scripts
 node cli/tlda.mjs config init
-npm rebuild
-npm install
-npm link
+pnpm rebuild
+pnpm run postinstall
+pnpm run build
 ```
 
-The first install runs with scripts off because the viewer build reads the
-settings that `tlda config init` writes; `npm link` puts `tlda` on your path.
+`--ignore-scripts` lets `config init` write the starter configuration
+(`~/.config/tlda/daemon.yaml`, `~/.config/tlda/server.yaml`, and
+`~/.config/tlda/broker/`) before the client build reads it. On low-memory
+machines, prefix the build with `NODE_OPTIONS=--max-old-space-size=6144`. Put
+`tlda` on your `PATH` with `pnpm link --global` (or invoke
+`node /path/to/tlda/cli/tlda.mjs` directly). Reference examples live in
+[`config/examples/`](config/examples/) (`daemon-starter.yaml`,
+`daemon-fenced.yaml`, and `server-starter.yaml`).
 
-Install a TeX distribution that provides those three commands through your
-operating system's package manager. tlda builds papers with pdfLaTeX, so a
-paper that needs XeLaTeX or LuaLaTeX (one that loads `fontspec`, for example)
-will not build.
+### Start the server and daemon, then link a document
 
-### Start tlda and link the paper
-
-Start the server and one daemon on the host. Then, from the paper's Git working
-copy, link its document root.
+Start the local server (which serves the built web client and starts the local
+NATS broker automatically) and one daemon:
 
 ```bash
-tlda server start
-tlda daemon start
-cd /path/to/paper
-tlda project link my-paper paper.tex
+tlda server start          # serves client + API on http://localhost:5176
 ```
+
+In a second terminal (macOS or Linux), run the daemon in the foreground:
+
+```bash
+tlda daemon run
+```
+
+*(On Linux you can run it detached with `tlda daemon start`. On macOS,
+persistent background supervision uses launchd: run `tlda daemon install` and
+follow the printed `launchctl bootstrap` command.)*
+
+Then, from any Git repository containing a document, link it and open it in the
+browser:
+
+```bash
+cd /path/to/paper
+tlda project link my-paper README.md   # or paper.tex, paper.pdf, notes.qmd
+```
+
+Open **`http://localhost:5176/?project=my-paper`** (or `http://localhost:5176/`
+for the project index). For live frontend hot reload while modifying the UI,
+run `pnpm run dev` alongside `tlda server start` and open `http://localhost:5173`.
+
+## Host a project
+
+Hosting means running the document build, the tlda server, and a daemon on a
+machine your collaborators can reach. Follow
+[Run locally on localhost](#run-locally-on-localhost) to install and start tlda
+on the host, or use [Start here](docs/start-here.md) for a self-contained
+private instance on Fly.io behind Tailscale with Overleaf and Claude cloud
+agents.
 
 The linked working copy submits source changes to the server, and tlda rebuilds
 the paper. A browser edit advances the server revision; the local checkout sees

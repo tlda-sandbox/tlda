@@ -28,6 +28,7 @@
 
 import { exec as execCb, execFile } from 'child_process'
 import { promisify } from 'util'
+import { isMissingCommandError, missingToolchainError } from '../../shared/toolchain-errors.mjs'
 const _execRaw = promisify(execCb)
 const execFileAsync = promisify(execFile)
 const execAsync = (cmd, opts = {}) => _execRaw(cmd, { maxBuffer: 50 * 1024 * 1024, ...opts })
@@ -769,7 +770,7 @@ async function buildHistoricalDvi(ctx) {
 }
 
 /** Run dvisvgm for one page → ctx.outDir/<texBase>-page-N.svg. */
-async function buildSvgPage(ctx, pageNum, target) {
+export async function buildSvgPage(ctx, pageNum, target) {
   if (ctx.coldPageRender) {
     // Cold prefetch can ask for many pages at once. Keep one core free for
     // ordinary visible-page requests, which do not go through this cap.
@@ -787,11 +788,16 @@ async function buildSvgPageNow(ctx, pageNum, target) {
   try { reading = await pageReading(ctx, texBase, pageNum) }
   catch (error) { console.warn(`[ensure] page reading unavailable: ${error.message}`) }
 
-  await execAsync(
-    `dvisvgm --page=${pageNum} --font-format=woff2 --bbox=papersize --linkmark=none ` +
-    `--output="${tmpSvg}" "${dviFile}"`,
-    { cwd: ctx.outDir, timeout: 30000 },
-  )
+  try {
+    await execAsync(
+      `dvisvgm --page=${pageNum} --font-format=woff2 --bbox=papersize --linkmark=none ` +
+      `--output="${tmpSvg}" "${dviFile}"`,
+      { cwd: ctx.outDir, timeout: 30000 },
+    )
+  } catch (error) {
+    if (isMissingCommandError(error, 'dvisvgm')) throw missingToolchainError('dvisvgm', 'dvisvgm', error)
+    throw error
+  }
   if (!existsSync(tmpSvg)) throw new Error(`dvisvgm did not produce page-${pageNum} for ${ctx.name}/${texBase}`)
   try { stampReadingPage(tmpSvg, reading) }
   catch (error) { console.warn(`[ensure] page reading unavailable: ${error.message}`) }
@@ -923,9 +929,10 @@ export async function buildPdfExport(ctx, target) {
     }
     const commands = pdfExportCommands(texBase, buildDir)
     let execErr = null
+    let execTool = 'latexmk'
     try {
       await execAsync(commands.latexmk, compileOpts)
-    } catch (e) { execErr = e }
+    } catch (e) { execErr = e; execTool = 'latexmk' }
 
     // If the compiled target did not load hyperref (its regenerated .aux lacks
     // \hyper@newdestlabel), strip 5-tuple PRETEX hyperref \newlabel entries in
@@ -952,12 +959,12 @@ export async function buildPdfExport(ctx, target) {
         const beforePassMainAux = existsSync(mainAuxPath) ? readFileSync(mainAuxPath, 'latin1') : ''
         try {
           await execAsync(commands.pdflatex, compileOpts)
-        } catch (e) { execErr = e }
+        } catch (e) { execErr = e; execTool = 'pdflatex' }
         const afterPassMainAux = existsSync(mainAuxPath) ? readFileSync(mainAuxPath, 'latin1') : ''
         if (afterPassMainAux !== beforePassMainAux) {
           try {
             await execAsync(commands.pdflatex, compileOpts)
-          } catch (e) { execErr = e }
+          } catch (e) { execErr = e; execTool = 'pdflatex' }
         }
       }
     }
@@ -967,6 +974,7 @@ export async function buildPdfExport(ctx, target) {
     // absence.
     const pdfPath = join(buildDir, `${texBase}.pdf`)
     if (!existsSync(pdfPath)) {
+      if (isMissingCommandError(execErr, execTool)) throw missingToolchainError('latex', execTool, execErr)
       const logPath = join(buildDir, `${texBase}.log`)
       const detail = existsSync(logPath)
         ? readFileSync(logPath, 'utf8').split('\n').slice(-40).join('\n')

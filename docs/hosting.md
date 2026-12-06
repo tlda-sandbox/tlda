@@ -26,11 +26,20 @@ interface.
 
 ## Private hosting for friends
 
-1. Install tlda, Node, and the TeX build dependencies on the serving machine.
+For a single-machine localhost setup with native `pnpm`, see
+[Run locally on localhost](../README.md#run-locally-on-localhost). To serve
+collaborators on another machine:
+
+1. Install Node 22+, `pnpm`, `git-filter-repo`, `nats-server` 2.11+, tlda, and
+   the build tools for the document formats you plan to host (none for
+   Markdown/HTML, Poppler for PDF, TeX Live / MacTeX for LaTeX, Quarto for
+   `.qmd`).
 2. Define a named environment whose database and store axes point at that server.
 3. Start the server with `tlda server start`.
-4. Start exactly one `tlda daemon start --env <name>` for each environment
-   whose source trees or agent sessions the machine owns.
+4. Start exactly one daemon for each environment whose source trees or agent
+   sessions the machine owns (`tlda daemon start --env <name>` on Linux,
+   `tlda daemon run --env <name>` in the foreground on macOS, or
+   `tlda daemon install --env <name>` for a macOS launchd service).
 5. Link a history-backed document with `tlda project link`, then use
    `tlda project share <name>` to print the reachable viewer URL.
 
@@ -84,6 +93,8 @@ For a local agent operator, provide the name of the complete environment rather
 than separate database and store URLs. In their paper directory they run:
 
 ```bash
+# Linux (detached): tlda daemon start --env <host-config-name>
+# macOS (foreground): tlda daemon run --env <host-config-name>
 tlda daemon start --env <host-config-name>
 TLDA_ENV=<host-config-name> tlda config mcp-setup
 ```
