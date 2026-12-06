@@ -55,6 +55,83 @@ test('unread rail state machine transitions cleanly across folded, compact, enla
   assert.deepEqual(resetUnreadRailIfEmpty(enlargedFromCompact, 0), INITIAL_UNREAD_RAIL_STATE)
 })
 
+test('unread rail visibility mode (single/all/off) and cross-panel displayed-sender deduplication', async () => {
+  const {
+    clearChatDisplayedUnreadSenders,
+    getSharedDisplayedUnreadSenders,
+    getUnreadAgentRailRows,
+    isOnlyOwnedChat,
+    normalizeUnreadRailVisibilityMode,
+    setChatDisplayedUnreadSenders,
+    shouldShowUnreadRail,
+    subscribeDisplayedUnreadSenders,
+  } = await import('../src/shapes/fleet-unread-agent-rail.ts')
+
+  assert.equal(normalizeUnreadRailVisibilityMode(undefined), 'single')
+  assert.equal(normalizeUnreadRailVisibilityMode('bogus'), 'single')
+  assert.equal(normalizeUnreadRailVisibilityMode('single'), 'single')
+  assert.equal(normalizeUnreadRailVisibilityMode('all'), 'all')
+  assert.equal(normalizeUnreadRailVisibilityMode('off'), 'off')
+
+  const oneChat = [
+    { id: 'shape:chat-1', type: 'fleet-chat' },
+    { id: 'shape:inbox-1', type: 'fleet-inbox' },
+  ]
+  const twoChats = [
+    { id: 'shape:chat-1', type: 'fleet-chat' },
+    { id: 'shape:chat-2', type: 'fleet-chat' },
+    { id: 'shape:inbox-1', type: 'fleet-inbox' },
+  ]
+
+  assert.equal(isOnlyOwnedChat(oneChat, 'shape:chat-1'), true)
+  assert.equal(isOnlyOwnedChat(twoChats, 'shape:chat-1'), false)
+  assert.equal(isOnlyOwnedChat(oneChat, 'shape:other'), false)
+
+  // Default 'single': only on single-chat layouts
+  assert.equal(shouldShowUnreadRail({ mode: 'single', ownedFleetShapes: oneChat, chatShapeId: 'shape:chat-1' }), true)
+  assert.equal(shouldShowUnreadRail({ mode: 'single', ownedFleetShapes: twoChats, chatShapeId: 'shape:chat-1' }), false)
+  assert.equal(shouldShowUnreadRail({ mode: 'single', ownedFleetShapes: twoChats, chatShapeId: 'shape:chat-2' }), false)
+
+  // 'all': on every owned chat panel, never on non-owned shapes
+  assert.equal(shouldShowUnreadRail({ mode: 'all', ownedFleetShapes: twoChats, chatShapeId: 'shape:chat-1' }), true)
+  assert.equal(shouldShowUnreadRail({ mode: 'all', ownedFleetShapes: twoChats, chatShapeId: 'shape:chat-2' }), true)
+  assert.equal(shouldShowUnreadRail({ mode: 'all', ownedFleetShapes: twoChats, chatShapeId: 'shape:unowned' }), false)
+
+  // 'off': hidden everywhere
+  assert.equal(shouldShowUnreadRail({ mode: 'off', ownedFleetShapes: oneChat, chatShapeId: 'shape:chat-1' }), false)
+  assert.equal(shouldShowUnreadRail({ mode: 'off', ownedFleetShapes: twoChats, chatShapeId: 'shape:chat-1' }), false)
+
+  // Cross-panel displayed-sender deduplication: Chat 2 displaying alpha excludes alpha on Chat 1 too.
+  let notifications = 0
+  const unsub = subscribeDisplayedUnreadSenders(() => { notifications += 1 })
+  setChatDisplayedUnreadSenders('shape:chat-1', new Set())
+  setChatDisplayedUnreadSenders('shape:chat-2', new Set(['fleet:alpha']))
+  assert.equal(notifications, 1)
+  assert.deepEqual([...getSharedDisplayedUnreadSenders()], ['fleet:alpha'])
+
+  const agents = [
+    { id: 'fleet:alpha', friendly_name: 'alpha-agent', status: 'idle', _ts: 3000 },
+    { id: 'fleet:beta', friendly_name: 'beta-agent', status: 'idle', _ts: 2000 },
+    { id: 'fleet:delta', friendly_name: 'delta-agent', status: 'idle', _ts: 1000 },
+  ]
+  const unreadCounts = { 'fleet:alpha': 2, 'fleet:beta': 1, 'fleet:delta': 1 }
+  const chat1Rows = getUnreadAgentRailRows(agents, unreadCounts, getSharedDisplayedUnreadSenders())
+  const chat2Rows = getUnreadAgentRailRows(agents, unreadCounts, getSharedDisplayedUnreadSenders())
+  assert.deepEqual(chat1Rows.map(r => r.exactName), ['beta-agent', 'delta-agent'])
+  assert.deepEqual(chat2Rows.map(r => r.exactName), ['beta-agent', 'delta-agent'])
+
+  // Unmounting Chat 2 restores alpha to remaining panels' unread rail.
+  clearChatDisplayedUnreadSenders('shape:chat-2')
+  assert.equal(notifications, 2)
+  assert.deepEqual([...getSharedDisplayedUnreadSenders()], [])
+  assert.deepEqual(
+    getUnreadAgentRailRows(agents, unreadCounts, getSharedDisplayedUnreadSenders()).map(r => r.exactName),
+    ['alpha-agent', 'beta-agent', 'delta-agent'],
+  )
+  clearChatDisplayedUnreadSenders('shape:chat-1')
+  unsub()
+})
+
 test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-only names, holds order while interacting, and hides when empty', async () => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
@@ -224,25 +301,45 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-on
   dom.window.close()
 })
 
-test('FleetChatShape mounts unread rail in single + multi-chat (drag-only) and CSS uses soft feathered edges + 38px enlarged rows', () => {
+test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup, conditional sub, and toned-down chip CSS', () => {
   const chatSource = readFileSync(new URL('../src/shapes/FleetChatShape.tsx', import.meta.url), 'utf8')
+  const prefsSource = readFileSync(new URL('../src/preferences.ts', import.meta.url), 'utf8')
+  const prefsTabSource = readFileSync(new URL('../src/panels/PrefsTab.tsx', import.meta.url), 'utf8')
   const css = readFileSync(new URL('../src/shapes/fleet-chat.css', import.meta.url), 'utf8')
 
-  // Single + multi-chat: FleetChatShape no longer gates FleetUnreadAgentRail on isOnlyOwnedChat
-  assert.doesNotMatch(chatSource, /isOnlyOwnedChat\(/, 'unread rail must not be gated to single-chat layouts')
+  // Default lives in src/preferences.ts DEFAULTS ('single'), exposed in PrefsTab, read in FleetChatShape.
+  assert.match(prefsSource, /'fleet-unread-rail-mode':\s*'single'/)
+  assert.match(prefsTabSource, /setPref\('fleet-unread-rail-mode',\s*mode\)/)
+  assert.match(prefsTabSource, /'Single chat only'/)
+  assert.match(prefsTabSource, /'All chats'/)
+  assert.match(prefsTabSource, /'Off'/)
+
+  // FleetChatMounted evaluates shouldShowUnreadRail and conditionally subscribes.
+  assert.match(chatSource, /getPref\('fleet-unread-rail-mode'\)/)
+  assert.match(chatSource, /shouldShowUnreadRail\(/)
+  assert.match(chatSource, /useUnreadRailSubscription\(showUnreadRail\)/)
   assert.match(chatSource, /sharedUnreadRailSubs/, 'multi-chat panels share one ref-counted to-me rail subscription')
-  // Mount site passes no onSelectAgent (drag-only)
-  const mountBlock = chatSource.slice(chatSource.indexOf('<FleetUnreadAgentRail'), chatSource.indexOf('<AnchoredChatList'))
+  assert.match(chatSource, /setChatDisplayedUnreadSenders\(shape\.id,\s*displayedUnreadSenderIds\)/)
+
+  // Mount site gates on showUnreadRail and passes no onSelectAgent (drag-only)
+  const mountStart = chatSource.indexOf('{showUnreadRail && (')
+  assert.ok(mountStart > 0, 'mount site gates FleetUnreadAgentRail on showUnreadRail')
+  const mountBlock = chatSource.slice(mountStart, chatSource.indexOf('<AnchoredChatList', mountStart))
+  assert.match(mountBlock, /<FleetUnreadAgentRail/)
   assert.doesNotMatch(mountBlock, /onSelectAgent/, 'unread rail mount site must not pass a tap-to-filter handler')
+
   // displayedUnreadSenderIds checks recipients array + isUnreadForMe
   const displayedBlock = chatSource.slice(chatSource.indexOf('const displayedUnreadSenderIds'), chatSource.indexOf('const mountedChatLogRef'))
   assert.match(displayedBlock, /message\.recipients\.includes\(humanId\)/)
   assert.match(displayedBlock, /isUnreadForMe\(message,\s*humanId\)/)
 
-  // CSS contract: feathered ::before backdrop in folded/compact, touch-friendly 38px rows in enlarged
+  // CSS contract: toned-down folded chip (--ui-tone-rest, 5px dot), feathered ::before backdrop, 38px enlarged rows
   const root = postcss.parse(css)
   let foundFeatheredBefore = false
   let foundEnlargedRowHeight = false
+  let foundTonedDownChip = false
+  let foundChipBrightOnHoverFocus = false
+  let foundQuietDot = false
   root.walkRules((rule) => {
     if (
       rule.selector.includes('[data-rail-mode="folded"]::before')
@@ -261,7 +358,29 @@ test('FleetChatShape mounts unread rail in single + multi-chat (drag-only) and C
         if (decl.value === '38px') foundEnlargedRowHeight = true
       })
     }
+    if (rule.selector === '.fleet-chat-shape .fleet-unread-rail-chip') {
+      rule.walkDecls('opacity', (decl) => {
+        if (decl.value.includes('--ui-tone-rest')) foundTonedDownChip = true
+      })
+    }
+    if (rule.selector === '.fleet-chat-shape .fleet-unread-rail-chip:is(:hover, :focus-visible)') {
+      rule.walkDecls('opacity', (decl) => {
+        if (decl.value === '1') foundChipBrightOnHoverFocus = true
+      })
+    }
+    if (rule.selector === '.fleet-chat-shape .fleet-unread-rail-dot') {
+      let small = false
+      let toned = false
+      rule.walkDecls((decl) => {
+        if (decl.prop === 'width' && decl.value === '5px') small = true
+        if (decl.prop === 'opacity' && Number(decl.value) < 1) toned = true
+      })
+      if (small && toned) foundQuietDot = true
+    }
   })
   assert.equal(foundFeatheredBefore, true, 'folded and compact modes use feathered soft-edge blur mask on ::before')
   assert.equal(foundEnlargedRowHeight, true, 'enlarged mode gives agent names 38px touch-friendly height')
+  assert.equal(foundTonedDownChip, true, 'folded chip rests at --ui-tone-rest so it stays quiet and respects Quiet chrome')
+  assert.equal(foundChipBrightOnHoverFocus, true, 'folded chip brightens to 1 on hover or focus-visible')
+  assert.equal(foundQuietDot, true, 'folded chip dot is 5px and softened at rest')
 })

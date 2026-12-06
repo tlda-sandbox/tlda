@@ -126,7 +126,7 @@ import {
   sendZoneNames,
   type FleetFilterDropRole,
 } from './fleet-filter-drop-preview'
-import { agentDisplayLabel, agentExactName, consumePendingVoiceClaim, createFleetShape, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
+import { agentDisplayLabel, agentExactName, consumePendingVoiceClaim, createFleetShape, isFleetShapeForOwnerKey, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
 import { usePillDrag, type FleetPillDropData } from './FleetAgentsShape'
 import { useHeldOrder } from './held-order'
 
@@ -198,13 +198,19 @@ import {
   sortFleetAgentDirectoryRowsByRecency,
 } from './FleetAgentDirectoryRow'
 import {
+  clearChatDisplayedUnreadSenders,
   enlargeUnreadRail,
   expandUnreadRailToCompact,
   finishUnreadRailDrag,
   foldUnreadRail,
+  getSharedDisplayedUnreadSenders,
   getUnreadAgentRailRows,
   INITIAL_UNREAD_RAIL_STATE,
+  normalizeUnreadRailVisibilityMode,
   resetUnreadRailIfEmpty,
+  setChatDisplayedUnreadSenders,
+  shouldShowUnreadRail,
+  subscribeDisplayedUnreadSenders,
   type UnreadRailState,
 } from './fleet-unread-agent-rail'
 import { isUnreadForMe } from '../fleet/inbox-threads'
@@ -5240,7 +5246,7 @@ function showYankToast(toasts: Pick<ReturnType<typeof useToasts>, 'addToast' | '
 
 type FleetChatMountedProps = { shape: any; maximize?: PanelMaximizeControl }
 
-function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
+function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedProps & { showUnreadRail: boolean }) {
   const toasts = useToasts()
   const { addToast } = toasts
   // The chat log's listeners are registered once; they read the current one.
@@ -5738,20 +5744,24 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
     })
   }, [chatLogEl, editor])
 
-  // Unread-per-sender for the rail, read from the shared to-me buffer so both
-  // single-chat and multi-chat layouts stay current with one server subscription.
+  // Unread-per-sender for the rail, read from the shared to-me buffer only when
+  // the rail is active on this panel so single-chat desktop and off modes skip it.
   const railMe = railIdentity.name || railIdentity.id || ''
-  const railEvents = useFleetEvents(unreadRailFilter(railMe), undefined, unreadRailBufferKey(railMe))
+  const railEvents = useFleetEvents(
+    showUnreadRail ? unreadRailFilter(railMe) : null,
+    undefined,
+    showUnreadRail ? unreadRailBufferKey(railMe) : null,
+  )
   const unreadRailCounts = useMemo(() => {
     const humanId = getHumanId()
     const counts: Record<string, number> = {}
-    if (!humanId) return counts
+    if (!showUnreadRail || !humanId) return counts
     for (const event of railEvents) {
       if (event.type !== 'chat' || !isUnreadForMe(event, humanId) || !event.from) continue
       counts[event.from] = (counts[event.from] || 0) + 1
     }
     return counts
-  }, [railEvents])
+  }, [showUnreadRail, railEvents])
 
   const displayedUnreadSenderIds = useMemo(() => {
     const humanId = getHumanId()
@@ -5765,6 +5775,35 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
     }
     return ids
   }, [chatMessages])
+
+  useEffect(() => {
+    setChatDisplayedUnreadSenders(shape.id, displayedUnreadSenderIds)
+  }, [shape.id, displayedUnreadSenderIds])
+
+  useEffect(() => () => {
+    clearChatDisplayedUnreadSenders(shape.id)
+  }, [shape.id])
+
+  const sharedDisplayedUnreadSenderIds = useSyncExternalStore(
+    subscribeDisplayedUnreadSenders,
+    getSharedDisplayedUnreadSenders,
+  )
+
+  const effectiveDisplayedUnreadSenderIds = useMemo(() => {
+    if (displayedUnreadSenderIds.size === 0) return sharedDisplayedUnreadSenderIds
+    if (sharedDisplayedUnreadSenderIds.size === 0) return displayedUnreadSenderIds
+    let allPresent = true
+    for (const id of displayedUnreadSenderIds) {
+      if (!sharedDisplayedUnreadSenderIds.has(id)) {
+        allPresent = false
+        break
+      }
+    }
+    if (allPresent) return sharedDisplayedUnreadSenderIds
+    const merged = new Set<string>(sharedDisplayedUnreadSenderIds)
+    for (const id of displayedUnreadSenderIds) merged.add(id)
+    return merged
+  }, [displayedUnreadSenderIds, sharedDisplayedUnreadSenderIds])
 
   // The scroller is durable for the shape lifetime. A second non-null identity
   // is therefore an invariant violation rather than a routine render event.
@@ -9962,12 +10001,14 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
           )}
 
           <>
-              <FleetUnreadAgentRail
-                unreadCounts={unreadRailCounts}
-                displayedUnreadSenderIds={displayedUnreadSenderIds}
-                startDrag={startUnreadRailDrag}
-                grabbing={unreadRailGrabbing}
-              />
+              {showUnreadRail && (
+                <FleetUnreadAgentRail
+                  unreadCounts={unreadRailCounts}
+                  displayedUnreadSenderIds={effectiveDisplayedUnreadSenderIds}
+                  startDrag={startUnreadRailDrag}
+                  grabbing={unreadRailGrabbing}
+                />
+              )}
               <AnchoredChatList
                 ref={anchoredListRef}
                 items={allItems}
@@ -10533,10 +10574,11 @@ function unreadRailFilter(me: string): [string, string][][] | null {
 
 const sharedUnreadRailSubs = new Map<string, { refs: number; dispose: () => void }>()
 
-function useUnreadRailSubscription() {
+function useUnreadRailSubscription(enabled: boolean) {
   const identity = useFleetIdentity()
   const me = identity.name || identity.id || ''
   useEffect(() => {
+    if (!enabled) return
     const dnf = unreadRailFilter(me)
     if (!dnf) return
     const bufferKey = unreadRailBufferKey(me)
@@ -10561,7 +10603,7 @@ function useUnreadRailSubscription() {
         current.dispose()
       }
     }
-  }, [me])
+  }, [me, enabled])
 }
 
 /**
@@ -10571,13 +10613,29 @@ function useUnreadRailSubscription() {
  * can render this directly. See src/fleet/index-editor.ts.
  */
 export function FleetChatMounted({ shape, maximize }: FleetChatMountedProps) {
+  const editor = useEditor()
+  const identity = useFleetIdentity()
+  const unreadRailMode = useSyncExternalStore(
+    subscribePref,
+    () => normalizeUnreadRailVisibilityMode(getPref('fleet-unread-rail-mode')),
+  )
+  const showUnreadRail = useValue('show-unread-agent-rail', () => {
+    const userId = getHumanId()
+    const deviceId = getDeviceId()
+    if (!userId || !deviceId) return false
+    const ownedFleetShapes = editor.getCurrentPageShapes().filter((candidate: any) =>
+      isFleetShapeForOwnerKey(candidate, userId, deviceId),
+    )
+    return shouldShowUnreadRail({ mode: unreadRailMode, ownedFleetShapes, chatShapeId: shape.id })
+  }, [editor, shape.id, unreadRailMode, identity.id])
+
   useChatFilterSubscription(shape)
-  useUnreadRailSubscription()
+  useUnreadRailSubscription(showUnreadRail)
   // Chat panels must not mount/unmount while the user pans horizontally. The
   // visible symptom is a flash even when the chat is idle, and the remount also
   // rebuilds the message/rendering hooks. Keep the chat mounted; the inner
   // render cache and live-store views handle event-side cost.
-  return <FleetChatInner shape={shape} maximize={maximize} />
+  return <FleetChatInner shape={shape} maximize={maximize} showUnreadRail={showUnreadRail} />
 }
 
 export const FleetChatComponent = memo(function FleetChatComponent({ shape }: { shape: any }) {

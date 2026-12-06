@@ -38,10 +38,12 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
   const actor = { id: 'fleet:control', name: 'control', friendly_name: 'control', human: true, status: 'idle', labels: [] }
   const alpha = { id: 'fleet:alpha', name: 'alpha-agent', friendly_name: 'alpha-agent', status: 'idle', _ts: now - 1000, last_active: new Date(now - 1000).toISOString(), labels: [] }
   const beta = { id: 'fleet:beta', name: 'beta-agent', friendly_name: 'beta-agent', status: 'idle', _ts: now - 5000, last_active: new Date(now - 5000).toISOString(), labels: [] }
+  const delta = { id: 'fleet:delta', name: 'delta-agent', friendly_name: 'delta-agent', status: 'idle', _ts: now - 7000, last_active: new Date(now - 7000).toISOString(), labels: [] }
   const gamma = { id: 'fleet:gamma', name: 'gamma-agent', friendly_name: 'gamma-agent', status: 'idle', _ts: now - 9000, last_active: new Date(now - 9000).toISOString(), labels: [] }
-  const agents = [actor, alpha, beta, gamma]
+  const agents = [actor, alpha, beta, delta, gamma]
 
   let markedAllRead = false
+  const storedPrefs = {}
   const makeEvents = () => [
     {
       id: 101,
@@ -70,6 +72,22 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
       toNamesNow: ['control'],
       text: 'Beta unread ping: build finished cleanly on QTM.',
       timestamp: new Date(now - 120_000).toISOString(),
+      read: markedAllRead,
+      readers: markedAllRead ? ['fleet:control'] : [],
+      readBy: markedAllRead ? 1 : 0,
+      recipientCount: 1,
+    },
+    {
+      id: 106,
+      type: 'chat',
+      from_id: 'fleet:delta',
+      fromName: 'delta-agent',
+      fromNameNow: 'delta-agent',
+      recipients: ['fleet:control'],
+      toNames: ['control'],
+      toNamesNow: ['control'],
+      text: 'Delta unread ping: second background unread sender for cross-panel dedup check.',
+      timestamp: new Date(now - 150_000).toISOString(),
       read: markedAllRead,
       readers: markedAllRead ? ['fleet:control'] : [],
       readBy: markedAllRead ? 1 : 0,
@@ -164,12 +182,17 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
         if (msg.type === 'tasks-page') return reply({ tasks: [] })
         if (msg.type === 'items') return reply({ items: [] })
         if (msg.type === 'unread-count') {
-          return reply({ agent: msg.agent, count: markedAllRead ? 0 : 2, window_days: msg.window_days ?? 14 })
+          return reply({ agent: msg.agent, count: markedAllRead ? 0 : 3, window_days: msg.window_days ?? 14 })
+        }
+        if (msg.type === 'prefs-get-all') return reply({ ...storedPrefs })
+        if (msg.type === 'prefs-set') {
+          storedPrefs[msg.key] = msg.value
+          return reply({ ok: true })
         }
         if (msg.type === 'mark-all-read') {
           markedAllRead = true
-          ws.send(JSON.stringify({ event: 'read-receipt', data: { agent: msg.agent, all: true, count: 2 } }))
-          return reply({ ok: true, count: 2 })
+          ws.send(JSON.stringify({ event: 'read-receipt', data: { agent: msg.agent, all: true, count: 3 } }))
+          return reply({ ok: true, count: 3 })
         }
         reply({})
       })
@@ -282,21 +305,77 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
 
   const rail1 = chat1.locator('.fleet-unread-agent-rail')
   const rail2 = chat2.locator('.fleet-unread-agent-rail')
+
+  // Helper to toggle the real PrefsTab "Unread sender rail" setting via the UI.
+  const setUnreadRailPrefViaUi = async (buttonLabel) => {
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('toc-toggle', { detail: { open: true } }))
+    })
+    const prefsTabBtn = page.locator('.doc-panel-tab', { hasText: 'Prefs' }).first()
+    await prefsTabBtn.waitFor()
+    await prefsTabBtn.click()
+    const chatSection = page.locator('#prefs-section-chat-activity')
+    const sectionHeader = page.locator('button[aria-controls="prefs-section-chat-activity"]').first()
+    await sectionHeader.waitFor()
+    if ((await sectionHeader.getAttribute('aria-expanded')) !== 'true') {
+      await sectionHeader.click()
+    }
+    const group = chatSection.locator('[role="group"][aria-label="Unread sender rail"]')
+    await group.waitFor()
+    await group.getByRole('button', { name: buttonLabel, exact: true }).click()
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('toc-toggle', { detail: { open: false } }))
+    })
+    await page.waitForTimeout(120)
+  }
+
+  // 1a. Default pref ('single' = "Single chat only"): on 2-chat desktop, rail is hidden on BOTH chats
+  //     and NO unread-rail subscription is opened.
+  await page.waitForTimeout(300)
+  assert.equal(await rail1.count(), 0, 'default Single chat only hides rail on chat-1 in 2-chat layout')
+  assert.equal(await rail2.count(), 0, 'default Single chat only hides rail on chat-2 in 2-chat layout')
+  const subsInTwoChatDefault = requests.filter((r) => r.type === 'subscribe-filter' && r.window === 60 && JSON.stringify(r.filter) === JSON.stringify([[['to', 'control']]]))
+  assert.equal(subsInTwoChatDefault.length, 0, 'default Single chat only skips unread-rail subscription on 2-chat layout')
+
+  // 1b. Removing chat-2 leaves a 1-chat layout: rail automatically appears on chat-1 (folded, toned down).
+  await page.evaluate((id) => { window.__tldraw_editor__.deleteShapes([id]) }, panelIds.chat2Id)
+  await rail1.waitFor()
+  assert.equal(await rail1.getAttribute('data-rail-mode'), 'folded', 'single-chat rail starts folded')
+  assert.equal(await rail1.locator('.fleet-unread-rail-count').textContent(), '3', 'single-chat shows all 3 unread senders (alpha, beta, delta)')
+  const chipRestOpacity = await rail1.locator('.fleet-unread-rail-chip').evaluate((el) => Number(getComputedStyle(el).opacity))
+  assert.ok(chipRestOpacity <= 0.56, `folded chip rests at --ui-tone-rest (~0.55), got ${chipRestOpacity}`)
+
+  // 1c. Recreate chat-2 (open to alpha-agent) -> in 'single' mode rail hides again.
+  await page.evaluate(({ id, chat1Id }) => {
+    const editor = window.__tldraw_editor__
+    const c1 = editor.getShape(chat1Id)
+    editor.createShape({
+      id,
+      type: 'fleet-chat',
+      x: c1.x + 396,
+      y: c1.y,
+      props: { w: 380, h: 360, deviceId: 'device-control', userId: 'fleet:control', filter: [[['to', 'alpha-agent']], [['from', 'alpha-agent']]] },
+    })
+  }, { id: panelIds.chat2Id, chat1Id: panelIds.chat1Id })
+  await chat2.waitFor()
+  await page.waitForFunction(() => document.querySelectorAll('.fleet-unread-agent-rail').length === 0, null, { timeout: 5000 })
+
+  // 1d. Switch Prefs -> "All chats": rail appears on BOTH chats with IDENTICAL cross-panel deduplicated count!
+  await setUnreadRailPrefViaUi('All chats')
   await rail1.waitFor()
   await rail2.waitFor()
-
-  // 1. Multi-chat visibility & per-panel exclusion + folded default.
-  assert.equal(await rail1.getAttribute('data-rail-mode'), 'folded', 'chat-1 starts folded in multi-chat')
-  assert.equal(await rail2.getAttribute('data-rail-mode'), 'folded', 'chat-2 starts folded in multi-chat')
-  assert.equal(await rail1.locator('.fleet-unread-rail-count').textContent(), '2', 'chat-1 shows 2 unread senders (alpha + beta)')
-  assert.equal(await rail2.locator('.fleet-unread-rail-count').textContent(), '1', 'chat-2 excludes displayed alpha, shows 1 unread sender (beta)')
-
-  // Verify ONE shared rail subscription (window === 60, to:control) across both chats!
-  const railSubs = requests.filter((r) => r.type === 'subscribe-filter' && r.window === 60 && JSON.stringify(r.filter) === JSON.stringify([[['to', 'control']]]))
-  assert.equal(railSubs.length, 1, `expected 1 shared unread-rail subscription across 2 chats, got ${railSubs.length}`)
+  assert.equal(await rail1.getAttribute('data-rail-mode'), 'folded', 'chat-1 starts folded in All chats mode')
+  assert.equal(await rail2.getAttribute('data-rail-mode'), 'folded', 'chat-2 starts folded in All chats mode')
+  // Wait for chat-2 to load alpha's unread message and broadcast it to the shared cross-panel registry.
+  await page.waitForFunction(() => {
+    const counts = [...document.querySelectorAll('.fleet-unread-rail-count')].map((el) => el.textContent)
+    return counts.length === 2 && counts[0] === '2' && counts[1] === '2'
+  }, null, { timeout: 5000 })
+  assert.equal(await rail1.locator('.fleet-unread-rail-count').textContent(), '2', 'chat-1 excludes alpha displayed in chat-2 -> shows 2 (beta + delta)')
+  assert.equal(await rail2.locator('.fleet-unread-rail-count').textContent(), '2', 'chat-2 excludes displayed alpha -> agrees with chat-1 on 2 (beta + delta)')
 
   // Verify 14-day unread-count window was requested by installUnreadAppBadge.
-  await page.waitForFunction(() => window.__badgeLog.some((e) => e.op === 'set' && e.n === 2), null, { timeout: 5000 })
+  await page.waitForFunction(() => window.__badgeLog.some((e) => e.op === 'set' && e.n === 3), null, { timeout: 5000 })
   const unreadCountReq = requests.find((r) => r.type === 'unread-count')
   assert.ok(unreadCountReq, 'unread-count WS request fired')
   assert.equal(unreadCountReq.window_days, 14, 'badge requests 14-day window')
@@ -327,9 +406,9 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
   assert.equal(scrollerCompact.top, scrollerBefore.top, '0px scroller top shift on folded -> compact')
   assert.equal(scrollerCompact.scrollTop, scrollerBefore.scrollTop, '0px scrollTop shift on folded -> compact')
 
-  // Tap-transparent / drag-only check: clicking alpha-agent in compact does NOT change chat-1's filter.
+  // Tap-transparent / drag-only check: clicking beta-agent in compact does NOT change chat-1's filter.
   const filterBeforeTap = await page.evaluate((id) => JSON.stringify(window.__tldraw_editor__.getShape(id).props.filter), panelIds.chat1Id)
-  await rail1.locator('[data-agent-name="alpha-agent"]').click()
+  await rail1.locator('[data-agent-name="beta-agent"]').click()
   await page.waitForTimeout(100)
   const filterAfterTap = await page.evaluate((id) => JSON.stringify(window.__tldraw_editor__.getShape(id).props.filter), panelIds.chat1Id)
   assert.equal(filterAfterTap, filterBeforeTap, 'tapping agent name in compact mode must NOT change filter (drag-only)')
@@ -339,7 +418,7 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
   // 3. Click Enlarge -> Enlarged (38px touch rows), assert 0px scroller shift.
   await rail1.locator('[data-rail-action="enlarge"]').click()
   assert.equal(await rail1.getAttribute('data-rail-mode'), 'enlarged')
-  const enlargedRowH = await rail1.locator('[data-agent-name="alpha-agent"]').evaluate((el) => el.getBoundingClientRect().height)
+  const enlargedRowH = await rail1.locator('[data-agent-name="beta-agent"]').evaluate((el) => el.getBoundingClientRect().height)
   assert.ok(enlargedRowH >= 38, `enlarged row height should be >= 38px for touch dragging, got ${enlargedRowH}`)
   const scrollerEnlarged = await chat1.locator('.fleet-chat-log').evaluate((el) => {
     const r = el.getBoundingClientRect()
@@ -349,22 +428,8 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
 
   if (shotDir) await page.screenshot({ path: `${shotDir}/rail-dark-enlarged.png` })
 
-  // Light theme visual capture (compact on chat-2, enlarged on chat-1).
-  await page.evaluate(() => {
-    document.documentElement.setAttribute('data-theme', 'light')
-    for (const cls of [...document.body.classList]) {
-      if (cls.endsWith('-dark-mode')) {
-        document.body.classList.remove(cls)
-        document.body.classList.add(cls.replace(/-dark-mode$/, '-light-mode'))
-      }
-    }
-  })
-  await rail2.locator('[data-rail-action="expand"]').click()
-  await page.waitForTimeout(100)
-  if (shotDir) await page.screenshot({ path: `${shotDir}/rail-light-compact-and-enlarged.png` })
-
   // 4. Real drag-and-drop from Enlarged automatically steps back to Compact resting state.
-  const nameBox = await rail1.locator('[data-agent-name="alpha-agent"]').boundingBox()
+  const nameBox = await rail1.locator('[data-agent-name="beta-agent"]').boundingBox()
   assert.ok(nameBox)
   await page.mouse.move(nameBox.x + nameBox.width / 2, nameBox.y + nameBox.height / 2)
   await page.mouse.down()
@@ -373,16 +438,24 @@ test('Chromium E2E: 3-state feathered rail (single+multi, drag-only, 0px stillne
   await page.waitForTimeout(150)
   assert.equal(await rail1.getAttribute('data-rail-mode'), 'compact', 'completing drag from enlarged steps back to compact resting state')
 
-  // 5. Inbox `Mark all read` clears Inbox unread total, hides both unread rails, and drops app badge to 0.
+  // 5. Switch Prefs -> "Off": rail hides on BOTH chats; switching back to "All chats" restores them.
+  await setUnreadRailPrefViaUi('Off')
+  await page.waitForFunction(() => document.querySelectorAll('.fleet-unread-agent-rail').length === 0, null, { timeout: 5000 })
+  await setUnreadRailPrefViaUi('All chats')
+  await rail1.waitFor()
+  await rail2.waitFor()
+
+  // 6. Inbox `Mark all read` clears Inbox unread total, hides both unread rails, and drops app badge to 0.
   const markAllBtn = inbox1.locator('.fleet-inbox-mark-all-read')
   await markAllBtn.waitFor()
-  assert.equal(await inbox1.locator('.fleet-inbox-unread-total').textContent(), '2')
+  assert.equal(await inbox1.locator('.fleet-inbox-unread-total').textContent(), '3')
   await markAllBtn.click()
 
   await page.waitForFunction(() => document.querySelectorAll('.fleet-unread-agent-rail').length === 0, null, { timeout: 5000 })
   assert.equal(await inbox1.locator('.fleet-inbox-unread-total').count(), 0, 'Inbox unread badge clears to 0')
   assert.equal(await inbox1.locator('.fleet-inbox-mark-all-read').count(), 0, 'Mark all read button hides once all read')
   assert.ok(requests.some((r) => r.type === 'mark-all-read' && r.agent === 'fleet:control'), 'mark-all-read WS RPC sent')
+  assert.ok(requests.some((r) => r.type === 'prefs-set' && r.key === 'fleet-unread-rail-mode' && r.value === 'off'), 'prefs-set sent for fleet-unread-rail-mode')
   await page.waitForFunction(() => window.__badgeLog.some((e) => e.op === 'clear' || (e.op === 'set' && e.n === 0)), null, { timeout: 5000 })
   assert.ok(fleetWs, 'fleet WS was active')
 })
