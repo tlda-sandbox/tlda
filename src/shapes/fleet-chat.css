@@ -1416,6 +1416,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   pointer-events: auto;
 }
 .fleet-chat-shape .code-block-wrap.fold-collapsible:not(:has(> .code-collapsed)) > .fold-collapse-shell,
+.fleet-chat-shape .activity-prose-fold:not(.collapsed) > .fold-collapse-shell,
 .fleet-chat-shape .activity-reasoning-block.fold-collapsible:not(.activity-reasoning-folded) > .fold-collapse-shell,
 .fleet-chat-shape .tool-line.fold-collapsible.tool-line-expanded > .fold-collapse-shell,
 .fleet-chat-shape .build-result-card.fold-collapsible.build-result-expanded > .fold-collapse-shell {
@@ -2183,6 +2184,17 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   -webkit-user-select: none !important;
 }
 .fleet-chat-shape .semantic-operation-collapse:hover { opacity: var(--ui-tone-full); }
+.fleet-chat-shape .activity-fold-keep-open {
+  background: var(--glass-2);
+  color: var(--accent, #7a9ec8);
+  border: 0;
+  border-radius: 3px;
+  margin-left: 6px;
+  padding: 1px 4px;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
 /* The collapse control exists only while there's something open to collapse --
    that is the only state where it does anything. Skip: "your collapse button
    should be invisible when the card is collapsed."
@@ -2258,8 +2270,9 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   align-items: center;
   gap: 2px;
 }
-.fleet-chat-shape .chat-activity-inline-wrap > .chat-activity-card:not(.collapsed) {
+.fleet-chat-shape .chat-activity-inline-wrap > .chat-activity-card {
   width: 100%;
+  min-width: 0;
 }
 .fleet-chat-shape .chat-activity-card {
   position: relative;
@@ -2291,6 +2304,13 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   align-items: center;
   gap: 6px;
   padding: 3px 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
 }
 .fleet-chat-shape .chat-activity-card .activity-agent { font-weight: 500; }
@@ -2318,6 +2338,10 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   margin-left: 8px;
 }
 .fleet-chat-shape .chat-activity-card .activity-badge .activity-agent { font-weight: 500; }
+.fleet-chat-shape .chat-activity-card .activity-badge:has(> .activity-fold-keep-open) {
+  position: relative;
+  z-index: 1;
+}
 .fleet-chat-shape .chat-activity-card .activity-count {
   font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
   color: var(--text-dim, #666);
@@ -2357,8 +2381,21 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   padding: 1px 0;
 }
 .fleet-chat-shape .chat-activity-card:not(.collapsed) .activity-header { display: none; }
-.fleet-chat-shape .activity-more { color: var(--text-dim, #666); font-size: calc(var(--fleet-base-font, 11px) * 0.909091); font-weight: 300; }
-.fleet-chat-shape .activity-last-tool { color: var(--blue, #6c8aff); margin-left: 2px; font-weight: 400; }
+.fleet-chat-shape .activity-latest-prose {
+  color: var(--text, #8888a0);
+  opacity: var(--ui-tone-active);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fleet-chat-shape .activity-prose-fold.collapsed > .activity-detail > .activity-badge,
+.fleet-chat-shape .activity-prose-fold.collapsed > .activity-detail > .activity-detail-inner > :is(.activity-text-block, .activity-reasoning-block),
+.fleet-chat-shape .activity-prose-fold.collapsed > .activity-detail:not(:has(> .activity-detail-inner > :not(.activity-text-block, .activity-reasoning-block))) {
+  display: none;
+}
+.fleet-chat-shape .activity-prose-fold:not(.collapsed) > .activity-detail > .activity-detail-inner > :is(.activity-text-block, .activity-reasoning-block) {
+  margin-left: var(--chat-collapse-gutter);
+}
 .fleet-chat-shape .activity-status-badge {
   font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
   padding: 1px 6px;

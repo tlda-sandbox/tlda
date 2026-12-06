@@ -40,6 +40,21 @@ const rows = [
 ]
 const filter = [[['from', 'cookie-awsh']], [['to', 'cookie-awsh']]]
 
+test('live prose is timed only on its first arrival and history carries no new countdown', () => {
+  const bufferKey = 'chat:test-activity-arrival'
+  const read = () => getFilteredFleetEvents(filter, { matchesFilter: () => true, bufferKey })
+  const activity = (_dbId, fields) => ({ _dbId, type: 'activity', from: 'fleet:cookie-awsh', ...fields })
+  read()
+  applyFilterEvents(bufferKey, [activity(301, { _isText: true })])
+  applyFilterEvents(bufferKey, [activity(302, { _toolName: '_reasoning' }), activity(303, { _toolName: 'Read' })], { liveActivityReceivedAt: 4000 })
+  applyFilterEvents(bufferKey, [activity(301, { _isText: true })], { liveActivityReceivedAt: 5000 })
+  applyFilterEvents(bufferKey, [activity(302, { _toolName: '_reasoning' })])
+  const byId = new Map(read().map(row => [row._dbId, row]))
+  assert.equal(byId.get(301)._liveActivityReceivedAt, undefined, 'a replay of history is still history')
+  assert.equal(byId.get(302)._liveActivityReceivedAt, 4000, 'a history refresh preserves the original arrival')
+  assert.equal(byId.get(303)._liveActivityReceivedAt, undefined, 'tools do not start or extend a countdown')
+})
+
 test('eviction-replace keeps server-fed rows the client predicate stops matching', () => {
   const bufferKey = 'chat:test-evict-keeps'
   getFilteredFleetEvents(filter, { matchesFilter: () => true, bufferKey })

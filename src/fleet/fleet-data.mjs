@@ -1730,7 +1730,10 @@ export function receiveFilterEvents(bufferKey, rows, { browserReceivedAtMs = nul
       }
     }
   }
-  const added = applyFilterEvents(bufferKey, events, { updateOnly: reason === 'update' })
+  const added = applyFilterEvents(bufferKey, events, {
+    updateOnly: reason === 'update',
+    liveActivityReceivedAt: reason === 'live' ? browserReceivedAtMs : null,
+  })
   if (added) notify('messages', null)
   return added
 }

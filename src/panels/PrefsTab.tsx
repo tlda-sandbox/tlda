@@ -265,6 +265,7 @@ function readAll() {
     foldMd: getPref('fold-md-lines'),
     foldDiff: getPref('fold-diff-lines'),
     foldReasoning: getPref('fold-reasoning-lines'),
+    activityAutoFoldSeconds: getPref('activity-auto-fold-seconds'),
     threadFront: getPref('thread-front-messages'),
     threadTail: getPref('thread-tail-messages'),
     semanticOperationPageSize: getPref('semantic-operation-page-size'),
@@ -848,6 +849,13 @@ export function PrefsTab({
               <span className="prefs-num-unit">{val === 0 ? 'full' : 'lines'}</span>
             </div>
           ))}
+          <label className="prefs-num-row">
+            <span className="prefs-num-label">Auto-fold live activity</span>
+            <input type="number" min={0} step={1} value={prefs.activityAutoFoldSeconds}
+              title="Seconds after the latest prose or thinking. Use 0 to turn off."
+              onChange={e => setPref('activity-auto-fold-seconds', Math.max(0, Math.floor(e.target.valueAsNumber || 0)))} className="prefs-num" />
+            <span className="prefs-num-unit">{prefs.activityAutoFoldSeconds === 0 ? 'off' : 'seconds'}</span>
+          </label>
           <div className="prefs-num-row">
             <span className="prefs-num-label">Thread/search cards</span>
             <input type="number" min={5} step={5} value={prefs.semanticOperationPageSize} onChange={e => setPref('semantic-operation-page-size', Number(e.target.value))} className="prefs-num" />

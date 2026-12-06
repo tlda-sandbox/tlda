@@ -258,7 +258,7 @@ function reconcileEventBuffer(buffer: EventBuffer): void {
 export function applyFilterEvents(
   bufferKey: string,
   events: readonly Record<string, unknown>[],
-  { updateOnly = false }: { updateOnly?: boolean } = {},
+  { updateOnly = false, liveActivityReceivedAt = null }: { updateOnly?: boolean; liveActivityReceivedAt?: number | null } = {},
 ): number {
   const buffer = eventBuffers.get(bufferKey)
   if (!buffer || !buffer.serverFed) return 0
@@ -284,6 +284,10 @@ export function applyFilterEvents(
       // investigation on 2026-08-12.
       if (updateOnly && !present) continue
       if (!present) added++
+      if (event._isText || event._toolName === '_reasoning') {
+        const received = current ? current._liveActivityReceivedAt : liveActivityReceivedAt
+        if (received != null) event._liveActivityReceivedAt = received
+      }
       store.upsert(event)
     }
   })

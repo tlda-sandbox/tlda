@@ -2632,6 +2632,50 @@ function LcCollapseButton({ host, onCollapse }: {
     onClick={event => { if (event.detail === 0) onCollapse(event) }}>Collapse</button>
 }
 
+function ActivityFoldControls({ host, deadline, onCollapse, onExpire, onKeepOpen }: {
+  host: HTMLElement
+  deadline: number
+  onCollapse: (event: React.SyntheticEvent) => void
+  onExpire: () => void
+  onKeepOpen: () => void
+}) {
+  const badge = host.querySelector(':scope > .activity-detail > .activity-badge')
+  const stop = useRef<() => void>(() => {})
+  const [seconds, setSeconds] = useState(0)
+  useLayoutEffect(() => {
+    let timer: ReturnType<typeof setTimeout>
+    stop.current = () => clearTimeout(timer)
+    const tick = () => {
+      const left = deadline - Date.now()
+      if (left <= 0) {
+        setSeconds(0)
+        onExpire()
+      } else {
+        setSeconds(Math.ceil(left / 1000))
+        timer = setTimeout(tick, left % 1000 || 1000)
+      }
+    }
+    tick()
+    return stop.current
+  }, [deadline, onExpire])
+  const finish = (action: () => void) => {
+    stop.current()
+    setSeconds(0)
+    action()
+  }
+  const keepOpen = (event: React.SyntheticEvent) => {
+    stopEventPropagation(event)
+    finish(onKeepOpen)
+    if (event.type === 'click') host.querySelector<HTMLElement>(':scope > .fold-collapse-shell > button')?.focus({ preventScroll: true })
+  }
+  return <>
+    <LcCollapseButton host={host} onCollapse={(event: React.SyntheticEvent) => finish(() => onCollapse(event))} />
+    {seconds > 0 && badge && createPortal(<button type="button" className="activity-fold-keep-open"
+      aria-label="Cancel automatic collapse" title="Keep this activity open"
+      onPointerUp={keepOpen} onClick={event => { if (event.detail === 0) keepOpen(event) }}>Cancel · {seconds}s</button>, badge)}
+  </>
+}
+
 function setReasoningExpanded(fold: HTMLElement, open: boolean) {
   fold.classList.toggle('activity-reasoning-folded', !open)
   const short = fold.querySelector<HTMLElement>(':scope > .reasoning-short')
@@ -2640,6 +2684,11 @@ function setReasoningExpanded(fold: HTMLElement, open: boolean) {
   if (short) short.style.display = open ? 'none' : ''
   if (full) full.style.display = open ? '' : 'none'
   if (expand) expand.style.display = open ? 'none' : ''
+}
+
+function setActivityProseExpanded(fold: HTMLElement, open: boolean) {
+  fold.classList.toggle('collapsed', !open)
+  fold.querySelector(':scope > .activity-header')?.setAttribute('aria-expanded', String(open))
 }
 
 // Closes one fold the way its own expand control left it open. Each fold kept
@@ -2653,6 +2702,8 @@ function closeFold(fold: HTMLElement, kind: string) {
     if (!body && toggle) toggle.click()
   } else if (kind === 'reasoning') {
     setReasoningExpanded(fold, false)
+  } else if (kind === 'activity-prose') {
+    setActivityProseExpanded(fold, false)
   } else if (kind === 'tool-line') {
     if (!fold.classList.contains('tool-line-expanded')) return
     fold.classList.remove('tool-line-expanded')
@@ -2670,7 +2721,7 @@ function closeFold(fold: HTMLElement, kind: string) {
 // Mounts the floating collapse into every fold shell under `root`. The row
 // mounts the folds it draws; a thread card mounts the folds inside the rows it
 // reads, which arrive after the row's own pass.
-function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, resultPortals?: React.ReactPortal[]) {
+function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, resultPortals?: React.ReactPortal[], activityAutoFoldSeconds = 0) {
   const roots: Array<{ unmount: () => void }> = []
   const semanticBody = root.closest('.semantic-operation-body')
   const item = root.closest<HTMLElement>('[data-item-key]')?.dataset.itemKey
@@ -2731,8 +2782,23 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       }
     }
     let control: HTMLElement | null = null
+    let deadline = 0
     let clicked: (event: MouseEvent) => void = () => remember(true)
-    if (kind === 'reasoning') {
+    if (kind === 'activity-prose') {
+      control = fold.querySelector(':scope > .activity-header')
+      const liveAt = Number(fold.dataset.liveActivityAt)
+      if (activityAutoFoldSeconds > 0 && liveAt > 0 && !expandedRows.has(key) && !expandedRows.has(closedKey)) {
+        const proposed = liveAt + activityAutoFoldSeconds * 1000
+        if (proposed > Date.now()) deadline = proposed
+      }
+      if (expandedRows.has(key) || deadline) setActivityProseExpanded(fold, true)
+      clicked = event => {
+        setActivityProseExpanded(fold, true)
+        expandedRows.delete(closedKey)
+        remember(true)
+        if (event.detail === 0) shell.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
+      }
+    } else if (kind === 'reasoning') {
       control = fold.querySelector(':scope > .reasoning-expand')
       if (expandedRows.has(key)) setReasoningExpanded(fold, true)
       clicked = event => {
@@ -2766,25 +2832,25 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       clicked = () => remember(fold.classList.toggle('build-result-expanded'))
     }
     control?.addEventListener('click', clicked)
-    const button = (
-      <LcCollapseButton
-        host={fold}
-        onCollapse={(event: any) => {
-          stopEventPropagation(event)
-          const scroller = foldScroller(fold)
-          const controlY = collapseControlY(shell.querySelector('.semantic-operation-collapse') as HTMLElement | null)
-          if (control) remember(false)
-          closeFold(fold, kind)
-          landCollapsedRemnant(scroller, fold, controlY)
-          if (event.type === 'click') {
-            const opener = kind === 'code'
-              ? fold.querySelector<HTMLElement>(':scope > .code-block-header .code-block-toggle')
-              : control
-            opener?.focus({ preventScroll: true })
-          }
-        }}
-      />
-    )
+    const onCollapse = (event: React.SyntheticEvent) => {
+      stopEventPropagation(event)
+      const scroller = foldScroller(fold)
+      const controlY = collapseControlY(shell.querySelector('.semantic-operation-collapse') as HTMLElement | null)
+      if (control) remember(false)
+      if (kind === 'activity-prose') expandedRows.add(closedKey)
+      closeFold(fold, kind)
+      landCollapsedRemnant(scroller, fold, controlY)
+      if (event.type === 'click') {
+        const opener = kind === 'code'
+          ? fold.querySelector<HTMLElement>(':scope > .code-block-header .code-block-toggle')
+          : control
+        opener?.focus({ preventScroll: true })
+      }
+    }
+    const button = deadline
+      ? <ActivityFoldControls host={fold} deadline={deadline} onCollapse={onCollapse}
+          onExpire={() => closeFold(fold, kind)} onKeepOpen={() => remember(true)} />
+      : <LcCollapseButton host={fold} onCollapse={onCollapse} />
     let reactRoot: ReturnType<typeof createRoot> | undefined
     if (resultPortals) resultPortals.push(createPortal(button, shell, key))
     else {
@@ -4395,6 +4461,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   currentProject,
   hostShapeId,
   semanticOperationPageSize,
+  activityAutoFoldSeconds = 0,
   editor,
 }: {
   html: string
@@ -4405,6 +4472,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   currentProject?: string
   hostShapeId: TLShapeId
   semanticOperationPageSize: number
+  activityAutoFoldSeconds?: number
   editor: Editor
 }) {
   recordChatRenderProbe('row-render', itemKey, { htmlLength: html.length })
@@ -4545,7 +4613,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
       for (const mount of mounts) mount.root.unmount()
     }
     cardMounts.current = nextCards
-    const foldRoots = mountFoldCollapses(el, expanded)
+    const foldRoots = mountFoldCollapses(el, expanded, undefined, activityAutoFoldSeconds)
     if (probe.isEnabled('chat')) {
       const dt = performance.now() - t0
       if (dt > 1) probe.record('chat', 'chat-row-layout-restore', dt, { itemKey })
@@ -4553,7 +4621,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     return () => {
       for (const root of foldRoots) root.unmount()
     }
-  }, [processed, itemKey, expandedRowsRef, semanticRenderCtx, currentProject, hostShapeId, semanticOperationPageSize, editor])
+  }, [processed, itemKey, expandedRowsRef, semanticRenderCtx, currentProject, hostShapeId, semanticOperationPageSize, activityAutoFoldSeconds, editor])
 
   const toggleThreadMiddle = (event: React.MouseEvent<HTMLDivElement>) => {
     const button = (event.target as HTMLElement).closest<HTMLElement>('.pretty-expand-btn')
@@ -4573,7 +4641,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   return (
     <div ref={divRef} data-item-key={itemKey} onClick={toggleThreadMiddle} dangerouslySetInnerHTML={{ __html: processed }} />
   )
-}, (prev, next) => prev.html === next.html && prev.postProcess === next.postProcess && prev.itemKey === next.itemKey && prev.expandedRowsRef === next.expandedRowsRef && prev.currentProject === next.currentProject && prev.semanticRenderCtx === next.semanticRenderCtx && prev.hostShapeId === next.hostShapeId && prev.semanticOperationPageSize === next.semanticOperationPageSize && prev.editor === next.editor)
+}, (prev, next) => prev.html === next.html && prev.postProcess === next.postProcess && prev.itemKey === next.itemKey && prev.expandedRowsRef === next.expandedRowsRef && prev.currentProject === next.currentProject && prev.semanticRenderCtx === next.semanticRenderCtx && prev.hostShapeId === next.hostShapeId && prev.semanticOperationPageSize === next.semanticOperationPageSize && prev.activityAutoFoldSeconds === next.activityAutoFoldSeconds && prev.editor === next.editor)
 
 /**
  * A yank's outcome, as a toast: the markdown that went to the clipboard, or why
@@ -4942,6 +5010,8 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
 
   // Build context and render messages
   const prefTick = usePrefTick()
+  const activityAutoFoldDelay = Number(getPref('activity-auto-fold-seconds'))
+  const activityAutoFoldSeconds = Number.isFinite(activityAutoFoldDelay) ? Math.max(0, activityAutoFoldDelay) : 0
   const ctxRelevantAgentIds = useMemo<Set<string> | null>(() => {
     if (!dnfFilter || dnfFilter.length === 0) return null
     const ids = new Set<string>()
@@ -5250,7 +5320,10 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
             browserRenderQueuedAtMs,
           }
         }
-        const card = renderActivityGroup(activityGroup, activityCtx)
+        const card = renderActivityGroup(activityGroup, activityCtx, {
+          proseFoldId: aid,
+          foldReasoningOnly: activityAutoFoldSeconds > 0,
+        })
         html = card ? `<div class="chat-activity-inline-wrap">${card}</div>` : ''
         activityGroupCache.current.set(cacheKey, html)
         capRenderCache(activityGroupCache.current, activityGroupCacheLimit)
@@ -5575,7 +5648,7 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
     }
     return items
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById])
+  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, activityAutoFoldSeconds])
 
   // Per-item post-processing: applies chip replacement, URL linkification, and
   // doc-link resolution to a single item's HTML. Called by ChatMessageRow only
@@ -9392,6 +9465,7 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
                     currentProject={doc?.projectName}
                     hostShapeId={shape.id}
                     semanticOperationPageSize={semanticOperationPageSize}
+                    activityAutoFoldSeconds={activityAutoFoldSeconds}
                     editor={editor}
                   />
                 )}

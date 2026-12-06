@@ -1432,7 +1432,7 @@ function reasoningTextOf(t) {
   return String(t?._reasoning ?? t?._toolArg ?? t?.arg ?? t?.text ?? '').trim()
 }
 
-export function renderActivityGroup(group, ctx) {
+export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasoningOnly = false } = {}) {
   const { agentLabel, getNickClass, getAgents } = ctx
   const m = group[group.length - 1]
   const nick = agentLabel(m.from)
@@ -1440,33 +1440,6 @@ export function renderActivityGroup(group, ctx) {
   const agent = getAgents().find(a => a.id === m.from)
   const ctxPct = m._ctxPct ?? agent?.context_pct
   const ctxHtml = ctxPct != null ? `<span class="activity-ctx">${ctxPct}%</span>` : ''
-
-  const tools = group.filter(t => t._toolName && !isReasoningItem(t) && !drawnByItsCard(t))
-  const lastTool = tools.length ? tools[tools.length - 1] : null
-  const texts = group.filter(t => t._isText)
-  const lastText = texts.length ? texts[texts.length - 1] : null
-  const reasonings = group.filter(t => isReasoningItem(t) && reasoningTextOf(t))
-  const lastReasoning = reasonings.length ? reasonings[reasonings.length - 1] : null
-  if (!tools.length && !texts.length && !reasonings.length) return ''
-
-  // The collapsed card's row, same call the tool lines carry. Note this row does
-  // not currently draw: its CSS is `:not(.collapsed)`, and nothing in this client
-  // puts `collapsed` on an activity card — the class has been CSS-only since
-  // activity cards landed. The visible top row is the tool line below.
-  let headerSummary = ''
-  if (lastTool) {
-    const extra = tools.length > 1 ? ` <span class="activity-more">(+${tools.length - 1} more)</span>` : ''
-    // A poll says what it is waiting on, not `CodeOutput: waitingOn: …, action:
-    // wait for output` -- which is the internals read aloud, and is the header
-    // Skip was looking at when he asked what these even were.
-    headerSummary = lastTool._toolInput?.waitingOn
-      ? `Waiting for output: ${esc(lastTool._toolInput.waitingOn)}${extra}`
-      : `${esc(lastTool._toolName)}: ${esc(taskCallActLine(lastTool._toolName, lastTool._toolInput, lastTool._resultTaskId) || toolCallArgs(lastTool._toolInput, lastTool._toolArg))}${extra}`
-  } else if (lastText && lastText._text) {
-    headerSummary = esc(lastText._text.split('\n')[0])
-  } else if (lastReasoning) {
-    headerSummary = esc(reasoningTextOf(lastReasoning).split('\n')[0])
-  }
 
   const segments = []
   let currentTools = []
@@ -1491,10 +1464,15 @@ export function renderActivityGroup(group, ctx) {
 
   let lineNum = 1
   let drawnTexts = 0
+  let latestProseLine = ''
+  let drewReasoning = false
+  let liveActivityAt = 0
   const detailHtml = segments.map((seg, segIndex) => {
     if (seg.type === 'reasoning') {
       const fullText = seg.items.map(reasoningTextOf).filter(Boolean).join('\n').trim()
       if (!fullText || isFullyMarked(fullText)) return ''
+      drewReasoning = true
+      for (const item of seg.items) liveActivityAt = Math.max(liveActivityAt, item._liveActivityReceivedAt || 0)
       drawnTexts++
       const allLines = fullText.split('\n')
       const body = ctx.renderMarkdown ? ctx.renderMarkdown(esc(fullText)) : esc(fullText)
@@ -1537,6 +1515,8 @@ export function renderActivityGroup(group, ctx) {
       const long = foldsPastText(fullText, { lines: 12, chars: 800 })
       const body = resolveInlineAttachments(fullText, t._inlineAttachments || [], ctx.renderMarkdown || (text => text), t)
       if (!fullText) return ''
+      if (proseFoldId) latestProseLine = fullText.slice(fullText.lastIndexOf('\n') + 1).trim()
+      liveActivityAt = Math.max(liveActivityAt, t._liveActivityReceivedAt || 0)
       drawnTexts++
       return `<div class="activity-text-block${long ? ' scrollable' : ''}"><div class="pretty-msg-body">${body}</div></div>`
     }
@@ -1711,15 +1691,20 @@ export function renderActivityGroup(group, ctx) {
     .filter(([, value]) => value != null && value !== '')
     .map(([name, value]) => ` ${name}="${esc(String(value))}"`)
     .join('')
-  return `<div class="chat-activity-card will-fold" data-agent="${esc(m.from)}" data-ts="${esc(group[0].timestamp || '')}" data-msg-id="${esc(String(m._dbId || ''))}"${latencyAttrs}>
-    <div class="drag-handle" title="Drag"></div>
-    <div class="activity-header">
+  const foldSummary = latestProseLine || (proseFoldId && foldReasoningOnly && drewReasoning ? 'Thinking' : '')
+  const foldAttrs = foldSummary ? ` data-fold-id="${esc(proseFoldId)}" data-live-activity-at="${liveActivityAt}"` : ''
+  const foldClass = foldSummary ? ' activity-prose-fold fold-collapsible collapsed' : ''
+  const header = foldSummary ? `<button type="button" class="activity-header" aria-expanded="false">
       <span class="activity-agent ${fromCls}">${esc(nick)}</span>
-      <span class="activity-last-tool">${headerSummary}</span>
+      <span class="activity-latest-prose">${esc(foldSummary)}</span>
       ${drawnCount > 1 ? `<span class="activity-count">${drawnCount}</span>` : ''}
-      <span class="activity-signal"></span>
+      <span class="activity-signal" aria-hidden="true"></span>
       ${ctxHtml}
-    </div>
+    </button>` : ''
+  return `<div class="chat-activity-card will-fold${foldClass}"${foldAttrs} data-agent="${esc(m.from)}" data-ts="${esc(group[0].timestamp || '')}" data-msg-id="${esc(String(m._dbId || ''))}"${latencyAttrs}>
+    ${foldSummary ? foldCollapseShell('activity-prose') : ''}
+    <div class="drag-handle" title="Drag"></div>
+    ${header}
     <div class="activity-detail">${badge}<div class="activity-detail-inner">${detailHtml}</div></div>
   </div>`
 }

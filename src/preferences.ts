@@ -118,6 +118,7 @@ const DEFAULTS = {
   // Agents' thinking rows, folded like everything else that folds (Skip,
   // chat#11044877: "just add a fold limit for it like everything else").
   'fold-reasoning-lines': 3 as number,
+  'activity-auto-fold-seconds': 0 as number,
   // The thread card's range view, in messages. Skip: "it can't be five
   // messages, it's gotta be like three, two", and on the unit: "not the message
   // scale, like, the thing scale" -- a row, whether it's a message or an
