@@ -10,6 +10,11 @@
  * - Adds a `loopback` environment pointing at `http://127.0.0.1:<port>` for the
  *   in-container daemon under Tailscale userspace-networking.
  * - Sets `machineId` when still at the default or unset.
+ * - With `deepgramBridgeUrl` (the entrypoint passes it when DEEPGRAM_API_KEY is
+ *   set and it starts the bridge), points server.yaml's `deepgramBridgeUrl` at
+ *   that bridge, and `deepgramDirectUrl` (the browser's address for the
+ *   server's voice relay) at `deepgramDirectUrl`. Without them, leaves
+ *   server.yaml's Deepgram settings alone.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -34,6 +39,8 @@ export function configureSelfhostDaemonYaml({
   frontendUrl = null,
   brokerPort = null,
   brokerWsPort = null,
+  deepgramBridgeUrl = null,
+  deepgramDirectUrl = null,
 }) {
   const daemonPath = join(configDir, 'daemon.yaml')
   const doc = parseDocument(readFileSync(daemonPath, 'utf8'))
@@ -59,7 +66,7 @@ export function configureSelfhostDaemonYaml({
   writeFileSync(daemonPath, doc.toString(), 'utf8')
 
   const normalizedFrontend = normalizeFrontendBaseUrl(frontendUrl)
-  if (normalizedFrontend || (brokerPort && brokerWsPort)) {
+  if (normalizedFrontend || (brokerPort && brokerWsPort) || deepgramBridgeUrl) {
     const serverPath = join(configDir, 'server.yaml')
     const sdoc = parseDocument(readFileSync(serverPath, 'utf8'))
     if (normalizedFrontend) {
@@ -75,6 +82,8 @@ export function configureSelfhostDaemonYaml({
       sdoc.setIn(['broker', 'url'], `nats://127.0.0.1:${brokerPort}`)
       sdoc.setIn(['broker', 'clientWebsocketUrl'], `ws://127.0.0.1:${brokerWsPort}`)
     }
+    if (deepgramBridgeUrl) sdoc.set('deepgramBridgeUrl', String(deepgramBridgeUrl))
+    if (deepgramBridgeUrl && deepgramDirectUrl) sdoc.set('deepgramDirectUrl', String(deepgramDirectUrl))
     writeFileSync(serverPath, sdoc.toString(), 'utf8')
   }
 
@@ -92,6 +101,8 @@ export function configureSelfhostDaemonYaml({
     loopbackOrigin,
     frontendUrl: normalizedFrontend,
     machineId: String(machineId),
+    deepgramBridgeUrl: deepgramBridgeUrl ? String(deepgramBridgeUrl) : null,
+    deepgramDirectUrl: deepgramBridgeUrl && deepgramDirectUrl ? String(deepgramDirectUrl) : null,
   }
 }
 
@@ -112,7 +123,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     frontendUrl: process.env.TLDA_FRONTEND_URL || null,
     brokerPort: process.env.TLDA_BROKER_PORT ? Number(process.env.TLDA_BROKER_PORT) : null,
     brokerWsPort: process.env.TLDA_BROKER_WS_PORT ? Number(process.env.TLDA_BROKER_WS_PORT) : null,
+    deepgramBridgeUrl: process.env.TLDA_DEEPGRAM_BRIDGE_URL || null,
+    deepgramDirectUrl: process.env.TLDA_DEEPGRAM_DIRECT_URL || null,
   })
-  const extra = result.frontendUrl ? `, frontend=${result.frontendUrl}` : ''
+  const extra = (result.frontendUrl ? `, frontend=${result.frontendUrl}` : '')
+    + (result.deepgramBridgeUrl ? `, deepgramBridgeUrl=${result.deepgramBridgeUrl}` : '')
+    + (result.deepgramDirectUrl ? `, deepgramDirectUrl=${result.deepgramDirectUrl}` : '')
   console.log(`[selfhost] configured ${result.daemonPath} (public=${result.publicOrigin}, loopback=${result.loopbackOrigin}${extra})`)
 }

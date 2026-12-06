@@ -29,6 +29,7 @@ cleanup() {
   [ -n "${DAEMON_PID:-}" ] && kill "$DAEMON_PID" 2>/dev/null || true
   [ -n "${SERVER_PID:-}" ] && kill "$SERVER_PID" 2>/dev/null || true
   [ -n "${NATS_PID:-}" ] && kill "$NATS_PID" 2>/dev/null || true
+  [ -n "${DEEPGRAM_PID:-}" ] && kill "$DEEPGRAM_PID" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 
@@ -101,10 +102,37 @@ if [ -z "$PUBLIC_ORIGIN" ]; then
   PUBLIC_ORIGIN="http://127.0.0.1:$PORT"
 fi
 
+# Deepgram voice: with a DEEPGRAM_API_KEY secret, run the bridge beside the
+# server on loopback and point server.yaml's deepgramBridgeUrl at it (the
+# server never starts a bridge itself). deepgramDirectUrl is how the browser
+# reaches it: the server's own /voice/deepgram-sdk relay at its public origin.
+# Without it the browser would open that relay on the page's own host, which
+# under a separate frontend is the frontend, not this server. Without the
+# secret, nothing changes.
+DEEPGRAM_BRIDGE_URL=
+DEEPGRAM_DIRECT_URL=
+if [ -n "${DEEPGRAM_API_KEY:-}" ]; then
+  DEEPGRAM_BRIDGE_PORT="${TLDA_DEEPGRAM_BRIDGE_PORT:-8180}"
+  DEEPGRAM_BRIDGE_URL="ws://127.0.0.1:$DEEPGRAM_BRIDGE_PORT"
+  case "$PUBLIC_ORIGIN" in
+    https://*) DEEPGRAM_DIRECT_URL="wss://${PUBLIC_ORIGIN#https://}/voice/deepgram-sdk" ;;
+    http://*) DEEPGRAM_DIRECT_URL="ws://${PUBLIC_ORIGIN#http://}/voice/deepgram-sdk" ;;
+  esac
+fi
+
 TLDA_PUBLIC_ORIGIN="$PUBLIC_ORIGIN" \
 TLDA_MACHINE_ID="$TS_HOSTNAME" \
+TLDA_DEEPGRAM_BRIDGE_URL="$DEEPGRAM_BRIDGE_URL" \
+TLDA_DEEPGRAM_DIRECT_URL="$DEEPGRAM_DIRECT_URL" \
 PORT="$PORT" \
   node "$APP_DIR/scripts/configure-selfhost-fly.mjs"
+
+if [ -n "$DEEPGRAM_BRIDGE_URL" ]; then
+  node "$APP_DIR/bin/deepgram-runtime/deepgram-sdk-bridge.mjs" --host 127.0.0.1 --port "$DEEPGRAM_BRIDGE_PORT" \
+    >> "$TLDA_CONFIG_DIR/deepgram-bridge.log" 2>&1 &
+  DEEPGRAM_PID=$!
+  echo "[selfhost] deepgram bridge started at $DEEPGRAM_BRIDGE_URL (DEEPGRAM_API_KEY is set); log: $TLDA_CONFIG_DIR/deepgram-bridge.log"
+fi
 
 # 3. Start loopback NATS JetStream broker from the persisted config.
 BROKER_CONF="$TLDA_CONFIG_DIR/broker/nats-server.conf"
