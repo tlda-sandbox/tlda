@@ -7696,7 +7696,7 @@ app.use('/docs', async (req, res, next) => {
   // A course-relative link from one book member to another resolves under the
   // linking project, which does not hold the file. The book's membership says
   // which project does: redirect there (server/lib/book-member-redirect.mjs).
-  if (req.method === 'GET' && servedFilePath.endsWith('.html')) {
+  if (req.method === 'GET' && /\.(html|zip|pdf)$/i.test(servedFilePath)) {
     try {
       const { bookMemberRedirect } = await import('./lib/book-member-redirect.mjs')
       const { collections } = await deriveBookCollections()
@@ -7710,6 +7710,41 @@ app.use('/docs', async (req, res, next) => {
       // Deliberate degrade: an unreadable membership leaves this miss the
       // 404 it was before, said in the log, rather than failing the request.
       console.warn(`[docs] book membership unavailable for ${name}/${servedFilePath}: ${e.message}`)
+    }
+  }
+
+  // A homework project's checked student derivatives (student HTML page,
+  // handout asset subtrees, handout ZIP/PDF) live in the classroom delivery
+  // cache (for the current retained build only; never solutions, never stale).
+  if (req.method === 'GET' && (servedFilePath.startsWith('homework/') || servedFilePath.startsWith('_assets/'))) {
+    try {
+      const { resolveHandoutDerivative } = await import('./lib/handout-archive.mjs')
+      const { classroomDeliveryCache } = await import('./lib/classroom-delivery.mjs')
+      const project = await readProject(name)
+      const staticDir = app.locals.classroomPublicationDir || process.env.TLDA_STATIC_DIR || null
+      const outcome = await resolveHandoutDerivative({
+        name,
+        filePath: servedFilePath,
+        project,
+        cacheRoot: staticDir ? classroomDeliveryCache(staticDir) : null,
+        storeRoot: configuredArtifactStoreRoot(),
+      })
+      if (outcome) {
+        if (outcome.status === 200) {
+          res.set('Cache-Control', 'no-cache')
+          if (outcome.kind === 'student-page' && req.query?._tldaPublishRaw !== '1') {
+            const html = await fs.promises.readFile(outcome.filePath, 'utf8')
+            const injected = injectBridge(html, `/docs/${name}/`, await ownWorkUrlFor(req, filePath))
+            res.type('html').send(injected)
+            return
+          }
+          return sendArtifactFile(res, outcome.filePath, { dotfiles: 'allow' })
+        }
+        return res.status(outcome.status).json({ error: outcome.error, state: outcome.state })
+      }
+    } catch (e) {
+      console.error(`[docs] handout derivative lookup failed for ${name}/${servedFilePath}: ${e.message}`)
+      return res.status(500).json({ error: `Handout delivery lookup failed for ${name}: ${e.message}` })
     }
   }
 

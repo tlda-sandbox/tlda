@@ -95,6 +95,11 @@ export async function deriveClassroomDelivery(request, { signal } = {}) {
     await cp(stagedPage, output, { recursive: true })
     await mkdir(dirname(join(output, archivePath)), { recursive: true })
     await cp(archive, join(output, archivePath))
+    const handoutPdfPath = join(dirname(root), 'handouts', `${stem}-handout.pdf`)
+    const handoutPdf = join(instance.source, handoutPdfPath)
+    if (existsSync(handoutPdf)) {
+      await cp(handoutPdf, join(output, handoutPdfPath))
+    }
     const receipt = { project, sourceRevision, root, buildTree, buildId, timings, checkedAt: new Date().toISOString() }
     await writeFile(join(checked, 'checked.json'), JSON.stringify(receipt) + '\n')
     signal?.throwIfAborted()
