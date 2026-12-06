@@ -3,7 +3,7 @@ import { ProjectContext } from '../PanelContext'
 import { TocTab } from '../panels/TocTab'
 import { PAGES_FROM, STORE_HTTP } from '../activeConfig'
 import { FILES_BASE } from '../pageSource'
-import { classroomApi, type Assignment } from './api'
+import { classroomApi, classroomDraftHref, type Assignment } from './api'
 import { isClassroomSurface } from './classroomSurface'
 import { returnedHomeworkHref } from './returnedHomeworkLink'
 import { publishedSolutionForAssignment } from './assignmentMatch'
@@ -103,16 +103,24 @@ export function ClassroomTocTab({ query = '', studentWorkAssignment }: { query?:
         && homeworkHandout && homeworkHandout.project === tocProjectName ? homeworkHandout.entry : undefined
       const homework = (key ? homeworkPages.get(key) : undefined) ?? handoutHomework
       if (!homework) return null
-      return homework.returned && !(publicationEnabled && !homework.returnedHref) ? <a
+      if (homework.returned) {
+        return !(publicationEnabled && !homework.returnedHref) ? <a
+          className="toc-item-type toc-item-type--homework"
+          href={homework.returnedHref ?? `?workspace=classroom-work&assignment=${encodeURIComponent(homework.assignmentId)}`}
+          title="Open your returned homework"
+          aria-label="Open your returned homework"
+        >HW</a> : <span
+          className="toc-item-type toc-item-type--homework"
+          title={unavailableReturnedLink}
+          aria-label="Homework"
+        >HW{publication.loading ? ' — loading returned link…' : ' — returned link unavailable'}</span>
+      }
+      return <a
         className="toc-item-type toc-item-type--homework"
-        href={homework.returnedHref ?? `?workspace=classroom-work&assignment=${encodeURIComponent(homework.assignmentId)}`}
-        title="Open your returned homework"
-        aria-label="Open your returned homework"
-      >HW</a> : <span
-        className="toc-item-type toc-item-type--homework"
-        title={homework.returned && publicationEnabled ? unavailableReturnedLink : 'Homework'}
-        aria-label="Homework"
-      >HW{homework.returned && publicationEnabled ? publication.loading ? ' — loading returned link…' : ' — returned link unavailable' : ''}</span>
+        href={classroomDraftHref(homework.assignmentId)}
+        title="Open homework draft"
+        aria-label="Open homework draft"
+      >HW</a>
     }} />
   </>
 }

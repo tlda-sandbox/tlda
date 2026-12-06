@@ -3,7 +3,7 @@ import express from 'express'
 import { createServer } from 'node:http'
 import { WebSocketServer } from 'ws'
 import fs from 'node:fs/promises'
-import { join, relative, sep, isAbsolute } from 'node:path'
+import { join, dirname, relative, sep, isAbsolute } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { ClassroomStore } from './lib/classroom-store.mjs'
 import { initAuth } from './lib/auth.mjs'
@@ -11,6 +11,8 @@ import { classroomFiles } from './lib/classroom-files.mjs'
 import { createClassroomSubmissionFiles } from './lib/classroom-submission-files.mjs'
 import { classroomReaderCors, classroomReaderUrls, classroomSocketOriginAllowed, requestOrigin, approvedReaderOrigins } from './lib/classroom-reader-session.mjs'
 import { classroomPrincipal, createClassroomRouter, requireClassroomDocumentAccess, serveReceivedClassroomSubmission } from './routes/classroom-api.mjs'
+import { createClassroomDraftManager, createClassroomDraftPageRouter } from './lib/classroom-notebook-route.mjs'
+import { createClassroomDraftGit } from './lib/classroom-draft-git.mjs'
 import { canonicalizeDocsRequest } from './lib/classroom-doc-assets.mjs'
 import { privateClassroomDocs } from './lib/private-classroom-docs.mjs'
 import { resolvePublishedAssetPath } from './lib/site-lib-asset.mjs'
@@ -80,8 +82,18 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
     }
     return getRoomRecords(roomId, null)
   }
+  const classroomDraftManager = createClassroomDraftManager({
+    store,
+    draftsRoot: filesRoot,
+    handoutDeps: {
+      classroomPublicationDir: publicationManifestPath ? dirname(publicationManifestPath) : null,
+      projectDir: files.projectDir,
+      readProject: files.readProject,
+    },
+  })
   app.use('/api/classroom', createClassroomRouter({
     store, submissionFiles: app.locals.classroomSubmissionFiles,
+    draftManager: classroomDraftManager,
     projectDir: files.projectDir, sourceDir: files.sourceDir,
     readerUrls: app.locals.classroomReaderUrls,
     resolvePrincipal: req => principalFor(req),
@@ -114,6 +126,14 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
       })
       return records.map(record => record.id).filter(id => room.getRecord(id))
     },
+  }))
+  app.use('/classroom', createClassroomDraftPageRouter({
+    store,
+    draftManager: classroomDraftManager,
+    resolvePrincipal: req => principalFor(req),
+  }))
+  app.use(createClassroomDraftGit({
+    resolveDraft: (token, assignmentId) => classroomDraftManager.resolveGitDraftForToken(token, assignmentId),
   }))
 
   const privateDocs = privateClassroomDocs({ store, projectsDir: filesRoot, readProject: files.readProject, allowReaderShell: false,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { classroomApi, type Assignment, type CourseStatus, type RepairLink } from './api'
+import { classroomApi, classroomDraftHref, type Assignment, type CourseStatus, type RepairLink } from './api'
 import { cellLabel, countLabel } from './markingLabels'
 import { markingHomeworkHref, returnedHomeworkHref } from './returnedHomeworkLink'
 import { PAGES_FROM } from '../activeConfig'
@@ -213,9 +213,9 @@ export function GradebookWorkspace() {
             <td>{cell?.submittedAt ? new Date(cell.submittedAt).toLocaleString() : '—'}</td>
             <td><span className="statusChip">{cellLabel(cell?.state || 'not-submitted')}</span></td>
             <td>{cell?.contentRef
-              ? <>{ownHref ? <a href={ownHref}>Open your work</a> : <span>{unavailable}</span>} <ExportArchiveButton assignmentId={assignment.id} />
+              ? <>{ownHref ? <a href={ownHref}>Open your work</a> : <span>{unavailable}</span>} <a href={classroomDraftHref(assignment.id)}>Draft</a> <ExportArchiveButton assignmentId={assignment.id} />
                 {cell.state === 'returned' && <a href={openOwn(assignment.id)!}>View submission and download</a>}</>
-              : <a href={`?workspace=classroom-work&assignment=${encodeURIComponent(assignment.id)}`}>Hand it in</a>}</td>
+              : <><a href={classroomDraftHref(assignment.id)}>Work in browser</a> <a href={`?workspace=classroom-work&assignment=${encodeURIComponent(assignment.id)}`}>Hand it in</a></>}</td>
           </tr>
         })}</tbody>
       </table>

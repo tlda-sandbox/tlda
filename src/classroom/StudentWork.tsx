@@ -5,7 +5,7 @@ import { ApplicationDocumentEditor } from '../ApplicationDocumentEditor'
 import { useContentAnchoredMarks } from './useContentAnchoredMarks'
 import { createHtmlDocumentFromPageInfo } from '../svgDocumentLoader'
 import type { SvgDocument } from '../loaders/types'
-import { classroomApi, type Assignment, type Submission, type ClassroomIdentity } from './api'
+import { classroomApi, classroomDraftHref, type Assignment, type Submission, type ClassroomIdentity } from './api'
 import { submissionLabel } from './markingLabels'
 import { readClassroomToken } from './classroomToken'
 import { STORE_HTTP } from '../activeConfig'
@@ -162,6 +162,7 @@ export function StudentWork() {
     </main>
     return <main className="classroomWorkspace">
       <header><div><h1>{assignment?.title ?? assignmentId}</h1><div>Not submitted yet</div></div></header>
+      {assignmentId && <p><a href={classroomDraftHref(assignmentId)}>Open homework draft editor</a></p>}
       <button
         className="classroomDropTarget"
         type="button"
@@ -230,6 +231,7 @@ export function StudentWork() {
       {assignment?.solutionsLocked && <span>solutions unlock when you submit</span>}
       {returned.length > 0 && <span>{returned.length} comment{returned.length === 1 ? '' : 's'}</span>}
       {!publicStudentId && <>
+        {assignmentId && <a href={classroomDraftHref(assignmentId)}>Open draft editor</a>}
         <ExportArchiveButton assignmentId={assignmentId} />
         <OwnAssignmentPdfButton assignmentId={assignmentId} contentRef={submission.contentRef} editor={workEditor} />
         <button type="button" disabled={uploading} onClick={() => fileInput.current?.click()}>

@@ -1,0 +1,798 @@
+import crypto from 'node:crypto'
+import express from 'express'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { basename, dirname, extname, join, posix } from 'node:path'
+import { unzipSync, strFromU8 } from 'fflate'
+import { assertCleanStudentPage } from './student-companions.mjs'
+import { lastBodyCloseIndex } from './html-body.mjs'
+import { resolveContainedPath } from './path-containment.mjs'
+import {
+  classroomAttachmentLinked,
+  classroomLinkedAttachmentMessage,
+  classroomLinkedPaths,
+} from './classroom-library-links.mjs'
+import {
+  defaultClassroomChunkInfo,
+  extractClassroomPreambleSetup,
+  prepareClassroomQmdDraft,
+  readClassroomQmdAnswerIds,
+  stripClassroomAnswerPlaceholders,
+} from './classroom-qmd-chunks.mjs'
+import {
+  initClassroomDraftRepo,
+  listClassroomDraftFiles,
+  readClassroomDraftSource,
+  saveClassroomDraftSource,
+} from './classroom-draft-source.mjs'
+import { CLASSROOM_TABLE_LIMIT } from './classroom-result-table.mjs'
+import { FIRST_PARTY_CLASSROOM_COOKIE, setClassroomCookie } from './classroom-reader-session.mjs'
+
+const MAX_PHOTO_BYTES = 8 * 1024 * 1024
+const MAX_PDF_BYTES = 16 * 1024 * 1024
+const MAX_QMD_CHARS = 512_000
+const DEVICE_TRANSFER_TTL_MS = 10 * 60 * 1000
+const UUID_OR_SHA = /^[a-f0-9-]{36,64}$/
+const SAFE_QUESTION_ID = /^[A-Za-z0-9_-]{1,128}$/
+const SOLUTIONS_PATH_RE = /(?:^|\/)[^/]*(?:-|\.)solutions(?:\.html|_files\/|\.handout_files\/|-handout\.(?:zip|pdf))/i
+const QUARTO_INCLUDE_RE = /\{\{<\s*include\s+(?:"([^"]+)"|'([^']+)'|([^\s>]+))\s*>\}\}/g
+const JUNK_ZIP_ENTRY = /(^|\/)(?:__MACOSX\/|\.DS_Store$|Thumbs\.db$)/
+
+function safeSlug(questionId) {
+  return String(questionId || '')
+    .replace(/^exr-/, '')
+    .replace(/[^a-z0-9_-]+/gi, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48) || 'q'
+}
+
+function normalizeBookPage(bookPageFile) {
+  if (typeof bookPageFile !== 'string') return null
+  const clean = bookPageFile.replace(/^\/+/, '').replace(/^(?:app|_book|static\/book|static)\//, '')
+  if (!clean || clean.split('/').some(part => !part || part === '.' || part === '..')) return null
+  return clean
+}
+
+function escapeAttr(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+function draftKey(assignmentId, studentId) {
+  return crypto.createHash('sha256').update(JSON.stringify([assignmentId, studentId])).digest('hex')
+}
+
+function decodeBase64Payload(dataUrl) {
+  const comma = dataUrl.indexOf(',')
+  if (comma < 0) return null
+  return Buffer.from(dataUrl.slice(comma + 1), 'base64')
+}
+
+function validateAttachment({ questionId, kind, data, name }) {
+  const slug = safeSlug(questionId)
+  if (kind === 'table') {
+    if (typeof data !== 'string' || !data.startsWith('| ') || data.length > CLASSROOM_TABLE_LIMIT) {
+      return { error: 'The table must be a Markdown table under 96,000 characters.' }
+    }
+    return { kind: 'table', mimeType: 'text/markdown', name: null, data, pathForSeq: null }
+  }
+  if (kind === 'photo' || kind === 'plot' || kind === 'pdf') {
+    const raw = String(data || '')
+    const isPdfData = /^data:application\/pdf(?:;[^,]*)?;base64,([A-Za-z0-9+/=\s]+)$/i.exec(raw)
+    if (kind === 'pdf' || (kind === 'photo' && isPdfData)) {
+      if (!isPdfData) return { error: 'Choose a PDF file under 16 MB.' }
+      const cleaned = isPdfData[1].replace(/\s+/g, '')
+      if (cleaned.length > Math.ceil(MAX_PDF_BYTES * 4 / 3) + 64) {
+        return { error: 'Choose a PDF file under 16 MB.' }
+      }
+      const bytes = Buffer.from(cleaned, 'base64')
+      if (bytes.length === 0 || bytes.length > MAX_PDF_BYTES || bytes.subarray(0, 5).toString('latin1') !== '%PDF-') {
+        return { error: 'The uploaded file is not a valid PDF document.' }
+      }
+      const label = typeof name === 'string' && name.trim() ? name.trim().slice(0, 120) : null
+      return {
+        kind: 'pdf',
+        mimeType: 'application/pdf',
+        name: label,
+        data: `data:application/pdf;base64,${cleaned}`,
+        pathForSeq: seq => `photos/${slug}-${String(seq).padStart(2, '0')}.pdf`,
+      }
+    }
+    const match = /^data:image\/(jpeg|png|webp|heic|heif);base64,([A-Za-z0-9+/=]+)$/i.exec(raw)
+    if (!match || raw.length > Math.ceil(MAX_PHOTO_BYTES * 4 / 3) + 64) {
+      return { error: kind === 'plot' ? 'The rendered plot must be a PNG under 8 MB.' : 'Choose a JPEG, PNG, WebP, HEIF photo (under 8 MB) or PDF (under 16 MB).' }
+    }
+    const subtype = match[1].toLowerCase()
+    if (kind === 'plot' && subtype !== 'png') return { error: 'The rendered plot must be a PNG under 8 MB.' }
+    const suffix = subtype === 'jpeg' ? 'jpg' : subtype
+    const tag = kind === 'plot' ? '-plot' : ''
+    return {
+      kind,
+      mimeType: `image/${subtype}`,
+      name: null,
+      data: `data:image/${subtype};base64,${match[2]}`,
+      pathForSeq: seq => `photos/${slug}${tag}-${String(seq).padStart(2, '0')}.${suffix}`,
+    }
+  }
+  return { error: 'Unsupported library attachment type.' }
+}
+
+function formatQuestionLibrary(items, apiBase) {
+  let photoCount = 0
+  let plotCount = 0
+  let pdfCount = 0
+  let tableCount = 0
+  const photos = []
+  const tables = []
+  for (const item of items) {
+    if (item.kind === 'photo' || item.kind === 'plot' || item.kind === 'pdf') {
+      const name = item.kind === 'plot'
+        ? `Plot ${++plotCount}`
+        : item.kind === 'pdf'
+          ? (item.name || `PDF ${++pdfCount}`)
+          : `Photo ${++photoCount}`
+      photos.push({
+        id: item.id,
+        kind: item.kind,
+        mimeType: item.mimeType || null,
+        path: item.path,
+        name,
+        url: `${apiBase}/${item.path}`,
+        meta: item.meta || null,
+        removed: item.removed === true,
+      })
+    } else if (item.kind === 'table' && !item.removed) {
+      tables.push({
+        id: item.id,
+        markdown: item.data,
+        name: `Table ${++tableCount}`,
+      })
+    }
+  }
+  return { photos, tables }
+}
+
+function extractSeedFromArchive(archiveBytes, assignmentId) {
+  const unpacked = unzipSync(new Uint8Array(archiveBytes))
+  const entries = Object.entries(unpacked).filter(([name]) => !JUNK_ZIP_ENTRY.test(name) && !name.endsWith('/'))
+  if (!entries.length) throw new Error(`The handout archive for ${assignmentId} is empty.`)
+  const firstSegments = new Set(entries.map(([name]) => name.includes('/') ? name.split('/')[0] : ''))
+  const commonPrefix = firstSegments.size === 1 && !firstSegments.has('') ? `${[...firstSegments][0]}/` : ''
+  const files = entries.map(([name, bytes]) => ({
+    path: commonPrefix && name.startsWith(commonPrefix) ? name.slice(commonPrefix.length) : name,
+    bytes: Buffer.from(bytes),
+  })).filter(entry => entry.path && !entry.path.split('/').some(part => !part || part === '.' || part === '..' || part === '.git'))
+
+  const qmdCandidates = files.filter(file =>
+    /\.qmd$/i.test(file.path)
+    && !/(?:^|\/)(?:shared|\.support)\//i.test(file.path)
+    && !/\.qmd\.support\//i.test(file.path),
+  )
+  const withAnswers = qmdCandidates.filter(file => readClassroomQmdAnswerIds(file.bytes.toString('utf8')).length > 0)
+  const chosen = withAnswers.length === 1
+    ? withAnswers[0]
+    : withAnswers.find(file => basename(file.path, '.qmd') === assignmentId)
+      || qmdCandidates.find(file => basename(file.path, '.qmd') === assignmentId)
+      || (qmdCandidates.length === 1 ? qmdCandidates[0] : withAnswers[0] || qmdCandidates[0])
+  if (!chosen) throw new Error(`The handout archive for ${assignmentId} does not contain an editable .qmd file.`)
+
+  const preparedSource = stripClassroomAnswerPlaceholders(prepareClassroomQmdDraft(chosen.bytes.toString('utf8')))
+  const seededFiles = files.map(file =>
+    file.path === chosen.path ? { path: file.path, bytes: Buffer.from(preparedSource, 'utf8') } : file,
+  )
+  return { qmdFile: chosen.path, files: seededFiles }
+}
+
+function collectSetupChunksFromFiles(qmdFile, fileMap) {
+  const visited = new Set()
+  const setup = []
+  function visit(relPath) {
+    const normalized = posix.normalize(relPath).replace(/^\/+/, '')
+    if (visited.has(normalized)) return
+    const raw = fileMap.get(normalized)
+    if (typeof raw !== 'string') return
+    visited.add(normalized)
+    const dir = posix.dirname(normalized)
+    // Walk includes in document order before collecting this file's top-level setup chunks.
+    for (const match of raw.matchAll(QUARTO_INCLUDE_RE)) {
+      const target = (match[1] || match[2] || match[3] || '').trim()
+      if (!target || /^(?:https?:|\/_extensions\/)/i.test(target)) continue
+      const resolved = target.startsWith('/')
+        ? target.replace(/^\/+/, '')
+        : dir === '.' ? target : posix.join(dir, target)
+      visit(resolved)
+    }
+    setup.push(...extractClassroomPreambleSetup(raw))
+  }
+  visit(qmdFile)
+  return setup
+}
+
+/**
+ * Resolve the checked student HTML page and asset root for an assignment.
+ * Refuses any solutions or teaching-notes leak via `assertCleanStudentPage`.
+ */
+export async function resolveAssignmentHandoutPage(assignment, {
+  resolveHandoutDerivative = null,
+  classroomPublicationDir = null,
+  projectDir = null,
+  readProject = null,
+  cacheRoot = null,
+  storeRoot = null,
+  projectsDir = null,
+  readLifecycles = null,
+} = {}) {
+  const relPage = normalizeBookPage(assignment?.bookPageFile)
+  const stem = relPage ? basename(relPage, '.html') : null
+  const resolvedCacheRoot = typeof cacheRoot === 'function' ? cacheRoot() : cacheRoot
+  const resolvedPublicationDir = typeof classroomPublicationDir === 'function' ? classroomPublicationDir() : classroomPublicationDir
+
+  // 1. Checked classroom delivery cache (for homework master projects)
+  const docCandidates = [...new Set([assignment?.handoutDocKey, assignment?.sourceDocKey].filter(Boolean))]
+  if (resolveHandoutDerivative && relPage && resolvedCacheRoot) {
+    for (const docKey of docCandidates) {
+      const project = readProject ? await readProject(docKey).catch(() => null) : null
+      if (!project) continue
+      const outcome = await resolveHandoutDerivative({
+        name: docKey,
+        filePath: relPage,
+        project,
+        cacheRoot: resolvedCacheRoot,
+        storeRoot,
+        projectsDir,
+        readLifecycles,
+      }).catch(() => null)
+      if (outcome?.status === 200 && existsSync(outcome.filePath)) {
+        const suffix = join(...relPage.split('/'))
+        const rootDir = outcome.filePath.endsWith(suffix)
+          ? outcome.filePath.slice(0, -suffix.length).replace(/[/\\]+$/, '')
+          : dirname(outcome.filePath)
+        const html = await readFile(outcome.filePath, 'utf8')
+        assertCleanStudentPage(html, `${assignment.id}:${relPage}`)
+        return { rootDir, relPage, html, stem, source: 'delivery-cache' }
+      }
+    }
+  }
+
+  // 2. Mounted static publication directory
+  if (resolvedPublicationDir && relPage) {
+    const candidates = [
+      { rootDir: join(resolvedPublicationDir, 'static', 'book'), rel: relPage },
+      { rootDir: join(resolvedPublicationDir, 'static'), rel: relPage },
+      { rootDir: resolvedPublicationDir, rel: relPage },
+    ]
+    for (const candidate of candidates) {
+      if (!existsSync(candidate.rootDir)) continue
+      let full
+      try { full = resolveContainedPath(candidate.rootDir, candidate.rel) } catch { continue }
+      if (existsSync(full) && statSync(full).isFile()) {
+        const html = await readFile(full, 'utf8')
+        assertCleanStudentPage(html, `${assignment.id}:${candidate.rel}`)
+        return { rootDir: candidate.rootDir, relPage: candidate.rel, html, stem, source: 'publication' }
+      }
+    }
+  }
+
+  // 3. Dedicated handout project output directory (if configured)
+  if (assignment?.handoutDocKey && projectDir && relPage) {
+    const baseDir = projectDir(assignment.handoutDocKey)
+    const candidates = [
+      join(baseDir, 'output'),
+      join(baseDir, 'html'),
+      baseDir,
+    ]
+    for (const rootDir of candidates) {
+      if (!existsSync(rootDir)) continue
+      let full
+      try { full = resolveContainedPath(rootDir, relPage) } catch { continue }
+      if (existsSync(full) && statSync(full).isFile()) {
+        const html = await readFile(full, 'utf8')
+        assertCleanStudentPage(html, `${assignment.id}:${relPage}`)
+        return { rootDir, relPage, html, stem, source: 'handout-project' }
+      }
+    }
+  }
+
+  return null
+}
+
+/**
+ * Resolve the handout ZIP archive used to seed a student's initial Git draft.
+ */
+export async function resolveAssignmentHandoutArchive(assignment, {
+  readIssuedTemplate = null,
+  deriveHandout = null,
+  resolveHandoutDerivative = null,
+  classroomPublicationDir = null,
+  readProject = null,
+  cacheRoot = null,
+  storeRoot = null,
+  projectsDir = null,
+  readLifecycles = null,
+} = {}) {
+  if (assignment?.templateSourceEnvironment && readIssuedTemplate) {
+    const issued = await readIssuedTemplate(assignment, { includeArchive: true })
+    if (issued?.archive) return Buffer.from(issued.archive)
+  }
+
+  const relPage = normalizeBookPage(assignment?.bookPageFile)
+  const stem = relPage ? basename(relPage, '.html') : null
+  const archiveRel = stem ? `homework/handouts/${stem}-handout.zip` : null
+  const resolvedCacheRoot = typeof cacheRoot === 'function' ? cacheRoot() : cacheRoot
+  const resolvedPublicationDir = typeof classroomPublicationDir === 'function' ? classroomPublicationDir() : classroomPublicationDir
+
+  if (resolveHandoutDerivative && archiveRel && resolvedCacheRoot) {
+    for (const docKey of [...new Set([assignment?.handoutDocKey, assignment?.sourceDocKey].filter(Boolean))]) {
+      const project = readProject ? await readProject(docKey).catch(() => null) : null
+      if (!project) continue
+      const outcome = await resolveHandoutDerivative({
+        name: docKey,
+        filePath: archiveRel,
+        project,
+        cacheRoot: resolvedCacheRoot,
+        storeRoot,
+        projectsDir,
+        readLifecycles,
+      }).catch(() => null)
+      if (outcome?.status === 200 && existsSync(outcome.filePath)) {
+        return readFile(outcome.filePath)
+      }
+    }
+  }
+
+  if (resolvedPublicationDir && archiveRel) {
+    for (const base of [
+      join(resolvedPublicationDir, 'static', 'book'),
+      join(resolvedPublicationDir, 'static'),
+      resolvedPublicationDir,
+    ]) {
+      if (!existsSync(base)) continue
+      let full
+      try { full = resolveContainedPath(base, archiveRel) } catch { continue }
+      if (existsSync(full) && statSync(full).isFile()) return readFile(full)
+    }
+  }
+
+  if (deriveHandout && (assignment?.templateDocKey || assignment?.sourceDocKey) && assignment?.templateVersion && assignment?.handoutFilter) {
+    return Buffer.from(await deriveHandout({
+      sourceDocKey: assignment.templateDocKey || assignment.sourceDocKey,
+      sourceVersion: assignment.templateVersion,
+      handoutFilter: assignment.handoutFilter,
+      templateSourceFile: assignment.templateSourceFile,
+      assignmentId: assignment.id,
+    }))
+  }
+
+  return null
+}
+
+/**
+ * Shared draft manager used by both the browser notebook API and the Git HTTP
+ * endpoint (`/git/classroom/assignments/:assignmentId/draft.git/*`).
+ */
+export function createClassroomDraftManager({
+  store,
+  draftsRoot,
+  resolveHandoutPage = null,
+  resolveHandoutArchive = null,
+  handoutDeps = {},
+}) {
+  const inflightInit = new Map()
+
+  function draftPaths(assignmentId, studentId) {
+    const dir = join(draftsRoot, 'classroom-drafts', draftKey(assignmentId, studentId))
+    return { dir, repoPath: join(dir, 'draft.git'), metaPath: join(dir, 'meta.json') }
+  }
+
+  async function resolvePage(assignment) {
+    return resolveHandoutPage
+      ? resolveHandoutPage(assignment)
+      : resolveAssignmentHandoutPage(assignment, handoutDeps)
+  }
+
+  async function resolveArchive(assignment) {
+    return resolveHandoutArchive
+      ? resolveHandoutArchive(assignment)
+      : resolveAssignmentHandoutArchive(assignment, handoutDeps)
+  }
+
+  async function ensureStudentDraft(assignment, studentId) {
+    const key = `${assignment.id}\0${studentId}`
+    const existing = inflightInit.get(key)
+    if (existing) return existing
+    const task = (async () => {
+      const { dir, repoPath, metaPath } = draftPaths(assignment.id, studentId)
+      if (existsSync(join(repoPath, 'HEAD')) && existsSync(metaPath)) {
+        const meta = JSON.parse(await readFile(metaPath, 'utf8'))
+        if (meta?.qmdFile) return { repoPath, qmdFile: meta.qmdFile, setupChunks: meta.setupChunks || [], resources: meta.resources || [] }
+      }
+      const archive = await resolveArchive(assignment)
+      if (!archive) {
+        throw Object.assign(new Error(`No student handout archive is available yet for assignment "${assignment.id}".`), { status: 409 })
+      }
+      const { qmdFile, files } = extractSeedFromArchive(archive, assignment.id)
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      await initClassroomDraftRepo(repoPath, files)
+      const textFiles = new Map(
+        files.filter(f => /\.(?:qmd|rmd|r)$/i.test(f.path)).map(f => [f.path, f.bytes.toString('utf8')]),
+      )
+      const setupChunks = collectSetupChunksFromFiles(qmdFile, textFiles)
+      const resources = files
+        .filter(f => /\.(?:csv|tsv|wav|rds|rdata|json|txt)$/i.test(f.path))
+        .map(f => f.path)
+      await writeFile(metaPath, JSON.stringify({ qmdFile, setupChunks, resources }) + '\n', { mode: 0o600 })
+      return { repoPath, qmdFile, setupChunks, resources }
+    })()
+    inflightInit.set(key, task)
+    try { return await task }
+    finally { inflightInit.delete(key) }
+  }
+
+  async function resolveGitDraftForToken(token, assignmentId) {
+    const student = store.studentForToken(token)
+    if (!student) return null
+    const assignment = store.getAssignment(assignmentId)
+    if (!assignment || assignment.courseId !== student.courseId) return null
+    const { repoPath } = await ensureStudentDraft(assignment, student.id)
+    return repoPath
+  }
+
+  return {
+    draftPaths,
+    resolvePage,
+    resolveArchive,
+    ensureStudentDraft,
+    resolveGitDraftForToken,
+  }
+}
+
+/**
+ * Mount the student draft API under `/assignments/:assignmentId/draft/...`
+ * inside `createClassroomRouter` (already gated by `classroomPrincipal`).
+ */
+export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrSvg }) {
+  const resolveStudentAssignment = (req, res, next) => {
+    const principal = req.classroomPrincipal
+    if (principal?.role !== 'student') {
+      return res.status(403).json({ error: 'Student sign-in is required to edit a homework draft.' })
+    }
+    const assignment = store.getAssignment(req.params.assignmentId)
+    if (!assignment) return res.status(404).json({ error: 'Assignment not found' })
+    if (assignment.courseId !== principal.courseId) return res.status(403).json({ error: 'Forbidden' })
+    req.classroomDraftAssignment = assignment
+    next()
+  }
+
+  const basePathFor = assignmentId => `/api/classroom/assignments/${encodeURIComponent(assignmentId)}/draft`
+
+  router.get('/assignments/:assignmentId/draft/source', resolveStudentAssignment, async (req, res, next) => {
+    try {
+      const assignment = req.classroomDraftAssignment
+      const studentId = req.classroomPrincipal.studentId
+      const { repoPath, qmdFile, setupChunks, resources } = await draftManager.ensureStudentDraft(assignment, studentId)
+      const { revision, source } = await readClassroomDraftSource(repoPath, qmdFile)
+      res.set('Cache-Control', 'private, no-store')
+      res.json({
+        assignmentId: assignment.id,
+        title: assignment.title,
+        revision,
+        document: source,
+        qmdFile,
+        defaultFence: defaultClassroomChunkInfo(source),
+        questions: readClassroomQmdAnswerIds(source),
+        setupChunks,
+        resources,
+      })
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: error.message })
+      next(error)
+    }
+  })
+
+  router.put('/assignments/:assignmentId/draft/source', resolveStudentAssignment, async (req, res, next) => {
+    const assignment = req.classroomDraftAssignment
+    const studentId = req.classroomPrincipal.studentId
+    const { document, revision, changeId } = req.body || {}
+    if (typeof document !== 'string' || document.length > MAX_QMD_CHARS
+      || typeof revision !== 'string' || !/^[a-f0-9]{40}$/.test(revision)
+      || typeof changeId !== 'string' || !/^[a-f0-9-]{36}$/.test(changeId)) {
+      return res.status(422).json({ error: 'The draft is missing its QMD source, revision or change ID.' })
+    }
+    try {
+      const { repoPath, qmdFile } = await draftManager.ensureStudentDraft(assignment, studentId)
+      const apiBase = basePathFor(assignment.id)
+      const pageBase = `/classroom/assignments/${encodeURIComponent(assignment.id)}/draft`
+      const linkedPaths = classroomLinkedPaths(document, [apiBase, pageBase])
+      const library = store.listDraftLibrary(assignment.id, studentId)
+      const attachments = library
+        .filter(item => item.path && linkedPaths.has(item.path))
+        .map(item => ({ path: item.path, bytes: decodeBase64Payload(item.data) }))
+        .filter(item => Buffer.isBuffer(item.bytes))
+      const current = await readClassroomDraftSource(repoPath, qmdFile)
+      const expectedRevision = current.source === document ? current.revision : revision
+      const result = await saveClassroomDraftSource(repoPath, qmdFile, { expectedRevision, source: document, attachments })
+      if (result.conflict) {
+        return res.status(409).json({
+          error: `The server has a newer draft at ${result.revision.slice(0, 8)}.`,
+          revision: result.revision,
+        })
+      }
+      res.set('Cache-Control', 'private, no-store')
+      return res.json({ revision: result.revision, changeId })
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: error.message })
+      next(error)
+    }
+  })
+
+  router.get('/assignments/:assignmentId/draft/library', resolveStudentAssignment, (req, res) => {
+    const assignment = req.classroomDraftAssignment
+    const studentId = req.classroomPrincipal.studentId
+    const apiBase = basePathFor(assignment.id)
+    const byQuestion = new Map()
+    for (const item of store.listDraftLibrary(assignment.id, studentId)) {
+      if (!byQuestion.has(item.questionId)) byQuestion.set(item.questionId, [])
+      byQuestion.get(item.questionId).push(item)
+    }
+    const questions = {}
+    for (const [questionId, items] of byQuestion) {
+      questions[questionId] = formatQuestionLibrary(items, apiBase)
+    }
+    res.set('Cache-Control', 'private, no-store')
+    res.json({
+      tableLibrary: true,
+      libraryRemoval: true,
+      pdfLibrary: true,
+      questions,
+    })
+  })
+
+  router.post('/assignments/:assignmentId/draft/questions/:questionId/library', resolveStudentAssignment, (req, res) => {
+    const assignment = req.classroomDraftAssignment
+    const studentId = req.classroomPrincipal.studentId
+    const { questionId } = req.params
+    if (!SAFE_QUESTION_ID.test(questionId)) return res.status(400).json({ error: 'Invalid question identifier.' })
+    const { id, kind, data, name, meta } = req.body || {}
+    if (typeof id !== 'string' || !UUID_OR_SHA.test(id)) {
+      return res.status(422).json({ error: 'A library item requires a valid unique ID.' })
+    }
+    if (meta !== undefined && meta !== null && (typeof meta !== 'object' || Array.isArray(meta))) {
+      return res.status(422).json({ error: 'Library item metadata must be an object.' })
+    }
+    const validated = validateAttachment({ questionId, kind, data, name })
+    if (validated.error) return res.status(422).json({ error: validated.error })
+    store.addDraftLibraryItem({
+      assignmentId: assignment.id,
+      studentId,
+      questionId,
+      id,
+      kind: validated.kind,
+      pathForSeq: validated.pathForSeq,
+      mimeType: validated.mimeType,
+      name: validated.name,
+      data: validated.data,
+      meta: meta ?? null,
+    })
+    const items = store.listDraftLibrary(assignment.id, studentId, { questionId })
+    res.set('Cache-Control', 'private, no-store')
+    return res.json(formatQuestionLibrary(items, basePathFor(assignment.id)))
+  })
+
+  router.delete('/assignments/:assignmentId/draft/questions/:questionId/library/:kind/:id', resolveStudentAssignment, async (req, res, next) => {
+    const assignment = req.classroomDraftAssignment
+    const studentId = req.classroomPrincipal.studentId
+    const { questionId, kind, id } = req.params
+    if (!SAFE_QUESTION_ID.test(questionId) || !['image', 'pdf', 'table'].includes(kind) || !UUID_OR_SHA.test(id)) {
+      return res.sendStatus(404)
+    }
+    try {
+      const apiBase = basePathFor(assignment.id)
+      const currentItems = store.listDraftLibrary(assignment.id, studentId, { questionId })
+      const formatted = formatQuestionLibrary(currentItems, apiBase)
+      if (kind === 'image' || kind === 'pdf') {
+        const target = formatted.photos.find(item => item.id === id && !item.removed)
+        if (!target) return res.json(formatted)
+        const { repoPath, qmdFile } = await draftManager.ensureStudentDraft(assignment, studentId)
+        const { source } = await readClassroomDraftSource(repoPath, qmdFile)
+        const pageBase = `/classroom/assignments/${encodeURIComponent(assignment.id)}/draft`
+        if (classroomAttachmentLinked(source, target.path, [apiBase, pageBase])) {
+          return res.status(409).json({ error: classroomLinkedAttachmentMessage(target.name) })
+        }
+      }
+      const updated = store.removeDraftLibraryItem(assignment.id, studentId, questionId, id)
+      res.set('Cache-Control', 'private, no-store')
+      return res.json(formatQuestionLibrary(updated, apiBase))
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: error.message })
+      next(error)
+    }
+  })
+
+  const serveAttachment = folder => (req, res) => {
+    const assignment = req.classroomDraftAssignment
+    const studentId = req.classroomPrincipal.studentId
+    const name = String(req.params.name || '')
+    if (!/^[A-Za-z0-9_-]+\.(?:png|jpg|webp|heic|heif|pdf)$/i.test(name)) return res.sendStatus(404)
+    const record = store.getDraftLibraryAttachmentByPath(assignment.id, studentId, `${folder}/${name}`)
+    if (!record) return res.sendStatus(404)
+    const bytes = decodeBase64Payload(record.data)
+    if (!bytes) return res.sendStatus(404)
+    res.set({
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    })
+    return res.type(record.mimeType || 'application/octet-stream').send(bytes)
+  }
+
+  router.get('/assignments/:assignmentId/draft/photos/:name', resolveStudentAssignment, serveAttachment('photos'))
+
+  router.get('/assignments/:assignmentId/draft/qr', resolveStudentAssignment, (req, res) => {
+    const assignment = req.classroomDraftAssignment
+    const principal = req.classroomPrincipal
+    const createdAt = new Date().toISOString()
+    const expiresAt = new Date(Date.parse(createdAt) + DEVICE_TRANSFER_TTL_MS).toISOString()
+    const transferCode = crypto.randomBytes(32).toString('base64url')
+    store.createDeviceTransfer({
+      studentId: principal.studentId,
+      courseId: principal.courseId,
+      transferCode,
+      createdAt,
+      expiresAt,
+    })
+    const protocol = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim()
+    const origin = `${protocol}://${req.get('host')}`
+    const url = new URL(`/classroom/assignments/${encodeURIComponent(assignment.id)}/draft`, origin)
+    url.searchParams.set('phone', '1')
+    url.searchParams.set('course', principal.courseId)
+    url.searchParams.set('transfer', transferCode)
+    res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' })
+    res.type('image/svg+xml').send(qrSvg(url.href))
+  })
+}
+
+/**
+ * Create the student homework draft page router mounted at
+ * `/classroom/assignments/:assignmentId/draft`.
+ */
+export function createClassroomDraftPageRouter({
+  store,
+  draftManager,
+  resolvePrincipal,
+  bundleScriptUrl = '/classroom-notebook.js',
+  bundleFilePath = null,
+}) {
+  const router = express.Router()
+
+  router.use('/assignments/:assignmentId/draft', async (req, res, next) => {
+    // Allow single-use device transfer redemption directly on the phone draft link.
+    if (req.method === 'GET' && req.path === '/' && req.query?.transfer && req.query?.course) {
+      const courseId = String(req.query.course)
+      const transferCode = String(req.query.transfer)
+      const enrollmentToken = crypto.randomBytes(32).toString('hex')
+      const redeemed = store.redeemDeviceTransfer({ courseId, transferCode, enrollmentToken })
+      if (redeemed.status !== 'redeemed') {
+        const code = redeemed.status === 'expired' ? 410 : redeemed.status === 'used' ? 409 : 404
+        return res.status(code).type('text/plain').send(`Phone transfer link ${redeemed.status}. Scan a fresh QR code from your computer.`)
+      }
+      setClassroomCookie(req, res, FIRST_PARTY_CLASSROOM_COOKIE, enrollmentToken)
+      const clean = new URL(req.originalUrl, 'http://localhost')
+      clean.searchParams.delete('transfer')
+      clean.searchParams.delete('course')
+      res.set('Cache-Control', 'private, no-store')
+      return res.redirect(302, `${clean.pathname}${clean.search}`)
+    }
+
+    const principal = resolvePrincipal(req, store)
+    if (!principal) {
+      return res.status(401).type('text/plain').send('Classroom sign-in is required to open this homework draft.')
+    }
+    const carriedToken = req.headers['x-tlda-student-token'] || req.query?.classroomToken
+    if (carriedToken && !String(req.headers?.cookie || '').includes(`${FIRST_PARTY_CLASSROOM_COOKIE}=`)) {
+      setClassroomCookie(req, res, FIRST_PARTY_CLASSROOM_COOKIE, String(carriedToken))
+    }
+    const assignment = store.getAssignment(req.params.assignmentId)
+    if (!assignment) return res.status(404).type('text/plain').send('Assignment not found.')
+    if (principal.role === 'student' && principal.courseId !== assignment.courseId) {
+      return res.status(403).type('text/plain').send('Forbidden.')
+    }
+    if (principal.role === 'instructor' && !store.isInstructorOf(principal, assignment.courseId)) {
+      return res.status(403).type('text/plain').send('Forbidden.')
+    }
+    req.classroomPrincipal = principal
+    req.classroomDraftAssignment = assignment
+    res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' })
+    next()
+  })
+
+  // Optional direct bundle serving when running an isolated server without dist/ static middleware.
+  if (bundleFilePath) {
+    router.get('/assignments/:assignmentId/draft/classroom-notebook.js', (_req, res) => {
+      if (!existsSync(bundleFilePath)) return res.status(404).type('text/plain').send('Notebook client bundle is not built yet.')
+      res.set('Cache-Control', 'no-cache')
+      return res.sendFile(bundleFilePath)
+    })
+  }
+
+  // Entry URL redirects to `/page/<relPage>` so all Quarto relative links
+  // (`../_assets/...`, `*_files/...`, `signals-pilot-tones.wav`, `images/...`)
+  // resolve cleanly without rewriting the rendered HTML.
+  router.get('/assignments/:assignmentId/draft', async (req, res, next) => {
+    try {
+      const assignment = req.classroomDraftAssignment
+      const resolved = await draftManager.resolvePage(assignment)
+      if (!resolved) {
+        return res.status(404).type('text/plain').send(`The checked student handout page for "${assignment.id}" is not ready yet.`)
+      }
+      const url = new URL(req.originalUrl, 'http://localhost')
+      url.searchParams.delete('classroomToken')
+      const query = url.search
+      const pagePath = resolved.relPage.split('/').map(encodeURIComponent).join('/')
+      return res.redirect(302, `/classroom/assignments/${encodeURIComponent(assignment.id)}/draft/page/${pagePath}${query}`)
+    } catch (error) { next(error) }
+  })
+
+  // Serve the student HTML page (with notebook script injected) and its sibling assets.
+  router.get('/assignments/:assignmentId/draft/page/{*assetPath}', async (req, res, next) => {
+    try {
+      const assignment = req.classroomDraftAssignment
+      const resolved = await draftManager.resolvePage(assignment)
+      if (!resolved) {
+        return res.status(404).type('text/plain').send(`The checked student handout page for "${assignment.id}" is not ready yet.`)
+      }
+      const rawParam = req.params.assetPath
+      const requested = Array.isArray(rawParam) ? rawParam.join('/') : String(rawParam || '')
+      if (!requested || SOLUTIONS_PATH_RE.test(requested)) {
+        return res.status(404).type('text/plain').send('Not found.')
+      }
+
+      // Main student handout HTML page
+      if (requested === resolved.relPage) {
+        const studentHtml = resolved.html.replace(/<!--tlda-file-app-switch-->[\s\S]*?<!--\/tlda-file-app-switch-->/g, '')
+        const apiBase = `/api/classroom/assignments/${encodeURIComponent(assignment.id)}/draft`
+        const submitUrl = `/?workspace=classroom-work&assignment=${encodeURIComponent(assignment.id)}`
+        const scriptSrc = bundleFilePath
+          ? `/classroom/assignments/${encodeURIComponent(assignment.id)}/draft/classroom-notebook.js`
+          : bundleScriptUrl
+        const controls = `<script src="${escapeAttr(scriptSrc)}" data-assignment="${escapeAttr(assignment.id)}" data-api-base="${escapeAttr(apiBase)}" data-submit-url="${escapeAttr(submitUrl)}" data-role="${escapeAttr(req.classroomPrincipal.role)}"></script>`
+        const body = lastBodyCloseIndex(studentHtml)
+        const html = body < 0 ? studentHtml + controls : studentHtml.slice(0, body) + controls + studentHtml.slice(body)
+        return res.type('html').send(html)
+      }
+
+      // Serve student draft photos/attachments if referenced relatively from the page
+      const pageDir = posix.dirname(resolved.relPage)
+      const relativeDraftAsset = pageDir && pageDir !== '.' && requested.startsWith(`${pageDir}/`)
+        ? requested.slice(pageDir.length + 1)
+        : requested
+      if (req.classroomPrincipal.role === 'student' && relativeDraftAsset.startsWith('photos/')) {
+        const record = store.getDraftLibraryAttachmentByPath(assignment.id, req.classroomPrincipal.studentId, relativeDraftAsset)
+        if (record) {
+          const bytes = decodeBase64Payload(record.data)
+          if (bytes) {
+            res.set('X-Content-Type-Options', 'nosniff')
+            return res.type(record.mimeType || 'application/octet-stream').send(bytes)
+          }
+        }
+      }
+
+      // Otherwise serve checked handout asset strictly contained in `resolved.rootDir`
+      let target
+      try { target = resolveContainedPath(resolved.rootDir, requested) }
+      catch { return res.status(404).type('text/plain').send('Not found.') }
+      if (!existsSync(target) || !statSync(target).isFile()) {
+        return res.status(404).type('text/plain').send('Not found.')
+      }
+      if (/\.html?$/i.test(target)) {
+        assertCleanStudentPage(readFileSync(target, 'utf8'), `${assignment.id}:${requested}`)
+      }
+      return res.sendFile(target, { dotfiles: 'allow' })
+    } catch (error) { next(error) }
+  })
+
+  return router
+}
+
+export { listClassroomDraftFiles }

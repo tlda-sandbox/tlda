@@ -16,6 +16,7 @@ import crypto from 'node:crypto'
 import { createRequire } from 'node:module'
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { studentOverlayRoomId } from '../../shared/classroom-rooms.mjs'
+import { attachClassroomDraftApiRoutes } from '../lib/classroom-notebook-route.mjs'
 
 /** A recording id that names a file in a recordings directory and nothing else. */
 const RECORDING_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -386,7 +387,7 @@ function forStudent(assignment, principal, store) {
   return { ...withheld, solutionsLocked: Boolean(solutionsDocKey?.trim()) }
 }
 
-export function createClassroomRouter({ store, submissionFiles, projectDir, sourceDir, readProject, resolvePrincipal = classroomPrincipal, roomAccess = null, resolveRegistrationAccess = null, resolveManifestAccess = null, resolveLinkAccessToken = null, resolveTemplateVersion, readIssuedTemplate, deriveHandout, putRoomRecords = null, readRoomRecords = null, listFeedbackRooms = null, readerUrls = [], resolveSubmissionBuild, rerunFailedBuild } = {}) {
+export function createClassroomRouter({ store, submissionFiles, projectDir, sourceDir, readProject, resolvePrincipal = classroomPrincipal, roomAccess = null, resolveRegistrationAccess = null, resolveManifestAccess = null, resolveLinkAccessToken = null, resolveTemplateVersion, readIssuedTemplate, deriveHandout, putRoomRecords = null, readRoomRecords = null, listFeedbackRooms = null, readerUrls = [], resolveSubmissionBuild, rerunFailedBuild, draftManager = null } = {}) {
   if (!store || !submissionFiles || typeof projectDir !== 'function' || typeof sourceDir !== 'function') {
     throw new Error('Classroom API requires its store, submission storage and explicit file roots')
   }
@@ -1399,6 +1400,10 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     if (!sent) return
     res.json({ sentSticky: sent })
   })
+
+  if (draftManager) {
+    attachClassroomDraftApiRoutes(router, { store, draftManager, qrSvg: classroomTransferQrSvg })
+  }
 
   return router
 }

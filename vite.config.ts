@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite'
+import { build as viteBuild, defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { execSync } from 'child_process'
 import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from 'fs'
@@ -157,6 +157,38 @@ const classroomPdfAssets: Plugin = {
   },
 }
 
+// Standalone IIFE bundle injected into checked student handout HTML pages
+// served at `/classroom/assignments/:id/draft`. Built alongside the main SPA
+// so every `vite build` produces `dist/classroom-notebook.js`.
+const classroomNotebookBundle: Plugin = {
+  name: 'classroom-notebook-bundle',
+  apply: 'build',
+  async closeBundle() {
+    await viteBuild({
+      configFile: false,
+      logLevel: 'warn',
+      define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+      build: {
+        emptyOutDir: false,
+        outDir: resolve(__dirname, 'dist'),
+        sourcemap: true,
+        assetsInlineLimit: 100_000,
+        lib: {
+          entry: resolve(__dirname, 'src/classroom/notebook/classroom-notebook-client.js'),
+          name: 'TldaClassroomNotebook',
+          formats: ['iife'],
+          fileName: () => 'classroom-notebook.js',
+        },
+        rollupOptions: {
+          output: {
+            inlineDynamicImports: true,
+          },
+        },
+      },
+    })
+  },
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ command }) => {
 const hasTls = command === 'serve' && hasLocalTls
@@ -169,6 +201,7 @@ return {
   plugins: [
     activeConfigPlugin,
     classroomPdfAssets,
+    classroomNotebookBundle,
     react({
       babel: {
         plugins: [['@babel/plugin-proposal-decorators', { version: '2023-11' }]],
