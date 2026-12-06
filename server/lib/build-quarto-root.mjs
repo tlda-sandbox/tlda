@@ -15,16 +15,22 @@ import {
 import { findQuartoProjectConfigSync, isAnyProjectConfig } from '../../shared/quarto-project-config.mjs'
 import { prepareWalkthroughRender, finishDeckWorkflowOutput } from './deck-workflow-output.mjs'
 import { prepareRenvEnvironment } from './build-renv.mjs'
+import { isMissingCommandError, missingToolchainError } from '../../shared/toolchain-errors.mjs'
 
 const execFileAsync = promisify(execFile)
 
 const QUARTO_CANDIDATES = ['/Applications/quarto/bin/quarto', '/usr/local/bin/quarto', '/opt/homebrew/bin/quarto']
 
-async function quartoBinary() {
-  for (const candidate of QUARTO_CANDIDATES) if (existsSync(candidate)) return candidate
-  const found = await execFileAsync('sh', ['-c', 'command -v quarto'])
+export async function quartoBinary({ candidates = QUARTO_CANDIDATES, env = process.env } = {}) {
+  for (const candidate of candidates) if (existsSync(candidate)) return candidate
+  let found
+  try {
+    found = await execFileAsync('sh', ['-c', 'command -v quarto'], { env })
+  } catch (error) {
+    throw missingToolchainError('quarto', 'quarto', error)
+  }
   const path = found.stdout.trim()
-  if (!path) throw new Error('quarto is not installed on this machine')
+  if (!path) throw missingToolchainError('quarto', 'quarto')
   return path
 }
 
@@ -216,6 +222,7 @@ export async function compileQuartoRoot({
       output = await running
     }
   } catch (error) {
+    if (isMissingCommandError(error, 'quarto')) throw missingToolchainError('quarto', 'quarto', error)
     // How it ended leads; what it printed follows, labelled. A killed renderer
     // prints nothing, and raising its output then presents the last progress
     // line as the cause.

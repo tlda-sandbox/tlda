@@ -20,6 +20,7 @@ import { promisify } from 'util'
 // JSON file is the source of truth for page geometry, and this is how the
 // server side already reads it.
 import { createDocumentManifest } from './document-manifest.mjs'
+import { isMissingCommandError, missingToolchainError } from '../../shared/toolchain-errors.mjs'
 import {
   setBuildOutputSink,
   getBuildOutputSink,
@@ -933,6 +934,7 @@ async function ensureFormat(ctx) {
       { cwd: buildDir, timeout: 60000, env: texEnv({ buildDir, texDir, srcDir }) },
     )
   } catch (e) {
+    if (isMissingCommandError(e, 'pdflatex')) throw missingToolchainError('latex', 'pdflatex', e)
     // Say what could not be resolved, not which command exited nonzero. The
     // command is already known — it is three lines above this one.
     const cause = latexErrorSummary(`${e.stdout || ''}\n${e.stderr || ''}`)
@@ -1112,6 +1114,7 @@ export async function compileLaTeX(ctx) {
   try {
     await run(cmd, { cwd: texDir, timeout: 120000, env })
   } catch (e) {
+    if (isMissingCommandError(e, 'pdflatex')) throw missingToolchainError('latex', 'pdflatex', e)
     addLog(`pdflatex exited with warnings (continuing): ${e.message.split('\n')[0]}`)
   }
 

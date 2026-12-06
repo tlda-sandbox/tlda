@@ -9,6 +9,7 @@
 
 import { owningFormat } from '../../shared/document-formats.mjs'
 import { defaultTexTarget, firstDeclaredRoot } from '../../shared/document-roots.mjs'
+import { isMissingCommandError, missingToolchainError } from '../../shared/toolchain-errors.mjs'
 import { execFile, exec as execCb } from 'child_process'
 import { promisify } from 'util'
 const execFileAsync = promisify(execFile)
@@ -182,7 +183,12 @@ export async function ensureShadowRepo(name, { gitDir = null, gitRef = null, pro
     await execAsync(`git clone --no-local "${projectRepoPath}" "${repoDir}"`, { timeout: 120000 })
     // git-filter-repo refuses to run on a non-fresh clone by default.
     const pathArgs = paperScope.map(p => `--path "${p.replace(/"/g, '\\"')}"`).join(' ')
-    await execAsync(`git-filter-repo ${pathArgs} --force`, { cwd: repoDir, timeout: 600000 })
+    try {
+      await execAsync(`git-filter-repo ${pathArgs} --force`, { cwd: repoDir, timeout: 600000 })
+    } catch (error) {
+      if (isMissingCommandError(error, 'git-filter-repo')) throw missingToolchainError('git-filter-repo', 'git-filter-repo', error)
+      throw error
+    }
   } else {
     await execAsync('git init', { cwd: repoDir, timeout: 10000 })
   }
@@ -1331,6 +1337,7 @@ export async function compileHistoricalDvi({ srcDir, mainFile }) {
   const dviPath = join(compileDir, `${texBase}.dvi`)
   const logPath = join(compileDir, `${texBase}.log`)
   if (!existsSync(dviPath)) {
+    if (isMissingCommandError(execErr, 'latexmk')) throw missingToolchainError('latex', 'latexmk', execErr)
     let detail
     if (existsSync(logPath)) {
       detail = readFileSync(logPath, 'utf8').split('\n').slice(-40).join('\n')

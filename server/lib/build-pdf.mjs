@@ -6,8 +6,18 @@ import { readProject, sourceDir, outputDir, readClientSourceManifest } from './p
 import { getBuildReporter } from './build-runner.mjs'
 import { createDocumentManifest } from './document-manifest.mjs'
 import { firstDeclaredRoot } from '../../shared/document-roots.mjs'
+import { isMissingCommandError, missingToolchainError } from '../../shared/toolchain-errors.mjs'
 
 const execFile = promisify(execFileCb)
+
+async function runPoppler(tool, args, options = {}) {
+  try {
+    return await execFile(tool, args, options)
+  } catch (error) {
+    if (isMissingCommandError(error, tool)) throw missingToolchainError('poppler', tool, error)
+    throw error
+  }
+}
 
 function escapeXmlAttr(value) {
   return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -185,34 +195,37 @@ export function parsePdfTextGeometry(xml, pageNumber) {
   }
 }
 
-async function pageSize(pdfPath, pageNumber) {
-  const { stdout } = await execFile('pdfinfo', ['-f', String(pageNumber), '-l', String(pageNumber), pdfPath], { encoding: 'utf8' })
+async function pageSize(pdfPath, pageNumber, execOptions = {}) {
+  const { stdout } = await runPoppler('pdfinfo', ['-f', String(pageNumber), '-l', String(pageNumber), pdfPath], { ...execOptions, encoding: 'utf8' })
   const match = stdout.match(new RegExp(`^Page\\s+${pageNumber}\\s+size:\\s+([\\d.]+) x ([\\d.]+) pts`, 'm'))
     || stdout.match(/^Page size:\s+([\d.]+) x ([\d.]+) pts/m)
   if (!match) throw new Error(`pdfinfo did not report dimensions for page ${pageNumber}`)
   return { width: Number(match[1]), height: Number(match[2]) }
 }
 
-export async function extractPdfArtifacts({ pdfPath, outDir, target, project, outputPdf = basename(pdfPath) }) {
+export async function extractPdfArtifacts({ pdfPath, outDir, target, project, outputPdf = basename(pdfPath), env = undefined }) {
   mkdirSync(outDir, { recursive: true })
   const destinationPdf = join(outDir, outputPdf)
   if (pdfPath !== destinationPdf) cpSync(pdfPath, destinationPdf)
-  const { stdout: infoText } = await execFile('pdfinfo', [pdfPath], { encoding: 'utf8' })
+  const execOptions = env ? { env } : {}
+  const { stdout: infoText } = await runPoppler('pdfinfo', [pdfPath], { ...execOptions, encoding: 'utf8' })
   const info = parsePdfInfo(infoText)
   const pages = []
   const pageLinks = await readPdfLinks(pdfPath, target)
 
   for (let pageNumber = 1; pageNumber <= info.pages; pageNumber++) {
-    const size = pageNumber === 1 ? { width: info.width, height: info.height } : await pageSize(pdfPath, pageNumber)
+    const size = pageNumber === 1 ? { width: info.width, height: info.height } : await pageSize(pdfPath, pageNumber, execOptions)
     const svgFile = `${target}-page-${pageNumber}.svg`
-    await execFile('pdftocairo', ['-svg', '-f', String(pageNumber), '-l', String(pageNumber), pdfPath, join(outDir, svgFile)], {
+    await runPoppler('pdftocairo', ['-svg', '-f', String(pageNumber), '-l', String(pageNumber), pdfPath, join(outDir, svgFile)], {
+      ...execOptions,
       maxBuffer: 50 * 1024 * 1024,
     })
     // Namespace this page's ids before anything can load it beside another page.
     const svgPath = join(outDir, svgFile)
     // The link layer is added after, with ids already unique across pages.
     writeFileSync(svgPath, addPdfLinkLayer(namespaceSvgIds(readFileSync(svgPath, 'utf8'), `p${pageNumber}-`), pageLinks[pageNumber - 1]))
-    const { stdout: bboxXml } = await execFile('pdftotext', ['-f', String(pageNumber), '-l', String(pageNumber), '-bbox-layout', pdfPath, '-'], {
+    const { stdout: bboxXml } = await runPoppler('pdftotext', ['-f', String(pageNumber), '-l', String(pageNumber), '-bbox-layout', pdfPath, '-'], {
+      ...execOptions,
       encoding: 'utf8',
       maxBuffer: 50 * 1024 * 1024,
     })

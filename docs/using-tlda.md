@@ -743,12 +743,12 @@ Local runtime configuration lives under `~/.config/tlda/`. The repository
 ships examples in `config/`; the operator-owned file is
 `~/.config/tlda/daemon.yaml`.
 
-The examples live in `config/examples/`: `daemon-starter.yaml` and
-`daemon-fenced.yaml` are starter variants to copy by hand, never merged
-automatically. `config/deployments/<name>/` holds the server.yaml and
-daemon.yaml each hosted deployment installs on boot. `tlda config init`
-writes its starters from templates in `shared/config.mjs`, not from these
-files.
+The examples live in `config/examples/`: `daemon-starter.yaml`,
+`daemon-fenced.yaml`, and `server-starter.yaml` are starter variants to copy by
+hand, never merged automatically. `config/deployments/<name>/` holds the
+server.yaml and daemon.yaml each hosted deployment installs on boot.
+`tlda config init` writes its starters from templates in `shared/config.mjs`,
+not from these files.
 
 `~/.config/tlda/` is the app's side: configuration and state the code owns.
 `~/.tlda/` is the agents' side: per-bundle harness homes

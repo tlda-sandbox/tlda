@@ -1,0 +1,32 @@
+# EXAMPLE ONLY — minimal starter server configuration for localhost.
+# Nothing merges this automatically; `tlda config init` writes ~/.config/tlda/server.yaml
+# (along with broker/nats-server.conf and broker/password) on first run.
+# See "Machine configuration" in docs/using-tlda.md and docs/messaging-broker.md.
+
+# Optional label shown in the browser tab (defaults to "tlda").
+# appName: tlda
+
+# How many document builds may run concurrently (>= 2 avoids one active editor
+# starving another project's build slot).
+buildMaxConcurrency: 2
+
+# How long a build may produce no output before its slot is reclaimed (ms).
+# buildStallTimeoutMs: 90000
+
+# Optional token gating for HTTP viewer routes (off by default; prefer running
+# behind localhost or a private network such as Tailscale).
+# tokenGating: false
+
+# Local JetStream message broker (docs/messaging-broker.md).
+# `tlda config init` writes broker/nats-server.conf and broker/password beside
+# server.yaml; `tlda server start` launches `nats-server` (2.11+ on PATH) from
+# that conf and sets TLDA_BROKER_PASSWORD automatically when unset.
+broker:
+  url: nats://127.0.0.1:14322
+  user: tlda-server
+  passwordEnv: TLDA_BROKER_PASSWORD
+  clientWebsocketUrl: ws://127.0.0.1:14323
+  maxBytes: 268435456
+  maxAge: 168h
+  duplicateWindow: 2m
+  ackWait: 30s
