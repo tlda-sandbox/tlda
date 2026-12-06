@@ -1,9 +1,18 @@
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { streamChildOutput, childFailureDetail } from './child-output.mjs'
-import { READER_PROFILE, READER_PROFILE_FILES, quartoRootProfile } from '../../shared/qmd-deck-roots.mjs'
+import {
+  DECK_EPHEMERAL_PROFILE,
+  READER_PROFILE,
+  READER_PROFILE_FILES,
+  SUPPLEMENTAL_PROFILE,
+  deckRevealFormat,
+  qmdSupplementalRenderRoots,
+  readDeckHeader,
+} from '../../shared/qmd-deck-roots.mjs'
+import { findQuartoProjectConfigSync, isAnyProjectConfig } from '../../shared/quarto-project-config.mjs'
 import { prepareWalkthroughRender, finishDeckWorkflowOutput } from './deck-workflow-output.mjs'
 import { prepareRenvEnvironment } from './build-renv.mjs'
 
@@ -122,9 +131,36 @@ export function assertRootInBuildTree(projectDir, root) {
   }
 }
 
+export function deckProfileInvocation(projectDir, root) {
+  const header = readDeckHeader(projectDir, root)
+  if (!header.isDeck) {
+    return {
+      isDeck: false,
+      needsEphemeralProfile: false,
+      args: qmdSupplementalRenderRoots(projectDir).includes(root) ? ['--profile', SUPPLEMENTAL_PROFILE] : [],
+    }
+  }
+  const targetFormat = deckRevealFormat(projectDir, root)
+  const projectType = findQuartoProjectConfigSync(projectDir, { eligible: isAnyProjectConfig, fallback: true })?.parsed?.project?.type
+  const isBookProject = ['book', 'tlda'].includes(projectType)
+  if (isBookProject) {
+    return {
+      isDeck: true,
+      needsEphemeralProfile: true,
+      args: ['--profile', DECK_EPHEMERAL_PROFILE, '--to', targetFormat],
+    }
+  }
+  return {
+    isDeck: true,
+    needsEphemeralProfile: false,
+    args: header.revealFormat ? [] : ['--to', targetFormat],
+  }
+}
+
 export async function compileQuartoRoot({
   projectDir, root, name = 'quarto', log = console.log,
   outputFile = null, withholdSolutions = null, reader = false,
+  execQuarto = null,
 }) {
   if (!projectDir || !root) throw new Error('compileQuartoRoot requires projectDir and root')
   assertRootInBuildTree(projectDir, root)
@@ -134,8 +170,8 @@ export async function compileQuartoRoot({
   if (withholdSolutions !== null && typeof withholdSolutions !== 'boolean') {
     throw new Error(`[quarto] ${root}: withholdSolutions must be boolean when supplied`)
   }
-  const quarto = await quartoBinary()
-  const env = await prepareRenvEnvironment({ projectDir, name, log })
+  const quarto = execQuarto ? 'quarto' : await quartoBinary()
+  const env = execQuarto ? process.env : await prepareRenvEnvironment({ projectDir, name, log })
   // NO --log-level debug HERE, and the reason is worth keeping. It was added on
   // 2026-10-06 to make a silent theme-compile failure say why, and it did the
   // opposite: Quarto's debug narration -- version banner, binary searches,
@@ -145,27 +181,40 @@ export async function compileQuartoRoot({
   // fixed separately. Turning the volume up made the signal harder to find, not
   // easier.
   const args = ['render', root]
+  let ephemeralProfilePath = null
   if (reader) {
     if (!READER_PROFILE_FILES.some(file => existsSync(join(projectDir, file)))) {
       throw new Error(`[quarto] ${root}: reader companion requires the reader profile in this build tree`)
     }
     args.push('--profile', READER_PROFILE, '--to', 'live-html')
   } else {
-    const profile = quartoRootProfile(projectDir, root, log)
-    if (profile) args.push('--profile', profile)
+    const invocation = deckProfileInvocation(projectDir, root)
+    args.push(...invocation.args)
+    if (invocation.needsEphemeralProfile) {
+      ephemeralProfilePath = join(projectDir, `_quarto-${DECK_EPHEMERAL_PROFILE}.yml`)
+      writeFileSync(
+        ephemeralProfilePath,
+        `project:\n  type: default\n  render:\n    - ${JSON.stringify(root)}\n`,
+      )
+    }
   }
   if (outputFile !== null) args.push('--metadata', `output-file:${outputFile}`)
   if (withholdSolutions !== null) args.push('--metadata', `withhold-solutions:${withholdSolutions}`)
   log(`[quarto] ${args.join(' ')}`)
   const startedAt = Date.now()
   const walkthrough = prepareWalkthroughRender(projectDir, root)
-  const running = execFileAsync(quarto, args, { cwd: projectDir, env, maxBuffer: 32 * 1024 * 1024 })
-  // Streamed, not buffered: a render runs for minutes and a build that narrates
-  // to a buffer nobody reads is indistinguishable from a stalled one.
-  const detach = streamChildOutput(running.child, name)
   let output
+  let detach = () => {}
   try {
-    output = await running
+    if (execQuarto) {
+      output = await execQuarto(quarto, args, { cwd: projectDir, env })
+    } else {
+      const running = execFileAsync(quarto, args, { cwd: projectDir, env, maxBuffer: 32 * 1024 * 1024 })
+      // Streamed, not buffered: a render runs for minutes and a build that narrates
+      // to a buffer nobody reads is indistinguishable from a stalled one.
+      detach = streamChildOutput(running.child, name)
+      output = await running
+    }
   } catch (error) {
     // How it ended leads; what it printed follows, labelled. A killed renderer
     // prints nothing, and raising its output then presents the last progress
@@ -196,6 +245,7 @@ export async function compileQuartoRoot({
   } finally {
     detach()
     walkthrough.restore()
+    if (ephemeralProfilePath) rmSync(ephemeralProfilePath, { force: true })
   }
   // `execFileAsync` resolves only on status 0: reaching the parse means quarto
   // exited cleanly, and the status rides along so a count mismatch says that.
