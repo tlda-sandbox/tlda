@@ -58,6 +58,9 @@ import { getHumanId } from '../fleet/fleet-data.mjs'
 import { FleetHudRenderGate, useIsInViewport } from './useIsInViewport'
 import { CHIP_OPEN_FAILED, openChatMarkdownColumn } from './fleet-chat-markdown-open'
 import { log } from '../logger'
+import { subscribePref } from '../preferences'
+import { isPhoneViewport } from '../phoneViewport'
+import { composerFontSize, readabilityStyleVars } from '../readabilityProfile'
 import { useProjectPreambleMacros } from '../fleet/useProjectPreambleMacros'
 import './fleet-chat.css'
 import './fleet-inbox.css'
@@ -781,6 +784,8 @@ function FleetInboxInner({ shape }: { shape: any }) {
 
   // Total revalidation tasks (node + plain-span) — drives the header badge.
   const taskCount = ownedFleetTasks.length + visibleDirectNodes.length + visibleCascadeNodes.length + visibleSpanTasks.length
+  const [styleVars, setStyleVars] = useState(() => readabilityStyleVars())
+  useEffect(() => subscribePref(() => setStyleVars(readabilityStyleVars())), [])
 
   return (
     <HTMLContainer
@@ -790,12 +795,13 @@ function FleetInboxInner({ shape }: { shape: any }) {
         ref={containerRef}
         className="fleet-shape fleet-inbox-shape"
         style={{
+          ...styleVars,
           width: '100%',
           height: '100%',
           display: 'flex',
           flexDirection: 'column',
           borderRadius: 0,
-          fontSize: 11,
+          fontSize: 'var(--fleet-font-body, var(--fleet-base-font, 11px))',
           overflow: 'hidden',
           fontFamily: "'SF Mono', 'Menlo', 'Consolas', monospace",
           fontWeight: 300,
@@ -1360,13 +1366,15 @@ function FleetTaskDetail({ task, myId, onAssign }: { task: OwnedFleetTask; myId:
 
 type ComposerStyle = React.CSSProperties & { fieldSizing?: 'content' }
 
+const _isPhone = isPhoneViewport()
+
 const COMPOSER_STYLE: ComposerStyle = {
   width: '100%',
   background: 'transparent',
   border: '1px solid rgba(128, 128, 128, 0.15)',
   borderRadius: 4,
   padding: '4px 8px',
-  fontSize: 11,
+  fontSize: composerFontSize(_isPhone),
   color: 'inherit',
   outline: 'none',
   resize: 'none',

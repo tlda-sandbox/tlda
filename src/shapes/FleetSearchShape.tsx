@@ -53,6 +53,8 @@ import { usePillDrag as useCanonicalPillDrag } from './FleetAgentsShape'
 import { ProjectContext } from '../PanelContext'
 import { openChatPlaceLink, openChatMarkdownColumn, openMarkdownChipFromTarget } from './fleet-chat-markdown-open'
 import { useProjectPreambleMacros } from '../fleet/useProjectPreambleMacros'
+import { subscribePref } from '../preferences'
+import { readabilityStyleVars } from '../readabilityProfile'
 import './fleet-chat.css'
 
 const DEFAULT_W = 360
@@ -334,6 +336,8 @@ function FleetSearchInner({ shape, expandedRows }: { shape: any; expandedRows: S
   const editor = useEditor()
   const { addToast } = useToasts()
   const { w, h } = shape.props
+  const [styleVars, setStyleVars] = useState(() => readabilityStyleVars())
+  useEffect(() => subscribePref(() => setStyleVars(readabilityStyleVars())), [])
   void useValue('editing', () => editor.getEditingShapeId() === shape.id, [editor, shape.id])
   const containerRef = useRef<HTMLDivElement>(null)
   const isSelectedRef = useRef(false)
@@ -900,12 +904,13 @@ function FleetSearchInner({ shape, expandedRows }: { shape: any; expandedRows: S
         ref={containerRef}
         className="fleet-shape fleet-search-shape"
         style={{
+          ...styleVars,
           width: '100%',
           height: '100%',
           display: 'flex',
           flexDirection: 'column',
           borderRadius: 0,
-          fontSize: 11,
+          fontSize: 'var(--fleet-font-body, var(--fleet-base-font, 11px))',
           overflow: 'hidden',
           fontFamily: "'SF Mono', 'Menlo', 'Consolas', monospace",
           fontWeight: 300,
@@ -978,7 +983,7 @@ function FleetSearchInner({ shape, expandedRows }: { shape: any; expandedRows: S
               border: '1px solid rgba(128, 128, 128, 0.15)',
               borderRadius: 4,
               padding: '4px 8px',
-              fontSize: 11,
+              fontSize: 'var(--fleet-font-body, var(--fleet-base-font, 11px))',
               color: 'inherit',
               outline: 'none',
               fontFamily: 'inherit',
@@ -1054,7 +1059,7 @@ function FleetSearchInner({ shape, expandedRows }: { shape: any; expandedRows: S
           display: 'flex',
           alignItems: 'center',
           borderTop: '1px solid rgba(128, 128, 128, 0.08)',
-          fontSize: 9,
+          fontSize: 'var(--fleet-font-micro, calc(var(--fleet-base-font, 11px) * 0.75))',
           opacity: 0.4,
           flexShrink: 0,
         }}>

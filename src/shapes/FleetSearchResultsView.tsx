@@ -285,12 +285,12 @@ export function FleetSearchResultsView({
   return (
     <>
       {loading && (
-        <div style={{ padding: '12px 10px', opacity: 0.3, textAlign: 'center', fontSize: 10 }}>
+        <div style={{ padding: '12px 10px', opacity: 0.3, textAlign: 'center', fontSize: 'var(--fleet-font-secondary, calc(var(--fleet-base-font, 11px) * 0.88))' }}>
           searching…
         </div>
       )}
       {!loading && queryError && (
-        <div style={{ padding: '12px 10px', opacity: 0.55, textAlign: 'center', fontSize: 10, color: 'var(--color-accent, #c8956a)' }}>
+        <div style={{ padding: '12px 10px', opacity: 0.55, textAlign: 'center', fontSize: 'var(--fleet-font-secondary, calc(var(--fleet-base-font, 11px) * 0.88))', color: 'var(--color-accent, #c8956a)' }}>
           {queryError}
         </div>
       )}
@@ -299,7 +299,7 @@ export function FleetSearchResultsView({
           still tells the reader the corpus is empty when what is known is only
           that the query did not complete. */}
       {!loading && !queryError && searched && results.length === 0 && (
-        <div style={{ padding: '12px 10px', opacity: 0.3, textAlign: 'center', fontSize: 10 }}>
+        <div style={{ padding: '12px 10px', opacity: 0.3, textAlign: 'center', fontSize: 'var(--fleet-font-secondary, calc(var(--fleet-base-font, 11px) * 0.88))' }}>
           no results
         </div>
       )}
@@ -309,7 +309,7 @@ export function FleetSearchResultsView({
         </div>
       )}
       {!loading && !searched && (
-        <div style={{ padding: '20px 10px', opacity: 0.4, textAlign: 'center', fontSize: 10 }}>
+        <div style={{ padding: '20px 10px', opacity: 0.4, textAlign: 'center', fontSize: 'var(--fleet-font-secondary, calc(var(--fleet-base-font, 11px) * 0.88))' }}>
           type to search fleet history
         </div>
       )}

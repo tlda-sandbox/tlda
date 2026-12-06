@@ -178,6 +178,14 @@ export function readabilityStyleVars(deviceId?: string): CSSProperties {
   } as CSSProperties
 }
 
+/** Font size for composer textareas: inherits the panel body font on desktop,
+ *  and keeps a 16px floor on phone so iOS Safari does not auto-zoom on focus. */
+export function composerFontSize(isPhone: boolean): string {
+  return isPhone
+    ? 'max(16px, var(--fleet-font-body, var(--fleet-base-font, 11px)))'
+    : 'var(--fleet-font-body, var(--fleet-base-font, 11px))'
+}
+
 export function getLayoutReadabilityTokens(
   viewport: { w: number; h: number },
   deviceId: string = currentDeviceId(),

@@ -28,7 +28,7 @@ import { updateReferenceDocviews } from '../docviewReference'
 import { allLabels } from '../sourceMap'
 import { composerMicAppearance } from '../composerMicAppearance'
 import { isPhoneViewport } from '../phoneViewport'
-import { readabilityStyleVars } from '../readabilityProfile'
+import { composerFontSize, getReadabilityProfile, readabilityStyleVars } from '../readabilityProfile'
 // @ts-ignore — vanilla JS module
 import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
 // @ts-ignore — vanilla JS module
@@ -665,9 +665,13 @@ type SharedPeekTerminal = { term: PeekTerminal, Terminal: PeekTerminalCtor, leas
 let sharedPeekTerminal: SharedPeekTerminal | null = null
 
 function leasePeekTerminal(Terminal: PeekTerminalCtor, container: HTMLElement): PeekTerminalLease {
+  const peekFontSize = getReadabilityProfile().fontSize
   const shared = sharedPeekTerminal
   if (shared && !shared.leased && shared.Terminal === Terminal && shared.term.element) {
     shared.leased = true
+    if (shared.term.options.fontSize !== peekFontSize) {
+      shared.term.options.fontSize = peekFontSize
+    }
     // A detached terminal does not render, so its rows still hold the last
     // agent's screen until the first render after it is back in the page.
     // Keep it hidden until then; that render draws the reset buffer.
@@ -684,7 +688,7 @@ function leasePeekTerminal(Terminal: PeekTerminalCtor, container: HTMLElement): 
   const term = new Terminal({
     cols: PEEK_COLS,
     rows: PEEK_ROWS,
-    fontSize: 11,
+    fontSize: peekFontSize,
     fontFamily: TERM_FONT,
     theme: TERM_THEME,
     scrollback: 200,
@@ -1151,7 +1155,7 @@ function TerminalHoverPaneLoaded({ agentId, agentName, pinned, terminalInputAllo
                   border: '1px solid rgba(128, 128, 128, 0.15)',
                   borderRadius: 4,
                   padding: '3px 50px 3px 18px',
-                  fontSize: 11,
+                  fontSize: composerFontSize(_isPhone),
                   color: 'inherit',
                   outline: 'none',
                   resize: 'none',
@@ -1749,7 +1753,7 @@ function setTickerText(span: HTMLElement, text: string) {
 function ContextBadge({ percent }: { percent?: number }) {
   if (percent == null) return null
   return (
-    <span style={{ fontSize: 'calc(var(--fleet-base-font, 11px) * 0.909091)', opacity: 0.8, flexShrink: 0, marginLeft: 8 }}>
+    <span style={{ fontSize: 'var(--fleet-font-secondary, calc(var(--fleet-base-font, 11px) * 0.88))', opacity: 0.8, flexShrink: 0, marginLeft: 8 }}>
       {percent}%
     </span>
   )
@@ -1837,7 +1841,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
   return (
     <div style={{
       padding: '0 8px',
-      fontSize: 'var(--fleet-base-font, 11px)',
+      fontSize: 'var(--fleet-font-body, var(--fleet-base-font, 11px))',
       flexShrink: 0,
       // One row of reserved height, always — the anti-bounce floor.
       // One thinking line is exactly this tall (line-height 1.5 plus its 2px
@@ -9348,7 +9352,7 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
           display: 'flex',
           flexDirection: 'column',
           borderRadius: 0,
-          fontSize: 'var(--fleet-base-font, 11px)',
+          fontSize: 'var(--fleet-font-body, var(--fleet-base-font, 11px))',
           overflow: 'visible',
           fontFamily: "'Helvetica Neue', 'Helvetica', 'Arial', sans-serif",
           fontWeight: 300,
@@ -9451,7 +9455,7 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
                       pointerEvents: 'none',
                       opacity: isImpossibleFilter ? 0.6 : 0.3,
                       textAlign: 'center',
-                      fontSize: 'calc(var(--fleet-base-font, 11px) * 0.909091)',
+                      fontSize: 'var(--fleet-font-secondary, calc(var(--fleet-base-font, 11px) * 0.88))',
                       color: isImpossibleFilter ? 'var(--red, #e55)' : undefined,
                     }}
                   >
@@ -9853,7 +9857,7 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
                 // The hint overlays at background level instead of pushing the
                 // text in.
                 padding: '4px 8px',
-                fontSize: _isPhone ? 16 : 11,
+                fontSize: composerFontSize(_isPhone),
                 color: 'inherit',
                 outline: 'none',
                 resize: 'none',
@@ -10865,7 +10869,7 @@ export function FleetChatFilterMode({
         /* Normal edit mode */
         <>
           <div className="fleet-filter-mode-header">
-            <span style={{ fontSize: 'calc(var(--fleet-base-font, 11px) * 0.818182)', opacity: 0.5, textTransform: 'uppercase', letterSpacing: 0.5 }}>Filter</span>
+            <span style={{ fontSize: 'var(--fleet-font-secondary, calc(var(--fleet-base-font, 11px) * 0.88))', opacity: 0.5, textTransform: 'uppercase', letterSpacing: 0.5 }}>Filter</span>
           </div>
           {filter.length === 0 ? (
             <div className="fleet-filter-empty">

@@ -1,5 +1,17 @@
 /* fleet-chat.css — Chat styles for FleetChatShape (extracted from fleet dashboard) */
 
+/* Semantic typography scale derived from --fleet-base-font.
+   Applied on panel roots as well as :root so per-panel --fleet-base-font
+   overrides (from readabilityStyleVars) recompute the scale locally. */
+:root,
+.fleet-shape {
+  --fleet-font-body: var(--fleet-base-font, 11px);
+  --fleet-font-activity: var(--fleet-activity-font, var(--fleet-base-font, 11px));
+  --fleet-font-heading: calc(var(--fleet-base-font, 11px) * 1.1);
+  --fleet-font-secondary: calc(var(--fleet-base-font, 11px) * 0.88);
+  --fleet-font-micro: calc(var(--fleet-base-font, 11px) * 0.75);
+}
+
 .fleet-agents-shape {
   /* Skip, 2026-08-25: "contrast in the agents panel is super low ... like text
      contrast", and then "its contrast/styling should be consistent with chat."
@@ -108,7 +120,7 @@
   height: 42px;
   display: flex;
   align-items: center;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   opacity: var(--ui-tone-dormant);
   /* Takes pointers because it is the interrupt slider: drag up a line for soft,
      two for hard, three for kill. It is a small target at the right end of the
@@ -251,7 +263,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
   border: none;
   background: none;
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 1.090909);
+  font-size: var(--fleet-font-heading);
   line-height: 1;
   cursor: pointer;
   opacity: var(--ui-tone-rest);
@@ -368,7 +380,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 .fleet-inbox-shape .fleet-filter-or-sep {
   color: var(--text-dim);
   font-style: italic;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   flex-shrink: 0;
 }
 /* --- Filter chips (ported from dashboard .filter-chip) --- */
@@ -379,7 +391,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
   padding: 1px 5px;
   border-radius: 4px;
   border: 1px solid;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   line-height: 14px;
   white-space: nowrap;
 }
@@ -402,20 +414,20 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 }
 .fleet-chat-shape .fleet-filter-chip-role,
 .fleet-inbox-shape .fleet-filter-chip-role {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   margin-right: 2px;
   opacity: var(--ui-tone-rest);
 }
 .fleet-chat-shape .fleet-filter-chip-label,
 .fleet-inbox-shape .fleet-filter-chip-label {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
 }
 .fleet-chat-shape .fleet-filter-term-x,
 .fleet-inbox-shape .fleet-filter-term-x {
   cursor: pointer;
   opacity: var(--ui-tone-dormant);
   margin-left: 4px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
 }
 .fleet-chat-shape .fleet-filter-term-x:hover,
 .fleet-inbox-shape .fleet-filter-term-x:hover {
@@ -459,7 +471,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 }
 .fleet-chat-shape .fleet-filter-replace-label,
 .fleet-inbox-shape .fleet-filter-replace-label {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.636364);
+  font-size: var(--fleet-font-micro);
   text-transform: uppercase;
   letter-spacing: 0.5px;
   opacity: var(--ui-tone-rest);
@@ -467,7 +479,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 }
 .fleet-chat-shape .fleet-filter-replace-sep,
 .fleet-inbox-shape .fleet-filter-replace-sep {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.636364);
+  font-size: var(--fleet-font-micro);
   opacity: var(--ui-tone-dormant);
 }
 .fleet-chat-shape .fleet-filter-drop-pane,
@@ -500,7 +512,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 }
 .fleet-chat-shape .fleet-filter-pane-label,
 .fleet-inbox-shape .fleet-filter-pane-label {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   text-transform: uppercase;
   letter-spacing: 0.5px;
   opacity: var(--ui-tone-rest);
@@ -582,7 +594,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
   border-radius: 8px;
   border: 1px solid rgba(122, 184, 160, 0.45);
   background: rgba(122, 184, 160, 0.08);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   line-height: 14px;
 }
 .fleet-chat-shape .fleet-filter-name-pill.is-dashed,
@@ -591,7 +603,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 }
 .fleet-chat-shape .fleet-filter-plus-sep,
 .fleet-inbox-shape .fleet-filter-plus-sep {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.636364);
+  font-size: var(--fleet-font-micro);
   opacity: var(--ui-tone-dormant);
 }
 .fleet-chat-shape .fleet-filter-see-divider,
@@ -623,7 +635,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 }
 .fleet-chat-shape .fleet-filter-see-label,
 .fleet-inbox-shape .fleet-filter-see-label {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.636364);
+  font-size: var(--fleet-font-micro);
   text-transform: uppercase;
   letter-spacing: 0.5px;
   opacity: var(--ui-tone-rest);
@@ -635,13 +647,13 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 .fleet-chat-shape .fleet-filter-see-strip::after,
 .fleet-inbox-shape .fleet-filter-see-strip::after {
   content: '';
-  height: calc(var(--fleet-base-font, 11px) * 0.636364);
+  height: var(--fleet-font-micro);
   flex-shrink: 0;
 }
 .fleet-chat-shape .fleet-filter-empty,
 .fleet-inbox-shape .fleet-filter-empty {
   opacity: var(--ui-tone-dormant);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   padding: 20px 0;
   text-align: center;
 }
@@ -653,7 +665,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 }
 .fleet-chat-shape .fleet-filter-clear,
 .fleet-inbox-shape .fleet-filter-clear {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   opacity: var(--ui-tone-dormant);
   cursor: pointer;
 }
@@ -688,7 +700,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
   background: rgba(128, 128, 128, 0.08);
   color: inherit;
   font: inherit;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   outline: none;
 }
 .fleet-chat-shape .fleet-filter-choices-search:focus {
@@ -699,7 +711,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
 }
 .fleet-chat-shape .fleet-filter-choices .fleet-agents-body {
   position: relative;
@@ -856,7 +868,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   letter-spacing: -1px;
   color: currentColor;
   user-select: none !important;
@@ -918,7 +930,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 /* --- Chat line base --- */
 .fleet-chat-shape .chat-line {
   padding: 2px 8px;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   line-height: var(--fleet-line-height, 1.5);
   word-break: break-word;
   -webkit-user-select: text !important;
@@ -946,7 +958,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 /* --- Timestamp --- */
 .fleet-chat-shape .chat-ts {
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) - 2px);
+  font-size: var(--fleet-font-secondary);
   margin-right: 4px;
   user-select: none !important;
   -webkit-user-select: none !important;
@@ -990,7 +1002,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   border-radius: 4px;
   background: #1a1a1a;
   color: #ddd;
-  font: 12px 'SF Mono', Menlo, monospace;
+  font: var(--fleet-font-secondary)/1.2 'SF Mono', Menlo, monospace;
 }
 .agent-mode-picker .agent-mode-glyph {
   appearance: none;
@@ -998,7 +1010,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   background: transparent;
   color: inherit;
   font-family: 'Noto Sans Egyptian Hieroglyphs', serif;
-  font-size: 14px;
+  font-size: var(--fleet-font-heading);
   line-height: 1;
   padding: 2px 4px;
   border-radius: 3px;
@@ -1026,12 +1038,12 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .chat-arrow {
   margin: 0 2px;
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
 }
 
 /* --- Receipt / delivery indicator --- */
 .fleet-chat-shape .chat-receipt {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   margin-left: 4px;
   opacity: calc(0.35 * var(--fleet-chrome-alpha, 1));
 }
@@ -1076,14 +1088,14 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
      element a vertical scroll container. */
   overflow-x: auto;
   overflow-y: clip;
-  font-size: calc(var(--fleet-base-font, 11px) * 1.090909);
+  font-size: var(--fleet-font-heading);
   font-family: 'SF Mono','Menlo',monospace;
 }
 .fleet-chat-shape .chat-line code {
   background: var(--glass-6);
   padding: 1px 4px;
   border-radius: 3px;
-  font-size: calc(var(--fleet-base-font, 11px) * 1.090909);
+  font-size: var(--fleet-font-heading);
   font-family: 'SF Mono','Menlo',monospace;
 }
 .fleet-chat-shape .chat-line code.code-unquote-pending {
@@ -1119,7 +1131,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 
 .fleet-chat-shape .terminal-badge {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   padding: 1px 4px;
   border-radius: 3px;
   background: var(--text-dim);
@@ -1146,7 +1158,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   border-radius: 4px;
   padding: 4px 10px 4px 16px;
   margin: 2px 0;
-  font-size: calc(var(--fleet-base-font, 11px) * 1.090909);
+  font-size: var(--fleet-font-heading);
   max-width: 90%;
   vertical-align: top;
 }
@@ -1154,37 +1166,37 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
 }
 .fleet-chat-shape .lifecycle-card .lc-icon {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   flex-shrink: 0;
 }
 .fleet-chat-shape .lifecycle-card .lc-title {
   font-weight: 500;
   color: var(--text);
-  font-size: calc(var(--fleet-base-font, 11px) * 1.090909);
+  font-size: var(--fleet-font-heading);
 }
 .fleet-chat-shape .lifecycle-card .lc-routing {
   margin-left: auto;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   color: var(--text-dim);
   white-space: nowrap;
   flex-shrink: 0;
 }
 .fleet-chat-shape .lifecycle-card .lc-arrow {
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
 }
 .fleet-chat-shape .lifecycle-card .lc-message {
   margin-top: 4px;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
 }
 .fleet-chat-shape .lifecycle-card .lc-criteria {
   margin-top: 3px;
   padding-top: 3px;
   border-top: 1px solid var(--glass-3);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   color: var(--text-dim);
 }
 .fleet-chat-shape .lifecycle-card .lc-criterion { padding: 1px 0; }
@@ -1238,14 +1250,14 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .lifecycle-card .lc-task-schedule {
   margin-top: 2px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
 }
 .fleet-chat-shape .lifecycle-card .lc-expand-btn {
   border: none;
   background: none;
   padding: 2px 0 0;
   font: inherit;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   color: var(--accent, #7a9ec8);
   cursor: pointer;
   opacity: var(--ui-tone-active);
@@ -1343,7 +1355,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .lifecycle-card .lc-prompt-body pre {
   margin: 0;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   white-space: pre-wrap;
   word-break: break-all;
   color: var(--text-dim);
@@ -1398,7 +1410,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   border-radius: 3px;
   border: 1px solid var(--glass-3);
   font-family: 'SF Mono', 'Fira Code', Menlo, monospace;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   line-height: 1.4;
   color: var(--text-dim);
   white-space: pre-wrap;
@@ -1406,7 +1418,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   user-select: text;
 }
 .fleet-chat-shape .plan-approval-hint {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   color: var(--text-dim);
   padding: 3px 0 1px;
 }
@@ -1431,7 +1443,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   border: none;
   border-radius: 3px;
   padding: 1px 6px;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   cursor: pointer;
   opacity: var(--ui-tone-rest);
   transition: opacity 0.15s;
@@ -1451,13 +1463,13 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 /* The active countdown reads as normal chat text with a quiet purple timer —
    it's information, not an alarm. No loud bar, no bold, no orange. */
 .fleet-chat-shape .chat-timer-countdown {
-  font-size: calc(var(--fleet-base-font, 11px) * 1.090909);
+  font-size: var(--fleet-font-heading);
 }
 .fleet-chat-shape .chat-timer-countdown .timer-msg {
   color: var(--purple, #9090c0);
 }
 .fleet-chat-shape .chat-timer-cancelled {
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   opacity: 0.5;
 }
 .fleet-chat-shape .chat-timer-cancelled .timer-msg {
@@ -1467,14 +1479,14 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 /* Fired — terminal but persists in the log (the ✅ marks it ran). More present
    than the struck "cancelled" line, but quieter than the active countdown. */
 .fleet-chat-shape .chat-timer-fired {
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   opacity: 0.7;
 }
 .fleet-chat-shape .chat-timer-fired .timer-msg {
   color: var(--text-dim);
 }
 .fleet-chat-shape .chat-timer-msg {
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   opacity: 0.5;
 }
 .fleet-chat-shape .timer-msg {
@@ -1485,13 +1497,13 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .compacting {
   color: var(--orange);
   font-style: italic;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   opacity: 0.6;
 }
 .fleet-chat-shape .unreachable {
   color: var(--red);
   font-style: italic;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   opacity: 0.6;
 }
 
@@ -1500,7 +1512,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   padding: 1px 6px;
   border-radius: 3px;
   background: rgba(200,176,96,0.1);
@@ -1531,7 +1543,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   border-radius: 4px;
   padding: 2px 8px 4px;
   font-family: 'SF Mono','Menlo',monospace;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   color: var(--text-dim);
   white-space: normal;
   max-width: 400px;
@@ -1550,7 +1562,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 /* --- Warnings / voicemail / retracted --- */
 .fleet-chat-shape .chat-warning {
   color: var(--orange);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
 }
 /* Resend control on a failed ("not sent") message — subtle until hovered. */
 .fleet-chat-shape .chat-resend-btn,
@@ -1560,7 +1572,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   border: none;
   color: var(--orange);
   cursor: pointer;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   padding: 0 2px;
   opacity: var(--ui-tone-rest);
   transition: opacity 0.2s;
@@ -1584,7 +1596,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .chat-voicemail-label {
   color: var(--orange);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   font-style: italic;
 }
 .fleet-chat-shape .chat-retracted {
@@ -1652,7 +1664,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   border: 1px solid rgba(122,158,200,0.2);
   border-radius: 4px;
   padding: 1px 6px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   color: var(--blue);
   cursor: grab;
   touch-action: none;
@@ -1681,12 +1693,12 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   border-bottom: 1px solid var(--border);
 }
 .fleet-chat-shape .doc-name {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   color: var(--accent);
   font-weight: 500;
 }
 .fleet-chat-shape .doc-open-link {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   color: var(--text-dim);
   text-decoration: none;
 }
@@ -1721,7 +1733,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   background: var(--glass-2);
   border-radius: 4px 4px 0 0;
   border-bottom: 1px solid var(--glass-5);
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   color: var(--text-dim);
   cursor: pointer;
   user-select: none;
@@ -1735,12 +1747,12 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   font: inherit;
   cursor: pointer;
 }
-.fleet-chat-shape .code-block-toggle { font-size: calc(var(--fleet-base-font, 11px) * 0.909091); color: var(--text-dim); }
+.fleet-chat-shape .code-block-toggle { font-size: var(--fleet-font-secondary); color: var(--text-dim); }
 .fleet-chat-shape .code-block-copy {
   margin-left: auto;
   cursor: pointer;
   opacity: var(--ui-tone-rest);
-  font-size: calc(var(--fleet-base-font, 11px) * 1.272727);
+  font-size: calc(var(--fleet-font-body) * 1.25);
   user-select: none;
   transition: opacity 0.1s, color 0.1s;
   padding: 0 2px;
@@ -1782,7 +1794,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 /* --- Markdown tables --- */
 .fleet-chat-shape .md-table {
   border-collapse: collapse;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   margin: 4px 0;
 }
 .fleet-chat-shape .md-table th,
@@ -1802,7 +1814,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .tool-line {
   display: flex;
   gap: 4px;
-  font-size: var(--fleet-activity-font, var(--fleet-base-font, 11px));
+  font-size: var(--fleet-font-activity);
   position: relative;
 }
 .fleet-chat-shape .tool-linenum {
@@ -1834,25 +1846,25 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .tool-duration {
   color: var(--text-dim);
   opacity: var(--ui-tone-rest);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   font-variant-numeric: tabular-nums;
   margin-left: auto;
   flex-shrink: 0;
 }
-.fleet-chat-shape .tool-count { color: var(--text-dim); font-size: calc(var(--fleet-base-font, 11px) * 0.818182); }
+.fleet-chat-shape .tool-count { color: var(--text-dim); font-size: var(--fleet-font-secondary); }
 .fleet-chat-shape .tool-sep { color: var(--text-dim); opacity: var(--ui-tone-dormant); }
 .fleet-chat-shape .tool-copy { display: none; }
-.fleet-chat-shape .tool-detail { color: var(--text-dim); opacity: var(--ui-tone-rest); font-size: calc(var(--fleet-base-font, 11px) * 0.818182); }
+.fleet-chat-shape .tool-detail { color: var(--text-dim); opacity: var(--ui-tone-rest); font-size: var(--fleet-font-secondary); }
 .fleet-chat-shape .tool-pretty-result {
   margin: 6px 0 6px 0;
   padding: 4px 0;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   line-height: 1.4;
   border: 1px solid rgba(255,255,255,0.08);
   border-radius: 4px;
 }
 .fleet-chat-shape .pretty-result-header {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   color: var(--text-dim);
   margin-bottom: 4px;
   padding: 0 4px 3px;
@@ -1873,7 +1885,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .screenshot-placeholder-label {
   color: rgba(150, 150, 200, 0.4);
-  font-size: calc(var(--fleet-base-font, 11px) * 1.090909);
+  font-size: var(--fleet-font-heading);
 }
 /* Screenshot tool result with inline image */
 .fleet-chat-shape .tool-pretty-screenshot .chat-image {
@@ -1892,12 +1904,12 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   /* Thread messages inherit normal chat-line styling */
 }
 .fleet-chat-shape .pretty-msg-body {
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   margin-top: 1px;
 }
 .fleet-chat-shape .pretty-ver {
   font-family: var(--mono);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   color: var(--accent, #7a9ec8);
   opacity: var(--ui-tone-rest);
   margin-left: 2px;
@@ -1909,7 +1921,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .pretty-search-row {
   padding: 4px 6px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   display: flex;
   gap: 6px;
   align-items: baseline;
@@ -1923,7 +1935,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .pretty-search-ts {
   flex-shrink: 0;
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -1932,7 +1944,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .pretty-search-source {
   flex-shrink: 0;
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1949,7 +1961,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .pretty-expand-btn {
   text-align: center;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   color: var(--accent, #7a9ec8);
   padding: 4px 0;
   cursor: pointer;
@@ -1974,7 +1986,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .semantic-operation-inspected {
   color: var(--text-dim, #666);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   opacity: var(--ui-tone-active);
   padding: 2px 6px;
 }
@@ -2001,7 +2013,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   --chat-collapse-pad: 6px;
   /* Matches `.semantic-operation-collapse`'s font-size below, and its
      `line-height: 1`, so this IS the control's painted width. */
-  --chat-collapse-line: calc(var(--fleet-base-font, 11px) * 0.818182);
+  --chat-collapse-line: var(--fleet-font-secondary);
   --chat-collapse-clear: 4px;
   --chat-collapse-gutter: calc(
     var(--chat-collapse-pad) * 2 + var(--chat-collapse-line) + var(--chat-collapse-clear)
@@ -2115,7 +2127,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .semantic-operation-status {
   color: var(--text-dim, #666);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   opacity: var(--ui-tone-active);
   padding: 6px 2px;
 }
@@ -2124,7 +2136,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   background: transparent;
   color: var(--accent, #7a9ec8);
   cursor: pointer;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   padding: 5px 0;
   opacity: var(--ui-tone-active);
 }
@@ -2141,7 +2153,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   flex-wrap: wrap;
 }
 .fleet-chat-shape .schedule-icon {
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   flex-shrink: 0;
 }
 .fleet-chat-shape .schedule-time {
@@ -2149,15 +2161,15 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   width: 8em;
   line-height: 1.4;
   font-weight: 600;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   color: rgba(140, 200, 140, 0.9);
 }
 .fleet-chat-shape .schedule-at {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   color: var(--text-dim);
 }
 .fleet-chat-shape .schedule-reason {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   color: var(--text-dim);
   opacity: var(--ui-tone-active);
 }
@@ -2178,7 +2190,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   margin: 3px 0;
   border: 1px solid var(--border);
   border-radius: 4px;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   cursor: text;
   transition: background 0.1s;
   user-select: text !important;
@@ -2210,7 +2222,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   font: inherit;
   text-align: left;
   cursor: pointer;
-  font-size: var(--fleet-activity-font, var(--fleet-base-font, 11px));
+  font-size: var(--fleet-font-activity);
 }
 .fleet-chat-shape .activity-header:focus-visible {
   outline: 1px solid currentColor;
@@ -2240,7 +2252,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .chat-activity-card .activity-agent { font-weight: 500; }
 .fleet-chat-shape .chat-activity-card .activity-ctx {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   color: var(--text-dim, #666);
   opacity: var(--ui-tone-active);
 }
@@ -2250,7 +2262,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .chat-activity-card .activity-badge {
   float: right;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   color: var(--text-dim, #666);
   opacity: var(--ui-tone-rest);
   margin-left: 8px;
@@ -2261,7 +2273,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   z-index: 1;
 }
 .fleet-chat-shape .chat-activity-card .activity-count {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   color: var(--text-dim, #666);
   opacity: var(--ui-tone-rest);
   margin-left: 2px;
@@ -2269,7 +2281,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .chat-activity-card .activity-text-block {
   color: var(--text, #8888a0);
   opacity: var(--ui-tone-active);
-  font-size: var(--fleet-activity-font, var(--fleet-base-font, 11px));
+  font-size: var(--fleet-font-activity);
   line-height: var(--fleet-line-height, 1.5);
   white-space: pre-wrap;
   word-break: break-word;
@@ -2282,7 +2294,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .chat-activity-card .activity-reasoning-block {
   color: var(--text, #8888a0);
   opacity: var(--ui-tone-active);
-  font-size: var(--fleet-activity-font, var(--fleet-base-font, 11px));
+  font-size: var(--fleet-font-activity);
   line-height: var(--fleet-line-height, 1.45);
   white-space: pre-wrap;
   word-break: break-word;
@@ -2295,7 +2307,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   color: var(--text-dim, #666);
   opacity: var(--ui-tone-active);
   cursor: pointer;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   padding: 1px 0;
 }
 .fleet-chat-shape .chat-activity-card:not(.collapsed) .activity-header { display: none; }
@@ -2315,7 +2327,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   margin-left: var(--chat-collapse-gutter);
 }
 .fleet-chat-shape .activity-status-badge {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   padding: 1px 6px;
   border-radius: 3px;
   display: inline-block;
@@ -2340,7 +2352,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   display: flex;
   gap: 4px;
   margin: 4px 0;
-  font-size: var(--fleet-activity-font, var(--fleet-base-font, 11px));
+  font-size: var(--fleet-font-activity);
 }
 .fleet-chat-shape .diff-side {
   flex: 1;
@@ -2358,16 +2370,16 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   margin-right: 4px;
 }
 .fleet-chat-shape .diff-side pre { margin: 0; white-space: pre-wrap; }
-.fleet-chat-shape .diff-side code { font-size: var(--fleet-activity-font, var(--fleet-base-font, 11px)); }
-.fleet-chat-shape .diff-tex-raw { font-family: monospace; opacity: var(--ui-tone-active); font-size: var(--fleet-activity-font, var(--fleet-base-font, 11px)); }
+.fleet-chat-shape .diff-side code { font-size: var(--fleet-font-activity); }
+.fleet-chat-shape .diff-tex-raw { font-family: monospace; opacity: var(--ui-tone-active); font-size: var(--fleet-font-activity); }
 .fleet-chat-shape .edit-unified-diff {
   margin: 0;
   padding: 4px 6px;
-  font-size: var(--fleet-activity-font, var(--fleet-base-font, 11px));
+  font-size: var(--fleet-font-activity);
   white-space: pre-wrap;
   overflow-x: auto;
 }
-.fleet-chat-shape .edit-unified-diff code { font-size: var(--fleet-activity-font, var(--fleet-base-font, 11px)); }
+.fleet-chat-shape .edit-unified-diff code { font-size: var(--fleet-font-activity); }
 .fleet-chat-shape .edit-unified-diff .diff-line { display: block; min-height: 1.2em; }
 .fleet-chat-shape .edit-unified-diff .diff-add { background: rgba(95, 165, 110, 0.12); }
 .fleet-chat-shape .edit-unified-diff .diff-del { background: rgba(190, 95, 95, 0.12); }
@@ -2380,7 +2392,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   align-items: center;
   gap: 6px;
   padding: 2px 6px 0;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
 }
 .fleet-chat-shape .edit-diff-path { font-family: monospace; opacity: var(--ui-tone-rest); }
 .fleet-chat-shape .edit-diff-stat { opacity: var(--ui-tone-dormant); font-variant-numeric: tabular-nums; }
@@ -2389,7 +2401,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .edit-diff-tentative {
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   opacity: var(--ui-tone-rest);
 }
 
@@ -2397,7 +2409,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .tool-apply-line { display: flex; align-items: center; gap: 6px; }
 .fleet-chat-shape .apply-check { opacity: var(--ui-tone-rest); }
 .fleet-chat-shape .apply-text { opacity: var(--ui-tone-active); }
-.fleet-chat-shape .apply-ref { font-family: monospace; font-size: calc(var(--fleet-base-font, 11px) * 0.909091); opacity: var(--ui-tone-rest); }
+.fleet-chat-shape .apply-ref { font-family: monospace; font-size: var(--fleet-font-secondary); opacity: var(--ui-tone-rest); }
 
 /* Waiting for output — a live status, not a log entry. One row for a whole run
    of polls, saying what is being waited on and for how long. It is replaced by
@@ -2432,7 +2444,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   align-items: center;
   gap: 6px;
   padding: 2px 6px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   opacity: var(--ui-tone-rest);
 }
 .fleet-chat-shape .code-block-wrap pre {
@@ -2441,10 +2453,10 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   /* See .chat-line pre above re: overflow-y: clip. */
   overflow-x: auto;
   overflow-y: clip;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
 }
 .fleet-chat-shape .chat-activity-card .code-block-wrap pre {
-  font-size: var(--fleet-activity-font, var(--fleet-base-font, 11px));
+  font-size: var(--fleet-font-activity);
 }
 .fleet-chat-shape .code-block-wrap pre.code-collapsed {
   max-height: calc(10 * 1.4em);
@@ -2476,7 +2488,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   height: 22px;
   padding: 0 8px;
   border-bottom: 1px solid rgba(128, 128, 128, 0.08);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   font-weight: 500;
   /* Chat's secondary text tone, applied once -- the same one `.chat-ts` uses. */
   opacity: var(--fleet-chrome-alpha, 1);
@@ -2523,7 +2535,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   margin-left: auto;
   cursor: pointer;
   opacity: var(--fleet-agents-chrome-rest);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   user-select: none;
   transition: opacity 0.2s;
   padding: 0 2px;
@@ -2545,7 +2557,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   padding: 20px 8px;
   opacity: var(--fleet-agents-content-dormant);
   text-align: center;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
 }
 
 /* --- Health dots --- */
@@ -2556,7 +2568,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   gap: 8px;
   padding: 2px 8px;
   border-top: 1px solid rgba(128, 128, 128, 0.08);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   opacity: var(--fleet-agents-chrome-dormant);
   flex-shrink: 0;
   transition: opacity 0.3s;
@@ -2600,7 +2612,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   justify-content: space-between;
   container-type: inline-size;
   border-top: 1px solid rgba(128, 128, 128, 0.08);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   opacity: var(--fleet-agents-chrome-rest);
   flex-shrink: 0;
   transition: opacity 0.2s;
@@ -2636,7 +2648,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   gap: 5px;
   color: var(--text-dim);
   /* The field's own size, so the count reads as part of its ghost text. */
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
 }
 .fleet-agents-shape .fleet-agents-clear-filter-btn {
   pointer-events: auto;
@@ -2666,7 +2678,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 @media (max-width: 600px) {
   .fleet-agents-shape .fleet-agents-spawn-input-wrap > .fleet-agents-awake-count {
-    font-size: calc(var(--fleet-base-font, 11px) * 1.454545);
+    font-size: calc(var(--fleet-font-body) * 1.4);
   }
 }
 .fleet-agents-shape .fleet-agents-spawn-btns:not(.is-open) .fleet-agents-spawn-search {
@@ -2726,7 +2738,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   --detail-context-column: 36px;
   display: grid;
   padding: 3px 8px 7px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   line-height: var(--fleet-line-height, 1.5);
 }
 .fleet-agents-shape .fleet-agents-row.native-child .fleet-agents-row-detail {
@@ -2786,7 +2798,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   border: none;
   padding: 0 2px;
   font: inherit;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   font-weight: 500;
   line-height: 14px;
   background: transparent;
@@ -2819,7 +2831,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-agents-shape .fleet-agents-metadata-chip.compact {
   max-width: 70px;
   line-height: 14px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   opacity: var(--fleet-agents-content-active);
 }
 .fleet-agents-shape .fleet-agents-metadata-chip[data-kind="model"],
@@ -2918,7 +2930,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   flex: 0 1 auto;
   max-width: 96px;
   line-height: 14px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   opacity: var(--fleet-agents-content-active);
 }
 .fleet-agents-shape .fleet-agents-detail-label-chip.compact .fleet-agents-detail-label-content {
@@ -2944,7 +2956,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .fleet-unread-agent-rail .fleet-agents-col-name {
   width: 80px;
   flex-shrink: 0;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -2961,7 +2973,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-agents-shape .fleet-agents-col-task {
   flex: 1;
   min-width: 0;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   opacity: var(--fleet-agents-content-rest);
   display: flex;
   align-items: baseline;
@@ -3001,7 +3013,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   width: 68px;
   flex-shrink: 0;
   text-align: right;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   opacity: var(--fleet-agents-content-dormant);
   margin-right: 8px;
   white-space: nowrap;
@@ -3021,7 +3033,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   width: 50px;
   flex-shrink: 0;
   text-align: right;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   opacity: var(--fleet-agents-content-dormant);
   margin-right: 8px;
   white-space: nowrap;
@@ -3052,7 +3064,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   padding: 0 4px;
   border-radius: 2px;
   color: #fff;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   font-weight: 500;
   line-height: 14px;
   white-space: nowrap;
@@ -3154,17 +3166,17 @@ body.phone-mode .fleet-agents-shape .fleet-agents-col-name {
   flex: 1 1 auto;
   width: auto;
   min-width: 132px;
-  font-size: var(--fleet-base-font, 16px);
+  font-size: var(--fleet-font-body);
 }
 body.phone-mode .fleet-agents-shape .fleet-agents-col-task {
   display: none;
 }
 body.phone-mode .fleet-agents-shape .fleet-agents-col-task,
 body.phone-mode .fleet-agents-shape .fleet-agents-col-seen {
-  font-size: calc(var(--fleet-base-font, 16px) - 1px);
+  font-size: var(--fleet-font-secondary);
 }
 body.phone-mode .fleet-agents-shape .fleet-agents-label-chip {
-  font-size: calc(var(--fleet-base-font, 16px) - 1px);
+  font-size: var(--fleet-font-secondary);
   line-height: calc(var(--fleet-touch-target, 44px) * 0.45);
   padding: 0 7px;
 }
@@ -3187,7 +3199,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   font-weight: 600;
   opacity: var(--fleet-agents-chrome-dormant);
   letter-spacing: 0.5px;
@@ -3198,7 +3210,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   user-select: none;
 }
 .fleet-agents-shape .fleet-agents-section-toggle {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.636364);
+  font-size: var(--fleet-font-micro);
 }
 .fleet-agents-shape .fleet-agents-section-count {
   opacity: var(--fleet-agents-chrome-rest);
@@ -3230,7 +3242,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   opacity: var(--fleet-agents-chrome-hidden);
   transition: opacity 0.2s;
   cursor: pointer;
-  font-size: calc(var(--fleet-base-font, 11px) * 1.272727);
+  font-size: calc(var(--fleet-font-body) * 1.25);
   flex-shrink: 0;
   width: 18px;
   text-align: center;
@@ -3249,7 +3261,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   width: 22px;
   height: 22px;
   line-height: 22px;
-  font-size: calc(var(--fleet-base-font, 11px) * 1.772727);
+  font-size: calc(var(--fleet-font-body) * 1.6);
   cursor: grab;
   opacity: var(--fleet-agents-chrome-active);
   border-radius: 3px;
@@ -3310,14 +3322,14 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
 /* Error icon */
 .fleet-agents-shape .fleet-agents-opt-error-icon {
   color: #e57373;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
 }
 /* Retry button — inline in the task column */
 .fleet-agents-shape .fleet-agents-opt-retry {
   background: none;
   border: none;
   padding: 0 4px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   font-family: inherit;
   opacity: var(--fleet-agents-chrome-dormant);
   transition: opacity 0.3s;
@@ -3560,7 +3572,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   color: var(--text);
   border: 1px solid rgba(128,128,128,0.2);
   border-radius: 3px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   padding: 2px 4px 2px 60px;
   min-height: calc(var(--fleet-base-font, 11px) * 1.4 + 10px);
   width: 100%;
@@ -3575,7 +3587,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
 }
 @media (max-width: 600px) {
   .fleet-agents-shape .fleet-agents-spawn-search {
-    font-size: calc(var(--fleet-base-font, 11px) * 1.454545);
+    font-size: calc(var(--fleet-font-body) * 1.4);
     padding: 4px 6px 4px 86px;
     min-height: 44px;
   }
@@ -3596,7 +3608,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   background: var(--surface);
   color: #d56a6a;
   box-shadow: 0 2px 8px var(--shadow-lg, rgba(0,0,0,0.3));
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   line-height: 1.25;
   white-space: normal;
   z-index: 12;
@@ -3611,7 +3623,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   left: 0;
   right: 0;
   padding: 2px 4px 2px 60px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   font-family: inherit;
   color: var(--text-dim);
   opacity: var(--fleet-agents-chrome-dormant);
@@ -3641,7 +3653,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
 }
 .fleet-agents-shape .fleet-agents-spawn-dropdown-label {
   padding: 1px 6px 2px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.636364);
+  font-size: var(--fleet-font-micro);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-dim);
@@ -3649,7 +3661,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
 }
 .fleet-agents-shape .fleet-agents-spawn-dropdown-item {
   padding: 2px 6px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   font-family: inherit;
   color: var(--text);
   cursor: pointer;
@@ -3667,7 +3679,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   border-radius: 3px;
   color: inherit;
   font: inherit;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   padding: 0 5px;
   line-height: 16px;
   cursor: pointer;
@@ -3692,7 +3704,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   border-radius: 2px;
   background: rgba(100, 140, 255, 0.12);
   color: rgba(100, 140, 255, 0.8);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   font-weight: 500;
   line-height: 14px;
 }
@@ -3713,7 +3725,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   border-radius: 2px;
   background: rgba(128, 128, 128, 0.08);
   color: inherit;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   font-weight: 400;
   line-height: 14px;
   opacity: var(--ui-tone-rest);
@@ -3769,7 +3781,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
 
 .fleet-search-autocomplete-detail {
   flex-shrink: 0;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   opacity: var(--ui-tone-rest);
 }
 
@@ -3778,7 +3790,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   align-items: baseline;
   gap: 6px;
   padding: 5px 10px 3px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   border-bottom: 1px solid rgba(128, 128, 128, 0.06);
@@ -3797,14 +3809,14 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   text-transform: none;
   opacity: var(--ui-tone-dormant);
 }
 .fleet-search-results-summary {
   padding: 4px 10px;
   border-bottom: 1px solid rgba(128, 128, 128, 0.06);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   color: rgba(136, 136, 160, 0.5);
 }
 .fleet-search-result-group + .fleet-search-result-group {
@@ -3828,7 +3840,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   color: rgba(136, 136, 160, 0.62);
   cursor: pointer;
   font: inherit;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   text-align: left;
   padding: 5px 10px;
 }
@@ -3872,7 +3884,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   opacity: var(--ui-tone-active);
 }
 .fleet-search-document-where {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   opacity: var(--ui-tone-dormant);
 }
 .fleet-search-document-snippet {
@@ -3889,7 +3901,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   position: absolute;
   top: 4px;
   right: 6px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   opacity: var(--ui-tone-hidden);
   pointer-events: auto;
   cursor: pointer;
@@ -3912,7 +3924,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   background: rgba(128, 128, 128, 0.02);
 }
 .fleet-search-context-header {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   opacity: var(--ui-tone-dormant);
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -3935,7 +3947,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   background: none;
   border: none;
   padding: 4px 10px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   font-family: inherit;
   color: inherit;
   opacity: var(--ui-tone-rest);
@@ -3972,7 +3984,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
 
 .fleet-chat-shape .chat-attachment-footnote {
   margin-top: 4px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   line-height: 1.25;
   opacity: var(--ui-tone-active);
 }
@@ -3991,7 +4003,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
 }
 .fleet-chat-shape .chat-line:hover .amend-versions { opacity: var(--ui-tone-rest); }
 .fleet-chat-shape .amend-vlabel {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   letter-spacing: 0.03em;
   opacity: var(--ui-tone-active);
 }
@@ -4000,7 +4012,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   border: none;
   padding: 0 1px;
   margin: 0;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   line-height: 1;
   cursor: pointer;
   color: inherit;
@@ -4016,7 +4028,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   border-radius: 3px;
   background: rgba(147, 112, 219, 0.15);
   color: var(--accent);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   font-weight: 500;
   line-height: 16px;
   white-space: nowrap;
@@ -4140,7 +4152,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
   backdrop-filter: blur(8px);
   pointer-events: auto;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   line-height: 1.4;
   color: #a8a8c0;
   max-height: 200px;
@@ -4178,7 +4190,7 @@ a[data-doc-url][data-link-state="unavailable"],
   background: var(--surface, #161625);
   border: 1px solid var(--border, #1e1e32);
   color: var(--text, #a8a8c0);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   font-weight: 300;
   line-height: var(--fleet-line-height, 1.5);
   white-space: pre-wrap;
@@ -4219,7 +4231,7 @@ a[data-doc-url][data-link-state="unavailable"],
   color: #edf6ff;
 }
 .fleet-chat-shape .ref-chip-doc-icon {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   line-height: 1;
   flex: 0 0 auto;
 }
@@ -4261,7 +4273,7 @@ a[data-doc-url][data-link-state="unavailable"],
 }
 .fleet-chat-shape .att-upload-failed {
   color: rgba(220, 130, 80, 0.9);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   font-style: italic;
 }
 .fleet-chat-shape .ref-chip-annotation {
@@ -4279,7 +4291,7 @@ a[data-doc-url][data-link-state="unavailable"],
   flex-shrink: 0;
 }
 .fleet-chat-shape .ref-chip-loc {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   opacity: var(--ui-tone-rest);
   margin-left: 2px;
 }
@@ -4300,7 +4312,7 @@ a[data-doc-url][data-link-state="unavailable"],
   background: rgba(20, 20, 36, 0.85);
   max-height: 300px;
   overflow-y: auto;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   line-height: var(--fleet-line-height, 1.5);
   color: var(--text, #a8a8c0);
 }
@@ -4319,7 +4331,7 @@ a[data-doc-url][data-link-state="unavailable"],
 }
 
 .fleet-chat-shape .md-expand-title {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   font-weight: 600;
   opacity: var(--ui-tone-active);
 }
@@ -4327,7 +4339,7 @@ a[data-doc-url][data-link-state="unavailable"],
 .fleet-chat-shape .md-expand-close {
   cursor: pointer;
   opacity: var(--ui-tone-dormant);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   transition: opacity 0.2s;
 }
 .fleet-chat-shape .md-expand-close:hover {
@@ -4343,12 +4355,12 @@ a[data-doc-url][data-link-state="unavailable"],
 .fleet-chat-shape .md-expand-body h1,
 .fleet-chat-shape .md-expand-body h2,
 .fleet-chat-shape .md-expand-body h3 {
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   font-weight: 600;
   margin: 8px 0 4px;
   color: var(--accent, #9370db);
 }
-.fleet-chat-shape .md-expand-body h1 { font-size: calc(var(--fleet-base-font, 11px) * 1.090909); }
+.fleet-chat-shape .md-expand-body h1 { font-size: var(--fleet-font-heading); }
 .fleet-chat-shape .md-expand-body img {
   max-width: 100%;
   border-radius: 4px;
@@ -4361,13 +4373,13 @@ a[data-doc-url][data-link-state="unavailable"],
   /* See .chat-line pre re: overflow-y: clip. */
   overflow-x: auto;
   overflow-y: clip;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
 }
 .fleet-chat-shape .md-expand-body code {
   background: rgba(0,0,0,0.2);
   padding: 0 3px;
   border-radius: 2px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
 }
 .fleet-chat-shape .md-expand-body pre code {
   background: none;
@@ -4386,7 +4398,7 @@ a[data-doc-url][data-link-state="unavailable"],
 .fleet-chat-shape .md-expand-error {
   padding: 8px 10px;
   opacity: var(--ui-tone-rest);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   font-style: italic;
 }
 .fleet-chat-shape .md-expand-error {
@@ -4405,7 +4417,7 @@ a[data-doc-url][data-link-state="unavailable"],
   padding: 4px 58px 4px 78px;
   border: 1px solid transparent;
   border-radius: 4px;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   line-height: 1.4;
   font-family: inherit;
   font-weight: 300;
@@ -4417,8 +4429,11 @@ a[data-doc-url][data-link-state="unavailable"],
   background: rgba(128, 128, 128, 0.08);
   box-sizing: border-box;
 }
+body.phone-mode .fleet-chat-shape .fleet-chat-input-underlay {
+  font-size: max(16px, var(--fleet-font-body));
+}
 .fleet-chat-shape textarea {
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
 }
 
 .fleet-chat-shape .ref-chip-underlay {
@@ -4432,7 +4447,7 @@ a[data-doc-url][data-link-state="unavailable"],
 /* Thinking indicator */
 .chat-thinking {
   font-style: italic;
-  font-size: var(--fleet-activity-font, var(--fleet-base-font, 11px));
+  font-size: var(--fleet-font-activity);
   opacity: calc(var(--ui-tone-active) * var(--fleet-chrome-alpha, 1));
   pointer-events: none;
 }
@@ -4453,7 +4468,7 @@ a[data-doc-url][data-link-state="unavailable"],
    are pending, not delivered. Cleared automatically when the agent
    stops thinking. */
 .chat-queued {
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   opacity: calc(0.55 * var(--fleet-chrome-alpha, 1));
   font-style: italic;
   pointer-events: none;
@@ -4475,7 +4490,7 @@ a[data-doc-url][data-link-state="unavailable"],
 
 /* Escalation badges in thinking indicator */
 .escalation-badge {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   font-style: normal;
   margin-left: 4px;
 }
@@ -4558,12 +4573,12 @@ a[data-doc-url][data-link-state="unavailable"],
   color: var(--text-bright);
   font-weight: 600;
   flex: 1;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
 }
 
 .cluster-updated {
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   opacity: var(--ui-tone-rest);
 }
 
@@ -4572,7 +4587,7 @@ a[data-doc-url][data-link-state="unavailable"],
   border: none;
   color: var(--text-dim);
   cursor: pointer;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   padding: 0 2px;
   line-height: 1;
   opacity: var(--ui-tone-rest);
@@ -4592,7 +4607,7 @@ a[data-doc-url][data-link-state="unavailable"],
 .cluster-error {
   padding: 10px 8px;
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   text-align: center;
 }
 .cluster-error {
@@ -4610,7 +4625,7 @@ a[data-doc-url][data-link-state="unavailable"],
 
 .cluster-row-header {
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   text-transform: uppercase;
   letter-spacing: 0.03em;
   border-bottom: 1px solid var(--border);
@@ -4644,7 +4659,7 @@ a[data-doc-url][data-link-state="unavailable"],
 .cluster-col-run,
 .cluster-col-pend,
 .cluster-col-done {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   text-align: right;
   white-space: nowrap;
   color: var(--text-dim);
@@ -4652,7 +4667,7 @@ a[data-doc-url][data-link-state="unavailable"],
 
 .cluster-user {
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   margin-right: 4px;
 }
 
@@ -4677,14 +4692,14 @@ a[data-doc-url][data-link-state="unavailable"],
   position: absolute;
   right: 3px;
   top: -1px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.545455);
+  font-size: var(--fleet-font-micro);
   color: var(--text-dim);
   line-height: 8px;
 }
 
 .cluster-log-file {
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.681818);
+  font-size: var(--fleet-font-micro);
   margin-bottom: 3px;
   opacity: var(--ui-tone-rest);
 }
@@ -4695,7 +4710,7 @@ a[data-doc-url][data-link-state="unavailable"],
   gap: 4px;
   padding: 2px 8px;
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   cursor: pointer;
   opacity: var(--ui-tone-rest);
   border-top: 1px solid var(--border);
@@ -4722,7 +4737,7 @@ a[data-doc-url][data-link-state="unavailable"],
 
 .cluster-log-loading {
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   padding: 4px 0;
 }
 
@@ -4731,7 +4746,7 @@ a[data-doc-url][data-link-state="unavailable"],
   white-space: pre-wrap;
   word-break: break-all;
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.681818);
+  font-size: var(--fleet-font-micro);
   line-height: 1.4;
   font-family: inherit;
 }
@@ -4745,7 +4760,7 @@ a[data-doc-url][data-link-state="unavailable"],
   background: var(--surface);
   flex-shrink: 0;
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   opacity: var(--ui-tone-dormant);
   transition: opacity 0.3s;
 }
@@ -4790,7 +4805,7 @@ a[data-doc-url][data-link-state="unavailable"],
   top: 0;
   /* 11px is the composer's own font-size, pinned here so `1.4em` resolves
      against the field rather than whatever the rail happens to inherit. */
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   height: calc(1.4em + 10px);
   display: flex;
   align-items: center;
@@ -4868,7 +4883,7 @@ body.phone-mode :is(.fleet-chat-shape, .fleet-agents-shape) .fleet-composer-gutt
     margin-bottom: calc(-1 * var(--composer-rail-hit-slop));
   }
 }
-body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: calc(var(--fleet-base-font, 11px) * 0.981818); }
+body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: var(--fleet-font-body); }
 
 :is(.fleet-chat-shape, .fleet-agents-shape) .corner-button-slider-preview {
   position: absolute;
@@ -4880,7 +4895,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   background: rgba(32, 32, 36, 0.82);
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: rgba(255, 255, 255, 0.9);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   line-height: 1.2;
   text-align: center;
   pointer-events: none;
@@ -5100,7 +5115,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 
 .fleet-chat-shape .fleet-composer-upload-status {
   padding: 2px 8px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   opacity: 0.6;
   overflow-wrap: anywhere;
 }
@@ -5146,7 +5161,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 .fleet-chat-shape .fleet-terminal-hover-title {
   flex: 1;
   color: rgba(168, 168, 192, 0.6);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5154,7 +5169,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 
 .fleet-chat-shape .fleet-terminal-hover-status {
   color: rgba(168, 168, 192, 0.4);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   flex-shrink: 0;
 }
 
@@ -5172,7 +5187,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   padding: 1px 3px;
   cursor: pointer;
   color: rgba(168, 168, 192, 0.4);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   line-height: 1;
   flex-shrink: 0;
   transition: color 0.15s;
@@ -5203,7 +5218,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   align-items: center;
   justify-content: center;
   color: rgba(168, 168, 192, 0.3);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   pointer-events: none;
 }
 
@@ -5233,7 +5248,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   left: 13px;
   top: 8px;
   color: rgba(168, 168, 192, 0.3);
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   line-height: 1.4;
   pointer-events: none;
 }
@@ -5262,7 +5277,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   cursor: pointer;
   color: rgba(168, 168, 192, 0.3);
   font-family: inherit;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   line-height: 1.4;
   transition: color 0.15s;
 }
@@ -5345,7 +5360,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   gap: 2px;
   height: 18px;
   padding: 0 4px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   opacity: var(--ui-tone-hidden);
   transition: opacity 0.2s;
   background: var(--glass-bg, rgba(30,30,30,0.7));
@@ -5374,7 +5389,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   box-sizing: border-box;
   background: transparent;
   color: var(--text-dim, #8888a0);
-  font: calc(var(--fleet-base-font, 11px) * 0.909091)/1.2 "SF Mono", Menlo, Monaco, "Courier New", monospace;
+  font: var(--fleet-font-secondary)/1.2 "SF Mono", Menlo, Monaco, "Courier New", monospace;
   pointer-events: none;
   opacity: var(--ui-tone-dormant);
 }
@@ -5417,7 +5432,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   gap: 4px;
   max-width: 70%;
   pointer-events: none;
-  font: calc(var(--fleet-base-font, 11px) * 0.909091)/1.2 system-ui, sans-serif;
+  font: var(--fleet-font-secondary)/1.2 system-ui, sans-serif;
 }
 .fleet-source-editor-extract button {
   pointer-events: all;
@@ -5449,7 +5464,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   pointer-events: none;
   opacity: 0.6;
   transition: opacity 120ms ease;
-  font: calc(var(--fleet-base-font, 11px) * 0.909091)/1.2 system-ui, sans-serif;
+  font: var(--fleet-font-secondary)/1.2 system-ui, sans-serif;
 }
 .fleet-source-editor-rejoin:hover {
   opacity: var(--ui-tone-full);
@@ -5479,7 +5494,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   box-sizing: border-box;
   background: var(--surface, #161625);
   color: var(--text, #a8a8c0);
-  font: calc(var(--fleet-base-font, 11px) * 0.909091)/1.4 "SF Mono", Menlo, Monaco, "Courier New", monospace;
+  font: var(--fleet-font-secondary)/1.4 "SF Mono", Menlo, Monaco, "Courier New", monospace;
   pointer-events: all;
 }
 .fleet-source-editor-settings fieldset {
@@ -5525,14 +5540,14 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   flex-basis: 100%;
   background: var(--surface, #222a2e);
   color: var(--text-bright, #c0c0d4);
-  font: calc(var(--fleet-base-font, 11px) * 0.909091)/1.4 "SF Mono", Menlo, Monaco, "Courier New", monospace;
+  font: var(--fleet-font-secondary)/1.4 "SF Mono", Menlo, Monaco, "Courier New", monospace;
   padding: 2px 4px;
 }
 .fleet-source-editor-conflict button {
   border: 0;
   background: transparent;
   color: var(--red, #e55);
-  font: calc(var(--fleet-base-font, 11px) * 0.909091)/1.2 "SF Mono", Menlo, Monaco, "Courier New", monospace;
+  font: var(--fleet-font-secondary)/1.2 "SF Mono", Menlo, Monaco, "Courier New", monospace;
   padding: 2px 4px;
   cursor: pointer;
 }
@@ -5630,7 +5645,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   padding: 1px 10px;
   color: var(--text-dim, #8888a0);
   opacity: var(--ui-tone-dormant);
-  font: calc(var(--fleet-base-font, 11px) * 0.727273)/1.2 ui-monospace, "SF Mono", Monaco, monospace;
+  font: var(--fleet-font-micro)/1.2 ui-monospace, "SF Mono", Monaco, monospace;
   pointer-events: none;
   user-select: none;
   transition: opacity 0.2s;
@@ -5659,7 +5674,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   border: 0;
   background: var(--surface, #161625);
   color: var(--text-bright, #c0c0d4);
-  font: calc(var(--fleet-base-font, 11px) * 0.909091)/1.2 "SF Mono", Menlo, Monaco, "Courier New", monospace;
+  font: var(--fleet-font-secondary)/1.2 "SF Mono", Menlo, Monaco, "Courier New", monospace;
   opacity: 1;
 }
 .fleet-source-editor .cm-vim-panel {
@@ -5696,7 +5711,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   border-radius: 6px;
   background: rgba(238, 85, 85, 0.12);
   color: var(--red, #e55);
-  font: calc(var(--fleet-base-font, 11px) * 1.090909)/1.4 "SF Mono", Menlo, Monaco, "Courier New", monospace;
+  font: var(--fleet-font-heading)/1.4 "SF Mono", Menlo, Monaco, "Courier New", monospace;
 }
 
 /* .qmd Raw | Outline | Preview facebar, lock gutter, & Preview outline face */
@@ -5726,7 +5741,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   border-bottom: 1px solid rgba(160, 165, 190, 0.12);
   background: rgba(20, 20, 32, 0.35);
   backdrop-filter: blur(6px);
-  font: calc(var(--fleet-base-font, 11px) * 0.95)/1 system-ui, -apple-system, sans-serif;
+  font: var(--fleet-font-secondary)/1 system-ui, -apple-system, sans-serif;
   user-select: none;
 }
 .fleet-source-editor-with-facebar .fleet-source-editor-split {
@@ -5808,7 +5823,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   color: #e8ecff;
   border: 1px solid rgba(106, 160, 224, 0.55);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-  font: 11px/1.2 system-ui, -apple-system, sans-serif;
+  font: var(--fleet-font-secondary)/1.2 system-ui, -apple-system, sans-serif;
 }
 .fleet-source-editor-lock-notice {
   position: absolute;
@@ -5821,7 +5836,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   background: rgba(34, 28, 18, 0.92);
   border: 1px solid rgba(224, 170, 82, 0.45);
   color: #f0d290;
-  font: calc(var(--fleet-base-font, 11px) * 0.95)/1.35 system-ui, -apple-system, sans-serif;
+  font: var(--fleet-font-secondary)/1.35 system-ui, -apple-system, sans-serif;
 }
 
 /* CodeMirror heading lock gutter & inline folded notes pill */
@@ -5833,7 +5848,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   align-items: center;
   justify-content: center;
   width: 14px;
-  font-size: 10px;
+  font-size: var(--fleet-font-micro);
   cursor: pointer;
   user-select: none;
 }
@@ -5877,7 +5892,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   overflow-y: auto;
   padding: 8px 10px 16px;
   color: var(--text, #c4c6dc);
-  font: var(--fleet-base-font, 12px)/1.45 system-ui, -apple-system, sans-serif;
+  font: var(--fleet-font-body)/1.45 system-ui, -apple-system, sans-serif;
   outline: none;
 }
 .fleet-outline-preview-empty {
@@ -5946,7 +5961,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   border: 0;
   background: transparent;
   padding: 0 2px;
-  font-size: 11px;
+  font-size: var(--fleet-font-secondary);
   line-height: 1;
   cursor: pointer;
   opacity: 0.28;
@@ -5968,7 +5983,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   border: 0;
   background: transparent;
   padding: 0 2px;
-  font-size: 10px;
+  font-size: var(--fleet-font-micro);
   line-height: 1;
   cursor: pointer;
   opacity: 0;
@@ -5999,7 +6014,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 }
 .fleet-outline-preview-chip,
 .fleet-outline-preview-jump {
-  font-size: 10px;
+  font-size: var(--fleet-font-micro);
   padding: 1px 5px;
   border-radius: 3px;
   white-space: nowrap;
@@ -6072,7 +6087,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   display: flex;
   gap: 5px;
   margin-bottom: 2px;
-  font-size: 10px;
+  font-size: var(--fleet-font-micro);
 }
 .fleet-outline-preview-version-badge,
 .fleet-outline-preview-source-badge {
@@ -6113,7 +6128,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   background: none;
   border: none;
   color: var(--color-text, #ddd);
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   cursor: pointer;
   padding: 0 3px;
   opacity: var(--ui-tone-rest);
@@ -6149,7 +6164,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   font-weight: 600;
   color: #666;
   text-transform: uppercase;
@@ -6163,7 +6178,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   border-bottom-color: rgba(255,255,255,0.08);
 }
 .docview-sources-back {
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   background: none;
   border: none;
   color: var(--accent, #7aa2f7);
@@ -6175,7 +6190,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: calc(var(--fleet-base-font, 11px) * 1.090909);
+  font-size: var(--fleet-font-heading);
   padding: 3px 2px;
   cursor: pointer;
   border-radius: 3px;
@@ -6195,7 +6210,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   color: var(--text, #cdd6f4);
 }
 .docview-source-desc {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   color: var(--text-dim);
 }
 
@@ -6207,7 +6222,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   padding: 2px 4px;
   background: rgba(243, 139, 139, 0.12);
   border-bottom: 1px solid rgba(243, 139, 139, 0.25);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   min-height: 18px;
 }
 .docview-error-icon {
@@ -6223,7 +6238,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 }
 .docview-error-count {
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   flex-shrink: 0;
 }
 
@@ -6243,18 +6258,18 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   padding: 5px 8px;
   background: rgba(147, 112, 219, 0.1);
   border-bottom: 1px solid rgba(147, 112, 219, 0.2);
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
 }
 .fleet-chat-shape .plan-card-icon {
   flex-shrink: 0;
 }
 .fleet-chat-shape .plan-card-title {
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   color: var(--text-bright);
 }
 .fleet-chat-shape .plan-card-body {
   padding: 6px 8px;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   color: var(--text);
 }
 .fleet-chat-shape .plan-card-actions {
@@ -6271,7 +6286,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   border-radius: 3px;
   border: none;
   cursor: pointer;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   font-family: inherit;
   font-weight: 500;
   transition: background 0.15s;
@@ -6362,11 +6377,11 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   background: rgba(229, 85, 85, 0.05);
   margin: 3px 0;
   max-width: 95%;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   color: rgba(229, 85, 85, 0.85);
 }
 .fleet-chat-shape .kill-session-icon {
-  font-size: calc(var(--fleet-base-font, 11px) * 1.090909);
+  font-size: var(--fleet-font-heading);
   flex-shrink: 0;
 }
 .fleet-chat-shape .kill-session-text {
@@ -6392,7 +6407,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   align-items: center;
   gap: 5px;
   padding: 3px 8px;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   cursor: pointer;
   user-select: none;
 }
@@ -6401,7 +6416,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 }
 .fleet-chat-shape .build-result-icon {
   flex-shrink: 0;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
 }
 .fleet-chat-shape .build-result-title {
   color: var(--text);
@@ -6411,12 +6426,12 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 }
 .fleet-chat-shape .build-result-time {
   flex-shrink: 0;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   color: var(--text-dim);
 }
 .fleet-chat-shape .build-result-lint-badge {
   flex-shrink: 0;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   padding: 1px 5px;
   border-radius: 9px;
   background: rgba(220, 160, 60, 0.2);
@@ -6427,7 +6442,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
    question from the header: is there anything in here worth opening. */
 .fleet-chat-shape .build-result-warning-badge {
   flex-shrink: 0;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   padding: 1px 5px;
   border-radius: 9px;
   background: rgba(220, 160, 60, 0.14);
@@ -6456,12 +6471,12 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 .fleet-chat-shape .build-result-sources {
   margin: 4px 0 0;
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
 }
 
 .fleet-chat-shape .build-result-toggle {
   flex-shrink: 0;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   color: var(--text-dim);
   transition: transform 0.15s;
 }
@@ -6471,7 +6486,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 .fleet-chat-shape .build-result-body {
   display: none;
   padding: 4px 8px 6px;
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   color: var(--text);
   border-top: 1px solid rgba(100, 160, 220, 0.12);
   /* No height cap: wheel input over the chat scrolls the chat log, never a
@@ -6515,7 +6530,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 /* Plan mode badge on agent nick */
 .fleet-chat-shape .plan-mode-badge {
   display: inline-block;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   line-height: 1;
   margin: 0 2px;
   vertical-align: middle;
@@ -6554,7 +6569,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   position: absolute;
   right: 2px;
   top: -1px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   line-height: 8px;
   background: none;
   border: none;
@@ -6605,7 +6620,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   align-items: center;
   justify-content: space-between;
   padding: 2px 6px 2px 8px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   border-bottom: 1px solid rgba(124, 58, 237, 0.1);
 }
 .fleet-chat-shape .bullet-card-source {
@@ -6622,7 +6637,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 }
 .fleet-chat-shape .bullet-card-depth {
   font-family: 'SF Mono', 'Menlo', monospace;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   opacity: var(--ui-tone-dormant);
   margin-left: 4px;
 }
@@ -6632,7 +6647,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   background: none;
   color: var(--text-dim);
   cursor: pointer;
-  font-size: calc(var(--fleet-base-font, 11px) * 1.181818);
+  font-size: var(--fleet-font-heading);
   padding: 0 3px;
   line-height: 1;
   opacity: var(--ui-tone-rest);
@@ -6654,7 +6669,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   flex-wrap: wrap;
   gap: 6px;
   padding: 2px 8px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   color: var(--text-dim);
   opacity: var(--ui-tone-active);
 }
@@ -6718,7 +6733,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 /* Dismiss ✕ on the LEFT of the group — invisible at rest, fades in on group hover. */
 .fleet-chat-shape .suggestion-chip-x {
   margin-right: 4px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   cursor: pointer;
   opacity: var(--ui-tone-hidden);
   transition: opacity 0.15s;
@@ -6748,7 +6763,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   border-radius: 6px;
   box-shadow: 0 4px 16px var(--shadow-lg);
   color: var(--text);
-  font-size: var(--fleet-base-font, 11px);
+  font-size: var(--fleet-font-body);
   line-height: 1.45;
   text-align: left;
   white-space: normal;
@@ -6764,7 +6779,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 }
 .suggestion-chip-tip .suggestion-tip-target {
   color: var(--text-dim);
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
 }
 
 /* ---- Unified agent hover card (shared across chat nicks & agent directory pills) ---- */
@@ -6777,7 +6792,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
   padding: 6px 7px 7px;
   font-family: -apple-system, system-ui, sans-serif;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   line-height: 1.35;
   color: rgba(220, 220, 230, 0.9);
   max-height: 320px;
@@ -6788,7 +6803,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   color: rgba(240, 185, 95, 0.92);
 }
 .fleet-skill-hover-task-row {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.909091);
+  font-size: var(--fleet-font-secondary);
   margin-top: 2px;
   padding: 1px 3px;
   border-radius: 3px;
@@ -6801,7 +6816,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   background: rgba(255, 255, 255, 0.08);
 }
 .fleet-skill-hover-head {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   opacity: var(--ui-tone-rest);
@@ -6811,7 +6826,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 .fleet-skill-hover-section { margin-bottom: 5px; }
 .fleet-skill-hover-section:last-child { margin-bottom: 0; }
 .fleet-skill-hover-label {
-  font-size: calc(var(--fleet-base-font, 11px) * 0.727273);
+  font-size: var(--fleet-font-micro);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   opacity: var(--ui-tone-rest);
@@ -6825,7 +6840,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
   display: inline-block;
   padding: 1px 5px;
   border-radius: 3px;
-  font-size: calc(var(--fleet-base-font, 11px) * 0.818182);
+  font-size: var(--fleet-font-secondary);
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.06);
 }
@@ -6833,7 +6848,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: ca
 .fleet-skill-chip.dismissed { color: rgba(210, 160, 210, 0.9); background: rgba(200, 130, 200, 0.1); border-color: rgba(200, 130, 200, 0.2); }
 .fleet-skill-chip.read { color: rgba(150, 210, 175, 0.85); }
 .fleet-skill-dismissed-row { display: flex; align-items: baseline; gap: 4px; margin-bottom: 2px; flex-wrap: wrap; }
-.fleet-skill-reason { font-style: italic; opacity: var(--ui-tone-rest); font-size: calc(var(--fleet-base-font, 11px) * 0.818182); }
+.fleet-skill-reason { font-style: italic; opacity: var(--ui-tone-rest); font-size: var(--fleet-font-secondary); }
 
 /* Highlighter marks on chat messages (src/fleet/chat-marks-dom.ts): see-through,
    in the highlighter's own colors. live green, cut black, question orange. A tap
@@ -6883,7 +6898,7 @@ html[data-theme="dark"] .message-body .chat-mark-cut-atom { background: rgba(230
 }
 .chip-hover-popover .reference-preview-file-body {
   font-family: var(--font-mono, monospace);
-  font-size: 11.5px;
+  font-size: var(--fleet-font-secondary);
   line-height: 1.4;
   max-height: 280px;
   overflow: auto;

@@ -1,3 +1,17 @@
+/* Semantic typography scale derived from --fleet-base-font.
+   Applied on panel roots as well as :root so per-panel --fleet-base-font
+   overrides (from readabilityStyleVars) recompute the scale locally. */
+:root,
+.fleet-shape,
+.doc-panel,
+.prefs-tab {
+  --fleet-font-body: var(--fleet-base-font, 11px);
+  --fleet-font-activity: var(--fleet-activity-font, var(--fleet-base-font, 11px));
+  --fleet-font-heading: calc(var(--fleet-base-font, 11px) * 1.1);
+  --fleet-font-secondary: calc(var(--fleet-base-font, 11px) * 0.88);
+  --fleet-font-micro: calc(var(--fleet-base-font, 11px) * 0.75);
+}
+
 /* One is the base palette. A named family changes values on the same body. */
 body {
   color-scheme: light;

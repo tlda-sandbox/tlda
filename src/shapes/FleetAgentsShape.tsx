@@ -1249,7 +1249,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
           display: 'flex',
           flexDirection: 'column',
           borderRadius: 0,
-          fontSize: 'calc(var(--fleet-base-font, 11px) * 0.818182)',
+          fontSize: 'var(--fleet-font-secondary, calc(var(--fleet-base-font, 11px) * 0.88))',
           overflow: 'hidden',
           fontFamily: "'SF Mono', 'Menlo', 'Consolas', monospace",
           position: 'relative',

@@ -41,6 +41,7 @@ import {
   GLOBAL_READABILITY_PROFILE_KEY,
   getCurrentReadabilityDeviceId,
   getReadabilityProfiles,
+  readabilityStyleVars,
   resetDeviceReadabilityOverrides,
   resolveReadabilityProfile,
   setDeviceReadabilityOverride,
@@ -479,7 +480,7 @@ export function PrefsTab({
     .find(b => b.value === selectedVoiceBackend)?.label || 'Off'
 
   return (
-    <div ref={scrollRef} className="doc-panel-content prefs-tab">
+    <div ref={scrollRef} className="doc-panel-content prefs-tab" style={readabilityStyleVars(currentDeviceId)}>
       {prefs.loadError && (
         <div className="prefs-load-error">
           Preferences could not load; defaults are in use until preferences reconnect: {prefs.loadError}

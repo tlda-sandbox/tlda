@@ -85,6 +85,11 @@ test('the Classroom book panel has a settings tab with the reader settings and n
   await act(async () => { root.render(React.createElement(ClassroomSettings)) })
   const titles = [...dom.window.document.querySelectorAll('.prefs-subsection-title')].map(node => node.textContent)
   assert.deepEqual(titles, ['Color scheme', 'Theme', 'Step cues', 'Table of contents', 'Pen'])
+  assert.deepEqual(
+    [...dom.window.document.querySelectorAll('select[aria-label="Theme"] option')].map(node => node.textContent),
+    ['One', 'Fog', 'Warm', 'Power Company'],
+    'Classroom Settings exposes only the four retained themes',
+  )
   assert.match(dom.window.document.querySelector('.prefs-subsection:last-child')?.textContent || '', /Tool circle on pen hold/)
   const text = dom.window.document.body.textContent || ''
   for (const fleet of ['Agents panel', 'New chats', 'Voice', 'Bots', 'Account']) assert.ok(!text.includes(fleet), `${fleet} is not offered`)
