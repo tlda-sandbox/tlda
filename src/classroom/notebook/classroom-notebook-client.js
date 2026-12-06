@@ -129,6 +129,8 @@ import { CROP_MODAL_STYLES, openClassroomCropModal } from './classroom-crop-moda
     .classroom-nb-table-tile table { min-inline-size: 6.65rem; }
     .classroom-nb-native-hidden[hidden] { display: none !important; }
     .classroom-nb-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .5rem; font-size: .9rem; }
+    .classroom-nb-worker-status { font-size: .82rem; color: var(--bs-secondary-color, #58636c); }
+    .classroom-nb-worker-status[hidden] { display: none; }
     .classroom-nb-inline-r-chunk { display: grid; gap: .15rem; margin-block: .65rem; }
     .classroom-nb-inline-r-content { min-inline-size: 0; border-block: 1px solid var(--bs-border-color, #dfe2e6); padding-block: .3rem; }
     .classroom-nb-inline-r-actions { display: flex; justify-content: flex-end; gap: .15rem; }
@@ -411,10 +413,30 @@ import { CROP_MODAL_STYLES, openClassroomCropModal } from './classroom-crop-moda
     return [...found]
   }
 
+  const workerStatus = element('span', '', { className: 'classroom-nb-worker-status', hidden: true })
+
+  function updateWorkerStatus(info) {
+    if (!info || info.workers === 0) {
+      workerStatus.hidden = true
+      workerStatus.textContent = ''
+      return
+    }
+    workerStatus.hidden = false
+    if (info.phase === 'starting') {
+      workerStatus.textContent = `Starting ${info.workers} R workers…`
+    } else if (info.busy > 0) {
+      workerStatus.textContent = `Running on ${info.workers} R workers…`
+    } else {
+      workerStatus.textContent = `${info.workers} R workers ready`
+    }
+  }
+
   const engine = classroomNotebookR(setupByQuestion, {
     showTables: true,
+    isPhone: phone,
     getPreamble: () => draftMetadata.setupChunks || [],
     getResources: pageReferencedResources,
+    onWorkerChange: updateWorkerStatus,
   })
 
   const libraryStatus = element('div', '', { className: 'visually-hidden' })
@@ -466,7 +488,7 @@ import { CROP_MODAL_STYLES, openClassroomCropModal } from './classroom-crop-moda
   const status = element('output')
   status.setAttribute('aria-live', 'polite')
   const retry = element('button', 'Retry save', { type: 'button', className: 'btn btn-sm btn-outline-secondary', hidden: true })
-  toolbar.append(status, retry)
+  toolbar.append(status, retry, workerStatus)
   if (submitUrl) {
     const submitLink = element('a', 'Submission & hand-in', {
       href: submitUrl,
@@ -570,10 +592,14 @@ import { CROP_MODAL_STYLES, openClassroomCropModal } from './classroom-crop-moda
     }
   }
 
-  async function runInline({ question, id, source, output, button, split, remove, merges, refreshPreview, templateBody, expectsAudio }) {
+  async function runInline({ question, id, source, output, button, stop, split, remove, merges, refreshPreview, templateBody, expectsAudio }) {
     if (inlineRunning) return
     inlineRunning = true
     button.disabled = true
+    if (stop && engine.canInterrupt()) {
+      stop.hidden = false
+      stop.disabled = false
+    }
     split.disabled = true
     remove.disabled = true
     for (const merge of merges) merge.disabled = true
@@ -598,6 +624,10 @@ import { CROP_MODAL_STYLES, openClassroomCropModal } from './classroom-crop-moda
       button.removeAttribute('aria-busy')
       button.setAttribute('aria-label', 'Run')
       button.disabled = false
+      if (stop) {
+        stop.hidden = true
+        stop.disabled = false
+      }
       split.disabled = false
       remove.disabled = false
       for (const merge of merges) merge.disabled = false
@@ -1047,6 +1077,7 @@ import { CROP_MODAL_STYLES, openClassroomCropModal } from './classroom-crop-moda
         change: document => draft.update(document),
         makeR: makeREditor,
         runR: options => runInline({ ...options, refreshPreview: updatePreview, templateBody, expectsAudio }),
+        stopR: () => engine.interrupt(),
         async restoreR({ question: q, id, source, output, isCurrent }) {
           const [saved] = await Promise.all([inlineRuns(q, id), initialLibrary])
           if (saved?.source === source && isCurrent()) {

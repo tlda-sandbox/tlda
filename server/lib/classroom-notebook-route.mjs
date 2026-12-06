@@ -675,6 +675,7 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     const headers = {
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
     }
     if (record.mimeType === 'image/svg+xml') {
       headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
@@ -738,7 +739,10 @@ export function createClassroomDraftPageRouter({
     else if (ext === '.wasm') res.type('application/wasm')
     else if (ext === '.json') res.type('application/json')
     else res.type('application/octet-stream')
-    res.set('Cache-Control', 'public, max-age=3600')
+    res.set({
+      'Cache-Control': 'public, max-age=3600',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    })
     return res.sendFile(full)
   })
 
@@ -836,6 +840,12 @@ export function createClassroomDraftPageRouter({
         const controls = `<script src="${escapeAttr(scriptSrc)}" data-assignment="${escapeAttr(assignment.id)}" data-api-base="${escapeAttr(apiBase)}" data-submit-url="${escapeAttr(submitUrl)}" data-pdfjs-base="${escapeAttr(pdfjsBase)}" data-role="${escapeAttr(req.classroomPrincipal.role)}"></script>`
         const body = lastBodyCloseIndex(studentHtml)
         const html = body < 0 ? studentHtml + controls : studentHtml.slice(0, body) + controls + studentHtml.slice(body)
+        // Enable SharedArrayBuffer for parallel WebR browser workers while
+        // keeping third-party CDN assets loadable without CORP headers.
+        res.set({
+          'Cross-Origin-Opener-Policy': 'same-origin',
+          'Cross-Origin-Embedder-Policy': 'credentialless',
+        })
         return res.type('html').send(html)
       }
 

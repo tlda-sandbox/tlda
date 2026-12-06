@@ -1,5 +1,13 @@
 import { imageBitmapToDataUrl, WEBR_CDN_BASE_URL } from '../../deckRSession'
 import { classroomTableMarkdown } from '../../../server/lib/classroom-result-table.mjs'
+import {
+  explicitParallelPlan,
+  explicitSequentialPlan,
+  needsFurrrPackage,
+  needsFutureParallel,
+  TLDA_WEBR_FUTURE_BACKEND_R,
+} from '../../../server/lib/classroom-webr-parallel.mjs'
+import { ClassroomWebRWorkerPool } from './classroom-webr-workers'
 
 const captureTables = `local({
   tables <- list()
@@ -85,11 +93,68 @@ async function mountResourcesInWebR(webR, resources) {
   }
 }
 
-export function classroomNotebookR(setupByQuestion, { showTables = true, getPreamble = () => [], getResources = () => [] } = {}) {
+export function classroomNotebookR(setupByQuestion, {
+  showTables = true,
+  isPhone = false,
+  getPreamble = () => [],
+  getResources = () => [],
+  onWorkerChange = null,
+} = {}) {
   let session
+  let activeWebR = null
   let preambleInitialized = false
   let hasCairo = null
+  let futureBackendRegistered = false
+  let defaultParallelActivated = false
+  const installedPackages = new Set()
   const initialized = new Set()
+
+  const workerPool = new ClassroomWebRWorkerPool({
+    baseUrl: WEBR_CDN_BASE_URL,
+    isPhone,
+    getResources,
+    getPackages: () => ['future', 'furrr'],
+    onChange: onWorkerChange,
+  })
+  globalThis.__tldaWebrPool = workerPool
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', () => workerPool.close())
+  }
+
+  async function ensureFutureSupport(webR, source) {
+    if (!needsFutureParallel(source)) return
+    const needed = ['future']
+    if (needsFurrrPackage(source)) needed.push('furrr')
+    const missing = []
+    for (const pkg of needed) {
+      if (installedPackages.has(pkg)) continue
+      const present = await webR.evalRBoolean(`requireNamespace(${JSON.stringify(pkg)}, quietly = TRUE)`).catch(() => false)
+      if (present) installedPackages.add(pkg)
+      else missing.push(pkg)
+    }
+    if (missing.length) {
+      await webR.installPackages(missing, { quiet: true })
+      for (const pkg of missing) installedPackages.add(pkg)
+    }
+    if (!futureBackendRegistered) {
+      await webR.evalRVoid(TLDA_WEBR_FUTURE_BACKEND_R)
+      futureBackendRegistered = true
+    }
+    if (!defaultParallelActivated) {
+      defaultParallelActivated = true
+      if (!explicitSequentialPlan(source) && !explicitParallelPlan(source) && workerPool.maxWorkers() >= 2) {
+        await webR.evalRVoid(`
+          local({
+            f_env <- getOption("tlda.webr_future")
+            if (!is.null(f_env) && inherits(future::plan(), "sequential") && !isTRUE(f_env$default_activated)) {
+              f_env$default_activated <- TRUE
+              future::plan(f_env$webr_workers)
+            }
+          })
+        `)
+      }
+    }
+  }
 
   async function getSession() {
     const hasWebRData = Boolean(document.querySelector('script[type="webr-data"]'))
@@ -121,12 +186,24 @@ export function classroomNotebookR(setupByQuestion, { showTables = true, getPrea
   }
 
   return {
+    workerPool,
+    canInterrupt() {
+      return Boolean(globalThis.crossOriginIsolated && typeof SharedArrayBuffer === 'function')
+    },
+    interrupt() {
+      workerPool.cancelAll()
+      try { activeWebR?.interrupt?.() } catch { /* main WebR may already be idle or closed */ }
+    },
+    closeWorkers() {
+      workerPool.close()
+    },
     async run(question, source, audio) {
       session ??= getSession().catch(error => {
         session = undefined
         throw error
       })
       const webR = await session
+      activeWebR = webR
       const warnings = []
 
       if (!preambleInitialized) {
@@ -151,6 +228,8 @@ export function classroomNotebookR(setupByQuestion, { showTables = true, getPrea
       if (hasCairo === null) {
         hasCairo = await webR.evalRBoolean('isTRUE(capabilities("cairo"))').catch(() => false)
       }
+
+      await ensureFutureSupport(webR, source)
 
       const shelter = await new webR.Shelter()
       try {

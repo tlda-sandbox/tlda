@@ -56,7 +56,7 @@ function mountROutput(output, parent, preview = false) {
 }
 
 export function mountClassroomInlineQmdEditor({
-  parent, question, read, change, makeR, runR, restoreR, showError, extensions = [], insertPanel,
+  parent, question, read, change, makeR, runR, stopR = null, restoreR, showError, extensions = [], insertPanel,
 }) {
   const mounted = new WeakMap()
   const outputs = new Map()
@@ -169,7 +169,18 @@ export function mountClassroomInlineQmdEditor({
         })
         return merge
       })
-      actions.append(run, split, ...merges, remove)
+      const stop = document.createElement('button')
+      stop.type = 'button'
+      stop.className = 'btn btn-sm btn-outline-danger'
+      stop.title = 'Stop R execution'
+      stop.setAttribute('aria-label', 'Stop')
+      stop.hidden = true
+      const stopIcon = document.createElement('span')
+      stopIcon.className = 'bi bi-stop-fill'
+      stopIcon.setAttribute('aria-hidden', 'true')
+      stop.append(stopIcon)
+      stop.addEventListener('click', () => stopR?.())
+      actions.append(run, stop, split, ...merges, remove)
       const editor = document.createElement('div')
       const existing = outputs.get(this.id)
       const output = existing || document.createElement('div')
@@ -183,7 +194,7 @@ export function mountClassroomInlineQmdEditor({
       let ran = false
       const execute = () => {
         ran = true
-        return runR({ question, id: this.id, source: mounted.get(block).source(), output, button: run, split, remove, merges })
+        return runR({ question, id: this.id, source: mounted.get(block).source(), output, button: run, stop, split, remove, merges })
       }
       run.addEventListener('click', execute)
       split.addEventListener('click', () => {
