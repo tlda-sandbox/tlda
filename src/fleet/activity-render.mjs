@@ -535,8 +535,9 @@ export function humanizeToolName(name) {
   if (n === 'report') n = 'tlda/report'
   if (n === 'task-append' || n === 'task_append') n = 'tlda/task-append'
   const shorts = { 'tlda/chat': 'chat', 'tlda/delegate': 'delegate', 'tlda/task_done': 'done',
-    'tlda/interrupt': 'interrupt', 'tlda/label_agent': 'label', 'tlda/respawn': 'respawn',
-    'tlda/spawn': 'spawn', 'tlda/name_agent': 'name', 'tlda/search': 'search' }
+    'tlda/interrupt': 'interrupt', 'tlda/label_agent': 'label', 'tlda/respawn': 'reanimate',
+    'tlda/spawn': 'mint', 'tlda/spawn-mailbox': 'mint-mailbox', 'tlda/mint-mailbox': 'mint-mailbox',
+    'tlda/name_agent': 'name', 'tlda/search': 'search' }
   return shorts[n] || n
 }
 
@@ -1836,7 +1837,10 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       // rewrote `_toolArg` to their basenames; `_toolInput` is only the first
       // one's, so the merged list is the truthful call there.
       let arg = t._mergedArgs ? esc(t._toolArg || '') : esc(toolCallArgs(t._toolInput, t._toolArg))
-      let displayName = toolNameRaw
+      const normTool = normalizedToolName(toolNameRaw)
+      let displayName = (normTool === 'spawn-mailbox' || normTool === 'mint-mailbox' || normTool.endsWith('/spawn-mailbox') || normTool.endsWith('/mint-mailbox'))
+        ? 'mint-mailbox'
+        : toolNameRaw
       let detail = t._toolDetail ? `<div class="tool-detail">${esc(t._toolDetail)}</div>` : ''
       // Skill tool: render as an ordinary tool card — surface *which* skill is
       // running as the argument (no special icon or color).

@@ -1640,7 +1640,7 @@ function OptimisticAgentRow({
               onClick={(e) => { e.stopPropagation(); onRetry() }}
             >Retry</button>
           )}
-          {opt.status === 'spawning' && (opt.errorMessage || `spawning ${modelStr}`)}
+          {opt.status === 'spawning' && (opt.errorMessage || `minting ${modelStr}`)}
           {opt.status === 'completed' && 'Launched; waiting for roster'}
         </span>
         <span className="fleet-agents-col-labels" />

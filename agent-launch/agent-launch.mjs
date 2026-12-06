@@ -270,7 +270,7 @@ export function createAgentLauncher({
     let resolvedCwd = cwd
     if (!resolvedCwd) {
       if (!project) {
-        return { ok: false, error: 'spawn requires cwd or project' }
+        return { ok: false, error: 'mint requires cwd or project' }
       }
       const projectRecord = projects.find(p => p.name === project)
       if (!projectRecord) {
@@ -315,7 +315,7 @@ export function createAgentLauncher({
         }
       } else {
         if (!requester?.id) {
-          const err = new Error('spawn refused: daemon RPC requester identity is required')
+          const err = new Error('mint refused: daemon RPC requester identity is required')
           err.code = 'SPAWN_PERMISSION_NO_REQUESTER'
           throw err
         }
@@ -383,9 +383,9 @@ export function createAgentLauncher({
       if (permissionSetConfersNothing(grant.permissionSet)
         && !isIntentionalEmptyPermissionSet(grant.permissionSet)) {
         const err = new Error(
-          `spawn refused: no grant resolved for ${agentName}${requestedAgentId ? ` (${requestedAgentId})` : ''} — `
+          `mint refused: no grant resolved for ${agentName}${requestedAgentId ? ` (${requestedAgentId})` : ''} — `
           + `the permission grant produced an empty grant (no readable or writable zone) and none was deliberately requested. `
-          + `Refusing to create an alive-but-caged agent. Specify a real profile/grant for this spawn.`)
+          + `Refusing to create an alive-but-caged agent. Specify a real profile/grant for this mint.`)
         err.code = 'SPAWN_NO_GRANT'
         throw err
       }
@@ -710,7 +710,7 @@ export function createAgentLauncher({
       const reason = e?.reason || e?.code || 'launch-failed'
       if (reason !== 'identity-ingestion-pending') {
         log.warn(`node fleet-spawn finished with error: ${agentName}: ${reason}: ${detail}`)
-        sendMsg({ type: 'daemon-warning', message: `couldn't ${respawn ? 'wake' : 'spawn'} ${agentName} — ${detail}` })
+        sendMsg({ type: 'daemon-warning', message: `couldn't ${respawn ? 'wake' : 'mint'} ${agentName} — ${detail}` })
       }
       return {
         ok: false,

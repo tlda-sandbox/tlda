@@ -620,3 +620,22 @@ test('invoke_subagent renders role, metadata, wrapped fleet subagent link, and f
   assert.match(longHtml, /12 lines — show all/)
   assert.doesNotMatch(longHtml, /tool-subagent-meta">inherit/, 'default inherit model is omitted')
 })
+
+test('spawn-mailbox and mint-mailbox both display as mint-mailbox in activity cards', () => {
+  const groupCtx = {
+    ...makeCtx(),
+    agentLabel: () => 'agy-neon',
+    getNickClass: () => '',
+    getAgents: () => [],
+  }
+  for (const toolName of ['mcp__tlda__spawn-mailbox', 'mcp__tlda__mint-mailbox', 'tlda/spawn-mailbox']) {
+    const html = renderActivityGroup([{
+      from: 'fleet:agy',
+      timestamp: '2026-12-06T12:15:00.000Z',
+      _toolName: toolName,
+      _toolStatus: 'completed',
+      _toolInput: { mailbox_id: 'mailbox:7' },
+    }], groupCtx)
+    assert.match(html, /class="tool-name">mint-mailbox<\/span>/)
+  }
+})

@@ -781,7 +781,7 @@ function spawnPermissionDescriptions() {
     : 'No daemon profiles are currently configured.';
   return {
     profileNames: profiles,
-    permissionRequest: `Configured daemon permission profile/spec. ${profileText} The daemon clamps it to the spawner, project, model, and local box policy.`,
+    permissionRequest: `Configured daemon permission profile/spec. ${profileText} The daemon clamps it to the minter, project, model, and local box policy.`,
   };
 }
 
@@ -1287,7 +1287,7 @@ export function classifyTaskAgentHealth(task, agent, options = {}) {
       level: 'error',
       code: 'dead-agent',
       text: `⚠ ${name} is marked dead`,
-      managerAction: 'Respawn or redelegate; do not wait for this task to finish silently.',
+      managerAction: 'Reanimate or redelegate; do not wait for this task to finish silently.',
     };
   }
 
@@ -1296,7 +1296,7 @@ export function classifyTaskAgentHealth(task, agent, options = {}) {
       level: 'warning',
       code: 'hibernating-agent',
       text: `⚠ ${name} is hibernating with an active task`,
-      managerAction: 'Wake/respawn the agent or redelegate.',
+      managerAction: 'Wake/reanimate the agent or redelegate.',
     };
   }
 
@@ -1308,7 +1308,7 @@ export function classifyTaskAgentHealth(task, agent, options = {}) {
         level: 'warning',
         code: 'stale-heartbeat',
         text: `⚠ no heartbeat from ${name} for ${Math.round(heartbeatAgeMs / 60000)}m`,
-        managerAction: 'Check terminal/thread; respawn or redelegate if the agent is stalled.',
+        managerAction: 'Check terminal/thread; reanimate or redelegate if the agent is stalled.',
       };
     }
   } else if (taskAgeMs != null && taskAgeMs > pickupGraceMs) {
@@ -2196,7 +2196,7 @@ export function getFleetTools() {
     {
       name: 'login',
       mutates: 'yes',
-      description: 'Log this agent process into an existing server-created shell. Spawned agents call this at session start.',
+      description: 'Log this agent process into an existing server-created shell. Minted agents call this at session start.',
       inputSchema: {
         type: 'object',
         properties: {},
@@ -2346,7 +2346,7 @@ export function getFleetTools() {
       },
     },
     {
-      name: 'spawn-mailbox',
+      name: 'mint-mailbox',
       mutates: 'no',
       description: 'Poll a mint launch verdict by the mint_mailbox_id the delegate result names. Pending (still launching, with the bound on waiting), completed (joined and addressable), failed (launch failed — re-mint rather than wait), indeterminate (daemon restarted mid-launch), or unknown (wrong id, or the server restarted and the in-memory record is gone).',
       inputSchema: {
@@ -4094,7 +4094,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
         ? `⚠️ "${agentName}" was taken — this agent is "${assignedName}". Address them as ${assignedName} (${shellAgentId}); "${agentName}" names someone else.\n`
         : '';
       const waitHint = spawnResult.mailbox_id
-        ? `\nWait on the join: spawn-mailbox ${spawnResult.mailbox_id}.`
+        ? `\nWait on the join: mint-mailbox ${spawnResult.mailbox_id}.`
         : '';
       return {
         content: [{
@@ -4111,7 +4111,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       }
 
       if (spawnedInfo) {
-        return { content: [{ type: 'text', text: `Spawned ${spawnedInfo.friendly_name} (${spawnedInfo.agent_id}) and delegated [${data.task_id}]: ${description}\nagent_id: ${spawnedInfo.agent_id}\nfriendly_name: ${spawnedInfo.friendly_name}` }] };
+        return { content: [{ type: 'text', text: `Minted ${spawnedInfo.friendly_name} (${spawnedInfo.agent_id}) and delegated [${data.task_id}]: ${description}\nagent_id: ${spawnedInfo.agent_id}\nfriendly_name: ${spawnedInfo.friendly_name}` }] };
       }
       const verb = args.handoff ? 'Handed off' : args.task_id ? 'Transferred' : 'Delegated';
       return { content: [{ type: 'text', text: `${verb} to ${agent} [${data.task_id}]: ${headline}` }] };
@@ -4638,20 +4638,22 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
   }
 
 
-  // ---- spawn-mailbox ----
-  if (name === 'spawn-mailbox') {
+  // ---- mint-mailbox (staged alias for spawn-mailbox) ----
+  if (name === 'mint-mailbox' || name === 'spawn-mailbox') {
     const mailboxId = args.mailbox_id;
     if (!mailboxId || typeof mailboxId !== 'string') {
-      return { content: [{ type: 'text', text: 'spawn-mailbox requires mailbox_id — the mint_mailbox_id from the delegate result.' }], isError: true };
+      return { content: [{ type: 'text', text: 'mint-mailbox requires mailbox_id — the mint_mailbox_id from the delegate result.' }], isError: true };
     }
     let data;
     try {
+      // Keep the existing wire op during Stage 1 rollout so older servers
+      // answer while the server learns to accept both mint-mailbox and spawn-mailbox.
       data = await mcpFleetTransport.ephemeral('spawn-mailbox', { mailbox_id: mailboxId });
     } catch (e) {
-      return { content: [{ type: 'text', text: `spawn-mailbox transport failed for "${mailboxId}": ${e.message}` }], isError: true };
+      return { content: [{ type: 'text', text: `mint-mailbox transport failed for "${mailboxId}": ${e.message}` }], isError: true };
     }
     if (!data || typeof data !== 'object' || !('status' in data)) {
-      return { content: [{ type: 'text', text: `spawn-mailbox got no usable response for "${mailboxId}" — retry shortly.` }], isError: true };
+      return { content: [{ type: 'text', text: `mint-mailbox got no usable response for "${mailboxId}" — retry shortly.` }], isError: true };
     }
     return { content: [{ type: 'text', text: formatSpawnMailboxStatus(data) }], ...(spawnMailboxIsError(data) ? { isError: true } : {}) };
   }
@@ -7590,7 +7592,7 @@ export function formatSpawnMailboxStatus(data) {
       const bound = data.remaining_ms != null
         ? `verdict due within ~${Math.round(data.remaining_ms / 1000)}s (bounded: this id stops being pending at ${data.deadline_at || 'its deadline'})`
         : 'poll again for the verdict';
-      return `⏳ ${label} still launching — ${waited}, ${bound}. Poll spawn-mailbox ${data.mailbox_id} again, or wait for its report. Do not chat it yet — it cannot receive until it joins.`;
+      return `⏳ ${label} still launching — ${waited}, ${bound}. Poll mint-mailbox ${data.mailbox_id} again, or wait for its report. Do not chat it yet — it cannot receive until it joins.`;
     }
     case 'completed': {
       if (data.live && data.live.state !== 'live') {

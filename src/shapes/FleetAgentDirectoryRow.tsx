@@ -67,7 +67,7 @@ type FleetAgentMetadataChip = {
 function fleetAgentMetadataChips(row: FleetAgentDirectoryRowModel): FleetAgentMetadataChip[] {
   return [
     row.model && { kind: 'model' as const, glyph: '◌', value: row.model, title: `model: ${row.model}` },
-    ...row.spawnOptions.map((option): FleetAgentMetadataChip => ({ kind: 'option', glyph: '+', value: option, title: `spawn option: ${option}` })),
+    ...row.spawnOptions.map((option): FleetAgentMetadataChip => ({ kind: 'option', glyph: '+', value: option, title: `mint option: ${option}` })),
     row.permission && { kind: 'permission' as const, glyph: '◇', value: row.permission, title: `permission: ${row.permission}` },
     // The query as written, which is the form the agent subscribed in and the
     // form the server matches against. The delivery policy is the chip's colour,

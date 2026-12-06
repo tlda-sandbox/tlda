@@ -448,7 +448,7 @@ export function resolveSpawnGrant({
 
   const modelPermissionProfile = firstConfiguredProfile(config, modelCap)
   const modelPermissionSet = modelCeilingPermissionSet(config, { modelCap, cwd, project })
-  if (!explicitSpawnerPermissionSet) throw new Error('spawner permission set is required from the daemon ledger')
+  if (!explicitSpawnerPermissionSet) throw new Error('minter permission set is required from the daemon ledger')
   const spawnerPermissionSet = materializePermissionSet(explicitSpawnerPermissionSet, { cwd, project })
   const configuredSpawnerProfile = firstConfiguredProfile(config, spawnerPermissionProfile)
 
@@ -542,7 +542,7 @@ function resolvedPermissionGrantIdentity({
   if (spawnerPermissionProfile && strictlyClamps(spawnerProfileSet || spawnerPermissionSet, chosenSet || requestedSet)) {
     chosenProfile = spawnerPermissionProfile
     chosenSet = spawnerProfileSet || spawnerPermissionSet
-    clampedBy = { by: 'spawner profile', byProfile: spawnerPermissionProfile }
+    clampedBy = { by: 'minter profile', byProfile: spawnerPermissionProfile }
   }
 
   if (!chosenProfile) {

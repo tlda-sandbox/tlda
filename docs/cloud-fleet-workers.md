@@ -319,7 +319,7 @@ normal access controls. A parent can delegate an explicit task to an existing
 cloud session and receive its result on turn completion. That is useful compute
 capacity, but it is not independent fleet registration or automatic chat wake.
 `GET /api/my-task` updates heartbeat, so it is not a harmless diagnostic read.
-Ordinary nonhuman login/mint routes require native spawn/daemon lifecycle. The
+Ordinary nonhuman login/mint routes require native mint/daemon lifecycle. The
 existing `subagent-observed` transport action can mint a genuine child of a live
 canonical parent without a shell; it also couples child lifetime to that parent.
 Only use it for an actual verified parent/child relationship with explicit

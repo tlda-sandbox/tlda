@@ -1007,7 +1007,7 @@ export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, 
       spawnName = routeTarget?.id || spawnName
     }
     if (respawn && !routeTarget) {
-      res.status(404).json({ error: `spawn target not found: ${agent || name}` })
+      res.status(404).json({ error: `mint target not found: ${agent || name}` })
       return
     }
     if (fresh && name) {
@@ -1016,7 +1016,7 @@ export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, 
         res.status(409).json({
           ok: false,
           code: 'spawn_name_collision',
-          error: `Spawn name "${name}" is unavailable: ${formatNameCollisions(cols)}. Choose a different name, or respawn the existing agent.`,
+          error: `Mint name "${name}" is unavailable: ${formatNameCollisions(cols)}. Choose a different name, or wake the existing agent.`,
           collisions: cols,
         })
         return
@@ -1502,7 +1502,7 @@ export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, 
       res.status(409).json({
         ok: false,
         code: 'spawn_name_collision',
-        error: `Spawn name "${name}" is unavailable: ${formatNameCollisions(collisions)}. Choose a different name, or wake the existing agent.`,
+        error: `Mint name "${name}" is unavailable: ${formatNameCollisions(collisions)}. Choose a different name, or wake the existing agent.`,
         collisions,
       })
       return

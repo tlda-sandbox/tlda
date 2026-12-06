@@ -67,7 +67,7 @@ function markdownModelGroup(group, options, rows) {
 
 export function formatSpawnModelSummary(catalog, { verifiedOnly = false, kind = null, showOptions = false, markdown = false } = {}) {
   const grouped = groupSpawnModels(catalog, { verifiedOnly, kind })
-  if (grouped.size === 0) return 'No spawn models found.'
+  if (grouped.size === 0) return 'No mint models found.'
   const lines = []
   for (const [groupKind, entries] of [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     // Options shared by every model in the group are said once, on the group;
@@ -95,7 +95,7 @@ export function delegateHelpMarkdown(text) {
   const match = /^([\s\S]+?)\n+((?:Default: [^\n]+\n)?Permission profiles: [^\n]+\nMachines: [^\n]+\nMint targets [^\n]+)$/.exec(result)
   if (!match) return null
   const [, models, footer] = match
-  if (models.startsWith('**') || models === 'No spawn models found.') return result
+  if (models.startsWith('**') || models === 'No mint models found.' || models === 'No spawn models found.') return result
 
   const groups = []
   for (const line of models.split('\n')) {
@@ -129,7 +129,7 @@ export function validateSpawnModelSelection({ model, kind } = {}, catalog) {
   if (rawKind) {
     return {
       ok: false,
-      error: 'Spawn kind is not a caller option. Choose a configured daemon model alias; the daemon model spec decides the harness.',
+      error: 'Mint harness kind is not a caller option. Choose a configured daemon model alias; the daemon model spec decides the harness.',
     }
   }
 
@@ -140,8 +140,8 @@ export function validateSpawnModelSelection({ model, kind } = {}, catalog) {
     return {
       ok: false,
       error: [
-        `Unknown spawn model "${model}".`,
-        'Use spawn_models() to list valid aliases.',
+        `Unknown mint model "${model}".`,
+        'Use delegate({ help: true }) to list valid aliases.',
         formatSpawnModelSummary({ models: normalized }, { verifiedOnly: true }),
       ].filter(Boolean).join('\n'),
     }

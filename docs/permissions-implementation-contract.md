@@ -79,7 +79,7 @@ resolution and enforcement upstream, independently of display.
 - When Skip requests a grant, implement the grant directly. Do not substitute
   a workaround, fallback store, compatibility path, sandbox bypass dance, or
   retained implementer restriction.
-- Permission-to-spawn is separate from permissions-at-spawn and remains tied
+- Permission-to-mint is separate from permissions-at-mint and remains tied
   to the agent's local daemon/box grant.
 - Sessions ordinarily run with their agent's durable grant; mismatched session
   permissions are not an accepted normal state.

@@ -2682,7 +2682,7 @@ function surfaceSpawnBounce(error) {
     id: `spawn-bounce:${agentId}`,
     kind: 'bounce',
     from: agentId,
-    title: 'Spawn name collision',
+    title: 'Mint name collision',
     body: error.message,
     present: { chat: true, hud: true },
     priority: 'high',
@@ -3336,7 +3336,7 @@ async function wakeCloudMachineAgent(agent) {
 }
 
 async function performSpawnRelay(caller, msg) {
-  if (!caller?.id) throw new Error('spawn caller identity is required')
+  if (!caller?.id) throw new Error('mint caller identity is required')
   const {
     name, agent, model, project: requestedProject, cwd: requestedCwd, respawn, fresh, refresh, effort, mode,
     permissionRequest, enroll, routeAgent,
@@ -3364,13 +3364,13 @@ async function performSpawnRelay(caller, msg) {
   }
   if (fresh && routeAgent) {
     routeTarget = await fleetStore?.findAgent(routeAgent) || null
-    if (!routeTarget) throw new Error(`spawn route anchor not found: ${routeAgent}`)
+    if (!routeTarget) throw new Error(`mint route anchor not found: ${routeAgent}`)
     ;({ cwd, project } = inheritedMintPlace(routeTarget, { cwd, project }))
   }
-  if (!spawnName) throw new Error(fresh ? 'fresh spawn requires name' : 'agent name required')
+  if (!spawnName) throw new Error(fresh ? 'fresh mint requires name' : 'agent name required')
   if (refresh && !refreshTarget) refreshTarget = await fleetStore?.findAgent(spawnName)
   if ((shouldRespawn || refresh) && !routeTarget) routeTarget = await fleetStore?.findAgent(spawnName) || null
-  if ((shouldRespawn || refresh) && !routeTarget) throw new Error(`spawn target not found: ${spawnName}`)
+  if ((shouldRespawn || refresh) && !routeTarget) throw new Error(`mint target not found: ${spawnName}`)
   // A Claude cloud agent has no daemon process to start: its wake is a turn
   // queued into its joined session, the transport requestWake selects for it.
   if (shouldRespawn && !refresh && await cloudMachineWake?.route(routeTarget.id)) return wakeCloudMachineAgent(routeTarget)
@@ -3555,7 +3555,7 @@ async function performSpawnRelay(caller, msg) {
   // different place: the caller is told the spawn succeeded and the task is
   // nowhere. No current caller does this; it fails so that none can start.
   if (msg.delegate && !pendingAgentId) {
-    throw new Error('a delegation may only ride on a fresh mint; this spawn is a wake or respawn and has no reserved row to attach it to')
+    throw new Error('a delegation may only ride on a fresh mint; this request is a wake or reanimate and has no reserved row to attach it to')
   }
   if (msg.delegate) {
     const outcome = await performDelegate({
@@ -3794,7 +3794,7 @@ async function performSpawnRelay(caller, msg) {
       ok: false,
       mailbox_id: mailbox.id,
       reason: settled?.result?.reason || settled?.status || 'spawn-failed',
-      error: settled?.error || settled?.result?.error || settled?.result?.reason || 'spawn failed before the agent joined',
+      error: settled?.error || settled?.result?.error || settled?.result?.reason || 'mint failed before the agent joined',
     }
   }
   void spawnOutcome
@@ -9604,7 +9604,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       return
     }
     if (isShellReservation && msg.human) {
-      error('reserve-shell is only for agent spawn shells')
+      error('reserve-shell is only for agent mint shells')
       return
     }
     let agentId = agent_id || msgId
@@ -9642,7 +9642,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       if (type === 'mint-shell' && fail_if_not_fresh) {
         const collisions = await fleetStore.checkNameAvailable?.([requestedName], { excludeId: agentId, asFriendlyName: true }) || []
         if (collisions.length) {
-          error(`Spawn name "${requestedName}" is unavailable: ${formatNameCollisions(collisions)}. Wake the existing agent.`)
+          error(`Mint name "${requestedName}" is unavailable: ${formatNameCollisions(collisions)}. Wake the existing agent.`)
           return
         }
       }
@@ -9670,7 +9670,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         return
       }
       if (type === 'mint-shell' && fail_if_not_fresh && requestedName && assignedName !== requestedName) {
-        error(`Spawn name "${requestedName}" is unavailable: mint-shell assigned "${assignedName || '(none)'}" instead. Wake the existing agent.`)
+        error(`Mint name "${requestedName}" is unavailable: mint-shell assigned "${assignedName || '(none)'}" instead. Wake the existing agent.`)
         return
       }
     }
@@ -9817,7 +9817,7 @@ async function dispatchFleetWsMessage(ws, msg) {
     let loginAgentId = agent_id || null
     if (loginAgentId) {
       const existing = await fleetStore.getAgent?.(loginAgentId)
-      if (!existing) { error(`No live shell for agent "${loginAgentId}". Spawn must create the shell before login.`); return }
+      if (!existing) { error(`No live shell for agent "${loginAgentId}". Mint must create the shell before login.`); return }
       if (existing.dead) {
         // The refusal is correct and stays. What is new is that it no longer
         // ends here: a process logging in for a retired identity is the only
@@ -9967,9 +9967,9 @@ async function dispatchFleetWsMessage(ws, msg) {
 
   if (type === 'spawn') {
     const callerId = spawnCallerId(ws, msg)
-    if (!callerId) { error('spawn requires a caller identity'); return }
+    if (!callerId) { error('mint requires a caller identity'); return }
     const caller = await fleetStore.getAgent?.(callerId)
-    if (!caller) { error(`spawn caller ${callerId} is not registered`); return }
+    if (!caller) { error(`mint caller ${callerId} is not registered`); return }
     try {
       reply(await coalesceInflight(_spawnInflight, clientOperationId, () => performSpawnRelay(caller, msg)))
     } catch (e) {
@@ -10022,9 +10022,9 @@ async function dispatchFleetWsMessage(ws, msg) {
   // The mint wait handle: poll the spawn mailbox the mint result names. An
   // unknown id is a status, not an error — polling a wrong or expired id is
   // normal use, and mailboxes are in-memory so a restart orphans them.
-  if (type === 'spawn-mailbox') {
+  if (type === 'mint-mailbox' || type === 'spawn-mailbox') {
     if (!msg.mailbox_id) {
-      error('spawn-mailbox requires mailbox_id')
+      error('mint-mailbox requires mailbox_id')
       return
     }
     const entry = mailboxLibrarian.get(msg.mailbox_id) || null

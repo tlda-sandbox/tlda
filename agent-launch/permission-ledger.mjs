@@ -733,7 +733,7 @@ export class PermissionLedger {
     if (existing) return existing
     throw new PermissionLedgerError(
       'SPAWN_PERMISSION_NO_LEDGER_ENTRY',
-      `spawn refused: ${id || 'caller'} has no daemon permission ledger entry`,
+      `mint refused: ${id || 'caller'} has no daemon permission ledger entry`,
       { id: id || null },
     )
   }
@@ -1232,14 +1232,14 @@ export function resolvePeerPermissionGrant({
   if (!peerDaemonId) {
     throw new PermissionLedgerError(
       'SPAWN_PERMISSION_NO_LEDGER_ENTRY',
-      `spawn refused: ${requesterId || 'caller'} has no daemon permission ledger entry`,
+      `mint refused: ${requesterId || 'caller'} has no daemon permission ledger entry`,
       { id: requesterId || null },
     )
   }
   if (localKey && peerDaemonId === localKey) {
     throw new PermissionLedgerError(
       'SPAWN_PERMISSION_SELF_PEER_REFUSED',
-      `spawn refused: ${requesterId || 'caller'} is on local daemon "${localKey}" with no local permission ledger entry (peerGrants cannot authorize same-daemon callers)`,
+      `mint refused: ${requesterId || 'caller'} is on local daemon "${localKey}" with no local permission ledger entry (peerGrants cannot authorize same-daemon callers)`,
       { id: requesterId || null, peerDaemonId, localDaemonKey: localKey },
     )
   }
@@ -1249,7 +1249,7 @@ export function resolvePeerPermissionGrant({
   if (!Object.prototype.hasOwnProperty.call(normalizedPeerGrants, peerDaemonId)) {
     throw new PermissionLedgerError(
       'SPAWN_PERMISSION_PEER_DAEMON_UNMAPPED',
-      `spawn refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" has no peerGrants mapping on local daemon "${localKey || '(unknown)'}"`,
+      `mint refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" has no peerGrants mapping on local daemon "${localKey || '(unknown)'}"`,
       { id: requesterId || null, peerDaemonId, localDaemonKey: localKey || null },
     )
   }
@@ -1259,7 +1259,7 @@ export function resolvePeerPermissionGrant({
     if (typeof name !== 'string' || !name.trim()) {
       throw new PermissionLedgerError(
         'SPAWN_PERMISSION_PEER_GRANT_INVALID',
-        `spawn refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" supplied an invalid permissionGrant`,
+        `mint refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" supplied an invalid permissionGrant`,
         { id: requesterId || null, peerDaemonId, localDaemonKey: localKey || null },
       )
     }
@@ -1267,7 +1267,7 @@ export function resolvePeerPermissionGrant({
     if (!Object.prototype.hasOwnProperty.call(peerMap, sourceKey)) {
       throw new PermissionLedgerError(
         'SPAWN_PERMISSION_PEER_PROFILE_UNMAPPED',
-        `spawn refused: ${requesterId || 'caller'} profile "${name.trim()}" on peer daemon "${peerDaemonId}" is not mapped in peerGrants on local daemon "${localKey || '(unknown)'}"`,
+        `mint refused: ${requesterId || 'caller'} profile "${name.trim()}" on peer daemon "${peerDaemonId}" is not mapped in peerGrants on local daemon "${localKey || '(unknown)'}"`,
         { id: requesterId || null, peerDaemonId, localDaemonKey: localKey || null, sourceProfile: name.trim() },
       )
     }
@@ -1285,7 +1285,7 @@ export function resolvePeerPermissionGrant({
       if (typeof name !== 'string' || !name.trim()) {
         throw new PermissionLedgerError(
           'SPAWN_PERMISSION_PEER_GRANT_INVALID',
-          `spawn refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" supplied an invalid permissionGrant`,
+          `mint refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" supplied an invalid permissionGrant`,
           { id: requesterId || null, peerDaemonId, localDaemonKey: localKey || null },
         )
       }
@@ -1295,7 +1295,7 @@ export function resolvePeerPermissionGrant({
     if (uniqueSourceKeys.size < 2) {
       throw new PermissionLedgerError(
         'SPAWN_PERMISSION_PEER_GRANT_INVALID',
-        `spawn refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" supplied a permission-intersection with fewer than two distinct profiles`,
+        `mint refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" supplied a permission-intersection with fewer than two distinct profiles`,
         { id: requesterId || null, peerDaemonId, localDaemonKey: localKey || null },
       )
     }
@@ -1306,7 +1306,7 @@ export function resolvePeerPermissionGrant({
   } else {
     throw new PermissionLedgerError(
       'SPAWN_PERMISSION_PEER_GRANT_INVALID',
-      `spawn refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" supplied a missing or invalid permissionGrant`,
+      `mint refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" supplied a missing or invalid permissionGrant`,
       { id: requesterId || null, peerDaemonId, localDaemonKey: localKey || null },
     )
   }
@@ -1333,7 +1333,7 @@ export function resolveSpawnerGrant({
     if (typeof permissionLedger?.grantFor === 'function') return permissionLedger.grantFor(requester)
     throw new PermissionLedgerError(
       'SPAWN_PERMISSION_NO_LEDGER_ENTRY',
-      `spawn refused: ${requesterId || 'caller'} has no daemon permission ledger entry`,
+      `mint refused: ${requesterId || 'caller'} has no daemon permission ledger entry`,
       { id: requesterId || null },
     )
   }

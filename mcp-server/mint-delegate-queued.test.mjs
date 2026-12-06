@@ -132,7 +132,7 @@ test('a mint that names a mailbox tells the caller how to wait on the join', asy
   })
 
   assert.equal(result.isError, undefined)
-  assert.match(result.content[0].text, /Wait on the join: spawn-mailbox mailbox:1\./)
+  assert.match(result.content[0].text, /Wait on the join: mint-mailbox mailbox:1\./)
 })
 
 test('a mint whose server returns no task id is reported as not attached', async () => {

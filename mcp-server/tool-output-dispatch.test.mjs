@@ -124,7 +124,7 @@ const toolCases = [
   ['tasks', {}], ['ref', { project: 'paper' }], ['annotations', { project: 'paper' }],
   ['tex_outline', { action: 'open', project: 'paper', file: 'main.tex' }],
   ['roster', {}], ['viewer', {}], ['terminal', { agent: 'fleet:reader' }], ['subscription', {}],
-  ['chat_plan', { deck: 'deck' }], ['spawn-mailbox', { mailbox_id: 'mailbox:ready' }],
+  ['chat_plan', { deck: 'deck' }], ['mint-mailbox', { mailbox_id: 'mailbox:ready' }],
   ['screenshot', { project: 'paper' }], ['note', { project: 'paper', line: 1, text: 'Accepted' }],
   ['card', { project: 'paper', line: 1, from_project: 'deck' }], ['delete', { project: 'paper', id: 'note' }],
   ['draw', { project: 'paper', type: 'highlight', startLine: 1 }], ['rebuild_accepted_revision', { project: 'paper', revision: 'abc1234' }],

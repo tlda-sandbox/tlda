@@ -32,15 +32,20 @@ function installMailboxStub(status) {
   })
 }
 
-test('a pending mailbox says what is launching and the bound on waiting', async () => {
+test('a pending mailbox says what is launching and the bound on waiting (both mint-mailbox and legacy spawn-mailbox)', async () => {
   installMailboxStub({
     ok: true, mailbox_id: 'mailbox:1', status: 'pending',
     agent_id: 'fleet:abc', requested_name: 'agent-x', waited_ms: 20_000, remaining_ms: 280_000,
   })
-  const result = await handleFleetTool('spawn-mailbox', { mailbox_id: 'mailbox:1' })
+  const result = await handleFleetTool('mint-mailbox', { mailbox_id: 'mailbox:1' })
   assert.equal(result.isError, undefined)
   assert.match(result.content[0].text, /still launching/)
+  assert.match(result.content[0].text, /Poll mint-mailbox mailbox:1/)
   assert.match(result.content[0].text, /Do not chat it yet/)
+
+  const legacyResult = await handleFleetTool('spawn-mailbox', { mailbox_id: 'mailbox:1' })
+  assert.equal(legacyResult.isError, undefined)
+  assert.match(legacyResult.content[0].text, /Poll mint-mailbox mailbox:1/)
 })
 
 test('a completed mailbox names the addressable agent', async () => {
