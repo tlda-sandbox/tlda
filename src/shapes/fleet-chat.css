@@ -2303,6 +2303,12 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   word-break: break-word;
   padding: 1px 0;
 }
+.fleet-chat-shape .chat-activity-card .activity-reasoning-block .reasoning-header {
+  font-size: var(--fleet-font-secondary);
+  color: var(--text-dim, #666);
+  opacity: var(--ui-tone-active);
+  margin-bottom: 1px;
+}
 .fleet-chat-shape .chat-activity-card .activity-reasoning-block .reasoning-expand {
   display: block;
   width: 100%;

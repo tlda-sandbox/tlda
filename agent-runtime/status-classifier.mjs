@@ -80,7 +80,14 @@ function lastLines(s, n) {
 // is NOT an approval (the injector confirms it, the guard below never
 // auto-confirms an approval).
 const AGY_LIVE_FOOTER_RE = /esc to cancel|Press up to edit queued messages/
-const AGY_LIVE_SPINNER_RE = /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+\S/
+const AGY_SPINNER_GLYPH_CLASS = '[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]'
+const AGY_LIVE_SPINNER_RE = new RegExp(`^${AGY_SPINNER_GLYPH_CLASS}\\s+\\S`)
+const AGY_COMPACTING_SPINNER_RE = new RegExp(`^${AGY_SPINNER_GLYPH_CLASS}\\s+(?:Compacting|Summarizing|Creating checkpoint)\\b`, 'i')
+const AGY_SPINNER_PREFIX_RE = new RegExp(`^${AGY_SPINNER_GLYPH_CLASS}\\s+`)
+// Background task / timer bar below the composer (`● [07:22:41] 1m 30s timer running`
+// or `● [22:56:44] sh run-dryrun.sh running`) and the footer count (`1 task(s)`).
+const AGY_BG_TASK_BAR_RE = /^●\s+\[\d{2}:\d{2}:\d{2}\]\s+(.+?)\s*$/
+const AGY_FOOTER_TASKS_RE = /(?:^|\s·\s)(\d+)\s+task\(s\)(?:\s·|\s|$)/i
 // agy right-justifies its model and effort onto the same terminal line as the
 // shortcuts hint, so one trimmed line carries both (measured 2026-10-30:
 // `? for shortcuts                       Gemini 4 Argon · medium`). The exact
@@ -106,16 +113,42 @@ export function classifyPane(harnessKind, rawPane, prevState = null, now = 0) {
   if (harnessKind === 'agy') {
     const tail = lastLines(pane, 12)
     const approval = AGY_APPROVAL_RE.test(tail)
-    const nonEmptyTail = tail.split('\n').map(l => l.trim()).filter(Boolean)
+    const nonEmptyTail = tail.split('\n').map(l => l.trim()).filter(l => l && !/^─+$/.test(l))
     const footerTail = nonEmptyTail.slice(-4).join('\n')
-    const idleFooter = nonEmptyTail.length > 0 && AGY_IDLE_FOOTER_RE.test(nonEmptyTail.at(-1))
-    const liveSpinner = nonEmptyTail.slice(-10).some(l => AGY_LIVE_SPINNER_RE.test(l))
+    const footerLine = nonEmptyTail.at(-1) || ''
+    const idleFooter = nonEmptyTail.length > 0 && AGY_IDLE_FOOTER_RE.test(footerLine)
+    const composerIdx = nonEmptyTail.findLastIndex(l => l === '>' || l.startsWith('> '))
+    const afterComposer = composerIdx >= 0 ? nonEmptyTail.slice(composerIdx + 1) : nonEmptyTail.slice(-4)
+    const bgBarLine = afterComposer.find(l => AGY_BG_TASK_BAR_RE.test(l)) || null
+    const bgBarText = bgBarLine ? bgBarLine.match(AGY_BG_TASK_BAR_RE)[1].trim() : null
+    const footerTasksMatch = footerLine.match(AGY_FOOTER_TASKS_RE)
+    const footerTasksCount = footerTasksMatch ? Number(footerTasksMatch[1]) : 0
+    const footerTasksLabel = footerTasksCount > 0 ? `${footerTasksCount} task(s)` : null
+    const hasActiveTasks = Boolean(bgBarText || footerTasksLabel)
+    const spinnerScope = composerIdx >= 0
+      ? nonEmptyTail.slice(Math.max(0, composerIdx - 8), composerIdx)
+      : nonEmptyTail.slice(-10)
+    const spinnerLine = [...spinnerScope].reverse().find(l => AGY_LIVE_SPINNER_RE.test(l)) || null
+    const spinnerText = spinnerLine
+      ? spinnerLine.replace(AGY_SPINNER_PREFIX_RE, '').replace(/\s+\d+[hms](?:\s*\d+[ms])*\s*$/, '').trim()
+      : null
+    const compacting = !approval && !idleFooter && Boolean(spinnerLine && AGY_COMPACTING_SPINNER_RE.test(spinnerLine))
+    const liveTurn = !approval && !compacting && !idleFooter && (AGY_LIVE_FOOTER_RE.test(footerTail) || Boolean(spinnerLine))
+    const thinking = liveTurn || (!approval && !compacting && hasActiveTasks)
+    const detail = compacting
+      ? (spinnerText || 'Compacting')
+      : liveTurn
+        ? (spinnerText || bgBarText || footerTasksLabel || null)
+        : thinking
+          ? (bgBarText || footerTasksLabel || null)
+          : null
     return {
-      thinking: !approval && !idleFooter && (AGY_LIVE_FOOTER_RE.test(footerTail) || liveSpinner),
-      compacting: false,
+      thinking,
+      compacting,
       approval,
       approvalFp: approval ? tail.slice(-100) : null,
       state: null,
+      ...(detail ? { detail } : {}),
     }
   }
   if (harnessKind === 'goose') {
@@ -378,7 +411,7 @@ export function paneReadyForInput(harnessKind, pane = '') {
     return lines[0] === '❯'
       && /^(?:\? for shortcuts|(?:⏵⏵ )?(?:bypass permissions on|accept edits on)|plan mode on)$/i.test(lines[1])
   }
-  if (harnessKind === 'agy') return lines[0] === '>' && AGY_IDLE_FOOTER_RE.test(lines[1])
+  if (harnessKind === 'agy') return lines[0] === '>' && AGY_IDLE_FOOTER_RE.test(lines[1]) && !AGY_FOOTER_TASKS_RE.test(lines[1])
   return false
 }
 
@@ -406,7 +439,7 @@ export function paneAllowsCompletedTurn(harnessKind, pane = '') {
   // is the empty `>` with the shortcuts/model footer under it and nothing
   // else. A live turn -- working or awaiting approval -- puts `esc to cancel`
   // in that footer, which classifyPane already rejected above as thinking.
-  if (harnessKind === 'agy') return footer.length === 1 && AGY_IDLE_FOOTER_RE.test(footer[0])
+  if (harnessKind === 'agy') return footer.length === 1 && AGY_IDLE_FOOTER_RE.test(footer[0]) && !AGY_FOOTER_TASKS_RE.test(footer[0])
   if (harnessKind === 'muse') return footer.length === 1
     && /^muse-[\w.-]+\s+·\s+(?:low|medium|high|xhigh|max|ultra)\s+·\s+.+\s+·\s+(?:YOLO|Auto|Ask)$/i.test(footer[0])
   return codexIdleFooter(footer)

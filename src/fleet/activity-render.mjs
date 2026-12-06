@@ -319,15 +319,49 @@ export function scheduleTimeLabel(fireAt) {
   return min > 0 ? `in ${min}m ${sec}s` : `in ${sec}s`
 }
 
-function renderScheduleResult(text, input, ts) {
-  const timeMatch = text.match(/scheduled for ([\d:]+)\s*\(in (\d+)s\)/)
+function renderScheduleResult(text, input, ts, { status = null, result = null } = {}) {
+  const safeText = String(text || '')
+  const reason = input?.reason || ''
+  const label = input?.label || ''
+  const timerCondition = input?.timerCondition && input.timerCondition !== 'never'
+    ? String(input.timerCondition)
+    : ''
+  const reasonParts = []
+  if (label && !reason.startsWith(label)) reasonParts.push(label)
+  if (reason) reasonParts.push(reason)
+  const reasonText = reasonParts.join(': ')
+  const condHtml = timerCondition ? `<span class="schedule-at">(cancel on ${esc(timerCondition)})</span>` : ''
+
+  const cancelled = input?.cancelled === true
+    || status === 'cancelled'
+    || /\bcancell?ed\b/i.test(String(result?.line || ''))
+  if (cancelled) {
+    return `<div class="tool-pretty-result tool-pretty-schedule">
+    <span class="schedule-icon">⏱</span>
+    <span class="schedule-time">cancelled</span>
+    ${reasonText ? `<span class="schedule-reason">— ${esc(reasonText)}</span>` : ''}
+  </div>`
+  }
+  if (input?.fired === true) {
+    return `<div class="tool-pretty-result tool-pretty-schedule">
+    <span class="schedule-icon">⏱</span>
+    <span class="schedule-time">fired</span>
+    ${reasonText ? `<span class="schedule-reason">— ${esc(reasonText)}</span>` : ''}
+  </div>`
+  }
+
+  const timeMatch = safeText.match(/scheduled for ([\d:]+)\s*\(in (\d+)s\)/)
   const fireTime = timeMatch ? timeMatch[1] : ''
-  const delaySec = timeMatch ? parseInt(timeMatch[2], 10) : 0
+  const delaySec = timeMatch
+    ? parseInt(timeMatch[2], 10)
+    : (Number.isFinite(Number(input?.delaySeconds)) && Number(input?.delaySeconds) > 0 ? Number(input.delaySeconds) : 0)
   // Absolute fire epoch = when the tool ran (the event timestamp) + the delay.
   // Anchoring on the event timestamp keeps it correct and date-aware across
   // re-renders; the clock-time string alone can't tell today from tomorrow.
-  let fireAt = 0
-  if (delaySec > 0) {
+  let fireAt = Number.isFinite(Number(input?.fireAt)) && Number(input.fireAt) > 0
+    ? Math.round(Number(input.fireAt))
+    : 0
+  if (!fireAt && delaySec > 0) {
     // timestamps come through as epoch ms (number/numeric-string) or ISO.
     let base = Date.now()
     if (ts != null) {
@@ -336,15 +370,16 @@ function renderScheduleResult(text, input, ts) {
         : Date.parse(ts)
       if (Number.isFinite(n)) base = n
     }
-    fireAt = base + delaySec * 1000
+    fireAt = base + Math.round(delaySec * 1000)
   }
-  const timeLabel = fireAt ? scheduleTimeLabel(fireAt) : 'scheduled'
-  const reason = input?.reason || ''
+  const cron = !fireAt && typeof input?.cron === 'string' && input.cron.trim() ? input.cron.trim() : ''
+  const timeLabel = fireAt ? scheduleTimeLabel(fireAt) : (cron ? `cron ${cron}` : 'scheduled')
   return `<div class="tool-pretty-result tool-pretty-schedule"${fireAt ? ` data-fire-at="${fireAt}"` : ''}>
     <span class="schedule-icon">⏱</span>
     <span class="schedule-time">${esc(timeLabel)}</span>
     ${fireTime ? `<span class="schedule-at">@ ${esc(fireTime)}</span>` : ''}
-    ${reason ? `<span class="schedule-reason">— ${esc(reason)}</span>` : ''}
+    ${condHtml}
+    ${reasonText ? `<span class="schedule-reason">— ${esc(reasonText)}</span>` : ''}
   </div>`
 }
 
@@ -1365,12 +1400,20 @@ export function dedupTools(toolItems) {
     // it into the row for that call rather than drawing the call twice.
     const sameCall = t._toolCallId ? result.find(r => r._toolCallId === t._toolCallId) : null
     if (sameCall) {
+      const isTerminal = t._toolStatus === 'completed' || t._toolStatus === 'error' || t._toolStatus === 'cancelled'
       if (failedThread && toolFailed(t)) {
         sameCall._toolStatus = 'error'
+        if (t._toolDuration != null) sameCall._toolDuration = t._toolDuration
+      } else if ((t._toolStatus === 'error' || t._toolStatus === 'cancelled') && !failedThread) {
+        sameCall._toolStatus = t._toolStatus
         if (t._toolDuration != null) sameCall._toolDuration = t._toolDuration
       } else if (t._toolStatus === 'completed' && sameCall._toolStatus !== 'completed' && !failedThread) {
         sameCall._toolStatus = 'completed'
         if (t._toolDuration != null) sameCall._toolDuration = t._toolDuration
+      }
+      if (isTerminal && sameCall._waitKey) {
+        if (t._toolArg) sameCall._toolArg = t._toolArg
+        if (t._toolInput && !t._toolInput._semanticOutputHandle) sameCall._toolInput = t._toolInput
       }
       mergePrettyResultOntoHost(sameCall, t)
       const keepRecordedError = failedThread && sameCall._toolResult?.error && !t._toolResult?.error
@@ -1466,13 +1509,22 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
   let drawnTexts = 0
   let latestProseLine = ''
   let drewReasoning = false
+  let latestThoughtLabel = ''
   let liveActivityAt = 0
   const detailHtml = segments.map((seg, segIndex) => {
     if (seg.type === 'reasoning') {
       const fullText = seg.items.map(reasoningTextOf).filter(Boolean).join('\n').trim()
       if (!fullText || isFullyMarked(fullText)) return ''
       drewReasoning = true
-      for (const item of seg.items) liveActivityAt = Math.max(liveActivityAt, item._liveActivityReceivedAt || 0)
+      let totalThinkingMs = 0
+      for (const item of seg.items) {
+        liveActivityAt = Math.max(liveActivityAt, item._liveActivityReceivedAt || 0)
+        const d = Number(item._thinkingDurationMs ?? item.thinkingDurationMs ?? item._toolDuration)
+        if (Number.isFinite(d) && d > 0) totalThinkingMs += d
+      }
+      const thoughtDur = totalThinkingMs > 0 ? formatActivityDuration(totalThinkingMs) : ''
+      const thoughtHeader = thoughtDur ? `<div class="reasoning-header">Thought for ${esc(thoughtDur)}</div>` : ''
+      if (thoughtDur) latestThoughtLabel = `Thought for ${thoughtDur}`
       drawnTexts++
       const allLines = fullText.split('\n')
       const body = ctx.renderMarkdown ? ctx.renderMarkdown(esc(fullText)) : esc(fullText)
@@ -1481,7 +1533,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       // a line the default of 3 lines / 240 characters always meant.
       const reasoningLines = ctx?.foldHeights?.reasoning ?? 3
       if (!foldsPastText(fullText, { lines: reasoningLines, chars: reasoningLines * 80 })) {
-        return `<div class="activity-reasoning-block"><div class="reasoning-body">${body}</div></div>`
+        return `<div class="activity-reasoning-block">${thoughtHeader}<div class="reasoning-body">${body}</div></div>`
       }
       const previewText = allLines.length > reasoningLines ? allLines.slice(0, reasoningLines).join('\n') : `${fullText.slice(0, reasoningLines * 80)}…`
       const previewBody = ctx.renderMarkdown ? ctx.renderMarkdown(esc(previewText)) : esc(previewText)
@@ -1489,6 +1541,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       const foldId = first._dbId ?? first._tempId ?? (first.timestamp && `${first.from}:${first.timestamp}`)
       return `<div class="activity-reasoning-block activity-reasoning-folded fold-collapsible" data-fold-id="${esc(String(foldId ?? ''))}" style="--fold-lines:${reasoningLines}">`
         + foldCollapseShell('reasoning')
+        + thoughtHeader
         + `<div class="reasoning-body reasoning-short">${previewBody}</div>`
         + `<div class="reasoning-body reasoning-full" style="display:none">${body}</div>`
         + `<button type="button" class="pretty-msg-expand reasoning-expand" onclick="var p=this.parentElement;p.classList.remove('activity-reasoning-folded');p.querySelector('.reasoning-short').style.display='none';p.querySelector('.reasoning-full').style.display='';this.style.display='none'">▸ show all (${allLines.length} lines)</button>`
@@ -1546,7 +1599,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       // says what you are waiting on when the card is scrolled out of the
       // mounted window. Skip, 2026-08-25: "can we have a hover to the actual
       // cmd? like the bash card?"
-      if (t._waitKey && t._toolStatus !== 'completed' && !t._prettyResult) {
+      if (t._waitKey && t._toolStatus !== 'completed' && t._toolStatus !== 'error' && t._toolStatus !== 'cancelled' && !t._prettyResult) {
         const since = Date.parse(t._waitFirstTs || '') || Date.now()
         const subject = t._toolInput?.waitingOn || ''
         const parentId = t._toolInput?._semanticWaitingOnId || ''
@@ -1636,12 +1689,17 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       // re-reads the messages out of the database and nothing is truncated in
       // transit.
       const semanticKind = semanticOperationKind(t._toolName)
+      const isScheduleWakeup = normalizedToolName(t._toolName) === 'schedulewakeup'
       const prettyHtml = semanticKind
         ? renderSemanticOperationResult(t._toolName, '', ctx, t._toolInput, t.timestamp, t._toolArg, t.from)
-        : (t._prettyResult && !isPropose && !regionTransferInput)
-          ? renderPrettyResult(t._toolName, t._prettyResult, ctx, t._toolInput, t.timestamp, t._toolArg, t._inlineAttachments, failed)
-          : ''
-      const resultHtml = renderResultDigest(t._toolResult, ctx, failed, prettyHtml && isDelegationHelpCall(t._toolName, t._toolInput) ? t._prettyResult : '')
+        : (isScheduleWakeup && !failed && (t._prettyResult || t._toolInput))
+          ? renderScheduleResult(t._prettyResult || '', t._toolInput, t.timestamp, { status: t._toolStatus, result: t._toolResult })
+          : (t._prettyResult && !isPropose && !regionTransferInput)
+            ? renderPrettyResult(t._toolName, t._prettyResult, ctx, t._toolInput, t.timestamp, t._toolArg, t._inlineAttachments, failed)
+            : ''
+      const resultHtml = (prettyHtml && isScheduleWakeup && !failed)
+        ? ''
+        : renderResultDigest(t._toolResult, ctx, failed, prettyHtml && isDelegationHelpCall(t._toolName, t._toolInput) ? t._prettyResult : '')
       const foldId = t._toolCallId || t._dbId || t._tempId || (t.timestamp && `${t.from}:${t.timestamp}`)
       return `<div class="tool-line${hasDiff}${failed ? ' tool-failed' : ''}${isArgShortened ? ' tool-line-expandable fold-collapsible' : ''}"${cmdAttr}${t._toolCallId ? ` data-tool-id="${esc(String(t._toolCallId))}"` : ''} data-fold-id="${esc(String(foldId ?? ''))}" data-line="${num}" data-tool-name="${esc(t._toolName || '')}" data-tool-arg="${esc(t._toolArg || '')}"${expandLineAttrs}>`
         + (isArgShortened ? foldCollapseShell('tool-line') : '')
@@ -1690,7 +1748,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
     .filter(([, value]) => value != null && value !== '')
     .map(([name, value]) => ` ${name}="${esc(String(value))}"`)
     .join('')
-  const foldSummary = latestProseLine || (proseFoldId && foldReasoningOnly && drewReasoning ? 'Thinking' : '')
+  const foldSummary = latestProseLine || (proseFoldId && foldReasoningOnly && drewReasoning ? (latestThoughtLabel || 'Thinking') : '')
   const foldAttrs = foldSummary ? ` data-fold-id="${esc(proseFoldId)}" data-live-activity-at="${liveActivityAt}"` : ''
   const foldClass = foldSummary ? ' activity-prose-fold fold-collapsible collapsed' : ''
   const header = foldSummary ? `<button type="button" class="activity-header" aria-expanded="false">

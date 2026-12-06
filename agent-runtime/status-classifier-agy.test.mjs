@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { classifyPane, paneAllowsCompletedTurn } from './status-classifier.mjs'
+import { classifyPane, paneAllowsCompletedTurn, paneReadyForInput } from './status-classifier.mjs'
+import { createAgentStatus } from '../daemon/agent-status.mjs'
+import { createEvidenceAdmission } from '../daemon/agent-evidence.mjs'
 
 test('agy pane with queued message footer and running background-task bar still classifies as thinking', () => {
   // Captured 2026-12-03 from live working agy panes: when a message is queued
@@ -68,4 +70,113 @@ test('agy approval dialog stays approval=true and thinking=false', () => {
   const res = classifyPane('agy', approvalPane)
   assert.equal(res.approval, true)
   assert.equal(res.thinking, false)
+})
+
+test('agy pane waiting on a timer or background task classifies as thinking with live detail, not idle', () => {
+  const timerPane = [
+    'I have scheduled a 90s timer and will check back.',
+    '────────────────────────────────────────────────────────────',
+    '>',
+    '────────────────────────────────────────────────────────────',
+    '  ● [07:22:41] 1m 30s timer running',
+    '────────────────────────────────────────────────────────────',
+    '? for shortcuts    auto · Gemini 4 Neon · high · 1 task(s) · /tasks',
+  ].join('\n')
+
+  const res = classifyPane('agy', timerPane)
+  assert.equal(res.thinking, true)
+  assert.equal(res.compacting, false)
+  assert.equal(res.detail, '1m 30s timer running')
+  assert.equal(paneAllowsCompletedTurn('agy', timerPane), false)
+  assert.equal(paneReadyForInput('agy', timerPane), false)
+
+  const footerCountOnly = [
+    '────────────────────────────────────────────────────────────',
+    '>',
+    '────────────────────────────────────────────────────────────',
+    '? for shortcuts    auto · Gemini 4 Neon · high · 2 task(s) · /tasks',
+  ].join('\n')
+  const countRes = classifyPane('agy', footerCountOnly)
+  assert.equal(countRes.thinking, true)
+  assert.equal(countRes.detail, '2 task(s)')
+  assert.equal(paneAllowsCompletedTurn('agy', footerCountOnly), false)
+  assert.equal(paneReadyForInput('agy', footerCountOnly), false)
+})
+
+test('agy live spinner extracts status detail and detects compacting spinner', () => {
+  const runningCmd = [
+    '⣽  Running command... 12s',
+    '────────────────────────────────────────────────────────────',
+    '>',
+    '────────────────────────────────────────────────────────────',
+    'esc to cancel    auto · Gemini 4 Neon · high',
+  ].join('\n')
+  const runRes = classifyPane('agy', runningCmd)
+  assert.equal(runRes.thinking, true)
+  assert.equal(runRes.compacting, false)
+  assert.equal(runRes.detail, 'Running command...')
+
+  const compactingPane = [
+    '⠋  Compacting conversation... 4s',
+    '────────────────────────────────────────────────────────────',
+    '>',
+    '────────────────────────────────────────────────────────────',
+    'esc to cancel    auto · Gemini 4 Neon · high',
+  ].join('\n')
+  const cmpRes = classifyPane('agy', compactingPane)
+  assert.equal(cmpRes.compacting, true)
+  assert.equal(cmpRes.thinking, false)
+  assert.equal(cmpRes.detail, 'Compacting conversation...')
+})
+
+test('agent-status carries agy spinner and timer detail across live scans without collapsing to idle', async () => {
+  let time = Date.parse('2026-12-06T12:22:41Z')
+  let pane = [
+    '⣽  Running command... 3s',
+    '────────────────────────────────────────────────────────────',
+    '>',
+    '────────────────────────────────────────────────────────────',
+    'esc to cancel    auto · Gemini 4 Neon · high',
+  ].join('\n')
+  const sent = []
+  const agents = [{ id: 'fleet:agy-live', tmux_session: 'fleet-agy-live', session_id: 'conv-1', metadata: { kind: 'agy' } }]
+  let admit
+  const status = createAgentStatus({
+    getAgents: () => agents,
+    getAgent: id => agents.find(a => a.id === id),
+    getAdmit: () => admit,
+    harnessForAgent: () => ({ kind: 'agy' }),
+    isConnected: () => true,
+    statusScanMs: 3000,
+    now: () => time,
+    sendMsg: msg => sent.push(msg),
+    capturePane: async () => ({ stdout: pane }),
+  })
+  admit = createEvidenceAdmission({ activity: status, now: () => time })
+  status.armAgent('fleet:agy-live')
+
+  await status.scanStatus()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].activity, 'thinking')
+  assert.equal(sent[0].tool, 'Running command...')
+
+  // Transition to waiting on a 1m 30s timer — updates tool detail while staying thinking.
+  time += 3000
+  pane = [
+    '────────────────────────────────────────────────────────────',
+    '>',
+    '────────────────────────────────────────────────────────────',
+    '  ● [07:22:41] 1m 30s timer running',
+    '────────────────────────────────────────────────────────────',
+    '? for shortcuts    auto · Gemini 4 Neon · high · 1 task(s) · /tasks',
+  ].join('\n')
+  await status.scanStatus()
+  assert.equal(sent.length, 2)
+  assert.equal(sent[1].activity, 'thinking')
+  assert.equal(sent[1].tool, '1m 30s timer running')
+
+  // Steady state stays silent (no spam on unchanged timer bar).
+  time += 3000
+  await status.scanStatus()
+  assert.equal(sent.length, 2)
 })

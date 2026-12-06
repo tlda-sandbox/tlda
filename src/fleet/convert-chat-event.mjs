@@ -120,6 +120,9 @@ export function convertChatEvent(e) {
     // in activity-render.mjs, which carry the id of the call they are waiting on.
     msg._toolCallId = e.metadata?.correlationId || null
     msg._toolDuration = e.metadata?.duration ?? null
+    msg._thinkingDurationMs = Number.isFinite(e.metadata?.thinkingDurationMs) && e.metadata.thinkingDurationMs > 0
+      ? e.metadata.thinkingDurationMs
+      : null
     msg.agent = msg.from
     if (msg._isText) msg.text = e.metadata?.arg || e.text
   }

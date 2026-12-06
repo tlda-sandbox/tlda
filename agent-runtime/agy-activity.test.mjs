@@ -15,7 +15,7 @@ import { parseActorTrailers } from '../shared/revision-actor-trailers.mjs'
 import { createPermissionLedger } from '../agent-launch/permission-ledger.mjs'
 import { projectJsonlAgentsFromProcessBindings } from '../daemon/jsonl-local-bindings.mjs'
 import { createAgySupervisor } from '../daemon/agy-supervisor.mjs'
-import { agyActivityTick, agyConversationIdForAgent, agyConversationIdForCwd, agyIdleEvidence, agyStepEvents, agyStepIsSettled, agyStepSearchEntry, protoFields } from './agy-activity.mjs'
+import { AGY_STEP_CHECKPOINT, agyActivityTick, agyConversationIdForAgent, agyConversationIdForCwd, agyIdleEvidence, agyPendingBackgroundWork, agyStepEvents, agyStepIsSettled, agyStepSearchEntry, protoFields } from './agy-activity.mjs'
 
 // Real step payloads captured from live agy sessions (hex): an assistant
 // reply ("RESUMED42") and an MCP tool call (tlda login). The walker is
@@ -1566,8 +1566,18 @@ test('an in-flight background tool step does not block subsequent settled steps 
 
   await agyActivityTick([agent], deps)
   assert.equal(lastSeen.get(agent.id), 2, 'cursor advances past the in-flight background tool to later settled work')
-  assert.equal(emitted.length, 1)
-  assert.equal(emitted[0].tool, 'Read')
+  assert.equal(emitted.length, 2, 'in-flight RUNNING tool emits a waiting event alongside settled work')
+  assert.equal(emitted[0].tool, 'Bash')
+  assert.equal(emitted[0].status, 'started')
+  assert.equal(emitted[0].correlationId, 'agy-step-1')
+  assert.equal(emitted[0].input._semanticOutputHandle, 'agy-step:agy-step-1')
+  assert.match(emitted[0].input.waitingOn, /Bash:.*sleep 600/)
+  assert.equal(emitted[1].tool, 'Read')
+  assert.equal(emitted[1].status, 'completed')
+
+  // Repeated tick while still RUNNING emits zero duplicate waiting events.
+  await agyActivityTick([agent], deps)
+  assert.equal(emitted.length, 2, 'no duplicate in-flight event on subsequent ticks')
 
   // When the background tool later settles (status 3), the next tick picks it up without regressing lastSeen.
   const db3 = new Database(dbPath)
@@ -1575,6 +1585,163 @@ test('an in-flight background tool step does not block subsequent settled steps 
   db3.close()
   await agyActivityTick([agent], deps)
   assert.equal(lastSeen.get(agent.id), 2, 'lastSeen does not regress when an earlier pending tool settles')
-  assert.equal(emitted.length, 2)
-  assert.equal(emitted[1].tool, 'Bash')
+  assert.equal(emitted.length, 3)
+  assert.equal(emitted[2].tool, 'Bash')
+  assert.equal(emitted[2].status, 'completed')
+  assert.equal(emitted[2].correlationId, 'agy-step-1')
+  assert.equal(emitted[2].input._semanticOutputHandle, undefined)
+})
+
+test('schedule tool maps to ScheduleWakeup with fireAt/cron/prompt/TimerCondition, timer expiry notice emits, and agyPendingBackgroundWork tracks active timers', async t => {
+  const stepSec = 1796560000
+  const oneShot = toolStepWithOutcome(
+    'schedule',
+    { DurationSeconds: 360, Prompt: 'Check QTM jobs 121973 and inbox().', TimerCondition: 'any' },
+    { idx: 10, status: 2, callId: 'call_sched_1', seconds: stepSec, nanos: 0 },
+  )
+  const [oneShotEvt] = agyStepEvents(oneShot, () => false)
+  assert.equal(oneShotEvt.tool, 'ScheduleWakeup')
+  assert.equal(oneShotEvt.status, 'started')
+  assert.equal(oneShotEvt.input.delaySeconds, 360)
+  assert.equal(oneShotEvt.input.fireAt, stepSec * 1000 + 360_000)
+  assert.equal(oneShotEvt.input.reason, 'Check QTM jobs 121973 and inbox().')
+  assert.equal(oneShotEvt.input.timerCondition, 'any')
+  assert.match(oneShotEvt.arg, /6m \(cancel on any\) — Check QTM jobs 121973/)
+  assert.equal(oneShotEvt.input._semanticOutputHandle, undefined, 'ScheduleWakeup uses its own countdown card, not waiting-line')
+
+  const cronStep = toolStepWithOutcome(
+    'schedule',
+    { CronExpression: '*/5 * * * *', Prompt: 'Poll cluster queue' },
+    { idx: 11, status: 2, callId: 'call_sched_2', seconds: stepSec, nanos: 0 },
+  )
+  const [cronEvt] = agyStepEvents(cronStep, () => false)
+  assert.equal(cronEvt.tool, 'ScheduleWakeup')
+  assert.equal(cronEvt.input.cron, '*/5 * * * *')
+  assert.equal(cronEvt.input.fireAt, undefined)
+  assert.equal(cronEvt.arg, 'cron */5 * * * * — Poll cluster queue')
+
+  // Timer expiration notice (step_type 101) is emitted instead of silently dropped.
+  const timerNotice = {
+    idx: 12,
+    step_type: 101,
+    status: 3,
+    step_payload: Buffer.concat([
+      intField(1, 101),
+      intField(4, 3),
+      stamp(stepSec + 361, 0),
+      lenField(114, Buffer.concat([
+        lenField(2, Buffer.concat([
+          lenField(1, '6m timer: Timer has expired'),
+          lenField(10, lenField(1, '> Check QTM jobs 121973 and inbox().\n\n**Status**: Fired')),
+        ])),
+        lenField(3, 'task_notification'),
+        lenField(4, Buffer.concat([
+          lenField(3, '4998d834-6227-4671-a613-f9a687e74acc/task-10'),
+          lenField(4, 'Check QTM jobs 121973 and inbox().'),
+        ])),
+      ])),
+    ]),
+  }
+  const [firedEvt] = agyStepEvents(timerNotice, () => false)
+  assert.equal(firedEvt.tool, 'ScheduleWakeup')
+  assert.equal(firedEvt.status, 'completed')
+  assert.equal(firedEvt.input.fired, true)
+  assert.equal(firedEvt.input.label, '6m timer')
+  assert.match(firedEvt.arg, /Timer fired: 6m timer — Check QTM jobs 121973/)
+
+  // Full live tick + agyPendingBackgroundWork lifecycle.
+  const home = mkdtempSync(path.join(tmpdir(), 'agy-sched-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const convId = '4998d834-6227-4671-a613-f9a687e74acc'
+  const convDir = path.join(home, '.gemini/antigravity-cli/conversations')
+  mkdirSync(convDir, { recursive: true })
+  const dbPath = path.join(convDir, `${convId}.db`)
+  const db = new Database(dbPath)
+  db.exec('CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer, status integer, step_payload blob)')
+  db.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(0, 14, 3, Buffer.concat([intField(1, 14), lenField(19, lenField(2, 'hi'))]))
+  db.close()
+
+  const agent = { id: 'fleet:sched', tmux_session: 'fleet-sched', session_id: convId, cwd: '/example/work', metadata: { kind: 'agy' } }
+  const lastSeen = new Map()
+  const emitted = []
+  const deps = { home, lastSeen, isNoise: () => false, log: {}, bufferActivity: (_id, evts) => emitted.push(...evts) }
+  await agyActivityTick([agent], deps)
+
+  const db2 = new Database(dbPath)
+  db2.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(1, oneShot.step_type, oneShot.status, oneShot.step_payload)
+  db2.close()
+
+  await agyActivityTick([agent], deps)
+  assert.equal(emitted.length, 1)
+  assert.equal(emitted[0].tool, 'ScheduleWakeup')
+  assert.equal(emitted[0].status, 'started')
+
+  // Background work sees active wakeup before fireAt and clears once past fireAt.
+  const workBefore = agyPendingBackgroundWork(agent, { home, nowMs: stepSec * 1000 + 60_000 })
+  assert.equal(workBefore.wakeupDueAtMs, stepSec * 1000 + 360_000)
+  assert.deepEqual(workBefore.openTasks, [])
+  const workPast = agyPendingBackgroundWork(agent, { home, nowMs: stepSec * 1000 + 400_000 })
+  assert.equal(workPast.wakeupDueAtMs, null)
+
+  // When timer finishes (status=3) alongside step 101 expiry notice, no duplicate ScheduleWakeup card is emitted.
+  const db3 = new Database(dbPath)
+  db3.prepare('UPDATE steps SET status = 3 WHERE idx = 1').run()
+  db3.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(2, timerNotice.step_type, timerNotice.status, timerNotice.step_payload)
+  db3.close()
+  await agyActivityTick([agent], deps)
+  assert.equal(emitted.length, 2, 'settled in-flight schedule suppresses redundant completed emit beside expiry notice')
+  assert.equal(emitted[1].tool, 'ScheduleWakeup')
+  assert.equal(emitted[1].input.fired, true)
+
+  const workAfter = agyPendingBackgroundWork(agent, { home, nowMs: stepSec * 1000 + 60_000 })
+  assert.equal(workAfter.wakeupDueAtMs, null)
+  assert.deepEqual(workAfter.openTasks, [])
+})
+
+test('assistant step field 20.11 attaches thinkingDurationMs to _reasoning, and step_type 23 emits Compact', () => {
+  const durationField = lenField(11, Buffer.concat([intField(1, 6), intField(2, 300_000_000)]))
+  const payload = Buffer.concat([
+    intField(1, 15),
+    stamp(1796560100, 0),
+    lenField(20, Buffer.concat([
+      lenField(1, 'Done checking.'),
+      lenField(3, 'Let me check field 20.11.'),
+      durationField,
+    ])),
+  ])
+  const events = agyStepEvents({ idx: 20, step_type: 15, status: 3, step_payload: payload }, () => false)
+  assert.equal(events.length, 2)
+  assert.equal(events[0].tool, '_reasoning')
+  assert.equal(events[0].thinkingDurationMs, 6300)
+  assert.equal(events[0].duration, 6300)
+  assert.equal(events[1].tool, '_text')
+
+  // Compaction checkpoint step_type 23
+  const checkpointPayload = Buffer.concat([
+    intField(1, AGY_STEP_CHECKPOINT),
+    intField(4, 3),
+    stamp(1796560200, 0),
+    lenField(30, Buffer.concat([intField(1, 11), intField(11, 5867), intField(12, 6591)])),
+  ])
+  const [cpEvt] = agyStepEvents({ idx: 6591, step_type: AGY_STEP_CHECKPOINT, status: 3, step_payload: checkpointPayload }, () => false)
+  assert.equal(cpEvt.tool, 'Compact')
+  assert.equal(cpEvt.arg, 'compacted context (steps 5867–6591)')
+  assert.equal(cpEvt.status, 'completed')
+})
+
+test('agy-native tools extract non-blank arg when toolSummary/toolAction are absent', () => {
+  const cases = [
+    ['manage_task', { Action: 'status', TaskId: 'd8f0d7e2-d569-4844-a2bc-bd26b226be4a/task-213' }, 'status task-213'],
+    ['manage_task', { Action: 'list' }, 'list'],
+    ['update_steps', { steps: [{ status: 'done', title: 'Inspect' }, { status: 'in_progress', title: 'Run tests' }, { status: 'pending', title: 'Commit' }] }, '1/3 — Run tests'],
+    ['invoke_subagent', { Role: 'Codebase Researcher', TypeName: 'research', Prompt: 'Inspect code' }, 'Codebase Researcher (research)'],
+    ['invoke_subagent', { Prompt: 'Check the math proof in section 3\nMore details' }, 'Check the math proof in section 3'],
+    ['send_message', { Recipient: '1783e0da-cb9b-4627-94d4-cc04d69ca8c5', Message: 'Done' }, '1783e0da-cb9b-4627-94d4-cc04d69ca8c5'],
+    ['list_dir', { Path: '/example/work/src' }, '/example/work/src'],
+    ['list_dir', { DirectoryPath: '/example/work/daemon' }, '/example/work/daemon'],
+  ]
+  for (const [name, args, expectedArg] of cases) {
+    const [evt] = agyStepEvents(nativeCall(name, args), () => false)
+    assert.equal(evt.arg, expectedArg, `${name} arg`)
+  }
 })

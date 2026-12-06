@@ -50,7 +50,7 @@ export function boundActivityPayload(value, options = {}, depth = 0) {
   return out
 }
 
-export function boundActivityMetadata({ tool, arg, input, usage, prettyResult, result, resultTaskId, origTool, status, duration, correlationId, project, sourceFile, preambleRef, activityLatency, inline_attachments }) {
+export function boundActivityMetadata({ tool, arg, input, usage, prettyResult, result, resultTaskId, origTool, status, duration, thinkingDurationMs, correlationId, project, sourceFile, preambleRef, activityLatency, inline_attachments }) {
   return {
     tool: tool || '',
     arg: boundActivityPayload(arg || ''),
@@ -63,6 +63,7 @@ export function boundActivityMetadata({ tool, arg, input, usage, prettyResult, r
     ...(origTool ? { origTool } : {}),
     ...(status ? { status } : {}),
     ...(duration ? { duration: boundActivityPayload(duration) } : {}),
+    ...(Number.isFinite(thinkingDurationMs) && thinkingDurationMs > 0 ? { thinkingDurationMs } : {}),
     ...(correlationId ? { correlationId } : {}),
     ...(project ? { project } : {}),
     ...(sourceFile ? { sourceFile } : {}),

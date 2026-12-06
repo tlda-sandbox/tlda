@@ -21,6 +21,9 @@ import {
   renderActivityGroup,
   renderEditDiff,
 } from '../src/fleet/activity-render.mjs'
+import { activityEventMessage } from '../agent-runtime/activity-send.mjs'
+import { buildDaemonActivityRecord } from '../server/lib/daemon-activity-ingest.mjs'
+import { convertChatEvent } from '../src/fleet/convert-chat-event.mjs'
 // The chat renderer itself (src/fleet/utils.mjs) cannot be imported here: it
 // imports katex's stylesheet, and Node has no loader for .css. So the assertion
 // is on ROUTING, which is what the requirement actually is — the card must hand
@@ -162,4 +165,135 @@ test('the reader-text predicates are one decision, and they are narrow', () => {
     assert.equal(isReaderMarkdownPath(path), false, String(path))
     assert.equal(isReaderTexPath(path), false, String(path))
   }
+})
+
+test('ScheduleWakeup countdown, cron, and fired/cancelled cards render through the full daemon->server->browser wire', () => {
+  const groupCtx = {
+    ...makeCtx(),
+    agentLabel: () => 'agy-neon',
+    getNickClass: () => '',
+    getAgents: () => [],
+  }
+  const fireAt = Date.now() + 90_000
+  const wireToCard = evt => {
+    const msg = activityEventMessage('fleet:agy', evt)
+    const record = buildDaemonActivityRecord(msg)
+    return convertChatEvent(record)
+  }
+
+  const scheduled = wireToCard({
+    tool: 'ScheduleWakeup',
+    arg: '1m 30s (cancel on any) — Check inbox',
+    ts: new Date(fireAt - 90_000).toISOString(),
+    id: 'call_s1',
+    correlationId: 'call_s1',
+    status: 'started',
+    input: { delaySeconds: 90, fireAt, reason: 'Check inbox', timerCondition: 'any' },
+  })
+  const schedHtml = renderActivityGroup([scheduled], groupCtx)
+  assert.match(schedHtml, /class="tool-pretty-result tool-pretty-schedule" data-fire-at="/)
+  assert.match(schedHtml, /cancel on any/)
+  assert.match(schedHtml, /Check inbox/)
+
+  const cron = wireToCard({
+    tool: 'ScheduleWakeup',
+    arg: 'cron */5 * * * * — Poll queue',
+    ts: new Date().toISOString(),
+    id: 'call_s2',
+    correlationId: 'call_s2',
+    status: 'started',
+    input: { cron: '*/5 * * * *', reason: 'Poll queue' },
+  })
+  const cronHtml = renderActivityGroup([cron], groupCtx)
+  assert.match(cronHtml, /cron \*\/5 \* \* \* \*/)
+  assert.doesNotMatch(cronHtml, /data-fire-at=/)
+
+  const fired = wireToCard({
+    tool: 'ScheduleWakeup',
+    arg: 'Timer fired: 6m timer — Check inbox',
+    ts: new Date().toISOString(),
+    id: 'conv/task-10',
+    correlationId: 'conv/task-10',
+    status: 'completed',
+    input: { fired: true, label: '6m timer', reason: 'Check inbox' },
+  })
+  const firedHtml = renderActivityGroup([fired], groupCtx)
+  assert.match(firedHtml, /<span class="schedule-time">fired<\/span>/)
+  assert.doesNotMatch(firedHtml, /data-fire-at=/)
+})
+
+test('reasoning thinkingDurationMs survives wire ingest and renders Thought for X.Xs on folded and unfolded blocks', () => {
+  const groupCtx = {
+    ...makeCtx(),
+    agentLabel: () => 'agy-neon',
+    getNickClass: () => '',
+    getAgents: () => [],
+  }
+  const shortMsg = activityEventMessage('fleet:agy', {
+    tool: '_reasoning',
+    arg: 'Short thought.',
+    ts: '2026-12-06T12:00:00.000Z',
+    thinkingDurationMs: 6000,
+    duration: 6000,
+  })
+  const shortItem = convertChatEvent(buildDaemonActivityRecord(shortMsg))
+  assert.equal(shortItem._thinkingDurationMs, 6000)
+  const shortHtml = renderActivityGroup([shortItem], groupCtx, { proseFoldId: 'r0', foldReasoningOnly: true })
+  assert.match(shortHtml, /<div class="reasoning-header">Thought for 6\.0s<\/div>/)
+  assert.match(shortHtml, /class="activity-latest-prose">Thought for 6\.0s<\/span>/)
+
+  const longLines = Array.from({ length: 10 }, (_, i) => `Reasoning line ${i + 1} with enough detail to fold cleanly.`).join('\n')
+  const msg = activityEventMessage('fleet:agy', {
+    tool: '_reasoning',
+    arg: longLines,
+    ts: '2026-12-06T12:00:00.000Z',
+    thinkingDurationMs: 6300,
+    duration: 6300,
+  })
+  const record = buildDaemonActivityRecord(msg)
+  const item = convertChatEvent(record)
+  assert.equal(item._thinkingDurationMs, 6300)
+
+  const foldedHtml = renderActivityGroup([item], groupCtx, { proseFoldId: 'r1', foldReasoningOnly: true })
+  assert.match(foldedHtml, /<div class="reasoning-header">Thought for 6\.3s<\/div>/)
+  assert.match(foldedHtml, /class="activity-reasoning-block activity-reasoning-folded fold-collapsible"/)
+  assert.match(foldedHtml, /class="activity-latest-prose">Thought for 6\.3s<\/span>/)
+})
+
+test('in-flight agy tool waiting card collapses cleanly into one settled card without duplicates', () => {
+  const groupCtx = {
+    ...makeCtx(),
+    agentLabel: () => 'agy-neon',
+    getNickClass: () => '',
+    getAgents: () => [],
+  }
+  const started = convertChatEvent(buildDaemonActivityRecord(activityEventMessage('fleet:agy', {
+    tool: 'Bash',
+    arg: 'npm test',
+    ts: '2026-12-06T12:00:00.000Z',
+    id: 'call_42',
+    correlationId: 'call_42',
+    status: 'started',
+    input: { command: 'npm test', waitingOn: 'Bash: npm test', _semanticOutputHandle: 'agy-step:call_42' },
+  })))
+  const waitingHtml = renderActivityGroup([started], groupCtx)
+  assert.match(waitingHtml, /class="tool-line tool-waiting-line"/)
+  assert.match(waitingHtml, /data-waiting-since="/)
+  assert.match(waitingHtml, /Bash: npm test/)
+
+  const settled = convertChatEvent(buildDaemonActivityRecord(activityEventMessage('fleet:agy', {
+    tool: 'Bash',
+    arg: 'npm test',
+    ts: '2026-12-06T12:00:12.000Z',
+    id: 'call_42',
+    correlationId: 'call_42',
+    status: 'completed',
+    input: { command: 'npm test' },
+    result: { line: 'Command exited with code 0' },
+  })))
+  const mergedHtml = renderActivityGroup([started, settled], groupCtx)
+  assert.doesNotMatch(mergedHtml, /tool-waiting-line/)
+  assert.equal((mergedHtml.match(/class="tool-line\b/g) || []).length, 1, 'exactly one settled tool card')
+  assert.doesNotMatch(mergedHtml, /waitingOn/)
+  assert.match(mergedHtml, /Command exited with code 0/)
 })

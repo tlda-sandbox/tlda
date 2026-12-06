@@ -32,6 +32,7 @@ export function activityEventMessage(agentId, evt) {
     ...(evt.origTool ? { origTool: evt.origTool } : {}),
     ...(evt.status ? { status: evt.status } : {}),
     ...(evt.duration ? { duration: evt.duration } : {}),
+    ...(Number.isFinite(evt.thinkingDurationMs) && evt.thinkingDurationMs > 0 ? { thinkingDurationMs: evt.thinkingDurationMs } : {}),
     ...(evt.correlationId || evt.id ? { correlationId: evt.correlationId || evt.id } : {}),
     ...(evt.project ? { project: evt.project } : {}),
     ...(evt.sourceFile ? { sourceFile: evt.sourceFile } : {}),

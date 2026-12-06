@@ -1,4 +1,5 @@
-import { agyActivityTick, agyIdleEvidence } from '../agent-runtime/agy-activity.mjs'
+import { agyActivityTick, agyIdleEvidence, agyPendingBackgroundWork } from '../agent-runtime/agy-activity.mjs'
+import { BACKGROUND_TASK_CAP_MS } from './harness-background-work.mjs'
 
 export function createAgySupervisor({
   log,
@@ -156,10 +157,16 @@ export function createAgySupervisor({
     return agyIdleEvidence(agent, { lastSeen: activityLastSeen, home, transcriptPathAllowed })
   }
 
+  function inspectBackgroundWork(agentId, nowMs = Date.now()) {
+    const agent = getAgents().find(row => row.id === agentId)
+    return agyPendingBackgroundWork(agent, { home, transcriptPathAllowed, nowMs, capMs: BACKGROUND_TASK_CAP_MS })
+  }
+
   return {
     startActivityPolling,
     stopActivityPolling,
     flushActivity: () => stopping || runActivityTick(),
     inspectIdleEvidence,
+    inspectBackgroundWork,
   }
 }

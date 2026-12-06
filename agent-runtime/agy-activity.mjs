@@ -36,6 +36,8 @@ export const AGY_STEP_TOOL = 132
 export const AGY_STEP_NOTICE = 101
 // The row a turn that died on an API error ends on (measured below).
 export const AGY_STEP_ERROR = 17
+// Context compaction checkpoint (field 30 carries checkpoint metadata/summary).
+export const AGY_STEP_CHECKPOINT = 23
 
 // agy streams a step into its row rather than inserting it complete. Measured
 // on a live turn 2026-10-30 (2,031 reads at 200ms over one real turn, 32 rows,
@@ -64,6 +66,7 @@ export const AGY_STEP_ERROR = 17
 // Position is NOT finality: 3 of those 41 live changes were to a row that
 // already had a higher idx above it, so "something came after it" does not
 // mean a row is done.
+export const AGY_STEP_RUNNING = 2
 export const AGY_STEP_DONE = 3
 export const AGY_STEP_INVALID = 4
 export const AGY_STEP_CLEARED = 5
@@ -191,20 +194,100 @@ const AGY_NATIVE_NAME_MAP = Object.freeze({
   grep_search: 'Grep',
   find_by_name: 'Glob',
   search_web: 'WebSearch',
+  schedule: 'ScheduleWakeup',
 })
 
 // Deliberately NOT mapped, because the name would promise a card the data
 // cannot fill:
 //   manage_task  -- agy's task status operations, not a todo list; a TodoWrite
 //                   card is built from `todos`, which agy never sends.
-//   schedule     -- ScheduleWakeup is a pretty-print tool whose card carries a
-//                   result over the wire, and agy supplies none, so the card
-//                   would render empty.
 //   list_dir     -- a Glob card renders a recursive find, while list_dir is an
 //                   immediate listing of one directory. The card would show a
 //                   command the agent did not run.
 // Renaming without a matching shape is worse than leaving the tool under its
 // own name.
+
+function formatShortSeconds(totalSec) {
+  const secs = Math.max(0, Math.round(totalSec))
+  if (secs < 60) return `${secs}s`
+  const mins = Math.floor(secs / 60)
+  const rem = secs % 60
+  if (mins < 60) return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`
+  const hrs = Math.floor(mins / 60)
+  const remMins = mins % 60
+  return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`
+}
+
+function firstLineSnippet(value, max = 96) {
+  if (typeof value !== 'string') return ''
+  const line = value.split(/\r?\n/).map(s => s.trim()).find(Boolean) || ''
+  if (!line) return ''
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line
+}
+
+function agyNativeToolArg(rawName, input) {
+  if (!input || typeof input !== 'object') return ''
+  if (rawName === 'schedule') {
+    const prompt = firstLineSnippet(input.reason || input.Prompt || '')
+    const cond = input.timerCondition && input.timerCondition !== 'never'
+      ? ` (cancel on ${input.timerCondition})`
+      : ''
+    if (Number.isFinite(input.delaySeconds) && input.delaySeconds > 0) {
+      const dur = formatShortSeconds(input.delaySeconds)
+      return prompt ? `${dur}${cond} — ${prompt}` : `${dur}${cond}`
+    }
+    if (input.cron) {
+      return prompt ? `cron ${input.cron} — ${prompt}` : `cron ${input.cron}`
+    }
+    return prompt || 'scheduled'
+  }
+  if (rawName === 'manage_task') {
+    const action = typeof input.Action === 'string' ? input.Action.trim() : ''
+    const rawTaskId = typeof input.TaskId === 'string' ? input.TaskId.trim() : ''
+    const shortId = rawTaskId.includes('/') ? rawTaskId.split('/').pop() : rawTaskId
+    return [action, shortId].filter(Boolean).join(' ')
+  }
+  if (rawName === 'update_steps') {
+    const steps = Array.isArray(input.steps) ? input.steps : []
+    if (steps.length > 0) {
+      const done = steps.filter(s => s?.status === 'done').length
+      const active = steps.filter(s => s?.status === 'in_progress' && typeof s?.title === 'string' && s.title.trim())
+      if (active.length > 0) {
+        const titles = active.slice(0, 2).map(s => s.title.trim()).join(', ')
+        return `${done}/${steps.length} — ${titles}`
+      }
+      if (done === steps.length) return `${steps.length}/${steps.length} done`
+      const firstTitle = steps.find(s => typeof s?.title === 'string' && s.title.trim())?.title?.trim() || ''
+      return firstTitle ? `${done}/${steps.length} — ${firstTitle}` : `${done}/${steps.length} steps`
+    }
+  }
+  if (rawName === 'invoke_subagent') {
+    const role = typeof input.Role === 'string' ? input.Role.trim() : ''
+    const typeName = typeof input.TypeName === 'string' ? input.TypeName.trim() : ''
+    if (role && typeName && role.toLowerCase() !== typeName.toLowerCase()) return `${role} (${typeName})`
+    if (role || typeName) return role || typeName
+    return firstLineSnippet(input.Prompt || '')
+  }
+  if (rawName === 'send_message') {
+    const recipient = typeof input.Recipient === 'string' ? input.Recipient.trim() : ''
+    return recipient || firstLineSnippet(input.Message || '')
+  }
+  if (rawName === 'list_dir') {
+    return String(input.Path || input.DirectoryPath || input.path || input.directory_path || '').trim()
+  }
+  return ''
+}
+
+function agyThinkingDurationMs(response) {
+  const dur = nested(response, 11)
+  if (!dur) return null
+  const fields = protoFields(dur)
+  const sec = fields.find((f) => f.field === 1 && f.value !== undefined)
+  const nanos = fields.find((f) => f.field === 2 && f.value !== undefined)
+  if (!sec && !nanos) return null
+  const ms = Math.round(Number(sec?.value ?? 0n) * 1000 + Number(nanos?.value ?? 0n) / 1e6)
+  return Number.isFinite(ms) && ms > 0 ? ms : null
+}
 
 // Absent means absent. An empty string is a real value -- a deletion edit's
 // replacement, an empty file's contents -- and dropping it loses the operation
@@ -215,7 +298,7 @@ const withDefined = entries => Object.fromEntries(Object.entries(entries).filter
 // agy's arguments in our shape. `toolSummary` and `toolAction` are agy's own
 // human labels for the call and are kept, because the card's one-line text is
 // built from them.
-export function agyNativeToolInput(name, args) {
+export function agyNativeToolInput(name, args, ts = null) {
   if (!args || typeof args !== 'object') return args
   const keep = withDefined({ toolSummary: args.toolSummary, toolAction: args.toolAction })
   switch (name) {
@@ -257,6 +340,22 @@ export function agyNativeToolInput(name, args) {
       return { ...keep, ...withDefined({ pattern: firstOf(args, 'Pattern'), path: firstOf(args, 'SearchDirectory') }) }
     case 'search_web':
       return { ...keep, ...withDefined({ query: firstOf(args, 'query', 'Query'), domain: firstOf(args, 'domain') }) }
+    case 'schedule': {
+      const rawDelay = Number(firstOf(args, 'DurationSeconds', 'delaySeconds'))
+      const delaySeconds = Number.isFinite(rawDelay) && rawDelay > 0 ? rawDelay : undefined
+      const baseMs = ts ? Date.parse(ts) : NaN
+      const fireAt = delaySeconds && Number.isFinite(baseMs) ? baseMs + Math.round(delaySeconds * 1000) : undefined
+      const rawCron = firstOf(args, 'CronExpression', 'cron')
+      const cron = typeof rawCron === 'string' && rawCron.trim() ? rawCron.trim() : undefined
+      const rawPrompt = firstOf(args, 'Prompt', 'reason')
+      const reason = typeof rawPrompt === 'string' && rawPrompt.trim() ? rawPrompt.trim() : undefined
+      const rawCond = firstOf(args, 'TimerCondition', 'timerCondition')
+      const timerCondition = typeof rawCond === 'string' && rawCond.trim() ? rawCond.trim() : undefined
+      return {
+        ...keep,
+        ...withDefined({ delaySeconds, fireAt, cron, reason, timerCondition }),
+      }
+    }
     default:
       return args
   }
@@ -315,14 +414,60 @@ function parseAgyReadRange(rawName, input, rawResultText) {
   }
 }
 
+function agyTimerPromptFromNotice(notice2, notice4) {
+  const body = textField(nested(notice2, 10), 1) || textField(notice4, 4) || ''
+  const cleaned = body
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(line => line && !/^\*\*Status\*\*:/i.test(line))
+    .map(line => line.replace(/^>\s*/, '').trim())
+    .filter(Boolean)
+    .join(' ')
+  return firstLineSnippet(cleaned, 140)
+}
+
 function agyTaskNotificationEvent(step, payload, ts, isNoise) {
   const notice = nested(payload, 114)
   if (!notice || textField(notice, 3) !== 'task_notification') return null
-  if (isNoise && (isNoise('run_command') || isNoise('bash'))) return null
   const notice2 = nested(notice, 2)
   const notice4 = nested(notice, 4)
   const title = (textField(notice2, 1) || '').trim()
-  if (/:\s*Timer has expired$/i.test(title)) return null
+  const isTimerNotice = /:\s*Timer has expired$/i.test(title)
+    || /\btimer\b.*(?:expired|fired|cancell?ed)/i.test(title)
+    || /:\s*Scheduled task/i.test(title)
+  if (isTimerNotice) {
+    if (isNoise && (isNoise('ScheduleWakeup') || isNoise('schedule'))) return null
+    const rowStatus = step.status ?? varintField(payload, 4)
+    const rawBody = textField(nested(notice2, 10), 1) || textField(notice4, 4) || ''
+    const cancelled = rowStatus === AGY_STEP_CANCELLED
+      || rowStatus === AGY_STEP_INTERRUPTED
+      || varintField(notice2, 4) === 1
+      || /\bcancell?ed\b/i.test(title)
+      || /\*\*Status\*\*:\s*Cancell?ed/i.test(rawBody)
+    const label = title.replace(/:\s*(?:Timer has expired|Timer was cancell?ed|Timer fired|Scheduled task.*)$/i, '').trim() || 'timer'
+    const reason = agyTimerPromptFromNotice(notice2, notice4)
+    const stateLabel = cancelled ? 'Timer cancelled' : 'Timer fired'
+    const arg = reason ? `${stateLabel}: ${label} — ${reason}` : `${stateLabel}: ${label}`
+    const id = textField(notice4, 3) || `agy-step-${step.idx ?? '?'}`
+    const result = activityResult({ line: `${label}: ${cancelled ? 'cancelled' : 'fired'}` })
+    const input = withDefined({
+      ...(cancelled ? { cancelled: true } : { fired: true }),
+      label,
+      reason: reason || undefined,
+    })
+    const evt = {
+      tool: 'ScheduleWakeup',
+      arg,
+      ts,
+      id,
+      correlationId: id,
+      status: cancelled ? 'cancelled' : 'completed',
+      input,
+    }
+    if (result) evt.result = result
+    return evt
+  }
+  if (isNoise && (isNoise('run_command') || isNoise('bash'))) return null
   const cmdMeta = nested(notice2, 10, 3)
   const summary = title.replace(/\s+(?:finished|was cancell?ed|failed)$/i, '').trim()
     || textField(cmdMeta, 1)
@@ -348,6 +493,21 @@ function agyTaskNotificationEvent(step, payload, ts, isNoise) {
   return evt
 }
 
+function agyCheckpointEvent(step, payload, ts, isNoise) {
+  if (isNoise && isNoise('Compact')) return null
+  const cp = nested(payload, 30)
+  const checkpointNum = varintField(cp, 1)
+  const startIdx = varintField(cp, 11)
+  const endIdx = varintField(cp, 12)
+  const arg = startIdx != null && endIdx != null
+    ? `compacted context (steps ${startIdx}–${endIdx})`
+    : checkpointNum != null
+      ? `compacted context (#${checkpointNum})`
+      : 'compacted context'
+  const id = `agy-checkpoint-${step.idx ?? '?'}`
+  return { tool: 'Compact', arg, ts, id, correlationId: id, status: 'completed' }
+}
+
 // Map one agy step row to activity events matching extractActivityEvents:
 //   assistant text → { tool: '_text', arg: text, ts }
 //   tool call      → { tool, arg, ts, id, input }
@@ -366,8 +526,14 @@ export function agyStepEvents(step, isNoise, now = () => new Date().toISOString(
     const m = nested(payload, 20)
     const text = (textField(m, 1) || '').trim()
     const reasoning = (textField(m, 3) || '').trim()
+    const thinkingDurationMs = agyThinkingDurationMs(m)
     if (reasoning && reasoning !== text) {
-      events.push({ tool: '_reasoning', arg: reasoning, ts })
+      const evt = { tool: '_reasoning', arg: reasoning, ts }
+      if (thinkingDurationMs != null) {
+        evt.thinkingDurationMs = thinkingDurationMs
+        evt.duration = thinkingDurationMs
+      }
+      events.push(evt)
     }
     if (text) events.push({ tool: '_text', arg: text, ts })
     return events
@@ -375,6 +541,11 @@ export function agyStepEvents(step, isNoise, now = () => new Date().toISOString(
   if (step.step_type === AGY_STEP_NOTICE) {
     const noticeEvt = agyTaskNotificationEvent(step, payload, ts, isNoise)
     if (noticeEvt) events.push(noticeEvt)
+    return events
+  }
+  if (step.step_type === AGY_STEP_CHECKPOINT) {
+    const cpEvt = agyCheckpointEvent(step, payload, ts, isNoise)
+    if (cpEvt) events.push(cpEvt)
     return events
   }
   if (step.step_type !== AGY_STEP_TOOL) return events
@@ -407,10 +578,10 @@ export function agyStepEvents(step, isNoise, now = () => new Date().toISOString(
   // A mapping that cannot carry the call's meaning returns null, and then the
   // tool keeps its own name as well as its own arguments: a card that misstates
   // what ran is worse than a plain one.
-  const normalized = AGY_NATIVE_NAME_MAP[rawName] ? agyNativeToolInput(rawName, args) : null
+  const normalized = AGY_NATIVE_NAME_MAP[rawName] ? agyNativeToolInput(rawName, args, ts) : null
   const mapped = normalized === null ? null : AGY_NATIVE_NAME_MAP[rawName]
   const tool = mapped || humanToolName(rawName)
-  const input = mapped ? normalized : args
+  let input = mapped ? normalized : args
   const bg = rawName === 'run_command' ? nested(payload, 148) : null
   const bgSummary = bg
     ? (textField(bg, 7) || input?.toolSummary || input?.toolAction || textField(bg, 4) || input?.command || '')
@@ -418,12 +589,13 @@ export function agyStepEvents(step, isNoise, now = () => new Date().toISOString(
   const arg = bg
     ? (bgSummary ? `Backgrounded: ${bgSummary}` : 'Backgrounded')
     : input
-      ? (input.toolSummary || input.toolAction || input.command || input.file_path || input.pattern || input.query || input.path || input.text || '')
+      ? (input.toolSummary || input.toolAction || agyNativeToolArg(rawName, input) || input.command || input.file_path || input.pattern || input.query || input.path || input.text || '')
       : ''
   if (bg && input && typeof input === 'object') {
     input.toolSummary = String(arg)
   }
   const rowStatus = step.status ?? varintField(payload, 4)
+  const isUnsettled = rowStatus != null && !agyStepIsSettled({ status: rowStatus })
   const result2 = nested(payload, 140, 2)
   const meta3 = nested(result2, 3)
   const outcome = textField(meta3, 5)
@@ -431,16 +603,28 @@ export function agyStepEvents(step, isNoise, now = () => new Date().toISOString(
   const rawResultText = textField(result2, 1) || ''
   const cleanedResultText = cleanAgyResultText(rawResultText)
   const exitCode = varintField(nested(meta3, 10, 3), 3)
-  const status = (rowStatus === AGY_STEP_ERROR_STATUS || rowStatus === AGY_STEP_INVALID || outcome === 'Errored' || Boolean(error31) || (exitCode != null && exitCode !== 0))
-    ? 'error'
-    : (rowStatus === AGY_STEP_CANCELLED || rowStatus === AGY_STEP_INTERRUPTED || outcome === 'Canceled' || outcome === 'Cancelled')
-      ? 'cancelled'
-      : 'completed'
-  const result = activityResult({
-    error: status === 'error' ? (error31 || cleanedResultText || (exitCode != null ? `exit ${exitCode}` : null)) : null,
-    line: status === 'error' ? null : (cleanedResultText || (exitCode != null ? `exit ${exitCode}` : null)),
-    read: parseAgyReadRange(rawName, input, rawResultText),
-  })
+  const status = isUnsettled
+    ? 'started'
+    : (rowStatus === AGY_STEP_ERROR_STATUS || rowStatus === AGY_STEP_INVALID || outcome === 'Errored' || Boolean(error31) || (exitCode != null && exitCode !== 0))
+      ? 'error'
+      : (rowStatus === AGY_STEP_CANCELLED || rowStatus === AGY_STEP_INTERRUPTED || outcome === 'Canceled' || outcome === 'Cancelled')
+        ? 'cancelled'
+        : 'completed'
+  const result = isUnsettled
+    ? null
+    : activityResult({
+        error: status === 'error' ? (error31 || cleanedResultText || (exitCode != null ? `exit ${exitCode}` : null)) : null,
+        line: status === 'error' ? null : (cleanedResultText || (exitCode != null ? `exit ${exitCode}` : null)),
+        read: parseAgyReadRange(rawName, input, rawResultText),
+      })
+  if (isUnsettled && tool !== 'ScheduleWakeup') {
+    const subject = arg ? `${tool}: ${firstLineSnippet(String(arg), 120)}` : tool
+    input = {
+      ...(input && typeof input === 'object' ? input : {}),
+      waitingOn: subject,
+      _semanticOutputHandle: `agy-step:${id}`,
+    }
+  }
   // The record every other harness attaches, so a settle of this edit names
   // this agent (bin/fleet-daemon.mjs bufferActivity -> recordEdit).
   if (conversationId && status === 'completed' && (tool === 'Edit' || tool === 'Write') && mapped && input?.file_path) {
@@ -451,9 +635,17 @@ export function agyStepEvents(step, isNoise, now = () => new Date().toISOString(
   const evt = { tool, arg: String(arg), ts, id, correlationId: id, status }
   if (input && Object.keys(input).length > 0) evt.input = input
   if (result) evt.result = result
-  if (status !== 'error' && isPrettyPrintTool(rawName, input)) {
-    const prettyBody = stripAgyResultPreamble(rawResultText)
-    if (prettyBody) evt.prettyResult = truncatePrettyResult(prettyBody, rawName)
+  if (status !== 'error' && isPrettyPrintTool(tool, input)) {
+    if (tool === 'ScheduleWakeup' && Number.isFinite(input?.delaySeconds) && input.delaySeconds > 0) {
+      const fireDate = Number.isFinite(input.fireAt) ? new Date(input.fireAt) : null
+      const hhmmss = fireDate ? fireDate.toISOString().slice(11, 19) : ''
+      evt.prettyResult = hhmmss
+        ? `scheduled for ${hhmmss} (in ${Math.round(input.delaySeconds)}s)`
+        : `scheduled (in ${Math.round(input.delaySeconds)}s)`
+    } else if (!isUnsettled) {
+      const prettyBody = stripAgyResultPreamble(rawResultText)
+      if (prettyBody) evt.prettyResult = truncatePrettyResult(prettyBody, rawName)
+    }
   }
   events.push(evt)
   return events
@@ -607,7 +799,10 @@ export function agyStepEnvelope(step, { agentId, transcriptBinding, turnId }) {
   }
   if (step.step_type === AGY_STEP_TOOL) {
     const name = textField(nested(payload, 5, 4), 2)
-    return name ? { ...bound, activity: 'active', tool: humanToolName(name) } : { ...bound, activity: 'active' }
+    return name ? { ...bound, activity: 'active', tool: AGY_NATIVE_NAME_MAP[name] || humanToolName(name) } : { ...bound, activity: 'active' }
+  }
+  if (step.step_type === AGY_STEP_CHECKPOINT) {
+    return { ...bound, activity: 'active', tool: 'Compact' }
   }
   if (typeof turnId !== 'string') return null
   const outcome = agyStepEndsTurnForIdle(step)
@@ -760,6 +955,7 @@ const INDEX_CHUNK = 200
 const agyFileSigByLastSeen = new WeakMap()
 const agyBindingByLastSeen = new WeakMap()
 const agyPendingByLastSeen = new WeakMap()
+const agyInFlightEmittedByLastSeen = new WeakMap()
 
 function activityBinding(agent, convId) {
   return JSON.stringify([agent.id, agent.tmux_session, agent.session_id, agent.cwd, convId])
@@ -838,6 +1034,11 @@ export async function agyActivityTick(agents, deps) {
   if (!pendingMap && lastSeen && typeof lastSeen === 'object') {
     pendingMap = new Map()
     agyPendingByLastSeen.set(lastSeen, pendingMap)
+  }
+  let inFlightEmittedMap = lastSeen && typeof lastSeen === 'object' ? agyInFlightEmittedByLastSeen.get(lastSeen) : null
+  if (!inFlightEmittedMap && lastSeen && typeof lastSeen === 'object') {
+    inFlightEmittedMap = new Map()
+    agyInFlightEmittedByLastSeen.set(lastSeen, inFlightEmittedMap)
   }
   // In records of at most INDEX_CHUNK entries and SEARCH_INDEX_RECORD_BYTES of
   // JSON; an entry larger than that goes alone.
@@ -956,6 +1157,7 @@ export async function agyActivityTick(agents, deps) {
       lastSeen.delete(agent.id)
       sigMap.delete(agent.id)
       pendingMap?.delete(agent.id)
+      inFlightEmittedMap?.delete(agent.id)
     }
     bindings.set(agent.id, binding)
     const dbPath = path.join(agyConversationsDir(home), `${convId}.db`)
@@ -1044,7 +1246,13 @@ export async function agyActivityTick(agents, deps) {
       const since = lastSeen.get(agent.id)
       const prevPending = pendingMap?.get(agent.id)
       const pendingList = prevPending ? [...prevPending].filter(idx => Number.isSafeInteger(idx) && idx <= since) : []
+      let emittedInFlight = inFlightEmittedMap?.get(agent.id)
+      if (!emittedInFlight && inFlightEmittedMap) {
+        emittedInFlight = new Set()
+        inFlightEmittedMap.set(agent.id, emittedInFlight)
+      }
       const rows = []
+      const inFlightRows = []
       const nextPending = new Set(pendingList)
       let inFlight = false
       const selectSql = pendingList.length
@@ -1053,13 +1261,18 @@ export async function agyActivityTick(agents, deps) {
       for (const row of db.prepare(selectSql).iterate(since, ...pendingList)) {
         if (!agyStepIsSettled(row)) {
           inFlight = true
-          // A background command/task tool row stays in-flight (status 2) while
+          // A background command/task/timer tool row stays in-flight (status 2) while
           // later turns run and settle. Track it in `pendingMap` and keep
           // reading so it never blocks subsequent activity cards or thinking
-          // edges; an in-flight assistant/user/notice row still stops the scan
+          // edges; emit a single in-flight waiting/schedule event once while
+          // RUNNING so the reader sees live progress before the step settles.
+          // An in-flight assistant/user/notice row still stops the scan
           // so partial prose is never passed or misread as complete.
           if (row.step_type === AGY_STEP_TOOL) {
             nextPending.add(row.idx)
+            if (row.status === AGY_STEP_RUNNING && !emittedInFlight?.has(row.idx)) {
+              inFlightRows.push(row)
+            }
             continue
           }
           break
@@ -1069,7 +1282,7 @@ export async function agyActivityTick(agents, deps) {
         const pause = checkpoint(row.step_payload?.length || 0)
         if (pause) await pause
       }
-      if (!rows.length) {
+      if (!rows.length && !inFlightRows.length) {
         checkCurrent()
         if (!inFlight && fileSig) sigMap?.set(agent.id, fileSig)
         continue
@@ -1079,16 +1292,31 @@ export async function agyActivityTick(agents, deps) {
       // would never be seen whole. It is read again on the next tick. A row
       // that settled as cancelled or failed is not still being written and the
       // reader passes straight over it.
-      if (!await indexRows(rows, agent, convId)) continue
+      if (rows.length && !await indexRows(rows, agent, convId)) continue
       const events = []
-      for (const r of rows) {
-        if (observeChild) await visitNative(r, false)
+      for (const r of inFlightRows) {
         events.push(...agyStepEvents(r, isNoise, undefined, convId))
         const pause = checkpoint(r.step_payload?.length || 0)
         if (pause) await pause
       }
+      for (const r of rows) {
+        if (observeChild) await visitNative(r, false)
+        const wasInFlight = emittedInFlight?.has(r.idx) || false
+        const stepEvts = agyStepEvents(r, isNoise, undefined, convId)
+        // A schedule timer that already emitted its live countdown while
+        // RUNNING settles to DONE right beside its step_type 101 expiration
+        // notice; skip the redundant completed re-emit so the timer does not
+        // draw twice when it fires. Error/cancelled transitions still emit.
+        if (wasInFlight && r.step_type === AGY_STEP_TOOL
+          && stepEvts.length === 1 && stepEvts[0].tool === 'ScheduleWakeup' && stepEvts[0].status === 'completed') {
+          continue
+        }
+        events.push(...stepEvts)
+        const pause = checkpoint(r.step_payload?.length || 0)
+        if (pause) await pause
+      }
       const envelopes = []
-      if (submitStatus && !parent) {
+      if (submitStatus && !parent && rows.length) {
         // A turn is named by the step that opened it -- a user step or a
         // system notice -- which may sit in an earlier batch, so recover it
         // from the store rather than carrying more cursor state across ticks.
@@ -1110,10 +1338,12 @@ export async function agyActivityTick(agents, deps) {
       // A shell write leaves no Edit/Write record; the ingester credits a
       // settle to a recent command naming the file, as it does for Claude.
       if (recordCommand) for (const evt of events) {
-        if (evt.tool === 'Bash' && typeof evt.input?.command === 'string') recordCommand(agent.id, evt.input.command, evt.input.workdir ?? agent.cwd)
+        if (evt.tool === 'Bash' && evt.status !== 'started' && typeof evt.input?.command === 'string') recordCommand(agent.id, evt.input.command, evt.input.workdir ?? agent.cwd)
       }
       for (const envelope of envelopes) submitStatus(envelope)
-      const nextLastSeen = Math.max(since, rows[rows.length - 1].idx)
+      for (const r of inFlightRows) emittedInFlight?.add(r.idx)
+      for (const r of rows) emittedInFlight?.delete(r.idx)
+      const nextLastSeen = rows.length ? Math.max(since, rows[rows.length - 1].idx) : since
       lastSeen.set(agent.id, nextLastSeen)
       const trackedPending = [...nextPending].filter(idx => idx <= nextLastSeen)
       if (trackedPending.length) pendingMap?.set(agent.id, new Set(trackedPending))
@@ -1176,4 +1406,65 @@ export function agyIdleEvidence(agent, { lastSeen, home = os.homedir(), transcri
     try { db?.close() } catch { /* already closed */ }
   }
   return { held: false, binding: agyTranscriptBinding(convId), completedTurnNow, completedAtMs }
+}
+
+const DEFAULT_BACKGROUND_TASK_CAP_MS = 2 * 60 * 60 * 1000
+
+// Unsettled agy tool rows (active schedule timers and running background
+// commands/tasks) in the same shape as daemon/harness-background-work.mjs so
+// daemon/agent-status.mjs holds automatic hibernation while a timer or
+// background task is running.
+export function agyPendingBackgroundWork(
+  agent,
+  { home = os.homedir(), transcriptPathAllowed = () => true, nowMs = Date.now(), capMs = DEFAULT_BACKGROUND_TASK_CAP_MS, ...options } = {},
+) {
+  if (!agent || agent.metadata?.kind !== 'agy') return null
+  if (!isObservableDaemonProcessBinding(agent)) return null
+  const allowPath = memoizePathAllowed(transcriptPathAllowed)
+  const convId = agyConversationIdForAgent(agent, home, allowPath, options)
+  if (!convId) return null
+  const dbPath = path.join(agyConversationsDir(home), `${convId}.db`)
+  if (!allowPath(dbPath)) return { unreadable: `agy conversation unreadable: ${dbPath}` }
+  let db = null
+  try {
+    db = new Database(dbPath, { readonly: true })
+    const placeholders = AGY_SETTLED_STATUSES.map(() => '?').join(', ')
+    const rows = db.prepare(
+      `SELECT idx, step_type, status, step_payload FROM steps WHERE step_type = ? AND status NOT IN (${placeholders}) ORDER BY idx ASC`,
+    ).all(AGY_STEP_TOOL, ...AGY_SETTLED_STATUSES)
+    const openTasks = []
+    const pastCap = []
+    let wakeupDueAtMs = null
+    for (const row of rows) {
+      if (!row?.step_payload) continue
+      const call = nested(row.step_payload, 5, 4)
+      const rawName = textField(call, 2) || ''
+      let args = null
+      try {
+        const parsed = JSON.parse(textField(call, 3) || '')
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) args = parsed
+      } catch { /* no JSON arguments on this tool row */ }
+      const ts = agyStepTimestamp(row.step_payload)
+      const startedAtMs = ts ? Date.parse(ts) : NaN
+      const atMs = Number.isFinite(startedAtMs) ? startedAtMs : nowMs
+      if (rawName === 'schedule') {
+        const delaySec = Number(args?.DurationSeconds)
+        if (Number.isFinite(delaySec) && delaySec > 0 && Number.isFinite(startedAtMs)) {
+          const dueAtMs = startedAtMs + Math.round(delaySec * 1000)
+          if (dueAtMs > nowMs && (wakeupDueAtMs == null || dueAtMs > wakeupDueAtMs)) {
+            wakeupDueAtMs = dueAtMs
+          }
+          continue
+        }
+      }
+      const task = { id: `${convId}/task-${row.idx}`, startedAtMs: atMs }
+      if (nowMs - atMs >= capMs) pastCap.push(task)
+      else openTasks.push(task)
+    }
+    return { openTasks, pastCap, wakeupDueAtMs }
+  } catch (e) {
+    return { unreadable: e?.message || 'agy-conversation-unreadable' }
+  } finally {
+    try { db?.close() } catch { /* already closed */ }
+  }
 }

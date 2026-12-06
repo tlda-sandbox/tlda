@@ -1494,9 +1494,10 @@ const agentStatus = createAgentStatus({
   getTranscriptEvidence: agentId => agySupervisor && isAgyAgent(agentId)
     ? agySupervisor.inspectIdleEvidence(agentId)
     : jsonlIngestor.inspectIdleEvidence(agentId),
-  // Claude sessions only: agy has no harness background tasks to read.
+  // Both Claude (JSONL) and agy (SQLite unsettled schedule/background tool rows)
+  // report active background tasks and scheduled wakeups to the idle guard.
   getBackgroundWork: (agentId, nowMs) => agySupervisor && isAgyAgent(agentId)
-    ? null
+    ? agySupervisor.inspectBackgroundWork(agentId, nowMs)
     : jsonlIngestor.inspectBackgroundWork(agentId, nowMs),
 })
 

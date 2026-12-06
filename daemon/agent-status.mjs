@@ -23,7 +23,7 @@ function paneActivity(harnessKind, pane, prevState, now) {
     : classified.thinking || classified.approval
       ? STATUS.THINKING
       : STATUS.IDLE
-  return { activity, state: classified.state || null }
+  return { activity, state: classified.state || null, detail: classified.detail || null }
 }
 
 // Claude Code's interactive rate-limit menu (CLI 2.1.325; frame captured from
@@ -96,6 +96,7 @@ export function createAgentStatus({
   const classifierState = new Map()
   const prevActivity = new Map()
   const latestTool = new Map()
+  const lastSentTool = new Map()
   // Transcript-declared open turns, one per agent. A turn opens on
   // transcript+thinking and closes on transcript+idle; those pairs are
   // exactly harness turn edges; the generic transcript admission only says
@@ -150,6 +151,7 @@ export function createAgentStatus({
     classifierState.delete(agentId)
     prevActivity.delete(agentId)
     latestTool.delete(agentId)
+    lastSentTool.delete(agentId)
     if (forget) {
       openTurn.delete(agentId)
       local.delete(agentId)
@@ -179,7 +181,7 @@ export function createAgentStatus({
     }
   }
 
-  function emitActivityEdge(agentId, next) {
+  function emitActivityEdge(agentId, next, { refreshTool = false } = {}) {
     const decision = decideActivityEdge(
       prevActivity.get(agentId) || null,
       pendingActivity.get(agentId) || null,
@@ -192,6 +194,11 @@ export function createAgentStatus({
     if (decision.emit !== null) {
       log?.info?.(`agent activity transition: agent=${agentId} activity=${decision.emit}`)
       sendActivity(agentId, decision.emit)
+    } else if (refreshTool && LIVE.has(next) && decision.prev === next) {
+      const nextTool = latestTool.get(agentId) || null
+      if (nextTool && nextTool !== (lastSentTool.get(agentId) ?? null)) {
+        sendActivity(agentId, next)
+      }
     }
     return decision.prev
   }
@@ -200,6 +207,7 @@ export function createAgentStatus({
   // measures idle from then and not from when it first heard.
   function sendActivity(agentId, activity) {
     const tool = LIVE.has(activity) ? latestTool.get(agentId) || null : null
+    lastSentTool.set(agentId, tool)
     const facts = local.get(agentId)
     const idleSince = activity === STATUS.IDLE && facts?.confirmedIdle && Number.isFinite(facts.idleSince)
       ? new Date(Math.max(facts.idleSince, facts.lastWorkAt ?? 0)).toISOString() : null
@@ -310,7 +318,10 @@ export function createAgentStatus({
       if (meta.ready !== true) return true
       closeTurn(agentId)
     }
-    const effective = emitActivityEdge(agentId, activity)
+    if (LIVE.has(activity) && meta?.tool) noteToolActivity(agentId, meta.tool)
+    const effective = emitActivityEdge(agentId, activity, {
+      refreshTool: meta?.source === 'pane-scrape' && Boolean(meta?.tool),
+    })
     return LIVE.has(activity) || LIVE.has(effective)
   }
 
@@ -402,6 +413,7 @@ export function createAgentStatus({
       // A previous idle observation cannot classify a new unknown frame.
       activity: classified.activity === STATUS.IDLE && !ready ? STATUS.UNKNOWN : classified.activity,
       ready,
+      ...(LIVE.has(classified.activity) && classified.detail ? { tool: classified.detail } : {}),
       ...(idleSinceMs !== undefined ? { idleSinceMs } : {}),
     })
     return admitted?.activity === true
