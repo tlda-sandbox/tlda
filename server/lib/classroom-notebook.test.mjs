@@ -1,0 +1,547 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import http from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { promisify } from 'node:util'
+import express from 'express'
+import { zipSync, strToU8 } from 'fflate'
+import { ClassroomStore } from './classroom-store.mjs'
+import { createClassroomSubmissionFiles } from './classroom-submission-files.mjs'
+import { classroomPrincipal, createClassroomRouter } from '../routes/classroom-api.mjs'
+import {
+  classroomAnswerChunkRanges,
+  defaultClassroomChunkInfo,
+  editClassroomQmdChunk,
+  extractClassroomPreambleSetup,
+  insertClassroomQmdContent,
+  prepareClassroomQmdDraft,
+  readClassroomQmdAnswer,
+  readClassroomQmdAnswerIds,
+  replaceClassroomQmdAnswer,
+  stripClassroomAnswerPlaceholders,
+} from './classroom-qmd-chunks.mjs'
+import { classroomAttachmentLinked, classroomLinkedPaths } from './classroom-library-links.mjs'
+import { classroomImageAttributes, classroomImageCssWidth } from './classroom-image-width.mjs'
+import { classroomTableMarkdown } from './classroom-result-table.mjs'
+import {
+  initClassroomDraftRepo,
+  listClassroomDraftFiles,
+  readClassroomDraftSource,
+  saveClassroomDraftSource,
+} from './classroom-draft-source.mjs'
+import { createClassroomDraftGit } from './classroom-draft-git.mjs'
+import {
+  createClassroomDraftManager,
+  createClassroomDraftPageRouter,
+} from './classroom-notebook-route.mjs'
+
+const execFileAsync = promisify(execFile)
+
+// Valid 1x1 PNG
+const TINY_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1cAAAAASUVORK5CYII='
+const TINY_PNG_DATA_URL = `data:image/png;base64,${TINY_PNG_B64}`
+const TINY_PDF_BYTES = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n', 'latin1')
+const TINY_PDF_DATA_URL = `data:application/pdf;base64,${TINY_PDF_BYTES.toString('base64')}`
+
+function buildTestHandoutZip(folder, files) {
+  const entries = {}
+  for (const [name, content] of Object.entries(files)) {
+    entries[`${folder}/${name}`] = typeof content === 'string' ? strToU8(content) : new Uint8Array(content)
+  }
+  return Buffer.from(zipSync(entries))
+}
+
+test('classroom-qmd-chunks handles all QTM 285 homework shapes cleanly', () => {
+  // 1. Standard {r} + display fenced `r` starter + .callout-tip + custom prompt + #ans-q1 + spaced brace
+  const mixed = [
+    '---',
+    'title: "Mixed QTM 285"',
+    '---',
+    '',
+    '```{r}',
+    '#| setup: true',
+    'setup_val <- 42',
+    '```',
+    '',
+    '::: { #exr-justices-calc .callout-exercise}',
+    'Compute the sample.',
+    '',
+    '::: {.callout-tip}',
+    '```r',
+    '# hint only — must NOT be promoted',
+    'hint_fn <- function(x) x',
+    '```',
+    ':::',
+    ':::',
+    '',
+    '::: {#ans-exr-justices-calc .callout-answer .callout-note title="Template"}',
+    '',
+    '```r',
+    'J.sample = sample(1:10) #<1>',
+    '```',
+    '',
+    ':::',
+    '',
+    ':::{#exr-ratio-bias  .callout-exercise}',
+    'Explain without code.',
+    ':::',
+    '',
+    '::: {#ans-exr-ratio-bias .callout-answer .callout-note title="Template"}',
+    '',
+    '*(your answer here)*',
+    '',
+    ':::',
+    '',
+    '::: {.callout-exercise}',
+    'Unlabeled exercise.',
+    ':::',
+    '',
+    '::: {#ans-q1 .callout-answer .callout-note title="Template"}',
+    '',
+    '*(your six counts, your photo, and your answer)*',
+    '',
+    ':::',
+  ].join('\n')
+
+  assert.equal(defaultClassroomChunkInfo(mixed), '{r}')
+  assert.deepEqual(readClassroomQmdAnswerIds(mixed), ['exr-justices-calc', 'exr-ratio-bias', 'q1'])
+  assert.deepEqual(extractClassroomPreambleSetup(mixed), ['setup_val <- 42'])
+
+  const prepared = stripClassroomAnswerPlaceholders(prepareClassroomQmdDraft(mixed))
+  // Hint display `r` outside answer stays untouched
+  assert.match(prepared, /```r\n# hint only/)
+  // Starter display `r` inside answer is promoted to runnable `{r}` with label
+  const answer1 = readClassroomQmdAnswer(prepared, 'exr-justices-calc')
+  assert.match(answer1, /```\{r\}\n#\| label: cell-/)
+  assert.match(answer1, /J\.sample = sample\(1:10\) #<1>/)
+  const ranges1 = classroomAnswerChunkRanges(answer1, 'exr-justices-calc')
+  assert.equal(ranges1.length, 1)
+  assert.equal(ranges1[0].source, 'J.sample = sample(1:10) #<1>')
+
+  // Bare *(your answer here)* is stripped
+  assert.equal(readClassroomQmdAnswer(prepared, 'exr-ratio-bias').trim(), '')
+  // Custom author prompt is preserved
+  assert.equal(readClassroomQmdAnswer(prepared, 'q1').trim(), '*(your six counts, your photo, and your answer)*')
+
+  // Add a new R chunk in prose-only answer uses `{r}` (not `{webr}`)
+  const withChunk = editClassroomQmdChunk(prepared, 'exr-ratio-bias', { type: 'add', newId: 'cell-extra' })
+  assert.match(readClassroomQmdAnswer(withChunk, 'exr-ratio-bias'), /```\{r\}\n#\| label: cell-extra/)
+
+  // Split, merge, delete round-trip
+  const splitDoc = editClassroomQmdChunk(prepared, 'exr-justices-calc', {
+    type: 'split',
+    id: ranges1[0].id,
+    offset: 10,
+    newId: 'cell-second',
+  })
+  const splitRanges = classroomAnswerChunkRanges(readClassroomQmdAnswer(splitDoc, 'exr-justices-calc'), 'exr-justices-calc')
+  assert.equal(splitRanges.length, 2)
+  assert.equal(splitRanges[0].mergeBelow, true)
+  assert.equal(splitRanges[1].mergeAbove, true)
+
+  const mergedDoc = editClassroomQmdChunk(splitDoc, 'exr-justices-calc', {
+    type: 'merge',
+    id: splitRanges[0].id,
+    direction: 1,
+  })
+  assert.equal(classroomAnswerChunkRanges(readClassroomQmdAnswer(mergedDoc, 'exr-justices-calc'), 'exr-justices-calc').length, 1)
+
+  const deletedDoc = editClassroomQmdChunk(mergedDoc, 'exr-justices-calc', {
+    type: 'delete',
+    id: ranges1[0].id,
+  })
+  assert.equal(classroomAnswerChunkRanges(readClassroomQmdAnswer(deletedDoc, 'exr-justices-calc'), 'exr-justices-calc').length, 0)
+})
+
+test('classroom-qmd-chunks handles Signals {webr} exercise chunks and preserves setup', () => {
+  const signals = [
+    '---',
+    'title: "Signals"',
+    'format: live-html',
+    '---',
+    '',
+    '::: {#exr-signal-audio .callout-exercise}',
+    'Audio prompt.',
+    '',
+    '```{webr}',
+    '#| exercise: signal-audio-r',
+    '#| setup: true',
+    'sample_rate <- 24000',
+    '```',
+    '',
+    '```{webr}',
+    '#| exercise: signal-audio-r',
+    '#| label: signal-audio-r',
+    '#| autorun: false',
+    'playback <- c(0.1, -0.1)',
+    '```',
+    ':::',
+    '',
+    '::: {#ans-exr-signal-audio .callout-answer}',
+    '*(your answer here)*',
+    ':::',
+  ].join('\n')
+
+  assert.equal(defaultClassroomChunkInfo(signals), '{webr}')
+  const prepared = stripClassroomAnswerPlaceholders(prepareClassroomQmdDraft(signals))
+  const answer = readClassroomQmdAnswer(prepared, 'exr-signal-audio')
+  assert.match(answer, /#\| label: signal-audio-r/)
+  assert.match(answer, /playback <- c\(0\.1, -0\.1\)/)
+  // Setup stays outside the answer block
+  assert.doesNotMatch(answer, /sample_rate <- 24000/)
+  assert.match(prepared, /sample_rate <- 24000/)
+
+  // Inserting a new chunk in a live-html document emits {webr}
+  const added = editClassroomQmdChunk(prepared, 'exr-signal-audio', { type: 'add', newId: 'cell-live2' })
+  assert.match(readClassroomQmdAnswer(added, 'exr-signal-audio'), /```\{webr\}\n#\| label: cell-live2\n#\| autorun: false/)
+})
+
+test('library link detection covers photos, plots, and PDF embeds', () => {
+  const source = [
+    'See ![Photo 1](photos/hw6-01.png){width=50%}',
+    '<embed src="photos/hw6-01.pdf" type="application/pdf" width="100%" height="600">',
+    '[direct](/api/classroom/assignments/hw6/draft/photos/hw6-02.jpg)',
+  ].join('\n\n')
+
+  const paths = classroomLinkedPaths(source, ['/api/classroom/assignments/hw6/draft'])
+  assert.equal(paths.has('photos/hw6-01.png'), true)
+  assert.equal(paths.has('photos/hw6-01.pdf'), true)
+  assert.equal(paths.has('photos/hw6-02.jpg'), true)
+  assert.equal(classroomAttachmentLinked(source, 'photos/hw6-01.pdf', '/api/classroom/assignments/hw6/draft'), true)
+  assert.equal(classroomAttachmentLinked(source, 'photos/hw6-99.pdf', '/api/classroom/assignments/hw6/draft'), false)
+})
+
+test('image width attributes and result tables format cleanly', () => {
+  const attrs = classroomImageAttributes('{.fig width="45%"}')
+  assert.equal(attrs?.width?.value, '45%')
+  assert.equal(classroomImageCssWidth('45%'), '45%')
+  assert.equal(classroomImageCssWidth('0%'), '')
+
+  const md = classroomTableMarkdown({
+    headings: ['name', 'val|x'],
+    rows: [['a', '1'], ['b', '2']],
+    numeric: [false, true],
+    dimensions: [100, 2],
+  })
+  assert.match(md, /\| name \| val&#124;x \|/)
+  assert.match(md, /\| :--- \| ---: \|/)
+  assert.match(md, /Showing 2 of 100 rows and 2 of 2 columns\./)
+})
+
+test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, and Git HTTP sync work end-to-end', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'classroom-nb-test-'))
+  try {
+    const dbPath = join(tmp, 'classroom.db')
+    const filesRoot = join(tmp, 'files')
+    const pubDir = join(tmp, 'publication')
+    mkdirSync(join(pubDir, 'static', 'book', 'homework', 'handouts'), { recursive: true })
+
+    // Prepare two real-shape assignments:
+    // 1. Ordinary {r} homework with bundled CSV asset
+    const rHtml = `<!doctype html><html><body>
+      <div id="exr-boot-1" class="callout callout-exercise"><p>Bootstrap prompt</p></div>
+      <div id="ans-exr-boot-1" class="callout callout-answer" title="Template"><div class="callout-header"><div class="callout-title-container">Template</div></div><div class="callout-body"><p><em>(your answer here)</em></p></div></div>
+    </body></html>`
+    const rQmd = [
+      '---',
+      'title: "Homework: Bootstrap"',
+      '---',
+      '```{r}',
+      '#| setup: true',
+      'x <- 1:5',
+      '```',
+      '::: {#exr-boot-1 .callout-exercise}',
+      'Compute mean.',
+      ':::',
+      '::: {#ans-exr-boot-1 .callout-answer .callout-note title="Template"}',
+      '```r',
+      'mean(x) #<1>',
+      '```',
+      ':::',
+    ].join('\n')
+    writeFileSync(join(pubDir, 'static', 'book', 'homework', 'homework-bootstrap.html'), rHtml)
+    writeFileSync(
+      join(pubDir, 'static', 'book', 'homework', 'handouts', 'homework-bootstrap-handout.zip'),
+      buildTestHandoutZip('homework-bootstrap', {
+        'homework-bootstrap.qmd': rQmd,
+        'data.csv': 'a,b\n1,2\n',
+      }),
+    )
+
+    // 2. HW6 zero-code-cell handwritten PDF homework
+    const hw6Html = `<!doctype html><html><body>
+      <div id="exr-ratio-bias" class="callout callout-exercise"><p>Handwritten proof</p></div>
+      <div id="ans-exr-ratio-bias" class="callout callout-answer" title="Template"><div class="callout-header"><div class="callout-title-container">Template</div></div><div class="callout-body"><p><em>(your answer here)</em></p></div></div>
+    </body></html>`
+    const hw6Qmd = [
+      '---',
+      'title: "Homework 6"',
+      '---',
+      ':::{#exr-ratio-bias .callout-exercise}',
+      'Write out the proof by hand.',
+      ':::',
+      '::: {#ans-exr-ratio-bias .callout-answer .callout-note title="Template"}',
+      '*(your answer here)*',
+      ':::',
+    ].join('\n')
+    writeFileSync(join(pubDir, 'static', 'book', 'homework', 'homework-06.html'), hw6Html)
+    writeFileSync(
+      join(pubDir, 'static', 'book', 'homework', 'handouts', 'homework-06-handout.zip'),
+      buildTestHandoutZip('homework-06', { 'homework-06.qmd': hw6Qmd }),
+    )
+
+    // 3. Contaminated solution page (must be refused!)
+    const leakedHtml = `<!doctype html><html><body><div class="callout-solution">SECRET SOLUTION</div></body></html>`
+    writeFileSync(join(pubDir, 'static', 'book', 'homework', 'homework-leaked.html'), leakedHtml)
+
+    const store = new ClassroomStore(dbPath)
+    store.upsertCourse({ id: 'qtm285', title: 'QTM 285', preferredName: 'Skip' })
+    const aliceToken = 'alice-secret-token-123456'
+    const bobToken = 'bob-secret-token-654321'
+    store.upsertStudent({ id: 'qtm285:alice', courseId: 'qtm285', displayName: 'Alice', enrollmentToken: aliceToken })
+    store.upsertStudent({ id: 'qtm285:bob', courseId: 'qtm285', displayName: 'Bob', enrollmentToken: bobToken })
+    store.upsertAssignment({ id: 'hw-boot', courseId: 'qtm285', title: 'Bootstrap', dueAt: '2027-01-01', bookPageFile: 'homework/homework-bootstrap.html' })
+    store.upsertAssignment({ id: 'hw-06', courseId: 'qtm285', title: 'HW6', dueAt: '2027-01-02', bookPageFile: 'homework/homework-06.html' })
+    store.upsertAssignment({ id: 'hw-leaked', courseId: 'qtm285', title: 'Leaked', dueAt: '2027-01-03', bookPageFile: 'homework/homework-leaked.html' })
+
+    const projectDir = name => join(filesRoot, name)
+    const sourceDir = name => join(filesRoot, name, 'source')
+    const submissionFiles = createClassroomSubmissionFiles(projectDir)
+    const draftManager = createClassroomDraftManager({
+      store,
+      draftsRoot: filesRoot,
+      handoutDeps: { classroomPublicationDir: pubDir },
+    })
+
+    const app = express()
+    app.use(express.json({ limit: '50mb' }))
+    app.use('/api/classroom', createClassroomRouter({
+      store,
+      submissionFiles,
+      projectDir,
+      sourceDir,
+      draftManager,
+    }))
+    app.use('/classroom', createClassroomDraftPageRouter({
+      store,
+      draftManager,
+      resolvePrincipal: classroomPrincipal,
+    }))
+    app.use(createClassroomDraftGit({
+      resolveDraft: (token, assignmentId) => draftManager.resolveGitDraftForToken(token, assignmentId),
+    }))
+
+    const server = http.createServer(app)
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address()
+    const base = `http://127.0.0.1:${port}`
+
+    try {
+      // Unauthenticated request refused
+      const unauth = await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`)
+      assert.equal(unauth.status, 401)
+
+      // Solution-leaking page is refused by assertCleanStudentPage
+      const leakedRes = await fetch(`${base}/classroom/assignments/hw-leaked/draft`, {
+        headers: { 'x-tlda-student-token': aliceToken },
+        redirect: 'manual',
+      })
+      assert.equal(leakedRes.status, 500)
+
+      // Case 1: Ordinary {r} homework — unrun edit survives reopen, stale save returns 409
+      const bootSrcRes = await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
+        headers: { 'x-tlda-student-token': aliceToken },
+      })
+      assert.equal(bootSrcRes.status, 200)
+      const bootSrc = await bootSrcRes.json()
+      assert.equal(bootSrc.defaultFence, '{r}')
+      assert.deepEqual(bootSrc.questions, ['exr-boot-1'])
+      assert.deepEqual(bootSrc.resources, ['data.csv'])
+      assert.deepEqual(bootSrc.setupChunks, ['x <- 1:5'])
+
+      const editedBoot = replaceClassroomQmdAnswer(bootSrc.document, 'exr-boot-1', 'My unrun edit.\n\n```{r}\n#| label: cell-unrun\nsum(x) + 99\n```')
+      const save1 = await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
+        method: 'PUT',
+        headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ document: editedBoot, revision: bootSrc.revision, changeId: crypto.randomUUID() }),
+      })
+      assert.equal(save1.status, 200)
+      const saved1 = await save1.json()
+      assert.notEqual(saved1.revision, bootSrc.revision)
+
+      // Stale revision rejected with 409
+      const stale = await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
+        method: 'PUT',
+        headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ document: editedBoot + '\nmore', revision: bootSrc.revision, changeId: crypto.randomUUID() }),
+      })
+      assert.equal(stale.status, 409)
+
+      // Reopen returns the saved unrun edit
+      const reopened = await (await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
+        headers: { 'x-tlda-student-token': aliceToken },
+      })).json()
+      assert.match(reopened.document, /sum\(x\) \+ 99/)
+
+      // Case 2: HW6 zero-code-cell — attach handwritten PDF + photo in unified photos/ library, commit into Git, verify cross-student isolation, meta_json, and removal guard
+      const hw6Src = await (await fetch(`${base}/api/classroom/assignments/hw-06/draft/source`, {
+        headers: { 'x-tlda-student-token': aliceToken },
+      })).json()
+      assert.deepEqual(hw6Src.questions, ['exr-ratio-bias'])
+
+      const pdfId = crypto.randomUUID()
+      const addPdfRes = await fetch(`${base}/api/classroom/assignments/hw-06/draft/questions/exr-ratio-bias/library`, {
+        method: 'POST',
+        headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: pdfId,
+          kind: 'photo',
+          name: 'handwritten-proof.pdf',
+          data: TINY_PDF_DATA_URL,
+          meta: { page: 1, rotate: 0 },
+        }),
+      })
+      assert.equal(addPdfRes.status, 200)
+      const hw6Lib = await addPdfRes.json()
+      assert.equal(hw6Lib.photos.length, 1)
+      assert.equal(hw6Lib.photos[0].kind, 'pdf')
+      assert.equal(hw6Lib.photos[0].path, 'photos/ratio-bias-01.pdf')
+      assert.deepEqual(hw6Lib.photos[0].meta, { page: 1, rotate: 0 })
+
+      const photoId = crypto.randomUUID()
+      const addPhotoRes = await fetch(`${base}/api/classroom/assignments/hw-06/draft/questions/exr-ratio-bias/library`, {
+        method: 'POST',
+        headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: photoId, kind: 'photo', data: TINY_PNG_DATA_URL }),
+      })
+      assert.equal(addPhotoRes.status, 200)
+      const hw6Lib2 = await addPhotoRes.json()
+      assert.equal(hw6Lib2.photos.length, 2)
+      assert.equal(hw6Lib2.photos[1].path, 'photos/ratio-bias-02.png')
+
+      // Insert both PDF embed and photo into HW6 answer and save
+      const { document: hw6WithPdf } = insertClassroomQmdContent(hw6Src.document, 'exr-ratio-bias', {
+        caret: 0,
+        markdown: `<embed src="${hw6Lib.photos[0].path}" type="application/pdf" width="100%" height="600">\n\n![Photo 1](${hw6Lib2.photos[1].path})`,
+        block: true,
+      })
+      const saveHw6 = await fetch(`${base}/api/classroom/assignments/hw-06/draft/source`, {
+        method: 'PUT',
+        headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ document: hw6WithPdf, revision: hw6Src.revision, changeId: crypto.randomUUID() }),
+      })
+      assert.equal(saveHw6.status, 200)
+      const savedHw6 = await saveHw6.json()
+
+      // Verify BOTH PDF and photo bytes are committed in Alice's Git tree under photos/
+      const aliceHw6Repo = draftManager.draftPaths('hw-06', 'qtm285:alice').repoPath
+      const gitFiles = await listClassroomDraftFiles(aliceHw6Repo, savedHw6.revision)
+      assert.equal(gitFiles.includes('photos/ratio-bias-01.pdf'), true)
+      assert.equal(gitFiles.includes('photos/ratio-bias-02.png'), true)
+
+      // Bob cannot read Alice's PDF or photo
+      const bobPdf = await fetch(`${base}/api/classroom/assignments/hw-06/draft/photos/ratio-bias-01.pdf`, {
+        headers: { 'x-tlda-student-token': bobToken },
+      })
+      assert.equal(bobPdf.status, 404)
+
+      // Alice CAN read her PDF
+      const alicePdf = await fetch(`${base}/api/classroom/assignments/hw-06/draft/photos/ratio-bias-01.pdf`, {
+        headers: { 'x-tlda-student-token': aliceToken },
+      })
+      assert.equal(alicePdf.status, 200)
+      assert.equal(Buffer.from(await alicePdf.arrayBuffer()).equals(TINY_PDF_BYTES), true)
+
+      // Removing a linked PDF is refused with 409
+      const delLinked = await fetch(`${base}/api/classroom/assignments/hw-06/draft/questions/exr-ratio-bias/library/image/${pdfId}`, {
+        method: 'DELETE',
+        headers: { 'x-tlda-student-token': aliceToken },
+      })
+      assert.equal(delLinked.status, 409)
+
+      // Unlinking the PDF allows removal
+      const hw6Unlinked = replaceClassroomQmdAnswer(hw6WithPdf, 'exr-ratio-bias', `![Photo 1](${hw6Lib2.photos[1].path})`)
+      const saveHw6Unlinked = await fetch(`${base}/api/classroom/assignments/hw-06/draft/source`, {
+        method: 'PUT',
+        headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ document: hw6Unlinked, revision: savedHw6.revision, changeId: crypto.randomUUID() }),
+      })
+      assert.equal(saveHw6Unlinked.status, 200)
+      const delUnlinked = await fetch(`${base}/api/classroom/assignments/hw-06/draft/questions/exr-ratio-bias/library/image/${pdfId}`, {
+        method: 'DELETE',
+        headers: { 'x-tlda-student-token': aliceToken },
+      })
+      assert.equal(delUnlinked.status, 200)
+      assert.equal((await delUnlinked.json()).photos[0].removed, true)
+
+      // Single-use QR transfer flow
+      const qrRes = await fetch(`${base}/api/classroom/assignments/hw-boot/draft/qr`, {
+        headers: { 'x-tlda-student-token': aliceToken },
+      })
+      assert.equal(qrRes.status, 200)
+      assert.match(await qrRes.text(), /^<svg /)
+
+      // Mint a known transfer code and redeem via /classroom/assignments/hw-boot/draft
+      const code = 'test-transfer-code-123456'
+      store.createDeviceTransfer({
+        studentId: 'qtm285:alice',
+        courseId: 'qtm285',
+        transferCode: code,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      })
+      const redeem = await fetch(`${base}/classroom/assignments/hw-boot/draft?phone=1&course=qtm285&transfer=${code}`, {
+        redirect: 'manual',
+      })
+      assert.equal(redeem.status, 302)
+      assert.equal(redeem.headers.get('location'), '/classroom/assignments/hw-boot/draft?phone=1')
+      const cookie = redeem.headers.get('set-cookie')
+      assert.match(cookie || '', /tlda_classroom_token=/)
+      // Replaying same transfer code fails with 409
+      const replay = await fetch(`${base}/classroom/assignments/hw-boot/draft?phone=1&course=qtm285&transfer=${code}`, {
+        redirect: 'manual',
+      })
+      assert.equal(replay.status, 409)
+
+      // Draft page redirect + script injection works with redeemed cookie
+      const pageRedirect = await fetch(`${base}/classroom/assignments/hw-boot/draft?phone=1`, {
+        headers: { cookie: cookie.split(';')[0] },
+        redirect: 'manual',
+      })
+      assert.equal(pageRedirect.status, 302)
+      const pageRes = await fetch(`${base}${pageRedirect.headers.get('location')}`, {
+        headers: { cookie: cookie.split(';')[0] },
+      })
+      assert.equal(pageRes.status, 200)
+      const pageHtml = await pageRes.text()
+      assert.match(pageHtml, /data-assignment="hw-boot"/)
+      assert.match(pageHtml, /data-api-base="\/api\/classroom\/assignments\/hw-boot\/draft"/)
+
+      // Git HTTP clone & push over /git/classroom/assignments/hw-boot/draft.git
+      const cloneDir = join(tmp, 'alice-clone')
+      const authHeader = `Authorization: Basic ${Buffer.from(`classroom:${aliceToken}`).toString('base64')}`
+      await execFileAsync('git', ['-c', `http.extraHeader=${authHeader}`, 'clone', `${base}/git/classroom/assignments/hw-boot/draft.git`, cloneDir])
+      const clonedQmd = join(cloneDir, 'homework-bootstrap.qmd')
+      const { source: serverSource } = await readClassroomDraftSource(draftManager.draftPaths('hw-boot', 'qtm285:alice').repoPath, 'homework-bootstrap.qmd')
+      assert.match(serverSource, /sum\(x\) \+ 99/)
+      writeFileSync(clonedQmd, serverSource + '\n<!-- Positron edit -->\n')
+      await execFileAsync('git', ['-C', cloneDir, 'config', 'user.name', 'Alice'])
+      await execFileAsync('git', ['-C', cloneDir, 'config', 'user.email', 'alice@example.invalid'])
+      await execFileAsync('git', ['-C', cloneDir, 'add', 'homework-bootstrap.qmd'])
+      await execFileAsync('git', ['-C', cloneDir, 'commit', '-m', 'Positron edit'])
+      await execFileAsync('git', ['-C', cloneDir, '-c', `http.extraHeader=${authHeader}`, 'push', 'origin', 'HEAD:refs/heads/main'])
+
+      const afterPush = await (await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
+        headers: { 'x-tlda-student-token': aliceToken },
+      })).json()
+      assert.match(afterPush.document, /Positron edit/)
+    } finally {
+      server.close()
+      store.close()
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})

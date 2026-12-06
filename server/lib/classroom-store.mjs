@@ -108,6 +108,24 @@ export class ClassroomStore {
         created_at TEXT NOT NULL, returned_at TEXT,
         FOREIGN KEY (assignment_id, student_id) REFERENCES submissions(assignment_id, student_id) ON DELETE CASCADE
       );
+      CREATE TABLE IF NOT EXISTS classroom_draft_library (
+        assignment_id TEXT NOT NULL,
+        student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+        question_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('photo','plot','pdf','table')),
+        seq INTEGER NOT NULL,
+        path TEXT,
+        mime_type TEXT,
+        name TEXT,
+        data TEXT NOT NULL,
+        meta_json TEXT,
+        removed INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (assignment_id, student_id, question_id, id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_classroom_draft_library_path
+        ON classroom_draft_library(assignment_id, student_id, path) WHERE path IS NOT NULL;
     `)
     const courseColumns = new Set(this.db.pragma('table_info(courses)').map(column => column.name))
     if (!courseColumns.has('preferred_name')) this.db.exec('ALTER TABLE courses ADD COLUMN preferred_name TEXT')
@@ -170,6 +188,8 @@ export class ClassroomStore {
     if (!studentColumns.has('university_login')) this.db.exec('ALTER TABLE students ADD COLUMN university_login TEXT')
     if (!studentColumns.has('layer_scope')) this.db.exec("ALTER TABLE students ADD COLUMN layer_scope TEXT NOT NULL DEFAULT 'student' CHECK (layer_scope IN ('student','common'))")
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_students_course_login ON students(course_id, university_login) WHERE university_login IS NOT NULL')
+    const draftLibraryColumns = new Set(this.db.pragma('table_info(classroom_draft_library)').map(column => column.name))
+    if (!draftLibraryColumns.has('meta_json')) this.db.exec('ALTER TABLE classroom_draft_library ADD COLUMN meta_json TEXT')
   }
 
   /**
@@ -859,5 +879,59 @@ export class ClassroomStore {
       graded: cells.filter(x => x.state === 'graded').length,
       returned: cells.filter(x => x.state === 'returned').length,
     } }
+  }
+
+  listDraftLibrary(assignmentId, studentId, { questionId = null } = {}) {
+    const rows = questionId == null
+      ? this.db.prepare(`SELECT question_id AS questionId, id, kind, seq, path, mime_type AS mimeType, name, data, meta_json AS metaJson, removed, created_at AS createdAt
+          FROM classroom_draft_library
+          WHERE assignment_id=? AND student_id=?
+          ORDER BY question_id, seq, created_at`).all(assignmentId, studentId)
+      : this.db.prepare(`SELECT question_id AS questionId, id, kind, seq, path, mime_type AS mimeType, name, data, meta_json AS metaJson, removed, created_at AS createdAt
+          FROM classroom_draft_library
+          WHERE assignment_id=? AND student_id=? AND question_id=?
+          ORDER BY seq, created_at`).all(assignmentId, studentId, questionId)
+    return rows.map(({ metaJson, ...row }) => ({ ...row, meta: metaJson ? JSON.parse(metaJson) : null, removed: row.removed === 1 }))
+  }
+
+  addDraftLibraryItem({ assignmentId, studentId, questionId, id, kind, pathForSeq = null, mimeType = null, name = null, data, meta = null, createdAt = new Date().toISOString() }) {
+    return this.db.transaction(() => {
+      const existing = this.db.prepare(`SELECT question_id AS questionId, id, kind, seq, path, mime_type AS mimeType, name, data, meta_json AS metaJson, removed, created_at AS createdAt
+        FROM classroom_draft_library
+        WHERE assignment_id=? AND student_id=? AND question_id=? AND id=?`).get(assignmentId, studentId, questionId, id)
+      if (existing) {
+        const { metaJson, ...row } = existing
+        return { ...row, meta: metaJson ? JSON.parse(metaJson) : null, removed: row.removed === 1 }
+      }
+      const groupKinds = kind === 'table' ? ['table'] : ['photo', 'plot', 'pdf']
+      const placeholders = groupKinds.map(() => '?').join(',')
+      const maxRow = this.db.prepare(`SELECT COALESCE(MAX(seq), 0) AS maxSeq
+        FROM classroom_draft_library
+        WHERE assignment_id=? AND student_id=? AND question_id=? AND kind IN (${placeholders})`).get(assignmentId, studentId, questionId, ...groupKinds)
+      const seq = (maxRow?.maxSeq || 0) + 1
+      const path = typeof pathForSeq === 'function' ? pathForSeq(seq) : pathForSeq
+      const metaJson = meta == null ? null : JSON.stringify(meta)
+      this.db.prepare(`INSERT INTO classroom_draft_library
+        (assignment_id, student_id, question_id, id, kind, seq, path, mime_type, name, data, meta_json, removed, created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,0,?)`).run(assignmentId, studentId, questionId, id, kind, seq, path ?? null, mimeType, name, data, metaJson, createdAt)
+      return { questionId, id, kind, seq, path: path ?? null, mimeType, name, data, meta: meta ?? null, removed: false, createdAt }
+    })()
+  }
+
+  removeDraftLibraryItem(assignmentId, studentId, questionId, id) {
+    this.db.prepare(`UPDATE classroom_draft_library
+      SET removed=1
+      WHERE assignment_id=? AND student_id=? AND question_id=? AND id=? AND removed=0`).run(assignmentId, studentId, questionId, id)
+    return this.listDraftLibrary(assignmentId, studentId, { questionId })
+  }
+
+  getDraftLibraryAttachmentByPath(assignmentId, studentId, filePath) {
+    const row = this.db.prepare(`SELECT question_id AS questionId, id, kind, seq, path, mime_type AS mimeType, name, data, meta_json AS metaJson, removed, created_at AS createdAt
+      FROM classroom_draft_library
+      WHERE assignment_id=? AND student_id=? AND path=?
+      LIMIT 1`).get(assignmentId, studentId, filePath)
+    if (!row) return null
+    const { metaJson, ...rest } = row
+    return { ...rest, meta: metaJson ? JSON.parse(metaJson) : null, removed: rest.removed === 1 }
   }
 }

@@ -156,6 +156,11 @@ import { attachProjectInfoObservation } from './lib/http-project-info-observatio
 import { markdownResponseTiming } from './lib/markdown-response-timing.mjs'
 import { classroomPrincipal, createClassroomRouter, logClassroomRefusal, requireClassroomDocumentAccess, requireClassroomDocumentReader, serveReceivedClassroomSubmission } from './routes/classroom.mjs'
 import { createClassroomSubmissionFiles } from './lib/classroom-submission-files.mjs'
+import { createClassroomDraftManager, createClassroomDraftPageRouter } from './lib/classroom-notebook-route.mjs'
+import { createClassroomDraftGit } from './lib/classroom-draft-git.mjs'
+import { resolveHandoutDerivative } from './lib/handout-archive.mjs'
+import { classroomDeliveryCache } from './lib/classroom-delivery.mjs'
+import { deriveClassroomHandout, remoteFrozenClassroomTemplate } from './lib/classroom-handout.mjs'
 import { ClassroomStore } from './lib/classroom-store.mjs'
 import { installReviewedActionRoutes, installLegacyPromptResponseRoute, recordLegacyResponse } from './routes/reviewed-actions.mjs'
 import { initAuth, isTokenGatingEnabled, resolveIdentity, extractToken, requireRead, requireOperatorWrite, loginRoute } from './lib/auth.mjs'
@@ -7823,12 +7828,33 @@ app.locals.classroomStore = classroomStore
 
 
 app.use('/api/projects', projectRoutes)
+const classroomDraftManager = createClassroomDraftManager({
+  store: classroomStore,
+  draftsRoot: PROJECTS_DIR,
+  handoutDeps: {
+    resolveHandoutDerivative,
+    classroomPublicationDir: () => app.locals.classroomPublicationDir || process.env.TLDA_STATIC_DIR || null,
+    cacheRoot: () => {
+      const staticDir = app.locals.classroomPublicationDir || process.env.TLDA_STATIC_DIR || null
+      return staticDir ? classroomDeliveryCache(staticDir) : null
+    },
+    projectDir: getProjectDir,
+    readProject,
+    storeRoot: configuredArtifactStoreRoot(),
+    projectsDir: PROJECTS_DIR,
+    readLifecycles: async projectName => (await sourceLifecycleStore(projectName)).listRevisionLifecycles(projectName),
+    readIssuedTemplate: remoteFrozenClassroomTemplate,
+    deriveHandout: deriveClassroomHandout,
+  },
+})
+app.locals.classroomDraftManager = classroomDraftManager
 // Constructed here, not at import: a module-level router opened its database
 // as a side effect of being imported, which made any tool or test that touched
 // the module open one too — including several at once, which SQLite refuses.
 app.use('/api/classroom', createClassroomRouter({
   store: classroomStore,
   submissionFiles: classroomSubmissionFiles,
+  draftManager: classroomDraftManager,
   readerUrls: app.locals.classroomReaderUrls,
   roomAccess: (req, roomId) => ({ access: roomAccessFor({ roomId, principal: req.classroomPrincipal, classroomStore }) }),
   readRoomRecords: async roomId => {
@@ -7871,6 +7897,14 @@ app.use('/api/classroom', createClassroomRouter({
     })
     return records.map(record => record.id).filter(id => room.getRecord(id))
   },
+}))
+app.use('/classroom', createClassroomDraftPageRouter({
+  store: classroomStore,
+  draftManager: classroomDraftManager,
+  resolvePrincipal: classroomPrincipal,
+}))
+app.use(createClassroomDraftGit({
+  resolveDraft: (token, assignmentId) => classroomDraftManager.resolveGitDraftForToken(token, assignmentId),
 }))
 
 // Handwriting recognition (MyScript proxy)

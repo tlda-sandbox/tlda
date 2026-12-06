@@ -18,7 +18,8 @@
  */
 export function spaFallbackRefusal(path) {
   const clean = String(path || '').split('?')[0]
-  if (clean.startsWith('/api/') || clean.startsWith('/docs/')) return 'api-or-docs'
+  if (clean.startsWith('/api/') || clean.startsWith('/docs/') || clean.startsWith('/git/')) return 'api-or-docs'
+  if (clean.startsWith('/classroom/assignments/')) return 'classroom-draft'
   // A tab opened before a deploy still requests its own content-hashed
   // chunks; answering those with the shell makes the browser parse HTML as a
   // module and throw uncaught.

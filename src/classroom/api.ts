@@ -68,6 +68,11 @@ export type ClassroomIdentity =
   // than an empty name.
   | { role: 'instructor'; instructorId: string; courseId: string; displayName?: string; preferredName: string | null; pronouns?: string | null }
 
+export function classroomDraftHref(assignmentId: string): string {
+  const base = DATABASE_HTTP ? DATABASE_HTTP.replace(/\/+$/, '') : ''
+  return `${base}/classroom/assignments/${encodeURIComponent(assignmentId)}/draft`
+}
+
 export const classroomApi = {
   browserAccounts: (courseId: string) => request<{ accounts: ClassroomAccount[] }>(`/courses/${encodeURIComponent(courseId)}/browser-accounts`),
   switchBrowserAccount: (courseId: string, options: { id?: string; token?: string }) =>
