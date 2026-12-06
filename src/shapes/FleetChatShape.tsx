@@ -4410,7 +4410,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       }
       // Not measurable yet (detached, display:none): measured again next pass,
       // as it was when every pass measured every row.
-      if (!Number.isFinite(nextHeight) || nextHeight <= 0) { retry.push(key); continue }
+      if (typeof nextHeight !== 'number' || !Number.isFinite(nextHeight) || nextHeight <= 0) { retry.push(key); continue }
       measured.push([key, nextHeight])
     }
     measureAllRowsRef.current = false

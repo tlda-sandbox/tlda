@@ -112,6 +112,18 @@ export function classifyRowHeightDelta({
  * than a browser layout clamp. Tracks touch-held independently of pointer-held
  * (iOS fires `pointercancel` as soon as native touch scrolling begins) and
  * keeps continuous momentum glides attributed across frames.
+ *
+ * @param {object} params
+ * @param {number} params.now
+ * @param {boolean} [params.pointerHeld]
+ * @param {boolean} [params.touchHeld]
+ * @param {number | null} [params.lastWheelAt]
+ * @param {number | null} [params.lastTouchAt]
+ * @param {number | null} [params.lastKeyAt]
+ * @param {number | null} [params.lastPointerAt]
+ * @param {number} [params.lastUserScrollAt]
+ * @param {number} [params.inputWindowMs]
+ * @param {number} [params.momentumWindowMs]
  */
 export function isScrollInputAttributed({
   now,
@@ -377,6 +389,11 @@ function locateSubBlockElement(row, entry) {
  * (after mutation/resize), return how many CSS pixels the visible sub-block
  * moved inside the row (`newTopInRow - oldTopInRow`), or 0 if no anchored
  * sub-block survived.
+ *
+ * @param {Element | null} row
+ * @param {Array<any> | null} entries
+ * @param {number} [scale]
+ * @param {DOMRect | null} [preReadRowRect]
  */
 export function resolveStraddleSubBlockDelta(row, entries, scale = 1, preReadRowRect = null) {
   if (!row || !Array.isArray(entries) || entries.length === 0) return 0
