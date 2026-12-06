@@ -6,6 +6,7 @@ import { PAGES_FROM } from '../activeConfig'
 import { usePublicationPageInfo } from './usePublicationPageInfo'
 import { publishedSolutionForAssignment } from './assignmentMatch'
 import { ClassroomAccountMenu } from './ClassroomAccountMenu'
+import { SavePasskeyButton } from './ClassroomPasskeysSection'
 import './ClassroomWorkspace.css'
 
 // The assignment this page is already about, when every carrier present
@@ -231,6 +232,7 @@ export function ClassroomDeviceTransferRedeem() {
     {registration && <section className="classroomTokenResult">
       <h2>Class added</h2>
       <p>This device now opens the same classroom work as your other device.</p>
+      <SavePasskeyButton courseId={courseId} />
       {/*
         The other half of being set up, and the half that used to be reachable
         only from the registration screen. A student who is here because Positron

@@ -4,6 +4,8 @@ import { classroomApi, type ClassroomIdentity } from './api'
 import { classroomCourseId, readClassroomToken, rememberClassroomToken, rememberedClassroomAccounts,
   selectClassroomAccount, signOutClassroomAccount, type ClassroomAccount } from './classroomToken'
 import { CLASSROOM_SESSION_READY } from './privateTransport'
+import { passkeysSupported, signInWithClassroomPasskey } from './classroomPasskeys'
+import { ClassroomPasskeysSection } from './ClassroomPasskeysSection'
 import './ClassroomWorkspace.css'
 
 export async function activateClassroomCredential(courseId: string, token: string, id?: string) {
@@ -50,8 +52,9 @@ export function ClassroomAccountMenu({ identity: knownIdentity, compact = false 
   const remembered = rememberedClassroomAccounts(courseId)
   const choices = new Map(cookieAccounts.map(account => [account.id, account]))
   for (const account of remembered) choices.set(account.id, account)
+  const canUsePasskeys = passkeysSupported()
   const alternate = [...choices.values()].filter(account => account.id !== activeId)
-  if (identity === undefined || (compact && !alternate.length)) return null
+  if (identity === undefined || (compact && !alternate.length && !canUsePasskeys)) return null
 
   const changeAccount = async (change: () => Promise<void>) => {
     setBusy(true)
@@ -87,6 +90,10 @@ export function ClassroomAccountMenu({ identity: knownIdentity, compact = false 
         await classroomApi.signOutBrowserAccount(courseId, activeId)
         signOutClassroomAccount(courseId, activeId)
       })}>Sign out</button>}
+      {activeId && canUsePasskeys && <ClassroomPasskeysSection courseId={courseId} activeId={activeId} />}
+      {canUsePasskeys && (!activeId || adding || !alternate.length) && <button type="button" disabled={busy} onClick={() => void changeAccount(async () => {
+        await signInWithClassroomPasskey(courseId)
+      })}>Sign in with passkey</button>}
       {activeId && alternate.length > 0 && !adding && <button type="button" disabled={busy} onClick={() => setAdding(true)}>Add account</button>}
       {activeId && (!alternate.length || adding) && <form onSubmit={event => {
         event.preventDefault()

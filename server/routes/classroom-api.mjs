@@ -17,6 +17,7 @@ import { createRequire } from 'node:module'
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { studentOverlayRoomId } from '../../shared/classroom-rooms.mjs'
 import { attachClassroomDraftApiRoutes } from '../lib/classroom-notebook-route.mjs'
+import { installClassroomPasskeyRoutes } from '../lib/classroom-passkey-routes.mjs'
 
 /** A recording id that names a file in a recordings directory and nothing else. */
 const RECORDING_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -399,6 +400,11 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   })
   installClassroomReaderSessionRoutes(router, { store, bases: readerUrls })
   installClassroomAccountRoutes(router, { store })
+  installClassroomPasskeyRoutes(router, {
+    store,
+    resolvePrincipal,
+    signInClassroomBrowser,
+  })
   // Self-enrolment is the product: a student with no credential yet arrives and
   // leaves holding a per-person token. Gating this on a bearer would make the
   // class link the credential, which is exactly the model being removed. The

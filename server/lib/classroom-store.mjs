@@ -126,6 +126,41 @@ export class ClassroomStore {
       );
       CREATE INDEX IF NOT EXISTS idx_classroom_draft_library_path
         ON classroom_draft_library(assignment_id, student_id, path) WHERE path IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS classroom_passkeys (
+        id TEXT PRIMARY KEY,
+        course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+        principal_type TEXT NOT NULL CHECK (principal_type IN ('student','instructor')),
+        principal_id TEXT NOT NULL,
+        user_handle TEXT NOT NULL,
+        credential_id TEXT NOT NULL,
+        rp_id TEXT NOT NULL,
+        public_key_jwk TEXT NOT NULL,
+        alg INTEGER NOT NULL,
+        sign_count INTEGER NOT NULL DEFAULT 0,
+        transports_json TEXT,
+        label TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT,
+        revoked_at TEXT,
+        UNIQUE(course_id, rp_id, credential_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_classroom_passkeys_principal
+        ON classroom_passkeys(course_id, principal_type, principal_id) WHERE revoked_at IS NULL;
+      CREATE TABLE IF NOT EXISTS classroom_webauthn_challenges (
+        id TEXT PRIMARY KEY,
+        course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('register','authenticate')),
+        challenge TEXT UNIQUE NOT NULL,
+        principal_type TEXT,
+        principal_id TEXT,
+        expected_origin TEXT NOT NULL,
+        expected_rp_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        consumed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_classroom_webauthn_challenges_expires
+        ON classroom_webauthn_challenges(expires_at);
     `)
     const courseColumns = new Set(this.db.pragma('table_info(courses)').map(column => column.name))
     if (!courseColumns.has('preferred_name')) this.db.exec('ALTER TABLE courses ADD COLUMN preferred_name TEXT')
@@ -528,6 +563,151 @@ export class ClassroomStore {
       if (!result.changes) return { status: 'used' }
       return { status: 'redeemed', student: this.getStudent(row.studentId) }
     })()
+  }
+
+  issueStudentPasskeySession({ id = crypto.randomUUID(), studentId, courseId, enrollmentToken, now = new Date().toISOString() }) {
+    const student = this.getStudent(studentId)
+    if (!student || !student.active || student.courseId !== courseId) throw new Error('student not found in course')
+    this.db.prepare(`INSERT INTO student_device_credentials(id,student_id,transfer_code_hash,device_token_hash,created_at,expires_at,redeemed_at)
+      VALUES (?,?,?,?,?,?,?)`).run(
+      id,
+      studentId,
+      hashEnrollmentToken(`passkey:${id}`),
+      hashEnrollmentToken(enrollmentToken),
+      now,
+      now,
+      now,
+    )
+    return student
+  }
+
+  createWebAuthnChallenge({ id = crypto.randomUUID(), courseId, kind, challenge, principalType = null, principalId = null, expectedOrigin, expectedRpId, createdAt = new Date().toISOString(), expiresAt }) {
+    this.db.prepare('DELETE FROM classroom_webauthn_challenges WHERE expires_at <= ? OR consumed_at IS NOT NULL').run(createdAt)
+    this.db.prepare(`INSERT INTO classroom_webauthn_challenges(id,course_id,kind,challenge,principal_type,principal_id,expected_origin,expected_rp_id,created_at,expires_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
+      id,
+      courseId,
+      kind,
+      challenge,
+      principalType,
+      principalId,
+      expectedOrigin,
+      expectedRpId,
+      createdAt,
+      expiresAt,
+    )
+    return { id, courseId, kind, challenge, expectedOrigin, expectedRpId, createdAt, expiresAt }
+  }
+
+  consumeWebAuthnChallenge({ courseId, kind, challenge, principalType = null, principalId = null, now = new Date().toISOString() }) {
+    return this.db.transaction(() => {
+      const row = this.db.prepare(`SELECT id, course_id AS courseId, kind, challenge,
+        principal_type AS principalType, principal_id AS principalId,
+        expected_origin AS expectedOrigin, expected_rp_id AS expectedRpId,
+        created_at AS createdAt, expires_at AS expiresAt, consumed_at AS consumedAt
+        FROM classroom_webauthn_challenges WHERE challenge=?`).get(String(challenge || ''))
+      if (!row || row.courseId !== courseId || row.kind !== kind) return { status: 'invalid' }
+      if (kind === 'register' && (row.principalType !== principalType || row.principalId !== principalId)) {
+        return { status: 'invalid' }
+      }
+      if (row.consumedAt) return { status: 'used' }
+      if (new Date(row.expiresAt).getTime() <= new Date(now).getTime()) return { status: 'expired' }
+      const updated = this.db.prepare(`UPDATE classroom_webauthn_challenges
+        SET consumed_at=? WHERE id=? AND consumed_at IS NULL`).run(now, row.id)
+      if (!updated.changes) return { status: 'used' }
+      return { status: 'consumed', challenge: row }
+    })()
+  }
+
+  listPasskeys({ courseId, principalType, principalId }) {
+    return this.db.prepare(`SELECT id, course_id AS courseId, principal_type AS principalType,
+      principal_id AS principalId, credential_id AS credentialId, rp_id AS rpId,
+      transports_json AS transportsJson, label, created_at AS createdAt, last_used_at AS lastUsedAt
+      FROM classroom_passkeys
+      WHERE course_id=? AND principal_type=? AND principal_id=? AND revoked_at IS NULL
+      ORDER BY created_at DESC`).all(courseId, principalType, principalId).map((row) => ({
+      id: row.id,
+      courseId: row.courseId,
+      principalType: row.principalType,
+      principalId: row.principalId,
+      credentialId: row.credentialId,
+      rpId: row.rpId,
+      transports: row.transportsJson ? JSON.parse(row.transportsJson) : [],
+      label: row.label,
+      createdAt: row.createdAt,
+      lastUsedAt: row.lastUsedAt,
+    }))
+  }
+
+  savePasskey({ id = crypto.randomUUID(), courseId, principalType, principalId, userHandle, credentialId, rpId, publicKeyJwk, alg, signCount = 0, transports = [], label = 'Passkey', createdAt = new Date().toISOString(), maxPerPrincipal = 20 }) {
+    return this.db.transaction(() => {
+      const countRow = this.db.prepare(`SELECT COUNT(*) AS count FROM classroom_passkeys
+        WHERE course_id=? AND principal_type=? AND principal_id=? AND revoked_at IS NULL`)
+        .get(courseId, principalType, principalId)
+      if ((countRow?.count || 0) >= maxPerPrincipal) {
+        const err = new Error(`Passkey limit reached (maximum ${maxPerPrincipal} active passkeys per account)`)
+        err.code = 'PASSKEY_LIMIT_REACHED'
+        throw err
+      }
+      const cleanLabel = String(label || 'Passkey').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Passkey'
+      const cleanTransports = Array.isArray(transports) ? transports : []
+      this.db.prepare(`INSERT INTO classroom_passkeys(id,course_id,principal_type,principal_id,user_handle,credential_id,rp_id,public_key_jwk,alg,sign_count,transports_json,label,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        id,
+        courseId,
+        principalType,
+        principalId,
+        userHandle,
+        credentialId,
+        rpId,
+        JSON.stringify(publicKeyJwk),
+        alg,
+        signCount,
+        JSON.stringify(cleanTransports),
+        cleanLabel,
+        createdAt,
+      )
+      return {
+        id,
+        courseId,
+        principalType,
+        principalId,
+        credentialId,
+        rpId,
+        transports: cleanTransports,
+        label: cleanLabel,
+        createdAt,
+        lastUsedAt: null,
+      }
+    })()
+  }
+
+  findActivePasskey({ courseId, rpId, credentialId }) {
+    const row = this.db.prepare(`SELECT id, course_id AS courseId, principal_type AS principalType,
+      principal_id AS principalId, user_handle AS userHandle, credential_id AS credentialId,
+      rp_id AS rpId, public_key_jwk AS publicKeyJwk, alg, sign_count AS signCount,
+      transports_json AS transportsJson, label, created_at AS createdAt, last_used_at AS lastUsedAt
+      FROM classroom_passkeys
+      WHERE course_id=? AND rp_id=? AND credential_id=? AND revoked_at IS NULL`)
+      .get(courseId, rpId, credentialId)
+    if (!row) return null
+    return {
+      ...row,
+      publicKeyJwk: JSON.parse(row.publicKeyJwk),
+      transports: row.transportsJson ? JSON.parse(row.transportsJson) : [],
+    }
+  }
+
+  recordPasskeyUse({ id, signCount, usedAt = new Date().toISOString() }) {
+    this.db.prepare(`UPDATE classroom_passkeys SET sign_count=?, last_used_at=? WHERE id=? AND revoked_at IS NULL`)
+      .run(signCount, usedAt, id)
+  }
+
+  revokePasskey({ id, courseId, principalType, principalId, revokedAt = new Date().toISOString() }) {
+    const result = this.db.prepare(`UPDATE classroom_passkeys
+      SET revoked_at=? WHERE id=? AND course_id=? AND principal_type=? AND principal_id=? AND revoked_at IS NULL`)
+      .run(revokedAt, id, courseId, principalType, principalId)
+    return result.changes > 0
   }
 
   upsertAssignment({ id, courseId, title, dueAt, solutionsDocKey = null, solutionsVersion = null, templateDocKey = null, templateVersion = null, sourceDocKey = null, handoutDocKey = null, handoutFilter = null, solutionFilter = null, bookPageFile = null }) {
