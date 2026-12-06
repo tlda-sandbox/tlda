@@ -191,9 +191,29 @@ test('ScheduleWakeup countdown, cron, and fired/cancelled cards render through t
     input: { delaySeconds: 90, fireAt, reason: 'Check inbox', timerCondition: 'any' },
   })
   const schedHtml = renderActivityGroup([scheduled], groupCtx)
+  const localFire = new Date(fireAt)
+  const pad = n => String(n).padStart(2, '0')
+  const expectedLocalClock = `${pad(localFire.getHours())}:${pad(localFire.getMinutes())}:${pad(localFire.getSeconds())}`
   assert.match(schedHtml, /class="tool-pretty-result tool-pretty-schedule" data-fire-at="/)
+  assert.match(schedHtml, new RegExp(`<span class="schedule-at">@ ${expectedLocalClock}</span>`))
   assert.match(schedHtml, /cancel on any/)
   assert.match(schedHtml, /Check inbox/)
+
+  // Early-cancelled terminal update with the same correlationId flips the live
+  // countdown card to cancelled in place with zero duplicate cards and no data-fire-at.
+  const cancelledUpdate = wireToCard({
+    tool: 'ScheduleWakeup',
+    arg: '1m 30s (cancel on any) — Check inbox',
+    ts: new Date(fireAt - 85_000).toISOString(),
+    id: 'call_s1',
+    correlationId: 'call_s1',
+    status: 'cancelled',
+    input: { delaySeconds: 90, fireAt, reason: 'Check inbox', timerCondition: 'any', cancelled: true },
+  })
+  const mergedCancelledHtml = renderActivityGroup([scheduled, cancelledUpdate], groupCtx)
+  assert.equal((mergedCancelledHtml.match(/class="tool-line\b/g) || []).length, 1, 'exactly one ScheduleWakeup card after early cancel')
+  assert.match(mergedCancelledHtml, /<span class="schedule-time">cancelled<\/span>/)
+  assert.doesNotMatch(mergedCancelledHtml, /data-fire-at=/)
 
   const cron = wireToCard({
     tool: 'ScheduleWakeup',

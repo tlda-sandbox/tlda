@@ -351,7 +351,7 @@ function renderScheduleResult(text, input, ts, { status = null, result = null } 
   }
 
   const timeMatch = safeText.match(/scheduled for ([\d:]+)\s*\(in (\d+)s\)/)
-  const fireTime = timeMatch ? timeMatch[1] : ''
+  let fireTime = timeMatch ? timeMatch[1] : ''
   const delaySec = timeMatch
     ? parseInt(timeMatch[2], 10)
     : (Number.isFinite(Number(input?.delaySeconds)) && Number(input?.delaySeconds) > 0 ? Number(input.delaySeconds) : 0)
@@ -371,6 +371,11 @@ function renderScheduleResult(text, input, ts, { status = null, result = null } 
       if (Number.isFinite(n)) base = n
     }
     fireAt = base + Math.round(delaySec * 1000)
+  }
+  if (!fireTime && fireAt > 0) {
+    const d = new Date(fireAt)
+    const pad = n => String(n).padStart(2, '0')
+    fireTime = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
   }
   const cron = !fireAt && typeof input?.cron === 'string' && input.cron.trim() ? input.cron.trim() : ''
   const timeLabel = fireAt ? scheduleTimeLabel(fireAt) : (cron ? `cron ${cron}` : 'scheduled')
@@ -1411,7 +1416,8 @@ export function dedupTools(toolItems) {
         sameCall._toolStatus = 'completed'
         if (t._toolDuration != null) sameCall._toolDuration = t._toolDuration
       }
-      if (isTerminal && sameCall._waitKey) {
+      const isScheduleWakeup = normalizedToolName(sameCall._toolName) === 'schedulewakeup'
+      if (isTerminal && (sameCall._waitKey || isScheduleWakeup)) {
         if (t._toolArg) sameCall._toolArg = t._toolArg
         if (t._toolInput && !t._toolInput._semanticOutputHandle) sameCall._toolInput = t._toolInput
       }

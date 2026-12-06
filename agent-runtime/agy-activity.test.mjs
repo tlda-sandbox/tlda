@@ -1607,6 +1607,7 @@ test('schedule tool maps to ScheduleWakeup with fireAt/cron/prompt/TimerConditio
   assert.equal(oneShotEvt.input.reason, 'Check QTM jobs 121973 and inbox().')
   assert.equal(oneShotEvt.input.timerCondition, 'any')
   assert.match(oneShotEvt.arg, /6m \(cancel on any\) — Check QTM jobs 121973/)
+  assert.equal(oneShotEvt.prettyResult, undefined, 'ScheduleWakeup omits synthesized UTC prettyResult')
   assert.equal(oneShotEvt.input._semanticOutputHandle, undefined, 'ScheduleWakeup uses its own countdown card, not waiting-line')
 
   const cronStep = toolStepWithOutcome(
@@ -1696,6 +1697,94 @@ test('schedule tool maps to ScheduleWakeup with fireAt/cron/prompt/TimerConditio
   const workAfter = agyPendingBackgroundWork(agent, { home, nowMs: stepSec * 1000 + 60_000 })
   assert.equal(workAfter.wakeupDueAtMs, null)
   assert.deepEqual(workAfter.openTasks, [])
+})
+
+test('status=3 early-cancelled schedule step emits cancelled instead of being suppressed as completed', async t => {
+  const stepSec = 1796560500
+  const runningSched = toolStepWithOutcome(
+    'schedule',
+    { DurationSeconds: 90, Prompt: 'Check task-2206 testing deploy status', TimerCondition: '494b0e63-bc37-432a-b799-b15355daacd6/task-2206' },
+    { idx: 1, status: 2, callId: 'call_2218', seconds: stepSec, nanos: 0 },
+  )
+  // Modeled on live agy step 2218: settles to status=3 (DONE) with no step_type 101 notice,
+  // carrying "Timer cancelled early:" in 140.2.1 and "**Status**: Cancelled (...)" in 140.2.3.10.1.
+  const cancelledResult = lenField(140, lenField(2, Buffer.concat([
+    lenField(1, 'Duration: 5s\nTimer cancelled early: its early-termination condition (494b0e63-bc37-432a-b799-b15355daacd6/task-2206) was met by a message from 494b0e63-bc37-432a-b799-b15355daacd6/task-2206.'),
+    lenField(3, Buffer.concat([
+      lenField(5, 'Timed'),
+      lenField(10, lenField(1, '> Check task-2206 testing deploy status\n\n**Status**: Cancelled (early-termination condition met by a message from 494b0e63-bc37-432a-b799-b15355daacd6/task-2206)')),
+    ])),
+  ])))
+  const settledEarlyCancel = {
+    idx: 1,
+    step_type: 132,
+    status: 3,
+    step_payload: Buffer.concat([
+      intField(1, 132),
+      intField(4, 3),
+      lenField(5, Buffer.concat([
+        lenField(1, Buffer.concat([intField(1, stepSec), intField(2, 0)])),
+        lenField(4, Buffer.concat([
+          lenField(1, 'call_2218'),
+          lenField(2, 'schedule'),
+          lenField(3, JSON.stringify({ DurationSeconds: 90, Prompt: 'Check task-2206 testing deploy status', TimerCondition: '494b0e63-bc37-432a-b799-b15355daacd6/task-2206' })),
+        ])),
+      ])),
+      cancelledResult,
+    ]),
+  }
+
+  const [directCancel] = agyStepEvents(settledEarlyCancel, () => false)
+  assert.equal(directCancel.tool, 'ScheduleWakeup')
+  assert.equal(directCancel.status, 'cancelled')
+  assert.equal(directCancel.input.cancelled, true)
+  assert.equal(directCancel.prettyResult, undefined)
+
+  // Manual "Wait cancelled." variant also classifies as cancelled.
+  const manualCancel = toolStepWithOutcome(
+    'schedule',
+    { DurationSeconds: 120, Prompt: 'Check build status' },
+    { idx: 2, status: 3, callId: 'call_517', seconds: stepSec, outcome: 'Timed', resultText: 'Duration: 10s\nWait cancelled.' },
+  )
+  const [manualCancelEvt] = agyStepEvents(manualCancel, () => false)
+  assert.equal(manualCancelEvt.status, 'cancelled')
+  assert.equal(manualCancelEvt.input.cancelled, true)
+
+  // Live tick emits started on status=2, then emits the settled cancelled update on status=3.
+  const home = mkdtempSync(path.join(tmpdir(), 'agy-sched-cancel-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const convId = '494b0e63-bc37-432a-b799-b15355daacd6'
+  const convDir = path.join(home, '.gemini/antigravity-cli/conversations')
+  mkdirSync(convDir, { recursive: true })
+  const dbPath = path.join(convDir, `${convId}.db`)
+  const db = new Database(dbPath)
+  db.exec('CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer, status integer, step_payload blob)')
+  db.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(0, 14, 3, Buffer.concat([intField(1, 14), lenField(19, lenField(2, 'hi'))]))
+  db.close()
+
+  const agent = { id: 'fleet:sched-cancel', tmux_session: 'fleet-sched-cancel', session_id: convId, cwd: '/example/work', metadata: { kind: 'agy' } }
+  const lastSeen = new Map()
+  const emitted = []
+  const deps = { home, lastSeen, isNoise: () => false, log: {}, bufferActivity: (_id, evts) => emitted.push(...evts) }
+  await agyActivityTick([agent], deps)
+
+  const db2 = new Database(dbPath)
+  db2.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(1, runningSched.step_type, runningSched.status, runningSched.step_payload)
+  db2.close()
+  await agyActivityTick([agent], deps)
+  assert.equal(emitted.length, 1)
+  assert.equal(emitted[0].status, 'started')
+  assert.equal(emitted[0].correlationId, 'call_2218')
+
+  const db3 = new Database(dbPath)
+  db3.prepare('UPDATE steps SET status = ?, step_payload = ? WHERE idx = 1').run(settledEarlyCancel.status, settledEarlyCancel.step_payload)
+  db3.close()
+  await agyActivityTick([agent], deps)
+  assert.equal(emitted.length, 2, 'early-cancelled schedule settles and emits cancelled update with no step 101 notice')
+  assert.equal(emitted[1].tool, 'ScheduleWakeup')
+  assert.equal(emitted[1].status, 'cancelled')
+  assert.equal(emitted[1].input.cancelled, true)
+  assert.equal(emitted[1].correlationId, 'call_2218')
 })
 
 test('assistant step field 20.11 attaches thinkingDurationMs to _reasoning, and step_type 23 emits Compact', () => {

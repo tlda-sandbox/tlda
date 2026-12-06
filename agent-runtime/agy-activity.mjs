@@ -603,13 +603,24 @@ export function agyStepEvents(step, isNoise, now = () => new Date().toISOString(
   const rawResultText = textField(result2, 1) || ''
   const cleanedResultText = cleanAgyResultText(rawResultText)
   const exitCode = varintField(nested(meta3, 10, 3), 3)
+  const scheduleMetaDetail = rawName === 'schedule' ? (textField(nested(meta3, 10), 1) || '') : ''
+  const scheduleCancelled = rawName === 'schedule' && !isUnsettled && (
+    /\b(?:Timer cancell?ed early|Wait cancell?ed|cancell?ed_early)\b/i.test(rawResultText)
+    || /\*\*Status\*\*:\s*Cancell?ed\b/i.test(scheduleMetaDetail)
+  )
   const status = isUnsettled
     ? 'started'
     : (rowStatus === AGY_STEP_ERROR_STATUS || rowStatus === AGY_STEP_INVALID || outcome === 'Errored' || Boolean(error31) || (exitCode != null && exitCode !== 0))
       ? 'error'
-      : (rowStatus === AGY_STEP_CANCELLED || rowStatus === AGY_STEP_INTERRUPTED || outcome === 'Canceled' || outcome === 'Cancelled')
+      : (scheduleCancelled || rowStatus === AGY_STEP_CANCELLED || rowStatus === AGY_STEP_INTERRUPTED || outcome === 'Canceled' || outcome === 'Cancelled')
         ? 'cancelled'
         : 'completed'
+  if (tool === 'ScheduleWakeup' && status === 'cancelled') {
+    input = {
+      ...(input && typeof input === 'object' ? input : {}),
+      cancelled: true,
+    }
+  }
   const result = isUnsettled
     ? null
     : activityResult({
@@ -635,17 +646,9 @@ export function agyStepEvents(step, isNoise, now = () => new Date().toISOString(
   const evt = { tool, arg: String(arg), ts, id, correlationId: id, status }
   if (input && Object.keys(input).length > 0) evt.input = input
   if (result) evt.result = result
-  if (status !== 'error' && isPrettyPrintTool(tool, input)) {
-    if (tool === 'ScheduleWakeup' && Number.isFinite(input?.delaySeconds) && input.delaySeconds > 0) {
-      const fireDate = Number.isFinite(input.fireAt) ? new Date(input.fireAt) : null
-      const hhmmss = fireDate ? fireDate.toISOString().slice(11, 19) : ''
-      evt.prettyResult = hhmmss
-        ? `scheduled for ${hhmmss} (in ${Math.round(input.delaySeconds)}s)`
-        : `scheduled (in ${Math.round(input.delaySeconds)}s)`
-    } else if (!isUnsettled) {
-      const prettyBody = stripAgyResultPreamble(rawResultText)
-      if (prettyBody) evt.prettyResult = truncatePrettyResult(prettyBody, rawName)
-    }
+  if (status !== 'error' && tool !== 'ScheduleWakeup' && !isUnsettled && isPrettyPrintTool(rawName, input)) {
+    const prettyBody = stripAgyResultPreamble(rawResultText)
+    if (prettyBody) evt.prettyResult = truncatePrettyResult(prettyBody, rawName)
   }
   events.push(evt)
   return events
