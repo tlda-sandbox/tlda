@@ -74,7 +74,7 @@ test('the pen tool wheel switch is live: stored, shown in Preferences > Input, a
   const wheelSource = readFileSync(new URL('../src/tools/penToolWheel.ts', import.meta.url), 'utf8')
   assert.match(preferencesSource, /'pen-tool-wheel': true as boolean/)
   assert.match(prefsTabSource, /checked=\{prefs\.penToolWheel\}[\s\S]*setPref\('pen-tool-wheel', e\.target\.checked\)/)
-  assert.match(prefsTabSource, /<PrefSubsection title="Pen">[\s\S]*<span>Tool circle on pen hold<\/span>/)
+  assert.match(prefsTabSource, /<label className="prefs-check">\s*<input[^>]*checked=\{prefs\.penToolWheel\}[\s\S]*?<span>Tool circle on pen hold<\/span>/)
   assert.match(wheelSource, /enabled: \(\) => getPref\('pen-tool-wheel'\)/)
   assert.match(wheelSource, /if \(!penToolWheel\.enabled\(\)\) return null/)
 })

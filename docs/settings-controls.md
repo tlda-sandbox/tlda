@@ -86,9 +86,15 @@ Chat & Activity's **Activity text size** stores a multiplier in the
 `readabilityStyleVars` emits the resolved size as `--fleet-activity-font` for
 activity prose, reasoning, tool output, and edit diffs.
 
-Appearance's **Faint** reads the same profile's `faint` setting and lowers
-the dormant, resting, and active `--ui-tone-*` values in chat and agent
-panels. Verify its effect on a timestamp and activity row in each color scheme.
+Appearance offers One, Fog, Warm and Power Company in Light, Dark or System.
+These choices are stored on the device. System follows the OS while the app is open.
+A retired family opens as One and keeps its saved scheme.
+
+**Quiet chrome** uses the readability profile’s existing `faint` key, including
+device overrides. It reduces resting controls, borders, timestamps and activity
+indicators across the canvas, panels and annotation navigation. Reading text
+and active controls retain their contrast. Toggle it while comparing the same
+timestamp, collapsed activity and focused control in each scheme.
 
 ### Where the default actually lives, which is none of the places you just checked
 

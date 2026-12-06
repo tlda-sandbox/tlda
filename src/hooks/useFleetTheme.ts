@@ -2,7 +2,7 @@
  * useFleetTheme — restores theme on mount before DarkModeToggle renders (no flash).
  *
  * Two orthogonal axes:
- *   family  — 'fog' | 'warm' | 'power' | 'lilac' | 'mono' | 'blue' | null (default tldraw)
+ *   family  — 'fog' | 'warm' | 'power' | null (default tldraw)
  *   scheme  — 'dark' | 'light' | 'system'
  *
  * Body class is derived from family + resolved dark/light at runtime.
@@ -11,22 +11,21 @@
 
 import { useEffect, useState } from 'react'
 
-export type ThemeFamily = 'fog' | 'warm' | 'power' | 'lilac' | 'mono' | 'blue' | null
+export const THEME_FAMILIES = [
+  { value: null, label: 'One', icon: '○' },
+  { value: 'fog', label: 'Fog', icon: '🌊' },
+  { value: 'warm', label: 'Warm', icon: '☀︎' },
+  { value: 'power', label: 'Power Company', icon: '◆' },
+] as const
+
+export type ThemeFamily = (typeof THEME_FAMILIES)[number]['value']
 export type ColorScheme = 'dark' | 'light' | 'system'
 
 export const FAMILY_KEY = 'tlda-theme-family'
 export const SCHEME_KEY = 'tlda-color-scheme'
 
-const FAMILY_BODY_CLASS: Record<string, { dark: string | null; light: string | null }> = {
-  fog:  { dark: 'fog-dark-mode',  light: 'fog-light-mode' },
-  warm: { dark: 'warm-dark-mode', light: 'warm-light-mode' },
-  power: { dark: 'power-dark-mode', light: 'power-light-mode' },
-  lilac: { dark: 'lilac-dark-mode', light: 'lilac-light-mode' },
-  mono: { dark: 'mono-dark-mode', light: 'mono-light-mode' },
-  blue: { dark: 'blue-dark-mode', light: 'blue-light-mode' },
-}
-
-const ALL_BODY_CLASSES = ['fog-dark-mode', 'fog-light-mode', 'warm-dark-mode', 'warm-light-mode', 'power-dark-mode', 'power-light-mode', 'lilac-dark-mode', 'lilac-light-mode', 'mono-dark-mode', 'mono-light-mode', 'blue-dark-mode', 'blue-light-mode']
+const FAMILY_CLASSES = THEME_FAMILIES.flatMap(({ value }) =>
+  value ? [value + '-light-mode', value + '-dark-mode'] : [])
 
 const _themeListeners = new Set<() => void>()
 
@@ -56,7 +55,9 @@ function migrate() {
 export function getStoredFamily(): ThemeFamily {
   migrate()
   const v = localStorage.getItem(FAMILY_KEY)
-  if (v === 'fog' || v === 'warm' || v === 'power' || v === 'lilac' || v === 'mono' || v === 'blue') return v
+  const family = THEME_FAMILIES.find(option => option.value === v)
+  if (family) return family.value
+  if (v) localStorage.setItem(FAMILY_KEY, '')
   return null
 }
 
@@ -86,10 +87,8 @@ export function resolveIsDark(scheme: ColorScheme): boolean {
 export function applyThemeClass(family: ThemeFamily, scheme: ColorScheme) {
   const isDark = resolveIsDark(scheme)
   document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light')
-  const entry = family ? FAMILY_BODY_CLASS[family] : null
-  const cls = entry ? (isDark ? entry.dark : entry.light) : null
-  for (const c of ALL_BODY_CLASSES) document.body.classList.remove(c)
-  if (cls) document.body.classList.add(cls)
+  document.body.classList.remove(...FAMILY_CLASSES)
+  if (family) document.body.classList.add(family + (isDark ? '-dark-mode' : '-light-mode'))
 }
 
 export function useFleetTheme() {

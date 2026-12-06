@@ -25,7 +25,7 @@ import { rowState, markForRow, NO_BUILD, type PageCurrency, type TocBuildState, 
 import { appendToken } from '../authToken'
 import { getVimMode, toggleVimMode, subscribeVimMode } from '../vimMode'
 import {
-  type ThemeFamily, type ColorScheme,
+  THEME_FAMILIES, type ThemeFamily, type ColorScheme,
   getStoredFamily, setStoredFamily, getStoredScheme, setStoredScheme,
   applyThemeClass,
 } from '../hooks/useFleetTheme'
@@ -1727,20 +1727,6 @@ const SCHEME_STEPS: { value: ColorScheme; icon: string; label: string }[] = [
   { value: 'system', icon: '◑', label: 'System' },
 ]
 
-const FAMILY_STEPS: { value: ThemeFamily; icon: string; label: string }[] = [
-  // "One", not "Default" — Skip, 2026-08-12 17:29:07 EDT: "can we just, like,
-  // stop calling this fucking thing the default theme? Like, I have said, call
-  // it fucking one, like, about a thousand times". The stored family is still
-  // `null`; only the label changed.
-  { value: null,   icon: '○',      label: 'One' },
-  { value: 'fog',  icon: '\u{1F30A}', label: 'Fog' },
-  { value: 'lilac', icon: '◌',      label: 'Lilac' },
-  { value: 'warm', icon: '☀︎',     label: 'Warm' },
-  { value: 'power', icon: '◆',     label: 'Power Company' },
-  { value: 'mono', icon: '◐',      label: 'Mono' },
-  { value: 'blue', icon: '●',      label: 'Blue' },
-]
-
 export function SchemeToggle() {
   const editor = useEditor()
   const [scheme, setSchemeState] = useState<ColorScheme>(getStoredScheme)
@@ -1766,11 +1752,11 @@ export function SchemeToggle() {
 export function ThemeFamilyToggle() {
   const [family, setFamilyState] = useState<ThemeFamily>(getStoredFamily)
 
-  const cur = Math.max(0, FAMILY_STEPS.findIndex(s => s.value === family))
-  const step = FAMILY_STEPS[cur]
+  const cur = Math.max(0, THEME_FAMILIES.findIndex(s => s.value === family))
+  const step = THEME_FAMILIES[cur]
 
   const cycle = useCallback(() => {
-    const next = FAMILY_STEPS[(cur + 1) % FAMILY_STEPS.length]
+    const next = THEME_FAMILIES[(cur + 1) % THEME_FAMILIES.length]
     setStoredFamily(next.value)
     setFamilyState(next.value)
     applyThemeClass(next.value, getStoredScheme())

@@ -26,6 +26,7 @@ import { agentDisplayLabel } from '../shapes/fleet-utils'
 // @ts-ignore - vanilla JS module
 import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
 import {
+  THEME_FAMILIES,
   applyThemeClass,
   getStoredFamily,
   getStoredScheme,
@@ -57,17 +58,6 @@ const SCHEME_OPTIONS: ReadonlyArray<{ value: ColorScheme; label: string }> = [
   { value: 'dark', label: 'Dark' },
 ]
 
-const THEME_FAMILY_OPTIONS: ReadonlyArray<{ value: string; family: ThemeFamily; label: string }> = [
-  // "One", not "Default" — Skip, 2026-08-12 17:29:07 EDT. Stored family stays null.
-  { value: '', family: null, label: 'One' },
-  { value: 'fog', family: 'fog', label: 'Fog' },
-  { value: 'lilac', family: 'lilac', label: 'Lilac' },
-  { value: 'warm', family: 'warm', label: 'Warm' },
-  { value: 'power', family: 'power', label: 'Power Company' },
-  { value: 'mono', family: 'mono', label: 'Mono' },
-  { value: 'blue', family: 'blue', label: 'Blue' },
-]
-
 const CHAT_MODE_OPTIONS: ReadonlyArray<{ value: 'dm' | 'dm-quiet' | 'dm-chat' | 'agent'; label: string }> = [
   { value: 'dm', label: 'DM (with tools)' },
   { value: 'dm-quiet', label: 'DM (tools hidden)' },
@@ -78,7 +68,7 @@ const CHAT_MODE_OPTIONS: ReadonlyArray<{ value: 'dm' | 'dm-quiet' | 'dm-chat' | 
 type PrefsSectionId = 'account' | 'appearance' | 'chat-activity' | 'document-editor' | 'voice' | 'devices-system'
 const PREFS_SEARCH_TEXT: Record<PrefsSectionId, string> = {
   account: 'account user identity switch classroom device transfer',
-  appearance: 'appearance theme colour color scheme dark light system one fog lilac warm power mono blue text font size faint',
+  appearance: 'appearance theme colour color scheme dark light system one fog warm power company text font size quiet chrome faint',
   'chat-activity': 'chat activity workspace agents project all default dm quiet tools only activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
   'document-editor': 'document editor link previews eye hover click panel toc button table of contents compact vim follow build save cmd click local texsync',
   voice: 'voice microphone audio input system default bluetooth backend off browser deepgram toggle shortcut right shift f18 submit phrases dictation destination editor note color',
@@ -245,7 +235,7 @@ function CollapsiblePrefsSection({
         <span className="prefs-section-chevron" aria-hidden="true">{open ? '▾' : '▸'}</span>
         <span className="prefs-section-heading">
           <span className="prefs-section-label">{title}</span>
-          {summary && <span className="prefs-section-summary">{summary}</span>}
+          {!open && summary && <span className="prefs-section-summary">{summary}</span>}
         </span>
       </button>
       {open && (
@@ -400,8 +390,8 @@ export function PrefsTab({
   }, [editor])
 
   const selectFamily = useCallback((rawValue: string) => {
-    const opt = THEME_FAMILY_OPTIONS.find(o => o.value === rawValue)
-    const next = opt ? opt.family : null
+    const opt = THEME_FAMILIES.find(o => o.value === rawValue)
+    const next = opt?.value ?? null
     setStoredFamily(next)
     setFamilyState(next)
     applyThemeClass(next, getStoredScheme())
@@ -488,7 +478,7 @@ export function PrefsTab({
     searchTerms.some(term => ADVANCED_SEARCH_TEXT[id].includes(term))
 
   const schemeLabel = SCHEME_OPTIONS.find(o => o.value === scheme)?.label || 'System'
-  const familyLabel = THEME_FAMILY_OPTIONS.find(o => o.family === family)?.label || 'One'
+  const familyLabel = THEME_FAMILIES.find(o => o.value === family)?.label || 'One'
   const chatModeLabel = CHAT_MODE_OPTIONS.find(o => o.value === prefs.chatDefaultMode)?.label || 'DM'
   const voiceSummaryLabel = (voiceBackendsStatus === 'ready' ? voiceBackends : LOCAL_VOICE_BACKENDS)
     .find(b => b.value === selectedVoiceBackend)?.label || 'Off'
@@ -518,7 +508,8 @@ export function PrefsTab({
         open={sectionOpen('appearance')}
         onToggle={toggleSection}
       >
-        <PrefSubsection title="Color scheme">
+        <div className="prefs-choice-row">
+          <span>Scheme</span>
           <div className="prefs-segment-row" role="group" aria-label="Color scheme">
             {SCHEME_OPTIONS.map(opt => (
               <button
@@ -532,41 +523,41 @@ export function PrefsTab({
               </button>
             ))}
           </div>
-        </PrefSubsection>
+        </div>
 
-        <PrefSubsection title="Theme">
+        <div className="prefs-choice-row">
+          <span>Theme</span>
           <select
             aria-label="Theme"
             className="prefs-select"
             value={family ?? ''}
             onChange={e => selectFamily(e.target.value)}
           >
-            {THEME_FAMILY_OPTIONS.map(opt => (
-              <option key={opt.value || 'one'} value={opt.value}>{opt.label}</option>
+            {THEME_FAMILIES.map(opt => (
+              <option key={opt.value ?? 'one'} value={opt.value ?? ''}>{opt.label}</option>
             ))}
           </select>
-        </PrefSubsection>
+        </div>
 
         <label className="prefs-check">
           <input type="checkbox" checked={currentReadability.faint} onChange={e => setGlobalReadabilitySetting('faint', e.target.checked, currentDeviceId)} />
-          <span>Faint</span>
+          <span>Quiet chrome</span>
         </label>
 
-        <PrefSubsection title="Text">
-          <div className="prefs-num-row">
-            <span className="prefs-num-label">Font size</span>
-            <input
-              type="number"
-              min={8}
-              max={24}
-              step={1}
-              value={currentReadability.fontSize}
-              onChange={e => setGlobalReadabilitySetting('fontSize', Number(e.target.value), currentDeviceId)}
-              className="prefs-num"
-            />
-            <span className="prefs-num-unit">px</span>
-          </div>
-        </PrefSubsection>
+        <div className="prefs-num-row">
+          <span className="prefs-num-label">Font size</span>
+          <input
+            type="number"
+            min={8}
+            max={24}
+            step={1}
+            aria-label="Font size"
+            value={currentReadability.fontSize}
+            onChange={e => setGlobalReadabilitySetting('fontSize', Number(e.target.value), currentDeviceId)}
+            className="prefs-num"
+          />
+          <span className="prefs-num-unit">px</span>
+        </div>
 
         <PrefsAdvanced autoOpen={advancedOpen('appearance')}>
           <PrefSubsection title="Typography & panel tone">
@@ -611,7 +602,8 @@ export function PrefsTab({
         open={sectionOpen('chat-activity')}
         onToggle={toggleSection}
       >
-        <PrefSubsection title="Agents panel default">
+        <div className="prefs-choice-row">
+          <span>Agents panel default</span>
           <div className="prefs-segment-row" role="group" aria-label="Agents panel default">
             {([['project', 'Current project'], ['all', 'All projects']] as const).map(([scope, label]) => (
               <button
@@ -625,9 +617,10 @@ export function PrefsTab({
               </button>
             ))}
           </div>
-        </PrefSubsection>
+        </div>
 
-        <PrefSubsection title="New chats default">
+        <div className="prefs-choice-row">
+          <span>New chats default</span>
           <select
             aria-label="New chats default"
             className="prefs-select"
@@ -638,7 +631,7 @@ export function PrefsTab({
               <option key={opt.value} value={opt.value}>{opt.label}</option>
             ))}
           </select>
-        </PrefSubsection>
+        </div>
 
         <label className="prefs-num-row">
           <span className="prefs-num-label">Activity text size</span>
@@ -757,7 +750,8 @@ export function PrefsTab({
           </label>
         </PrefSubsection>
 
-        <PrefSubsection title="Link previews">
+        <div className="prefs-choice-row">
+          <span>Link previews</span>
           <div className="prefs-segment-row" role="group" aria-label="Link previews">
             {([['click', 'Click the eye'], ['hover', 'Hover the eye']] as const).map(([mode, label]) => (
               <button
@@ -771,7 +765,7 @@ export function PrefsTab({
               </button>
             ))}
           </div>
-        </PrefSubsection>
+        </div>
 
         <PrefSubsection title="Editor">
           <VimModeToggle />
@@ -832,12 +826,10 @@ export function PrefsTab({
             </div>
           </PrefSubsection>
 
-          <PrefSubsection title="Pen">
-            <label className="prefs-check">
-              <input type="checkbox" checked={prefs.penToolWheel} onChange={e => setPref('pen-tool-wheel', e.target.checked)} />
-              <span>Tool circle on pen hold</span>
-            </label>
-          </PrefSubsection>
+          <label className="prefs-check">
+            <input type="checkbox" checked={prefs.penToolWheel} onChange={e => setPref('pen-tool-wheel', e.target.checked)} />
+            <span>Tool circle on pen hold</span>
+          </label>
         </PrefsAdvanced>
       </CollapsiblePrefsSection>}
 
@@ -848,8 +840,9 @@ export function PrefsTab({
         open={sectionOpen('voice')}
         onToggle={toggleSection}
       >
-        <PrefSubsection title="Backend">
-          <select value={selectedVoiceBackend} onChange={e => setPref('voice-backend', e.target.value)} className="prefs-select">
+        <div className="prefs-choice-row">
+          <span>Backend</span>
+          <select aria-label="Backend" value={selectedVoiceBackend} onChange={e => setPref('voice-backend', e.target.value)} className="prefs-select">
             {LOCAL_VOICE_BACKENDS.map(backend => (
               <option key={backend.value || 'off'} value={backend.value}>{backend.label}</option>
             ))}
@@ -860,7 +853,7 @@ export function PrefsTab({
               <option value="__pending" disabled>{pendingVoiceBackendLabel}</option>
             )}
           </select>
-        </PrefSubsection>
+        </div>
 
         {(selectedVoiceBackend === 'deepgram-sdk' || selectedVoiceBackend === 'chrome') && <PrefSubsection title="Dictation microphone">
           <VoiceMicrophonePicker browserManaged={selectedVoiceBackend === 'chrome'} />
@@ -868,7 +861,8 @@ export function PrefsTab({
 
         {voiceEnabled && (
           <>
-            <PrefSubsection title="Toggle shortcut">
+            <div className="prefs-choice-row">
+              <span>Toggle shortcut</span>
               <select
                 aria-label="Voice toggle shortcut"
                 value={prefs.voiceToggleKey}
@@ -878,31 +872,25 @@ export function PrefsTab({
                 <option value="ShiftRight">Right Shift</option>
                 <option value="F18">F18</option>
               </select>
-            </PrefSubsection>
+            </div>
 
-            <PrefSubsection title="Submit phrases">
-              <div className="prefs-num-row">
-                <span className="prefs-color-label">Submit</span>
-                <input className="prefs-num" style={{ width: 170, textAlign: 'left' }} value={prefs.voiceSubmitWords} onChange={e => setPref('voice-submit-words', e.target.value)} placeholder="send, send it" />
-              </div>
-            </PrefSubsection>
+            <div className="prefs-num-row">
+              <span className="prefs-color-label">Submit phrases</span>
+              <input className="prefs-num" style={{ width: 170, textAlign: 'left' }} value={prefs.voiceSubmitWords} onChange={e => setPref('voice-submit-words', e.target.value)} placeholder="send, send it" />
+            </div>
 
-            <PrefSubsection title="Dictation destination">
-              <label className="prefs-check">
-                <input type="checkbox" checked={prefs.sourceEditorVoiceTarget} onChange={e => setPref('source-editor-voice-target', e.target.checked)} />
-                <span>Browser editor accepts dictation</span>
-              </label>
-            </PrefSubsection>
+            <label className="prefs-check">
+              <input type="checkbox" checked={prefs.sourceEditorVoiceTarget} onChange={e => setPref('source-editor-voice-target', e.target.checked)} />
+              <span>Browser editor accepts dictation</span>
+            </label>
 
-            <PrefSubsection title="Voice note color">
-              <div className="prefs-color-row">
-                <span className="prefs-color-label">Notes</span>
-                <select value={prefs.voiceColor} onChange={handleVoiceColor} className="prefs-select">
-                  {COLOR_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
-                <span className="prefs-color-swatch" style={{ background: NOTE_COLORS[prefs.voiceColor] }} />
-              </div>
-            </PrefSubsection>
+            <div className="prefs-color-row">
+              <span className="prefs-color-label">Voice note color</span>
+              <select value={prefs.voiceColor} onChange={handleVoiceColor} className="prefs-select">
+                {COLOR_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <span className="prefs-color-swatch" style={{ background: NOTE_COLORS[prefs.voiceColor] }} />
+            </div>
           </>
         )}
 
@@ -981,7 +969,7 @@ export function PrefsTab({
           {isEditingDeviceOverride && (
             <label className="prefs-check">
               <input type="checkbox" checked={scopedReadability.faint} onChange={e => setScopedReadability('faint', e.target.checked)} />
-              <span>Faint</span>
+              <span>Quiet chrome</span>
             </label>
           )}
           {scopedDeviceHasOverrides && (

@@ -58,7 +58,21 @@ test('Settings search opens the Advanced group on the matching surface', async (
       return new dom.window.DOMParser().parseFromString(page, 'text/html')
     }
 
+    const { FAMILY_KEY, SCHEME_KEY, getStoredFamily } = await import('../src/hooks/useFleetTheme.ts')
+    localStorage.setItem(SCHEME_KEY, 'dark')
+    for (const retired of ['lilac', 'mono', 'blue']) {
+      localStorage.setItem(FAMILY_KEY, retired)
+      assert.equal(getStoredFamily(), null)
+      assert.equal(localStorage.getItem(FAMILY_KEY), '')
+      assert.equal(localStorage.getItem(SCHEME_KEY), 'dark')
+    }
     const initial = render('')
+    assert.deepEqual([...initial.querySelectorAll('select[aria-label="Theme"] option')].map(o => o.textContent),
+      ['One', 'Fog', 'Warm', 'Power Company'])
+    assert.equal(initial.querySelector('.prefs-section--open .prefs-section-summary'), null)
+    assert.ok(initial.querySelector('.prefs-section--closed .prefs-section-summary'))
+    assert.equal(initial.querySelector('.prefs-choice-row [aria-label="Color scheme"]')?.parentElement?.firstElementChild?.textContent, 'Scheme')
+    assert.equal(initial.querySelector('.prefs-choice-row select')?.getAttribute('aria-label'), 'Theme')
     assert.ok(initial.querySelector('.prefs-advanced button[aria-expanded="false"]'))
     assert.equal(initial.querySelector('.prefs-advanced .prefs-section-body'), null)
 

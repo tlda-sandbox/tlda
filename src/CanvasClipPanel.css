@@ -2,7 +2,7 @@
   border-radius: 8px;
   overflow: hidden;
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.25);
-  background: white;
+  background: var(--tlda-canvas-background);
   pointer-events: auto;
   transition: height 0.2s ease, opacity 0.2s ease;
 }
@@ -11,7 +11,7 @@
   position: relative;
   width: 100%;
   overflow: hidden;
-  background: white;
+  background: var(--tlda-canvas-background);
   clip-path: inset(0);
 }
 
@@ -22,10 +22,5 @@
 
 /* Dark mode */
 html[data-theme="dark"] .clip-panel {
-  background: #141420;
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
-}
-
-html[data-theme="dark"] .clip-panel-canvas {
-  background: #141420;
 }
