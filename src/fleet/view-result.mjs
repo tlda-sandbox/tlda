@@ -58,6 +58,9 @@ export function activityRenderCacheIdentity(item) {
   if (item._viewMailboxId) return JSON.stringify([id, item._viewMailboxId, item._toolStatus,
     item._prettyResult, item._inlineAttachments])
   // A row a later record of the same call was folded into (activity-duplicate.mjs)
-  // changes when that record arrives.
+  // or whose uploaded attachments arrived on completion changes when that record lands.
+  if (item._inlineAttachments?.length) {
+    return JSON.stringify([id, item._foldedRecords || null, item._toolStatus, item._inlineAttachments])
+  }
   return item._foldedRecords ? JSON.stringify([id, item._foldedRecords, item._toolStatus]) : String(id)
 }

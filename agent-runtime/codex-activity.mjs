@@ -183,6 +183,11 @@ export function aliasNativeArgs(name, input) {
         cell: input.cell_id ?? input.cellId ?? 'unknown',
         action: input.terminate ? 'stop' : 'wait for output',
       }
+    case 'view_image':
+      if (input.image_path != null && input.file_path == null && input.path == null) {
+        return { ...input, file_path: input.image_path }
+      }
+      return input
     case 'tool_search':
       if (input.query != null) return input
       return input
