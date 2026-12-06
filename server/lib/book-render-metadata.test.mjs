@@ -176,14 +176,15 @@ test('the immutable source resolver requires manifest membership, absence, exact
   })
   createProject({ name: 'index', documentRoots: [{ path: 'index.qmd', format: 'qmd' }] })
   createProject({ name: 'member', documentRoots: [{ path: 'chapters/member.qmd', format: 'qmd' }] })
+  createProject({ name: 'sibling', documentRoots: [{ path: 'chapters/sibling.qmd', format: 'qmd' }] })
   createProject({ name: 'mismatch', documentRoots: [{ path: 'wrong.qmd', format: 'qmd' }] })
   createProject({ name: 'unavailable', documentRoots: [{ path: 'chapters/unavailable.qmd', format: 'qmd' }] })
   createProject({ name: 'untitled', documentRoots: [{ path: 'chapters/untitled.qmd', format: 'qmd' }] })
   const bind = names => writeFileSync(bindingPath, JSON.stringify({ bindings: Object.fromEntries(names.map(name => [name, { project: name }])) }))
-  bind(['index', 'member', 'mismatch', 'unavailable', 'untitled'])
+  bind(['index', 'member', 'sibling', 'mismatch', 'unavailable', 'untitled'])
   const store = await sourceLifecycleStore('index')
   const git = await store.gitRepository()
-  const files = [{ path: '_quarto.yml', content: 'project:\n  type: book\nbook:\n  chapters: [index.qmd, chapters/member.qmd, chapters/unknown.qmd, chapters/mismatch.qmd, chapters/unavailable.qmd, chapters/untitled.qmd]\n' },
+  const files = [{ path: '_quarto.yml', content: 'project:\n  type: book\nbook:\n  chapters: [index.qmd, chapters/member.qmd, chapters/sibling.qmd, chapters/unknown.qmd, chapters/mismatch.qmd, chapters/unavailable.qmd, chapters/untitled.qmd]\n' },
     { path: 'index.qmd', content: '# Index' }]
   const tree = await git.acceptRevision({ project: 'index', files, message: 'build inputs' })
   const carrier = await git.acceptRevision({ project: 'index', parent: tree, files, message: buildTreeMessageBody(tree) })
@@ -243,6 +244,19 @@ test('the immutable source resolver requires manifest membership, absence, exact
   secondaryStore.recordRevisionAdmission('secondary', secondaryCarrier, 1)
   await assert.rejects(readLinkedBookRenderMetadata('secondary', secondaryCarrier, ['chapters/member.qmd'], { primary: 'index' }),
     /no readable, root-matching.*no-project/, 'a secondary carrier cannot consume the completed primary-book item')
+  // A linked member of the primary book (e.g. a sibling chapter or homework
+  // building inside the primary book) CAN resolve completed primary-book siblings.
+  bind(['index', 'sibling'])
+  const siblingStore = await sourceLifecycleStore('sibling')
+  const siblingGit = await siblingStore.gitRepository()
+  const siblingFiles = [files[0], { path: 'chapters/sibling.qmd', content: '# Sibling' }]
+  const siblingTree = await siblingGit.acceptRevision({ project: 'sibling', files: siblingFiles, message: 'sibling build inputs' })
+  const siblingCarrier = await siblingGit.acceptRevision({ project: 'sibling', parent: siblingTree, files: siblingFiles, message: buildTreeMessageBody(siblingTree) })
+  siblingStore.recordRevisionAdmission('sibling', siblingCarrier, 1)
+  assert.deepEqual((await readLinkedBookRenderMetadata('sibling', siblingCarrier, ['chapters/member.qmd'], { primary: 'index' }))[0], input,
+    'a linked member of the primary book resolves completed primary-book sibling metadata')
+  await assert.rejects(readLinkedBookRenderMetadata('sibling', siblingCarrier, ['chapters/member.qmd'], { primary: 'other-book' }),
+    /no readable, root-matching.*no-project/, 'a linked member does not resolve completed items under a different primary')
   assert.deepEqual((await read(['chapters/member.qmd']))[0], input, 'the primary carrier still reads it')
   rmSync(join(out, 'member.html'))
   await assert.rejects(read(['chapters/member.qmd']), /no readable, root-matching.*no-project/, 'cached membership cannot invent a removed retained page')
