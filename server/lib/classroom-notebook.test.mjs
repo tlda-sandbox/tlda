@@ -8,7 +8,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import express from 'express'
-import { zipSync, strToU8 } from 'fflate'
+import { unzipSync, zipSync, strToU8, strFromU8 } from 'fflate'
 import { loadConfigFromFile } from 'vite'
 import { ClassroomStore } from './classroom-store.mjs'
 import { createClassroomSubmissionFiles } from './classroom-submission-files.mjs'
@@ -51,6 +51,11 @@ import {
   TLDA_WEBR_FUTURE_BACKEND_R,
   TLDA_WEBR_WORKER_INIT_R,
 } from './classroom-webr-parallel.mjs'
+import {
+  buildStandaloneZipBytes,
+  createStandaloneLibraryState,
+  synthesizeStandaloneQmd,
+} from './classroom-standalone-notebook.mjs'
 import {
   initClassroomDraftRepo,
   listClassroomDraftFiles,
@@ -877,4 +882,91 @@ test('classroom-webr-parallel detects furrr/future usage, computes worker limits
   assert.match(TLDA_WEBR_FUTURE_BACKEND_R, /TldaWebrWorkersFutureBackend/)
   assert.match(TLDA_WEBR_FUTURE_BACKEND_R, /options\(tlda\.webr_future = env\)/)
   assert.doesNotMatch(TLDA_WEBR_FUTURE_BACKEND_R, /assign\([^)]*baseenv\(\)/)
+})
+
+test('classroom-standalone-notebook synthesizes QMD, enforces library/crop provenance, and packages linked ZIP archives', () => {
+  const qmd = synthesizeStandaloneQmd({
+    title: 'Standalone HW 6',
+    questions: [
+      { id: 'exr-q1', starterCode: 'x <- 1:5\nmean(x)', starterFence: '{r}' },
+      { id: 'exr-q2' },
+    ],
+  })
+  assert.deepEqual(readClassroomQmdAnswerIds(qmd), ['exr-q1', 'exr-q2'])
+  assert.match(readClassroomQmdAnswer(qmd, 'exr-q1'), /mean\(x\)/)
+
+  // Standalone library state enforces provenance, SVG safety, and linked removal refusal
+  const lib = createStandaloneLibraryState()
+  const pdfId = crypto.randomUUID()
+  const afterPdf = lib.add('exr-q2', { id: pdfId, kind: 'photo', name: 'notes.pdf', data: TINY_PDF_DATA_URL })
+  assert.equal(afterPdf.photos.length, 1)
+  assert.equal(afterPdf.photos[0].kind, 'pdf')
+  assert.equal(afterPdf.photos[0].path, 'photos/q2-01.pdf')
+
+  // PDF crop without page rejected; valid PDF page-2 crop resolves parentName
+  assert.throws(() => lib.add('exr-q2', {
+    id: crypto.randomUUID(),
+    kind: 'photo',
+    data: TINY_PNG_DATA_URL,
+    meta: { parentId: pdfId, rect: { x: 0.1, y: 0.1, w: 0.5, h: 0.5 } },
+  }), /positive page number/)
+
+  const cropId = crypto.randomUUID()
+  const afterCrop = lib.add('exr-q2', {
+    id: cropId,
+    kind: 'photo',
+    data: TINY_PNG_DATA_URL,
+    meta: { parentId: pdfId, page: 2, rect: { x: 0.1, y: 0.2, w: 0.5, h: 0.4 }, rotate: 90 },
+  })
+  const crop = afterCrop.photos.find(p => p.id === cropId)
+  assert.equal(crop.path, 'photos/q2-02.png')
+  assert.equal(crop.parentName, 'notes.pdf')
+  assert.equal(crop.parentRemoved, false)
+
+  // Unlinked photo + SVG plot + malicious SVG rejection
+  const unlinkedId = crypto.randomUUID()
+  lib.add('exr-q2', { id: unlinkedId, kind: 'photo', data: TINY_PNG_DATA_URL })
+  const svgOk = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="50" height="50"/></svg>'
+  const svgId = crypto.randomUUID()
+  const afterSvg = lib.add('exr-q1', {
+    id: svgId,
+    kind: 'plot',
+    data: `data:image/svg+xml;base64,${Buffer.from(svgOk, 'utf8').toString('base64')}`,
+  })
+  assert.equal(afterSvg.photos[0].path, 'photos/q1-plot-01.svg')
+  assert.throws(() => lib.add('exr-q1', {
+    id: crypto.randomUUID(),
+    kind: 'plot',
+    data: `data:image/svg+xml;base64,${Buffer.from('<svg viewBox="0 0 10 10"><script>alert(1)</script></svg>', 'utf8').toString('base64')}`,
+  }), /scripts/)
+
+  // Linked attachment cannot be removed until unlinked
+  const edited = replaceClassroomQmdAnswer(
+    replaceClassroomQmdAnswer(qmd, 'exr-q1', '![Plot 1](photos/q1-plot-01.svg)'),
+    'exr-q2',
+    '![Crop](photos/q2-02.png)',
+  )
+  assert.throws(() => lib.remove('exr-q2', 'image', cropId, { source: edited }), /linked in the draft/)
+  const afterRemoveUnlinked = lib.remove('exr-q2', 'image', unlinkedId, { source: edited })
+  assert.equal(afterRemoveUnlinked.photos.find(p => p.id === unlinkedId).removed, true)
+
+  // Snapshot round-trip preserves exact state
+  const restored = createStandaloneLibraryState(lib.snapshot())
+  assert.equal(restored.listAll().questions['exr-q2'].photos.find(p => p.id === cropId).parentName, 'notes.pdf')
+
+  // ZIP export includes QMD + ONLY linked photos/* files (and excludes unlinked PDF/photo)
+  const zipBytes = buildStandaloneZipBytes({
+    stem: 'homework-standalone',
+    documentText: edited,
+    libraryRows: restored.snapshot(),
+  })
+  const unpacked = unzipSync(zipBytes)
+  const names = Object.keys(unpacked).sort()
+  assert.deepEqual(names, [
+    'homework-standalone/homework-standalone.qmd',
+    'homework-standalone/photos/q1-plot-01.svg',
+    'homework-standalone/photos/q2-02.png',
+  ])
+  assert.equal(strFromU8(unpacked['homework-standalone/homework-standalone.qmd']), edited)
+  assert.equal(strFromU8(unpacked['homework-standalone/photos/q1-plot-01.svg']), svgOk)
 })

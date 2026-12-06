@@ -21,9 +21,10 @@ function localNotebooks() {
 
 const serverSaved = 'Saved to server'
 
-export function openClassroomRunCache(endpoint) {
+export function openClassroomRunCache(endpointOrKey) {
   const local = localNotebooks()
-  return (question, chunk, replacement) => local(`${endpoint.pathname}:run:${question}:${chunk}`, replacement)
+  const prefix = typeof endpointOrKey === 'string' ? endpointOrKey : endpointOrKey.pathname
+  return (question, chunk, replacement) => local(`${prefix}:run:${question}:${chunk}`, replacement)
 }
 
 export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepare = document => document, fetchOptions = {} } = {}) {
