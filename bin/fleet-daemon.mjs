@@ -2490,7 +2490,7 @@ async function rpcMint(params = {}) {
     preReservedBotFleetId = assignedFleetId
     if (failIfNotFresh && requestedName && assignedName !== requestedName) {
       await cleanupPreReservedBotSeat(`name changed to ${assignedName || '(none)'}`)
-      throw new Error(`Spawn name "${requestedName}" is unavailable: mint-shell assigned "${assignedName || '(none)'}" instead. Wake the existing agent.`)
+      throw new Error(`Mint name "${requestedName}" is unavailable: mint-shell assigned "${assignedName || '(none)'}" instead. Wake the existing agent.`)
     }
     params = {
       ...params,

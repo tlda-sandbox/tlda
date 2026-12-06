@@ -323,7 +323,7 @@ export function classifyTool(toolName, toolInput = {}) {
   if (NATIVE_WRITE_TOOLS.includes(name)) return { class: 'write', why: 'native write tool' }
   if (name.startsWith('mcp__tlda__')) {
     const short = name.slice('mcp__tlda__'.length)
-    const row = TOOL_MUTATION_CLASS[short]
+    const row = TOOL_MUTATION_CLASS[short] || (short === 'spawn-mailbox' ? TOOL_MUTATION_CLASS['mint-mailbox'] : undefined)
     if (!row) return { class: 'unknown', why: `tlda tool "${short}" carries no mutates classification` }
     if (row === 'no') return { class: 'read', why: 'classified mutates: no' }
     if (row === 'yes') return { class: 'write', why: 'classified mutates: yes' }

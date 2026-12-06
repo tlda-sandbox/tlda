@@ -55,7 +55,7 @@ export const TOOL_MUTATION_CLASS = Object.freeze({
   chat_mark: 'yes',           // writes a highlight on a message
   chat_plan: 'no',            // reads the marks
   dismiss: 'yes',
-  'spawn-mailbox': 'no',      // polls a launch verdict
+  'mint-mailbox': 'no',       // polls a launch verdict
   tasks: 'no',
   terminal: 'no',             // capture-pane plus one task lookup; the status write is still a TODO
   inbox: 'conditional',       // the default read acknowledges; drain also writes a file

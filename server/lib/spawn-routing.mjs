@@ -65,12 +65,12 @@ function knownAddress(agent) {
 function requireConnected(machineId, daemonConnections, context, onDaemonMissing, envName = null) {
   if (!machineId || !envName) {
     const keys = connectedDaemonAddresses(daemonConnections).map(d => d.key).join(', ')
-    throw new Error(`${context} has no daemon address configured — cannot spawn agents (connected: ${keys || 'none'})`)
+    throw new Error(`${context} has no daemon address configured — cannot mint agents (connected: ${keys || 'none'})`)
   }
   const key = daemonKey(machineId, envName)
   if (!daemonConnections?.has?.(key)) {
     onDaemonMissing?.(machineId, context, { envName, hasWs: false, readyState: 'missing' })
-    throw new Error(`No fleet daemon connected for "${key}" (${context}) — cannot spawn agents`)
+    throw new Error(`No fleet daemon connected for "${key}" (${context}) — cannot mint agents`)
   }
   return { machine_id: machineId, env_name: envName }
 }
@@ -83,11 +83,11 @@ function requireConnectedMachine(machineId, daemonConnections, context, onDaemon
   }
   if (matches.length > 1) {
     throw new Error(
-      `${context} has multiple daemon environments configured for "${machineId}" (${matches.map(d => d.key).join(', ')}) — cannot spawn agents`,
+      `${context} has multiple daemon environments configured for "${machineId}" (${matches.map(d => d.key).join(', ')}) — cannot mint agents`,
     )
   }
   onDaemonMissing?.(machineId, context, { envName: null, hasWs: false, readyState: 'missing' })
-  throw new Error(`No fleet daemon connected for machine "${machineId}" (${context}) — cannot spawn agents`)
+  throw new Error(`No fleet daemon connected for machine "${machineId}" (${context}) — cannot mint agents`)
 }
 
 function requireConnectedRoute(route, daemonConnections, context, onDaemonMissing) {
@@ -125,7 +125,7 @@ function documentedDefaultMachine(identity, daemonConnections) {
     }
   }
   if (daemons.length === 0) {
-    throw new Error('No fleet daemon connected — cannot spawn agents')
+    throw new Error('No fleet daemon connected — cannot mint agents')
   }
   // Genuinely ambiguous (no route, no pref, several daemons): offer the choice
   // the process already knows instead of naming an id and stopping. The setter

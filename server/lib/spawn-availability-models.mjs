@@ -27,7 +27,7 @@ export async function resolveFreshSpawnAvailabilityModels({
   }
   const caller = await fleetStore.getAgent(userId)
   if (!caller) {
-    return { ok: false, error: `spawn caller ${userId} is not registered`, aliases: [], defaultAlias: '' }
+    return { ok: false, error: `mint caller ${userId} is not registered`, aliases: [], defaultAlias: '' }
   }
 
   let route

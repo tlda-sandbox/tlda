@@ -135,7 +135,7 @@ export function renderAgentPill(agentId, opts = {}) {
   const agent = getAgent(agentId)
   const dead = agent && !isActive(agent) && !agent.compacting
   const respawnHtml = dead && !opts.noRespawn
-    ? ` <span class="agent-respawn-btn" data-agent-id="${esc(agentId)}" title="Respawn agent">↻</span>`
+    ? ` <span class="agent-respawn-btn" data-agent-id="${esc(agentId)}" title="Reanimate agent">↻</span>`
     : ''
   return `<span class="agent-pill ${cls}" data-agent-id="${esc(agentId)}" data-agent-label="${esc(name)}"${dead ? ' data-dead="1"' : ''}>${esc(name)}${respawnHtml}</span>`
 }

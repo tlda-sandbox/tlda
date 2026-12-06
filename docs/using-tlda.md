@@ -759,13 +759,13 @@ list it as agent state.
 
 That file contains complete named environments under `environments:`. Select
 one for a process with `TLDA_ENV=<name>` or for a CLI run with `--env <name>`.
-`tlda daemon start --env <name>` carries the selection into agents it spawns.
+`tlda daemon start --env <name>` carries the selection into agents it mints.
 Do not edit the shared default just to test another deployment.
 
 The daemon configuration defines filesystem regions, permission profiles,
 durable grants, model aliases and harness launch options, the tmux socket, and
-task-document settings. Spawn-time model and profile resolution is re-read for
-the next spawn. A malformed base or project configuration makes the next mint
+task-document settings. Mint-time model and profile resolution is re-read for
+the next mint. A malformed base or project configuration makes the next mint
 fail. Use the profiles advertised by `tlda agent` instead of hard-coding their
 names.
 
@@ -820,7 +820,7 @@ then inspect `tlda agent` help to confirm what the running CLI sees.
 Tool permissions inside a harness — what Claude Code or Codex allows an agent
 to run — are a separate layer from all of the above. They are generated from
 `settings-base.json` in the dot-claude repo, not from daemon.yaml: daemon.yaml
-is what the tlda daemon enforces (spawn, fence, environments), and the harness
+is what the tlda daemon enforces (mint, fence, environments), and the harness
 settings are what the harness enforces (tool gates).
 
 ### Bots and CLI preferences

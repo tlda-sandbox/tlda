@@ -231,7 +231,7 @@ for the full protocol):
      claude-cloud:
        provider: claude
        accountContext: /data/claude-account
-       # Optional — add to spawn new cloud workers from tlda via cloud_launch():
+       # Optional — add to mint new cloud workers from tlda via cloud_launch():
        # launch:
        #   routineId: trig_EXAMPLE
        #   tokenEnv: TLDA_LAUNCH_TOKEN
