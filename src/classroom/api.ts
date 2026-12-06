@@ -22,6 +22,31 @@ export interface DeviceTransfer { transferUrl: string; qrSvg: string; expiresAt:
 export interface ClassRoomAccess { roomId: string; access: 'read' | 'write' }
 export interface InstructorHandoff { handoffUrl: string; expiresAt: string }
 export interface RepairLink { student: { id: string; displayName: string }; repairUrl: string; qrSvg: string; expiresAt: string }
+export interface ClassroomPasskey { id: string; label: string; rpId: string; transports: string[]; createdAt: string; lastUsedAt: string | null }
+export interface PasskeyRegisterOptions {
+  challenge: string
+  rp: { id: string; name: string }
+  user: { id: string; name: string; displayName: string }
+  pubKeyCredParams: Array<{ type: 'public-key'; alg: number }>
+  timeout: number
+  attestation: AttestationConveyancePreference
+  authenticatorSelection: AuthenticatorSelectionCriteria
+  excludeCredentials?: Array<{ id: string; type: 'public-key'; transports?: string[] }>
+}
+export interface PasskeyAuthenticateOptions {
+  challenge: string
+  rpId: string
+  timeout: number
+  userVerification: UserVerificationRequirement
+  allowCredentials?: Array<{ id: string; type: 'public-key'; transports?: string[] }>
+}
+export interface PasskeyAuthResult {
+  role: 'student' | 'instructor'
+  account: ClassroomAccount
+  enrollmentToken?: string
+  student?: RegisteredStudent['student']
+  instructor?: { id: string; courseId: string; displayName: string }
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const classroomToken = readClassroomToken()
@@ -82,6 +107,28 @@ export const classroomApi = {
   signOutBrowserAccount: (courseId: string, id: string) =>
     request<{ account: null }>(`/courses/${encodeURIComponent(courseId)}/browser-accounts`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'sign-out', id }),
+    }),
+  listPasskeys: (courseId: string) =>
+    request<{ passkeys: ClassroomPasskey[] }>(`/courses/${encodeURIComponent(courseId)}/passkeys`),
+  passkeyRegisterOptions: (courseId: string) =>
+    request<PasskeyRegisterOptions>(`/courses/${encodeURIComponent(courseId)}/passkeys/register/options`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    }),
+  passkeyRegisterVerify: (courseId: string, body: { challenge: string; label?: string; credential: unknown }) =>
+    request<{ passkey: ClassroomPasskey }>(`/courses/${encodeURIComponent(courseId)}/passkeys/register/verify`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }),
+  revokePasskey: (courseId: string, passkeyId: string) =>
+    request<{ revoked: boolean }>(`/courses/${encodeURIComponent(courseId)}/passkeys/${encodeURIComponent(passkeyId)}`, {
+      method: 'DELETE',
+    }),
+  passkeyAuthenticateOptions: (courseId: string) =>
+    request<PasskeyAuthenticateOptions>(`/courses/${encodeURIComponent(courseId)}/passkeys/authenticate/options`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    }),
+  passkeyAuthenticateVerify: (courseId: string, body: { challenge: string; credential: unknown }) =>
+    request<PasskeyAuthResult>(`/courses/${encodeURIComponent(courseId)}/passkeys/authenticate/verify`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }),
   classRoom: (documentKey: string) => request<ClassRoomAccess>(`/documents/${encodeURIComponent(documentKey)}/class-room`),
   // Who the caller is, from their token. The book surface needs this before it

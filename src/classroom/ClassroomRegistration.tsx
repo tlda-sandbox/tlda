@@ -3,6 +3,8 @@ import { classroomApi, type RegisteredStudent } from './api'
 import { classroomCourseId, positronConnectUrl, readClassroomToken, rememberClassroomToken } from './classroomToken'
 import { ACTIVE_CONFIG } from '../activeConfig'
 import { classroomRegistrationHref } from './classroomRegistrationLink'
+import { passkeysSupported, signInWithClassroomPasskey } from './classroomPasskeys'
+import { SavePasskeyButton } from './ClassroomPasskeysSection'
 import './ClassroomWorkspace.css'
 
 /** The class itself: the registration workspace dropped. */
@@ -63,6 +65,22 @@ export function ClassroomRegistration() {
     }
   }
 
+  const signInWithPasskey = async () => {
+    if (submitting) return
+    try {
+      setSubmitting(true)
+      setError('')
+      await signInWithClassroomPasskey(courseId)
+      const destination = project ? classUrl(project) : pageUrl
+      if (destination) window.location.replace(destination)
+      else window.location.reload()
+    } catch (nextError) {
+      setError((nextError as Error).message)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   if (returning) return <main className="classroomWorkspace classroomRegistration">
     <header><div><h1>Register for {courseId}</h1></div></header>
     <section className="classroomTokenResult"><p>Taking you to class…</p></section>
@@ -75,10 +93,14 @@ export function ClassroomRegistration() {
       <label>Pronouns <span>(optional)</span><input value={pronouns} onChange={event => setPronouns(event.target.value)} /></label>
       <label>University login<input required value={universityLogin} onChange={event => setUniversityLogin(event.target.value)} autoCapitalize="none" autoCorrect="off" /></label>
       <button type="submit" disabled={submitting}>{submitting ? 'Registering…' : 'Register'}</button>
+      {passkeysSupported() && <div className="classroomPasskeyFallback">
+        <button type="button" disabled={submitting} onClick={() => void signInWithPasskey()}>Sign in with passkey</button>
+      </div>}
       {error && <p className="classroomError">{error}</p>}
     </form> : <section className="classroomTokenResult">
       <h2>Registration complete</h2>
       <p>This browser will remember you. The class link takes you straight in from now on.</p>
+      <SavePasskeyButton courseId={courseId} />
       <a className="classroomContinueLink" href={positronConnectUrl(registration.enrollmentToken)}>Connect Positron</a>
       {continueUrl && <a className="classroomContinueLink" href={continueUrl}>{project ? 'Continue to class' : 'Back to the page'}</a>}
     </section>}

@@ -10,6 +10,7 @@ import { appendToken } from '../authToken'
 import { classroomApi, classroomDraftHref, type Assignment, type ClassroomIdentity, type ClassRoomAccess, type CourseStatus, type Submission } from './api'
 import { classroomCourseId, readClassroomToken, rememberClassroomToken } from './classroomToken'
 import { activateClassroomCredential, ClassroomAccountMenu } from './ClassroomAccountMenu'
+import { passkeysSupported, signInWithClassroomPasskey } from './classroomPasskeys'
 import { CLASSROOM_SESSION_READY } from './privateTransport'
 import { ClassroomReaderConnection } from './ClassroomReaderConnection'
 import { CLASSROOM_BINDING_UTILS, CLASSROOM_SHAPE_UTILS, CLASSROOM_TOOLS } from './classroomShapeUtils'
@@ -262,6 +263,13 @@ export function ClassroomApp() {
         && <a href={new URL(page.file.replace(/^(?:app|_book)\//, ''), ACTIVE_CONFIG.publicationUrl).href}
           onClick={event => { event.currentTarget.hash = location.hash }}>Static</a>}
       {!identity && <a href={registrationHref()}>Register for this class</a>}
+      {!identity && passkeysSupported() && <button type="button" className="classroom-passkey-btn" disabled={busy} onClick={() => {
+        setBusy(true); setCredentialError('')
+        void signInWithClassroomPasskey(courseId)
+          .then(() => reload())
+          .catch(failure => setCredentialError((failure as Error).message))
+          .finally(() => setBusy(false))
+      }}>Sign in with passkey</button>}
       {!identity && <form className="classroom-credential" onSubmit={event => {
         event.preventDefault()
         setBusy(true); setCredentialError('')
