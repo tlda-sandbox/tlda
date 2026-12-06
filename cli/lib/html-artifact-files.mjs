@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { extname, join, posix } from 'path'
+import { extractVfsResourcesFromHtml } from '../../shared/quarto-resources.mjs'
 
 const LOCAL_SCHEME_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i
 const HTML_ATTR_RE = /\b(?:src|href|poster|data-src|data-background(?:-image|-video|-iframe)?)\s*=\s*(["'])(.*?)\1/gi
@@ -14,6 +15,15 @@ const CSS_IMPORT_RE = /@import\s*(?:"([^"]*)"|'([^']*)')/gi
 // Output needed to render a page, never its authored source or an archive.
 export function isSupportedRenderDependency(file) {
   return /\.(?:html?|css|js|mjs|png|jpe?g|gif|webp|svg|ico|bmp|avif|apng|woff2?|ttf|otf|eot|mp3|wav|ogg|oga|opus|m4a|aac|flac|weba|mp4|webm|ogv|mov|m4v|vtt|json)$/i.test(file)
+}
+
+// Runtime WebR / Pyodide VFS resources declared in `<script type="vfs-file">`
+// (e.g. CSV/RDS datasets fetched at startup). Never HTML pages, authored
+// document sources, or solution-named files.
+function isSupportedVfsResource(file) {
+  if (!file || /\.(?:html?|qmd|rmd|tex|ipynb)$/i.test(file)) return false
+  if (/(?:^|[/. _-])solutions?(?:[/. _-]|$)/i.test(file)) return false
+  return true
 }
 
 function stripUrlSuffix(ref) {
@@ -78,10 +88,11 @@ function htmlWithoutScriptBodies(text) {
 function collectRefs(root, rel, { renderDependenciesOnly = false } = {}) {
   const abs = pathOnDisk(root, rel)
   const ext = extname(rel).toLowerCase()
-  if (!['.html', '.htm', '.css'].includes(ext)) return []
+  if (!['.html', '.htm', '.css'].includes(ext)) return { refs: [], vfsRefs: [] }
 
   const text = readFileSync(abs, 'utf8')
   const refs = []
+  const vfsRefs = []
   let match
 
   if (ext === '.html' || ext === '.htm') {
@@ -110,11 +121,12 @@ function collectRefs(root, rel, { renderDependenciesOnly = false } = {}) {
     while ((match = STYLE_ATTR_RE.exec(attrText))) refs.push(...collectCssRefs(match[2]))
     STYLE_BLOCK_RE.lastIndex = 0
     while ((match = STYLE_BLOCK_RE.exec(text))) refs.push(...collectCssRefs(match[1]))
+    vfsRefs.push(...extractVfsResourcesFromHtml(text))
   } else {
     refs.push(...collectCssRefs(text))
   }
 
-  return refs
+  return { refs, vfsRefs }
 }
 
 function readArtifactFile(root, rel) {
@@ -145,9 +157,15 @@ function walkArtifactGraph(root, entryFiles, { followHtmlLinks = true, renderDep
     if (seen.has(rel)) continue
     seen.add(rel)
     ordered.push(rel)
-    for (const ref of collectRefs(root, rel, { renderDependenciesOnly })) {
+    const { refs, vfsRefs } = collectRefs(root, rel, { renderDependenciesOnly })
+    for (const ref of refs) {
       if (renderDependenciesOnly && !isSupportedRenderDependency(normalizeLocalRef(rel, ref) || '')) continue
       if (!renderDependenciesOnly && !followHtmlLinks && /\.html?$/i.test(normalizeLocalRef(rel, ref) || '')) continue
+      maybeQueue(root, queue, seen, missing, rel, ref)
+    }
+    for (const ref of vfsRefs) {
+      const normalized = normalizeLocalRef(rel, ref)
+      if (!normalized || !isSupportedVfsResource(normalized)) continue
       maybeQueue(root, queue, seen, missing, rel, ref)
     }
   }

@@ -80,6 +80,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { scanMarkdownDeps } from './markdown-deps.mjs'
 import { READER_PROFILE_FILES, isDeckRoot, quartoRootProfile, readReaderOptIn } from './qmd-deck-roots.mjs'
 import { BOOK_NAMES, METADATA_NAMES, QUARTO_NAMES, bookRootsFrom, executesFromProjectRoot, findQuartoProjectConfig, findQuartoProjectConfigSync, isAnyProjectConfig, metadataChainFor } from './quarto-project-config.mjs'
+import { declaredResourcesFromMetadata, isExternalResourceRef, isResourceDirCoveredBySpecific } from './quarto-resources.mjs'
 import { isQuartoRenderOutput, isSourceFilePath } from './source-manifest.mjs'
 
 const QMD_PROFILE_NAMES = ['_quarto-slides.yml', '_quarto-slides.yaml', '_quarto-supplemental.yml', '_quarto-supplemental.yaml']
@@ -753,6 +754,41 @@ export class DocClosureBuilder {
     }
   }
 
+  collectDeclaredResources(fromRel, node) {
+    const { specific, general } = declaredResourcesFromMetadata(node)
+    if (!specific.length && !general.length) return
+    const specificResolved = []
+    const followResource = (rawRef, isGeneral) => {
+      const ref = String(rawRef || '').trim()
+      if (!ref || ref.startsWith('!') || isExternalResourceRef(ref)) return
+      const bare = ref.split(/[?#]/)[0]
+      if (!bare) return
+      if (/[*?[\]{}]/.test(bare)) {
+        const lexical = bare.startsWith('/') ? normalizeRel(bare) : normalizeRel(join(dirname(fromRel), bare))
+        if (!lexical || lexical.startsWith('../') || lexical === '..') {
+          this.outside.push({ from: fromRel, ref: String(rawRef), real: `(lexical escape: ${lexical || bare})` })
+        }
+        return
+      }
+      const resolved = this.resolve(fromRel, bare)
+      if (!resolved) return
+      if (!isGeneral) specificResolved.push(resolved.refPath)
+      let stat
+      try {
+        stat = statSync(resolved.realAbs)
+      } catch {
+        this.missing.push({ from: fromRel, ref: String(rawRef), path: resolved.refPath })
+        return
+      }
+      if (stat.isDirectory() && isGeneral && isResourceDirCoveredBySpecific(resolved.refPath, specificResolved)) {
+        return
+      }
+      this.addTreeOrFile(fromRel, rawRef, resolved)
+    }
+    for (const ref of specific) followResource(ref, false)
+    for (const ref of general) followResource(ref, true)
+  }
+
   collectQuartoRefs(fromRel, node, keyPath = []) {
     if (Array.isArray(node)) {
       const parentKey = keyPath[keyPath.length - 1]
@@ -778,6 +814,17 @@ export class DocClosureBuilder {
       return
     }
     if (node && typeof node === 'object') {
+      if (keyPath.length === 0) {
+        const isDocOrMetadata = fromRel === this.doc || METADATA_NAMES.includes(basename(fromRel))
+        if (isDocOrMetadata) {
+          this.collectDeclaredResources(fromRel, node)
+        } else {
+          // In project configs (`_quarto.yml`), `project.resources` stays with
+          // the course, while `webr.resources` / `pyodide.resources` are VFS inputs.
+          const { specific } = declaredResourcesFromMetadata(node)
+          if (specific.length) this.collectDeclaredResources(fromRel, { webr: { resources: specific } })
+        }
+      }
       for (const [key, value] of Object.entries(node)) {
         const next = [...keyPath, key]
         if (key === 'pre-render' || key === 'post-render') {
