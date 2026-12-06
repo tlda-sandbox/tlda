@@ -7694,6 +7694,26 @@ app.use('/docs', async (req, res, next) => {
     return sendArtifactFile(res, projectPath, { dotfiles: 'allow' })
   }
 
+  // A course-relative link from one book member to another resolves under the
+  // linking project, which does not hold the file. The book's membership says
+  // which project does: redirect there (server/lib/book-member-redirect.mjs).
+  if (req.method === 'GET' && servedFilePath.endsWith('.html')) {
+    try {
+      const { bookMemberRedirect } = await import('./lib/book-member-redirect.mjs')
+      const { collections } = await deriveBookCollections()
+      const location = bookMemberRedirect(name, servedFilePath, { collections, outputRoot })
+      if (location) {
+        const queryAt = req.originalUrl.indexOf('?')
+        res.set('Cache-Control', 'no-cache')
+        return res.redirect(302, location + (queryAt < 0 ? '' : req.originalUrl.slice(queryAt)))
+      }
+    } catch (e) {
+      // Deliberate degrade: an unreadable membership leaves this miss the
+      // 404 it was before, said in the log, rather than failing the request.
+      console.warn(`[docs] book membership unavailable for ${name}/${servedFilePath}: ${e.message}`)
+    }
+  }
+
   const { undeclaredMarkdownPage } = await import('./lib/document-columns.mjs')
   const undeclared = await undeclaredMarkdownPage(name, filePath)
   res.status(404).json(undeclared || { error: 'Not found' })
