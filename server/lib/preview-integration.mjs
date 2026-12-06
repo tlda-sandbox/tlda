@@ -536,7 +536,7 @@ export async function installPreparedPreview({ spec, items, outputs, assets = sp
     const selected = items || []
     if (!selected.length) throw new Error('The prepared preview has no retained members')
     await linkBookOffLoop({ project: document.name, branch, items: selected, declaredRoots: selected.map(item => item.root), outputs,
-      into: linkedBookDir, storeRoot, log })
+      into: linkedBookDir, storeRoot, placeReaderViews: true, log })
     const reportPath = join(linkedBookDir, 'link-report.json')
     if (existsSync(reportPath)) {
       const report = JSON.parse(readFileSync(reportPath, 'utf8'))
@@ -861,7 +861,7 @@ export async function runPreviewIntegration({
       report = await linkBookOffLoop({
         project: 'course-publication', branch,
         items: linkable, declaredRoots: linkable.map(item => item.root),
-        declaredEntries, outputs: carriedOutputs, into: linkedBookDir, storeRoot, log,
+        declaredEntries, outputs: carriedOutputs, into: linkedBookDir, storeRoot, placeReaderViews: true, log,
       })
       const linkedPageInfoPath = join(linkedBookDir, 'page-info.json')
       const hasLinkedPageInfo = existsSync(linkedPageInfoPath)
