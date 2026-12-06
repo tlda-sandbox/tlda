@@ -169,7 +169,7 @@ export function resolveModelSpec(model, { config = {}, harness = null } = {}) {
     throw new Error(`ambiguous daemon model "${requested}": ${matches.map(spec => `${spec.alias}:${spec.harness}`).join(', ')}`)
   }
   if (requested.toLowerCase() === 'gemini') {
-    throw new Error('model "gemini" names the Gemini model set (carbon, argon, hydrogen); specify carbon, argon, or hydrogen')
+    throw new Error('model "gemini" names the Gemini model set (neon, carbon, hydrogen); specify neon, carbon, or hydrogen')
   }
   const known = specs.map(spec => spec.alias).sort().join(', ')
   throw new Error(`unknown daemon model "${requested}"${known ? `; configured aliases: ${known}` : '; no daemon models are configured'}`)

@@ -40,7 +40,7 @@ test('model selection uses the daemon schema and enforces harness ownership', ()
   assert.throws(() => resolveModelSelection('missing', { config: config() }), /unknown daemon model/)
   assert.throws(
     () => resolveModelSpec('gemini', { config: config() }),
-    /model "gemini" names the Gemini model set \(carbon, argon, hydrogen\); specify carbon, argon, or hydrogen/,
+    /model "gemini" names the Gemini model set \(neon, carbon, hydrogen\); specify neon, carbon, or hydrogen/,
   )
   const other = config()
   other.modelSpecs.agy.harness = 'codex'
