@@ -15,35 +15,44 @@
 /* One is the base palette. A named family changes values on the same body. */
 body {
   color-scheme: light;
-  --tlda-canvas-background: #d2dfe3;
-  --text-bright: #222;
-  --bg: #fafafa;
-  --surface: #f0f0f5;
-  --text: #444;
-  --text-muted: #555;
-  --accent: #7c8aff;
-  --green: #7ab8a0;
-  --yellow: #c8b060;
-  --blue: #7a9ec8;
-  --purple: #9370db;
-  --orange: #c8956a;
-  --cyan: #6aafb0;
-  --red: #e55;
-  --border-base: #ddd;
-  --nick-pink: #b87a95;
-  --glass-1: rgba(0,0,0,0.02);
-  --glass-2: rgba(0,0,0,0.03);
-  --glass-3: rgba(0,0,0,0.04);
-  --glass-4: rgba(0,0,0,0.05);
-  --glass-5: rgba(0,0,0,0.06);
-  --glass-6: rgba(0,0,0,0.08);
-  --shadow-lg: rgba(0,0,0,0.4);
+  /* Soft cool alabaster-lavender canvas: non-white so transparent slides and
+     chapters stay glare-free, while clearly distinct from Fog Light (#d2dfe3). */
+  --tlda-canvas-background: #e9eaf2;
+  --text-bright: #1c1d2e;
+  --bg: #eef0f6;
+  --surface: #f7f8fc;
+  --text: #34364a;
+  --text-muted: #5c6078;
+  --accent: #5b63e6;
+  --green: #2b8a6b;
+  --yellow: #9a7d20;
+  --blue: #3b6fc4;
+  --purple: #6e52c8;
+  --orange: #b86c36;
+  --cyan: #247e8c;
+  --red: #d94343;
+  --border-base: #cfd2e2;
+  --nick-pink: #a8557c;
+  --glass-1: rgba(28,29,46,0.02);
+  --glass-2: rgba(28,29,46,0.03);
+  --glass-3: rgba(28,29,46,0.04);
+  --glass-4: rgba(28,29,46,0.05);
+  --glass-5: rgba(28,29,46,0.06);
+  --glass-6: rgba(28,29,46,0.08);
+  --shadow-lg: rgba(20,22,42,0.18);
   --autocomplete-text: #a8a8c0;
   --ui-tone-hidden: 0;
   --ui-tone-dormant: 0.2;
   --ui-tone-rest: 0.55;
   --ui-tone-active: 0.85;
   --ui-tone-full: 1;
+  /* Reading/content secondary tones: never altered by body.ui-faint (Quiet
+     chrome), so prose, timestamps, previews, and tool summaries stay steady.
+     Elements that already set color: var(--text-dim) use --content-tone-dim
+     rather than stacking a heavy opacity multiplier onto muted ink. */
+  --content-tone-subtle: 0.5;
+  --content-tone-muted: 0.72;
+  --content-tone-dim: 0.85;
   --surface-raised: color-mix(in srgb, var(--surface) 93%, var(--text));
   --text-dim: var(--text-muted);
   --border: var(--border-base);
@@ -51,9 +60,9 @@ body {
   --input-border: color-mix(in srgb, var(--border-base) 68%, var(--text-muted));
   --chrome-rest: color-mix(in srgb, var(--text-bright) calc(var(--ui-tone-rest) * 100%), transparent);
   --toolbar-ink: color-mix(in srgb, var(--text-bright) calc(var(--ui-tone-dormant) * 100%), transparent);
-  --toolbar-bg: color-mix(in srgb, var(--surface) 65%, transparent);
+  --toolbar-bg: color-mix(in srgb, var(--surface) 78%, transparent);
   --pill-icon-color: var(--text-bright);
-  --pill-icon-color-hover: var(--text-bright);
+  --pill-icon-color-hover: var(--accent);
 }
 
 :where(html[data-theme="dark"]) body,
@@ -66,6 +75,14 @@ body {
   --text: #a8a8c0;
   --text-muted: #9999b2;
   --accent: #9370db;
+  --green: #7ab8a0;
+  --yellow: #c8b060;
+  --blue: #7a9ec8;
+  --purple: #9370db;
+  --orange: #c8956a;
+  --cyan: #6aafb0;
+  --red: #e55;
+  --nick-pink: #b87a95;
   --border-base: #1e1e32;
   --glass-1: rgba(255,255,255,0.02);
   --glass-2: rgba(255,255,255,0.03);
@@ -73,6 +90,8 @@ body {
   --glass-4: rgba(255,255,255,0.05);
   --glass-5: rgba(255,255,255,0.06);
   --glass-6: rgba(255,255,255,0.08);
+  --shadow-lg: rgba(0,0,0,0.4);
+  --toolbar-bg: color-mix(in srgb, var(--surface) 65%, transparent);
 }
 
 /* Embedded document iframes (Markdown, Quarto, slides, Lean) are light-authored
@@ -99,6 +118,10 @@ body.fog-light-mode {
   --blue: #1a6888;
   --cyan: #0a7880;
   --purple: #6868a0;
+  --orange: #c8956a;
+  --red: #e55;
+  --nick-pink: #b87a95;
+  --nick-human: #9370db;
   --glass-1: rgba(0,40,55,0.03);
   --glass-2: rgba(0,40,55,0.04);
   --glass-3: rgba(0,40,55,0.06);
@@ -106,6 +129,7 @@ body.fog-light-mode {
   --glass-5: rgba(0,40,55,0.10);
   --glass-6: rgba(0,40,55,0.12);
   --shadow-lg: rgba(0,30,40,0.12);
+  --toolbar-bg: color-mix(in srgb, var(--surface) 65%, transparent);
   --autocomplete-text: #a0b8bc;
 }
 
@@ -124,12 +148,16 @@ body.fog-dark-mode {
   --cyan: #58c0b8;
   --purple: #9090c0;
   --orange: #c09868;
+  --red: #e55;
+  --nick-pink: #b87a95;
+  --nick-human: #9370db;
   --glass-1: rgba(140,190,200,0.03);
   --glass-2: rgba(140,190,200,0.05);
   --glass-3: rgba(140,190,200,0.06);
   --glass-4: rgba(140,190,200,0.08);
   --glass-5: rgba(140,190,200,0.10);
   --glass-6: rgba(140,190,200,0.12);
+  --toolbar-bg: color-mix(in srgb, var(--surface) 65%, transparent);
   --autocomplete-text: #a0b8bc;
 }
 
@@ -140,35 +168,55 @@ body.warm-light-mode {
   --surface: #fbf8f2;
   --text: #34312d;
   --text-muted: #6f6962;
-  --border-base: #ded7cc;
-  --accent: #806a94;
-  --purple: #806a94;
+  --border-base: #ddd4c7;
+  --accent: #7b5b9a;
+  --purple: #7b5b9a;
+  --green: #4c7c63;
+  --yellow: #997626;
+  --blue: #527396;
+  --cyan: #487d7d;
+  --orange: #b5693c;
+  --red: #b84b4b;
+  --nick-pink: #9c6282;
+  --pill-icon-color: #34312d;
+  --pill-icon-color-hover: #7b5b9a;
+  --toolbar-bg: rgba(251, 248, 242, 0.72);
   --glass-1: rgba(33,31,28,.03);
   --glass-2: rgba(33,31,28,.04);
   --glass-3: rgba(33,31,28,.06);
   --glass-4: rgba(33,31,28,.08);
   --glass-5: rgba(33,31,28,.10);
   --glass-6: rgba(33,31,28,.12);
-  --autocomplete-text: #d6d0c7;
+  --autocomplete-text: #d5cdc6;
 }
 
 body.warm-dark-mode {
-  --tlda-canvas-background: #1f1e1c;
+  --tlda-canvas-background: #1b191c;
   --bg: var(--tlda-canvas-background);
-  --text-bright: #f3ede4;
-  --surface: #2a2825;
-  --text: #d6d0c7;
-  --text-muted: #918a81;
-  --border-base: #3c3833;
-  --accent: #a996bd;
-  --purple: #a996bd;
-  --glass-1: rgba(243,237,228,.03);
-  --glass-2: rgba(243,237,228,.05);
-  --glass-3: rgba(243,237,228,.06);
-  --glass-4: rgba(243,237,228,.08);
-  --glass-5: rgba(243,237,228,.10);
-  --glass-6: rgba(243,237,228,.12);
-  --autocomplete-text: #d6d0c7;
+  --text-bright: #f2ece6;
+  --surface: #252226;
+  --text: #d5cdc6;
+  --text-muted: #988e96;
+  --border-base: #3a343d;
+  --accent: #b99cd6;
+  --purple: #b99cd6;
+  --green: #7eb598;
+  --yellow: #d4b46a;
+  --blue: #86a7cc;
+  --cyan: #72b3b0;
+  --orange: #d4936a;
+  --red: #d96b6b;
+  --nick-pink: #c78aa8;
+  --pill-icon-color: #f2ece6;
+  --pill-icon-color-hover: #b99cd6;
+  --toolbar-bg: rgba(37, 34, 38, 0.78);
+  --glass-1: rgba(242,236,230,.03);
+  --glass-2: rgba(242,236,230,.05);
+  --glass-3: rgba(242,236,230,.06);
+  --glass-4: rgba(242,236,230,.08);
+  --glass-5: rgba(242,236,230,.10);
+  --glass-6: rgba(242,236,230,.12);
+  --autocomplete-text: #d5cdc6;
 }
 
 body.power-light-mode {
@@ -184,6 +232,11 @@ body.power-light-mode {
   --purple: #d100d1;
   --cyan: #008d8d;
   --blue: #265fbd;
+  --orange: #d95f02;
+  --yellow: #b08800;
+  --red: #d4003a;
+  --nick-pink: #c80088;
+  --pill-icon-color-hover: #d100d1;
   --glass-1: rgba(0,0,0,.02);
   --glass-2: rgba(0,0,0,.03);
   --glass-3: rgba(0,0,0,.04);
@@ -207,7 +260,10 @@ body.power-dark-mode {
   --cyan: #00ffff;
   --blue: #65a3ff;
   --yellow: #eaff00;
+  --orange: #ff8c00;
   --red: #ff4f73;
+  --nick-pink: #ff4fd8;
+  --pill-icon-color-hover: #00ff00;
   --glass-1: rgba(255,255,255,.02);
   --glass-2: rgba(255,255,255,.03);
   --glass-3: rgba(255,255,255,.04);
@@ -217,11 +273,14 @@ body.power-dark-mode {
   --autocomplete-text: #eeeeee;
 }
 
+/* Quiet chrome: softens chrome tones, borders, and toolbar fills without
+   touching reading ink (--text, --text-bright, --text-dim) or content tones. */
 body.ui-faint {
-  --ui-tone-dormant: 0.11;
-  --ui-tone-rest: 0.36;
-  --text-dim: color-mix(in srgb, var(--text-muted) 76%, var(--surface));
-  --border: color-mix(in srgb, var(--border-base) 52%, transparent);
+  --ui-tone-dormant: 0.09;
+  --ui-tone-rest: 0.28;
+  --border: color-mix(in srgb, var(--border-base) 42%, transparent);
+  --input-border: color-mix(in srgb, var(--border-base) 38%, transparent);
+  --toolbar-bg: color-mix(in srgb, var(--surface) 40%, transparent);
 }
 
 /* Native PDFs rendered via pdftocairo -svg emit explicit rgb(0%, 0%, 0%) ink

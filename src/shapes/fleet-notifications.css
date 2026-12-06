@@ -83,7 +83,7 @@
   font-size: 9px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  opacity: var(--ui-tone-dormant);
+  opacity: var(--content-tone-subtle);
 }
 
 .fleet-notification-dismiss {
@@ -113,7 +113,7 @@
 
 .fleet-notification-body {
   margin-top: 4px;
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }

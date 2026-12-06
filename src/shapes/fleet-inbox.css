@@ -188,7 +188,7 @@
 .fleet-inbox-thread-time {
   margin-left: auto;
   font-size: 9px;
-  opacity: var(--ui-tone-dormant);
+  opacity: var(--content-tone-subtle);
   flex-shrink: 0;
 }
 .fleet-inbox-thread-badge {
@@ -197,7 +197,7 @@
   height: 14px;
   padding: 0 4px;
   border-radius: 7px;
-  background: rgba(120, 160, 220, 0.1);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--text, #cdd);
   opacity: var(--ui-tone-active);
   display: inline-flex;
@@ -216,7 +216,7 @@
 }
 .fleet-inbox-thread-preview {
   font-size: 10px;
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -435,7 +435,7 @@
 }
 .fleet-inbox-task-sub {
   font-size: 10px;
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
   margin-top: 1px;
   padding-left: 16px;
   overflow: hidden;
@@ -501,7 +501,7 @@
 }
 .fleet-inbox-node-sub {
   font-size: 10px;
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
   margin-top: 1px;
   padding-left: 16px;
   overflow: hidden;
@@ -579,16 +579,16 @@
   opacity: 0;
   transition: opacity 0.1s;
 }
-.fleet-inbox-note:hover .fleet-inbox-note-capture,
-.fleet-inbox-note-capture:focus-visible {
+.fleet-inbox-note:hover .fleet-inbox-note-capture {
   opacity: var(--ui-tone-rest);
 }
+.fleet-inbox-note-capture:focus-visible,
 .fleet-inbox-note:hover .fleet-inbox-note-capture:hover {
-  opacity: 1;
+  opacity: var(--ui-tone-full);
 }
 .fleet-inbox-note-sub {
   font-size: 10px;
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
   margin-top: 1px;
   padding-left: 14px;
   overflow: hidden;
@@ -635,7 +635,7 @@
   font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  opacity: var(--ui-tone-dormant);
+  opacity: var(--content-tone-subtle);
   margin-bottom: 8px;
 }
 .fleet-inbox-detail-heading {
@@ -655,14 +655,14 @@
 }
 .fleet-inbox-detail-meta {
   font-size: 10px;
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
   margin-top: 8px;
   overflow-wrap: anywhere;
 }
 .fleet-inbox-detail-copy {
   font-size: 11px;
   line-height: 1.45;
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
   margin-top: 10px;
 }
 /* The inbox is a reading surface. tldraw sets user-select:none on every child,

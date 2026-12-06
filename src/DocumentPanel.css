@@ -359,7 +359,7 @@ html[data-theme="dark"] .agent-indicator[data-agent="todd"].agent-stale {
 .doc-panel:hover .doc-panel-tab.active,
 .doc-panel-open .doc-panel-tab.active {
   color: var(--text-bright);
-  border-bottom-color: var(--text-muted);
+  border-bottom-color: var(--accent);
 }
 
 /* The header line above the tabs: Index home at the left, Post at the right.

@@ -1351,7 +1351,7 @@ body.text-select-mode ::selection {
 .book-tab--active {
   background: var(--surface-raised);
   color: var(--text-bright);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  box-shadow: inset 0 -2px 0 var(--accent), 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
 .book-loading {
