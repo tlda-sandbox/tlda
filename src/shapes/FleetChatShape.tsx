@@ -2793,6 +2793,7 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       }
       if (expandedRows.has(key) || deadline) setActivityProseExpanded(fold, true)
       clicked = event => {
+        event.stopPropagation()
         setActivityProseExpanded(fold, true)
         expandedRows.delete(closedKey)
         remember(true)
@@ -2832,10 +2833,16 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       clicked = () => remember(fold.classList.toggle('build-result-expanded'))
     }
     control?.addEventListener('click', clicked)
+    const stopActivityPress = (event: PointerEvent) => event.stopPropagation()
+    if (kind === 'activity-prose') {
+      control?.addEventListener('pointerdown', stopActivityPress)
+      control?.addEventListener('pointerup', stopActivityPress)
+    }
     const onCollapse = (event: React.SyntheticEvent) => {
       stopEventPropagation(event)
       const scroller = foldScroller(fold)
-      const controlY = collapseControlY(shell.querySelector('.semantic-operation-collapse') as HTMLElement | null)
+      const keepTail = kind === 'activity-prose' && scroller?.hasAttribute('data-chat-tail-pinned')
+      const controlY = keepTail ? null : collapseControlY(shell.querySelector('.semantic-operation-collapse') as HTMLElement | null)
       if (control) remember(false)
       if (kind === 'activity-prose') expandedRows.add(closedKey)
       closeFold(fold, kind)
@@ -2859,6 +2866,10 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
     }
     roots.push({ unmount: () => {
       control?.removeEventListener('click', clicked)
+      if (kind === 'activity-prose') {
+        control?.removeEventListener('pointerdown', stopActivityPress)
+        control?.removeEventListener('pointerup', stopActivityPress)
+      }
       delete shell.dataset.foldMounted
       reactRoot?.unmount()
     } })
@@ -4394,7 +4405,13 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   const leadSpace = Math.max(0, viewportHeight - geometry.total)
 
   function noteRowAction(target: EventTarget | null) {
-    const key = (target as Element | null)?.closest('[data-chat-item-key]')?.getAttribute('data-chat-item-key')
+    const element = target as Element | null
+    const togglesActivity = element?.closest('.activity-header, .activity-prose-fold > .fold-collapse-shell > .semantic-operation-collapse')
+    if (togglesActivity && tailModeRef.current && !pendingDepartureRef.current) {
+      rowActedRef.current = null
+      return
+    }
+    const key = element?.closest('[data-chat-item-key]')?.getAttribute('data-chat-item-key')
     rowActedRef.current = key ? { key, at: Date.now() } : null
   }
 
@@ -4402,6 +4419,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     <div
       ref={setScrollerRef}
       className={['fleet-chat-log', 'fleet-chat-log-anchored', className].filter(Boolean).join(' ')}
+      data-chat-tail-pinned={tailModeRef.current && !pendingDepartureRef.current ? '' : undefined}
       style={style}
       onWheel={(event) => {
         lastWheelRef.current = { at: Date.now(), deltaY: event.deltaY, deltaMode: event.deltaMode, deltaX: event.deltaX }
@@ -4413,7 +4431,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       onClickCapture={event => {
         // The remnant landing already positions this row. Keyboard activation
         // needs the same exemption from row-height compensation as a press.
-        if (event.detail === 0 && (event.target as Element).closest('.semantic-operation-collapse, .code-block-toggle, .reasoning-expand')) {
+        if (event.detail === 0 && (event.target as Element).closest('.semantic-operation-collapse, .code-block-toggle, .reasoning-expand, .activity-header')) {
           noteRowAction(event.target)
         }
       }}

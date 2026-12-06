@@ -1674,7 +1674,6 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
   const badge = `<span class="activity-badge">`
     + `<span class="activity-agent ${fromCls}">${esc(nick)}</span> `
     + (drawnCount > 1 ? `<span class="activity-count">${drawnCount}</span> ` : '')
-    + `<span class="activity-signal"></span>`
     + ctxHtml
     + `</span>`
 
@@ -1695,13 +1694,11 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
   const foldAttrs = foldSummary ? ` data-fold-id="${esc(proseFoldId)}" data-live-activity-at="${liveActivityAt}"` : ''
   const foldClass = foldSummary ? ' activity-prose-fold fold-collapsible collapsed' : ''
   const header = foldSummary ? `<button type="button" class="activity-header" aria-expanded="false">
-      <span class="activity-agent ${fromCls}">${esc(nick)}</span>
+      <span class="activity-expand" aria-hidden="true">▸</span>
+      <span class="activity-expand-label">Expand activity</span>
       <span class="activity-latest-prose">${esc(foldSummary)}</span>
-      ${drawnCount > 1 ? `<span class="activity-count">${drawnCount}</span>` : ''}
-      <span class="activity-signal" aria-hidden="true"></span>
-      ${ctxHtml}
     </button>` : ''
-  return `<div class="chat-activity-card will-fold${foldClass}"${foldAttrs} data-agent="${esc(m.from)}" data-ts="${esc(group[0].timestamp || '')}" data-msg-id="${esc(String(m._dbId || ''))}"${latencyAttrs}>
+  return `<div class="chat-activity-card${foldClass}"${foldAttrs} data-agent="${esc(m.from)}" data-ts="${esc(group[0].timestamp || '')}" data-msg-id="${esc(String(m._dbId || ''))}"${latencyAttrs}>
     ${foldSummary ? foldCollapseShell('activity-prose') : ''}
     <div class="drag-handle" title="Drag"></div>
     ${header}

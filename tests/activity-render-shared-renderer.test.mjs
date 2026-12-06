@@ -129,6 +129,28 @@ test('a tool result goes through the chat renderer, on escaped text', () => {
   assert.doesNotMatch(hostile, /<img /, 'and no tag reaches the page')
 })
 
+test('a collapsed activity preview has one expand button and puts the agent in the detail', () => {
+  const html = renderActivityGroup([{
+    from: 'fleet:agent',
+    timestamp: '2026-08-25T06:00:00.000Z',
+    _isText: true,
+    _text: 'First line\nLatest line',
+  }], {
+    ...ctx,
+    agentLabel: () => 'Example Agent',
+    getNickClass: () => '',
+    getAgents: () => [],
+  }, { proseFoldId: 'example' })
+
+  const header = html.match(/<button[^>]+class="activity-header"[\s\S]*?<\/button>/)?.[0]
+  assert.ok(header)
+  assert.match(header, /aria-expanded="false"/)
+  assert.match(header, /class="activity-expand"/)
+  assert.match(header, /Latest line/)
+  assert.doesNotMatch(header, /Example Agent|activity-signal|First line/)
+  assert.match(html, /class="activity-agent [^"]*">Example Agent<\/span>/)
+})
+
 test('the reader-text predicates are one decision, and they are narrow', () => {
   for (const path of ['a.md', 'a.MD', 'a.markdown', 'notes/b.qmd', 'c.mdx']) {
     assert.equal(isReaderMarkdownPath(path), true, path)

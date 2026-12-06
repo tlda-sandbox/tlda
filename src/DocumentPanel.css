@@ -496,6 +496,10 @@ body.phone-mode .doc-panel.doc-panel-open .doc-panel-header {
 .prefs-section-body {
   padding: 2px 0 2px 20px;
 }
+.prefs-advanced > .prefs-section-toggle {
+  min-height: 28px;
+  font: inherit;
+}
 .prefs-subsection {
   margin: 0 0 12px;
 }

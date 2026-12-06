@@ -81,6 +81,15 @@ git grep -c "var(--fleet-line-height" -- src
 2026-08-12: base-font 224, line-height 7, touch-target 5, chrome-alpha 14,
 content-alpha 7.
 
+Chat & Activity's **Activity text size** stores a multiplier in the
+`readability-profiles` preference. The default is 100% of the chat font size.
+`readabilityStyleVars` emits the resolved size as `--fleet-activity-font` for
+activity prose, reasoning, tool output, and edit diffs.
+
+Appearance's **Faint** reads the same profile's `faint` setting and lowers
+the dormant, resting, and active `--ui-tone-*` values in chat and agent
+panels. Verify its effect on a timestamp and activity row in each color scheme.
+
 ### Where the default actually lives, which is none of the places you just checked
 
 The checks above find a control nothing reads. **They cannot find a control that is
