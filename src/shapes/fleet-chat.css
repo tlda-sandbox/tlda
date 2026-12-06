@@ -771,6 +771,9 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 .fleet-chat-log-anchored {
   position: relative;
   overflow-y: auto;
+  /* Definite size from flex:1; all fixed overlays portal to body. Isolates
+     sensor/row DOM writes so one panel never invalidates sibling chats or canvas. */
+  contain: size layout style;
   /* The sensor owns positioning: native scrollTop stays pinned at MID and the
      slice transform carries modelTop. Browser scroll anchoring would "help" by
      adjusting scrollTop on every layout shift above the viewport (spacer
