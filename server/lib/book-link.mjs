@@ -1,11 +1,10 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { describeArtifactMiss, listArtifacts, resolveArtifact } from './build-artifacts.mjs'
 import { extractHtmlToc } from './html-toc-extractor.mjs'
 import { collectHtmlArtifactPaths } from '../../cli/lib/html-artifact-files.mjs'
 import { resolveContainedPath } from './path-containment.mjs'
-import { readReaderCompanion } from './reader-companion.mjs'
 
 // The app's page size for rendered HTML, matching `format-builders.mjs`'s html
 // path. A book's pages are HTML pages and are measured the same way.
@@ -147,7 +146,6 @@ export function linkBook({ project, branch = 'main', declaredRoots = [], declare
     if (rootPages.length === 0) {
       throw new Error(`[link] ${root}: retained artifact ${held.buildId} contains no HTML page`)
     }
-    placeReaderView(held, into, root, log)
     // NO TITLE. The extractor's order is
     // `stripPositionPrefix(entry.title) || firstHeadingText(html) || entry.title`,
     // so ANY title here wins over the document's own first heading -- measured:
@@ -317,45 +315,6 @@ export function linkBook({ project, branch = 'main', declaredRoots = [], declare
   log(`[link] ${project}@${branch}: ${builtCount} of ${entries.length} roots linked from retained artifacts`
     + `${undeclared.length > 0 ? `, ${undeclared.length} retained root(s) not declared here` : ''}`)
   return report
-}
-
-// A deck that opts into a reading view is published with that page at
-// `readers/<root>.html` (the course publisher places the reader's tree under
-// `static/book/readers/`, and the course index links it there). The deck's
-// retained build carries the page as its reader companion, at
-// `_assets/<buildId>/reader/`, which the copy above has already brought into
-// this assembly. Move that tree to `readers/`, where the index's link
-// resolves; its own references (`<slug>_files/`, `../_assets/<buildId>/`)
-// are relative to the tree's root and move with it. Only the companion of
-// this root's own linked build, per its provenance record.
-const READERS_DIR = 'readers'
-
-function placeReaderView(held, into, root, log) {
-  let companion
-  try { companion = readReaderCompanion(held.output) } catch (error) {
-    log(`[link] ${root}: the reader companion record of build ${held.buildId} is unreadable (${error.message}); its reading page is not placed`)
-    return
-  }
-  if (!companion || companion.root !== root || companion.buildId !== held.buildId) return
-  const tree = join(into, '_assets', held.buildId, 'reader')
-  if (!existsSync(join(into, companion.file))) {
-    log(`[link] ${root}: build ${held.buildId} records a reading page ${companion.file} that its retained output does not carry; it is not placed`)
-    return
-  }
-  moveMerged(tree, join(into, READERS_DIR), root)
-}
-
-function moveMerged(from, to, root) {
-  if (!existsSync(to)) {
-    mkdirSync(dirname(to), { recursive: true })
-    renameSync(from, to)
-    return
-  }
-  if (!statSync(from).isDirectory() || !statSync(to).isDirectory()) {
-    throw new Error(`[link] ${root}: its reading view's ${from} would replace ${to}, which another linked root already placed`)
-  }
-  for (const entry of readdirSync(from)) moveMerged(join(from, entry), join(to, entry), root)
-  rmSync(from, { recursive: true })
 }
 
 function cleanOutputPath(value) {
