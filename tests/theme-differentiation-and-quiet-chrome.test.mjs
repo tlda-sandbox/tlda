@@ -100,16 +100,35 @@ test('protected palettes (Fog Light, Fog Dark, One Dark) keep their core values 
   assert.equal(oneDark['--accent'], '#9370db')
 })
 
-test('Warm Light and Warm Dark carry lilac accents, warm toolbars, and accented pill hover', () => {
-  for (const [label, palette] of [['Warm Light', warmLight], ['Warm Dark', warmDark]]) {
-    const [r, g, b] = rgb(palette['--accent'])
-    assert.ok(b > g && r > g, `${label} --accent (${palette['--accent']}) should be lilac (r,b > g)`)
-    assert.equal(palette['--purple'], palette['--accent'])
-    assert.equal(palette['--pill-icon-color-hover'], palette['--accent'])
+function hslSaturation(hex) {
+  const [r, g, b] = rgb(hex).map(v => v / 255)
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const d = max - min
+  if (d === 0) return 0
+  const l = (max + min) / 2
+  return d / (1 - Math.abs(2 * l - 1))
+}
+
+test('Warm Light and Warm Dark carry unmistakable lilac accents with AA contrast, warm toolbars, and accented pill hover', () => {
+  for (const [label, palette, minSat] of [
+    ['Warm Light', warmLight, 0.45],
+    ['Warm Dark', warmDark, 0.70],
+  ]) {
+    const accent = palette['--accent']
+    const [r, g, b] = rgb(accent)
+    assert.ok(b > g && r > g, `${label} --accent (${accent}) should be lilac (r,b > g)`)
+    assert.ok(hslSaturation(accent) >= minSat, `${label} --accent (${accent}) saturation ${hslSaturation(accent).toFixed(2)} >= ${minSat}`)
+    assert.ok(contrast(accent, palette['--tlda-canvas-background']) >= 4.5, `${label} --accent on canvas >= 4.5:1`)
+    assert.ok(contrast(accent, palette['--surface']) >= 4.5, `${label} --accent on surface >= 4.5:1`)
+    assert.equal(palette['--purple'], accent)
+    assert.equal(palette['--pill-icon-color-hover'], accent)
     assert.ok(palette['--toolbar-bg']?.startsWith('rgba('), `${label} has warm tinted --toolbar-bg`)
   }
   const nickHumanRule = ruleBody(fleetChatCss, /^\.fleet-chat-shape \.nick-human$/)
   assert.match(nickHumanRule, /color:\s*var\(--nick-human,\s*var\(--accent\)\)/)
+  assert.match(fleetInboxCss, /:is\(body\.warm-light-mode,\s*body\.warm-dark-mode\)\s*:is\(\.fleet-inbox-unread-total,\s*\.fleet-inbox-thread-badge\)/)
+  assert.match(fleetChatCss, /:is\(body\.warm-light-mode,\s*body\.warm-dark-mode\)\s*\.fleet-chat-shape \.chat-line\.from-user/)
 })
 
 function mixHex(fgHex, bgHex, alpha) {

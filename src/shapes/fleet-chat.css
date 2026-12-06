@@ -1107,6 +1107,13 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .chat-line.from-user {
   background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
+:is(body.warm-light-mode, body.warm-dark-mode) .fleet-chat-shape .chat-line.from-user {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+}
+:is(body.warm-light-mode, body.warm-dark-mode) .fleet-chat-shape .fleet-unread-rail-chip {
+  color: var(--accent);
+}
 
 /* --- Time gap marker --- */
 .fleet-chat-shape .chat-line-gap-before {
@@ -2782,6 +2789,9 @@ html[data-theme="dark"] .fleet-chat-shape .tool-run-card {
   border-left: 1px solid var(--border);
   font-size: var(--fleet-font-secondary);
   color: var(--text-dim);
+}
+:is(body.warm-light-mode, body.warm-dark-mode) .fleet-chat-shape .subagent-brief-inline {
+  border-left: 2px solid color-mix(in srgb, var(--accent) 42%, transparent);
 }
 .fleet-chat-shape .code-block-wrap.subagent-brief-wrap {
   margin: 1px 0 4px;
@@ -5130,6 +5140,9 @@ body.phone-mode .fleet-chat-shape .fleet-chat-input-underlay {
 .fleet-shape .fleet-layout-btn.active {
   opacity: 1 !important;
   color: #9370db;
+}
+:is(body.warm-light-mode, body.warm-dark-mode) .fleet-shape .fleet-layout-btn.active {
+  color: var(--accent);
 }
 
 /* Composer utility rail: terminal, traffic toggle, contextual bottom, and clear stay

@@ -54,7 +54,7 @@
   height: 14px;
   padding: 0 4px;
   border-radius: 7px;
-  background: rgba(120, 160, 220, 0.1);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--text, #cdd);
   opacity: var(--ui-tone-active);
   display: inline-flex;
@@ -142,6 +142,15 @@
 .fleet-inbox-sort-btn.active {
   opacity: 1;
   background: rgba(128, 128, 128, 0.14);
+}
+:is(body.warm-light-mode, body.warm-dark-mode) :is(.fleet-inbox-unread-total, .fleet-inbox-thread-badge) {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+:is(body.warm-light-mode, body.warm-dark-mode) :is(.fleet-inbox-sort-btn.active, .fleet-inbox-filter-btn.active) {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
 }
 
 /* --- Thread list --- */

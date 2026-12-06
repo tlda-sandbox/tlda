@@ -336,11 +336,17 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
       const bs = getComputedStyle(document.body)
       const bgEl = document.querySelector('.tl-background')
       const nickHuman = document.querySelector('.fleet-chat-shape .nick-human')
+      const unreadTotal = document.querySelector('.fleet-inbox-shape .fleet-inbox-unread-total')
+      const activeSort = document.querySelector('.fleet-inbox-shape .fleet-inbox-sort-btn.active')
+      const activeTool = document.querySelector('.tlui-layout__bottom .tlui-button[aria-pressed="true"]')
       return {
         canvasBg: bgEl ? getComputedStyle(bgEl).backgroundColor : '',
         accent: bs.getPropertyValue('--accent').trim(),
         pillHover: bs.getPropertyValue('--pill-icon-color-hover').trim(),
         nickHumanColor: nickHuman ? getComputedStyle(nickHuman).color : '',
+        unreadTotalColor: unreadTotal ? getComputedStyle(unreadTotal).color : '',
+        activeSortColor: activeSort ? getComputedStyle(activeSort).color : '',
+        activeToolColor: activeTool ? getComputedStyle(activeTool).color : '',
       }
     })
     assert.ok(metrics.canvasBg, `${scheme.slug} has computed canvas background`)
@@ -363,12 +369,22 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
       assert.equal(metrics.nickHumanColor, 'rgb(147, 112, 219)', 'One Dark human nick preserved')
     }
     if (scheme.slug === 'warm-light') {
-      assert.equal(metrics.nickHumanColor, 'rgb(123, 91, 154)', 'Warm Light human nick carries lilac accent')
-      assert.equal(metrics.pillHover, '#7b5b9a', 'Warm Light pill hover carries lilac accent')
+      assert.equal(metrics.nickHumanColor, 'rgb(137, 72, 196)', 'Warm Light human nick carries vivid lilac accent')
+      assert.equal(metrics.pillHover, '#8948c4', 'Warm Light pill hover carries vivid lilac accent')
+      assert.equal(metrics.unreadTotalColor, 'rgb(137, 72, 196)', 'Warm Light Inbox unread total carries lilac accent')
+      assert.equal(metrics.activeSortColor, 'rgb(137, 72, 196)', 'Warm Light active Inbox sort pill carries lilac accent')
+      if (metrics.activeToolColor) {
+        assert.equal(metrics.activeToolColor, 'rgb(137, 72, 196)', 'Warm Light active toolbar tool carries lilac accent')
+      }
     }
     if (scheme.slug === 'warm-dark') {
-      assert.equal(metrics.nickHumanColor, 'rgb(185, 156, 214)', 'Warm Dark human nick carries lilac accent')
-      assert.equal(metrics.pillHover, '#b99cd6', 'Warm Dark pill hover carries lilac accent')
+      assert.equal(metrics.nickHumanColor, 'rgb(204, 150, 250)', 'Warm Dark human nick carries luminous lilac accent')
+      assert.equal(metrics.pillHover, '#cc96fa', 'Warm Dark pill hover carries luminous lilac accent')
+      assert.equal(metrics.unreadTotalColor, 'rgb(204, 150, 250)', 'Warm Dark Inbox unread total carries luminous lilac accent')
+      assert.equal(metrics.activeSortColor, 'rgb(204, 150, 250)', 'Warm Dark active Inbox sort pill carries luminous lilac accent')
+      if (metrics.activeToolColor) {
+        assert.equal(metrics.activeToolColor, 'rgb(204, 150, 250)', 'Warm Dark active toolbar tool carries luminous lilac accent')
+      }
     }
 
     if (shotDir) {

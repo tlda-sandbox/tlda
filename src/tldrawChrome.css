@@ -117,6 +117,10 @@
 [data-radix-popper-content-wrapper] .tlui-button:is(:hover, :focus-visible) {
   color: var(--text-bright) !important;
 }
+:is(body.warm-light-mode, body.warm-dark-mode) .tlui-layout__bottom .tlui-button[aria-pressed="true"] {
+  color: var(--accent) !important;
+  background: color-mix(in srgb, var(--accent) 14%, transparent) !important;
+}
 [class*="tlui-"][class*="menu"]:is(:hover, :focus-within) {
   opacity: var(--ui-tone-full);
 }
