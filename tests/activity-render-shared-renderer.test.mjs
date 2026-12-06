@@ -137,7 +137,7 @@ test('a collapsed activity preview has one expand button and puts the agent in t
     from: 'fleet:agent',
     timestamp: '2026-08-25T06:00:00.000Z',
     _isText: true,
-    _text: 'First line\nLatest line',
+    _text: 'First line\nSecond line\nThird line\nFourth line\nFifth line\nLatest line',
   }], {
     ...ctx,
     agentLabel: () => 'Example Agent',
@@ -260,7 +260,7 @@ test('reasoning thinkingDurationMs survives wire ingest and renders Thought for 
   assert.equal(shortItem._thinkingDurationMs, 6000)
   const shortHtml = renderActivityGroup([shortItem], groupCtx, { proseFoldId: 'r0', foldReasoningOnly: true })
   assert.match(shortHtml, /<div class="reasoning-header">Thought for 6\.0s<\/div>/)
-  assert.match(shortHtml, /class="activity-latest-prose">Thought for 6\.0s<\/span>/)
+  assert.doesNotMatch(shortHtml, /activity-prose-fold|activity-header/, 'single short reasoning block stays inline without folding')
 
   const longLines = Array.from({ length: 10 }, (_, i) => `Reasoning line ${i + 1} with enough detail to fold cleanly.`).join('\n')
   const msg = activityEventMessage('fleet:agy', {
@@ -280,7 +280,7 @@ test('reasoning thinkingDurationMs survives wire ingest and renders Thought for 
   assert.match(foldedHtml, /class="activity-latest-prose">Thought for 6\.3s<\/span>/)
 })
 
-test('in-flight agy tool waiting card collapses cleanly into one settled card without duplicates', () => {
+test('in-flight agy tool renders as the real call with inline waiting badge and settles cleanly into one card', () => {
   const groupCtx = {
     ...makeCtx(),
     agentLabel: () => 'agy-neon',
@@ -289,31 +289,157 @@ test('in-flight agy tool waiting card collapses cleanly into one settled card wi
   }
   const started = convertChatEvent(buildDaemonActivityRecord(activityEventMessage('fleet:agy', {
     tool: 'Bash',
-    arg: 'npm test',
+    arg: 'Run unit tests',
     ts: '2026-12-06T12:00:00.000Z',
     id: 'call_42',
     correlationId: 'call_42',
     status: 'started',
-    input: { command: 'npm test', waitingOn: 'Bash: npm test', _semanticOutputHandle: 'agy-step:call_42' },
+    input: { command: 'npm test', toolSummary: 'Run unit tests', waitingOn: 'Bash: npm test', _semanticOutputHandle: 'agy-step:call_42' },
   })))
   const waitingHtml = renderActivityGroup([started], groupCtx)
-  assert.match(waitingHtml, /class="tool-line tool-waiting-line"/)
-  assert.match(waitingHtml, /data-waiting-since="/)
-  assert.match(waitingHtml, /Bash: npm test/)
+  assert.doesNotMatch(waitingHtml, /tool-waiting-line|Waiting for output/)
+  assert.match(waitingHtml, /class="tool-line tool-line-bash"/)
+  assert.match(waitingHtml, /class="tool-bash-summary"[^>]*>Run unit tests<\/span>/)
+  assert.match(waitingHtml, /class="tool-waiting-badge" data-waiting-since="/)
+  assert.match(waitingHtml, /waiting · <span class="waiting-elapsed">/)
+  assert.match(waitingHtml, /<pre class="code-bash"><code[^>]*>npm test<\/code><\/pre>/)
+  assert.doesNotMatch(waitingHtml, /code-block-lang">bash/)
+  assert.equal((waitingHtml.match(/class="code-block-copy[\s"]/g) || []).length, 1, 'single copy button in the Bash header')
 
   const settled = convertChatEvent(buildDaemonActivityRecord(activityEventMessage('fleet:agy', {
     tool: 'Bash',
-    arg: 'npm test',
-    ts: '2026-12-06T12:00:12.000Z',
+    arg: 'Run unit tests',
+    ts: '2026-12-06T12:00:13.000Z',
     id: 'call_42',
     correlationId: 'call_42',
     status: 'completed',
-    input: { command: 'npm test' },
-    result: { line: 'Command exited with code 0' },
+    duration: 13000,
+    input: { command: 'npm test', toolSummary: 'Run unit tests' },
+    result: { line: 'Command exited with code 0.' },
   })))
   const mergedHtml = renderActivityGroup([started, settled], groupCtx)
-  assert.doesNotMatch(mergedHtml, /tool-waiting-line/)
+  assert.doesNotMatch(mergedHtml, /tool-waiting-badge|tool-waiting-line|Waiting for output/)
   assert.equal((mergedHtml.match(/class="tool-line\b/g) || []).length, 1, 'exactly one settled tool card')
+  assert.match(mergedHtml, /class="tool-duration">13s<\/span>/)
   assert.doesNotMatch(mergedHtml, /waitingOn/)
-  assert.match(mergedHtml, /Command exited with code 0/)
+  assert.doesNotMatch(mergedHtml, /Command exited with code 0/)
+})
+
+test('Bash cards unify header, promote Duration fallback, suppress boilerplate success lines, and order real results after the command', () => {
+  const groupCtx = {
+    ...makeCtx(),
+    agentLabel: () => 'agy-neon',
+    getNickClass: () => '',
+    getAgents: () => [],
+  }
+  // Historical DB row carrying Duration: 13s in result.line with no duration field.
+  const histDuration = convertChatEvent(buildDaemonActivityRecord(activityEventMessage('fleet:agy', {
+    tool: 'Bash',
+    arg: 'Git status check',
+    ts: '2026-12-06T12:01:00.000Z',
+    id: 'call_43',
+    status: 'completed',
+    input: { command: 'git status --short', toolSummary: 'Git status check' },
+    result: { line: 'Duration: 13s' },
+  })))
+  const histHtml = renderActivityGroup([histDuration], groupCtx)
+  assert.match(histHtml, /class="tool-bash-summary"[^>]*>Git status check<\/span>/)
+  assert.match(histHtml, /class="tool-duration">13s<\/span>/)
+  assert.doesNotMatch(histHtml, /tool-detail/)
+  assert.doesNotMatch(histHtml, /code-block-header/)
+  assert.doesNotMatch(histHtml, /class="tool-arg"/)
+
+  // Failed Bash card keeps error text and renders it AFTER pre.code-bash.
+  const failedBash = convertChatEvent(buildDaemonActivityRecord(activityEventMessage('fleet:agy', {
+    tool: 'Bash',
+    arg: 'Run failing check',
+    ts: '2026-12-06T12:02:00.000Z',
+    id: 'call_44',
+    status: 'error',
+    duration: 2400,
+    input: { command: 'npm run lint', toolSummary: 'Run failing check' },
+    result: { error: 'Command exited with code 1.' },
+  })))
+  const failedHtml = renderActivityGroup([failedBash], groupCtx)
+  assert.match(failedHtml, /class="tool-duration">2\.4s<\/span>/)
+  assert.match(failedHtml, /tool-detail tool-error">✗ Command exited with code 1\.<\/div>/)
+  assert.ok(
+    failedHtml.indexOf('<pre class="code-bash"') < failedHtml.indexOf('tool-detail tool-error'),
+    'error detail renders after the command block, not wedged above it',
+  )
+
+  // Non-boilerplate success digest renders after pre.code-bash.
+  const outputBash = convertChatEvent(buildDaemonActivityRecord(activityEventMessage('fleet:agy', {
+    tool: 'Bash',
+    arg: 'git diff --stat',
+    ts: '2026-12-06T12:03:00.000Z',
+    id: 'call_45',
+    status: 'completed',
+    input: { command: 'git diff --stat', toolSummary: 'git diff --stat' },
+    result: { line: '3 files changed, 12 insertions(+)' },
+  })))
+  const outputHtml = renderActivityGroup([outputBash], groupCtx)
+  assert.doesNotMatch(outputHtml, /tool-bash-summary/, 'summary identical to command is not repeated')
+  assert.ok(
+    outputHtml.indexOf('<pre class="code-bash"') < outputHtml.indexOf('3 files changed, 12 insertions(+)'),
+    'real result line renders after the command block',
+  )
+
+  // Historical in-flight non-Bash agy call renders its real args + waiting badge without leaking waitingOn.
+  const waitingRead = convertChatEvent(buildDaemonActivityRecord(activityEventMessage('fleet:agy', {
+    tool: 'Read',
+    arg: '/example/file.mjs',
+    ts: '2026-12-06T12:04:00.000Z',
+    id: 'call_46',
+    status: 'started',
+    input: { file_path: '/example/file.mjs', waitingOn: 'Read: /example/file.mjs', _semanticOutputHandle: 'agy-step:call_46' },
+  })))
+  const readHtml = renderActivityGroup([waitingRead], groupCtx)
+  assert.match(readHtml, /class="tool-name">Read<\/span>/)
+  assert.match(readHtml, /class="tool-waiting-badge" data-waiting-since="/)
+  assert.doesNotMatch(readHtml, /waitingOn/)
+})
+
+test('single short prose-only or reasoning-only activity cards do not wrap in activity-prose-fold, while multi-line and tool-bearing cards still fold', () => {
+  const groupCtx = {
+    ...makeCtx(),
+    agentLabel: () => 'agy-neon',
+    getNickClass: () => '',
+    getAgents: () => [],
+  }
+  const shortProseHtml = renderActivityGroup([{
+    from: 'fleet:agy',
+    timestamp: '2026-12-06T12:05:00.000Z',
+    _isText: true,
+    _text: 'Checking the test output now.',
+  }], groupCtx, { proseFoldId: 'p-short' })
+  assert.doesNotMatch(shortProseHtml, /activity-prose-fold|activity-header/)
+  assert.match(shortProseHtml, /Checking the test output now\./)
+
+  const shortReasoningHtml = renderActivityGroup([{
+    from: 'fleet:agy',
+    timestamp: '2026-12-06T12:05:05.000Z',
+    _toolName: '_reasoning',
+    _toolArg: 'One-line thought.',
+  }], groupCtx, { proseFoldId: 'r-short', foldReasoningOnly: true })
+  assert.doesNotMatch(shortReasoningHtml, /activity-prose-fold|activity-header/)
+  assert.match(shortReasoningHtml, /One-line thought\./)
+
+  const toolBearingHtml = renderActivityGroup([
+    {
+      from: 'fleet:agy',
+      timestamp: '2026-12-06T12:05:10.000Z',
+      _isText: true,
+      _text: 'Short status line.',
+    },
+    {
+      from: 'fleet:agy',
+      timestamp: '2026-12-06T12:05:11.000Z',
+      _toolName: 'Read',
+      _toolStatus: 'completed',
+      _toolInput: { file_path: '/example/a.mjs' },
+    },
+  ], groupCtx, { proseFoldId: 'p-with-tool' })
+  assert.match(toolBearingHtml, /class="chat-activity-card activity-prose-fold fold-collapsible collapsed"/)
+  assert.match(toolBearingHtml, /class="activity-latest-prose">Short status line\.<\/span>/)
 })

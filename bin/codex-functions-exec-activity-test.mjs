@@ -114,7 +114,8 @@ function renderedActivity(record) {
     text(r.output);
   `))
   assert.match(html, /Bash/)
-  assert.match(html, /code-block-lang">bash/)
+  assert.match(html, /code-card-bash/)
+  assert.doesNotMatch(html, /code-block-lang">bash/)
   assert.match(html, /<pre[^>]*><code[^>]*>sed -n/)
   assert.match(html, /code-block-copy-source">sed -n/)
   assert.doesNotMatch(html, /yield_time_ms|max_output_tokens|tools\.exec_command/)
@@ -210,8 +211,11 @@ function renderedActivity(record) {
     highlightSyntax: value => value, langFromFilePath: () => '',
   })
   // A run of polls draws as one waiting row naming the command it waits on.
-  assert.match(html, /Waiting for output/)
+  assert.match(html, /tool-waiting-badge/)
+  assert.match(html, /waiting · <span class="waiting-elapsed">/)
+  assert.match(html, /data-waiting-on-id="call_parent"/)
   assert.match(html, /Bash: tlda deploy testing --sha abc123/)
+  assert.doesNotMatch(html, /Waiting for output/)
   // The bookkeeping stays out of what the reader sees. The parent's id is an
   // attribute rather than text -- it is the reference the row points with, and
   // `call_parent` must never be rendered as words.

@@ -23,9 +23,12 @@ export function foldToolCompletions(messages) {
       out.push(copy)
       continue
     }
-    if (m._toolStatus === 'completed' || m._toolStatus === 'error') {
+    if (m._toolStatus === 'completed' || m._toolStatus === 'error' || m._toolStatus === 'cancelled') {
       host._toolStatus = m._toolStatus
       if (m._toolDuration != null) host._toolDuration = m._toolDuration
+      if (host._toolInput?._semanticOutputHandle && m._toolInput && !m._toolInput._semanticOutputHandle) {
+        host._toolInput = m._toolInput
+      }
     }
     if (m._prettyResult && !host._prettyResult) host._prettyResult = m._prettyResult
     if (m._toolResult) host._toolResult = m._toolResult

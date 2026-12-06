@@ -6201,13 +6201,17 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
     if (openRecordFromTarget(e.target as HTMLElement)) { e.preventDefault(); e.stopPropagation(); return }
     if (openAgentChatFromTarget(e.target as HTMLElement)) { e.stopPropagation(); return }
 
-    // Copy button on code blocks
+    // Copy button on code blocks and unified Bash tool headers
     const copyBtn = (e.target as HTMLElement).closest('.code-block-copy') as HTMLElement | null
     if (copyBtn) {
-      const wrap = copyBtn.closest('.code-block-wrap')
+      const toolLine = copyBtn.closest('.tool-line') as HTMLElement | null
+      const nextWrap = toolLine?.nextElementSibling?.classList.contains('code-block-wrap')
+        ? toolLine.nextElementSibling
+        : null
+      const wrap = copyBtn.closest('.code-block-wrap') ?? nextWrap
       const source = wrap?.querySelector('template.code-block-copy-source') as HTMLTemplateElement | null
       const fallback = wrap?.querySelector('pre, .fold-body, .diff-tex') as HTMLElement | null
-      const text = source?.content.textContent ?? fallback?.innerText ?? fallback?.textContent
+      const text = source?.content.textContent ?? toolLine?.dataset.cmd ?? fallback?.innerText ?? fallback?.textContent
       if (text != null) {
         navigator.clipboard.writeText(text).then(() => {
           copyBtn.textContent = '✓'
@@ -6964,9 +6968,9 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
         if (!fireAt || !span) continue
         setTickerText(span, scheduleTimeLabel(fireAt))
       }
-      // Waiting-for-output cards: a live status rather than a log entry, so the
-      // one number on it counts up for as long as the command runs.
-      const waitNodes = logEl.querySelectorAll<HTMLElement>('.tool-waiting-line[data-waiting-since]')
+      // In-flight waiting badges and poll-waiting rows: a live status rather
+      // than a log entry, so the elapsed time counts up while the call runs.
+      const waitNodes = logEl.querySelectorAll<HTMLElement>('[data-waiting-since]')
       for (const node of waitNodes) {
         const since = parseInt(node.getAttribute('data-waiting-since') || '0', 10)
         const span = node.querySelector<HTMLElement>('.waiting-elapsed')
