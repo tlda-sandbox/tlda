@@ -223,7 +223,7 @@ import { emitAgentDiedEvent } from './lib/agent-died-event.mjs'
 import { buildSpawnMailboxStatus } from './lib/spawn-mailbox-status.mjs'
 import { inheritedMintPlace, normalizeSpawnRelayInput } from './lib/spawn-relay-input.mjs'
 import { spawnCallerId } from './lib/spawn-caller.mjs'
-import { choiceTaskAnswer } from './lib/choice-task.mjs'
+import { choiceTaskAnswer, isChoiceDismissInput, validateChoiceTaskDismiss } from './lib/choice-task.mjs'
 import { deliverWakeCompletion } from './lib/wake-completion.mjs'
 import { resolveFreshSpawnAvailabilityModels } from './lib/spawn-availability-models.mjs'
 import { appendTaskLifecycle, completeTaskLifecycle, transferTaskLifecycle } from './lib/task-lifecycle.mjs'
@@ -11766,6 +11766,18 @@ async function dispatchFleetWsMessage(ws, msg) {
     }
 
     if (msg.choiceAnswer !== undefined) {
+      if (isChoiceDismissInput(msg.choiceAnswer)) {
+        validateChoiceTaskDismiss(task, agent, msg.choiceAnswer)
+        const result = await fleetStore.dismissChoiceTask({
+          taskId: task.id,
+          actor: agent,
+          traceId,
+          operationId: operation_id,
+        })
+        broadcastState()
+        reply({ ok: true, task_id: task.id, dismissed: true, ...(result?.replay ? { replay: true } : {}) })
+        return
+      }
       const answer = choiceTaskAnswer(task, agent, msg.choiceAnswer)
       const recorded = task.metadata.choice
       if (recorded.answer) { reply({ ok: true, task_id: task.id, answer, chat_event_id: recorded.chatEventId }); return }

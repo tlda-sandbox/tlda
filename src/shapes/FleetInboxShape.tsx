@@ -50,7 +50,7 @@ import MarkdownIt from 'markdown-it'
 import { esc, timeShort } from '../fleet/chat-render.mjs'
 // @ts-ignore — vanilla JS module
 import { fleetDurable } from '../fleet/fleet-data.mjs'
-import { answerChoiceTask } from '../fleet-data-adapter'
+import { answerChoiceTask, dismissChoiceTask } from '../fleet-data-adapter'
 // @ts-ignore — vanilla JS module
 import { highlightSyntax, langFromFilePath } from '../fleet/utils.mjs'
 // @ts-ignore — vanilla JS module
@@ -952,6 +952,7 @@ function TaskRow({ t, onOpen }: { t: RibbonTask; onOpen?: () => void }) {
 function FleetTaskRow({ task, onAssign, onOpen }: { task: OwnedFleetTask; onAssign: (task: OwnedFleetTask, agent: string) => void; onOpen?: () => void }) {
   const targetRef = useRef<HTMLDivElement>(null)
   const [dropAgent, setDropAgent] = useState<string | null>(null)
+  const dismissingRef = useRef(false)
   useEffect(() => {
     const element = targetRef.current
     if (!element) return
@@ -963,11 +964,27 @@ function FleetTaskRow({ task, onAssign, onOpen }: { task: OwnedFleetTask; onAssi
       drop: (payload) => onAssign(task, payload.data.value),
     })
   }, [onAssign, task])
+  const handleDismiss = useCallback((e: React.PointerEvent) => {
+    stopEventPropagation(e)
+    if (!task.choice || dismissingRef.current) return
+    dismissingRef.current = true
+    dismissChoiceTask(task.id).catch(() => { dismissingRef.current = false })
+  }, [task.choice, task.id])
   return (
     <div ref={targetRef} className="fleet-inbox-task" onClick={onOpen ? (e) => { stopEventPropagation(e); onOpen() } : undefined}>
       <div className="fleet-inbox-task-row">
         <span className="fleet-inbox-task-icon">●</span>
         <span className="fleet-inbox-task-text">{task.description}</span>
+        {task.choice && (
+          <button
+            type="button"
+            className="fleet-inbox-node-approve"
+            title="Dismiss without replying"
+            onPointerDown={stopEventPropagation}
+            onClick={stopEventPropagation}
+            onPointerUp={handleDismiss}
+          >dismiss</button>
+        )}
       </div>
       <div className="fleet-inbox-task-sub">
         {dropAgent ? `Assign to ${dropAgent}` : `${task.status}${task.criteria.length ? ` · ${task.criteria.length} ${task.criteria.length === 1 ? 'criterion' : 'criteria'}` : ''} · drop an agent here to assign`}
@@ -1312,6 +1329,19 @@ function FleetTaskDetail({ task, myId, onAssign }: { task: OwnedFleetTask; myId:
     }
   }, [loadEvents, myId, sending, task.id, task.choice])
 
+  const dismiss = useCallback(async () => {
+    if (!myId || !task.choice || sending) return
+    setSending(true)
+    setError('')
+    try {
+      await dismissChoiceTask(task.id)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSending(false)
+    }
+  }, [myId, sending, task.choice, task.id])
+
   const sendTargets = useMemo(() => [task.id], [task.id])
   const agentNames = useMemo(() => ({ [task.id]: task.description }), [task.description, task.id])
 
@@ -1326,6 +1356,10 @@ function FleetTaskDetail({ task, myId, onAssign }: { task: OwnedFleetTask; myId:
             <button type="button" key={index} disabled={sending} title={option.text}
               onPointerDown={stopEventPropagation} onClick={() => void report('', true, index)}>{option.label}</button>
           ))}
+          {task.choice && (
+            <button type="button" disabled={sending} title="Dismiss without replying"
+              onPointerDown={stopEventPropagation} onClick={() => void dismiss()}>Dismiss</button>
+          )}
           {task.criteria.length > 0 && (
             <ul>{task.criteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul>
           )}

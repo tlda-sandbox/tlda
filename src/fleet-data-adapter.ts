@@ -914,6 +914,12 @@ export function answerChoiceTask(taskId: string, choiceAnswer: ChoiceInput) {
   })
 }
 
+export function dismissChoiceTask(taskId: string) {
+  return _fleetDurable('report-close', {
+    agent: getHumanId(), task_id: taskId, choiceAnswer: { dismissed: true }, close: true,
+  })
+}
+
 export function useSuggestions(): Suggestion[] {
   const [suggestions, setSuggestions] = useState<Suggestion[]>([])
 

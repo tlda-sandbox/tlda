@@ -87,7 +87,7 @@ import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
 import { ACTIVITY_DELIVERY_STAGES } from '../../shared/activity-delivery-counters.mjs'
 import { fleetAgentExactName, formatFleetAgentSpawnOptions, getFleetAgentNickColor } from './FleetAgentDirectoryModel'
 import { choiceTaskChips } from './fleet-task-inbox.mjs'
-import { answerChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
+import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
 import { rankSearchResults } from '../fleet/search-query'
 import { semanticSearchRequest, threadSearchRequests } from '../fleet/thread-search-request.mjs'
 // @ts-ignore — vanilla JS module
@@ -2001,6 +2001,11 @@ function SuggestionGroup({ chips, agentName }: { chips: Suggestion[], agentName:
   const dismiss = (e: React.SyntheticEvent) => {
     stopEventPropagation(e as any)
     hideTip()
+    if (chips[0].taskId) {
+      dismissChoiceTask(chips[0].taskId)
+        .catch((err: Error) => addToast({ title: err.message, severity: 'error' }))
+      return
+    }
     clearGroup(fromAgent, key)
   }
   return (
@@ -2013,7 +2018,7 @@ function SuggestionGroup({ chips, agentName }: { chips: Suggestion[], agentName:
     >
       {/* onPointerUp not onClick: these are text <span>s, dead on touch (a tap
           synthesizes no click). pointerup fires for mouse + finger + stylus. */}
-      {!chips[0].taskId && <span className="suggestion-chip-x" title="Dismiss" onPointerUp={dismiss}>✕</span>}
+      <span className="suggestion-chip-x" title="Dismiss" onPointerUp={dismiss}>✕</span>
       {chips.map((c, i) => (
         <span key={c.id}>
           {i > 0 ? <span className="suggestion-group-sep"> | </span> : ' '}
