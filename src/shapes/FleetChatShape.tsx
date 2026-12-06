@@ -60,6 +60,14 @@ import { chatHistoryBoundary, chatHistoryContinuationVersion, subscribeChat, sub
 // @ts-ignore — vanilla JS module
 import { installChatImageRetry } from '../fleet/chat-image-retry.mjs'
 // @ts-ignore — vanilla JS module
+import {
+  foldScroller,
+  registerFloatingCollapse,
+  scheduleFloatingCollapseForScroller,
+  syncFloatingCollapseFor,
+  syncFloatingCollapseTree,
+} from './floatingCollapseController.mjs'
+// @ts-ignore — vanilla JS module
 import { anchorChatScrollPosition, anchoredTailTop, chatScrollStartOf, chatScrollStoreKey, collapseLandingScrollTop, decideScrollRestore, isReaderInputInFlight, nextEarlierChatHistoryWindow, readChatScrollState, shouldPrefetchEarlierChatHistory, writeChatScrollState, CHAT_SCROLL_STORE_VERSION } from './chatViewportAnchor.mjs'
 // @ts-ignore — vanilla JS module
 import {
@@ -2411,208 +2419,12 @@ function landCollapsedRemnant(scroller: HTMLElement | null, remnant: HTMLElement
   }
 }
 
-function foldScroller(host: HTMLElement) {
-  return host.closest<HTMLElement>('.fleet-chat-log, .fleet-search-results')
-}
-
 function collapseControlY(control: HTMLElement | null): number | null {
   if (!control || control.offsetParent === null) return null
   const scroller = foldScroller(control)
   if (!scroller) return null
   const scale = measureCssScale(scroller)
   return (control.getBoundingClientRect().top - scroller.getBoundingClientRect().top) / scale
-}
-
-// Every open card floats its own control, and a chat can hold many folds
-// in each of many open panels. Placing one card at a time — or polling closed
-// folds via `offsetParent` / per-fold `ResizeObserver`s — forces layout across
-// the page. Instead, each scroller owns one shared controller that observes
-// only currently-open folds (gated by pure class checks, zero layout reads),
-// caches the scroller rect once per scroller, reads every visible open fold in
-// one rAF pass, and writes all `top` updates together at the end.
-type FloatingCollapseEntry = {
-  host: HTMLElement
-  shell: HTMLElement
-  btn: HTMLButtonElement
-  isOpen: () => boolean
-}
-
-function isFoldControlOpen(host: HTMLElement, shell: HTMLElement): boolean {
-  if (shell.classList.contains('thread-shell')) return shell.classList.contains('thread-middle-open')
-  const kind = shell.dataset.foldKind || (shell.classList.contains('lc-collapse-shell') ? 'delegate' : '')
-  if (kind === 'activity-prose') return !host.classList.contains('collapsed')
-  if (kind === 'reasoning') return !host.classList.contains('activity-reasoning-folded')
-  if (kind === 'tool-line') return host.classList.contains('tool-line-expanded')
-  if (kind === 'delegate') return host.classList.contains('lc-open')
-  if (kind === 'build') return host.classList.contains('build-result-expanded')
-  if (kind === 'code') return !host.querySelector(':scope > .code-collapsed')
-  return true
-}
-
-type FloatingCollapseController = {
-  scroller: HTMLElement
-  entries: Map<HTMLElement, FloatingCollapseEntry>
-  active: Set<FloatingCollapseEntry>
-  observer: ResizeObserver | null
-  listening: boolean
-  clickBound: boolean
-  schedule: () => void
-  onClick: (event: MouseEvent) => void
-  deactivate: (entry: FloatingCollapseEntry) => void
-  sync: (entry: FloatingCollapseEntry) => void
-  teardownIfEmpty: () => void
-}
-
-const floatingControllersByScroller = new WeakMap<HTMLElement, FloatingCollapseController>()
-const pendingPlacementControllers = new Set<FloatingCollapseController>()
-let placementFrame = 0
-
-function flushPlacements() {
-  placementFrame = 0
-  const queued = [...pendingPlacementControllers]
-  pendingPlacementControllers.clear()
-  const writes: Array<[HTMLButtonElement, string]> = []
-  for (const controller of queued) {
-    if (controller.active.size === 0 || !controller.scroller.isConnected) continue
-    const scrollerRect = controller.scroller.getBoundingClientRect()
-    const middle = scrollerRect.top + controller.scroller.clientHeight / 2
-    for (const entry of [...controller.active]) {
-      if (!entry.btn.isConnected || !entry.isOpen()) {
-        controller.deactivate(entry)
-        continue
-      }
-      const shellRect = entry.shell.getBoundingClientRect()
-      if (shellRect.height <= 0) continue
-      if (shellRect.bottom < scrollerRect.top || shellRect.top > scrollerRect.bottom) continue
-      // The control is rotated, so its painted height is its layout WIDTH. Use
-      // the painted box to keep it inside the card and the layout box to place
-      // it, since `top` is written in untransformed coordinates and the
-      // rotation is about the box's own centre.
-      const painted = entry.btn.getBoundingClientRect().height
-      const lo = painted / 2
-      const hi = Math.max(shellRect.height - painted / 2, lo)
-      const centre = Math.min(Math.max(middle - shellRect.top, lo), hi)
-      const top = `${Math.round(centre - entry.btn.offsetHeight / 2)}px`
-      if (entry.btn.style.top !== top) writes.push([entry.btn, top])
-    }
-  }
-  for (const [btn, top] of writes) btn.style.top = top
-}
-
-function queueControllerPlacement(controller: FloatingCollapseController) {
-  if (controller.active.size === 0) return
-  pendingPlacementControllers.add(controller)
-  if (!placementFrame) placementFrame = requestAnimationFrame(flushPlacements)
-}
-
-function getFloatingCollapseController(scroller: HTMLElement): FloatingCollapseController {
-  const existing = floatingControllersByScroller.get(scroller)
-  if (existing) return existing
-  const controller: FloatingCollapseController = {
-    scroller,
-    entries: new Map(),
-    active: new Set(),
-    observer: null,
-    listening: false,
-    clickBound: false,
-    schedule: () => queueControllerPlacement(controller),
-    onClick: (event: MouseEvent) => {
-      const target = event.target as Element | null
-      const fold = target?.closest('.fold-collapsible, .lifecycle-card, .thread-shell')
-      if (!fold) return
-      const shell = fold.classList.contains('thread-shell')
-        ? fold as HTMLElement
-        : fold.querySelector<HTMLElement>(':scope > .fold-collapse-shell, :scope > .lc-collapse-shell')
-      if (!shell) return
-      const entry = controller.entries.get(shell)
-      if (entry) controller.sync(entry)
-    },
-    deactivate: (entry: FloatingCollapseEntry) => {
-      if (!controller.active.delete(entry)) return
-      controller.observer?.unobserve(entry.shell)
-      if (controller.active.size === 0) {
-        controller.observer?.disconnect()
-        controller.observer = null
-        if (controller.listening) {
-          scroller.removeEventListener('scroll', controller.schedule)
-          controller.listening = false
-        }
-        pendingPlacementControllers.delete(controller)
-      }
-    },
-    sync: (entry: FloatingCollapseEntry) => {
-      if (entry.isOpen()) {
-        if (!controller.active.has(entry)) {
-          controller.active.add(entry)
-          if (!controller.listening) {
-            scroller.addEventListener('scroll', controller.schedule, { passive: true })
-            controller.listening = true
-          }
-          if (!controller.observer && typeof ResizeObserver !== 'undefined') {
-            controller.observer = new ResizeObserver(controller.schedule)
-            controller.observer.observe(scroller)
-          }
-          controller.observer?.observe(entry.shell)
-        }
-        queueControllerPlacement(controller)
-      } else {
-        controller.deactivate(entry)
-      }
-    },
-    teardownIfEmpty: () => {
-      if (controller.entries.size > 0) return
-      controller.observer?.disconnect()
-      controller.observer = null
-      if (controller.listening) {
-        scroller.removeEventListener('scroll', controller.schedule)
-        controller.listening = false
-      }
-      if (controller.clickBound) {
-        scroller.removeEventListener('click', controller.onClick)
-        controller.clickBound = false
-      }
-      pendingPlacementControllers.delete(controller)
-      floatingControllersByScroller.delete(scroller)
-    },
-  }
-  scroller.addEventListener('click', controller.onClick, { passive: true })
-  controller.clickBound = true
-  floatingControllersByScroller.set(scroller, controller)
-  return controller
-}
-
-function syncFloatingCollapseFor(el: Element | null) {
-  if (!el || typeof (el as HTMLElement).closest !== 'function') return
-  const scroller = foldScroller(el as HTMLElement)
-  if (!scroller) return
-  const controller = floatingControllersByScroller.get(scroller)
-  if (!controller) return
-  const shell = el.classList.contains('semantic-operation-expanded-shell')
-    ? el as HTMLElement
-    : el.querySelector<HTMLElement>(':scope > .fold-collapse-shell, :scope > .lc-collapse-shell')
-  if (!shell) return
-  const entry = controller.entries.get(shell)
-  if (entry) controller.sync(entry)
-}
-
-function registerFloatingCollapse(host: HTMLElement, btn: HTMLButtonElement): () => void {
-  const scroller = foldScroller(host)
-  const shell = btn.closest<HTMLElement>('.semantic-operation-expanded-shell')
-  if (!scroller || !shell) return () => {}
-  const controller = getFloatingCollapseController(scroller)
-  const entry: FloatingCollapseEntry = {
-    host,
-    shell,
-    btn,
-    isOpen: () => isFoldControlOpen(host, shell),
-  }
-  controller.entries.set(shell, entry)
-  controller.sync(entry)
-  return () => {
-    controller.deactivate(entry)
-    if (controller.entries.get(shell) === entry) controller.entries.delete(shell)
-    controller.teardownIfEmpty()
-  }
 }
 
 function useFloatingCollapse(host: HTMLElement) {
@@ -2748,6 +2560,7 @@ function ThreadChatOperationView({
     const root = viewRef.current
     if (!root || !html) return
     const roots = mountFoldCollapses(root, expandedRows)
+    syncFloatingCollapseTree(root.closest('.thread-shell') || root)
     return () => { for (const r of roots) r.unmount() }
   }, [html, expandedRows])
 
@@ -2791,7 +2604,8 @@ function ThreadChatOperationView({
 
   return (
     <div className="semantic-operation-expanded-shell thread-shell">
-      <button ref={collapseRef} type="button" className="semantic-operation-collapse" onPointerUp={collapseToRange}>Collapse</button>
+      <button ref={collapseRef} type="button" className="semantic-operation-collapse" onPointerUp={collapseToRange}
+        onClick={event => { if (event.detail === 0) collapseToRange(event) }}>Collapse</button>
       <div className="semantic-operation-view">
         {error ? <div className="semantic-operation-status">{error} <button type="button" className="semantic-operation-more" onPointerUp={(e) => { stopEventPropagation(e); void load(true) }}>Retry</button></div> : null}
         {!error && !loading && !html ? <div className="semantic-operation-status">no results</div> : null}
@@ -2877,7 +2691,8 @@ function setReasoningExpanded(fold: HTMLElement, open: boolean) {
 function setActivityProseExpanded(fold: HTMLElement, open: boolean) {
   fold.classList.toggle('collapsed', !open)
   fold.querySelector(':scope > .activity-header')?.setAttribute('aria-expanded', String(open))
-  syncFloatingCollapseFor(fold)
+  if (open) syncFloatingCollapseTree(fold)
+  else syncFloatingCollapseFor(fold)
 }
 
 // Closes one fold the way its own expand control left it open. Each fold kept
@@ -3931,6 +3746,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     let total = 0
     for (const key of itemKeys) total += heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
     slice.style.transform = `translateY(${sensorTopRef.current - modelTopRef.current + Math.max(0, viewportHeight - total)}px)`
+    scheduleFloatingCollapseForScroller(scrollerRef.current)
   }, [itemKeys, viewportHeight])
 
   const sensorInputsRef = useRef<unknown[] | null>(null)
@@ -3969,6 +3785,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       for (const key of itemKeys) total += heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
       slice.style.transform = `translateY(${ANCHORED_SENSOR_MID - modelTopRef.current + Math.max(0, viewportHeight - total)}px)`
     }
+    scheduleFloatingCollapseForScroller(el)
     return tail
   }, [itemKeys, syncSensorExtent, syncSlice, viewportHeight])
 
@@ -4151,6 +3968,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       syncSensorExtent(nextHeight)
     }
     syncAtBottom(nextTailTop)
+    scheduleFloatingCollapseForScroller(el)
   }, [syncAtBottom, syncSensorExtent, tailTop])
   applyViewportRef.current = applyViewport
 
@@ -4585,6 +4403,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       }
       const tail = syncSensorExtent()
       syncAtBottom(tail)
+      scheduleFloatingCollapseForScroller(scrollerRef.current)
     }
     setHeightVersion(version => version + 1)
     // clampTop is deliberately no longer a dependency: this path no longer
@@ -4699,6 +4518,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       sensorInputsRef.current = inputs
       const tail = syncSensorExtent()
       syncAtBottom(tail)
+      scheduleFloatingCollapseForScroller(scrollerRef.current)
     }
     if (sliceDirty) syncSlice()
   })
@@ -5145,6 +4965,9 @@ export const ChatMessageRow = memo(function ChatMessageRow({
         body.dataset.semanticOperation = rawOp
         if (slot.dataset.semanticKey) body.dataset.semanticKey = slot.dataset.semanticKey
         slot.replaceWith(body)
+        // Re-sync any open thread or nested fold inside the retained card now
+        // that it is re-attached at its updated position in the row.
+        syncFloatingCollapseTree(body)
       }
       const root = retained?.root ?? createRoot(body)
       const mounts = nextCards.get(identity) ?? []
@@ -5216,7 +5039,8 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     button.classList.toggle('thread-fold-open', open)
     const threadShell = button.closest('.thread-shell')
     threadShell?.classList.toggle('thread-middle-open', open)
-    syncFloatingCollapseFor(threadShell)
+    if (open) syncFloatingCollapseTree(threadShell)
+    else syncFloatingCollapseFor(threadShell)
     const index = Array.from(event.currentTarget.querySelectorAll('.pretty-expand-btn')).indexOf(button)
     const key = prettyFoldKey(itemKey, button, Math.max(0, index))
     if (open) expandedRowsRef.current.add(key)

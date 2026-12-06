@@ -217,6 +217,35 @@ export function collapseLandingScrollTop({
   return Math.min(Math.max(scrollTop + delta, 0), maxScrollTop)
 }
 
+// Computes the unscaled CSS `top` (in px) for a rotated floating Collapse
+// control inside `shell`, targeting the vertical middle of `scroller` while
+// clamping inside the shell so the rotated label never leaves the card.
+// `getBoundingClientRect()` coordinates are scaled by CSS zoom `scale`;
+// dividing by `scale` converts back to untransformed layout pixels so the
+// placement is invariant under tldraw canvas zoom.
+export function computeFloatingCollapseTop({
+  scrollerTop,
+  scrollerHeight,
+  shellTop,
+  shellHeight,
+  paintedHeight,
+  buttonOffsetHeight,
+  scale = 1,
+}) {
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
+  const unscaledShellHeight = shellHeight / safeScale
+  if (!(unscaledShellHeight > 0)) return null
+  const scrollerBottom = scrollerTop + scrollerHeight
+  const shellBottom = shellTop + shellHeight
+  if (shellBottom < scrollerTop || shellTop > scrollerBottom) return null
+  const middle = scrollerTop + scrollerHeight / 2
+  const unscaledPainted = paintedHeight > 0 ? paintedHeight / safeScale : 0
+  const lo = unscaledPainted / 2
+  const hi = Math.max(unscaledShellHeight - unscaledPainted / 2, lo)
+  const centre = Math.min(Math.max((middle - shellTop) / safeScale, lo), hi)
+  return `${Math.round(centre - buttonOffsetHeight / 2)}px`
+}
+
 export function preserveChatViewportAcrossArrival({
   scrollTop,
   scrollHeight,
