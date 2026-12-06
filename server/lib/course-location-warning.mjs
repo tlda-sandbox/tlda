@@ -45,7 +45,10 @@ export async function courseLocationWarnings({ project, primaryBook, outputRoot,
   let teachingKind = null
   let root = null
   for (const { root: documentRoot, manifest } of documents) {
-    teachingKind = manifest.document.format === 'slides' || manifest.view.kind === 'slides' ? 'deck' : null
+    // A course deck is a rendered deck (Quarto or HTML). A Beamer talk is a
+    // TeX root that builds as slides -- a paper's talk, not course material.
+    const texTalk = manifest.source?.format === 'tex'
+    teachingKind = !texTalk && (manifest.document.format === 'slides' || manifest.view.kind === 'slides') ? 'deck' : null
     if (!teachingKind) {
       const files = [...new Set(manifest.pages.map(page => page.file).filter(file => /\.html?$/i.test(file)))]
         .map(file => resolveContainedPath(outputRoot, file))

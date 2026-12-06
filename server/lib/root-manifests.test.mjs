@@ -61,7 +61,7 @@ test('a root no build renders is listed with the reason it is not built', () => 
     { paperSize: letter },
   ).index.documents.find(d => d.root === 'page.html')
   assert.equal(page.built, false)
-  assert.match(page.reason, /one manifest per project/)
+  assert.match(page.reason, /one root format owns a project's build, and this project's is its qmd roots/)
 })
 
 test('pages no root can claim are listed, not dropped', () => {
@@ -116,17 +116,21 @@ test('a deck root is labelled slides, a Beamer view is slides, a chapter is html
   assert.equal(chapter.document.format, 'html')
 })
 
-test('reading: the per-root documents with the owner marked, and older output as one owned document', () => {
+test('reading: the per-root documents, unmarked, and older output as one document', () => {
   const out = mkdtempSync(join(tmpdir(), 'root-manifests-read-'))
   try {
     const old = manifest('tex', ['main-page-1.svg'], 'svg-pages', 'main.tex')
     writeDocumentManifest(out, old)
-    assert.deepEqual(readProjectDocuments(out).map(d => [d.root, d.owner, d.manifest.pages.length]), [['main.tex', true, 1]])
+    assert.deepEqual(readProjectDocuments(out).map(d => [d.root, d.manifest.pages.length]), [['main.tex', 1]])
     writeRootManifests(out, rooted(['deck.qmd', 'qmd'], ['paper.tex', 'svg']),
       manifest('qmd', [{ file: 'deck.html', source: { file: 'deck.qmd' } }], 'slides', 'deck.qmd'),
       { otherTexTargets: [{ mainFile: 'paper.tex', texBase: 'paper', pages: 1 }], paperSize: letter })
-    assert.deepEqual(readProjectDocuments(out).map(d => [d.root, d.owner, d.manifest.view.kind]),
-      [['deck.qmd', true, 'slides'], ['paper.tex', false, 'svg-pages']])
+    assert.deepEqual(readProjectDocuments(out).map(d => [d.root, d.manifest.view.kind]),
+      [['deck.qmd', 'slides'], ['paper.tex', 'svg-pages']])
+    // No root is marked as the project's own: which document sits at the origin
+    // follows from the roots' formats (shared/origin-document.mjs).
+    const index = JSON.parse(readFileSync(join(out, 'documents.json'), 'utf8'))
+    assert.equal(index.documents.some(document => 'owner' in document), false)
   } finally {
     rmSync(out, { recursive: true, force: true })
   }

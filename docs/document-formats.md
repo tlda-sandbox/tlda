@@ -22,9 +22,9 @@ any stored `sourceFormat`/`renderer` from a record it reads, and deletes them on
 the record's next write; there is no migration. Project create and relink take only `documentRoots`, and refuse a
 request that still names `mainFile` or `format`, saying what it sent.
 
-Every builder returns a document manifest and `buildDocument()` writes it to
-`output/document-manifest.json`. It identifies the source root and renderer, the
-document format, ordered display pages with dimensions, assets, optional
+Every builder returns a document manifest, and `buildDocument()` splits it into
+one manifest per declared root. A manifest identifies the source root and
+renderer, the document format, ordered display pages with dimensions, assets, optional
 searchable-text geometry, and the available source-mapping mode. Its `view`
 capabilities are the sole runtime viewer behavior contract.
 
@@ -56,11 +56,13 @@ the whole source into output, so an HTML, slides or Quarto root beside a
 different owner format is still not built; the document index lists it as not
 built, with the reason.
 
-Beside the project's `document-manifest.json`, every build also writes one
-manifest per declared root, `output/documents/<root>.json`, in the same
-`tlda-document` shape, and an index, `output/documents.json`, listing every
-declared root with whether it was built and, if not, why
-(`server/lib/root-manifests.mjs`).
+Every build writes one manifest per declared root,
+`output/documents/<root>.json`, in the `tlda-document` shape, and an index,
+`output/documents.json`, listing every declared root with whether it was built,
+what its pages are, and, if not built, why (`server/lib/root-manifests.mjs`).
+A project stores no manifest of its own; output built before the index existed
+has one, `output/document-manifest.json`, which readers take as its one
+document until the project next builds.
 
 **The document at the canvas origin** is the owner format's built roots, in
 their declared order, as one manifest (`readOriginManifest`,
@@ -221,16 +223,17 @@ node scripts/chosen-depth-built-page.mjs --server http://localhost:5176 --token 
 
 ## Not yet per root
 
-A project is its roots, but some outputs and viewer features are still one per
-project. Each is a known limit, to be made per root; none is a missing
-document.
+A project is its roots, but a project's build and some viewer features are
+still one per project. Each is a known limit, to be made per root; none is a
+missing document.
 
-**The project manifest is still written**, beside the per-root manifests,
-until no reader needs it; the owner mark in `documents.json` goes with it.
+**One root format owns a project's build** (above). An HTML, slides or Quarto
+root beside a different owner format is listed in the index as not built.
 
-A published static site (course publish, preview integration, the app-shell
-and course-manifest scripts) writes its own `document-manifest.json`: that is
-the published artifact's format, one site per document, not a project file.
+(A published static site -- course publish, preview integration, the app-shell
+and course-manifest scripts -- writes its own `document-manifest.json`. That
+is the published artifact's format, one site per document, not a project
+file, and is not a limit.)
 
 **Viewer features wired to the document at the origin.** The table of
 contents, search, SyncTeX click-to-source, the history overlay and

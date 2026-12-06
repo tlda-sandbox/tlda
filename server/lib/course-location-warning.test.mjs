@@ -6,6 +6,7 @@ import test from 'node:test'
 import { Worker } from 'node:worker_threads'
 import { createDocumentManifest, writeDocumentManifest } from './document-manifest.mjs'
 import { courseLocationWarnings, hasCourseExerciseCallouts } from './course-location-warning.mjs'
+import { writeRootManifests } from './root-manifests.mjs'
 
 async function output(t, { slides = false, html = '<h1>Ordinary article</h1>' } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'teaching-location-output-'))
@@ -29,6 +30,19 @@ test('a deck outside the configured course adds a dated existing-card warning', 
   assert.equal(warnings[0].category, 'course')
   assert.equal(warnings[0].file, 'lesson.qmd')
   for (const text of ['deck outside', '/work/lesson', '/work/course', outside.observedAt]) assert.ok(warnings[0].message.includes(text))
+})
+
+test('a Beamer talk outside the course is a paper\'s talk, not a course deck', async t => {
+  const outputRoot = await mkdtemp(join(tmpdir(), 'teaching-location-beamer-'))
+  t.after(() => rm(outputRoot, { recursive: true, force: true }))
+  // A paper's build with a Beamer talk beside it: the talk's own manifest says slides.
+  writeRootManifests(outputRoot, { documentRoots: [{ path: 'paper.tex', format: 'svg' }, { path: 'talk.tex', format: 'svg' }] },
+    createDocumentManifest({ documentRoots: [{ path: 'paper.tex', format: 'svg' }] },
+      [{ file: 'paper-page-1.svg', width: 612, height: 792 }, { file: 'talk-page-1.svg', width: 455, height: 256 }],
+      { sourceMapping: 'synctex', view: { kind: 'svg-pages', capabilities: { presentation: true, sourceMapping: true, searchableText: false } } }),
+    { paperSize: () => ({ width: 612, height: 792 }), slidesRoots: new Set(['talk.tex']) })
+  const warnings = await courseLocationWarnings({ project: 'paper', primaryBook: 'course', outputRoot, checkLocation: async () => outside })
+  assert.deepEqual(warnings, [])
 })
 
 test('rendered exercise callouts qualify; scripts and escaped examples do not', async t => {

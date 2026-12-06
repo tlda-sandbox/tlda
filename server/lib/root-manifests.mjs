@@ -8,16 +8,15 @@ import { readOriginManifest } from '../../shared/origin-document.mjs'
 /**
  * One document manifest per declared root, and the project's index of them.
  *
- * A project is a set of documents, each with its own format. The build still
- * writes one `document-manifest.json` for the format that owns it; this splits
- * that manifest by root, adds the TeX documents built beside it
+ * A project is a set of documents, each with its own format. The builder
+ * returns one manifest for the format that owns the build; this splits that
+ * manifest by root, adds the TeX documents built beside it
  * (other-documents.mjs), and lists every declared root -- built or not, and
  * why not -- in `documents.json`. Each per-root manifest has the shape every
  * document reader already takes (kind `tlda-document`), so a reader needs to
- * learn which file to open, not a new format.
- *
- * Written beside the project manifest, which is unchanged; readers move to
- * these in a later step.
+ * learn which file to open, not a new format. A project stores no manifest of
+ * its own; output built before the index existed has `document-manifest.json`,
+ * which readers take as its one document until the project next builds.
  */
 
 export const DOCUMENT_INDEX_FILE = 'documents.json'
@@ -127,16 +126,13 @@ export function rootManifests(project, manifest, { otherTexTargets = [], paperSi
   }
 
   const outside = new Map(rootsOutsideBuild(project).map(root => [root.path, root.format]))
-  const owner = buildFormatOf(project)
   const documents = declared.map(({ path, format }) => {
     if (path.startsWith('/') || path.split('/').includes('..')) return { root: path, format, built: false, manifest: null, reason: 'the root path leaves the project' }
-    // `owner` marks the format whose document the viewer opens as the
-    // project's own until every root is an equal column.
     // `document` is what the root's pages are -- paged, html or slides -- the
     // build's fact a reader needs without opening the manifest.
-    if (manifests.has(path)) return { root: path, format, built: true, manifest: rootManifestPath(path), document: manifests.get(path).document.format, ...(format === owner ? { owner: true } : {}) }
+    if (manifests.has(path)) return { root: path, format, built: true, manifest: rootManifestPath(path), document: manifests.get(path).document.format }
     const reason = UNBUILT_REASON[format]
-      || (outside.has(path) ? `not built: a build writes one manifest per project, and this project's belongs to its ${ownFormat} roots` : 'not built by this build')
+      || (outside.has(path) ? `not built: one root format owns a project's build, and this project's is its ${ownFormat} roots` : 'not built by this build')
     return { root: path, format, built: false, manifest: null, reason }
   })
   const index = {
@@ -181,11 +177,10 @@ export function readProjectDocuments(outDir) {
   const index = readDocumentIndex(outDir)
   if (!index) {
     const manifest = readDocumentManifest(outDir)
-    return manifest ? [{ root: manifest.source?.root ?? null, owner: true, manifest }] : []
+    return manifest ? [{ root: manifest.source?.root ?? null, manifest }] : []
   }
   return index.documents.filter(document => document.built && document.manifest).map(document => ({
     root: document.root,
-    owner: document.owner === true,
     manifest: normalizeDocumentManifest(JSON.parse(readFileSync(join(outDir, document.manifest), 'utf8'))),
   }))
 }

@@ -8,7 +8,7 @@ import { buildFormatOf } from '../../shared/document-roots.mjs'
 const adapters = [
   { id: 'latex-slides', renderer: 'latex', documentFormat: 'slides', ownsLog: true, view: {
     kind: 'svg-pages', capabilities: { presentation: true, sourceMapping: true, searchableText: false },
-  }, build: (context) => runBuild(context.name, { ...context, preambleFormat: false }), relevantFiles: true },
+  }, build: (context) => runBuild(context.name, context), relevantFiles: true },
   { id: 'latex', renderer: 'latex', documentFormat: 'paged', ownsLog: true, view: {
     kind: 'svg-pages', capabilities: { presentation: false, sourceMapping: true, searchableText: false },
   }, build: (context) => runBuild(context.name, context), relevantFiles: true },

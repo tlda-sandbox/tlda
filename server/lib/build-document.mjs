@@ -13,8 +13,7 @@ import { compileTexDocument, dviPaperSize } from './build-runner.mjs'
 import { writeRootManifests } from './root-manifests.mjs'
 import { buildFormatOf, rootsOutsideBuild } from '../../shared/document-roots.mjs'
 
-// One manifest per declared root, and their index, beside the project manifest
-// (root-manifests.mjs).
+// One manifest per declared root, and their index (root-manifests.mjs).
 function writeProjectRootManifests(name, project, result, { slidesRoots } = {}) {
   const out = outputDir(name)
   writeRootManifests(out, project, result.manifest, {
@@ -78,7 +77,7 @@ export async function buildDocument(project, context, services = {}) {
   const outside = rootsOutsideBuild(project)
   const run = async addLog => {
     for (const root of outside) {
-      (addLog ?? context.log ?? console.log)(`[documents] ${root.path} (${root.format}) is not built: a build writes one manifest per project, and this project's belongs to its ${buildFormatOf(project)} roots`)
+      (addLog ?? context.log ?? console.log)(`[documents] ${root.path} (${root.format}) is not built: one root format owns a project's build, and this project's is its ${buildFormatOf(project)} roots`)
     }
     const built = await adapter.build({ ...context, project, log: addLog ?? context.log, view: adapter.view })
     if (!stash || !built?.manifest || built.disposition === 'superseded') return built
