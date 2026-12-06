@@ -44,6 +44,7 @@ depending on a keyboard or mouse.
 - [Run locally on localhost](#run-locally-on-localhost) — native `pnpm` client + server (no Docker)
 - [Host a project](#host-a-project)
 - [Start here](docs/start-here.md) — a private Fly.io + Tailscale server, Overleaf, and Claude Code on the web agents, set up by talking to Claude
+- [Teaching a class with tlda](docs/teaching-a-class.md) — course books, standalone homework notebooks, and Classroom (or [set up a class with Claude](docs/claude-class-setup.md))
 - [Use tlda seriously](docs/using-tlda.md)
 
 Suggestions and contributions are welcome. Prior web-development experience is
@@ -637,6 +638,7 @@ The full private-network, Fly, and collaborator-handoff procedures live in
 ## Reference
 
 - [Using tlda](docs/using-tlda.md)
+- [Teaching a class with tlda](docs/teaching-a-class.md) & [Setting up a class with Claude](docs/claude-class-setup.md)
 - [Documentation map](docs/README.md)
 - [Hosting tlda](docs/hosting.md)
 - [Cloud agent setup](docs/cloud-fleet-workers.md)

@@ -17,6 +17,11 @@ contributor architecture notes (see `.github/workflows/release.yml`).
   Claude Code on the web agents, set up by talking to Claude: the chat half
   guides the accounts and keys, the code half deploys and links a paper;
   [the clean-run test](selfhost-clean-run.md) checks that path with new accounts
+- [Teaching a class with tlda](teaching-a-class.md) and [Setting up a class
+  with Claude](claude-class-setup.md) — 3-rung instructor quickstart: standalone
+  `halfass-book` + `hw-notebook` Quarto extensions, Classroom server with
+  WebAuthn passkeys and interactive homework drafts, and authoring a course in
+  `tlda`
 - [Fleet agent guide](fleet-agents.md) — how agents log in, communicate, and work an obligation
 - [Cloud agent setup](cloud-fleet-workers.md) — dot/ChatGPT, Codex cloud/Work,
   and Claude cloud: connection, identity, notifications, and verification
