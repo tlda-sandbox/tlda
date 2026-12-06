@@ -34,8 +34,9 @@ tlda config apply --only imac-role --from /private/path/reviewed-server.yaml
 
 The file is the proposed testing server configuration. This path accepts the
 guarded hosted additions/enrollment, an additional isolated Claude account with
-its own launch routine and token, and staged cloud migration, or a separate
-`diskHealth`-only or `hostedEvents.ownerLabelEnrollment`-only change. The owner
+its own launch routine and token, and staged cloud migration, or a change limited to
+`diskHealth`, `hostedEvents.ownerLabelEnrollment`, or the testing role’s
+`attendedBuildExecutor`. The owner
 label policy uses the existing schema and preserves every other hosted setting,
 binding and top-level setting. Its labels are unverified: a bearer holder can
 select another same-owner label or create fresh labels after revocation while
@@ -489,31 +490,29 @@ now: launchd runs it at the next boot.
 On a university-managed machine (Jamf, InvGate), FileVault and Sharing can be
 locked by management policy. A machine the owner controls avoids that.
 
-## Attended primary book executor
+## Attended build executor
 
-An optional `primaryBookBuildExecutor` keeps the role's existing executor
-as the default and gives its active primary book builds an alternate.
-Leave the role configuration unmodified until an offload is approved. In the
-deployment-owned server configuration, set `primaryBook` and add the
-loopback endpoints. The following configuration uses example ports.
+The optional `attendedBuildExecutor` uses QTM for project builds while the
+attended session is available. The iMac handles builds when the session is
+down. Set the loopback endpoints in the deployment-owned server configuration.
+The following configuration uses example ports.
 
 ```yaml
-primaryBook: example-book
-primaryBookBuildExecutor:
+attendedBuildExecutor:
   url: ws://127.0.0.1:17711
   git:
     url: http://127.0.0.1:17713
     listenPort: 17714
 ```
 
-The testing process reads `TLDA_PRIMARY_BOOK_EXECUTOR_TOKEN` and
-`TLDA_PRIMARY_BOOK_EXECUTOR_GIT_TOKEN` from separate private files with
-those names in the role's `config/secrets` directory. The first secret must
+The testing process reads `TLDA_ATTENDED_EXECUTOR_TOKEN` and
+`TLDA_ATTENDED_EXECUTOR_GIT_TOKEN` from separate private files with those
+names in the role's `config/secrets` directory. The first secret must
 match `TLDA_BUILD_EXECUTOR_TOKEN` in the private
-`primary-book-executor.env` file under the cluster scratch path. That file
-may also set the cluster's Node, Quarto and R paths. The Git secret stays
-with the app until it is needed by the remote worker. The Git listener serves
-only upload-pack for the active primary book and its members.
+`attended-build-executor.env` file under the cluster scratch path. That file
+may also set the cluster's Node, Quarto and R paths. The worker uses the
+dedicated Git secret to fetch from the loopback Git listener. The listener
+accepts only authenticated upload-pack for project source repositories.
 
 See [Attended QTM builds](../../docs/live-deploy.md#attended-qtm-builds) for
 the command, its status line, and fallback behavior.

@@ -479,6 +479,25 @@ export function createRemoteTransport({
   const socketUrl = `${executorUrl.replace(/\/$/, '')}/build`
   const rsyncHost = new URL(executorUrl).hostname
 
+  async function checkHealth(project) {
+    const executor = await checkExecutorHealthWithRetry({
+      url: `${httpUrl}/health`,
+      fetchImpl: fallbackOnUnavailable
+        ? url => fetchImpl(url, { signal: AbortSignal.timeout(750) })
+        : fetchImpl,
+      expectedRevision,
+      budgetMs: fallbackOnUnavailable ? 0 : healthRetryBudgetMs,
+      baseDelayMs: healthRetryBaseDelayMs, sleepImpl,
+    })
+    if (!colocated && !executor?.rsync?.port) {
+      throw new Error(`remote build for ${project} needs the executor rsync endpoint, and the executor reports none`)
+    }
+    if (fallbackOnUnavailable && executor.protocol !== EXECUTOR_PROTOCOL_VERSION) {
+      throw new Error(`executor protocol ${executor.protocol} does not match ${EXECUTOR_PROTOCOL_VERSION}`)
+    }
+    return executor
+  }
+
   // Per-project rsync bases, newest-first, shared across builds: the previous
   // staging seeds the next transfer's checksums. Rotation deletes whole basis
   // trees unconditionally — a seeding in progress either linked already (its
@@ -520,7 +539,8 @@ export function createRemoteTransport({
   }
 
   return {
-    start(job, { onMessage, onError, onExit }) {
+    checkHealth,
+    start(job, { onMessage, onError, onExit }, checkedHealth) {
       let socket = null
       let cancelled = false
       let finished = false
@@ -706,24 +726,10 @@ export function createRemoteTransport({
         // worker waiting on an RPC deadline, and retrying there holds a slot.
         let executor
         try {
-          executor = await checkExecutorHealthWithRetry({
-            url: `${httpUrl}/health`,
-            fetchImpl: fallbackOnUnavailable
-              ? url => fetchImpl(url, { signal: AbortSignal.timeout(1500) })
-              : fetchImpl,
-            expectedRevision,
-            budgetMs: fallbackOnUnavailable ? 0 : healthRetryBudgetMs,
-            baseDelayMs: healthRetryBaseDelayMs, sleepImpl,
-          })
-          if (!colocated && !executor?.rsync?.port) {
-            throw new Error(`remote build for ${job.name} needs the executor rsync endpoint, and the executor reports none`)
-          }
-          if (fallbackOnUnavailable && executor.protocol !== EXECUTOR_PROTOCOL_VERSION) {
-            throw new Error(`executor protocol ${executor.protocol} does not match ${EXECUTOR_PROTOCOL_VERSION}`)
-          }
+          executor = checkedHealth ?? await checkHealth(job.name)
         } catch (error) {
           if (!fallbackOnUnavailable) throw error
-          lost(`book executor at ${executorUrl} unavailable for ${job.name}: ${error.message}`)
+          lost(`attended executor at ${executorUrl} unavailable for ${job.name}: ${error.message}`)
           return
         }
         if (finished) return

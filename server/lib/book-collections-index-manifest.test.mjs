@@ -3,8 +3,8 @@ import test from 'node:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { initProjectStore, closeProjectStore, createProject, sourceLifecycleStore, updateProject } from './project-store.mjs'
-import { bookNeighboursForMember, deriveBookCollections, isActivePrimaryBookProject } from './book-collections.mjs'
+import { initProjectStore, closeProjectStore, createProject, sourceLifecycleStore } from './project-store.mjs'
+import { bookNeighboursForMember, deriveBookCollections } from './book-collections.mjs'
 import { bookPickerRows } from '../../shared/project-picker.mjs'
 
 // The primary book's own accepted manifest trails the bound index project's,
@@ -12,10 +12,10 @@ import { bookPickerRows } from '../../shared/project-picker.mjs'
 const BOOK = 'course-book'
 const manifest = chapters => `project:\n  type: book\nbook:\n  title: Course\n  chapters:\n${chapters.map(item => `    - ${item}\n`).join('')}`
 
-async function accept(name, files, acceptSeq = 1) {
+async function accept(name, files) {
   const lifecycle = await sourceLifecycleStore(name)
   const revision = await (await lifecycle.gitRepository()).acceptRevision({ project: name, files })
-  lifecycle.recordRevisionAdmission(name, revision, acceptSeq)
+  lifecycle.recordRevisionAdmission(name, revision, 1)
 }
 
 async function withBook(t, { indexBound }) {
@@ -48,23 +48,8 @@ async function withBook(t, { indexBound }) {
   const bound = ['chapter-a', 'new-deck', ...(indexBound ? ['index'] : [])]
   writeFileSync(registry, JSON.stringify({ bindings: Object.fromEntries(bound.map(project => [project, { project }])) }))
   const { collections, errors } = await deriveBookCollections({ primary: BOOK })
-  return { book: collections.find(collection => collection.owner === BOOK), errors, registry }
+  return { book: collections.find(collection => collection.owner === BOOK), errors }
 }
-
-test('offload membership follows the active bound index and excludes archived, removed and unbound items', async t => {
-  const { registry } = await withBook(t, { indexBound: true })
-  createProject({ name: 'unrelated', documentRoots: [{ path: 'unrelated.qmd', format: 'qmd' }] })
-  const eligible = name => isActivePrimaryBookProject(name, BOOK)
-  assert.deepEqual(await Promise.all([BOOK, 'chapter-a', 'new-deck', 'unrelated'].map(eligible)), [true, true, true, false])
-  await updateProject('chapter-a', { archived: true })
-  assert.equal(await eligible('chapter-a'), false)
-  await accept('index', [{ path: '_quarto.yml', content: manifest(['index.qmd', 'chapters/chapter-a.qmd']) }], 2)
-  assert.equal(await eligible('new-deck'), false)
-  await updateProject('chapter-a', { archived: false })
-  assert.equal(await eligible('chapter-a'), true)
-  writeFileSync(registry, JSON.stringify({ bindings: { index: { project: 'index' } } }))
-  assert.equal(await eligible('chapter-a'), false)
-})
 
 test('a deck only in the bound index project manifest is a linked member of the primary book', async t => {
   const { book, errors } = await withBook(t, { indexBound: true })

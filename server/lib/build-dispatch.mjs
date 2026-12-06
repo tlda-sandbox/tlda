@@ -24,7 +24,6 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { reasonWithStack } from './child-output.mjs'
 import { boundPreviewIntegrationOptions, refreshPreviewFromIntegration } from './preview-integration.mjs'
-import { isActivePrimaryBookProject } from './book-collections.mjs'
 import { broadcastSignal, putShape, updateShape, emitGlobalEvent, getOrCreateRoom } from './sync-rooms.mjs'
 import { parse as parseYaml } from 'yaml'
 import { updateProject, getProjectsDir, listProjects, sourceLifecycleStore, projectDir, deleteProject, readProject, STALE_LATEX_LOG_ERROR_PREFIX } from './project-store.mjs'
@@ -2159,50 +2158,44 @@ function defaultBuildTransport(config, makeRemote) {
   })
 }
 
-export function buildTransportFor(config, makeRemote = createRemoteTransport, isBookProject = isActivePrimaryBookProject) {
+export function buildTransportFor(config, makeRemote = createRemoteTransport) {
   const fallback = defaultBuildTransport(config, makeRemote)
-  const book = config.primaryBookBuildExecutor
-  if (!book) return fallback
+  const executor = config.attendedBuildExecutor
+  if (!executor) return fallback
 
-  const token = process.env.TLDA_PRIMARY_BOOK_EXECUTOR_TOKEN
-  const gitToken = process.env.TLDA_PRIMARY_BOOK_EXECUTOR_GIT_TOKEN
+  const token = process.env.TLDA_ATTENDED_EXECUTOR_TOKEN
+  const gitToken = process.env.TLDA_ATTENDED_EXECUTOR_GIT_TOKEN
   const buildInfo = readBuildInfo(join(dirname(fileURLToPath(import.meta.url)), '..', 'build-info.json'))
   if (!token || !gitToken || !buildInfo.ok) {
-    console.warn('[build] primary book executor needs both dedicated tokens and server build info; using the default executor')
+    console.warn('[build] attended executor needs both dedicated tokens and server build info; using the default executor')
     return fallback
   }
+  const revision = buildInfo.buildInfo.gitSha
   const remote = makeRemote({
-    executorUrl: book.url,
+    executorUrl: executor.url,
     token,
-    git: { url: book.git.url, daemonId: 'primary-book-executor', token: gitToken },
-    stagingRoot: join(getProjectsDir(), '.primary-book-build-instances'),
+    git: { url: executor.git.url, daemonId: 'attended-build-executor', token: gitToken },
+    stagingRoot: join(getProjectsDir(), '.attended-build-instances'),
     fallbackOnUnavailable: true,
     readProject,
     publishedHead: async name => (await (await sourceLifecycleStore(name)).gitRepository()).head(name),
-    expectedRevision: buildInfo.buildInfo.gitSha,
+    expectedRevision: revision,
   })
-  return routePrimaryBookBuilds({ fallback, remote, book, primaryBook: config.primaryBook, isBookProject,
-    revision: buildInfo.buildInfo.gitSha })
+  return routeAttendedBuilds({ fallback, remote, revision })
 }
 
-export function routePrimaryBookBuilds({ fallback, remote, book, primaryBook, isBookProject, revision }) {
+export function routeAttendedBuilds({ fallback, remote, revision }) {
   return {
     async start(job, handlers) {
-      if (!job.retryOnDefaultExecutor) {
-        let offload = false
-        try {
-          offload = await isBookProject(job.name, primaryBook)
-        } catch (error) {
-          console.warn(`[build] ${job.name}: could not resolve primary book membership: ${error.message}`)
-          return fallback.start(job, handlers)
-        }
-        if (offload) {
-          console.log(`[build] ${job.name}: using primary book executor at ${book.url}`)
-          handlers.onExecutorSelected?.({ label: 'primary book executor', revision })
-          return remote.start(job, handlers)
-        }
+      if (job.retryOnDefaultExecutor) return fallback.start(job, handlers)
+      let health
+      try {
+        health = await remote.checkHealth(job.name)
+      } catch {
+        return fallback.start(job, handlers)
       }
-      return fallback.start(job, handlers)
+      handlers.onExecutorSelected?.({ label: 'attended executor', revision })
+      return remote.start(job, handlers, health)
     },
   }
 }

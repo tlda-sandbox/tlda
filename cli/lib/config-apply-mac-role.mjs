@@ -316,6 +316,13 @@ export function validateMacRoleConfigChange(before, after) {
     if (!isDeepStrictEqual(oldRest, newRest)) throw new Error('Disk health apply must preserve every unrelated role setting')
     return { added: [], diskHealthChanged: true }
   }
+  if (!isDeepStrictEqual(before.attendedBuildExecutor, after.attendedBuildExecutor)) {
+    validateServerConfigTopLevel(before); validateServerConfigTopLevel(after)
+    const { attendedBuildExecutor: _oldExecutor, ...oldRest } = before
+    const { attendedBuildExecutor: _newExecutor, ...newRest } = after
+    if (!isDeepStrictEqual(oldRest, newRest)) throw new Error('Attended executor apply must preserve every unrelated role setting')
+    return { added: [], attendedBuildExecutorChanged: true }
+  }
   const withoutLaunch = machines => machines && Object.fromEntries(Object.entries(machines).map(([name, { launch: _launch, ...machine }]) => [name, machine]))
   if (before.cloudMachines && after.cloudMachines && !isDeepStrictEqual(before.cloudMachines, after.cloudMachines)
     && isDeepStrictEqual(withoutLaunch(before.cloudMachines), withoutLaunch(after.cloudMachines))) {
@@ -793,7 +800,8 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   const { source, installed } = target
   const before = readFileSync(source, 'utf8'), after = file ? readFileSync(file, 'utf8') : before
   const oldConfig = YAML.parse(before), newConfig = YAML.parse(after)
-  const { added, removed = [], addedMachines = [], launchChanged = [], diskHealthChanged = false, ownerLabelEnrollmentChanged = false, brokerChanged = false, bootChanged = false, voiceDirectCleared = false, voiceDirectSet = false, serverEntryChanged = false, publicationManifestChanged = false } = validateMacRoleConfigChange(oldConfig, newConfig)
+  const { added, removed = [], addedMachines = [], launchChanged = [], diskHealthChanged = false, attendedBuildExecutorChanged = false, ownerLabelEnrollmentChanged = false, brokerChanged = false, bootChanged = false, voiceDirectCleared = false, voiceDirectSet = false, serverEntryChanged = false, publicationManifestChanged = false } = validateMacRoleConfigChange(oldConfig, newConfig)
+  if (attendedBuildExecutorChanged && target.name !== 'testing') throw new Error('Attended executor apply is limited to the testing role')
   if (serverEntryChanged && target.name !== 'preview') throw new Error('Server entry apply is limited to the existing preview role; testing keeps its unified entry')
   if (publicationManifestChanged && target.name !== 'preview') throw new Error('Publication manifest apply is limited to the existing preview role')
   const checkPublicationAssociation = () => {
@@ -845,6 +853,7 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   if (!isDeepStrictEqual(liveConfig.hostedEvents, oldConfig.hostedEvents)) throw new Error('Declared and installed hosted bindings differ before apply')
   if (!isDeepStrictEqual(liveConfig.cloudMachines, oldConfig.cloudMachines)) throw new Error('Declared and installed cloud machines differ before apply')
   if (!isDeepStrictEqual(liveConfig.diskHealth, oldConfig.diskHealth)) throw new Error('Declared and installed disk health settings differ before apply')
+  if (attendedBuildExecutorChanged && !isDeepStrictEqual(liveConfig.attendedBuildExecutor, oldConfig.attendedBuildExecutor)) throw new Error('Declared and installed attended executor settings differ before apply')
   if ((voiceDirectCleared || voiceDirectSet) && (liveConfig.deepgramBridgeUrl !== oldConfig.deepgramBridgeUrl || liveConfig.deepgramDirectUrl !== oldConfig.deepgramDirectUrl)) {
     throw new Error('Declared and installed voice route settings differ before apply')
   }
@@ -866,6 +875,7 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   }
   console.log(`Role: ${role}; environment: ${envName}; revision: ${sha}; changed configuration files: ${rows.length}`)
   for (const row of rows) console.log(`  ${row.source} -> ${row.installed}`)
+  if (attendedBuildExecutorChanged) console.log('  Change attended executor settings only. Builds use the default executor while the attended session is down.')
   if (diskHealthChanged) console.log('  Change disk health settings only; thresholds and recipients remain fixed by the installed schema.')
   if (brokerChanged) console.log(`  Change broker settings only (${newConfig.broker ? 'set' : 'removed'}). Restart and verify the declared broker and server using the existing password in config/secrets/${newConfig.broker?.passwordEnv || 'TLDA_BROKER_PASSWORD'}; no password is changed.`)
   if (ownerLabelEnrollmentChanged) console.log('  Change owner-controlled label policy only. Labels are unverified: the same bearer can select other labels or use a fresh label after revocation while capacity remains.')

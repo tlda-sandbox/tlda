@@ -218,26 +218,6 @@ async function readBookMembership(name, records, boundProjects, primary) {
   return { revision, config, items, levels }
 }
 
-export async function isActivePrimaryBookProject(name, primary = configuredPrimaryBook()) {
-  if (!primary) return false
-  const record = await readProject(name)
-  if (!record || record.archived) return false
-  if (name === primary) return true
-  if (!mayBeLinkedBookMember(name, record)) return false
-  const boundProjects = boundProjectSet()
-  if (!boundProjects?.has(name)) return false
-  const book = await readProject(primary)
-  if (!book || book.archived) return false
-  const records = new Map([[primary, book], [name, record]])
-  const index = bookItemProjectName('index.qmd')
-  if (!records.has(index) && boundProjects.has(index)) {
-    records.set(index, await readProject(index))
-  }
-  const membership = await readBookMembership(primary, records, boundProjects, primary)
-  return membership?.items?.some(item => bookItemProjectName(item) === name
-    && resolveBookMember(item, { records, boundProjects, owner: primary, primary }).state === 'linked') ?? false
-}
-
 async function deriveOne(name, records, boundProjects, primary = configuredPrimaryBook()) {
   const membership = await readBookMembership(name, records, boundProjects, primary)
   if (!membership || membership.error) return membership

@@ -640,6 +640,18 @@ test('role apply refuses changes outside the approved owner binding addition', (
   for (const change of cases) { const d = desired(); change(d); assert.throws(() => validateHostedRoleAddition(before, d)) }
 })
 
+test('attended executor apply changes only the opt-in and permits its removal', () => {
+  const executor = { url: 'ws://127.0.0.1:17711', git: { url: 'http://127.0.0.1:17713', listenPort: 17714 } }
+  const enabled = { ...before, attendedBuildExecutor: executor }
+  for (const [old, next] of [[before, enabled], [enabled, before]]) {
+    assert.deepEqual(validateMacRoleConfigChange(old, next), { added: [], attendedBuildExecutorChanged: true })
+  }
+  assert.throws(() => validateMacRoleConfigChange(before, { ...enabled, appName: 'other' }), /preserve every unrelated/)
+  assert.throws(() => validateMacRoleConfigChange(before, {
+    ...enabled, attendedBuildExecutor: { ...executor, url: 'ws://qtm.example:17711' },
+  }), /127\.0\.0\.1/)
+})
+
 test('disk-only apply admits enable, disable, interval bounds and removal to defaults', () => {
   const enabled = { ...structuredClone(before), diskHealth: { alertsEnabled: true, intervalMs: 60_000 } }
   for (const [old, next] of [

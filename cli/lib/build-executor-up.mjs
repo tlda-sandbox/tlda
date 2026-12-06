@@ -18,7 +18,7 @@ export async function runBuildExecutorUp(args, serverUrl) {
     || !/^[A-Za-z0-9_.-]+$/.test(partition) || !/^[1-9]\d{0,3}$/.test(minutes)) {
     throw new Error(buildExecutorUpUsage)
   }
-  if (!process.stdin.isTTY) throw new Error('the primary book executor requires an attended terminal')
+  if (!process.stdin.isTTY) throw new Error('the attended build executor requires an attended terminal')
 
   const root = fileURLToPath(new URL('../../', import.meta.url))
   const git = (...gitArgs) => execFileSync('git', ['-C', root, ...gitArgs], { encoding: 'utf8' }).trim()
@@ -33,17 +33,17 @@ export async function runBuildExecutorUp(args, serverUrl) {
     throw new Error(`the selected server reports revision ${servedInfo.gitSha || 'unknown'}. The installed main revision is ${revision}`)
   }
   const config = loadServerConfig()
-  const book = config.primaryBookBuildExecutor
-  if (!book) throw new Error('the server config has no primaryBookBuildExecutor')
-  const executorPort = Number(new URL(book.url).port)
-  const clusterGitPort = Number(new URL(book.git.url).port)
-  if (new Set([executorPort, rsyncPort, book.git.listenPort]).size !== 3 || new Set([executorPort, rsyncPort, clusterGitPort]).size !== 3) {
+  const executor = config.attendedBuildExecutor
+  if (!executor) throw new Error('the server config has no attendedBuildExecutor')
+  const executorPort = Number(new URL(executor.url).port)
+  const clusterGitPort = Number(new URL(executor.git.url).port)
+  if (new Set([executorPort, rsyncPort, executor.git.listenPort]).size !== 3 || new Set([executorPort, rsyncPort, clusterGitPort]).size !== 3) {
     throw new Error('the WebSocket, rsync and Git listener ports must be distinct on each host')
   }
-  const gateway = `http://127.0.0.1:${book.git.listenPort}`
+  const gateway = `http://127.0.0.1:${executor.git.listenPort}`
   for (const [path, status] of [
-    [`/git/${encodeURIComponent(config.primaryBook)}/info/refs?service=git-upload-pack`, 401],
-    [`/git/${encodeURIComponent(config.primaryBook)}/info/refs?service=git-receive-pack`, 403],
+    [`/git/attended-executor-probe/info/refs?service=git-upload-pack`, 401],
+    [`/git/attended-executor-probe/info/refs?service=git-receive-pack`, 403],
     ['/api/health', 403],
   ]) {
     const response = await fetch(gateway + path, { signal: AbortSignal.timeout(1500) })
@@ -52,11 +52,11 @@ export async function runBuildExecutorUp(args, serverUrl) {
   }
 
   return attendBuildExecutor({ host, remoteCheckout, scratch, partition, minutes, revision, executorPort,
-    rsyncPort, clusterGitPort, gatewayPort: book.git.listenPort, project: config.primaryBook })
+    rsyncPort, clusterGitPort, gatewayPort: executor.git.listenPort })
 }
 
 export async function attendBuildExecutor({ host, remoteCheckout, scratch, partition, minutes, revision, executorPort,
-  rsyncPort, clusterGitPort, gatewayPort, project }) {
+  rsyncPort, clusterGitPort, gatewayPort }) {
   const remote = `
 set -eu
 checkout=$1
@@ -67,11 +67,11 @@ test "$(git branch --show-current)" = main
 test "$(git rev-parse HEAD)" = "$revision"
 test -z "$(git status --porcelain --untracked-files=no)"
 set -a
-. "$scratch/primary-book-executor.env"
+. "$scratch/attended-build-executor.env"
 set +a
 export TLDA_BUILD_EXECUTOR_PORT=$4 TLDA_BUILD_EXECUTOR_RSYNC_PORT=$5 TLDA_BUILD_EXECUTOR_HOST=127.0.0.1
 export TLDA_BUILD_EXECUTOR_ROOT="$scratch/executor"
-: "\${TLDA_BUILD_EXECUTOR_TOKEN:?missing TLDA_BUILD_EXECUTOR_TOKEN in primary-book-executor.env}"
+: "\${TLDA_BUILD_EXECUTOR_TOKEN:?missing TLDA_BUILD_EXECUTOR_TOKEN in attended-build-executor.env}"
 node --input-type=module -e 'import {readBuildInfo} from "./server/lib/build-info.mjs"; const i=readBuildInfo("server/build-info.json"); if (!i.ok || i.buildInfo.gitSha!==process.argv[1]) process.exit(1)' "$revision"
 runner=
 cleanup() {
@@ -106,7 +106,7 @@ exec node bin/build-executor.mjs
     '-L', `127.0.0.1:${executorPort}:127.0.0.1:${executorPort}`,
     '-L', `127.0.0.1:${rsyncPort}:127.0.0.1:${rsyncPort}`,
     '-R', `127.0.0.1:${clusterGitPort}:127.0.0.1:${gatewayPort}`,
-    '--', host, ['sh', '-c', remote, 'primary-book-executor', remoteCheckout, scratch,
+    '--', host, ['sh', '-c', remote, 'attended-build-executor', remoteCheckout, scratch,
       revision, executorPort, rsyncPort, partition, minutes, task].map(quote).join(' '),
   ], { stdio: ['ignore', 'pipe', 'inherit'] })
 
@@ -152,7 +152,7 @@ exec node bin/build-executor.mjs
       await delay(250)
     }
     if (ready && !interrupted && !exit) {
-      console.log(`QTM building for ${project} until ${allocation.end} cluster time (Slurm job ${allocation.jobId})`)
+      console.log(`QTM executor ready for builds until ${allocation.end} cluster time (Slurm job ${allocation.jobId})`)
       const result = await closed
       if (!interrupted) {
         if (result.error) throw result.error
