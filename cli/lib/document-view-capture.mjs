@@ -234,7 +234,7 @@ async function main() {
     process.exit(code)
   }
   try {
-    const context = await browser.newContext({ viewport: { width: viewportW, height: viewportH }, deviceScaleFactor: dsf })
+    const context = await browser.newContext({ viewport: { width: viewportW, height: viewportH }, deviceScaleFactor: dsf, colorScheme: 'light' })
     if (token) {
       // Cookie scope: the server host only. No third-party origin can read it
       // and no header rides along on subrequests.
