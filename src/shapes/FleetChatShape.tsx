@@ -2373,83 +2373,204 @@ function collapseControlY(control: HTMLElement | null): number | null {
   return control.getBoundingClientRect().top - scroller.getBoundingClientRect().top
 }
 
-// Every open card floats its own control, and a chat can hold many open cards
-// in each of many open panels. Placed one card at a time, each read of the
-// painted boxes paid for the `top` the card before it had just written: one
-// forced layout per card per frame, which locked Skip's tab with 23 panels
-// open. So placements are queued, and one pass reads every queued card before
-// it writes any of them.
-type FloatingPlacement = () => (() => void) | null
-const pendingPlacements = new Set<FloatingPlacement>()
+// Every open card floats its own control, and a chat can hold many folds
+// in each of many open panels. Placing one card at a time — or polling closed
+// folds via `offsetParent` / per-fold `ResizeObserver`s — forces layout across
+// the page. Instead, each scroller owns one shared controller that observes
+// only currently-open folds (gated by pure class checks, zero layout reads),
+// caches the scroller rect once per scroller, reads every visible open fold in
+// one rAF pass, and writes all `top` updates together at the end.
+type FloatingCollapseEntry = {
+  host: HTMLElement
+  shell: HTMLElement
+  btn: HTMLButtonElement
+  isOpen: () => boolean
+}
+
+function isFoldControlOpen(host: HTMLElement, shell: HTMLElement): boolean {
+  if (shell.classList.contains('thread-shell')) return shell.classList.contains('thread-middle-open')
+  const kind = shell.dataset.foldKind || (shell.classList.contains('lc-collapse-shell') ? 'delegate' : '')
+  if (kind === 'activity-prose') return !host.classList.contains('collapsed')
+  if (kind === 'reasoning') return !host.classList.contains('activity-reasoning-folded')
+  if (kind === 'tool-line') return host.classList.contains('tool-line-expanded')
+  if (kind === 'delegate') return host.classList.contains('lc-open')
+  if (kind === 'build') return host.classList.contains('build-result-expanded')
+  if (kind === 'code') return !host.querySelector(':scope > .code-collapsed')
+  return true
+}
+
+type FloatingCollapseController = {
+  scroller: HTMLElement
+  entries: Map<HTMLElement, FloatingCollapseEntry>
+  active: Set<FloatingCollapseEntry>
+  observer: ResizeObserver | null
+  listening: boolean
+  clickBound: boolean
+  schedule: () => void
+  onClick: (event: MouseEvent) => void
+  deactivate: (entry: FloatingCollapseEntry) => void
+  sync: (entry: FloatingCollapseEntry) => void
+  teardownIfEmpty: () => void
+}
+
+const floatingControllersByScroller = new WeakMap<HTMLElement, FloatingCollapseController>()
+const pendingPlacementControllers = new Set<FloatingCollapseController>()
 let placementFrame = 0
-let placementMicrotask = false
+
 function flushPlacements() {
   placementFrame = 0
-  placementMicrotask = false
-  const queued = [...pendingPlacements]
-  pendingPlacements.clear()
-  const writes: Array<() => void> = []
-  for (const read of queued) {
-    const write = read()
-    if (write) writes.push(write)
-  }
-  for (const write of writes) write()
-}
-function queuePlacement(read: FloatingPlacement, now = false) {
-  pendingPlacements.add(read)
-  // Mounting: every card mounted by one commit is placed together, before the
-  // browser paints the commit.
-  if (now) {
-    if (!placementMicrotask) {
-      placementMicrotask = true
-      queueMicrotask(() => { if (placementMicrotask) flushPlacements() })
+  const queued = [...pendingPlacementControllers]
+  pendingPlacementControllers.clear()
+  const writes: Array<[HTMLButtonElement, string]> = []
+  for (const controller of queued) {
+    if (controller.active.size === 0 || !controller.scroller.isConnected) continue
+    const scrollerRect = controller.scroller.getBoundingClientRect()
+    const middle = scrollerRect.top + controller.scroller.clientHeight / 2
+    for (const entry of [...controller.active]) {
+      if (!entry.btn.isConnected || !entry.isOpen()) {
+        controller.deactivate(entry)
+        continue
+      }
+      const shellRect = entry.shell.getBoundingClientRect()
+      if (shellRect.height <= 0) continue
+      if (shellRect.bottom < scrollerRect.top || shellRect.top > scrollerRect.bottom) continue
+      // The control is rotated, so its painted height is its layout WIDTH. Use
+      // the painted box to keep it inside the card and the layout box to place
+      // it, since `top` is written in untransformed coordinates and the
+      // rotation is about the box's own centre.
+      const painted = entry.btn.getBoundingClientRect().height
+      const lo = painted / 2
+      const hi = Math.max(shellRect.height - painted / 2, lo)
+      const centre = Math.min(Math.max(middle - shellRect.top, lo), hi)
+      const top = `${Math.round(centre - entry.btn.offsetHeight / 2)}px`
+      if (entry.btn.style.top !== top) writes.push([entry.btn, top])
     }
-    return
   }
+  for (const [btn, top] of writes) btn.style.top = top
+}
+
+function queueControllerPlacement(controller: FloatingCollapseController) {
+  if (controller.active.size === 0) return
+  pendingPlacementControllers.add(controller)
   if (!placementFrame) placementFrame = requestAnimationFrame(flushPlacements)
+}
+
+function getFloatingCollapseController(scroller: HTMLElement): FloatingCollapseController {
+  const existing = floatingControllersByScroller.get(scroller)
+  if (existing) return existing
+  const controller: FloatingCollapseController = {
+    scroller,
+    entries: new Map(),
+    active: new Set(),
+    observer: null,
+    listening: false,
+    clickBound: false,
+    schedule: () => queueControllerPlacement(controller),
+    onClick: (event: MouseEvent) => {
+      const target = event.target as Element | null
+      const fold = target?.closest('.fold-collapsible, .lifecycle-card, .thread-shell')
+      if (!fold) return
+      const shell = fold.classList.contains('thread-shell')
+        ? fold as HTMLElement
+        : fold.querySelector<HTMLElement>(':scope > .fold-collapse-shell, :scope > .lc-collapse-shell')
+      if (!shell) return
+      const entry = controller.entries.get(shell)
+      if (entry) controller.sync(entry)
+    },
+    deactivate: (entry: FloatingCollapseEntry) => {
+      if (!controller.active.delete(entry)) return
+      controller.observer?.unobserve(entry.shell)
+      if (controller.active.size === 0) {
+        controller.observer?.disconnect()
+        controller.observer = null
+        if (controller.listening) {
+          scroller.removeEventListener('scroll', controller.schedule)
+          controller.listening = false
+        }
+        pendingPlacementControllers.delete(controller)
+      }
+    },
+    sync: (entry: FloatingCollapseEntry) => {
+      if (entry.isOpen()) {
+        if (!controller.active.has(entry)) {
+          controller.active.add(entry)
+          if (!controller.listening) {
+            scroller.addEventListener('scroll', controller.schedule, { passive: true })
+            controller.listening = true
+          }
+          if (!controller.observer && typeof ResizeObserver !== 'undefined') {
+            controller.observer = new ResizeObserver(controller.schedule)
+            controller.observer.observe(scroller)
+          }
+          controller.observer?.observe(entry.shell)
+        }
+        queueControllerPlacement(controller)
+      } else {
+        controller.deactivate(entry)
+      }
+    },
+    teardownIfEmpty: () => {
+      if (controller.entries.size > 0) return
+      controller.observer?.disconnect()
+      controller.observer = null
+      if (controller.listening) {
+        scroller.removeEventListener('scroll', controller.schedule)
+        controller.listening = false
+      }
+      if (controller.clickBound) {
+        scroller.removeEventListener('click', controller.onClick)
+        controller.clickBound = false
+      }
+      pendingPlacementControllers.delete(controller)
+      floatingControllersByScroller.delete(scroller)
+    },
+  }
+  scroller.addEventListener('click', controller.onClick, { passive: true })
+  controller.clickBound = true
+  floatingControllersByScroller.set(scroller, controller)
+  return controller
+}
+
+function syncFloatingCollapseFor(el: Element | null) {
+  if (!el || typeof (el as HTMLElement).closest !== 'function') return
+  const scroller = foldScroller(el as HTMLElement)
+  if (!scroller) return
+  const controller = floatingControllersByScroller.get(scroller)
+  if (!controller) return
+  const shell = el.classList.contains('semantic-operation-expanded-shell')
+    ? el as HTMLElement
+    : el.querySelector<HTMLElement>(':scope > .fold-collapse-shell, :scope > .lc-collapse-shell')
+  if (!shell) return
+  const entry = controller.entries.get(shell)
+  if (entry) controller.sync(entry)
+}
+
+function registerFloatingCollapse(host: HTMLElement, btn: HTMLButtonElement): () => void {
+  const scroller = foldScroller(host)
+  const shell = btn.closest<HTMLElement>('.semantic-operation-expanded-shell')
+  if (!scroller || !shell) return () => {}
+  const controller = getFloatingCollapseController(scroller)
+  const entry: FloatingCollapseEntry = {
+    host,
+    shell,
+    btn,
+    isOpen: () => isFoldControlOpen(host, shell),
+  }
+  controller.entries.set(shell, entry)
+  controller.sync(entry)
+  return () => {
+    controller.deactivate(entry)
+    if (controller.entries.get(shell) === entry) controller.entries.delete(shell)
+    controller.teardownIfEmpty()
+  }
 }
 
 function useFloatingCollapse(host: HTMLElement) {
   const ref = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
-    const scroller = foldScroller(host)
-    if (!scroller) return
-    // Reads only; the write it returns runs after every queued card is read.
-    const place: FloatingPlacement = () => {
-      const btn = ref.current
-      // Hidden while the middle is closed, and there is nothing to float then.
-      if (!btn || btn.offsetParent === null) return null
-      const shell = btn.closest('.semantic-operation-expanded-shell') as HTMLElement | null
-      if (!shell) return null
-      const shellRect = shell.getBoundingClientRect()
-      const scrollerRect = scroller.getBoundingClientRect()
-      // The control is rotated, so its painted height is its layout WIDTH. Use
-      // the painted box to keep it inside the card and the layout box to place
-      // it, since `top` is written in untransformed coordinates and the
-      // rotation is about the box's own centre.
-      const painted = btn.getBoundingClientRect().height
-      const middle = scrollerRect.top + scroller.clientHeight / 2
-      const lo = painted / 2
-      const hi = Math.max(shellRect.height - painted / 2, lo)
-      const centre = Math.min(Math.max(middle - shellRect.top, lo), hi)
-      const top = `${Math.round(centre - btn.offsetHeight / 2)}px`
-      return btn.style.top === top ? null : () => { btn.style.top = top }
-    }
-    const schedule = () => queuePlacement(place)
-    queuePlacement(place, true)
-    scroller.addEventListener('scroll', schedule, { passive: true })
-    // The card grows when the thread body arrives and when the middle opens,
-    // and neither of those is a scroll. Opening the middle is a class toggle
-    // written straight to the DOM, so there is no render to hang this off.
-    const observer = new ResizeObserver(schedule)
-    observer.observe(scroller)
-    const shell = ref.current?.closest('.semantic-operation-expanded-shell')
-    if (shell) observer.observe(shell)
-    return () => {
-      scroller.removeEventListener('scroll', schedule)
-      observer.disconnect()
-      pendingPlacements.delete(place)
-    }
+    const btn = ref.current
+    if (!btn) return
+    return registerFloatingCollapse(host, btn)
   }, [host])
   return ref
 }
@@ -2603,6 +2724,7 @@ function ThreadChatOperationView({
       }
     })
     root.closest('.thread-shell')?.classList.remove('thread-middle-open')
+    syncFloatingCollapseFor(shell)
     landCollapsedRemnant(scroller, shell, controlY)
   }, [forgetExpansion])
 
@@ -2688,11 +2810,13 @@ function setReasoningExpanded(fold: HTMLElement, open: boolean) {
   if (short) short.style.display = open ? 'none' : ''
   if (full) full.style.display = open ? '' : 'none'
   if (expand) expand.style.display = open ? 'none' : ''
+  syncFloatingCollapseFor(fold)
 }
 
 function setActivityProseExpanded(fold: HTMLElement, open: boolean) {
   fold.classList.toggle('collapsed', !open)
   fold.querySelector(':scope > .activity-header')?.setAttribute('aria-expanded', String(open))
+  syncFloatingCollapseFor(fold)
 }
 
 // Closes one fold the way its own expand control left it open. Each fold kept
@@ -2720,6 +2844,7 @@ function closeFold(fold: HTMLElement, kind: string) {
   } else if (kind === 'build') {
     fold.classList.remove('build-result-expanded')
   }
+  syncFloatingCollapseFor(fold)
 }
 
 // Mounts the floating collapse into every fold shell under `root`. The row
@@ -2764,6 +2889,7 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
     const remember = () => {
       if (body.classList.contains('code-collapsed')) expandedRows.delete(key)
       else expandedRows.add(key)
+      syncFloatingCollapseFor(wrap)
     }
     toggle.addEventListener('click', remember)
     roots.push({ unmount: () => toggle.removeEventListener('click', remember) })
@@ -2808,6 +2934,7 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       if (expandedRows.has(key)) setReasoningExpanded(fold, true)
       clicked = event => {
         remember(true)
+        syncFloatingCollapseFor(fold)
         if (event.detail === 0) shell.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
       }
     } else if (kind === 'tool-line') {
@@ -2817,13 +2944,17 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
         const arg = fold.querySelector('.tool-arg')
         if (arg) arg.innerHTML = fold.dataset.fullArgHtml ?? ''
       }
-      clicked = () => remember(fold.classList.contains('tool-line-expanded'))
+      clicked = () => {
+        remember(fold.classList.contains('tool-line-expanded'))
+        syncFloatingCollapseFor(fold)
+      }
     } else if (kind === 'delegate') {
       control = fold.querySelector('.lc-expand-btn')
       const more = fold.querySelector<HTMLElement>('.lc-more')
       const open = () => {
         fold.classList.add('lc-open')
         if (more) more.style.display = ''
+        syncFloatingCollapseFor(fold)
       }
       if (expandedRows.has(key)) open()
       clicked = () => {
@@ -2834,7 +2965,10 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       control = fold.querySelector(':scope > .build-result-header')
       if (expandedRows.has(key)) fold.classList.add('build-result-expanded')
       if (expandedRows.has(closedKey)) fold.classList.remove('build-result-expanded')
-      clicked = () => remember(fold.classList.toggle('build-result-expanded'))
+      clicked = () => {
+        remember(fold.classList.toggle('build-result-expanded'))
+        syncFloatingCollapseFor(fold)
+      }
     }
     control?.addEventListener('click', clicked)
     const stopActivityPress = (event: PointerEvent) => event.stopPropagation()
@@ -2842,7 +2976,7 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       control?.addEventListener('pointerdown', stopActivityPress)
       control?.addEventListener('pointerup', stopActivityPress)
     }
-    const onCollapse = (event: React.SyntheticEvent) => {
+    const onCollapse = (event: any) => {
       stopEventPropagation(event)
       const scroller = foldScroller(fold)
       const keepTail = kind === 'activity-prose' && scroller?.hasAttribute('data-chat-tail-pinned')
@@ -2858,15 +2992,39 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
         opener?.focus({ preventScroll: true })
       }
     }
-    const button = deadline
-      ? <ActivityFoldControls host={fold} deadline={deadline} onCollapse={onCollapse}
-          onExpire={() => closeFold(fold, kind)} onKeepOpen={() => remember(true)} />
-      : <LcCollapseButton host={fold} onCollapse={onCollapse} />
     let reactRoot: ReturnType<typeof createRoot> | undefined
-    if (resultPortals) resultPortals.push(createPortal(button, shell, key))
-    else {
+    let unmountNative: (() => void) | undefined
+    if (resultPortals) {
+      const button = deadline
+        ? <ActivityFoldControls host={fold} deadline={deadline} onCollapse={onCollapse}
+            onExpire={() => closeFold(fold, kind)} onKeepOpen={() => remember(true)} />
+        : <LcCollapseButton host={fold} onCollapse={onCollapse} />
+      resultPortals.push(createPortal(button, shell, key))
+    } else if (deadline) {
       reactRoot = createRoot(shell)
-      reactRoot.render(button)
+      reactRoot.render(
+        <ActivityFoldControls host={fold} deadline={deadline} onCollapse={onCollapse}
+          onExpire={() => closeFold(fold, kind)} onKeepOpen={() => remember(true)} />,
+      )
+    } else {
+      // Plain DOM button avoids spawning a React root + microtask layout flush
+      // for every collapsed fold in every chat row.
+      const nativeBtn = shell.ownerDocument.createElement('button')
+      nativeBtn.type = 'button'
+      nativeBtn.className = 'semantic-operation-collapse'
+      nativeBtn.textContent = 'Collapse'
+      const onPointerUp = (event: PointerEvent) => onCollapse(event)
+      const onKeyboardClick = (event: MouseEvent) => { if (event.detail === 0) onCollapse(event) }
+      nativeBtn.addEventListener('pointerup', onPointerUp)
+      nativeBtn.addEventListener('click', onKeyboardClick)
+      shell.appendChild(nativeBtn)
+      const unregister = registerFloatingCollapse(fold, nativeBtn)
+      unmountNative = () => {
+        unregister()
+        nativeBtn.removeEventListener('pointerup', onPointerUp)
+        nativeBtn.removeEventListener('click', onKeyboardClick)
+        nativeBtn.remove()
+      }
     }
     roots.push({ unmount: () => {
       control?.removeEventListener('click', clicked)
@@ -2875,6 +3033,7 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
         control?.removeEventListener('pointerup', stopActivityPress)
       }
       delete shell.dataset.foldMounted
+      unmountNative?.()
       reactRoot?.unmount()
     } })
   })
@@ -3290,22 +3449,95 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   const geometryStartsRef = useRef(geometry.starts)
   geometryStartsRef.current = geometry.starts
 
+  const effectiveWindowTop = Math.min(modelTopRef.current, Math.max(0, geometry.total - viewportHeight))
+  const visibleStart = Math.max(0, effectiveWindowTop - ANCHORED_OVERSCAN_PX)
+  const visibleEnd = modelTopRef.current + viewportHeight + ANCHORED_OVERSCAN_PX
+  const visibleItems = items.filter(item => {
+    const key = String(item.key)
+    const rowTop = geometry.starts.get(key) ?? 0
+    const rowBottom = rowTop + (heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT)
+    return rowBottom >= visibleStart && rowTop <= visibleEnd
+  })
+  const visibleItemKeySignature = visibleItems.map(item => String(item.key)).join('\u0001')
+
+  // Rows render in flow at true heights; the model sums live ONLY in these
+  // two spacers. A wrong estimate then shifts the rendered window uniformly
+  // instead of warping rows against each other, and measuring a visible row
+  // moves a spacer rather than repainting its neighbors. An empty window
+  // means modelTop ran past the end (see the transient noted in
+  // reconcileRowHeights), so the whole model stacks above.
+  const firstVisibleKey = visibleItems.length ? String(visibleItems[0].key) : null
+  const lastVisibleKey = visibleItems.length ? String(visibleItems[visibleItems.length - 1].key) : null
+  const topSpacerHeight = firstVisibleKey
+    ? (geometry.starts.get(firstVisibleKey) ?? 0)
+    : (modelTopRef.current >= geometry.total ? geometry.total : 0)
+  const lastVisibleBottom = lastVisibleKey
+    ? (geometry.starts.get(lastVisibleKey) ?? 0)
+      + (heightByKeyRef.current.get(lastVisibleKey) ?? ANCHORED_ESTIMATED_ROW_HEIGHT)
+    : topSpacerHeight
+  const bottomSpacerHeight = Math.max(0, geometry.total - lastVisibleBottom)
+  // A chat shorter than the panel sits at its bottom and grows upward, as a
+  // chat does, instead of filling from the top with new rows dropping down.
+  // Every row of a short chat is rendered and so measured, which makes
+  // geometry.total its true height. At the panel's height this is zero, so
+  // crossing into a scrolling chat moves nothing.
+  const leadSpace = Math.max(0, viewportHeight - geometry.total)
+
   // Content updates recreate itemKeys even when the tail row is unchanged.
   // Depending on that array re-runs the viewport effect, forcing layout and
   // another render in every chat panel. Only the last key is read here.
+  // Cache the last row's flow box across repeated tailTop() reads (commits,
+  // syncSensorExtent, reversalDetector, onScroll, persist) as long as nothing
+  // that can move flow inside `.fleet-chat-anchored-slice` has changed.
   const lastItemKey = itemKeys[itemKeys.length - 1]
+  const lastRowBoxCacheRef = useRef<{
+    row: HTMLDivElement
+    topSpacerHeight: number
+    visibleSig: string
+    viewportHeight: number
+    top: number
+    height: number
+  } | null>(null)
   const tailTop = useCallback((nextViewportHeight = viewportHeight) => {
     const lastRow = lastItemKey ? rowElsRef.current.get(lastItemKey) : null
-    // Rows lay out in flow inside the slice, so the last row's offsetTop IS
-    // its slice coordinate — honest by construction, no estimate in it. The
-    // slice is the offsetParent (position: absolute), so no chain to walk.
+    let renderedLastRowTop = Number.NaN
+    let renderedLastRowHeight = Number.NaN
+    if (lastRow) {
+      const cached = lastRowBoxCacheRef.current
+      if (
+        cached
+        && cached.row === lastRow
+        && cached.topSpacerHeight === topSpacerHeight
+        && cached.visibleSig === visibleItemKeySignature
+        && cached.viewportHeight === viewportHeight
+      ) {
+        renderedLastRowTop = cached.top
+        renderedLastRowHeight = cached.height
+      } else {
+        // Rows lay out in flow inside the slice, so the last row's offsetTop IS
+        // its slice coordinate — honest by construction, no estimate in it. The
+        // slice is the offsetParent (position: absolute), so no chain to walk.
+        renderedLastRowTop = lastRow.offsetTop
+        renderedLastRowHeight = lastRow.offsetHeight
+        if (Number.isFinite(renderedLastRowTop) && Number.isFinite(renderedLastRowHeight)) {
+          lastRowBoxCacheRef.current = {
+            row: lastRow,
+            topSpacerHeight,
+            visibleSig: visibleItemKeySignature,
+            viewportHeight,
+            top: renderedLastRowTop,
+            height: renderedLastRowHeight,
+          }
+        }
+      }
+    }
     return anchoredTailTop({
-      renderedLastRowTop: lastRow?.offsetTop ?? Number.NaN,
-      renderedLastRowHeight: lastRow?.offsetHeight ?? Number.NaN,
+      renderedLastRowTop,
+      renderedLastRowHeight,
       viewportHeight: nextViewportHeight,
       fallbackTotal: geometry.total,
     })
-  }, [geometry.total, lastItemKey, viewportHeight])
+  }, [geometry.total, lastItemKey, topSpacerHeight, viewportHeight, visibleItemKeySignature])
 
   const clampTop = useCallback((top: number) => Math.max(0, Math.min(top, tailTop())), [tailTop])
 
@@ -3558,21 +3790,20 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     slice.style.transform = `translateY(${sensorTopRef.current - modelTopRef.current + Math.max(0, viewportHeight - total)}px)`
   }, [itemKeys, viewportHeight])
 
-  // Every render can move the tail (rows measured, arrivals) or the model
-  // (pins, anchoring); the extent follows both. tailTop() reads the last row's
-  // offsets, which forces a layout of the whole page, so a render that changed
-  // none of what the extent is computed from skips it: every chat panel
-  // re-renders on unrelated fleet updates, and each one paid that layout.
   const sensorInputsRef = useRef<unknown[] | null>(null)
+  const inCommitPhaseRef = useRef(false)
+  const pendingRecenterRef = useRef<HTMLDivElement | null>(null)
+  const pendingSliceSyncRef = useRef(false)
+  const actedGrowthInCommitRef = useRef(false)
+
+  // First layout effect of every commit: marks the read phase so sensor/slice
+  // DOM writes wait until all read effects finish (no read-after-write thrash).
   useLayoutEffect(() => {
-    const inputs = [sensorRef.current, sensorTopRef.current, modelTopRef.current, viewportHeight, heightVersion, scrollVersion, itemKeySignature, geometry.total]
-    const previous = sensorInputsRef.current
-    if (previous && inputs.every((value, i) => Object.is(value, previous[i]))) return
-    sensorInputsRef.current = inputs
-    syncSensorExtent()
+    inCommitPhaseRef.current = true
+    actedGrowthInCommitRef.current = false
   })
 
-  const recenterSensor = useCallback((el: HTMLDivElement) => {
+  const writeRecenteredSensor = useCallback((el: HTMLDivElement) => {
     sensorTopRef.current = ANCHORED_SENSOR_MID
     syncSensorExtent()
     el.scrollTop = ANCHORED_SENSOR_MID
@@ -3583,6 +3814,14 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       slice.style.transform = `translateY(${ANCHORED_SENSOR_MID - modelTopRef.current + Math.max(0, viewportHeight - total)}px)`
     }
   }, [itemKeys, syncSensorExtent, viewportHeight])
+
+  const recenterSensor = useCallback((el: HTMLDivElement) => {
+    if (inCommitPhaseRef.current) {
+      pendingRecenterRef.current = el
+      return
+    }
+    writeRecenteredSensor(el)
+  }, [writeRecenteredSensor])
 
   const scrollToTail = useCallback(() => {
     setModelTop(tailTop(), { forceTail: true })
@@ -3695,6 +3934,39 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     scrollerObservationRef.current = null
   }, [])
 
+  const applyViewport = useCallback((nextHeight: number, paddingBottom: number) => {
+    const el = scrollerRef.current
+    if (!el) return
+    tailEpsRef.current = ANCHORED_BOTTOM_TOLERANCE_PX + paddingBottom
+    departEpsRef.current = ANCHORED_FOLLOW_OFF_TOLERANCE_PX + paddingBottom
+    const previousHeight = appliedViewportHeightRef.current
+    const viewportResized = Number.isFinite(previousHeight) && Math.abs(nextHeight - previousHeight) > 0.5
+    appliedViewportHeightRef.current = nextHeight
+    // A taller scroller has already clamped scrollTop: the layout that grew
+    // it ran before this callback. The clamp's scroll event comes later, and
+    // when it comes after this render has rewritten the sensor for the new
+    // height, onScroll can no longer tell it from a scroll up and arms a
+    // departure. Take the clamped position as the sensor's here, so that
+    // event carries no movement. Layout is clean inside the observer, so the
+    // read costs nothing.
+    if (viewportResized && nextHeight > previousHeight) {
+      const nativeTop = el.scrollTop
+      if (nativeTop < sensorTopRef.current - 0.5) sensorTopRef.current = nativeTop
+    }
+    setViewportHeight(nextHeight)
+    const nextTailTop = tailTop(nextHeight)
+    const previousTop = modelTopRef.current
+    if (tailModeRef.current && !pendingDepartureRef.current) {
+      modelTopRef.current = viewportResized ? nextTailTop : anchoredFollowPin(modelTopRef.current, nextTailTop, nextHeight)
+    } else if (viewportResized) {
+      modelTopRef.current = Math.max(0, Math.min(modelTopRef.current, nextTailTop))
+    }
+    if (viewportResized || Math.abs(modelTopRef.current - previousTop) > 0.5) {
+      setScrollVersion(version => version + 1)
+    }
+  }, [tailTop])
+  applyViewportRef.current = applyViewport
+
   useLayoutEffect(() => {
     const el = scrollerRef.current
     if (!el) {
@@ -3702,50 +3974,6 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       scrollerObservationRef.current = null
       return
     }
-    const apply = (nextHeight: number, paddingBottom: number) => {
-      tailEpsRef.current = ANCHORED_BOTTOM_TOLERANCE_PX + paddingBottom
-      departEpsRef.current = ANCHORED_FOLLOW_OFF_TOLERANCE_PX + paddingBottom
-      // Did the panel actually change height, or is this the same panel being
-      // re-measured? This apply() runs not only on viewport resizes but
-      // whenever tailTop()'s identity changes — i.e. after any row measuring —
-      // so it cannot tell the two apart from the fact that it ran. The height
-      // it was handed can, and the ref carries it across the effect's many
-      // re-runs.
-      const previousHeight = appliedViewportHeightRef.current
-      const viewportResized = Number.isFinite(previousHeight) && Math.abs(nextHeight - previousHeight) > 0.5
-      appliedViewportHeightRef.current = nextHeight
-      // A taller scroller has already clamped scrollTop: the layout that grew
-      // it ran before this callback. The clamp's scroll event comes later, and
-      // when it comes after this render has rewritten the sensor for the new
-      // height, onScroll can no longer tell it from a scroll up and arms a
-      // departure. Take the clamped position as the sensor's here, so that
-      // event carries no movement. Layout is clean inside the observer, so the
-      // read costs nothing.
-      if (viewportResized && nextHeight > previousHeight) {
-        const nativeTop = el.scrollTop
-        if (nativeTop < sensorTopRef.current - 0.5) sensorTopRef.current = nativeTop
-      }
-      setViewportHeight(nextHeight)
-      const nextTailTop = tailTop(nextHeight)
-      // A genuine resize is the reader's panel changing size, and following
-      // means "show me the tail", so it pins both ways — which is what the
-      // reconcile pin's comment already says this path does for it. Growing
-      // the panel lowers tailTop() by the growth, and a one-sided pin held
-      // that whole amount as blank at the bottom: measured at 179px of a 379px
-      // panel by growing and clearing the composer.
-      //
-      // A re-measure while following holds the bottom too (anchoredFollowPin).
-      const previousTop = modelTopRef.current
-      if (tailModeRef.current && !pendingDepartureRef.current) {
-        modelTopRef.current = viewportResized ? nextTailTop : anchoredFollowPin(modelTopRef.current, nextTailTop, nextHeight)
-      } else if (viewportResized) {
-        modelTopRef.current = Math.max(0, Math.min(modelTopRef.current, nextTailTop))
-      }
-      if (viewportResized || Math.abs(modelTopRef.current - previousTop) > 0.5) {
-        setScrollVersion(version => version + 1)
-      }
-    }
-    applyViewportRef.current = apply
     let observed = scrollerObservationRef.current
     if (observed?.el !== el) {
       observed?.observer.disconnect()
@@ -3756,6 +3984,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         observer: new ResizeObserver(entries => {
           const entry = entries[entries.length - 1]
           if (!entry) return
+          lastRowBoxCacheRef.current = null
           const next = anchoredGeometryFromEntry(el, entry, observation.paddingCache)
           observation.paddingCache = next.cache
           observation.height = next.viewportHeight
@@ -3768,9 +3997,9 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       }
       observation.observer.observe(el)
       scrollerObservationRef.current = observed = observation
+      applyViewportRef.current(observed.height, observed.paddingBottom)
     }
-    apply(observed.height, observed.paddingBottom)
-  }, [tailTop])
+  })
 
   useLayoutEffect(() => {
     const wasReset = previousResetKeyRef.current !== resetKey
@@ -3988,7 +4217,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   // measured, because any change to it fires `rowSizeObserverRef`. Measuring
   // every rendered row on every pass was 27–29% of the samples taken during
   // canvas pans in Skip's profile, re-reading heights it already had.
-  const reconcileRowHeights = useCallback(() => {
+  const reconcileRowHeights = useCallback((observedHeights?: ReadonlyMap<string, number>, deferDomWrites = false) => {
     const dirty = dirtyRowKeysRef.current
     const measureAll = measureAllRowsRef.current
     if (!measureAll && dirty.size === 0) return
@@ -4001,14 +4230,10 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
           return row ? [[key, row] as [string, HTMLDivElement]] : []
         })
     for (const [key, row] of rows) {
-      // getBoundingClientRect, as it was at ba3031d23 — the state Skip asked
-      // for back. measureRowHeight (getComputedStyle) was introduced with the
-      // padding deletion; together they made reaching the bottom depend on
-      // momentum. His words: "give me my fucking shimmer back."
-      // The zoom-unit defect that motivated the change needs a chat panel on
-      // the canvas layer, which he says he has never seen and is not supposed
-      // to see. Do not trade this for that again.
-      const nextHeight = row.getBoundingClientRect().height
+      // Prefer ResizeObserver's already-computed borderBoxSize when available
+      // (zero forced reflow); fall back to getBoundingClientRect() during
+      // commit measurement or in environments without borderBoxSize.
+      const nextHeight = observedHeights?.get(key) ?? row.getBoundingClientRect().height
       // Not measurable yet (detached, display:none): measured again next pass,
       // as it was when every pass measured every row.
       if (!Number.isFinite(nextHeight) || nextHeight <= 0) { retry.push(key); continue }
@@ -4067,6 +4292,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     // keeps the row's top so it grows down (rowActedRef).
     if (tailModeRef.current && !pendingDepartureRef.current) {
       if (actedGrowth) {
+        if (deferDomWrites) actedGrowthInCommitRef.current = true
         // Grown down from where it was: the view holds, and if the row now
         // runs past the panel the reader is no longer at the bottom.
         if (tailTop() - modelTopRef.current > departEpsRef.current) {
@@ -4122,44 +4348,80 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     // and refuses the one it did not foresee.
     else modelTopRef.current = Math.max(0, modelTopRef.current + topAdjustment)
     // The frame that grew the row is the frame that must show the correction.
-    // The render below writes the same transform, but React paints it a frame
-    // or two later, and in between the content sits off by the growth: a card
-    // loading at the bottom dropped the newest message 247px below the panel
-    // for a frame, measured on the real surface. So place the slice now.
-    const slice = sliceRef.current
-    if (slice) {
-      let total = 0
-      for (const key of itemKeys) total += heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
-      slice.style.transform = `translateY(${sensorTopRef.current - modelTopRef.current + Math.max(0, viewportHeight - total)}px)`
+    // Inside a commit, defer the slice transform write to the commit's single
+    // write phase so subsequent read effects (reversalDetector, paintProbe)
+    // never read after a write. Outside a commit (ResizeObserver), place now.
+    if (deferDomWrites) {
+      pendingSliceSyncRef.current = true
+    } else {
+      const slice = sliceRef.current
+      if (slice) {
+        let total = 0
+        for (const key of itemKeys) total += heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
+        slice.style.transform = `translateY(${sensorTopRef.current - modelTopRef.current + Math.max(0, viewportHeight - total)}px)`
+      }
+      syncSensorExtent()
     }
     setHeightVersion(version => version + 1)
     // clampTop is deliberately no longer a dependency: this path no longer
     // clamps. It is still the right thing on scroll and on viewport resize.
-  }, [tailTop, viewportHeight, setTailMode, scrollSnapshot, itemKeys])
+  }, [tailTop, viewportHeight, setTailMode, scrollSnapshot, itemKeys, syncSensorExtent])
+
+  // A render changes a row's height only through a row that is new (marked in
+  // its ref callback), an item that changed, or a new viewport height. Items
+  // arrive as fresh objects on every rebuild of the list, so a changed item is
+  // one whose fields differ, not one whose identity does.
+  useLayoutEffect(() => {
+    if (lastViewportHeightRef.current !== viewportHeight) {
+      lastViewportHeightRef.current = viewportHeight
+      measureAllRowsRef.current = true
+    }
+    const previous = lastRowItemsRef.current
+    const next = new Map<string, AnchoredChatItem>()
+    for (const key of rowElsRef.current.keys()) {
+      const item = itemByKey.get(key)
+      if (!item) continue
+      const before = previous.get(key)
+      if (before && !sameAnchoredChatItem(before, item)) {
+        dirtyRowKeysRef.current.add(key)
+        lastRowBoxCacheRef.current = null
+      }
+      next.set(key, item)
+    }
+    lastRowItemsRef.current = next
+    reconcileRowHeights(undefined, true)
+  }, [items, itemByKey, visibleItemKeySignature, viewportHeight, reconcileRowHeights])
+
+  // Follow-pin reconciliation after a spacer/geometry update changed tailTop()
+  // without a viewport resize (uses cached tailTop(), zero extra layout reads).
+  useLayoutEffect(() => {
+    if (!tailModeRef.current || pendingDepartureRef.current || actedGrowthInCommitRef.current) return
+    const previousTop = modelTopRef.current
+    const nextTop = anchoredFollowPin(previousTop, tailTop(), viewportHeight)
+    if (Math.abs(nextTop - previousTop) > 0.5) {
+      modelTopRef.current = nextTop
+      pendingSliceSyncRef.current = true
+      setScrollVersion(version => version + 1)
+    }
+  }, [tailTop, viewportHeight])
+
+  // Reversal-detector sampling. heightVersion and scrollVersion move on every
+  // setModelTop, viewport apply, and reconcile, so this sees the settled
+  // modelTop after every move whatever path made it — including the direct ref
+  // writes that bypass setModelTop. Declared after the commit and reconcile
+  // effects so one flush samples once, post-pin. Record-only.
+  useLayoutEffect(() => {
+    const evt = reversalDetector.noteSample({
+      top: modelTopRef.current,
+      tail: tailTop(),
+      following: tailModeRef.current,
+    })
+    if (evt) emitChatScrollDetector('arrival-reversal', evt)
+  }, [heightVersion, scrollVersion, emitChatScrollDetector, reversalDetector, tailTop])
 
   // What the panel is actually SHOWING, measured off the DOM and handed to the
-  // freeze probe's seam 8.
-  //
-  // Everything else that watches for a blank panel reads the model, and the
-  // model is what was wrong: on 2026-10-03 every row was present and painted
-  // above the top of the panel, so the item-count check reported healthy while
-  // the panel was white. Measuring the DOM is the whole point — a check that
-  // agrees with the model by construction cannot catch a bug in the thing that
-  // positions the model.
-  //
-  // Measured here, synchronously, in the same commit that reconcileRowHeights
-  // reads changed rows' rects in. Two earlier versions deferred
-  // the read to a timer and an animation frame, and BOTH failed silently on the
-  // real surface: measured on the deployed bundle, the timer was scheduled once
-  // and cleared before it ever fired, so the detector took no measurement at
-  // all. A detector that can be cancelled is the defect it was written to end.
-  // There is nothing left to cancel here, and the committed layout this reads is
-  // the one about to be painted.
-  //
-  // Throttled on elapsed time rather than on renders, so a burst of arrivals
-  // costs one extra rect; an empty panel is skipped, because nothing to show is
-  // notePanelTail's failure and this one is about something to show that is not
-  // on screen.
+  // freeze probe's seam 8. Runs before the commit write phase so layout is
+  // still clean when the 5s throttle window fires.
   const paintProbeAtRef = useRef(0)
   useLayoutEffect(() => {
     if (typeof document !== 'undefined' && document.hidden) return
@@ -4170,9 +4432,6 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     paintProbeAtRef.current = now
     const scroller = el.getBoundingClientRect()
     if (!(scroller.height > 0)) return
-    // The bottom-most row the slice actually rendered: walk the model's keys
-    // from the end to the first one present. Rows lay out in flow inside the
-    // slice, so that row's bottom IS the painted bottom of the content.
     let lastRow: HTMLDivElement | null = null
     for (let i = itemKeys.length - 1; i >= 0 && !lastRow; i--) lastRow = rowElsRef.current.get(itemKeys[i]) ?? null
     const contentBottom = lastRow ? lastRow.getBoundingClientRect().bottom : scroller.top
@@ -4193,54 +4452,29 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     })
   }, [itemKeySignature, heightVersion, viewportHeight, resetKey, persistKey])
 
-  const effectiveWindowTop = Math.min(modelTopRef.current, Math.max(0, geometry.total - viewportHeight))
-  const visibleStart = Math.max(0, effectiveWindowTop - ANCHORED_OVERSCAN_PX)
-  const visibleEnd = modelTopRef.current + viewportHeight + ANCHORED_OVERSCAN_PX
-  const visibleItems = items.filter(item => {
-    const key = String(item.key)
-    const rowTop = geometry.starts.get(key) ?? 0
-    const rowBottom = rowTop + (heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT)
-    return rowBottom >= visibleStart && rowTop <= visibleEnd
+  // Single consolidated WRITE phase at the end of every commit: writes
+  // sensor.style.height, el.scrollTop (if recentering), and slice.style.transform
+  // only after all commit reads have finished.
+  useLayoutEffect(() => {
+    inCommitPhaseRef.current = false
+    actedGrowthInCommitRef.current = false
+    const recenterEl = pendingRecenterRef.current
+    pendingRecenterRef.current = null
+    const sliceDirty = pendingSliceSyncRef.current
+    pendingSliceSyncRef.current = false
+    if (recenterEl) {
+      writeRecenteredSensor(recenterEl)
+      sensorInputsRef.current = [sensorRef.current, sensorTopRef.current, modelTopRef.current, viewportHeight, heightVersion, scrollVersion, itemKeySignature, geometry.total]
+      return
+    }
+    const inputs = [sensorRef.current, sensorTopRef.current, modelTopRef.current, viewportHeight, heightVersion, scrollVersion, itemKeySignature, geometry.total]
+    const previous = sensorInputsRef.current
+    if (!previous || inputs.some((value, i) => !Object.is(value, previous[i]))) {
+      sensorInputsRef.current = inputs
+      syncSensorExtent()
+    }
+    if (sliceDirty) syncSlice()
   })
-  const visibleItemKeySignature = visibleItems.map(item => String(item.key)).join('\u0001')
-
-  // A render changes a row's height only through a row that is new (marked in
-  // its ref callback), an item that changed, or a new viewport height. Items
-  // arrive as fresh objects on every rebuild of the list, so a changed item is
-  // one whose fields differ, not one whose identity does.
-  useLayoutEffect(() => {
-    if (lastViewportHeightRef.current !== viewportHeight) {
-      lastViewportHeightRef.current = viewportHeight
-      measureAllRowsRef.current = true
-    }
-    const previous = lastRowItemsRef.current
-    const next = new Map<string, AnchoredChatItem>()
-    for (const key of rowElsRef.current.keys()) {
-      const item = itemByKey.get(key)
-      if (!item) continue
-      const before = previous.get(key)
-      if (before && !sameAnchoredChatItem(before, item)) dirtyRowKeysRef.current.add(key)
-      next.set(key, item)
-    }
-    lastRowItemsRef.current = next
-    reconcileRowHeights()
-  }, [items, itemByKey, visibleItemKeySignature, viewportHeight, reconcileRowHeights])
-
-  // Reversal-detector sampling. heightVersion and scrollVersion move on every
-  // setModelTop, viewport apply, and reconcile, so this sees the settled
-  // modelTop after every move whatever path made it — including the direct ref
-  // writes that bypass setModelTop. Declared after the commit and reconcile
-  // effects so one flush samples once, post-pin. Record-only.
-  useLayoutEffect(() => {
-    const evt = reversalDetector.noteSample({
-      top: modelTopRef.current,
-      tail: tailTop(),
-      following: tailModeRef.current,
-    })
-    if (evt) emitChatScrollDetector('arrival-reversal', evt)
-    // tailTop's identity churns on every re-measure; extra runs re-sample an
-    // unmoved top and no-op inside noteSample, so this adds no real churn.
-  }, [heightVersion, scrollVersion, emitChatScrollDetector, reversalDetector, tailTop])
 
   // One observer over the ROWS, not over the list.
   //
@@ -4264,11 +4498,22 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   const rowSizeObserverRef = useRef<ResizeObserver | null>(null)
   if (!rowSizeObserverRef.current && typeof ResizeObserver !== 'undefined') {
     rowSizeObserverRef.current = new ResizeObserver((entries) => {
+      const observedHeights = new Map<string, number>()
       for (const entry of entries) {
         const key = (entry.target as HTMLElement).getAttribute('data-chat-item-key')
-        if (key !== null && rowElsRef.current.get(key) === entry.target) dirtyRowKeysRef.current.add(key)
+        if (key === null || rowElsRef.current.get(key) !== entry.target) continue
+        const blockSize = entry.borderBoxSize?.[0]?.blockSize
+        if (typeof blockSize === 'number' && Number.isFinite(blockSize) && blockSize > 0) {
+          const prev = heightByKeyRef.current.get(key)
+          // Skip no-op initial observations when the commit already measured this height.
+          if (prev !== undefined && Math.abs(blockSize - prev) <= 0.5) continue
+          observedHeights.set(key, blockSize)
+        }
+        dirtyRowKeysRef.current.add(key)
       }
-      reconcileRowHeightsRef.current()
+      if (dirtyRowKeysRef.current.size === 0) return
+      lastRowBoxCacheRef.current = null
+      reconcileRowHeightsRef.current(observedHeights, false)
     })
   }
 
@@ -4284,12 +4529,18 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     const key = el.getAttribute('data-chat-item-key') ?? ''
     const previous = rowElsRef.current.get(key)
     if (previous && previous !== el) rowSizeObserverRef.current?.unobserve(previous)
-    if (previous !== el) dirtyRowKeysRef.current.add(key)
+    if (previous !== el) {
+      dirtyRowKeysRef.current.add(key)
+      lastRowBoxCacheRef.current = null
+    }
     rowElsRef.current.set(key, el)
     // Watched individually, so a growth reports which row grew.
-    rowSizeObserverRef.current?.observe(el)
+    rowSizeObserverRef.current?.observe(el, { box: 'border-box' })
     return () => {
-      if (rowElsRef.current.get(key) === el) rowElsRef.current.delete(key)
+      if (rowElsRef.current.get(key) === el) {
+        rowElsRef.current.delete(key)
+        lastRowBoxCacheRef.current = null
+      }
       rowSizeObserverRef.current?.unobserve(el)
     }
   }, [])
@@ -4320,9 +4571,16 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       // before ResizeObserver runs. That negative delta is layout clamping, not
       // an upward user gesture: absorb it into the slice transform without
       // arming departure or moving the model.
-      const nativeMax = Math.max(0, el.scrollHeight - el.clientHeight)
-      if (delta < -0.5 && el.scrollHeight > 0) {
-        if (nativeMax < prevSensorTop - 0.5 && Math.abs(rawSensorTop - nativeMax) <= 1.5) {
+      const gestureDown = delta > 0.5
+      const gestureUp = delta < -0.5
+      let upScrollHeight = 0
+      let upClientHeight = 0
+      let nativeMax = 0
+      if (gestureUp) {
+        upScrollHeight = el.scrollHeight
+        upClientHeight = el.clientHeight
+        nativeMax = Math.max(0, upScrollHeight - upClientHeight)
+        if (upScrollHeight > 0 && nativeMax < prevSensorTop - 0.5 && Math.abs(rawSensorTop - nativeMax) <= 1.5) {
           sensorMaxRef.current = nativeMax
           syncSlice()
           if (nextSensorTop < ANCHORED_SENSOR_EDGE || nextSensorTop > ANCHORED_SENSOR_HEIGHT - ANCHORED_SENSOR_EDGE) recenterSensor(el)
@@ -4334,18 +4592,16 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       // Native scroll movement is his hand (wheel, trackpad, touch, and the
       // momentum glides that continue them) — the one caller besides the
       // explicit jump that may change follow intent.
-      const gestureDown = delta > 0.5
-      const gestureUp = delta < -0.5
       if (gestureUp) {
         lastUpScrollRef.current = {
           at: Date.now(),
           scrollTop: rawSensorTop,
-          scrollHeight: el.scrollHeight,
-          clientHeight: el.clientHeight,
+          scrollHeight: upScrollHeight,
+          clientHeight: upClientHeight,
           prevSensorTop,
           nativeMax,
           // The first clamp-guard condition this scroll failed.
-          clampGuard: el.scrollHeight <= 0 ? 'no-scroll-height'
+          clampGuard: upScrollHeight <= 0 ? 'no-scroll-height'
             : nativeMax >= prevSensorTop - 0.5 ? 'max-not-below-sensor'
               : 'raw-off-max',
         }
@@ -4384,29 +4640,6 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     }
     if (nextSensorTop < ANCHORED_SENSOR_EDGE || nextSensorTop > ANCHORED_SENSOR_HEIGHT - ANCHORED_SENSOR_EDGE) recenterSensor(el)
   }, [clampTop, recenterSensor, setModelTop, syncSensorExtent, syncSlice])
-
-  // Rows render in flow at true heights; the model sums live ONLY in these
-  // two spacers. A wrong estimate then shifts the rendered window uniformly
-  // instead of warping rows against each other, and measuring a visible row
-  // moves a spacer rather than repainting its neighbors. An empty window
-  // means modelTop ran past the end (see the transient noted in
-  // reconcileRowHeights), so the whole model stacks above.
-  const firstVisibleKey = visibleItems.length ? String(visibleItems[0].key) : null
-  const lastVisibleKey = visibleItems.length ? String(visibleItems[visibleItems.length - 1].key) : null
-  const topSpacerHeight = firstVisibleKey
-    ? (geometry.starts.get(firstVisibleKey) ?? 0)
-    : (modelTopRef.current >= geometry.total ? geometry.total : 0)
-  const lastVisibleBottom = lastVisibleKey
-    ? (geometry.starts.get(lastVisibleKey) ?? 0)
-      + (heightByKeyRef.current.get(lastVisibleKey) ?? ANCHORED_ESTIMATED_ROW_HEIGHT)
-    : topSpacerHeight
-  const bottomSpacerHeight = Math.max(0, geometry.total - lastVisibleBottom)
-  // A chat shorter than the panel sits at its bottom and grows upward, as a
-  // chat does, instead of filling from the top with new rows dropping down.
-  // Every row of a short chat is rendered and so measured, which makes
-  // geometry.total its true height. At the panel's height this is zero, so
-  // crossing into a scrolling chat moves nothing.
-  const leadSpace = Math.max(0, viewportHeight - geometry.total)
 
   function noteRowAction(target: EventTarget | null) {
     const element = target as Element | null
@@ -4564,6 +4797,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
             btn.classList.add('thread-fold-open')
           }
           moreRows.closest('.thread-shell')?.classList.add('thread-middle-open')
+          syncFloatingCollapseFor(moreRows.closest('.thread-shell'))
         }
       })
     }
@@ -4654,7 +4888,9 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     more.style.display = open ? '' : 'none'
     button.textContent = open ? '' : button.dataset.collapsedLabel
     button.classList.toggle('thread-fold-open', open)
-    button.closest('.thread-shell')?.classList.toggle('thread-middle-open', open)
+    const threadShell = button.closest('.thread-shell')
+    threadShell?.classList.toggle('thread-middle-open', open)
+    syncFloatingCollapseFor(threadShell)
     const index = Array.from(event.currentTarget.querySelectorAll('.pretty-expand-btn')).indexOf(button)
     const key = prettyFoldKey(itemKey, button, Math.max(0, index))
     if (open) expandedRowsRef.current.add(key)
