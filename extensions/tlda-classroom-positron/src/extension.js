@@ -12,6 +12,7 @@ const { ClassroomUploadError, classroomSubmissionMetadata, submitSubmissionArchi
 const { classroomTokenFromUri } = require('./classroom-token')
 const { renderSubmission, collectFolder } = require('./render-submission')
 const { returnToClassroom } = require('./return-to-classroom')
+const { syncDraft } = require('./sync-draft')
 
 // Positron has no zip command of its own — the only one in the whole app is a
 // Copilot chat-log export. So "zip the folder" is Finder or Explorer, which is
@@ -25,7 +26,7 @@ const { returnToClassroom } = require('./return-to-classroom')
 // Saving first is not a convenience. Both commands read the document back off
 // disk, so an unsaved edit is silently absent from what the student hands in —
 // they see their answer on screen and submit the version without it.
-async function activeQmd() {
+async function activeQmd(saveFailure = 'Your .qmd could not be saved, so nothing was handed in.') {
   const editor = vscode.window.activeTextEditor
   const activeTabUri = vscode.window.tabGroups?.activeTabGroup?.activeTab?.input?.uri
   const document = editor?.document
@@ -38,7 +39,7 @@ async function activeQmd() {
     return null
   }
   if (document.isDirty && !(await document.save())) {
-    vscode.window.showErrorMessage('Your .qmd could not be saved, so nothing was handed in.')
+    vscode.window.showErrorMessage(saveFailure)
     return null
   }
   return file
@@ -180,6 +181,39 @@ async function submitHomework(context) {
   }
 }
 
+let syncing = false
+async function syncHomework(context) {
+  if (syncing) return
+  syncing = true
+  try {
+    const file = await activeQmd('Your .qmd could not be saved. The Classroom draft was not synced.')
+    if (!file) return
+    const metadata = classroomSubmissionMetadata(fs.readFileSync(file, 'utf8'))
+    if (!metadata) throw new Error('This homework does not name its Classroom server and assignment.')
+    const classroomToken = await context.secrets.get(classroomTokenSecretKey(metadata.server))
+    if (!classroomToken) throw new Error('Connect Positron using your Classroom registration link, then sync again.')
+    const result = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: 'Syncing Classroom draft…' },
+      () => syncDraft({ file, metadata, classroomToken }),
+    )
+    if (result.conflict) {
+      void vscode.window.showWarningMessage(
+        'Positron and Classroom changed the same part of this draft. Resolve it in Source Control.',
+        'Open Source Control',
+      ).then(selected => selected && vscode.commands.executeCommand('workbench.view.scm'))
+      return
+    }
+    void vscode.window.showInformationMessage(
+      `Classroom draft synced at ${result.revision.slice(0, 8)}.`,
+      'Open Source Control',
+    ).then(selected => selected && vscode.commands.executeCommand('workbench.view.scm'))
+  } catch (error) {
+    vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error))
+  } finally {
+    syncing = false
+  }
+}
+
 function activate(context) {
   try {
     visualModeCss.install(vscode.extensions.getExtension('quarto.quarto')?.extensionPath)
@@ -202,6 +236,7 @@ function activate(context) {
     vscode.commands.registerCommand('tldaClassroom.attachPdf', attachPdf),
     vscode.commands.registerCommand('tldaClassroom.zipForSubmission', zipForSubmission),
     vscode.commands.registerCommand('tldaClassroom.submit', () => submitHomework(context)),
+    vscode.commands.registerCommand('tldaClassroom.syncDraft', () => syncHomework(context)),
     vscode.commands.registerCommand('tldaClassroom.returnToClassroom', async () => {
       try {
         const file = await activeQmd()

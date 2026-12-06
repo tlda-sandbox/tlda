@@ -22,6 +22,11 @@
   "contributes": {
     "commands": [
       {
+        "command": "tldaClassroom.syncDraft",
+        "title": "Sync Draft",
+        "category": "Homework"
+      },
+      {
         "command": "tldaClassroom.returnToClassroom",
         "title": "Return to Classroom",
         "category": "Homework"

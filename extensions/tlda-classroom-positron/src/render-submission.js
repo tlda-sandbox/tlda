@@ -29,7 +29,7 @@ function collectFolder(root) {
   const walk = (dir, prefix) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const name = entry.name
-      if (name === '.DS_Store' || name === '__MACOSX' || name === 'Thumbs.db') continue
+      if (name === '.git' || name === '.DS_Store' || name === '__MACOSX' || name === 'Thumbs.db') continue
       if (/-submission\.zip$/i.test(name)) continue
       const full = path.join(dir, name)
       const rel = prefix ? `${prefix}/${name}` : name
