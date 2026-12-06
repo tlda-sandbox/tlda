@@ -2077,7 +2077,7 @@ function broadcastEvent(type, data, options = {}) {
     data = { ...data, metadata_patch }
   }
   broadcastFleet({ event: type, data })
-  if (type === 'read-receipt' && Array.isArray(data?.event_ids)) {
+  if (type === 'read-receipt' && !data?.all && Array.isArray(data?.event_ids)) {
     void (async () => {
       for (const eventId of data.event_ids) {
         const event = await fleetStore.getEventById?.(Number(eventId))
@@ -11955,15 +11955,31 @@ async function dispatchFleetWsMessage(ws, msg) {
   // Deliberately not `my-task`: that one also pulls a page of deliveries and
   // the agent's task rows, and its HTTP twin stamps a heartbeat on the agent it
   // is asked about — neither is something a badge refresh should do, and the
-  // badge refreshes on every arrival and every read. This is the same canonical
-  // number `my-task` reports as `counts.messages`, read from the same place:
-  // unread rows in `recipients`. There is no PWA-specific count.
+  // badge refreshes on every arrival and every read.
+  //
+  // Scoped to the last 14 days by default so historical unread mail in old
+  // threads (which stays intact and unread on disk) does not accumulate into
+  // an unbounded badge count. Callers may pass an explicit `since` ISO string,
+  // `window_days`, or `all: true` / `window_days: null` for an unbounded count.
   //
   // Nothing here marks anything read.
   if (type === 'unread-count') {
     const agentId = msg.agent
     if (!agentId) { error('missing agent'); return }
-    reply({ agent: agentId, count: await fleetStore.getInboxDeliveryCount?.(agentId) ?? 0 })
+    const UNREAD_BADGE_WINDOW_DAYS = 14
+    let since = null
+    let windowDays = null
+    if (typeof msg.since === 'string' && msg.since.trim()) {
+      since = msg.since.trim()
+    } else if (msg.all === true || msg.window_days === null || msg.window_days === 0) {
+      since = null
+    } else {
+      const requested = Number(msg.window_days)
+      windowDays = Number.isFinite(requested) && requested > 0 ? requested : UNREAD_BADGE_WINDOW_DAYS
+      since = new Date(Date.now() - windowDays * 86_400_000).toISOString()
+    }
+    const count = await fleetStore.getInboxDeliveryCount?.(agentId, since ? { since } : undefined) ?? 0
+    reply({ agent: agentId, count, window_days: windowDays, since })
     return
   }
 
@@ -12557,6 +12573,20 @@ async function dispatchFleetWsMessage(ws, msg) {
     const changed = await fleetStore.markEventRead?.(parseInt(event_id, 10), agentId)
     if (changed) broadcastEvent('read-receipt', { event_ids: [parseInt(event_id, 10)], agent: agentId })
     reply({ ok: true, changed: !!changed })
+    return
+  }
+
+  // ---- mark-all-read ----
+  if (type === 'mark-all-read') {
+    const { agent: rawAgent } = msg
+    if (!rawAgent) { error('agent required'); return }
+    const agent = await fleetStore.findAgent(rawAgent)
+    const agentId = agent?.id || rawAgent
+    const readIds = await fleetStore.markRead?.(agentId) || []
+    if (readIds.length > 0) {
+      broadcastEvent('read-receipt', { agent: agentId, all: true, count: readIds.length })
+    }
+    reply({ ok: true, count: readIds.length })
     return
   }
 

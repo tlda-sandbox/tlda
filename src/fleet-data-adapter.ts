@@ -40,6 +40,7 @@ import {
   fleetEphemeral as _fleetEphemeral,
   fleetDurable as _fleetDurable,
   dismissItem as _dismissItem,
+  applyMarkAllReadLocally as _applyMarkAllReadLocally,
   // @ts-ignore — vanilla JS module
 } from './fleet/fleet-data.mjs'
 import {
@@ -1321,8 +1322,19 @@ export const fleetEphemeral = _fleetEphemeral
 export const fleetDurable = _fleetDurable
 export { receiveFilterEvents, resolveFilter }
 
+export const UNREAD_BADGE_WINDOW_DAYS = 14
 const BADGE_FILTER_WINDOW = 1
 let badgeInstalled = false
+
+export async function markAllUnreadRead(agentId: string): Promise<{ ok: boolean; count: number }> {
+  if (!agentId) throw new Error('missing agent')
+  const res = await _fleetDurable('mark-all-read', { agent: agentId })
+  if (!res || res.ok !== true) {
+    throw new Error(res?.error || 'mark-all-read failed')
+  }
+  _applyMarkAllReadLocally(agentId)
+  return { ok: true, count: Number(res.count) || 0 }
+}
 
 export function installUnreadAppBadge(): void {
   if (typeof window === 'undefined' || badgeInstalled) return
@@ -1336,7 +1348,7 @@ export function installUnreadAppBadge(): void {
     const agent = getHumanId()
     if (!agent) return
     try {
-      const data = await _fleetEphemeral('unread-count', { agent })
+      const data = await _fleetEphemeral('unread-count', { agent, window_days: UNREAD_BADGE_WINDOW_DAYS })
       await applyAppBadge(Number(data?.count) || 0)
     } catch {
       // A disconnected socket leaves the last known badge in place. Reconnect
@@ -1366,6 +1378,10 @@ export function installUnreadAppBadge(): void {
   void ensureInit().then(() => {
     subscribe('identity', null, () => { aimSubscription(); schedule() })
     subscribe('connection', null, (ev: any) => { if (ev?.connected) schedule() })
+    subscribe('read-receipt', null, (ev: any) => {
+      const humanId = getHumanId()
+      if (!ev?.agent || !humanId || ev.agent === humanId) schedule()
+    })
     aimSubscription()
     schedule()
   })

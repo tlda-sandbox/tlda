@@ -52,21 +52,171 @@
   top: 0;
   left: 0;
   z-index: 12;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   width: max-content;
-  gap: 0;
-  padding: 2px 4px;
+  max-width: calc(100% - 8px);
   max-height: 100%;
-  overflow: hidden;
+  gap: 0;
+  padding: 2px 6px 4px 5px;
+  overflow: visible;
   pointer-events: none;
-  background: color-mix(in srgb, var(--surface) 68%, transparent);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: transparent;
+}
+
+/* Folded & Compact: feathered soft-edge backdrop on a pseudo-element extending
+   slightly past the right/bottom of the names, masked smoothly to transparent
+   so underlying chat text blurs without painting a hard slab rectangle. */
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="folded"]::before,
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="compact"]::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: -18px;
+  bottom: -16px;
+  z-index: -1;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--bg, var(--surface)) 30%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  mask-image:
+    linear-gradient(to right, #000 0%, #000 calc(100% - 18px), transparent 100%),
+    linear-gradient(to bottom, #000 0%, #000 calc(100% - 16px), transparent 100%);
+  -webkit-mask-image:
+    linear-gradient(to right, #000 0%, #000 calc(100% - 18px), transparent 100%),
+    linear-gradient(to bottom, #000 0%, #000 calc(100% - 16px), transparent 100%);
+  mask-composite: intersect;
+  -webkit-mask-composite: source-in;
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="folded"] {
+  padding: 2px 4px;
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] {
+  padding: 6px 10px 8px 8px;
+  gap: 4px;
+  overflow-y: auto;
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--bg, var(--surface)) 78%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-right: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-bottom-right-radius: 10px;
+}
+
+.fleet-chat-shape .fleet-unread-rail-chip {
+  pointer-events: all;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 5px;
+  margin: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fleet-font-secondary);
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  opacity: var(--ui-tone-active, 0.85);
+  text-shadow:
+    0 0 6px var(--bg, var(--surface)),
+    0 0 2px var(--bg, var(--surface));
+  transition: opacity 0.12s, background 0.12s;
+}
+
+.fleet-chat-shape .fleet-unread-rail-chip:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.fleet-chat-shape .fleet-unread-rail-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--accent, #5b8af5);
+}
+
+.fleet-chat-shape .fleet-unread-rail-header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 0 2px 0;
+  pointer-events: none;
+}
+
+.fleet-chat-shape .fleet-unread-rail-btn {
+  pointer-events: all;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 3px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fleet-font-micro);
+  line-height: 1;
+  cursor: pointer;
+  opacity: var(--ui-tone-rest, 0.55);
+  text-shadow:
+    0 0 6px var(--bg, var(--surface)),
+    0 0 2px var(--bg, var(--surface));
+  transition: opacity 0.12s, background 0.12s;
+}
+
+.fleet-chat-shape .fleet-unread-rail-btn:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-btn {
+  min-width: 28px;
+  height: 24px;
+  font-size: var(--fleet-font-secondary);
+  opacity: var(--ui-tone-active, 0.8);
+}
+
+.fleet-chat-shape .fleet-unread-rail-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  pointer-events: none;
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-rows {
+  gap: 4px;
+  pointer-events: auto;
 }
 
 .fleet-chat-shape .fleet-unread-agent-rail .fleet-agents-col-name {
   pointer-events: all;
+  text-shadow:
+    0 0 6px var(--bg, var(--surface)),
+    0 0 2px var(--bg, var(--surface));
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-agents-col-name {
+  min-height: 38px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: calc(var(--fleet-font-body, var(--fleet-base-font, 11px)) * 1.15);
+  text-shadow: none;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-agents-col-name:hover {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
 }
 
 

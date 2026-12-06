@@ -126,7 +126,7 @@ import {
   sendZoneNames,
   type FleetFilterDropRole,
 } from './fleet-filter-drop-preview'
-import { agentDisplayLabel, agentExactName, consumePendingVoiceClaim, createFleetShape, isFleetShapeForOwnerKey, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
+import { agentDisplayLabel, agentExactName, consumePendingVoiceClaim, createFleetShape, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
 import { usePillDrag, type FleetPillDropData } from './FleetAgentsShape'
 import { useHeldOrder } from './held-order'
 
@@ -197,7 +197,17 @@ import {
   fleetAgentLabelColor,
   sortFleetAgentDirectoryRowsByRecency,
 } from './FleetAgentDirectoryRow'
-import { getUnreadAgentRailRows, isOnlyOwnedChat } from './fleet-unread-agent-rail'
+import {
+  enlargeUnreadRail,
+  expandUnreadRailToCompact,
+  finishUnreadRailDrag,
+  foldUnreadRail,
+  getUnreadAgentRailRows,
+  INITIAL_UNREAD_RAIL_STATE,
+  resetUnreadRailIfEmpty,
+  type UnreadRailState,
+} from './fleet-unread-agent-rail'
+import { isUnreadForMe } from '../fleet/inbox-threads'
 import { FleetSearchResultsView } from './FleetSearchResultsView'
 import './fleet-chat.css'
 import { installPenCorrectionConsumer } from '../tools/PenTool/penCorrectionConsumer'
@@ -5229,16 +5239,7 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
   const pendingFilterVoiceClaimRef = useRef(false)
   const [filterOpen, setFilterOpen] = useState(false)
   const [filterOpenByPill, setFilterOpenByPill] = useState(false)
-  const { startDrag: startUnreadRailDrag } = usePillDrag()
-  const showUnreadAgentRail = useValue('show-unread-agent-rail', () => {
-    const userId = getHumanId()
-    const deviceId = getDeviceId()
-    if (!userId || !deviceId) return false
-    const ownedFleetShapes = editor.getCurrentPageShapes().filter((candidate: any) =>
-      isFleetShapeForOwnerKey(candidate, userId, deviceId),
-    )
-    return isOnlyOwnedChat(ownedFleetShapes, shape.id)
-  }, [editor, shape.id])
+  const { startDrag: startUnreadRailDrag, grabbing: unreadRailGrabbing } = usePillDrag()
 
   // Keep a ref to the current filter so the rename effect can read it without a stale closure
   const filterRef = useRef(filter)
@@ -5712,17 +5713,16 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
     })
   }, [chatLogEl, editor])
 
-  // Unread-per-sender for the rail, read from the rail's own to-me buffer. Same
-  // count the browser-wide store used to answer: chat messages addressed to me
-  // that I have not read, grouped by who sent them.
+  // Unread-per-sender for the rail, read from the shared to-me buffer so both
+  // single-chat and multi-chat layouts stay current with one server subscription.
   const railMe = railIdentity.name || railIdentity.id || ''
-  const railEvents = useFleetEvents(unreadRailFilter(railMe), undefined, unreadRailBufferKey(shape.id))
+  const railEvents = useFleetEvents(unreadRailFilter(railMe), undefined, unreadRailBufferKey(railMe))
   const unreadRailCounts = useMemo(() => {
     const humanId = getHumanId()
     const counts: Record<string, number> = {}
     if (!humanId) return counts
     for (const event of railEvents) {
-      if (event.type !== 'chat' || event.read === true || !event.from) continue
+      if (event.type !== 'chat' || !isUnreadForMe(event, humanId) || !event.from) continue
       counts[event.from] = (counts[event.from] || 0) + 1
     }
     return counts
@@ -5733,7 +5733,8 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
     const ids = new Set<string>()
     if (!humanId) return ids
     for (const message of chatMessages) {
-      if (message.type === 'chat' && message.read !== true && message.to === humanId && message.from) {
+      const toMe = message.to === humanId || (Array.isArray(message.recipients) && message.recipients.includes(humanId))
+      if (message.type === 'chat' && isUnreadForMe(message, humanId) && toMe && message.from) {
         ids.add(message.from)
       }
     }
@@ -9936,17 +9937,12 @@ function FleetChatInner({ shape, maximize }: FleetChatMountedProps) {
           )}
 
           <>
-              {showUnreadAgentRail && (
-                <FleetUnreadAgentRail
-                  unreadCounts={unreadRailCounts}
-                  displayedUnreadSenderIds={displayedUnreadSenderIds}
-                  startDrag={startUnreadRailDrag}
-                  onSelectAgent={(exactName) => {
-                    updateFleetChatShapeProps(editor, shape.id, { filter: fleetFilterForPillDrop('agent', exactName) })
-                    chatInsertBus.dispatchEvent(new CustomEvent('focus-input', { detail: { chatId: shape.id } }))
-                  }}
-                />
-              )}
+              <FleetUnreadAgentRail
+                unreadCounts={unreadRailCounts}
+                displayedUnreadSenderIds={displayedUnreadSenderIds}
+                startDrag={startUnreadRailDrag}
+                grabbing={unreadRailGrabbing}
+              />
               <AnchoredChatList
                 ref={anchoredListRef}
                 items={allItems}
@@ -10499,43 +10495,48 @@ function useReferencedChatMessage(homeMessage: string) {
  */
 const UNREAD_RAIL_PAGE = 60
 
-function unreadRailBufferKey(shapeId: string) {
+function unreadRailBufferKey(me: string) {
   // `chat:` prefix marks the buffer server-fed — it holds exactly the rows the
-  // server said match, with no second client-side predicate over them.
-  return `chat:unread-rail:${shapeId}`
+  // server said match, with no second client-side predicate over them. Shared
+  // per identity so multi-chat layouts reuse one subscription across all panels.
+  return `chat:unread-rail:${me || 'anon'}`
 }
 
 function unreadRailFilter(me: string): [string, string][][] | null {
   return me ? [[['to', me]]] : null
 }
 
-function useUnreadRailSubscription(shape: any) {
-  const editor = useEditor()
+const sharedUnreadRailSubs = new Map<string, { refs: number; dispose: () => void }>()
+
+function useUnreadRailSubscription() {
   const identity = useFleetIdentity()
   const me = identity.name || identity.id || ''
-  // The render-time predicate also excludes an open filter pane, which is panel
-  // state the subscription cannot see. Subscribing while the pane is open costs
-  // nothing: the rail simply is not rendered.
-  const isOnlyChat = useValue('unread-rail-subscribe', () => {
-    const userId = getHumanId()
-    const deviceId = getDeviceId()
-    if (!userId || !deviceId) return false
-    const ownedFleetShapes = editor.getCurrentPageShapes().filter((candidate: any) =>
-      isFleetShapeForOwnerKey(candidate, userId, deviceId),
-    )
-    return isOnlyOwnedChat(ownedFleetShapes, shape.id)
-  }, [editor, shape.id])
   useEffect(() => {
     const dnf = unreadRailFilter(me)
-    if (!isOnlyChat || !dnf) return
-    const bufferKey = unreadRailBufferKey(shape.id)
-    return subscribeChat(
-      dnf,
-      UNREAD_RAIL_PAGE,
-      (events, meta) => { receiveFilterEvents(bufferKey, events, meta) },
-      { humanId: getHumanId(), humanName: getHumanName(), correlationKey: bufferKey },
-    )
-  }, [isOnlyChat, me, shape.id])
+    if (!dnf) return
+    const bufferKey = unreadRailBufferKey(me)
+    let entry = sharedUnreadRailSubs.get(bufferKey)
+    if (!entry) {
+      const dispose = subscribeChat(
+        dnf,
+        UNREAD_RAIL_PAGE,
+        (events, meta) => { receiveFilterEvents(bufferKey, events, meta) },
+        { humanId: getHumanId(), humanName: getHumanName(), correlationKey: bufferKey },
+      )
+      entry = { refs: 0, dispose }
+      sharedUnreadRailSubs.set(bufferKey, entry)
+    }
+    entry.refs += 1
+    return () => {
+      const current = sharedUnreadRailSubs.get(bufferKey)
+      if (!current) return
+      current.refs -= 1
+      if (current.refs <= 0) {
+        sharedUnreadRailSubs.delete(bufferKey)
+        current.dispose()
+      }
+    }
+  }, [me])
 }
 
 /**
@@ -10546,7 +10547,7 @@ function useUnreadRailSubscription(shape: any) {
  */
 export function FleetChatMounted({ shape, maximize }: FleetChatMountedProps) {
   useChatFilterSubscription(shape)
-  useUnreadRailSubscription(shape)
+  useUnreadRailSubscription()
   // Chat panels must not mount/unmount while the user pans horizontally. The
   // visible symptom is a flash even when the chat is idle, and the remount also
   // rebuilds the message/rendering hooks. Keep the chat mounted; the inner
@@ -10799,23 +10800,161 @@ function updateFleetChatShapeProps(editor: any, shapeId: any, props: Record<stri
   if (wasLocked) editor.updateShape({ id: shapeId, type, isLocked: true })
 }
 
+type UnreadRailStartDrag = (
+  e: React.PointerEvent,
+  pillType: 'agent' | 'label',
+  value: string,
+  displayName: string,
+  color: string,
+  onTap?: (e: PointerEvent) => void,
+  onDragComplete?: () => void,
+) => void
+
+export function FleetUnreadAgentRailView({
+  rows,
+  startDrag,
+  grabbing = false,
+}: {
+  rows: ReturnType<typeof getUnreadAgentRailRows>
+  startDrag: UnreadRailStartDrag
+  grabbing?: boolean
+}) {
+  const [railState, setRailState] = useState<UnreadRailState>(INITIAL_UNREAD_RAIL_STATE)
+  const [hovering, setHovering] = useState(false)
+
+  useEffect(() => {
+    if (rows.length === 0) {
+      setHovering(false)
+      setRailState((prev) => resetUnreadRailIfEmpty(prev, 0))
+    }
+  }, [rows.length])
+
+  // Hold list order while hovering, dragging, or in enlarged touch-drag mode so
+  // unread sender targets never shift under the pointer or finger.
+  const heldRows = useHeldOrder(
+    rows,
+    railState.mode === 'enlarged' || (railState.mode === 'compact' && (hovering || grabbing)),
+    'unread-rail',
+    (row) => row.id || row.exactName,
+  )
+
+  if (rows.length === 0) return null
+
+  if (railState.mode === 'folded') {
+    return (
+      <div
+        className="fleet-unread-agent-rail"
+        data-rail-mode="folded"
+        aria-label="Unread conversations"
+      >
+        <button
+          type="button"
+          className="fleet-unread-rail-chip"
+          data-rail-action="expand"
+          aria-expanded={false}
+          aria-label={`${rows.length} unread ${rows.length === 1 ? 'sender' : 'senders'}`}
+          title="Show unread senders"
+          onPointerDown={(e) => stopEventPropagation(e)}
+          onClick={(e) => {
+            stopEventPropagation(e)
+            setRailState(expandUnreadRailToCompact)
+          }}
+        >
+          <span className="fleet-unread-rail-dot" aria-hidden="true" />
+          <span className="fleet-unread-rail-count">{rows.length}</span>
+        </button>
+      </div>
+    )
+  }
+
+  const enlarged = railState.mode === 'enlarged'
+  return (
+    <div
+      className="fleet-unread-agent-rail"
+      data-rail-mode={railState.mode}
+      aria-label="Unread conversations"
+      onPointerEnter={() => setHovering(true)}
+      onPointerLeave={() => setHovering(false)}
+    >
+      <div className="fleet-unread-rail-header">
+        {enlarged ? (
+          <button
+            type="button"
+            className="fleet-unread-rail-btn"
+            data-rail-action="compact"
+            aria-label="Compact unread list"
+            title="Compact unread list"
+            onPointerDown={(e) => stopEventPropagation(e)}
+            onClick={(e) => {
+              stopEventPropagation(e)
+              setRailState(expandUnreadRailToCompact)
+            }}
+          >
+            ⤡
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="fleet-unread-rail-btn"
+            data-rail-action="enlarge"
+            aria-label="Enlarge unread list for dragging"
+            title="Enlarge for precision dragging"
+            onPointerDown={(e) => stopEventPropagation(e)}
+            onClick={(e) => {
+              stopEventPropagation(e)
+              setRailState(enlargeUnreadRail)
+            }}
+          >
+            ⤢
+          </button>
+        )}
+        <button
+          type="button"
+          className="fleet-unread-rail-btn"
+          data-rail-action="fold"
+          aria-label="Fold unread list"
+          title="Fold unread list"
+          onPointerDown={(e) => stopEventPropagation(e)}
+          onClick={(e) => {
+            stopEventPropagation(e)
+            setHovering(false)
+            setRailState(foldUnreadRail)
+          }}
+        >
+          −
+        </button>
+      </div>
+      <div className="fleet-unread-rail-rows">
+        {heldRows.map((row) => (
+          <FleetAgentDirectoryNameColumn
+            key={row.id || row.exactName}
+            row={row}
+            onAgentPointerDown={(event, agentRow) => startDrag(
+              event,
+              'agent',
+              agentRow.exactName,
+              agentRow.displayName,
+              agentRow.color,
+              undefined,
+              () => setRailState(finishUnreadRailDrag),
+            )}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function FleetUnreadAgentRail({
   unreadCounts,
   displayedUnreadSenderIds,
   startDrag,
-  onSelectAgent,
+  grabbing = false,
 }: {
   unreadCounts: Record<string, number>
   displayedUnreadSenderIds: ReadonlySet<string>
-  startDrag: (
-    e: React.PointerEvent,
-    pillType: 'agent' | 'label',
-    value: string,
-    displayName: string,
-    color: string,
-    onTap?: (e: PointerEvent) => void,
-  ) => void
-  onSelectAgent?: (exactName: string) => void
+  startDrag: UnreadRailStartDrag
+  grabbing?: boolean
 }) {
   // Only agents with unread messages become rows, so only they are watched.
   const unreadAgents = useFleetAgentsSelection(
@@ -10827,24 +10966,12 @@ function FleetUnreadAgentRail({
     [unreadAgents, unreadCounts, displayedUnreadSenderIds],
   )
 
-  if (unreadRows.length === 0) return null
   return (
-    <div className="fleet-unread-agent-rail" aria-label="Unread conversations">
-      {unreadRows.map((row) => (
-        <FleetAgentDirectoryNameColumn
-          key={row.id || row.exactName}
-          row={row}
-          onAgentPointerDown={(event, agentRow) => startDrag(
-            event,
-            'agent',
-            agentRow.exactName,
-            agentRow.displayName,
-            agentRow.color,
-            onSelectAgent ? () => onSelectAgent(agentRow.exactName) : undefined,
-          )}
-        />
-      ))}
-    </div>
+    <FleetUnreadAgentRailView
+      rows={unreadRows}
+      startDrag={startDrag}
+      grabbing={grabbing}
+    />
   )
 }
 

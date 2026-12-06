@@ -37,6 +37,7 @@ import {
   upsertFleetEventsForBuffer,
   upsertLocalEventIntoBuffer,
   applyFilterEvents,
+  markAllHeldEventsReadForAgent,
   patchFleetEventInStores,
 } from './fleet-data.ts'
 import { log } from '../logger.ts'
@@ -1545,6 +1546,13 @@ export function connect() {
         // own history, decided by the same predicate as the live push above.
         dispatchFilterEvents(data)
         return
+      } else if (eventType === 'read-receipt') {
+        if (data?.all === true && data?.agent) {
+          if (markAllHeldEventsReadForAgent(data.agent, _humanId) > 0) {
+            notify('messages', null)
+          }
+        }
+        notify('read-receipt', data)
       } else if (eventType === 'suggestions') {
         notify('suggestions', data)
       } else if (eventType === 'items') {
@@ -1736,4 +1744,12 @@ export function receiveFilterEvents(bufferKey, rows, { browserReceivedAtMs = nul
   })
   if (added) notify('messages', null)
   return added
+}
+
+export function applyMarkAllReadLocally(agentId) {
+  if (!agentId) return 0
+  const updated = markAllHeldEventsReadForAgent(agentId, _humanId)
+  if (updated > 0) notify('messages', null)
+  notify('read-receipt', { agent: agentId, all: true })
+  return updated
 }

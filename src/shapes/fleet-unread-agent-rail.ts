@@ -1,5 +1,42 @@
 import { getFleetAgentDirectoryRows, type FleetAgentDirectoryRowModel } from './FleetAgentDirectoryModel.ts'
 
+export type UnreadRailMode = 'folded' | 'compact' | 'enlarged'
+export type UnreadRailRestingMode = 'folded' | 'compact'
+export type UnreadRailState = {
+  mode: UnreadRailMode
+  restingMode: UnreadRailRestingMode
+}
+
+export const INITIAL_UNREAD_RAIL_STATE: UnreadRailState = {
+  mode: 'folded',
+  restingMode: 'folded',
+}
+
+export function expandUnreadRailToCompact(_state?: UnreadRailState): UnreadRailState {
+  return { mode: 'compact', restingMode: 'compact' }
+}
+
+export function enlargeUnreadRail(state: UnreadRailState): UnreadRailState {
+  return {
+    mode: 'enlarged',
+    restingMode: state.mode === 'enlarged' ? state.restingMode : state.mode,
+  }
+}
+
+export function foldUnreadRail(): UnreadRailState {
+  return { mode: 'folded', restingMode: 'folded' }
+}
+
+export function finishUnreadRailDrag(state: UnreadRailState): UnreadRailState {
+  if (state.mode !== 'enlarged') return state
+  return { mode: state.restingMode, restingMode: state.restingMode }
+}
+
+export function resetUnreadRailIfEmpty(state: UnreadRailState, rowCount: number): UnreadRailState {
+  if (rowCount > 0) return state
+  return INITIAL_UNREAD_RAIL_STATE
+}
+
 export function isOnlyOwnedChat(
   ownedFleetShapes: Array<{ id: string; type: string }>,
   chatShapeId: string,

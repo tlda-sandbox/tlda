@@ -1794,6 +1794,10 @@ export class FleetStore {
       SELECT COUNT(*) AS c FROM recipients WHERE agent_id = ? AND read = 0
     `);
 
+    this._getInboxDeliveryCountSince = this.db.prepare(`
+      SELECT COUNT(*) AS c FROM recipients WHERE agent_id = ? AND read = 0 AND timestamp >= ?
+    `);
+
     // Newest unread, for the page-limited header's "how far behind am I".
     //
     // This number is tied to the page's direction and has been changed twice in
@@ -7109,7 +7113,9 @@ export class FleetStore {
     return recent ? page.reverse() : page;
   }
 
-  getInboxDeliveryCount(agentId) {
+  getInboxDeliveryCount(agentId, options = null) {
+    const since = typeof options === 'string' ? options : options?.since || null;
+    if (since) return this._getInboxDeliveryCountSince.get(agentId, since).c;
     return this._getInboxDeliveryCount.get(agentId).c;
   }
 
