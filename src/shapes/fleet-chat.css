@@ -100,9 +100,9 @@
   gap: 4px;
   overflow: hidden;
   pointer-events: auto;
-  background: color-mix(in srgb, var(--bg, var(--surface)) 78%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: color-mix(in srgb, var(--bg, var(--surface)) 88%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border-right: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
   border-bottom-right-radius: 10px;
@@ -169,7 +169,7 @@
   font-size: var(--fleet-font-micro);
   line-height: 1;
   cursor: pointer;
-  opacity: var(--ui-tone-rest, 0.55);
+  opacity: var(--ui-tone-active, 0.72);
   text-shadow:
     0 0 6px var(--bg, var(--surface)),
     0 0 2px var(--bg, var(--surface));
