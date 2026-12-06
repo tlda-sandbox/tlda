@@ -1105,7 +1105,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 
 .fleet-chat-shape .chat-line.from-user {
-  background: rgba(100, 140, 255, 0.04);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
 /* --- Time gap marker --- */
@@ -1182,7 +1182,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .agent-mode-picker-error { color: #e55; padding: 0 4px; }
 
 /* --- Nick colors --- */
-.fleet-chat-shape .nick-human { color: #9370db; }
+.fleet-chat-shape .nick-human { color: var(--nick-human, var(--accent)); }
 .fleet-chat-shape .nick-manager { color: var(--green); }
 .fleet-chat-shape .nick-keepalive { color: var(--text-dim); }
 .fleet-chat-shape .nick-agent-0 { color: var(--blue); }
@@ -1863,7 +1863,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 
 /* --- Ambient messages --- */
 .fleet-chat-shape .ambient {
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
 }
 
 /* --- Syntax highlighting tokens --- */
@@ -1977,7 +1977,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .tool-linenum {
   color: var(--text-dim);
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-dim);
   min-width: 16px;
 }
 .fleet-chat-shape .tool-name { color: var(--text); }
@@ -1998,7 +1998,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   mask-image: linear-gradient(to bottom, #000 70%, transparent 100%);
   -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent 100%);
 }
-.fleet-chat-shape .tool-sep { color: var(--text-dim); opacity: var(--ui-tone-dormant); }
+.fleet-chat-shape .tool-sep { color: var(--text-dim); opacity: var(--content-tone-subtle); }
 .fleet-chat-shape .tool-arg { color: var(--text-dim); opacity: var(--ui-tone-active); }
 .fleet-chat-shape .tool-line-expandable { cursor: pointer; }
 .fleet-chat-shape .tool-line.tool-line-bash {
@@ -2006,7 +2006,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .tool-bash-summary {
   color: var(--text-dim);
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-dim);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2015,7 +2015,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .tool-duration,
 .fleet-chat-shape .tool-waiting-badge {
   color: var(--text-dim);
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-dim);
   font-size: var(--fleet-font-secondary);
   font-variant-numeric: tabular-nums;
   margin-left: auto;
@@ -2036,9 +2036,9 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   margin-left: 4px;
 }
 .fleet-chat-shape .tool-count { color: var(--text-dim); font-size: var(--fleet-font-secondary); }
-.fleet-chat-shape .tool-sep { color: var(--text-dim); opacity: var(--ui-tone-dormant); }
+.fleet-chat-shape .tool-sep { color: var(--text-dim); opacity: var(--content-tone-subtle); }
 .fleet-chat-shape .tool-copy { display: none; }
-.fleet-chat-shape .tool-detail { color: var(--text-dim); opacity: var(--ui-tone-rest); font-size: var(--fleet-font-secondary); }
+.fleet-chat-shape .tool-detail { color: var(--text-dim); opacity: var(--content-tone-dim); font-size: var(--fleet-font-secondary); }
 .fleet-chat-shape .tool-pretty-result {
   margin: 6px 0 6px 0;
   padding: 4px 0;
@@ -2095,7 +2095,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   font-family: var(--mono);
   font-size: var(--fleet-font-secondary);
   color: var(--accent, #7a9ec8);
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
   margin-left: 2px;
 }
 /* Search results — alternating stripes with clear separation */
@@ -2495,7 +2495,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   float: right;
   font-size: var(--fleet-font-body);
   color: var(--text-dim, #666);
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-dim);
   margin-left: 8px;
 }
 .fleet-chat-shape .chat-activity-card .activity-badge .activity-agent { font-weight: 500; }
@@ -2506,7 +2506,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .chat-activity-card .activity-count {
   font-size: var(--fleet-font-secondary);
   color: var(--text-dim, #666);
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-dim);
   margin-left: 2px;
 }
 .fleet-chat-shape .chat-activity-card .activity-text-block {
@@ -2576,6 +2576,9 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   margin: 4px 0;
   border: 1px solid rgba(128, 128, 128, 0.08);
   border-radius: 3px;
+  background: var(--glass-4);
+}
+html[data-theme="dark"] .fleet-chat-shape .tool-run-card {
   background: rgba(0, 0, 0, 0.15);
 }
 .fleet-chat-shape .tool-run-card .tool-run-body { padding: 3px 0; }
@@ -2603,7 +2606,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 .fleet-chat-shape .diff-new { background: rgba(95, 165, 110, 0.08); }
 .fleet-chat-shape .diff-label {
   font-weight: 600;
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
   margin-right: 4px;
 }
 .fleet-chat-shape .diff-side pre { margin: 0; white-space: pre-wrap; }
@@ -2631,29 +2634,29 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   padding: 2px 6px 0;
   font-size: var(--fleet-font-secondary);
 }
-.fleet-chat-shape .edit-diff-path { font-family: monospace; opacity: var(--ui-tone-rest); }
-.fleet-chat-shape .edit-diff-stat { opacity: var(--ui-tone-dormant); font-variant-numeric: tabular-nums; }
+.fleet-chat-shape .edit-diff-path { font-family: monospace; opacity: var(--content-tone-muted); }
+.fleet-chat-shape .edit-diff-stat { opacity: var(--content-tone-subtle); font-variant-numeric: tabular-nums; }
 /* "tentative" marker for a not-yet-applied (proposed) edit — subtle, like
    .build-warning-badge: present but quiet. */
 .fleet-chat-shape .edit-diff-tentative {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   font-size: var(--fleet-font-micro);
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
 }
 
 /* Compact apply line: "✓ edit applied  <proposal-ref>" */
 .fleet-chat-shape .tool-apply-line { display: flex; align-items: center; gap: 6px; }
-.fleet-chat-shape .apply-check { opacity: var(--ui-tone-rest); }
+.fleet-chat-shape .apply-check { opacity: var(--content-tone-muted); }
 .fleet-chat-shape .apply-text { opacity: var(--ui-tone-active); }
-.fleet-chat-shape .apply-ref { font-family: monospace; font-size: var(--fleet-font-secondary); opacity: var(--ui-tone-rest); }
+.fleet-chat-shape .apply-ref { font-family: monospace; font-size: var(--fleet-font-secondary); opacity: var(--content-tone-muted); }
 
 /* Waiting for output — a live status, not a log entry. One row for a whole run
    of polls, saying what is being waited on and for how long. It is replaced by
    the result when the command returns, so it never becomes scrollback. */
 .fleet-chat-shape .tool-waiting-line,
 .fleet-chat-shape .tool-waiting-row { display: flex; align-items: baseline; gap: 4px; }
-.fleet-chat-shape .waiting-label { opacity: var(--ui-tone-rest); }
+.fleet-chat-shape .waiting-label { opacity: var(--content-tone-muted); }
 .fleet-chat-shape .waiting-subject {
   font-family: monospace;
   min-width: 0;
@@ -2663,7 +2666,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   opacity: var(--ui-tone-active);
 }
 .fleet-chat-shape .waiting-subject[data-waiting-on-id] { cursor: pointer; }
-.fleet-chat-shape .waiting-elapsed { margin-left: auto; opacity: var(--ui-tone-rest); font-variant-numeric: tabular-nums; }
+.fleet-chat-shape .waiting-elapsed { margin-left: auto; opacity: var(--content-tone-muted); font-variant-numeric: tabular-nums; }
 /* The card a waiting row points at, while the row is hovered. */
 .fleet-chat-shape .tool-line.waiting-target {
   outline: 1px solid var(--tl-color-selected, #2f80ed);
@@ -2683,7 +2686,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
   gap: 6px;
   padding: 2px 6px;
   font-size: var(--fleet-font-secondary);
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
 }
 .fleet-chat-shape .code-block-wrap.code-card-bash {
   margin: 1px 0 4px;
@@ -2707,7 +2710,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .tool-checklist-progress {
   color: var(--text-dim);
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-dim);
   font-size: var(--fleet-font-secondary);
   font-variant-numeric: tabular-nums;
 }
@@ -2733,7 +2736,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .checklist-done {
   color: var(--text-dim);
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-dim);
 }
 .fleet-chat-shape .checklist-active {
   color: var(--text);
@@ -2747,7 +2750,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .checklist-skipped {
   color: var(--text-dim);
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-dim);
   text-decoration: line-through;
 }
 .fleet-chat-shape .checklist-failed {
@@ -2767,7 +2770,7 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 }
 .fleet-chat-shape .tool-subagent-meta {
   color: var(--text-dim);
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-dim);
   font-size: var(--fleet-font-secondary);
 }
 .fleet-chat-shape .tool-subagent-link {
@@ -4126,7 +4129,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
 .fleet-search-autocomplete-detail {
   flex-shrink: 0;
   font-size: var(--fleet-font-micro);
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
 }
 
 .fleet-search-section-header {
@@ -4155,7 +4158,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   white-space: nowrap;
   font-size: var(--fleet-font-micro);
   text-transform: none;
-  opacity: var(--ui-tone-dormant);
+  opacity: var(--content-tone-subtle);
 }
 .fleet-search-results-summary {
   padding: 4px 10px;
@@ -4229,7 +4232,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
 }
 .fleet-search-document-where {
   font-size: var(--fleet-font-secondary);
-  opacity: var(--ui-tone-dormant);
+  opacity: var(--content-tone-subtle);
 }
 .fleet-search-document-snippet {
   margin-top: 2px;
@@ -4317,7 +4320,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
    chip — slightly dimmer/lighter than the filename so it reads as secondary. */
 .fleet-chat-shape .src-chip .src-chip-section {
   margin-left: 3px;
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
   font-weight: 400;
 }
 
@@ -4581,7 +4584,7 @@ a[data-doc-url][data-link-state="unavailable"],
 }
 .fleet-chat-shape .ref-chip-version {
   margin-left: 4px;
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
   font-size: 0.86em;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
@@ -4636,7 +4639,7 @@ a[data-doc-url][data-link-state="unavailable"],
 }
 .fleet-chat-shape .ref-chip-loc {
   font-size: var(--fleet-font-micro);
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
   margin-left: 2px;
 }
 
@@ -4741,7 +4744,7 @@ a[data-doc-url][data-link-state="unavailable"],
 .fleet-chat-shape .md-expand-loading,
 .fleet-chat-shape .md-expand-error {
   padding: 8px 10px;
-  opacity: var(--ui-tone-rest);
+  opacity: var(--content-tone-muted);
   font-size: var(--fleet-font-secondary);
   font-style: italic;
 }
@@ -6982,7 +6985,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
 .fleet-chat-shape .bullet-card-depth {
   font-family: 'SF Mono', 'Menlo', monospace;
   font-size: var(--fleet-font-secondary);
-  opacity: var(--ui-tone-dormant);
+  opacity: var(--content-tone-subtle);
   margin-left: 4px;
 }
 .fleet-chat-shape .bullet-card-go {
@@ -7192,7 +7195,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
 .fleet-skill-chip.dismissed { color: rgba(210, 160, 210, 0.9); background: rgba(200, 130, 200, 0.1); border-color: rgba(200, 130, 200, 0.2); }
 .fleet-skill-chip.read { color: rgba(150, 210, 175, 0.85); }
 .fleet-skill-dismissed-row { display: flex; align-items: baseline; gap: 4px; margin-bottom: 2px; flex-wrap: wrap; }
-.fleet-skill-reason { font-style: italic; opacity: var(--ui-tone-rest); font-size: var(--fleet-font-secondary); }
+.fleet-skill-reason { font-style: italic; opacity: var(--content-tone-muted); font-size: var(--fleet-font-secondary); }
 
 /* Highlighter marks on chat messages (src/fleet/chat-marks-dom.ts): see-through,
    in the highlighter's own colors. live green, cut black, question orange. A tap
