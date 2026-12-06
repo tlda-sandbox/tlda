@@ -169,6 +169,7 @@ import {
   permissionLedgerPathFromDaemonConfig,
   readDaemonConfig,
   readDaemonConfigForCwd,
+  resolveSpawnerGrant,
   withDaemonModelAliases,
 } from '../agent-launch/permission-ledger.mjs'
 import { acquireSingletonLock, daemonSingletonLockPath } from '../agent-runtime/singleton-lock.mjs'
@@ -2404,7 +2405,13 @@ async function rpcMint(params = {}) {
   const { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter } = plan
   const laneWarning = mintLaneWarningFor(plan, params)
   if (laneWarning) log.warn(laneWarning)
-  const spawnerGrant = permissionLedger.get(requester.id) || permissionLedger.grantFor(requester)
+  const spawnerGrant = resolveSpawnerGrant({
+    permissionLedger,
+    requester,
+    localDaemonKey: `${MACHINE_ID}:${ACTIVE_ENV}`,
+    daemonConfig,
+    spawnConfig,
+  })
   const defaultProfile = daemonConfig?.default || null
   const grantConfig = defaultProfile
     ? { ...spawnConfig, projectPermissionProfiles: { ...(spawnConfig.projectPermissionProfiles || {}), [cwd]: defaultProfile } }

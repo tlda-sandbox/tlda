@@ -12,6 +12,10 @@ export const DAEMON_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   'regions',
   'profiles',
   'grants',
+  // Destination-daemon-owned cross-box spawner grant map:
+  // `{ '<peer-machine>:<env>': { '<peer-profile>': '<local-profile>' } }`.
+  // Daemon-level only (rejected in project daemon overrides).
+  'peerGrants',
   'models',
   'default',
   'tmuxSocket',
@@ -271,7 +275,50 @@ export function validateDaemonConfigTopLevel(root, label = 'daemon config') {
   }
   validateDaemonSubscriptions(config.subscriptions, label)
   validateLaunchdEnv(config.launchdEnv, label)
+  validateDaemonPeerGrants(config.peerGrants, config.profiles, label)
   return config
+}
+
+// Cross-box spawner grant mappings (docs/permissions-implementation-contract.md).
+// Fail closed at config load: non-object entries, empty daemon/profile keys, or
+// any target profile missing from the local daemon's `profiles` are refused.
+export function validateDaemonPeerGrants(block, profiles = undefined, label = 'daemon config') {
+  if (block === undefined) return {}
+  if (!isRecord(block)) {
+    throw new Error(`${label}: "peerGrants" must be an object mapping peer daemon IDs to profile maps`)
+  }
+  const localProfiles = new Set(
+    isRecord(profiles)
+      ? Object.keys(profiles).map(name => String(name || '').trim().toLowerCase()).filter(Boolean)
+      : [],
+  )
+  const normalized = {}
+  for (const [rawDaemonId, rawMap] of Object.entries(block)) {
+    const daemonId = String(rawDaemonId || '').trim()
+    if (!daemonId || daemonId !== rawDaemonId) {
+      throw new Error(`${label}: "peerGrants" daemon ID keys must be nonempty trimmed strings (got ${JSON.stringify(rawDaemonId)})`)
+    }
+    if (!isRecord(rawMap)) {
+      throw new Error(`${label}: "peerGrants.${daemonId}" must be an object mapping peer profile names to local profile names`)
+    }
+    const entries = {}
+    for (const [rawSource, rawTarget] of Object.entries(rawMap)) {
+      const sourceProfile = String(rawSource || '').trim()
+      if (!sourceProfile || sourceProfile !== rawSource) {
+        throw new Error(`${label}: "peerGrants.${daemonId}" source profile keys must be nonempty trimmed strings (got ${JSON.stringify(rawSource)})`)
+      }
+      if (typeof rawTarget !== 'string' || !rawTarget.trim()) {
+        throw new Error(`${label}: "peerGrants.${daemonId}.${sourceProfile}" must name a nonempty local profile string`)
+      }
+      const targetProfile = rawTarget.trim().toLowerCase()
+      if (!localProfiles.has(targetProfile)) {
+        throw new Error(`${label}: "peerGrants.${daemonId}.${sourceProfile}" references unknown local profile "${rawTarget.trim()}"`)
+      }
+      entries[sourceProfile.toLowerCase()] = targetProfile
+    }
+    normalized[daemonId] = entries
+  }
+  return normalized
 }
 
 // Names-only declaration of operator-owned env vars for fleet-daemon launchd

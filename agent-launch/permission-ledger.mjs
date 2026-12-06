@@ -13,6 +13,7 @@ import {
 } from '../server/lib/permission-grants.mjs'
 import {
   validateDaemonConfigTopLevel,
+  validateDaemonPeerGrants,
   validateProjectDaemonOverrideTopLevel,
 } from '../shared/daemon-config-schema.mjs'
 import {
@@ -1211,6 +1212,141 @@ export function applyDaemonGrants(ledger, daemonConfig = {}) {
     written++
   }
   return { written }
+}
+
+// Destination-daemon-owned cross-box spawner grant resolution.
+// Local ledger entries (and daemon.yaml `grants:`) always win. Only when the
+// requester has no local ledger row and identifies a distinct peer daemon does
+// `peerGrants` map its source profile (or every operand of a structured
+// intersection) onto configured local profiles — failing closed on any
+// unmapped daemon, unmapped source profile, self-daemon entry, or invalid shape.
+export function resolvePeerPermissionGrant({
+  requester,
+  localDaemonKey = null,
+  peerGrants = null,
+  localProfiles = null,
+} = {}) {
+  const requesterId = String(requester?.id || '').trim()
+  const peerDaemonId = typeof requester?.daemonId === 'string' ? requester.daemonId.trim() : ''
+  const localKey = typeof localDaemonKey === 'string' ? localDaemonKey.trim() : ''
+  if (!peerDaemonId) {
+    throw new PermissionLedgerError(
+      'SPAWN_PERMISSION_NO_LEDGER_ENTRY',
+      `spawn refused: ${requesterId || 'caller'} has no daemon permission ledger entry`,
+      { id: requesterId || null },
+    )
+  }
+  if (localKey && peerDaemonId === localKey) {
+    throw new PermissionLedgerError(
+      'SPAWN_PERMISSION_SELF_PEER_REFUSED',
+      `spawn refused: ${requesterId || 'caller'} is on local daemon "${localKey}" with no local permission ledger entry (peerGrants cannot authorize same-daemon callers)`,
+      { id: requesterId || null, peerDaemonId, localDaemonKey: localKey },
+    )
+  }
+  const normalizedPeerGrants = peerGrants && typeof peerGrants === 'object' && !Array.isArray(peerGrants)
+    ? validateDaemonPeerGrants(peerGrants, localProfiles || {}, 'daemon config')
+    : {}
+  if (!Object.prototype.hasOwnProperty.call(normalizedPeerGrants, peerDaemonId)) {
+    throw new PermissionLedgerError(
+      'SPAWN_PERMISSION_PEER_DAEMON_UNMAPPED',
+      `spawn refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" has no peerGrants mapping on local daemon "${localKey || '(unknown)'}"`,
+      { id: requesterId || null, peerDaemonId, localDaemonKey: localKey || null },
+    )
+  }
+  const peerMap = normalizedPeerGrants[peerDaemonId]
+  const rawGrant = requester?.permissionGrant
+  const mapProfile = (name) => {
+    if (typeof name !== 'string' || !name.trim()) {
+      throw new PermissionLedgerError(
+        'SPAWN_PERMISSION_PEER_GRANT_INVALID',
+        `spawn refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" supplied an invalid permissionGrant`,
+        { id: requesterId || null, peerDaemonId, localDaemonKey: localKey || null },
+      )
+    }
+    const sourceKey = name.trim().toLowerCase()
+    if (!Object.prototype.hasOwnProperty.call(peerMap, sourceKey)) {
+      throw new PermissionLedgerError(
+        'SPAWN_PERMISSION_PEER_PROFILE_UNMAPPED',
+        `spawn refused: ${requesterId || 'caller'} profile "${name.trim()}" on peer daemon "${peerDaemonId}" is not mapped in peerGrants on local daemon "${localKey || '(unknown)'}"`,
+        { id: requesterId || null, peerDaemonId, localDaemonKey: localKey || null, sourceProfile: name.trim() },
+      )
+    }
+    return peerMap[sourceKey]
+  }
+
+  let mappedGrant
+  if (typeof rawGrant === 'string') {
+    mappedGrant = mapProfile(rawGrant)
+  } else if (rawGrant && typeof rawGrant === 'object' && !Array.isArray(rawGrant)
+    && rawGrant.type === 'permission-intersection'
+    && Array.isArray(rawGrant.profiles)
+    && rawGrant.profiles.length >= 2) {
+    const sourceOperands = rawGrant.profiles.map((name) => {
+      if (typeof name !== 'string' || !name.trim()) {
+        throw new PermissionLedgerError(
+          'SPAWN_PERMISSION_PEER_GRANT_INVALID',
+          `spawn refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" supplied an invalid permissionGrant`,
+          { id: requesterId || null, peerDaemonId, localDaemonKey: localKey || null },
+        )
+      }
+      return name.trim()
+    })
+    const uniqueSourceKeys = new Set(sourceOperands.map(name => name.toLowerCase()))
+    if (uniqueSourceKeys.size < 2) {
+      throw new PermissionLedgerError(
+        'SPAWN_PERMISSION_PEER_GRANT_INVALID',
+        `spawn refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" supplied a permission-intersection with fewer than two distinct profiles`,
+        { id: requesterId || null, peerDaemonId, localDaemonKey: localKey || null },
+      )
+    }
+    const mappedProfiles = [...new Set(sourceOperands.map(mapProfile))]
+    mappedGrant = mappedProfiles.length === 1
+      ? mappedProfiles[0]
+      : { type: 'permission-intersection', profiles: mappedProfiles }
+  } else {
+    throw new PermissionLedgerError(
+      'SPAWN_PERMISSION_PEER_GRANT_INVALID',
+      `spawn refused: ${requesterId || 'caller'} on peer daemon "${peerDaemonId}" supplied a missing or invalid permissionGrant`,
+      { id: requesterId || null, peerDaemonId, localDaemonKey: localKey || null },
+    )
+  }
+
+  return {
+    id: requesterId || null,
+    permissionGrant: mappedGrant,
+    source: `peerGrants:${peerDaemonId}`,
+  }
+}
+
+export function resolveSpawnerGrant({
+  permissionLedger,
+  requester,
+  localDaemonKey = null,
+  daemonConfig = null,
+  spawnConfig = null,
+} = {}) {
+  const requesterId = String(requester?.id || '').trim()
+  const localRow = requesterId ? permissionLedger?.get?.(requesterId) : null
+  if (localRow) return localRow
+  const peerDaemonId = typeof requester?.daemonId === 'string' ? requester.daemonId.trim() : ''
+  if (!peerDaemonId) {
+    if (typeof permissionLedger?.grantFor === 'function') return permissionLedger.grantFor(requester)
+    throw new PermissionLedgerError(
+      'SPAWN_PERMISSION_NO_LEDGER_ENTRY',
+      `spawn refused: ${requesterId || 'caller'} has no daemon permission ledger entry`,
+      { id: requesterId || null },
+    )
+  }
+  const localProfiles = spawnConfig?.permissionProfiles
+    || (daemonConfig?.profiles && typeof daemonConfig.profiles === 'object' && !Array.isArray(daemonConfig.profiles)
+      ? daemonConfig.profiles
+      : {})
+  return resolvePeerPermissionGrant({
+    requester,
+    localDaemonKey,
+    peerGrants: daemonConfig?.peerGrants,
+    localProfiles,
+  })
 }
 
 export function defaultPermissionLedgerPath(configDir = process.env.TLDA_CONFIG_DIR || path.join(os.homedir(), '.config', 'tlda')) {

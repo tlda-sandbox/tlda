@@ -217,3 +217,12 @@ profiles:
 
 grants:
   fleet:example-person: ops
+
+# Optional destination-daemon-owned cross-box spawner grant map.
+# Maps peer daemon profiles onto local profiles defined above.
+peerGrants:
+  peer-box:prod:
+    ops: ops
+    app: app
+    math: math
+    wd: wd

@@ -4,7 +4,7 @@ import { compilePermissionGrant, permissionClampLine, permissionGrantProfileName
 import { detectSpawnStartupFailureTranscript } from '../agent-runtime/daemon-guards.mjs'
 import { probeSpawnAvailability } from './availability.mjs'
 import { newFleetId } from './identity.mjs'
-import { readDaemonConfigForCwd, withDaemonModelAliases } from './permission-ledger.mjs'
+import { readDaemonConfigForCwd, resolveSpawnerGrant, withDaemonModelAliases } from './permission-ledger.mjs'
 import { resolveModelSpec } from './models.mjs'
 import { isIntentionalEmptyPermissionSet, permissionSetConfersNothing } from './permissions.mjs'
 import { bindAgentRoute } from './route-binding.mjs'
@@ -319,8 +319,13 @@ export function createAgentLauncher({
           err.code = 'SPAWN_PERMISSION_NO_REQUESTER'
           throw err
         }
-        let spawnerGrant = permissionLedger.get(requester.id)
-        if (!spawnerGrant) spawnerGrant = permissionLedger.grantFor(requester)
+        const spawnerGrant = resolveSpawnerGrant({
+          permissionLedger,
+          requester,
+          localDaemonKey: machineId && activeEnvName ? `${machineId}:${activeEnvName}` : null,
+          daemonConfig,
+          spawnConfig,
+        })
         // DAMNING: this is the daemon-config resolution point. `readDaemonConfigForCwd`
         // reads daemon.yaml's `profiles`/`grants`/`default`. If that config is EMPTY
         // (profiles:{} grants:{} default:null — e.g. a stray/uninitialized daemon.yaml),
@@ -406,7 +411,7 @@ export function createAgentLauncher({
       hasPermissionSet: !!grant.permissionSet,
       cwd: resolvedCwd || null,
       project: project ?? null,
-      requester: requester ? { id: requester.id || null, name: requester.name || null, human: !!requester.human, permissionGrant: requester.permissionGrant || null } : null,
+      requester: requester ? { id: requester.id || null, name: requester.name || null, human: !!requester.human, permissionGrant: requester.permissionGrant || null, daemonId: requester.daemonId || null } : null,
     })
     activeSpawns.set(agentName, Date.now())
     try {
