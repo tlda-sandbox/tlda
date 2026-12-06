@@ -35,6 +35,7 @@ function variantContentW(
 ): number {
   if (variant === 'single-chat') return singleChatViewportPanelSize(vp).w
   if (variant === 'two-chat') return columnW * 2 + gap
+  if (variant === 'verification') return innerColumnW
   // Every layout's document-adjacent column is THE inner column, and it is one
   // width. Skip, 2026-08-25: "all inner column widths are supposed to be the
   // same, calculated like in the 3col layout ... this is what makes shit work on
@@ -115,7 +116,7 @@ export function buildFleetLayoutPlanInput({
   // shit off my fucking screen."
   const layoutSpanFrac = 0.8
   // two-chat has no rail hanging outside it, so its span is just its content.
-  const railSpan = variant === 'two-chat' ? 0 : layoutTokens.leftW + gap
+  const railSpan = variant === 'two-chat' || variant === 'verification' ? 0 : layoutTokens.leftW + gap
   const naturalSpan = railSpan + variantContentW(
     variant,
     vp,

@@ -137,7 +137,7 @@ test('bundled structures fold inline, long Lean wraps, prefixes shorten, boilerp
   assert.match(md, /<summary>1 Lean convention not printed in paper<\/summary>/)
 })
 
-test('claims show clickable Uses chips to referenced assumptions on other pages and render authored signatures with folded kernel types', async () => {
+test('claims link to Uses on the same and other pages and render authored signatures with folded kernel types', async () => {
   const { paperLeanSections, authoredTheoremSignature } = await import('./paper-lean.mjs')
   const declText = [
     '/-- Linear representation for the positive-part dual estimator. -/',
@@ -156,7 +156,7 @@ test('claims show clickable Uses chips to referenced assumptions on other pages 
   const multiPage = {
     revision: 'c'.repeat(40),
     targets: [{ target: 'main', root: 'main.tex' }],
-    reached: 2,
+    reached: 3,
     rows: [
       row('thm:main', {
         via: 'body', depth: 0, parent: null, envName: 'Theorem', number: '3.1', page: 17, line: 100,
@@ -175,12 +175,18 @@ test('claims show clickable Uses chips to referenced assumptions on other pages 
         clip: { page: 8, yTop: 10, yBottom: 40 },
         lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [{ kind: 'structure', name: 'OutcomeRow', path: 'checks/H.lean', startLine: 10, source: '', declaration: { line: 10, text: 'structure OutcomeRow where\n  x : Nat' }, fields: [] }] },
       }),
+      row('as:local', {
+        via: 'lean', depth: 1, parent: 'thm:main', kind: 'assumption', envName: 'Assumption', number: '3.2', page: 17, line: 130,
+        clip: { page: 17, yTop: 90, yBottom: 130 },
+        lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [] },
+      }),
     ],
   }
   const sections = paperLeanSections(multiPage)
   const p17 = sections.find(s => s.page === 17)
   assert.ok(p17)
   assert.match(p17.markdown, /data-lean-jump-label="as:dgp" data-lean-jump-target="main" data-lean-jump-page="8" data-lean-from="Theorem 3\.1"[^>]*>Assumption 2\.2 · p\. 8<\/span>/)
+  assert.match(p17.markdown, /data-lean-jump-label="as:local" data-lean-jump-target="main" data-lean-jump-page="17" data-lean-from="Theorem 3\.1"[^>]*>Assumption 3\.2<\/span>/)
   assert.match(p17.markdown, /<p class="lean-doc">Linear representation for the positive-part dual estimator\.<\/p>/)
   // Authored signature appears up front (with `let _ :` dimmed) and kernel type folds cleanly underneath.
   assert.match(p17.markdown, /class="line lean-bp" data-source-line="\d+" title="Lean instance \/ probability-measure wiring \(hover to read clearly\)"/)

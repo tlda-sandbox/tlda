@@ -5,6 +5,7 @@ import test from 'node:test'
 import ts from 'typescript'
 import { docviewInLayoutExtent } from '../src/html-page-navigation-helpers.ts'
 import { FLEET_SHAPE_TYPES } from '../src/shapes/fleet-panel-registry.ts'
+import { isLeanVerificationDocView, LEAN_VERIFICATION_DOCVIEW } from '../src/shapes/docViewTarget.ts'
 
 // Execute the private production selector and its production classifiers without
 // mounting React. Only the session identity and Editor record access are supplied.
@@ -27,7 +28,7 @@ const source = [
 ].join('\n')
 const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 const select = runInNewContext(`${code}\nmemberLayoutDocview`, {
-  docviewInLayoutExtent, FLEET_SHAPE_TYPES,
+  docviewInLayoutExtent, FLEET_SHAPE_TYPES, isLeanVerificationDocView,
   readIdentityEpoch() {}, isDeviceReady: () => true,
   getHumanId: () => 'reader', getDeviceId: () => 'device',
 })
@@ -89,6 +90,14 @@ test('a qualifying local panel retains preference over another qualifying owned 
   assert.equal(select(editor([own, local])), local)
   local.x -= 24000
   assert.equal(select(editor([own, local])), own)
+})
+
+test('ordinary document refs leave the verification panel available for Uses', () => {
+  const use = translated()
+  use.props.mode = LEAN_VERIFICATION_DOCVIEW
+  const ordinary = panel('shape:ordinary')
+  assert.equal(select(editor([use])), undefined)
+  assert.equal(select(editor([use, ordinary])), ordinary)
 })
 
 test('imported spatial documents do not expand the membership extent', () => {

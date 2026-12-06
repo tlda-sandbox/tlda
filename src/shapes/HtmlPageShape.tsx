@@ -1,7 +1,9 @@
 import { attachBrowsePencilGestures } from '../tools/browsePencilGestures'
 import { attachHtmlSourceClick } from '../htmlSourceClick'
-import { attachPaperLeanSourceClick, jumpToPaperLeanEntry, PAPER_LEAN_URL_RE } from '../paperLeanJump'
+import { attachPaperLeanSourceClick, hintPaperLeanEntry, jumpToPaperLeanEntry, PAPER_LEAN_URL_RE, showPaperLeanDependency } from '../paperLeanJump'
+import { isLeanVerificationDocView } from './docViewTarget'
 import { setPaperLeanReturn } from '../paperLeanVisibility'
+import { isFleetHudHidden } from '../wm/fleet-hud-state'
 import { openSource } from '../sourceEditorJump'
 import {
   BaseBoxShapeUtil,
@@ -413,11 +415,9 @@ function updateFleetDocview(
 }
 
 function activeFleetDocview(editor: Editor) {
-  const shapes = editor.getCurrentPageShapes() as unknown[]
-  return shapes.find(value => (
-    isFleetDocviewShapeRecord(value) && String(value.id).endsWith('-app-local')
-  )) as FleetDocviewShapeRecord | undefined
-    ?? shapes.find(isFleetDocviewShapeRecord)
+  const shapes = (editor.getCurrentPageShapes() as unknown[]).filter(isFleetDocviewShapeRecord)
+    .filter(shape => !isLeanVerificationDocView(shape))
+  return shapes.find(shape => String(shape.id).endsWith('-app-local')) ?? shapes[0]
 }
 
 /**
@@ -430,7 +430,7 @@ function memberLayoutDocview(editor: Editor): FleetDocviewShapeRecord | undefine
   let mine: FleetDocviewShapeRecord[] = []
   try {
     mine = (editor.getCurrentPageShapes() as unknown[]).filter(
-      (s): s is FleetDocviewShapeRecord => isFleetDocviewShapeRecord(s) && isMyFleetShape(s),
+      (s): s is FleetDocviewShapeRecord => isFleetDocviewShapeRecord(s) && isMyFleetShape(s) && !isLeanVerificationDocView(s),
     )
   } catch {
     return undefined
@@ -2336,11 +2336,17 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
           : () => {}
         const leanSource = project?.projectName && PAPER_LEAN_URL_RE.test(shape.props.url || '')
           ? attachPaperLeanSourceClick(doc, project.projectName, openSource, async (target, _page, label, fromLabel) => {
+              const onError = (message: string) => showNavigateToast(editor, shape.id, message)
+              const panel = !isFleetHudHidden() && editor.getCurrentPageShapes().find(s => isLeanVerificationDocView(s) && isMyFleetShape(s))
+              if (panel) {
+                await showPaperLeanDependency(editor, panel, target, label, onError)
+                return
+              }
               const prevCam = editor.getCamera()
               const moved = await jumpToPaperLeanEntry(editor, {
                 target,
                 label,
-                onError: message => showNavigateToast(editor, shape.id, message),
+                onError,
               })
               if (moved && project?.projectName) {
                 setPaperLeanReturn(project.projectName, {
@@ -2348,7 +2354,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                   camera: { x: prevCam.x, y: prevCam.y, z: prevCam.z },
                 })
               }
-            })
+            }, (target, label) => hintPaperLeanEntry(editor, target, label))
           : () => {}
         detach = () => { pencil(); source(); leanSource() }
       }

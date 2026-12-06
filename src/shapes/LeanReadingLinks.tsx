@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import type { Editor, TLShapeId } from 'tldraw'
 import { readingFraction, readingPage, type ReadingPage } from '../leanReading'
 import { getPaperLeanSections, subscribePaperLeanVisibility } from '../paperLeanVisibility'
 import { showNavigateToast } from './HtmlPageShape'
 import { CitationGroup, CitationLink } from '../classroom/paperLeanCitation'
 import { fetchCrefNames } from '../docInfoCache'
-import { CHECK_BADGE, collapsePaperLeanLinks, jumpToPaperLeanEntry, paperLeanSection } from '../paperLeanJump'
+import { CHECK_BADGE, collapsePaperLeanLinks, hintPaperLeanEntry, jumpToPaperLeanEntry, paperLeanSection } from '../paperLeanJump'
 
 export function LeanReadingLinks({ project, shapeId, svgText, columnVersion, width, height, editor, content }: {
   project: string; shapeId: TLShapeId; svgText: string; columnVersion?: string; width: number; height: number; editor: Editor
@@ -13,6 +13,8 @@ export function LeanReadingLinks({ project, shapeId, svgText, columnVersion, wid
 }) {
   const page = useMemo(() => columnVersion ? null : readingPage(project, svgText), [project, svgText, columnVersion])
   const sections = useSyncExternalStore(subscribePaperLeanVisibility, () => getPaperLeanSections(editor))
+  const clearHint = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => () => clearHint.current?.(), [page])
   const [layout, setLayout] = useState<{ page: ReadingPage; points: ({ x: number; y: number } | null)[] } | null>(null)
   // What \Cref prints for each label, from the current build's theorem map.
   const [named, setNamed] = useState<{ page: ReadingPage; names: Record<string, string> } | null>(null)
@@ -53,7 +55,13 @@ export function LeanReadingLinks({ project, shapeId, svgText, columnVersion, wid
     {items.map(item => {
       const badge = item.checkStatus ? CHECK_BADGE[item.checkStatus] : null
       const labelText = [names[item.label], badge].filter(Boolean).join(' ') || null
-      return <div key={item.label} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}>
+      const hint = () => {
+        clearHint.current?.()
+        clearHint.current = hintPaperLeanEntry(editor, page.target, item.label)
+      }
+      const clear = () => { clearHint.current?.(); clearHint.current = undefined }
+      return <div key={item.label} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}
+        onPointerEnter={hint} onPointerLeave={clear} onFocus={hint} onBlur={clear}>
         <CitationGroup left={item.point.x} top={item.point.y - 10} viewportWidth={Infinity}>
           <CitationLink entry={item.entry} name={labelText} refusal={null} tabbable
             onOpen={() => {

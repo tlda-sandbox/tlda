@@ -1,5 +1,11 @@
 import type { TLShapeId } from 'tldraw'
 
+export const LEAN_VERIFICATION_DOCVIEW = 'lean-verification'
+
+export function isLeanVerificationDocView(shape: { type: string; props: object } | undefined): boolean {
+  return shape?.type === 'fleet-docview' && 'mode' in shape.props && shape.props.mode === LEAN_VERIFICATION_DOCVIEW
+}
+
 type DocumentPage = { shapeId?: string }
 
 export function resolveDocViewTargetShapeId({
