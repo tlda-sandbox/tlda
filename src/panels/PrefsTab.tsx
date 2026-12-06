@@ -23,6 +23,7 @@ import { getDeviceId, subscribe as subscribeFleet } from '../fleet/fleet-data.mj
 import { VoiceMicrophonePicker } from './VoiceMicrophonePicker'
 import { createVoiceBackendProbe, type VoiceBackendOption } from '../voiceBackendProbe'
 import { agentDisplayLabel } from '../shapes/fleet-utils'
+import { normalizeUnreadRailVisibilityMode } from '../shapes/fleet-unread-agent-rail'
 // @ts-ignore - vanilla JS module
 import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
 import {
@@ -65,7 +66,7 @@ type PrefsSectionId = 'account' | 'appearance' | 'chat-activity' | 'document-edi
 const PREFS_SEARCH_TEXT: Record<PrefsSectionId, string> = {
   account: 'account user identity switch classroom device transfer',
   appearance: 'appearance theme colour color scheme dark light system one fog warm power company text font size quiet chrome faint',
-  'chat-activity': 'chat activity workspace agents project all default dm quiet tools only activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
+  'chat-activity': 'chat activity workspace agents project all default dm quiet tools only unread sender rail badge single chat off activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
   'document-editor': 'document editor link previews eye hover click panel toc button table of contents compact vim follow build save cmd click local texsync',
   voice: 'voice microphone audio input system default bluetooth backend off browser deepgram suppress computer audio playback tv tts echo cancellation collaborators livekit recording toggle shortcut right shift f18 submit phrases dictation destination editor note color',
   'devices-system': 'devices system rename per device overrides global panel layout height rail column preferred minimum margin aspect snap strength nudge edge zone response curve bots self check countdown',
@@ -274,6 +275,7 @@ function readAll() {
     readabilityProfiles: getReadabilityProfiles(),
     agentsDefaultScope: getPref('fleet-agents-default-scope'),
     chatDefaultMode: getPref('fleet-chat-default-mode'),
+    unreadRailMode: normalizeUnreadRailVisibilityMode(getPref('fleet-unread-rail-mode')),
     foldBash: getPref('fold-bash-lines'),
     foldWrite: getPref('fold-write-lines'),
     foldMd: getPref('fold-md-lines'),
@@ -627,6 +629,23 @@ export function PrefsTab({
               <option key={opt.value} value={opt.value}>{opt.label}</option>
             ))}
           </select>
+        </div>
+
+        <div className="prefs-choice-row">
+          <span>Unread sender rail</span>
+          <div className="prefs-segment-row" role="group" aria-label="Unread sender rail">
+            {([['single', 'Single chat only'], ['all', 'All chats'], ['off', 'Off']] as const).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                className={`prefs-segment${prefs.unreadRailMode === mode ? ' active' : ''}`}
+                aria-pressed={prefs.unreadRailMode === mode}
+                onClick={() => setPref('fleet-unread-rail-mode', mode)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <label className="prefs-num-row">

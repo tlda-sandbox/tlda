@@ -102,6 +102,11 @@ const DEFAULTS = {
   // Default Traffic mode when opening or seeding a new chat panel.
   // 'dm' shows DM messages + tools/terminal prose without cross-agent chatter.
   'fleet-chat-default-mode': 'dm' as 'dm-chat' | 'dm-quiet' | 'dm' | 'agent',
+  // Top-left unread-sender rail visibility in chat panels (Skip, chat#11223720 / #11223857):
+  // 'single' shows only on single-chat / phone layouts; 'all' shows on every owned
+  // chat with cross-panel deduplicated unread senders; 'off' disables the rail and
+  // skips its server subscription.
+  'fleet-unread-rail-mode': 'single' as 'single' | 'all' | 'off',
   'fleet-maximized-size': null as { w: number; h: number } | null,
   // The snap lines a layout made permanent, per project + person + device. Here
   // rather than in the room because a layout is one person's on one device, and
