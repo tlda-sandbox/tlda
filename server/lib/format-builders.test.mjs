@@ -10,7 +10,7 @@ import { finalizeDocumentBuild } from './document-build-finalizer.mjs'
 import { closeProjectStore, createProject, initProjectStore, updateProject } from './project-store.mjs'
 import { buildHtmlDocument, buildSlidesDocument } from './format-builders.mjs'
 
-test('the common finalizer owns manifest publication, project metadata, and reload', async () => {
+test('the common finalizer owns project metadata and reload, and stores no project manifest', async () => {
   const root = mkdtempSync(join(tmpdir(), 'tlda-document-finalizer-'))
   const updates = []
   const signals = []
@@ -36,7 +36,9 @@ test('the common finalizer owns manifest publication, project metadata, and relo
       broadcastSignal: (...args) => signals.push(args),
     })
 
-    assert.equal(existsSync(join(root, 'notes', 'output', 'document-manifest.json')), true)
+    // The project's documents are described by the per-root manifests the
+    // boundary writes; there is no project manifest.
+    assert.equal(existsSync(join(root, 'notes', 'output', 'document-manifest.json')), false)
     // The source format and renderer are derived from the roots, not stored.
     assert.equal(Object.hasOwn(updates[0].update, 'sourceFormat'), false)
     assert.equal(Object.hasOwn(updates[0].update, 'renderer'), false)

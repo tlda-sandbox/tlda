@@ -38,7 +38,8 @@ test('real Beamer uses the LaTeX adapter and produces a slides manifest over SVG
     assert.equal(result.manifest.view.capabilities.presentation, true)
     assert.equal(result.manifest.pages.length, 2)
     assert.equal(existsSync(join(projects, 'beamer', 'output', 'main.dvi')), true)
-    assert.equal(existsSync(join(projects, 'beamer', 'output', 'document-manifest.json')), true)
+    assert.equal(existsSync(join(projects, 'beamer', 'output', 'documents.json')), true)
+    assert.equal(existsSync(join(projects, 'beamer', 'output', 'document-manifest.json')), false)
     const record = await readProject('beamer')
     assert.equal(record.buildStatus, 'success')
     // The deck's own manifest says slides; the project record does not.

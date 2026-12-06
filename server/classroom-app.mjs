@@ -21,7 +21,7 @@ import { roomAccessFor } from './lib/room-access.mjs'
 import { bookRoomOf, studentOverlayRoomOwner } from '../shared/classroom-rooms.mjs'
 import { initSyncRooms, getOrCreateRoom, getRoomRecords, getShapesAt, listActiveRooms, assertTypedRoomRecord, flushAllRooms, closeAllRooms } from './lib/sync-rooms.mjs'
 import { readBuildInfo } from './lib/build-info.mjs'
-import { readProjectDocuments } from './lib/root-manifests.mjs'
+import { readOriginManifestFrom, readProjectDocuments } from './lib/root-manifests.mjs'
 import { owningFormat } from '../shared/document-formats.mjs'
 import { classroomRecordingCourse } from './lib/classroom-recording-access.mjs'
 import { createClassroomAudioMaterializer } from './lib/recording-audio-clip.mjs'
@@ -117,12 +117,17 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
   }))
 
   const privateDocs = privateClassroomDocs({ store, projectsDir: filesRoot, readProject: files.readProject, allowReaderShell: false,
-    sendManifest: (req, res, pages) => {
-      // The document the entitled pages belong to.
-      const documents = readProjectDocuments(join(files.projectDir(req.docsAsset.name), 'output'))
+    sendManifest: async (req, res, pages) => {
+      // The document the entitled pages belong to, else the document at the origin.
+      const outputRoot = join(files.projectDir(req.docsAsset.name), 'output')
       const wanted = new Set(pages.map(page => page.file))
-      const manifest = documents.find(entry => entry.manifest.pages.some(page => wanted.has(page.file)))?.manifest
-        || documents.find(entry => entry.owner)?.manifest
+      let manifest
+      try {
+        manifest = readProjectDocuments(outputRoot).find(entry => entry.manifest.pages.some(page => wanted.has(page.file)))?.manifest
+          || await readOriginManifestFrom(outputRoot)
+      } catch (error) {
+        return res.status(500).json({ error: `${req.docsAsset.name}: its build output's document index or manifests could not be read (${error.message})` })
+      }
       if (!manifest) return res.status(404).json({ error: 'The retained document manifest is missing' })
       // The reader needs the existing rendering contract and entitled pages,
       // never authored roots, source mappings or the manifest's asset inventory.

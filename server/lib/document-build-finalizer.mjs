@@ -1,10 +1,11 @@
-import { outputDir } from './project-store.mjs'
-import { writeDocumentManifest } from './document-manifest.mjs'
+import { normalizeDocumentManifest } from './document-manifest.mjs'
 
 export async function finalizeDocumentBuild(name, result, reporter) {
   if (!result?.manifest) throw new Error(`Document builder for ${name} returned no manifest`)
   if (!reporter) throw new Error('Document build finalizer requires a reporter')
-  const manifest = writeDocumentManifest(outputDir(name), result.manifest)
+  // A project stores no manifest of its own: its documents are described by
+  // the build's per-root manifests (root-manifests.mjs), written beside this.
+  const manifest = normalizeDocumentManifest(result.manifest)
   const builtAt = new Date().toISOString()
   await reporter.updateProject(name, {
     // A failed adapter result still publishes what serves, but is never recorded
