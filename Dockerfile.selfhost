@@ -17,7 +17,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY package.json package-lock.json ./
 COPY patches/ ./patches/
-RUN npm install --ignore-scripts
+# @tldraw/editor is a git dependency on the tldraw fork, whose commit already
+# ships its built dist. npm 10 (this image's) still "prepares" a git dependency
+# that has build scripts, with a nested install that crashes ("Cannot read
+# properties of null (reading 'edgesOut')"). _PACOTE_NO_PREPARE_ names the
+# fork's lockfile spec so npm skips that; scripts/claude-cloud-worker/
+# install-deps.sh does the same.
+RUN _PACOTE_NO_PREPARE_="$(node -p 'require("./package-lock.json").packages["node_modules/@tldraw/editor"].resolved')" \
+    npm install --ignore-scripts
 
 COPY . .
 
@@ -27,7 +34,8 @@ COPY . .
 ENV NODE_OPTIONS=--max-old-space-size=6144
 RUN TLDA_CONFIG_DIR=/tmp/tlda-build-cfg node cli/tlda.mjs config init \
     && npm rebuild \
-    && TLDA_CONFIG_DIR=/tmp/tlda-build-cfg npm install \
+    && _PACOTE_NO_PREPARE_="$(node -p 'require("./package-lock.json").packages["node_modules/@tldraw/editor"].resolved')" \
+       TLDA_CONFIG_DIR=/tmp/tlda-build-cfg npm install \
     && rm -rf /tmp/tlda-build-cfg
 
 # The revision and image this is, for /api/build-info. Set by the selfhost-image
