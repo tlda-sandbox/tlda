@@ -1,12 +1,29 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 // @ts-ignore — vanilla JS module
 import { chooseVoiceInput, preferredVoiceInput, subscribeVoiceInput, voiceInputObservation } from '../voice.mjs'
+import {
+  playbackSuppressionObservation,
+  retryPlaybackSuppression,
+  setSuppressPlayback,
+  subscribeMicAudioPolicy,
+} from '../micAudioPolicy'
+import {
+  getLiveCollaboratorAudioState,
+  setIncludeCollaborators,
+  subscribeLiveCollaboratorAudio,
+} from '../livekit/liveCollaboratorAudio'
 
 export function VoiceMicrophonePicker({ browserManaged }: { browserManaged: boolean }) {
   const [selected, setSelected] = useState(preferredVoiceInput)
   const [capture, setCapture] = useState(voiceInputObservation)
+  const [suppression, setSuppression] = useState(playbackSuppressionObservation)
   const [inputs, setInputs] = useState<MediaDeviceInfo[]>([])
   const [access, setAccess] = useState('')
+  const collaborators = useSyncExternalStore(
+    subscribeLiveCollaboratorAudio,
+    getLiveCollaboratorAudioState,
+    getLiveCollaboratorAudioState,
+  )
 
   useEffect(() => {
     const media = navigator.mediaDevices
@@ -15,6 +32,7 @@ export function VoiceMicrophonePicker({ browserManaged }: { browserManaged: bool
       const turn = ++revision
       setSelected(preferredVoiceInput())
       setCapture(voiceInputObservation())
+      setSuppression(playbackSuppressionObservation())
       try {
         const devices = await media.enumerateDevices()
         if (turn !== revision) return
@@ -37,13 +55,17 @@ export function VoiceMicrophonePicker({ browserManaged }: { browserManaged: bool
       }
     }
     void refresh()
-    const unsubscribe = subscribeVoiceInput(refresh)
+    const unsubscribeVoice = subscribeVoiceInput(refresh)
+    const unsubscribePolicy = subscribeMicAudioPolicy(() => {
+      setSuppression(playbackSuppressionObservation())
+    })
     media?.addEventListener('devicechange', refresh)
     window.addEventListener('focus', refresh)
     window.addEventListener('storage', refresh)
     return () => {
       revision++
-      unsubscribe()
+      unsubscribeVoice()
+      unsubscribePolicy()
       media?.removeEventListener('devicechange', refresh)
       window.removeEventListener('focus', refresh)
       window.removeEventListener('storage', refresh)
@@ -52,13 +74,77 @@ export function VoiceMicrophonePicker({ browserManaged }: { browserManaged: bool
 
   const active = capture.active
   const activeName = active && (active.label || inputs.find(d => d.deviceId === active.id)?.label || 'Browser did not report a name')
+  const includedNames = collaborators.participants.map(p => (p.muted ? `${p.participantName} (muted)` : p.participantName))
 
-  return <>
+  return <div className="prefs-microphone-group">
     <select aria-label="Dictation microphone" className="prefs-select prefs-microphone-select" value={selected} disabled={browserManaged && !selected} onChange={e => chooseVoiceInput(e.target.value)}>
       <option value="">System default</option>
       {selected && !inputs.some(d => d.deviceId === selected) && <option value={selected}>Saved microphone (not listed)</option>}
       {inputs.map((d, i) => <option key={d.deviceId} value={d.deviceId} disabled={browserManaged}>{d.label || `Microphone ${i + 1}`}</option>)}
     </select>
+
+    <div className="prefs-microphone-option">
+      <label className="prefs-check prefs-microphone-toggle">
+        <input
+          type="checkbox"
+          checked={suppression.requested}
+          onChange={e => setSuppressPlayback(e.target.checked)}
+        />
+        <span>Suppress all computer audio</span>
+      </label>
+      <div className="prefs-hint prefs-microphone-helper">
+        Reduce TV, spoken output, and other computer playback picked up by your mic.
+      </div>
+      <div role="status" className="prefs-section-summary prefs-microphone-substatus prefs-microphone-suppression-status">
+        <div>
+          Processing · {suppression.headline}
+          {suppression.blockedReason === 'permission-denied' && (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="prefs-inline-btn"
+                onClick={() => retryPlaybackSuppression()}
+              >
+                Retry
+              </button>
+            </>
+          )}
+        </div>
+        {suppression.detail && <div>{suppression.detail}</div>}
+        {suppression.savedForTabOnly && <div>Suppression preference saved for this tab only.</div>}
+        {browserManaged && suppression.requested && (
+          <div>Browser dictation uses its own mic pipeline; full suppression applies to Deepgram, recordings, and LiveKit calls.</div>
+        )}
+      </div>
+    </div>
+
+    {collaborators.inRoom && (
+      <div className="prefs-microphone-option prefs-microphone-collaborators">
+        <label className="prefs-check prefs-microphone-toggle">
+          <input
+            type="checkbox"
+            checked={collaborators.includeCollaborators}
+            onChange={e => setIncludeCollaborators(e.target.checked)}
+          />
+          <span>Include collaborators</span>
+        </label>
+        <div className="prefs-hint prefs-microphone-helper">
+          Record collaborators&apos; LiveKit audio tracks alongside your mic without muting the call.
+        </div>
+        <div role="status" className="prefs-section-summary prefs-microphone-substatus prefs-microphone-collaborators-status">
+          {collaborators.includeCollaborators ? (
+            includedNames.length > 0
+              ? <div>Included ({includedNames.length}) · {includedNames.join(', ')}</div>
+              : <div>Included · Waiting for collaborators with audio in this room.</div>
+          ) : (
+            <div>Recording input · Microphone only</div>
+          )}
+          {collaborators.savedForTabOnly && <div>Collaborator selection saved for this tab only.</div>}
+        </div>
+      </div>
+    )}
+
     <div role="status" className="prefs-section-summary prefs-microphone-status">
       {browserManaged
         ? <div>Browser dictation uses System default and cannot report the active input.{selected && ' Choose System default or use Deepgram with your saved microphone.'}</div>
@@ -69,5 +155,5 @@ export function VoiceMicrophonePicker({ browserManaged }: { browserManaged: bool
       {capture.error && <div>{capture.error}</div>}
       {!browserManaged && access && <div>{access}</div>}
     </div>
-  </>
+  </div>
 }

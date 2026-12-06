@@ -50,12 +50,14 @@ router.post('/token', requireRead, async (req, res) => {
       ttl: '6h',
       metadata: JSON.stringify({
         app: 'tlda',
+        role: 'collaborator',
         doc,
         session,
       }),
       attributes: {
         'tlda.doc': doc,
         'tlda.session': session,
+        'tlda.role': 'collaborator',
       },
     })
     token.addGrant({

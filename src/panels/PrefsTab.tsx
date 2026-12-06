@@ -66,7 +66,7 @@ const PREFS_SEARCH_TEXT: Record<PrefsSectionId, string> = {
   appearance: 'appearance theme colour color scheme dark light system one fog lilac warm power mono blue text font size faint',
   'chat-activity': 'chat activity workspace agents project all default dm quiet tools only activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
   'document-editor': 'document editor link previews eye hover click panel toc button table of contents compact vim follow build save cmd click local texsync',
-  voice: 'voice microphone audio input system default bluetooth backend off browser deepgram toggle shortcut right shift f18 submit phrases dictation destination editor note color',
+  voice: 'voice microphone audio input system default bluetooth backend off browser deepgram suppress computer audio playback tv tts echo cancellation collaborators livekit recording toggle shortcut right shift f18 submit phrases dictation destination editor note color',
   'devices-system': 'devices system rename per device overrides global panel layout height rail column preferred minimum margin aspect snap strength nudge edge zone response curve bots self check countdown',
 }
 const ADVANCED_SEARCH_TEXT = {
@@ -847,9 +847,9 @@ export function PrefsTab({
           </select>
         </PrefSubsection>
 
-        {(selectedVoiceBackend === 'deepgram-sdk' || selectedVoiceBackend === 'chrome') && <PrefSubsection title="Dictation microphone">
+        <PrefSubsection title="Microphone">
           <VoiceMicrophonePicker browserManaged={selectedVoiceBackend === 'chrome'} />
-        </PrefSubsection>}
+        </PrefSubsection>
 
         {voiceEnabled && (
           <>
