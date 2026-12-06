@@ -5,6 +5,8 @@ import { readFile, statfs } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { UTILITY_BUILD_OS_PRIORITY } from './build-priority.mjs'
+import { buildAsQueued } from './project-revision-status.mjs'
+import { createSourceLifecycleStore } from './source-lifecycle.mjs'
 
 const worker = fileURLToPath(new URL('./classroom-delivery-worker.mjs', import.meta.url))
 const running = new Map()
@@ -18,6 +20,80 @@ export const DEFAULT_MIN_FREE_BYTES = 15 * 1024 ** 3
 
 export const isHomeworkMaster = root => /^homework\/[^/]+\.qmd$/i.test(root) && !/\.(?:handout|solutions)\.qmd$/i.test(root)
 export const classroomDeliveryCache = publicationDir => `${publicationDir}.delivery-cache/handouts`
+
+const SHA40_RE = /^[a-f0-9]{40}$/
+const FAILED_OR_NONFINAL_BUILD_STATES = new Set(['build_failed', 'partial', 'cancelled', 'superseded'])
+
+/**
+ * Resolve the source revision classroom delivery should derive and serve for a
+ * homework master's retained authoring build.
+ *
+ * Normally this is `artifactRev` (`entry.provenance.sourceRevision`). When a
+ * newer revision changed only non-authoring build-tree files (such as the
+ * handout packager scripts in `Tlda-Build-Tree`), `build-quarto-project.mjs`
+ * reuses the retained authoring artifact without recompiling, leaving
+ * `entry.provenance.sourceRevision` at the older render commit while the
+ * project's published revision advances. Follow the newer published revision
+ * (never a pending, failed, partial, cancelled, or superseded one) so
+ * classroom delivery materializes the updated build tree.
+ */
+export function latestPublishedRevisionForArtifact(lifecycles, artifactRev, { explicitSourceRevision = null, submission = undefined } = {}) {
+  const validExplicit = typeof explicitSourceRevision === 'string' && SHA40_RE.test(explicitSourceRevision)
+    ? explicitSourceRevision
+    : null
+  const rows = Array.isArray(lifecycles) ? lifecycles : []
+  const published = rows
+    .filter(row => typeof row?.sourceRevision === 'string' && SHA40_RE.test(row.sourceRevision))
+    .filter(row => {
+      const build = submission ? buildAsQueued(row, { submission }) : buildAsQueued(row)
+      if (build?.state === 'built' && build?.result?.ok !== false) return true
+      if (row.version?.state === 'versioned' && !FAILED_OR_NONFINAL_BUILD_STATES.has(build?.state)) return true
+      return false
+    })
+    .sort((a, b) => (b.acceptSeq ?? 0) - (a.acceptSeq ?? 0))
+
+  const newest = published[0] || null
+  if (validExplicit) {
+    if (newest && newest.sourceRevision !== validExplicit) {
+      const explicitRow = rows.find(row => row?.sourceRevision === validExplicit)
+      if (explicitRow && (newest.acceptSeq ?? 0) > (explicitRow.acceptSeq ?? 0)) {
+        return newest.sourceRevision
+      }
+    }
+    return validExplicit
+  }
+
+  if (!artifactRev || !newest || newest.sourceRevision === artifactRev) return artifactRev || null
+  const artRow = rows.find(row => row?.sourceRevision === artifactRev)
+  if (artRow && (artRow.acceptSeq ?? 0) > (newest.acceptSeq ?? 0)) return artifactRev
+  return newest.sourceRevision
+}
+
+export async function resolveDeliverySourceRevision(project, entry, {
+  branch = 'main',
+  projectsDir = null,
+  readLifecycles = null,
+  explicitSourceRevision = null,
+  submission = undefined,
+} = {}) {
+  const artifactRev = entry?.provenance?.sourceRevision || null
+  if (!artifactRev) return null
+  if (branch !== 'main') {
+    return typeof explicitSourceRevision === 'string' && SHA40_RE.test(explicitSourceRevision)
+      ? explicitSourceRevision
+      : artifactRev
+  }
+  let lifecycles = []
+  if (typeof readLifecycles === 'function') {
+    lifecycles = await readLifecycles(project)
+  } else if (projectsDir) {
+    lifecycles = createSourceLifecycleStore({
+      root: join(projectsDir, project, '.source-lifecycle'),
+      project,
+    }).listRevisionLifecycles(project)
+  }
+  return latestPublishedRevisionForArtifact(lifecycles, artifactRev, { explicitSourceRevision, submission })
+}
 
 function recordDeliveryState(key, entry) {
   deliveryStates.delete(key)

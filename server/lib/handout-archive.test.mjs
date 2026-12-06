@@ -8,9 +8,11 @@ import {
   classroomDeliveryCache,
   classroomDeliveryPath,
   classroomDeliveryStatus,
+  latestPublishedRevisionForArtifact,
   resetClassroomDeliveryStatusForTests,
   startClassroomDelivery,
 } from './classroom-delivery.mjs'
+import { createSourceLifecycleStore } from './source-lifecycle.mjs'
 import {
   parseHandoutArchivePath,
   resolveHandoutArchive,
@@ -367,4 +369,124 @@ test('serves checked student HTML page, handout asset subtrees, and handout PDF 
 
   // Non-homework project _assets/ misses are untouched (returns null).
   assert.equal(await resolveHandoutDerivative({ name: 'chapter-sampling', filePath: '_assets/b-hw6/site_libs/quarto.js', project: chapterProject, cacheRoot, storeRoot }), null)
+})
+
+test('homework delivery follows newer published revision when retained authoring artifact was reused', async t => {
+  resetClassroomDeliveryStatusForTests()
+  const base = mkdtempSync(join(tmpdir(), 'tlda-handout-reuse-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const projectsDir = join(base, 'projects')
+  const storeRoot = join(base, 'store')
+  const staticDir = join(base, 'static-site')
+  const cacheRoot = classroomDeliveryCache(staticDir)
+  const REV_C = 'd'.repeat(40)
+  const hwProject = { name: 'homework-comparing-estimators', documentRoots: [{ path: 'homework/homework-comparing-estimators.qmd', format: 'qmd' }] }
+
+  // Retained authoring artifact stayed pinned at REV_A (unchanged QMD closure).
+  makeRetainedArtifact(storeRoot, 'homework-comparing-estimators', 'homework/homework-comparing-estimators.qmd', {
+    buildId: 'mxb1o3u8-1',
+    sourceRevision: REV_A,
+  })
+
+  // Record lifecycle: REV_A built (seq 10), REV_B published/built reusing the
+  // authoring artifact (seq 11, e.g. Tlda-Build-Tree packager update), and
+  // REV_C failed/pending (seq 12) which must NOT be followed.
+  const lifecycle = createSourceLifecycleStore({
+    root: join(projectsDir, 'homework-comparing-estimators', '.source-lifecycle'),
+    project: 'homework-comparing-estimators',
+  })
+  lifecycle.recordRevisionAdmission('homework-comparing-estimators', REV_A, 10, 'daemon')
+  lifecycle.recordRevisionPhase('homework-comparing-estimators', REV_A, 'build', 'built', { ok: true })
+  lifecycle.recordRevisionAdmission('homework-comparing-estimators', REV_B, 11, 'daemon')
+  lifecycle.recordRevisionPhase('homework-comparing-estimators', REV_B, 'version', 'versioned', { ok: true })
+  lifecycle.recordRevisionAdmission('homework-comparing-estimators', REV_C, 12, 'daemon')
+  lifecycle.recordRevisionPhase('homework-comparing-estimators', REV_C, 'build', 'build_failed', { ok: false })
+
+  const rows = lifecycle.listRevisionLifecycles('homework-comparing-estimators')
+  assert.equal(latestPublishedRevisionForArtifact(rows, REV_A), REV_B)
+
+  // Negative controls: pending, partial, cancelled, and failed revisions are never followed.
+  const pendingRows = [
+    { sourceRevision: REV_A, acceptSeq: 10, build: { state: 'built', result: { ok: true } } },
+    { sourceRevision: REV_B, acceptSeq: 11, build: { state: 'pending' } },
+    { sourceRevision: REV_C, acceptSeq: 12, build: { state: 'partial' } },
+  ]
+  assert.equal(latestPublishedRevisionForArtifact(pendingRows, REV_A), REV_A)
+
+  // Stale REV_A cache entry is refused as stale once REV_B is published.
+  const staleDir = classroomDeliveryPath({ cacheRoot, project: 'homework-comparing-estimators', root: 'homework/homework-comparing-estimators.qmd', sourceRevision: REV_A })
+  mkdirSync(join(staleDir, 'output', 'homework', 'handouts'), { recursive: true })
+  writeFileSync(join(staleDir, 'output', 'homework', 'handouts', 'homework-comparing-estimators-handout.zip'), 'OLD')
+  writeFileSync(join(staleDir, 'checked.json'), JSON.stringify({
+    project: 'homework-comparing-estimators', sourceRevision: REV_A, root: 'homework/homework-comparing-estimators.qmd',
+    buildTree: REV_A, buildId: 'mxb1o3u8-1', checkedAt: '2026-12-05T18:29:00.000Z',
+  }))
+
+  const staleLookup = await resolveHandoutDerivative({
+    name: 'homework-comparing-estimators',
+    filePath: 'homework/handouts/homework-comparing-estimators-handout.zip',
+    project: hwProject,
+    cacheRoot,
+    storeRoot,
+    projectsDir,
+  })
+  assert.equal(staleLookup.status, 404)
+  assert.equal(staleLookup.state, 'stale')
+  assert.match(staleLookup.error, new RegExp(REV_B.slice(0, 9)))
+
+  // Post-build hook with explicit REV_B (reused authoring build) schedules
+  // classroom delivery at REV_B instead of skipping when REV_B !== REV_A.
+  const startedRevs = []
+  const schedExplicit = await scheduleHomeworkHandoutDelivery('homework-comparing-estimators', REV_B, {
+    staticDir,
+    projectsDir,
+    storeRoot,
+    readProjectRecord: async () => hwProject,
+    measureFreeBytes: async () => DEFAULT_MIN_FREE_BYTES + 1024 ** 3,
+    startDelivery: req => {
+      startedRevs.push(req.sourceRevision)
+      return Promise.resolve({ output: join(base, 'out') })
+    },
+    log: () => {},
+  })
+  assert.equal(schedExplicit.triggered, true)
+  assert.deepEqual(startedRevs, [REV_B])
+
+  // Backfill (sourceRevision = null) also resolves REV_B from lifecycle.
+  startedRevs.length = 0
+  const schedBackfill = await scheduleHomeworkHandoutDelivery('homework-comparing-estimators', null, {
+    staticDir,
+    projectsDir,
+    storeRoot,
+    readProjectRecord: async () => hwProject,
+    measureFreeBytes: async () => DEFAULT_MIN_FREE_BYTES + 1024 ** 3,
+    startDelivery: req => {
+      startedRevs.push(req.sourceRevision)
+      return Promise.resolve({ output: join(base, 'out') })
+    },
+    log: () => {},
+  })
+  assert.equal(schedBackfill.triggered, true)
+  assert.deepEqual(startedRevs, [REV_B])
+
+  // Once REV_B checked delivery exists, lookup serves 200 for REV_B.
+  const freshDir = classroomDeliveryPath({ cacheRoot, project: 'homework-comparing-estimators', root: 'homework/homework-comparing-estimators.qmd', sourceRevision: REV_B })
+  mkdirSync(join(freshDir, 'output', 'homework', 'handouts'), { recursive: true })
+  writeFileSync(join(freshDir, 'output', 'homework', 'handouts', 'homework-comparing-estimators-handout.zip'), 'NEW-ZIP')
+  writeFileSync(join(freshDir, 'checked.json'), JSON.stringify({
+    project: 'homework-comparing-estimators', sourceRevision: REV_B, root: 'homework/homework-comparing-estimators.qmd',
+    buildTree: REV_B, buildId: 'mxb1o3u8-1', checkedAt: '2026-12-06T08:02:30.000Z',
+  }))
+
+  const freshLookup = await resolveHandoutDerivative({
+    name: 'homework-comparing-estimators',
+    filePath: 'homework/handouts/homework-comparing-estimators-handout.zip',
+    project: hwProject,
+    cacheRoot,
+    storeRoot,
+    projectsDir,
+  })
+  assert.equal(freshLookup.status, 200)
+  assert.equal(freshLookup.sourceRevision, REV_B)
+  assert.equal(readFileSync(freshLookup.filePath, 'utf8'), 'NEW-ZIP')
 })

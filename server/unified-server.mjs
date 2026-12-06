@@ -7728,6 +7728,8 @@ app.use('/docs', async (req, res, next) => {
         project,
         cacheRoot: staticDir ? classroomDeliveryCache(staticDir) : null,
         storeRoot: configuredArtifactStoreRoot(),
+        projectsDir: PROJECTS_DIR,
+        readLifecycles: async projectName => (await sourceLifecycleStore(projectName)).listRevisionLifecycles(projectName),
       })
       if (outcome) {
         if (outcome.status === 200) {

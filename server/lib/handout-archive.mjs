@@ -33,7 +33,9 @@ import {
   classroomDeliveryPath,
   classroomDeliveryStatus,
   isHomeworkMaster,
+  latestPublishedRevisionForArtifact,
   readClassroomDelivery,
+  resolveDeliverySourceRevision,
   startClassroomDelivery,
 } from './classroom-delivery.mjs'
 import { configuredArtifactStoreRoot } from './build-artifacts.mjs'
@@ -186,6 +188,8 @@ export async function resolveHandoutDerivative({
   cacheRoot = null,
   storeRoot = null,
   branch = 'main',
+  projectsDir = null,
+  readLifecycles = null,
   getDeliveryStatus = classroomDeliveryStatus,
   readDelivery = readClassroomDelivery,
   readArtifact = readIntegrationArtifact,
@@ -244,7 +248,11 @@ export async function resolveHandoutDerivative({
     }
   }
 
-  const sourceRevision = entry.provenance?.sourceRevision
+  const sourceRevision = await resolveDeliverySourceRevision(name, entry, {
+    branch,
+    projectsDir,
+    readLifecycles,
+  })
   if (!sourceRevision) {
     return {
       status: 404,
@@ -342,6 +350,7 @@ export async function resolveHandoutDerivative({
 }
 
 export const resolveHandoutArchive = resolveHandoutDerivative
+export { latestPublishedRevisionForArtifact, resolveDeliverySourceRevision }
 
 /**
  * Kick off checked classroom delivery in the background after a homework
@@ -374,9 +383,14 @@ export async function scheduleHomeworkHandoutDelivery(name, sourceRevision = nul
   const started = []
   for (const root of roots) {
     const { entry } = readArtifact(name, root, branch, storeRoot)
-    const rev = entry?.provenance?.sourceRevision
-    if (!entry || !rev) continue
-    if (sourceRevision && rev !== sourceRevision) continue
+    if (!entry) continue
+    const rev = await resolveDeliverySourceRevision(name, entry, {
+      branch,
+      projectsDir,
+      readLifecycles: options.readLifecycles ?? null,
+      explicitSourceRevision: sourceRevision,
+    })
+    if (!rev) continue
     const referencedSources = entry.provenance?.referencedSources || []
     const request = {
       cacheRoot,
