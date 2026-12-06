@@ -607,3 +607,41 @@ test('buildQuartoProject runs generate-shared-code.py once upfront whenever comp
     rmSync(base, { recursive: true, force: true })
   }
 })
+
+// A live root whose last successful build retained nothing must compile even
+// when this revision does not change it. Selecting live roots only by change
+// left such a root unbuilt for good: the change set never named it again, and
+// every later build linked nothing for it and reported success (HW8 and HW7,
+// 2026-12-05: `pageFiles: []` after "successful" builds). The root's file is
+// absent here so the attempt fails fast instead of running Quarto; what is
+// asserted is that the build attempted it, and that a retained root is still
+// linked rather than recompiled.
+test('an unchanged live root with no retained artifact compiles; one with a retained artifact relinks', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'tlda-live-root-retained-'))
+  try {
+    const projectDir = join(base, 'tree')
+    const storeRoot = join(base, 'store')
+    mkdirSync(projectDir, { recursive: true })
+    writeFileSync(join(projectDir, '_quarto.yml'), 'project:\n  type: default\n')
+    const root = 'homework/hw.qmd'
+    const project = { name: 'hw', mainFile: root, format: 'qmd' }
+    const build = (outputDir, sourceRevision) => buildQuartoProject('hw', () => {}, {
+      projectDir, outputDir, storeRoot, sourceRevision, project,
+      liveRoots: [root], liveRootsToCompile: [],
+    })
+
+    const unretained = await build(join(base, 'out-1'), 'rev-1')
+    assert.deepEqual((unretained.rootFailures || []).map(failure => failure.root), [root],
+      'with nothing retained, the unchanged live root is compiled (and fails here only because its file is absent)')
+
+    const seed = join(base, 'seed')
+    writeLinkedPage(seed, 'homework/hw.html', DECK_HTML)
+    await retainArtifact({ project: 'hw', root, branch: 'main', fromDir: seed, sourceRevision: 'rev-1', storeRoot })
+    const retained = await build(join(base, 'out-2'), 'rev-2')
+    assert.equal(retained.ok, true)
+    assert.deepEqual(retained.compiled, [], 'a retained, unchanged live root is linked, not recompiled')
+    assert.equal(retained.rootFailures, undefined)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})

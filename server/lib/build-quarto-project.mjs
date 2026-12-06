@@ -479,15 +479,26 @@ export async function buildQuartoProject(name, log = console.log, {
   // a temp store: chapter A's bytes removed, and deciding what to compile for
   // an unrelated edit to chapter B threw chapter A's error.
   const cacheMisses = []
-  const toCompile = liveRootsToCompile !== null
-    ? quartoDocumentRootPaths(liveRootsToCompile, project)
-    : ordinaryRootsToCompile(declared, projectDir, changedFiles, root => !!retainedArtifact(name, root, branch, {
-      storeRoot,
-      onMiss: (miss) => {
-        cacheMisses.push(miss)
-        log(`[qmd] ${name}: ${describeArtifactMiss(miss)}; recompiling this root`)
-      },
-    }))
+  const hasRetained = root => !!retainedArtifact(name, root, branch, {
+    storeRoot,
+    onMiss: (miss) => {
+      cacheMisses.push(miss)
+      log(`[qmd] ${name}: ${describeArtifactMiss(miss)}; recompiling this root`)
+    },
+  })
+  // A LIVE ROOT WITH NO RETAINED ARTIFACT COMPILES, whatever the change set
+  // says, as an ordinary root already does (`ordinaryRootsToCompile`'s
+  // no-retained-artifact branch). Selecting live roots only by change left a
+  // root whose last successful build retained nothing unbuilt for good: its
+  // bytes never change again, so the change set never names it, and every
+  // later build linked nothing for it and reported success. Only a revision
+  // that carries the complete live-root snapshot (`liveRoots`) declares which
+  // roots are live, so only then is a root without an artifact one to build.
+  const changedLive = liveRootsToCompile !== null ? new Set(quartoDocumentRootPaths(liveRootsToCompile, project)) : null
+  const toCompile = changedLive !== null
+    ? declared.filter(root => changedLive.has(root) || (liveRoots !== null && !hasRetained(root)))
+      .concat([...changedLive].filter(root => !declared.includes(root)))
+    : ordinaryRootsToCompile(declared, projectDir, changedFiles, hasRetained)
   if (liveRootsToCompile === null && toCompile.length < declared.length) {
     log(`[qmd] ${name}: ${declared.length - toCompile.length} of ${declared.length} root(s) untouched by this change (${(changedFiles || []).join(', ')}); linking their retained build`)
   }
