@@ -1,3 +1,4 @@
+import { bookMemberDocPath } from '../shared/book-member-link.mjs'
 import { presentationRoute } from './presentationRoute.ts'
 
 /** A workspace opens in the top-level browser, never as a document iframe. */
@@ -232,25 +233,7 @@ export function bookMemberLinkPath(
   }
   const served = resolved.match(/^\/docs\/[^/]+\/(.+\.html)$/)
   if (!served) return null
-  const coursePath = decodeURIComponent(served[1])
-  const ordered = [...collections].sort((a, b) => Number(!!b.primary) - Number(!!a.primary))
-  for (const collection of ordered) {
-    const member = [...collection.members, ...(collection.decks || [])].find(m =>
-      m.state === 'linked' && m.item.replace(/\.qmd$/, '.html') === coursePath)
-    if (member) return `/docs/${encodeURIComponent(member.name)}/${coursePath.split('/').map(encodeURIComponent).join('/')}`
-  }
-  // A homework's companion `-solutions.html` is built and served in the same
-  // member project as its `.qmd` (for example `homework-06-solutions.html`
-  // lives in `homework-06` alongside `homework/homework-06.qmd`).
-  if (coursePath.endsWith('-solutions.html')) {
-    const baseCoursePath = coursePath.replace(/-solutions\.html$/, '.html')
-    for (const collection of ordered) {
-      const member = collection.members.find(m =>
-        m.state === 'linked' && m.item.replace(/\.qmd$/, '.html') === baseCoursePath)
-      if (member) return `/docs/${encodeURIComponent(member.name)}/${coursePath.split('/').map(encodeURIComponent).join('/')}`
-    }
-  }
-  return null
+  return bookMemberDocPath(decodeURIComponent(served[1]), collections)
 }
 
 /**
