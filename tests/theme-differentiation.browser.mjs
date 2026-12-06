@@ -346,6 +346,8 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
       const bs = getComputedStyle(document.body)
       const bgEl = document.querySelector('.tl-background')
       const nickHuman = document.querySelector('.fleet-chat-shape .nick-human')
+      const fromUserLine = document.querySelector('.fleet-chat-shape .chat-line.from-user')
+      const incomingLine = document.querySelector('.fleet-chat-shape .chat-line:not(.from-user):not(.chat-thinking)')
       const unreadTotal = document.querySelector('.fleet-inbox-shape .fleet-inbox-unread-total')
       const activeSort = document.querySelector('.fleet-inbox-shape .fleet-inbox-sort-btn.active')
       const activeTool = document.querySelector('.tlui-layout__bottom .tlui-button[aria-pressed="true"]')
@@ -354,7 +356,10 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
         accent: bs.getPropertyValue('--accent').trim(),
         pillHover: bs.getPropertyValue('--pill-icon-color-hover').trim(),
         nickHumanColor: nickHuman ? getComputedStyle(nickHuman).color : '',
+        fromUserBg: fromUserLine ? getComputedStyle(fromUserLine).backgroundColor : '',
+        incomingBg: incomingLine ? getComputedStyle(incomingLine).backgroundColor : '',
         unreadTotalColor: unreadTotal ? getComputedStyle(unreadTotal).color : '',
+        unreadTotalBg: unreadTotal ? getComputedStyle(unreadTotal).backgroundColor : '',
         activeSortColor: activeSort ? getComputedStyle(activeSort).color : '',
         activeToolColor: activeTool ? getComputedStyle(activeTool).color : '',
       }
@@ -399,8 +404,11 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
 
     if (scheme.slug === 'power-light') {
       assert.equal(metrics.canvasBg, 'rgb(255, 255, 255)', 'Power Light canvas is stark white')
-      assert.equal(metrics.nickHumanColor, 'rgb(0, 138, 0)', 'Power Light human nick mirrors Power Dark electric lime')
-      assert.equal(metrics.pillHover, '#008a00', 'Power Light pill hover carries electric lime accent')
+      assert.equal(metrics.nickHumanColor, 'rgb(0, 102, 0)', 'Power Light human nick has high-contrast dark green on lime')
+      assert.equal(metrics.pillHover, '#ff0099', 'Power Light pill hover carries shocking hot pink')
+      assert.equal(metrics.fromUserBg, 'rgba(118, 255, 3, 0.42)', 'Power Light outgoing messages carry high-alpha electric lime')
+      assert.equal(metrics.incomingBg, 'rgba(255, 0, 153, 0.24)', 'Power Light incoming messages carry high-alpha shocking pink')
+      assert.equal(metrics.unreadTotalBg, 'rgb(212, 0, 120)', 'Power Light Inbox unread badge is solid shocking hot pink')
     }
     if (scheme.slug === 'power-dark') {
       assert.equal(metrics.canvasBg, 'rgb(0, 0, 0)', 'Power Dark canvas preserved')

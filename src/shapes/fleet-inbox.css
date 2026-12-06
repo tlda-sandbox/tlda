@@ -152,6 +152,22 @@
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
 }
+body.power-light-mode .fleet-inbox-thread.unread {
+  background: rgba(255, 0, 153, 0.18);
+  box-shadow: inset 3px 0 0 #ff0099;
+}
+body.power-light-mode :is(.fleet-inbox-unread-total, .fleet-inbox-thread-badge) {
+  background: #d40078;
+  color: #ffffff;
+  font-weight: 700;
+  opacity: 1;
+}
+body.power-light-mode :is(.fleet-inbox-sort-btn.active, .fleet-inbox-filter-btn.active) {
+  background: #76ff03;
+  color: #000000;
+  border: 1px solid #111111;
+  font-weight: 700;
+}
 
 /* --- Thread list --- */
 .fleet-inbox-list {

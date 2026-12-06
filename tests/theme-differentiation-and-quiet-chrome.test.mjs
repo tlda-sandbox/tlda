@@ -160,29 +160,44 @@ test('all 8 schemes meet legible contrast for body text, bright text, and second
   }
 })
 
-test('Power Company Light is a stark B&W mirror of Power Company Dark with electric lime accent', () => {
+test('Power Company Light is an intense stark B&W + high-alpha electric lime & shocking pink mirror of Power Dark', () => {
   // Power Dark untouched
   assert.equal(powerDark['--tlda-canvas-background'], '#000000')
   assert.equal(powerDark['--text-bright'], '#ffffff')
   assert.equal(powerDark['--accent'], '#00ff00')
   assert.equal(powerDark['--green'], '#00ff00')
 
-  // Power Light stark B&W mirror: pure white canvas, pure black bright ink, neutral greys, electric lime accent
+  // Power Light: pure stark white canvas & surface, pure jet black ink, sharp dark borders
   assert.equal(powerLight['--tlda-canvas-background'], '#ffffff')
+  assert.equal(powerLight['--surface'], '#ffffff')
   assert.equal(powerLight['--text-bright'], '#000000')
+  assert.equal(powerLight['--text'], '#000000')
   const isNeutral = (hex) => {
     const [r, g, b] = rgb(hex)
     return r === g && g === b
   }
-  assert.ok(isNeutral(powerLight['--surface']), `Power Light --surface (${powerLight['--surface']}) must be stark neutral grey`)
-  assert.ok(isNeutral(powerLight['--text']), `Power Light --text (${powerLight['--text']}) must be stark neutral black`)
-  assert.ok(isNeutral(powerLight['--text-muted']), `Power Light --text-muted (${powerLight['--text-muted']}) must be stark neutral grey`)
-  assert.ok(isNeutral(powerLight['--border-base']), `Power Light --border-base (${powerLight['--border-base']}) must be stark neutral grey`)
+  assert.ok(isNeutral(powerLight['--text-muted']), `Power Light --text-muted (${powerLight['--text-muted']}) must be stark neutral charcoal`)
+  assert.ok(isNeutral(powerLight['--border-base']), `Power Light --border-base (${powerLight['--border-base']}) must be stark neutral near-black`)
+  assert.ok(contrast(powerLight['--border-base'], '#ffffff') >= 14.0, 'Power Light borders are crisp high-contrast black, not subtle grey')
   const [ar, ag, ab] = rgb(powerLight['--accent'])
-  assert.ok(ag > ar && ag > ab && ar === 0 && ab === 0, `Power Light --accent (${powerLight['--accent']}) must mirror Power Dark pure lime-green`)
+  assert.ok(ag > ar && ag > ab && ar === 0 && ab === 0, `Power Light --accent (${powerLight['--accent']}) is electric lime-green`)
   assert.equal(powerLight['--green'], powerLight['--accent'])
-  assert.equal(powerLight['--pill-icon-color-hover'], powerLight['--accent'])
-  assert.ok(contrast(powerLight['--accent'], powerLight['--tlda-canvas-background']) >= 4.5, 'Power Light --accent meets WCAG AA on #ffffff')
+  assert.equal(powerLight['--pill-icon-color-hover'], '#ff0099')
+  assert.ok(contrast(powerLight['--accent'], '#ffffff') >= 4.5, 'Power Light --accent meets WCAG AA on #ffffff')
+
+  // High-alpha electric lime & shocking hot-pink fills in chat, inbox, and toolbar with AAA/AA contrast
+  assert.match(fleetChatCss, /body\.power-light-mode\s+\.fleet-chat-shape\s+\.chat-line\.from-user\s*\{[^}]*rgba\(118,\s*255,\s*3,\s*0\.42\)/)
+  assert.match(fleetChatCss, /body\.power-light-mode\s+\.fleet-chat-shape\s+\.chat-line:not\(\.from-user\):not\(\.chat-thinking\)\s*\{[^}]*rgba\(255,\s*0,\s*153,\s*0\.24\)/)
+  assert.match(fleetInboxCss, /body\.power-light-mode\s+\.fleet-inbox-thread\.unread\s*\{[^}]*rgba\(255,\s*0,\s*153,\s*0\.18\)/)
+  assert.match(fleetInboxCss, /body\.power-light-mode\s+:is\(\.fleet-inbox-unread-total,\s*\.fleet-inbox-thread-badge\)\s*\{[^}]*#d40078/)
+
+  const limeFill = mixHex('#76ff03', '#ffffff', 0.42)
+  const pinkFill = mixHex('#ff0099', '#ffffff', 0.24)
+  assert.ok(contrast('#000000', limeFill) >= 14.0, 'black ink on 42% electric lime >= 14:1')
+  assert.ok(contrast('#006600', limeFill) >= 5.5, 'human nick on 42% electric lime >= 5.5:1')
+  assert.ok(contrast('#000000', pinkFill) >= 12.0, 'black ink on 24% shocking pink >= 12:1')
+  assert.ok(contrast('#ffffff', '#d40078') >= 4.5, 'white ink on solid shocking-pink badge >= 4.5:1')
+  assert.ok(contrast('#000000', '#76ff03') >= 14.0, 'black ink on solid electric-lime pill >= 14:1')
 })
 
 test('Quiet chrome (body.ui-faint) leaves static borders and reading ink alone while silencing live tickers and motion', () => {

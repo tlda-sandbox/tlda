@@ -220,26 +220,28 @@ body.warm-dark-mode {
 }
 
 body.power-light-mode {
-  /* Stark black-and-white mirror of Power Company Dark: pure white canvas,
-     pure black ink, neutral greys, and electric lime-green primary accent. */
+  /* Intense stark black-and-white mirror of Power Company Dark: pure white
+     canvas & surfaces, pure jet-black ink, sharp black borders, electric
+     acid-lime & shocking hot-pink accents — zero timid greys. */
   --tlda-canvas-background: #ffffff;
   --bg: var(--tlda-canvas-background);
   --text-bright: #000000;
-  --surface: #f2f2f2;
-  --text: #0a0a0a;
-  --text-muted: #555555;
-  --border-base: #c8c8c8;
+  --surface: #ffffff;
+  --text: #000000;
+  --text-muted: #262626;
+  --border-base: #111111;
   --accent: #008a00;
   --green: #008a00;
-  --purple: #cc00cc;
+  --purple: #d4008c;
   --cyan: #007a99;
-  --blue: #0055ff;
-  --yellow: #707a00;
-  --orange: #d45500;
-  --red: #e00034;
-  --nick-pink: #cc0088;
-  --pill-icon-color-hover: #008a00;
-  --toolbar-bg: rgba(242, 242, 242, 0.85);
+  --blue: #0033dd;
+  --yellow: #6d7800;
+  --orange: #d94800;
+  --red: #e6002e;
+  --nick-pink: #d4008c;
+  --pill-icon-color: #000000;
+  --pill-icon-color-hover: #ff0099;
+  --toolbar-bg: rgba(255, 255, 255, 0.95);
   --glass-1: rgba(0,0,0,.02);
   --glass-2: rgba(0,0,0,.03);
   --glass-3: rgba(0,0,0,.04);

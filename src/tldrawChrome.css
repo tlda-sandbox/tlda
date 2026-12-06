@@ -121,6 +121,14 @@
   color: var(--accent) !important;
   background: color-mix(in srgb, var(--accent) 14%, transparent) !important;
 }
+body.power-light-mode .tlui-layout__bottom .tlui-button[aria-pressed="true"] {
+  color: #000000 !important;
+  background: #76ff03 !important;
+  box-shadow: inset 0 0 0 1.5px #000000 !important;
+}
+body.power-light-mode :is([class*="tlui-"][class*="panel"], .tlui-toolbar) {
+  border: 1.5px solid #111111 !important;
+}
 [class*="tlui-"][class*="menu"]:is(:hover, :focus-within) {
   opacity: var(--ui-tone-full);
 }
