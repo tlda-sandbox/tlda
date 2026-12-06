@@ -153,7 +153,7 @@
   color: var(--accent);
 }
 body.power-light-mode .fleet-inbox-thread.unread {
-  background: rgba(255, 0, 153, 0.18);
+  background: rgba(255, 0, 153, 0.10);
   box-shadow: inset 3px 0 0 #ff0099;
 }
 body.power-light-mode :is(.fleet-inbox-unread-total, .fleet-inbox-thread-badge) {

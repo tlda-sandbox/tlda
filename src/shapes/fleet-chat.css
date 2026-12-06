@@ -1124,10 +1124,10 @@ html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
 :is(body.warm-light-mode, body.warm-dark-mode) .fleet-chat-shape .fleet-unread-rail-chip {
   color: var(--accent);
 }
-/* Power Company Light: stark B&W with high-alpha electric lime & shocking
-   hot-pink punch — zero subtle One-Light grey feel. */
+/* Power Company Light: stark B&W with livable electric lime & shocking
+   hot-pink punch — consistent dual palette, zero pale third-color slabs. */
 body.power-light-mode .fleet-chat-shape .chat-line.from-user {
-  background: rgba(118, 255, 3, 0.42);
+  background: rgba(118, 255, 3, 0.18);
   box-shadow: inset 3px 0 0 #00b800;
   color: #000000;
 }
@@ -1136,17 +1136,17 @@ body.power-light-mode .fleet-chat-shape .chat-line.from-user .nick-human {
   font-weight: 700;
 }
 body.power-light-mode .fleet-chat-shape .chat-line:not(.from-user):not(.chat-thinking) {
-  background: rgba(255, 0, 153, 0.24);
+  background: rgba(255, 0, 153, 0.10);
   box-shadow: inset 3px 0 0 #ff0099;
   color: #000000;
 }
 body.power-light-mode .fleet-chat-shape .chat-activity-card {
   background: #ffffff;
-  border: 1.5px solid #111111;
+  border: 1px solid #111111;
 }
 body.power-light-mode .fleet-chat-shape .tool-run-card {
-  background: rgba(255, 0, 153, 0.08);
-  border: 1.5px solid #ff0099;
+  background: #ffffff;
+  border: 1px solid rgba(17, 17, 17, 0.14);
 }
 body.power-light-mode .fleet-chat-shape .code-block-wrap,
 body.power-light-mode .fleet-chat-shape .chat-line pre {
@@ -1157,7 +1157,7 @@ body.power-light-mode .fleet-chat-shape .subagent-brief-inline {
   border-left: 3px solid #ff0099;
 }
 body.power-light-mode .fleet-chat-shape .fleet-unread-rail-chip {
-  background: rgba(118, 255, 3, 0.55);
+  background: rgba(118, 255, 3, 0.26);
   color: #000000;
   border: 1px solid #111111;
   font-weight: 700;
