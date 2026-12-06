@@ -1095,6 +1095,17 @@ export function PrefsTab({
           <EmergencyDumpButton />
         </PrefSubsection>
       )}
+
+      <div className="prefs-footer">
+        <a
+          className="prefs-feedback-link"
+          href="https://github.com/tlda-app/tlda/issues"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Report Bug / Feedback ↗
+        </a>
+      </div>
     </div>
   )
 }

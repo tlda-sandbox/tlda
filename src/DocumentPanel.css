@@ -510,6 +510,23 @@ body.phone-mode .doc-panel.doc-panel-open .doc-panel-header {
 .prefs-subsection:last-child {
   margin-bottom: 2px;
 }
+.prefs-footer {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle, var(--border));
+  display: flex;
+  justify-content: flex-end;
+}
+.prefs-feedback-link {
+  font-size: var(--prefs-font-meta, 10px);
+  color: var(--text-dim);
+  text-decoration: none;
+}
+.prefs-feedback-link:hover,
+.prefs-feedback-link:focus-visible {
+  color: var(--text-muted);
+  text-decoration: underline;
+}
 .prefs-subsection-title {
   margin: 0 0 6px;
   font-size: var(--prefs-font-meta, 10px);

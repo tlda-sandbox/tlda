@@ -1,0 +1,40 @@
+# Local single-command evaluation harness built on Dockerfile.selfhost.
+#
+# Runs NATS JetStream, the unified tlda server (viewer + API + WebSocket),
+# the in-container fleet daemon, and a TeX Live build toolchain with zero
+# external accounts, Tailscale keys, or cloud credentials required.
+#
+# Usage:
+#   docker compose up --build
+#
+# Then open http://localhost:5176/ (loopback-only on the host).
+# See README.md#quickstart for linking a sample LaTeX or Markdown document.
+
+services:
+  tlda:
+    build:
+      context: .
+      dockerfile: Dockerfile.selfhost
+    image: ${TLDA_IMAGE:-tlda-selfhost:local}
+    ports:
+      # Bind to host loopback only — tlda exposes terminal and agent surfaces
+      # and must not be exposed directly to the public internet.
+      - "127.0.0.1:${TLDA_PORT:-5176}:5176"
+    environment:
+      PORT: "5176"
+      TLDA_SELFHOST_SKIP_TAILSCALE: "1"
+      TLDA_PUBLIC_ORIGIN: "http://localhost:${TLDA_PORT:-5176}"
+      TLDA_MACHINE_ID: "tlda-local"
+      TLDA_PERSIST_DIR: "/data"
+    volumes:
+      - tlda-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5176/api/health | grep -q '\"ok\":true'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+volumes:
+  tlda-data:

@@ -23,6 +23,8 @@
     "preview": "vite preview",
     "start": "tlda server start && npm run dev",
     "smoke": "node scripts/smoke-test.mjs",
+    "check:licenses": "node scripts/check-dependency-licenses.mjs",
+    "check:hygiene": "node scripts/check-public-hygiene.mjs",
     "lint:guards": "node bin/lineage-name-derivation-guard.mjs && node bin/sync-on-event-loop-guard.mjs && node bin/await-fleet-store-guard.mjs && node bin/async-cascade-guard.mjs && node bin/connect-attempt-teardown-guard.mjs && node bin/websocket-boundary-guard.mjs && node bin/test-import-guard.mjs && node bin/frontend-boundary-guard.mjs && node bin/slide-unclipping-and-book-ui-guard.mjs"
   },
   "dependencies": {
