@@ -159,35 +159,44 @@ const classroomPdfAssets: Plugin = {
 
 // Standalone IIFE bundle injected into checked student handout HTML pages
 // served at `/classroom/assignments/:id/draft`. Built alongside the main SPA
-// so every `vite build` produces `dist/classroom-notebook.js`.
-const classroomNotebookBundle: Plugin = {
-  name: 'classroom-notebook-bundle',
-  apply: 'build',
-  async closeBundle() {
-    await viteBuild({
-      configFile: false,
-      logLevel: 'warn',
-      define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-      build: {
-        emptyOutDir: false,
-        outDir: resolve(__dirname, 'dist'),
-        sourcemap: true,
-        assetsInlineLimit: 100_000,
-        lib: {
-          entry: resolve(__dirname, 'src/classroom/notebook/classroom-notebook-client.js'),
-          name: 'TldaClassroomNotebook',
-          formats: ['iife'],
-          fileName: () => 'classroom-notebook.js',
-        },
-        rollupOptions: {
-          output: {
-            inlineDynamicImports: true,
+// so every `vite build` produces `<outDir>/classroom-notebook.js` without
+// re-copying `public/` (which would overwrite the freshly built `index.html`).
+function createClassroomNotebookBundle(): Plugin {
+  let outDir = resolve(__dirname, 'dist')
+  return {
+    name: 'classroom-notebook-bundle',
+    apply: 'build',
+    configResolved(resolved) {
+      outDir = resolve(resolved.root, resolved.build.outDir)
+    },
+    async closeBundle() {
+      await viteBuild({
+        configFile: false,
+        publicDir: false,
+        logLevel: 'warn',
+        define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+        build: {
+          emptyOutDir: false,
+          outDir,
+          sourcemap: true,
+          assetsInlineLimit: 100_000,
+          lib: {
+            entry: resolve(__dirname, 'src/classroom/notebook/classroom-notebook-client.js'),
+            name: 'TldaClassroomNotebook',
+            formats: ['iife'],
+            fileName: () => 'classroom-notebook.js',
+          },
+          rollupOptions: {
+            output: {
+              inlineDynamicImports: true,
+            },
           },
         },
-      },
-    })
-  },
+      })
+    },
+  }
 }
+const classroomNotebookBundle = createClassroomNotebookBundle()
 
 // https://vite.dev/config/
 export default defineConfig(({ command }) => {
