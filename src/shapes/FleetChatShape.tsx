@@ -3490,11 +3490,13 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   // syncSensorExtent, reversalDetector, onScroll, persist) as long as nothing
   // that can move flow inside `.fleet-chat-anchored-slice` has changed.
   const lastItemKey = itemKeys[itemKeys.length - 1]
+  const commitSeqRef = useRef(0)
   const lastRowBoxCacheRef = useRef<{
     row: HTMLDivElement
     topSpacerHeight: number
     visibleSig: string
     viewportHeight: number
+    commitSeq: number
     top: number
     height: number
   } | null>(null)
@@ -3525,6 +3527,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
             topSpacerHeight,
             visibleSig: visibleItemKeySignature,
             viewportHeight,
+            commitSeq: commitSeqRef.current,
             top: renderedLastRowTop,
             height: renderedLastRowHeight,
           }
@@ -3538,6 +3541,17 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       fallbackTotal: geometry.total,
     })
   }, [geometry.total, lastItemKey, topSpacerHeight, viewportHeight, visibleItemKeySignature])
+
+  const lastReportedAtBottomRef = useRef<{ fn: (atBottom: boolean) => void, value: boolean } | null>(null)
+  const syncAtBottom = useCallback((tail?: number) => {
+    if (!onAtBottomChange) return
+    const resolvedTail = tail ?? tailTop()
+    const next = Math.abs(modelTopRef.current - resolvedTail) <= tailEpsRef.current
+    const prev = lastReportedAtBottomRef.current
+    if (prev && prev.fn === onAtBottomChange && prev.value === next) return
+    lastReportedAtBottomRef.current = { fn: onAtBottomChange, value: next }
+    onAtBottomChange(next)
+  }, [onAtBottomChange, tailTop])
 
   const clampTop = useCallback((top: number) => Math.max(0, Math.min(top, tailTop())), [tailTop])
 
@@ -3641,9 +3655,6 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     // still the bottom — the tests treat it as arrived, never departed.
     const prevBottom = tail - prevTop
     const newBottom = tail - top
-    // WIDE: the go-to-bottom button only. It never moves anything, so it
-    // fires for list-driven moves too.
-    const atBottom = Math.abs(top - tail) <= tailEpsRef.current
     const getDetail = () => scrollSnapshot(nextTop, top)
     if (opts?.forceTail) {
       if (followOffSettleTimerRef.current) {
@@ -3721,10 +3732,10 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       })
       if (engageEvt) emitChatScrollDetector('tail-engage-failure', { ...engageEvt, tailEpsPx: tailEpsRef.current })
     }
-    onAtBottomChange?.(atBottom)
+    syncAtBottom(tail)
     prefetchEarlierHistory(top)
     setScrollVersion(version => version + 1)
-  }, [clampTop, emitChatScrollDetector, engageWatcher, onAtBottomChange, prefetchEarlierHistory, reversalDetector, scrollSnapshot, setTailMode, tailTop, viewportHeight])
+  }, [clampTop, emitChatScrollDetector, engageWatcher, prefetchEarlierHistory, reversalDetector, scrollSnapshot, setTailMode, syncAtBottom, tailTop, viewportHeight])
 
   // An older page re-arms the request. The latch above also resets when the
   // first rendered row changes, but a page can hold only events the panel
@@ -3769,7 +3780,8 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   // style.height, which Chrome serializes at this size as `1.00006e+07px`.
   const sensorHeightRef = useRef<{ el: HTMLDivElement, height: number } | null>(null)
   const syncSensorExtent = useCallback((nextViewportHeight = viewportHeight) => {
-    const max = sensorTopRef.current + Math.max(0, tailTop(nextViewportHeight) - modelTopRef.current)
+    const tail = tailTop(nextViewportHeight)
+    const max = sensorTopRef.current + Math.max(0, tail - modelTopRef.current)
     sensorMaxRef.current = max
     const sensor = sensorRef.current
     const height = max + nextViewportHeight
@@ -3778,6 +3790,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       sensorHeightRef.current = { el: sensor, height }
       sensor.style.height = `${height}px`
     }
+    return tail
   }, [tailTop, viewportHeight])
 
   // Place the slice at the current sensor and model positions now, rather than
@@ -3799,13 +3812,17 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   // First layout effect of every commit: marks the read phase so sensor/slice
   // DOM writes wait until all read effects finish (no read-after-write thrash).
   useLayoutEffect(() => {
+    commitSeqRef.current += 1
     inCommitPhaseRef.current = true
     actedGrowthInCommitRef.current = false
+    if (dirtyRowKeysRef.current.size > 0 || measureAllRowsRef.current) {
+      lastRowBoxCacheRef.current = null
+    }
   })
 
   const writeRecenteredSensor = useCallback((el: HTMLDivElement) => {
     sensorTopRef.current = ANCHORED_SENSOR_MID
-    syncSensorExtent()
+    const tail = syncSensorExtent()
     el.scrollTop = ANCHORED_SENSOR_MID
     const slice = sliceRef.current
     if (slice) {
@@ -3813,6 +3830,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       for (const key of itemKeys) total += heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
       slice.style.transform = `translateY(${ANCHORED_SENSOR_MID - modelTopRef.current + Math.max(0, viewportHeight - total)}px)`
     }
+    return tail
   }, [itemKeys, syncSensorExtent, viewportHeight])
 
   const recenterSensor = useCallback((el: HTMLDivElement) => {
@@ -3824,12 +3842,16 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   }, [writeRecenteredSensor])
 
   const scrollToTail = useCallback(() => {
+    // Explicit jump to the bottom must read live DOM flow geometry, never a
+    // cached last-row box that may predate an async fold/status/DOM mutation.
+    lastRowBoxCacheRef.current = null
     setModelTop(tailTop(), { forceTail: true })
     const el = scrollerRef.current
     if (el) recenterSensor(el)
   }, [recenterSensor, setModelTop, tailTop])
 
   const isAtTail = useCallback(() => {
+    lastRowBoxCacheRef.current = null
     return Math.abs(modelTopRef.current - tailTop()) <= tailEpsRef.current
   }, [tailTop])
 
@@ -3963,8 +3985,13 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     }
     if (viewportResized || Math.abs(modelTopRef.current - previousTop) > 0.5) {
       setScrollVersion(version => version + 1)
+    } else if (!inCommitPhaseRef.current) {
+      // Width-only or padding resize outside a commit can move tailTop without
+      // changing viewportHeight or modelTop; keep sensorMax and atBottom synced.
+      syncSensorExtent(nextHeight)
     }
-  }, [tailTop])
+    syncAtBottom(nextTailTop)
+  }, [syncAtBottom, syncSensorExtent, tailTop])
   applyViewportRef.current = applyViewport
 
   useLayoutEffect(() => {
@@ -4277,6 +4304,9 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       changed = true
     }
     if (!changed) return
+    if (lastRowBoxCacheRef.current && lastRowBoxCacheRef.current.commitSeq !== commitSeqRef.current) {
+      lastRowBoxCacheRef.current = null
+    }
     // Whose position is preserved never depends on where the growth happened:
     // a row that grew ABOVE the reader moves everything below it down by the
     // difference, so modelTop absorbs exactly that much and the visible content
@@ -4360,12 +4390,13 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         for (const key of itemKeys) total += heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
         slice.style.transform = `translateY(${sensorTopRef.current - modelTopRef.current + Math.max(0, viewportHeight - total)}px)`
       }
-      syncSensorExtent()
+      const tail = syncSensorExtent()
+      syncAtBottom(tail)
     }
     setHeightVersion(version => version + 1)
     // clampTop is deliberately no longer a dependency: this path no longer
     // clamps. It is still the right thing on scroll and on viewport resize.
-  }, [tailTop, viewportHeight, setTailMode, scrollSnapshot, itemKeys, syncSensorExtent])
+  }, [tailTop, viewportHeight, setTailMode, scrollSnapshot, itemKeys, syncAtBottom, syncSensorExtent])
 
   // A render changes a row's height only through a row that is new (marked in
   // its ref callback), an item that changed, or a new viewport height. Items
@@ -4375,6 +4406,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     if (lastViewportHeightRef.current !== viewportHeight) {
       lastViewportHeightRef.current = viewportHeight
       measureAllRowsRef.current = true
+      lastRowBoxCacheRef.current = null
     }
     const previous = lastRowItemsRef.current
     const next = new Map<string, AnchoredChatItem>()
@@ -4463,15 +4495,17 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     const sliceDirty = pendingSliceSyncRef.current
     pendingSliceSyncRef.current = false
     if (recenterEl) {
-      writeRecenteredSensor(recenterEl)
+      const tail = writeRecenteredSensor(recenterEl)
       sensorInputsRef.current = [sensorRef.current, sensorTopRef.current, modelTopRef.current, viewportHeight, heightVersion, scrollVersion, itemKeySignature, geometry.total]
+      syncAtBottom(tail)
       return
     }
     const inputs = [sensorRef.current, sensorTopRef.current, modelTopRef.current, viewportHeight, heightVersion, scrollVersion, itemKeySignature, geometry.total]
     const previous = sensorInputsRef.current
     if (!previous || inputs.some((value, i) => !Object.is(value, previous[i]))) {
       sensorInputsRef.current = inputs
-      syncSensorExtent()
+      const tail = syncSensorExtent()
+      syncAtBottom(tail)
     }
     if (sliceDirty) syncSlice()
   })
