@@ -1,5 +1,7 @@
-// A book chapter that asks for a reading view but is not a deck render root is
-// refused before rendering, naming the slides profile and its render list.
+// Deck-by-header: a root with tlda.reader: true is rendered as a Reveal deck
+// and its reading view even with no slides profile. Only an explicit
+// non-Reveal format (such as live-html or pdf) paired with tlda.reader: true
+// is refused up front.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -7,7 +9,9 @@ import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { readerRootRenderedAsPage } from './build-quarto-project.mjs'
 
-const DECK = (title) => `---\ntitle: "${title}"\nformat:\n  tlda-labs/tlda-revealjs:\n    output-file: x.html\ntlda:\n  reader: true\n---\n\n## One\n`
+const REVEAL_DECK = title => `---\ntitle: "${title}"\nformat:\n  tlda-labs/tlda-revealjs:\n    output-file: x.html\ntlda:\n  reader: true\n---\n\n## One\n`
+const READER_ONLY_DECK = title => `---\ntitle: "${title}"\ntlda:\n  reader: true\n---\n\n## One\n`
+const CONFLICTING_PAGE = title => `---\ntitle: "${title}"\nformat: live-html\ntlda:\n  reader: true\n---\n\n# One\n`
 
 function project(t, files) {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-reader-root-'))
@@ -19,35 +23,32 @@ function project(t, files) {
   return dir
 }
 
-const BOOK = `project:\n  type: tlda\nbook:\n  chapters:\n    - index.qmd\n    - part: part1.qmd\n      chapters:\n        - decks/listed-oct27.qmd\n        - chapters/many-groups.qmd\n        - decks/many-groups-slides.qmd\n    - decks/unlisted-nov03.qmd\n`
-const SLIDES = `project:\n  type: default\n  render:\n    - decks/*-slides.qmd\n    - decks/listed-oct27.qmd\nformat:\n  tlda-labs/tlda-revealjs:\n    html-math-method: katex\n`
+const BOOK = `project:\n  type: tlda\nbook:\n  chapters:\n    - index.qmd\n    - decks/candy-oct27.qmd\n    - decks/reader-only.qmd\n    - chapters/conflicting.qmd\n`
 
-test('a book chapter missing from the slides profile is refused, naming the profile and its list', t => {
-  const dir = project(t, { '_quarto.yml': BOOK, '_quarto-slides.yml': SLIDES, 'decks/unlisted-nov03.qmd': DECK('Unlisted') })
-  const refusal = readerRootRenderedAsPage(dir, ['decks/unlisted-nov03.qmd'])
-  assert.match(refusal, /decks\/unlisted-nov03\.qmd sets tlda\.reader: true, but this book renders it as a page/)
-  assert.match(refusal, /_quarto-slides\.yml project\.render lists decks\/\*-slides\.qmd, decks\/listed-oct27\.qmd/)
-})
-
-// The profile's `*` is a name rule over the book's chapter stems, not a file
-// glob: `decks/*-slides.qmd` names the deck of chapter `many-groups`.
-test('a chapter the slides profile lists, by name or by its chapter name rule, is a deck: no refusal', t => {
-  const dir = project(t, { '_quarto.yml': BOOK, '_quarto-slides.yml': SLIDES,
-    'decks/listed-oct27.qmd': DECK('Listed'), 'chapters/many-groups.qmd': '# Many groups\n', 'decks/many-groups-slides.qmd': DECK('Named by rule') })
-  assert.equal(readerRootRenderedAsPage(dir, ['decks/listed-oct27.qmd']), null)
-  assert.equal(readerRootRenderedAsPage(dir, ['decks/many-groups-slides.qmd']), null)
-})
-
-test('a book with no slides profile says so', t => {
-  const dir = project(t, { '_quarto.yml': BOOK, 'decks/unlisted-nov03.qmd': DECK('Unlisted') })
-  assert.match(readerRootRenderedAsPage(dir, ['decks/unlisted-nov03.qmd']), /this book has no _quarto-slides\.yml/)
-})
-
-test('a standalone deck project renders by its own config: not judged', t => {
+test('a book deck with a Reveal format or tlda.reader: true needs no slides profile', t => {
   const dir = project(t, {
-    '_quarto.yml': `project:\n  type: default\n  render:\n    - decks/unlisted-nov03.qmd\nformat:\n  tlda-labs/tlda-revealjs: default\n`,
-    'decks/unlisted-nov03.qmd': DECK('Standalone'),
+    '_quarto.yml': BOOK,
+    'decks/candy-oct27.qmd': REVEAL_DECK('Candy'),
+    'decks/reader-only.qmd': READER_ONLY_DECK('Reader Only'),
   })
-  assert.equal(readerRootRenderedAsPage(dir, ['decks/unlisted-nov03.qmd']), null)
+  assert.equal(readerRootRenderedAsPage(dir, ['decks/candy-oct27.qmd']), null)
+  assert.equal(readerRootRenderedAsPage(dir, ['decks/reader-only.qmd']), null)
+})
+
+test('tlda.reader: true paired with an explicit non-Reveal format is refused up front', t => {
+  const dir = project(t, {
+    '_quarto.yml': BOOK,
+    'chapters/conflicting.qmd': CONFLICTING_PAGE('Conflicting'),
+  })
+  const refusal = readerRootRenderedAsPage(dir, ['chapters/conflicting.qmd'])
+  assert.match(refusal, /chapters\/conflicting\.qmd sets tlda\.reader: true, but explicitly declares non-Reveal format live-html/)
+})
+
+test('a multi-format header containing a Reveal format is allowed, and empty readerRoots returns null', t => {
+  const dir = project(t, {
+    '_quarto.yml': BOOK,
+    'decks/multi.qmd': `---\ntitle: "Multi"\nformat:\n  tlda-labs/tlda-revealjs: default\n  live-html: default\ntlda:\n  reader: true\n---\n`,
+  })
+  assert.equal(readerRootRenderedAsPage(dir, ['decks/multi.qmd']), null)
   assert.equal(readerRootRenderedAsPage(dir, []), null)
 })

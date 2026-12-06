@@ -17,7 +17,7 @@ import { injectQuartoSourceLines, stampQuartoSourceLines } from './quarto-source
 import { linkBook } from './book-link.mjs'
 import { bookRootsFrom } from '../../shared/quarto-project-config.mjs'
 import { quartoDocumentRootPaths } from '../../shared/document-roots.mjs'
-import { DECK_PROFILE, qmdDeckRenderRoots, qmdSupplementalRenderRoots, wantsReaderCompanion } from '../../shared/qmd-deck-roots.mjs'
+import { isDeckRoot, qmdSupplementalRenderRoots, readDeckHeader, wantsReaderCompanion } from '../../shared/qmd-deck-roots.mjs'
 import { withBookRenderMetadata } from './book-render-metadata.mjs'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { isMap, isScalar, isSeq, parse as parseYaml, parseDocument } from 'yaml'
@@ -527,7 +527,7 @@ export async function buildQuartoProject(name, log = console.log, {
   // independently linked siblings supply metadata only, from exact accepted
   // revisions read by the server; they never enter the compile or declared set.
   const protectedRoots = [...new Set([...declared, ...toCompile])]
-  const deckRoots = qmdDeckRenderRoots(projectDir, log)
+  const deckRoots = toCompile.filter(root => isDeckRoot(projectDir, root))
   const supplementalRoots = qmdSupplementalRenderRoots(projectDir)
   const quartoConfig = readQuartoConfig(projectDir)
   // Generate WebR shared code once upfront before any root renders or
@@ -1549,28 +1549,21 @@ export function declaredEntriesOfRevision(projectDir) {
  * Why a root that opts into a reading view (`tlda.reader: true`) cannot have
  * one here, or null when it can.
  *
- * A reader companion pairs a rendered Reveal deck with its reading page. In a
- * book, a chapter renders as a Reveal deck only when the slides profile lists
- * it as a render root (`qmdDeckRenderRoots`); any other chapter renders as a
- * book page, whatever format its own front matter names. A project that is not
- * a book renders a root by its own config, so it is not judged here.
+ * A root is a deck because its own front matter says so — either a Reveal
+ * format or `tlda.reader: true` (no slides-profile list). The only invalid
+ * combination is setting `tlda.reader: true` alongside an explicit non-Reveal
+ * `format:` (such as `live-html` or `pdf`), which contradicts building a
+ * Reveal deck and its reading companion.
  */
 export function readerRootRenderedAsPage(projectDir, readerRoots) {
   if (!readerRoots?.length) return null
-  const chapters = declaredRootsOfRevision(projectDir)
-  const decks = qmdDeckRenderRoots(projectDir)
-  const root = readerRoots.find(candidate => chapters.includes(candidate) && !decks.includes(candidate))
-  if (!root) return null
-  const profile = [`_quarto-${DECK_PROFILE}.yml`, `_quarto-${DECK_PROFILE}.yaml`].find(file => existsSync(join(projectDir, file)))
-  let listed = []
-  if (profile) {
-    const render = parseYaml(readFileSync(join(projectDir, profile), 'utf8'))?.project?.render
-    listed = Array.isArray(render) ? render.map(String) : []
+  for (const root of readerRoots) {
+    const header = readDeckHeader(projectDir, root)
+    if (header.explicitFormats.length > 0 && !header.revealFormat) {
+      return `${root} sets tlda.reader: true, but explicitly declares non-Reveal format ${header.explicitFormats.join(', ')}. A reading view pairs with a Reveal deck; declare a Reveal format (or remove the conflicting format) to render slides and their reading view.`
+    }
   }
-  const where = profile
-    ? `${profile} project.render lists ${listed.length ? listed.join(', ') : 'nothing'}`
-    : `this book has no _quarto-${DECK_PROFILE}.yml`
-  return `${root} sets tlda.reader: true, but this book renders it as a page, not as slides: it is a chapter of the book, and ${where}. Add ${root} to that render list to render it as slides with its reading view.`
+  return null
 }
 
 export function declaredRootsOfRevision(projectDir) {

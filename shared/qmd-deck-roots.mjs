@@ -24,9 +24,65 @@ import { bookRootsFrom, findQuartoProjectConfigSync, isAnyProjectConfig } from '
  * symlinked config, which the original did not.
  */
 export const DECK_PROFILE = 'slides'
+export const DECK_EPHEMERAL_PROFILE = '_tlda-deck'
 export const SUPPLEMENTAL_PROFILE = 'supplemental'
 export const READER_PROFILE = 'reader'
 export const READER_PROFILE_FILES = [`_quarto-${READER_PROFILE}.yml`, `_quarto-${READER_PROFILE}.yaml`]
+
+const REVEAL_FORMAT_RE = /(?:^|[-/])revealjs$/i
+
+function parseFrontMatter(projectDir, root) {
+  if (!/\.(qmd|md)$/i.test(root)) return null
+  const full = join(projectDir, root)
+  if (!existsSync(full)) return null
+  const text = readFileSync(full, 'utf8')
+  const front = text.match(/^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
+  if (!front) return null
+  const parsed = parseYaml(front[1])
+  return parsed && typeof parsed === 'object' ? parsed : null
+}
+
+function declaredFormatsFrom(frontMatter) {
+  const fmt = frontMatter?.format
+  if (typeof fmt === 'string') return fmt.trim() ? [fmt.trim()] : []
+  if (fmt && typeof fmt === 'object' && !Array.isArray(fmt)) {
+    return Object.keys(fmt).map(key => String(key).trim()).filter(Boolean)
+  }
+  return []
+}
+
+// Single authority for whether a Quarto root in a build tree is a Reveal deck.
+// Read strictly from the root's own YAML front matter (never from a hand-kept
+// slides-profile render list): a root is a deck when its header declares a
+// Reveal format (e.g. `tlda-labs/tlda-revealjs`, `revealjs`) OR sets
+// `tlda.reader: true`.
+export function readDeckHeader(projectDir, root) {
+  const fm = parseFrontMatter(projectDir, root)
+  if (!fm) return { isDeck: false, revealFormat: null, explicitFormats: [], wantsReader: false }
+  const explicitFormats = declaredFormatsFrom(fm)
+  const revealFormat = explicitFormats.find(format => REVEAL_FORMAT_RE.test(format)) || null
+  const value = fm?.tlda?.reader
+  const malformed = value !== undefined && typeof value !== 'boolean'
+  const wantsReader = !malformed && value === true
+  return {
+    isDeck: Boolean(revealFormat) || wantsReader,
+    revealFormat,
+    explicitFormats,
+    wantsReader,
+    ...(malformed ? { malformedReader: value } : {}),
+  }
+}
+
+export function isDeckRoot(projectDir, root) {
+  return readDeckHeader(projectDir, root).isDeck
+}
+
+export function deckRevealFormat(projectDir, root) {
+  const header = readDeckHeader(projectDir, root)
+  if (header.revealFormat) return header.revealFormat
+  if (existsSync(join(projectDir, '_extensions', 'tlda-labs', 'tlda'))) return 'tlda-labs/tlda-revealjs'
+  return 'revealjs'
+}
 
 // Whether a deck root asks for a reader companion (`tlda.reader: true` in its
 // front matter). The opt-in belongs to the authored root, so edits, undo and
@@ -38,13 +94,9 @@ export const READER_PROFILE_FILES = [`_quarto-${READER_PROFILE}.yml`, `_quarto-$
 // it (wantsReaderCompanion); the daemon's capture walk must not, since a throw
 // there stops every edit of the project from syncing.
 export function readReaderOptIn(projectDir, root) {
-  if (!/\.(qmd|md)$/i.test(root) || !existsSync(join(projectDir, root))) return { wants: false }
-  const text = readFileSync(join(projectDir, root), 'utf8')
-  const front = text.match(/^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
-  if (!front) return { wants: false }
-  const value = parseYaml(front[1])?.tlda?.reader
-  if (value !== undefined && typeof value !== 'boolean') return { wants: false, malformed: value }
-  return { wants: value === true }
+  const header = readDeckHeader(projectDir, root)
+  if ('malformedReader' in header) return { wants: false, malformed: header.malformedReader }
+  return { wants: header.wantsReader }
 }
 
 export function wantsReaderCompanion(projectDir, root) {
@@ -56,8 +108,8 @@ export function wantsReaderCompanion(projectDir, root) {
 // The profile the build renders `root` with (compileQuartoRoot), or null for
 // none. A reader companion render passes `reader` itself; that render is not
 // a root's own and is decided by its caller.
-export function quartoRootProfile(projectDir, root, addLog = () => {}) {
-  if (qmdDeckRenderRoots(projectDir, addLog).includes(root)) return DECK_PROFILE
+export function quartoRootProfile(projectDir, root) {
+  if (isDeckRoot(projectDir, root)) return DECK_EPHEMERAL_PROFILE
   if (qmdSupplementalRenderRoots(projectDir).includes(root)) return SUPPLEMENTAL_PROFILE
   return null
 }
