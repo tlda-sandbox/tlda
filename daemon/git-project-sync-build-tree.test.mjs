@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { createGitProjectSync } from './git-project-sync.mjs'
-import { buildTreeMessageBody, parseBuildTreeTrailer } from '../shared/build-tree-trailers.mjs'
+import { buildTreeMessageBody, isClosureBuildTreeMessage, parseBuildTreeTrailer, parseSourceCommitTrailer } from '../shared/build-tree-trailers.mjs'
 
 const execFile = promisify(execFileCb)
 const quiet = { info() {}, warn() {}, error() {} }
@@ -127,14 +127,21 @@ test('native queue settles preserve full accepted build inputs and accumulated e
   assert.equal(submitted.length, 3, 'an unchanged settle does not submit the revert twice')
 })
 
-test('ordinary checkout settle keeps its own full branch as build inputs', async t => {
+test('ordinary checkout settle forms a closure-only build tree and records HEAD in Tlda-Source-Commit', async t => {
   const { checkout, git, sync } = await setup(t, { room: false })
+  writeFileSync(join(checkout, '_quarto-slides.yml'), 'project:\n  type: default\n  render: [main.qmd]\nbook: null\nformat:\n  revealjs:\n    theme: [default, theme.scss]\n')
   writeFileSync(join(checkout, 'main.qmd'), `${original}\n`)
   writeFileSync(join(checkout, 'assets/style.scss'), 'body { color: red; }\n')
   const result = await sync.editClusterSettled()
   assert.equal(result.status, 'SubmittedToBuildQueue')
-  assert.equal(result.buildTree, (await git(['rev-parse', 'HEAD'])).trim())
+  const head = (await git(['rev-parse', 'HEAD'])).trim()
+  const revMsg = await git(['log', '-1', '--format=%B', result.revision])
+  assert.equal(parseBuildTreeTrailer(revMsg), result.buildTree)
+  assert.equal(parseSourceCommitTrailer(revMsg), head)
+  assert.notEqual(result.buildTree, head, 'closure build tree is distinct from the full branch commit')
+  assert.equal(isClosureBuildTreeMessage(await git(['log', '-1', '--format=%B', result.buildTree])), true)
   assert.equal(await git(['show', `${result.buildTree}:assets/style.scss`]), 'body { color: red; }\n')
+  assert.equal((await git(['ls-tree', result.buildTree, '--', 'chapter.qmd'])).trim(), '', 'sibling chapter stays out of the closure build tree')
 })
 
 for (const room of [false, true]) {
@@ -148,10 +155,13 @@ for (const room of [false, true]) {
     for (const output of ['_freeze/', '_book/', '.quarto/', 'main_files/', 'authored_files/', 'main.html', 'main.pdf']) {
       assert.equal(paths.some(file => file.startsWith(output)), false, output)
     }
-    for (const authored of ['authored.pdf', 'scratch/notes.md', 'picture.png', 'bin/pre-render.mjs', '_reader/main.html', '_quarto.yml']) {
+    const expectedAuthored = room
+      ? ['authored.pdf', 'scratch/notes.md', 'picture.png', 'bin/pre-render.mjs', '_reader/main.html', '_quarto.yml']
+      : ['picture.png', '_quarto.yml', '_quarto-slides.yml', 'part.qmd']
+    for (const authored of expectedAuthored) {
       assert.equal(await git(['ls-tree', result.buildTree, '--', authored]), await git(['ls-tree', full, '--', authored]), authored)
     }
-    await git(['merge-base', '--is-ancestor', full, result.revision])
+    if (room) await git(['merge-base', '--is-ancestor', full, result.revision])
     assert.match(await git(['show', `${full}:_freeze/main/execute-results/html.json`]), /old render/)
     if (!room) {
       assert.equal(readFileSync(join(checkout, '_freeze/main/execute-results/html.json'), 'utf8'), 'new render cache\n')
@@ -159,7 +169,7 @@ for (const room of [false, true]) {
   })
 }
 
-test('generated-path exclusion keeps declared roots and the named input exceptions', async t => {
+test('generated-path exclusion keeps declared roots and their dependencies while dropping unreferenced outputs', async t => {
   const files = {
     '_book/declared.qmd': '# Declared input\n\n{{< include part.qmd >}}\n',
     // R runs in the rendered document's directory (_book/), Quarto's default.
@@ -178,9 +188,9 @@ test('generated-path exclusion keeps declared roots and the named input exceptio
   writeFileSync(join(checkout, 'main.qmd'), `${original}\nSource edit.\n`)
   const result = await sync.editClusterSettled()
   assert.equal(result.status, 'SubmittedToBuildQueue')
-  for (const [file, content] of Object.entries(files).filter(([file]) => file !== '_book/generated.html')) {
+  for (const file of ['_book/declared.qmd', '_book/part.qmd', '_book/data.csv', 'reports/reference.pdf', 'main.html']) {
     assert.equal(await git(['ls-tree', result.buildTree, '--', file]), await git(['ls-tree', full, '--', file]), file)
-    assert.equal(readFileSync(join(checkout, file), 'utf8'), content)
+    assert.equal(readFileSync(join(checkout, file), 'utf8'), files[file])
   }
   assert.equal((await git(['ls-tree', result.buildTree, '--', '_book/generated.html'])).trim(), '')
 })
@@ -268,7 +278,8 @@ test('a native checkout receives a browser edit without fast-forwarding onto its
   const next = await sync.editClusterSettled()
   assert.equal(next.status, 'SubmittedToBuildQueue')
   await git(['merge-base', '--is-ancestor', sameInputs, next.revision])
-  assert.equal(await git(['show', `${next.buildTree}:chapter.qmd`]), '# Other chapter\n')
+  assert.equal(await git(['show', 'HEAD:chapter.qmd']), '# Other chapter\n', 'sibling chapter stays intact on the checkout branch')
+  assert.equal((await git(['ls-tree', next.buildTree, '--', 'chapter.qmd'])).trim(), '', 'sibling chapter stays out of the closure build tree')
   const laterSource = (await git(['commit-tree', `${sameInputs}^{tree}`, '-p', sameInputs,
     '-m', `Later source publication\n\n${buildTreeMessageBody(equivalentInputs)}`])).trim()
   await git(['push', 'tlda', `${laterSource}:refs/tlda/source/deck`])
@@ -304,7 +315,7 @@ test('a native checkout receives a browser edit without fast-forwarding onto its
   const claimedAncestry = await sync.editClusterSettled()
   await git(['merge-base', '--is-ancestor', unseenSource, claimedAncestry.revision])
   const mergedInputs = parseBuildTreeTrailer(await git(['log', '-1', '--format=%B', claimedAncestry.revision]))
-  assert.equal(await git(['show', `${mergedInputs}:assets/style.scss`]), 'body { color: purple; }\n')
+  assert.equal(await git(['show', 'HEAD:assets/style.scss']), 'body { color: purple; }\n')
   assert.equal(await git(['show', `${mergedInputs}:main.qmd`]), `${text}\nNative follow-up.\n`)
 })
 

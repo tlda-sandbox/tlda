@@ -96,6 +96,10 @@ const FORMAT_BASE_SUFFIXES = [
   'commonmark', 'markdown', 'epub', 'odt', 'rtf', 'tex', 'typst',
 ]
 
+const BUILTIN_PROJECT_TYPES = new Set([
+  'default', 'website', 'book', 'manuscript', 'confluence', 'docusaurus',
+])
+
 // Quarto keys whose string values name project files. Deliberately a closed
 // list: harvesting every string would sweep in `reference-location: document`
 // and `crossref.sec-prefix: Slide`, which are words, not paths.
@@ -132,6 +136,7 @@ const JS_SCRIPT_EXT = /\.(?:mjs|cjs|js|ts|mts|cts)$/i
 const JS_SCRIPT_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])(\.{1,2}\/[^'"\n]+)\1/g
 const JS_SCRIPT_RESOURCE = /\bnew\s+URL\s*\(\s*(['"])([^'"\n]+)\1\s*,\s*import\.meta\.url\s*\)/g
 const PY_SCRIPT_WITH_NAME = /\.with_name\(\s*(['"])([^'"\n/\\]+)\1\s*\)/g
+const PY_SCRIPT_PATH_DIV = /\b([A-Za-z_]\w*)\s*((?:\/\s*['"][^'"\n]+['"]\s*)+)/g
 const PY_SCRIPT_MODULE = /^[ \t]*(?:from[ \t]+([A-Za-z_]\w*)[ \t.]|import[ \t]+([A-Za-z_]\w*(?:[ \t]*,[ \t]*[A-Za-z_]\w*)*))/gm
 const R_SCRIPT_SOURCE = /(?:^|[^\w.])source\s*\(\s*(['"])([^'"\n]+)\1/g
 
@@ -268,6 +273,7 @@ export class DocClosureBuilder {
     // disposition, so the disposition is the caller's. Default refuses, so extraction
     // is unchanged by this existing.
     this.requireComplete = options.requireComplete !== false
+    this.allowUnlisted = options.allowUnlisted === true
     this.root = resolve(courseDir)
     this.rootReal = realpathSync(this.root)
     this.doc = normalizeRel(docRel)
@@ -280,6 +286,8 @@ export class DocClosureBuilder {
     this.scannedScripts = new Set()
     this.shortFormatRefs = new Map()
     this.filterRefs = new Map()
+    this.projectTypeRefs = new Map()
+    this.probed = new Set()
   }
 
   fail(message) {
@@ -575,7 +583,10 @@ export class DocClosureBuilder {
         return
       }
       const abs = join(this.root, refPath)
-      if (!required && !existsSync(abs)) return
+      if (!required && !existsSync(abs)) {
+        this.probed.add(refPath)
+        return
+      }
       const resolved = this.resolve(rel, `/${refPath}`)
       if (!resolved) return
       this.addTreeOrFile(rel, ref, resolved)
@@ -588,9 +599,10 @@ export class DocClosureBuilder {
         // CommonJS and TypeScript resolve an extensionless specifier by trying
         // extensions; the first that exists is the file loaded.
         if (!/\.[^/]+$/.test(refPath) && !existsSync(join(this.root, refPath))) {
-          refPath = ['.mjs', '.js', '.cjs', '.ts', '/index.js', '/index.mjs']
-            .map(ext => `${refPath}${ext}`)
-            .find(candidate => existsSync(join(this.root, candidate))) || refPath
+          const candidates = ['.mjs', '.js', '.cjs', '.ts', '/index.js', '/index.mjs'].map(ext => `${refPath}${ext}`)
+          const found = candidates.find(candidate => existsSync(join(this.root, candidate)))
+          if (found) refPath = found
+          else for (const candidate of candidates) this.probed.add(candidate)
         }
         follow(match[2], refPath, true)
       }
@@ -601,6 +613,23 @@ export class DocClosureBuilder {
       }
     } else if (/\.py$/i.test(rel)) {
       for (const match of content.matchAll(PY_SCRIPT_WITH_NAME)) follow(match[2], fromScriptDir(match[2]), true)
+      // Generic pathlib `BASE / "dir" / "file.ext"` literals (e.g. `ROOT / "shared" / "shared-code.qmd"`
+      // or `HERE / "build-handouts.py"`): best-effort follow when the candidate exists as a regular file,
+      // trying both script-relative and project-root-relative bases without recording false misses.
+      for (const match of content.matchAll(PY_SCRIPT_PATH_DIV)) {
+        const parts = [...match[2].matchAll(/['"]([^'"\n]+)['"]/g)].map(m => m[1].trim()).filter(Boolean)
+        if (!parts.length) continue
+        const joined = parts.join('/')
+        if (isExternalRef(joined) || joined.startsWith('/') || !FILE_EXT_REF.test(joined)) continue
+        const scriptRel = fromScriptDir(joined)
+        const rootRel = normalizeRel(joined)
+        if (existsSync(join(this.root, scriptRel))) follow(joined, scriptRel, false)
+        else if (existsSync(join(this.root, rootRel))) follow(joined, rootRel, false)
+        else {
+          this.probed.add(scriptRel)
+          this.probed.add(rootRel)
+        }
+      }
       for (const match of content.matchAll(PY_SCRIPT_MODULE)) {
         const modules = match[1] ? [match[1]] : match[2].split(',').map(name => name.trim())
         for (const name of modules) follow(`${name}.py`, fromScriptDir(`${name}.py`), false)
@@ -629,7 +658,8 @@ export class DocClosureBuilder {
         const withExt = /\.(scss|sass|css)$/i.test(partial) ? partial : `${partial}.scss`
         // Drop the miss the first attempt recorded: the partial is the real
         // candidate, not a second miss.
-        this.missing.pop()
+        const firstMiss = this.missing.pop()
+        if (firstMiss?.path) this.probed.add(firstMiss.path)
         resolved = this.resolve(from, withExt)
       }
       if (!resolved) continue
@@ -736,6 +766,35 @@ export class DocClosureBuilder {
       }
       this.addTree(found.refPath, found.realAbs)
     }
+  }
+
+  resolveStyleImports() {
+    const scannedScss = new Set()
+    for (;;) {
+      const pending = [...this.sources.keys()].filter(rel => /\.s[ac]ss$/i.test(rel) && !scannedScss.has(rel))
+      if (pending.length === 0) break
+      for (const rel of pending) {
+        scannedScss.add(rel)
+        this.followScssImports(rel, readFileSync(join(this.root, rel), 'utf8'))
+      }
+    }
+  }
+
+  resolveProjectTypeExtensions() {
+    for (const [typeName, from] of this.projectTypeRefs) {
+      const found = this.findExtensionDir(typeName)
+      if (!found) {
+        this.missing.push({ from, ref: `project.type ${typeName}`, path: `_extensions/${typeName}` })
+        continue
+      }
+      this.addTree(found.refPath, found.realAbs)
+    }
+  }
+
+  noteProjectType(fromRel, typeName) {
+    const clean = String(typeName || '').trim()
+    if (!clean || BUILTIN_PROJECT_TYPES.has(clean.toLowerCase())) return
+    if (!this.projectTypeRefs.has(clean)) this.projectTypeRefs.set(clean, fromRel)
   }
 
   noteFormatName(fromRel, name) {
@@ -845,6 +904,10 @@ export class DocClosureBuilder {
           }
           continue
         }
+        if (key === 'type' && keyPath[keyPath.length - 1] === 'project' && typeof value === 'string') {
+          this.noteProjectType(fromRel, value)
+          continue
+        }
         if (key === 'format' && value && typeof value === 'object' && !Array.isArray(value)) {
           for (const formatName of Object.keys(value)) this.noteFormatName(fromRel, formatName)
         }
@@ -907,7 +970,7 @@ export class DocClosureBuilder {
       isChapter = membership.documents.includes(this.doc)
       isDeck = membership.decks.includes(this.doc)
     }
-    if (!isChapter && !isDeck) {
+    if (!isChapter && !isDeck && !this.allowUnlisted) {
       this.fail(`${this.doc} is neither a declared book chapter nor a declared deck`)
     }
     // A deck listed in book.chapters is normal under deck-by-header: its own
@@ -945,8 +1008,8 @@ export class DocClosureBuilder {
         }
       }
     } else {
-      const book = await this.findBookConfig()
-      if (!book) this.fail(`no book config (_quarto.yml/_quarto_book.yml with project type tlda or halfass-book) in ${this.root}`)
+      const book = (await this.findBookConfig()) || (this.allowUnlisted ? bookConfig : null)
+      if (!book && !this.allowUnlisted) this.fail(`no book config (_quarto.yml/_quarto_book.yml with project type tlda or halfass-book) in ${this.root}`)
       // Only the render inputs are scanned AND carried: the book list, the
       // pre-render assembly, and publication resources stay with the course.
       // `render` scopes the standalone project to its document: without it
@@ -954,20 +1017,22 @@ export class DocClosureBuilder {
       // 2026-10-01: 49-50 units at 6-12s each on a chapter extract).
       const carried = { project: { type: 'default', render: [this.doc] } }
       chapterConfig = carried
-      projectMetadata = book.parsed
+      projectMetadata = book?.parsed || {}
       for (const key of CHAPTER_QUARTO_KEYS) {
-        if (book.parsed[key] !== undefined) carried[key] = book.parsed[key]
+        if (projectMetadata[key] !== undefined) carried[key] = projectMetadata[key]
       }
       for (const key of ['tlda-classroom-server', 'tlda-classroom-assignment']) {
-        if (book.parsed[key] !== undefined) carried[key] = book.parsed[key]
+        if (projectMetadata[key] !== undefined) carried[key] = projectMetadata[key]
       }
-      if (book.parsed.filters !== undefined) this.collectQuartoRefs(book.rel, { filters: book.parsed.filters })
-      if (book.parsed.format !== undefined) this.collectQuartoRefs(book.rel, { format: book.parsed.format })
+      if (book) {
+        if (projectMetadata.filters !== undefined) this.collectQuartoRefs(book.rel, { filters: projectMetadata.filters })
+        if (projectMetadata.format !== undefined) this.collectQuartoRefs(book.rel, { format: projectMetadata.format })
+      }
       quartoYml = {
         mode: 'generated',
-        rel: book.rel,
+        rel: book?.rel || '_quarto.yml',
         text: `# Standalone project file for ${this.doc}, generated by extract-qmd-project\n`
-          + `# from ${book.rel} (${CHAPTER_QUARTO_KEYS.filter(key => book.parsed[key] !== undefined).join(', ')} carried; render scoped to the doc; book list and course assembly left behind).\n`,
+          + `# from ${book?.rel || '_quarto.yml'} (${CHAPTER_QUARTO_KEYS.filter(key => projectMetadata[key] !== undefined).join(', ')} carried; render scoped to the doc; book list and course assembly left behind).\n`,
       }
     }
 
@@ -1036,17 +1101,10 @@ export class DocClosureBuilder {
     if (chapterConfig) quartoYml.text += stringifyYaml(chapterConfig)
     this.resolveFormatExtensions()
     this.resolveShortFilters()
+    this.resolveProjectTypeExtensions()
     // Styles arrive via metadata, after the content walk — and a stylesheet
     // can import another, so this runs to a fixpoint.
-    const scannedScss = new Set()
-    for (;;) {
-      const pending = [...this.sources.keys()].filter(rel => /\.s[ac]ss$/i.test(rel) && !scannedScss.has(rel))
-      if (pending.length === 0) break
-      for (const rel of pending) {
-        scannedScss.add(rel)
-        this.followScssImports(rel, readFileSync(join(this.root, rel), 'utf8'))
-      }
-    }
+    this.resolveStyleImports()
 
     if (this.outside.length > 0) {
       const lines = this.outside.map(entry => `  ${entry.from} → ${entry.ref} escapes to ${entry.real}`)
@@ -1085,7 +1143,7 @@ export class DocClosureBuilder {
       .sort()
     const sources = {}
     for (const rel of files) sources[rel] = this.sources.get(rel)
-    return { kind, doc: this.doc, courseDir: this.root, quartoYml, metadataFiles, files, sources, missing: this.missing, warnings: this.warnings }
+    return { kind, doc: this.doc, courseDir: this.root, quartoYml, metadataFiles, files, sources, missing: this.missing, warnings: this.warnings, probed: [...this.probed] }
   }
 }
 
@@ -1140,11 +1198,14 @@ export function scanQuartoConfigInputs(projectDir, root, deps) {
   if (existsSync(join(projectDir, root))) {
     closure.collectQuartoRefs(root, frontMatterOf(readFileSync(join(projectDir, root), 'utf8')))
   }
+  closure.resolveFormatExtensions()
   closure.resolveShortFilters()
+  closure.resolveProjectTypeExtensions()
+  closure.resolveStyleImports()
   if (closure.outside.length) {
     throw new DocClosureError(closure.outside.map(entry => `${entry.from}: ${entry.ref} escapes the project (${entry.real})`).join('\n'))
   }
-  return { files: [...closure.sources.keys()], missing: closure.missing, warnings }
+  return { files: [...closure.sources.keys()], missing: closure.missing, warnings, probed: [...closure.probed] }
 }
 
 /**

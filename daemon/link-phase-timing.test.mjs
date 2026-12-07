@@ -84,20 +84,18 @@ test('ordinary link component distinguishes both pushes, adoption retries and re
   assert.deepEqual(await link({ project: 'component', sourceDir: '/unused', projectMetadata: { name: 'component' }, token: 'one-shot-secret' }), { ...result, submission, workBranch })
   assert.deepEqual(rows.map(row => [row.kind, row.pushKind || row.attempt || '', row.phase]), [
     ['source-link-seed-push', 'filtered', 'start'], ['source-link-seed-push', 'filtered', 'end'],
-    ['source-link-seed-push', 'prime', 'start'], ['source-link-seed-push', 'prime', 'end'],
     ['source-link-adoption', 1, 'start'], ['source-link-adoption', 1, 'end'],
     ['source-link-adoption', 2, 'start'], ['source-link-adoption', 2, 'end'],
     ['source-link-binding-registration', '', 'start'], ['source-link-binding-registration', '', 'end'],
   ])
-  assert.deepEqual(rows.filter(row => row.phase === 'end').map(row => row.outcome), ['pushed', 'pushed', 'error', 'confirmed', 'confirmed'])
+  assert.deepEqual(rows.filter(row => row.phase === 'end').map(row => row.outcome), ['pushed', 'error', 'confirmed', 'confirmed'])
   assert.deepEqual(rows.filter(row => row.requestId && row.phase === 'start').map(row => row.requestId), wire.map(message => message.id))
   assert.deepEqual(wire.map(({ id: _id, ...payload }) => payload), [
     { type: 'adopt-shadow-history-ref', project: 'component', head, ref: rows[0].ref, teaching: {} },
     { type: 'adopt-shadow-history-ref', project: 'component', head, ref: rows[0].ref, teaching: {} },
     { type: 'source-bindings-set', source_bindings: sourceSync.bindingRecords() },
   ])
-  assert.deepEqual(calls.filter(call => call.args).map(call => [call.args.at(-1), call.timeout]), [[`${head}:${rows[0].ref}`, 180000], [`${prime}:${rows[2].ref}`, 900000]])
-  assert.deepEqual(calls.find(call => call.args?.at(-1) === `${prime}:${rows[2].ref}`).args.slice(0, 3), ['-c', 'pack.threads=1', 'push'])
+  assert.deepEqual(calls.filter(call => call.args).map(call => [call.args.at(-1), call.timeout]), [[`${head}:${rows[0].ref}`, 180000]])
   assert.deepEqual(calls.slice(-2), ['cleanup', 'bind'])
   assert.ok(rows.filter(row => row.requestId).every(row => row.timeoutMs === 15000))
   assert.ok(rows.filter(row => row.kind === 'source-link-adoption').every(row => row.attempts === 4))

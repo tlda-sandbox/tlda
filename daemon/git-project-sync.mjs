@@ -5,11 +5,21 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { isLeanReadingFile } from '../shared/tex-deps.mjs'
-import { buildTreeMessageBody, documentRootsMessageBody, parseBuildTreeTrailer, parseDocumentRootsTrailer, sameDocumentRoots } from '../shared/build-tree-trailers.mjs'
+import {
+  BUILD_TREE_SCOPE_CLOSURE_TRAILER,
+  buildTreeMessageBody,
+  documentRootsMessageBody,
+  isClosureBuildTreeMessage,
+  parseBuildTreeTrailer,
+  parseDocumentRootsTrailer,
+  parseSourceCommitTrailer,
+  sameDocumentRoots,
+  sourceCommitMessageBody,
+} from '../shared/build-tree-trailers.mjs'
 import { documentRootsIn } from '../shared/document-roots.mjs'
 import { redactProcessError, redactUrlCredentials } from '../shared/redact-url-credentials.mjs'
 import { isGeneratedSourceHistoryPath, isQuartoRenderOutput, isSourceFilePath } from '../shared/source-manifest.mjs'
-import { computeDocClosure } from '../shared/qmd-doc-closure.mjs'
+import { DocClosureBuilder, scanQuartoConfigInputs } from '../shared/qmd-doc-closure.mjs'
 import { deriveCourseBookSpec } from '../shared/course-book-spec.mjs'
 import { DECK_PROFILE, SUPPLEMENTAL_PROFILE, qmdChunkSourcedFiles, qmdDeckRenderRoots } from '../shared/qmd-deck-roots.mjs'
 import { BOOK_NAMES, QUARTO_NAMES, bookRootsFrom, findQuartoProjectConfigSync, isAnyProjectConfig } from '../shared/quarto-project-config.mjs'
@@ -40,6 +50,18 @@ function recordedSourceOperation(message) {
 // recognised during migration — see adoptWorkBranch. Two copies of this string
 // would drift and the migration would silently stop working.
 const REVISION_COMMIT_SUBJECT = 'tlda project revision'
+const CLOSURE_BUILD_TREE_SUBJECT = 'tlda closure build tree'
+const ADOPTED_REVISION_TRAILER = 'Tlda-Adopted-Revision'
+const ADOPTED_REVISION_RE = /^Tlda-Adopted-Revision:\s*([0-9a-f]{40})\s*$/im
+
+function parseAdoptedRevisionTrailer(message) {
+  const match = String(message || '').match(ADOPTED_REVISION_RE)
+  return match ? match[1].toLowerCase() : null
+}
+
+function sourceCommitOf(message) {
+  return parseSourceCommitTrailer(message) || parseBuildTreeTrailer(message)
+}
 // The proposal-ref push either completes in ~2s or hangs 76s+ with the server
 // never seeing the request (measured 2026-10-01: hangs of 76–153s, kills at
 // the 120s helper default). It carries its own bound rather than that default.
@@ -527,7 +549,78 @@ export function createGitProjectSync({
 
   async function isAncestor(older, newer) {
     if (!older || !newer) return false
-    try { await git(['merge-base', '--is-ancestor', older, newer]); return true } catch { return false }
+    try { await git(['merge-base', '--is-ancestor', older, newer]); return true } catch { /* not an ancestor or missing object */ return false }
+  }
+
+  async function commitExists(commit) {
+    if (!commit || !/^[0-9a-f]{40}$/i.test(commit)) return false
+    try { await git(['cat-file', '-e', `${commit}^{commit}`]); return true } catch { /* commit not present in this repo */ return false }
+  }
+
+  async function isClosureBuildTree(commit) {
+    if (!commit) return false
+    try {
+      const message = (await git(['log', '-1', '--format=%B', commit])).stdout
+      return isClosureBuildTreeMessage(message)
+    } catch {
+      /* commit unreadable or missing */
+      return false
+    }
+  }
+
+  async function fileEntriesOf(commit) {
+    const entries = new Map()
+    const stdout = (await git(['ls-tree', '-r', '-z', commit])).stdout
+    for (const record of stdout.split('\0').filter(Boolean)) {
+      const tab = record.indexOf('\t')
+      if (tab < 0) continue
+      const [mode, type, sha] = record.slice(0, tab).split(/\s+/)
+      if (type !== 'tree') entries.set(record.slice(tab + 1), { mode, type, sha })
+    }
+    return entries
+  }
+
+  async function headMatchesClosureBuildTree(head, buildTree) {
+    const [headEntries, buildEntries] = await Promise.all([fileEntriesOf(head), fileEntriesOf(buildTree)])
+    for (const [file, expected] of buildEntries) {
+      const actual = headEntries.get(file)
+      if (!actual || actual.mode !== expected.mode || actual.sha !== expected.sha) return false
+    }
+    return true
+  }
+
+  // Construct a closure-scoped merge base commit from `sourceCommit` restricted
+  // strictly to `allowedPaths` (`paths(B_new) ∪ paths(R_common)`). Used during
+  // legacy-to-closure transitions so non-closure files in HEAD are absent from
+  // both the base and B_new and are never treated as deleted by `merge-tree`.
+  async function buildSyntheticClosureBase(sourceCommit, allowedPaths) {
+    const sourceEntries = await fileEntriesOf(sourceCommit)
+    const tmpIndex = path.join(os.tmpdir(), `tlda-closure-base-${projectPart}-${process.pid}-${Date.now()}.index`)
+    const env = { ...process.env, GIT_INDEX_FILE: tmpIndex }
+    try {
+      await git(['read-tree', '--empty'], { env })
+      const picked = [...allowedPaths].filter(p => sourceEntries.has(p)).sort()
+      // Never write a path beneath a symlink or file entry in the same tree.
+      const nonDir = new Set(picked.filter(p => sourceEntries.get(p).mode === '120000' || sourceEntries.get(p).type === 'blob'))
+      const safe = picked.filter(p => {
+        for (let slash = p.indexOf('/'); slash > 0; slash = p.indexOf('/', slash + 1)) {
+          if (nonDir.has(p.slice(0, slash))) return false
+        }
+        return true
+      })
+      if (safe.length) {
+        const indexArgs = ['update-index', '--add']
+        for (const p of safe) {
+          const entry = sourceEntries.get(p)
+          indexArgs.push('--cacheinfo', `${entry.mode},${entry.sha},${p}`)
+        }
+        await git(indexArgs, { env })
+      }
+      const tree = (await git(['write-tree'], { env })).stdout.trim()
+      return (await git(['commit-tree', tree, '-m', 'tlda closure merge base'])).stdout.trim()
+    } finally {
+      await fs.promises.rm(tmpIndex, { force: true })
+    }
   }
 
   async function unresolved() {
@@ -642,6 +735,7 @@ export function createGitProjectSync({
       const htmlFiles = htmlRoots.length
         ? paths.filter(file => isSourceFilePath(file, { format: 'html', mainFile: htmlRoots[0] }))
         : []
+      const qmdClosureDeps = { deriveCourseBookSpec, qmdDeckRenderRoots, qmdChunkSourcedFiles }
       // SELECTIVE POPULATION (eligible roots only): the bulk archive above is
       // skipped, so populate the scratch tree demand-first. Every byte placed
       // here comes from the same immutable commit the bulk path extracts, so
@@ -721,6 +815,16 @@ export function createGitProjectSync({
         // stops at the first eligible file and a malformed later file throws,
         // so a partial seed would change which config wins. Seeding the full
         // fixed list preserves scan order, fallback, and throw behavior.
+        const metadataSeeds = []
+        for (const candidate of candidates) {
+          let dir = path.posix.dirname(candidate)
+          for (;;) {
+            const prefix = dir === '.' ? '' : `${dir}/`
+            metadataSeeds.push(`${prefix}_metadata.yml`, `${prefix}_metadata.yaml`)
+            if (dir === '.' || dir === '/') break
+            dir = path.posix.dirname(dir)
+          }
+        }
         await materializePaths([
           ...QUARTO_NAMES,
           ...BOOK_NAMES,
@@ -728,7 +832,12 @@ export function createGitProjectSync({
           `_quarto-${DECK_PROFILE}.yaml`,
           `_quarto-${SUPPLEMENTAL_PROFILE}.yml`,
           `_quarto-${SUPPLEMENTAL_PROFILE}.yaml`,
+          '_quarto-reader.yml',
+          '_quarto-reader.yaml',
+          '_quarto.yml.local',
+          '_quarto.yaml.local',
           '.closure',
+          ...metadataSeeds,
         ])
         // Fixpoint: parse, walk, and resolve references against the growing
         // tree. Config parsing repeats per round because each round observes
@@ -739,6 +848,17 @@ export function createGitProjectSync({
         // it. The set grows strictly and is bounded by the tree: no iteration
         // cap, and anything unresolvable at the fixed point takes the existing
         // genuinely-missing path in the final pass below.
+        const considerExtensionPath = (consider, rawPath) => {
+          consider(rawPath)
+          if (rawPath && rawPath.startsWith('_extensions/')) {
+            const tail = rawPath.slice('_extensions/'.length)
+            for (const key of treeEntries.keys()) {
+              if (key.startsWith('_extensions/') && (key === rawPath || key.endsWith(`/${tail}`))) {
+                consider(key)
+              }
+            }
+          }
+        }
         for (;;) {
           const need = new Set()
           const consider = rel => {
@@ -757,6 +877,25 @@ export function createGitProjectSync({
               exclude: [...roundClosureConfig.excludes, ...dead],
             })
             for (const item of walk.missing) consider(item.path)
+            if (namesBuildTree && !buildTreeCommit) {
+              try {
+                const configScan = scanQuartoConfigInputs(extracted, candidate, qmdClosureDeps)
+                for (const item of configScan.missing || []) considerExtensionPath(consider, item.path)
+                for (const probed of configScan.probed || []) consider(probed)
+              } catch {
+                /* partial extracted tree during selective population */
+              }
+              try {
+                const docClosure = await new DocClosureBuilder(extracted, candidate, qmdClosureDeps, {
+                  requireComplete: false,
+                  allowUnlisted: true,
+                }).build()
+                for (const item of docClosure.missing || []) considerExtensionPath(consider, item.path)
+                for (const probed of docClosure.probed || []) consider(probed)
+              } catch {
+                /* partial extracted tree during selective population */
+              }
+            }
           }
           // A Markdown root's walk, as the generic branch below runs it: each
           // reached document is walked in turn.
@@ -811,7 +950,6 @@ export function createGitProjectSync({
       const declaredBookItems = bookConfig
         ? new Set([...bookRootsFrom(bookConfig.parsed), ...qmdDeckRenderRoots(extracted, () => {})])
         : new Set()
-      const qmdClosureDeps = { deriveCourseBookSpec, qmdDeckRenderRoots, qmdChunkSourcedFiles }
 
       const closures = new Map()
       const requiredButNotMember = new Set()
@@ -1062,29 +1200,6 @@ export function createGitProjectSync({
       // revision with no local ancestor is a root commit instead; the person's
       // own workingCommit is already a parent candidate below.
       const parent = await rev(localRef)
-      // THE UNCHANGED-CLOSURE GATE, which does not apply to a guarded request.
-      //
-      // An unchanged closure reuses the accepted revision and triggers nothing — that is the
-      // ordinary case and it stays. But a guarded request asks for a revision carrying THIS
-      // requested pin, and the parent carries whatever pin it was written with, or none. Reusing
-      // it would answer a pinned request with a revision pinned to something else, which is the
-      // guarantee the room's guarded path depends on rather than a trailer detail.
-      //
-      // AND NOT WHEN THE BUILD TREE WOULD MOVE. The closure tree is not the whole build input:
-      // the revision also names a build tree, and a change confined to files the closure omits —
-      // a pre-render hook, its data, anything no document root reaches — leaves the closure
-      // identical. Reusing the parent then keeps the build tree it already named, so the repair
-      // can never reach a build, and that is exactly the class of file the build tree exists to
-      // deliver. Measured 2026-10-10 on `index`: a committed fix to its `bin/generate-index.py`
-      // pre-render hook stayed invisible to every build, and `tlda build` kept reporting the
-      // identical pre-fix failure because it reassembled the same pinned tree.
-      // The tree a build assembles from: the branch commit, unless the caller
-      // supplies a fuller one (a room submission, whose branch holds only the
-      // closure -- see overlayOnBuildTree).
-      const buildTreeSource = buildTreeCommit || workingCommit
-      const namedBuildTree = namesBuildTree && /^[0-9a-f]{40}$/i.test(buildTreeSource)
-        ? buildTreeSource.toLowerCase()
-        : null
       const parentMessage = parent ? (await git(['log', '-1', '--format=%B', parent])).stdout : null
       const parentBuildTree = parent ? parseBuildTreeTrailer(parentMessage) : null
       // A parent formed for other document roots is not this revision, even over
@@ -1092,41 +1207,200 @@ export function createGitProjectSync({
       // a build. A parent that predates the roots trailer is judged by its tree
       // alone, as before.
       let parentRoots = null
-      try { parentRoots = parent ? parseDocumentRootsTrailer(parentMessage) : null } catch { parentRoots = [] }
-      // A room overlays on the accepted inputs while its proposal is still
-      // building. Repeating that overlay creates a new commit timestamp, not
-      // new inputs. Reuse the proposal when both actual trees are unchanged;
-      // otherwise one browser save queues duplicate builds until acceptance.
-      let sameBuildInputs = parentBuildTree === namedBuildTree
-      if (!sameBuildInputs && parentBuildTree && namedBuildTree) {
-        const [previous, next] = await Promise.all([
-          git(['rev-parse', `${parentBuildTree}^{tree}`]),
-          git(['rev-parse', `${namedBuildTree}^{tree}`]),
-        ])
-        sameBuildInputs = previous.stdout.trim() === next.stdout.trim()
+      try { parentRoots = parent ? parseDocumentRootsTrailer(parentMessage) : null } catch { /* legacy or malformed roots trailer */ parentRoots = [] }
+
+      // THE BUILD TREE THIS REVISION NAMES.
+      // When the caller supplies a buildTreeCommit (a room overlay on the
+      // accepted build tree), keep it. Otherwise, construct a closure-only
+      // build tree commit B containing every file the document roots need to
+      // render (content closure + Quarto config/extension/pre-render inputs +
+      // .closure includes + symlink entries and their canonical targets),
+      // tagged with `Tlda-Build-Tree-Scope: closure` and parented ONLY on a
+      // prior closure-scoped build tree — never on `workingCommit`. That keeps
+      // `.source-lifecycle/git` and `source/` bounded to the project's closure
+      // instead of transferring the entire surrounding repository.
+      let namedBuildTree = null
+      let sameBuildInputs = false
+      let closureBuildTreeOid = null
+      let parentBuildIsClosure = false
+      let parentBuildTreeOid = null
+      let acceptedBuildTree = null
+      let acceptedBuildIsClosure = false
+      let acceptedBuildTreeOid = null
+
+      if (namesBuildTree && buildTreeCommit) {
+        namedBuildTree = /^[0-9a-f]{40}$/i.test(buildTreeCommit) ? buildTreeCommit.toLowerCase() : null
+        sameBuildInputs = parentBuildTree === namedBuildTree
+        if (!sameBuildInputs && parentBuildTree && namedBuildTree) {
+          const [previous, next] = await Promise.all([
+            git(['rev-parse', `${parentBuildTree}^{tree}`]),
+            git(['rev-parse', `${namedBuildTree}^{tree}`]),
+          ])
+          sameBuildInputs = previous.stdout.trim() === next.stdout.trim()
+        }
+      } else if (namesBuildTree) {
+        const buildPaths = new Set(revisionEntries.keys())
+        if (treeEntries.has('.closure')) buildPaths.add('.closure')
+        for (const declared of closureConfig.includes) buildPaths.add(declared)
+        for (const root of qmdRoots) {
+          try {
+            const configScan = scanQuartoConfigInputs(extracted, root, qmdClosureDeps)
+            for (const file of configScan.files || []) buildPaths.add(file)
+          } catch (error) {
+            log.warn?.(`${project}: config input scan for ${root} failed while forming closure build tree: ${error?.message || error}`)
+          }
+          try {
+            const docClosure = await new DocClosureBuilder(extracted, root, qmdClosureDeps, {
+              requireComplete: false,
+              allowUnlisted: true,
+            }).build()
+            for (const file of docClosure.files || []) buildPaths.add(file)
+          } catch (error) {
+            log.warn?.(`${project}: document closure scan for ${root} failed while forming closure build tree: ${error?.message || error}`)
+          }
+        }
+        for (const localConfig of ['_quarto.yml.local', '_quarto.yaml.local']) {
+          if (treeEntries.has(localConfig)) buildPaths.add(localConfig)
+        }
+        const buildTreeEntries = new Map()
+        const addBuildPath = async rawPath => {
+          const rel = String(rawPath || '').replace(/^\.\//, '').replace(/\\/g, '/')
+          if (!rel || rel === '.') return
+          const direct = committedEntry(rel)
+          if (direct) {
+            if (direct.type === 'tree') {
+              for (const [file, entry] of treeEntries) {
+                if (entry.type !== 'tree' && file.startsWith(`${rel}/`)) buildTreeEntries.set(file, entry)
+              }
+              return
+            }
+            buildTreeEntries.set(rel, direct)
+            return
+          }
+          const links = new Set()
+          const canonical = await resolveThroughSymlinks(rel, links)
+          if (canonical) {
+            const entry = committedEntry(canonical)
+            if (entry && entry.type !== 'tree') buildTreeEntries.set(canonical, entry)
+            for (const link of links) {
+              const linkEntry = committedEntry(link)
+              if (linkEntry && linkEntry.type !== 'tree') buildTreeEntries.set(link, linkEntry)
+            }
+            return
+          }
+          const carried = revisionEntries.get(rel)
+          if (carried && carried.type !== 'tree' && !belowNonDirectory(rel)) {
+            buildTreeEntries.set(rel, carried)
+          }
+        }
+        for (const member of buildPaths) await addBuildPath(member)
+        // Follow committed file symlinks (`mode === '120000'`) to their
+        // canonical targets so file symlinks never dangle in the closure build
+        // tree; directory symlinks stay links without sweeping their target dir.
+        const followedLinks = new Set()
+        for (;;) {
+          const pending = [...buildTreeEntries.entries()]
+            .filter(([file, entry]) => entry.mode === '120000' && !followedLinks.has(file))
+          if (!pending.length) break
+          for (const [linkPath, entry] of pending) {
+            followedLinks.add(linkPath)
+            const targetText = (await git(['cat-file', 'blob', entry.sha])).stdout.trim()
+            const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(linkPath), targetText))
+            if (!resolved || resolved.startsWith('..') || resolved.startsWith('/')) continue
+            const targetEntry = committedEntry(resolved)
+            if (targetEntry?.type === 'tree') continue
+            if (targetEntry) {
+              buildTreeEntries.set(resolved, targetEntry)
+              continue
+            }
+            const links = new Set()
+            const canonical = await resolveThroughSymlinks(resolved, links)
+            if (canonical) {
+              const canonicalEntry = committedEntry(canonical)
+              if (canonicalEntry && canonicalEntry.type !== 'tree') buildTreeEntries.set(canonical, canonicalEntry)
+              for (const link of links) {
+                const linkEntry = committedEntry(link)
+                if (linkEntry && linkEntry.type !== 'tree') buildTreeEntries.set(link, linkEntry)
+              }
+            }
+          }
+        }
+        // Never write a path strictly beneath a symlink or file entry.
+        const nonDirBuildPaths = new Set(buildTreeEntries.keys())
+        for (const file of [...buildTreeEntries.keys()]) {
+          for (let slash = file.indexOf('/'); slash > 0; slash = file.indexOf('/', slash + 1)) {
+            if (nonDirBuildPaths.has(file.slice(0, slash))) {
+              buildTreeEntries.delete(file)
+              break
+            }
+          }
+        }
+        const buildIndex = path.join(archiveDir, 'build-index')
+        const buildEnv = { ...process.env, GIT_INDEX_FILE: buildIndex }
+        await git(['read-tree', '--empty'], { env: buildEnv })
+        if (buildTreeEntries.size) {
+          const buildIndexArgs = ['update-index', '--add']
+          for (const member of [...buildTreeEntries.keys()].sort()) {
+            const entry = buildTreeEntries.get(member)
+            buildIndexArgs.push('--cacheinfo', `${entry.mode},${entry.sha},${member}`)
+          }
+          await git(buildIndexArgs, { env: buildEnv })
+          await discardGeneratedOutputs(buildEnv, computedRoots)
+        }
+        closureBuildTreeOid = (await git(['write-tree'], { env: buildEnv })).stdout.trim()
+        parentBuildIsClosure = Boolean(parentBuildTree && await isClosureBuildTree(parentBuildTree))
+        if (parentBuildIsClosure) {
+          parentBuildTreeOid = (await git(['rev-parse', `${parentBuildTree}^{tree}`])).stdout.trim()
+        }
+        if (acceptedParent) {
+          const acceptedMsg = (await git(['log', '-1', '--format=%B', acceptedParent])).stdout
+          acceptedBuildTree = parseBuildTreeTrailer(acceptedMsg)
+          acceptedBuildIsClosure = Boolean(acceptedBuildTree && await isClosureBuildTree(acceptedBuildTree))
+          if (acceptedBuildIsClosure) {
+            acceptedBuildTreeOid = (await git(['rev-parse', `${acceptedBuildTree}^{tree}`])).stdout.trim()
+          }
+        }
+        sameBuildInputs = parentBuildIsClosure && parentBuildTreeOid === closureBuildTreeOid
+      } else {
+        sameBuildInputs = !parentBuildTree
       }
+
       if (!extraTrailers && parent && sameBuildInputs
           && (!parentRoots || sameDocumentRoots(parentRoots, candidates))
           && (!acceptedParent || await isAncestor(acceptedParent, parent))
           && (await git(['rev-parse', `${parent}^{tree}`])).stdout.trim() === tree) {
-        return { commit: parent, tree, roots, members: [...members], dropped, changed: false }
+        return { commit: parent, tree, buildTree: parentBuildTree, roots, members: [...members], dropped, changed: false }
       }
-      // THE BUILD TREE THIS REVISION NAMES. `workingCommit` is the branch's commit — the whole
-      // tracked tree — and `tree` above is this revision's closure. When they differ, the
-      // revision records which commit a build must be assembled from, because the closure
-      // deliberately omits files the render needs. An IDENTICAL tree is named too: a revision is
-      // always a distinct commit from the branch commit, so there is always a sha to name and the
-      // self-reference never arises.
-      // ONLY WHEN THE CALLER SAYS SO. `workingCommit` is this project's own branch commit on the
-      // settle path, and the OWNER's revision on the projection path — where naming it would make
-      // a projection assemble its owner's whole tree. Nothing here can tell the two callers apart,
-      // so the caller declares which it is.
-      //
-      // A projection therefore names no build tree, and its build refuses by name rather than
-      // assembling something. That is the designed consequence: a projection is the one-branch
-      // pretence this replaces, its retained artifacts stay served, and the way to build one again
-      // is to re-link it as an item project on its own worktree.
-      const buildTreeTrailer = namesBuildTree ? buildTreeMessageBody(buildTreeSource) : null
+
+      if (namesBuildTree && !buildTreeCommit) {
+        if (parentBuildIsClosure && parentBuildTreeOid === closureBuildTreeOid) {
+          namedBuildTree = parentBuildTree
+        } else if (acceptedBuildIsClosure && acceptedBuildTreeOid === closureBuildTreeOid) {
+          namedBuildTree = acceptedBuildTree
+        } else {
+          const buildParents = []
+          for (const candidate of [parentBuildIsClosure ? parentBuildTree : null, acceptedBuildIsClosure ? acceptedBuildTree : null]) {
+            if (!candidate || buildParents.includes(candidate)) continue
+            let redundant = false
+            for (let index = buildParents.length - 1; index >= 0; index--) {
+              if (await isAncestor(candidate, buildParents[index])) {
+                redundant = true
+                break
+              }
+              if (await isAncestor(buildParents[index], candidate)) buildParents.splice(index, 1)
+            }
+            if (!redundant) buildParents.push(candidate)
+          }
+          const buildCommitArgs = ['commit-tree', closureBuildTreeOid, '-m', CLOSURE_BUILD_TREE_SUBJECT, '-m', BUILD_TREE_SCOPE_CLOSURE_TRAILER]
+          for (const bp of buildParents) buildCommitArgs.push('-p', bp)
+          namedBuildTree = (await git(buildCommitArgs)).stdout.trim()
+        }
+      }
+
+      const buildTreeTrailer = namedBuildTree ? buildTreeMessageBody(namedBuildTree) : null
+      const sourceCommitTrailer = namesBuildTree && !buildTreeCommit && !preserveAcceptedBuildTree && /^[0-9a-f]{40}$/i.test(workingCommit)
+        ? sourceCommitMessageBody(workingCommit)
+        : null
       // ONE TRAILER BLOCK, the message's final paragraph. Git reads trailers from the last
       // paragraph only (`%(trailers)`, `interpret-trailers`), so a revision whose actor sat in a
       // paragraph of its own above the operation read to git as carrying only
@@ -1134,6 +1408,7 @@ export function createGitProjectSync({
       // and read either layout.
       const trailers = [await actorMessageBody([...members], tree)]
       if (buildTreeTrailer) trailers.push(buildTreeTrailer)
+      if (sourceCommitTrailer) trailers.push(sourceCommitTrailer)
       // The document roots this revision was formed for, beside the build tree
       // it names, so a build can tell a change of declared roots from a change
       // confined to files no previous render read (shared/build-tree-trailers.mjs).
@@ -1152,9 +1427,14 @@ export function createGitProjectSync({
       const args = ['commit-tree', tree, '-m', REVISION_COMMIT_SUBJECT, '-m', trailers.join('\n')]
       const remoteParent = await rev('refs/tlda/remote/observed')
       const parents = []
-      // A supplied build tree is a parent too: the proposal push carries the build tree only as
-      // an ancestor of the revision (pushRevision).
-      for (const candidate of [parent, workingCommit, buildTreeCommit, remoteParent, acceptedParent]) {
+      // When naming a build tree, parent the revision on `namedBuildTree` (the
+      // closure-only build tree or room overlay) and NEVER on `workingCommit`,
+      // so proposal pushes transfer only closure objects instead of the full
+      // repository history.
+      const parentCandidates = namesBuildTree
+        ? [parent, namedBuildTree, remoteParent, acceptedParent]
+        : [parent, workingCommit, buildTreeCommit, remoteParent, acceptedParent]
+      for (const candidate of parentCandidates) {
         if (!candidate || parents.includes(candidate)) continue
         let redundant = false
         for (let index = parents.length - 1; index >= 0; index--) {
@@ -1168,7 +1448,7 @@ export function createGitProjectSync({
       }
       for (const commit of parents) args.push('-p', commit)
       const commit = (await git(args)).stdout.trim()
-      return { commit, tree, roots, members: [...members], dropped, changed: true }
+      return { commit, tree, buildTree: namedBuildTree, roots, members: [...members], dropped, changed: true }
     } finally {
       await walks.close()
       await fs.promises.rm(archiveDir, { recursive: true, force: true })
@@ -1348,8 +1628,9 @@ export function createGitProjectSync({
   // everything dropped is new.
   async function droppedByThisEdit(dropped, previousProposal, settled) {
     if (!dropped.length || !previousProposal) return dropped
-    const previousTree = parseBuildTreeTrailer((await git(['log', '-1', '--format=%B', previousProposal])).stdout)
-    if (!previousTree) return dropped
+    const previousMsg = (await git(['log', '-1', '--format=%B', previousProposal])).stdout
+    const previousTree = sourceCommitOf(previousMsg)
+    if (!previousTree || !(await commitExists(previousTree))) return dropped
     if (previousTree === settled) return []
     const changed = new Set((await git(['diff', '--name-only', '-z', previousTree, settled, '--', ...dropped])).stdout.split('\0').filter(Boolean))
     return dropped.filter(file => changed.has(file))
@@ -1408,12 +1689,22 @@ export function createGitProjectSync({
       buildTreeCommit = overlaid.commit
     } else {
       const accepted = await rev(fetchedRef)
-      const inputs = accepted && parseBuildTreeTrailer((await git(['log', '-1', '--format=%B', accepted])).stdout)
-      // A native author may already have committed a follow-up when another
-      // source revision of the same inputs arrives. Their branch must stay
-      // put. Proven input ancestry lets the proposal acknowledge that source
-      // revision without merging a filtered projection into their checkout.
-      if (inputs && await containsBuildInputs(settled, inputs)) acceptedParent = accepted
+      if (accepted) {
+        const acceptedMsg = (await git(['log', '-1', '--format=%B', accepted])).stdout
+        const acceptedSource = parseSourceCommitTrailer(acceptedMsg)
+        const acceptedBuild = parseBuildTreeTrailer(acceptedMsg)
+        // A native author may already have committed a follow-up when another
+        // source revision of the same inputs arrives. Their branch must stay
+        // put. Proven input ancestry lets the proposal acknowledge that source
+        // revision without merging a filtered projection into their checkout.
+        if (acceptedSource && await commitExists(acceptedSource) && await containsBuildInputs(settled, acceptedSource)) {
+          acceptedParent = accepted
+        } else if (acceptedBuild && !(await isClosureBuildTree(acceptedBuild)) && await commitExists(acceptedBuild) && await containsBuildInputs(settled, acceptedBuild)) {
+          acceptedParent = accepted
+        } else if (await isAncestor(accepted, await rev(localRef))) {
+          acceptedParent = accepted
+        }
+      }
     }
     // THE BRANCH AND THE REVISION ARE TWO DIFFERENT TREES, and keeping them apart is the
     // whole point of this function now.
@@ -1503,7 +1794,7 @@ export function createGitProjectSync({
     return {
       ok: true,
       revision: filtered.commit,
-      buildTree: buildTreeCommit || settled,
+      buildTree: filtered.buildTree || buildTreeCommit || settled,
       changed: true,
       roots: filtered.roots || configuredRoots,
       members: filtered.members || members,
@@ -1917,8 +2208,11 @@ export function createGitProjectSync({
       await discardGeneratedOutputs(env)
       const tree = (await git(['write-tree'], { env })).stdout.trim()
       if (tree === (await git(['rev-parse', `${base}^{tree}`])).stdout.trim()) return { commit: base, base }
+      const baseIsClosure = await isClosureBuildTree(base)
+      const commitArgs = ['commit-tree', tree, '-p', base, '-m', 'tlda build tree for a room submission']
+      if (baseIsClosure) commitArgs.push('-m', BUILD_TREE_SCOPE_CLOSURE_TRAILER)
       return {
-        commit: (await git(['commit-tree', tree, '-p', base, '-m', 'tlda build tree for a room submission'])).stdout.trim(),
+        commit: (await git(commitArgs)).stdout.trim(),
         base,
       }
     } finally {
@@ -2430,7 +2724,7 @@ export function createGitProjectSync({
         // would name a commit the caller never submitted.
         return { ok: true, status: 'already-submitted', revision: roomRevision.commit, dropped: [] }
       }
-      const submitted = await pushRevision(roomRevision.commit, { members: [...files.map(file => file.path), ...deletedFiles], exact: hasExpectedRevision && materialize, buildTree: buildTreeCommit || candidate, explicitOperation: 'edit' })
+      const submitted = await pushRevision(roomRevision.commit, { members: [...files.map(file => file.path), ...deletedFiles], exact: hasExpectedRevision && materialize, buildTree: roomRevision.buildTree || buildTreeCommit || candidate, explicitOperation: 'edit' })
       markRoomSubmit('pushed')
       if (submitted?.ok) lastSubmittedRevision = roomRevision.commit
       return { ...submitted, dropped: [] }
@@ -2513,6 +2807,142 @@ export function createGitProjectSync({
    * No content merge or forced checkout is used. If a condition fails, the
    * revision stays parked exactly as it was.
    */
+  // Resolve the closure-scoped 3-way merge base for adopting an incoming
+  // closure-only build tree `inputs` (from accepted revision `fetched`) into
+  // this checkout's full work branch `head`.
+  //
+  // CRITICAL INVARIANT: the returned `base` MUST be closure-scoped (never a
+  // full-repo commit). When transitioning from a legacy full-repo revision to a
+  // closure-only revision (`R_legacy -> R_new`), `buildSyntheticClosureBase`
+  // restricts the base strictly to `paths(inputs) ∪ paths(commonRev)` so every
+  // non-closure file in `head` is absent from both `base` and `inputs` and is
+  // never treated as deleted by `git merge-tree`.
+  async function resolveClosureMergeBase(fetched, inputs, head, local) {
+    if (local) {
+      const localMsg = (await git(['log', '-1', '--format=%B', local])).stdout
+      const localBuild = parseBuildTreeTrailer(localMsg)
+      if (localBuild && await isClosureBuildTree(localBuild)) {
+        try {
+          const common = (await git(['merge-base', localBuild, inputs])).stdout.trim()
+          if (common) return { ok: true, base: common, isStrictAdvance: await isAncestor(local, fetched) }
+        } catch {
+          /* no common closure build-tree ancestor yet; fall through to revision ancestry */
+        }
+      }
+      let commonRev = null
+      try {
+        commonRev = (await git(['merge-base', local, fetched])).stdout.trim()
+      } catch {
+        /* local and fetched share no revision ancestry */
+      }
+      if (commonRev) {
+        const commonMsg = (await git(['log', '-1', '--format=%B', commonRev])).stdout
+        const commonBuild = parseBuildTreeTrailer(commonMsg)
+        const strict = await isAncestor(local, fetched)
+        if (commonBuild && await isClosureBuildTree(commonBuild)) {
+          return { ok: true, base: commonBuild, isStrictAdvance: strict }
+        }
+        const sourceForBase = commonBuild && await commitExists(commonBuild) ? commonBuild : commonRev
+        const [inputEntries, revEntries] = await Promise.all([fileEntriesOf(inputs), fileEntriesOf(commonRev)])
+        const allowed = new Set([...inputEntries.keys(), ...revEntries.keys()])
+        const base = await buildSyntheticClosureBase(sourceForBase, allowed)
+        return { ok: true, base, isStrictAdvance: strict }
+      }
+    }
+    // No shared `localRef` ancestor (e.g. a peer checkout adopting its first
+    // accepted revision): look along `fetched`'s revision ancestry for an
+    // ancestor whose source commit (or legacy build tree) is an ancestor of
+    // or tree-identical to `head`.
+    const headTree = (await git(['rev-parse', `${head}^{tree}`])).stdout.trim()
+    const history = (await git(['rev-list', '--max-count=200', fetched])).stdout.trim().split('\n').filter(Boolean)
+    for (const revAnc of history) {
+      const ancMsg = (await git(['log', '-1', '--format=%B', revAnc])).stdout
+      const ancBuild = parseBuildTreeTrailer(ancMsg)
+      const ancSource = parseSourceCommitTrailer(ancMsg)
+      const candidateSource = ancSource || (ancBuild && !(await isClosureBuildTree(ancBuild)) ? ancBuild : null)
+      if (!candidateSource || !(await commitExists(candidateSource))) continue
+      const candidateTree = (await git(['rev-parse', `${candidateSource}^{tree}`])).stdout.trim()
+      const sameAsHead = candidateSource === head || candidateTree === headTree
+      if (!sameAsHead && !(await isAncestor(candidateSource, head))) continue
+      if (ancBuild && await isClosureBuildTree(ancBuild)) {
+        return { ok: true, base: ancBuild, isStrictAdvance: sameAsHead }
+      }
+      const [inputEntries, revEntries] = await Promise.all([fileEntriesOf(inputs), fileEntriesOf(revAnc)])
+      const allowed = new Set([...inputEntries.keys(), ...revEntries.keys()])
+      const base = await buildSyntheticClosureBase(candidateSource, allowed)
+      return { ok: true, base, isStrictAdvance: sameAsHead }
+    }
+    return { ok: false, status: 'unrelated-histories' }
+  }
+
+  async function adoptClosureBuildTree(fetched, inputs, head, local, { fastForwardOnly = false } = {}) {
+    const baseInfo = await resolveClosureMergeBase(fetched, inputs, head, local)
+    if (!baseInfo.ok) {
+      if (fastForwardOnly) return false
+      return {
+        ok: false, status: 'unrelated-histories', head: fetched, revision: head,
+        reason: `${project}: the accepted revision ${fetched.slice(0, 7)} shares no history with this checkout, so nothing saved here can be merged into it. Which lineage the project keeps is a decision, not a sync step: relink this checkout from the accepted revision, or republish from here deliberately.`,
+      }
+    }
+    if (fastForwardOnly) {
+      if (!baseInfo.isStrictAdvance) return false
+      // Only fast-forward when `head` has no local unmerged edits to closure
+      // paths relative to the closure base; otherwise let `mergeAcceptedInputs`
+      // perform the 3-way merge.
+      const [headEntries, baseEntries, inputEntries] = await Promise.all([
+        fileEntriesOf(head),
+        fileEntriesOf(baseInfo.base),
+        fileEntriesOf(inputs),
+      ])
+      const touched = new Set([...baseEntries.keys(), ...inputEntries.keys()])
+      for (const file of touched) {
+        const b = baseEntries.get(file)
+        const h = headEntries.get(file)
+        const i = inputEntries.get(file)
+        if (b) {
+          if (!h || h.mode !== b.mode || h.sha !== b.sha) return false
+        } else if (h && (!i || h.mode !== i.mode || h.sha !== i.sha)) {
+          return false
+        }
+      }
+    }
+    const merge = await combineWithAcceptedHead(head, inputs, { mergeBase: baseInfo.base })
+    if (!merge.ok) {
+      if (fastForwardOnly) return false
+      const files = merge.conflicted || []
+      const shown = files.slice(0, 10).join(', ') + (files.length > 10 ? ', …' : '')
+      return {
+        ok: false, status: 'conflicted', conflicted: files, head: fetched, revision: head,
+        reason: `${project}: your save conflicts with the accepted revision ${fetched.slice(0, 7)}: another editor (the in-app editor or another checkout) changed the same lines of ${shown || 'the same files'}, and both changes cannot be kept automatically. Nothing in this checkout was changed and nothing saved here since then has been built.`,
+      }
+    }
+    const headTree = (await git(['rev-parse', `${head}^{tree}`])).stdout.trim()
+    if (merge.tree === headTree) {
+      await git(['update-ref', localRef, fetched])
+      return fastForwardOnly ? true : { ok: true, status: 'merged', revision: fetched, commit: head }
+    }
+    const verb = fastForwardOnly ? 'Adopt' : 'Merge'
+    const commit = (await git([
+      'commit-tree', merge.tree, '-p', head,
+      '-m', `${verb} the accepted revision ${fetched.slice(0, 7)} into this checkout`,
+      '-m', `${ADOPTED_REVISION_TRAILER}: ${fetched}`,
+    ])).stdout.trim()
+    try {
+      await git(['read-tree', '-u', '-m', 'HEAD', commit])
+    } catch (error) {
+      if (fastForwardOnly) return false
+      const detail = String(error.stderr || error.message || '').trim().split('\n')[0]
+      return {
+        ok: false, status: 'conflicted', conflicted: [], head: fetched, revision: head,
+        reason: `${project}: the accepted revision ${fetched.slice(0, 7)} merges cleanly but cannot be written into this checkout: ${detail}. Nothing was changed. Move that file aside, then save once more.`,
+      }
+    }
+    await git(['update-ref', workBranchRef, commit, head])
+    await git(['update-ref', localRef, fetched])
+    log.info?.(`${project}: ${fastForwardOnly ? 'adopted' : 'merged'} the accepted revision ${fetched.slice(0, 7)} into the checkout as ${commit.slice(0, 7)}`)
+    return fastForwardOnly ? true : { ok: true, status: 'merged', revision: fetched, commit }
+  }
+
   async function fastForwardToAcceptedHead(fetched) {
     if (await currentBranchRef() !== workBranchRef) return false
     // NEVER ONTO OUR OWN PROJECTION. When this daemon's push is accepted, the
@@ -2535,9 +2965,18 @@ export function createGitProjectSync({
     const fullInputs = !preserveAcceptedBuildTree
       ? parseBuildTreeTrailer((await git(['log', '-1', '--format=%B', fetched])).stdout)
       : null
-    let target = fullInputs || fetched
     const head = await rev('HEAD')
     if (!head) return false
+    if (fullInputs && await isClosureBuildTree(fullInputs)) {
+      try {
+        await git(['diff', '--quiet', 'HEAD'])
+      } catch {
+        /* dirty working tree; never advance over uncommited edits */
+        return false
+      }
+      return Boolean(await adoptClosureBuildTree(fetched, fullInputs, head, local, { fastForwardOnly: true }))
+    }
+    let target = fullInputs || fetched
     const sameInputs = fullInputs && (await git(['rev-parse', `${head}^{tree}`])).stdout.trim()
       === (await git(['rev-parse', `${target}^{tree}`])).stdout.trim()
     const direct = head === target || sameInputs || await isAncestor(head, target)
@@ -2565,6 +3004,7 @@ export function createGitProjectSync({
     try {
       await git(['diff', '--quiet', 'HEAD'])
     } catch {
+      /* dirty working tree; never fast-forward over uncommitted edits */
       return false
     }
     if (equivalentAncestor || acceptedContinuation) {
@@ -2640,7 +3080,13 @@ export function createGitProjectSync({
     try {
       await git(['cat-file', '-e', `${inputs}^{commit}`])
     } catch {
+      /* build tree commit not present locally */
       return null
+    }
+    if (await isClosureBuildTree(inputs)) {
+      const local = await rev(localRef)
+      if (local && (fetched === local || await isAncestor(fetched, local))) return null
+      return adoptClosureBuildTree(fetched, inputs, head, local, { fastForwardOnly: false })
     }
     if (await isAncestor(inputs, head)) return null
     // Inputs can arrive under a new checkpoint commit whose tree, or an
@@ -2834,10 +3280,28 @@ export function createGitProjectSync({
       return { onWorkBranch: true, unproposed: true, lastProposal, ...(indexLock ? { indexLock } : {}) }
     }
     if (status.some(line => !line.startsWith('# '))) return unproposed()
-    const inputs = lastProposal && parseBuildTreeTrailer(message)
-    if (!inputs) return unproposed()
-    const [headTree, builtTree] = (await git(['rev-parse', 'HEAD^{tree}', `${inputs}^{tree}`])).stdout.trim().split('\n')
-    if (headTree !== builtTree) return unproposed()
+    if (!lastProposal) return unproposed()
+    const sourceCommit = parseSourceCommitTrailer(message)
+    const buildTree = parseBuildTreeTrailer(message)
+    if (!sourceCommit && !buildTree) return unproposed()
+    let aligned = false
+    if (sourceCommit && await commitExists(sourceCommit)) {
+      const [headTree, srcTree] = (await git(['rev-parse', 'HEAD^{tree}', `${sourceCommit}^{tree}`])).stdout.trim().split('\n')
+      aligned = headTree === srcTree
+    } else {
+      const headMsg = (await git(['log', '-1', '--format=%B', 'HEAD'])).stdout
+      if (parseAdoptedRevisionTrailer(headMsg) === lastProposal) {
+        aligned = true
+      } else if (buildTree && await commitExists(buildTree)) {
+        if (await isClosureBuildTree(buildTree)) {
+          aligned = await headMatchesClosureBuildTree('HEAD', buildTree)
+        } else {
+          const [headTree, builtTree] = (await git(['rev-parse', 'HEAD^{tree}', `${buildTree}^{tree}`])).stdout.trim().split('\n')
+          aligned = headTree === builtTree
+        }
+      }
+    }
+    if (!aligned) return unproposed()
     const captured = (await diskSourceMembers()).captureFiles
     if (captured.length && (await git(['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', ...captured])).stdout) return unproposed()
     return { onWorkBranch: true, unproposed: false, lastProposal }

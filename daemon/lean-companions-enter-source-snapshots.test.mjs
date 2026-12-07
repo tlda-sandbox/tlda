@@ -159,7 +159,7 @@ lemma reflexive (x : Nat) : x = x := rfl
     // The folder names no document: a block attaches by its label wherever
     // it sits under checks/. lemma:left is defined once in the paper.
     assert.ok(files.includes('checks/part/ambiguous.lean'))
-    assert.equal(files.includes('checks/paper/private/reading.lean'), revision === buildTree)
+    assert.equal(files.includes('checks/paper/private/reading.lean'), false, '.closure-excluded files stay out of both revision and closure build tree')
     assert.match(files, /Support\/Facts\.lean/)
     assert.equal(await git(remote, ['show', `${revision}:Support/Facts.lean`]), 'module\npublic def localFact := 1\n')
     if (renderedPrimary) {

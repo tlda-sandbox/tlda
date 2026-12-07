@@ -132,3 +132,54 @@ export function sameDocumentRoots(a, b) {
   const right = [...new Set(b || [])].sort()
   return left.length === right.length && left.every((root, i) => root === right[i])
 }
+
+// ─── Local checkout commit for closure-only revisions ────────────────────────
+//
+//   Tlda-Source-Commit: <40-hex commit>
+//
+// When a project's `Tlda-Build-Tree` is a closure-only commit (not the raw
+// unfiltered checkout commit), the revision no longer parents on the full
+// checkout history — keeping `.source-lifecycle/git` free of unrelated course
+// blobs and ancestry. Local checkout bookkeeping (`syncState`, `droppedByThisEdit`,
+// `containsBuildInputs`, `tlda book complete` / `tlda book edit`) reads this
+// trailer to identify the checkout commit the revision was formed from,
+// falling back to `Tlda-Build-Tree` on legacy revisions that predate it.
+
+const SOURCE_COMMIT_KEY_RE = /^Tlda-Source-Commit:/i
+const SOURCE_COMMIT_RE = /^Tlda-Source-Commit:\s*([0-9a-f]{40})\s*$/i
+
+export function sourceCommitMessageBody(commit) {
+  if (typeof commit !== 'string' || !/^[0-9a-f]{40}$/i.test(commit)) return null
+  return `Tlda-Source-Commit: ${commit.toLowerCase()}`
+}
+
+export function parseSourceCommitTrailer(message) {
+  if (typeof message !== 'string') return null
+  const found = []
+  for (const raw of message.split('\n')) {
+    const line = raw.trim()
+    if (!SOURCE_COMMIT_KEY_RE.test(line)) continue
+    const match = SOURCE_COMMIT_RE.exec(line)
+    if (!match) throw new Error(`malformed Tlda-Source-Commit trailer: ${line}`)
+    found.push(match[1].toLowerCase())
+  }
+  if (found.length > 1) {
+    const unique = [...new Set(found)]
+    throw new Error(unique.length === 1
+      ? `Tlda-Source-Commit is repeated ${found.length} times`
+      : `Tlda-Source-Commit names ${unique.length} different commits: ${unique.join(', ')}`)
+  }
+  return found[0] ?? null
+}
+
+/**
+ * Marker trailer carried on closure-only build-tree commits (and room overlays
+ * built on top of them) so incoming merge paths never confuse a closure-only
+ * build tree with a legacy full-repository checkout commit.
+ */
+export const BUILD_TREE_SCOPE_CLOSURE_TRAILER = 'Tlda-Build-Tree-Scope: closure'
+const BUILD_TREE_SCOPE_CLOSURE_RE = /^Tlda-Build-Tree-Scope:\s*closure\s*$/im
+
+export function isClosureBuildTreeMessage(message) {
+  return typeof message === 'string' && BUILD_TREE_SCOPE_CLOSURE_RE.test(message)
+}
