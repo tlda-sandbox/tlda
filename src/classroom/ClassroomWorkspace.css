@@ -1,4 +1,4 @@
-.classroomWorkspace { height: 100%; overflow-y: auto; background: #f7f6f2; color: #262521; font: 15px/1.45 system-ui, sans-serif; padding: 28px; }
+.classroomWorkspace { height: 100%; overflow-y: auto; background: #f7f6f2; color: #262521; font: 15px/1.45 system-ui, sans-serif; padding: 28px; color-scheme: light; }
 .classroomWorkspace header { display: flex; justify-content: space-between; align-items: end; margin-bottom: 22px; }
 .classroomWorkspace h1 { font-size: 24px; margin: 0; }
 .classroomWorkspace h2 { margin: 24px 0 10px; font-size: 16px; }
@@ -21,6 +21,10 @@
 .markingLifecycle a { color: inherit; }
 .markingLifecycle button { min-height: 32px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 6px; background: transparent; color: inherit; padding: 4px 9px; }
 .classroomError { color: #9a3c32; }
+/* The account menu also renders in the reader popover and the settings panel,
+   which follow the app theme — its feedback lines need dark-legible variants. */
+html[data-theme="dark"] .classroomError { color: #ec9c92; }
+html[data-theme="dark"] .classroomPasskeyNote { color: #93d89c; }
 /* Offscreen PDF stages need layout even when the active canvas can skip it. */
 .ownAssignmentPdfSection .tl-canvas { content-visibility: visible; }
 .classroomDropTarget { width: min(680px, 100%); min-height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border: 2px dashed #aaa59a; border-radius: 10px; background: white; color: inherit; font: inherit; }
@@ -34,17 +38,22 @@
 .classroomRegistration input { padding: 9px 10px; border: 1px solid #aaa59a; border-radius: 6px; font: inherit; }
 .classroomRegistration button { width: fit-content; min-height: 38px; padding: 7px 12px; border: 1px solid #aaa59a; border-radius: 6px; background: #f7f6f2; color: inherit; }
 .classroomTokenResult code { overflow-wrap: anywhere; padding: 10px; background: #f7f6f2; }
-.classroomDeviceTransferSettings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-.classroomDeviceTransferSettings select { width: 100%; min-width: 0; box-sizing: border-box; }
-.classroomDeviceTransferSettings .prefs-btn { max-width: 100%; white-space: normal; }
-.classroom-browser-accounts summary { cursor: pointer; }
-.classroom-browser-account-options, .classroom-browser-account-options form { display: grid; justify-items: start; gap: 7px; }
-.classroom-browser-account-options { margin-top: 7px; }
-.classroom-browser-account-options label { display: grid; gap: 4px; }
-.classroom-browser-account-options button { color: inherit; font: inherit; cursor: pointer; }
-.classroomDeviceTransferResult { display: grid; justify-items: start; gap: 7px; font-size: 10px; color: #6b7280; }
-.classroomDeviceTransferResult img { width: 150px; height: 150px; background: white; }
-.classroomDeviceTransferResult a { overflow-wrap: anywhere; color: inherit; }
+/* The one Classroom account menu, shared by the reader's account chip, the
+   gradebook header, and the settings panel: passkey-only, flat sections, no
+   disclosures of its own. currentColor-based so it reads on the light
+   workspace card, the reader popover in either theme, and the settings panel
+   alike. */
+.classroom-account { display: grid; gap: 10px; justify-items: start; }
+.classroom-account-identity { font-weight: 600; }
+.classroom-account-section { display: grid; gap: 6px; justify-items: start; }
+.classroom-account-section h3 { margin: 2px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.7; }
+.classroom-account-disclosure summary { cursor: pointer; }
+.classroom-account-disclosure .classroom-account { margin-top: 8px; }
+.classroom-account-register, .classroom-account-positron { color: inherit; }
+.classroom-account button { font: inherit; color: inherit; min-height: 28px; padding: 3px 9px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 6px; background: color-mix(in srgb, currentColor 7%, transparent); cursor: pointer; }
+.classroom-account button:disabled { cursor: default; opacity: 0.55; }
+.classroom-account button.classroom-account-primary { font-weight: 600; background: color-mix(in srgb, currentColor 14%, transparent); }
+.classroom-account .classroomError { margin: 0; }
 .classroomDeviceTransferRedeem .classroomContinueLink { width: fit-content; padding: 8px 12px; border: 1px solid #aaa59a; border-radius: 6px; background: #f7f6f2; color: inherit; }
 .classroomRepairLink { display: grid; gap: 5px; justify-items: start; }
 .classroomRepairLink button { min-height: 30px; padding: 4px 9px; border: 1px solid #aaa59a; border-radius: 6px; background: #f7f6f2; color: inherit; font: inherit; }

@@ -89,19 +89,27 @@ try {
   ])
   assert.equal(savedOrErr, 'saved', `Save a passkey failed: ${savedOrErr}`)
 
-  // 2. Open Classroom workspace, verify passkey appears in Classroom access, then sign out.
+  // 2. Open the course view, verify the passkey appears in the one account menu, then sign out.
   await page.goto(`${baseUrl}/classroom.html?course=qtm285`, { waitUntil: 'domcontentloaded' })
   await page.getByText('Ada Lovelace').first().waitFor()
-  await page.locator('details.classroom-device-settings > summary').click()
-  await page.locator('details.classroom-browser-accounts > summary').click()
+  await page.locator('button.classroom-account-chip').click()
   await page.locator('.classroomPasskeyList li').first().waitFor()
+  // Passkey-only: signed in, the menu shows identity, passkeys, Positron, and
+  // sign-out — and no credential box, switcher, or device-transfer UI.
+  assert.match(await page.locator('.classroom-account-identity').innerText(), /Ada Lovelace/)
+  assert.equal(await page.locator('.classroom-account-positron').count(), 1, 'student gets Connect Positron')
+  assert.equal(await page.locator('.classroom-account-popover input').count(), 0, 'no credential box while signed in')
+  assert.equal(await page.locator('.classroom-account-popover details').count(), 0, 'no nested disclosures')
+  assert.equal(await page.getByRole('button', { name: 'Sign in with passkey' }).count(), 0, 'never asked to sign in while signed in')
   await page.getByRole('button', { name: 'Sign out' }).click()
 
-  // Wait for reload into signed-out state and open the course menu.
+  // Wait for reload into signed-out state and open the account menu.
   await page.waitForLoadState('domcontentloaded')
-  await page.locator('button.classroom-course-btn').click()
+  await page.locator('button.classroom-account-chip').click()
 
   // 3. Sign back in using only the passkey (no cookie, no localStorage token).
+  await page.getByRole('link', { name: 'Register for this class' }).waitFor()
+  assert.equal(await page.locator('.classroom-account-popover input').count(), 0, 'no credential box while signed out either')
   const signInPasskeyBtn = page.getByRole('button', { name: 'Sign in with passkey' }).first()
   await signInPasskeyBtn.waitFor()
   await signInPasskeyBtn.click()
@@ -112,14 +120,13 @@ try {
   assert.ok(storedRaw && storedRaw.includes('Ada Lovelace'), 'passkey sign-in remembered Ada in ClassroomAccountMenu storage')
 
   // 4. Revoke the passkey, sign out, and confirm the revoked passkey is refused.
-  await page.locator('details.classroom-device-settings > summary').click()
-  await page.locator('details.classroom-browser-accounts > summary').click()
+  await page.locator('button.classroom-account-chip').click()
   await page.locator('.classroomPasskeyList button:has-text("Remove")').first().click()
   await page.getByText('Passkey removed.').waitFor()
   await page.getByRole('button', { name: 'Sign out' }).click()
   await page.waitForLoadState('domcontentloaded')
 
-  await page.locator('button.classroom-course-btn').click()
+  await page.locator('button.classroom-account-chip').click()
   await page.getByRole('button', { name: 'Sign in with passkey' }).first().click()
   await page.locator('[role="alert"]').filter({ hasText: /not active/i }).first().waitFor()
 
