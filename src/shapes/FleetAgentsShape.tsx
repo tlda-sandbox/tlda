@@ -47,7 +47,7 @@ import { cancelWMDrop, finishWMDrop, updateWMDrop } from '../wm/drop-targets'
 import { useAvailableSpawnModels } from '../fleet/useAvailableSpawnModels'
 import { useConnectedDaemons } from '../fleet/useConnectedDaemons'
 import { ProjectContext } from '../PanelContext'
-import { activeMintToken, applyMintCandidate, focusMintOption, mintOptionCandidates, mintOptionLabels, mintOptionSpecs, parseMintInput, splitMintOptions } from '../fleet/mint-input'
+import { activeMintToken, applyMintCandidate, focusMintOption, mintCandidateDisplayLabel, mintOptionCandidates, mintOptionLabels, mintOptionSpecs, parseMintInput, resolveMintMachineKey, splitMintOptions } from '../fleet/mint-input'
 import { getPref, setPref, subscribePref } from '../preferences'
 import { readabilityStyleVars } from '../readabilityProfile'
 import {
@@ -863,10 +863,20 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   // machine); a key is a connected daemon the person picked, which then
   // decides the projects, models and seats offered, as delegate's mint.machine does.
   const { machines: connectedDaemons, refresh: refreshConnectedDaemons } = useConnectedDaemons()
-  // The machine is a mint option like effort and seat: `machine:<key>` in the
-  // mint text, offered when more than one daemon is connected.
+  // The usual route's daemon, as the server last resolved it with none chosen.
+  // Picking it again goes back to sending no machine at all.
+  const [usualMintMachine, setUsualMintMachine] = useState<string | null>(null)
+  // The machine is a mint option like effort and seat: `machine:<name>` in the
+  // mint text, offered when more than one daemon is connected. Accepts either
+  // the unambiguous short host name (`air`) or the full daemon key (`air:testing`).
   const typedMintMachine = useMemo(() => parseMintInput(spawnDoc).options.machine || null, [spawnDoc])
-  const mintMachine = typedMintMachine && connectedDaemons.includes(typedMintMachine) ? typedMintMachine : null
+  const resolvedTypedMintMachine = useMemo(
+    () => resolveMintMachineKey(typedMintMachine, connectedDaemons),
+    [typedMintMachine, connectedDaemons],
+  )
+  const mintMachine = resolvedTypedMintMachine && resolvedTypedMintMachine !== usualMintMachine
+    ? resolvedTypedMintMachine
+    : null
   const { projects: projectChoices, loading: mintProjectsFetching, error: mintProjectsError, refresh: refreshMintProjects } = useFleetMintProjects(userId, mintMachine)
   // Waiting only when there is nothing to choose from yet: a background
   // refetch keeps the list it has and leaves Mint usable.
@@ -884,9 +894,6 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   const parsedSpawn = useMemo(() => parseMintInput(spawnDoc), [spawnDoc])
   const spawnAvailabilityProject = parsedSpawn.project || currentDoc
   const spawnModelInfo = useAvailableSpawnModels(userId, { project: spawnAvailabilityProject, machine: mintMachine })
-  // The usual route's daemon, as the server last resolved it with none chosen.
-  // Picking it again goes back to sending no machine at all.
-  const [usualMintMachine, setUsualMintMachine] = useState<string | null>(null)
   useEffect(() => {
     if (!mintMachine && !spawnModelInfo.loading) setUsualMintMachine(spawnModelInfo.daemonKey)
   }, [mintMachine, spawnModelInfo.loading, spawnModelInfo.daemonKey])
@@ -985,7 +992,8 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     () => getSegmentCandidates(spawnDoc, projectList, spawnModels, mintOptions, primarySpawnModels),
     [spawnDoc, projectList, spawnModels, mintOptions, primarySpawnModels],
   )
-  const activeOptionKey = segPos === 4 ? (activeMintToken(spawnDoc).prefix.split(':')[0] || null) : null
+  const activeOptionPrefix = segPos === 4 ? activeMintToken(spawnDoc).prefix : ''
+  const activeOptionKey = segPos === 4 ? (activeOptionPrefix.split(':')[0] || null) : null
   const accountUsage = (name: string) => spawnModelInfo.claudeAccounts.find(account => account.name === name)?.usage
   const projectCandidateRows = useMemo(
     () => {
@@ -1426,7 +1434,13 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                       disabled={!rawCandidates.includes(candidate)}
                       onMouseEnter={() => setDropdownIdx(segCandidates.indexOf(candidate))}
                       onMouseDown={(e) => { e.preventDefault(); acceptCandidate(candidate) }}
-                    >{segPos === 4 && /:./.test(candidate) ? <span className="fleet-agents-mint-option-value">{candidate.slice(candidate.indexOf(':') + 1)}</span> : candidate}{segPos === 3 && modelByAlias.get(candidate)?.aliasOf && (
+                    >{(() => {
+                      if (segPos !== 4) return candidate
+                      const label = mintCandidateDisplayLabel(candidate, activeOptionPrefix, mintOptions)
+                      return label.isUnfoldedValue
+                        ? <span className="fleet-agents-mint-option-value">{label.text}</span>
+                        : label.text
+                    })()}{segPos === 3 && modelByAlias.get(candidate)?.aliasOf && (
                       <span className="fleet-agents-mint-seat" title={modelByAlias.get(candidate)?.id || undefined}> → {modelByAlias.get(candidate)!.aliasOf}</span>
                     )}{segPos === 4 && (activeOptionKey === 'seat' || candidate.startsWith('seat:')) && seatUsageSummary(accountUsage(candidate.replace(/^seat:/, ''))) && (
                       <span className="fleet-agents-mint-seat"> · {seatUsageSummary(accountUsage(candidate.replace(/^seat:/, '')))!.text}</span>
