@@ -119,9 +119,9 @@ test('hud mode renders zero composer chrome', async t => {
   assert.equal(await chat.locator('.fleet-voice-strip').count(), 0)
   assert.equal(await chat.locator('.fleet-voice-glyph').count(), 0)
   assert.equal(await chat.locator('.fleet-chat-input-area textarea').getAttribute('placeholder'), '')
-  // 'initial': React's own `background` shorthand on the field, which voice
-  // never touches in hud mode.
-  assert.equal(await chat.locator('.fleet-chat-input-area textarea').evaluate(el => el.style.backgroundImage), 'initial')
+  // Voice never touches the field's background image in hud mode.
+  assert.equal(await chat.locator('.fleet-chat-input-area textarea').evaluate(el => getComputedStyle(el).backgroundImage), 'none')
+  assert.equal(await chat.locator('.fleet-chat-input-area textarea').evaluate(el => el.style.backgroundImage), '')
   assert.equal(await chat.locator('.fleet-chat-input-area').evaluate(el => el.style.backgroundImage), '')
   assert.deepEqual(errors, [])
 })
@@ -137,58 +137,86 @@ test('composer mode idle recording shows mic glyph, meter, glow, and no HUD', as
   assert.match(hintText || '', /→/)
   assert.equal(await chat.locator('.fleet-chat-send-hint .fleet-voice-glyph').count(), 1)
   // 2px bottom-edge meter on the field itself, painted without touching layout.
-  const meter = await chat.locator('.fleet-chat-input-area textarea').evaluate(el => ({
-    image: el.style.backgroundImage, size: el.style.backgroundSize, position: el.style.backgroundPosition,
-  }))
+  // Check computed styles (not only inline) so stylesheet `!important` rules
+  // like `[data-shape-type="fleet-chat"] textarea` cannot silently erase it.
+  const meter = await chat.locator('.fleet-chat-input-area textarea').evaluate(el => {
+    const cs = getComputedStyle(el)
+    return {
+      image: cs.backgroundImage, size: cs.backgroundSize, position: cs.backgroundPosition,
+      inlineImage: el.style.backgroundImage,
+    }
+  })
+  assert.match(meter.inlineImage, /linear-gradient/)
   assert.match(meter.image, /linear-gradient/)
   assert.equal(meter.size, '100% 2px')
-  assert.equal(meter.position, 'left bottom')
+  assert.equal(meter.position, '0% 100%')
   assert.equal(await chat.locator('.fleet-chat-input-area').evaluate(el => el.style.backgroundImage), '')
-  // Glow ring and reserved-but-idle strip, a sibling right above the input
-  // area so the input box keeps its exact internal geometry.
+  // Glow ring is painted without adding a second status row above the input area.
   assert.match(await chat.locator('.fleet-chat-input-area textarea').evaluate(el => el.style.boxShadow), /0px 0px 0px 2px/)
-  assert.equal(await chat.locator('.fleet-voice-strip[data-voice-strip="idle"]').count(), 1)
-  assert.equal(await chat.locator('.fleet-chat-input-area').evaluate(el => el.previousElementSibling?.className), 'fleet-voice-strip')
+  assert.equal(await chat.locator('.fleet-voice-strip').count(), 0)
+  assert.notEqual(await chat.locator('.fleet-chat-input-area').evaluate(el => el.previousElementSibling?.className), 'fleet-voice-strip')
   await page.screenshot({ path: '/tmp/composer-voice-desktop-idle.png' })
   await shotComposer(page, chat, '/tmp/composer-voice-desktop-idle-composer.png')
   assert.deepEqual(errors, [])
 })
 
-test('speech level flips the glyph to waves', async t => {
+test('speech level flips the glyph to waves and paints computed meter inside [data-shape-type="fleet-chat"]', async t => {
   const { page, chat, errors } = await openIndex(t, { width: 1280, height: 800 }, false, { indicatorMode: 'composer' })
+  // Canvas chat shapes live inside `[data-shape-type="fleet-chat"]`, which
+  // applies the themed `--glass-3` background rule in DocumentPanel.css.
+  await page.evaluate(() => {
+    document.querySelector('.index-top-chat')?.setAttribute('data-shape-type', 'fleet-chat')
+  })
   await startRecording(page, chat, false)
   await chat.locator('.fleet-voice-glyph[data-voice-glyph="mic"]').waitFor()
-  await page.evaluate(() => window.__voiceIndicatorTest.setInputLevel(0.5))
+  await page.evaluate(() => window.__voiceIndicatorTest.setInputLevel(0.65))
   await chat.locator('.fleet-voice-glyph[data-voice-glyph="waves"]').waitFor()
   assert.equal(await hudDisplay(page), 'none')
+  const computed = await chat.locator('.fleet-chat-input-area textarea').evaluate(el => {
+    const cs = getComputedStyle(el)
+    return {
+      backgroundColor: cs.backgroundColor,
+      backgroundImage: cs.backgroundImage,
+      backgroundSize: cs.backgroundSize,
+      backgroundPosition: cs.backgroundPosition,
+    }
+  })
+  assert.notEqual(computed.backgroundColor, 'rgba(0, 0, 0, 0)', 'themed --glass-3 background-color still applies')
+  assert.match(computed.backgroundImage, /linear-gradient/, 'computed meter gradient must survive [data-shape-type="fleet-chat"] CSS')
+  assert.equal(computed.backgroundSize, '100% 2px')
+  assert.equal(computed.backgroundPosition, '0% 100%')
   await page.screenshot({ path: '/tmp/composer-voice-desktop-waves.png' })
   await shotComposer(page, chat, '/tmp/composer-voice-desktop-waves-composer.png')
   assert.deepEqual(errors, [])
 })
 
-test('paused composer shows ghost when empty and a resumable strip when not', async t => {
+test('paused composer shows resumable orange status in the shared footer row (never ghost text)', async t => {
   const { page, chat, errors } = await openIndex(t, { width: 1280, height: 800 }, false, { indicatorMode: 'composer' })
   const field = chat.locator('.fleet-chat-input-area textarea')
   await startRecording(page, chat, false)
   await chat.locator('.fleet-voice-glyph[data-voice-glyph="mic"]').waitFor()
+  const composerTopBefore = await chat.locator('.fleet-chat-input-area').evaluate(el => el.getBoundingClientRect().top)
   await page.evaluate(() => window.__voiceIndicatorTest.setMicPausedForTap(true))
   await chat.locator('.fleet-voice-glyph[data-voice-glyph="paused"]').waitFor()
-  assert.equal(await field.getAttribute('placeholder'), 'paused — tap to resume')
-  assert.match(await field.getAttribute('class') || '', /voice-ghost-paused/)
+  // Empty field stays clean — no ghost placeholder text; status renders in the
+  // shared footer status row (ThinkingStatus) without shifting the composer.
+  assert.equal(await field.getAttribute('placeholder'), '')
   assert.equal(await hudDisplay(page), 'none')
-  await page.screenshot({ path: '/tmp/composer-voice-desktop-paused-ghost.png' })
-  await shotComposer(page, chat, '/tmp/composer-voice-desktop-paused-ghost-composer.png')
-  // A draft hides ghost text, so the same status becomes the strip line.
-  await field.fill('a half-typed draft')
-  const strip = chat.locator('.fleet-voice-strip[data-voice-strip="resume"]')
+  const strip = chat.locator('.chat-thinking .fleet-voice-strip[data-voice-strip="resume"]')
   await strip.waitFor()
+  assert.equal(await strip.textContent(), 'paused — tap to resume')
+  const composerTopDuring = await chat.locator('.fleet-chat-input-area').evaluate(el => el.getBoundingClientRect().top)
+  assert.ok(Math.abs(composerTopDuring - composerTopBefore) <= 1, 'showing voice status in footer row must not shift composer')
+  await page.screenshot({ path: '/tmp/composer-voice-desktop-paused-empty.png' })
+  await shotComposer(page, chat, '/tmp/composer-voice-desktop-paused-empty-composer.png')
+  // Typing a draft keeps the exact same footer status row (consistent empty/non-empty).
+  await field.fill('a half-typed draft')
   assert.equal(await strip.textContent(), 'paused — tap to resume')
   await page.screenshot({ path: '/tmp/composer-voice-desktop-paused-strip.png' })
   await shotComposer(page, chat, '/tmp/composer-voice-desktop-paused-strip-composer.png')
-  // Tapping the strip resumes without focusing the field (no keyboard). The
-  // resume proof is the paused chrome clearing synchronously: what the mic
-  // settles into afterwards belongs to the async capture path the unit suite
-  // covers with a real paused mic.
+  // Blur before clicking so we verify tapping the footer status resumes
+  // without focusing the field (no mobile keyboard).
+  await page.evaluate(() => document.activeElement?.blur?.())
   await strip.click()
   await page.waitForFunction(() => !document.querySelector('.fleet-voice-glyph[data-voice-glyph="paused"]')
     && !document.querySelector('.fleet-voice-strip[data-voice-strip="resume"]'))
@@ -214,9 +242,8 @@ for (const [device, viewport, insets] of [
     await startRecording(page, chat, mobile)
     await chat.locator('.fleet-voice-glyph[data-voice-glyph="mic"]').waitFor()
     assert.equal(await hudDisplay(page), 'none')
-    // The reserved strip stays one compact line, never dead vertical space.
-    const stripHeight = await chat.locator('.fleet-voice-strip').evaluate(el => el.getBoundingClientRect().height)
-    assert.ok(stripHeight >= 10 && stripHeight <= 20, `strip height ${stripHeight}px is one compact line`)
+    // No separate status strip row is added above the input area when idle.
+    assert.equal(await chat.locator('.fleet-voice-strip').count(), 0)
     await page.screenshot({ path: `/tmp/composer-voice-${device}-idle.png` })
     await shotComposer(page, chat, `/tmp/composer-voice-${device}-idle-composer.png`)
     assert.deepEqual(errors, [])
@@ -249,15 +276,18 @@ test('switching the indicator in Settings repaints live, even idle', async t => 
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const select = page.getByLabel('Voice indicator', { exact: true })
   await select.waitFor()
-  // Idle (never recorded): the watchdog cannot fire, so a flip here proves
-  // the subscribePref path repaints immediately. Idle HUD chrome is
-  // mode-independent and stays exactly as it was.
+  // Idle (never recorded): flipping the pref takes effect immediately without
+  // reserving any extra strip row or disturbing idle HUD chrome.
   const hudBefore = await hudDisplay(page)
+  const composerTopBefore = await chat.locator('.fleet-chat-input-area').evaluate(el => el.getBoundingClientRect().top)
   await select.selectOption('composer')
-  await chat.locator('.fleet-voice-strip[data-voice-strip="idle"]').waitFor()
+  assert.equal(await select.inputValue(), 'composer')
+  assert.equal(await chat.locator('.fleet-voice-strip').count(), 0)
   assert.equal(await hudDisplay(page), hudBefore)
+  const composerTopAfter = await chat.locator('.fleet-chat-input-area').evaluate(el => el.getBoundingClientRect().top)
+  assert.ok(Math.abs(composerTopAfter - composerTopBefore) <= 1)
   await select.selectOption('hud')
-  await page.waitForFunction(() => !document.querySelector('.index-top-chat .fleet-voice-strip'))
+  assert.equal(await select.inputValue(), 'hud')
   assert.deepEqual(errors, [])
 })
 

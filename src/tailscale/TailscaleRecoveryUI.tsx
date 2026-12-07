@@ -184,7 +184,12 @@ export function TailscaleConnectionBanner({
 
   return (
     <div className="ts-banner-host" role="status" aria-live="polite" data-testid="tailscale-connection-banner" data-status={snapshot.status}>
-      <div className={`ts-banner ts-banner--${snapshot.status}`}>
+      <div
+        className={`ts-banner ts-banner--${snapshot.status}`}
+        onWheel={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
+      >
         <div className="ts-banner-row">
           <span className="ts-banner-dot" aria-hidden="true" />
           <span className="ts-banner-title">{copy.title}</span>

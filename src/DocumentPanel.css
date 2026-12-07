@@ -3195,7 +3195,7 @@ body.phone-mode .phone-page-indicator.visible {
 
 [data-shape-type="fleet-search"] input,
 [data-shape-type="fleet-chat"] textarea {
-  background: var(--glass-3) !important;
+  background-color: var(--glass-3) !important;
 }
 
 /* Voice note button — bottom right, stacked above highlighter */

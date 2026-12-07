@@ -313,29 +313,28 @@
   font-family: inherit;
 }
 /* Composer voice indicator (voice-indicator-mode 'composer' only — none of
-   these elements render in hud mode). The strip is a sibling right above the
-   input area and reserves one idle line so warnings never shift anything;
+   these elements render in hud mode). Voice status shares the footer status
+   row (ThinkingStatus) instead of reserving a second row or using ghost text;
    the glyph inherits the send target's quiet gray tone. */
 .fleet-voice-strip {
-  flex: none;
+  display: inline-block;
+  font-style: normal;
   font-size: var(--fleet-font-micro);
   line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
-  /* Left edge lines up with the field's text: the input area's 4px padding
-     plus the field's 1px border and 8px padding. */
-  padding: 1px 8px 2px 13px;
-  color: transparent;
+  color: #e0a96d;
+  opacity: 0.85;
   user-select: none;
   -webkit-user-select: none;
 }
 .fleet-voice-strip[data-voice-strip='resume'],
-.fleet-voice-strip[data-voice-strip='details'],
-.fleet-voice-strip[data-voice-strip='info'] {
-  color: #e0a96d;
-  opacity: 0.78;
+.fleet-voice-strip[data-voice-strip='details'] {
+  /* .chat-thinking sets pointer-events: none; restore pointer hit-testing for
+     interactive voice status actions (resume / cycle details). */
+  pointer-events: auto;
 }
 .fleet-voice-glyph {
   display: inline-flex;
@@ -344,10 +343,6 @@
 }
 .fleet-voice-glyph > svg {
   display: block;
-}
-.tlda-composer-field.voice-ghost-paused::placeholder {
-  color: #c8956a;
-  opacity: 0.85;
 }
 
 /* Armed: the hint says which tier will fire on release, so letting go is never

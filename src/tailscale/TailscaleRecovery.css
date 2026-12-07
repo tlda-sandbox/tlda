@@ -2,11 +2,15 @@
 
 .ts-recovery-screen {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  min-height: 100%;
+  height: 100%;
   width: 100%;
-  padding: 24px 16px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: calc(env(safe-area-inset-top, 0px) + 24px) 16px calc(env(safe-area-inset-bottom, 0px) + 24px);
   box-sizing: border-box;
   font-family: system-ui, -apple-system, sans-serif;
   background: var(--tlda-canvas-background, #d2dfe3);
@@ -21,6 +25,8 @@ html[data-theme="dark"] .ts-recovery-screen {
 .ts-recovery-card {
   width: 100%;
   max-width: 520px;
+  margin: auto 0;
+  flex-shrink: 0;
   background: rgba(255, 255, 255, 0.92);
   border: 1px solid rgba(15, 23, 42, 0.12);
   border-radius: 12px;
@@ -205,6 +211,9 @@ html[data-theme="dark"] .ts-auto-disclosure {
   pointer-events: auto;
   width: fit-content;
   max-width: 100%;
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 20px);
+  display: flex;
+  flex-direction: column;
   background: rgba(255, 255, 255, 0.96);
   color: #1e293b;
   border: 1px solid rgba(15, 23, 42, 0.16);
@@ -222,6 +231,7 @@ html[data-theme="dark"] .ts-banner {
 }
 
 .ts-banner-row {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -272,11 +282,15 @@ html[data-theme="dark"] .ts-banner-meta {
 }
 
 .ts-banner-drawer {
+  flex: 1 1 auto;
+  min-height: 0;
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid rgba(15, 23, 42, 0.1);
-  max-height: min(62vh, 420px);
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
 }
 
 html[data-theme="dark"] .ts-banner-drawer {

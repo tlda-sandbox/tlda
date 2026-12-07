@@ -769,8 +769,17 @@ export function createClassroomDraftPageRouter({
     if (!principal) {
       return res.status(401).type('text/plain').send('Classroom sign-in is required to open this homework draft.')
     }
-    const carriedToken = req.headers['x-tlda-student-token'] || req.query?.classroomToken
-    if (carriedToken && !String(req.headers?.cookie || '').includes(`${FIRST_PARTY_CLASSROOM_COOKIE}=`)) {
+    const queryToken = req.query?.classroomToken ? String(req.query.classroomToken) : ''
+    const carriedToken = req.headers['x-tlda-student-token'] || queryToken
+    if (queryToken) {
+      setClassroomCookie(req, res, FIRST_PARTY_CLASSROOM_COOKIE, queryToken)
+      if (req.method === 'GET' && req.path === '/') {
+        const clean = new URL(req.originalUrl, 'http://localhost')
+        clean.searchParams.delete('classroomToken')
+        res.set('Cache-Control', 'private, no-store')
+        return res.redirect(302, `${clean.pathname}${clean.search}`)
+      }
+    } else if (carriedToken && !String(req.headers?.cookie || '').includes(`${FIRST_PARTY_CLASSROOM_COOKIE}=`)) {
       setClassroomCookie(req, res, FIRST_PARTY_CLASSROOM_COOKIE, String(carriedToken))
     }
     const assignment = store.getAssignment(req.params.assignmentId)

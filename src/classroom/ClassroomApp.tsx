@@ -271,13 +271,14 @@ export function ClassroomApp() {
       {submission && <button type="button" onClick={() => setPage(receivedPage(submission))}>{identity?.role === 'instructor' ? 'Open handed-in work' : 'Open your handed-in work'}</button>}
       {assignment?.solutionsDocKey && <button type="button" onClick={() => void openSolutions(assignment).catch(failure => setError(failure.message))}>{identity?.role === 'instructor' ? 'Open solution page' : 'Open your returned homework'}</button>}
       {assignment && <span>{assignment.dueAt ? `Due ${new Date(assignment.dueAt).toLocaleString()}` : 'No recorded deadline'}</span>}
+      {!page && ACTIVE_CONFIG.publicationUrl && <a href={ACTIVE_CONFIG.publicationUrl}>Course book</a>}
       {page && ACTIVE_CONFIG.publicationUrl && !page.file.startsWith('received/') && !page.documentKey.startsWith('submission-')
         && <a href={new URL(page.file.replace(/^(?:app|_book)\//, ''), ACTIVE_CONFIG.publicationUrl).href}
           onClick={event => { event.currentTarget.hash = location.hash }}>Static</a>}
     </ClassroomCourseButton>
     <ClassroomAccountChip identity={identity} registerHref={registrationHref()} onSignedIn={reload} />
     {error && <div role="alert" className="classroom-message">{error}<button type="button" onClick={routeReady ? reload : () => window.location.reload()}>Retry connection</button></div>}
-    {!page && status && <section className="classroom-gradebook"><table><thead><tr><th>Student</th>{status.assignments.map(row => <th key={row.id}>{row.title}</th>)}</tr></thead>
+    {!page && status && <section className="classroom-gradebook">{ACTIVE_CONFIG.publicationUrl && <p className="classroom-gradebook-nav"><a href={ACTIVE_CONFIG.publicationUrl}>Open course book</a></p>}<table><thead><tr><th>Student</th>{status.assignments.map(row => <th key={row.id}>{row.title}</th>)}</tr></thead>
       <tbody>{status.rows.map(row => <tr key={row.id}><th>{row.displayName}</th>{status.assignments.map(assignment => {
         const cell = row.assignments.find(cell => cell.assignmentId === assignment.id)
         return <td key={assignment.id}><button type="button" disabled={!cell?.contentRef} onClick={() => { setStudentId(row.id); setAssignmentId(assignment.id); reload() }}>{cell?.state === 'not-submitted' || !cell ? 'Not handed in' : cell.state}</button>{identity?.role === 'student' && <>{' '}<a href={classroomDraftHref(assignment.id)}>Draft</a></>}</td>

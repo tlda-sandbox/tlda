@@ -362,6 +362,28 @@ test('Tailscale SPA recovery: offline SW startup, open-doc non-shifting banner +
     'shortcuts://run-shortcut?name=Connect%20TLDA',
   )
 
+  // On a short viewport, the startup recovery panel must scroll cleanly to its bottom
+  const prevViewport = page.viewportSize()
+  await page.setViewportSize({ width: 390, height: 480 })
+  const startupScroll = await page.evaluate(() => {
+    const screen = document.querySelector('.ts-recovery-screen')
+    screen.scrollTop = screen.scrollHeight
+    const bottomLink = screen.querySelector('.ts-doc-links')
+    const bottomRect = bottomLink?.getBoundingClientRect()
+    return {
+      overflowY: getComputedStyle(screen).overflowY,
+      scrollHeight: screen.scrollHeight,
+      clientHeight: screen.clientHeight,
+      scrollTop: screen.scrollTop,
+      bottomVisible: Boolean(bottomRect && bottomRect.bottom <= window.innerHeight + 2),
+    }
+  })
+  assert.equal(startupScroll.overflowY, 'auto')
+  assert.ok(startupScroll.scrollHeight > startupScroll.clientHeight, 'expanded startup card overflows short viewport')
+  assert.ok(startupScroll.scrollTop > 0, 'startup recovery screen must scroll when taller than viewport')
+  assert.equal(startupScroll.bottomVisible, true, 'bottom of startup setup guide must be reachable by scrolling')
+  if (prevViewport) await page.setViewportSize(prevViewport)
+
   // Backend returns -> trigger Retry (or automatic backoff recovery) -> recovers SAME document, saved reading position, and unsent draft!
   fx.setTailnetMode('ok')
   if (await page.getByTestId('recovery-retry-btn').isVisible()) {
@@ -414,6 +436,34 @@ test('Tailscale SPA recovery: offline SW startup, open-doc non-shifting banner +
     beforeDrop,
     'non-shifting banner must cause 0px layout shift on the open document',
   )
+
+  // Expand "Make this automatic on this device" inside the fixed banner on a short viewport
+  // and verify the banner stays within viewport height and its drawer scrolls to the bottom.
+  const prevBannerViewport = page.viewportSize()
+  await page.setViewportSize({ width: 390, height: 480 })
+  await page.getByTestId('banner-make-automatic-toggle').click()
+  const bannerScroll = await page.evaluate(() => {
+    const box = document.querySelector('.ts-banner')
+    const drawer = document.querySelector('.ts-banner-drawer')
+    drawer.scrollTop = drawer.scrollHeight
+    const boxRect = box.getBoundingClientRect()
+    const bottomLink = drawer.querySelector('.ts-doc-links')
+    const bottomRect = bottomLink?.getBoundingClientRect()
+    return {
+      bannerBottom: boxRect.bottom,
+      viewportHeight: window.innerHeight,
+      scrollHeight: drawer.scrollHeight,
+      clientHeight: drawer.clientHeight,
+      scrollTop: drawer.scrollTop,
+      bottomVisible: Boolean(bottomRect && bottomRect.bottom <= boxRect.bottom + 2),
+    }
+  })
+  assert.ok(bannerScroll.bannerBottom <= bannerScroll.viewportHeight + 2, 'banner must stay within viewport height')
+  assert.ok(bannerScroll.scrollHeight > bannerScroll.clientHeight, 'expanded banner drawer overflows short viewport')
+  assert.ok(bannerScroll.scrollTop > 0, 'banner drawer must scroll to reveal bottom instructions')
+  assert.equal(bannerScroll.bottomVisible, true, 'bottom of banner setup drawer must be reachable by scrolling')
+  await page.getByTestId('banner-make-automatic-toggle').click()
+  if (prevBannerViewport) await page.setViewportSize(prevBannerViewport)
 
   // Backend returns -> Retry (or auto-recovery) -> banner disappears AND same editor instance survived in place!
   fx.setTailnetMode('ok')

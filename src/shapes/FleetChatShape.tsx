@@ -1787,7 +1787,7 @@ function ContextBadge({ percent }: { percent?: number }) {
  * fought the virtualized chat layout — flashed on every message — and was
  * reverted; see scratch/status-line-spec.md.)
  */
-function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibernatingAgents, statusTargetIds, ctx, itemCount: _itemCount, escalationState, suggestions }: {
+function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibernatingAgents, statusTargetIds, ctx, itemCount: _itemCount, escalationState, suggestions, voiceStatus }: {
   thinkingAgents: Map<string, number>
   compactingAgents: Map<string, number>
   contextPercent: Map<string, number>
@@ -1797,6 +1797,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
   itemCount: number
   escalationState?: Record<string, { level: number; confirmed: number }>
   suggestions: Suggestion[]
+  voiceStatus?: { text: string; title: string | null; action: 'resume' | 'details' | null } | null
 }) {
   // Build status display from server-authoritative agent status field.
   // thinkingAgents/compactingAgents are pre-filtered to chat targets and provide elapsed timestamps.
@@ -1858,6 +1859,28 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
     })
   }, [statusKeysStr])
 
+  const voiceStatusEl = voiceStatus ? (
+    <span
+      className="fleet-voice-strip"
+      data-voice-strip={voiceStatus.action ?? 'info'}
+      title={voiceStatus.title ?? undefined}
+      onPointerDown={voiceStatus.action ? (e) => {
+        // Keep focus off the textarea so tapping resume/details never opens a
+        // mobile keyboard or steals focus from reading.
+        e.stopPropagation()
+        e.preventDefault()
+      } : undefined}
+      onClick={voiceStatus.action ? (e) => {
+        e.stopPropagation()
+        e.preventDefault()
+        activateVoiceIndicatorStatus()
+      } : undefined}
+      style={voiceStatus.action ? { cursor: 'pointer' } : undefined}
+    >
+      {voiceStatus.text}
+    </span>
+  ) : null
+
   return (
     <div style={{
       padding: '0 8px',
@@ -1870,7 +1893,13 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
       // is the thinking/status row varying height?").
       minHeight: 'calc(var(--fleet-base-font, 11px) * 1.5 + 4px)',
     }}>
-      {rowAgentIds.map((agentId) => {
+      {rowAgentIds.length === 0 && voiceStatusEl && (
+        <div className="chat-line chat-thinking" style={{ padding: '2px 0', lineHeight: 1.5, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'baseline', gap: 6 }}>
+          <span />
+          <span style={{ justifySelf: 'end', minWidth: 0 }}>{voiceStatusEl}</span>
+        </div>
+      )}
+      {rowAgentIds.map((agentId, rowIdx) => {
         const statusEntry = statusAgents.get(agentId)
         const status = statusEntry?.status
         const startTs = statusEntry?.startTs ?? 0
@@ -1888,6 +1917,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
           : status === 'compacting' ? 'compacting…'
           : status === 'thinking' ? 'thinking…'
           : null
+        const showVoiceOnRow = voiceStatusEl && rowIdx === rowAgentIds.length - 1
         return [
           <div key={agentId} className="chat-line chat-thinking" style={{ padding: '2px 0', lineHeight: 1.5, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'baseline', gap: 6 }}>
             {/* left: agent + status */}
@@ -1905,8 +1935,9 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
                 </span>
               )}
             </span>
-            {/* right: context info */}
-            <span style={{ justifySelf: 'end' }}>
+            {/* right: voice status (composer mode) + context info */}
+            <span style={{ justifySelf: 'end', display: 'inline-flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
+              {showVoiceOnRow && voiceStatusEl}
               <ContextBadge percent={contextPercent.get(agentId)} />
             </span>
           </div>,
@@ -9936,6 +9967,11 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
                     itemCount={rawItems.length}
                     escalationState={escalationState}
                     suggestions={suggestionsPending}
+                    voiceStatus={voiceIndicator.mode === 'composer' && voiceIndicator.stripText ? {
+                      text: voiceIndicator.stripText,
+                      title: voiceIndicator.stripTitle,
+                      action: voiceIndicator.stripAction,
+                    } : null}
                   />
                 ) : (
                   <ChatMessageRow
@@ -9954,27 +9990,6 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
               />
             </>
         </div>
-
-        {/* Voice status strip (composer indicator mode only): one reserved
-            line as a sibling right above the input area. Always mounted in
-            the mode — transparent when idle — so warnings never shift
-            anything, and the input area's own box is untouched so the
-            send-hint row keeps its exact alignment with the field. */}
-        {voiceIndicator.mode === 'composer' && (
-          <div
-            className="fleet-voice-strip"
-            data-voice-strip={voiceIndicator.stripText ? (voiceIndicator.stripAction ?? 'info') : 'idle'}
-            title={voiceIndicator.stripTitle ?? undefined}
-            aria-hidden={!voiceIndicator.stripText}
-            onClick={voiceIndicator.stripAction ? (e) => { e.stopPropagation(); e.preventDefault(); activateVoiceIndicatorStatus() } : undefined}
-            style={{
-              visibility: filterOpen ? 'hidden' : 'visible',
-              ...(voiceIndicator.stripAction ? { cursor: 'pointer' } : {}),
-            }}
-          >
-            {voiceIndicator.stripText ?? '\u00a0'}
-          </div>
-        )}
 
         {/* Input — outside scroll container, flex sibling with flexShrink:0 */}
         <div
@@ -10329,11 +10344,9 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
               draftKey={composerDraftKey}
               voiceTargetSnapshotRef={composerVoiceTargetSnapshotRef}
               claimVoiceOnMount={claimVoiceOnMount}
-              className={voiceIndicator.ghostPaused ? 'voice-ghost-paused' : undefined}
-              placeholder={voiceIndicator.ghost ?? ''}
               style={{
                 width: '100%',
-                background: 'transparent',
+                backgroundColor: 'transparent',
                 border: '1px solid rgba(128, 128, 128, 0.15)',
                 borderRadius: 4,
                 // No right gutter reserved for the send hint. Skip: "the shit on
@@ -10582,8 +10595,6 @@ type VoiceComposerIndicator = {
   isTarget: boolean
   glyph: VoiceComposerGlyph | null
   glyphLabel: string | null
-  ghost: string | null
-  ghostPaused: boolean
   stripText: string | null
   stripTitle: string | null
   stripAction: 'resume' | 'details' | null
@@ -10591,7 +10602,9 @@ type VoiceComposerIndicator = {
 
 // This composer's slice of the voice indicator: only the voice target shows
 // anything, and only in composer mode. The store emits on real transitions,
-// so keystrokes and mic frames never re-render through here.
+// so keystrokes and mic frames never re-render through here. Voice status
+// always renders in the shared footer status row (ThinkingStatus) rather than
+// switching between textarea ghost text and a separate strip row.
 function useVoiceComposerIndicator(inputRef: React.RefObject<HTMLTextAreaElement | null>): VoiceComposerIndicator {
   const [snapshot, setSnapshot] = useState(getVoiceIndicatorState)
   useEffect(() => onVoiceIndicatorChange(setSnapshot), [])
@@ -10604,17 +10617,14 @@ function useVoiceComposerIndicator(inputRef: React.RefObject<HTMLTextAreaElement
   const ta = inputRef.current
   const isTarget = snapshot.mode === 'composer' && !!snapshot.target && !!ta && snapshot.target === ta
   const statusText = isTarget ? snapshot.statusText : null
-  const empty = isTarget ? snapshot.empty : null
   return {
     mode: snapshot.mode,
     isTarget,
     glyph: isTarget ? (snapshot.glyph as VoiceComposerGlyph | null) : null,
     glyphLabel: isTarget ? snapshot.glyphLabel : null,
-    ghost: isTarget && empty && statusText ? statusText : null,
-    ghostPaused: isTarget && empty && !!statusText && snapshot.statusAction === 'resume',
-    stripText: isTarget && !empty ? statusText : null,
-    stripTitle: isTarget && !empty ? snapshot.statusTitle : null,
-    stripAction: isTarget && !empty ? (snapshot.statusAction as 'resume' | 'details' | null) : null,
+    stripText: statusText,
+    stripTitle: statusText ? snapshot.statusTitle : null,
+    stripAction: statusText ? (snapshot.statusAction as 'resume' | 'details' | null) : null,
   }
 }
 

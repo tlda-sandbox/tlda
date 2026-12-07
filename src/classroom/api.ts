@@ -95,7 +95,19 @@ export type ClassroomIdentity =
 
 export function classroomDraftHref(assignmentId: string): string {
   const base = DATABASE_HTTP ? DATABASE_HTTP.replace(/\/+$/, '') : ''
-  return `${base}/classroom/assignments/${encodeURIComponent(assignmentId)}/draft`
+  const url = `${base}/classroom/assignments/${encodeURIComponent(assignmentId)}/draft`
+  const token = readClassroomToken()
+  if (!token || !base || typeof window === 'undefined') return url
+  try {
+    // A cross-origin reader (e.g. GitHub Pages -> Classroom backend) authenticates
+    // API fetches via `x-tlda-student-token`, not a first-party SameSite=Lax cookie
+    // on the backend. Carry the token on the top-level navigation so the backend
+    // promotes it to the first-party cookie and redirects to the clean URL.
+    if (new URL(base, window.location.href).origin !== window.location.origin) {
+      return `${url}?classroomToken=${encodeURIComponent(token)}`
+    }
+  } catch { /* keep bare URL if base cannot be parsed */ }
+  return url
 }
 
 export const classroomApi = {
