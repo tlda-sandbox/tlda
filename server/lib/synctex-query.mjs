@@ -7,6 +7,12 @@
  */
 
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
+import {
+  buildSavedSpanRef,
+  findAllOccurrences,
+  normalizeWhitespaceWithMap,
+  scoreBoundaryContext,
+} from '../../shared/highlight-span-match.mjs'
 import { createReadStream, statSync, openSync, closeSync, fstatSync } from 'fs'
 import { access, readFile, readdir, realpath } from 'fs/promises'
 import { createGunzip } from 'zlib'
@@ -697,92 +703,145 @@ function lineColAtOffset(lines, offset) {
   return { line: last + 1, col: (lines[last] || '').length }
 }
 
-function normalizeWhitespaceWithMap(raw) {
-  let text = ''
-  const rawOffsets = []
-  let i = 0
-  const n = raw.length
-  while (i < n && /\s/.test(raw[i])) i++
-  while (i < n) {
-    if (/\s/.test(raw[i])) {
-      let j = i
-      while (j < n && /\s/.test(raw[j])) j++
-      if (j < n) {
-        text += ' '
-        rawOffsets.push(i)
-      }
-      i = j
-    } else {
-      text += raw[i]
-      rawOffsets.push(i)
-      i++
-    }
-  }
-  return { text, rawOffsets }
-}
-
 /**
  * Locate a tagged highlight source span inside an updated `.tex` file.
- * Searches exact occurrences first, then whitespace-normalized occurrences
- * (so re-wrapping a source line in `.tex` still matches). Disambiguates
- * repeated phrases by context-line overlap first, then proximity to `hintLine`.
+ *
+ * 1. If a line's normalized content is unchanged and saved `[hlStart, hlEnd)`
+ *    offsets exist, honors the exact saved occurrence (never collapsing a
+ *    repeated second occurrence onto the first).
+ * 2. On changed or re-wrapped `.tex` text, searches whitespace-normalized
+ *    occurrences across the file (so re-wrapping a source line still matches).
+ *    When the saved span had sibling occurrences in its original line or
+ *    multiple occurrences exist in the updated file, requires positive
+ *    disambiguating boundary context (strictly beating any sibling occurrence's
+ *    context) and a unique winner — otherwise returns `null` (detached).
  */
-export function findHighlightSpanInSource(sourceLines, hintLine, spanText, contextLine = '') {
+export function findHighlightSpanInSource(sourceLines, hintLine, spanText, contextLine = '', opts = {}) {
   const needle = String(spanText || '').trim()
   if (!needle || !Array.isArray(sourceLines) || sourceLines.length === 0) return null
-  const full = sourceLines.join('\n')
   const hint = Number.isFinite(Number(hintLine)) && Number(hintLine) >= 1 ? Number(hintLine) : 1
-  const normCtx = String(contextLine || '').replace(/\s+/g, ' ').trim()
+  const savedRef = buildSavedSpanRef({
+    span: needle,
+    content: contextLine,
+    hlStart: opts?.hlStart ?? null,
+    hlEnd: opts?.hlEnd ?? null,
+  })
+  if (!savedRef.span) return null
 
-  const candidates = []
-  const pushCandidate = (startOffset, endOffset) => {
-    const start = lineColAtOffset(sourceLines, startOffset)
-    const end = lineColAtOffset(sourceLines, endOffset)
-    const lineDist = Math.abs(start.line - hint)
-    let ctxScore = 0
-    if (normCtx) {
-      const candidateLine = (sourceLines[start.line - 1] || '').replace(/\s+/g, ' ').trim()
-      if (candidateLine === normCtx) ctxScore = 3
-      else if (candidateLine.includes(normCtx) || normCtx.includes(candidateLine)) ctxScore = 2
+  // 1) Unchanged normalized line fast path: preserve exact saved offsets.
+  if (savedRef.normContent) {
+    let bestUnchanged = null
+    for (let i = 0; i < sourceLines.length; i++) {
+      const rawLine = sourceLines[i] || ''
+      const { text: normLine, rawIndexOf } = normalizeWhitespaceWithMap(rawLine)
+      if (normLine !== savedRef.normContent) continue
+      const lineDist = Math.abs((i + 1) - hint)
+      if (bestUnchanged && lineDist >= bestUnchanged.lineDist) continue
+      if (savedRef.hasOffsets && normLine.slice(savedRef.savedStart, savedRef.savedEnd) === savedRef.span) {
+        const startCol = rawIndexOf[savedRef.savedStart] ?? 0
+        const endCol = (rawIndexOf[savedRef.savedEnd - 1] ?? startCol) + 1
+        bestUnchanged = { startLine: i + 1, startCol, endLine: i + 1, endCol, lineDist }
+      } else {
+        const occ = findAllOccurrences(normLine, savedRef.span)
+        if (occ.length === 1) {
+          const startCol = rawIndexOf[occ[0].start] ?? 0
+          const endCol = (rawIndexOf[occ[0].end - 1] ?? startCol) + 1
+          bestUnchanged = { startLine: i + 1, startCol, endLine: i + 1, endCol, lineDist }
+        } else if (occ.length > 1) {
+          // Unchanged line with repeated occurrences and no saved offsets: detach.
+          return null
+        }
+      }
     }
-    candidates.push({
+    if (bestUnchanged) {
+      return {
+        sourceLines,
+        startLine: bestUnchanged.startLine,
+        startCol: bestUnchanged.startCol,
+        endLine: bestUnchanged.endLine,
+        endCol: bestUnchanged.endCol,
+      }
+    }
+  }
+
+  // 2) Changed or wrapped source: enumerate all whitespace-normalized
+  //    occurrences across the full file.
+  const full = sourceLines.join('\n')
+  const { text: normFull, rawIndexOf: fullRawIndexOf } = normalizeWhitespaceWithMap(full)
+  const normHits = findAllOccurrences(normFull, savedRef.span)
+  if (normHits.length === 0) return null
+
+  const candidates = normHits.map(({ start: nStart, end: nEnd }) => {
+    const rawStart = fullRawIndexOf[nStart]
+    const rawEnd = (fullRawIndexOf[nEnd - 1] ?? rawStart) + 1
+    const start = lineColAtOffset(sourceLines, rawStart)
+    const end = lineColAtOffset(sourceLines, rawEnd)
+    const lineDist = Math.abs(start.line - hint)
+    // Bound candidate prefix/suffix to the enclosing paragraph (delimited by
+    // blank lines `\n\n`), so context from an unrelated paragraph never bleeds.
+    const paraStartRaw = full.lastIndexOf('\n\n', rawStart)
+    const paraEndRaw = full.indexOf('\n\n', rawEnd)
+    const sliceStart = paraStartRaw >= 0 ? paraStartRaw + 2 : 0
+    const sliceEnd = paraEndRaw >= 0 ? paraEndRaw : full.length
+    const candPrefix = full.slice(sliceStart, rawStart).replace(/\s+/g, ' ').replace(/^\s+/, '')
+    const candSuffix = full.slice(rawEnd, sliceEnd).replace(/\s+/g, ' ').replace(/\s+$/, '')
+    return {
       startLine: start.line,
       startCol: start.col,
       endLine: end.line,
       endCol: end.col,
-      ctxScore,
       lineDist,
-    })
-  }
+      candPrefix,
+      candSuffix,
+    }
+  })
 
-  let from = 0
-  while (from <= full.length) {
-    const idx = full.indexOf(needle, from)
-    if (idx < 0) break
-    pushCandidate(idx, idx + needle.length)
-    from = idx + 1
-  }
+  const needsDisambiguation =
+    savedRef.savedTotalOccurrences > 1 ||
+    savedRef.otherContexts.length > 0 ||
+    candidates.length > 1
 
-  if (candidates.length === 0) {
-    const normNeedle = needle.replace(/\s+/g, ' ').trim()
-    if (normNeedle) {
-      const { text: normFull, rawOffsets } = normalizeWhitespaceWithMap(full)
-      let nFrom = 0
-      while (nFrom <= normFull.length) {
-        const idx = normFull.indexOf(normNeedle, nFrom)
-        if (idx < 0) break
-        const startOffset = rawOffsets[idx]
-        const endNormIdx = idx + normNeedle.length - 1
-        const endOffset = (rawOffsets[endNormIdx] ?? startOffset) + 1
-        pushCandidate(startOffset, endOffset)
-        nFrom = idx + 1
-      }
+  if (!needsDisambiguation) {
+    const only = candidates[0]
+    return {
+      sourceLines,
+      startLine: only.startLine,
+      startCol: only.startCol,
+      endLine: only.endLine,
+      endCol: only.endCol,
     }
   }
 
-  if (candidates.length === 0) return null
-  candidates.sort((a, b) => b.ctxScore - a.ctxScore || a.lineDist - b.lineDist)
-  const best = candidates[0]
+  if (!savedRef.hadContext) return null
+
+  const scored = []
+  for (const cand of candidates) {
+    const savedCtx = scoreBoundaryContext(cand.candPrefix, cand.candSuffix, savedRef.prefix, savedRef.suffix)
+    let otherMaxScore = 0
+    for (const alt of savedRef.otherContexts) {
+      const altCtx = scoreBoundaryContext(cand.candPrefix, cand.candSuffix, alt.prefix, alt.suffix)
+      if (altCtx.score > otherMaxScore) otherMaxScore = altCtx.score
+    }
+    if (!savedCtx.positive) continue
+    if (savedRef.otherContexts.length > 0 && savedCtx.score <= otherMaxScore) continue
+    scored.push({
+      ...cand,
+      score: savedCtx.score,
+      ctxMargin: savedCtx.score - otherMaxScore,
+    })
+  }
+
+  if (scored.length === 0) return null
+  scored.sort((a, b) => b.score - a.score || b.ctxMargin - a.ctxMargin || a.lineDist - b.lineDist)
+  const best = scored[0]
+  if (
+    scored.length > 1 &&
+    scored[1].score === best.score &&
+    scored[1].ctxMargin === best.ctxMargin &&
+    (scored[1].startLine === best.startLine || scored[1].lineDist === best.lineDist)
+  ) {
+    return null
+  }
   return {
     sourceLines,
     startLine: best.startLine,

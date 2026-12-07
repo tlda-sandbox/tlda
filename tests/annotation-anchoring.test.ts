@@ -494,3 +494,119 @@ test('createSvgDocumentLayout preserves 72pt dvisvgm viewBoxOffset for LaTeX wit
   assert.equal(pdfDoc.pages[0].pdfWidth, 595.276)
   assert.equal(pdfDoc.pages[0].viewBoxOffset, 0, 'PDF page keeps 0pt pdftocairo offset')
 })
+
+test('remapHighlights keeps saved second repeated span across layout-only reflow and detaches when deleted while first survives', async t => {
+  setupDomEnv(t)
+  const { htmlIframeElements } = await import('../src/htmlIframeRegistry')
+  const { remapHighlights } = await import('../src/highlightRemap')
+
+  const original = 'The first estimate is noisy, and the second estimate is biased.'
+  assert.equal(original.slice(10, 18), 'estimate')
+  assert.equal(original.slice(44, 52), 'estimate')
+
+  const page = { id: 'shape:qmd-repeat', type: 'html-page', x: 0, y: 0, meta: {}, props: { source: 'notes.md', url: '/docs/notes/index.html', w: 800, h: 1200 } }
+  const render = new JSDOM(`<p id="line-7">${original}</p>`)
+  t.after(() => render.window.close())
+
+  // Simulate per-character Range rects so [10, 18) sits at x=100..180 and
+  // [44, 52) wraps to a second visual line at (x=140..220, y=244..264).
+  let wrappedSecondRects = [{ left: 440, top: 200, right: 520, bottom: 220, width: 80, height: 20 }]
+  let firstRects = [{ left: 100, top: 200, right: 180, bottom: 220, width: 80, height: 20 }]
+  const origCreateRange = render.window.document.createRange.bind(render.window.document)
+  render.window.document.createRange = () => {
+    const r = origCreateRange()
+    ;(r as never).getClientRects = () => {
+      if (r.startOffset === 10 && r.endOffset === 18) return firstRects
+      if (r.startOffset === 44 && r.endOffset === 52) return wrappedSecondRects
+      return [{ left: r.startOffset * 10, top: 244, right: r.endOffset * 10, bottom: 264, width: (r.endOffset - r.startOffset) * 10, height: 20 }]
+    }
+    return r
+  }
+  const pEl = render.window.document.querySelector('p')!
+  Object.defineProperty(pEl, 'getClientRects', { value: () => [{ left: 40, top: 200, right: 640, bottom: 220, width: 600, height: 20 }] })
+  Object.defineProperty(pEl, 'getBoundingClientRect', { value: () => ({ left: 40, top: 200, right: 640, bottom: 220, width: 600, height: 20 }) })
+
+  ;(globalThis as unknown as { window: { __tldraw_editor__?: unknown } }).window.__tldraw_editor__ = { screenToPage: (pt: { x: number; y: number }) => pt }
+  htmlIframeElements.set(page.id, {
+    contentDocument: render.window.document,
+    clientWidth: 800,
+    clientHeight: 1200,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 1200, width: 800, height: 1200 }),
+    contentWindow: { location: { href: page.props.url }, scrollX: 0, scrollY: 0 },
+  } as unknown as HTMLIFrameElement)
+  t.after(() => { htmlIframeElements.delete(page.id) })
+
+  const hl = {
+    id: 'shape:hl-second-est',
+    type: 'highlight',
+    x: 440,
+    y: 210,
+    props: { segments: [{ type: 'free', path: 'ORIGINAL' }], scaleX: 1, scaleY: 1 },
+    meta: {
+      highlightedText: 'estimate',
+      htmlPageShapeId: page.id,
+      sourceAnchor: { anchored: true, file: 'notes.md', line: 7, page: 0, shapeId: page.id },
+      sourceLines: [{ anchored: true, file: 'notes.md', line: 7, content: original, highlighted: true, hlStart: 44, hlEnd: 52 }],
+      anchoredRects: [{ x: 440, y: 200, w: 80, h: 20 }],
+      sourceDetached: false,
+    },
+  }
+  const { editor, shapes } = makeFakeEditor([page, hl])
+  const doc = { name: 'notes', format: 'markdown' as const, pages: [] }
+
+  // Case 1: layout-only reflow with new wrapping on the exact unchanged paragraph ->
+  // must stay on the saved SECOND occurrence [44, 52), NEVER jump to [10, 18).
+  wrappedSecondRects = [{ left: 140, top: 244, right: 220, bottom: 264, width: 80, height: 20 }]
+  const r1 = await remapHighlights(editor as never, doc as never)
+  assert.equal(r1.remapped, 1)
+  assert.equal(r1.detached, 0)
+  const afterWrap = shapes.get(hl.id)
+  assert.equal(afterWrap.x, 140, 'remapped X matches wrapped SECOND estimate, not first at 100')
+  assert.equal(afterWrap.y, 254, 'remapped Y matches wrapped SECOND estimate baseline')
+  assert.equal(afterWrap.meta.sourceLines[0].hlStart, 44, 'preserves second occurrence start offset [44, 52)')
+  assert.equal(afterWrap.meta.sourceLines[0].hlEnd, 52)
+  assert.equal(afterWrap.meta.sourceLines[0].ambiguous, undefined, 'positively pinned occurrence is not marked ambiguous')
+  assert.equal(afterWrap.meta.sourceDetached, false)
+
+  // Changed paragraph with positive disambiguating context (prefix inserted before paragraph):
+  // still resolves to the second estimate (now shifted right by 20 chars).
+  pEl.textContent = `In our simulation, ${original}`
+  const r1b = await remapHighlights(editor as never, doc as never)
+  assert.equal(r1b.remapped, 1)
+  const afterInsert = shapes.get(hl.id)
+  assert.equal(afterInsert.meta.sourceLines[0].hlStart, 19 + 44, 'tracks second occurrence via positive context after edit')
+  assert.equal(afterInsert.meta.sourceLines[0].hlEnd, 19 + 52)
+  assert.equal(afterInsert.meta.sourceDetached, false)
+
+  // Case 2a: delete the selected second occurrence while the first survives (clause deleted) ->
+  // highlight MUST stay stationary and mark sourceDetached = true instead of jumping to first!
+  const beforeDeleteX = afterInsert.x
+  const beforeDeleteY = afterInsert.y
+  const beforeDeleteSegs = afterInsert.props.segments
+  pEl.textContent = 'In our simulation, The first estimate is noisy.'
+  const r2a = await remapHighlights(editor as never, doc as never)
+  assert.equal(r2a.detached, 1)
+  assert.equal(r2a.remapped, 0)
+  const detachedA = shapes.get(hl.id)
+  assert.equal(detachedA.x, beforeDeleteX, 'detached highlight stays stationary X (does not jump to first estimate)')
+  assert.equal(detachedA.y, beforeDeleteY, 'detached highlight stays stationary Y')
+  assert.deepEqual(detachedA.props.segments, beforeDeleteSegs, 'detached highlight preserves stroke geometry')
+  assert.equal(detachedA.meta.sourceDetached, true)
+
+  // Case 2b: replace the second occurrence word while keeping the rest of the paragraph ->
+  // still stays stationary and detached rather than jumping to the surviving first occurrence!
+  pEl.textContent = 'In our simulation, The first estimate is noisy, and the second estimator is biased.'
+  const r2b = await remapHighlights(editor as never, doc as never)
+  assert.equal(r2b.detached, 1)
+  assert.equal(r2b.remapped, 0)
+  assert.equal(shapes.get(hl.id).x, beforeDeleteX)
+  assert.equal(shapes.get(hl.id).meta.sourceDetached, true)
+
+  // Case 2c: changed text with ambiguous occurrences and NO positive context -> detaches!
+  pEl.textContent = 'Alpha estimate beta, gamma estimate delta.'
+  const r2c = await remapHighlights(editor as never, doc as never)
+  assert.equal(r2c.detached, 1)
+  assert.equal(r2c.remapped, 0)
+  assert.equal(shapes.get(hl.id).x, beforeDeleteX)
+  assert.equal(shapes.get(hl.id).meta.sourceDetached, true)
+})

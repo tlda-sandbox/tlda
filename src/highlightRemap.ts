@@ -23,8 +23,9 @@ import { b64Vecs } from '@tldraw/tlschema'
 import type { Editor, JsonObject, TLHighlightShape, TLShapePartial } from 'tldraw'
 import { STORE_HTTP } from './activeConfig'
 import { hasSourceMapping } from '../shared/document-formats.mjs'
+import { buildSavedSpanRef, resolveSavedSpanInCandidates } from '../shared/highlight-span-match.mjs'
 import { htmlReadyAnchorContext } from './htmlSourceAnchors'
-import { locateSpanInLine, normalizeWithMap } from './htmlHighlightSpan.mjs'
+import { normalizeWithMap } from './htmlHighlightSpan.mjs'
 import { anchoredSourceLocation, normalizeSourceFile, type SourceLineMeta } from './sourceLocation'
 import { pdfToCanvas, SYNCTEX_VIEWBOX_OFFSET } from './synctexAnchor'
 import type { SvgDocument } from './svgDocumentLoader'
@@ -148,13 +149,15 @@ export function projectHighlightFromRects(
   return { x: shapeX, y: shapeY, segments }
 }
 
-/** Extract the exact tagged source span substring from a highlight's meta. */
+/** Extract the exact tagged source span substring and offsets from a highlight's meta. */
 export function extractTaggedSourceSpan(meta: HighlightMeta): {
   file: string
   startLine: number
   endLine: number
   spanText: string
   contextLine: string
+  hlStart?: number
+  hlEnd?: number
 } | null {
   const all = Array.isArray(meta.sourceLines) ? meta.sourceLines : []
   const anchored = all.filter(
@@ -177,12 +180,34 @@ export function extractTaggedSourceSpan(meta: HighlightMeta): {
     }
     const spanText = pieces.join('\n').trim() || String(meta.highlightedText || meta.highlightText || '').trim()
     if (!spanText) return null
+    const contextLine = chosen.length === 1
+      ? (typeof chosen[0].content === 'string' ? chosen[0].content : '')
+      : chosen.map(sl => (typeof sl.content === 'string' ? sl.content : '')).join('\n')
+    let hlStart: number | undefined
+    let hlEnd: number | undefined
+    if (chosen.length === 1) {
+      if (chosen[0].hlStart != null && chosen[0].hlEnd != null && chosen[0].hlEnd > chosen[0].hlStart) {
+        hlStart = chosen[0].hlStart
+        hlEnd = chosen[0].hlEnd
+      }
+    } else if (contextLine.length > 0) {
+      const firstStart = chosen[0].hlStart != null && chosen[0].hlStart >= 0 ? chosen[0].hlStart : 0
+      const lastContent = typeof chosen[chosen.length - 1].content === 'string' ? chosen[chosen.length - 1].content! : ''
+      const rawLastEnd = chosen[chosen.length - 1].hlEnd
+      const lastEnd = rawLastEnd != null && rawLastEnd > 0 ? rawLastEnd : lastContent.length
+      const endOffset = contextLine.length - Math.max(0, lastContent.length - lastEnd)
+      if (endOffset > firstStart) {
+        hlStart = firstStart
+        hlEnd = endOffset
+      }
+    }
     return {
       file: normalizeSourceFile(chosen[0].file),
       startLine: Number(chosen[0].line),
       endLine: Number(chosen[chosen.length - 1].line),
       spanText,
-      contextLine: typeof chosen[0].content === 'string' ? chosen[0].content : '',
+      contextLine,
+      ...(hlStart != null && hlEnd != null ? { hlStart, hlEnd } : {}),
     }
   }
 
@@ -340,13 +365,21 @@ export function resolveHtmlHighlightInPage(
       sl?.anchored === true && Number.isFinite(Number(sl.line)),
   )
   const highlighted = anchored.filter(sl => sl.highlighted !== false)
-  const queries: Array<{ file: string; line: number; span: string; context: string }> = []
+  const queries: Array<{
+    file: string
+    line: number
+    span: string
+    context: string
+    hlStart: number | null
+    hlEnd: number | null
+  }> = []
 
   if (highlighted.length > 0) {
     for (const sl of highlighted) {
       const content = typeof sl.content === 'string' ? sl.content : ''
-      const span = sl.hlStart != null && sl.hlEnd != null && sl.hlEnd > sl.hlStart && content
-        ? content.slice(sl.hlStart, sl.hlEnd).trim()
+      const hasSlice = sl.hlStart != null && sl.hlEnd != null && sl.hlEnd > sl.hlStart && content.length > 0
+      const span = hasSlice
+        ? content.slice(sl.hlStart!, sl.hlEnd!).trim()
         : (content || String(meta.highlightedText || meta.highlightText || '')).trim()
       if (!span) continue
       queries.push({
@@ -354,6 +387,8 @@ export function resolveHtmlHighlightInPage(
         line: Number(sl.line),
         span,
         context: content,
+        hlStart: hasSlice ? sl.hlStart! : null,
+        hlEnd: hasSlice ? sl.hlEnd! : null,
       })
     }
   } else {
@@ -364,6 +399,8 @@ export function resolveHtmlHighlightInPage(
       line: Number(meta.sourceAnchor?.line) || 1,
       span: text,
       context: text,
+      hlStart: null,
+      hlEnd: null,
     })
   }
 
@@ -382,49 +419,42 @@ export function resolveHtmlHighlightInPage(
 
   for (const q of queries) {
     // 1) Try prose/block elements matching this file (or any file if single-file doc).
+    //    Honor saved `[hlStart, hlEnd)` offsets on unchanged paragraphs and
+    //    require positive disambiguating boundary context on changed text
+    //    rather than silently snapping to the first substring occurrence.
     const fileCandidates = candidates.filter(c => c.file === q.file)
     const pool = fileCandidates.length > 0 ? fileCandidates : candidates
-    const normCtx = q.context.replace(/\s+/g, ' ').trim()
+    const savedRef = buildSavedSpanRef({
+      span: q.span,
+      content: q.context,
+      hlStart: q.hlStart,
+      hlEnd: q.hlEnd,
+    })
+    const resolved = resolveSavedSpanInCandidates(
+      savedRef,
+      pool.map(cand => ({
+        cand,
+        text: cand.text,
+        lineDist: cand.line != null ? Math.abs(cand.line - q.line) : 10_000,
+      })),
+    )
 
-    let best: {
-      cand: (typeof pool)[number]
-      hlStart: number
-      hlEnd: number
-      occurrences: number
-      ctxScore: number
-      lineDist: number
-    } | null = null
-
-    for (const cand of pool) {
-      const loc = locateSpanInLine(cand.text, q.span)
-      if (!loc) continue
-      let ctxScore = 0
-      if (normCtx) {
-        if (cand.text === normCtx) ctxScore = 3
-        else if (cand.text.includes(normCtx) || normCtx.includes(cand.text)) ctxScore = 2
-      }
-      const lineDist = cand.line != null ? Math.abs(cand.line - q.line) : 10_000
-      if (!best || ctxScore > best.ctxScore || (ctxScore === best.ctxScore && lineDist < best.lineDist)) {
-        best = { cand, hlStart: loc.hlStart, hlEnd: loc.hlEnd, occurrences: loc.occurrences, ctxScore, lineDist }
-      }
-    }
-
-    if (best) {
-      const spanRects = rangeCanvasRectsForElementSpan(ctx.doc, best.cand.el, best.hlStart, best.hlEnd, metrics)
+    if (resolved) {
+      const matchedCand = resolved.candidate.cand
+      const spanRects = rangeCanvasRectsForElementSpan(ctx.doc, matchedCand.el, resolved.start, resolved.end, metrics)
       if (spanRects.length > 0) {
         allRects.push(...spanRects)
-        const resolvedLine = best.cand.line ?? q.line
-        const resolvedFile = best.cand.file || q.file
+        const resolvedLine = matchedCand.line ?? q.line
+        const resolvedFile = matchedCand.file || q.file
         if (!firstResolved) firstResolved = { file: resolvedFile, line: resolvedLine }
         const loc = anchoredSourceLocation(resolvedFile, resolvedLine, ctx.file)
         if (loc && loc.anchored) {
           nextSourceLines.push({
             ...loc,
-            content: best.cand.text,
+            content: matchedCand.text,
             highlighted: true,
-            hlStart: best.hlStart,
-            hlEnd: best.hlEnd,
-            ...(best.occurrences > 1 ? { ambiguous: true } : {}),
+            hlStart: resolved.start,
+            hlEnd: resolved.end,
           })
         }
         continue
@@ -611,7 +641,16 @@ export async function remapHighlights(
   const svgBatch: Array<{
     shape: TLHighlightShape
     meta: HighlightMeta
-    query: { id: string; file: string; startLine: number; endLine: number; spanText: string; contextLine: string }
+    query: {
+      id: string
+      file: string
+      startLine: number
+      endLine: number
+      spanText: string
+      contextLine: string
+      hlStart?: number
+      hlEnd?: number
+    }
   }> = []
 
   // 1) Route each highlight to HTML (if it sits on an html-page) or SVG batch.
@@ -701,6 +740,7 @@ export async function remapHighlights(
         endLine: tagged.endLine,
         spanText: tagged.spanText,
         contextLine: tagged.contextLine,
+        ...(tagged.hlStart != null && tagged.hlEnd != null ? { hlStart: tagged.hlStart, hlEnd: tagged.hlEnd } : {}),
       },
     })
   }

@@ -202,7 +202,7 @@ test('real app: Markdown half-line reflow re-anchors highlight, moves margin clu
   })
   await page.waitForTimeout(400)
 
-  const measurePhrase = async (needle) => page.evaluate((phrase) => {
+  const measurePhrase = async (needle, occurrenceIndex = 0) => page.evaluate(({ phrase, occIdx }) => {
     const ed = window.__tldraw_editor__
     const hp = ed.getCurrentPageShapes().find(s => s.type === 'html-page' && !s.meta?.spatialWorldDocument)
     // Pick the iframe inside the main canvas (not a HUD copy viewport).
@@ -215,7 +215,14 @@ test('real app: Markdown half-line reflow re-anchors highlight, moves margin clu
     const paragraphs = [...doc.querySelectorAll('[id^="line-"], [data-source-line]')]
     let hit = null
     for (const p of paragraphs) {
-      const idx = (p.textContent || '').indexOf(phrase)
+      const text = p.textContent || ''
+      let idx = -1
+      let from = 0
+      for (let k = 0; k <= occIdx; k++) {
+        idx = text.indexOf(phrase, from)
+        if (idx < 0) break
+        from = idx + 1
+      }
       if (idx < 0) continue
       const walker = doc.createTreeWalker(p, NodeFilter.SHOW_TEXT)
       let node = walker.nextNode()
@@ -249,7 +256,7 @@ test('real app: Markdown half-line reflow re-anchors highlight, moves margin clu
       break
     }
     return hit
-  }, needle)
+  }, { phrase: needle, occIdx: occurrenceIndex })
 
   const before = await measurePhrase('exact target phrase')
   assert.ok(before && before.rects.length >= 1, 'found target phrase in rendered Markdown iframe')
@@ -420,7 +427,7 @@ test('real app: Markdown half-line reflow re-anchors highlight, moves margin clu
   // Edit 3: delete the highlighted phrase -> highlight stays stationary and marks sourceDetached = true!
   const mdV4 = mdV3.replace('exact target phrase', 'completely rewritten statement')
   await submitSource(base, name, 'main.md', mdV4, b3.sourceRevision)
-  await waitForBuild(base, name, b3.stamp, output)
+  const b4 = await waitForBuild(base, name, b3.stamp, output)
 
   await page.waitForFunction(() => {
     const hl = window.__tldraw_editor__.getCurrentPageShapes().find(s => s.type === 'highlight')
@@ -434,6 +441,139 @@ test('real app: Markdown half-line reflow re-anchors highlight, moves margin clu
   assert.equal(snapDetached.sourceDetached, true)
   assert.equal(snapDetached.x, snapBeforeDelete.x, 'detached highlight stays at pre-deletion X')
   assert.equal(snapDetached.y, snapBeforeDelete.y, 'detached highlight stays at pre-deletion Y')
+
+  // Repeated-substring acceptance cases:
+  //   (1) Select the SECOND "estimate" [44, 52) in "The first estimate is noisy, and the second estimate is biased.",
+  //       reflow/wrap the unchanged normalized paragraph, and verify it stays on the second "estimate" (NOT [10, 18)).
+  //   (2) Delete the selected second occurrence while the first survives, and verify the highlight stays in place
+  //       and marks sourceDetached = true rather than silently moving to the first.
+  const repeatPara = 'The first estimate is noisy, and the second estimate is biased.'
+  const mdV5 = [
+    '# Reflow Verification',
+    '',
+    'Opening paragraph before the repeated-substring test.',
+    '',
+    repeatPara,
+    '',
+  ].join('\n')
+  await submitSource(base, name, 'main.md', mdV5, b4.sourceRevision)
+  const b5 = await waitForBuild(base, name, b4.stamp, output)
+  await page.waitForFunction((target) => {
+    const ed = window.__tldraw_editor__
+    const hp = ed.getCurrentPageShapes().find(s => s.type === 'html-page' && !s.meta?.spatialWorldDocument)
+    const iframe = [...document.querySelectorAll(`[data-shape-id="${hp.id}"]:not(.tl-shape-background) iframe`)]
+      .find(el => !el.closest('[data-viewport-id]'))
+    return (iframe?.contentDocument?.body?.textContent || '').includes(target)
+  }, repeatPara)
+  await page.waitForTimeout(300)
+
+  const firstEstBefore = await measurePhrase('estimate', 0)
+  const secondEstBefore = await measurePhrase('estimate', 1)
+  assert.ok(firstEstBefore && secondEstBefore, 'found both occurrences of "estimate" in rendered Markdown')
+  const est2Screen = secondEstBefore.rects[0].screen
+  assert.ok(est2Screen.left > firstEstBefore.rects[0].screen.right + 40, 'second estimate sits well to the right of first')
+
+  // Drag highlighter strictly over the SECOND "estimate" [44, 52)
+  // (inset by 14px to account for the highlighter stroke's round cap radius so
+  // the snapped span covers exactly "estimate" at [44, 52) without bleeding into "d " / " i").
+  await dragStroke(page, 'highlight',
+    { x: est2Screen.left + 14, y: (est2Screen.top + est2Screen.bottom) / 2 },
+    { x: est2Screen.right - 14, y: (est2Screen.top + est2Screen.bottom) / 2 },
+  )
+  await page.waitForFunction(() => {
+    const hls = window.__tldraw_editor__.getCurrentPageShapes().filter(s => s.type === 'highlight')
+    return hls.length >= 2 && hls.some(h => h.meta?.sourceLines?.some(sl => sl.content?.includes('second estimate') && sl.hlStart != null))
+  })
+
+  const repeatBefore = await page.evaluate(() => {
+    const ed = window.__tldraw_editor__
+    const hl = ed.getCurrentPageShapes().find(s =>
+      s.type === 'highlight' && s.meta?.sourceLines?.some(sl => sl.content?.includes('second estimate')),
+    )
+    return { id: hl.id, x: hl.x, y: hl.y, meta: hl.meta }
+  })
+  const repeatSlBefore = repeatBefore.meta.sourceLines[0]
+  assert.equal(repeatSlBefore.hlStart, 44, `selected second estimate starts at 44 (got ${repeatSlBefore.hlStart}, slice=${JSON.stringify(repeatSlBefore.content.slice(repeatSlBefore.hlStart, repeatSlBefore.hlEnd))})`)
+  assert.equal(repeatSlBefore.hlEnd, 52, `selected second estimate ends at 52 (got ${repeatSlBefore.hlEnd})`)
+
+  // Acceptance Case 1: layout-only reflow with new wrapping on the EXACT unchanged normalized paragraph!
+  // Narrowing container width to 250px forces "second estimate" onto a new visual line (new X & Y)
+  // while keeping the <p>'s normalized text byte-for-byte identical.
+  const mdV6 = [
+    '# Reflow Verification',
+    '',
+    'Opening paragraph before the repeated-substring test.',
+    '',
+    '<div style="max-width: 250px">',
+    '',
+    repeatPara,
+    '',
+    '</div>',
+    '',
+  ].join('\n')
+  await submitSource(base, name, 'main.md', mdV6, b5.sourceRevision)
+  const b6 = await waitForBuild(base, name, b5.stamp, output)
+
+  await page.waitForFunction(({ hlId, prevX, prevY }) => {
+    const hl = window.__tldraw_editor__.getShape(hlId)
+    return !!(hl && (Math.abs(hl.x - prevX) > 20 || Math.abs(hl.y - prevY) > 10))
+  }, { hlId: repeatBefore.id, prevX: repeatBefore.x, prevY: repeatBefore.y })
+  await page.waitForTimeout(300)
+
+  const firstEstWrapped = await measurePhrase('estimate', 0)
+  const secondEstWrapped = await measurePhrase('estimate', 1)
+  assert.ok(firstEstWrapped && secondEstWrapped)
+  assert.ok(secondEstWrapped.rects[0].canvas.y > firstEstWrapped.rects[0].canvas.y + 10, 'second estimate wrapped onto a lower visual line')
+
+  const repeatAfterWrap = await page.evaluate((hlId) => {
+    const hl = window.__tldraw_editor__.getShape(hlId)
+    return { id: hl.id, x: hl.x, y: hl.y, meta: hl.meta }
+  }, repeatBefore.id)
+  await page.screenshot({ path: join(SHOTS_DIR, 'md-repeat-after-wrap.png') })
+
+  const est2WrapBox = secondEstWrapped.rects[0].canvas
+  const est1WrapBox = firstEstWrapped.rects[0].canvas
+  assert.equal(repeatAfterWrap.meta.sourceLines[0].hlStart, 44, 'kept saved second occurrence start [44, 52) after wrap')
+  assert.equal(repeatAfterWrap.meta.sourceLines[0].hlEnd, 52, 'kept saved second occurrence end [44, 52) after wrap')
+  assert.equal(repeatAfterWrap.meta.sourceLines[0].ambiguous, undefined, 'positively pinned occurrence is not flagged ambiguous')
+  assert.equal(repeatAfterWrap.meta.sourceDetached, false)
+  assert.ok(Math.abs(repeatAfterWrap.x - est2WrapBox.x) <= 6, `highlight X (${repeatAfterWrap.x}) matches wrapped SECOND estimate X (${est2WrapBox.x}), not first (${est1WrapBox.x})`)
+  assert.ok(
+    repeatAfterWrap.y >= est2WrapBox.y - 4 && repeatAfterWrap.y <= est2WrapBox.y + est2WrapBox.h + 4,
+    `highlight Y (${repeatAfterWrap.y}) lies on wrapped SECOND estimate [${est2WrapBox.y}, ${est2WrapBox.y + est2WrapBox.h}], not first [${est1WrapBox.y}, ${est1WrapBox.y + est1WrapBox.h}]`,
+  )
+
+  // Acceptance Case 2: delete the selected second occurrence while the first "estimate" survives ->
+  // highlight MUST stay in place and mark sourceDetached = true instead of jumping to the first!
+  const mdV7 = [
+    '# Reflow Verification',
+    '',
+    'Opening paragraph before the repeated-substring test.',
+    '',
+    '<div style="max-width: 250px">',
+    '',
+    'The first estimate is noisy.',
+    '',
+    '</div>',
+    '',
+  ].join('\n')
+  await submitSource(base, name, 'main.md', mdV7, b6.sourceRevision)
+  await waitForBuild(base, name, b6.stamp, output)
+
+  await page.waitForFunction((hlId) => {
+    const hl = window.__tldraw_editor__.getShape(hlId)
+    return hl?.meta?.sourceDetached === true
+  }, repeatBefore.id)
+
+  const repeatAfterDelete = await page.evaluate((hlId) => {
+    const hl = window.__tldraw_editor__.getShape(hlId)
+    return { x: hl.x, y: hl.y, sourceDetached: hl.meta?.sourceDetached }
+  }, repeatBefore.id)
+  await page.screenshot({ path: join(SHOTS_DIR, 'md-repeat-after-delete.png') })
+
+  assert.equal(repeatAfterDelete.sourceDetached, true, 'deleting second occurrence marks highlight detached')
+  assert.equal(repeatAfterDelete.x, repeatAfterWrap.x, 'detached highlight stays at pre-deletion X (does not move to surviving first estimate)')
+  assert.equal(repeatAfterDelete.y, repeatAfterWrap.y, 'detached highlight stays at pre-deletion Y (does not move to surviving first estimate)')
 })
 
 test('real app: LaTeX half-line reflow re-anchors highlight via word-synctex, moves margin cluster, keeps on-text ink put', { timeout: 180_000 }, async t => {

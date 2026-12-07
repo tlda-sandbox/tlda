@@ -32,6 +32,40 @@ test('findHighlightSpanInSource tracks shifted lines, context disambiguation, wr
   assert.equal(m3, null)
 })
 
+test('findHighlightSpanInSource disambiguates repeated substrings with offsets/context and detaches when selected occurrence is deleted', () => {
+  const para = 'The first estimate is noisy, and the second estimate is biased.'
+  assert.equal(para.slice(44, 52), 'estimate')
+
+  // 1) Unchanged paragraph shifted down: keeps saved second occurrence [44, 52), NOT [10, 18)
+  const shifted = ['\\section{Results}', 'New intro paragraph.', '', para]
+  const mUnchanged = findHighlightSpanInSource(shifted, 2, 'estimate', para, { hlStart: 44, hlEnd: 52 })
+  assert.ok(mUnchanged)
+  assert.equal(mUnchanged.startLine, 4)
+  assert.equal(mUnchanged.startCol, 44)
+  assert.equal(mUnchanged.endCol, 52)
+
+  // 2) Wrapped / edited paragraph preserving positive context around 2nd occurrence
+  const wrapped = [
+    'After adding a prefix, the first estimate is noisy,',
+    'and the second estimate is biased.',
+  ]
+  const mWrapped = findHighlightSpanInSource(wrapped, 1, 'estimate', para, { hlStart: 44, hlEnd: 52 })
+  assert.ok(mWrapped)
+  assert.equal(mWrapped.startLine, 2)
+  assert.equal(wrapped[1].slice(mWrapped.startCol, mWrapped.endCol), 'estimate')
+
+  // 3) Second occurrence deleted while first survives -> must detach (null), NOT jump to first!
+  const deletedClause = ['The first estimate is noisy.']
+  assert.equal(findHighlightSpanInSource(deletedClause, 1, 'estimate', para, { hlStart: 44, hlEnd: 52 }), null)
+
+  const replacedWord = ['The first estimate is noisy, and the second estimator is biased.']
+  assert.equal(findHighlightSpanInSource(replacedWord, 1, 'estimate', para, { hlStart: 44, hlEnd: 52 }), null)
+
+  // 4) Changed text with multiple occurrences and no positive context -> detach (null)
+  const ambiguous = ['Alpha estimate beta, gamma estimate delta.']
+  assert.equal(findHighlightSpanInSource(ambiguous, 1, 'estimate', para, { hlStart: 44, hlEnd: 52 }), null)
+})
+
 test('resolveHighlightMeta and formatHighlight prefer sourceLines span over legacy cluster sourceAnchor', () => {
   const meta = {
     sourceAnchor: { anchored: true, file: 'main.tex', line: 50 }, // stale/legacy cluster line
