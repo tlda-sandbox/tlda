@@ -90,10 +90,36 @@ export function saveComposerDraft(key: string, text: string) {
 /** Record the current text and write through now. Use on unmount. */
 export function flushComposerDraft(key: string, text: string) {
   hydrate()
-  if (text) drafts.set(key, { text, ts: Date.now() })
-  else drafts.delete(key)
-  if (writeTimer) clearTimeout(writeTimer)
+  if (text) {
+    drafts.set(key, { text, ts: Date.now() })
+  } else {
+    if (!drafts.has(key)) return
+    drafts.delete(key)
+  }
+  if (writeTimer) {
+    clearTimeout(writeTimer)
+    writeTimer = null
+  }
   persist()
+}
+
+/** Flush any pending debounced draft writes synchronously (e.g. before mobile app switch / eviction). */
+export function flushAllComposerDrafts() {
+  // Only write when this tab actually has a pending debounced edit; an idle tab
+  // going hidden must never overwrite drafts saved by another tab.
+  if (!writeTimer) return
+  clearTimeout(writeTimer)
+  writeTimer = null
+  persist()
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushAllComposerDrafts()
+  })
+  window.addEventListener('pagehide', () => {
+    flushAllComposerDrafts()
+  })
 }
 
 /** The message went out — the draft is no longer unsent text. */

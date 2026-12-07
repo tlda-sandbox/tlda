@@ -100,6 +100,10 @@ test('Settings search opens the Advanced group on the matching surface', async (
     assert.ok(touchResize.querySelector('#prefs-touch-resize-breakout'))
     assert.ok(touchResize.querySelector('#prefs-touch-resize-relock'))
 
+    const tailscale = render('tailscale')
+    assert.equal(tailscale.querySelector('.prefs-section-label')?.textContent, 'Devices & System')
+    assert.ok(tailscale.querySelector('[data-testid="tailscale-setup-guide"]'))
+
     assert.equal(render('nonexistent').querySelector('.panel-empty')?.textContent, 'No settings found')
   } finally {
     globalThis.setInterval = interval

@@ -19,6 +19,16 @@ import { ACTIVE_CONFIG, PAGES_FROM, STORE_HTTP } from './activeConfig'
 import { appendToken, getToken } from './authToken'
 import { readClassroomToken } from './classroom/classroomToken'
 import type { HtmlPageEntry } from './svgDocumentLoader'
+import { reportBackendFetchFailure } from './tailscale/connectionRecovery'
+import { isTailnetRecoveryEnabled } from './tailscale/platform'
+
+type FetchStatusError = Error & { httpStatus?: number }
+
+function makeStatusError(message: string, httpStatus?: number): FetchStatusError {
+  const err = new Error(message) as FetchStatusError
+  if (typeof httpStatus === 'number') err.httpStatus = httpStatus
+  return err
+}
 
 export interface DocConfig {
   name: string
@@ -112,26 +122,35 @@ export async function fetchDocConfig(projectName: string, includePageInfo = fals
     const url = appendToken(`${ASSET_BASE}/api/projects/${projectName}${includePageInfo ? '?include=page-info' : ''}`)
     const resp = await fetch(url, { signal: controller.signal })
     if (resp.status === 401 || resp.status === 403) {
+      reportBackendFetchFailure({ httpStatus: resp.status, source: 'fetchDocConfig' })
       if (PAGES_FROM === 'files' && selectedPrivateDocument(projectName)) {
         const detail = await resp.json().catch(() => null)
-        throw new Error(detail?.error || `Your classroom sign-in cannot read this private document (HTTP ${resp.status}).`)
+        throw makeStatusError(detail?.error || `Your classroom sign-in cannot read this private document (HTTP ${resp.status}).`, resp.status)
       }
       if (!getToken()) {
-        throw new Error('Authentication required. Add ?token=TOKEN to the URL.')
+        throw makeStatusError('Authentication required. Add ?token=TOKEN to the URL.', resp.status)
       }
       if (!readClassroomToken()) {
-        throw new Error('This project needs your classroom sign-in for this course — open your Continue link or registration page, then reload.')
+        throw makeStatusError('This project needs your classroom sign-in for this course — open your Continue link or registration page, then reload.', resp.status)
       }
       const detail = await resp.json().catch(() => null)
-      throw new Error(detail?.error || 'This project is not shared with that classroom sign-in.')
+      throw makeStatusError(detail?.error || 'This project is not shared with that classroom sign-in.', resp.status)
     }
     if (resp.status === 404) return null
+    if (resp.status >= 500) {
+      reportBackendFetchFailure({ httpStatus: resp.status, source: 'fetchDocConfig' })
+      throw makeStatusError(`Server error (HTTP ${resp.status}).`, resp.status)
+    }
     if (!resp.ok) return null
     const data = await resp.json()
     data.basePath = documentBase(projectName)
     return data as DocConfig
   } catch (e) {
-    if ((e as Error).name === 'AbortError') {
+    const err = e as FetchStatusError
+    if (typeof err?.httpStatus !== 'number') {
+      reportBackendFetchFailure({ error: e, source: 'fetchDocConfig' })
+    }
+    if (err.name === 'AbortError') {
       throw new Error('Server not responding. Try reloading.')
     }
     throw e
@@ -195,12 +214,22 @@ export async function fetchBookCollections(): Promise<{ collections: BookCollect
 
 // Fetch document manifest at runtime — derives basePath from key
 export async function fetchManifest(bustCache = false): Promise<Record<string, DocConfig>> {
+  const tailnetEnabled = PAGES_FROM !== 'files' && isTailnetRecoveryEnabled({
+    ...ACTIVE_CONFIG,
+    pageOrigin: typeof window !== 'undefined' ? window.location.origin : null,
+  })
   try {
     const base = PAGES_FROM === 'files' ? `${FILES_BASE}manifest.json` : `${ASSET_BASE}/docs/manifest.json`
     const url = base + (bustCache ? `?t=${Date.now()}` : '')
     const resp = await fetch(url)
     if (resp.status === 401 || resp.status === 403) {
-      throw new Error('Authentication required. Add ?token=TOKEN to the URL.')
+      reportBackendFetchFailure({ httpStatus: resp.status, source: 'fetchManifest' })
+      throw makeStatusError('Authentication required. Add ?token=TOKEN to the URL.', resp.status)
+    }
+    if (resp.status >= 500 && PAGES_FROM !== 'files') {
+      reportBackendFetchFailure({ httpStatus: resp.status, source: 'fetchManifest' })
+      if (tailnetEnabled) throw makeStatusError(`Server error (HTTP ${resp.status}).`, resp.status)
+      return {}
     }
     if (!resp.ok) return {}
     const data = await resp.json()
@@ -211,7 +240,12 @@ export async function fetchManifest(bustCache = false): Promise<Record<string, D
     }
     return docs
   } catch (e) {
-    if (e instanceof Error && e.message.includes('Authentication')) throw e
+    const err = e as FetchStatusError
+    if (typeof err?.httpStatus === 'number' || (err instanceof Error && err.message.includes('Authentication'))) throw e
+    if (PAGES_FROM !== 'files') {
+      reportBackendFetchFailure({ error: e, source: 'fetchManifest' })
+      if (tailnetEnabled) throw e
+    }
     return {}
   }
 }
