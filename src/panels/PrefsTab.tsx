@@ -7,9 +7,21 @@ import {
   getPref,
   getPrefsLoadError,
   normalizeRadioSubtitleDwellSec,
+  normalizeTouchResizeAxisCurve,
+  normalizeTouchResizeBreakoutPx,
+  normalizeTouchResizeRelockPx,
   setPref,
   subscribePref,
 } from '../preferences'
+import {
+  DEFAULT_TOUCH_RESIZE_BREAKOUT_PX,
+  DEFAULT_TOUCH_RESIZE_CURVE,
+  DEFAULT_TOUCH_RESIZE_RELOCK_PX,
+  MAX_TOUCH_RESIZE_BREAKOUT_PX,
+  MAX_TOUCH_RESIZE_RELOCK_PX,
+  MIN_TOUCH_RESIZE_BREAKOUT_PX,
+  MIN_TOUCH_RESIZE_RELOCK_PX,
+} from '../wm/gesture-policy'
 import { downloadEmergencyDump } from '../emergencyDump'
 import { NOTE_COLORS } from '../shapes/MathNoteShape'
 import { CurveEditor } from '../components/CurveEditor'
@@ -69,7 +81,7 @@ const PREFS_SEARCH_TEXT: Record<PrefsSectionId, string> = {
   'chat-activity': 'chat activity workspace agents project all default dm quiet tools only unread sender rail badge single chat off activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
   'document-editor': 'document editor link previews eye hover click panel toc button table of contents compact vim follow build save cmd click local texsync',
   voice: 'voice microphone audio input system default bluetooth backend off browser deepgram suppress computer audio playback tv tts echo cancellation collaborators livekit recording toggle shortcut right shift f18 submit phrases dictation destination editor note color',
-  'devices-system': 'devices system rename per device overrides global panel layout height rail column preferred minimum margin aspect snap strength nudge edge zone response curve bots self check countdown',
+  'devices-system': 'devices system rename per device overrides global panel layout height rail column preferred minimum margin aspect snap strength nudge touch resize stickiness single axis elastic breakout relock re-lock edge zone response curve bots self check countdown',
 }
 const ADVANCED_SEARCH_TEXT = {
   appearance: 'advanced typography panel tone line height opacity chrome content touch target',
@@ -253,6 +265,9 @@ function readAll() {
     openSections: Array.from(new Set(openSections)),
     voiceColor: getPref('voice-note-color'),
     curve: getPref('response-curve'),
+    touchResizeAxisCurve: normalizeTouchResizeAxisCurve(getPref('touch-resize-axis-curve')),
+    touchResizeBreakoutPx: normalizeTouchResizeBreakoutPx(getPref('touch-resize-breakout-px')),
+    touchResizeRelockPx: normalizeTouchResizeRelockPx(getPref('touch-resize-relock-px')),
     knownDevices: getPref('known-devices'),
     deviceNames: getPref('device-names'),
     voiceBackend: getPref('voice-backend'),
@@ -1033,6 +1048,65 @@ export function PrefsTab({
             <input type="number" min={0} max={4} step={0.5} value={scopedReadability.nudgeStrength} onChange={e => setScopedReadability('nudgeStrength', Number(e.target.value))} className="prefs-num" />
             <span className="prefs-num-unit">em</span>
           </div>
+        </PrefSubsection>
+
+        <PrefSubsection title="Touch resize stickiness">
+          <div className="prefs-hint">
+            Keeps single-axis pinches straight until you pull past the break distance, then matches your fingers 1:1.
+          </div>
+          <CurveEditor
+            value={prefs.touchResizeAxisCurve}
+            onChange={h => setPref('touch-resize-axis-curve', normalizeTouchResizeAxisCurve(h))}
+            yMin={0}
+            yMax={1}
+            clampY
+            xLabels={['Stuck', 'Break']}
+            yLabels={['0%', '1:1']}
+            ariaLabel="Touch resize elastic curve"
+          />
+          <div className="prefs-slider-row" style={{ marginTop: 8 }}>
+            <label className="prefs-slider-label" htmlFor="prefs-touch-resize-breakout">Breakout</label>
+            <input
+              id="prefs-touch-resize-breakout"
+              type="range"
+              className="prefs-slider"
+              min={MIN_TOUCH_RESIZE_BREAKOUT_PX}
+              max={MAX_TOUCH_RESIZE_BREAKOUT_PX}
+              step={4}
+              value={prefs.touchResizeBreakoutPx}
+              onChange={e => setPref('touch-resize-breakout-px', normalizeTouchResizeBreakoutPx(Number(e.target.value)))}
+            />
+            <span className="prefs-slider-value">{prefs.touchResizeBreakoutPx}px</span>
+          </div>
+          <div className="prefs-slider-row">
+            <label className="prefs-slider-label" htmlFor="prefs-touch-resize-relock">Re-lock</label>
+            <input
+              id="prefs-touch-resize-relock"
+              type="range"
+              className="prefs-slider"
+              min={MIN_TOUCH_RESIZE_RELOCK_PX}
+              max={MAX_TOUCH_RESIZE_RELOCK_PX}
+              step={4}
+              value={prefs.touchResizeRelockPx}
+              onChange={e => setPref('touch-resize-relock-px', normalizeTouchResizeRelockPx(Number(e.target.value)))}
+            />
+            <span className="prefs-slider-value">{prefs.touchResizeRelockPx}px</span>
+          </div>
+          <button
+            type="button"
+            className="prefs-btn"
+            style={{ marginTop: 2 }}
+            onClick={() => {
+              setPref('touch-resize-axis-curve', {
+                h1: { ...DEFAULT_TOUCH_RESIZE_CURVE.h1 },
+                h2: { ...DEFAULT_TOUCH_RESIZE_CURVE.h2 },
+              })
+              setPref('touch-resize-breakout-px', DEFAULT_TOUCH_RESIZE_BREAKOUT_PX)
+              setPref('touch-resize-relock-px', DEFAULT_TOUCH_RESIZE_RELOCK_PX)
+            }}
+          >
+            Reset default
+          </button>
         </PrefSubsection>
 
         <PrefSubsection title="Edge-zone response curve">

@@ -84,6 +84,13 @@ test('Settings search opens the Advanced group on the matching surface', async (
     const appearance = render('line height')
     assert.equal(appearance.querySelector('.prefs-section-label')?.textContent, 'Appearance')
     assert.match(appearance.querySelector('.prefs-advanced .prefs-section-body')?.textContent || '', /Line height/)
+
+    const touchResize = render('touch resize')
+    assert.equal(touchResize.querySelector('.prefs-section-label')?.textContent, 'Devices & System')
+    assert.ok(touchResize.querySelector('canvas[aria-label="Touch resize elastic curve"]'))
+    assert.ok(touchResize.querySelector('#prefs-touch-resize-breakout'))
+    assert.ok(touchResize.querySelector('#prefs-touch-resize-relock'))
+
     assert.equal(render('nonexistent').querySelector('.panel-empty')?.textContent, 'No settings found')
   } finally {
     globalThis.setInterval = interval
