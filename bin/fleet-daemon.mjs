@@ -1871,6 +1871,7 @@ async function examineOneNeverJoinedRow(facts, source, liveSessionSet = null) {
       return lateResolver({
         agent: {
           id: full.fleetId || null,
+          mint_id: full.mintId || null,
           friendly_name: full.friendlyName || null,
           session_id: full.sessionId || full.provisionalSessionId || null,
           cwd: full.processState?.cwd || full.launchRecipe?.cwd || null,
@@ -2003,6 +2004,7 @@ async function partialMintObservedIdentity(facts, candidate) {
   const harness = binding?.sessionKind || facts.launchRecipe?.kind || null
   const agent = {
     id: candidate.probe?.fleetId || binding?.id || facts.fleetId || null,
+    mint_id: facts.mintId || null,
     friendly_name: binding?.friendlyName || facts.friendlyName || null,
     cwd: binding?.cwd || facts.launchRecipe?.cwd || null,
     registered_at: facts.createdAt || null,
@@ -2175,9 +2177,21 @@ daemonMintCore = createDaemonMintCore({
     // load that synchronous walk held process_state and the permission grant
     // unwritten for minutes after the agent logged in.
     void resolveIdentityUntil({
-      resolve: deferredIdentityResolver,
+      resolve: (opts) => {
+        const latest = params.mint_id ? mintStore.get(params.mint_id) : null
+        return deferredIdentityResolver({
+          ...opts,
+          agent: {
+            ...opts.agent,
+            id: latest?.fleetId || opts.agent.id,
+            friendly_name: latest?.friendlyName || opts.agent.friendly_name,
+            mint_id: params.mint_id || null,
+          },
+        })
+      },
       agent: {
         id: processFact.fleet_id || params.fleet_id || null,
+        mint_id: params.mint_id || null,
         friendly_name: processFact.name || params.name || null,
         session_id: processFact.session_id || processFact.provisional_session_id || null,
         cwd: processFact.cwd,
@@ -2672,6 +2686,7 @@ async function rpcWake(params = {}, { cause = 'unstated' } = {}) {
       resolve: wakeIdentityResolver,
       agent: {
         id: facts.fleetId || null,
+        mint_id: facts.mintId || null,
         friendly_name: facts.friendlyName || null,
         session_id: facts.sessionId || facts.provisionalSessionId || null,
         cwd: facts.processState.cwd,

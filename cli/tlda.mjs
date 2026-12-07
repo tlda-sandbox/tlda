@@ -6782,6 +6782,7 @@ export async function pollLifecycleResumeIdentity(result, {
     identity = await resolver({
       agent: {
         id: result.fleetId,
+        local_agent_id: result.localAgentId || null,
         friendly_name: name || result.name || result.fleetId,
         cwd,
       },

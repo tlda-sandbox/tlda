@@ -549,6 +549,7 @@ export function createAgentLauncher({
           return adapterFn({
             agent: {
               id: args.fleetId,
+              local_agent_id: args.localAgentId || null,
               friendly_name: args.agentName || null,
               name: args.agentName || null,
               session_id: args.sessionId || null,
@@ -577,6 +578,7 @@ export function createAgentLauncher({
         try {
           liveIdentity = await resolveLiveSessionIdentity(liveIdentityResolver, {
             fleetId: launched.fleetId,
+            localAgentId: launched.localAgentId || null,
             sessionId: existingDurableSessionId,
             agentName,
             tmuxSession: launched.tmuxSession,

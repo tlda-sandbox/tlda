@@ -552,4 +552,20 @@ test('standby kickoff and buildCmd keep the agent tag without requesting guidanc
       assert.doesNotMatch(cmd, /read .*AGENTS\.md/)
     }
   }
+
+  // Local-first CLI mint (fleetId null, localAgentId bare UUID) tags with `local:`
+  // so kickoff evidence records mintIds and never misclassifies the UUID as a name.
+  const mintUuid = '0815f435-9b2e-4d1a-9f91-ec18c0fe582d'
+  const localCmd = buildCmd({
+    model: 'gemini-4-hydrogen',
+    cwd: tmpdir(),
+    fleetId: null,
+    localAgentId: mintUuid,
+    name: 'math-pm',
+    env: { TLDA_AGENT_CONFIG_DIR: laneDir },
+  })
+  assert.ok(localCmd.includes(`[tlda-agent:local:${mintUuid}]`))
+  const localEvidence = extractAgyOwnerEvidenceFromText(localCmd)
+  assert.ok(localEvidence.mintIds.has(mintUuid))
+  assert.equal(localEvidence.names.has(mintUuid), false)
 })
