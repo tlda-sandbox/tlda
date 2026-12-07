@@ -17,7 +17,8 @@ import { createSvgShapes, createHtmlShapes, createSlidesShapes, createImageShape
 import { loadSlidesDocument } from './loaders/slidesLoader'
 import { DECK_FRAME_OUTSET } from './loaders/deckLayout'
 import { isDeckWritingShape } from './loaders/deckWriting'
-import { anchorShape } from './anchorCluster'
+import { anchorShape, CLUSTERABLE_MARGIN_TYPES } from './anchorCluster'
+import { remapHighlights } from './highlightRemap'
 import { snapHighlighterToText, restoreHighlightsFromShapes, showSourceContextCardForShape } from './highlighterSnap'
 import { snapHtmlHighlightToText } from './htmlSelection'
 import { BESIDE_PAPER_ROLE, placeBesidePaper } from './loaders/besidePaper'
@@ -47,7 +48,7 @@ import { htmlPageReloadUrl } from './html-page-navigation-helpers'
 import { watchHtmlPageReload, remapOnLateHtmlLoad, cancelHtmlReloadWatches, type HtmlReloadWatch } from './htmlReloadWatch'
 import { reloadVisibleFirst } from './reloadVisibleFirst'
 import { FORMATS_WITH_OWN_PAGE_INFO, HTML_PAGE_FORMATS } from '../shared/document-formats.mjs'
-import { captureDeckClusterAnchorPositions, resolveAnnotationSourceAnchor, type AnnotationSourceAnchor } from './annotationSourceAnchor'
+import { captureDeckClusterAnchorPositions, isCanvasPointInMargin, resolveAnnotationSourceAnchor, type AnnotationSourceAnchor } from './annotationSourceAnchor'
 import { fetchCachedSvgPage } from './pageSvgCache'
 import {
   getVisibilityMode, subscribeVisibility,
@@ -82,9 +83,18 @@ export type ReloadResult = {
 type AnnotationMeta = {
   sourceAnchor?: AnnotationSourceAnchor
   clusterId?: string
+  clusterScope?: string
   anchorCanvasX?: number
   anchorCanvasY?: number
 }
+
+/** Shape types that track their anchored source line vertically on rebuild
+ *  as solo annotations (`math-note` and `inline-doc`). Margin clusters
+ *  (`draw`, `arrow`, `geo`, `text`, `line` in the margin) move vertically as
+ *  a group; on-text pen marks stay stationary; highlights track their exact
+ *  source text span via `remapHighlights`; understanding-lines use
+ *  `remapRibbonSegments`. */
+const VERTICAL_ANCHORED_TYPES = new Set(['math-note', 'inline-doc'])
 
 /**
  * Move a note that arrived beside its page onto its anchored line, once the
@@ -132,8 +142,16 @@ function placePendingNotes(editor: Editor) {
 }
 
 /**
- * Remap annotations with source anchors to their new positions
- * Called after document SVGs are loaded/updated
+ * Remap vertically anchored annotations after a document reload:
+ *   1. Solo notes and anchored cards (`math-note`, `inline-doc`) follow their
+ *      source line vertically.
+ *   2. Margin annotation clusters (`draw`, `arrow`, `geo`, `text`, `line`
+ *      starting in the margin) move vertically as a group by deltaY.
+ *
+ * Highlights NEVER move here (even with legacy `clusterId` metadata) — they
+ * track their exact tagged source text spans via `remapHighlights`.
+ * On-text drawn marks (underlines, cross-outs over the text column) and
+ * unclustered MCP highlights/arrows stay stationary.
  */
 export async function remapAnnotations(
   editor: Editor,
@@ -142,38 +160,44 @@ export async function remapAnnotations(
 ): Promise<{ failed: number; total: number }> {
   const allShapes = editor.getCurrentPageShapes()
 
-  // Find shapes with source anchors. Exclude understanding-line shapes —
-  // they have their own remap path (remapUnderstandingLines).
-  const anchored = allShapes.filter(shape => {
-    if ((shape.type as string) === 'understanding-line') return false
-    const meta = shape.meta as { sourceAnchor?: AnnotationSourceAnchor }
-    return !!meta?.sourceAnchor && meta.sourceAnchor.anchored !== false
-  })
-
-  if (anchored.length === 0) return { failed: 0, total: 0 }
-
-  console.log(`[Anchor] Remapping ${anchored.length} anchored annotations...`)
-
-  // Group by clusterId — clustered shapes move as a unit (same delta),
-  // solo shapes (math notes) position directly from the anchor.
-  const clusters = new Map<string, TLShape[]>()
   const solo: TLShape[] = []
+  const clusters = new Map<string, TLShape[]>()
 
-  for (const shape of anchored) {
-    const cid = (shape.meta as AnnotationMeta).clusterId
-    if (cid) {
-      if (!clusters.has(cid)) clusters.set(cid, [])
-      clusters.get(cid)!.push(shape)
-    } else {
+  for (const shape of allShapes) {
+    const type = shape.type as string
+    if (type === 'understanding-line' || type === 'highlight') continue
+    const meta = shape.meta as AnnotationMeta | undefined
+    if (!meta?.sourceAnchor || meta.sourceAnchor.anchored === false) continue
+
+    if (VERTICAL_ANCHORED_TYPES.has(type)) {
       solo.push(shape)
+      continue
+    }
+
+    if (CLUSTERABLE_MARGIN_TYPES.has(type) && meta.clusterId) {
+      // Explicit margin clusters always qualify; legacy clusters without
+      // `clusterScope` qualify only if their anchor point sits in the margin
+      // (so legacy on-text underlines/cross-outs stop shifting vertically).
+      const isMarginCluster = meta.clusterScope === 'margin' || (
+        !meta.clusterScope &&
+        typeof meta.anchorCanvasX === 'number' &&
+        typeof meta.anchorCanvasY === 'number' &&
+        isCanvasPointInMargin(editor, document, meta.anchorCanvasX, meta.anchorCanvasY)
+      )
+      if (!isMarginCluster) continue
+      if (!clusters.has(meta.clusterId)) clusters.set(meta.clusterId, [])
+      clusters.get(meta.clusterId)!.push(shape)
     }
   }
 
+  const total = solo.length + [...clusters.values()].reduce((sum, list) => sum + list.length, 0)
+  if (total === 0) return { failed: 0, total: 0 }
+
+  console.log(`[Anchor] Remapping ${solo.length} note/card(s) and ${clusters.size} margin cluster(s)...`)
+
   const updates: TLShapePartial[] = []
 
-  // Solo shapes (math notes): resolve anchor, update Y only.
-  // Synctex x varies between builds (nearby-line fallback, display-math offsets), causing
-  // horizontal drift that is confusing and not meaningful for note placement.
+  // Solo shapes (`math-note` and `inline-doc`): update Y only.
   for (const shape of solo) {
     const anchor = (shape.meta as AnnotationMeta).sourceAnchor
     if (!anchor) continue
@@ -192,7 +216,10 @@ export async function remapAnnotations(
         continue
       }
 
-      const newY = resolved.canvasY - 100
+      const shapeProps = shape.props as { collapsed?: boolean } | undefined
+      const newY = (shape.type as string) === 'math-note' && shapeProps?.collapsed
+        ? resolved.canvasY + 6
+        : resolved.canvasY - 100
       const dy = Math.abs(shape.y - newY)
       if (dy > 1) {
         updates.push({
@@ -207,7 +234,8 @@ export async function remapAnnotations(
     }
   }
 
-  // Clustered shapes: resolve anchor once, compute delta, apply to all
+  // Margin clusters: resolve anchor once, compute vertical deltaY, apply to all
+  // shapes in the margin group so handwritten margin notes move as one unit.
   for (const [cid, shapes] of clusters) {
     if (skippedDeckClusters?.has(cid)) continue
     const firstMeta = shapes[0].meta as AnnotationMeta
@@ -215,8 +243,7 @@ export async function remapAnnotations(
     const oldAnchorX = firstMeta.anchorCanvasX
     const oldAnchorY = firstMeta.anchorCanvasY
 
-    if (!anchor) continue
-    if (oldAnchorX == null || oldAnchorY == null) continue
+    if (!anchor || oldAnchorX == null || oldAnchorY == null) continue
 
     try {
       const resolved = await resolveAnnotationSourceAnchor(editor, document, anchor)
@@ -235,14 +262,7 @@ export async function remapAnnotations(
         continue
       }
 
-      // Y only, for the same reason the solo path above holds x: synctex x
-      // varies between builds (nearby-line fallback, display-math offsets), so
-      // a horizontal delta is measurement noise rather than content that moved.
-      // Applying it walked highlights off the words they were drawn on with
-      // every refresh. Page geometry is fixed within a build target, so there is
-      // no horizontal reflow for the cluster path to follow.
       const deltaY = resolved.canvasY - oldAnchorY
-
       if (Math.abs(deltaY) < 1) continue
 
       for (const shape of shapes) {
@@ -259,9 +279,9 @@ export async function remapAnnotations(
         })
       }
 
-      console.log(`[Anchor] Cluster ${cid}: ${shapes.length} shapes moved by (0, ${deltaY.toFixed(1)})`)
+      console.log(`[Anchor] Margin cluster ${cid}: ${shapes.length} shape(s) moved by (0, ${deltaY.toFixed(1)})`)
     } catch (e) {
-      console.warn(`[Anchor] Error resolving cluster anchor:`, e)
+      console.warn(`[Anchor] Error resolving margin cluster anchor:`, e)
     }
   }
 
@@ -270,7 +290,6 @@ export async function remapAnnotations(
     editor.updateShapes(updates)
   }
 
-  const total = anchored.length
   const failed = total - updates.length
   return { failed: Math.max(0, failed), total }
 }
@@ -568,12 +587,16 @@ async function reloadHtmlPages(editor: Editor, document: SvgDocument, requestRel
   }
 
   const remapResult = await remapAnnotations(editor, document, skippedDeckClusters)
+  await remapHighlights(editor, document)
   // Any frame that had not loaded by the bound still gets its remap when it
   // does. Deliberately not awaited: the reload result should not wait on a
   // document that may never arrive.
   const late = remapOnLateHtmlLoad(
     watches,
-    () => { void remapAnnotations(editor, document, skippedDeckClusters) },
+    () => {
+      void remapAnnotations(editor, document, skippedDeckClusters)
+      void remapHighlights(editor, document)
+    },
     () => !editor.isDisposed && isCurrent?.() !== false,
   )
   // Stop holding the editor's disposable once every wait has settled, so a long
@@ -848,6 +871,9 @@ export async function reloadPages(
               bounds: { x: p.bounds.x, y: p.bounds.y, width: p.bounds.width, height: p.bounds.height },
               width: p.width,
               height: p.height,
+              ...(p.pdfWidth !== undefined ? { pdfWidth: p.pdfWidth } : {}),
+              ...(p.pdfHeight !== undefined ? { pdfHeight: p.pdfHeight } : {}),
+              ...(p.viewBoxOffset !== undefined ? { viewBoxOffset: p.viewBoxOffset } : {}),
             })),
             deckLayout: document.deckLayout,
             slideInfo: document.slideInfo,
@@ -1013,6 +1039,7 @@ export async function reloadPages(
   let remapResult: { failed: number; total: number } | undefined
   if (!pageNumbers) {
     remapResult = await remapAnnotations(editor, document)
+    await remapHighlights(editor, document)
     // Phase 2: clear stale synctex cache and reposition understanding-line shapes.
     // (diff/png formats already returned early above, so no format check needed)
     clearLineYIndexCache(document.name)
@@ -1197,8 +1224,9 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
         }))
         if (isViewerDraft) addDraft(shape.id as any)
       }
-      // Anchor user-created shapes to source lines (fire-and-forget)
-      anchorShape(editor, shape)
+      // Tag newly created marks with card/slide/source metadata and cluster
+      // margin marks (never clusters highlights or on-text ink).
+      void anchorShape(editor, shape)
       // Magic highlighter: snap highlight strokes to text
       // Shape is created on pointer-down with no segments. Wait for the stroke
       // to complete (user lifts pen), then snap. We detect completion by watching

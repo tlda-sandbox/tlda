@@ -65,11 +65,12 @@ export async function loadDocumentByFormat({ name, basePath, manifest, targets, 
     document = await loadImageDocument(name, pages.map(page => `${basePath}${page.file}`), basePath)
   } else {
     let pageOffset = 0
+    const isPdf = manifest.source.format === 'pdf'
     const layoutTargets = targets?.map(target => {
       const pageSizes = pages.slice(pageOffset, pageOffset + target.pages)
         .map(page => ({ width: page.width, height: page.height }))
       pageOffset += target.pages
-      return { ...target, pageSizes }
+      return { ...target, pageSizes, ...(isPdf ? { viewBoxOffset: 0 } : {}) }
     })
     document = createSvgDocumentLayout(name, basePath, layoutTargets)
   }

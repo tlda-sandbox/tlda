@@ -10,7 +10,14 @@ import type { PageTextData } from '../TextSelectionLayer'
 export let currentDocumentInfo: {
   name: string
   format?: SvgDocument['format']
-  pages: Array<{ bounds: { x: number, y: number, width: number, height: number }, width: number, height: number }>
+  pages: Array<{
+    bounds: { x: number, y: number, width: number, height: number }
+    width: number
+    height: number
+    pdfWidth?: number
+    pdfHeight?: number
+    viewBoxOffset?: number
+  }>
   /** A deck's slide layout and address space, so marks can name their slide. */
   deckLayout?: SvgDocument['deckLayout']
   slideInfo?: SvgDocument['slideInfo']
@@ -100,6 +107,11 @@ export interface TargetInfo {
    * existing caller does.
    */
   pageSizes?: { width: number; height: number }[]
+  /**
+   * Origin shift of the rendered SVG viewBox in points (`0` for `pdftocairo`
+   * PDFs; omit / `72` for `dvisvgm` LaTeX pages whose viewBox starts at `-72`).
+   */
+  viewBoxOffset?: number
 }
 
 export interface SvgDocument {

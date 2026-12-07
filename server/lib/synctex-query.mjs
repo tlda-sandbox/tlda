@@ -671,9 +671,10 @@ export async function sourceTextSpanToPdfSpans(projectName, file, sourceLines, s
     for (const recsOnLine of rows.values()) {
       const page = recsOnLine[0].page
       const xStart = Math.min(...recsOnLine.map(r => r.x))
-      const xEnd = Math.max(...recsOnLine.map(r => r.x))
+      const xEnd = Math.max(...recsOnLine.map(r => r.x + (r.w || 0)))
       const y = recsOnLine[0].y
-      pdfSpans.push({ page, line, xStart, xEnd, y })
+      const h = Math.max(8, ...recsOnLine.map(r => (r.h || 7) + (r.d || 2)))
+      pdfSpans.push({ page, line, xStart, xEnd, y, h })
       left = Math.min(left, xStart)
       right = Math.max(right, xEnd)
       top = Math.min(top, y - 3)
@@ -683,6 +684,182 @@ export async function sourceTextSpanToPdfSpans(projectName, file, sourceLines, s
 
   if (pdfSpans.length === 0) return null
   return { page: pdfSpans[0].page, pdfSpans, bounds: { left, right, top, bottom } }
+}
+
+function lineColAtOffset(lines, offset) {
+  let rem = offset
+  for (let i = 0; i < lines.length; i++) {
+    const len = lines[i].length
+    if (rem <= len) return { line: i + 1, col: rem }
+    rem -= len + 1 // '\n'
+  }
+  const last = Math.max(0, lines.length - 1)
+  return { line: last + 1, col: (lines[last] || '').length }
+}
+
+function normalizeWhitespaceWithMap(raw) {
+  let text = ''
+  const rawOffsets = []
+  let i = 0
+  const n = raw.length
+  while (i < n && /\s/.test(raw[i])) i++
+  while (i < n) {
+    if (/\s/.test(raw[i])) {
+      let j = i
+      while (j < n && /\s/.test(raw[j])) j++
+      if (j < n) {
+        text += ' '
+        rawOffsets.push(i)
+      }
+      i = j
+    } else {
+      text += raw[i]
+      rawOffsets.push(i)
+      i++
+    }
+  }
+  return { text, rawOffsets }
+}
+
+/**
+ * Locate a tagged highlight source span inside an updated `.tex` file.
+ * Searches exact occurrences first, then whitespace-normalized occurrences
+ * (so re-wrapping a source line in `.tex` still matches). Disambiguates
+ * repeated phrases by context-line overlap first, then proximity to `hintLine`.
+ */
+export function findHighlightSpanInSource(sourceLines, hintLine, spanText, contextLine = '') {
+  const needle = String(spanText || '').trim()
+  if (!needle || !Array.isArray(sourceLines) || sourceLines.length === 0) return null
+  const full = sourceLines.join('\n')
+  const hint = Number.isFinite(Number(hintLine)) && Number(hintLine) >= 1 ? Number(hintLine) : 1
+  const normCtx = String(contextLine || '').replace(/\s+/g, ' ').trim()
+
+  const candidates = []
+  const pushCandidate = (startOffset, endOffset) => {
+    const start = lineColAtOffset(sourceLines, startOffset)
+    const end = lineColAtOffset(sourceLines, endOffset)
+    const lineDist = Math.abs(start.line - hint)
+    let ctxScore = 0
+    if (normCtx) {
+      const candidateLine = (sourceLines[start.line - 1] || '').replace(/\s+/g, ' ').trim()
+      if (candidateLine === normCtx) ctxScore = 3
+      else if (candidateLine.includes(normCtx) || normCtx.includes(candidateLine)) ctxScore = 2
+    }
+    candidates.push({
+      startLine: start.line,
+      startCol: start.col,
+      endLine: end.line,
+      endCol: end.col,
+      ctxScore,
+      lineDist,
+    })
+  }
+
+  let from = 0
+  while (from <= full.length) {
+    const idx = full.indexOf(needle, from)
+    if (idx < 0) break
+    pushCandidate(idx, idx + needle.length)
+    from = idx + 1
+  }
+
+  if (candidates.length === 0) {
+    const normNeedle = needle.replace(/\s+/g, ' ').trim()
+    if (normNeedle) {
+      const { text: normFull, rawOffsets } = normalizeWhitespaceWithMap(full)
+      let nFrom = 0
+      while (nFrom <= normFull.length) {
+        const idx = normFull.indexOf(normNeedle, nFrom)
+        if (idx < 0) break
+        const startOffset = rawOffsets[idx]
+        const endNormIdx = idx + normNeedle.length - 1
+        const endOffset = (rawOffsets[endNormIdx] ?? startOffset) + 1
+        pushCandidate(startOffset, endOffset)
+        nFrom = idx + 1
+      }
+    }
+  }
+
+  if (candidates.length === 0) return null
+  candidates.sort((a, b) => b.ctxScore - a.ctxScore || a.lineDist - b.lineDist)
+  const best = candidates[0]
+  return {
+    sourceLines,
+    startLine: best.startLine,
+    startCol: best.startCol,
+    endLine: best.endLine,
+    endCol: best.endCol,
+  }
+}
+
+/**
+ * Resolve a source text span to exact per-visual-line PDF spans using the
+ * build's word-level synctex (`-word-map.json` + `-word.synctex.gz`), falling
+ * back to `sourceTextSpanToPdfSpans` when word-level synctex is unavailable.
+ */
+export async function sourceHighlightSpanToPdfSpans(projectName, file, sourceLines, span, opts = {}) {
+  const project = opts.texBase ? null : await readProject(projectName)
+  const texBase = opts.texBase || defaultTexTarget(project)?.texBase || 'main'
+  const wordMap = await readWordMap(projectName, texBase)
+  if (wordMap?.lineMap?.length) {
+    const wordData = await loadSynctex(projectName, texBase, { variant: 'word' })
+    if (wordData) {
+      const normalizedFile = String(file || '').replace(/^\.\//, '')
+      const targetBase = basename(normalizedFile)
+      const matchedGenLines = new Set()
+      for (const row of wordMap.lineMap) {
+        if (row.structural || row.unsafe) continue
+        const rowFile = String(row.file || '').replace(/^\.\//, '')
+        if (rowFile !== normalizedFile && basename(rowFile) !== targetBase) continue
+        if (row.line < span.startLine || row.line > span.endLine) continue
+        const lineColStart = row.line === span.startLine ? span.startCol : 0
+        const lineColEnd = row.line === span.endLine ? span.endCol : Number.MAX_SAFE_INTEGER
+        if (row.endCol <= lineColStart || row.startCol >= lineColEnd) continue
+        matchedGenLines.add(`${rowFile}:${row.generatedLine}`)
+      }
+      if (matchedGenLines.size > 0) {
+        const relByInputId = new Map()
+        for (const [id, filePath] of wordData.inputMap) {
+          if (!filePath.endsWith('.tex')) continue
+          relByInputId.set(id, wordInputRelFile(filePath).replace(/^\.\//, ''))
+        }
+        const hitRecs = []
+        for (const r of wordData.records) {
+          const rel = relByInputId.get(r.inputId)
+          if (!rel) continue
+          if (matchedGenLines.has(`${rel}:${r.line}`)) hitRecs.push(r)
+        }
+        if (hitRecs.length > 0) {
+          hitRecs.sort((a, b) => a.page - b.page || a.y - b.y || a.x - b.x)
+          const rows = new Map()
+          for (const rec of hitRecs) {
+            const key = `${rec.page}:${Math.round(rec.y / 2) * 2}`
+            if (!rows.has(key)) rows.set(key, [])
+            rows.get(key).push(rec)
+          }
+          const pdfSpans = []
+          let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity
+          for (const recsOnLine of rows.values()) {
+            const page = recsOnLine[0].page
+            const xStart = Math.min(...recsOnLine.map(r => r.x))
+            const xEnd = Math.max(...recsOnLine.map(r => r.x + (r.w || 0)))
+            const ys = recsOnLine.map(r => r.y).sort((a, b) => a - b)
+            const y = ys[Math.floor(ys.length / 2)]
+            const h = Math.max(8, ...recsOnLine.map(r => (r.h || 7) + (r.d || 2)))
+            pdfSpans.push({ page, line: span.startLine, xStart, xEnd, y, h })
+            left = Math.min(left, xStart)
+            right = Math.max(right, xEnd)
+            top = Math.min(top, y - h * 0.75)
+            bottom = Math.max(bottom, y + h * 0.25)
+          }
+          if (pdfSpans.length > 0) {
+            return { page: pdfSpans[0].page, pdfSpans, bounds: { left, right, top, bottom }, resolver: 'word-synctex' }
+          }
+        }
+      }
+    }
+  }
+  return sourceTextSpanToPdfSpans(projectName, file, sourceLines, span, { ...opts, texBase })
 }
 
 /**

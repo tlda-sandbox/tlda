@@ -101,15 +101,16 @@ export function createSvgDocumentLayout(name: string, basePath: string, targets?
         shapeId: createShapeId(pageId),
         width,
         height: heightFor(target, i),
-        // The page's own size in points, and no viewBox offset, when the
-        // builder measured it. A `pdftocairo` SVG starts at 0,0 — the 72pt
-        // shift the mappings apply by default is dvisvgm's, and applying it
-        // here displaced every PDF annotation by 72 points in both axes.
+        // The page's own size in points when the builder measured it.
+        // Only `pdftocairo` PDFs set `viewBoxOffset: 0`; `dvisvgm` LaTeX pages
+        // (even when their manifest carries `pageSizes` from DVI papersize
+        // specials, e.g. `\usepackage{geometry}` or Beamer) have a `-72`pt
+        // viewBox origin and must keep the default 72pt offset.
         ...(target.pageSizes?.[i]
           ? {
             pdfWidth: target.pageSizes[i].width,
             pdfHeight: target.pageSizes[i].height,
-            viewBoxOffset: 0,
+            ...(target.viewBoxOffset !== undefined ? { viewBoxOffset: target.viewBoxOffset } : {}),
           }
           : {}),
         targetBasePath: basePath,

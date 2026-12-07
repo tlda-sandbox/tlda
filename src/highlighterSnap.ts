@@ -12,6 +12,7 @@
 
 import { PAGE_SVG } from './pageSvg'
 import { createShapeId, type Editor, type TLShapeId, type TLViewportId } from 'tldraw'
+import { b64Vecs } from '@tldraw/tlschema'
 import { canvasToPdf } from './synctexAnchor'
 import { STORE_HTTP } from './activeConfig'
 
@@ -29,8 +30,8 @@ import { FLEET_HUD_VIEWPORT_ID } from './wm/fleet-hud-layer'
 import { fleetInteractionFrame, fleetPointerEventPagePoint } from './wm/fleet-interaction-frame'
 import type { TargetInfo } from './loaders/types'
 import { log } from './logger'
-import type { SourceLineMeta } from './sourceLocation'
-import { sourceLineMetaFromRankerLine } from './sourceLocation'
+import { anchoredSourceLocation, normalizeSourceFile, sourceLineMetaFromRankerLine, type SourceLineMeta } from './sourceLocation'
+import { mergeVisualLineRects } from './highlightRemap'
 
 // Word-space heuristic matching svg-text.mjs: gap > 0.1 * fontSize → space
 const SPACE_THRESHOLD = 0.1
@@ -295,18 +296,51 @@ function _snapHighlighterToText(editor: Editor, shapeId: string, projectName?: s
       highlighted: sourceLines.filter(l => l.highlighted).length,
       projectName,
     })
+
+    // Derive canonical tagged source text + sourceAnchor from the resolved
+    // highlighted sourceLines (never from a pointer-down cluster guess).
+    const anchoredHl = anchoredSourceLines(sourceLines).filter(sl => sl.highlighted === true)
+    const chosenHl = anchoredHl.length > 0 ? anchoredHl : anchoredSourceLines(sourceLines)
+    const highlightedSourceText = chosenHl
+      .map(sl => (sl.hlStart != null && sl.hlEnd != null && sl.hlEnd > sl.hlStart ? sl.content.slice(sl.hlStart, sl.hlEnd) : sl.content))
+      .join('\n')
+      .trim()
+    const firstHl = chosenHl[0]
+    const derivedAnchor = firstHl
+      ? (() => {
+          const loc = anchoredSourceLocation(firstHl.file, firstHl.line)
+          return loc && loc.anchored
+            ? { ...loc, file: normalizeSourceFile(loc.file), content: firstHl.content }
+            : undefined
+        })()
+      : undefined
+    const anchoredRects = mergeVisualLineRects(glowRects.map(r => ({
+      x: pageBounds.minX + (r.x - viewBox.x) / scaleX,
+      y: pageBounds.minY + (r.y - viewBox.y) / scaleY,
+      w: r.w / scaleX,
+      h: r.h / scaleY,
+    })))
+
+    const current = editor.getShape(shape.id)
+    if (!current) return
+
     // Attach metadata to the highlight shape
     editor.updateShape({
       id: shape.id,
       type: shape.type,
       meta: {
+        ...current.meta,
         highlightText: matchedText,
+        ...(highlightedSourceText ? { highlightedText: highlightedSourceText } : {}),
         highlightLines: lines,
         sourceLines,
+        ...(derivedAnchor ? { sourceAnchor: derivedAnchor } : {}),
+        ...(anchoredRects.length > 0 ? { anchoredRects } : {}),
         pageShapeId: pageShape.id,
         glowRects,
         glowColor: hlColor,
         projectName,
+        sourceDetached: false,
       },
     } as any)
 
@@ -319,12 +353,13 @@ function _snapHighlighterToText(editor: Editor, shapeId: string, projectName?: s
     } else {
       // Calibration failed — capture screenshot and store on shape meta
       const screenshotDataUrl = captureHighlightRegion(bounds, editor, pageShape.id)
-      if (screenshotDataUrl) {
+      const latest = editor.getShape(shape.id)
+      if (screenshotDataUrl && latest) {
         editor.updateShape({
           id: shape.id,
           type: shape.type,
           meta: {
-            ...shape.meta,
+            ...latest.meta,
             highlightText: matchedText,
             sourceLines,
             screenshotDataUrl,
@@ -414,36 +449,13 @@ export function showGlow(editor: Editor, shapeId: string): (() => void) | null {
 }
 
 /** Decode base64 highlight path to points (browser-compatible). */
-function decodeHighlightPath(b64: string): Array<{ x: number; y: number }> {
+function decodeHighlightPath(b64: string, dim?: unknown): Array<{ x: number; y: number }> {
   if (!b64 || b64.length === 0) return []
-  const raw = atob(b64)
-  const buf = new Uint8Array(raw.length)
-  for (let i = 0; i < raw.length; i++) buf[i] = raw.charCodeAt(i)
-  const dv = new DataView(buf.buffer)
-  if (buf.length < 12) return []
-
-  const points: Array<{ x: number; y: number }> = []
-  let x = dv.getFloat32(0, true)
-  let y = dv.getFloat32(4, true)
-  points.push({ x, y })
-
-  // Subsequent: Float16 LE deltas (6 bytes per point: dx, dy, dz)
-  for (let off = 12; off + 5 < buf.length; off += 6) {
-    x += float16(dv.getUint16(off, true))
-    y += float16(dv.getUint16(off + 2, true))
-    points.push({ x, y })
+  try {
+    return b64Vecs.decodePoints(b64, dim as Parameters<typeof b64Vecs.decodePoints>[1])
+  } catch {
+    return []
   }
-  return points
-}
-
-function float16(bits: number): number {
-  const sign = bits >> 15
-  const exp = (bits >> 10) & 0x1f
-  const frac = bits & 0x3ff
-  if (exp === 0) { const v = frac * (Math.pow(2, -14) / 1024); return sign ? -v : v }
-  if (exp === 31) return frac ? NaN : (sign ? -Infinity : Infinity)
-  const v = Math.pow(2, exp - 15) * (1 + frac / 1024)
-  return sign ? -v : v
 }
 
 function samplePathForSynctex(
@@ -526,7 +538,7 @@ export async function findSourceLinesFromBounds(
   const segments = shape?.props?.segments || []
   for (const seg of segments) {
     if (seg.path) {
-      const pts = decodeHighlightPath(seg.path)
+      const pts = decodeHighlightPath(seg.path, seg.dim)
       for (const pt of pts) {
         // Points are relative to shape position
         const canvasX = (shape?.x ?? 0) + pt.x

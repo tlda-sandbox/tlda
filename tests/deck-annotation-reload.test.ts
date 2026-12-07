@@ -8,7 +8,7 @@ registerHooks({ load(url, context, next) {
   return next(url, context)
 } })
 
-test('deck reload waits for strip geometry, preserves ink offsets, and follows real source movement once', async t => {
+test('deck reload waits for strip geometry, moves margin ink clusters once, and leaves on-text ink stationary', async t => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://example.test/', pretendToBeVisual: true })
   Object.assign(dom.window, { __TLDA_CONFIG__: {
     name: 'test', database: { http: 'https://example.test', ws: 'wss://example.test' },
@@ -27,8 +27,6 @@ test('deck reload waits for strip geometry, preserves ink offsets, and follows r
     value: { userAgent: 'Mozilla/5.0 Chrome/125 Safari/537.36', maxTouchPoints: 0, sendBeacon: () => true } })
   const originalSetInterval = globalThis.setInterval
   globalThis.setInterval = dom.window.setInterval.bind(dom.window) as unknown as typeof setInterval
-  // This DOM test does not use voice; Node's native channel would retain a
-  // MessagePort when editorSetup imports the voice module.
   const originalBroadcastChannel = globalThis.BroadcastChannel
   Object.defineProperty(globalThis, 'BroadcastChannel', { value: undefined, configurable: true, writable: true })
   t.after(() => {
@@ -49,8 +47,9 @@ test('deck reload waits for strip geometry, preserves ink offsets, and follows r
     const left = [0, 1500, 3500][i]
     Object.defineProperty(slide, 'getBoundingClientRect', { value: () => ({ left, right: left + 1000, width: 1000, top: 0, bottom: 1000 }) })
     for (const marker of slide.querySelectorAll<HTMLElement>('[data-source-line]')) {
-      Object.defineProperty(marker, 'getClientRects', { value: () => [{}] })
-      Object.defineProperty(marker, 'getBoundingClientRect', { value: () => ({ left: left + 40, top: marker.dataset.sourceLine === '100' ? sourceTop : marker.tagName === 'P' ? 400 : i === 2 ? 10 : 0 }) })
+      // Text column spans [left + 120, left + 880] inside the 1000px slide, leaving side margins.
+      Object.defineProperty(marker, 'getClientRects', { value: () => [{ left: left + 120, right: left + 880, width: 760, top: marker.dataset.sourceLine === '100' ? sourceTop : 400, bottom: (marker.dataset.sourceLine === '100' ? sourceTop : 400) + 24, height: 24 }] })
+      Object.defineProperty(marker, 'getBoundingClientRect', { value: () => ({ left: left + 120, right: left + 880, width: 760, top: marker.dataset.sourceLine === '100' ? sourceTop : marker.tagName === 'P' ? 400 : i === 2 ? 10 : 0 }) })
     }
   }
   ;(globalThis as unknown as { window: { __tldraw_editor__?: unknown } }).window.__tldraw_editor__ = { screenToPage: (point: { x: number; y: number }) => point }
@@ -59,16 +58,17 @@ test('deck reload waits for strip geometry, preserves ink offsets, and follows r
   htmlIframeElements.set(page.id, frame)
   t.after(() => { htmlIframeElements.delete(page.id); disposeHtmlIframeLoadWaiters(page.id) })
 
-  // This is the failing-before distinction: native Reveal has a real marker,
-  // but its vertical coordinate is not the canvas strip's coordinate.
   assert.equal(htmlSourceLineCanvasPosition(page, bounds, 100), null, 'native pre-strip geometry cannot remap ink')
   const setLayout = (ready: boolean) => render.window.document.querySelectorAll<HTMLElement>('.scroll-page').forEach(s => ready ? s.style.setProperty('--tlda-section-top', '0px') : s.style.removeProperty('--tlda-section-top'))
   sourceTop = 0; setLayout(true)
   const anchor = { anchored: true, shapeId: page.id, file: 'slides.qmd', line: 100, page: 0 }
-  const ink = { id: 'shape:ink', type: 'draw', x: 1600, y: 37, meta: { sourceAnchor: anchor, clusterId: 'ink-cluster', anchorCanvasX: 1600, anchorCanvasY: 37 }, props: { segments: ['original stroke'] } }
-  const companion = { ...ink, id: 'shape:companion', x: 1700, y: 82 }
+  // Margin cluster (x = 1540 is in slide 2's left margin, left of text column 1620..2380).
+  const marginInk = { id: 'shape:margin-ink', type: 'draw', x: 1540, y: 37, meta: { sourceAnchor: anchor, clusterId: 'margin-cluster', clusterScope: 'margin', anchorCanvasX: 1540, anchorCanvasY: 37 }, props: { segments: ['original stroke'] } }
+  const marginCompanion = { ...marginInk, id: 'shape:margin-companion', x: 1560, y: 82 }
+  // Legacy on-text stroke (x = 1800 sits directly over the text column 1620..2380): must NOT shift vertically.
+  const onTextInk = { id: 'shape:on-text-ink', type: 'draw', x: 1800, y: 50, meta: { sourceAnchor: anchor, clusterId: 'legacy-on-text', anchorCanvasX: 1800, anchorCanvasY: 0 }, props: { segments: ['underline'] } }
   const panel = { id: 'shape:panel', type: 'fleet-chat', x: 100, y: 200, meta: {}, props: {} }
-  const shapes = new Map<string, any>([page, ink, companion, panel].map(s => [s.id, s]))
+  const shapes = new Map<string, any>([page, marginInk, marginCompanion, onTextInk, panel].map(s => [s.id, s]))
   const editor = { getCurrentPageShapes: () => [...shapes.values()], getShape: (id: string) => shapes.get(id),
     getShapePageBounds: () => bounds,
     run: (fn: () => void) => fn(),
@@ -77,8 +77,8 @@ test('deck reload waits for strip geometry, preserves ink offsets, and follows r
   const doc = { name: 'deck', format: 'slides', pages: [] } as unknown as Parameters<typeof remapAnnotations>[1]
   const skipped = await captureDeckClusterAnchorPositions(editor, doc)
   assert.equal(skipped.size, 0)
-  assert.equal(shapes.get(ink.id).meta.anchorCanvasY, 0, 'baseline is the old rendered line, not the stroke origin')
-  assert.equal(shapes.get(ink.id).y, 37, 'capturing the old baseline does not move ink')
+  assert.equal(shapes.get(marginInk.id).meta.anchorCanvasY, 0, 'baseline is the old rendered line, not the stroke origin')
+  assert.equal(shapes.get(marginInk.id).y, 37, 'capturing the old baseline does not move ink')
 
   frame.contentWindow!.location.href = '/slides.html?_tldaDeck=1&_tldaReload=new'
   const watch = whenHtmlIframeLoaded(page.id, frame.contentWindow!.location.href)
@@ -89,22 +89,23 @@ test('deck reload waits for strip geometry, preserves ink offsets, and follows r
   await Promise.resolve()
   assert.equal(loaded, false, 'load alone does not complete an unlaid-out deck')
   await remapAnnotations(editor, doc, skipped)
-  assert.equal(shapes.get(ink.id).y, 37, 'a pre-layout remap preserves the existing stroke')
+  assert.equal(shapes.get(marginInk.id).y, 37, 'a pre-layout remap preserves the existing stroke')
   sourceTop = 0; setLayout(true)
   assert.equal(await watch.loaded, true, 'actual style application completes the existing reload wait')
   watch.dispose()
   await remapAnnotations(editor, doc, skipped)
   await remapAnnotations(editor, doc, skipped)
-  assert.equal(shapes.get(ink.id).y, 37)
-  assert.equal(shapes.get(companion.id).y, 82)
-  assert.deepEqual(shapes.get(ink.id).props, ink.props)
+  assert.equal(shapes.get(marginInk.id).y, 37)
+  assert.equal(shapes.get(marginCompanion.id).y, 82)
+  assert.deepEqual(shapes.get(marginInk.id).props, marginInk.props)
 
   const moving = await captureDeckClusterAnchorPositions(editor, doc)
   sourceTop = 120
   await remapAnnotations(editor, doc, moving)
   await remapAnnotations(editor, doc, moving)
-  assert.equal(shapes.get(ink.id).y, 157, 'a genuine source-line movement moves ink by that delta once')
-  assert.equal(shapes.get(companion.id).y, 202, 'cluster members retain their relative offset')
+  assert.equal(shapes.get(marginInk.id).y, 157, 'margin cluster moves vertically by the real source-line delta once')
+  assert.equal(shapes.get(marginCompanion.id).y, 202, 'margin cluster members retain their relative offset')
+  assert.equal(shapes.get(onTextInk.id).y, 50, 'on-text ink is NOT blindly shifted vertically')
   assert.deepEqual(shapes.get(panel.id), panel, 'unrelated panel geometry is untouched')
 
   sourceTop = 0
@@ -114,5 +115,5 @@ test('deck reload waits for strip geometry, preserves ink offsets, and follows r
   const unknown = await captureDeckClusterAnchorPositions(editor, doc)
   setLayout(true); sourceTop = 240
   await remapAnnotations(editor, doc, unknown)
-  assert.equal(shapes.get(ink.id).y, 157, 'an unknown old baseline preserves ink rather than guessing a movement')
+  assert.equal(shapes.get(marginInk.id).y, 157, 'an unknown old baseline preserves margin ink rather than guessing a movement')
 })

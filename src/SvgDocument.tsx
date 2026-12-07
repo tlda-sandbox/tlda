@@ -1666,7 +1666,10 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             pages: document.pages.map(p => ({
               bounds: { x: p.bounds.x, y: p.bounds.y, width: p.bounds.width, height: p.bounds.height },
               width: p.width,
-              height: p.height
+              height: p.height,
+              ...(p.pdfWidth !== undefined ? { pdfWidth: p.pdfWidth } : {}),
+              ...(p.pdfHeight !== undefined ? { pdfHeight: p.pdfHeight } : {}),
+              ...(p.viewBoxOffset !== undefined ? { viewBoxOffset: p.viewBoxOffset } : {}),
             })),
             deckLayout: document.deckLayout,
             slideInfo: document.slideInfo,
