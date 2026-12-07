@@ -7,7 +7,7 @@ import { metadataChainFor } from '../../shared/quarto-project-config.mjs'
 import { scanQuartoConfigInputs } from '../../shared/qmd-doc-closure.mjs'
 import { deriveCourseBookSpec } from '../../shared/course-book-spec.mjs'
 import { qmdChunkSourcedFiles, qmdDeckRenderRoots } from '../../shared/qmd-deck-roots.mjs'
-import { handoutDocumentReferences } from '../../server/lib/classroom-handout-references.mjs'
+import { frontMatterHeaderFiles, handoutDocumentReferences } from '../../server/lib/classroom-handout-references.mjs'
 
 // The exact records classroom setup sends after rendering and linking.
 export function classroomSetupRecords({ rendered, assignmentId, assignmentTitle, dueAt,
@@ -244,8 +244,6 @@ function withSiblingDirectoryLinks(sourceRoot, files) {
 }
 
 const MATH_HEADER_KEYS = ['html-math-method', 'include-in-header', 'header-includes']
-const HEADER_BLOCK = /^[ \t]*include-in-header\s*:\s*\r?\n((?:[ \t]+-[^\n]*\r?\n?)+)/m
-const HEADER_ITEM = /^[ \t]+-\s*(['"]?)([^'"\n]+)\1\s*$/
 
 function hasMathHeader(metadata) {
   return Boolean(metadata) && MATH_HEADER_KEYS.some(key => Object.hasOwn(metadata, key))
@@ -289,19 +287,6 @@ function declaredMathHeader(sourceRoot, sourceQuarto, homeworkPath) {
     'html-math-method': structuredClone(liveHtml['html-math-method']),
     'include-in-header': structuredClone(liveHtml['include-in-header']),
   }
-}
-
-// File paths a document's front matter names for the render header. An item
-// carrying a key names inline content, not a file, and is skipped.
-function frontMatterHeaderFiles(text) {
-  const block = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1]?.match(HEADER_BLOCK)?.[1]
-  if (!block) return []
-  const files = []
-  for (const line of block.split('\n')) {
-    const item = line.match(HEADER_ITEM)?.[2]?.trim()
-    if (item && !item.includes(':') && !item.startsWith('{')) files.push(item)
-  }
-  return files
 }
 
 function scriptWrappedJavaScript(relativePath, content) {

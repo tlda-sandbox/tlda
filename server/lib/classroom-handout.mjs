@@ -158,6 +158,9 @@ async function copyHandoutReferences({ source, output, checkout, handoutRoot }) 
       if (!within(checkout, sourceDependency) || !within(handoutRoot, outputDependency)) {
         throw new Error(`handout dependency escapes the assignment source: ${ref}`)
       }
+      if (!existsSync(sourceDependency) && existsSync(outputDependency)) {
+        continue
+      }
       const key = `${sourceDependency}\0${outputDependency}`
       if (copied.has(key)) continue
       copied.add(key)
@@ -168,16 +171,16 @@ async function copyHandoutReferences({ source, output, checkout, handoutRoot }) 
       }
     }
     // Header files resolve against the project root, which the archive's
-    // handout directory stands in for. Filters resolve beside the document;
-    // one the generator already staged beside the handout needs no carry.
+    // handout directory stands in for. Filters and generator-staged assets
+    // already placed beside the handout need no carry.
     for (const ref of [...new Set(headers)]) {
-      await carryFile(resolve(checkout, ref), resolve(handoutRoot, ref), ref, { wrapJavaScript: true })
+      await carryFile(resolve(checkout, ref), resolve(handoutRoot, ref), ref, { wrapJavaScript: true, allowStaged: true })
     }
     for (const ref of [...new Set(filters)]) {
       await carryFile(resolve(dirname(current.source), ref), resolve(dirname(current.output), ref), ref, { allowStaged: true })
     }
     for (const ref of [...new Set(rFiles)]) {
-      await carryFile(resolve(dirname(current.source), ref), resolve(dirname(current.output), ref), ref)
+      await carryFile(resolve(dirname(current.source), ref), resolve(dirname(current.output), ref), ref, { allowStaged: true })
     }
     for (const selection of rDirectories) {
       const sourceDir = resolve(dirname(current.source), selection.dir)

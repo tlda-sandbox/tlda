@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,9 +11,12 @@ import { unzipSync } from 'fflate'
 import {
   collectStudentAssetRefs,
   escapeScriptTagContent,
+  normalizeStudentFrontMatterFormat,
+  resolveContainedParentAssets,
   stripHomeworkSolutions,
 } from '../../extensions/hw-notebook/_extensions/hw-notebook/strip-solutions.mjs'
 import { renderStudentHomework } from '../../extensions/hw-notebook/_extensions/hw-notebook/render-handout.mjs'
+import { handoutDocumentReferences } from './classroom-handout-references.mjs'
 import { buildStandaloneZipBytes } from './classroom-standalone-notebook.mjs'
 import { createLocalStandaloneAdapter } from '../../src/classroom/notebook/local-standalone-adapter.js'
 import { prepareClassroomQmdDraft } from './classroom-qmd-chunks.mjs'
@@ -746,6 +749,375 @@ test('hw-notebook Signals empty-folder ZIP acceptance: staged setup/knitr includ
     assert.match(localHtml, new RegExp(cropItem.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
     assert.equal(localHtml.includes('SECRET_SIGNALS_SOLUTION_TEXT'), false)
     assert.equal(existsSync(solutionSentinel), false, 'solution chunk must not execute during local student render')
+  } finally {
+    await rm(workDir, { recursive: true, force: true })
+  }
+})
+
+test('normalizeStudentFrontMatterFormat preserves portable hw-notebook-html options, strips non-portable filters, and merges sibling _metadata.yml', () => {
+  const multiLineMaster = [
+    '---',
+    'title: "Homework: Calibration"',
+    'format:',
+    '  hw-notebook-html:',
+    '    theme: [default, "../class.scss"]',
+    '    code-annotations: hover',
+    '    number-depth: 0',
+    '    filters:',
+    '      - image-toggle',
+    '      - ../_extensions/drawable-tldraw/drawable.lua',
+    '    highlight-style: haddock',
+    '    html-math-method:',
+    '      method: katex',
+    '      url: ../katex-assets/dist/',
+    '    include-in-header:',
+    '      - file: ../shared/course-macros.html',
+    '      - text: |',
+    '          <style>.note { color: red; }</style>',
+    '---',
+    '',
+    'Body text.',
+    '',
+  ].join('\n')
+
+  const normalized = normalizeStudentFrontMatterFormat(multiLineMaster)
+  assert.match(normalized, /^format:\n  html:\n/m)
+  assert.doesNotMatch(normalized, /hw-notebook-html/)
+  assert.match(normalized, /theme: \[default, "\.\.\/class\.scss"\]/)
+  assert.match(normalized, /code-annotations: hover/)
+  assert.match(normalized, /highlight-style: haddock/)
+  assert.match(normalized, /include-in-header:\n\s+- file: \.\.\/shared\/course-macros\.html/)
+  assert.match(normalized, /html-math-method: katex/)
+  assert.doesNotMatch(normalized, /\.\.\/katex-assets\/dist/)
+  assert.doesNotMatch(normalized, /\bfilters\s*:/)
+  assert.doesNotMatch(normalized, /image-toggle|drawable\.lua/)
+
+  // 1-line `format: hw-notebook-html` merges portable options from sibling `_metadata.yml`
+  const siblingMeta = [
+    'format:',
+    '  hw-notebook-html:',
+    '    theme: [cosmo, "../class.scss"]',
+    '    filters:',
+    '      - solution-callout.lua',
+    '    html-math-method:',
+    '      method: katex',
+    '      url: https://cdn.example.org/katex/',
+    '    include-in-header:',
+    '      - file: ../shared/course-macros.html',
+  ].join('\n')
+  const oneLineMaster = [
+    '---',
+    'title: "HW 2"',
+    'format: hw-notebook-html',
+    '---',
+    '',
+    'Hello.',
+  ].join('\n')
+  const merged = normalizeStudentFrontMatterFormat(oneLineMaster, { siblingMetadata: siblingMeta })
+  assert.match(merged, /^format:\n  html:\n/m)
+  assert.match(merged, /theme: \[cosmo, "\.\.\/class\.scss"\]/)
+  assert.match(merged, /url: https:\/\/cdn\.example\.org\/katex\//)
+  assert.match(merged, /- file: \.\.\/shared\/course-macros\.html/)
+  assert.doesNotMatch(merged, /solution-callout\.lua/)
+})
+
+test('collectStudentAssetRefs parses theme SCSS/CSS (ignoring Bootswatch names) and include-in-header - file: mappings', () => {
+  const qmd = [
+    '---',
+    'title: "Theme & Macros"',
+    'format:',
+    '  html:',
+    '    theme: [default, cosmo, "../class.scss", "local.css"]',
+    '    include-in-header:',
+    '      - file: ../shared/course-macros.html',
+    '      - local-head.html',
+    '      - text: |',
+    '          <script>window.ok = true</script>',
+    '---',
+    '',
+    'Text.',
+  ].join('\n')
+
+  assert.deepEqual(
+    collectStudentAssetRefs(qmd).sort(),
+    ['local-head.html', 'local.css'],
+    'default allowParentRelative=false collects local theme/header files and omits .. paths',
+  )
+  assert.deepEqual(
+    collectStudentAssetRefs(qmd, { allowParentRelative: true }).sort(),
+    ['../class.scss', '../shared/course-macros.html', 'local-head.html', 'local.css'],
+    'allowParentRelative=true collects contained parent theme SCSS and - file: header entries while ignoring built-in themes and inline text blocks',
+  )
+  assert.deepEqual(
+    handoutDocumentReferences(qmd).headers.sort(),
+    ['../shared/course-macros.html', 'local-head.html'],
+    'classroom-handout-references also extracts - file: include-in-header paths',
+  )
+
+  const interleavedQmd = [
+    '---',
+    'format:',
+    '  html:',
+    '    theme:',
+    '      light: [cosmo, "../class.scss"]',
+    '      dark: darkly',
+    '    include-in-header:',
+    '      - text: |',
+    '          <script>const file = "not-a-header.html"</script>',
+    '      - file: ../shared/course-macros.html',
+    '---',
+    '',
+    'Text.',
+  ].join('\n')
+  assert.deepEqual(
+    collectStudentAssetRefs(interleavedQmd, { allowParentRelative: true }).sort(),
+    ['../class.scss', '../shared/course-macros.html'],
+    'theme light/dark mapping and - file: after multi-line text: block are parsed cleanly',
+  )
+  assert.deepEqual(
+    handoutDocumentReferences(interleavedQmd).headers,
+    ['../shared/course-macros.html'],
+    'handoutDocumentReferences extracts - file: even after a multi-line text: block',
+  )
+})
+
+test('resolveContainedParentAssets rewrites contained ../ assets to _assets/... and fails closed on escapes or solutions', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hw-parent-assets-'))
+  const outside = await mkdtemp(join(tmpdir(), 'hw-outside-root-'))
+  try {
+    const projectDir = join(root, 'course')
+    const hwDir = join(projectDir, 'homework')
+    await mkdir(join(projectDir, 'shared'), { recursive: true })
+    await mkdir(hwDir, { recursive: true })
+    await writeFile(join(projectDir, '_quarto.yml'), 'project:\n  type: default\n')
+    await writeFile(join(projectDir, 'class.scss'), '/*-- scss:rules --*/\n.x { color: red; }\n')
+    await writeFile(join(projectDir, 'shared/course-macros.html'), '<script type="text/x-tex">\\providecommand{\\E}{\\operatorname{E}}</script>\n')
+    await writeFile(join(outside, 'secret.txt'), 'OUTSIDE_SECRET\n')
+    await symlink(join(outside, 'secret.txt'), join(projectDir, 'shared/symlink-escape.html'))
+    await writeFile(join(projectDir, 'shared/leak.qmd'), '::: {.callout-solution}\nSECRET\n:::\n')
+
+    const validQmd = [
+      '---',
+      'title: "HW"',
+      'format:',
+      '  html:',
+      '    theme: [default, "../class.scss"]',
+      '    include-in-header:',
+      '      - file: ../shared/course-macros.html',
+      '---',
+      '',
+      'Question.',
+    ].join('\n')
+
+    const res = resolveContainedParentAssets({ qmdText: validQmd, sourceDir: hwDir, projectRoot: projectDir })
+    assert.deepEqual(
+      res.stagedAssets.map(a => [a.originalRef, a.archiveRelPath]).sort(),
+      [
+        ['../class.scss', '_assets/class.scss'],
+        ['../shared/course-macros.html', '_assets/shared/course-macros.html'],
+      ],
+    )
+    assert.match(res.qmdText, /theme: \[default, "_assets\/class\.scss"\]/)
+    assert.match(res.qmdText, /- file: _assets\/shared\/course-macros\.html/)
+    assert.doesNotMatch(res.qmdText, /\.\.\//)
+
+    // Counterfactual 1: lexical traversal escaping projectRoot must throw
+    const lexicalEscape = validQmd.replace('../class.scss', '../../outside.scss')
+    assert.throws(
+      () => resolveContainedParentAssets({ qmdText: lexicalEscape, sourceDir: hwDir, projectRoot: projectDir }),
+      /escapes project root/,
+    )
+
+    // Counterfactual 2: symlink inside projectRoot pointing outside must throw
+    const symlinkEscape = validQmd.replace('../shared/course-macros.html', '../shared/symlink-escape.html')
+    assert.throws(
+      () => resolveContainedParentAssets({ qmdText: symlinkEscape, sourceDir: hwDir, projectRoot: projectDir }),
+      /escapes project root/,
+    )
+
+    // Counterfactual 3: parent asset containing a solution block must throw
+    const solutionLeak = `${validQmd}\n{{< include ../shared/leak.qmd >}}\n`
+    assert.throws(
+      () => resolveContainedParentAssets({ qmdText: solutionLeak, sourceDir: hwDir, projectRoot: projectDir }),
+      /solution blocks/,
+    )
+
+    // CLI strip-solutions.mjs stages contained _assets/... beside output and merges sibling _metadata.yml
+    await writeFile(join(hwDir, '_metadata.yml'), [
+      'format:',
+      '  hw-notebook-html:',
+      '    theme: [default, "../class.scss"]',
+      '    filters:',
+      '      - image-toggle',
+      '    include-in-header:',
+      '      - file: ../shared/course-macros.html',
+    ].join('\n'))
+    const masterFile = join(hwDir, 'hw-cal.qmd')
+    await writeFile(masterFile, [
+      '---',
+      'title: "HW Cal"',
+      'format: hw-notebook-html',
+      '---',
+      '::: {#exr-1 .callout-exercise}',
+      'Show $\\E[X]$.',
+      ':::',
+      '::: {.callout-solution}',
+      'SECRET_ANSWER',
+      ':::',
+    ].join('\n'))
+    const cliOut = join(root, 'cli-handout/hw-cal.qmd')
+    await execFileAsync(process.execPath, [join(HW_EXTENSION_DIR, 'strip-solutions.mjs'), masterFile, cliOut])
+    const cliQmd = await readFile(cliOut, 'utf8')
+    assert.match(cliQmd, /_assets\/class\.scss/)
+    assert.match(cliQmd, /_assets\/shared\/course-macros\.html/)
+    assert.doesNotMatch(cliQmd, /SECRET_ANSWER|image-toggle|hw-notebook-html/)
+    assert.equal(existsSync(join(root, 'cli-handout/_assets/class.scss')), true)
+    assert.equal(existsSync(join(root, 'cli-handout/_assets/shared/course-macros.html')), true)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
+  }
+})
+
+test('hw-notebook empty-folder portable render keeps custom theme SCSS and KaTeX macros with zero extensions and zero solutions', { skip: SKIP_QUARTO }, async () => {
+  const workDir = await mkdtemp(join(tmpdir(), 'hw-portable-theme-macros-'))
+  try {
+    const projectDir = join(workDir, 'course')
+    const hwDir = join(projectDir, 'homework')
+    const outDir = join(workDir, 'student-site')
+    const emptyDir = join(workDir, 'empty-student-dir')
+
+    await mkdir(join(projectDir, 'shared'), { recursive: true })
+    await mkdir(hwDir, { recursive: true })
+    await writeFile(join(projectDir, '_quarto.yml'), 'project:\n  type: default\n', 'utf8')
+    await writeFile(
+      join(projectDir, 'class.scss'),
+      '/*-- scss:defaults --*/\n$body-bg: #eef4f7;\n/*-- scss:rules --*/\n.course-theme-sentinel { color: #123456; }\n',
+      'utf8',
+    )
+    await writeFile(
+      join(projectDir, 'shared/course-macros.html'),
+      [
+        '<script type="text/x-tex" id="course-macros-sentinel">',
+        '\\providecommand{\\E}{\\operatorname{E}}',
+        '\\providecommand{\\V}{\\operatorname{V}}',
+        '</script>',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    await writeFile(join(hwDir, '_metadata.yml'), [
+      'format:',
+      '  hw-notebook-html:',
+      '    theme: [default, "../class.scss"]',
+      '    filters:',
+      '      - nonexistent-course-filter',
+      '    html-math-method:',
+      '      method: katex',
+      '      url: ../katex-assets/dist/',
+      '    include-in-header:',
+      '      - file: ../shared/course-macros.html',
+      '',
+    ].join('\n'), 'utf8')
+
+    const masterPath = join(hwDir, 'hw-cal.qmd')
+    await writeFile(masterPath, [
+      '---',
+      'title: "Homework: Calibration"',
+      'format: hw-notebook-html',
+      '---',
+      '',
+      '::: {#exr-cal .callout-exercise}',
+      'Show that $\\E[\\bar{X}] = \\mu$ and $\\V(\\bar{X}) = \\sigma^2 / n$.',
+      ':::',
+      '',
+      '::: {.callout-solution}',
+      'TOP_SECRET_CALIBRATION_SOLUTION',
+      ':::',
+      '',
+    ].join('\n'), 'utf8')
+
+    const rendered = await renderStudentHomework({
+      inputPath: masterPath,
+      outputDir: outDir,
+      projectRoot: projectDir,
+      extensionDir: HW_EXTENSION_DIR,
+    })
+
+    assert.equal(rendered.copiedAssets.includes('_assets/class.scss'), true)
+    assert.equal(rendered.copiedAssets.includes('_assets/shared/course-macros.html'), true)
+    assert.equal(rendered.studentQmd.includes('TOP_SECRET_CALIBRATION_SOLUTION'), false)
+
+    const renderedHtml = await readFile(rendered.htmlPath, 'utf8')
+    assert.match(renderedHtml, /id="course-macros-sentinel"/, 'web handout HTML must include course-macros.html')
+    assert.match(renderedHtml, /\\providecommand\{\\E\}/)
+    assert.equal(renderedHtml.includes('TOP_SECRET_CALIBRATION_SOLUTION'), false)
+    const embeddedMatch = renderedHtml.match(/<script[^>]*type=["']application\/x-quarto-qmd["'][^>]*data-hw-notebook-source[^>]*>([\s\S]*?)<\/script>/i)
+    assert.ok(embeddedMatch, 'rendered web handout must embed the portable student QMD')
+    assert.match(embeddedMatch[1], /^format:\n  html:\n/m, 'embedded student QMD must stay pure format: html')
+    assert.doesNotMatch(embeddedMatch[1], /hw-notebook-html/, 'embedded student QMD must not require hw-notebook-html')
+
+    // Helper: read all local stylesheet <link> hrefs referenced by an HTML file
+    const readLinkedStyles = async (baseDir, htmlText) => {
+      const chunks = [htmlText]
+      for (const m of htmlText.matchAll(/<link\b[^>]*>/gi)) {
+        const tag = m[0]
+        if (!/\brel=["']stylesheet["']/i.test(tag)) continue
+        const hrefMatch = tag.match(/\bhref=["']([^"']+)["']/i)
+        if (!hrefMatch) continue
+        const href = hrefMatch[1]
+        if (/^(?:https?:)?\/\//i.test(href)) continue
+        const cssPath = join(baseDir, href.split(/[?#]/)[0])
+        if (existsSync(cssPath)) chunks.push(await readFile(cssPath, 'utf8'))
+      }
+      return chunks.join('\n')
+    }
+    const webStyles = await readLinkedStyles(outDir, renderedHtml)
+    assert.equal(
+      webStyles.includes('course-theme-sentinel') || webStyles.includes('#123456'),
+      true,
+      'custom class.scss theme rules must be compiled into the rendered web handout output',
+    )
+
+    // Package into a standalone ZIP and extract into a completely EMPTY folder (no _extensions/)
+    const baseFiles = []
+    for (const rel of rendered.copiedAssets) {
+      baseFiles.push({ path: rel, bytes: new Uint8Array(await readFile(join(outDir, rel))) })
+    }
+    const zipBytes = buildStandaloneZipBytes({
+      stem: 'hw-cal',
+      documentText: rendered.studentQmd,
+      baseFiles,
+    })
+    const entries = unzipSync(zipBytes)
+    await mkdir(emptyDir, { recursive: true })
+    for (const [entryPath, data] of Object.entries(entries)) {
+      const dest = join(emptyDir, entryPath)
+      await mkdir(dirname(dest), { recursive: true })
+      await writeFile(dest, data)
+    }
+
+    const extractedDir = join(emptyDir, 'hw-cal')
+    assert.equal(existsSync(join(extractedDir, '_extensions')), false, 'empty student folder must have zero Quarto extensions')
+    await execFileAsync('quarto', ['render', 'hw-cal.qmd'], {
+      cwd: extractedDir,
+      maxBuffer: 16 * 1024 * 1024,
+    })
+
+    const localHtml = await readFile(join(extractedDir, 'hw-cal.html'), 'utf8')
+    assert.match(localHtml, /id="course-macros-sentinel"/)
+    assert.match(localHtml, /\\providecommand\{\\E\}/)
+    assert.match(localHtml, /katex/i)
+    assert.doesNotMatch(localHtml, /\.\.\/katex-assets\/dist/)
+    assert.equal(localHtml.includes('TOP_SECRET_CALIBRATION_SOLUTION'), false)
+
+    // Verify custom SCSS theme was actually compiled into the page's linked stylesheet
+    const localStyles = await readLinkedStyles(extractedDir, localHtml)
+    assert.equal(
+      localStyles.includes('course-theme-sentinel') || localStyles.includes('#123456'),
+      true,
+      'custom class.scss theme rules must be compiled into the rendered empty-folder output',
+    )
   } finally {
     await rm(workDir, { recursive: true, force: true })
   }

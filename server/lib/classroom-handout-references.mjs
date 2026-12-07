@@ -1,23 +1,76 @@
 import { parseQmdReferences } from './classroom-submission.mjs'
 
 export const FRONT_MATTER_BLOCK = /^---\r?\n([\s\S]*?)\r?\n---/
-const HEADER_BLOCK = /^[ \t]*include-in-header\s*:\s*\r?\n((?:[ \t]+-[^\n]*\r?\n?)+)/m
-const HEADER_ITEM = /^[ \t]+-\s*(['"]?)([^'"\n]+)\1\s*$/
 const R_SOURCE_CALL = /(?:^|[^\w.])source\s*\(\s*(['"])([^'"]+)\1/g
 const R_READ_CSV_CALL = /(?:^|[^\w.])read\.csv\s*\(\s*(?:file\s*=\s*)?(['"])([^'"]+)\1/g
 const R_CHUNK_OPEN = /^```\{r[^}]*\}\s*$/
 const R_CHUNK_CLOSE = /^```\s*$/
 const EVAL_FALSE = /^#\|\s*eval\s*:\s*false/i
 
-// File paths a document's front matter names for the render header. An item
-// carrying a key names inline content, not a file, and is skipped.
-function frontMatterHeaderFiles(text) {
-  const block = text.match(FRONT_MATTER_BLOCK)?.[1]?.match(HEADER_BLOCK)?.[1]
-  if (!block) return []
+function unquoteScalar(raw) {
+  const s = String(raw || '').trim()
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1).trim()
+  }
+  return s
+}
+
+// File paths a document's front matter names for the render header. Supports
+// inline values, plain path items (`- macros.html`), and mapping items
+// (`- file: macros.html` / `file: macros.html`), even when interleaved with
+// multi-line inline `text:` blocks.
+export function frontMatterHeaderFiles(text) {
+  const fm = String(text || '').match(FRONT_MATTER_BLOCK)?.[1]
+  if (!fm) return []
   const files = []
-  for (const line of block.split('\n')) {
-    const item = line.match(HEADER_ITEM)?.[2]?.trim()
-    if (item && !item.includes(':') && !item.startsWith('{')) files.push(item)
+  let inHeaderIndent = null
+  let inTextIndent = null
+  for (const line of fm.split(/\r?\n/)) {
+    if (!line.trim() || /^\s*#/.test(line)) continue
+    const indent = line.length - line.trimStart().length
+    const trimmed = line.trimStart()
+    if (inTextIndent !== null) {
+      if (indent > inTextIndent) continue
+      inTextIndent = null
+    }
+    if (inHeaderIndent !== null && indent <= inHeaderIndent) {
+      inHeaderIndent = null
+    }
+    const headerStart = trimmed.match(/^include-in-header\s*:\s*(.*)$/)
+    if (headerStart) {
+      const rest = headerStart[1].trim()
+      if (!rest) {
+        inHeaderIndent = indent
+      } else if (rest.startsWith('[') && rest.endsWith(']')) {
+        for (const entry of rest.slice(1, -1).split(',')) {
+          const ref = unquoteScalar(entry)
+          if (ref && !ref.includes(':') && !ref.startsWith('{')) files.push(ref)
+        }
+      } else {
+        const ref = unquoteScalar(rest)
+        if (ref && !ref.includes(':') && !ref.startsWith('{')) files.push(ref)
+      }
+      continue
+    }
+    if (inHeaderIndent === null) continue
+    const textStart = trimmed.match(/^(?:-\s+)?text\s*:\s*(.*)$/)
+    if (textStart) {
+      if (!textStart[1] || /^[|>][-+]?$/.test(textStart[1].trim())) {
+        inTextIndent = indent
+      }
+      continue
+    }
+    const fileMapping = trimmed.match(/^(?:-\s+)?file\s*:\s*(.+)$/)
+    if (fileMapping) {
+      const ref = unquoteScalar(fileMapping[1])
+      if (ref) files.push(ref)
+      continue
+    }
+    const plainItem = trimmed.match(/^-\s+(.+)$/)
+    if (plainItem) {
+      const ref = unquoteScalar(plainItem[1])
+      if (ref && !ref.includes(':') && !ref.startsWith('{')) files.push(ref)
+    }
   }
   return files
 }

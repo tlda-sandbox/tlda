@@ -16,7 +16,13 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { collectStudentAssetRefs, stripHomeworkSolutions } from './strip-solutions.mjs'
+import {
+  collectStudentAssetRefs,
+  findQuartoProjectRoot,
+  readSiblingMetadata,
+  resolveContainedParentAssets,
+  stripHomeworkSolutions,
+} from './strip-solutions.mjs'
 
 const execFileAsync = promisify(execFile)
 const EXTENSION_DIR = dirname(fileURLToPath(import.meta.url))
@@ -35,16 +41,28 @@ function isContainedPath(rootDir, candidatePath) {
   return rel !== '' && !rel.startsWith('..') && !rel.startsWith(sep)
 }
 
-function findProjectRoot(startDir) {
-  let cursor = resolve(startDir)
-  for (;;) {
-    if (existsSync(join(cursor, '_quarto.yml')) || existsSync(join(cursor, '_quarto.yaml'))) {
-      return cursor
+function mapHtmlFormatToTarget(qmdText, targetFormat) {
+  const fmMatch = String(qmdText || '').match(/^(---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))/)
+  if (!fmMatch) return qmdText
+  const [, open, body, close] = fmMatch
+  const lines = body.split(/\r?\n/)
+  let inFormat = false
+  const out = lines.map(line => {
+    if (/^format\s*:\s*$/.test(line)) {
+      inFormat = true
+      return line
     }
-    const parent = dirname(cursor)
-    if (parent === cursor) return resolve(startDir)
-    cursor = parent
-  }
+    if (inFormat) {
+      if (line.trim() && !/^[ \t]+/.test(line)) {
+        inFormat = false
+      } else {
+        const m = line.match(/^([ \t]+)html(\s*:.*)$/)
+        if (m) return `${m[1]}${targetFormat}${m[2]}`
+      }
+    }
+    return line
+  })
+  return `${open}${out.join('\n')}${close}${qmdText.slice(fmMatch[0].length)}`
 }
 
 function assertCleanStudentHtml(html, { requireEmbeddedQmd = true } = {}) {
@@ -94,7 +112,7 @@ export async function renderStudentHomework({
   const absInput = resolve(inputPath)
   const absOutputDir = resolve(outputDir)
   const inputDir = dirname(absInput)
-  const absProjectRoot = projectRoot ? resolve(projectRoot) : findProjectRoot(inputDir)
+  const absProjectRoot = projectRoot ? resolve(projectRoot) : findQuartoProjectRoot(inputDir)
   const realProjectRoot = await realpath(absProjectRoot)
   const realMasterPath = await realpath(absInput)
   const qmdFilename = basename(absInput)
@@ -102,7 +120,15 @@ export async function renderStudentHomework({
   const htmlFilename = `${stem}.html`
 
   const masterSource = await readFile(absInput, 'utf8')
-  const stripped = stripHomeworkSolutions(masterSource)
+  const siblingMetadata = readSiblingMetadata(absInput)
+  const stripped = stripHomeworkSolutions(masterSource, { siblingMetadata })
+  const parentResolved = resolveContainedParentAssets({
+    qmdText: stripped.studentQmd,
+    sourceDir: inputDir,
+    projectRoot: absProjectRoot,
+    masterPath: absInput,
+  })
+  const portableStudentQmd = parentResolved.qmdText
 
   const stagingDir = await mkdtemp(join(tmpdir(), 'hw-notebook-render-'))
   let succeeded = false
@@ -124,22 +150,42 @@ export async function renderStudentHomework({
     }
 
     // 2. Stage ONLY the solution-free student QMD and its transitive student assets.
+    // The render copy maps `format.html` -> `format.hw-notebook-html` so
+    // `quarto render --to hw-notebook-html` applies portable HTML options
+    // (`theme`, `include-in-header`, `html-math-method`, etc.) to the web
+    // handout, while the embedded/emitted student QMD stays pure `format: html`.
     const stagedQmdPath = join(stagingDir, qmdFilename)
-    await writeFile(stagedQmdPath, stripped.studentQmd, 'utf8')
+    const stagedRenderQmd = mapHtmlFormatToTarget(portableStudentQmd, 'hw-notebook-html')
+    await writeFile(stagedQmdPath, stagedRenderQmd, 'utf8')
+    const embeddedSourceFilename = '.hw-notebook-student-source.qmd'
+    await writeFile(join(stagingDir, embeddedSourceFilename), portableStudentQmd, 'utf8')
 
     const copiedAssetsSet = new Set()
-    const pendingDocs = [{ sourceDir: inputDir, stagedRelDir: '', text: stripped.studentQmd }]
+    for (const parentAsset of parentResolved.stagedAssets) {
+      const destAsset = resolve(stagingDir, parentAsset.archiveRelPath)
+      if (!isContainedPath(stagingDir, destAsset)) {
+        throw new Error(`Staged asset path escapes staging directory: ${parentAsset.archiveRelPath}`)
+      }
+      await mkdir(dirname(destAsset), { recursive: true })
+      await copyFile(parentAsset.realSrc, destAsset)
+      copiedAssetsSet.add(parentAsset.archiveRelPath)
+    }
+
+    const pendingDocs = [{ sourceDir: inputDir, stagedRelDir: '', text: portableStudentQmd }]
     let needsMinimalQuartoProject = false
 
     while (pendingDocs.length > 0) {
       const current = pendingDocs.shift()
-      for (const ref of collectStudentAssetRefs(current.text)) {
+      for (const ref of collectStudentAssetRefs(current.text, { allowParentRelative: true })) {
         const isRootRelative = ref.startsWith('/')
         if (isRootRelative) needsMinimalQuartoProject = true
         const relOut = isRootRelative
           ? ref.replace(/^\/+/, '')
           : (current.stagedRelDir ? join(current.stagedRelDir, ref) : ref).replaceAll('\\', '/')
 
+        if (relOut.split('/').includes('..')) {
+          throw new Error(`Student dependency escapes project root: ${ref}`)
+        }
         if (SOLUTION_PATH_RE.test(relOut)) {
           throw new Error(`Refusing to stage solution-named dependency in student bundle: ${ref}`)
         }
@@ -212,7 +258,7 @@ export async function renderStudentHomework({
       '-M',
       'withhold-solutions:true',
       '-M',
-      `hw-notebook-student-qmd:${qmdFilename}`,
+      `hw-notebook-student-qmd:${embeddedSourceFilename}`,
       '-M',
       `hw-notebook-assets-manifest:${assetsManifestFilename}`,
     ]
@@ -238,7 +284,7 @@ export async function renderStudentHomework({
     const outHtmlPath = join(absOutputDir, htmlFilename)
     const outQmdPath = join(absOutputDir, qmdFilename)
     await writeFile(outHtmlPath, renderedHtml, 'utf8')
-    await writeFile(outQmdPath, stripped.studentQmd, 'utf8')
+    await writeFile(outQmdPath, portableStudentQmd, 'utf8')
 
     const supportDirName = `${stem}_files`
     const stagedSupportDir = join(stagingDir, supportDirName)
@@ -257,7 +303,7 @@ export async function renderStudentHomework({
       htmlPath: outHtmlPath,
       qmdPath: outQmdPath,
       supportDir: existsSync(outSupportDir) ? outSupportDir : null,
-      studentQmd: stripped.studentQmd,
+      studentQmd: portableStudentQmd,
       answerCount: stripped.answerCount,
       answerIds: stripped.answerIds,
       warnings: stripped.warnings,
