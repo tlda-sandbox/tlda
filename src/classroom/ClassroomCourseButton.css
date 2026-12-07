@@ -51,8 +51,7 @@ html[data-theme="dark"] .classroom-course-btn { color: var(--pill-icon-color, rg
 html[data-theme="dark"] .classroom-course-popup { color: #e6e6e6; box-shadow: 0 2px 8px rgb(0 0 0 / 40%); }
 
 .classroom-course-popup strong { font-size: 13px; }
-.classroom-course-popup label,
-.classroom-course-popup .classroom-credential { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 0; }
+.classroom-course-popup label { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 0; }
 .classroom-course-popup button,
 .classroom-course-popup select,
 .classroom-course-popup input {

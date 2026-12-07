@@ -9,8 +9,7 @@ import { INLINE_ASSETS } from '../inlineAssets'
 import { appendToken } from '../authToken'
 import { classroomApi, classroomDraftHref, type Assignment, type ClassroomIdentity, type ClassRoomAccess, type CourseStatus, type Submission } from './api'
 import { classroomCourseId, readClassroomToken, rememberClassroomToken } from './classroomToken'
-import { activateClassroomCredential, ClassroomAccountMenu } from './ClassroomAccountMenu'
-import { passkeysSupported, signInWithClassroomPasskey } from './classroomPasskeys'
+import { activateClassroomCredential, ClassroomAccountChip } from './ClassroomAccountMenu'
 import { CLASSROOM_SESSION_READY } from './privateTransport'
 import { ClassroomReaderConnection } from './ClassroomReaderConnection'
 import { CLASSROOM_BINDING_UTILS, CLASSROOM_SHAPE_UTILS, CLASSROOM_TOOLS } from './classroomShapeUtils'
@@ -20,7 +19,6 @@ import { StickyBar } from '../sticky/StickyBar'
 import { setMarkingLayerEditor } from './markingSelection'
 import { ClassroomMarking } from './ClassroomMarking'
 import { fetchManifest, FILES_BASE } from '../pageSource'
-import { ClassroomDeviceTransferSettings } from './ClassroomDeviceTransfer'
 import { saveSticky } from '../sticky/stickySession'
 import { useClassroomAnchors } from './useClassroomAnchors'
 import { ClassroomRegistration } from './ClassroomRegistration'
@@ -108,9 +106,7 @@ export function ClassroomApp() {
   const [submission, setSubmission] = useState<Submission | null>(null)
   const [page, setPage] = useState<ClassroomPage | null>(null)
   const [routeReady, setRouteReady] = useState(false)
-  const [heldCredential, setHeldCredential] = useState('')
   const [credentialsReady, setCredentialsReady] = useState(() => !params().has('classroomToken'))
-  const [credentialError, setCredentialError] = useState('')
   const [busy, setBusy] = useState(false)
   const courseId = classroomCourseId()
   const assignment = status?.assignments.find(row => row.id === assignmentId)
@@ -123,7 +119,7 @@ export function ClassroomApp() {
       url.searchParams.delete('classroomToken')
       history.replaceState(null, '', url)
       void activateClassroomCredential(courseId, credential)
-        .catch(failure => setCredentialError(failure.message))
+        .catch(failure => setError(failure.message))
         .finally(() => setCredentialsReady(true))
     }
     return () => window.removeEventListener(CLASSROOM_SESSION_READY, reload)
@@ -244,8 +240,6 @@ export function ClassroomApp() {
     <ClassroomCourseButton label={status?.course.title || 'Classroom'}>
       <strong>{status?.course.title || 'Classroom'}</strong>
       {page && <button type="button" onClick={() => void saveSticky().then(saved => { if (saved) { setPage(null); setAssignmentId(''); setSubmission(null); reload() } })}>Course</button>}
-      {identity && <span>{identity.role === 'student' ? identity.displayName || 'Your work' : 'Instructor'}</span>}
-      {(page || !identity) && <ClassroomAccountMenu identity={identity} compact />}
       {identity?.role === 'instructor' && status && homeworkInView && <label>Student <select aria-label="Student" value={studentId} onChange={event => {
         const id = event.target.value; void saveSticky().then(saved => { if (saved) setStudentId(id) })
       }}><option value="">Choose student</option>{status.rows.map(row => <option key={row.id} value={row.id}>{row.displayName}</option>)}</select></label>}
@@ -262,29 +256,9 @@ export function ClassroomApp() {
       {page && ACTIVE_CONFIG.publicationUrl && !page.file.startsWith('received/') && !page.documentKey.startsWith('submission-')
         && <a href={new URL(page.file.replace(/^(?:app|_book)\//, ''), ACTIVE_CONFIG.publicationUrl).href}
           onClick={event => { event.currentTarget.hash = location.hash }}>Static</a>}
-      {!identity && <a href={registrationHref()}>Register for this class</a>}
-      {!identity && passkeysSupported() && <button type="button" className="classroom-passkey-btn" disabled={busy} onClick={() => {
-        setBusy(true); setCredentialError('')
-        void signInWithClassroomPasskey(courseId)
-          .then(() => reload())
-          .catch(failure => setCredentialError((failure as Error).message))
-          .finally(() => setBusy(false))
-      }}>Sign in with passkey</button>}
-      {!identity && <form className="classroom-credential" onSubmit={event => {
-        event.preventDefault()
-        setBusy(true); setCredentialError('')
-        void activateClassroomCredential(courseId, heldCredential.trim())
-          .then(() => { setHeldCredential(''); reload() })
-          .catch(failure => setCredentialError(failure.message))
-          .finally(() => setBusy(false))
-      }}>
-        <label>Continue with your existing Classroom credential <input aria-label="Existing Classroom credential" type="password" value={heldCredential} onChange={event => setHeldCredential(event.target.value)} autoComplete="off" /></label>
-        <button type="submit" disabled={busy || !heldCredential.trim()}>Continue</button>
-      </form>}
     </ClassroomCourseButton>
-    {credentialError && <div role="alert" className="classroom-message">{credentialError}</div>}
+    <ClassroomAccountChip identity={identity} registerHref={registrationHref()} onSignedIn={reload} />
     {error && <div role="alert" className="classroom-message">{error}<button type="button" onClick={routeReady ? reload : () => window.location.reload()}>Retry connection</button></div>}
-    {identity && !page && <details className="classroom-device-settings"><summary>Classroom access</summary><ClassroomDeviceTransferSettings /></details>}
     {!page && status && <section className="classroom-gradebook"><table><thead><tr><th>Student</th>{status.assignments.map(row => <th key={row.id}>{row.title}</th>)}</tr></thead>
       <tbody>{status.rows.map(row => <tr key={row.id}><th>{row.displayName}</th>{status.assignments.map(assignment => {
         const cell = row.assignments.find(cell => cell.assignmentId === assignment.id)
