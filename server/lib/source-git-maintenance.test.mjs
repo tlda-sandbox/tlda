@@ -351,6 +351,13 @@ test('bin/reclaim-source-git.mjs dry-run reports exact savings without mutating,
   )
   gitBare(compGit, 'fsck', '--full', '--strict')
   gitBare(activeGit, 'fsck', '--full', '--strict')
+
+  // Idempotency check: a second --apply run must skip clean single-pack archived repos
+  const { stdout: secondStdout } = await execFileAsync(process.execPath, [RECLAIM_CLI, '--projects', projectsDir, '--apply', '--json'])
+  const second = JSON.parse(secondStdout)
+  assert.equal(second.projectsTouched, 0, 'second --apply run must be a no-op on already-clean repos')
+  assert.equal(second.totalRefsToDelete, 0)
+  assert.equal(second.entries.some(e => e.project === 'book-item-done' && e.repacked), false, 'clean single-pack archived repo must not be repacked again')
 })
 
 test('PATCH /api/projects/:name/archive prunes history-seeds immediately and repacks in background without breaking refs/tlda/source', async t => {

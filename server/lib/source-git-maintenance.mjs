@@ -255,7 +255,7 @@ export async function inspectSourceGitPrunePlan({
   const shouldRepack = deleteRefs.length > 0
     || hasDuplicateBigPacks
     || hasManyPacks
-    || (forceRepack && (packs.packCount > 1 || packs.packBytes > 0))
+    || (forceRepack && (packs.packCount > 1 || (packs.packBytes > 0 && keptRefs.length === 0)))
 
   let estimatedReclaimableBytes = 0
   let estimatedDuplicatePackBytes = 0
