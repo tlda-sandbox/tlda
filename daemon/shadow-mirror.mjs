@@ -4,9 +4,13 @@ import os from 'os'
 import path from 'path'
 import { promisify } from 'util'
 import { walkTexDependencyClosure } from './disk-source-members.mjs'
-import { markdownReferencedSeedPaths, scanMarkdownDependencyClosure } from '../shared/markdown-deps.mjs'
-import { isQuartoRenderOutput, isSourceFilePath } from '../shared/source-manifest.mjs'
+import { scanMarkdownDependencyClosure } from '../shared/markdown-deps.mjs'
+import { isQuartoRenderOutput } from '../shared/source-manifest.mjs'
 import { isMissingCommandError, missingToolchainError } from '../shared/toolchain-errors.mjs'
+import { DocClosureBuilder, scanQuartoConfigInputs } from '../shared/qmd-doc-closure.mjs'
+import { readClosureConfig } from '../shared/closure-config.mjs'
+import { deriveCourseBookSpec } from '../shared/course-book-spec.mjs'
+import { qmdChunkSourcedFiles, qmdDeckRenderRoots } from '../shared/qmd-deck-roots.mjs'
 
 const execFileP = promisify(execFile)
 
@@ -238,16 +242,12 @@ export async function seedAndConfirmHistory({
 }
 
 /**
- * The pushes a first link makes, in order. The filtered head first — adoption
- * promotes it into shadow history — then the unfiltered prime when the seed
- * carries one, so the first proposal negotiates against it. A seed without a
- * prime (existing shadow history, or a caller that settled its own revision)
- * pushes once, exactly as before.
+ * The pushes a first link makes, in order. With closure-only build trees, a
+ * fresh seed only pushes the filtered history head; `history.prime` is no
+ * longer produced by `prepareProjectHistorySeed`.
  */
 export function historySeedPushSpecs(history) {
-  const specs = [{ repositoryDir: history.repositoryDir, revision: history.head }]
-  if (history.prime) specs.push({ repositoryDir: history.prime.repositoryDir, revision: history.prime.revision })
-  return specs
+  return [{ repositoryDir: history.repositoryDir, revision: history.head }]
 }
 
 /**
@@ -345,36 +345,68 @@ export async function prepareProjectHistorySeed({ project, sourceDir, seedBranch
     await extractSeedTree({ sourceDir, seed, treeDir })
 
     const members = new Set()
-    const qmdRoots = roots.filter(file => /\.qmd$/i.test(file))
-    // A PDF a chapter includes is a member by reference (the tex rule), not
-    // junk: without these the everything-rule below drops every PDF figure.
-    const qmdReferenced = qmdRoots.length ? markdownReferencedSeedPaths(qmdRoots, treeDir, seedPaths) : []
-    const qmdFiles = qmdRoots.length
-      ? seedPaths.filter(file =>
-          isSourceFilePath(file, { format: 'qmd', mainFile: qmdRoots[0], referencedRoots: qmdReferenced })
-          && !qmdRoots.some(root => isQuartoRenderOutput(file, root)))
-        : []
+    const seedPathSet = new Set(seedPaths)
+    const closureConfig = readClosureConfig(treeDir)
+    const excludedByConfig = file => closureConfig.excludes.some(prefix => file === prefix || file.startsWith(`${prefix}/`))
+    const qmdClosureDeps = { deriveCourseBookSpec, qmdDeckRenderRoots, qmdChunkSourcedFiles }
+    const addSeedMember = raw => {
+      const rel = String(raw || '').replace(/^\.\//, '').replace(/\\/g, '/')
+      if (!rel || excludedByConfig(rel)) return
+      if (seedPathSet.has(rel)) {
+        members.add(rel)
+        return
+      }
+      // If reached through a committed symlink, keep the symlink prefix too.
+      const parts = rel.split('/')
+      for (let index = parts.length - 1; index >= 1; index--) {
+        const prefix = parts.slice(0, index).join('/')
+        if (seedPathSet.has(prefix) && !excludedByConfig(prefix)) {
+          members.add(prefix)
+          break
+        }
+      }
+    }
     for (const root of roots) {
       // A QMD ROOT ABSENT FROM THE TREE MUST THROW, like every other format here.
-      // This arm returned `missing: []` unconditionally, so a root that is not in the
-      // settled tree sailed through and the seed filtered on a path that matches
-      // nothing. Measured 2026-10-04: a 715-character run-on root (20 paths joined by
-      // a shell that did not split them) reached `git-filter-repo --path` and produced
-      // an EMPTY history, which then failed much later as `configured document root is
-      // absent: index.qmd` — a true message about the wrong file, pointing at the one
-      // root that was fine.
-      //
-      // The existence check matches the fallback arm below rather than inventing one.
-      const closure = /\.qmd$/i.test(root)
-        ? {
-            files: qmdFiles,
-            missing: fs.existsSync(path.join(treeDir, root)) ? [] : [{ path: root }],
+      if (/\.qmd$/i.test(root)) {
+        if (!fs.existsSync(path.join(treeDir, root))) {
+          throw new Error(`${project}: ${root} has missing dependencies at ${seed.slice(0, 7)}: ${root}`)
+        }
+        const docClosure = await new DocClosureBuilder(treeDir, root, qmdClosureDeps, {
+          requireComplete: false,
+          allowUnlisted: true,
+        }).build()
+        for (const [refPath, realAbs] of Object.entries(docClosure.sources || {})) {
+          if (!isQuartoRenderOutput(refPath, root)) addSeedMember(refPath)
+          const realRel = path.relative(treeDir, realAbs).replace(/\\/g, '/')
+          if (realRel && !realRel.startsWith('..') && !path.isAbsolute(realRel) && !isQuartoRenderOutput(realRel, root)) {
+            addSeedMember(realRel)
           }
-        : /\.tex$/i.test(root)
-          ? await walkTexDependencyClosure(root, treeDir)
-          : /\.(?:md|markdown)$/i.test(root)
-            ? scanMarkdownDependencyClosure(root, treeDir)
-            : { files: [root], missing: fs.existsSync(path.join(treeDir, root)) ? [] : [{ path: root }] }
+        }
+        try {
+          const configScan = scanQuartoConfigInputs(treeDir, root, qmdClosureDeps)
+          for (const file of configScan.files || []) {
+            if (!isQuartoRenderOutput(file, root)) addSeedMember(file)
+          }
+        } catch (error) {
+          log.warn?.(`${project}: config input scan for ${root} failed while preparing history seed: ${error?.message || error}`)
+        }
+        for (const declared of closureConfig.includes) {
+          if (seedPathSet.has(declared)) {
+            addSeedMember(declared)
+          } else {
+            for (const candidate of seedPaths) {
+              if (candidate.startsWith(`${declared}/`)) addSeedMember(candidate)
+            }
+          }
+        }
+        continue
+      }
+      const closure = /\.tex$/i.test(root)
+        ? await walkTexDependencyClosure(root, treeDir)
+        : /\.(?:md|markdown)$/i.test(root)
+          ? scanMarkdownDependencyClosure(root, treeDir)
+          : { files: [root], missing: fs.existsSync(path.join(treeDir, root)) ? [] : [{ path: root }] }
       if (closure.missing.length) {
         throw new Error(`${project}: ${root} has missing dependencies at ${seed.slice(0, 7)}: ${closure.missing.map(item => item.path).join(', ')}`)
       }
@@ -405,16 +437,8 @@ export async function prepareProjectHistorySeed({ project, sourceDir, seedBranch
     await execFileP('git', ['update-ref', SHADOW_HEAD_REF, head], { cwd: filteredDir, timeout: 5000 })
     await makeRepositoryStandalone(filteredDir, head)
     log.info(`prepared ${project}@${head.slice(0, 7)} project history from ${seed.slice(0, 7)} (${members.size} member(s))`)
-    // The negotiation prime: the unfiltered tip this filtered history was cut
-    // from, pushed from the source checkout under its own seed ref. The
-    // filtered head rewrites its SHAs, so without this the server holds no
-    // base the first proposal descends from and that push must carry full
-    // ancestry inside its 10s budget — measured 336MB at 2381 commits. With
-    // it the proposal negotiates the settled delta instead. Adoption still
-    // takes the filtered head; the prime only deposits objects.
     return {
       ok: true, empty: false, project, sourceDir, head, seed, roots, members: [...members].sort(), repositoryDir: filteredDir,
-      prime: { repositoryDir: sourceDir, revision: seed },
       cleanup: () => fs.promises.rm(workDir, { recursive: true, force: true }),
     }
   } catch (error) {

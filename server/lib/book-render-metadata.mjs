@@ -84,12 +84,16 @@ export async function readLinkedBookRenderMetadata(name, sourceRevision, paths, 
   const result = []
   for (const path of new Set(paths)) {
     let member = resolveBookMember(path, { records, boundProjects })
-    if (member.record?.archived && member.record.completedBook) {
+    const resolvePrimary = async () => {
       primary ??= (await deriveBookCollections({ primary: primaryOverride })).collections.find(collection => collection.primary) || { members: [] }
-      const callerInPrimary = name === primary.owner
-        || primary.members.some(entry => entry.name === name && entry.state === 'linked')
-      if (callerInPrimary && primary.members.some(entry => entry.item === path && entry.name === member.name && entry.completed)) {
-        member = resolveBookMember(path, { records, boundProjects, owner: primary.owner, primary: primary.owner })
+      return primary
+    }
+    if (member.record?.archived && member.record.completedBook) {
+      const book = await resolvePrimary()
+      const callerInPrimary = name === book.owner
+        || book.members.some(entry => entry.name === name && entry.state === 'linked')
+      if (callerInPrimary && book.members.some(entry => entry.item === path && entry.name === member.name && entry.completed)) {
+        member = resolveBookMember(path, { records, boundProjects, owner: book.owner, primary: book.owner })
       }
     }
     // A closed editing checkout retains its page and accepted source. The
@@ -97,6 +101,33 @@ export async function readLinkedBookRenderMetadata(name, sourceRevision, paths, 
     // a machine-local checkout binding supplies neither.
     if (member.state !== 'linked'
       || (!boundProjects?.has(member.name) && !hasRetainedBookPage(member.name, path))) {
+      // Fallback for an unlinked book member (`no-project`): if the caller
+      // belongs to the primary book (and is not the owner itself), read the
+      // stand-in metadata from `primary.owner`'s accepted revision/build tree.
+      const archivedMatch = [...records.values()].some(record => record.archived && !record.completedBook
+        && (record.documentRoots || []).some(root => (typeof root === 'string' ? root : root?.path) === path))
+      if (member.state === 'no-project' && !member.record?.archived && !archivedMatch) {
+        const book = await resolvePrimary()
+        const callerInPrimary = Boolean(book.owner) && book.owner !== name
+          && book.members.some(entry => entry.name === name && entry.state === 'linked')
+        if (callerInPrimary) {
+          const ownerStore = await sourceLifecycleStore(book.owner)
+          const ownerAccepted = projectRevisionStatus(ownerStore.listRevisionLifecycles(book.owner)).sourceRevision
+          const ownerMeta = ownerAccepted && (await (await ownerStore.gitRepository()).readCommitMeta(ownerAccepted))
+          const ownerBuildTree = parseBuildTreeTrailer(ownerMeta?.message)
+          const ownerSource = (ownerAccepted && (await ownerStore.readRevisionFiles(ownerAccepted, [path])).get(path))
+            || (ownerBuildTree && (await ownerStore.readRevisionFiles(ownerBuildTree, [path])).get(path))
+          if (ownerSource) {
+            result.push({
+              path,
+              project: book.owner,
+              sourceRevision: ownerAccepted,
+              ...bookRenderMetadata(ownerSource.toString('utf8'), `${book.owner} at ${ownerAccepted}`),
+            })
+            continue
+          }
+        }
+      }
       throw new Error(`[quarto] ${name}: ${path} has no readable, root-matching linked project (${member.state})`)
     }
     const memberStore = await sourceLifecycleStore(member.name)

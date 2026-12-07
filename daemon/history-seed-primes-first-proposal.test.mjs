@@ -56,15 +56,16 @@ function buildFixture(root) {
 
 const quiet = { info() {}, warn() {}, error() {} }
 
-test('a filtered history seed carries its unfiltered tip as the negotiation prime', { timeout: 120000 }, async () => {
+test('a filtered history seed filters qmd to its closure and carries no unfiltered prime', { timeout: 120000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), 'tlda-seed-prime-shape-'))
   try {
     const sourceDir = buildFixture(root)
     const history = await prepareProjectHistorySeed({ project: 'probe-prime', sourceDir, documentRoots: ['page.qmd'], log: quiet })
     try {
       assert.equal(history.empty, false)
-      assert.notEqual(history.head, history.seed, 'the filter dropped the stale render, so the filtered head rewrites its SHAs')
-      assert.deepEqual(history.prime, { repositoryDir: sourceDir, revision: history.seed })
+      assert.notEqual(history.head, history.seed, 'the filter dropped unrelated files and stale render output')
+      assert.equal(history.prime, undefined, 'closure-only build trees do not push an unfiltered repo prime')
+      assert.deepEqual(history.members, ['page.qmd'])
     } finally {
       await history.cleanup?.()
     }
@@ -73,78 +74,52 @@ test('a filtered history seed carries its unfiltered tip as the negotiation prim
   }
 })
 
-test('historySeedPushSpecs orders the filtered head before its prime, and leaves existing shapes at one push', () => {
+test('historySeedPushSpecs always returns only the single filtered head push', () => {
   assert.equal(typeof shadowMirror.historySeedPushSpecs, 'function')
   const { historySeedPushSpecs } = shadowMirror
   assert.deepEqual(
     historySeedPushSpecs({ head: 'h', seed: 's', sourceDir: '/src', repositoryDir: '/flt', prime: { repositoryDir: '/src', revision: 's' } }),
-    [{ repositoryDir: '/flt', revision: 'h' }, { repositoryDir: '/src', revision: 's' }],
+    [{ repositoryDir: '/flt', revision: 'h' }],
   )
-  // A project adopted from existing shadow history carries no prime: one push,
-  // exactly as before.
   assert.deepEqual(
     historySeedPushSpecs({ head: 'h', sourceDir: '/src', repositoryDir: '/src' }),
     [{ repositoryDir: '/src', revision: 'h' }],
   )
 })
 
-test('the primed server holds the unfiltered tip, so the first proposal negotiates two objects instead of full ancestry', { timeout: 120000 }, async () => {
+test('seeding pushes only the filtered history without uploading the unfiltered source repository', { timeout: 120000 }, async () => {
   assert.equal(typeof shadowMirror.historySeedPushSpecs, 'function')
   const { historySeedPushSpecs } = shadowMirror
   const root = mkdtempSync(join(tmpdir(), 'tlda-seed-prime-push-'))
-  let managerA = null
-  let managerB = null
+  let manager = null
   let history = null
   try {
     const sourceDir = buildFixture(root)
-    const bareA = join(root, 'a.git')
-    const bareB = join(root, 'b.git')
-    execFileSync('git', ['init', '--bare', '-q', bareA])
-    execFileSync('git', ['init', '--bare', '-q', bareB])
+    const bare = join(root, 'server.git')
+    execFileSync('git', ['init', '--bare', '-q', bare])
     history = await prepareProjectHistorySeed({ project: 'probe-prime', sourceDir, documentRoots: ['page.qmd'], log: quiet })
     assert.equal(history.empty, false)
 
     const specs = historySeedPushSpecs(history)
-    assert.equal(specs.length, 2)
+    assert.equal(specs.length, 1)
     assert.deepEqual(specs[0], { repositoryDir: history.repositoryDir, revision: history.head })
-    assert.deepEqual(specs[1], { repositoryDir: sourceDir, revision: history.seed })
 
-    managerA = createGitSyncManager({
-      bindingsFile: join(root, 'bindings-a.json'), daemonId: 'mini:testing',
-      server: 'http://127.0.0.1:9/', remoteUrlFor: () => bareA, watch: () => sourceWatcher(), log: quiet,
+    manager = createGitSyncManager({
+      bindingsFile: join(root, 'bindings.json'), daemonId: 'mini:testing',
+      server: 'http://127.0.0.1:9/', remoteUrlFor: () => bare, watch: () => sourceWatcher(), log: quiet,
     })
-    managerB = createGitSyncManager({
-      bindingsFile: join(root, 'bindings-b.json'), daemonId: 'mini:testing',
-      server: 'http://127.0.0.1:9/', remoteUrlFor: () => bareB, watch: () => sourceWatcher(), log: quiet,
-    })
-    // The old behavior: the filtered head alone.
-    await managerA.pushHistorySeed('probe-prime', history.repositoryDir, history.head)
-    // The seed as linked: every spec the helper orders.
     for (const spec of specs) {
-      const pushed = await managerB.pushHistorySeed('probe-prime', spec.repositoryDir, spec.revision)
+      const pushed = await manager.pushHistorySeed('probe-prime', spec.repositoryDir, spec.revision)
       assert.equal(pushed.ref, historySeedRef({ daemonId: 'mini:testing', revision: spec.revision }))
     }
 
-    assert.equal(git(bareA, 'rev-parse', historySeedRef({ daemonId: 'mini:testing', revision: history.head })), history.head)
-    assert.equal(git(bareB, 'rev-parse', historySeedRef({ daemonId: 'mini:testing', revision: history.head })), history.head)
-    assert.equal(git(bareB, 'rev-parse', historySeedRef({ daemonId: 'mini:testing', revision: history.seed })), history.seed)
+    assert.equal(git(bare, 'rev-parse', historySeedRef({ daemonId: 'mini:testing', revision: history.head })), history.head)
     assert.throws(
-      () => git(bareA, 'cat-file', '-e', history.seed),
-      'the filtered head rewrote its SHAs, so it is useless as a negotiation base for the unfiltered proposal',
+      () => git(bare, 'cat-file', '-e', history.seed),
+      'the unfiltered source repository tip is never pushed to the server',
     )
-
-    // The settle the link runs next: a branch commit on the worktree HEAD, and
-    // a revision parented on it the way filteredProjectCommit parents every
-    // revision on its branch commit.
-    git(sourceDir, 'commit', '-q', '--allow-empty', '-m', 'tlda settled edit cluster')
-    const settled = git(sourceDir, 'rev-parse', 'HEAD')
-    const revision = git(sourceDir, 'commit-tree', 'HEAD^{tree}', '-p', settled, '-m', 'tlda project revision')
-    git(sourceDir, 'merge-base', '--is-ancestor', history.seed, revision)
-    assert.equal(git(sourceDir, 'rev-list', '--count', revision, `^${history.seed}`), '2')
-    assert.equal(git(sourceDir, 'rev-list', '--count', revision), '8')
   } finally {
-    await managerA?.closeAll().catch(() => {})
-    await managerB?.closeAll().catch(() => {})
+    await manager?.closeAll().catch(() => {})
     await history?.cleanup?.().catch(() => {})
     rmSync(root, { recursive: true, force: true })
   }

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { lstat, mkdir, realpath, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { parseBuildTreeTrailer } from '../shared/build-tree-trailers.mjs'
+import { isClosureBuildTreeMessage, parseBuildTreeTrailer, parseSourceCommitTrailer } from '../shared/build-tree-trailers.mjs'
 import { checkCheckoutDependencies } from '../shared/checkout-dependency-check.mjs'
 import { isBookLevelPath } from './disk-source-members.mjs'
 
@@ -13,25 +13,53 @@ const git = async (cwd, ...args) => (await run('git', ['-C', cwd, ...args], { ma
 const treeEntries = async (cwd, revision) => new Map((await git(cwd, 'ls-tree', '-r', '-z', revision)).split('\0').filter(Boolean)
   .map(line => { const tab = line.indexOf('\t'); return [line.slice(tab + 1), line.slice(0, tab)] }))
 
+const ADOPTED_REVISION_RE = /^Tlda-Adopted-Revision:\s*([0-9a-f]{40})\s*$/im
+
+function parseAdoptedRevisionTrailer(message) {
+  const match = String(message || '').match(ADOPTED_REVISION_RE)
+  return match ? match[1].toLowerCase() : null
+}
+
 /**
- * The build tree an accepted revision names (its Tlda-Build-Tree trailer) is
- * the commit its inputs were assembled from: the branch commit on an ordinary
- * settle, an overlay for a browser submission. The accepted inputs are this
- * head's only when that build tree is the head or carries the head's exact
- * tree; a later browser edit or deletion names another build tree, and the
- * head's next projected submission would undo it. Parent positions are not
- * this contract: the revision's parent reducer drops the branch commit when
- * another parent already contains it.
+ * Check whether an accepted revision was formed from (or cleanly adopted onto)
+ * `revision` (the checkout's HEAD):
+ *   1. Closure-only revision from a checkout: carries `Tlda-Source-Commit`
+ *      naming the checkout commit (exact match or identical tree).
+ *   2. Closure-only revision from a room/peer adopted onto the checkout:
+ *      `revision` carries `Tlda-Adopted-Revision: <acceptedRevision>` and
+ *      matches every non-book-level entry of the closure build tree.
+ *   3. Legacy revision (no `Tlda-Source-Commit`): `Tlda-Build-Tree` names the
+ *      checkout commit (exact match or identical tree).
  */
 export async function formedFromHead(cwd, acceptedRevision, revision) {
-  const named = parseBuildTreeTrailer(await git(cwd, 'log', '-1', '--format=%B', acceptedRevision))
-  if (!named) return { ok: false, named: null }
-  if (named === revision) return { ok: true, named }
+  const acceptedMsg = await git(cwd, 'log', '-1', '--format=%B', acceptedRevision).catch(() => null)
+  if (acceptedMsg === null) return { ok: false, named: null, mode: 'missing-accepted' }
+  const sourceCommit = parseSourceCommitTrailer(acceptedMsg)
+  if (sourceCommit) {
+    if (sourceCommit === revision) return { ok: true, named: sourceCommit, mode: 'source-commit' }
+    const [namedTree, headTree] = await Promise.all([
+      git(cwd, 'rev-parse', '--verify', '-q', `${sourceCommit}^{tree}`).catch(() => null),
+      git(cwd, 'rev-parse', `${revision}^{tree}`),
+    ])
+    if (namedTree && namedTree === headTree) return { ok: true, named: sourceCommit, mode: 'source-commit' }
+  }
+  const buildTree = parseBuildTreeTrailer(acceptedMsg)
+  const headMsg = await git(cwd, 'log', '-1', '--format=%B', revision).catch(() => '')
+  if (parseAdoptedRevisionTrailer(headMsg) === acceptedRevision && buildTree) {
+    const buildMsg = await git(cwd, 'log', '-1', '--format=%B', buildTree).catch(() => '')
+    if (isClosureBuildTreeMessage(buildMsg)) {
+      const uncarried = await uncarriedAcceptedEntries(cwd, buildTree, revision)
+      return { ok: uncarried.length === 0, named: buildTree, mode: 'adopted-closure' }
+    }
+  }
+  if (sourceCommit) return { ok: false, named: sourceCommit, mode: 'source-commit' }
+  if (!buildTree) return { ok: false, named: null, mode: 'legacy-build-tree' }
+  if (buildTree === revision) return { ok: true, named: buildTree, mode: 'legacy-build-tree' }
   const [namedTree, headTree] = await Promise.all([
-    git(cwd, 'rev-parse', '--verify', '-q', `${named}^{tree}`).catch(() => null),
+    git(cwd, 'rev-parse', '--verify', '-q', `${buildTree}^{tree}`).catch(() => null),
     git(cwd, 'rev-parse', `${revision}^{tree}`),
   ])
-  return { ok: namedTree === headTree, named }
+  return { ok: namedTree === headTree, named: buildTree, mode: 'legacy-build-tree' }
 }
 
 /**
@@ -58,10 +86,18 @@ export async function auditServerSourceHead({ project, sourceDir, serverHead, li
   if (!(await mirror.containsCommits({ sourceDir, hashes: [serverHead] })).ok) {
     throw new Error(`${project} was not linked: the server's accepted source head ${serverHead} is not in ${sourceDir}`)
   }
-  if (!(await mirror.containsCommitsInHistory({ sourceDir, ref: serverHead, hashes: [linkHead] })).ok) {
-    throw new Error(`${project} was not linked: the server's accepted source head ${serverHead} is present in ${sourceDir} but is not an ancestor of HEAD (${linkHead}), and HEAD is not in its history either`)
-  }
   const formed = await formedFromHead(sourceDir, serverHead, linkHead)
+  if (formed.mode === 'legacy-build-tree') {
+    if (!(await mirror.containsCommitsInHistory({ sourceDir, ref: serverHead, hashes: [linkHead] })).ok) {
+      throw new Error(`${project} was not linked: the server's accepted source head ${serverHead} is present in ${sourceDir} but is not an ancestor of HEAD (${linkHead}), and HEAD is not in its history either`)
+    }
+  } else if (formed.mode === 'source-commit' && formed.named && formed.named !== linkHead) {
+    const inSourceHistory = await mirror.containsCommitsInHistory({ sourceDir, ref: formed.named, hashes: [linkHead] })
+      .then(result => Boolean(result?.ok), () => false)
+    if (!inSourceHistory && !formed.ok) {
+      throw new Error(`${project} was not linked: the server's accepted source head ${serverHead} names source commit ${formed.named} and this checkout's HEAD is ${linkHead}; their build inputs are not established to be the same`)
+    }
+  }
   if (!formed.ok) {
     throw new Error(`${project} was not linked: the server's accepted source head ${serverHead} names build tree ${formed.named || 'none'} and this checkout's HEAD is ${linkHead}; their build inputs are not established to be the same`)
   }
@@ -175,11 +211,19 @@ export async function inspectCompletedBookItem({ project, book, acceptedRevision
   if (common !== course.common) throw new Error(`${project}: its checkout and ${book} do not share course Git history`)
   if (branch !== `tlda/${project}`) throw new Error(`${project}: completion requires its existing editing branch tlda/${project}, but ${sourceDir} is on ${branch}`)
   if (status) throw new Error(`${project}: completion refused because ${sourceDir} has unsaved or untracked work: ${status}`)
-  // An accepted revision is a project-revision commit with the branch head it
-  // was formed from as a parent, so it contains the branch, never the reverse.
-  await git(sourceDir, 'merge-base', '--is-ancestor', revision, acceptedRevision)
-    .catch(() => { throw new Error(`${project}: item branch ${branch} at ${revision} has commits not contained in accepted source ${acceptedRevision}`) })
+  // Check that the item branch has no unaccepted commits and matches the
+  // accepted source. Closure-only revisions record `Tlda-Source-Commit` (or
+  // are adopted onto the branch via `Tlda-Adopted-Revision`) instead of
+  // parenting on the full checkout commit; legacy revisions keep the direct
+  // `merge-base --is-ancestor revision acceptedRevision` check.
   const formed = await formedFromHead(sourceDir, acceptedRevision, revision)
+  if (formed.mode === 'legacy-build-tree') {
+    await git(sourceDir, 'merge-base', '--is-ancestor', revision, acceptedRevision)
+      .catch(() => { throw new Error(`${project}: item branch ${branch} at ${revision} has commits not contained in accepted source ${acceptedRevision}`) })
+  } else if (formed.mode === 'source-commit' && formed.named && formed.named !== revision) {
+    await git(sourceDir, 'merge-base', '--is-ancestor', revision, formed.named)
+      .catch(() => { throw new Error(`${project}: item branch ${branch} at ${revision} has commits not contained in accepted source ${acceptedRevision}`) })
+  }
   if (!formed.ok) {
     throw new Error(`${project}: accepted source ${acceptedRevision} names build tree ${formed.named || 'none'} and item branch ${branch} is at ${revision}; their build inputs are not established to be the same`)
   }
