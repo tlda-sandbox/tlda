@@ -4926,7 +4926,7 @@ body.phone-mode .fleet-chat-shape .fleet-chat-input-underlay {
 /* 3-tier Focus visual salience (Everything / Discussion + thinking / Discussion).
    Applies strictly inside HUD chat & fleet status — never to non-HUD toolbars,
    bottom-right buttons, pills, or menus. Discussion messages stay full contrast
-   in every tier; hover/focus lifts receded activity back to full salience. */
+   in every tier, and receded activity stays calm without brightening on hover. */
 body[data-focus="discussion-thinking"] .chat-thinking {
   opacity: calc(var(--ui-tone-rest) * var(--fleet-chrome-alpha, 1));
 }
@@ -4945,31 +4945,18 @@ body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card {
 }
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.tool-run-card, .edit-diff, .code-block-wrap) {
   opacity: 0.62;
-  transition: opacity 0.15s ease;
-}
-body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.tool-run-card, .edit-diff, .code-block-wrap):is(:hover, :focus-within) {
-  opacity: 1;
 }
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.activity-badge, .activity-count, .activity-ctx),
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card.collapsed .activity-header > :not(.activity-latest-prose) {
   opacity: 0.68;
-  transition: opacity 0.15s ease;
-}
-body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card:is(:hover, :focus-within) :is(.activity-badge, .activity-count, .activity-ctx),
-body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card.collapsed:is(:hover, :focus-within) .activity-header > :not(.activity-latest-prose) {
-  opacity: 1;
 }
 
 /* Tier 3 (Discussion): discussion messages hold unmistakable foreground while
    all activity cards (thinking, reasoning, tool runs, and collapsed headers)
-   recede quietly until hovered or focused. */
+   recede quietly. */
 body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card {
   opacity: 0.54;
   border-color: color-mix(in srgb, var(--border) 48%, transparent);
-  transition: opacity 0.15s ease;
-}
-body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card:is(:hover, :focus-within) {
-  opacity: 1;
 }
 
 /* Queued messages — sent to a thinking agent, awaiting their next read.
