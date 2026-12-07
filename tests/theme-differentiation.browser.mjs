@@ -399,18 +399,12 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and 3-tier Focus p
       assert.equal(metrics.pillHover, '#8948c4', 'Warm Light pill hover carries vivid lilac accent')
       assert.equal(metrics.unreadTotalColor, 'rgb(137, 72, 196)', 'Warm Light Inbox unread total carries lilac accent')
       assert.equal(metrics.activeSortColor, 'rgb(137, 72, 196)', 'Warm Light active Inbox sort pill carries lilac accent')
-      if (metrics.activeToolColor) {
-        assert.equal(metrics.activeToolColor, 'rgb(137, 72, 196)', 'Warm Light active toolbar tool carries lilac accent')
-      }
     }
     if (scheme.slug === 'warm-dark') {
       assert.equal(metrics.nickHumanColor, 'rgb(204, 150, 250)', 'Warm Dark human nick carries luminous lilac accent')
       assert.equal(metrics.pillHover, '#cc96fa', 'Warm Dark pill hover carries luminous lilac accent')
       assert.equal(metrics.unreadTotalColor, 'rgb(204, 150, 250)', 'Warm Dark Inbox unread total carries luminous lilac accent')
       assert.equal(metrics.activeSortColor, 'rgb(204, 150, 250)', 'Warm Dark active Inbox sort pill carries luminous lilac accent')
-      if (metrics.activeToolColor) {
-        assert.equal(metrics.activeToolColor, 'rgb(204, 150, 250)', 'Warm Dark active toolbar tool carries luminous lilac accent')
-      }
     }
 
     if (scheme.slug === 'power-light') {
@@ -442,12 +436,10 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and 3-tier Focus p
       return { color: s.color, opacity: Number(s.opacity), backgroundColor: s.backgroundColor }
     }
     const probe = document.createElement('div')
-    probe.style.cssText = 'position:fixed;left:-9999px;border:1px solid var(--border);background:var(--toolbar-bg);color:var(--toolbar-ink);'
+    probe.style.cssText = 'position:fixed;left:-9999px;border:1px solid var(--border);'
     document.body.appendChild(probe)
     const ps = getComputedStyle(probe)
     const borderResolved = ps.borderTopColor
-    const toolbarBgResolved = ps.backgroundColor
-    const toolbarInkResolved = ps.color
     probe.remove()
 
     const bs = getComputedStyle(document.body)
@@ -471,6 +463,7 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and 3-tier Focus p
     }
 
     const toolbarBottom = document.querySelector('.tlui-layout__bottom')
+    const toolbarBottomStyle = toolbarBottom ? getComputedStyle(toolbarBottom) : null
     const toolbarBtn = document.querySelector('.tlui-layout__bottom .tlui-button:not([aria-pressed="true"])')
     const menuEl = document.querySelector('[class*="tlui-"][class*="menu"]')
     const hlBtn = document.querySelector('.phone-hl-btn')
@@ -488,11 +481,11 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and 3-tier Focus p
         dormant: Number(bs.getPropertyValue('--ui-tone-dormant')),
         rest: Number(bs.getPropertyValue('--ui-tone-rest')),
         border: borderResolved,
-        toolbarBg: toolbarBgResolved,
-        toolbarInk: toolbarInkResolved,
       },
       nonHud: {
         toolbarPresent: Boolean(toolbarBottom),
+        toolbarTextToken: toolbarBottomStyle ? toolbarBottomStyle.getPropertyValue('--tl-color-text-1').trim() : null,
+        toolbarPanelToken: toolbarBottomStyle ? toolbarBottomStyle.getPropertyValue('--tl-color-panel').trim() : null,
         toolbarBtnColor: toolbarBtn ? getComputedStyle(toolbarBtn).color : null,
         menuOpacity: menuEl ? Number(getComputedStyle(menuEl).opacity) : null,
         hlBtnOpacity: hlBtn ? Number(getComputedStyle(hlBtn).opacity) : null,
@@ -621,12 +614,22 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and 3-tier Focus p
     assert.equal(tierAll.salience.activityCardOpacity, 1, `${target.label}: Everything activity card at 1`)
     assert.ok(tierAll.salience.reasoningOpacity >= 0.8, `${target.label}: Everything reasoning at full salience`)
     assert.equal(tierAll.salience.toolCardOpacity, 1, `${target.label}: Everything tool card at 1`)
-    // Discussion + thinking: card=1, reasoning STILL >= 0.8 (bright!), tool card recedes (< 0.65)
+    // Discussion + thinking: card=1, reasoning STILL >= 0.8 (bright!), tool card recedes (~0.62)
     assert.equal(tierDiscThink.salience.activityCardOpacity, 1, `${target.label}: Discussion + thinking does not dim activity card wrapper`)
     assert.equal(tierDiscThink.salience.reasoningOpacity, tierAll.salience.reasoningOpacity, `${target.label}: Discussion + thinking keeps reasoning at full salience`)
-    assert.ok(tierDiscThink.salience.toolCardOpacity < 0.65, `${target.label}: Discussion + thinking recedes tool run card (got ${tierDiscThink.salience.toolCardOpacity})`)
-    // Discussion: whole activity card (reasoning + tools) recedes (< 0.55)
-    assert.ok(tierDisc.salience.activityCardOpacity < 0.55, `${target.label}: Discussion recedes entire activity card (got ${tierDisc.salience.activityCardOpacity})`)
+    assert.ok(
+      tierDiscThink.salience.toolCardOpacity > 0.55 && tierDiscThink.salience.toolCardOpacity < 0.7,
+      `${target.label}: Discussion + thinking recedes tool run card calmly (got ${tierDiscThink.salience.toolCardOpacity})`,
+    )
+    // Discussion: whole activity card (reasoning + tools) recedes (~0.54)
+    assert.ok(
+      tierDisc.salience.activityCardOpacity > 0.45 && tierDisc.salience.activityCardOpacity < 0.6,
+      `${target.label}: Discussion recedes entire activity card calmly (got ${tierDisc.salience.activityCardOpacity})`,
+    )
+    assert.ok(
+      tierDisc.salience.activityCardOpacity < tierDiscThink.salience.toolCardOpacity,
+      `${target.label}: Discussion recedes further than Discussion + thinking`,
+    )
 
     // 4. Live 1Hz tickers run in Everything and silence cleanly in both narrower Focus tiers.
     assert.match(tierAll.tickers.scheduleTimeText || '', /^in \d+/, `${target.label}: timer ticks live in Everything`)

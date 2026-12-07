@@ -1,5 +1,9 @@
 @import './themes.css';
 
+/* tldraw's chrome as tlda presents it: the layering tokens and UI tones, the
+   canvas background, and the faded, shrunken tldraw toolbar, menus and watermark.
+   Shared by the writing app (App.css) and the Classroom front end. */
+
 :root {
   --tlda-z-tldraw-chrome: 1000;
   --tlda-z-fleet-shape: 8200;
@@ -11,11 +15,15 @@
   --tlda-z-top-control-popover: 11001;
   --tlda-z-modal: 12000;
   --tlda-z-modal-popover: 12001;
+  /* Transparent figure plate in every theme so the page shows through. */
   --tlda-figure-plate: transparent;
 }
 
 /* Canvas background */
 .tl-background {
+  background-color: var(--tlda-canvas-background) !important;
+}
+.tl-theme__dark .tl-background {
   background-color: var(--tlda-canvas-background) !important;
 }
 
@@ -47,6 +55,15 @@
 .tlui-layout__bottom {
   z-index: var(--tlda-z-tldraw-chrome) !important;
   zoom: 0.6;
+  --tl-color-text-1: rgba(0, 0, 0, 0.15);
+  --tl-color-text: rgba(0, 0, 0, 0.15);
+  --tl-color-text-3: rgba(0, 0, 0, 0.08);
+  --tl-color-selected: rgba(0, 0, 0, 0.04);
+  --tl-color-selected-contrast: rgba(0, 0, 0, 0.1);
+  --tl-color-low: rgba(255, 255, 255, 0.3);
+  --tl-color-panel: rgba(255, 255, 255, 0.3);
+  --tl-shadow-2: none;
+  --tl-shadow-3: none;
 }
 
 /* Compensate popup position for toolbar zoom (popups portal outside the zoomed container) */
@@ -57,24 +74,20 @@
 
 [data-radix-popper-content-wrapper]:not(:has(.tlui-tooltip)) > * {
   zoom: calc(1 / 0.6);
-}
-
-.tlui-layout__bottom,
-[data-radix-popper-content-wrapper]:not(:has(.tlui-tooltip)) > * {
-  --tl-color-text-1: var(--toolbar-ink);
-  --tl-color-text: var(--toolbar-ink);
-  --tl-color-text-3: var(--chrome-rest);
-  --tl-color-selected: var(--glass-4);
-  --tl-color-selected-contrast: var(--text);
-  --tl-color-low: var(--toolbar-bg);
-  --tl-color-panel: var(--toolbar-bg);
+  --tl-color-text-1: rgba(0, 0, 0, 0.15);
+  --tl-color-text: rgba(0, 0, 0, 0.15);
+  --tl-color-text-3: rgba(0, 0, 0, 0.08);
+  --tl-color-selected: rgba(0, 0, 0, 0.04);
+  --tl-color-selected-contrast: rgba(0, 0, 0, 0.1);
+  --tl-color-low: rgba(255, 255, 255, 0.3);
+  --tl-color-panel: rgba(255, 255, 255, 0.3);
   --tl-shadow-2: none;
   --tl-shadow-3: none;
 }
 
 /* Fade the color picker button (has inline style="color: ...") */
 .tlui-main-toolbar__mobile-style-panel .tlui-button {
-  color: var(--toolbar-ink) !important;
+  color: rgba(0, 0, 0, 0.15) !important;
 }
 
 [class*="tlui-"][class*="actions"],
@@ -83,7 +96,7 @@
 [class*="tlui-"][class*="panel"],
 [class*="tlui-"][class*="menu"],
 .tlui-toolbar {
-  background: var(--toolbar-bg) !important;
+  background: rgba(255, 255, 255, 0.3) !important;
   border-radius: 8px !important;
   border: none !important;
   box-shadow: none !important;
@@ -108,44 +121,86 @@
 /* Move the unlicensed "get a license" button to top-left so it doesn't overlap build pill */
 [class*="watermark"][data-unlicensed] {
   top: max(6px, env(safe-area-inset-top)) !important;
-  left: max(6px, env(safe-area-inset-left)) !important;
+  left: max(16px, env(safe-area-inset-left)) !important;
   bottom: auto !important;
 }
 
-/* Restore the control under the pointer or keyboard focus. */
-.tlui-layout__bottom .tlui-button:is(:hover, :focus-visible, [aria-pressed="true"]),
-[data-radix-popper-content-wrapper] .tlui-button:is(:hover, :focus-visible) {
-  color: var(--text-bright) !important;
-}
-:is(body.warm-light-mode, body.warm-dark-mode) .tlui-layout__bottom .tlui-button[aria-pressed="true"] {
-  color: var(--accent) !important;
-  background: color-mix(in srgb, var(--accent) 14%, transparent) !important;
-}
-body.power-light-mode .tlui-layout__bottom .tlui-button[aria-pressed="true"] {
-  color: #000000 !important;
-  background: #76ff03 !important;
-  box-shadow: inset 0 0 0 1.5px #000000 !important;
-}
-body.power-light-mode :is([class*="tlui-"][class*="panel"], .tlui-toolbar) {
-  border: 1.5px solid #111111 !important;
-}
-[class*="tlui-"][class*="menu"]:is(:hover, :focus-within) {
-  opacity: var(--ui-tone-full);
+/* Dark mode overrides */
+.tl-theme__dark .tlui-layout__bottom {
+  --tl-color-text-1: rgba(255, 255, 255, 0.15);
+  --tl-color-text: rgba(255, 255, 255, 0.15);
+  --tl-color-text-3: rgba(255, 255, 255, 0.08);
+  --tl-color-selected: rgba(255, 255, 255, 0.04);
+  --tl-color-selected-contrast: rgba(255, 255, 255, 0.1);
+  --tl-color-low: rgba(0, 0, 0, 0.3);
+  --tl-color-panel: rgba(0, 0, 0, 0.3);
 }
 
+.tl-theme__dark [data-radix-popper-content-wrapper]:not(:has(.tlui-tooltip)) > * {
+  --tl-color-text-1: rgba(255, 255, 255, 0.15);
+  --tl-color-text: rgba(255, 255, 255, 0.15);
+  --tl-color-text-3: rgba(255, 255, 255, 0.08);
+  --tl-color-selected: rgba(255, 255, 255, 0.04);
+  --tl-color-selected-contrast: rgba(255, 255, 255, 0.1);
+  --tl-color-low: rgba(0, 0, 0, 0.3);
+  --tl-color-panel: rgba(0, 0, 0, 0.3);
+}
+
+.tl-theme__dark .tlui-main-toolbar__mobile-style-panel .tlui-button {
+  color: rgba(255, 255, 255, 0.15) !important;
+}
+
+.tl-theme__dark [class*="tlui-"][class*="actions"],
+.tl-theme__dark [class*="tlui-"][class*="extras"],
+.tl-theme__dark [class*="tlui-"][class*="buttons"],
+.tl-theme__dark [class*="tlui-"][class*="panel"],
+.tl-theme__dark [class*="tlui-"][class*="menu"],
+.tl-theme__dark .tlui-toolbar {
+  background: rgba(0, 0, 0, 0.3) !important;
+}
+
+/* iPad / touch-device overrides */
 @media (pointer: coarse) {
-  .tlui-layout__bottom,
-  [data-radix-popper-content-wrapper]:not(:has(.tlui-tooltip)),
-  [class*="tlui-"][class*="menu"] {
+  .tlui-layout__bottom {
     zoom: 0.85;
+    --tl-color-text-1: rgba(0, 0, 0, 0.25);
+    --tl-color-text: rgba(0, 0, 0, 0.25);
+    --tl-color-text-3: rgba(0, 0, 0, 0.12);
   }
 
-  .tlui-layout__bottom,
-  [data-radix-popper-content-wrapper]:not(:has(.tlui-tooltip)) > * {
-    --toolbar-ink: color-mix(in srgb, var(--text-bright) 28%, transparent);
+  [data-radix-popper-content-wrapper]:not(:has(.tlui-tooltip)) {
+    zoom: 0.85;
   }
 
   [data-radix-popper-content-wrapper]:not(:has(.tlui-tooltip)) > * {
     zoom: calc(1 / 0.85);
+    --tl-color-text-1: rgba(0, 0, 0, 0.25);
+    --tl-color-text: rgba(0, 0, 0, 0.25);
+    --tl-color-text-3: rgba(0, 0, 0, 0.12);
+  }
+
+  .tlui-main-toolbar__mobile-style-panel .tlui-button {
+    color: rgba(0, 0, 0, 0.25) !important;
+  }
+
+  [class*="tlui-"][class*="menu"] {
+    opacity: var(--ui-tone-dormant);
+    zoom: 0.85;
+  }
+
+  .tl-theme__dark .tlui-layout__bottom {
+    --tl-color-text-1: rgba(255, 255, 255, 0.25);
+    --tl-color-text: rgba(255, 255, 255, 0.25);
+    --tl-color-text-3: rgba(255, 255, 255, 0.12);
+  }
+
+  .tl-theme__dark [data-radix-popper-content-wrapper]:not(:has(.tlui-tooltip)) > * {
+    --tl-color-text-1: rgba(255, 255, 255, 0.25);
+    --tl-color-text: rgba(255, 255, 255, 0.25);
+    --tl-color-text-3: rgba(255, 255, 255, 0.12);
+  }
+
+  .tl-theme__dark .tlui-main-toolbar__mobile-style-panel .tlui-button {
+    color: rgba(255, 255, 255, 0.25) !important;
   }
 }

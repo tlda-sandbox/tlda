@@ -53,7 +53,13 @@
 
 /* Click anywhere on canvas to pin — no button needed */
 
-/* Keep the large corner hit targets independent of the glyph's resting tone. */
+/* Nav buttons — corner hit targets so the clipped canvas remains interactive.
+   These are deliberately faint: the target is 72px so it stays easy to hit, and
+   the glyph is what stays out of the way. `90ddb7805` set the pair to 0.0375
+   resting / 0.225 on hover ("Tone down nav arrow opacity"), and `40923f404`
+   raised them to 0.55/0.9 while changing camera behaviour — a tone change in a
+   commit about navigation, which is what made the go-there arrow and the × read
+   as prominent. Resting alpha is the load-bearing one; hover may be findable. */
 .annotation-viewer-nav-btn {
   position: absolute;
   z-index: 999;
@@ -64,9 +70,8 @@
   border: none;
   cursor: pointer;
   pointer-events: all;
-  color: var(--text-muted);
-  opacity: calc(0.2 * var(--ui-tone-dormant));
-  transition: opacity 0.2s;
+  color: rgba(140, 140, 140, 0.0375);
+  transition: color 0.2s;
   padding: 0;
   overflow: visible;
 }
@@ -75,9 +80,8 @@
   width: 72px;
   height: 72px;
 }
-.annotation-viewer-nav-btn:is(:hover, :focus-visible) {
-  color: var(--text-bright);
-  opacity: var(--ui-tone-active);
+.annotation-viewer-nav-btn:hover {
+  color: rgba(140, 140, 140, 0.225);
 }
 
 .annotation-viewer-nav-left {
