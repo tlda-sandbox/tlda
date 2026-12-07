@@ -1,5 +1,5 @@
 import { execFile as execFileCb, spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -589,13 +589,301 @@ export function createGitProjectSync({
     return true
   }
 
+  // Compute the closure path set of this project at an immutable commit
+  // `sourceCommit` (read-only, touching no checkout refs or working tree).
+  // Used on legacy-to-closure transitions so a legacy full-repo `shadow-mirror`
+  // seed (which carried all ~742 course files) never puts non-closure files
+  // into the synthetic 3-way merge base.
+  async function closurePathsAt(sourceCommit) {
+    const selectiveEligible = configuredRoots.length > 0
+      && configuredRoots.every(file => /\.(?:qmd|html?|md|markdown)$/i.test(file))
+    const archiveDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'tlda-closure-paths-'))
+    const archive = path.join(archiveDir, 'tree.tar')
+    const extracted = path.join(archiveDir, 'tree')
+    await fs.promises.mkdir(extracted)
+    const walks = settledTreeWalks(extracted)
+    try {
+      if (!selectiveEligible) {
+        await git(['archive', '--format=tar', `--output=${archive}`, sourceCommit])
+        await execFileImpl('tar', ['-xf', archive, '-C', extracted], { timeout: 30000 })
+      }
+      const treeEntries = new Map()
+      for (const record of (await git(['ls-tree', '-r', '-t', '-z', sourceCommit])).stdout.split('\0').filter(Boolean)) {
+        const tab = record.indexOf('\t')
+        if (tab < 0) continue
+        const [mode, type, sha] = record.slice(0, tab).split(/\s+/)
+        treeEntries.set(record.slice(tab + 1), { mode, type, sha })
+      }
+      const paths = [...treeEntries.entries()]
+        .filter(([, entry]) => entry.type !== 'tree')
+        .map(([file]) => file)
+      const inferredRoots = configuredRoots.length
+        ? configuredRoots.filter(root => treeEntries.has(root))
+        : (await documentRootsIn(paths, async file => {
+            try { return await fs.promises.readFile(path.join(extracted, file), 'utf8') } catch { /* unreadable candidate root */ return null }
+          })).map(root => root.path)
+      const regularFile = entry => entry?.type === 'blob' && (entry.mode === '100644' || entry.mode === '100755')
+      const computedRoots = configuredRoots.length
+        ? inferredRoots
+        : [...inferredRoots, ...addedRoots.filter(root => regularFile(treeEntries.get(root)) && !inferredRoots.includes(root))]
+      if (!computedRoots.length) return new Set()
+      const qmdRoots = computedRoots.filter(file => /\.qmd$/i.test(file))
+      const candidates = computedRoots.filter(file => configuredRoots.includes(file)
+        || !(/\.html?$/i.test(file) && qmdRoots.some(root => isQuartoRenderOutput(file, root))))
+      const htmlRoots = candidates.filter(file => /\.html?$/i.test(file))
+      const htmlFiles = htmlRoots.length
+        ? paths.filter(file => isSourceFilePath(file, { format: 'html', mainFile: htmlRoots[0] }))
+        : []
+      const qmdClosureDeps = { deriveCourseBookSpec, qmdDeckRenderRoots, qmdChunkSourcedFiles }
+      if (selectiveEligible) {
+        const materialized = new Set()
+        const materializePaths = async wanted => {
+          const fresh = [...new Set(wanted)].filter(p => treeEntries.has(p) && !materialized.has(p))
+          if (!fresh.length) return
+          await git(['archive', '--format=tar', `--output=${archive}`, sourceCommit, '--', ...fresh])
+          await execFileImpl('tar', ['-xf', archive, '-C', extracted], { timeout: 30000 })
+          for (const p of fresh) {
+            materialized.add(p)
+            if (treeEntries.get(p)?.type !== 'tree') continue
+            for (const key of treeEntries.keys()) {
+              if (key === p || key.startsWith(`${p}/`)) materialized.add(key)
+            }
+          }
+        }
+        const resolveForMaterialization = rel => {
+          const seen = new Set()
+          let current = rel
+          for (;;) {
+            if (!current || seen.has(current)) return null
+            seen.add(current)
+            if (treeEntries.has(current)) return materialized.has(current) ? null : current
+            const parts = current.split('/')
+            let linkPrefix = null
+            for (let index = parts.length - 1; index >= 1; index--) {
+              const prefix = parts.slice(0, index).join('/')
+              const entry = treeEntries.get(prefix)
+              if (!entry) continue
+              if (entry.mode !== '120000') return null
+              linkPrefix = prefix
+              break
+            }
+            if (!linkPrefix) return null
+            if (!materialized.has(linkPrefix)) return linkPrefix
+            let text
+            try { text = fs.readlinkSync(path.join(extracted, linkPrefix)) } catch { /* unreadable materialized symlink */ return null }
+            const rest = parts.slice(linkPrefix.split('/').length).join('/')
+            const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(linkPrefix), text, rest))
+            if (resolved.startsWith('..') || path.posix.isAbsolute(resolved)) return null
+            current = resolved
+          }
+        }
+        const metadataSeeds = []
+        for (const candidate of candidates) {
+          let dir = path.posix.dirname(candidate)
+          for (;;) {
+            const prefix = dir === '.' ? '' : `${dir}/`
+            metadataSeeds.push(`${prefix}_metadata.yml`, `${prefix}_metadata.yaml`)
+            if (dir === '.' || dir === '/') break
+            dir = path.posix.dirname(dir)
+          }
+        }
+        await materializePaths([
+          ...QUARTO_NAMES,
+          ...BOOK_NAMES,
+          `_quarto-${DECK_PROFILE}.yml`,
+          `_quarto-${DECK_PROFILE}.yaml`,
+          `_quarto-${SUPPLEMENTAL_PROFILE}.yml`,
+          `_quarto-${SUPPLEMENTAL_PROFILE}.yaml`,
+          '_quarto-reader.yml',
+          '_quarto-reader.yaml',
+          '_quarto.yml.local',
+          '_quarto.yaml.local',
+          '.closure',
+          ...metadataSeeds,
+        ])
+        const considerExtensionPath = (consider, rawPath) => {
+          consider(rawPath)
+          if (rawPath && rawPath.startsWith('_extensions/')) {
+            const tail = rawPath.slice('_extensions/'.length)
+            for (const key of treeEntries.keys()) {
+              if (key.startsWith('_extensions/') && (key === rawPath || key.endsWith(`/${tail}`))) consider(key)
+            }
+          }
+        }
+        for (;;) {
+          const need = new Set()
+          const consider = rel => {
+            const next = resolveForMaterialization(rel)
+            if (next) need.add(next)
+          }
+          const roundClosureConfig = readClosureConfig(extracted)
+          const roundManifestConfig = findQuartoProjectConfigSync(extracted, { eligible: isAnyProjectConfig, fallback: true })
+          const roundManifestItems = roundManifestConfig ? bookRootsFrom(roundManifestConfig.parsed) : []
+          for (const candidate of candidates) consider(candidate)
+          for (const declared of roundClosureConfig.includes) consider(declared)
+          for (const candidate of candidates) {
+            if (/\.qmd$/i.test(candidate)) {
+              const dead = roundManifestItems.filter(item => item !== candidate)
+              const walk = await walkMarkdownDependencyClosure(candidate, extracted, {
+                exclude: [...roundClosureConfig.excludes, ...dead],
+              })
+              for (const item of walk.missing) consider(item.path)
+              try {
+                const configScan = scanQuartoConfigInputs(extracted, candidate, qmdClosureDeps)
+                for (const item of configScan.missing || []) considerExtensionPath(consider, item.path)
+                for (const probed of configScan.probed || []) consider(probed)
+              } catch {
+                /* partial extracted tree during selective population */
+              }
+              try {
+                const docClosure = await new DocClosureBuilder(extracted, candidate, qmdClosureDeps, {
+                  requireComplete: false,
+                  allowUnlisted: true,
+                }).build()
+                for (const item of docClosure.missing || []) considerExtensionPath(consider, item.path)
+                for (const probed of docClosure.probed || []) consider(probed)
+              } catch {
+                /* partial extracted tree during selective population */
+              }
+            } else if (/\.(?:md|markdown)$/i.test(candidate)) {
+              const walk = await walks.document(candidate, { markdownOnly: true })
+              for (const item of walk.missing) consider(item.path)
+            }
+          }
+          for (const file of materialized) {
+            if (treeEntries.get(file)?.mode !== '120000') continue
+            try {
+              const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), fs.readlinkSync(path.join(extracted, file))))
+              if (!target.startsWith('..') && !path.posix.isAbsolute(target)) consider(target)
+            } catch {
+              /* unreadable materialized symlink during selective population */
+            }
+          }
+          if (!need.size) break
+          await materializePaths([...need])
+        }
+      }
+      const closureConfig = readClosureConfig(extracted)
+      const manifestConfig = findQuartoProjectConfigSync(extracted, { eligible: isAnyProjectConfig, fallback: true })
+      const manifestItems = manifestConfig ? bookRootsFrom(manifestConfig.parsed) : []
+      const excludedByConfig = file => closureConfig.excludes.some(prefix => file === prefix || file.startsWith(`${prefix}/`))
+      const rawPaths = new Set()
+      if (treeEntries.has('.closure')) rawPaths.add('.closure')
+      for (const localConfig of ['_quarto.yml.local', '_quarto.yaml.local']) {
+        if (treeEntries.has(localConfig)) rawPaths.add(localConfig)
+      }
+      for (const declared of closureConfig.includes) {
+        if (treeEntries.get(declared)?.type === 'tree') {
+          for (const [file, entry] of treeEntries) {
+            if (entry.type !== 'tree' && file.startsWith(`${declared}/`) && !excludedByConfig(file)) rawPaths.add(file)
+          }
+        } else {
+          rawPaths.add(declared)
+        }
+      }
+      for (const candidate of candidates) {
+        if (/\.qmd$/i.test(candidate)) {
+          const deadItems = manifestItems.filter(item => item !== candidate)
+          const walk = await walkMarkdownDependencyClosure(candidate, extracted, {
+            exclude: [...closureConfig.excludes, ...deadItems],
+          })
+          for (const file of walk.files || []) rawPaths.add(file)
+          try {
+            const configScan = scanQuartoConfigInputs(extracted, candidate, qmdClosureDeps)
+            for (const file of configScan.files || []) rawPaths.add(file)
+          } catch {
+            /* best-effort config scan on legacy commit */
+          }
+          try {
+            const docClosure = await new DocClosureBuilder(extracted, candidate, qmdClosureDeps, {
+              requireComplete: false,
+              allowUnlisted: true,
+            }).build()
+            for (const file of docClosure.files || []) rawPaths.add(file)
+          } catch {
+            /* best-effort doc closure scan on legacy commit */
+          }
+        } else if (/\.html?$/i.test(candidate)) {
+          for (const file of htmlFiles) rawPaths.add(file)
+        } else {
+          const walked = await walks.document(candidate, { documentRoots: candidates })
+          for (const file of walked.files || []) rawPaths.add(file)
+        }
+      }
+      // Resolve symlink chains to canonical tree entries plus symlink prefixes.
+      const resolved = new Set()
+      const resolveThrough = async (member, links, seen = new Set()) => {
+        if (treeEntries.has(member)) return member
+        const parts = member.split('/')
+        for (let index = parts.length - 1; index >= 1; index--) {
+          const prefix = parts.slice(0, index).join('/')
+          const entry = treeEntries.get(prefix)
+          if (!entry) continue
+          if (entry.mode !== '120000') return null
+          const target = (await git(['cat-file', 'blob', entry.sha])).stdout.trim()
+          const next = path.posix.normalize(path.posix.join(path.posix.dirname(prefix), target, parts.slice(index).join('/')))
+          if (next.startsWith('..') || next.startsWith('/') || seen.has(next)) return null
+          seen.add(next)
+          links.add(prefix)
+          return resolveThrough(next, links, seen)
+        }
+        return null
+      }
+      for (const rawPath of rawPaths) {
+        const rel = String(rawPath || '').replace(/^\.\//, '').replace(/\\/g, '/')
+        if (!rel || rel === '.') continue
+        const direct = treeEntries.get(rel)
+        if (direct) {
+          if (direct.type === 'tree') {
+            for (const [file, entry] of treeEntries) {
+              if (entry.type !== 'tree' && file.startsWith(`${rel}/`)) resolved.add(file)
+            }
+          } else {
+            resolved.add(rel)
+          }
+          continue
+        }
+        const links = new Set()
+        const canonical = await resolveThrough(rel, links)
+        if (canonical && treeEntries.get(canonical)?.type !== 'tree') resolved.add(canonical)
+        for (const link of links) if (treeEntries.get(link)?.type !== 'tree') resolved.add(link)
+      }
+      const followed = new Set()
+      for (;;) {
+        const pending = [...resolved].filter(file => treeEntries.get(file)?.mode === '120000' && !followed.has(file))
+        if (!pending.length) break
+        for (const linkPath of pending) {
+          followed.add(linkPath)
+          const entry = treeEntries.get(linkPath)
+          const targetText = (await git(['cat-file', 'blob', entry.sha])).stdout.trim()
+          const next = path.posix.normalize(path.posix.join(path.posix.dirname(linkPath), targetText))
+          if (!next || next.startsWith('..') || next.startsWith('/')) continue
+          const targetEntry = treeEntries.get(next)
+          if (targetEntry?.type === 'tree') continue
+          if (targetEntry) {
+            resolved.add(next)
+            continue
+          }
+          const links = new Set()
+          const canonical = await resolveThrough(next, links)
+          if (canonical && treeEntries.get(canonical)?.type !== 'tree') resolved.add(canonical)
+          for (const link of links) if (treeEntries.get(link)?.type !== 'tree') resolved.add(link)
+        }
+      }
+      return resolved
+    } finally {
+      await walks.close()
+      await fs.promises.rm(archiveDir, { recursive: true, force: true })
+    }
+  }
+
   // Construct a closure-scoped merge base commit from `sourceCommit` restricted
-  // strictly to `allowedPaths` (`paths(B_new) ∪ paths(R_common)`). Used during
-  // legacy-to-closure transitions so non-closure files in HEAD are absent from
-  // both the base and B_new and are never treated as deleted by `merge-tree`.
+  // strictly to `allowedPaths` (`paths(B_new) ∪ (paths(R_common) ∩ closurePathsAt(sourceCommit))`).
+  // Used during legacy-to-closure transitions so non-closure files in HEAD are
+  // absent from both the base and B_new and are never treated as deleted by `merge-tree`.
   async function buildSyntheticClosureBase(sourceCommit, allowedPaths) {
     const sourceEntries = await fileEntriesOf(sourceCommit)
-    const tmpIndex = path.join(os.tmpdir(), `tlda-closure-base-${projectPart}-${process.pid}-${Date.now()}.index`)
+    const tmpIndex = path.join(os.tmpdir(), `tlda-closure-base-${projectPart}-${process.pid}-${randomUUID()}.index`)
     const env = { ...process.env, GIT_INDEX_FILE: tmpIndex }
     try {
       await git(['read-tree', '--empty'], { env })
@@ -2812,12 +3100,25 @@ export function createGitProjectSync({
   // this checkout's full work branch `head`.
   //
   // CRITICAL INVARIANT: the returned `base` MUST be closure-scoped (never a
-  // full-repo commit). When transitioning from a legacy full-repo revision to a
-  // closure-only revision (`R_legacy -> R_new`), `buildSyntheticClosureBase`
-  // restricts the base strictly to `paths(inputs) ∪ paths(commonRev)` so every
+  // full-repo commit). When transitioning from a legacy full-repo revision or
+  // legacy `shadow-mirror` seed to a closure-only revision (`R_legacy -> R_new`),
+  // `legacyClosureBase` restricts the merge base strictly to
+  // `paths(inputs) ∪ (paths(refRev) ∩ closurePathsAt(sourceForBase))` so every
   // non-closure file in `head` is absent from both `base` and `inputs` and is
   // never treated as deleted by `git merge-tree`.
   async function resolveClosureMergeBase(fetched, inputs, head, local) {
+    const legacyClosureBase = async (sourceForBase, refRev) => {
+      const [inputEntries, revEntries, baseClosurePaths] = await Promise.all([
+        fileEntriesOf(inputs),
+        fileEntriesOf(refRev),
+        closurePathsAt(sourceForBase),
+      ])
+      const allowed = new Set(inputEntries.keys())
+      for (const rel of revEntries.keys()) {
+        if (baseClosurePaths.has(rel)) allowed.add(rel)
+      }
+      return buildSyntheticClosureBase(sourceForBase, allowed)
+    }
     if (local) {
       const localMsg = (await git(['log', '-1', '--format=%B', local])).stdout
       const localBuild = parseBuildTreeTrailer(localMsg)
@@ -2843,9 +3144,7 @@ export function createGitProjectSync({
           return { ok: true, base: commonBuild, isStrictAdvance: strict }
         }
         const sourceForBase = commonBuild && await commitExists(commonBuild) ? commonBuild : commonRev
-        const [inputEntries, revEntries] = await Promise.all([fileEntriesOf(inputs), fileEntriesOf(commonRev)])
-        const allowed = new Set([...inputEntries.keys(), ...revEntries.keys()])
-        const base = await buildSyntheticClosureBase(sourceForBase, allowed)
+        const base = await legacyClosureBase(sourceForBase, commonRev)
         return { ok: true, base, isStrictAdvance: strict }
       }
     }
@@ -2859,7 +3158,7 @@ export function createGitProjectSync({
       const ancMsg = (await git(['log', '-1', '--format=%B', revAnc])).stdout
       const ancBuild = parseBuildTreeTrailer(ancMsg)
       const ancSource = parseSourceCommitTrailer(ancMsg)
-      const candidateSource = ancSource || (ancBuild && !(await isClosureBuildTree(ancBuild)) ? ancBuild : null)
+      const candidateSource = ancSource || (ancBuild && !(await isClosureBuildTree(ancBuild)) ? ancBuild : (!ancBuild ? revAnc : null))
       if (!candidateSource || !(await commitExists(candidateSource))) continue
       const candidateTree = (await git(['rev-parse', `${candidateSource}^{tree}`])).stdout.trim()
       const sameAsHead = candidateSource === head || candidateTree === headTree
@@ -2867,9 +3166,7 @@ export function createGitProjectSync({
       if (ancBuild && await isClosureBuildTree(ancBuild)) {
         return { ok: true, base: ancBuild, isStrictAdvance: sameAsHead }
       }
-      const [inputEntries, revEntries] = await Promise.all([fileEntriesOf(inputs), fileEntriesOf(revAnc)])
-      const allowed = new Set([...inputEntries.keys(), ...revEntries.keys()])
-      const base = await buildSyntheticClosureBase(candidateSource, allowed)
+      const base = await legacyClosureBase(candidateSource, revAnc)
       return { ok: true, base, isStrictAdvance: sameAsHead }
     }
     return { ok: false, status: 'unrelated-histories' }

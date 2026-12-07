@@ -272,6 +272,107 @@ test('R_legacy -> R_new transition merges closure edits cleanly without deleting
   assert.doesNotMatch(readFileSync(join(checkout, 'chapters/ch1.qmd'), 'utf8'), /<<<<<<<|>>>>>>>/)
 })
 
+test('R_legacy -> R_new from a full-repo legacy shadow-mirror seed preserves all non-closure files while applying genuine closure deletions', async t => {
+  for (const mode of ['clean-advance', 'diverged-merge']) {
+    const root = mkdtempSync(join(tmpdir(), `tlda-legacy-full-seed-${mode}-`))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const checkout = join(root, 'checkout')
+    const remote = join(root, 'server.git')
+    await git(root, ['init', '--bare', remote])
+    await git(root, ['init', '-b', 'main', checkout])
+    await git(checkout, ['config', 'user.name', 'Legacy Seed Test'])
+    await git(checkout, ['config', 'user.email', 'legacy-seed@example.test'])
+    await git(checkout, ['config', 'commit.gpgsign', 'false'])
+    await git(checkout, ['remote', 'add', 'tlda', remote])
+
+    const docBase = '# Chapter 1\n\nline-1\nline-2\nline-3\nline-4\nline-5\n\ncontext-a\ncontext-b\ncontext-c\n\n{{< include old-note.qmd >}}\n'
+    put(checkout, '_quarto.yml', 'project:\n  type: book\nbook:\n  chapters: [chapters/ch1.qmd, chapters/ch2.qmd]\n')
+    put(checkout, 'chapters/ch1.qmd', docBase)
+    put(checkout, 'chapters/old-note.qmd', 'Included note to be deleted by peer.\n')
+    put(checkout, 'chapters/ch2.qmd', '# Sibling chapter 2\n\n```{r}\nread.csv("../data/unrelated.csv")\n```\n')
+    put(checkout, 'data/unrelated.csv', 'k,v\n1,2\n')
+    for (let i = 1; i <= 10; i++) {
+      put(checkout, `course-files/non-closure-${i}.txt`, `course content ${i}\n`)
+    }
+    await git(checkout, ['add', '.'])
+    await git(checkout, ['commit', '-qm', 'full course checkout'])
+    const full0 = (await git(checkout, ['rev-parse', 'HEAD'])).trim()
+
+    // Simulate a legacy `shadow-mirror` seed commit created under the old
+    // `isSourceFilePath(file, { format: 'qmd' })` everything-rule: its tree
+    // contains EVERY course file (sibling chapter, unrelated dataset, and all
+    // 10 non-closure course files) and carries NO `Tlda-Build-Tree` trailer.
+    const rLegacyFullSeed = (await git(checkout, [
+      'commit-tree', `${full0}^{tree}`,
+      '-m', 'legacy unfiltered qmd history seed',
+    ])).trim()
+    await git(checkout, ['push', 'tlda', `${rLegacyFullSeed}:refs/tlda/source/ch1`])
+    await git(checkout, ['update-ref', 'refs/tlda/project/ch1', rLegacyFullSeed])
+    await git(checkout, ['update-ref', 'refs/tlda/fetched/ch1', rLegacyFullSeed])
+    await git(checkout, ['checkout', '-qb', 'tlda/ch1'])
+
+    // Incoming closure-only revision R_new (-p rLegacyFullSeed) with closure-only
+    // B_new editing line-2 of chapters/ch1.qmd and deleting chapters/old-note.qmd.
+    const bIndex = join(root, 'bnew.index')
+    const bEnv = { ...process.env, GIT_INDEX_FILE: bIndex }
+    await git(checkout, ['read-tree', '--empty'], { env: bEnv })
+    const editedDoc = docBase
+      .replace('line-2', 'line-2-FROM-CLOSURE-PEER')
+      .replace('{{< include old-note.qmd >}}\n', '')
+    const docBlob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: checkout, input: editedDoc, encoding: 'utf8' }).trim()
+    const cfgSha = (await git(checkout, ['rev-parse', `${full0}:_quarto.yml`])).trim()
+    await git(checkout, ['update-index', '--add', '--cacheinfo', `100644,${cfgSha},_quarto.yml`, '--cacheinfo', `100644,${docBlob},chapters/ch1.qmd`], { env: bEnv })
+    const bNewTree = (await git(checkout, ['write-tree'], { env: bEnv })).trim()
+    const bNew = (await git(checkout, [
+      'commit-tree', bNewTree,
+      '-m', 'tlda closure build tree', '-m', BUILD_TREE_SCOPE_CLOSURE_TRAILER,
+    ])).trim()
+    const rNew = (await git(checkout, [
+      'commit-tree', bNewTree, '-p', rLegacyFullSeed, '-p', bNew,
+      '-m', 'tlda project revision', '-m', buildTreeMessageBody(bNew),
+    ])).trim()
+    await git(checkout, ['push', 'tlda', `${rNew}:refs/tlda/source/ch1`])
+
+    if (mode === 'diverged-merge') {
+      put(checkout, 'course-files/non-closure-4.txt', 'LOCAL EDIT ON NON-CLOSURE FILE\n')
+      put(checkout, 'chapters/ch1.qmd', docBase.replace('line-5', 'line-5-FROM-LOCAL'))
+      await git(checkout, ['commit', '-qam', 'local work on non-closure and disjoint closure line'])
+    }
+    const headBefore = (await git(checkout, ['rev-parse', 'HEAD'])).trim()
+
+    const sync = createGitProjectSync({
+      sourceDir: checkout,
+      project: 'ch1',
+      daemonId: 'test-daemon',
+      bindingId: 'ch1',
+      remote,
+      documentRoots: ['chapters/ch1.qmd'],
+      log: quiet,
+    })
+    const res = await sync.headChanged(rNew)
+    assert.equal(res.status, mode === 'clean-advance' ? 'advanced' : 'merged', JSON.stringify(res))
+
+    // Every non-closure file MUST survive untouched even though rLegacyFullSeed carried all of them!
+    assert.equal(readFileSync(join(checkout, 'chapters/ch2.qmd'), 'utf8'), '# Sibling chapter 2\n\n```{r}\nread.csv("../data/unrelated.csv")\n```\n')
+    assert.equal(readFileSync(join(checkout, 'data/unrelated.csv'), 'utf8'), 'k,v\n1,2\n')
+    for (let i = 1; i <= 10; i++) {
+      const expected = (mode === 'diverged-merge' && i === 4)
+        ? 'LOCAL EDIT ON NON-CLOSURE FILE\n'
+        : `course content ${i}\n`
+      assert.equal(readFileSync(join(checkout, `course-files/non-closure-${i}.txt`), 'utf8'), expected, `${mode}: non-closure-${i} survived`)
+    }
+    // Closure edit landed and genuine closure deletion removed chapters/old-note.qmd.
+    const mergedDoc = readFileSync(join(checkout, 'chapters/ch1.qmd'), 'utf8')
+    assert.match(mergedDoc, /line-2-FROM-CLOSURE-PEER/)
+    if (mode === 'diverged-merge') assert.match(mergedDoc, /line-5-FROM-LOCAL/)
+    assert.equal((await git(checkout, ['ls-tree', 'HEAD', '--', 'chapters/old-note.qmd'])).trim(), '', `${mode}: deleted closure include removed cleanly`)
+
+    // Work branch stays pure course history with `-p HEAD` only.
+    const parents = (await git(checkout, ['log', '-1', '--format=%P', 'HEAD'])).trim().split(/\s+/)
+    assert.deepEqual(parents, [headBefore])
+  }
+})
+
 test('closure-only revisions support room overlay adoption, syncState, inspectCompletedBookItem, and auditServerSourceHead', async t => {
   const root = mkdtempSync(join(tmpdir(), 'tlda-closure-lifecycle-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
