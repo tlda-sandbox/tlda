@@ -508,6 +508,9 @@ export function onRecordingChange(cb) { _recordingListeners.add(cb); return () =
 const _targetListeners = new Set()
 function emitVoiceTargetChange() { for (const cb of _targetListeners) { try { cb() } catch {} } }
 export function onVoiceTargetChange(cb) { _targetListeners.add(cb); return () => { _targetListeners.delete(cb) } }
+const _voiceIndicatorListeners = new Set()
+function emitVoiceIndicatorChange(snapshot) { for (const cb of _voiceIndicatorListeners) { try { cb(snapshot) } catch { /* one bad subscriber must not break the rest */ } } }
+export function onVoiceIndicatorChange(cb) { _voiceIndicatorListeners.add(cb); return () => { _voiceIndicatorListeners.delete(cb) } }
 export function isVoiceDumping() { return _voiceDumping }
 
 // Voice tap dispatcher — the single source of truth for the voice tap gesture,
@@ -1117,6 +1120,13 @@ function normalizeVoiceMeterMode(value) {
   return value === VOICE_METER_EDGE ? VOICE_METER_EDGE : VOICE_METER_BACKGROUND
 }
 
+const VOICE_INDICATOR_HUD = 'hud'
+const VOICE_INDICATOR_COMPOSER = 'composer'
+
+function normalizeVoiceIndicatorMode(value) {
+  return value === VOICE_INDICATOR_COMPOSER ? VOICE_INDICATOR_COMPOSER : VOICE_INDICATOR_HUD
+}
+
 function micLevelGradient(level, color, alpha) {
   const pct = Math.round(Math.min(1, Math.max(0, level)) * 100)
   return `linear-gradient(90deg, ${hexToRgba(color, alpha * 0.35)} 0%, ${hexToRgba(color, alpha)} ${pct}%, transparent ${pct}%, transparent 100%)`
@@ -1141,6 +1151,7 @@ function setMicInputLevel(level) {
     _micLevelRaf = null
     _micLevel = Math.max(_micLevelPending, _micLevel * 0.72)
     paintMicLevel()
+    paintComposerMeter()
     const audible = _recording && (_micAudible ? _micLevel >= 0.02 : _micLevel >= 0.035)
     if (audible !== _micAudible) {
       _micAudible = audible
@@ -1243,6 +1254,7 @@ function liveLivenessLabel() {
 
 function runVoiceLivenessWatchdog() {
   if (!_recording) return
+  checkVoiceTargetVisibility()
   showVoiceLiveness(voiceLivenessStatus(), liveLivenessLabel())
   // Computing the word honestly isn't enough on its own — the HUD only re-renders on
   // events, and the events that go quiet are exactly the ones that mean trouble. So
@@ -1500,6 +1512,25 @@ function drainDeepgramBacklogTick() {
 // `text` is a string, or a list of strings and DOM nodes when the line carries a
 // mark (a terminal target's glyph) as well as words.
 function showHud(text, stateColor) {
+  // Composer-owned indicator: direct status lines become the strip's
+  // transient toast instead of floating the HUD. The idle 'off' render stays
+  // dark — there is nothing to show.
+  const composerOwner = voiceComposerTarget()
+  if (composerOwner) {
+    const flat = Array.isArray(text)
+      ? text.map(part => (part && typeof part === 'object' && 'textContent' in part ? part.textContent : part)).join('')
+      : String(text ?? '')
+    if (!_recording && (flat === 'off' || flat === '')) {
+      _composerTransientText = null
+      hideHudElement()
+      renderVoiceIndicator()
+      return
+    }
+    _composerTransientText = flat
+    hideHudElement()
+    renderVoiceIndicator()
+    return
+  }
   const hud = ensureHud()
   positionHud(hud)
   clearTimeout(_fadeTimer)
@@ -1675,9 +1706,7 @@ function showHud(text, stateColor) {
   // from the bottom, phone plaques downward from the top.
   if (phone) hud.prepend(statusRow)
   else hud.appendChild(statusRow)
-  const micWarning = _recording && statusRow.dataset.voiceState === 'no sound'
-    ? currentExternalMicSilentWarning()
-    : null
+  const micWarning = voiceMicWarningState()
   // The one line under the status: the mic warning, or why voice is not live.
   // Same row, same size; the details are behind a tap (cycling through them in
   // this line) and in the title.
@@ -1720,6 +1749,9 @@ function showHud(text, stateColor) {
   hud.style.color = activeAgentColor() || stateColor || 'rgba(255,255,255,0.7)'
   paintMicLevel()
   requestAnimationFrame(() => { hud.style.opacity = '1' })
+  // Composer mode rendering the HUD (fallback, radio, a call, idle): sync
+  // React so composer chrome clears. Skipped in hud mode — nothing new runs.
+  if (normalizeVoiceIndicatorMode(getPref('voice-indicator-mode')) === VOICE_INDICATOR_COMPOSER) renderVoiceIndicator()
 }
 
 function speechContext(extra = {}) {
@@ -2049,6 +2081,15 @@ function clearLostSpeech() {
 }
 
 function showRecordingHud() {
+  // Composer-owned indicator: recording state renders as glyph + reason in
+  // the composer, never as a floating plaque.
+  _composerTransientText = null
+  if (voiceComposerTarget()) {
+    _lastStatusWord = voiceStatusLabel()
+    hideHudElement()
+    renderVoiceIndicator()
+    return
+  }
   const who = targetLabel() || 'nowhere'
   const mode = _mathMode ? ' [math]' : ''
   const word = voiceStatusLabel()
@@ -2073,6 +2114,195 @@ function hideHud() {
 
 function fadeHud(delayMs = 2000) {
   _fadeTimer = setTimeout(hideHud, delayMs)
+}
+
+// --- Composer voice indicator (opt-in; the floating HUD is the default) ---
+// When voice-indicator-mode is 'composer' and the voice target is a chat
+// composer textarea on screen — and no radio subtitle or call segment needs
+// the HUD — recording state renders in the composer itself: the glow ring
+// (existing), a 2px bottom-edge meter, a mic glyph beside the send target,
+// and ghost/strip status for non-live states. The floating HUD stays off
+// screen. Anything else — hud mode, no visible composer, radio, a call —
+// renders the HUD exactly as before. React subscribes through
+// onVoiceIndicatorChange; the meter paints imperatively every mic frame so
+// 60 Hz levels never re-render components.
+
+function voiceHudForced() {
+  return Boolean((_radioExpanded && _radioSubtitle) || (_callState && _callState.inCall))
+}
+
+// The chat composer currently owning the voice indicator, or null. DOM-
+// grounded: the target textarea must sit inside a .fleet-chat-input-area,
+// which terminal panes (portaled to body), CodeMirror accumulators (no
+// textarea at all), document recording, and sticky notes never do.
+function voiceComposerTarget() {
+  if (normalizeVoiceIndicatorMode(getPref('voice-indicator-mode')) !== VOICE_INDICATOR_COMPOSER) return null
+  if (voiceHudForced()) return null
+  const ta = _activeTextarea
+  if (!ta || !ta.isConnected) return null
+  const area = typeof ta.closest === 'function' ? ta.closest('.fleet-chat-input-area') : null
+  if (!area || !area.isConnected) return null
+  let rect = null
+  try { rect = area.getBoundingClientRect() } catch { return null }
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null
+  const vw = window.innerWidth || 0
+  const vh = window.innerHeight || 0
+  if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) return null
+  return { ta, area }
+}
+
+function voiceGlyphState() {
+  if (!_recording) return null
+  const word = voiceStatusLabel()
+  if (word === 'paused') return 'paused'
+  if (word === 'mic live') return _micAudible ? 'waves' : 'mic'
+  if (word === 'speaking') return 'waves'
+  return 'alert'
+}
+
+// Transient one-line status routed from a direct showHud call while the
+// composer owns the indicator (failures, toasts). Recording-state renders
+// and the fade timer replace it with the live reason.
+let _composerTransientText = null
+
+// The mic-silence warning row, shared by the HUD's reason row and the
+// composer's strip so the two never disagree about when it shows.
+function voiceMicWarningState() {
+  if (!_recording) return null
+  if (voiceStatusLabel() !== 'no sound') return null
+  return currentExternalMicSilentWarning()
+}
+
+// { text, title, action } for the composer's ghost/strip line. Mirrors the
+// HUD's reason row: paused resumes, reason states cycle details, and
+// warning-only and transient lines are not tappable.
+function voiceComposerStatus() {
+  if (_composerTransientText != null) return { text: _composerTransientText, title: null, action: null }
+  if (!_recording) return { text: null, title: null, action: null }
+  if (_micPausedForBackground) return { text: MIC_PAUSED_LABEL, title: MIC_PAUSED_LABEL, action: 'resume' }
+  const micWarning = voiceMicWarningState()
+  const reason = voiceReasonShort()
+  if (!micWarning?.detail && !reason) return { text: null, title: null, action: null }
+  if (!reason) return { text: micWarning.detail, title: null, action: null }
+  const details = [reason, ...voiceCauseDetails().split('\n')]
+  return {
+    text: details[_voiceCauseDetailIndex % details.length],
+    title: `${voiceCause() || reason}\n${voiceCauseDetails()}`,
+    action: 'details',
+  }
+}
+
+const VOICE_INDICATOR_SNAPSHOT_KEYS = ['mode', 'target', 'glyph', 'glyphLabel', 'statusText', 'statusTitle', 'statusAction', 'empty']
+
+function buildVoiceIndicatorSnapshot() {
+  const mode = normalizeVoiceIndicatorMode(getPref('voice-indicator-mode'))
+  const owner = voiceComposerTarget()
+  const glyph = owner ? voiceGlyphState() : null
+  const status = owner ? voiceComposerStatus() : { text: null, title: null, action: null }
+  return {
+    mode,
+    target: owner ? owner.ta : null,
+    glyph,
+    glyphLabel: glyph === 'alert' ? voiceStatusLabel()
+      : glyph === 'paused' ? 'paused — tap to resume'
+      : glyph === 'waves' ? 'hearing you'
+      : glyph === 'mic' ? 'mic live'
+      : null,
+    statusText: status.text,
+    statusTitle: status.title,
+    statusAction: status.action,
+    empty: owner ? owner.ta.value.length === 0 : null,
+  }
+}
+
+function voiceIndicatorSnapshotsEqual(a, b) {
+  if (!a || !b) return false
+  return VOICE_INDICATOR_SNAPSHOT_KEYS.every(key => a[key] === b[key])
+}
+
+let _lastVoiceIndicatorSnapshot = null
+
+export function getVoiceIndicatorState() {
+  if (!_lastVoiceIndicatorSnapshot) _lastVoiceIndicatorSnapshot = buildVoiceIndicatorSnapshot()
+  return { ..._lastVoiceIndicatorSnapshot }
+}
+
+// Re-resolve the surface, repaint the meter, and notify React subscribers —
+// but only when something they render actually changed, so result chatter
+// and 1 Hz watchdog passes never re-render the composer.
+function renderVoiceIndicator() {
+  const next = buildVoiceIndicatorSnapshot()
+  const prev = _lastVoiceIndicatorSnapshot
+  _lastVoiceIndicatorSnapshot = next
+  paintComposerMeter()
+  if (!voiceIndicatorSnapshotsEqual(prev, next)) emitVoiceIndicatorChange({ ...next })
+  return next
+}
+
+// The strip/glyph tap in the composer: resume when paused, dismiss a
+// transient toast to its underlying reason, or step reason details.
+export function activateVoiceIndicatorStatus() {
+  if (_recording && _micPausedForBackground) { toggleRecording(); return 'resumed' }
+  if (_composerTransientText != null) { _composerTransientText = null; renderVoiceIndicator(); return 'cleared' }
+  if (_recording && voiceReasonShort()) { _voiceCauseDetailIndex++; renderVoiceIndicator(); return 'details' }
+  return null
+}
+
+function hideHudElement() {
+  if (!_hud) return
+  clearTimeout(_fadeTimer)
+  _hud.style.opacity = '0'
+  _hud.style.display = 'none'
+}
+
+// 2px bottom-edge audio meter on the owning composer's input area. Pure
+// background painting — React never sets these properties there, so clearing
+// back to '' restores the element exactly and no box ever changes size.
+let _composerMeterArea = null
+
+function clearComposerMeter() {
+  if (!_composerMeterArea) return
+  _composerMeterArea.style.backgroundImage = ''
+  _composerMeterArea.style.backgroundSize = ''
+  _composerMeterArea.style.backgroundPosition = ''
+  _composerMeterArea.style.backgroundRepeat = ''
+  _composerMeterArea = null
+}
+
+function paintComposerMeter(level = _micLevel) {
+  const owner = _recording ? voiceComposerTarget() : null
+  if (_composerMeterArea && (!owner || _composerMeterArea !== owner.area)) clearComposerMeter()
+  if (!owner) return
+  const displayedLevel = Math.max(0.025, Math.min(1, Math.max(0, level)))
+  _composerMeterArea = owner.area
+  owner.area.style.backgroundImage = micLevelGradient(displayedLevel, DOT_GREEN, 0.5)
+  owner.area.style.backgroundRepeat = 'no-repeat'
+  owner.area.style.backgroundSize = '100% 2px'
+  owner.area.style.backgroundPosition = 'left bottom'
+}
+
+// The owning composer scrolls, resizes, or unmounts under a recording: flip
+// the surface exactly once per change, never per scroll frame.
+let _voiceVisibilityRaf = 0
+
+function checkVoiceTargetVisibility() {
+  if (!_recording) return
+  if (normalizeVoiceIndicatorMode(getPref('voice-indicator-mode')) !== VOICE_INDICATOR_COMPOSER) return
+  const owner = voiceComposerTarget()
+  const nowKey = owner ? owner.ta : null
+  const wasKey = _lastVoiceIndicatorSnapshot ? _lastVoiceIndicatorSnapshot.target : null
+  if (nowKey === wasKey) return
+  showRecordingHud()
+}
+
+function scheduleVoiceVisibilityCheck() {
+  if (_voiceVisibilityRaf) return
+  if (!_recording) return
+  if (normalizeVoiceIndicatorMode(getPref('voice-indicator-mode')) !== VOICE_INDICATOR_COMPOSER) return
+  _voiceVisibilityRaf = requestAnimationFrame(() => {
+    _voiceVisibilityRaf = null
+    checkVoiceTargetVisibility()
+  })
 }
 
 // --- Target Management ---
@@ -2297,6 +2527,24 @@ export function setVoiceTarget(textarea, targetHandle) {
     if (!_documentRecording && textarea && textarea !== _activeTextarea) {
       const onEdit = (event) => {
         if (_filling) return
+        // Composer mode: tapping the owning composer while paused resumes
+        // capture — the same gesture as the mic button. Runs ahead of the
+        // retarget suppression below, so the tap that claims the field counts
+        // too. No preventDefault, so the tap still focuses the field naturally.
+        if (event && event.type === 'click' && _recording && _micPausedForBackground
+          && normalizeVoiceIndicatorMode(getPref('voice-indicator-mode')) === VOICE_INDICATOR_COMPOSER
+          && textarea === _activeTextarea && typeof textarea.closest === 'function'
+          && textarea.closest('.fleet-chat-input-area')) {
+          toggleRecording()
+        }
+        // Ghost text shows only in an empty composer; flip the indicator the
+        // moment typing crosses the boundary, in either direction.
+        if (event && event.type === 'input' && textarea === _activeTextarea
+          && normalizeVoiceIndicatorMode(getPref('voice-indicator-mode')) === VOICE_INDICATOR_COMPOSER
+          && _lastVoiceIndicatorSnapshot && _lastVoiceIndicatorSnapshot.target === textarea
+          && _lastVoiceIndicatorSnapshot.empty !== (textarea.value.length === 0)) {
+          renderVoiceIndicator()
+        }
         if (
           event &&
           typeof event === 'object' &&
@@ -5336,6 +5584,22 @@ function vdiscard(key, msg, data) {
 if (typeof window !== 'undefined') {
   window.__voiceLogs = _voiceLogs
 }
+// Automated-browser handle for the composer indicator suite: drives mic
+// level and the paused flag through the real render paths. Gated on the same
+// detection main.tsx uses (?pw=1 / webdriver) — never present for people.
+if (typeof window !== 'undefined') {
+  try {
+    if (navigator.webdriver || new URL(window.location.href).searchParams.get('pw') === '1') {
+      window.__voiceIndicatorTest = {
+        setInputLevel(level) { setMicInputLevel(level) },
+        setMicPausedForTap(value) {
+          _micPausedForBackground = !!value
+          if (_recording) showRecordingHud()
+        },
+      }
+    }
+  } catch { /* location may be unavailable */ }
+}
 
 // --- Session-independent state probe ---
 //
@@ -5686,6 +5950,7 @@ export async function initVoice() {
   await Promise.race([whenPrefsLoaded(), new Promise(r => setTimeout(r, 2000))])
   let prefBackend = getPref('voice-backend')   // 'deepgram-sdk' | 'whisper' | 'chrome' | '' (off)
   let prefMeter = getPref('voice-hud-meter')
+  let prefIndicatorMode = getPref('voice-indicator-mode')
 
   if (prefBackend === 'chrome') {
     _backend = 'chrome'
@@ -5748,6 +6013,15 @@ export async function initVoice() {
     if (nextPrefMeter !== prefMeter) {
       prefMeter = nextPrefMeter
       paintMicLevel()
+    }
+    // Voice indicator live switch: re-resolve the surface immediately, so
+    // flipping between Floating HUD and In composer repaints at once.
+    const nextPrefIndicator = getPref('voice-indicator-mode')
+    if (nextPrefIndicator !== prefIndicatorMode) {
+      prefIndicatorMode = nextPrefIndicator
+      _composerTransientText = null
+      if (_recording) showRecordingHud()
+      renderVoiceIndicator()
     }
     // "Agent subtitles" off means off now, not off for the next one. The gate in
     // maybeShowRadioSubtitleForIncomingChat only decides whether the NEXT card
@@ -5822,6 +6096,12 @@ export async function initVoice() {
   // Also abort when tab goes hidden — Safari suspends recognition but
   // the callback can fire during the suspension transition.
   document.addEventListener('visibilitychange', onVoiceVisibilityChange)
+
+  // Composer indicator fallback: the owning composer scrolling or resizing
+  // off screen hands the indicator back to the floating HUD (rAF-throttled;
+  // the 1 Hz watchdog backstops pans and repaints that emit no event).
+  window.addEventListener('scroll', scheduleVoiceVisibilityCheck, { capture: true, passive: true })
+  window.addEventListener('resize', scheduleVoiceVisibilityCheck)
 
   const backend = _backend === 'deepgram' ? 'deepgram-sdk' : _backend === 'whisper-stream' ? 'whisper' : 'Web Speech API'
   console.log(`voice: initialized v8 — ${backend} — BroadcastChannel: ${!!_micChannel}`)
@@ -5930,6 +6210,12 @@ export const __test = {
   reconcileUpstream() { reconcileUpstream() },
   upstreamPaused() { return _dgUpstreamPaused },
   micPausedForTap() { return _micPausedForBackground },
+  setMicPausedForTap(value) { _micPausedForBackground = !!value },
+  setInputLevel(level) { setMicInputLevel(level) },
+  indicatorState() { return getVoiceIndicatorState() },
+  renderIndicator() { return renderVoiceIndicator() },
+  composerTarget() { return voiceComposerTarget() },
+  activateIndicator() { return activateVoiceIndicatorStatus() },
   reasonShort() { return voiceReasonShort() },
   speechHeardAt(ms) { _speechHeardAt = ms },
   setMicAudible(value, lastResultAgoMs = null) { _micAudible = !!value; if (lastResultAgoMs !== null) _lastResultTime = Date.now() - lastResultAgoMs },
@@ -6015,6 +6301,10 @@ export const __test = {
     _voiceBoundaryTelemetry.contaminationDropped = 0
     _voiceBoundaryTelemetry.lastBoundary = null
     _voiceLogs.length = 0
+    _composerTransientText = null
+    _lastVoiceIndicatorSnapshot = null
+    clearComposerMeter()
+    if (_voiceVisibilityRaf) { cancelAnimationFrame(_voiceVisibilityRaf); _voiceVisibilityRaf = 0 }
   },
 }
 let _backendSelection = 0

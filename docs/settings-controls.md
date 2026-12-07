@@ -202,3 +202,18 @@ and `tlda:device-pref:voice-input`):
   recordings by `src/recording/recordingAudioMixer.ts` (`src/recording/recorder.ts`)
   using explicitly classified remote collaborator microphone tracks without
   muting call playback or feeding audio back into the published local mic.
+
+## Voice indicator mode
+
+`voice-indicator-mode` (`'hud'` default / `'composer'`, Preferences → Voice →
+**Voice indicator**: `Floating HUD` / `In composer`) chooses where recording
+voice state shows. The default lives in `DEFAULTS` in `src/preferences.ts`
+(per "Where the default actually lives" above) — `'hud'`, so nothing changes
+until `'composer'` is chosen. Readers: `src/voice.mjs`
+(`normalizeVoiceIndicatorMode`, the `showHud` / `showRecordingHud` routing,
+meter painting, tap-resume) and `src/shapes/FleetChatShape.tsx`
+(`useVoiceComposerIndicator`, mic glyph, status strip, ghost placeholder),
+with live switching through the existing `subscribePref` handler in
+`initVoice`. Coverage keeps the control live: unit tests drive both modes
+(`tests/voice-composer-indicator.test.mjs`), and the browser suite asserts the
+HUD hides in composer mode while composer chrome never renders in hud mode.

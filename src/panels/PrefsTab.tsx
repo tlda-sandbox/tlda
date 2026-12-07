@@ -274,6 +274,7 @@ function readAll() {
     voiceBackend: getPref('voice-backend'),
     voiceToggleKey: getPref('voice-toggle-key'),
     voiceHudMeter: getPref('voice-hud-meter'),
+    voiceIndicatorMode: getPref('voice-indicator-mode'),
     voiceSubmitWords: getPref('voice-submit-words'),
     sourceEditorVoiceTarget: getPref('source-editor-voice-target'),
     voicePcmBacklogMb: getPref('voice-pcm-backlog-mb'),
@@ -895,6 +896,19 @@ export function PrefsTab({
             {voiceBackendsStatus !== 'ready' && (
               <option value="__pending" disabled>{pendingVoiceBackendLabel}</option>
             )}
+          </select>
+        </div>
+
+        <div className="prefs-choice-row">
+          <span>Voice indicator</span>
+          <select
+            aria-label="Voice indicator"
+            value={prefs.voiceIndicatorMode}
+            onChange={e => setPref('voice-indicator-mode', e.target.value as 'hud' | 'composer')}
+            className="prefs-select"
+          >
+            <option value="hud">Floating HUD</option>
+            <option value="composer">In composer</option>
           </select>
         </div>
 
