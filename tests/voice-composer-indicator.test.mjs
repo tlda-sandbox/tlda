@@ -171,7 +171,7 @@ const hudStatusWord = () => document.querySelector('#voice-hud [data-voice-state
 
 test('hud mode (the default) renders the floating HUD and no composer indicator', () => {
   assert.equal(prefs.getPref('voice-indicator-mode'), 'hud')
-  const { area } = recordingWithComposer()
+  const { area, textarea } = recordingWithComposer()
   try {
     __test.tick()
     assert.equal(hudDisplay(), 'flex')
@@ -182,6 +182,7 @@ test('hud mode (the default) renders the floating HUD and no composer indicator'
     assert.equal(snap.glyph, null)
     assert.equal(snap.statusText, null)
     assert.equal(area.style.backgroundImage, '')
+    assert.equal(textarea.style.backgroundImage, '')
   } finally {
     area.remove()
     __test.resetForVoiceTest()
@@ -201,9 +202,10 @@ test('composer mode with a visible chat composer hides the HUD and owns the indi
     assert.equal(snap.glyphLabel, 'mic live')
     assert.equal(snap.statusText, null)
     assert.equal(snap.empty, true)
-    assert.match(area.style.backgroundImage, /linear-gradient/)
-    assert.equal(area.style.backgroundSize, '100% 2px')
-    assert.equal(area.style.backgroundPosition, 'left bottom')
+    assert.match(textarea.style.backgroundImage, /linear-gradient/)
+    assert.equal(textarea.style.backgroundSize, '100% 2px')
+    assert.equal(textarea.style.backgroundPosition, 'left bottom')
+    assert.equal(area.style.backgroundImage, '', 'the input area itself is untouched')
     // Audible input flips the glyph to waves, through the live level path.
     __test.setInputLevel(0.5)
     await new Promise(resolve => setTimeout(resolve, 20))
@@ -356,7 +358,7 @@ test('fallback: removed, zero-size, off-screen, and non-composer targets show th
   try {
     // Removed from the document.
     {
-      const { area } = recordingWithComposer()
+      const { area, textarea } = recordingWithComposer()
       __test.tick()
       assert.equal(__test.indicatorState().target !== null, true)
       area.remove()
@@ -364,7 +366,7 @@ test('fallback: removed, zero-size, off-screen, and non-composer targets show th
       assert.equal(__test.composerTarget(), null)
       assert.equal(hudDisplay(), 'flex')
       assert.equal(__test.indicatorState().target, null)
-      assert.equal(area.style.backgroundImage, '')
+      assert.equal(textarea.style.backgroundImage, '')
       area.remove()
     }
     // Zero-size box (what jsdom reports without a mocked rect).
@@ -413,7 +415,7 @@ test('fallback: removed, zero-size, off-screen, and non-composer targets show th
 
 test('fallback: an active call forces the HUD until it ends', () => {
   useComposerMode()
-  const { area } = recordingWithComposer()
+  const { area, textarea } = recordingWithComposer()
   try {
     __test.tick()
     assert.equal(hudDisplay(), 'none')
@@ -421,7 +423,7 @@ test('fallback: an active call forces the HUD until it ends', () => {
     assert.equal(__test.composerTarget(), null)
     assert.equal(hudDisplay(), 'flex')
     assert.equal(__test.indicatorState().target, null)
-    assert.equal(area.style.backgroundImage, '')
+    assert.equal(textarea.style.backgroundImage, '')
     voice.setCallMicState(null)
     assert.equal(hudDisplay(), 'none')
     assert.equal(__test.indicatorState().target !== null, true)
@@ -478,10 +480,10 @@ test('switching the mode flips the surface; idle stop goes dark in composer mode
     flipMode('composer')
     assert.equal(hudDisplay(), 'none')
     assert.equal(__test.indicatorState().target, textarea)
-    assert.match(area.style.backgroundImage, /linear-gradient/)
+    assert.match(textarea.style.backgroundImage, /linear-gradient/)
     flipMode('hud')
     assert.equal(hudDisplay(), 'flex')
-    assert.equal(area.style.backgroundImage, '')
+    assert.equal(textarea.style.backgroundImage, '')
     // Stopping in composer mode clears everything and shows no 'off' plaque.
     flipMode('composer')
     assert.equal(hudDisplay(), 'none')
@@ -490,7 +492,7 @@ test('switching the mode flips the surface; idle stop goes dark in composer mode
     const snap = __test.indicatorState()
     assert.equal(snap.glyph, null)
     assert.equal(snap.statusText, null)
-    assert.equal(area.style.backgroundImage, '')
+    assert.equal(textarea.style.backgroundImage, '')
   } finally {
     area.remove()
     useHudMode()

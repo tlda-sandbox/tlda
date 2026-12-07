@@ -2255,30 +2255,32 @@ function hideHudElement() {
   _hud.style.display = 'none'
 }
 
-// 2px bottom-edge audio meter on the owning composer's input area. Pure
-// background painting — React never sets these properties there, so clearing
-// back to '' restores the element exactly and no box ever changes size.
-let _composerMeterArea = null
+// 2px bottom-edge audio meter on the owning composer's field. Pure
+// background painting — React sets the field's `background` shorthand once
+// (a constant it never rewrites) and never touches these image properties,
+// so clearing back to '' restores the element exactly and no box ever changes
+// size. Same VOICE_METER_EDGE recipe as the HUD.
+let _composerMeterTextarea = null
 
 function clearComposerMeter() {
-  if (!_composerMeterArea) return
-  _composerMeterArea.style.backgroundImage = ''
-  _composerMeterArea.style.backgroundSize = ''
-  _composerMeterArea.style.backgroundPosition = ''
-  _composerMeterArea.style.backgroundRepeat = ''
-  _composerMeterArea = null
+  if (!_composerMeterTextarea) return
+  _composerMeterTextarea.style.backgroundImage = ''
+  _composerMeterTextarea.style.backgroundSize = ''
+  _composerMeterTextarea.style.backgroundPosition = ''
+  _composerMeterTextarea.style.backgroundRepeat = ''
+  _composerMeterTextarea = null
 }
 
 function paintComposerMeter(level = _micLevel) {
   const owner = _recording ? voiceComposerTarget() : null
-  if (_composerMeterArea && (!owner || _composerMeterArea !== owner.area)) clearComposerMeter()
+  if (_composerMeterTextarea && (!owner || _composerMeterTextarea !== owner.ta)) clearComposerMeter()
   if (!owner) return
   const displayedLevel = Math.max(0.025, Math.min(1, Math.max(0, level)))
-  _composerMeterArea = owner.area
-  owner.area.style.backgroundImage = micLevelGradient(displayedLevel, DOT_GREEN, 0.5)
-  owner.area.style.backgroundRepeat = 'no-repeat'
-  owner.area.style.backgroundSize = '100% 2px'
-  owner.area.style.backgroundPosition = 'left bottom'
+  _composerMeterTextarea = owner.ta
+  owner.ta.style.backgroundImage = micLevelGradient(displayedLevel, DOT_GREEN, 0.5)
+  owner.ta.style.backgroundRepeat = 'no-repeat'
+  owner.ta.style.backgroundSize = '100% 2px'
+  owner.ta.style.backgroundPosition = 'left bottom'
 }
 
 // The owning composer scrolls, resizes, or unmounts under a recording: flip

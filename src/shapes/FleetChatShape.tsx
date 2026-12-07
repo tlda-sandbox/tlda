@@ -9955,6 +9955,27 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
             </>
         </div>
 
+        {/* Voice status strip (composer indicator mode only): one reserved
+            line as a sibling right above the input area. Always mounted in
+            the mode — transparent when idle — so warnings never shift
+            anything, and the input area's own box is untouched so the
+            send-hint row keeps its exact alignment with the field. */}
+        {voiceIndicator.mode === 'composer' && (
+          <div
+            className="fleet-voice-strip"
+            data-voice-strip={voiceIndicator.stripText ? (voiceIndicator.stripAction ?? 'info') : 'idle'}
+            title={voiceIndicator.stripTitle ?? undefined}
+            aria-hidden={!voiceIndicator.stripText}
+            onClick={voiceIndicator.stripAction ? (e) => { e.stopPropagation(); e.preventDefault(); activateVoiceIndicatorStatus() } : undefined}
+            style={{
+              visibility: filterOpen ? 'hidden' : 'visible',
+              ...(voiceIndicator.stripAction ? { cursor: 'pointer' } : {}),
+            }}
+          >
+            {voiceIndicator.stripText ?? '\u00a0'}
+          </div>
+        )}
+
         {/* Input — outside scroll container, flex sibling with flexShrink:0 */}
         <div
           ref={inputAreaRef}
@@ -9982,21 +10003,6 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
             visibility: filterOpen ? 'hidden' : 'visible',
           }}
         >
-          {/* Voice status strip (composer indicator mode only): one reserved
-              line tucked under the top border. Always mounted in the mode —
-              transparent when idle — so warnings never shift the composer. */}
-          {voiceIndicator.mode === 'composer' && (
-            <div
-              className="fleet-voice-strip"
-              data-voice-strip={voiceIndicator.stripText ? (voiceIndicator.stripAction ?? 'info') : 'idle'}
-              title={voiceIndicator.stripTitle ?? undefined}
-              aria-hidden={!voiceIndicator.stripText}
-              onClick={voiceIndicator.stripAction ? (e) => { e.stopPropagation(); e.preventDefault(); activateVoiceIndicatorStatus() } : undefined}
-              style={voiceIndicator.stripAction ? { cursor: 'pointer' } : undefined}
-            >
-              {voiceIndicator.stripText ?? '\u00a0'}
-            </div>
-          )}
           {/* Terminal hover pane — floats below the input area when the terminal icon is hovered or pinned */}
           {(termHoverVisible || termHoverPinned) && activeTerminalHoverId && (
             <TerminalHoverPane

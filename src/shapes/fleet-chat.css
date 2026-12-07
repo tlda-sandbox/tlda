@@ -313,17 +313,20 @@
   font-family: inherit;
 }
 /* Composer voice indicator (voice-indicator-mode 'composer' only — none of
-   these elements render in hud mode). The strip reserves one idle line under
-   the input area's top border so warnings never shift the composer; the glyph
-   inherits the send target's quiet gray tone. */
+   these elements render in hud mode). The strip is a sibling right above the
+   input area and reserves one idle line so warnings never shift anything;
+   the glyph inherits the send target's quiet gray tone. */
 .fleet-voice-strip {
+  flex: none;
   font-size: var(--fleet-font-micro);
   line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
-  padding: 0 8px 2px;
+  /* Left edge lines up with the field's text: the input area's 4px padding
+     plus the field's 1px border and 8px padding. */
+  padding: 1px 8px 2px 13px;
   color: transparent;
   user-select: none;
   -webkit-user-select: none;
