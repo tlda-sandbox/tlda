@@ -40,8 +40,13 @@ export function applyMintCandidate(input: string, candidate: string): string {
   const { pos, prefix } = activeMintToken(input)
   const tokens = input.trim().split(/\s+/).filter(Boolean)
   if (pos === 4) {
-    const key = prefix.includes(':') ? prefix.slice(0, prefix.indexOf(':')) : (candidate.includes(':') ? candidate.slice(0, candidate.indexOf(':')) : '')
-    const next = candidate.includes(':') ? candidate : `${key}:${candidate}`
+    const hasPrefixKey = prefix.includes(':')
+    const key = hasPrefixKey
+      ? prefix.slice(0, prefix.indexOf(':'))
+      : (candidate.includes(':') ? candidate.slice(0, candidate.indexOf(':')) : '')
+    const next = hasPrefixKey
+      ? `${key}:${candidate}`
+      : (candidate.includes(':') ? candidate : `${key}:${candidate}`)
     // The word being typed is what the candidate replaces.
     if (prefix && !/\s$/.test(input)) tokens.pop()
     const existingIndex = key ? tokens.findIndex(token => token.startsWith(`${key}:`)) : -1
@@ -71,6 +76,43 @@ export type MintOptionSpecs = Record<string, MintOptionSpec>
 /** The keys that route a mint rather than configure the model. */
 export const MINT_ROUTING_OPTIONS = ['machine', 'seat'] as const
 
+/**
+ * Map connected daemon keys (e.g. `["air:testing", "mini:testing"]`) to short
+ * host names (`"air"`, `"mini"`) whenever each host prefix (before `:`) is
+ * unique among the connected daemons. Falls back to the full `machine:env` key
+ * only for daemons whose host prefix appears more than once.
+ */
+export function mintMachineDisplayNames(daemonKeys: readonly string[]): Map<string, string> {
+  const hostCounts = new Map<string, number>()
+  for (const key of daemonKeys) {
+    const colon = key.indexOf(':')
+    const host = colon > 0 ? key.slice(0, colon) : key
+    hostCounts.set(host, (hostCounts.get(host) || 0) + 1)
+  }
+  const displayByKey = new Map<string, string>()
+  for (const key of daemonKeys) {
+    const colon = key.indexOf(':')
+    const host = colon > 0 ? key.slice(0, colon) : key
+    displayByKey.set(key, (hostCounts.get(host) || 0) === 1 ? host : key)
+  }
+  return displayByKey
+}
+
+/**
+ * Resolve a typed `machine:` value (either a short host name like `"air"` or a
+ * full daemon key like `"air:testing"`) back to the exact connected daemon key,
+ * or `null` if it does not match any connected daemon unambiguously.
+ */
+export function resolveMintMachineKey(typed: string | null | undefined, daemonKeys: readonly string[]): string | null {
+  if (!typed) return null
+  if (daemonKeys.includes(typed)) return typed
+  const displayByKey = mintMachineDisplayNames(daemonKeys)
+  for (const [key, display] of displayByKey) {
+    if (display === typed) return key
+  }
+  return null
+}
+
 /** Every option a mint offers, in row order: machine, the model's options, seat. */
 export function mintOptionSpecs({ modelOptions = {}, machines = [], defaultMachine = '', accounts = [], defaultAccount = '' }: {
   modelOptions?: MintOptionSpecs
@@ -80,10 +122,38 @@ export function mintOptionSpecs({ modelOptions = {}, machines = [], defaultMachi
   defaultAccount?: string | null
 }): MintOptionSpecs {
   const out: MintOptionSpecs = {}
-  if (machines.length > 1) out.machine = { default: defaultMachine || '', values: Object.fromEntries(machines.map(m => [m, {}])) }
+  if (machines.length > 1) {
+    const displayByKey = mintMachineDisplayNames(machines)
+    const displayMachines = machines.map(m => displayByKey.get(m) || m)
+    const resolvedDefault = defaultMachine ? (displayByKey.get(defaultMachine) || defaultMachine) : ''
+    out.machine = { default: resolvedDefault, values: Object.fromEntries(displayMachines.map(m => [m, {}])) }
+  }
   for (const [key, spec] of Object.entries(modelOptions)) if (!(MINT_ROUTING_OPTIONS as readonly string[]).includes(key)) out[key] = spec
   if (accounts.length) out.seat = { default: defaultAccount || '', values: Object.fromEntries(accounts.map(a => [a, {}])) }
   return out
+}
+
+/**
+ * Format a pos-4 option candidate for display in the choices list.
+ * Only strips `key:` when the active prefix has no colon yet and `candidate` is
+ * an unfolded `${knownKey}:${value}` entry; colons inside a bare option value
+ * (e.g. `mini:stable` after typing `machine:`) are never stripped.
+ */
+export function mintCandidateDisplayLabel(
+  candidate: string,
+  activePrefix: string,
+  specs: MintOptionSpecs,
+): { text: string; isUnfoldedValue: boolean } {
+  if (!activePrefix.includes(':')) {
+    const colon = candidate.indexOf(':')
+    if (colon > 0 && colon < candidate.length - 1) {
+      const key = candidate.slice(0, colon)
+      if (Object.prototype.hasOwnProperty.call(specs, key)) {
+        return { text: candidate.slice(colon + 1), isUnfoldedValue: true }
+      }
+    }
+  }
+  return { text: candidate, isUnfoldedValue: false }
 }
 
 /** A mint's typed options split into its routing (machine, seat) and the model's own. */
