@@ -1,0 +1,213 @@
+// After `npx vite build`: node --import tsx --test tests/mint-machine-ui.browser.mjs
+// Real-app Chromium verification of `machine:` mint UI:
+// 1. Unambiguous connected daemons (`air:testing`, `mini:testing`) display and
+//    offer short host names (`air`, `mini`), resolve back to exact daemon keys
+//    on availability/projects requests, and clear explicit `machine` when the
+//    usual daemon is chosen again.
+// 2. Ambiguous multi-env daemons (`mini:testing`, `mini:stable`, `air:testing`)
+//    preserve full `machine:env` values intact in the choice list and keep the
+//    `machine:` key prefix when applied.
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { resolve, sep } from 'node:path'
+import test from 'node:test'
+import { chromium } from 'playwright'
+import { TLSocketRoom } from '@tldraw/sync-core'
+import { syncSchema } from '../server/lib/sync-rooms.mjs'
+
+async function openMintPanel(t, { machines, defaultDaemonKey }) {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
+  const page = await browser.newPage({ viewport: { width: 1280, height: 880 } })
+  const room = new TLSocketRoom({ schema: syncSchema })
+  t.after(async () => { await browser.close(); room.close() })
+  page.setDefaultTimeout(8000)
+
+  const project = 'paper'
+  const origin = 'http://mint-machine.test'
+  const dist = resolve(process.env.TLDA_TEST_DIST || 'dist')
+  const endpoint = { http: origin, ws: 'ws://mint-machine.test' }
+  const config = { name: 'testing', database: endpoint, store: endpoint, basePath: '/', pages: 'store', licenseKey: '' }
+  const index = (await readFile(resolve(dist, 'index.html'), 'utf8')).replace(
+    /window\.__TLDA_CONFIG__=\{[^\n]*?<\/script>/,
+    'window.__TLDA_CONFIG__=' + JSON.stringify(config) + '</script>',
+  )
+  const entry = { name: project, pages: 1, format: 'svg', buildStatus: 'success', mainFile: 'example.tex', targets: [{ texBase: 'example', pages: 1 }] }
+  const availabilityMachines = []
+  const projectMachines = []
+
+  await page.addInitScript(() => {
+    localStorage.setItem('tlda-device-id', 'device-control')
+    localStorage.setItem('fleet-hud-expanded', '1')
+  })
+
+  await page.routeWebSocket('**/*', ws => {
+    const path = new URL(ws.url()).pathname
+    if (path === '/sync/doc-' + project) {
+      room.handleSocketConnect({ sessionId: project, socket: { readyState: 1, send: data => ws.send(data), close: () => ws.close() } })
+      ws.onMessage(data => room.handleSocketMessage(project, String(data)))
+      ws.onClose(() => room.handleSocketClose(project))
+    } else if (path === '/ws/fleet') {
+      ws.onMessage(raw => {
+        const msg = JSON.parse(raw)
+        if (!msg.id) return
+        const actor = { id: 'fleet:control', name: 'control' }
+        const replies = {
+          login: actor,
+          register: { agent: actor },
+          'prefs-get-all': {},
+          'agents-page': { agents: [], totals: { awake: 0, total: 0 } },
+        }
+        ws.send(JSON.stringify({ id: msg.id, result: replies[msg.type] || {} }))
+      })
+    } else {
+      ws.close()
+    }
+  })
+
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url())
+    if (url.origin !== origin) return route.abort()
+    const path = url.pathname.replace('/docs/' + project + '/', '/')
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body: index })
+    if (path === '/api/health') return route.fulfill({ json: { ok: true, machines } })
+    if (path === '/api/fleet/spawn-availability') {
+      const requestedMachine = url.searchParams.get('machine')
+      availabilityMachines.push(requestedMachine)
+      const resolvedKey = requestedMachine || defaultDaemonKey
+      return route.fulfill({
+        json: {
+          ok: true,
+          machine_id: resolvedKey.split(':')[0],
+          daemon_key: resolvedKey,
+          capabilities: {
+            harnesses: {
+              claude: {
+                kind: 'claude',
+                available: true,
+                defaultAccount: 'max',
+                models: [{ alias: 'opus', default: true, options: { effort: { default: 'high', values: { low: {}, high: {} } } } }],
+                accounts: [{ name: 'max', ok: true }],
+              },
+            },
+          },
+        },
+      })
+    }
+    if (path === '/manifest.json') return route.fulfill({ json: { documents: { [project]: entry } } })
+    if (path === '/api/projects/' + project) return route.fulfill({ json: entry })
+    if (path === '/api/projects') {
+      projectMachines.push(url.searchParams.get('machine'))
+      return route.fulfill({ json: { projects: [{ name: project }] } })
+    }
+    if (path === '/api/fleet-table') {
+      return route.fulfill({ json: { agents: [], filterOptions: { names: [], models: [], projects: [project] } } })
+    }
+    if (path === '/page-info.json' || path === '/document-manifest.json') {
+      return route.fulfill({
+        json: {
+          source: { format: 'latex', renderer: 'latex', root: 'example.tex' },
+          document: { format: 'pdf' },
+          view: { kind: 'svg-pages', capabilities: { presentation: false, sourceMapping: true, searchableText: true } },
+          pages: [{ file: 'example-page-1.svg', width: 620, height: 860 }],
+        },
+      })
+    }
+    if (path === '/example-page-1.svg') {
+      return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 860"/>' })
+    }
+    const asset = resolve(dist, '.' + path)
+    if (asset.startsWith(dist + sep) && path.startsWith('/assets/')) return route.fulfill({ path: asset })
+    return route.fulfill({ status: 404 })
+  })
+
+  await page.goto(origin + '/?project=' + project + '&pw=1&name=control')
+  await page.waitForFunction(() => {
+    try { return !!(window.__tldraw_editor__ && window.__tldaCameraRestoredAt && window.__tldraw_editor__.getViewport('wm:fleet-hud')) } catch { return false }
+  })
+  await page.evaluate(() => {
+    const editor = window.__tldraw_editor__
+    const existing = editor.getCurrentPageShapes().filter(s => s.type.startsWith('fleet-')).map(s => s.id)
+    if (existing.length) editor.deleteShapes(existing)
+    const hudCam = editor.getViewport('wm:fleet-hud').camera
+    editor.createShape({
+      id: 'shape:mint-machine-panel',
+      type: 'fleet-agents',
+      x: -hudCam.x + 120 / hudCam.z,
+      y: -hudCam.y + 180 / hudCam.z,
+      props: { userId: 'fleet:control', deviceId: 'device-control', w: 420 / hudCam.z, h: 360 / hudCam.z },
+    })
+  })
+  const panel = page.locator('.fleet-hud-wrap [data-shape-id="shape:mint-machine-panel"] .fleet-agents-shape').first()
+  await panel.waitFor({ state: 'visible' })
+  await page.waitForTimeout(200)
+  const box = await panel.boundingBox()
+  if (box && (box.x < 40 || box.x > 700 || box.y < 140 || box.y > 500)) {
+    await page.evaluate(({ dx, dy }) => {
+      const editor = window.__tldraw_editor__
+      const z = editor.getViewport('wm:fleet-hud')?.camera?.z || 1
+      const s = editor.getShape('shape:mint-machine-panel')
+      if (s) editor.updateShape({ id: s.id, type: s.type, x: s.x + dx / z, y: s.y + dy / z })
+    }, { dx: 120 - box.x, dy: 240 - box.y })
+    await page.waitForTimeout(150)
+  }
+  return { page, panel, availabilityMachines, projectMachines }
+}
+
+test('unambiguous daemons show air/mini under machine: and route to full daemon keys', async t => {
+  const { page, panel, availabilityMachines } = await openMintPanel(t, {
+    machines: ['air:testing', 'mini:testing'],
+    defaultDaemonKey: 'mini:testing',
+  })
+
+  const mintBtn = panel.getByRole('button', { name: 'Mint', exact: true })
+  await mintBtn.click()
+  const field = panel.locator('.fleet-agents-spawn-search')
+  const machineOption = panel.locator('.fleet-agents-mint-option', { hasText: /^machine:/ })
+  await machineOption.waitFor({ state: 'visible' })
+  await page.waitForFunction(() => {
+    const btn = document.querySelector('.fleet-agents-mint-option')
+    return btn && /machine:\s*mini/.test(btn.textContent || '')
+  })
+  assert.equal((await machineOption.innerText()).trim(), 'machine: mini')
+
+  // Clicking machine: offers `air` and `mini` (never `testing` and `testing`).
+  await machineOption.click()
+  const choices = panel.locator('[aria-label="option choices"] .fleet-agents-mint-choice')
+  await choices.first().waitFor({ state: 'visible' })
+  assert.deepEqual(await choices.allTextContents(), ['air', 'mini'])
+
+  // Picking `air` writes `machine:air` and resolves to `air:testing` on availability.
+  await choices.filter({ hasText: /^air$/ }).click()
+  assert.match(await field.inputValue(), /\bmachine:air$/)
+  await page.waitForTimeout(150)
+  assert.ok(availabilityMachines.includes('air:testing'), `expected availability lookup for air:testing, got ${JSON.stringify(availabilityMachines)}`)
+
+  // Picking the usual machine (`mini`) again clears explicit machine back to default.
+  const beforeBackToUsual = availabilityMachines.length
+  await machineOption.click()
+  await choices.filter({ hasText: /^mini$/ }).click()
+  assert.match(await field.inputValue(), /\bmachine:mini$/)
+  await page.waitForTimeout(150)
+  const afterBackToUsual = availabilityMachines.slice(beforeBackToUsual)
+  assert.ok(afterBackToUsual.includes(null), `expected picking usual machine to clear explicit machine, got ${JSON.stringify(afterBackToUsual)}`)
+})
+
+test('ambiguous multi-env daemons keep full machine:env values intact in choices and input', async t => {
+  const { page, panel, availabilityMachines } = await openMintPanel(t, {
+    machines: ['mini:testing', 'mini:stable', 'air:testing'],
+    defaultDaemonKey: 'mini:testing',
+  })
+
+  const mintBtn = panel.getByRole('button', { name: 'Mint', exact: true })
+  await mintBtn.click()
+  const field = panel.locator('.fleet-agents-spawn-search')
+  await field.fill('paper kitty opus machine:')
+  const choices = panel.locator('[aria-label="option choices"] .fleet-agents-mint-choice')
+  await choices.first().waitFor({ state: 'visible' })
+  assert.deepEqual(await choices.allTextContents(), ['mini:testing', 'mini:stable', 'air'])
+
+  await choices.filter({ hasText: /^mini:stable$/ }).click()
+  assert.equal(await field.inputValue(), 'paper kitty opus machine:mini:stable')
+  await page.waitForTimeout(150)
+  assert.ok(availabilityMachines.includes('mini:stable'), `expected availability lookup for mini:stable, got ${JSON.stringify(availabilityMachines)}`)
+})
