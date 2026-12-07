@@ -11,7 +11,7 @@ export const HASHED_ASSET = /\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/
 // revalidated every time so a new build is picked up; a file whose name carries a
 // hash of its contents never changes under that name, so the browser keeps it.
 export function appAssetCacheControl(filePath) {
-  if (filePath.endsWith('index.html')) return 'no-cache'
+  if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) return 'no-cache'
   if (HASHED_ASSET.test(filePath.replaceAll('\\', '/'))) return 'public, max-age=31536000, immutable'
   return null
 }

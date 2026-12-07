@@ -17,6 +17,11 @@
 
 import { ClientWebSocketAdapter } from '@tldraw/sync-core'
 import { createSocketTransitionTracker } from './socketTransitions.mjs'
+import {
+  onBackendRecovered,
+  reportBackendTransportConnected,
+  reportBackendTransportDisconnected,
+} from './tailscale/connectionRecovery.ts'
 
 /**
  * The URL useSync 5.2.0 would build for `uri`. Kept identical, including the
@@ -41,6 +46,15 @@ export class ObservedClientWebSocketAdapter extends ClientWebSocketAdapter {
     super(getUri)
     this._transitions = tracker
     this._closingByOwner = false
+    this._unsubscribeRecovery = onBackendRecovered(() => {
+      this.nudgeReconnect()
+    })
+  }
+
+  nudgeReconnect() {
+    if (this.isDisposed || this._closingByOwner) return
+    if (this.connectionStatus === 'online') return
+    this._reconnectManager?.maybeReconnected?.()
   }
 
   _setNewSocket(ws) {
@@ -51,18 +65,23 @@ export class ObservedClientWebSocketAdapter extends ClientWebSocketAdapter {
     this._observedSocket = ws
     const tracker = this._transitions
     ws.addEventListener('open', () => {
-      if (this._observedSocket === ws) tracker.opened()
+      if (this._observedSocket === ws) {
+        tracker.opened()
+        reportBackendTransportConnected('canvas-sync')
+      }
     })
     ws.addEventListener('close', event => {
       if (this._observedSocket !== ws) return
+      const intentional = this._closingByOwner || this.isDisposed
       tracker.closed({
       code: event?.code,
       reason: event?.reason,
       wasClean: event?.wasClean,
       // The adapter being disposed (document unmount) is this tab's choice.
-      intentional: this._closingByOwner || this.isDisposed,
-      cause: this._closingByOwner || this.isDisposed ? 'adapter-closed' : null,
+      intentional,
+      cause: intentional ? 'adapter-closed' : null,
       })
+      if (!intentional) reportBackendTransportDisconnected('canvas-sync')
     })
   }
 
@@ -77,6 +96,8 @@ export class ObservedClientWebSocketAdapter extends ClientWebSocketAdapter {
 
   close() {
     this._closingByOwner = true
+    this._unsubscribeRecovery?.()
+    this._unsubscribeRecovery = null
     return super.close()
   }
 }

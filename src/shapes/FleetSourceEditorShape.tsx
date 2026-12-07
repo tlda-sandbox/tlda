@@ -7,6 +7,8 @@
  * participant and pushes checkpoints through the normal project authority path.
  */
 import { firstDeclaredRootPath } from '../projectRoots'
+import { onBackendRecovered } from '../tailscale/connectionRecovery'
+import { recoverySnapshotStore } from '../tailscale/sessionSnapshot'
 import {
   stopEventPropagation,
   useEditor,
@@ -2103,6 +2105,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
               } else {
                 setStatus('synced')
                 setStatusText(message.building || message.status === 'queued' ? 'Synced; build queued' : 'Synced')
+                if (doc?.projectName) recoverySnapshotStore.clearSourceEditorDraft(doc.projectName, file)
               }
             } else if (message.status === 'conflict') {
               // MARK THE FILE. The room is holding this edit because the
@@ -2148,6 +2151,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           sourceRoomReconnectRef.current = at === null || at <= Date.now() ? 'Attempting now.' : `Next attempt at ${new Date(at).toLocaleTimeString()}.`
           if (!cancelled) showSourceRoomDisconnected()
         }
+        let cleanupDraftListeners: (() => void) | null = null
         // Reuse the browser's existing reconnect policy. The room protocol is
         // plain JSON, so it must not use the tldraw adapter's chunked framing.
         const socket = {
@@ -2160,6 +2164,8 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             return true
           },
           close() {
+            cleanupDraftListeners?.()
+            cleanupDraftListeners = null
             reconnect.close()
             window.clearTimeout(timeout)
             this._ws?.close()
@@ -2242,6 +2248,32 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           },
         }
         const reconnect = new ReconnectManager(socket, () => sourceSyncPath(doc!.projectName, sourcePath, shape.props.userId || shape.props.deviceId || ''))
+        const unsubscribeRecovery = onBackendRecovered(() => {
+          if (!cancelled) reconnect.maybeReconnected()
+        })
+        const persistEditorDraftNow = () => {
+          if (!doc?.projectName) return
+          const text = fullSourceRef.current
+          if (typeof text !== 'string') return
+          recoverySnapshotStore.saveSourceEditorDraft({
+            project: doc.projectName,
+            file,
+            text,
+            savedText: savedTextRef.current,
+            baseRevision: loadedSourceRevisionRef.current,
+            selectionAnchor: cmViewRef.current?.state.selection.main.head ?? null,
+          })
+        }
+        const onDraftVisibility = () => {
+          if (document.visibilityState === 'hidden') persistEditorDraftNow()
+        }
+        document.addEventListener('visibilitychange', onDraftVisibility)
+        window.addEventListener('pagehide', persistEditorDraftNow)
+        cleanupDraftListeners = () => {
+          unsubscribeRecovery()
+          document.removeEventListener('visibilitychange', onDraftVisibility)
+          window.removeEventListener('pagehide', persistEditorDraftNow)
+        }
         roomSocket = socket
         sourceRoomSocketRef.current?.close()
         sourceRoomSocketRef.current = socket
@@ -2250,6 +2282,18 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           if (!socket.send(JSON.stringify({ type: 'update', update: uint8ToBase64(update) }))) showSourceRoomDisconnected()
         })
         const sourceRevision = await initialSync
+        const retainedDraft = doc?.projectName ? recoverySnapshotStore.getSourceEditorDraft(doc.projectName, file) : null
+        if (
+          retainedDraft
+          && retainedDraft.text !== ytext.toString()
+          && retainedDraft.savedText === ytext.toString()
+          && (!retainedDraft.baseRevision || !sourceRevision || retainedDraft.baseRevision === sourceRevision)
+        ) {
+          ydoc.transact(() => {
+            ytext.delete(0, ytext.length)
+            ytext.insert(0, retainedDraft.text)
+          }, 'recovery-draft')
+        }
         const text = ytext.toString()
         if (cancelled || !cmHostRef.current) {
           socket.close()
@@ -2346,6 +2390,16 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 	              if (!update.docChanged) return
 	              const currentText = update.state.doc.toString()
 	              fullSourceRef.current = currentText
+	              if (doc?.projectName) {
+	                recoverySnapshotStore.saveSourceEditorDraft({
+	                  project: doc.projectName,
+	                  file,
+	                  text: currentText,
+	                  savedText: savedTextRef.current,
+	                  baseRevision: loadedSourceRevisionRef.current,
+	                  selectionAnchor: update.state.selection.main.head,
+	                })
+	              }
 	              if (qmdFaceRef.current === 'preview') setPreviewSourceText(currentText)
               if (conflictFilesRef.current.includes(normalizeFile(file))) setConflictDocText(currentText)
               currentHasConflictMarkers = conflictMarkersAfterChanges(currentHasConflictMarkers, update.changes, update.state.doc)

@@ -58,6 +58,16 @@ import { createFleetOperationTransport } from '../../shared/fleet-operation-tran
 import { DECK_DEPTH_PREF } from '../../shared/deck-workflow.mjs'
 import { createActivityDeliveryCounters, ACTIVITY_DELIVERY_STAGES } from '../../shared/activity-delivery-counters.mjs'
 import { checkAppShellFreshness } from '../appShellFreshness.ts'
+import {
+  onBackendRecovered,
+  reportBackendTransportConnected,
+  reportBackendTransportDisconnected,
+} from '../tailscale/connectionRecovery.ts'
+import {
+  isOperationIdempotentForReplay,
+  recoverySnapshotStore,
+  shouldAutoReplayWrite,
+} from '../tailscale/sessionSnapshot.ts'
 
 // The global fleet/event store (chat, agents, activity, tasks) = the active
 // config's DATABASE, read directly from the server-injected config. No fetch, no
@@ -900,6 +910,8 @@ const _fleetSocketTransitions = createSocketTransitionTracker('fleet')
 // server or network closed it.
 let _fleetCloseCause = null
 let _reconnectDelay = 1000
+let _reconnectTimer = null
+let _recoveryUnsubscribe = null
 let _connected = false
 let _disconnectedAt = 0
 let _heartbeatInterval = null
@@ -1177,7 +1189,7 @@ export function sendViewingContext(context) {
   }
 }
 
-async function sendBrowserRequestAttempt(type, payload = {}, { idleTimeoutMs = WS_REQUEST_IDLE_MS, deadlineMs, envelope = null } = {}) {
+async function sendBrowserRequestAttempt(type, payload = {}, { idleTimeoutMs = WS_REQUEST_IDLE_MS, deadlineMs, envelope = null, onBeforeSend = null } = {}) {
   const msg = {
     type,
     ...payload,
@@ -1205,6 +1217,7 @@ async function sendBrowserRequestAttempt(type, payload = {}, { idleTimeoutMs = W
     idleTimeoutMs,
     deadlineMs,
     send: () => {
+      onBeforeSend?.()
       _ws.send(JSON.stringify({ ...msg, id }))
       return true
     },
@@ -1233,6 +1246,19 @@ function requiredSocketHuman(operation, payload) {
   return null
 }
 
+function markOutboxRowTransmitted(operationId) {
+  const rows = readBrowserDurableOutbox()
+  let changed = false
+  for (const row of rows) {
+    if (row.operationId === operationId && !row.transmitted) {
+      row.transmitted = true
+      row.transmittedAt = Date.now()
+      changed = true
+    }
+  }
+  if (changed) writeBrowserDurableOutbox(rows)
+}
+
 async function flushBrowserDurableOutbox(humanId = null) {
   if (!humanId && _browserDurableFlush) return _browserDurableFlush
   const flush = (async () => {
@@ -1241,11 +1267,31 @@ async function flushBrowserDurableOutbox(humanId = null) {
       // matching human's completed claim.
       const requiredHuman = requiredSocketHuman(row.operation, row.payload)
       if (requiredHuman !== humanId) continue
+      const deliveryState = row.transmitted ? 'in-flight-unknown' : 'queued-locally'
+      const idempotent = isOperationIdempotentForReplay(row.operation)
+      if (!shouldAutoReplayWrite({ deliveryState, idempotent })) {
+        // Never blindly replay a non-idempotent write whose server outcome is
+        // unknown after a transport drop: record it and remove from auto-replay.
+        recoverySnapshotStore.recordUncertainWrite({
+          id: row.operationId,
+          operation: row.operation,
+          idempotent: false,
+          transmittedAt: row.transmittedAt || Date.now(),
+        })
+        log.warn('fleet-transport', 'skipped auto-replay of non-idempotent write with unknown server outcome', {
+          operation_id: row.operationId, operation: row.operation,
+        })
+        writeBrowserDurableOutbox(readBrowserDurableOutbox().filter(item => item.operationId !== row.operationId))
+        continue
+      }
       try {
         await sendBrowserRequestAttempt(row.operation, {
           ...row.payload,
           operation_id: row.operationId,
-        }, { envelope: row.envelope })
+        }, {
+          envelope: row.envelope,
+          onBeforeSend: () => markOutboxRowTransmitted(row.operationId),
+        })
         writeBrowserDurableOutbox(readBrowserDurableOutbox().filter(item => item.operationId !== row.operationId))
       } catch (error) {
         if (!humanId || !error?.fleetServerRejected) break
@@ -1269,7 +1315,15 @@ async function sendBrowserDurable(operation, payload = {}, options = {}) {
   const operationId = options.operationId || payload._tempId || crypto.randomUUID()
   const rows = readBrowserDurableOutbox()
   if (!rows.some(row => row.operationId === operationId)) {
-    rows.push({ operationId, operation, payload, envelope: options.envelope, createdAt: new Date().toISOString() })
+    rows.push({
+      operationId,
+      operation,
+      payload,
+      envelope: options.envelope,
+      transmitted: false,
+      transmittedAt: null,
+      createdAt: new Date().toISOString(),
+    })
     writeBrowserDurableOutbox(rows)
   }
   const requiredHuman = requiredSocketHuman(operation, payload)
@@ -1280,7 +1334,11 @@ async function sendBrowserDurable(operation, payload = {}, options = {}) {
     const result = await sendBrowserRequestAttempt(operation, {
       ...payload,
       operation_id: operationId,
-    }, { ...options, envelope: options.envelope })
+    }, {
+      ...options,
+      envelope: options.envelope,
+      onBeforeSend: () => markOutboxRowTransmitted(operationId),
+    })
     writeBrowserDurableOutbox(readBrowserDurableOutbox().filter(row => row.operationId !== operationId))
     return result
   } catch (error) {
@@ -1307,8 +1365,24 @@ const browserFleetTransport = createFleetOperationTransport({
   },
 })
 
+export function reconnectNow() {
+  if (_reconnectTimer) {
+    clearTimeout(_reconnectTimer)
+    _reconnectTimer = null
+  }
+  _reconnectDelay = 1000
+  if (!_ws) connect()
+}
+
 export function connect() {
+  if (!_recoveryUnsubscribe) {
+    _recoveryUnsubscribe = onBackendRecovered(() => reconnectNow())
+  }
   if (_ws) return
+  if (_reconnectTimer) {
+    clearTimeout(_reconnectTimer)
+    _reconnectTimer = null
+  }
   const params = new URLSearchParams(location.search)
   const token = params.get('token')
   const wsUrl = FLEET_WS + '/ws/fleet'
@@ -1317,6 +1391,7 @@ export function connect() {
 
   _ws.onopen = () => {
     _fleetSocketTransitions.opened()
+    reportBackendTransportConnected('fleet-ws')
     _clearConnectTimeout()
     _socketHumanId = null
     _lastWsOpenAt = Date.now()
@@ -1438,7 +1513,12 @@ export function connect() {
     _disconnectedAt = _disconnectedAt || Date.now()
     if (_heartbeatInterval) { clearInterval(_heartbeatInterval); _heartbeatInterval = null }
     notify('connection', { type: 'connection', connected: false })
-    setTimeout(connect, _reconnectDelay)
+    reportBackendTransportDisconnected('fleet-ws')
+    if (_reconnectTimer) clearTimeout(_reconnectTimer)
+    _reconnectTimer = setTimeout(() => {
+      _reconnectTimer = null
+      connect()
+    }, _reconnectDelay)
     _reconnectDelay = Math.min(_reconnectDelay * 2, 15000) // cap at 15s, not 30s
   }
 

@@ -25,6 +25,8 @@ import { getPref } from './preferences'
 import { setSocketTransitionContext } from './socketTransitions.mjs'
 import { readPerfContext } from './livePerfViewer'
 import { installEditableFocusLog } from './editableFocusLog'
+import { initAppConnectionRecovery } from './tailscale/appRecovery'
+import { registerOfflineShellSw } from './tailscale/registerSw'
 
 setSocketTransitionContext(readPerfContext)
 setRecordingLogger(log)
@@ -93,6 +95,8 @@ installSelfProfiler()
   }
 }
 
+initAppConnectionRecovery()
+void registerOfflineShellSw()
 installAppShellFreshnessProbe()
 installEditableFocusLog()
 installUnreadAppBadge()

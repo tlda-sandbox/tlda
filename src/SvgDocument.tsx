@@ -113,6 +113,7 @@ import { isDeckWritingShape } from './loaders/deckWriting'
 import { deckFileInView, type InViewPage } from './loaders/bookDeckInView'
 import { presentationLocationMatchesPage, presentationPath, presentationPathWithCourse, presentationRoute } from './presentationRoute'
 import { PAGES_FROM, STORE_HTTP } from './activeConfig'
+import { recoverySnapshotStore } from './tailscale/sessionSnapshot'
 import { ScrollyOverlay } from './overlays/ScrollyOverlay'
 import { ScreenshotCapture } from './overlays/ScreenshotCapture'
 import { navigateToAnchor, navigateToPage } from './panels/helpers'
@@ -1713,21 +1714,39 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             try {
               const cam = editor.getCamera()
               const tool = editor.getCurrentToolId()
+              const pageId = editor.getCurrentPageId()
               localStorage.setItem(sessionKey, JSON.stringify({
                 camera: { x: cam.x, y: cam.y, z: cam.z },
-                pageId: editor.getCurrentPageId(),
+                pageId,
                 tool,
                 proofMode: proofModeRef.current,
                 panelsLocal: panelsLocalRef.current,
               }))
+              recoverySnapshotStore.saveReadingPosition({
+                roomId,
+                camera: { x: cam.x, y: cam.y, z: cam.z },
+                pageId,
+                tool,
+                scrollY: typeof window !== 'undefined' ? window.scrollY : null,
+              })
             } catch { /* quota exceeded etc */ }
           }
 
           function loadSession() {
             try {
               const raw = localStorage.getItem(sessionKey)
-              if (!raw) return null
-              return JSON.parse(raw) as { camera?: { x: number; y: number; z: number }; pageId?: string; tool?: string; proofMode?: boolean; panelsLocal?: boolean }
+              if (raw) {
+                return JSON.parse(raw) as { camera?: { x: number; y: number; z: number }; pageId?: string; tool?: string; proofMode?: boolean; panelsLocal?: boolean }
+              }
+              const fallback = recoverySnapshotStore.getReadingPosition(roomId)
+              if (fallback?.camera) {
+                return {
+                  camera: fallback.camera,
+                  pageId: fallback.pageId ?? undefined,
+                  tool: fallback.tool ?? undefined,
+                }
+              }
+              return null
             } catch { return null }
           }
 

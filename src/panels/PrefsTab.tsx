@@ -62,6 +62,9 @@ import {
   setGlobalReadabilitySetting,
   type ReadabilityProfile,
 } from '../readabilityProfile'
+import { TailscaleSetupGuide } from '../tailscale/TailscaleSetupGuide'
+import { resolveTailnetBackend } from '../tailscale/platform'
+import { ACTIVE_CONFIG } from '../activeConfig'
 import '../DocumentPanel.css'
 
 type DeviceRecord = { lastSeen: string }
@@ -82,7 +85,7 @@ const PREFS_SEARCH_TEXT: Record<PrefsSectionId, string> = {
   'chat-activity': 'chat activity workspace agents project all default dm quiet tools only unread sender rail badge single chat off activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
   'document-editor': 'document editor link previews eye hover click panel toc button table of contents compact vim follow build save cmd click local texsync',
   voice: 'voice microphone audio input system default bluetooth backend off browser deepgram suppress computer audio playback tv tts echo cancellation collaborators livekit recording toggle shortcut right shift f18 submit phrases dictation destination editor note color',
-  'devices-system': 'devices system rename per device overrides global panel layout height rail column preferred minimum margin aspect snap strength nudge touch resize stickiness single axis elastic breakout relock re-lock edge zone response curve bots self check countdown',
+  'devices-system': 'devices system rename per device overrides global panel layout height rail column preferred minimum margin aspect snap strength nudge touch resize stickiness single axis elastic breakout relock re-lock edge zone response curve bots self check countdown tailscale vpn on demand magicdns automatic shortcut android ios iphone ipad macos server connection recovery',
 }
 const ADVANCED_SEARCH_TEXT = {
   appearance: 'advanced typography panel tone line height opacity chrome content touch target',
@@ -1141,6 +1144,16 @@ export function PrefsTab({
             Drag handles to shape scroll/pan velocity near viewport edges (pan mode).
           </div>
           <CurveEditor value={prefs.curve} onChange={h => setPref('response-curve', h)} />
+        </PrefSubsection>
+
+        <PrefSubsection title="Tailscale & automatic connection">
+          <TailscaleSetupGuide
+            tailnetHost={resolveTailnetBackend({
+              ...ACTIVE_CONFIG,
+              pageOrigin: typeof window !== 'undefined' ? window.location.origin : null,
+            }).tailnetHost}
+            compact
+          />
         </PrefSubsection>
 
         <PrefSubsection title="Devices">

@@ -215,7 +215,17 @@ export function ComposerField({
         ta.dispatchEvent(new Event('input', { bubbles: true }))
       }
     }
-    return () => { flushComposerDraft(draftKey, ta?.value ?? '') }
+    const flushNow = () => { flushComposerDraft(draftKey, ta?.value ?? '') }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushNow()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', flushNow)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', flushNow)
+      flushNow()
+    }
   }, [draftKey, inputRef, style?.maxHeight])
   const [recording, setRecording] = useState(() => isRecording())
   useEffect(() => onRecordingChange(setRecording), [])

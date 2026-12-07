@@ -202,3 +202,19 @@ and `tlda:device-pref:voice-input`):
   recordings by `src/recording/recordingAudioMixer.ts` (`src/recording/recorder.ts`)
   using explicitly classified remote collaborator microphone tracks without
   muting call playback or feeding audio back into the published local mic.
+
+## Device-local Tailscale connection setup
+
+Tailscale automation and deep-link instructions depend on the current device's
+OS and browser, so the platform override lives in `localStorage` rather than
+`fleet_prefs`:
+
+- **`tlda:device-pref:tailscale-platform-override`** (**Device** platform
+  selector inside **Devices & System → Tailscale & automatic connection** in
+  `src/panels/PrefsTab.tsx` and the collapsed **"Make this automatic on this
+  device"** disclosure on `src/tailscale/TailscaleRecoveryUI.tsx`, default unset
+  = auto-detected platform via `detectTailscalePlatform()` in
+  `src/tailscale/platform.ts`). Read and updated synchronously by
+  `TailscaleSetupGuide` and `TailscaleRecoveryUI` so choosing `iPhone / iPad`,
+  `macOS`, `Android`, or `Other` stays in sync between the disconnected recovery
+  surface and Preferences.

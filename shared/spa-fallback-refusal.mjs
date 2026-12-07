@@ -26,5 +26,6 @@ export function spaFallbackRefusal(path) {
   if (clean.startsWith('/assets/')) return 'built-asset'
   // Only the extension is matched, so ordinary app routes still get the shell.
   if (clean.toLowerCase().endsWith('.json')) return 'json-document'
+  if (clean === '/sw.js') return 'service-worker'
   return null
 }

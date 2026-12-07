@@ -61,6 +61,10 @@ import { fleetChatTargetForMode, type FleetChatDefaultMode } from './shapes/flee
 // @ts-ignore — vanilla JS module
 import { manifestLaunch } from './manifestLaunch.mjs'
 import { maybeShowRadioSubtitleForIncomingChat, setRadioReplyHandler, setRadioDraftText, commitRadioDraft, setVoiceTarget, completeMessageSend } from './voice.mjs'
+import { getAppConnectionRecovery, useConnectionRecovery } from './tailscale/appRecovery'
+import { reportBackendFetchFailure } from './tailscale/connectionRecovery'
+import { recoverySnapshotStore } from './tailscale/sessionSnapshot'
+import { TailscaleConnectionBanner, TailscaleStartupRecoveryPanel } from './tailscale/TailscaleRecoveryUI'
 import './App.css'
 import './shapes/fleet-chat.css'
 
@@ -217,8 +221,37 @@ function parseInitialCamera(): { x: number; y: number; z: number; page?: string;
 
 function DocumentApp() {
   const [state, setState] = useState<State | null>(null)
+  const stateRef = useRef<State | null>(null)
+  stateRef.current = state
+  const startupLoaderRef = useRef<(() => void) | null>(null)
+  const recovery = useConnectionRecovery()
   const viewingIdentity = useFleetIdentity()
   const readerProject = state?.phase === 'svg' ? state.roomId.slice('doc-'.length) : null
+  useEffect(() => {
+    if (!state || state.phase === 'loading' || state.phase === 'error') return
+    const project = state.phase === 'svg'
+      ? state.document.name
+      : state.phase === 'book'
+        ? state.bookName
+        : null
+    const roomId = state.phase === 'svg' ? state.roomId : null
+    recoverySnapshotStore.saveRoute({
+      pathname: window.location.pathname,
+      search: window.location.search,
+      hash: window.location.hash,
+      project,
+      roomId,
+    })
+  }, [state])
+  useEffect(() => {
+    const controller = getAppConnectionRecovery()
+    return controller.onRecovered(() => {
+      const current = stateRef.current
+      if (!current || current.phase === 'loading' || current.phase === 'error') {
+        startupLoaderRef.current?.()
+      }
+    })
+  }, [])
   useEffect(() => {
     if (!readerProject || isClassroomSurface() || PAGES_FROM !== 'store') return
     const remember = () => {
@@ -315,32 +348,47 @@ function DocumentApp() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const projectName = params.get('project') || presentationRoute(window.location.pathname, window.location.search)?.project
+    let cancelled = false
+    const recoveryController = getAppConnectionRecovery()
+    if (recoveryController.getSnapshot().enabled) {
+      void recoveryController.probeNow('startup')
+    }
 
     if (projectName && params.get('project')) {
-      // A ?project= naming a renamed project's former name: the record the
-      // server returns for it carries the current name.
-      setState({ phase: 'loading', message: 'Loading document...', roomId: `doc-${projectName}` })
-      void currentProjectName(projectName, ASSET_BASE).then(current => {
-        if (current !== projectName) {
-          const next = urlWithRenamedProject(window.location.href, projectName, current)
-          if (next) window.history.replaceState(window.history.state, '', next)
-        }
-        const roomId = `doc-${current}`
-        setState({ phase: 'loading', message: 'Loading document...', roomId })
-        loadDocument(current, roomId, undefined, true)
-      })
+      const startProject = () => {
+        // A ?project= naming a renamed project's former name: the record the
+        // server returns for it carries the current name.
+        setState({ phase: 'loading', message: 'Loading document...', roomId: `doc-${projectName}` })
+        void currentProjectName(projectName, ASSET_BASE).then(current => {
+          if (cancelled) return
+          if (current !== projectName) {
+            const next = urlWithRenamedProject(window.location.href, projectName, current)
+            if (next) window.history.replaceState(window.history.state, '', next)
+          }
+          const roomId = `doc-${current}`
+          setState({ phase: 'loading', message: 'Loading document...', roomId })
+          loadDocument(current, roomId, undefined, true)
+        })
+      }
+      startupLoaderRef.current = startProject
+      startProject()
+      return () => { cancelled = true }
     } else if (projectName) {
-      const roomId = `doc-${projectName}`
-      setState({ phase: 'loading', message: 'Loading document...', roomId })
-      loadDocument(projectName, roomId, undefined, true)
+      const startRoutedProject = () => {
+        const roomId = `doc-${projectName}`
+        setState({ phase: 'loading', message: 'Loading document...', roomId })
+        loadDocument(projectName, roomId, undefined, true)
+      }
+      startupLoaderRef.current = startRoutedProject
+      startRoutedProject()
+      return () => { cancelled = true }
     } else {
-      const entry = new URL(window.location.href)
-      const launcher = isReaderLaunch(entry) && !isClassroomSurface() && PAGES_FROM === 'store'
-      const last = launcher ? lastReaderProject() : null
-      let cancelled = false
-      setState({ phase: 'loading', message: 'Loading...', roomId: '' })
-      // Retry manifest fetch a few times — server may still be initializing projects
       const tryManifest = async (attempts = 4) => {
+        const entry = new URL(window.location.href)
+        const launcher = isReaderLaunch(entry) && !isClassroomSurface() && PAGES_FROM === 'store'
+        const last = launcher ? lastReaderProject() : null
+        setState({ phase: 'loading', message: 'Loading...', roomId: '' })
+        // Retry manifest fetch a few times — server may still be initializing projects
         for (let i = 0; i < attempts && !cancelled; i++) {
           let manifest: Record<string, DocConfig>
           try {
@@ -396,7 +444,8 @@ function DocumentApp() {
           return
         }
       }
-      tryManifest()
+      startupLoaderRef.current = () => { void tryManifest() }
+      void tryManifest()
       return () => { cancelled = true }
     }
   }, [])
@@ -610,6 +659,7 @@ function DocumentApp() {
     } catch (e) {
       if (signal.aborted) return  // expected abort, don't show error
       console.error('Failed to load document:', e)
+      reportBackendFetchFailure({ error: e, source: 'loadDocument' })
 
       // Check if a build is in progress — if so, wait and retry
       try {
@@ -652,6 +702,23 @@ function DocumentApp() {
     }
   }
 
+  const hasRecoveryIssue = recovery.enabled
+    && (recovery.status === 'unreachable' || recovery.status === 'auth-required' || recovery.status === 'server-error')
+  const retryBackend = () => { void getAppConnectionRecovery().retryNow() }
+  const isStartupRecovery = hasRecoveryIssue && (
+    !state
+    || state.phase === 'loading'
+    || (state.phase === 'error' && state.errorType !== 'not-found' && state.errorType !== 'build-failed')
+  )
+
+  if (isStartupRecovery) {
+    return (
+      <div className="App">
+        <TailscaleStartupRecoveryPanel snapshot={recovery} onRetry={retryBackend} />
+      </div>
+    )
+  }
+
   if (!state) {
     return <><IdentityPicker /><div className="App"><ReaderLoadingScreen message="Loading…" /></div></>
   }
@@ -688,6 +755,7 @@ function DocumentApp() {
     case 'picker':
       return (
         <div className="App">
+          {hasRecoveryIssue && <TailscaleConnectionBanner snapshot={recovery} onRetry={retryBackend} />}
           <IdentityPicker />
           <DocumentPicker
             isDark={isDark}
@@ -768,6 +836,7 @@ function DocumentApp() {
     case 'book':
       return (
         <div className="App">
+          {hasRecoveryIssue && <TailscaleConnectionBanner snapshot={recovery} onRetry={retryBackend} />}
           <IdentityPicker />
           <ErrorBoundary>
             <WorkshopEffectsContext.Provider value={!isClassroomSurface() || classroomRole === 'instructor'}>
@@ -779,6 +848,7 @@ function DocumentApp() {
     case 'svg':
       return (
         <div className="App">
+          {hasRecoveryIssue && <TailscaleConnectionBanner snapshot={recovery} onRetry={retryBackend} />}
           <IdentityPicker />
           <DocumentRadio />
           <ErrorBoundary>

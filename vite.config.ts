@@ -7,6 +7,8 @@ import { join, resolve } from 'path'
 import { resolveConfig } from './shared/config.mjs'
 // @ts-ignore — vanilla JS module
 import { resolveLocalImage } from './shared/local-image.mjs'
+// @ts-ignore — vanilla JS module
+import { buildSwSource } from './src/tailscale/buildSwSource.mjs'
 
 const tlsDir = join(homedir(), '.config/tlda')
 const tlsCert = join(tlsDir, 'localhost+2.pem')
@@ -200,6 +202,15 @@ function createClassroomNotebookBundle(): Plugin {
 }
 const classroomNotebookBundle = createClassroomNotebookBundle()
 
+const offlineShellSwPlugin: Plugin = {
+  name: 'tlda-offline-shell-sw',
+  apply: 'build',
+  generateBundle(_options, bundle) {
+    const source = buildSwSource({ bundle })
+    this.emitFile({ type: 'asset', fileName: 'sw.js', source })
+  },
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ command }) => {
 const hasTls = command === 'serve' && hasLocalTls
@@ -213,6 +224,7 @@ return {
     activeConfigPlugin,
     classroomPdfAssets,
     classroomNotebookBundle,
+    offlineShellSwPlugin,
     react({
       babel: {
         plugins: [['@babel/plugin-proposal-decorators', { version: '2023-11' }]],
