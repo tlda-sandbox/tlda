@@ -73,8 +73,17 @@ test('Settings search opens the Advanced group on the matching surface', async (
     assert.ok(initial.querySelector('.prefs-section--closed .prefs-section-summary'))
     assert.equal(initial.querySelector('.prefs-choice-row [aria-label="Color scheme"]')?.parentElement?.firstElementChild?.textContent, 'Scheme')
     assert.equal(initial.querySelector('.prefs-choice-row select')?.getAttribute('aria-label'), 'Theme')
+    assert.deepEqual(
+      [...initial.querySelectorAll('[aria-label="Focus"] button')].map(b => b.textContent),
+      ['Everything', 'Discussion + thinking', 'Discussion'],
+    )
+    assert.equal(initial.body.textContent?.includes('Quiet chrome'), false)
     assert.ok(initial.querySelector('.prefs-advanced button[aria-expanded="false"]'))
     assert.equal(initial.querySelector('.prefs-advanced .prefs-section-body'), null)
+
+    const focusSearch = render('focus')
+    assert.equal(focusSearch.querySelector('.prefs-section-label')?.textContent, 'Appearance')
+    assert.ok(focusSearch.querySelector('[aria-label="Focus"]'))
 
     const chat = render('chat bash')
     assert.equal(chat.querySelector('.prefs-section-label')?.textContent, 'Chat & Activity')

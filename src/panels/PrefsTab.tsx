@@ -51,6 +51,7 @@ import {
   type ThemeFamily,
 } from '../hooks/useFleetTheme'
 import {
+  FOCUS_SALIENCE_OPTIONS,
   GLOBAL_READABILITY_PROFILE_KEY,
   getCurrentReadabilityDeviceId,
   getReadabilityProfiles,
@@ -77,7 +78,7 @@ const CHAT_MODE_OPTIONS: ReadonlyArray<{ value: 'dm' | 'dm-quiet' | 'dm-chat' | 
 type PrefsSectionId = 'account' | 'appearance' | 'chat-activity' | 'document-editor' | 'voice' | 'devices-system'
 const PREFS_SEARCH_TEXT: Record<PrefsSectionId, string> = {
   account: 'account user identity switch classroom device transfer',
-  appearance: 'appearance theme colour color scheme dark light system one fog warm power company text font size quiet chrome faint',
+  appearance: 'appearance theme colour color scheme dark light system one fog warm power company text font size focus salience discussion thinking quiet',
   'chat-activity': 'chat activity workspace agents project all default dm quiet tools only unread sender rail badge single chat off activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
   'document-editor': 'document editor link previews eye hover click panel toc button table of contents compact vim follow build save cmd click local texsync',
   voice: 'voice microphone audio input system default bluetooth backend off browser deepgram suppress computer audio playback tv tts echo cancellation collaborators livekit recording toggle shortcut right shift f18 submit phrases dictation destination editor note color',
@@ -552,10 +553,22 @@ export function PrefsTab({
           </select>
         </div>
 
-        <label className="prefs-check">
-          <input type="checkbox" checked={currentReadability.faint} onChange={e => setGlobalReadabilitySetting('faint', e.target.checked, currentDeviceId)} />
-          <span>Quiet chrome</span>
-        </label>
+        <div className="prefs-focus-group">
+          <span className="prefs-focus-label">Focus</span>
+          <div className="prefs-segment-row" role="group" aria-label="Focus">
+            {FOCUS_SALIENCE_OPTIONS.map(opt => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`prefs-segment${currentReadability.focus === opt.value ? ' active' : ''}`}
+                aria-pressed={currentReadability.focus === opt.value}
+                onClick={() => setGlobalReadabilitySetting('focus', opt.value, currentDeviceId)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         <div className="prefs-num-row">
           <span className="prefs-num-label">Font size</span>
@@ -997,10 +1010,22 @@ export function PrefsTab({
               : 'Global applies to every device without its own override.'}
           </div>
           {isEditingDeviceOverride && (
-            <label className="prefs-check">
-              <input type="checkbox" checked={scopedReadability.faint} onChange={e => setScopedReadability('faint', e.target.checked)} />
-              <span>Quiet chrome</span>
-            </label>
+            <div className="prefs-focus-group">
+              <span className="prefs-focus-label">Focus</span>
+              <div className="prefs-segment-row" role="group" aria-label="Focus (device override)">
+                {FOCUS_SALIENCE_OPTIONS.map(opt => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className={`prefs-segment${scopedReadability.focus === opt.value ? ' active' : ''}`}
+                    aria-pressed={scopedReadability.focus === opt.value}
+                    onClick={() => setScopedReadability('focus', opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
           {scopedDeviceHasOverrides && (
             <button

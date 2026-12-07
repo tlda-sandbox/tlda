@@ -735,6 +735,26 @@ body.phone-mode .prefs-inline-btn { min-height: 32px; padding: 4px 10px; }
 .prefs-choice-row .prefs-segment {
   padding-inline: 4px;
 }
+.prefs-focus-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.prefs-focus-label {
+  font-size: var(--prefs-font-body, 11px);
+}
+.prefs-focus-group > .prefs-segment-row {
+  margin: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+.prefs-focus-group .prefs-segment {
+  flex: 1 1 auto;
+  text-align: center;
+  padding-inline: 4px;
+  white-space: nowrap;
+}
 .prefs-num-label {
   flex: 1 1 auto;
   min-width: 0;

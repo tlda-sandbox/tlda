@@ -46,8 +46,8 @@ body {
   --ui-tone-rest: 0.55;
   --ui-tone-active: 0.85;
   --ui-tone-full: 1;
-  /* Reading/content secondary tones: never altered by body.ui-faint (Quiet
-     chrome), so prose, timestamps, previews, and tool summaries stay steady.
+  /* Reading/content secondary tones: steady across all Focus tiers so prose,
+     timestamps, previews, and tool summaries keep their authored contrast.
      Elements that already set color: var(--text-dim) use --content-tone-dim
      rather than stacking a heavy opacity multiplier onto muted ink. */
   --content-tone-subtle: 0.5;
@@ -276,14 +276,6 @@ body.power-dark-mode {
   --glass-5: rgba(255,255,255,.08);
   --glass-6: rgba(255,255,255,.10);
   --autocomplete-text: #eeeeee;
-}
-
-/* Quiet chrome: silences live tickers, pulsing indicators, and ambient chrome
-   noise without touching static borders, reading ink, or content tones. */
-body.ui-faint {
-  --ui-tone-dormant: 0.09;
-  --ui-tone-rest: 0.28;
-  --toolbar-bg: color-mix(in srgb, var(--surface) 40%, transparent);
 }
 
 /* Native PDFs rendered via pdftocairo -svg emit explicit rgb(0%, 0%, 0%) ink

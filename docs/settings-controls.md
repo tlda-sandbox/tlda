@@ -90,11 +90,21 @@ Appearance offers One, Fog, Warm and Power Company in Light, Dark or System.
 These choices are stored on the device. System follows the OS while the app is open.
 A retired family opens as One and keeps its saved scheme.
 
-**Quiet chrome** uses the readability profile’s existing `faint` key, including
-device overrides. It reduces resting controls, borders, timestamps and activity
-indicators across the canvas, panels and annotation navigation. Reading text
-and active controls retain their contrast. Toggle it while comparing the same
-timestamp, collapsed activity and focused control in each scheme.
+**Focus** (`Everything`, `Discussion + thinking`, `Discussion`) uses the
+readability profile’s `focus` key (migrated from legacy `faint: true` →
+`discussion-thinking`), including per-device overrides, and sets
+`body[data-focus]`. It adjusts visual salience inside fleet chat and live status
+tickers while leaving non-HUD toolbars, menus, and bottom-right buttons
+completely untouched:
+
+- **Everything** (default): discussion, agent thinking/reasoning, tool cards,
+  and live 1Hz status tickers all appear at full salience.
+- **Discussion + thinking**: discussion messages and agent reasoning/prose stay
+  at full salience while tool run cards, diffs, code cards, and live 1Hz
+  tickers recede calmly (lifting back to full contrast on hover/focus).
+- **Discussion**: discussion messages hold foreground contrast while activity
+  cards (thinking, reasoning, and tool runs) and live tickers recede quietly
+  until hovered or focused.
 
 ### Where the default actually lives, which is none of the places you just checked
 

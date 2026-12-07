@@ -78,3 +78,17 @@ test('the pen tool wheel switch is live: stored, shown in Preferences > Input, a
   assert.match(wheelSource, /enabled: \(\) => getPref\('pen-tool-wheel'\)/)
   assert.match(wheelSource, /if \(!penToolWheel\.enabled\(\)\) return null/)
 })
+
+test('3-tier Focus control replaces Quiet chrome and never mutates non-HUD toolbar tokens', () => {
+  const themesCss = readFileSync(new URL('../src/themes.css', import.meta.url), 'utf8')
+  const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(prefsTabSource, /Quiet chrome/)
+  assert.match(prefsTabSource, /aria-label="Focus"/)
+  assert.match(prefsTabSource, /aria-label="Focus \(device override\)"/)
+  assert.match(prefsTabSource, /setGlobalReadabilitySetting\('focus', opt\.value, currentDeviceId\)/)
+  assert.match(prefsTabSource, /setScopedReadability\('focus', opt\.value\)/)
+  assert.match(appSource, /document\.body\.dataset\.focus = focusSalience/)
+  assert.doesNotMatch(appSource, /ui-faint/)
+  assert.doesNotMatch(themesCss, /ui-faint/)
+  assert.doesNotMatch(themesCss, /data-focus/)
+})

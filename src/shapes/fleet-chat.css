@@ -1018,7 +1018,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 @media (prefers-reduced-motion: reduce) {
   .chip-opening { animation: none; opacity: 0.55; }
 }
-body.ui-faint .chip-opening {
+body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .chip-opening {
   animation: none;
   opacity: 0.55;
 }
@@ -2774,7 +2774,7 @@ html[data-theme="dark"] .fleet-chat-shape .tool-run-card {
 }
 .fleet-chat-shape .waiting-subject[data-waiting-on-id] { cursor: pointer; }
 .fleet-chat-shape .waiting-elapsed { margin-left: auto; opacity: var(--content-tone-muted); font-variant-numeric: tabular-nums; }
-body.ui-faint .fleet-chat-shape .waiting-elapsed { display: none; }
+body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-chat-shape .waiting-elapsed { display: none; }
 /* The card a waiting row points at, while the row is hovered. */
 .fleet-chat-shape .tool-line.waiting-target {
   outline: 1px solid var(--tl-color-selected, #2f80ed);
@@ -3826,7 +3826,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
 @keyframes fleet-spawn-spin {
   to { transform: rotate(360deg); }
 }
-body.ui-faint .fleet-agents-shape .fleet-agents-spawn-spinner {
+body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-agents-shape .fleet-agents-spawn-spinner {
   animation: none;
 }
 
@@ -4923,11 +4923,53 @@ body.phone-mode .fleet-chat-shape .fleet-chat-input-underlay {
   opacity: var(--ui-tone-active);
   font-size: inherit;
 }
-body.ui-faint .chat-thinking {
+/* 3-tier Focus visual salience (Everything / Discussion + thinking / Discussion).
+   Applies strictly inside HUD chat & fleet status — never to non-HUD toolbars,
+   bottom-right buttons, pills, or menus. Discussion messages stay full contrast
+   in every tier; hover/focus lifts receded activity back to full salience. */
+body[data-focus="discussion-thinking"] .chat-thinking {
   opacity: calc(var(--ui-tone-rest) * var(--fleet-chrome-alpha, 1));
 }
-body.ui-faint .chat-thinking .thinking-elapsed {
+body[data-focus="discussion"] .chat-thinking {
+  opacity: calc(0.38 * var(--fleet-chrome-alpha, 1));
+}
+body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .chat-thinking .thinking-elapsed {
   display: none;
+}
+
+/* Tier 2 (Discussion + thinking): discussion messages AND agent reasoning/prose
+   stay at full salience while tool runs, diffs, code cards, and status metadata
+   recede calmly into secondary context. */
+body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card {
+  border-color: color-mix(in srgb, var(--border) 55%, transparent);
+}
+body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.tool-run-card, .edit-diff, .code-block-wrap) {
+  opacity: 0.52;
+  transition: opacity 0.15s ease;
+}
+body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.tool-run-card, .edit-diff, .code-block-wrap):is(:hover, :focus-within) {
+  opacity: 1;
+}
+body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.activity-badge, .activity-count, .activity-ctx),
+body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card.collapsed .activity-header > :not(.activity-latest-prose) {
+  opacity: 0.58;
+  transition: opacity 0.15s ease;
+}
+body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card:is(:hover, :focus-within) :is(.activity-badge, .activity-count, .activity-ctx),
+body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card.collapsed:is(:hover, :focus-within) .activity-header > :not(.activity-latest-prose) {
+  opacity: 1;
+}
+
+/* Tier 3 (Discussion): discussion messages hold unmistakable foreground while
+   all activity cards (thinking, reasoning, tool runs, and collapsed headers)
+   recede quietly until hovered or focused. */
+body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card {
+  opacity: 0.42;
+  border-color: color-mix(in srgb, var(--border) 48%, transparent);
+  transition: opacity 0.15s ease;
+}
+body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card:is(:hover, :focus-within) {
+  opacity: 1;
 }
 
 /* Queued messages — sent to a thinking agent, awaiting their next read.

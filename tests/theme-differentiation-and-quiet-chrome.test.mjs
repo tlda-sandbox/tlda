@@ -58,7 +58,6 @@ const warmLight = { ...baseOneLight, ...parseBlock(themesCss, s => s === 'body.w
 const warmDark = { ...oneDark, ...parseBlock(themesCss, s => s === 'body.warm-dark-mode') }
 const powerLight = { ...baseOneLight, ...parseBlock(themesCss, s => s === 'body.power-light-mode') }
 const powerDark = { ...oneDark, ...parseBlock(themesCss, s => s === 'body.power-dark-mode') }
-const quietChrome = parseBlock(themesCss, s => s === 'body.ui-faint')
 
 const ALL_SCHEMES = {
   'One Light': baseOneLight,
@@ -201,19 +200,24 @@ test('Power Company Light is an intense stark B&W + high-alpha electric lime & s
   assert.ok(contrast('#000000', '#76ff03') >= 14.0, 'black ink on solid electric-lime pill >= 14:1')
 })
 
-test('Quiet chrome (body.ui-faint) leaves static borders and reading ink alone while silencing live tickers and motion', () => {
-  for (const forbidden of [
-    '--border', '--input-border',
-    '--text-dim', '--text', '--text-bright', '--text-muted',
-    '--content-tone-dim', '--content-tone-muted', '--content-tone-subtle',
-  ]) {
-    assert.equal(quietChrome[forbidden], undefined, `body.ui-faint must not mutate ${forbidden}`)
-  }
-  assert.ok(Number(quietChrome['--ui-tone-dormant']) < Number(baseOneLight['--ui-tone-dormant']))
-  assert.ok(Number(quietChrome['--ui-tone-rest']) < Number(baseOneLight['--ui-tone-rest']))
-  assert.ok(quietChrome['--toolbar-bg']?.includes('color-mix('))
+test('3-tier Focus salience leaves non-HUD toolbars/pills untouched while quieting chat activity and live tickers', () => {
+  // themes.css must NEVER define body.ui-faint or body[data-focus] overrides that alter
+  // non-HUD toolbar, dormant/rest chrome, border, or text tokens.
+  assert.doesNotMatch(themesCss, /ui-faint/)
+  assert.doesNotMatch(themesCss, /data-focus/)
+  assert.equal(Number(baseOneLight['--ui-tone-dormant']), 0.2)
+  assert.equal(Number(baseOneLight['--ui-tone-rest']), 0.55)
 
-  // Live ticker label helpers: normal mode ticks per-second; quiet mode holds calm static text until elapsed.
+  // Non-HUD pills & live audio controls stay completely decoupled from Focus.
+  const playbackCss = readFileSync(join(ROOT, 'src', 'pills', 'PlaybackPill.css'), 'utf8')
+  const liveAudioCss = readFileSync(join(ROOT, 'src', 'livekit', 'LiveRoomAudio.css'), 'utf8')
+  const tldrawChromeCss = readFileSync(join(ROOT, 'src', 'tldrawChrome.css'), 'utf8')
+  assert.doesNotMatch(playbackCss, /ui-faint|data-focus/)
+  assert.doesNotMatch(liveAudioCss, /ui-faint|data-focus/)
+  assert.doesNotMatch(tldrawChromeCss, /ui-faint|data-focus/)
+  assert.match(tldrawChromeCss, /@media\s*\(pointer:\s*coarse\)[\s\S]*--toolbar-ink:\s*color-mix\(/)
+
+  // Live ticker label helpers: Everything ticks per-second; narrower Focus tiers hold calm static text until elapsed.
   const now = 1_700_000_000_000
   assert.equal(scheduleTimeLabel(now + 45_000, { quiet: false, nowMs: now }), 'in 45s')
   assert.equal(scheduleTimeLabel(now + 45_000, { quiet: true, nowMs: now }), 'scheduled')
@@ -224,15 +228,14 @@ test('Quiet chrome (body.ui-faint) leaves static borders and reading ink alone w
   assert.equal(timerCountdownLabel(now + 75_000, { quiet: true, nowMs: now }), 'scheduled')
   assert.equal(timerCountdownLabel(now - 1000, { quiet: true, nowMs: now }), '0s')
 
-  // CSS rules silence pulsing/spinning chrome & ticking elapsed counters under body.ui-faint.
-  assert.match(fleetChatCss, /body\.ui-faint\s+\.chat-thinking\s+\.thinking-elapsed\s*\{[^}]*display:\s*none/)
-  assert.match(fleetChatCss, /body\.ui-faint\s+\.fleet-chat-shape\s+\.waiting-elapsed\s*\{[^}]*display:\s*none/)
-  assert.match(fleetChatCss, /body\.ui-faint\s+\.chip-opening\s*\{[^}]*animation:\s*none/)
-  assert.match(fleetChatCss, /body\.ui-faint\s+\.fleet-agents-shape\s+\.fleet-agents-spawn-spinner\s*\{[^}]*animation:\s*none/)
-  const playbackCss = readFileSync(join(ROOT, 'src', 'pills', 'PlaybackPill.css'), 'utf8')
-  const liveAudioCss = readFileSync(join(ROOT, 'src', 'livekit', 'LiveRoomAudio.css'), 'utf8')
-  assert.match(playbackCss, /body\.ui-faint\s+\.playback-dot\s*\{[^}]*animation:\s*none/)
-  assert.match(liveAudioCss, /body\.ui-faint\s+\.live-room-audio--connected\s+\.live-room-audio__dot\s*\{[^}]*animation:\s*none/)
+  // CSS rules silence live tickers/motion and step visual salience across tiers.
+  assert.doesNotMatch(fleetChatCss, /body\.ui-faint/)
+  assert.match(fleetChatCss, /body:is\(\[data-focus="discussion-thinking"\],\s*\[data-focus="discussion"\]\)\s+\.chat-thinking\s+\.thinking-elapsed\s*\{[^}]*display:\s*none/)
+  assert.match(fleetChatCss, /body:is\(\[data-focus="discussion-thinking"\],\s*\[data-focus="discussion"\]\)\s+\.fleet-chat-shape\s+\.waiting-elapsed\s*\{[^}]*display:\s*none/)
+  assert.match(fleetChatCss, /body:is\(\[data-focus="discussion-thinking"\],\s*\[data-focus="discussion"\]\)\s+\.chip-opening\s*\{[^}]*animation:\s*none/)
+  assert.match(fleetChatCss, /body:is\(\[data-focus="discussion-thinking"\],\s*\[data-focus="discussion"\]\)\s+\.fleet-agents-shape\s+\.fleet-agents-spawn-spinner\s*\{[^}]*animation:\s*none/)
+  assert.match(fleetChatCss, /body\[data-focus="discussion-thinking"\]\s+\.fleet-chat-shape\s+\.chat-activity-card\s+:is\(\.tool-run-card,\s*\.edit-diff,\s*\.code-block-wrap\)\s*\{[^}]*opacity:\s*0\.52/)
+  assert.match(fleetChatCss, /body\[data-focus="discussion"\]\s+\.fleet-chat-shape\s+\.chat-activity-card\s*\{[^}]*opacity:\s*0\.42/)
 })
 
 test('reading content and tool summary selectors use --content-tone-* rather than --ui-tone-rest/dormant', () => {

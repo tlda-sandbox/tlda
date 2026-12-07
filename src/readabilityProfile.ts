@@ -4,7 +4,11 @@ import { getDeviceId } from './fleet/fleet-data.mjs'
 import {
   DEFAULT_READABILITY_PROFILE,
   DEFAULT_READABILITY_PROFILES,
+  FOCUS_SALIENCE_OPTIONS,
   GLOBAL_READABILITY_PROFILE_KEY,
+  focusSilencesTickers,
+  isFocusSalience,
+  type FocusSalience,
   type ReadabilityProfile,
   type ReadabilityProfiles,
 } from './readabilityDefaults'
@@ -12,7 +16,11 @@ import {
 export {
   DEFAULT_READABILITY_PROFILE,
   DEFAULT_READABILITY_PROFILES,
+  FOCUS_SALIENCE_OPTIONS,
   GLOBAL_READABILITY_PROFILE_KEY,
+  focusSilencesTickers,
+  isFocusSalience,
+  type FocusSalience,
   type ReadabilityProfile,
   type ReadabilityProfiles,
 }
@@ -25,17 +33,32 @@ function currentDeviceId() {
   return getDeviceId() || 'this-device'
 }
 
-export function cleanReadabilityProfile(value: Partial<ReadabilityProfile> | undefined): ReadabilityProfile {
+function normalizeLegacyLayer(
+  layer: (Partial<ReadabilityProfile> & { faint?: unknown }) | undefined,
+): Partial<ReadabilityProfile> {
+  if (!layer) return {}
+  if (!('faint' in layer)) return layer
+  const { faint, ...rest } = layer
+  if (isFocusSalience(rest.focus)) return rest
+  if (typeof faint === 'boolean') {
+    return { ...rest, focus: faint ? 'discussion-thinking' : 'everything' }
+  }
+  return rest
+}
+
+export function cleanReadabilityProfile(
+  value: (Partial<ReadabilityProfile> & { faint?: unknown }) | undefined,
+): ReadabilityProfile {
   const base = DEFAULT_READABILITY_PROFILE
-  const stored = value as Partial<ReadabilityProfile> | undefined
-  const p = { ...base, ...(stored ?? {}) }
+  const stored = normalizeLegacyLayer(value)
+  const p = { ...base, ...stored }
   const columnAspect = clamp(Number(p.columnAspect) || base.columnAspect, 0.2, 2)
   return {
     fontSize: clamp(Number(p.fontSize) || base.fontSize, 8, 24),
     activityTextScale: clamp(Number(p.activityTextScale) || base.activityTextScale, 0.75, 1.5),
     lineHeight: clamp(Number(p.lineHeight) || base.lineHeight, 1.15, 1.8),
     touchTarget: clamp(Number(p.touchTarget) || base.touchTarget, 24, 64),
-    faint: Boolean(p.faint),
+    focus: isFocusSalience(p.focus) ? p.focus : base.focus,
     chromeOpacity: clamp(Number(p.chromeOpacity) || base.chromeOpacity, 0, 1.5),
     contentOpacity: clamp(Number(p.contentOpacity) || base.contentOpacity, 0, 1),
     layoutHeightFrac: clamp(Number(p.layoutHeightFrac) || base.layoutHeightFrac, 0.1, 1),
@@ -61,11 +84,11 @@ export function resolveReadabilityProfile(
   profiles: ReadabilityProfiles | undefined,
   deviceId: string = currentDeviceId(),
 ): ReadabilityProfile {
-  const globalProfile = profiles?.[GLOBAL_READABILITY_PROFILE_KEY] ?? {}
+  const globalProfile = normalizeLegacyLayer(profiles?.[GLOBAL_READABILITY_PROFILE_KEY])
   if (deviceId === GLOBAL_READABILITY_PROFILE_KEY) {
     return cleanReadabilityProfile(globalProfile)
   }
-  const deviceOverride = profiles?.[deviceId] ?? {}
+  const deviceOverride = normalizeLegacyLayer(profiles?.[deviceId])
   return cleanReadabilityProfile({ ...globalProfile, ...deviceOverride })
 }
 

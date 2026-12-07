@@ -33,14 +33,14 @@ const TRANSPARENT_SLIDE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="
     <text x="48" y="176" font-size="16">One Light keeps a soft alabaster-lavender backdrop so dark ink</text>
     <text x="48" y="204" font-size="16">stays comfortable without harsh #ffffff glare or Fog teal tint.</text>
     <rect x="48" y="236" width="524" height="118" rx="6" fill="none" stroke="rgb(0%, 0%, 0%)" stroke-width="1.2" opacity="0.45" />
-    <text x="68" y="274" font-size="15" font-weight="600">Theorem 4.1 (Quiet Chrome Invariance).</text>
-    <text x="68" y="302" font-size="15">Toggling body.ui-faint attenuates dormant/resting chrome while</text>
-    <text x="68" y="328" font-size="15">leaving reading ink, prose cards, and focused controls invariant.</text>
+    <text x="68" y="274" font-size="15" font-weight="600">Theorem 4.1 (Focus Salience &amp; Toolbar Invariance).</text>
+    <text x="68" y="302" font-size="15">3-tier Focus adjusts chat activity salience and live tickers while</text>
+    <text x="68" y="328" font-size="15">leaving non-HUD toolbars, corner buttons, and messages invariant.</text>
     <text x="48" y="402" font-size="18" font-style="italic">E[Y | X = x] = beta_0 + beta_1 x + epsilon</text>
   </g>
 </svg>`
 
-test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome affects chrome only', async (t) => {
+test('Chromium E2E: all 8 theme schemes differentiate cleanly and 3-tier Focus preserves non-HUD toolbars', async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   })
@@ -74,10 +74,11 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
   const agents = [actor, alpha, beta]
   const storedPrefs = {
     'readability-profiles': {
-      default: { contentOpacity: 1, chromeOpacity: 1, faint: false },
+      default: { contentOpacity: 1, chromeOpacity: 1, focus: 'everything' },
     },
   }
 
+  const actTs0 = new Date(now - 40_000).toISOString()
   const actTs1 = new Date(now - 35_000).toISOString()
   const actTs2 = new Date(now - 25_000).toISOString()
   const actTs3 = new Date(now - 15_000).toISOString()
@@ -125,13 +126,22 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
       recipients: ['fleet:alpha'],
       toNames: ['alpha-agent'],
       toNamesNow: ['alpha-agent'],
-      text: 'Recent DM: check that Quiet chrome never dims messages, subagent briefs, or tool summaries.',
+      text: 'Recent DM: check that 3-tier Focus keeps messages and toolbars crisp while stepping activity salience.',
       timestamp: new Date(now - 60_000).toISOString(),
       read: true,
       readers: ['fleet:alpha'],
       readBy: 1,
       recipientCount: 1,
     },
+    toWireActivity(2025, {
+      agent_id: 'fleet:alpha',
+      tool: '_reasoning',
+      arg: 'Comparing the three Focus tiers: Everything shows full tools and tickers, Discussion + thinking keeps this reasoning block bright while receding tool runs, and Discussion recedes the whole activity card.',
+      thinkingDurationMs: 4200,
+      status: 'done',
+      ts: actTs0,
+      correlationId: 'call-reasoning-1',
+    }),
     toWireActivity(203, {
       agent_id: 'fleet:alpha',
       tool: 'Bash',
@@ -256,9 +266,9 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
   await page.addInitScript(() => {
     localStorage.setItem('tlda-device-id', 'device-control')
     localStorage.setItem('fleet-hud-expanded', '1')
-    // Fix contentOpacity = 1 and chromeOpacity = 1 so Quiet chrome tests hold readability sliders constant.
+    // Fix contentOpacity = 1 and chromeOpacity = 1 so Focus tier tests hold readability sliders constant.
     localStorage.setItem('tlda-pref-readability-profiles', JSON.stringify({
-      default: { contentOpacity: 1, chromeOpacity: 1, faint: false },
+      default: { contentOpacity: 1, chromeOpacity: 1, focus: 'everything' },
     }))
   })
 
@@ -312,24 +322,25 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
     const header = document.querySelector('.fleet-chat-shape .chat-activity-card.collapsed .activity-header')
     if (header instanceof HTMLElement) header.click()
   })
+  await page.waitForSelector('.fleet-chat-shape .activity-reasoning-block', { timeout: 10000 })
   await page.waitForSelector('.fleet-chat-shape .tool-bash-summary', { timeout: 10000 })
   await page.waitForSelector('.fleet-chat-shape .subagent-brief-inline', { timeout: 10000 })
   await page.waitForSelector('.fleet-chat-shape .schedule-reason', { timeout: 10000 })
 
-  const applyTheme = async ({ family, dark, faint = false }) => {
-    await page.evaluate(({ family: fam, dark: isDark, faint: isFaint }) => {
+  const applyTheme = async ({ family, dark, focus = 'everything' }) => {
+    await page.evaluate(({ family: fam, dark: isDark, focus: focusTier }) => {
       const classes = ['fog-light-mode', 'fog-dark-mode', 'warm-light-mode', 'warm-dark-mode', 'power-light-mode', 'power-dark-mode']
       localStorage.setItem('tlda-theme-family', fam)
       localStorage.setItem('tlda-color-scheme', isDark ? 'dark' : 'light')
       document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light')
       document.body.classList.remove(...classes)
       if (fam) document.body.classList.add(fam + (isDark ? '-dark-mode' : '-light-mode'))
-      document.body.classList.toggle('ui-faint', isFaint)
+      document.body.dataset.focus = focusTier
       const editor = window.__tldraw_editor__
       if (editor?.user?.updateUserPreferences) {
         editor.user.updateUserPreferences({ colorScheme: isDark ? 'dark' : 'light' })
       }
-    }, { family, dark, faint })
+    }, { family, dark, focus })
     await page.waitForFunction(
       (expected) => document.documentElement.getAttribute('data-theme') === expected,
       dark ? 'dark' : 'light',
@@ -420,21 +431,23 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
     }
   }
 
-  // 2. Quiet chrome OFF vs ON with contentOpacity fixed = 1 (Warm Dark + One Light).
+  // 2. 3-tier Focus verification (Everything / Discussion + thinking / Discussion)
+  // in One Light and One Dark: non-HUD toolbars & corner controls stay 100% invariant
+  // while chat activity salience steps cleanly across tiers and tickers silence.
   const measureSurface = async () => page.evaluate(() => {
     const snap = (selector) => {
       const el = document.querySelector(selector)
       if (!el) return null
       const s = getComputedStyle(el)
-      return { color: s.color, opacity: Number(s.opacity) }
+      return { color: s.color, opacity: Number(s.opacity), backgroundColor: s.backgroundColor }
     }
-    // Probe resolved --border and --toolbar-bg via temporary hidden probe element.
     const probe = document.createElement('div')
-    probe.style.cssText = 'position:fixed;left:-9999px;border:1px solid var(--border);background:var(--toolbar-bg);'
+    probe.style.cssText = 'position:fixed;left:-9999px;border:1px solid var(--border);background:var(--toolbar-bg);color:var(--toolbar-ink);'
     document.body.appendChild(probe)
     const ps = getComputedStyle(probe)
     const borderResolved = ps.borderTopColor
-    const toolbarResolved = ps.backgroundColor
+    const toolbarBgResolved = ps.backgroundColor
+    const toolbarInkResolved = ps.color
     probe.remove()
 
     const bs = getComputedStyle(document.body)
@@ -457,8 +470,16 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
       }
     }
 
-    // Identify one resting chrome control vs one keyboard-focused control.
-    const restCtrl = document.querySelector('.fleet-inbox-shape .fleet-inbox-sort-btn:not(.active)')
+    const toolbarBottom = document.querySelector('.tlui-layout__bottom')
+    const toolbarBtn = document.querySelector('.tlui-layout__bottom .tlui-button:not([aria-pressed="true"])')
+    const menuEl = document.querySelector('[class*="tlui-"][class*="menu"]')
+    const hlBtn = document.querySelector('.phone-hl-btn')
+    const voiceBtn = document.querySelector('.voice-note-btn')
+    const fleetPill = document.querySelector('.fleet-icon-pill-badge, .fleet-icon-pill-bar')
+
+    const activityCard = document.querySelector('.fleet-chat-shape .chat-activity-card')
+    const reasoningBlock = document.querySelector('.fleet-chat-shape .activity-reasoning-block')
+    const toolCard = document.querySelector('.fleet-chat-shape .tool-run-card')
     const focusedCtrl = document.querySelector('.fleet-inbox-shape .fleet-inbox-mark-all-read')
     const isFocused = Boolean(focusedCtrl && document.activeElement === focusedCtrl)
 
@@ -467,24 +488,27 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
         dormant: Number(bs.getPropertyValue('--ui-tone-dormant')),
         rest: Number(bs.getPropertyValue('--ui-tone-rest')),
         border: borderResolved,
-        toolbarBg: toolbarResolved,
+        toolbarBg: toolbarBgResolved,
+        toolbarInk: toolbarInkResolved,
       },
-      content: {
+      nonHud: {
+        toolbarPresent: Boolean(toolbarBottom),
+        toolbarBtnColor: toolbarBtn ? getComputedStyle(toolbarBtn).color : null,
+        menuOpacity: menuEl ? Number(getComputedStyle(menuEl).opacity) : null,
+        hlBtnOpacity: hlBtn ? Number(getComputedStyle(hlBtn).opacity) : null,
+        voiceBtnOpacity: voiceBtn ? Number(getComputedStyle(voiceBtn).opacity) : null,
+        fleetPillOpacity: fleetPill ? Number(getComputedStyle(fleetPill).opacity) : null,
+      },
+      discussion: {
         oldDm: lineSnap(oldDm),
         newDm: lineSnap(newDm),
         nickHuman: snap('.fleet-chat-shape .nick-human'),
-        subagentBrief: snap('.fleet-chat-shape .subagent-brief-inline'),
-        subagentMeta: snap('.fleet-chat-shape .tool-subagent-meta'),
-        bashSummary: snap('.fleet-chat-shape .tool-bash-summary'),
-        toolDuration: snap('.fleet-chat-shape .tool-duration'),
-        scheduleAt: snap('.fleet-chat-shape .schedule-at'),
-        scheduleReason: snap('.fleet-chat-shape .schedule-reason'),
         inboxPreview: snap('.fleet-inbox-shape .fleet-inbox-thread-preview'),
-        inboxTime: snap('.fleet-inbox-shape .fleet-inbox-thread-time'),
       },
-      chrome: {
-        restBtnOpacity: restCtrl ? Number(getComputedStyle(restCtrl).opacity) : null,
-        inboxTitleOpacity: snap('.fleet-inbox-shape .fleet-inbox-title')?.opacity ?? null,
+      salience: {
+        activityCardOpacity: activityCard ? Number(getComputedStyle(activityCard).opacity) : null,
+        reasoningOpacity: reasoningBlock ? Number(getComputedStyle(reasoningBlock).opacity) : null,
+        toolCardOpacity: toolCard ? Number(getComputedStyle(toolCard).opacity) : null,
       },
       tickers: {
         scheduleTimeText: document.querySelector('.fleet-chat-shape .schedule-time')?.textContent?.trim() ?? null,
@@ -501,29 +525,25 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
     }
   })
 
-  const parseAlpha = (cssColor) => {
-    const m = cssColor.match(/rgba?\([^,]+,[^,]+,[^,]+(?:,\s*([\d.]+))?\)/)
-    if (m) return m[1] !== undefined ? Number(m[1]) : 1
-    const m2 = cssColor.match(/color\(srgb\s+[\d.]+\s+[\d.]+\s+[\d.]+\s*(?:\/\s*([\d.]+))?\)/)
-    if (m2) return m2[1] !== undefined ? Number(m2[1]) : 1
-    return 1
-  }
-
   const focusMarkAllRead = async () => {
     await page.locator('.fleet-inbox-shape .fleet-inbox-mark-all-read').focus()
     await page.keyboard.press('Shift+Tab')
     await page.keyboard.press('Tab')
     await page.waitForFunction(() => {
       const btn = document.querySelector('.fleet-inbox-shape .fleet-inbox-mark-all-read')
-      const rest = document.querySelector('.fleet-inbox-shape .fleet-inbox-sort-btn:not(.active)')
       if (!btn || document.activeElement !== btn || !btn.matches(':focus-visible')) return false
       if (btn.getAnimations().length > 0) return false
-      if (rest && rest.getAnimations().length > 0) return false
       return true
     }, null, { timeout: 5000 })
   }
 
-  const setQuietChromeViaUi = async (enabled) => {
+  const FOCUS_LABELS = {
+    everything: 'Everything',
+    'discussion-thinking': 'Discussion + thinking',
+    discussion: 'Discussion',
+  }
+
+  const setFocusViaUi = async (tier) => {
     await page.evaluate(() => {
       window.dispatchEvent(new CustomEvent('toc-toggle', { detail: { open: true } }))
     })
@@ -535,66 +555,90 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and Quiet chrome a
     if ((await sectionHeader.getAttribute('aria-expanded')) !== 'true') {
       await sectionHeader.click()
     }
-    const checkbox = page.locator('#prefs-section-appearance label.prefs-check', { hasText: 'Quiet chrome' }).locator('input[type="checkbox"]')
-    await checkbox.waitFor()
-    if ((await checkbox.isChecked()) !== enabled) {
-      await checkbox.click()
-    }
+    const tierBtn = page.locator('#prefs-section-appearance [aria-label="Focus"] button', { hasText: new RegExp(`^${FOCUS_LABELS[tier].replace('+', '\\+')}$`) })
+    await tierBtn.waitFor()
+    await tierBtn.click()
     await page.evaluate(() => {
       window.dispatchEvent(new CustomEvent('toc-toggle', { detail: { open: false } }))
     })
     await page.waitForFunction(
-      (want) => document.body.classList.contains('ui-faint') === want,
-      enabled,
+      (want) => document.body.dataset.focus === want,
+      tier,
       { timeout: 5000 },
     )
-    await page.waitForTimeout(150)
+    // Wait for opacity transitions (0.15s) to settle so computed values & screenshots reflect steady state.
+    await page.waitForTimeout(240)
   }
 
   for (const target of [
-    { label: 'warm-dark', family: 'warm', dark: true },
     { label: 'one-light', family: '', dark: false },
+    { label: 'one-dark', family: '', dark: true },
   ]) {
-    await applyTheme({ family: target.family, dark: target.dark, faint: false })
-    await setQuietChromeViaUi(false)
+    await applyTheme({ family: target.family, dark: target.dark, focus: 'everything' })
+
+    // Move pointer to neutral canvas area so hover rules don't lift activity cards during measurement.
+    await page.mouse.move(10, 10)
+
+    await setFocusViaUi('everything')
     await focusMarkAllRead()
-    const off = await measureSurface()
-    if (shotDir) await page.screenshot({ path: resolve(shotDir, `quiet-chrome-${target.label}-off.png`) })
+    const tierAll = await measureSurface()
+    if (shotDir) await page.screenshot({ path: resolve(shotDir, `focus-${target.label}-everything.png`) })
 
-    await setQuietChromeViaUi(true)
+    await setFocusViaUi('discussion-thinking')
     await focusMarkAllRead()
-    const on = await measureSurface()
-    if (shotDir) await page.screenshot({ path: resolve(shotDir, `quiet-chrome-${target.label}-on.png`) })
+    const tierDiscThink = await measureSurface()
+    if (shotDir) await page.screenshot({ path: resolve(shotDir, `focus-${target.label}-discussion-thinking.png`) })
 
-    // Every reading/content surface must remain 100% invariant when Quiet chrome toggles.
-    assert.ok(off.content.oldDm && off.content.newDm, `${target.label}: old and new DMs present`)
-    assert.ok(off.content.subagentBrief && off.content.bashSummary && off.content.scheduleReason, `${target.label}: activity card content present`)
-    assert.deepEqual(on.content, off.content, `${target.label}: Quiet chrome must not alter any reading/content surface`)
+    await setFocusViaUi('discussion')
+    await focusMarkAllRead()
+    const tierDisc = await measureSurface()
+    if (shotDir) await page.screenshot({ path: resolve(shotDir, `focus-${target.label}-discussion.png`) })
 
-    // Focused control must remain invariant at full opacity.
-    assert.ok(off.focused && on.focused, `${target.label}: focused control measured`)
-    assert.deepEqual(on.focused, off.focused, `${target.label}: focused control must remain invariant under Quiet chrome`)
+    // 1. Non-HUD toolbars, corner buttons, pills, and global chrome tones are 100% INVARIANT across all 3 tiers.
+    assert.equal(tierAll.tones.dormant, 0.2, `${target.label}: --ui-tone-dormant restored to 0.2`)
+    assert.equal(tierAll.tones.rest, 0.55, `${target.label}: --ui-tone-rest restored to 0.55`)
+    assert.deepEqual(tierDiscThink.tones, tierAll.tones, `${target.label}: Discussion + thinking must not alter global chrome/toolbar tokens`)
+    assert.deepEqual(tierDisc.tones, tierAll.tones, `${target.label}: Discussion must not alter global chrome/toolbar tokens`)
+    assert.deepEqual(tierDiscThink.nonHud, tierAll.nonHud, `${target.label}: non-HUD toolbars/buttons invariant in Discussion + thinking`)
+    assert.deepEqual(tierDisc.nonHud, tierAll.nonHud, `${target.label}: non-HUD toolbars/buttons invariant in Discussion`)
+    if (tierAll.nonHud.hlBtnOpacity !== null) {
+      assert.equal(tierAll.nonHud.hlBtnOpacity, 0.2, `${target.label}: bottom-right highlighter button sits at 0.2`)
+    }
+    if (tierAll.nonHud.voiceBtnOpacity !== null) {
+      assert.equal(tierAll.nonHud.voiceBtnOpacity, 0.2, `${target.label}: bottom-right voice button sits at 0.2`)
+    }
 
-    // Static borders stay untouched under Quiet chrome (borders aren't moving).
-    assert.equal(on.tones.border, off.tones.border, `${target.label}: static --border stays invariant under Quiet chrome`)
+    // 2. Discussion messages & focused controls stay 100% INVARIANT across all 3 tiers.
+    assert.ok(tierAll.discussion.oldDm && tierAll.discussion.newDm, `${target.label}: discussion messages present`)
+    assert.deepEqual(tierDiscThink.discussion, tierAll.discussion, `${target.label}: discussion messages invariant in Discussion + thinking`)
+    assert.deepEqual(tierDisc.discussion, tierAll.discussion, `${target.label}: discussion messages invariant in Discussion`)
+    assert.ok(tierAll.focused && tierDiscThink.focused && tierDisc.focused, `${target.label}: focused control measured`)
+    assert.deepEqual(tierDiscThink.focused, tierAll.focused, `${target.label}: focused control invariant in Discussion + thinking`)
+    assert.deepEqual(tierDisc.focused, tierAll.focused, `${target.label}: focused control invariant in Discussion`)
 
-    // Live tickers silence cleanly under Quiet chrome and stop mutating over time.
-    assert.match(off.tickers.scheduleTimeText || '', /^in \d+/, `${target.label}: timer ticks live when Quiet chrome is OFF`)
-    assert.equal(on.tickers.scheduleTimeText, 'scheduled', `${target.label}: timer shows calm static 'scheduled' when Quiet chrome is ON`)
-    assert.equal(on.tickers.thinkingElapsedVisible, false, `${target.label}: thinking elapsed counter hidden under Quiet chrome`)
-    if (target.label === 'warm-dark') {
+    // 3. Unmistakable 3-tier chat activity salience progression:
+    // Everything: card=1, reasoning=0.85, tool=1
+    assert.equal(tierAll.salience.activityCardOpacity, 1, `${target.label}: Everything activity card at 1`)
+    assert.ok(tierAll.salience.reasoningOpacity >= 0.8, `${target.label}: Everything reasoning at full salience`)
+    assert.equal(tierAll.salience.toolCardOpacity, 1, `${target.label}: Everything tool card at 1`)
+    // Discussion + thinking: card=1, reasoning STILL >= 0.8 (bright!), tool card recedes (< 0.65)
+    assert.equal(tierDiscThink.salience.activityCardOpacity, 1, `${target.label}: Discussion + thinking does not dim activity card wrapper`)
+    assert.equal(tierDiscThink.salience.reasoningOpacity, tierAll.salience.reasoningOpacity, `${target.label}: Discussion + thinking keeps reasoning at full salience`)
+    assert.ok(tierDiscThink.salience.toolCardOpacity < 0.65, `${target.label}: Discussion + thinking recedes tool run card (got ${tierDiscThink.salience.toolCardOpacity})`)
+    // Discussion: whole activity card (reasoning + tools) recedes (< 0.55)
+    assert.ok(tierDisc.salience.activityCardOpacity < 0.55, `${target.label}: Discussion recedes entire activity card (got ${tierDisc.salience.activityCardOpacity})`)
+
+    // 4. Live 1Hz tickers run in Everything and silence cleanly in both narrower Focus tiers.
+    assert.match(tierAll.tickers.scheduleTimeText || '', /^in \d+/, `${target.label}: timer ticks live in Everything`)
+    assert.equal(tierDiscThink.tickers.scheduleTimeText, 'scheduled', `${target.label}: timer silenced in Discussion + thinking`)
+    assert.equal(tierDisc.tickers.scheduleTimeText, 'scheduled', `${target.label}: timer silenced in Discussion`)
+    assert.equal(tierDiscThink.tickers.thinkingElapsedVisible, false, `${target.label}: thinking elapsed hidden in Discussion + thinking`)
+    assert.equal(tierDisc.tickers.thinkingElapsedVisible, false, `${target.label}: thinking elapsed hidden in Discussion`)
+
+    if (target.label === 'one-dark') {
       await page.waitForTimeout(1400)
       const afterWait = await page.evaluate(() => document.querySelector('.fleet-chat-shape .schedule-time')?.textContent?.trim() ?? null)
-      assert.equal(afterWait, 'scheduled', 'timer text stays completely still under Quiet chrome across 1Hz tick boundary')
+      assert.equal(afterWait, 'scheduled', 'timer text stays completely still in Discussion across 1Hz tick boundary')
     }
-
-    // Resting ambient chrome controls & toolbars still soften quietly.
-    assert.ok(on.tones.dormant < off.tones.dormant, `${target.label}: --ui-tone-dormant drops`)
-    assert.ok(on.tones.rest < off.tones.rest, `${target.label}: --ui-tone-rest drops`)
-    assert.ok(on.chrome.inboxTitleOpacity < off.chrome.inboxTitleOpacity, `${target.label}: inbox title quiets`)
-    if (off.chrome.restBtnOpacity !== null && on.chrome.restBtnOpacity !== null) {
-      assert.ok(on.chrome.restBtnOpacity < off.chrome.restBtnOpacity, `${target.label}: resting chrome button quiets`)
-    }
-    assert.ok(parseAlpha(on.tones.toolbarBg) < parseAlpha(off.tones.toolbarBg), `${target.label}: --toolbar-bg alpha softens`)
   }
 })

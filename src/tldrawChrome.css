@@ -140,6 +140,11 @@ body.power-light-mode :is([class*="tlui-"][class*="panel"], .tlui-toolbar) {
     zoom: 0.85;
   }
 
+  .tlui-layout__bottom,
+  [data-radix-popper-content-wrapper]:not(:has(.tlui-tooltip)) > * {
+    --toolbar-ink: color-mix(in srgb, var(--text-bright) 28%, transparent);
+  }
+
   [data-radix-popper-content-wrapper]:not(:has(.tlui-tooltip)) > * {
     zoom: calc(1 / 0.85);
   }

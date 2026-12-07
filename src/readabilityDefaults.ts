@@ -1,11 +1,28 @@
 export const GLOBAL_READABILITY_PROFILE_KEY = 'default'
 
+export type FocusSalience = 'everything' | 'discussion-thinking' | 'discussion'
+
+export const FOCUS_SALIENCE_OPTIONS: ReadonlyArray<{ value: FocusSalience; label: string }> = [
+  { value: 'everything', label: 'Everything' },
+  { value: 'discussion-thinking', label: 'Discussion + thinking' },
+  { value: 'discussion', label: 'Discussion' },
+]
+
+export function isFocusSalience(value: unknown): value is FocusSalience {
+  return value === 'everything' || value === 'discussion-thinking' || value === 'discussion'
+}
+
+export function focusSilencesTickers(focus: FocusSalience): boolean {
+  return focus !== 'everything'
+}
+
 export type ReadabilityProfile = {
   fontSize: number
   activityTextScale: number
   lineHeight: number
   touchTarget: number
-  faint: boolean
+  /** Visual salience tier for fleet chat activity and live status tickers. */
+  focus: FocusSalience
   chromeOpacity: number
   contentOpacity: number
   layoutHeightFrac: number
@@ -47,6 +64,14 @@ export function migrateReadabilityProfiles(value: unknown): {
         delete next.chatAspect
         migrated = true
       }
+      if (!Object.prototype.hasOwnProperty.call(next, 'focus') && typeof next.faint === 'boolean') {
+        next.focus = next.faint ? 'discussion-thinking' : 'everything'
+        migrated = true
+      }
+      if ('faint' in next) {
+        delete next.faint
+        migrated = true
+      }
       return [deviceId, next]
     }),
   ) as ReadabilityProfiles
@@ -62,7 +87,7 @@ export const DEFAULT_READABILITY_PROFILE: ReadabilityProfile = {
   activityTextScale: 1,
   lineHeight: 1.5,
   touchTarget: 28,
-  faint: false,
+  focus: 'everything',
   chromeOpacity: 1,
   contentOpacity: 1,
   layoutHeightFrac: 0.7,

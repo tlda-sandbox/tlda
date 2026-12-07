@@ -242,11 +242,11 @@ function DocumentApp() {
   const [classroomRole, setClassroomRole] = useState<ClassroomIdentity['role'] | null>(null)
   const [initialCamera] = useState(parseInitialCamera)
   const isDark = useFleetTheme()
-  const quietChrome = useSyncExternalStore(subscribePref, () => getReadabilityProfile().faint)
+  const focusSalience = useSyncExternalStore(subscribePref, () => getReadabilityProfile().focus)
   useEffect(() => {
-    document.body.classList.toggle('ui-faint', quietChrome)
-    return () => { document.body.classList.remove('ui-faint') }
-  }, [quietChrome])
+    document.body.dataset.focus = focusSalience
+    return () => { delete document.body.dataset.focus }
+  }, [focusSalience])
   const recordingPermission = useSyncExternalStore(subscribeCanPresent, canPublishRecording)
   const presenterPermissionKnown = useSyncExternalStore(subscribeCanPresent, isPresentPermissionKnown)
   const captureDoc = state?.phase === 'book'

@@ -77,23 +77,31 @@ test('global readability profile applies across devices and per-device overrides
 
   // Per-device override shadows global only on that device.
   profiles = applyDeviceReadabilityOverride(profiles, 'phone-1', 'fontSize', 18)
-  profiles = applyDeviceReadabilityOverride(profiles, 'phone-1', 'faint', true)
+  profiles = applyDeviceReadabilityOverride(profiles, 'phone-1', 'focus', 'discussion')
   assert.equal(resolveReadabilityProfile(profiles, 'phone-1').fontSize, 18)
-  assert.equal(resolveReadabilityProfile(profiles, 'phone-1').faint, true)
+  assert.equal(resolveReadabilityProfile(profiles, 'phone-1').focus, 'discussion')
   assert.equal(resolveReadabilityProfile(profiles, 'mac-1').fontSize, 16)
-  assert.equal(resolveReadabilityProfile(profiles, 'mac-1').faint, false)
+  assert.equal(resolveReadabilityProfile(profiles, 'mac-1').focus, 'everything')
 
   // Updating global from a device that previously overrode fontSize clears that
   // shadowing key on the active device so the edit takes effect immediately.
   profiles = applyGlobalReadabilitySetting(profiles, 'fontSize', 15, 'phone-1')
   assert.equal(resolveReadabilityProfile(profiles, 'phone-1').fontSize, 15)
-  assert.equal(resolveReadabilityProfile(profiles, 'phone-1').faint, true)
+  assert.equal(resolveReadabilityProfile(profiles, 'phone-1').focus, 'discussion')
   assert.equal(resolveReadabilityProfile(profiles, 'mac-2').fontSize, 15)
 
   // Resetting device overrides restores full inheritance from global.
   profiles = removeDeviceReadabilityOverrides(profiles, 'phone-1')
-  assert.equal(resolveReadabilityProfile(profiles, 'phone-1').faint, false)
+  assert.equal(resolveReadabilityProfile(profiles, 'phone-1').focus, 'everything')
   assert.equal('phone-1' in profiles, false)
+
+  // Unmigrated legacy `faint` profiles resolve cleanly per layer.
+  const legacy = {
+    default: { faint: true },
+    'phone-2': { faint: false },
+  } as unknown as Record<string, Record<string, unknown>>
+  assert.equal(resolveReadabilityProfile(legacy, 'mac-1').focus, 'discussion-thinking')
+  assert.equal(resolveReadabilityProfile(legacy, 'phone-2').focus, 'everything')
 })
 
 test('Activity text size scales the chat font without changing the base font', () => {

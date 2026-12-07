@@ -82,37 +82,58 @@ async function openIndex(t, viewport, mobile, dead = false, { voice = false } = 
   return { page, chat, terminals, sends, errors }
 }
 
-test('Quiet chrome changes metadata and borders across all eight palettes', async t => {
+test('Focus tiers switch cleanly across all eight palettes while leaving discussion and settings control invariant', async t => {
   const { page, chat } = await openIndex(t, { width: 1100, height: 760 }, false)
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  const quiet = page.getByRole('checkbox', { name: 'Quiet chrome', exact: true })
+  const settingsBtn = page.getByRole('button', { name: 'Settings', exact: true })
+  await settingsBtn.click()
+  const focusGroup = page.getByRole('group', { name: 'Focus', exact: true })
+  const everythingBtn = focusGroup.getByRole('button', { name: 'Everything', exact: true })
+  const discussionThinkingBtn = focusGroup.getByRole('button', { name: 'Discussion + thinking', exact: true })
+  const discussionBtn = focusGroup.getByRole('button', { name: 'Discussion', exact: true })
   const family = page.getByRole('combobox', { name: 'Theme', exact: true })
   const font = page.getByRole('spinbutton', { name: 'Font size', exact: true })
   const timestamp = chat.locator('.chat-ts').first()
   await timestamp.waitFor()
-  const color = el => getComputedStyle(el).color
   const palettes = new Set()
   for (const scheme of ['Light', 'Dark']) {
     await page.getByRole('button', { name: scheme, exact: true }).click()
     for (const theme of ['', 'fog', 'warm', 'power']) {
       await family.selectOption(theme)
+      await settingsBtn.evaluate(async el => {
+        await Promise.allSettled(el.getAnimations().map(a => a.finished))
+      })
       const prose = chat.locator('.chat-line').first()
       const foreground = await prose.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).opacity])
-      const meta = await timestamp.evaluate(color)
+      const meta = await timestamp.evaluate(el => getComputedStyle(el).color)
       const border = await chat.evaluate(el => getComputedStyle(el).borderTopColor)
+      const btnStyle = await settingsBtn.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor, getComputedStyle(el).opacity])
       const [surface, nativeScheme] = await font.evaluate(el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).colorScheme])
       assert.equal(nativeScheme, scheme.toLowerCase())
       assert.equal(await family.evaluate(el => getComputedStyle(el).backgroundColor), surface)
       if (scheme === 'Dark') assert.ok(surface.match(/[\d.]+/g).slice(0, 3).every(v => Number(v) < 90))
       palettes.add(surface)
-      await quiet.check()
-      await page.waitForFunction(() => document.body.classList.contains('ui-faint'))
-      assert.notEqual(await timestamp.evaluate(color), meta)
-      assert.notEqual(await chat.evaluate(el => getComputedStyle(el).borderTopColor), border)
-      assert.deepEqual(await prose.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).opacity]), foreground)
-      await quiet.uncheck()
-      await page.waitForFunction(() => !document.body.classList.contains('ui-faint'))
-      assert.equal(await timestamp.evaluate(color), meta)
+      for (const [btn, expected] of [
+        [discussionThinkingBtn, 'discussion-thinking'],
+        [discussionBtn, 'discussion'],
+        [everythingBtn, 'everything'],
+      ]) {
+        await btn.click()
+        await page.waitForFunction(want => document.body.dataset.focus === want, expected)
+        assert.equal(await timestamp.evaluate(el => getComputedStyle(el).color), meta)
+        assert.equal(await chat.evaluate(el => getComputedStyle(el).borderTopColor), border)
+        assert.deepEqual(await prose.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).opacity]), foreground)
+        assert.deepEqual(
+          await settingsBtn.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor, getComputedStyle(el).opacity]),
+          btnStyle,
+        )
+      }
+      if (process.env.TLDA_SCREENSHOT_DIR && scheme === 'Light' && theme === '') {
+        await discussionThinkingBtn.click()
+        await page.waitForFunction(() => document.body.dataset.focus === 'discussion-thinking')
+        await page.screenshot({ path: resolve(process.env.TLDA_SCREENSHOT_DIR, 'settings-focus-control.png') })
+        await everythingBtn.click()
+        await page.waitForFunction(() => document.body.dataset.focus === 'everything')
+      }
     }
   }
   assert.equal(palettes.size, 8)
