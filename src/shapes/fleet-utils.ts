@@ -12,9 +12,11 @@ import {
   fleetNudgeGuidesForFeatures,
   highlightFleetNudgeGuides,
   mergeFleetNudgeGuides,
+  resolveFleetTouchResizeNudge,
   type FleetNudgeGridFeature,
   type FleetNudgeGridGuide,
   type FleetNudgeGridMatch,
+  type FleetSnappedEdges,
 } from './fleet-nudge-grid'
 import { readPermanentGuides, writePermanentGuides } from './fleet-permanent-guide-store'
 import { getFleetNudgeStrengthPx } from '../readabilityProfile'
@@ -85,6 +87,7 @@ type FleetNudgeRect = {
 
 /** The page-space line a nudge is pulling toward, for drawing the guide. */
 export type FleetNudgeGuide = FleetNudgeGridGuide
+export type { FleetSnappedEdges } from './fleet-nudge-grid'
 
 /**
  * The feature of the dragged rect a match pulls. Translate moves all four edges; a
@@ -254,30 +257,36 @@ function fleetNudgeThreshold(editor: Editor): number | null {
   return strength / (editor.getZoomLevel() || 1)
 }
 
-export function nudgeFleetPanelTranslate(
+const EMPTY_SNAPPED_EDGES: FleetSnappedEdges = { left: null, right: null, top: null, bottom: null }
+
+export function nudgeFleetPanelTranslateWithSnaps(
   editor: Editor,
   _initial: TLShape,
   current: TLShape,
   options: { isActive?: () => boolean } = {},
-): TLShapePartial | void {
+): { partial: TLShapePartial | null; snapped: FleetSnappedEdges } {
+  const empty = () => {
+    clearFleetNudgeGuides()
+    return { partial: null, snapped: { ...EMPTY_SNAPPED_EDGES } }
+  }
   // Every exit clears. A guide left standing outlives the drag that drew it and
   // then points at nothing.
-  if (maximizedFleetPanel.get()?.id === current.id) return clearFleetNudgeGuides()
-  if (current.parentId !== editor.getCurrentPageId()) return clearFleetNudgeGuides()
-  if (!isMyFleetShape(current)) return clearFleetNudgeGuides()
+  if (maximizedFleetPanel.get()?.id === current.id) return empty()
+  if (current.parentId !== editor.getCurrentPageId()) return empty()
+  if (!isMyFleetShape(current)) return empty()
 
   const candidates = collectFleetPanelNudgeCandidates(editor, current)
   // The permanent lines are the other source of a grid, and on a layout that
   // places one panel they are the only one — so an empty candidate list is not
   // an empty grid any more.
   const permanent = currentPermanentGuides()
-  if (candidates.length === 0 && permanent.length === 0) return clearFleetNudgeGuides()
+  if (candidates.length === 0 && permanent.length === 0) return empty()
 
   const dragged = fleetNudgeRectForCurrentShape(current)
-  if (!dragged) return clearFleetNudgeGuides()
+  if (!dragged) return empty()
 
   const threshold = fleetNudgeThreshold(editor)
-  if (threshold === null) return clearFleetNudgeGuides()
+  if (threshold === null) return empty()
 
   const grid = fleetNudgeGuidesForFeatures(
     mergeFleetNudgeGuides(completeFleetNudgeGuides(dragged, candidates), permanent),
@@ -292,14 +301,34 @@ export function nudgeFleetPanelTranslate(
 
   drawFleetNudgeGuides(editor, [takenX, takenY], grid, [], options.isActive)
 
-  if (!takenX && !takenY) return
+  const snapped: FleetSnappedEdges = {
+    left: takenX?.feature === 'left' ? takenX.line : null,
+    right: takenX?.feature === 'right' ? takenX.line : null,
+    top: takenY?.feature === 'top' ? takenY.line : null,
+    bottom: takenY?.feature === 'bottom' ? takenY.line : null,
+  }
+
+  if (!takenX && !takenY) return { partial: null, snapped }
 
   return {
-    id: current.id,
-    type: current.type,
-    x: current.x + (takenX ? takenX.delta : 0),
-    y: current.y + (takenY ? takenY.delta : 0),
-  } as TLShapePartial
+    partial: {
+      id: current.id,
+      type: current.type,
+      x: current.x + (takenX ? takenX.delta : 0),
+      y: current.y + (takenY ? takenY.delta : 0),
+    } as TLShapePartial,
+    snapped,
+  }
+}
+
+export function nudgeFleetPanelTranslate(
+  editor: Editor,
+  initial: TLShape,
+  current: TLShape,
+  options: { isActive?: () => boolean } = {},
+): TLShapePartial | void {
+  const { partial } = nudgeFleetPanelTranslateWithSnaps(editor, initial, current, options)
+  if (partial) return partial
 }
 
 /**
@@ -422,6 +451,123 @@ export function nudgeFleetPanelResize<T extends TLBaseBoxShape>(
     box.props.h = pullY.size
   }
   return box
+}
+
+/**
+ * 4-edge snapping for 2-finger touch resize. Checks `left`, `right`, `top`, and
+ * `bottom` independently so a panel can align both top and bottom (or left and
+ * right) with a neighbor in one gesture, lighting every taken guide.
+ */
+export function nudgeFleetPanelTouchResize<T extends TLBaseBoxShape>(
+  editor: Editor,
+  shape: T,
+  proposed: { x: number; y: number; w: number; h: number },
+  options: {
+    additionalGuides?: FleetNudgeGuide[]
+    isActive?: () => boolean
+    minW?: number
+    minH?: number
+  } = {},
+): { shape: T; snapped: FleetSnappedEdges } {
+  const minW = options.minW ?? 80
+  const minH = options.minH ?? 60
+  const w = Math.max(minW, proposed.w)
+  const h = Math.max(minH, proposed.h)
+  const box = {
+    ...shape,
+    x: proposed.x,
+    y: proposed.y,
+    props: { ...shape.props, w, h },
+  } as T
+
+  if (maximizedFleetPanel.get()?.id === shape.id) {
+    clearFleetNudgeGuides()
+    return { shape: box, snapped: { ...EMPTY_SNAPPED_EDGES } }
+  }
+  const unsnapped = () => {
+    if (options.additionalGuides?.length) {
+      setFleetNudgeGuides(editor, options.additionalGuides, options.isActive)
+    } else {
+      clearFleetNudgeGuides()
+    }
+    return { shape: box, snapped: { ...EMPTY_SNAPPED_EDGES } }
+  }
+
+  if (shape.parentId !== editor.getCurrentPageId()) return unsnapped()
+  if (!isMyFleetShape(shape)) return unsnapped()
+
+  const candidates = collectFleetPanelNudgeCandidates(editor, shape)
+  const permanent = currentPermanentGuides()
+  if (candidates.length === 0 && permanent.length === 0) return unsnapped()
+
+  const threshold = fleetNudgeThreshold(editor)
+  if (threshold === null) return unsnapped()
+
+  const dragged = fleetNudgeRectForBox(shape.id, box.x, box.y, box.props.w, box.props.h)
+  const grid = fleetNudgeGuidesForFeatures(
+    mergeFleetNudgeGuides(completeFleetNudgeGuides(dragged, candidates), permanent),
+    ALL_FLEET_NUDGE_FEATURES,
+  )
+  const resolved = resolveFleetTouchResizeNudge({
+    dragged,
+    candidates,
+    grid,
+    threshold,
+    permanent,
+    minW,
+    minH,
+  })
+
+  drawFleetNudgeGuides(
+    editor,
+    resolved.taken,
+    grid,
+    options.additionalGuides,
+    options.isActive,
+  )
+
+  box.x = resolved.x
+  box.y = resolved.y
+  box.props.w = resolved.w
+  box.props.h = resolved.h
+  return { shape: box, snapped: resolved.snapped }
+}
+
+/**
+ * Read-only probe for edges of `shape` that are already sitting on a same-layer
+ * neighbor or permanent guide (within `tolerancePage`). Used at 2-finger gesture
+ * start so a panel already aligned to a neighbor keeps that edge softly pinned
+ * while the opposite edge stretches.
+ */
+export function detectAlignedFleetPanelEdges(
+  editor: Editor,
+  shape: TLShape,
+  box: { x: number; y: number; w: number; h: number },
+  tolerancePage = 1.5,
+): FleetSnappedEdges {
+  if (maximizedFleetPanel.get()?.id === shape.id) return { ...EMPTY_SNAPPED_EDGES }
+  if (shape.parentId !== editor.getCurrentPageId()) return { ...EMPTY_SNAPPED_EDGES }
+  if (!isMyFleetShape(shape)) return { ...EMPTY_SNAPPED_EDGES }
+  if (fleetNudgeThreshold(editor) === null) return { ...EMPTY_SNAPPED_EDGES }
+
+  const candidates = collectFleetPanelNudgeCandidates(editor, shape)
+  const permanent = currentPermanentGuides()
+  if (candidates.length === 0 && permanent.length === 0) return { ...EMPTY_SNAPPED_EDGES }
+
+  const dragged = fleetNudgeRectForBox(shape.id, box.x, box.y, box.w, box.h)
+  const grid = fleetNudgeGuidesForFeatures(
+    mergeFleetNudgeGuides(completeFleetNudgeGuides(dragged, candidates), permanent),
+    ALL_FLEET_NUDGE_FEATURES,
+  )
+  return resolveFleetTouchResizeNudge({
+    dragged,
+    candidates,
+    grid,
+    threshold: Math.max(0.5, tolerancePage),
+    permanent,
+    minW: 1,
+    minH: 1,
+  }).snapped
 }
 
 /** Display-only label. Do not use this as a filter or routing value. */

@@ -173,3 +173,162 @@ export function highlightFleetNudgeGuides(
     highlighted: highlighted.has(`${guide.axis}:${guide.line}`),
   }))
 }
+
+export type FleetSnappedEdges = {
+  left: number | null
+  right: number | null
+  top: number | null
+  bottom: number | null
+}
+
+export type FleetTouchResizeNudgeResult = {
+  x: number
+  y: number
+  w: number
+  h: number
+  taken: FleetNudgeGridMatch[]
+  snapped: FleetSnappedEdges
+}
+
+/**
+ * Closest guide for a single moving edge within `threshold` (inclusive of
+ * `delta === 0`, so an edge already sitting on a guide stays snapped and lit
+ * while the opposite edge stretches during a 2-finger touch resize).
+ */
+function closestTouchEdgeMatch(
+  dragged: FleetNudgeGridRect,
+  guides: FleetNudgeGridGuide[],
+  feature: FleetNudgeGridFeature,
+  threshold: number,
+): FleetNudgeGridMatch | null {
+  const axis: 'x' | 'y' = feature === 'left' || feature === 'right' ? 'x' : 'y'
+  let closest: FleetNudgeGridMatch | null = null
+  for (const guide of guides) {
+    if (guide.axis !== axis) continue
+    const delta = guide.line - dragged[feature]
+    if (Math.abs(delta) > threshold) continue
+    if (closest === null || Math.abs(delta) < Math.abs(closest.delta)) {
+      closest = { ...guide, feature, delta }
+    }
+  }
+  return closest
+}
+
+function resolveTouchAxisEdges(
+  start: number,
+  end: number,
+  startMatch: FleetNudgeGridMatch | null,
+  endMatch: FleetNudgeGridMatch | null,
+  minSize: number,
+): {
+  start: number
+  size: number
+  startTaken: FleetNudgeGridMatch | null
+  endTaken: FleetNudgeGridMatch | null
+} {
+  const rawSize = Math.max(minSize, end - start)
+  if (startMatch && endMatch) {
+    const snappedStart = start + startMatch.delta
+    const snappedEnd = end + endMatch.delta
+    if (snappedEnd - snappedStart >= minSize) {
+      return {
+        start: snappedStart,
+        size: snappedEnd - snappedStart,
+        startTaken: startMatch,
+        endTaken: endMatch,
+      }
+    }
+    // Both edges matched lines closer than minSize: prefer the nearer snap if valid.
+    const preferStart = Math.abs(startMatch.delta) <= Math.abs(endMatch.delta)
+    const first = preferStart ? startMatch : endMatch
+    const second = preferStart ? endMatch : startMatch
+    for (const candidate of [first, second]) {
+      const isStart = candidate === startMatch
+      const nextStart = isStart ? start + candidate.delta : start
+      const nextEnd = isStart ? end : end + candidate.delta
+      if (nextEnd - nextStart >= minSize) {
+        return {
+          start: nextStart,
+          size: nextEnd - nextStart,
+          startTaken: isStart ? candidate : null,
+          endTaken: isStart ? null : candidate,
+        }
+      }
+    }
+    return { start, size: rawSize, startTaken: null, endTaken: null }
+  }
+  if (startMatch) {
+    const snappedStart = start + startMatch.delta
+    if (end - snappedStart >= minSize) {
+      return { start: snappedStart, size: end - snappedStart, startTaken: startMatch, endTaken: null }
+    }
+  }
+  if (endMatch) {
+    const snappedEnd = end + endMatch.delta
+    if (snappedEnd - start >= minSize) {
+      return { start, size: snappedEnd - start, startTaken: null, endTaken: endMatch }
+    }
+  }
+  return { start, size: rawSize, startTaken: null, endTaken: null }
+}
+
+/**
+ * Independent 4-edge snap resolver for 2-finger touch resize.
+ *
+ * Unlike mouse single-handle resize (which only checks the dragged handle's
+ * edge), touch resize moves both edges on each axis — so `top` and `bottom`
+ * (and `left` and `right`) are matched independently with alignment-over-gap
+ * priority. When both edges on an axis are inside the capture zone and keep
+ * `snappedEnd - snappedStart >= minSize`, both snap simultaneously and both
+ * guides light up.
+ */
+export function resolveFleetTouchResizeNudge(input: {
+  dragged: FleetNudgeGridRect
+  candidates: FleetNudgeGridRect[]
+  grid: FleetNudgeGridGuide[]
+  threshold: number
+  permanent?: FleetNudgeGridGuide[]
+  minW?: number
+  minH?: number
+}): FleetTouchResizeNudgeResult {
+  const { dragged, candidates, grid, threshold, permanent = [] } = input
+  const minW = input.minW ?? 80
+  const minH = input.minH ?? 60
+
+  const alignmentX = new Set([
+    ...candidates.flatMap(candidate => [candidate.left, candidate.right]),
+    ...permanent.filter(guide => guide.axis === 'x').map(guide => guide.line),
+  ])
+  const alignmentY = new Set([
+    ...candidates.flatMap(candidate => [candidate.top, candidate.bottom]),
+    ...permanent.filter(guide => guide.axis === 'y').map(guide => guide.line),
+  ])
+  const alignmentGrid = grid.filter(guide => guide.axis === 'x'
+    ? alignmentX.has(guide.line)
+    : alignmentY.has(guide.line))
+
+  const matchEdge = (feature: FleetNudgeGridFeature): FleetNudgeGridMatch | null => (
+    closestTouchEdgeMatch(dragged, alignmentGrid, feature, threshold)
+    ?? closestTouchEdgeMatch(dragged, grid, feature, threshold)
+  )
+
+  const xAxis = resolveTouchAxisEdges(dragged.left, dragged.right, matchEdge('left'), matchEdge('right'), minW)
+  const yAxis = resolveTouchAxisEdges(dragged.top, dragged.bottom, matchEdge('top'), matchEdge('bottom'), minH)
+
+  const taken = [xAxis.startTaken, xAxis.endTaken, yAxis.startTaken, yAxis.endTaken]
+    .filter((match): match is FleetNudgeGridMatch => match !== null)
+
+  return {
+    x: xAxis.start,
+    y: yAxis.start,
+    w: xAxis.size,
+    h: yAxis.size,
+    taken,
+    snapped: {
+      left: xAxis.startTaken ? xAxis.startTaken.line : null,
+      right: xAxis.endTaken ? xAxis.endTaken.line : null,
+      top: yAxis.startTaken ? yAxis.startTaken.line : null,
+      bottom: yAxis.endTaken ? yAxis.endTaken.line : null,
+    },
+  }
+}

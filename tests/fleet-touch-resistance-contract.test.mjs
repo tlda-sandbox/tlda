@@ -11,11 +11,12 @@ test('axis resistance is continuous and returns to one-to-one motion after relea
   assert.deepEqual(applyAxisResistance(-25, 24), { delta: -1, stuck: false })
 })
 
-test('fleet touch resize uses the shared nudge and guide path without the axis lock', () => {
+test('fleet touch resize uses the shared nudge and guide path without the old single-corner or axis lock', () => {
   const source = readFileSync(new URL('../src/overlays/useFleetGestures.ts', import.meta.url), 'utf8')
-  assert.match(source, /nudgeFleetPanelResize/)
-  assert.match(source, /nudgeFleetPanelTranslate/)
+  assert.match(source, /nudgeFleetPanelTouchResize/)
+  assert.match(source, /nudgeFleetPanelTranslateWithSnaps/)
   assert.match(source, /additionalGuides: selfGuides/)
   assert.doesNotMatch(source, /applyShapeResizeAxisLock/)
+  assert.doesNotMatch(source, /handle:\s*'bottom_right'/)
   assert.match(source, /animateShape\(update, \{ animation: \{ duration: 80 \} \}\)/)
 })

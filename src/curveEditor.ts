@@ -13,17 +13,34 @@ export const YMIN = -0.45, YMAX = 1.1
 export const YRANGE = YMAX - YMIN
 export const PAD = 6
 
-export function toCanvas(ax: number, ay: number): [number, number] {
+export interface CurveEditorOptions {
+  yMin?: number
+  yMax?: number
+  clampY?: boolean
+  xLabels?: [string, string]
+  yLabels?: [string, string]
+}
+
+function resolveRange(opts?: CurveEditorOptions) {
+  const yMin = opts?.yMin ?? YMIN
+  const yMax = opts?.yMax ?? YMAX
+  const yRange = yMax - yMin || 1
+  return { yMin, yMax, yRange }
+}
+
+export function toCanvas(ax: number, ay: number, opts?: CurveEditorOptions): [number, number] {
+  const { yMin, yRange } = resolveRange(opts)
   return [
     PAD + ax * (CW - PAD * 2),
-    CH - PAD - ((ay - YMIN) / YRANGE) * (CH - PAD * 2),
+    CH - PAD - ((ay - yMin) / yRange) * (CH - PAD * 2),
   ]
 }
 
-export function fromCanvas(cx: number, cy: number): [number, number] {
+export function fromCanvas(cx: number, cy: number, opts?: CurveEditorOptions): [number, number] {
+  const { yMin, yMax, yRange } = resolveRange(opts)
   return [
     Math.max(0.05, Math.min(0.95, (cx - PAD) / (CW - PAD * 2))),
-    Math.max(YMIN, Math.min(YMAX, YMIN + (1 - (cy - PAD) / (CH - PAD * 2)) * YRANGE)),
+    Math.max(yMin, Math.min(yMax, yMin + (1 - (cy - PAD) / (CH - PAD * 2)) * yRange)),
   ]
 }
 
@@ -67,12 +84,18 @@ export function buildLookup(h1: {x:number,y:number}, h2: {x:number,y:number}): (
   }
 }
 
-export function drawCurve(ctx: CanvasRenderingContext2D, h1: {x:number,y:number}, h2: {x:number,y:number}) {
+export function drawCurve(
+  ctx: CanvasRenderingContext2D,
+  h1: {x:number,y:number},
+  h2: {x:number,y:number},
+  opts?: CurveEditorOptions,
+) {
+  const { yMin, yMax } = resolveRange(opts)
   ctx.clearRect(0, 0, CW, CH)
   ctx.fillStyle = 'rgba(0,0,0,0.5)'
   ctx.fillRect(0, 0, CW, CH)
 
-  const [, zy] = toCanvas(0, 0)
+  const [, zy] = toCanvas(0, 0, opts)
   ctx.strokeStyle = '#1f2937'
   ctx.lineWidth = 1
   ctx.setLineDash([3, 3])
@@ -83,19 +106,39 @@ export function drawCurve(ctx: CanvasRenderingContext2D, h1: {x:number,y:number}
   ctx.strokeStyle = '#a78bfa'
   ctx.lineWidth = 1.5
   ctx.beginPath()
-  for (let i = 0; i <= CW - PAD*2; i++) {
-    const ax = i / (CW - PAD*2)
-    const [cx, cy] = toCanvas(ax, fn(ax))
+  const span = CW - PAD * 2
+  for (let i = 0; i <= span; i++) {
+    const ax = i / span
+    let ay = fn(ax)
+    if (opts?.clampY) ay = Math.max(yMin, Math.min(yMax, ay))
+    const [cx, cy] = toCanvas(ax, ay, opts)
     i === 0 ? ctx.moveTo(cx, cy) : ctx.lineTo(cx, cy)
   }
   ctx.stroke()
 
+  if (opts?.xLabels) {
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.65)'
+    ctx.font = '9px ui-monospace, SFMono-Regular, Menlo, monospace'
+    ctx.textBaseline = 'bottom'
+    ctx.textAlign = 'left'
+    ctx.fillText(opts.xLabels[0], PAD + 2, CH - 2)
+    ctx.textAlign = 'right'
+    ctx.fillText(opts.xLabels[1], CW - PAD - 2, CH - 2)
+  }
+  if (opts?.yLabels) {
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.65)'
+    ctx.font = '9px ui-monospace, SFMono-Regular, Menlo, monospace'
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    ctx.fillText(opts.yLabels[1], PAD + 2, PAD + 1)
+  }
+
   for (const [h, color] of [[h1, '#60a5fa'], [h2, '#f97316']] as const) {
-    const [hx, hy] = toCanvas(h.x, h.y)
+    const [hx, hy] = toCanvas(h.x, h.y, opts)
     ctx.fillStyle = color
-    ctx.beginPath(); ctx.arc(hx, hy, 5, 0, Math.PI*2); ctx.fill()
-    ctx.strokeStyle = 'rgba(255,255,255,0.6)'
+    ctx.beginPath(); ctx.arc(hx, hy, 5.5, 0, Math.PI*2); ctx.fill()
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)'
     ctx.lineWidth = 1
-    ctx.beginPath(); ctx.arc(hx, hy, 5, 0, Math.PI*2); ctx.stroke()
+    ctx.beginPath(); ctx.arc(hx, hy, 5.5, 0, Math.PI*2); ctx.stroke()
   }
 }

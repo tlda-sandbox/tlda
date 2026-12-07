@@ -10,6 +10,13 @@
 
 import type { CurveHandles } from './curveEditor.ts'
 import { DEFAULT_CURVE } from './curveEditor.ts'
+import {
+  DEFAULT_TOUCH_RESIZE_BREAKOUT_PX,
+  DEFAULT_TOUCH_RESIZE_CURVE,
+  DEFAULT_TOUCH_RESIZE_RELOCK_PX,
+  clampTouchResizeBreakoutPx,
+  clampTouchResizeRelockPx,
+} from './wm/gesture-policy.ts'
 import { DEFAULT_READABILITY_PROFILES, migrateReadabilityProfiles, type ReadabilityProfiles } from './readabilityDefaults.ts'
 import { fleetDurable, fleetEphemeral } from './fleet/fleet-data.mjs'
 import type { FleetNudgeGridGuide } from './shapes/fleet-nudge-grid'
@@ -24,9 +31,49 @@ export function normalizeRadioSubtitleDwellSec(value: unknown): number {
   return Math.min(MAX_RADIO_SUBTITLE_DWELL_SEC, Math.max(MIN_RADIO_SUBTITLE_DWELL_SEC, parsed))
 }
 
+export function normalizeTouchResizeBreakoutPx(value: unknown): number {
+  return clampTouchResizeBreakoutPx(value)
+}
+
+export function normalizeTouchResizeRelockPx(value: unknown): number {
+  return clampTouchResizeRelockPx(value)
+}
+
+export function normalizeTouchResizeAxisCurve(value: unknown): CurveHandles {
+  const raw = value as Partial<CurveHandles> | null | undefined
+  const okPoint = (pt: unknown): pt is { x: number; y: number } => (
+    !!pt && typeof pt === 'object'
+    && Number.isFinite((pt as { x?: unknown }).x)
+    && Number.isFinite((pt as { y?: unknown }).y)
+  )
+  if (!raw || !okPoint(raw.h1) || !okPoint(raw.h2)) {
+    return {
+      h1: { ...DEFAULT_TOUCH_RESIZE_CURVE.h1 },
+      h2: { ...DEFAULT_TOUCH_RESIZE_CURVE.h2 },
+    }
+  }
+  return {
+    h1: {
+      x: Math.max(0.05, Math.min(0.95, raw.h1.x)),
+      y: Math.max(0, Math.min(1, raw.h1.y)),
+    },
+    h2: {
+      x: Math.max(0.05, Math.min(0.95, raw.h2.x)),
+      y: Math.max(0, Math.min(1, raw.h2.y)),
+    },
+  }
+}
+
 const DEFAULTS = {
   'voice-note-color': 'yellow' as string,
   'response-curve': DEFAULT_CURVE as CurveHandles,
+  // 2-finger touch panel resize per-axis sticky hysteresis:
+  // curve = elastic pull response on [0, breakout] before breaking into 1:1;
+  // breakout-px = screen-px spread required to break a locked axis free;
+  // relock-px = quiet perpendicular spread required to re-lock a free axis.
+  'touch-resize-axis-curve': DEFAULT_TOUCH_RESIZE_CURVE as CurveHandles,
+  'touch-resize-breakout-px': DEFAULT_TOUCH_RESIZE_BREAKOUT_PX as number,
+  'touch-resize-relock-px': DEFAULT_TOUCH_RESIZE_RELOCK_PX as number,
   'known-devices': {} as Record<string, { lastSeen: string }>,
   'device-names': {} as Record<string, string>,
   // Where you were reading in each document, as a distance in page units from

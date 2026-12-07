@@ -28,12 +28,21 @@ import { log } from '../logger'
 import { clientLogUrl } from '../crashBeacon'
 import { twoFingerShapeGestureSuppressed } from './fleet-gesture-tool-gate'
 import { pagePointToClient } from '../wm/viewport-coordinates'
+import { buildLookup } from '../curveEditor'
+import {
+  getPref,
+  normalizeTouchResizeAxisCurve,
+  normalizeTouchResizeBreakoutPx,
+  normalizeTouchResizeRelockPx,
+} from '../preferences'
 import {
   FLEET_SHAPE_TYPES,
+  detectAlignedFleetPanelEdges,
   isMyFleetShape,
-  nudgeFleetPanelResize,
-  nudgeFleetPanelTranslate,
+  nudgeFleetPanelTouchResize,
+  nudgeFleetPanelTranslateWithSnaps,
   type FleetNudgeGuide,
+  type FleetSnappedEdges,
 } from '../shapes/fleet-utils'
 import {
   MOVE_LOCK_ON,
@@ -43,10 +52,15 @@ import {
   PAN_OFFAXIS_DAMP,
   RESIZE_LOCK_AFTER_MOVE,
   RESIZE_LOCK_ON,
-  RESIZE_SNAP_RESISTANCE,
-  applyAxisResistance,
+  TOUCH_PIN_BREAKOUT_PX,
   classifySoftGesture,
+  createTouchResizeHysteresisState,
+  relockTouchResizeAxis,
+  resolveStickyEdgeAxis,
+  stepTouchResizeHysteresis,
   type GestureFrameSelectors,
+  type StickyEdgeAxisState,
+  type TouchResizeHysteresisState,
 } from '../wm'
 import {
   cornerControlAtPoint as gestureCornerControlAtPoint,
@@ -91,6 +105,81 @@ function screenPointToOverlayPage(overlay: Editor, clientX: number, clientY: num
     viewportId,
     selectors: FLEET_GESTURE_FRAME_SELECTORS,
   })
+}
+
+function overlayFingerBoundsPage(overlay: Editor, ts: Touch[], viewportId?: string) {
+  const a = screenPointToOverlayPage(overlay, ts[0].clientX, ts[0].clientY, viewportId)
+  const b = screenPointToOverlayPage(overlay, ts[1].clientX, ts[1].clientY, viewportId)
+  return {
+    minX: Math.min(a.x, b.x),
+    maxX: Math.max(a.x, b.x),
+    minY: Math.min(a.y, b.y),
+    maxY: Math.max(a.y, b.y),
+  }
+}
+
+function overlayViewportZoom(overlay: Editor, main: Editor, viewportId?: string): number {
+  const p0 = screenPointToOverlayPage(overlay, 0, 0, viewportId)
+  const p1 = screenPointToOverlayPage(overlay, 100, 0, viewportId)
+  const dx = Math.abs(p1.x - p0.x)
+  if (Number.isFinite(dx) && dx > 1e-6) return 100 / dx
+  return overlay.getZoomLevel() || main.getZoomLevel() || 1
+}
+
+function readTouchResizeConfig() {
+  const handles = normalizeTouchResizeAxisCurve(getPref('touch-resize-axis-curve'))
+  return {
+    curveFn: buildLookup(handles.h1, handles.h2),
+    breakoutPx: normalizeTouchResizeBreakoutPx(getPref('touch-resize-breakout-px')),
+    relockPx: normalizeTouchResizeRelockPx(getPref('touch-resize-relock-px')),
+  }
+}
+
+function updateMovePinAxis(
+  prev: StickyEdgeAxisState,
+  snappedStart: number | null,
+  snappedEnd: number | null,
+  actualStart: number,
+  actualSize: number,
+  fingerMin: number,
+  fingerMax: number,
+  tolPage: number,
+): StickyEdgeAxisState {
+  if (snappedStart !== null || snappedEnd !== null) {
+    return {
+      pinnedStart: snappedStart,
+      pinnedEnd: snappedEnd,
+      pinFingerMin: snappedStart !== null ? fingerMin : null,
+      pinFingerMax: snappedEnd !== null ? fingerMax : null,
+    }
+  }
+  const keepStart = prev.pinnedStart !== null && Math.abs(actualStart - prev.pinnedStart) <= tolPage
+  const keepEnd = prev.pinnedEnd !== null && Math.abs(actualStart + actualSize - prev.pinnedEnd) <= tolPage
+  return {
+    pinnedStart: keepStart ? prev.pinnedStart : null,
+    pinnedEnd: keepEnd ? prev.pinnedEnd : null,
+    pinFingerMin: keepStart ? fingerMin : null,
+    pinFingerMax: keepEnd ? fingerMax : null,
+  }
+}
+
+function mergeResizePinAxis(
+  resolved: StickyEdgeAxisState,
+  snappedStart: number | null,
+  snappedEnd: number | null,
+  fingerMin: number,
+  fingerMax: number,
+): StickyEdgeAxisState {
+  return {
+    pinnedStart: snappedStart,
+    pinnedEnd: snappedEnd,
+    pinFingerMin: snappedStart === null
+      ? null
+      : (resolved.pinnedStart === snappedStart && resolved.pinFingerMin !== null ? resolved.pinFingerMin : fingerMin),
+    pinFingerMax: snappedEnd === null
+      ? null
+      : (resolved.pinnedEnd === snappedEnd && resolved.pinFingerMax !== null ? resolved.pinFingerMax : fingerMax),
+  }
 }
 
 function touchDiagEnabled() {
@@ -511,8 +600,57 @@ function clusterOf(overlay: Editor, seedIds: Set<string>, viewportId?: string): 
 
 type GestureState =
   | { kind: 'none' }
-  | { kind: 'shape'; mode: 'pending' | 'combined'; moveActive: boolean; resizeActive: boolean; id: string; type: string; x0: number; y0: number; w0: number; h0: number; d0: number; sx0: number; sy0: number; relX: number; relY: number; c0: { x: number; y: number }; p0: { x: number; y: number }; resizeResistance: number; resizeStuckX: boolean; resizeStuckY: boolean; writeCount: number }
-  | { kind: 'cluster'; mode: 'pending' | 'combined'; moveActive: boolean; resizeActive: boolean; shapes: { id: string; type: string; x0: number; y0: number; w0: number; h0: number }[]; anchor: { x: number; y: number }; d0: number; sx0: number; sy0: number; c0: { x: number; y: number }; p0: { x: number; y: number }; writeCount: number }
+  | {
+      kind: 'shape'
+      mode: 'pending' | 'combined'
+      moveActive: boolean
+      resizeActive: boolean
+      id: string
+      type: string
+      x0: number
+      y0: number
+      w0: number
+      h0: number
+      d0: number
+      sx0: number
+      sy0: number
+      relX: number
+      relY: number
+      c0: { x: number; y: number }
+      p0: { x: number; y: number }
+      curveFn: (t: number) => number
+      breakoutPx: number
+      relockPx: number
+      hysteresis: TouchResizeHysteresisState | null
+      pinX: StickyEdgeAxisState
+      pinY: StickyEdgeAxisState
+      lastSnapped: FleetSnappedEdges
+      resizeLockedX: boolean
+      resizeLockedY: boolean
+      writeCount: number
+    }
+  | {
+      kind: 'cluster'
+      mode: 'pending' | 'combined'
+      moveActive: boolean
+      resizeActive: boolean
+      shapes: { id: string; type: string; x0: number; y0: number; w0: number; h0: number }[]
+      anchor: { x: number; y: number }
+      clusterX0: number
+      clusterY0: number
+      clusterW0: number
+      clusterH0: number
+      d0: number
+      sx0: number
+      sy0: number
+      c0: { x: number; y: number }
+      p0: { x: number; y: number }
+      curveFn: (t: number) => number
+      breakoutPx: number
+      relockPx: number
+      hysteresis: TouchResizeHysteresisState | null
+      writeCount: number
+    }
   // 3-finger: pan the main canvas from anywhere (even over the panels). Drive the
   // main camera; the HUD's camera-poll mirrors a main-camera pan onto the HUD.
   // Keep z byte-identical — a z wobble makes the poll skip the HUD update.
@@ -744,11 +882,39 @@ export function useFleetGestures(opts: {
           const relX = w0 * Math.max(0, Math.min(1, w0 > 0 ? (pivotPage.x - boundsX) / w0 : 0.5))
           const relY = height0 * Math.max(0, Math.min(1, height0 > 0 ? (pivotPage.y - boundsY) / height0 : 0.5))
           const span0 = touchSpan(ts[0], ts[1])
+          const f0 = overlayFingerBoundsPage(overlay, ts, viewportId)
+          const zoom0 = overlayViewportZoom(overlay, main, viewportId)
+          const aligned0 = detectAlignedFleetPanelEdges(
+            main,
+            mainShape,
+            { x: mainShape.x, y: mainShape.y, w: w0, h: height0 },
+            1.5 / zoom0,
+          )
+          const resizeCfg = readTouchResizeConfig()
           state = {
             kind: 'shape', mode: 'pending', moveActive: false, resizeActive: false, id: shape.id, type: shape.type as string,
             x0: mainShape.x, y0: mainShape.y,
             w0, h0: height0, d0: touchDist(ts[0], ts[1]), sx0: span0.x, sy0: span0.y, relX, relY, c0, p0: pivotPage,
-            resizeResistance: RESIZE_LOCK_ON, resizeStuckX: false, resizeStuckY: false, writeCount: 0,
+            curveFn: resizeCfg.curveFn,
+            breakoutPx: resizeCfg.breakoutPx,
+            relockPx: resizeCfg.relockPx,
+            hysteresis: null,
+            pinX: {
+              pinnedStart: aligned0.left,
+              pinnedEnd: aligned0.right,
+              pinFingerMin: aligned0.left !== null ? f0.minX : null,
+              pinFingerMax: aligned0.right !== null ? f0.maxX : null,
+            },
+            pinY: {
+              pinnedStart: aligned0.top,
+              pinnedEnd: aligned0.bottom,
+              pinFingerMin: aligned0.top !== null ? f0.minY : null,
+              pinFingerMax: aligned0.bottom !== null ? f0.maxY : null,
+            },
+            lastSnapped: aligned0,
+            resizeLockedX: true,
+            resizeLockedY: true,
+            writeCount: 0,
           }
           log.warn(LOG_NS, 'gesture start: shape', {
             id: shape.id,
@@ -799,9 +965,25 @@ export function useFleetGestures(opts: {
           // huge, so a wrong pivot would fling them off into space.
           const cx = validShapes.reduce((a, s) => a + s.x0 + s.w0 / 2, 0) / validShapes.length
           const cy = validShapes.reduce((a, s) => a + s.y0 + s.h0 / 2, 0) / validShapes.length
+          const clusterMinX = Math.min(...validShapes.map(s => s.x0))
+          const clusterMaxX = Math.max(...validShapes.map(s => s.x0 + s.w0))
+          const clusterMinY = Math.min(...validShapes.map(s => s.y0))
+          const clusterMaxY = Math.max(...validShapes.map(s => s.y0 + s.h0))
+          const clusterW0 = Math.max(80, clusterMaxX - clusterMinX)
+          const clusterH0 = Math.max(60, clusterMaxY - clusterMinY)
           const span0 = touchSpan(ts[0], ts[1])
           const c0 = touchCenter(ts)
-          state = { kind: 'cluster', mode: 'pending', moveActive: false, resizeActive: false, shapes: validShapes, anchor: { x: cx, y: cy }, d0: touchDist(ts[0], ts[1]), sx0: span0.x, sy0: span0.y, c0, p0: screenPointToOverlayPage(overlay, c0.x, c0.y, viewportId), writeCount: 0 }
+          const resizeCfg = readTouchResizeConfig()
+          state = {
+            kind: 'cluster', mode: 'pending', moveActive: false, resizeActive: false, shapes: validShapes,
+            anchor: { x: cx, y: cy },
+            clusterX0: clusterMinX, clusterY0: clusterMinY, clusterW0, clusterH0,
+            d0: touchDist(ts[0], ts[1]), sx0: span0.x, sy0: span0.y, c0,
+            p0: screenPointToOverlayPage(overlay, c0.x, c0.y, viewportId),
+            curveFn: resizeCfg.curveFn, breakoutPx: resizeCfg.breakoutPx, relockPx: resizeCfg.relockPx,
+            hysteresis: null,
+            writeCount: 0,
+          }
           log.warn(LOG_NS, 'gesture start: cluster', {
             seedIds: [...clusterSeedIds],
             shapeIds: validShapes.map(s => s.id),
@@ -883,9 +1065,6 @@ export function useFleetGestures(opts: {
         state.mode = 'combined'
         state.moveActive = nextMoveActive
         state.resizeActive = nextResizeActive
-        if (!wasResizeActive && nextResizeActive) {
-          state.resizeResistance = (wasMoveActive ? RESIZE_LOCK_AFTER_MOVE : RESIZE_LOCK_ON) + RESIZE_SNAP_RESISTANCE
-        }
         if (activationChanged) {
           log.warn(LOG_NS, 'shape soft gesture active', {
             id: state.id,
@@ -909,23 +1088,10 @@ export function useFleetGestures(opts: {
           })
         }
         const pageCenter = screenPointToOverlayPage(overlay, c.x, c.y, viewportId)
+        const fingers = overlayFingerBoundsPage(overlay, ts, viewportId)
+        const zoom = overlayViewportZoom(overlay, main, viewportId)
         const dx = state.moveActive ? pageCenter.x - state.p0.x : 0
         const dy = state.moveActive ? pageCenter.y - state.p0.y : 0
-        const scale = state.resizeActive && state.d0 > 0 ? d / state.d0 : 1
-        const resistedX = applyAxisResistance(span.x - state.sx0, state.resizeResistance)
-        const resistedY = applyAxisResistance(span.y - state.sy0, state.resizeResistance)
-        const scaleX = state.resizeActive
-          ? (state.sx0 >= 8 ? (state.sx0 + resistedX.delta) / state.sx0 : scale)
-          : 1
-        const scaleY = state.resizeActive
-          ? (state.sy0 >= 8 ? (state.sy0 + resistedY.delta) / state.sy0 : scale)
-          : 1
-        const pivotX = state.x0 + state.relX + dx
-        const pivotY = state.y0 + state.relY + dy
-        const nextX = state.resizeActive ? pivotX - state.relX * scaleX : state.x0 + dx
-        const nextY = state.resizeActive ? pivotY - state.relY * scaleY : state.y0 + dy
-        const newW = Math.max(80, state.w0 * scaleX)
-        const newH = Math.max(60, state.h0 * scaleY)
         const current = main.getShape(state.id as any) as any
         if (!current) return
         const initial = {
@@ -935,37 +1101,154 @@ export function useFleetGestures(opts: {
           props: { ...current.props, w: state.w0, h: state.h0 },
         }
         if (state.resizeActive) {
-          const selfGuides: FleetNudgeGuide[] = []
-          if (resistedX.stuck) {
-            selfGuides.push({ axis: 'x', line: nextX + state.w0, spanFrom: nextY, spanTo: nextY + newH })
+          if (!wasResizeActive || !state.hysteresis) {
+            const curX = current.x
+            const curY = current.y
+            const curW = shapeWidth(current) || state.w0
+            const curH = shapeHeight(current) || state.h0
+            const initialFreeAxis: 'x' | 'y' = spanDx > spanDy ? 'x' : 'y'
+            if (!wasMoveActive) {
+              state.hysteresis = createTouchResizeHysteresisState({
+                spanX: state.sx0,
+                spanY: state.sy0,
+                w: state.w0,
+                h: state.h0,
+                x: state.x0,
+                y: state.y0,
+                midPageX: state.p0.x,
+                midPageY: state.p0.y,
+                initialFreeAxis,
+              })
+            } else {
+              const excessX = initialFreeAxis === 'x'
+                ? Math.sign(span.x - state.sx0) * Math.max(0, spanDx - RESIZE_LOCK_AFTER_MOVE)
+                : 0
+              const excessY = initialFreeAxis === 'y'
+                ? Math.sign(span.y - state.sy0) * Math.max(0, spanDy - RESIZE_LOCK_AFTER_MOVE)
+                : 0
+              state.hysteresis = createTouchResizeHysteresisState({
+                spanX: span.x - excessX,
+                spanY: span.y - excessY,
+                w: curW,
+                h: curH,
+                x: curX,
+                y: curY,
+                midPageX: pageCenter.x,
+                midPageY: pageCenter.y,
+                initialFreeAxis,
+              })
+            }
+            state.resizeLockedX = state.hysteresis.x.locked
+            state.resizeLockedY = state.hysteresis.y.locked
           }
-          if (resistedY.stuck) {
-            selfGuides.push({ axis: 'y', line: nextY + state.h0, spanFrom: nextX, spanTo: nextX + newW })
-          }
-          const resolved = nudgeFleetPanelResize(main, initial, {
-            newPoint: { x: nextX, y: nextY },
-            handle: 'bottom_right',
-            mode: 'resize_bounds',
-            scaleX: newW / state.w0,
-            scaleY: newH / state.h0,
-            initialBounds: { x: state.x0, y: state.y0, w: state.w0, h: state.h0 },
-            initialShape: initial,
-          } as any, {
-            additionalGuides: selfGuides,
-            isActive: () => fleetTouchGestureActiveRef.current,
+
+          const stepped = stepTouchResizeHysteresis({
+            state: state.hysteresis,
+            spanX: span.x,
+            spanY: span.y,
+            midPageX: pageCenter.x,
+            midPageY: pageCenter.y,
+            zoom,
+            breakoutPx: state.breakoutPx,
+            relockPx: state.relockPx,
+            curveFn: state.curveFn,
+            minW: 80,
+            minH: 60,
           })
+          state.hysteresis = stepped.state
+
+          const pinBreakoutPage = Math.min(TOUCH_PIN_BREAKOUT_PX, state.breakoutPx) / zoom
+          const stickyX = resolveStickyEdgeAxis({
+            ...state.pinX,
+            rawStart: stepped.x,
+            rawSize: stepped.w,
+            fingerMin: fingers.minX,
+            fingerMax: fingers.maxX,
+            breakoutPage: pinBreakoutPage,
+            minSize: 80,
+          })
+          const stickyY = resolveStickyEdgeAxis({
+            ...state.pinY,
+            rawStart: stepped.y,
+            rawSize: stepped.h,
+            fingerMin: fingers.minY,
+            fingerMax: fingers.maxY,
+            breakoutPage: pinBreakoutPage,
+            minSize: 60,
+          })
+
+          const selfGuides: FleetNudgeGuide[] = []
+          if (stepped.lockedX) {
+            selfGuides.push({
+              axis: 'x',
+              line: stickyX.start + state.hysteresis.x.anchorSizePage,
+              spanFrom: stickyY.start,
+              spanTo: stickyY.start + stickyY.size,
+            })
+          }
+          if (stepped.lockedY) {
+            selfGuides.push({
+              axis: 'y',
+              line: stickyY.start + state.hysteresis.y.anchorSizePage,
+              spanFrom: stickyX.start,
+              spanTo: stickyX.start + stickyX.size,
+            })
+          }
+
+          const { shape: resolved, snapped } = nudgeFleetPanelTouchResize(
+            main,
+            initial,
+            { x: stickyX.start, y: stickyY.start, w: stickyX.size, h: stickyY.size },
+            {
+              additionalGuides: selfGuides,
+              isActive: () => fleetTouchGestureActiveRef.current,
+              minW: 80,
+              minH: 60,
+            },
+          )
+
+          state.pinX = mergeResizePinAxis(stickyX, snapped.left, snapped.right, fingers.minX, fingers.maxX)
+          state.pinY = mergeResizePinAxis(stickyY, snapped.top, snapped.bottom, fingers.minY, fingers.maxY)
+
+          const newlySnappedX =
+            (snapped.left !== null && snapped.left !== state.lastSnapped.left)
+            || (snapped.right !== null && snapped.right !== state.lastSnapped.right)
+          const newlySnappedY =
+            (snapped.top !== null && snapped.top !== state.lastSnapped.top)
+            || (snapped.bottom !== null && snapped.bottom !== state.lastSnapped.bottom)
+
+          if (newlySnappedX && !state.hysteresis.x.locked) {
+            state.hysteresis = {
+              ...state.hysteresis,
+              x: relockTouchResizeAxis(span.x, span.y, resolved.x, resolved.props.w, pageCenter.x),
+            }
+          }
+          if (newlySnappedY && !state.hysteresis.y.locked) {
+            state.hysteresis = {
+              ...state.hysteresis,
+              y: relockTouchResizeAxis(span.y, span.x, resolved.y, resolved.props.h, pageCenter.y),
+            }
+          }
+          state.lastSnapped = snapped
+
           const update = { id: resolved.id, type: resolved.type, x: resolved.x, y: resolved.y, props: resolved.props } as any
-          const settlingChanged = resistedX.stuck !== state.resizeStuckX || resistedY.stuck !== state.resizeStuckY
-          state.resizeStuckX = resistedX.stuck
-          state.resizeStuckY = resistedY.stuck
-          if (settlingChanged) main.animateShape(update, { animation: { duration: 80 } })
+          const shouldAnimateBreak = stepped.brokeOutX || stepped.brokeOutY || (!wasResizeActive && !wasMoveActive)
+          state.resizeLockedX = state.hysteresis.x.locked
+          state.resizeLockedY = state.hysteresis.y.locked
+          if (shouldAnimateBreak) main.animateShape(update, { animation: { duration: 80 } })
           else main.updateShape(update)
         } else {
-          const moved = { ...current, x: nextX, y: nextY }
-          const resolved = nudgeFleetPanelTranslate(main, initial, moved, {
+          const moved = { ...current, x: state.x0 + dx, y: state.y0 + dy }
+          const { partial, snapped } = nudgeFleetPanelTranslateWithSnaps(main, initial, moved, {
             isActive: () => fleetTouchGestureActiveRef.current,
           })
-          main.updateShape((resolved ?? moved) as any)
+          const finalX = (partial?.x ?? moved.x) as number
+          const finalY = (partial?.y ?? moved.y) as number
+          const tolPage = 1.5 / zoom
+          state.pinX = updateMovePinAxis(state.pinX, snapped.left, snapped.right, finalX, state.w0, fingers.minX, fingers.maxX, tolPage)
+          state.pinY = updateMovePinAxis(state.pinY, snapped.top, snapped.bottom, finalY, state.h0, fingers.minY, fingers.maxY, tolPage)
+          state.lastSnapped = snapped
+          main.updateShape((partial ?? moved) as any)
         }
         state.writeCount += 1
         return
@@ -1014,14 +1297,46 @@ export function useFleetGestures(opts: {
           })
         }
         const pageCenter = screenPointToOverlayPage(overlay, c.x, c.y, viewportId)
+        const zoom = overlayViewportZoom(overlay, main, viewportId)
         const dx = state.moveActive ? pageCenter.x - state.p0.x : 0
         const dy = state.moveActive ? pageCenter.y - state.p0.y : 0
-        // Scale the whole cluster about its pivot, then translate it by the
-        // finger center. Clamp so a wild pinch can't fling the panels.
-        const raw = state.resizeActive && state.d0 > 0 ? d / state.d0 : 1
-        const scale = Math.max(0.3, Math.min(3, raw))
-        const scaleX = state.resizeActive ? Math.max(0.3, Math.min(3, state.sx0 >= 8 ? span.x / state.sx0 : scale)) : 1
-        const scaleY = state.resizeActive ? Math.max(0.3, Math.min(3, state.sy0 >= 8 ? span.y / state.sy0 : scale)) : 1
+        // Scale the whole cluster about its pivot using the same 1:1 per-axis
+        // physical hysteresis model (no `< 8` isotropic fallback or `1 / sx0`
+        // blow-up). Clamp so a wild pinch can't fling the panels.
+        let scaleX = 1
+        let scaleY = 1
+        if (state.resizeActive) {
+          if (!state.hysteresis) {
+            const initialFreeAxis: 'x' | 'y' = spanDx > spanDy ? 'x' : 'y'
+            state.hysteresis = createTouchResizeHysteresisState({
+              spanX: state.sx0,
+              spanY: state.sy0,
+              w: state.clusterW0,
+              h: state.clusterH0,
+              x: state.clusterX0,
+              y: state.clusterY0,
+              midPageX: state.p0.x,
+              midPageY: state.p0.y,
+              initialFreeAxis,
+            })
+          }
+          const stepped = stepTouchResizeHysteresis({
+            state: state.hysteresis,
+            spanX: span.x,
+            spanY: span.y,
+            midPageX: pageCenter.x,
+            midPageY: pageCenter.y,
+            zoom,
+            breakoutPx: state.breakoutPx,
+            relockPx: state.relockPx,
+            curveFn: state.curveFn,
+            minW: state.clusterW0 * 0.3,
+            minH: state.clusterH0 * 0.3,
+          })
+          state.hysteresis = stepped.state
+          scaleX = Math.max(0.3, Math.min(3, stepped.w / state.clusterW0))
+          scaleY = Math.max(0.3, Math.min(3, stepped.h / state.clusterH0))
+        }
         for (const s of state.shapes) {
           const baseX = state.anchor.x + (s.x0 - state.anchor.x) * scaleX
           const baseY = state.anchor.y + (s.y0 - state.anchor.y) * scaleY
