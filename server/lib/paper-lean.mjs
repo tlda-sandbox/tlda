@@ -363,7 +363,21 @@ const isCompactEquationStub = (row, folded) =>
   row.kind === 'equation' && row.lean.pairing === 'none' && !(folded.get(row.key)?.length)
 
 /** One item: what Lean states for it, its status and where the block is. */
-function itemMarkdown(row, { note = '', rootNamespace = null, uses = [] } = {}) {
+/** What the check record says about a theorem's edges against the paper's. */
+function edgeMarks(edges, nameOf) {
+  if (!edges) return []
+  if (!edges.measured) return ['<span style="color: #6a737d;">○ edges not measured: no fresh check record of what its statement uses</span>']
+  const list = keys => keys.map(k => escapeHtml(nameOf(k))).join(', ')
+  const marks = []
+  if (edges.paperOnly.length) marks.push(`<span style="color: #9a5b00; font-weight: 600;">≠ the paper cites, Lean's statement does not use:</span> ${list(edges.paperOnly)}`)
+  if (edges.leanOnly.length) marks.push(`<span style="color: #9a5b00; font-weight: 600;">≠ Lean's statement uses, the paper does not cite:</span> ${list(edges.leanOnly)}`)
+  if (edges.unmapped.length) marks.push(`<span style="color: #6a737d;">cited with no Lean counterpart:</span> ${list(edges.unmapped)}`)
+  if (!edges.paperOnly.length && !edges.leanOnly.length) marks.push(`**↔ edges match${edges.agree.length ? ` (${edges.agree.length})` : ''}**`)
+  if (edges.truncated) marks.push('<span style="color: #6a737d;">(Lean graph truncated)</span>')
+  return marks
+}
+
+function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf = k => k.split('\u0000')[1] } = {}) {
   const out = []
   const lean = row.lean
   const theorem = lean.blocks.find(b => b.kind === 'theorem')
@@ -381,6 +395,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [] } = {}) 
     }).join(', ')
     plainMarks.push(`<span style="color: #9a5b00; font-weight: 600;">⚠ assumed in Lean, not proved:</span> ${links}`)
   }
+  plainMarks.push(...edgeMarks(lean.edges, nameOf))
   const where = row.page ? ` · p. ${row.page}` : ''
   const anchor = row.label ? `<span id="${paperLeanAnchor(row.label)}" data-lean-label="${escapeHtml(row.label)}" data-lean-target="${escapeHtml(row.target)}"></span>` : ''
   out.push(`### ${anchor}${itemName(row)}${row.title && row.kind !== 'equation' ? ` · ${row.title}` : ''}${note ? `${where} · ${note}` : ''}`, '')
@@ -498,6 +513,16 @@ export function paperLeanSections(record) {
   const proofCount = [...folded.values()].reduce((n, rows) => n + rows.length, 0)
   const primary = record.targets[0]?.target
   const rootNamespace = dominantNamespace(record)
+  const rowByKey = new Map(record.rows.filter(r => !r.repeat).map(r => [r.key, r]))
+  const nameOf = k => rowByKey.has(k) ? itemName(rowByKey.get(k)) : k.split('\u0000')[1]
+  // One line for the whole paper: how many mapped theorems' edges match the
+  // paper's, differ, or have no check record that says.
+  const withEdges = [...rowByKey.values()].filter(r => r.lean?.edges)
+  const differ = withEdges.filter(r => r.lean.edges.measured && (r.lean.edges.paperOnly.length || r.lean.edges.leanOnly.length))
+  const unmeasured = withEdges.filter(r => !r.lean.edges.measured).length
+  const edgeSummary = withEdges.length
+    ? `Edges, for ${withEdges.length} mapped theorem${withEdges.length === 1 ? '' : 's'}: ${withEdges.length - differ.length - unmeasured} match the paper, ${differ.length} differ${differ.length ? ` (${differ.map(itemName).join(', ')})` : ''}, ${unmeasured} not measured.`
+    : ''
   const shownKeys = new Set(shown.map(r => r.key))
   const directChildren = new Map()
   for (const edge of record.rows.slice(0, record.reached)) {
@@ -547,6 +572,7 @@ export function paperLeanSections(record) {
     const page = Number(pageText) || null
     const out = [SECTION_STYLE, '']
     if (index === 0) out.push(`What the body results use, beside the page it is printed on. Build ${record.revision.slice(0, 7)}.${proofCount ? ` ${proofCount} items used only in proofs are folded under the result whose proof uses them.` : ''}`, '')
+    if (index === 0 && edgeSummary) out.push(edgeSummary, '')
     // The column already carries the title "Paper ⇄ Lean"; the heading names the page.
     out.push(`## ${page ? `p. ${page}` : 'No printed position'}${target !== primary ? ` · ${target}` : ''}`, '')
     // Source order within one file; a label's extent can be the whole page.
@@ -566,11 +592,11 @@ export function paperLeanSections(record) {
         continue
       }
       flushEqStubs()
-      out.push(...itemMarkdown(row, { rootNamespace, uses: usesForClaim(row) }))
+      out.push(...itemMarkdown(row, { rootNamespace, uses: usesForClaim(row), nameOf }))
       const proof = folded.get(row.key)
       if (!proof?.length) continue
       out.push('<details>', `<summary>Used in the proof of ${itemName(row)} · ${proof.length} items</summary>`, '')
-      for (const used of proof) out.push(...itemMarkdown(used, { note: 'used in proof', rootNamespace }))
+      for (const used of proof) out.push(...itemMarkdown(used, { note: 'used in proof', rootNamespace, nameOf }))
       out.push('</details>', '')
     }
     flushEqStubs()

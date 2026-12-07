@@ -8,7 +8,7 @@ import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { scanTexDependencyClosure } from '../../shared/tex-deps.mjs'
 import { parseSymbolicBlocks, readingsInHeader, texReadingScopes, matchReadingQuotes } from '../../shared/symbolic-reading.mjs'
-import { leanBlockDeclaration, leanCheckRecordPath, leanCheckStatus, parseLeanCheckRecord } from '../../shared/lean-check-record.mjs'
+import { leanBlockDeclaration, leanBlockDeclarations, leanCheckRecordPath, leanCheckStatus, parseLeanCheckRecord } from '../../shared/lean-check-record.mjs'
 
 const commit = /^[a-f0-9]{40}$/
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -38,7 +38,7 @@ export async function acceptedReadingFiles(repoDir, revision, paths, input = rev
 // (`<companion>.lean-check.json`), when the accepted tree holds one. Each block
 // carries the status of its endpoint under `check`; a malformed record checks
 // nothing and is reported as the block's error.
-export function readingBlocksFor({ sources, companions, associations, records = new Map() }) {
+export function readingBlocksFor({ sources, companions, associations, records = new Map(), warnings = null }) {
   const blocks = []
   const scopes = new Map()
   for (const companion of companions) {
@@ -64,6 +64,10 @@ export function readingBlocksFor({ sources, companions, associations, records = 
       // The check record and the author's mappings name the block by its
       // header as written; the reading carries the TeX label.
       const declaration = leanBlockDeclaration(companion.content, block)
+      // A check record covers one theorem per header; a block declaring
+      // several gets no endpoint, so it can never read as checked.
+      const theorems = declaration ? [] : leanBlockDeclarations(companion.content, block)
+      if (warnings && theorems.length > 1) warnings.push({ path: companion.file, line: block.startLine, label: block.label, reason: 'several-theorems', names: theorems })
       const check = parsed?.error
         ? { ...leanCheckStatus({ label: block.label, part: block.part, currentSha256: sha256, declaration, uses: block.uses }), error: `${leanCheckRecordPath(companion.file)}: ${parsed.error}` }
         : leanCheckStatus({ record: parsed?.record, label: block.label, part: block.part, currentSha256: sha256, declaration, uses: block.uses })
@@ -77,8 +81,10 @@ export function readingBlocksFor({ sources, companions, associations, records = 
   return blocks
 }
 
-// `refusals` receives each accepted block whose bare label another TeX root
-// also defines (shared/tex-deps.mjs symbolicCompanionReadings).
+// `refusals` receives each accepted block the build should warn about: a bare
+// label another TeX root also defines, or one no root defines
+// (shared/tex-deps.mjs symbolicCompanionReadings), and a block declaring
+// several theorems.
 export async function collectReadingBlocks(source, root, documentRoots, readAccepted, refusals = []) {
   let association = null
   if (!readAccepted || !existsSync(join(source, 'checks'))) return []
@@ -91,17 +97,25 @@ export async function collectReadingBlocks(source, root, documentRoots, readAcce
   refusals.push(...refused.filter(refusal => admitted.has(refusal.path)))
   const records = new Map(paths.filter(path => admitted.has(leanCheckRecordPath(path)) && existsSync(join(source, leanCheckRecordPath(path))))
     .map(path => [path, readFileSync(join(source, leanCheckRecordPath(path)), 'utf8')]))
-  return readingBlocksFor({ ...association, records }).filter(block => admitted.has(block.path))
+  const warnings = []
+  const blocks = readingBlocksFor({ ...association, records, warnings }).filter(block => admitted.has(block.path))
+  refusals.push(...warnings.filter(warning => admitted.has(warning.path)))
+  return blocks
 }
 
-// One document warning per refused block, in the build card's form.
+// One document warning per refused block, in the build card's form: a label
+// two targets define, or one no target defines.
 export function leanReadingRefusalWarnings(refusals) {
   const seen = new Set()
-  return refusals.flatMap(({ path, line, label, targets, sameName = [] }) => {
+  return refusals.flatMap(({ path, line, label, targets, reason, names = [], sameName = [] }) => {
     const key = `${path}:${line}`
     if (seen.has(key)) return []
     seen.add(key)
-    const message = sameName.length
+    const message = reason === 'several-theorems'
+      ? `${key}: WARN: \\ref{${label}} declares ${names.length} theorems (${names.join(', ')}); a Lean check records one theorem per header, so none of them can show as checked`
+      : reason === 'undefined'
+      ? `${key}: WARN: \\ref{${label}} reads nothing: no TeX target of this project (${targets.join(', ')}) defines \\label{${label}}`
+      : sameName.length
       ? `${key}: WARN: \\ref{${label}} is refused: ${sameName.map(group => `${group.roots.join(' and ')} share the target name ${group.target}`).join('; ')}, so no \\ref{<target>/...} can choose between them; rename one of those roots`
       : `${key}: WARN: \\ref{${label}} is refused: it is defined in more than one TeX target (${targets.join(', ')}); write \\ref{<target>/${label}}, e.g. \\ref{${targets[0]}/${label}}, to choose one`
     return [{ message,

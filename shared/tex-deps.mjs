@@ -124,7 +124,15 @@ export function symbolicCompanionReadings(sources, companions, { mainFile, sibli
       if (qualifier && qualifier !== target) continue
       const label = qualifier ? written.slice(slash + 1) : written
       const file = own.get(label)
-      if (!file) continue
+      if (!file) {
+        // A header no root of the project defines reads nothing: say so
+        // rather than drop it. A label a sibling root defines is that root's.
+        if (!qualifier && !others.some(other => other.definitions.has(label))) {
+          refusals.push({ path: companion.file, line: block.startLine, label: written, reason: 'undefined',
+            targets: [...targets].sort() })
+        }
+        continue
+      }
       // A qualified label still collides with a root that carries the same
       // target name (two roots with one basename).
       const rivals = qualifier ? others.filter(other => other.target === qualifier) : others

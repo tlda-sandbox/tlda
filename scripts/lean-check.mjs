@@ -48,7 +48,7 @@ function code(text) {
  * fully qualified by the namespaces open at that line. A block declaring none
  * or several has no endpoint and gets no status.
  */
-export function companionEndpoints(content) {
+export function companionEndpoints(content, skipped = []) {
   const lines = code(content).split('\n')
   const namespaceAt = []
   const stack = []
@@ -68,6 +68,7 @@ export function companionEndpoints(content) {
       const match = DECLARATION.exec(lines[line - 1]?.trimStart() || '')
       if (match && /^\S/.test(lines[line - 1])) found.push({ line, name: match[1] })
     }
+    if (found.length > 1) skipped.push({ label: block.label, startLine: block.startLine, names: found.map(f => f.name) })
     if (found.length !== 1) continue
     const { line, name } = found[0]
     const prefix = name.startsWith('_root_.') ? '' : namespaceAt[line - 1]
@@ -86,6 +87,66 @@ export function probeLines(endpoints, companionLineCount) {
     commands.push({ index, kind: 'axioms', line: companionLineCount + 1 + commands.length, text: `#print axioms ${endpoint.name}` })
   })
   return commands
+}
+
+/**
+ * The probe that asks Lean which of the project's own declarations each
+ * endpoint's statement rests on: one `#eval` after the other probes. From
+ * each endpoint it follows, through declarations outside Lean, Std and
+ * Mathlib, the constants of a definition's type and value, of a structure's
+ * constructor, and of a theorem's statement -- never a proof. It replies with
+ * one information message, `tlda-uses {"edges":{name:[names]},"truncated":b}`.
+ * A companion that does not import Lean cannot run it; the record then
+ * carries no `uses`, and no endpoint's status changes.
+ */
+export function usesProbe(endpoints, { limit = 4000 } = {}) {
+  const starts = endpoints.map(endpoint => `\`${endpoint.name.split('.').map(part => /^[A-Za-z_][A-Za-z0-9_'!?₀-₉]*$/u.test(part) || /^«[^«»]*»$/u.test(part) ? part : `«${part}»`).join('.')}`)
+  return [
+    '#eval show Lean.Elab.Command.CommandElabM Unit from do',
+    '  let env ← Lean.getEnv',
+    '  let standard : List Lean.Name := [`Init, `Lean, `Std, `Mathlib, `Batteries, `Aesop, `Qq, `ProofWidgets, `Plausible, `ImportGraph, `LeanSearchClient, `Lake]',
+    '  let inProject (n : Lean.Name) : Bool :=',
+    '    !n.isInternal && match env.getModuleIdxFor? n with',
+    '      | none => true',
+    '      | some i => !standard.contains (env.header.moduleNames[i.toNat]!).getRoot',
+    '  let starts : List Lean.Name := [' + starts.join(', ') + ']',
+    '  let deps (n : Lean.Name) : Array Lean.Name := Id.run do',
+    '    let some info := env.find? n | return #[]',
+    '    let mut exprs : Array Lean.Expr := #[info.type]',
+    '    match info with',
+    '    | .defnInfo d => exprs := exprs.push d.value',
+    '    | .inductInfo i => for c in i.ctors do if let some ci := env.find? c then exprs := exprs.push ci.type',
+    '    | _ => pure ()',
+    '    let mut out : Array Lean.Name := #[]',
+    '    for e in exprs do',
+    '      for c in e.getUsedConstants do',
+    '        if c != n && inProject c && !out.contains c then out := out.push c',
+    '    return out',
+    '  let mut edges : Array (String × Lean.Json) := #[]',
+    '  let mut seen : Lean.NameSet := {}',
+    '  let mut queue : Array Lean.Name := starts.toArray',
+    '  let mut truncated := false',
+    '  while queue.size > 0 do',
+    '    let n := queue.back!',
+    '    queue := queue.pop',
+    '    if seen.contains n then continue',
+    `    if seen.size ≥ ${limit} then truncated := true; continue`,
+    '    seen := seen.insert n',
+    '    let out := deps n',
+    '    edges := edges.push (n.toString, Lean.toJson (out.map (·.toString)))',
+    '    for d in out do queue := queue.push d',
+    '  Lean.logInfo m!"tlda-uses {(Lean.Json.mkObj [("edges", Lean.Json.mkObj edges.toList), ("truncated", Lean.toJson truncated)]).compress}"',
+  ].join('\n')
+}
+
+/** The `uses` graph from the probe's reply, or null when there is none. */
+export function usesFrom(messages) {
+  const reply = messages.find(m => m.severity === 'information' && String(m.data || '').startsWith('tlda-uses '))
+  if (!reply) return null
+  try {
+    const parsed = JSON.parse(String(reply.data).slice('tlda-uses '.length))
+    return parsed && typeof parsed.edges === 'object' ? { edges: parsed.edges, truncated: parsed.truncated === true } : null
+  } catch { return null }
 }
 
 const firstLine = text => String(text || '').split('\n')[0].trim()
@@ -144,6 +205,10 @@ export function checkRecord({ content, file, endpoints, messages, toolchain, rev
       }
     }),
   }
+  // What Lean says each endpoint's statement rests on, among the project's
+  // own declarations; absent when the probe could not run.
+  const uses = companionErrors.length ? null : usesFrom(messages)
+  if (uses) record.uses = uses
   const checked = parseLeanCheckRecord(JSON.stringify(record))
   if (checked.error) throw new Error(`lean-check produced an invalid record: ${checked.error}`)
   return record
@@ -162,13 +227,14 @@ async function main(argv) {
   if (!file) throw new Error('usage: lean-check.mjs <companion.lean> [--lean PATH] [--revision SHA]')
   const lean = option('--lean') || 'lean'
   const content = readFileSync(file, 'utf8')
-  const endpoints = companionEndpoints(content)
+  const skipped = []
+  const endpoints = companionEndpoints(content, skipped)
   const toolchain = toolchainName((await run(lean, ['--version'])).stdout)
   const dir = mkdtempSync(join(tmpdir(), 'lean-check-'))
   try {
     const probe = probeLines(endpoints, content.endsWith('\n') ? content.split('\n').length - 1 : content.split('\n').length)
     const probed = join(dir, basename(file))
-    writeFileSync(probed, (content.endsWith('\n') ? content : content + '\n') + probe.map(p => p.text).join('\n') + '\n')
+    writeFileSync(probed, (content.endsWith('\n') ? content : content + '\n') + probe.map(p => p.text).join('\n') + '\n' + (endpoints.length ? usesProbe(endpoints) + '\n' : ''))
     // Lean exits nonzero when the file has errors; its messages are the result.
     const result = await run(lean, ['--json', probed], { maxBuffer: 64 * 1024 * 1024 }).catch(error => error)
     if (typeof result.stdout !== 'string') throw result
@@ -179,6 +245,10 @@ async function main(argv) {
     for (const endpoint of record.endpoints) {
       console.log(`${endpoint.label}  ${endpoint.name}  ${endpoint.error ? 'error: ' + endpoint.error : `axioms: [${endpoint.axioms.join(', ')}]`}`)
     }
+    for (const block of skipped) {
+      console.log(`${block.label}  skipped: line ${block.startLine} declares ${block.names.length} theorems (${block.names.join(', ')}); the record covers one theorem per header`)
+    }
+    console.log(`uses: ${record.uses ? `${Object.keys(record.uses.edges).length} declarations${record.uses.truncated ? ' (truncated)' : ''}` : 'not recorded (the companion does not import Lean, or the probe did not reply)'}`)
     console.log(`wrote ${leanCheckRecordPath(file)} (${toolchain}, ok: ${record.ok})`)
   } finally {
     rmSync(dir, { recursive: true, force: true })

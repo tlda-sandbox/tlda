@@ -11,8 +11,14 @@
 //   "endpoints": [ { "label": "<tex label>", "name": "<fully qualified decl>",
 //     "statement": "<Lean's pretty-printed type>", "axioms": ["..."], "sorry": false,
 //     "error": "<first Lean error in this endpoint, with position>"?,
-//     "mappings": [ { "project": "<project>", "label": "<its tex label>", "declaration": "<Lean name>"? } ]? } ]
+//     "mappings": [ { "project": "<project>", "label": "<its tex label>", "declaration": "<Lean name>"? } ]? } ],
+//   "uses": { "edges": { "<decl>": ["<decl it rests on>", ...] }, "truncated": false }?
 // }
+//
+// `uses` is what Lean reported each endpoint's statement rests on among the
+// project's own declarations (outside Lean, Std and Mathlib): a definition's
+// type and value, a structure's constructor, a theorem's statement, never a
+// proof. It is evidence about the Lean side only and changes no status.
 //
 // `mappings` are the author's `-- uses:` lines in the block, copied as
 // written. They say which claim of another project the author maps this
@@ -51,6 +57,11 @@ export function parseLeanCheckRecord(text) {
       && isString(mapping.label) && mapping.label && (mapping.declaration === undefined || isString(mapping.declaration))))) {
       return { error: `endpoint ${index} has malformed mappings` }
     }
+  }
+  if (record.uses !== undefined) {
+    const edges = record.uses?.edges
+    if (!edges || typeof edges !== 'object' || Array.isArray(edges)
+      || !Object.values(edges).every(list => Array.isArray(list) && list.every(isString))) return { error: 'malformed uses' }
   }
   return { record }
 }
@@ -115,11 +126,11 @@ export function leanCheckRecordPath(companionPath) {
 const NAMED = /^(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|unsafe|partial|nonrec)\s+)*(?:theorem|lemma)\s+([^\s:({\[]+)/u
 
 /**
- * The one named declaration a reading block makes, with the namespaces open
- * where it stands; null when the block declares none or several. Read from
- * the companion's text, so a claim nobody has checked still names its endpoint.
+ * The named declarations a reading block makes at top level, each with the
+ * namespaces open where it stands. Read from the companion's text, so a claim
+ * nobody has checked still names its endpoint.
  */
-export function leanBlockDeclaration(content, { startLine, endLine }) {
+export function leanBlockDeclarations(content, { startLine, endLine }) {
   const lines = maskLeanNonCode(content).split('\n')
   const open = []
   for (const line of lines.slice(0, startLine - 1)) {
@@ -128,7 +139,12 @@ export function leanBlockDeclaration(content, { startLine, endLine }) {
     const ended = /^\s*end\s+(\S+)/.exec(line)
     if (ended && open.at(-1) === ended[1]) open.pop()
   }
-  const names = lines.slice(startLine - 1, endLine).filter(line => !/^\s/.test(line)).map(line => NAMED.exec(line)?.[1]).filter(Boolean)
-  if (names.length !== 1) return null
-  return names[0].startsWith('_root_.') ? names[0].slice('_root_.'.length) : [...open, names[0]].join('.')
+  return lines.slice(startLine - 1, endLine).filter(line => !/^\s/.test(line)).map(line => NAMED.exec(line)?.[1]).filter(Boolean)
+    .map(name => name.startsWith('_root_.') ? name.slice('_root_.'.length) : [...open, name].join('.'))
+}
+
+/** The one named declaration a reading block makes; null when it makes none or several. */
+export function leanBlockDeclaration(content, block) {
+  const names = leanBlockDeclarations(content, block)
+  return names.length === 1 ? names[0] : null
 }

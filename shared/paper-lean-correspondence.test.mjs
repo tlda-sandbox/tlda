@@ -313,3 +313,31 @@ ${filler}
   assert.equal(setting?.via, 'statement')
   assert.equal(setting?.lean.blocks[0]?.name, 'Panel')
 })
+
+test('edges: what Lean says a statement uses is compared with what the paper cites', () => {
+  const withUses = (uses, content = lean) => paperLeanCorrespondence({
+    targets: [
+      { target: 'main', root: 'paper/main.tex', read, theoremMap, body: true },
+      { target: 'supplement', root: 'paper/supplement.tex', read, theoremMap: {} },
+    ],
+    companions: [{ ...companion, content }],
+    records: new Map([[companion.file, JSON.stringify({ ...JSON.parse(record), ...(uses ? { uses } : {}) })]]),
+  }).rows
+  // No uses in the record: not measured, never a match.
+  assert.deepEqual(at(withUses(null), 'thm:main').lean.edges, { measured: false })
+  const edges = at(withUses({ edges: { main: ['Conditions', 'Second', 'Selection'], Conditions: [], Second: [], Selection: [] }, truncated: false }), 'thm:main').lean.edges
+  // as:b is mapped and used; as:d is a field of Conditions and a member of
+  // the cited section; as:a, as:c and the section itself map to nothing.
+  assert.deepEqual(edges.agree.sort(), ['main\u0000as:b', 'main\u0000as:d'])
+  assert.deepEqual(edges.paperOnly, [])
+  assert.deepEqual(edges.leanOnly, [])
+  assert.deepEqual(edges.unmapped.sort(), ['main\u0000app:conds', 'main\u0000as:a', 'main\u0000as:c'])
+  // Lean's statement not using Second: the paper cites as:b, Lean does not.
+  const dropped = at(withUses({ edges: { main: ['Conditions'], Conditions: [] } }), 'thm:main').lean.edges
+  assert.deepEqual(dropped.paperOnly, ['main\u0000as:b'])
+  // Lean reaching lem:local through an unmapped helper: an edge the paper's statement does not have.
+  const extra = at(withUses({ edges: { main: ['Conditions', 'Second', 'Helper'], Conditions: [], Second: [], Helper: ['LocalFact'], LocalFact: [] } }), 'thm:main').lean.edges
+  assert.deepEqual(extra.leanOnly, ['main\u0000lem:local'])
+  // A record of other bytes than the companion holds says nothing about edges.
+  assert.deepEqual(at(withUses({ edges: { main: [] } }, lean + '\n-- edited\n'), 'thm:main').lean.edges, { measured: false })
+})

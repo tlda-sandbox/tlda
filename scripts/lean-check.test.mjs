@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
-import { checkRecord, companionEndpoints, probeLines, toolchainName } from './lean-check.mjs'
+import { checkRecord, companionEndpoints, probeLines, toolchainName, usesFrom, usesProbe } from './lean-check.mjs'
 import { leanCheckStatus } from '../shared/lean-check-record.mjs'
 
 const companion = [
@@ -124,4 +124,20 @@ test('a missing, unmatched or unrecognised axioms reply is check failed with the
   assert.match(other.status.error, /unrecognised #print axioms reply/)
   const garbled = exactOnly(line => info(line, "'exact' depends on axioms"))
   assert.equal(garbled.status.status, 'check-failed')
+})
+
+test('a block declaring two theorems is named as skipped, not silently dropped', () => {
+  const skipped = []
+  const endpoints = companionEndpoints([String.raw`-- ---- \ref{thm:pair} ----`, 'theorem a : True := trivial', 'theorem b : True := trivial', ''].join('\n'), skipped)
+  assert.deepEqual(endpoints, [])
+  assert.deepEqual(skipped, [{ label: 'thm:pair', startLine: 1, names: ['a', 'b'] }])
+})
+
+test('the uses reply is read only from its own information message', () => {
+  const edges = { 'Demo.main': ['Demo.Hyp'], 'Demo.Hyp': [] }
+  assert.deepEqual(usesFrom([{ severity: 'information', data: `tlda-uses ${JSON.stringify({ edges, truncated: false })}` }]), { edges, truncated: false })
+  assert.equal(usesFrom([{ severity: 'error', data: `tlda-uses ${JSON.stringify({ edges })}` }]), null)
+  assert.equal(usesFrom([{ severity: 'information', data: 'tlda-uses not json' }]), null)
+  assert.equal(usesFrom([]), null)
+  assert.match(usesProbe([{ name: 'Demo.main' }, { name: 'Demo.«odd name»' }]), /let starts : List Lean\.Name := \[`Demo\.main, `Demo\.«odd name»\]/)
 })

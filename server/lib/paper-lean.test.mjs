@@ -193,3 +193,19 @@ test('claims link to Uses on the same and other pages and render authored signat
   assert.match(p17.markdown, /<summary>Kernel-elaborated type<\/summary>/)
   assert.match(p17.markdown, /class="line lean-bp" data-source-line="\d+" title="Lean proof-term witness abbreviated by the pretty-printer \(hover to read clearly\)"/)
 })
+
+test('a theorem\'s edges against the paper\'s are marked, and summed once for the paper', () => {
+  const withEdges = edges => ({ ...record, rows: record.rows.map(r => r.key === 'A' ? { ...r, lean: { ...r.lean, edges } } : r) })
+  const unmeasured = paperLeanMarkdown(withEdges({ measured: false }))
+  assert.match(unmeasured, /○ edges not measured/)
+  assert.match(unmeasured, /Edges, for 1 mapped theorem: 0 match the paper, 0 differ, 1 not measured\./)
+  const differ = paperLeanMarkdown(withEdges({ measured: true, agree: [], paperOnly: ['S'], leanOnly: ['Q'], unmapped: [], truncated: false }))
+  assert.match(differ, /≠ the paper cites, Lean's statement does not use:<\/span> Assumption S/)
+  assert.match(differ, /≠ Lean's statement uses, the paper does not cite:<\/span> Lemma Q/)
+  assert.doesNotMatch(differ, /edges match/)
+  assert.match(differ, /0 match the paper, 1 differ \(Theorem A\), 0 not measured/)
+  const match = paperLeanMarkdown(withEdges({ measured: true, agree: ['S'], paperOnly: [], leanOnly: [], unmapped: [], truncated: false }))
+  assert.match(match, /\*\*↔ edges match \(1\)\*\*/)
+  // No theorem with edges: no summary line.
+  assert.doesNotMatch(paperLeanMarkdown(record), /Edges, for/)
+})

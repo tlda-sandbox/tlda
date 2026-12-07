@@ -187,6 +187,17 @@ export function companionDeclarations(content, blocks) {
   const code = maskLeanNonCode(content).split('\n')
   const raw = String(content).split('\n')
   const out = []
+  // The namespaces open at each line, so a declaration has the full name
+  // Lean gives it.
+  const open = []
+  const namespaceAt = code.map(line => {
+    const here = open.filter(Boolean).join('.')
+    const opened = /^\s*namespace\s+(\S+)/.exec(line)
+    if (opened) open.push(opened[1])
+    else if (/^\s*(?:noncomputable\s+)?section\b/.test(line)) open.push('')
+    else if (/^\s*end\b/.test(line)) open.pop()
+    return here
+  })
   for (let i = 0; i < code.length; i++) {
     const match = DECLARATION.exec(code[i])
     if (!match) continue
@@ -216,7 +227,8 @@ export function companionDeclarations(content, blocks) {
     const body = code.slice(i, end).join('\n').split(':=')[1] || ''
     const prop = /:\s*Prop\s*$/.test(head.trim()) || (/^(def|abbrev)$/.test(match[1]) && /^\s*(∀|∃|¬|\()/u.test(body) && !/:\s*(?!Prop)[^:]*$/.test(head.replace(/\([^()]*\)|\{[^{}]*\}|\[[^\[\]]*\]/g, '')))
     const name = match[2].replace(/\.$/, '')
-    out.push({ keyword: match[1], kind, name, short: name.split('.').at(-1), line, endLine: end, block, prop })
+    const qualified = name.startsWith('_root_.') ? name.slice('_root_.'.length) : [namespaceAt[i], name].filter(Boolean).join('.')
+    out.push({ keyword: match[1], kind, name, qualified, short: name.split('.').at(-1), line, endLine: end, block, prop })
   }
   return out
 }
@@ -303,11 +315,17 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
 
   // Lean: blocks by label, declarations by short name, fields by tag.
   const leanByItem = new Map(), fieldsByItem = new Map(), declarations = []
+  // What Lean reported the project's declarations rest on (check records'
+  // `uses`), by companion; the item each declaration was mapped to by its
+  // header; and the items each structure's field tags name.
+  const usesByCompanion = new Map(), itemByDeclaration = new Map(), tagsByStructure = new Map()
   for (const companion of companions) {
     const blocks = parseSymbolicBlocks(companion.content).flatMap(readingsInHeader)
     const recordText = records.get(companion.file)
     const parsed = recordText === undefined ? null : parseLeanCheckRecord(recordText)
     const sha256 = digest(companion.content)
+    // Evidence about bytes the companion no longer holds says nothing now.
+    if (parsed?.record?.uses && parsed.record.sha256 === sha256) usesByCompanion.set(companion.file, parsed.record.uses)
     const decls = companionDeclarations(companion.content, blocks)
     for (const decl of decls) declarations.push({ ...decl, path: companion.file, content: companion.content })
     for (const block of blocks) {
@@ -321,7 +339,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
           : leanCheckStatus({ record: parsed?.record, label: block.label, part: block.part, currentSha256: sha256, declaration: main.name, uses: block.uses }))
         : null
       const entry = { path: companion.file, startLine: block.startLine, endLine: block.endLine, part: block.part || null,
-        kind: main?.kind || 'none', name: main?.name || null, declarations: inBlock.map(d => d.name),
+        kind: main?.kind || 'none', name: main?.name || null, qualified: main?.qualified || null, declarations: inBlock.map(d => d.name),
         source: lines.slice(block.startLine - 1, block.endLine).join('\n'),
         // The main declaration alone, with the docstring just above it.
         declaration: main ? { line: docStart(lines, main.line), text: lines.slice(docStart(lines, main.line) - 1, main.endLine).join('\n').trimEnd() } : null,
@@ -329,11 +347,14 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
         fields: inBlock.filter(d => d.kind === 'structure').flatMap(d => structureFields(companion.content, d).map(f => ({ ...f, structure: d.name }))) }
       if (!leanByItem.has(key(item))) leanByItem.set(key(item), [])
       leanByItem.get(key(item)).push(entry)
+      if (main) itemByDeclaration.set(main.qualified, item)
     }
     for (const decl of decls.filter(d => d.kind === 'structure')) {
       for (const field of structureFields(companion.content, decl)) for (const tag of field.tags) {
         const item = resolveWritten(tag.label)
         if (!item) continue
+        if (!tagsByStructure.has(decl.qualified)) tagsByStructure.set(decl.qualified, new Set())
+        tagsByStructure.get(decl.qualified).add(key(item))
         if (!fieldsByItem.has(key(item))) fieldsByItem.set(key(item), [])
         const list = fieldsByItem.get(key(item))
         const existing = list.findIndex(e => e.path === companion.file && e.line === field.line && e.structure === decl.name && e.field === field.name)
@@ -410,6 +431,10 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     const hiddenFields = lean.flatMap(b => b.fields.filter(f => f.leanOnly).map(f => ({ structure: b.name, field: f.name, path: b.path, line: f.line, comment: f.comment })))
     rows.push({ key: k, target: item.target, label: item.label, kind: item.kind, envName: item.envName, number: item.number, title: item.title,
       page: item.page, body: item.body, file: item.file, line: item.line, endLine: item.endLine, via, depth, parent,
+      cites: [...new Set(item.cites.flatMap(cite => expand(item.target, cite))
+        // A cited section stands for the assumptions and definitions in it.
+        .flatMap(t => t.kind === 'section' ? [t, ...byTarget.get(t.target).items.filter(m => m.offset > t.range.start && m.offset < t.range.end && SECTION_MEMBERS.has(m.kind))] : [t])
+        .map(key))].filter(c => c !== k),
       lean: { pairing: pairing(item, lean, fields), blocks: lean, fields, leanOnly, hiddenFields } })
     const next = []
     const add = (target, via) => { if (target && key(target) !== k && !next.some(n => key(n.item) === key(target))) next.push({ item: target, via }) }
@@ -433,7 +458,57 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     if (item.kind === 'claim' || leanByItem.has(key(item))) row(item, 'unreached', 0, null)
   }
   const skipped = scanned.flatMap(s => s.skipped.map(label => `${s.target}:${label}`))
+  // Edges in correspondence: where a check record says what a theorem's
+  // statement rests on, compare the paper items its statement cites with the
+  // mapped items Lean reaches through declarations nobody mapped.
+  const mappedKeys = new Set([...leanByItem.keys(), ...fieldsByItem.keys()])
+  const itemByKey = new Map(scanned.flatMap(s => s.items).map(item => [key(item), item]))
+  for (const r of rows) {
+    if (r.repeat || !r.lean) continue
+    r.lean.edges = edgeCorrespondence(r, { usesByCompanion, itemByDeclaration, tagsByStructure, mappedKeys, kindOf: k => itemByKey.get(k)?.kind })
+  }
   return { rows, reached, skipped }
+}
+
+/**
+ * A theorem's edges against the paper's. `measured` is false unless every
+ * theorem block of the row has a fresh check record that carries `uses`.
+ * `paperOnly`: mapped items the statement cites that Lean's statement never
+ * reaches. `leanOnly`: mapped items Lean reaches that the statement does not
+ * cite. Items a statement cites that nothing maps are `unmapped`. Cited claims
+ * are left out: a Lean statement takes hypotheses, not other theorems.
+ */
+export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, tagsByStructure, mappedKeys, kindOf }) {
+  const theorems = row.lean.blocks.filter(b => b.kind === 'theorem' && b.qualified)
+  if (!theorems.length) return null
+  const graphs = theorems.map(b => usesByCompanion.get(b.path))
+  if (theorems.some((block, i) => !graphs[i]?.edges?.[block.qualified])) return { measured: false }
+  const reached = new Set()
+  theorems.forEach((block, i) => {
+    const edges = graphs[i].edges
+    const seen = new Set([block.qualified])
+    const queue = [...(edges[block.qualified] || [])]
+    while (queue.length) {
+      const name = queue.shift()
+      if (seen.has(name)) continue
+      seen.add(name)
+      // A structure carries the items its fields name, mapped itself or not.
+      for (const k of tagsByStructure.get(name) || []) reached.add(k)
+      const item = itemByDeclaration.get(name)
+      if (item) { reached.add(`${item.target}\u0000${item.label}`); continue }
+      queue.push(...(edges[name] || []))
+    }
+  })
+  reached.delete(row.key)
+  const cited = row.cites.filter(k => kindOf(k) !== 'claim')
+  return {
+    measured: true,
+    agree: cited.filter(k => mappedKeys.has(k) && reached.has(k)),
+    paperOnly: cited.filter(k => mappedKeys.has(k) && !reached.has(k)),
+    leanOnly: [...reached].filter(k => !cited.includes(k)),
+    unmapped: cited.filter(k => !mappedKeys.has(k)),
+    truncated: graphs.some(g => g.truncated),
+  }
 }
 
 function leanDoc(content, line) {
