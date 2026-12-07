@@ -48,6 +48,7 @@ import { dragCoordinator } from './dragCoordinator'
 import { fleetPointerEventPagePoint } from '../wm/fleet-interaction-frame'
 import { useFleetInteractionFrame } from '../wm/useFleetInteractionFrame'
 import { useMountResultFolds } from './FleetChatShape'
+import { isSingleTouchOnControl } from './chatControlTouch.mjs'
 import { FleetSearchResultsView, noteSearchPressStart, searchPressVerified, visibleFleetSearchResultCount } from './FleetSearchResultsView'
 import { usePillDrag as useCanonicalPillDrag } from './FleetAgentsShape'
 import { ProjectContext } from '../PanelContext'
@@ -903,6 +904,16 @@ function FleetSearchInner({ shape, expandedRows }: { shape: any; expandedRows: S
       <div
         ref={containerRef}
         className="fleet-shape fleet-search-shape"
+        onTouchStart={(event) => {
+          if (isSingleTouchOnControl(event.target, event.touches.length, event.changedTouches.length, 'start')) {
+            stopEventPropagation(event)
+          }
+        }}
+        onTouchEnd={(event) => {
+          if (isSingleTouchOnControl(event.target, event.touches.length, event.changedTouches.length, 'end')) {
+            stopEventPropagation(event)
+          }
+        }}
         style={{
           ...styleVars,
           width: '100%',

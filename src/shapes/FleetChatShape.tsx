@@ -157,8 +157,7 @@ import { hasSourceMapping } from '../../shared/document-formats.mjs'
 import { log } from '../logger'
 import { allowNativeLinkContextMenu } from '../nativeLinkContextMenu'
 
-// What the chat root keeps away from the canvas on pointerdown (see the root).
-const CHAT_CONTROL_SELECTOR = 'button, a[href], select, [role="button"], textarea, input, [contenteditable="true"], .fleet-chat-input-area'
+import { bindTouchGhostClickGuard, CHAT_CONTROL_SELECTOR, isSingleTouchOnControl } from './chatControlTouch.mjs'
 import { linkifyDocRefs, linkifyArrowRefs, linkifyAtRefs, linkifyLabelRefs, linkifyRefCommands, buildRefResolver, refToCanvas, type DocRef, type ResolvedRef, type LabelRegionInfo, type TheoremMapEntry } from '../docLinks'
 import { prettyFoldKey } from './fleet-chat-fold-key.mjs'
 import { fetchProofInfo, fetchTheoremMap } from '../docInfoCache'
@@ -2432,7 +2431,12 @@ function useFloatingCollapse(host: HTMLElement) {
   useLayoutEffect(() => {
     const btn = ref.current
     if (!btn) return
-    return registerFloatingCollapse(host, btn)
+    const unregister = registerFloatingCollapse(host, btn)
+    const unguard = bindTouchGhostClickGuard(btn)
+    return () => {
+      unguard()
+      unregister()
+    }
   }, [host])
   return ref
 }
@@ -2919,8 +2923,10 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       nativeBtn.addEventListener('pointerup', onPointerUp)
       nativeBtn.addEventListener('click', onKeyboardClick)
       shell.appendChild(nativeBtn)
+      const unguardTouch = bindTouchGhostClickGuard(nativeBtn)
       const unregister = registerFloatingCollapse(fold, nativeBtn)
       unmountNative = () => {
+        unguardTouch()
         unregister()
         nativeBtn.removeEventListener('pointerup', onPointerUp)
         nativeBtn.removeEventListener('click', onKeyboardClick)
@@ -7946,10 +7952,14 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
       const hit = t.closest(
         'mark.chat-mark, .code-block-toggle, .build-result-header, .pretty-expand-btn, .lc-message, .lc-terminal-card, .bullet-card-go, .plan-badge-click',
       ) as HTMLElement | null
-      if (hit) {
+      const expandableToolLine = !hit && !t.closest('.fold-collapse-shell, .ref-chip')
+        ? t.closest('.tool-line-expandable') as HTMLElement | null
+        : null
+      const tapHit = hit || expandableToolLine
+      if (tapHit) {
         redispatchedTapUntil = Date.now() + 700
-        redispatchedTapTarget = hit
-        hit.click()
+        redispatchedTapTarget = tapHit
+        tapHit.click()
       }
     }
     logEl.addEventListener('pointerdown', onTapDown)
@@ -9803,13 +9813,27 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
         // canvas makes it take pointer capture, the pointerup then lands on
         // .tl-canvas, and the control's onPointerUp never runs. That was a
         // per-control opt-out until 2026-11-10, when "reanimate?" lacked it and
-        // a click on it sent nothing. A control is a button, a link, a select
-        // or anything with role="button".
+        // a click on it sent nothing. Likewise, a single-finger touchstart/touchend
+        // that bubbles to .tl-canvas hits tldraw's useCanvasEvents preventDefault(),
+        // suppressing native touch click synthesis on every <button> (such as
+        // .activity-header, .reasoning-expand, .schedule-loop-toggle, etc.).
+        // Stopping bubble propagation only (never preventDefault) keeps native
+        // touch scrolling and capture-phase multi-finger HUD gestures intact.
         onPointerDown={(event) => {
           if ((event.target as Element | null)?.closest?.(CHAT_CONTROL_SELECTOR)) stopEventPropagation(event)
           if (event.button === 2) allowNativeLinkContextMenu(event)
         }}
         onPointerUp={(event) => { if (event.button === 2) allowNativeLinkContextMenu(event) }}
+        onTouchStart={(event) => {
+          if (isSingleTouchOnControl(event.target, event.touches.length, event.changedTouches.length, 'start')) {
+            stopEventPropagation(event)
+          }
+        }}
+        onTouchEnd={(event) => {
+          if (isSingleTouchOnControl(event.target, event.touches.length, event.changedTouches.length, 'end')) {
+            stopEventPropagation(event)
+          }
+        }}
         onContextMenu={allowNativeLinkContextMenu}
         className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${highlighterActive ? ' fleet-highlight-mode' : ''}`}
         style={{
