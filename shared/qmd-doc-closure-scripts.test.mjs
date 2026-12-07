@@ -145,3 +145,79 @@ test('mutually importing modules terminate', t => {
   const { files } = scanQuartoConfigInputs(root, 'doc.qmd', deps)
   assert.ok(files.includes('bin/a.mjs') && files.includes('bin/b.mjs'))
 })
+
+test('a JavaScript hook carries vendored JS/HTML files loaded via join(ROOT, ...) and path.resolve(...)', t => {
+  const root = project(t, {
+    '_quarto.yml': config(['node bin/check-macros.mjs']),
+    'doc.qmd': '# Doc\n',
+    'bin/check-macros.mjs': [
+      "import { readFileSync } from 'node:fs'",
+      "import path, { join, resolve } from 'node:path'",
+      "const KATEX = join(ROOT, 'katex-assets', 'dist', 'katex.min.js')",
+      "const MACROS = join(ROOT, 'katex-assets', 'macros.js')",
+      "const HEADER = path.resolve(ROOT, 'shared', 'macros.html')",
+      "const LOCAL = resolve(HERE, 'helper-data.json')",
+      "const GLOB = join(ROOT, '_quarto*.yml')",
+      "const DYNAMIC = join(ROOT, 'shared', dynamicName)",
+      "const ABSENT = join(ROOT, 'katex-assets', 'not-yet-materialized.js')",
+      '',
+    ].join('\n'),
+    'katex-assets/dist/katex.min.js': 'module.exports = {}\n',
+    'katex-assets/macros.js': 'window.macros = {}\n',
+    'katex-assets/unrelated.js': 'unused\n',
+    'shared/macros.html': '<script></script>\n',
+    'bin/helper-data.json': '{}\n',
+  })
+  const { files, missing, probed } = scanQuartoConfigInputs(root, 'doc.qmd', deps)
+  for (const file of [
+    'bin/check-macros.mjs',
+    'katex-assets/dist/katex.min.js',
+    'katex-assets/macros.js',
+    'shared/macros.html',
+    'bin/helper-data.json',
+  ]) {
+    assert.ok(files.includes(file), `${file} travels with the hook; got ${files.join(', ')}`)
+  }
+  assert.ok(!files.includes('katex-assets/unrelated.js'), 'unrelated vendored file stays out')
+  assert.deepEqual(missing, [], 'best-effort join/resolve literals do not record false missing errors')
+  assert.ok(probed.includes('katex-assets/not-yet-materialized.js'), 'absent literal candidate is recorded in probed for selective population')
+})
+
+test('conventional server-invoked course scripts enter config inputs transitively and respect .closure excludes', t => {
+  const root = project(t, {
+    '_quarto.yml': 'project:\n  type: book\nbook:\n  chapters:\n    - doc.qmd\n    - exams/sibling-exam.qmd\n',
+    '.closure': 'bin/build-handouts.py\n',
+    'doc.qmd': '# Doc\n',
+    'exams/sibling-exam.qmd': '# Sibling exam\n',
+    'bin/strip-discussion.py': 'import sys\n',
+    'bin/check-macros-defined.mjs': [
+      "import { join } from 'node:path'",
+      "import { maskCode } from './qty-sites.mjs'",
+      "const KATEX = join(ROOT, 'katex-assets', 'dist', 'katex.min.js')",
+      "const SIBLING = join(ROOT, 'exams', 'sibling-exam.qmd')",
+      '',
+    ].join('\n'),
+    'bin/qty-sites.mjs': 'export const maskCode = s => s\n',
+    'katex-assets/dist/katex.min.js': 'module.exports = {}\n',
+    'bin/generate-shared-code.py': 'SRC = ROOT / "shared" / "shared-code.qmd"\nOTHER = ROOT / "exams/sibling-exam.qmd"\n',
+    'shared/shared-code.qmd': '# Shared\n',
+    'bin/build-handouts.py': 'print("excluded by .closure")\n',
+    'bin/unrelated.py': 'print("unrelated")\n',
+  })
+  const { files, missing, probed } = scanQuartoConfigInputs(root, 'doc.qmd', deps)
+  for (const file of [
+    'bin/strip-discussion.py',
+    'bin/check-macros-defined.mjs',
+    'bin/qty-sites.mjs',
+    'katex-assets/dist/katex.min.js',
+    'bin/generate-shared-code.py',
+    'shared/shared-code.qmd',
+  ]) {
+    assert.ok(files.includes(file), `${file} must be captured; got ${files.join(', ')}`)
+  }
+  assert.ok(!files.includes('exams/sibling-exam.qmd'), 'sibling book chapter mentioned in a script must not leak into config inputs')
+  assert.ok(!probed.includes('exams/sibling-exam.qmd'), 'sibling book chapter must not be probed')
+  assert.ok(!files.includes('bin/build-handouts.py'), '.closure exclude is respected for conventional scripts')
+  assert.ok(!files.includes('bin/unrelated.py'), 'non-conventional scripts stay out')
+  assert.deepEqual(missing, [])
+})

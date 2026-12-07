@@ -62,6 +62,15 @@ test('closure-only Tlda-Build-Tree carries extensions, script targets, and symli
     '',
   ].join('\n'))
   put(checkout, 'shared/shared-code.qmd', '# Shared code\n')
+  put(checkout, 'bin/strip-discussion.py', 'import sys\n')
+  put(checkout, 'bin/check-macros-defined.mjs', [
+    "import { join } from 'node:path'",
+    "const KATEX = join(ROOT, 'katex-assets', 'dist', 'katex.min.js')",
+    "const MACROS = join(ROOT, 'katex-assets', 'macros.js')",
+    '',
+  ].join('\n'))
+  put(checkout, 'katex-assets/dist/katex.min.js', 'module.exports = {}\n')
+  put(checkout, 'katex-assets/macros.js', 'window.macros = {}\n')
   put(checkout, 'shared/dataset-helper.qmd', 'Helper text\n')
   put(checkout, 'shared/dir-helper.qmd', 'Dir helper text\n')
   put(checkout, 'data/used.csv', 'x\n1\n')
@@ -125,6 +134,10 @@ test('closure-only Tlda-Build-Tree carries extensions, script targets, and symli
     '_quarto.yml',
     '_extensions/custom-book/_extension.yml',
     'bin/generate-shared.py',
+    'bin/strip-discussion.py',
+    'bin/check-macros-defined.mjs',
+    'katex-assets/dist/katex.min.js',
+    'katex-assets/macros.js',
     'shared/shared-code.qmd',
     'chapters/ch1.qmd',
     'chapters/dataset-helper.qmd',

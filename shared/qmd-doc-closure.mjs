@@ -77,6 +77,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSy
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 
+import { readClosureConfig } from './closure-config.mjs'
 import { scanMarkdownDeps } from './markdown-deps.mjs'
 import { READER_PROFILE_FILES, isDeckRoot, quartoRootProfile, readReaderOptIn } from './qmd-deck-roots.mjs'
 import { BOOK_NAMES, METADATA_NAMES, QUARTO_NAMES, bookRootsFrom, executesFromProjectRoot, findQuartoProjectConfig, findQuartoProjectConfigSync, isAnyProjectConfig, metadataChainFor } from './quarto-project-config.mjs'
@@ -86,6 +87,17 @@ import { isQuartoRenderOutput, isSourceFilePath } from './source-manifest.mjs'
 const QMD_PROFILE_NAMES = ['_quarto-slides.yml', '_quarto-slides.yaml', '_quarto-supplemental.yml', '_quarto-supplemental.yaml']
 const MARKDOWN_EXT = /\.(?:md|markdown|qmd)$/i
 const FILE_EXT_REF = /\.(?:lua|py|r|sh|bash|js|mjs|css|scss|sass|html|tex|bib|csl|json|yml|yaml)$/i
+const SCRIPT_FILE_EXT_REF = /\.(?:lua|py|r|sh|bash|js|mjs|cjs|ts|css|scss|sass|html|htm|tex|bib|csl|json|yml|yaml|qmd|md|txt)$/i
+
+// Conventional course scripts invoked directly by the server build pipeline
+// (student-companions, build-quarto-project, classroom-delivery-worker) when
+// present in the project tree, even when not listed under `pre-render`.
+export const CONVENTIONAL_COURSE_SCRIPTS = [
+  'bin/strip-discussion.py',
+  'bin/check-macros-defined.mjs',
+  'bin/generate-shared-code.py',
+  'bin/build-handouts.py',
+]
 
 // Base formats a format extension can be composed with: `format:
 // r-wasm/live-revealjs` is extension `r-wasm/live` on base `revealjs`, so the
@@ -135,6 +147,7 @@ const CHAPTER_QUARTO_KEYS = ['filters', 'format', 'knitr', 'webr', 'execute']
 const JS_SCRIPT_EXT = /\.(?:mjs|cjs|js|ts|mts|cts)$/i
 const JS_SCRIPT_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])(\.{1,2}\/[^'"\n]+)\1/g
 const JS_SCRIPT_RESOURCE = /\bnew\s+URL\s*\(\s*(['"])([^'"\n]+)\1\s*,\s*import\.meta\.url\s*\)/g
+const JS_SCRIPT_PATH_JOIN = /\b(?:path\.)?(?:join|resolve)\s*\(\s*[A-Za-z_$][\w$]*\s*,((?:\s*['"][^'"\n]+['"]\s*,?)+)\s*\)/g
 const PY_SCRIPT_WITH_NAME = /\.with_name\(\s*(['"])([^'"\n/\\]+)\1\s*\)/g
 const PY_SCRIPT_PATH_DIV = /\b([A-Za-z_]\w*)\s*((?:\/\s*['"][^'"\n]+['"]\s*)+)/g
 const PY_SCRIPT_MODULE = /^[ \t]*(?:from[ \t]+([A-Za-z_]\w*)[ \t.]|import[ \t]+([A-Za-z_]\w*(?:[ \t]*,[ \t]*[A-Za-z_]\w*)*))/gm
@@ -288,6 +301,16 @@ export class DocClosureBuilder {
     this.filterRefs = new Map()
     this.projectTypeRefs = new Map()
     this.probed = new Set()
+    this._deadBookItems = null
+  }
+
+  deadBookItems() {
+    if (this._deadBookItems) return this._deadBookItems
+    const cfg = findQuartoProjectConfigSync(this.root, { eligible: isAnyProjectConfig, fallback: true })
+    const items = new Set(bookRootsFrom(cfg?.parsed))
+    items.delete(this.doc)
+    this._deadBookItems = items
+    return items
   }
 
   fail(message) {
@@ -611,23 +634,45 @@ export class DocClosureBuilder {
         if (!ref || isExternalRef(ref) || ref.startsWith('/')) continue
         follow(match[2], fromScriptDir(ref), true)
       }
+      // Generic `join(BASE, 'dir', 'file.ext')` / `resolve(BASE, ...)` literals
+      // (e.g. `join(ROOT, 'katex-assets', 'dist', 'katex.min.js')`): best-effort
+      // follow trying both script-relative and project-root-relative bases,
+      // recording misses in `this.probed` for selective-population parity.
+      const dead = this.deadBookItems()
+      for (const match of content.matchAll(JS_SCRIPT_PATH_JOIN)) {
+        const parts = [...match[1].matchAll(/['"]([^'"\n]+)['"]/g)].map(m => m[1].trim()).filter(Boolean)
+        if (!parts.length) continue
+        const joined = parts.join('/')
+        if (isExternalRef(joined) || joined.startsWith('/') || /[*?]/.test(joined) || !SCRIPT_FILE_EXT_REF.test(joined)) continue
+        const scriptRel = fromScriptDir(joined)
+        const rootRel = normalizeRel(joined)
+        if (dead.has(scriptRel) || dead.has(rootRel)) continue
+        if (scriptRel && !scriptRel.startsWith('..') && existsSync(join(this.root, scriptRel))) follow(joined, scriptRel, false)
+        else if (rootRel && !rootRel.startsWith('..') && existsSync(join(this.root, rootRel))) follow(joined, rootRel, false)
+        else {
+          if (scriptRel && !scriptRel.startsWith('..')) this.probed.add(scriptRel)
+          if (rootRel && !rootRel.startsWith('..')) this.probed.add(rootRel)
+        }
+      }
     } else if (/\.py$/i.test(rel)) {
       for (const match of content.matchAll(PY_SCRIPT_WITH_NAME)) follow(match[2], fromScriptDir(match[2]), true)
       // Generic pathlib `BASE / "dir" / "file.ext"` literals (e.g. `ROOT / "shared" / "shared-code.qmd"`
       // or `HERE / "build-handouts.py"`): best-effort follow when the candidate exists as a regular file,
       // trying both script-relative and project-root-relative bases without recording false misses.
+      const dead = this.deadBookItems()
       for (const match of content.matchAll(PY_SCRIPT_PATH_DIV)) {
         const parts = [...match[2].matchAll(/['"]([^'"\n]+)['"]/g)].map(m => m[1].trim()).filter(Boolean)
         if (!parts.length) continue
         const joined = parts.join('/')
-        if (isExternalRef(joined) || joined.startsWith('/') || !FILE_EXT_REF.test(joined)) continue
+        if (isExternalRef(joined) || joined.startsWith('/') || /[*?]/.test(joined) || !SCRIPT_FILE_EXT_REF.test(joined)) continue
         const scriptRel = fromScriptDir(joined)
         const rootRel = normalizeRel(joined)
-        if (existsSync(join(this.root, scriptRel))) follow(joined, scriptRel, false)
-        else if (existsSync(join(this.root, rootRel))) follow(joined, rootRel, false)
+        if (dead.has(scriptRel) || dead.has(rootRel)) continue
+        if (scriptRel && !scriptRel.startsWith('..') && existsSync(join(this.root, scriptRel))) follow(joined, scriptRel, false)
+        else if (rootRel && !rootRel.startsWith('..') && existsSync(join(this.root, rootRel))) follow(joined, rootRel, false)
         else {
-          this.probed.add(scriptRel)
-          this.probed.add(rootRel)
+          if (scriptRel && !scriptRel.startsWith('..')) this.probed.add(scriptRel)
+          if (rootRel && !rootRel.startsWith('..')) this.probed.add(rootRel)
         }
       }
       for (const match of content.matchAll(PY_SCRIPT_MODULE)) {
@@ -1197,6 +1242,20 @@ export function scanQuartoConfigInputs(projectDir, root, deps) {
   }
   if (existsSync(join(projectDir, root))) {
     closure.collectQuartoRefs(root, frontMatterOf(readFileSync(join(projectDir, root), 'utf8')))
+  }
+  const closureConfig = readClosureConfig(projectDir)
+  const excludedByClosure = file => closureConfig.excludes.some(prefix => file === prefix || file.startsWith(`${prefix}/`))
+  for (const script of CONVENTIONAL_COURSE_SCRIPTS) {
+    if (excludedByClosure(script)) continue
+    if (existsSync(join(projectDir, script))) {
+      const resolved = closure.resolve(root, `/${script}`)
+      if (resolved) {
+        closure.addTreeOrFile(root, script, resolved)
+        closure.followScriptRefs(resolved.refPath, resolved.realAbs)
+      }
+    } else {
+      closure.probed.add(script)
+    }
   }
   closure.resolveFormatExtensions()
   closure.resolveShortFilters()
