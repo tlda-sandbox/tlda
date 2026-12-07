@@ -47,7 +47,9 @@ import {
   serializeProjectStoreOperation,
 } from '../lib/project-store.mjs'
 import { deriveBookCollections, hasRetainedBookPage } from '../lib/book-collections.mjs'
-import { deleteProjectAndBuildSubmissions, serializedPublication, withBuildAdmissionsHeld, rerunFailedRevision, rebuildMissingArtifacts, reconcileStrandedLifecycles, acceptedRevisionBuildStatus, isRevisionQueued, killBuild, revisionAcceptedAt, runningBuildOf, runningBuildsOf, builtSavesOf } from '../lib/build-dispatch.mjs'
+import { deleteProjectAndBuildSubmissions, serializedPublication, withBuildAdmissionsHeld, rerunFailedRevision, rebuildMissingArtifacts, reconcileStrandedLifecycles, acceptedRevisionBuildStatus, isRevisionQueued, killBuild, revisionAcceptedAt, runningBuildOf, runningBuildsOf, activeBuildRevisionsOf, builtSavesOf } from '../lib/build-dispatch.mjs'
+import { DEFAULT_ONLINE_PRUNE_EXPIRE, pruneSourceGitRefsAndScheduleRepack } from '../lib/source-git-maintenance.mjs'
+import { shadowRepoDir } from '../lib/shadow-repo.mjs'
 
 // The wire status says `building` for a waiting build and a running one alike, as it
 // always has, so nothing that waits on it changes. This says which: true only while
@@ -57,7 +59,7 @@ import { importProjectPromotionStream, validatePromotionName, writeProjectPromot
 import { promotionExportHeaders, requirePromotionExport, validatePromotionSourceOrigin } from '../lib/promotion-source.mjs'
 import { frozenClassroomArchiveTemplate } from '../lib/classroom-handout.mjs'
 import { compareCourseSurfaces, pageBuildCurrency, resolvePublishedBase } from '../lib/course-surface-marks.mjs'
-import { projectRevisionStatus } from '../lib/source-lifecycle.mjs'
+import { projectRevisionStatus, resolveScopeHeads } from '../lib/source-lifecycle.mjs'
 import { buildAsQueued } from '../lib/project-revision-status.mjs'
 import { normalizeBuildTimings } from '../lib/build-timings.mjs'
 import { outlineForRegion, regionFromSpan, regionOffsetsFromSpan, structuralLeaves, displayParts, summandSpans, proseParts } from '../lib/outline/outline.mjs'
@@ -1676,6 +1678,37 @@ router.patch('/:name/archive', requireOperatorWrite, async (req, res) => {
       return committed
     })
     // Only the completion is announced; ordinary Archive keeps its silent write.
+    if (result.project.archived === true) {
+      try {
+        const activeBuilds = activeBuildRevisionsOf(req.params.name)
+        const gitDir = join(getProjectDir(req.params.name), '.source-lifecycle', 'git')
+        if (activeBuilds.size === 0 && existsSync(join(gitDir, 'HEAD'))) {
+          const protectedRevisions = new Set()
+          try {
+            const lifecycle = await sourceLifecycleStore(req.params.name)
+            const scope = resolveScopeHeads(null, lifecycle.listRevisionLifecycles(req.params.name), null, null)
+            for (const rev of [scope.publishedHead, scope.scopeHead, scope.successfulBuildHead]) {
+              if (rev) protectedRevisions.add(rev)
+            }
+          } catch {
+            /* journal read is defensive; archived project without journal still prunes cleanly */
+          }
+          await pruneSourceGitRefsAndScheduleRepack({
+            gitDir,
+            project: req.params.name,
+            archived: true,
+            shadowAdopted: existsSync(join(shadowRepoDir(req.params.name), '.git')),
+            protectedRevisions,
+            pruneExpire: result.completedBook ? 'now' : DEFAULT_ONLINE_PRUNE_EXPIRE,
+            forceRepack: true,
+          })
+        }
+      } catch (maintenanceError) {
+        // Archive or book completion already committed; best-effort git
+        // maintenance failure must not turn a succeeded archive into an error.
+        console.error(`[source-git] ${req.params.name}: archive maintenance failed: ${maintenanceError?.message || maintenanceError}`)
+      }
+    }
     if (result.completedBook) emitGlobalEvent('project-changed', { name: req.params.name })
     res.json({ ok: true, archived: result.project.archived, ...(result.completedBook ? { completedBook: result.completedBook } : {}) })
   } catch (e) {

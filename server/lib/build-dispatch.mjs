@@ -31,7 +31,8 @@ import { configuredArtifactStoreRoot, listArtifactCacheMisses } from './build-ar
 import { writeSentinel } from './sentinel.mjs'
 import { atomicWrite } from '../../shared/atomic-write.mjs'
 import { finalizeBuildVersion } from './build-runner.mjs'
-import { currentVersion, ensureShadowRepo } from './shadow-repo.mjs'
+import { currentVersion, ensureShadowRepo, shadowRepoDir } from './shadow-repo.mjs'
+import { scheduleSourceGitMaintenance } from './source-git-maintenance.mjs'
 import { getServerUrl, loadServerConfig } from '../../shared/config.mjs'
 import { ForkTransport, createRemoteTransport } from './build-transport.mjs'
 import { cloneTree } from './tree-clone.mjs'
@@ -1479,6 +1480,25 @@ export async function publishBuildInstance(name, sourceRevision, acceptSeq, inst
           console.log(`[build:${name}] publish kept ${assetPlan.carried} live _assets tree(s) still served, newer than this build or superseded under a day ago, by moving them, and dropped ${dropped} superseded for a day`)
         }
       }
+      if (!incremental && headMoved) {
+        const protectedRevisions = activeBuildRevisionsOf(name)
+        protectedRevisions.add(sourceRevision)
+        try {
+          const scope = resolveScopeHeads(null, lifecycle.listRevisionLifecycles(name), sourceRevision, acceptSeq)
+          for (const rev of [scope.publishedHead, scope.scopeHead, scope.successfulBuildHead]) {
+            if (rev) protectedRevisions.add(rev)
+          }
+        } catch {
+          /* scope head lookup is defensive; sourceRevision and active queue revisions stay protected */
+        }
+        scheduleSourceGitMaintenance({
+          gitDir: git.gitDir,
+          project: name,
+          archived: false,
+          shadowAdopted: existsSync(join(shadowRepoDir(name), '.git')),
+          protectedRevisions,
+        })
+      }
       return {
         published: true,
         sourceRevision,
@@ -2010,6 +2030,20 @@ export function runningBuildsOf(project, queue = activeDispatcher) {
     .filter(candidate => candidate.name === project)
     .sort((a, b) => (a.acceptSeq ?? 0) - (b.acceptSeq ?? 0))
     .map(job => ({ sourceRevision: job.sourceRevision, acceptSeq: job.acceptSeq, acceptedAt: job.queuedAt ?? null }))
+}
+
+/**
+ * Revisions currently queued or running for `project`, used to protect live
+ * proposal refs during background `.source-lifecycle/git` maintenance.
+ */
+export function activeBuildRevisionsOf(project, queue = activeDispatcher) {
+  const revisions = new Set()
+  if (!queue || !project) return revisions
+  const { pending = [], running = [] } = queue.inspect()
+  for (const job of [...pending, ...running]) {
+    if (job.name === project && job.sourceRevision) revisions.add(job.sourceRevision)
+  }
+  return revisions
 }
 
 /**
