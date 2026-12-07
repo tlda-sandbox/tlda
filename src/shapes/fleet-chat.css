@@ -63,6 +63,19 @@
   overflow: visible;
   pointer-events: none;
   background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Outside .tl-container (the index StandaloneChatPanel) nothing else
+   suppresses native text selection, so an iOS hold on a name selects its text
+   instead of dragging the pill. user-select is not inherited, so every
+   descendant is pinned explicitly. */
+.fleet-chat-shape .fleet-unread-agent-rail * {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 /* Folded & Compact: feathered soft-edge backdrop on a pseudo-element extending
@@ -208,6 +221,9 @@
   min-height: 0;
   overflow-y: auto;
   pointer-events: auto;
+  /* Pills drag immediately with touch-action: none; touches starting on the
+     gaps and padding between them still pan this list. */
+  touch-action: pan-y;
 }
 
 .fleet-chat-shape .fleet-unread-agent-rail .fleet-agents-col-name {

@@ -301,6 +301,75 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, enforces drag-on
   dom.window.close()
 })
 
+test('unread rail names drag immediately on touch without native text selection, and enlarged keeps a pan lane', () => {
+  const agentsSource = readFileSync(new URL('../src/shapes/FleetAgentsShape.tsx', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('../src/shapes/fleet-chat.css', import.meta.url), 'utf8')
+
+  // usePillDrag immediate touch-drag covers unread-rail pills: without it a
+  // rail name falls through to the 220ms hold path, where any >=5px move
+  // before the hold aborts the drag — an immediate touch-drag never starts.
+  assert.match(
+    agentsSource,
+    /\.fleet-unread-agent-rail \.fleet-agents-pill/,
+    'immediate touch-drag selector must include unread-rail pills',
+  )
+  const immediateBlock = agentsSource.slice(
+    agentsSource.indexOf('const directoryTouch'),
+    agentsSource.indexOf('if (directoryTouch)'),
+  )
+  assert.match(immediateBlock, /\.fleet-unread-agent-rail \.fleet-agents-pill/)
+  assert.match(immediateBlock, /any-pointer: coarse/)
+
+  const root = postcss.parse(css)
+  let foundRailSelectNone = false
+  let foundDescendantSelectNone = false
+  let foundPillTouchNone = false
+  let foundEnlargedPanLane = false
+  root.walkRules((rule) => {
+    const selects = (sel: string) => rule.selector.split(',').map((s) => s.trim()).includes(sel)
+    if (rule.selector === '.fleet-chat-shape .fleet-unread-agent-rail') {
+      let select = false
+      let webkitSelect = false
+      let callout = false
+      rule.walkDecls((decl) => {
+        if (decl.prop === 'user-select' && decl.value === 'none') select = true
+        if (decl.prop === '-webkit-user-select' && decl.value === 'none') webkitSelect = true
+        if (decl.prop === '-webkit-touch-callout' && decl.value === 'none') callout = true
+      })
+      if (select && webkitSelect && callout) foundRailSelectNone = true
+    }
+    if (rule.selector === '.fleet-chat-shape .fleet-unread-agent-rail *') {
+      let select = false
+      let webkitSelect = false
+      let callout = false
+      rule.walkDecls((decl) => {
+        if (decl.prop === 'user-select' && decl.value === 'none') select = true
+        if (decl.prop === '-webkit-user-select' && decl.value === 'none') webkitSelect = true
+        if (decl.prop === '-webkit-touch-callout' && decl.value === 'none') callout = true
+      })
+      if (select && webkitSelect && callout) foundDescendantSelectNone = true
+    }
+    if (selects('.fleet-chat-shape .fleet-unread-agent-rail .fleet-agents-pill')) {
+      rule.walkDecls('touch-action', (decl) => {
+        if (decl.value === 'none') foundPillTouchNone = true
+      })
+    }
+    if (rule.selector === '.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-rows') {
+      let pan = false
+      let scrolls = false
+      rule.walkDecls((decl) => {
+        if (decl.prop === 'touch-action' && decl.value === 'pan-y') pan = true
+        if (decl.prop === 'overflow-y' && decl.value === 'auto') scrolls = true
+      })
+      if (pan && scrolls) foundEnlargedPanLane = true
+    }
+  })
+  assert.equal(foundRailSelectNone, true, 'rail suppresses native selection and the iOS callout (index page has no .tl-container rule)')
+  assert.equal(foundDescendantSelectNone, true, 'rail descendants are pinned too (user-select is not inherited)')
+  assert.equal(foundPillTouchNone, true, 'rail pills keep touch-action: none so the browser never steals the gesture')
+  assert.equal(foundEnlargedPanLane, true, 'enlarged rows keep overflow-y: auto with a pan-y lane outside the pills')
+})
+
 test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup, conditional sub, and toned-down chip CSS', () => {
   const chatSource = readFileSync(new URL('../src/shapes/FleetChatShape.tsx', import.meta.url), 'utf8')
   const prefsSource = readFileSync(new URL('../src/preferences.ts', import.meta.url), 'utf8')

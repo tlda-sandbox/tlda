@@ -554,12 +554,15 @@ export function usePillDrag() {
       startX: e.clientX, startY: e.clientY, started: false, onTap, onDragComplete,
     }
 
-    // Directory rows have an explicit scroll lane. Names and label handles
-    // can therefore drag immediately; other pills retain hold-to-drag.
+    // Directory rows have an explicit scroll lane, and unread-rail names are
+    // drag-only pills over a surface that never needs their touch for
+    // scrolling (compact clips without scrolling; enlarged scrolls from its
+    // gaps and padding while its pills already carry touch-action: none).
+    // Both therefore drag immediately; other pills retain hold-to-drag.
     const directoryTouch = e.pointerType === 'touch'
       && window.matchMedia('(any-pointer: coarse)').matches
       && e.currentTarget instanceof HTMLElement
-      && e.currentTarget.closest('.fleet-agents-shape .fleet-agents-body .fleet-agents-row-main, .fleet-chat-shape .fleet-filter-choices .fleet-agents-row-main')
+      && e.currentTarget.closest('.fleet-agents-shape .fleet-agents-body .fleet-agents-row-main, .fleet-chat-shape .fleet-filter-choices .fleet-agents-row-main, .fleet-chat-shape .fleet-unread-agent-rail .fleet-agents-pill')
     if (directoryTouch) {
       const cancelClaim = claimActiveDrag(initialDrag)
       directoryTouchCleanupRef.current = watchDirectoryTouchGesture(cancelClaim)
