@@ -39,7 +39,7 @@ import { findRenderedText } from './svg-text.mjs';
 import { initDataSource, readJsonSync, readManifestSync, readManifest, localProjectDir, isRemote, readSourceMapsSync } from './data-source.mjs';
 import { resolveToken } from './resolve-token.mjs';
 import { tagSearchNote } from './tag-search-note.mjs';
-import { annotationWhere, formatHighlight, formatNote } from './format-annotation.mjs';
+import { annotationWhere, formatHighlight, formatNote, resolveHighlightMeta } from './format-annotation.mjs';
 import { formatDisplayTimestamp } from '../shared/display-time.mjs';
 import { stageNote, stageHighlight, stageCard, lookupLine, lookupLineAsync, resolveProjectLineSync, resolveProjectLine, lookupMissError, scanNearbyLines } from './lib/annotate.mjs';
 import { resolveLineAcrossRoots, resolveLabelAcrossRoots, describeLookups, projectTargets, pageOffsetFor } from '../shared/root-lookup.mjs';
@@ -785,8 +785,9 @@ async function collectDrawnShapes(projectName) {
       shapes.push({
         id, shapeType: shapeType === 'highlight' ? 'highlighter' : shapeType === 'draw' ? 'pen' : shapeType,
         color, createdAt, embedded,
-        highlightText: record.meta?.highlightText || null,
+        highlightText: record.meta?.highlightedText || record.meta?.highlightText || null,
         text: record.props?.text || null,
+        addressed: record.meta?.addressed === true,
       });
       continue;
     }
@@ -799,15 +800,24 @@ async function collectDrawnShapes(projectName) {
       const nearbyLines = findNearbyLines(projectName, bbox);
       const pos = describePagePosition(projectName, bbox);
       const rendered = getRenderedText(projectName, bbox);
-      // Magic highlighter metadata
-      const highlightText = record.meta?.highlightText || null;
+      const hlMeta = shapeType === 'highlight' ? resolveHighlightMeta(record.meta) : null;
+      const highlightText = hlMeta ? hlMeta.highlightText : (record.meta?.highlightText || null);
+      const highlightedText = hlMeta ? hlMeta.highlightedText : null;
       const highlightLines = record.meta?.highlightLines || null;
-      const sourceLine = record.meta?.sourceAnchor?.line || record.meta?.sourceLine || null;
+      const sourceLine = hlMeta
+        ? hlMeta.sourceLine
+        : (record.meta?.sourceAnchor?.anchored !== false ? (record.meta?.sourceAnchor?.line || null) : null) || record.meta?.sourceLine || null;
+      const sourceFile = hlMeta
+        ? hlMeta.sourceFile
+        : (record.meta?.sourceAnchor?.anchored !== false ? (record.meta?.sourceAnchor?.file || null) : null);
+      const addressed = record.meta?.addressed === true;
+      const sourceDetached = hlMeta ? hlMeta.sourceDetached : false;
       // Handwriting recognition metadata
       const transcription = record.meta?.transcription || null;
       const transcriptionVerified = record.meta?.transcriptionVerified || false;
       pushShape({ id, shapeType: tool, color, gesture, page: pos.page, position: pos.description,
-        bbox, lines: nearbyLines, rendered, createdAt, highlightText, highlightLines, sourceLine,
+        bbox, lines: nearbyLines, rendered, createdAt, highlightText, highlightedText, highlightLines,
+        sourceLine, sourceFile, addressed, sourceDetached,
         transcription, transcriptionVerified });
       continue;
     }
@@ -825,10 +835,11 @@ async function collectDrawnShapes(projectName) {
       const endBound = record.props?.end?.boundShapeId || null;
       const rendered = getRenderedText(projectName, bbox);
       const pos = describePagePosition(projectName, bbox);
+      const sourceLine = record.meta?.sourceAnchor?.anchored !== false ? (record.meta?.sourceAnchor?.line || null) : null;
       pushShape({
         id, shapeType: 'arrow', color, label, page: pos.page, position: pos.description, bbox,
         startPage: pdfStart.page, endPage: pdfEnd.page,
-        startLines, endLines, startBound, endBound, rendered, createdAt,
+        startLines, endLines, startBound, endBound, rendered, createdAt, sourceLine,
       });
       continue;
     }
@@ -841,8 +852,9 @@ async function collectDrawnShapes(projectName) {
       const pos = describePagePosition(projectName, bbox);
       const label = record.props?.text || '';
       const rendered = getRenderedText(projectName, bbox);
+      const sourceLine = record.meta?.sourceAnchor?.anchored !== false ? (record.meta?.sourceAnchor?.line || null) : null;
       pushShape({ id, shapeType: 'geo', geo, color, label, page: pos.page, position: pos.description,
-        bbox, lines: nearbyLines, rendered, createdAt });
+        bbox, lines: nearbyLines, rendered, createdAt, sourceLine });
       continue;
     }
 
@@ -853,8 +865,9 @@ async function collectDrawnShapes(projectName) {
       const pos = describePagePosition(projectName, bbox);
       const nearbyLines = findNearbyLines(projectName, bbox);
       const rendered = getRenderedText(projectName, bbox);
+      const sourceLine = record.meta?.sourceAnchor?.anchored !== false ? (record.meta?.sourceAnchor?.line || null) : null;
       pushShape({ id, shapeType: 'text', color, text, page: pos.page, position: pos.description,
-        bbox, lines: nearbyLines, rendered, createdAt });
+        bbox, lines: nearbyLines, rendered, createdAt, sourceLine });
       continue;
     }
 
@@ -875,8 +888,9 @@ async function collectDrawnShapes(projectName) {
       const nearbyLines = findNearbyLines(projectName, bbox);
       const pos = describePagePosition(projectName, bbox);
       const rendered = getRenderedText(projectName, bbox);
+      const sourceLine = record.meta?.sourceAnchor?.anchored !== false ? (record.meta?.sourceAnchor?.line || null) : null;
       pushShape({ id, shapeType: 'line', color, page: pos.page, position: pos.description,
-        bbox, lines: nearbyLines, rendered, createdAt });
+        bbox, lines: nearbyLines, rendered, createdAt, sourceLine });
       continue;
     }
 
@@ -2771,7 +2785,7 @@ const handleToolWithOutput = withToolOutput(async (request) => {
           if (s.shapeType === 'note') continue;
           const aType = s.shapeType === 'highlighter' ? 'highlight' : (s.shapeType || 'draw');
           if (typeFilter && !typeFilter.includes(aType)) continue;
-          if (unaddressedOnly && s.meta?.addressed) continue;
+          if (unaddressedOnly && s.addressed) continue;
           if (sinceTs && s.createdAt && s.createdAt < sinceTs) continue;
           if (s.embedded) {
             // Lines of this document do not apply to a mark on another one.
@@ -2791,10 +2805,12 @@ const handleToolWithOutput = withToolOutput(async (request) => {
             page: s.page,
             deckSlide: s.deckSlide || null,
             lines: s.lines,
+            sourceFile: s.sourceFile || null,
             highlightText: s.highlightText || null,
-            highlightedText: s.meta?.highlightedText || s.meta?.highlightText || null,
+            highlightedText: s.highlightedText || s.highlightText || null,
             text: s.text || null,
-            addressed: s.meta?.addressed || false,
+            addressed: s.addressed === true,
+            sourceDetached: s.sourceDetached === true,
             sortLine: shapeLine,
             sortTime: s.createdAt || 0,
           });

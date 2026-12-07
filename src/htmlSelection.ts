@@ -1,9 +1,10 @@
 import { createShapeId } from 'tldraw'
 import type { Editor, TLShapeId } from 'tldraw'
 import { htmlIframeElements } from './htmlIframeRegistry'
-import { htmlSourceLineElement } from './htmlSourceAnchors'
+import { htmlSourceLineElement, iframeCanvasPlacement } from './htmlSourceAnchors'
 import { anchoredSourceLocation, normalizeSourceFile, unanchoredSourceLocation } from './sourceLocation'
 import { locateSpanInLine, spanFromCharHits } from './htmlHighlightSpan.mjs'
+import { resolveHtmlHighlightInPage } from './highlightRemap'
 
 type HtmlSelectionRect = {
   offsetLeft: number
@@ -51,7 +52,7 @@ type HtmlPageShapeLike = {
   parentId?: string
   x: number
   y: number
-  props: { w: number; h?: number; source?: string }
+  props: { w: number; h?: number; source?: string; url?: string }
 }
 
 const RECENT_SELECTION_MS = 2 * 60 * 1000
@@ -264,7 +265,11 @@ function htmlPageFallbackSelection(
     if (!doc) continue
 
     const docSize = htmlDocumentSize(doc)
-    const scale = shape.props.w / docSize.width
+    const placed = iframe ? iframeCanvasPlacement(iframe) : null
+    const pageX = placed ? placed.x : shape.x
+    const pageY = placed ? placed.y : shape.y
+    const scaleX = placed ? placed.w / (iframe!.clientWidth || placed.w || 1) : shape.props.w / docSize.width
+    const scaleY = placed ? placed.h / (iframe!.clientHeight || placed.h || 1) : shape.props.w / docSize.width
     const scrollX = doc.defaultView?.scrollX || 0
     const scrollY = doc.defaultView?.scrollY || 0
     const hits: Array<{ line?: number; file?: string; text: string; span: ElementSpan; rect: HtmlSelectionRect; distance: number }> = []
@@ -288,22 +293,36 @@ function htmlPageFallbackSelection(
     }
 
     // The stroke in iframe-document coords, for character-level span resolution.
-    const hlDocRect = {
-      minX: (highlightBounds.minX - shape.x) / scale - scrollX,
-      minY: (highlightBounds.minY - shape.y) / scale - scrollY,
-      maxX: (highlightBounds.maxX - shape.x) / scale - scrollX,
-      maxY: (highlightBounds.maxY - shape.y) / scale - scrollY,
-    }
+    const hlDocRect = placed
+      ? {
+          minX: (highlightBounds.minX - pageX) / scaleX + scrollX,
+          minY: (highlightBounds.minY - pageY) / scaleY + scrollY,
+          maxX: (highlightBounds.maxX - pageX) / scaleX + scrollX,
+          maxY: (highlightBounds.maxY - pageY) / scaleY + scrollY,
+        }
+      : {
+          minX: (highlightBounds.minX - shape.x) / scaleX,
+          minY: (highlightBounds.minY - shape.y) / scaleY,
+          maxX: (highlightBounds.maxX - shape.x) / scaleX,
+          maxY: (highlightBounds.maxY - shape.y) / scaleY,
+        }
 
     for (const source of sources) {
       for (const rect of [...source.el.getClientRects()]) {
         if (rect.width <= 0 || rect.height <= 0) continue
-        const candidate = {
-          minX: shape.x + (rect.left + scrollX) * scale,
-          minY: shape.y + (rect.top + scrollY) * scale,
-          maxX: shape.x + (rect.right + scrollX) * scale,
-          maxY: shape.y + (rect.bottom + scrollY) * scale,
-        }
+        const candidate = placed
+          ? {
+              minX: pageX + rect.left * scaleX,
+              minY: pageY + rect.top * scaleY,
+              maxX: pageX + rect.right * scaleX,
+              maxY: pageY + rect.bottom * scaleY,
+            }
+          : {
+              minX: shape.x + (rect.left + scrollX) * scaleX,
+              minY: shape.y + (rect.top + scrollY) * scaleY,
+              maxX: shape.x + (rect.right + scrollX) * scaleX,
+              maxY: shape.y + (rect.bottom + scrollY) * scaleY,
+            }
         if (!expandedIntersects(highlightBounds, candidate, 8)) continue
         if (!source.mathOnly && source.span === undefined) {
           // Resolve once per element: the exact marked span, not the block.
@@ -485,14 +504,17 @@ function buildHtmlHighlightMeta(htmlShape: HtmlPageShapeLike, selection: HtmlTex
       .filter((line): line is NonNullable<typeof line> => line != null)
     : []
   const firstFile = selection.sourceLines?.[0]?.file
-  const sourceAnchor = selection.line && sourceFile
+  const baseAnchor = selection.line && sourceFile
     ? anchoredSourceLocation(firstFile || sourceFile, selection.line, sourceFile) || unanchoredSourceLocation('unresolved')
     : unanchoredSourceLocation(selection.line ? 'unresolved' : 'missing-line-anchor')
+  const sourceAnchor = baseAnchor.anchored
+    ? { ...baseAnchor, page: 0 as const, shapeId: String(htmlShape.id) }
+    : { ...baseAnchor, file: sourceFile, page: 0 as const, shapeId: String(htmlShape.id) }
   const sourceLines = anchoredSelectionLines.length > 0
     ? anchoredSelectionLines
-    : sourceAnchor.anchored
-    ? [expandSelectionToLineContext(sourceAnchor, selection, doc ?? null, sourceFile)]
-    : [sourceAnchor]
+    : baseAnchor.anchored
+    ? [expandSelectionToLineContext(baseAnchor, selection, doc ?? null, sourceFile)]
+    : [baseAnchor]
   const lines = selection.text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
   return { sourceFile, sourceLines, sourceAnchor, lines }
 }
@@ -581,18 +603,30 @@ export function snapHtmlHighlightToText(editor: Editor, highlightId: TLShapeId):
   const { selection, htmlShape } = best
   const iframeDoc = htmlIframeElements.get(htmlShape.id)?.contentDocument ?? null
   const { sourceLines, sourceAnchor, lines } = buildHtmlHighlightMeta(htmlShape, selection, iframeDoc)
+  const initialResolved = resolveHtmlHighlightInPage(htmlShape, {
+    highlightText: selection.text,
+    highlightedText: selection.text,
+    sourceLines: sourceLines as any,
+    sourceAnchor,
+    htmlPageShapeId: String(htmlShape.id),
+  })
+  const anchoredRects = initialResolved.status === 'resolved' ? initialResolved.rects : undefined
+  const fresh = editor.getShape(highlightId)
+  if (!fresh) return false
 
   editor.updateShape({
-    id: highlight.id,
-    type: highlight.type,
+    id: fresh.id,
+    type: fresh.type,
     meta: {
-      ...highlight.meta,
+      ...fresh.meta,
       highlightText: selection.text,
       highlightedText: selection.text,
       highlightLines: lines.length > 0 ? lines : [selection.text],
       sourceLines,
       sourceAnchor,
       htmlPageShapeId: htmlShape.id,
+      ...(anchoredRects ? { anchoredRects } : {}),
+      sourceDetached: false,
     },
   } as unknown as Parameters<Editor['updateShape']>[0])
 

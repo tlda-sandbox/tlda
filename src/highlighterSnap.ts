@@ -29,8 +29,8 @@ import { FLEET_HUD_VIEWPORT_ID } from './wm/fleet-hud-layer'
 import { fleetInteractionFrame, fleetPointerEventPagePoint } from './wm/fleet-interaction-frame'
 import type { TargetInfo } from './loaders/types'
 import { log } from './logger'
-import type { SourceLineMeta } from './sourceLocation'
-import { sourceLineMetaFromRankerLine } from './sourceLocation'
+import { anchoredSourceLocation, normalizeSourceFile, sourceLineMetaFromRankerLine, type SourceLineMeta } from './sourceLocation'
+import { mergeVisualLineRects } from './highlightRemap'
 
 // Word-space heuristic matching svg-text.mjs: gap > 0.1 * fontSize → space
 const SPACE_THRESHOLD = 0.1
@@ -295,18 +295,51 @@ function _snapHighlighterToText(editor: Editor, shapeId: string, projectName?: s
       highlighted: sourceLines.filter(l => l.highlighted).length,
       projectName,
     })
+
+    // Derive canonical tagged source text + sourceAnchor from the resolved
+    // highlighted sourceLines (never from a pointer-down cluster guess).
+    const anchoredHl = anchoredSourceLines(sourceLines).filter(sl => sl.highlighted === true)
+    const chosenHl = anchoredHl.length > 0 ? anchoredHl : anchoredSourceLines(sourceLines)
+    const highlightedSourceText = chosenHl
+      .map(sl => (sl.hlStart != null && sl.hlEnd != null && sl.hlEnd > sl.hlStart ? sl.content.slice(sl.hlStart, sl.hlEnd) : sl.content))
+      .join('\n')
+      .trim()
+    const firstHl = chosenHl[0]
+    const derivedAnchor = firstHl
+      ? (() => {
+          const loc = anchoredSourceLocation(firstHl.file, firstHl.line)
+          return loc && loc.anchored
+            ? { ...loc, file: normalizeSourceFile(loc.file), content: firstHl.content }
+            : undefined
+        })()
+      : undefined
+    const anchoredRects = mergeVisualLineRects(glowRects.map(r => ({
+      x: pageBounds.minX + (r.x - viewBox.x) / scaleX,
+      y: pageBounds.minY + (r.y - viewBox.y) / scaleY,
+      w: r.w / scaleX,
+      h: r.h / scaleY,
+    })))
+
+    const current = editor.getShape(shape.id)
+    if (!current) return
+
     // Attach metadata to the highlight shape
     editor.updateShape({
       id: shape.id,
       type: shape.type,
       meta: {
+        ...current.meta,
         highlightText: matchedText,
+        ...(highlightedSourceText ? { highlightedText: highlightedSourceText } : {}),
         highlightLines: lines,
         sourceLines,
+        ...(derivedAnchor ? { sourceAnchor: derivedAnchor } : {}),
+        ...(anchoredRects.length > 0 ? { anchoredRects } : {}),
         pageShapeId: pageShape.id,
         glowRects,
         glowColor: hlColor,
         projectName,
+        sourceDetached: false,
       },
     } as any)
 
@@ -319,12 +352,13 @@ function _snapHighlighterToText(editor: Editor, shapeId: string, projectName?: s
     } else {
       // Calibration failed — capture screenshot and store on shape meta
       const screenshotDataUrl = captureHighlightRegion(bounds, editor, pageShape.id)
-      if (screenshotDataUrl) {
+      const latest = editor.getShape(shape.id)
+      if (screenshotDataUrl && latest) {
         editor.updateShape({
           id: shape.id,
           type: shape.type,
           meta: {
-            ...shape.meta,
+            ...latest.meta,
             highlightText: matchedText,
             sourceLines,
             screenshotDataUrl,

@@ -1,0 +1,461 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { registerHooks } from 'node:module'
+import { JSDOM } from 'jsdom'
+import { b64Vecs } from '@tldraw/tlschema'
+
+registerHooks({ load(url, context, next) {
+  if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true }
+  return next(url, context)
+} })
+
+function setupDomEnv(t: test.TestContext) {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://example.test/', pretendToBeVisual: true })
+  Object.assign(dom.window, { __TLDA_CONFIG__: {
+    name: 'test', database: { http: 'https://example.test', ws: 'wss://example.test' },
+    store: { http: 'https://example.test', ws: 'wss://example.test' },
+    licenseKey: '', pages: 'store', basePath: '/',
+  } })
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    location: dom.window.location,
+    localStorage: dom.window.localStorage,
+    sessionStorage: dom.window.sessionStorage,
+    MutationObserver: dom.window.MutationObserver,
+    NodeFilter: dom.window.NodeFilter,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+    requestAnimationFrame: (fn: FrameRequestCallback) => setTimeout(() => fn(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+  })
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { userAgent: 'Mozilla/5.0 Chrome/125 Safari/537.36', maxTouchPoints: 0, sendBeacon: () => true },
+  })
+  const originalSetInterval = globalThis.setInterval
+  globalThis.setInterval = dom.window.setInterval.bind(dom.window) as unknown as typeof setInterval
+  const originalBroadcastChannel = globalThis.BroadcastChannel
+  Object.defineProperty(globalThis, 'BroadcastChannel', { value: undefined, configurable: true, writable: true })
+  t.after(() => {
+    globalThis.BroadcastChannel = originalBroadcastChannel
+    globalThis.setInterval = originalSetInterval
+    dom.window.close()
+  })
+  return dom
+}
+
+function makeFakeEditor(initialShapes: any[], boundsMap?: Map<string, { x: number; y: number; w: number; h: number; minX: number; minY: number; maxX: number; maxY: number }>) {
+  const shapes = new Map<string, any>(initialShapes.map(s => [s.id, s]))
+  const applyUpdate = (u: any) => {
+    const prev = shapes.get(u.id)
+    if (!prev) return
+    const next = {
+      ...prev,
+      ...u,
+      props: u.props ? { ...prev.props, ...u.props } : prev.props,
+      meta: u.meta ? { ...prev.meta, ...u.meta } : prev.meta,
+    }
+    shapes.set(u.id, next)
+  }
+  const editor = {
+    getCurrentPageShapes: () => [...shapes.values()],
+    getShape: (id: string) => shapes.get(id),
+    getShapePageBounds: (id: string) => {
+      if (boundsMap?.has(id)) return boundsMap.get(id)
+      const s = shapes.get(id)
+      if (!s) return null
+      const w = s.props?.w ?? 120
+      const h = s.props?.h ?? 20
+      return { x: s.x, y: s.y, w, h, minX: s.x, minY: s.y, maxX: s.x + w, maxY: s.y + h }
+    },
+    run: (fn: () => void) => fn(),
+    updateShape: (u: any) => applyUpdate(u),
+    updateShapes: (updates: any[]) => updates.forEach(applyUpdate),
+  }
+  return { editor, shapes }
+}
+
+test('remapAnnotations moves margin clusters, math-notes, and cards; leaves on-text ink, highlights, and MCP highlights/arrows stationary', async t => {
+  setupDomEnv(t)
+  const { htmlIframeElements } = await import('../src/htmlIframeRegistry')
+  const { remapAnnotations } = await import('../src/editorSetup')
+
+  const page = { id: 'shape:page-0', type: 'html-page', x: 0, y: 0, meta: {}, props: { source: 'chapter.qmd', url: '/docs/p/chapter.html', w: 800, h: 1200 } }
+  const render = new JSDOM('<p data-source-line="20">Moved paragraph inside the prose column</p>')
+  t.after(() => render.window.close())
+  // Prose column sits at x = 80..720 inside the 800px page (leaving 80px page margins + canvas margins outside 0..800).
+  const lineTop = 420
+  const pEl = render.window.document.querySelector('p')!
+  Object.defineProperty(pEl, 'getClientRects', { value: () => [{ left: 80, top: lineTop, right: 720, bottom: lineTop + 20, width: 640, height: 20 }] })
+  Object.defineProperty(pEl, 'getBoundingClientRect', { value: () => ({ left: 80, top: lineTop, right: 720, bottom: lineTop + 20, width: 640, height: 20 }) })
+
+  ;(globalThis as unknown as { window: { __tldraw_editor__?: unknown } }).window.__tldraw_editor__ = { screenToPage: (pt: { x: number; y: number }) => pt }
+  htmlIframeElements.set(page.id, {
+    contentDocument: render.window.document,
+    clientWidth: 800,
+    clientHeight: 1200,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 1200, width: 800, height: 1200 }),
+    contentWindow: { location: { href: page.props.url }, scrollX: 0, scrollY: 0 },
+  } as unknown as HTMLIFrameElement)
+  t.after(() => { htmlIframeElements.delete(page.id) })
+
+  const anchor = { anchored: true, shapeId: page.id, file: 'chapter.qmd', line: 20, page: 0 }
+  // 1) Margin cluster (in right canvas margin x=840): SHOULD move vertically together by +120 (300 -> 420).
+  const marginStroke1 = { id: 'shape:margin-1', type: 'draw', x: 840, y: 300, meta: { sourceAnchor: anchor, clusterId: 'margin-c1', clusterScope: 'margin', anchorCanvasX: 840, anchorCanvasY: 300 }, props: { segments: [{ type: 'free', path: 'm1' }] } }
+  const marginStroke2 = { id: 'shape:margin-2', type: 'draw', x: 855, y: 325, meta: { sourceAnchor: anchor, clusterId: 'margin-c1', clusterScope: 'margin', anchorCanvasX: 840, anchorCanvasY: 300 }, props: { segments: [{ type: 'free', path: 'm2' }] } }
+  // 2) Legacy margin cluster without clusterScope (in left white page margin x=20 < 80): SHOULD still move.
+  const legacyMargin = { id: 'shape:legacy-margin', type: 'draw', x: 20, y: 305, meta: { sourceAnchor: anchor, clusterId: 'legacy-m', anchorCanvasX: 20, anchorCanvasY: 300 }, props: { segments: [{ type: 'free', path: 'lm' }] } }
+  // 3) Legacy ON-TEXT pen stroke with clusterId (x=250 inside prose column 80..720): must NOT shift vertically!
+  const onTextPen = { id: 'shape:on-text-pen', type: 'draw', x: 250, y: 300, meta: { sourceAnchor: anchor, clusterId: 'legacy-text', anchorCanvasX: 250, anchorCanvasY: 300 }, props: { segments: [{ type: 'free', path: 'u' }] } }
+  // 4) Legacy highlight with clusterId (even if anchor was in margin): must NEVER move in remapAnnotations!
+  const legacyHl = { id: 'shape:legacy-hl', type: 'highlight', x: 180, y: 300, meta: { sourceAnchor: anchor, clusterId: 'margin-c1', clusterScope: 'margin', anchorCanvasX: 840, anchorCanvasY: 300 }, props: { segments: [{ type: 'free', path: 'h' }] } }
+  // 5) MCP highlight & arrow (no clusterId): must NEVER teleport to canvasY - 100!
+  const mcpHighlight = { id: 'shape:mcp-hl', type: 'highlight', x: 120, y: 300, meta: { sourceAnchor: anchor }, props: { segments: [{ type: 'free', path: 'hl' }] } }
+  const mcpArrow = { id: 'shape:mcp-arrow', type: 'arrow', x: -15, y: 300, meta: { sourceAnchor: anchor }, props: {} }
+  // 6) Sticky notes & anchored card: SHOULD follow vertically.
+  const openNote = { id: 'shape:note-open', type: 'math-note', x: 820, y: 200, meta: { sourceAnchor: anchor }, props: { text: 'Note', collapsed: false } }
+  const tagDot = { id: 'shape:note-dot', type: 'math-note', x: 820, y: 306, meta: { sourceAnchor: anchor }, props: { text: 'Tag', collapsed: true } }
+  const card = { id: 'shape:card', type: 'inline-doc', x: 820, y: 200, meta: { sourceAnchor: anchor }, props: { w: 520, h: 420 } }
+
+  const { editor, shapes } = makeFakeEditor([
+    page, marginStroke1, marginStroke2, legacyMargin, onTextPen, legacyHl, mcpHighlight, mcpArrow, openNote, tagDot, card,
+  ])
+  const doc = { name: 'p', format: 'qmd', pages: [] } as any
+
+  await remapAnnotations(editor as any, doc)
+
+  // Margin clusters move together by deltaY = +120.
+  assert.equal(shapes.get(marginStroke1.id).y, 420, 'margin cluster leader moves by +120')
+  assert.equal(shapes.get(marginStroke2.id).y, 445, 'margin cluster member retains +25 offset')
+  assert.equal(shapes.get(legacyMargin.id).y, 425, 'legacy white-margin cluster moves by +120')
+
+  // On-text ink, highlights (clustered or unclustered), and MCP arrows stay stationary.
+  assert.equal(shapes.get(onTextPen.id).y, 300, 'on-text pen stroke must NOT be blindly shifted vertically')
+  assert.equal(shapes.get(legacyHl.id).y, 300, 'highlight with legacy clusterId must NEVER move in remapAnnotations')
+  assert.equal(shapes.get(mcpHighlight.id).y, 300, 'MCP highlight must not teleport to canvasY - 100')
+  assert.equal(shapes.get(mcpArrow.id).y, 300, 'MCP arrow must not teleport to canvasY - 100')
+
+  // Notes & anchored cards move to their source line.
+  assert.equal(shapes.get(openNote.id).y, 320, 'open math-note moves to canvasY - 100')
+  assert.equal(shapes.get(tagDot.id).y, 426, 'collapsed math-note tag moves to canvasY + 6')
+  assert.equal(shapes.get(card.id).y, 320, 'inline-doc card moves to canvasY - 100')
+})
+
+test('anchorShape clusters margin strokes (including canvas margin beside HTML page), skips clustering on-text ink and highlights', async t => {
+  setupDomEnv(t)
+  const { htmlIframeElements } = await import('../src/htmlIframeRegistry')
+  const { setCurrentDocumentInfo } = await import('../src/svgDocumentLoader')
+  const { anchorShape, resetAnchorClusterState } = await import('../src/anchorCluster')
+  resetAnchorClusterState()
+  t.after(() => resetAnchorClusterState())
+
+  const page = { id: 'shape:md-page', type: 'html-page', x: 0, y: 0, meta: {}, props: { source: 'notes.md', url: '/docs/md/index.html', w: 800, h: 1000 } }
+  const render = new JSDOM('<p id="line-10">Top line prose</p><p id="line-40">Lower line prose</p>')
+  t.after(() => render.window.close())
+  // Text column sits at x = 80..720 inside the 800px page.
+  const p1 = render.window.document.getElementById('line-10')!
+  const p2 = render.window.document.getElementById('line-40')!
+  Object.defineProperty(p1, 'getClientRects', { value: () => [{ left: 80, top: 100, right: 720, bottom: 120, width: 640, height: 20 }] })
+  Object.defineProperty(p1, 'getBoundingClientRect', { value: () => ({ left: 80, top: 100, right: 720, bottom: 120, width: 640, height: 20 }) })
+  Object.defineProperty(p2, 'getClientRects', { value: () => [{ left: 80, top: 450, right: 720, bottom: 470, width: 640, height: 20 }] })
+  Object.defineProperty(p2, 'getBoundingClientRect', { value: () => ({ left: 80, top: 450, right: 720, bottom: 470, width: 640, height: 20 }) })
+
+  ;(globalThis as unknown as { window: { __tldraw_editor__?: unknown } }).window.__tldraw_editor__ = { screenToPage: (pt: { x: number; y: number }) => pt }
+  htmlIframeElements.set(page.id, {
+    contentDocument: render.window.document,
+    clientWidth: 800,
+    clientHeight: 1000,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 1000, width: 800, height: 1000 }),
+    contentWindow: { location: { href: page.props.url }, scrollX: 0, scrollY: 0 },
+  } as unknown as HTMLIFrameElement)
+  t.after(() => { htmlIframeElements.delete(page.id) })
+
+  setCurrentDocumentInfo({
+    name: 'md',
+    format: 'markdown',
+    pages: [{ bounds: { x: 0, y: 0, width: 800, height: 1000 }, width: 800, height: 1000 }],
+  })
+  t.after(() => setCurrentDocumentInfo(null))
+
+  // Two strokes in the right CANVAS margin (x = 850, outside 0..800) within 5s -> share one margin cluster!
+  const margin1 = { id: 'shape:m1', type: 'draw', x: 850, y: 110, meta: { createdAt: 1001 }, props: {} }
+  const margin2 = { id: 'shape:m2', type: 'draw', x: 870, y: 135, meta: { createdAt: 1002 }, props: {} }
+  // Stroke drawn directly ON THE TEXT COLUMN (x = 300 inside 80..720) right after -> must NOT join margin cluster!
+  const onText = { id: 'shape:t1', type: 'draw', x: 300, y: 460, meta: { createdAt: 1003 }, props: {} }
+  // Highlight drawn right after -> must get NO clusterId and NO pointer-down sourceAnchor!
+  const hl = { id: 'shape:hl1', type: 'highlight', x: 300, y: 460, meta: { createdAt: 1004 }, props: {} }
+
+  const { editor, shapes } = makeFakeEditor([page, margin1, margin2, onText, hl])
+
+  await anchorShape(editor as any, margin1 as any)
+  await anchorShape(editor as any, margin2 as any)
+  await anchorShape(editor as any, onText as any)
+  await anchorShape(editor as any, hl as any)
+
+  // Canvas-margin strokes anchor to line 10 of notes.md and share one margin cluster.
+  assert.equal(shapes.get(margin1.id).meta.sourceAnchor?.line, 10)
+  assert.equal(shapes.get(margin1.id).meta.sourceAnchor?.shapeId, page.id)
+  assert.equal(shapes.get(margin1.id).meta.clusterScope, 'margin')
+  assert.ok(shapes.get(margin1.id).meta.clusterId)
+  assert.equal(shapes.get(margin2.id).meta.clusterId, shapes.get(margin1.id).meta.clusterId, 'second margin stroke joins margin cluster')
+  assert.equal(shapes.get(margin1.id).meta.createdAt, 1001, 'concurrent metadata preserved')
+
+  // On-text pen stroke gets read-only line 40 for MCP, and NO clusterId.
+  assert.equal(shapes.get(onText.id).meta.sourceAnchor?.line, 40)
+  assert.equal(shapes.get(onText.id).meta.clusterId, undefined, 'on-text stroke must NOT join margin cluster')
+  assert.equal(shapes.get(onText.id).meta.clusterScope, undefined)
+
+  // Highlight gets NO clusterId and NO pointer-down sourceAnchor.
+  assert.equal(shapes.get(hl.id).meta.clusterId, undefined)
+  assert.equal(shapes.get(hl.id).meta.sourceAnchor, undefined)
+})
+
+test('snapHtmlHighlightToText writes valid HtmlSourceLineAnchor with shapeId, exact span columns, and initial anchoredRects', async t => {
+  setupDomEnv(t)
+  const { htmlIframeElements } = await import('../src/htmlIframeRegistry')
+  const { snapHtmlHighlightToText } = await import('../src/htmlSelection')
+
+  const page = { id: 'shape:qmd-snap', type: 'html-page', x: 0, y: 0, meta: {}, props: { source: 'ch.qmd', url: '/docs/book/ch.html', w: 800, h: 1200 } }
+  const render = new JSDOM('<p data-source-line="15">Alpha beta gamma delta</p>')
+  t.after(() => render.window.close())
+
+  const pEl = render.window.document.querySelector('p')!
+  Object.defineProperty(pEl, 'getClientRects', { value: () => [{ left: 80, top: 200, right: 400, bottom: 220, width: 320, height: 20 }] })
+  Object.defineProperty(pEl, 'getBoundingClientRect', { value: () => ({ left: 80, top: 200, right: 400, bottom: 220, width: 320, height: 20 }) })
+
+  // Mock character ranges: characters 6..16 ("beta gamma") sit at x = 140..240.
+  const origCreateRange = render.window.document.createRange.bind(render.window.document)
+  render.window.document.createRange = () => {
+    const r = origCreateRange()
+    ;(r as any).getClientRects = () => [{ left: 140, top: 200, right: 240, bottom: 220, width: 100, height: 20 }]
+    ;(r as any).getBoundingClientRect = () => {
+      const s = r.startOffset
+      const e = r.endOffset
+      const left = 80 + s * 10
+      const right = 80 + e * 10
+      return { left, top: 200, right, bottom: 220, width: right - left, height: 20 }
+    }
+    return r
+  }
+
+  ;(globalThis as unknown as { window: { __tldraw_editor__?: unknown } }).window.__tldraw_editor__ = { screenToPage: (pt: { x: number; y: number }) => pt }
+  htmlIframeElements.set(page.id, {
+    contentDocument: render.window.document,
+    clientWidth: 800,
+    clientHeight: 1200,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 1200, width: 800, height: 1200 }),
+    contentWindow: { location: { href: page.props.url }, scrollX: 0, scrollY: 0 },
+  } as unknown as HTMLIFrameElement)
+  t.after(() => { htmlIframeElements.delete(page.id) })
+
+  const hl = { id: 'shape:hl-snap', type: 'highlight', x: 140, y: 202, meta: { createdAt: 999 }, props: { w: 100, h: 16 } }
+  const bounds = new Map([
+    [page.id, { x: 0, y: 0, w: 800, h: 1200, minX: 0, minY: 0, maxX: 800, maxY: 1200 }],
+    [hl.id, { x: 140, y: 202, w: 100, h: 16, minX: 140, minY: 202, maxX: 240, maxY: 218 }],
+  ])
+  const { editor, shapes } = makeFakeEditor([page, hl], bounds)
+
+  const snapped = snapHtmlHighlightToText(editor as any, hl.id as any)
+  assert.equal(snapped, true)
+  const meta = shapes.get(hl.id).meta
+  assert.equal(meta.sourceAnchor?.anchored, true)
+  assert.equal(meta.sourceAnchor?.shapeId, page.id, 'HTML highlight sourceAnchor MUST carry shapeId')
+  assert.equal(meta.sourceAnchor?.page, 0)
+  assert.equal(meta.sourceAnchor?.line, 15)
+  assert.equal(meta.clusterId, undefined)
+  assert.equal(meta.sourceDetached, false)
+  assert.ok(Array.isArray(meta.anchoredRects) && meta.anchoredRects.length === 1)
+})
+
+test('remapHighlights tracks HTML/Quarto highlight across half-line reflow & wrap, preserves untouched stroke, and marks deleted text detached', async t => {
+  setupDomEnv(t)
+  const { htmlIframeElements } = await import('../src/htmlIframeRegistry')
+  const { remapHighlights } = await import('../src/highlightRemap')
+
+  const page = { id: 'shape:qmd-page', type: 'html-page', x: 0, y: 0, meta: {}, props: { source: 'ch.qmd', url: '/docs/book/ch.html', w: 800, h: 1200 } }
+  const render = new JSDOM('<p data-source-line="10">We prove the exact target phrase directly here.</p>')
+  t.after(() => render.window.close())
+
+  let rangeRects = [{ left: 140, top: 200, right: 310, bottom: 220, width: 170, height: 20 }]
+  const origCreateRange = render.window.document.createRange.bind(render.window.document)
+  render.window.document.createRange = () => {
+    const r = origCreateRange()
+    ;(r as any).getClientRects = () => rangeRects
+    return r
+  }
+  const pEl = render.window.document.querySelector('p')!
+  Object.defineProperty(pEl, 'getClientRects', { value: () => [{ left: 40, top: 200, right: 640, bottom: 220, width: 600, height: 20 }] })
+  Object.defineProperty(pEl, 'getBoundingClientRect', { value: () => ({ left: 40, top: 200, right: 640, bottom: 220, width: 600, height: 20 }) })
+
+  ;(globalThis as unknown as { window: { __tldraw_editor__?: unknown } }).window.__tldraw_editor__ = { screenToPage: (pt: { x: number; y: number }) => pt }
+  htmlIframeElements.set(page.id, {
+    contentDocument: render.window.document,
+    clientWidth: 800,
+    clientHeight: 1200,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 1200, width: 800, height: 1200 }),
+    contentWindow: { location: { href: page.props.url }, scrollX: 0, scrollY: 0 },
+  } as unknown as HTMLIFrameElement)
+  t.after(() => { htmlIframeElements.delete(page.id) })
+
+  const handDrawnSegments = [{ type: 'free', path: b64Vecs.encodePoints([{ x: 0, y: 2, z: 0.5 }, { x: 85, y: -1, z: 0.5 }, { x: 170, y: 1, z: 0.5 }]) }]
+  const hl = {
+    id: 'shape:hl-qmd',
+    type: 'highlight',
+    x: 140,
+    y: 210,
+    props: { segments: handDrawnSegments, color: 'yellow', size: 'm', isComplete: true, isPen: false, scale: 1, scaleX: 1, scaleY: 1 },
+    meta: {
+      highlightText: 'exact target phrase',
+      highlightedText: 'exact target phrase',
+      htmlPageShapeId: page.id,
+      sourceAnchor: { anchored: true, file: 'ch.qmd', line: 10, page: 0, shapeId: page.id },
+      sourceLines: [{ anchored: true, file: 'ch.qmd', line: 10, content: 'We prove the exact target phrase directly here.', highlighted: true, hlStart: 13, hlEnd: 32 }],
+      anchoredRects: [{ x: 140, y: 200, w: 170, h: 20 }],
+    },
+  }
+
+  const { editor, shapes } = makeFakeEditor([page, hl])
+  const doc = { name: 'book', format: 'qmd', pages: [] } as any
+
+  // 1) Unchanged rebuild: hand-drawn stroke stays untouched!
+  const r0 = await remapHighlights(editor as any, doc)
+  assert.equal(r0.unchanged, 1)
+  assert.equal(r0.remapped, 0)
+  assert.deepEqual(shapes.get(hl.id).props.segments, handDrawnSegments, 'hand-drawn stroke preserved when text did not move')
+
+  // 2) Half-line edit at start of paragraph + lines inserted above: phrase shifts right and wraps onto TWO lines!
+  pEl.setAttribute('data-source-line', '14')
+  pEl.textContent = 'After adding half a line of new introductory words, we prove the exact target phrase directly here.'
+  rangeRects = [
+    { left: 520, top: 260, right: 640, bottom: 280, width: 120, height: 20 },
+    { left: 40, top: 284, right: 110, bottom: 304, width: 70, height: 20 },
+  ]
+
+  const r1 = await remapHighlights(editor as any, doc)
+  assert.equal(r1.remapped, 1)
+  const updated = shapes.get(hl.id)
+  assert.equal(updated.props.segments.length, 2, 'wrapped highlight re-projects into 2 segments across the line break')
+  assert.equal(updated.x, 40, 'origin X aligns to leftmost wrapped segment')
+  assert.equal(updated.y, 270, 'origin Y aligns to first wrapped line centerline')
+  const seg0 = b64Vecs.decodePoints(updated.props.segments[0].path)
+  const seg1 = b64Vecs.decodePoints(updated.props.segments[1].path)
+  assert.ok(Math.abs((updated.x + seg0[0].x) - 520) < 1 && Math.abs((updated.x + seg0[1].x) - 640) < 1, 'line 1 segment covers end of first line (520..640)')
+  assert.ok(Math.abs((updated.x + seg1[0].x) - 40) < 1 && Math.abs((updated.x + seg1[1].x) - 110) < 1, 'line 2 segment covers start of second line (40..110)')
+  assert.ok(Math.abs((updated.y + seg1[0].y) - 294) < 1, 'line 2 centerline sits at y=294')
+  assert.equal(updated.meta.sourceLines[0].line, 14, 'sourceLines updated to new source line')
+  assert.equal(updated.meta.sourceAnchor.line, 14, 'sourceAnchor updated to new source line')
+  assert.equal(updated.meta.sourceAnchor.shapeId, page.id, 'sourceAnchor preserves shapeId')
+  assert.equal(updated.meta.sourceDetached, false)
+
+  // 3) Idempotent when re-run with no further reflow.
+  const r2 = await remapHighlights(editor as any, doc)
+  assert.equal(r2.unchanged, 1)
+  assert.equal(r2.remapped, 0)
+
+  // 4) Deleted highlighted text: stroke stays stationary and marks sourceDetached = true.
+  const preDeleteX = updated.x
+  const preDeleteY = updated.y
+  pEl.textContent = 'Completely rewritten paragraph with different words.'
+  const r3 = await remapHighlights(editor as any, doc)
+  assert.equal(r3.detached, 1)
+  assert.equal(shapes.get(hl.id).x, preDeleteX, 'detached highlight does not move')
+  assert.equal(shapes.get(hl.id).y, preDeleteY, 'detached highlight does not move')
+  assert.equal(shapes.get(hl.id).meta.sourceDetached, true)
+})
+
+test('remapHighlights re-projects LaTeX/SVG highlights via batch span resolver across line wrap and preserves detached/unavailable', async t => {
+  setupDomEnv(t)
+  const { remapHighlights } = await import('../src/highlightRemap')
+
+  const doc = {
+    name: 'paper',
+    format: 'svg',
+    pages: [{
+      shapeId: 'shape:paper-page-0',
+      bounds: { x: 0, y: 0, width: 612, height: 792 },
+      width: 612,
+      height: 792,
+      pdfWidth: 612,
+      pdfHeight: 792,
+      viewBoxOffset: 72,
+    }],
+  } as any
+
+  const hlWrapped = {
+    id: 'shape:tex-hl-1',
+    type: 'highlight',
+    x: 200,
+    y: 250,
+    props: { segments: [{ type: 'free', path: b64Vecs.encodePoints([{ x: 0, y: 0, z: 0.5 }, { x: 100, y: 0, z: 0.5 }]) }], color: 'yellow', size: 'm', isComplete: true, isPen: false, scale: 1, scaleX: 1, scaleY: 1 },
+    meta: {
+      highlightText: 'Theorem 3 holds',
+      highlightedText: 'Theorem 3 holds',
+      pageShapeId: 'shape:paper-page-0',
+      sourceAnchor: { anchored: true, file: 'main.tex', line: 42 },
+      sourceLines: [{ anchored: true, file: 'main.tex', line: 42, content: 'By inspection, Theorem 3 holds immediately.', highlighted: true, hlStart: 15, hlEnd: 30 }],
+      anchoredRects: [{ x: 200, y: 242, w: 100, h: 11 }],
+    },
+  }
+  const hlDeleted = {
+    id: 'shape:tex-hl-2',
+    type: 'highlight',
+    x: 150,
+    y: 400,
+    props: { segments: [{ type: 'free', path: b64Vecs.encodePoints([{ x: 0, y: 0, z: 0.5 }, { x: 80, y: 0, z: 0.5 }]) }], color: 'red', size: 'm', isComplete: true, isPen: false, scale: 1, scaleX: 1, scaleY: 1 },
+    meta: {
+      highlightText: 'removed claim',
+      highlightedText: 'removed claim',
+      pageShapeId: 'shape:paper-page-0',
+      sourceAnchor: { anchored: true, file: 'main.tex', line: 60 },
+      sourceLines: [{ anchored: true, file: 'main.tex', line: 60, content: 'This removed claim was deleted.', highlighted: true, hlStart: 5, hlEnd: 18 }],
+    },
+  }
+
+  const { editor, shapes } = makeFakeEditor([hlWrapped, hlDeleted])
+
+  const mockFetch = (async (_url: string, init?: RequestInit) => {
+    const req = JSON.parse(String(init?.body || '{}'))
+    assert.equal(req.highlights.length, 2, 'batches both LaTeX highlights in one call')
+    return {
+      ok: true,
+      json: async () => ({
+        ok: true,
+        results: [
+          {
+            id: hlWrapped.id,
+            status: 'resolved',
+            file: 'main.tex',
+            startLine: 45,
+            endLine: 45,
+            page: 1,
+            pdfSpans: [
+              { page: 1, line: 45, xStart: 400, xEnd: 460, y: 200, h: 10 },
+              { page: 1, line: 45, xStart: 72, xEnd: 132, y: 214, h: 10 },
+            ],
+            sourceLines: [
+              { anchored: true, file: 'main.tex', line: 45, content: 'After a half-line insertion, Theorem 3 holds immediately.', highlighted: true, hlStart: 29, hlEnd: 44 },
+            ],
+          },
+          { id: hlDeleted.id, status: 'detached' },
+        ],
+      }),
+    }
+  }) as unknown as typeof fetch
+
+  const res = await remapHighlights(editor as any, doc, { fetchImpl: mockFetch, serverBase: 'https://example.test' })
+  assert.equal(res.remapped, 1)
+  assert.equal(res.detached, 1)
+
+  const w = shapes.get(hlWrapped.id)
+  assert.equal(w.props.segments.length, 2, 'LaTeX highlight wrapped into 2 segments across line break')
+  assert.equal(w.x, 144, 'origin X = min(72 + 72, 400 + 72) = 144')
+  assert.equal(w.meta.sourceLines[0].line, 45)
+  assert.equal(w.meta.sourceAnchor.line, 45)
+  assert.equal(w.meta.sourceDetached, false)
+
+  const d = shapes.get(hlDeleted.id)
+  assert.equal(d.x, 150, 'deleted LaTeX highlight stays stationary')
+  assert.equal(d.y, 400)
+  assert.equal(d.meta.sourceDetached, true)
+})

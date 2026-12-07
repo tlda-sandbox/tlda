@@ -25,11 +25,57 @@ export function annotationWhere(annotation) {
   return annotation.sortLine ? `L${annotation.sortLine}` : (annotation.page ? `p${annotation.page}` : '')
 }
 
+/**
+ * Resolve a highlight shape's tagged source file, line, and exact bracketed
+ * text span from `meta.sourceLines` (authoritative tagged source span) before
+ * falling back to `meta.sourceAnchor` or `meta.highlightedText` / `highlightText`.
+ */
+export function resolveHighlightMeta(meta) {
+  const m = meta || {}
+  const allLines = Array.isArray(m.sourceLines) ? m.sourceLines : []
+  const anchored = allLines.filter(
+    sl => sl && sl.anchored !== false && Number.isFinite(Number(sl.line)),
+  )
+  const highlighted = anchored.filter(sl => sl.highlighted === true)
+  const chosen = highlighted.length > 0 ? highlighted : anchored
+  const first = chosen[0] || null
+  const anchor = m.sourceAnchor && m.sourceAnchor.anchored !== false ? m.sourceAnchor : null
+
+  const sourceLine = first ? Number(first.line) : (Number.isFinite(Number(anchor?.line)) ? Number(anchor.line) : (m.sourceLine || null))
+  const sourceFile = (first?.file || anchor?.file || null)
+
+  let highlightedText = null
+  if (highlighted.length > 0) {
+    const spans = highlighted.map(sl => {
+      const content = typeof sl.content === 'string' ? sl.content : ''
+      if (!content) return ''
+      if (sl.hlStart != null && sl.hlEnd != null && sl.hlEnd > sl.hlStart) {
+        return content.slice(0, sl.hlStart) + '⟦' + content.slice(sl.hlStart, sl.hlEnd) + '⟧' + content.slice(sl.hlEnd)
+      }
+      return '⟦' + content + '⟧'
+    }).filter(Boolean)
+    if (spans.length > 0) highlightedText = spans.join('\n  ')
+  }
+  if (!highlightedText) {
+    highlightedText = m.highlightedText || m.highlightText || null
+  }
+
+  return {
+    sourceLine,
+    sourceFile,
+    highlightedText,
+    highlightText: m.highlightText || null,
+    addressed: m.addressed === true,
+    sourceDetached: m.sourceDetached === true,
+  }
+}
+
 export function formatHighlight(annotation) {
   const lineRef = annotationWhere(annotation)
   const hlText = annotation.highlightedText || annotation.highlightText || ''
   const fileRef = annotation.sourceFile ? ` ${annotation.sourceFile}` : (annotation.file ? ` ${annotation.file}` : '')
-  let out = `[highlight] ${annotation.color || 'yellow'} ${lineRef}${fileRef}`
+  const detachedTag = annotation.sourceDetached ? ' [detached]' : ''
+  let out = `[highlight] ${annotation.color || 'yellow'} ${lineRef}${fileRef}${detachedTag}`.trimEnd()
   if (hlText) {
     if (hlText.includes('⟦')) {
       out += `\n  ${hlText}`

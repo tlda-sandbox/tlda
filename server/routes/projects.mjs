@@ -67,7 +67,7 @@ import { formatEditableTexOutline, previewTexOutlineEdits, texOutlineEditorData 
 import { outlineHeadings, parseTexOutline, selectTexOutline } from '../../shared/tex-outline-parser.mjs'
 import { addTexOutlineClauses } from '../lib/outline/tex-outline-clauses.mjs'
 import { formatTexOutlineFile, readTexOutlineFile, validateTexPath } from '../../shared/tex-outline-file.mjs'
-import { findTextNearSourceLine, sourceTextSpanToPdfSpans } from '../lib/synctex-query.mjs'
+import { findHighlightSpanInSource, findTextNearSourceLine, sourceHighlightSpanToPdfSpans, sourceTextSpanToPdfSpans } from '../lib/synctex-query.mjs'
 import { compareHighlightFeedbackBySource, highlightFeedbackFromShape } from '../lib/highlight-feedback.mjs'
 import { inventoryPublicationHalves, inventoryRenderedDocuments } from '../lib/publication-inventory.mjs'
 import { TASK_DOC_FILENAME, TASK_DOC_PROJECT_ID, STATUS_TASK_DOC_ROW_LIMIT, materializeTaskDocs } from '../lib/task-doc-materializer.mjs'
@@ -4003,11 +4003,16 @@ router.post('/:name/highlight', requireRead, async (req, res) => {
           return '⟦' + text + '⟧'
         })(),
         sourceLines: sourceLines.slice(Math.max(0, matchStartLine - 2), matchEndLine + 1).map((content, i) => {
-          const line = matchStartLine - 1 + i
+          const line = Math.max(1, matchStartLine - 1) + i
           const isMatch = line >= matchStartLine && line <= matchEndLine
-          return { line, content, highlighted: isMatch }
+          const entry = { anchored: true, file: file || mainFile, line, content, highlighted: isMatch }
+          if (isMatch) {
+            entry.hlStart = line === matchStartLine ? matchStartCol : 0
+            entry.hlEnd = line === matchEndLine ? matchEndCol : content.length
+          }
+          return entry
         }),
-        sourceAnchor: { file: file || mainFile, line: matchStartLine },
+        sourceAnchor: { anchored: true, file: file || mainFile, line: matchStartLine, content: sourceLines[matchStartLine - 1] || '' },
       },
       parentId: 'page:page',
       typeName: 'shape',
@@ -4015,6 +4020,100 @@ router.post('/:name/highlight', requireRead, async (req, res) => {
 
     await putShape(syncRoomName(name), shape)
     res.json({ ok: true, shapeId, page, startLine: matchStartLine, endLine: matchEndLine })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// POST /:name/resolve-highlight-spans — re-locate tagged highlight source spans
+// after a rebuild and return their exact rendered PDF spans (multi-line across wraps).
+router.post('/:name/resolve-highlight-spans', requireRead, async (req, res) => {
+  const name = req.params.name
+  const project = await readProject(name)
+  if (!project) return res.status(404).json({ error: 'Not found' })
+  if (!projectHasSourceLookup(project)) {
+    return res.status(422).json({ error: NO_SOURCE_LOOKUP_MESSAGE })
+  }
+
+  const items = Array.isArray(req.body?.highlights) ? req.body.highlights : null
+  if (!items) return res.status(400).json({ error: 'Required: highlights[]' })
+
+  try {
+    const defaultFile = defaultTexTarget(project)?.mainFile || ''
+    const fileCache = new Map()
+    const results = []
+
+    for (const item of items) {
+      const id = String(item?.id || '')
+      const spanText = typeof item?.spanText === 'string' ? item.spanText : ''
+      const rawFile = String(item?.file || defaultFile || '').replace(/^\.\//, '')
+      const hintLine = Number(item?.startLine) || 1
+      const contextLine = typeof item?.contextLine === 'string' ? item.contextLine : ''
+      if (!id || !rawFile || !spanText.trim()) {
+        results.push({ id, status: 'unavailable' })
+        continue
+      }
+
+      if (!fileCache.has(rawFile)) {
+        const content = await readSourceFileAsync(name, rawFile)
+        fileCache.set(rawFile, content ? content.split('\n') : null)
+      }
+      const allLines = fileCache.get(rawFile)
+      if (!allLines) {
+        results.push({ id, status: 'detached' })
+        continue
+      }
+
+      const match = findHighlightSpanInSource(allLines, hintLine, spanText, contextLine)
+      if (!match) {
+        results.push({ id, status: 'detached' })
+        continue
+      }
+
+      const target = highlightTargetOffset(name, project, rawFile, match.startLine)
+      const geometry = await sourceHighlightSpanToPdfSpans(name, rawFile, allLines, {
+        startLine: match.startLine,
+        startCol: match.startCol,
+        endLine: match.endLine,
+        endCol: match.endCol,
+      }, target.texBase ? { texBase: target.texBase } : {})
+
+      if (!geometry?.pdfSpans?.length) {
+        results.push({ id, status: 'unavailable' })
+        continue
+      }
+
+      const pdfSpans = geometry.pdfSpans.map(s => ({
+        ...s,
+        page: s.page + target.pageOffset,
+      }))
+      const ctxFrom = Math.max(1, match.startLine - 2)
+      const ctxTo = Math.min(allLines.length, match.endLine + 2)
+      const sourceLines = []
+      for (let line = ctxFrom; line <= ctxTo; line++) {
+        const content = allLines[line - 1] ?? ''
+        const isMatch = line >= match.startLine && line <= match.endLine
+        const entry = { anchored: true, file: rawFile, line, content, highlighted: isMatch }
+        if (isMatch) {
+          entry.hlStart = line === match.startLine ? match.startCol : 0
+          entry.hlEnd = line === match.endLine ? match.endCol : content.length
+        }
+        sourceLines.push(entry)
+      }
+
+      results.push({
+        id,
+        status: 'resolved',
+        file: rawFile,
+        startLine: match.startLine,
+        endLine: match.endLine,
+        page: geometry.page + target.pageOffset,
+        pdfSpans,
+        sourceLines,
+      })
+    }
+
+    res.json({ ok: true, results })
   } catch (e) {
     res.status(500).json({ error: e.message })
   }

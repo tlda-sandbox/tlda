@@ -170,7 +170,7 @@ export function iframeViewportId(iframe: Element): TLViewportId | undefined {
 }
 
 /** The frame's box on the canvas, read from where it is laid out on screen. */
-function iframeCanvasPlacement(iframe: HTMLIFrameElement): { x: number; y: number; w: number; h: number } | null {
+export function iframeCanvasPlacement(iframe: HTMLIFrameElement): { x: number; y: number; w: number; h: number } | null {
   const editor = typeof window === 'undefined' ? undefined : (window as Window & { __tldraw_editor__?: ScreenToPage }).__tldraw_editor__
   if (!editor?.screenToPage || typeof iframe.getBoundingClientRect !== 'function') return null
   const rect = iframe.getBoundingClientRect()
@@ -231,6 +231,17 @@ function htmlAnchorContext(
   const iframeW = iframe.clientWidth || pageW
   const scrollX = iframe.contentWindow?.scrollX || 0
   return { ok: true as const, file, shapeId, iframe, doc, pageX, pageY, pageW, pageH, iframeW, iframeH, scrollX, scrollY }
+}
+
+/**
+ * Ready anchor context for an `html-page` shape, or null when the iframe is
+ * absent, navigated away, unlaid-out, or unmeasurable.
+ */
+export function htmlReadyAnchorContext(
+  shape: { id: string; props?: { h?: number; source?: string; url?: string } },
+) {
+  const ctx = htmlAnchorContext(shape)
+  return ctx && ctx.ok ? ctx : null
 }
 
 export function htmlSourceLineAnchorAtCanvasY(

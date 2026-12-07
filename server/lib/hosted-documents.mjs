@@ -8,7 +8,7 @@ import { createOperationMailbox, operationMailboxStartedResult, operationMailbox
 import { resolveEventImages, extractImageRefAlts, THREAD_HYDRATE_MAX_IMAGES, IMAGE_DELIVERY_MAX_BYTES } from '../../shared/image-attachments.mjs'
 import { uploadBufferToServer } from '../../shared/chat-file-processing.mjs'
 import { tldaFetch } from '../../shared/http-client.mjs'
-import { formatNote, formatHighlight } from '../../mcp-server/format-annotation.mjs'
+import { formatNote, formatHighlight, resolveHighlightMeta } from '../../mcp-server/format-annotation.mjs'
 
 const readOnly = { readOnlyHint: true, openWorldHint: false, destructiveHint: false }
 const sourceKeys = ['project', 'file', 'startLine', 'endLine', 'lines', 'version', 'sourceRevision']
@@ -92,9 +92,14 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
           catch (error) { if (![403, 404].includes(error.status)) throw error; readable = false; break }
         }
         if (!readable) continue
+        const hlMeta = shape.type === 'highlight' ? resolveHighlightMeta(shape.meta) : null
+        const anchor = shape.meta?.sourceAnchor?.anchored !== false ? shape.meta?.sourceAnchor : null
         const item = { id: shape.id, type: shape.type, text: shape.props?.text || '', color: shape.props?.color,
-          file: shape.meta?.sourceAnchor?.file, sortLine: shape.meta?.sourceAnchor?.line,
-          deckSlide: shape.meta?.deckSlide, highlightedText: shape.meta?.highlightedText || shape.meta?.highlightText,
+          file: hlMeta ? hlMeta.sourceFile : anchor?.file,
+          sortLine: hlMeta ? hlMeta.sourceLine : anchor?.line,
+          deckSlide: shape.meta?.deckSlide,
+          highlightedText: hlMeta ? hlMeta.highlightedText : (shape.meta?.highlightedText || shape.meta?.highlightText),
+          ...(hlMeta?.sourceDetached ? { sourceDetached: true } : {}),
           ...(embedded && { embedded: { project: embedded.project, file: embedded.file, line: embedded.line, version: embedded.version } }) }
         items.push({ ...item, display: shape.type === 'math-note' ? formatNote(item) : shape.type === 'highlight' ? formatHighlight(item) : `[${shape.type}] ${item.text}` })
       }
