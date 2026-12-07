@@ -1,9 +1,5 @@
 import { useState } from 'react'
-import {
-  ANDROID_TAILSCALE_URL,
-  APPLE_SHORTCUT_NAME,
-  buildAppleShortcutUrl,
-} from './platform'
+import { ANDROID_TAILSCALE_URL } from './platform'
 import type { ConnectionRecoverySnapshot } from './connectionRecovery'
 import { TailscaleSetupGuide, useTailscalePlatformSelection } from './TailscaleSetupGuide'
 import './TailscaleRecovery.css'
@@ -87,7 +83,6 @@ export function TailscaleStartupRecoveryPanel({
   const { effective } = useTailscalePlatformSelection()
   const [autoSetupOpen, setAutoSetupOpen] = useState(false)
   const copy = recoveryCopy(snapshot)
-  const shortcutUrl = buildAppleShortcutUrl(APPLE_SHORTCUT_NAME)
 
   return (
     <div className="ts-recovery-screen" role="alert" data-testid="tailscale-startup-recovery" data-status={snapshot.status}>
@@ -121,15 +116,6 @@ export function TailscaleStartupRecoveryPanel({
           >
             {snapshot.checking ? 'Checking…' : 'Retry'}
           </button>
-          {copy.showTailscaleControls && (effective === 'ios' || effective === 'macos') && (
-            <a
-              className="ts-btn ts-btn--ghost"
-              href={shortcutUrl}
-              data-testid="recovery-shortcut-btn"
-            >
-              Run &ldquo;{APPLE_SHORTCUT_NAME}&rdquo;
-            </a>
-          )}
         </div>
 
         <div className="ts-recovery-status-line" aria-live="polite">

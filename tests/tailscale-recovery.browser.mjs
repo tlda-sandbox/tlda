@@ -353,18 +353,17 @@ test('Tailscale SPA recovery: offline SW startup, open-doc non-shifting banner +
   await page.locator('[data-platform="android"]').click()
   assert.equal(await page.getByTestId('open-tailscale-action').getAttribute('href'), 'tailscale://navigate')
 
-  // Override platform to iPhone / iPad -> verify Do Nothing + Apple Shortcut URL
+  // Override platform to iPhone / iPad -> verify simplified VPN On Demand + Detect MagicDNS hostnames instructions
   await page.locator('[data-platform="ios"]').click()
   const setupText = await page.getByTestId('tailscale-setup-guide').textContent()
+  assert.match(setupText, /VPN On Demand/)
+  assert.match(setupText, /Detect MagicDNS hostnames/)
   assert.match(setupText, /Do Nothing/)
-  assert.equal(
-    await page.getByTestId('tailscale-shortcut-link').getAttribute('href'),
-    'shortcuts://run-shortcut?name=Connect%20TLDA',
-  )
+  assert.equal(await page.getByTestId('tailscale-shortcut-link').count(), 0)
 
   // On a short viewport, the startup recovery panel must scroll cleanly to its bottom
   const prevViewport = page.viewportSize()
-  await page.setViewportSize({ width: 390, height: 480 })
+  await page.setViewportSize({ width: 390, height: 340 })
   const startupScroll = await page.evaluate(() => {
     const screen = document.querySelector('.ts-recovery-screen')
     screen.scrollTop = screen.scrollHeight
@@ -440,7 +439,7 @@ test('Tailscale SPA recovery: offline SW startup, open-doc non-shifting banner +
   // Expand "Make this automatic on this device" inside the fixed banner on a short viewport
   // and verify the banner stays within viewport height and its drawer scrolls to the bottom.
   const prevBannerViewport = page.viewportSize()
-  await page.setViewportSize({ width: 390, height: 480 })
+  await page.setViewportSize({ width: 390, height: 340 })
   await page.getByTestId('banner-make-automatic-toggle').click()
   const bannerScroll = await page.evaluate(() => {
     const box = document.querySelector('.ts-banner')

@@ -559,14 +559,16 @@ test('recovery panel renders distinct states and PrefsTab search exposes Tailsca
     assert.match(serverErrHtml, /HTTP 502/)
     assert.doesNotMatch(serverErrHtml, /Open Tailscale/)
 
-    // Setup guide shows exact .ts.net host + Do Nothing VPN On Demand note + Apple Shortcut URL
+    // Setup guide shows exact .ts.net host + simplified VPN On Demand + Detect MagicDNS hostnames instructions
     setTailscalePlatformOverride('ios', dom.window.localStorage)
     const iosGuideHtml = renderToStaticMarkup(
       React.createElement(TailscaleSetupGuide, { tailnetHost: 'tlda.example-tailnet.ts.net' }),
     )
     assert.match(iosGuideHtml, /tlda\.example-tailnet\.ts\.net/)
+    assert.match(iosGuideHtml, /VPN On Demand/)
+    assert.match(iosGuideHtml, /Detect MagicDNS hostnames/)
     assert.match(iosGuideHtml, /Do Nothing/)
-    assert.match(iosGuideHtml, /shortcuts:\/\/run-shortcut\?name=Connect%20TLDA/)
+    assert.doesNotMatch(iosGuideHtml, /shortcuts:\/\/run-shortcut/)
 
     // Android override shows direct tailscale://navigate + Chrome intent + honest note
     setTailscalePlatformOverride('android', dom.window.localStorage)

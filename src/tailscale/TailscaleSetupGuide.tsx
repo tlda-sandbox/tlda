@@ -2,10 +2,8 @@ import { useState, useSyncExternalStore } from 'react'
 import {
   ANDROID_CHROME_INTENT_URL,
   ANDROID_TAILSCALE_URL,
-  APPLE_SHORTCUT_NAME,
   TAILSCALE_DOCS,
   TAILSCALE_PLATFORM_OPTIONS,
-  buildAppleShortcutUrl,
   detectTailscalePlatform,
   getTailscalePlatformOverride,
   isAndroidChrome,
@@ -59,7 +57,6 @@ export function useTailscalePlatformSelection() {
 export function TailscaleSetupGuide({
   tailnetHost,
   compact = false,
-  currentUrl,
 }: {
   tailnetHost: string | null
   compact?: boolean
@@ -67,9 +64,7 @@ export function TailscaleSetupGuide({
 }) {
   const { detected, override, effective, selectPlatform } = useTailscalePlatformSelection()
   const [copiedHost, setCopiedHost] = useState(false)
-  const shortcutUrl = buildAppleShortcutUrl(APPLE_SHORTCUT_NAME)
   const androidChrome = isAndroidChrome()
-  const returnUrl = currentUrl ?? (typeof window !== 'undefined' ? window.location.origin : null)
 
   const handleCopyHost = async () => {
     if (!tailnetHost) return
@@ -133,48 +128,17 @@ export function TailscaleSetupGuide({
           </p>
           <ol className="ts-setup-steps">
             <li>
-              Open <strong>Tailscale</strong> → <strong>Settings</strong> → <strong>VPN On Demand</strong> and turn it on.
+              Open <strong>Tailscale</strong> → <strong>Settings</strong> → <strong>VPN On Demand</strong> and enable <strong>VPN On Demand</strong>.
             </li>
             <li>
-              Set your {effective === 'ios' ? 'Wi-Fi and/or Cellular' : 'Wi-Fi and/or Ethernet'} interface rule to{' '}
-              <strong>&ldquo;Do Nothing&rdquo;</strong> — the MagicDNS hostname-matching field only appears when the relevant interface rule is set to <strong>&ldquo;Do Nothing&rdquo;</strong>.
-            </li>
-            <li>
-              Under MagicDNS / On-Demand hostname matching, paste{' '}
-              {tailnetHost ? <code>{tailnetHost}</code> : 'your server’s full .ts.net hostname'}.
+              Turn on <strong>Detect MagicDNS hostnames</strong> (if your {effective === 'ios' ? 'Wi-Fi or Cellular' : 'Wi-Fi or Ethernet'} rule isn’t set to{' '}
+              <strong>Do Nothing</strong>, set it to <strong>Do Nothing</strong> so MagicDNS detection triggers automatically).
             </li>
           </ol>
-
-          <div className="ts-setup-heading">Optional: &ldquo;{APPLE_SHORTCUT_NAME}&rdquo; Apple Shortcut</div>
-          <ol className="ts-setup-steps">
-            <li>
-              In Apple <strong>Shortcuts</strong>, create a Shortcut named <strong>{APPLE_SHORTCUT_NAME}</strong>.
-            </li>
-            <li>
-              Add Tailscale’s <strong>Connect</strong> action.
-            </li>
-            <li>
-              Optional: add an <strong>Open URLs</strong> action with{' '}
-              <code>{returnUrl || (tailnetHost ? `https://${tailnetHost}` : 'your server URL')}</code>{' '}
-              to switch back afterward. In a regular browser tab this returns to the browser; from an installed Home Screen PWA, iOS/iPadOS may open Safari instead of returning directly to the standalone window, so switching back manually still works cleanly.
-            </li>
-          </ol>
-
-          <div className="ts-setup-actions">
-            <a className="ts-action-link" href={shortcutUrl} data-testid="tailscale-shortcut-link">
-              Run &ldquo;{APPLE_SHORTCUT_NAME}&rdquo; Shortcut
-            </a>
-          </div>
 
           <div className="ts-doc-links">
             <a href={TAILSCALE_DOCS.iosVpnOnDemand} target="_blank" rel="noopener noreferrer">
               Tailscale VPN On Demand docs ↗
-            </a>
-            <a href={TAILSCALE_DOCS.macIosShortcuts} target="_blank" rel="noopener noreferrer">
-              Tailscale Shortcuts docs ↗
-            </a>
-            <a href={TAILSCALE_DOCS.appleRunShortcutUrl} target="_blank" rel="noopener noreferrer">
-              Apple Shortcut URL docs ↗
             </a>
           </div>
         </div>
