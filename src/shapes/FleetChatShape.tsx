@@ -776,33 +776,6 @@ type TerminalHoverPaneProps = {
   onMouseLeave: () => void
 }
 
-// Only this top edge claims a downward drag. Touches on the transcript keep
-// their native scrolling and the terminal button remains keyboard accessible.
-function IndexTerminalPull({ open }: { open: () => void }) {
-  const start = useRef<{ id: number; x: number; y: number } | null>(null)
-  return <button type="button" className="index-terminal-pull" aria-label="Show terminal"
-    title="Pull down to show terminal"
-    onPointerDown={event => {
-      if (!event.isPrimary || event.button !== 0) {
-        start.current = null
-        return
-      }
-      start.current = { id: event.pointerId, x: event.clientX, y: event.clientY }
-      event.currentTarget.setPointerCapture(event.pointerId)
-    }}
-    onLostPointerCapture={() => { start.current = null }}
-    onPointerUp={event => {
-      const from = start.current
-      start.current = null
-      if (!from || event.pointerId !== from.id) return
-      const dx = Math.abs(event.clientX - from.x)
-      const dy = event.clientY - from.y
-      if ((dx < 10 && Math.abs(dy) < 10) || (dy >= 36 && dy > dx)) open()
-    }}
-    onClick={event => { if (event.detail === 0) open() }}
-  />
-}
-
 // The pane appears once xterm has loaded; until then there is nothing to show.
 // A failed load is shown where the pane would open, with a retry.
 function TerminalHoverPane(props: TerminalHoverPaneProps) {
@@ -9852,14 +9825,13 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
           position: 'relative',
         }}
       >
-        {maximize?.maximized && <div ref={terminalTopRef} className="index-chat-top-edge">
-          {terminalComposerControls.length === 1 && terminalComposerControls[0].agent && !terminalComposerControls[0].unavailableReason && (
-            <IndexTerminalPull open={() => {
-              const target = terminalComposerControls[0]
-              if (!termHoverPinned || termHoverAgentId !== target.id) activateComposerRailAction(`terminal-${target.id}`, null)
-            }} />
-          )}
-        </div>}
+        {/* Zero-height anchor for the terminal pane, which opens downward from
+            its anchor's bottom edge: in a maximized chat below the composer
+            would be off screen, so the pane hangs from the top instead. The
+            pull-down affordance that used to live here is gone (Skip kept
+            triggering it by accident); the composer's terminal button is the
+            only way to open the pane. */}
+        {maximize?.maximized && <div ref={terminalTopRef} className="index-chat-top-edge" />}
         <FleetPanelButtonGroup editor={editor} shape={shape} maximize={maximize}>
           {shape.type === MINI_CHAT_TYPE && (
             <button

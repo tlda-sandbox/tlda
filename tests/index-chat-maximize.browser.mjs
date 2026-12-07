@@ -248,11 +248,20 @@ for (const [device, viewport] of [['phone', { width: 390, height: 844 }], ['desk
     assert.equal(await indexTop(), 64)
     assert.equal(await page.evaluate(() => document.scrollingElement.scrollTop), 0)
     if (mobile) {
-      const edge = chat.getByRole('button', { name: 'Show terminal' })
-      await dragTouch(page, edge, 80, 6)
-      await dragTouch(page, edge, 0, 75, true)
-      assert.equal(terminals.length, 0)
-      await dragTouch(page, edge, 2, 85)
+      // No pull-down terminal affordance anywhere: the composer's terminal
+      // button is the only way to open the pane.
+      assert.equal(await chat.getByRole('button', { name: 'Show terminal' }).count(), 0)
+      assert.equal(await page.locator('.index-terminal-pull').count(), 0)
+      // The top edge is a zero-height anchor, not a strip: the chat body
+      // starts at the panel's top.
+      const topEdge = await page.evaluate(() => {
+        const edge = document.querySelector('.index-top-chat .index-chat-top-edge').getBoundingClientRect()
+        const panel = document.querySelector('.index-top-chat .fleet-chat-shape').getBoundingClientRect()
+        return { top: edge.top, height: edge.height, panelTop: panel.top }
+      })
+      assert.equal(topEdge.height, 0)
+      assert.ok(Math.abs(topEdge.top - topEdge.panelTop) <= 2, `the chat starts at the panel top: ${JSON.stringify(topEdge)}`)
+      await chat.locator('.fleet-terminal-icon:not(.unavailable)').tap()
       const pane = page.locator('.fleet-terminal-hover-pane-pinned')
       await pane.waitFor()
       await page.waitForFunction(() => {
@@ -260,10 +269,17 @@ for (const [device, viewport] of [['phone', { width: 390, height: 844 }], ['desk
         return rect?.width > 0 && rect.top >= 0 && rect.bottom <= window.visualViewport.height
       })
       assert.deepEqual(terminals.map(endpoint => endpoint.agent), ['fleet:cedar'])
+      // The pane hangs from the chat's top, over the transcript — below the
+      // composer would be off screen in a maximized chat.
+      const paneTop = await page.evaluate(() => {
+        const rect = document.querySelector('.fleet-terminal-hover-pane-pinned').getBoundingClientRect()
+        const panel = document.querySelector('.index-top-chat .fleet-chat-shape').getBoundingClientRect()
+        return { top: rect.top, panelTop: panel.top }
+      })
+      assert.ok(Math.abs(paneTop.top - paneTop.panelTop) <= 2, `the terminal pane hangs from the chat top: ${JSON.stringify(paneTop)}`)
       assert.equal(await pane.locator('textarea.fleet-terminal-hover-input').count(), 0)
       terminals[0].ws.send(JSON.stringify({ type: 'capabilities', capabilities: { terminalInputAllowed: true } }))
       await pane.locator('textarea.fleet-terminal-hover-input').waitFor()
-      await dragTouch(page, edge, 0, 75)
       await restore.tap()
       await pane.waitFor()
       assert.equal(terminals.length, 1)
@@ -292,12 +308,18 @@ for (const [device, viewport] of [['phone', { width: 390, height: 844 }], ['desk
   })
 }
 
-test('index chat omits the terminal pull for an unavailable agent', async t => {
-  const { chat, terminals } = await openIndex(t, { width: 390, height: 844 }, true, true)
+test('index chat opens no terminal for an unavailable agent', async t => {
+  const { page, chat, terminals } = await openIndex(t, { width: 390, height: 844 }, true, true)
   await chat.getByRole('button', { name: 'Maximize', exact: true }).tap()
   await chat.getByRole('button', { name: 'Restore', exact: true }).waitFor()
-  await chat.locator('.fleet-terminal-icon.unavailable[title*="dead"]').waitFor({ state: 'attached' })
+  const icon = chat.locator('.fleet-terminal-icon.unavailable[title*="dead"]')
+  await icon.waitFor({ state: 'attached' })
   assert.equal(await chat.getByRole('button', { name: 'Show terminal' }).count(), 0)
+  // Forced: the icon carries aria-disabled, which Playwright's actionability
+  // check refuses, but a real finger taps it anyway.
+  await icon.tap({ force: true })
+  await page.waitForTimeout(300)
+  assert.equal(await page.locator('.fleet-terminal-hover-pane-pinned').count(), 0)
   assert.equal(terminals.length, 0)
 })
 
@@ -339,7 +361,8 @@ const boxes = () => {
   }
   return {
     chat: rect('.index-top-chat .fleet-chat-shape'),
-    pull: rect('.index-top-chat .index-chat-top-edge'),
+    topEdge: rect('.index-top-chat .index-chat-top-edge'),
+    railHead: rect('.index-top-chat .fleet-unread-rail-header, .index-top-chat .fleet-unread-rail-chip'),
     buttons: rect('.index-top-chat .fleet-btn-group'),
     restore: rect('.index-top-chat .fleet-maximize-btn'),
     composer: rect('.index-top-chat .fleet-chat-input-area'),
@@ -401,15 +424,22 @@ for (const [device, viewport, insets] of [
       return box.left === area.left && box.top === area.top && box.right === area.right && box.bottom === area.bottom
     }, { area })
     let at = await page.evaluate(boxes)
-    assert.ok(at.composer && at.restore && at.pull, JSON.stringify(at))
-    for (const name of ['pull', 'restore', 'buttons', 'composer']) {
+    assert.ok(at.composer && at.restore && at.topEdge, JSON.stringify(at))
+    assert.equal(await page.locator('.index-terminal-pull').count(), 0, 'no pull-down terminal affordance')
+    assert.ok(at.topEdge.bottom === at.topEdge.top, `the top edge is a zero-height anchor: ${JSON.stringify(at.topEdge)}`)
+    assert.ok(Math.abs(at.topEdge.top - at.chat.top) <= 2, `the chat starts at the panel top: ${JSON.stringify(at.topEdge)} ${JSON.stringify(at.chat)}`)
+    for (const name of ['topEdge', 'restore', 'buttons', 'composer']) {
       assert.ok(inside(at[name], area), `${name} is inside the safe area ${JSON.stringify(area)}: ${JSON.stringify(at[name])}`)
     }
     if (mobile) {
       assert.ok(inside(at.hud, area), `the HUD is on screen inside the safe area: ${JSON.stringify(at.hud)}`)
-      assert.ok(at.hud.top >= at.pull.bottom, `the HUD is below the header's terminal pull: ${JSON.stringify(at.hud)} ${JSON.stringify(at.pull)}`)
+      assert.ok(at.hud.top >= at.chat.top && at.hud.top < at.chat.top + 44,
+        `the HUD sits just under the chat top where the 44px strip was: ${JSON.stringify(at.hud)} ${JSON.stringify(at.chat)}`)
       for (const name of ['restore', 'buttons', 'composer', 'field']) {
         assert.ok(!overlaps(at.hud, at[name]), `the HUD clears the ${name}: ${JSON.stringify(at.hud)} ${JSON.stringify(at[name])}`)
+      }
+      if (at.railHead) {
+        assert.ok(!overlaps(at.hud, at.railHead), `the HUD clears the top-left unread controls: ${JSON.stringify(at.hud)} ${JSON.stringify(at.railHead)}`)
       }
     } else {
       assert.deepEqual(at.hud, before.hud, 'desktop keeps the HUD where it was')
@@ -435,10 +465,10 @@ for (const [device, viewport, insets] of [
       }, { keyboard, safe })
       at = await page.evaluate(boxes)
       const visible = { left: 0, top: keyboard.top + safe.top, right: viewport.width, bottom: keyboard.top + keyboard.height }
-      for (const name of ['pull', 'composer', 'field', 'hud']) {
+      for (const name of ['topEdge', 'composer', 'field', 'hud']) {
         assert.ok(inside(at[name], visible), `keyboard open: ${name} is visible above the keyboard ${JSON.stringify(visible)}: ${JSON.stringify(at[name])}`)
       }
-      assert.ok(at.hud.top >= at.pull.bottom && !overlaps(at.hud, at.composer) && !overlaps(at.hud, at.restore),
+      assert.ok(at.hud.top >= at.chat.top && !overlaps(at.hud, at.composer) && !overlaps(at.hud, at.restore),
         `keyboard open: the HUD stays clear of the header and composer: ${JSON.stringify(at)}`)
       await page.keyboard.press('End')
       await page.keyboard.type(' typed')

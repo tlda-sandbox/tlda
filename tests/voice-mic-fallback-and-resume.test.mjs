@@ -230,6 +230,65 @@ test('on a touch device, leaving the screen pauses capture, and coming back does
   }
 })
 
+test('tapping the paused HUD resumes the mic like the mic button; taps otherwise change nothing', async () => {
+  __test.resetForVoiceTest()
+  navigator.maxTouchPoints = 5
+  __test.forceDeepgram()
+  __test.setRecording(true)
+  attachTarget()
+  __test.setRelaySocket({ readyState: 1, bufferedAmount: 0, send() {} })
+  let requests = 0
+  mockGetUserMedia = async () => { requests++; return makeMockStream([makeMockTrack({ label: 'iPhone Microphone' })]) }
+  await __test.startDeepgramMic()
+  assert.equal(requests, 1)
+  const hud = () => document.getElementById('voice-hud')
+  const reasonRow = () => document.querySelector('#voice-hud [data-voice-reason]')
+  const statusRow = () => document.querySelector('#voice-hud [data-voice-state]')
+  const tap = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+  let hidden = false
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+  try {
+    hidden = true
+    __test.visibilityChange()
+    assert.equal(__test.micPausedForTap(), true)
+    __test.tick()
+    // The banner names the tap and takes it: pointer events on, finger cursor.
+    assert.equal(__test.reasonShort(), 'tap to resume')
+    assert.equal(reasonRow()?.textContent, 'tap to resume')
+    assert.equal(hud().style.pointerEvents, 'auto')
+    assert.equal(hud().style.cursor, 'pointer')
+    hidden = false
+    __test.visibilityChange()
+    // Tapping the banner's status line resumes capture; recording never stopped.
+    tap(statusRow())
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(requests, 2)
+    assert.equal(__test.micPausedForTap(), false)
+    assert.equal(voice.isRecording(), true)
+    assert.equal(hud().style.pointerEvents, 'none', 'a live HUD stays transparent to touches')
+    // Tapping the reason line while paused resumes too — it does not step
+    // through the mic details the way it does when recording is live.
+    hidden = true
+    __test.visibilityChange()
+    __test.tick()
+    assert.equal(__test.micPausedForTap(), true)
+    tap(reasonRow())
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(requests, 3)
+    assert.equal(__test.micPausedForTap(), false)
+    // A tap on a live HUD changes nothing and asks for no mic.
+    tap(statusRow())
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(requests, 3)
+    assert.equal(__test.micPausedForTap(), false)
+    assert.equal(voice.isRecording(), true)
+  } finally {
+    delete document.hidden
+    navigator.maxTouchPoints = 0
+    __test.resetForVoiceTest()
+  }
+})
+
 test('a mic request the platform refuses without a tap asks for a tap, not "mic dead"; a real denial still reads "mic dead"', async () => {
   for (const [permission, expected] of [['prompt', 'paused'], ['denied', 'mic dead']]) {
     __test.resetForVoiceTest()

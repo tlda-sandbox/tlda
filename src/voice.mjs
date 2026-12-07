@@ -986,6 +986,20 @@ function ensureHud() {
     justifyContent: 'center',
     overflow: 'hidden',
   })
+  // Skip, phone: the mic button is a small target, so while recording is
+  // paused the banner itself resumes on tap — the same toggleRecording path
+  // the mic button takes, which is what lets iOS grant the mic from the
+  // tap. Capture phase, so this wins over the reason row's detail cycler.
+  // Real buttons inside the banner (radio target, radio transcript) keep
+  // their own taps, and outside the paused state the banner stays untappable.
+  _hud.addEventListener('click', (event) => {
+    if (!(_recording && _micPausedForBackground)) return
+    const target = event.target
+    if (target && typeof target.closest === 'function' && target.closest('button, [data-radio-transcript]')) return
+    event.preventDefault()
+    event.stopPropagation()
+    toggleRecording()
+  }, true)
   document.body.appendChild(_hud)
   positionHud(_hud)
   return _hud
@@ -1698,6 +1712,11 @@ function showHud(text, stateColor) {
     })
     hud.appendChild(warningRow)
   }
+  // Paused recording is the one state where the banner itself takes taps
+  // (see ensureHud); every other render leaves it transparent to touches.
+  const pausedTap = _recording && _micPausedForBackground
+  hud.style.pointerEvents = pausedTap ? 'auto' : 'none'
+  hud.style.cursor = pausedTap ? 'pointer' : ''
   hud.style.color = activeAgentColor() || stateColor || 'rgba(255,255,255,0.7)'
   paintMicLevel()
   requestAnimationFrame(() => { hud.style.opacity = '1' })
@@ -1930,7 +1949,7 @@ function voiceReasonShort(now = Date.now()) {
   if (!_recording) return null
   const word = voiceStatusLabel()
   if (!NOT_LIVE_WORDS.has(word)) return null
-  if (word === 'paused') return 'tap the mic to resume'
+  if (word === 'paused') return 'tap to resume'
   if (word === 'waiting') return `no text yet · ${noTextYetSeconds(now)} s`
   if (_backend !== 'deepgram') return null
   const queued = Math.round(queuedSpeechSeconds())
@@ -3311,9 +3330,10 @@ let _deepgramHardFailure = null      // explicit local nonrecoverable evidence o
 // platform refused a mic request the app made on its own: iOS ends a hidden
 // page's mic and grants it again only from a tap (Skip's iPhone, 2026-12-01:
 // an automatic restart on return was refused with NotAllowedError and read
-// "mic dead"). Recording stays on; the next tap on the mic resumes capture.
+// "mic dead"). Recording stays on; the next tap on the mic or the HUD banner
+// resumes capture.
 let _micPausedForBackground = false
-const MIC_PAUSED_LABEL = 'paused — tap the mic to resume'
+const MIC_PAUSED_LABEL = 'paused — tap to resume'
 // Browser device IDs are origin-local. Pin the choice for one dictation so
 // reconnecting an existing session cannot silently pick a newly saved input.
 const VOICE_INPUT_KEY = 'tlda:device-pref:voice-input'
