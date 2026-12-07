@@ -117,13 +117,13 @@ export function drawCurve(
   ctx.stroke()
 
   if (opts?.xLabels) {
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.65)'
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.72)'
     ctx.font = '9px ui-monospace, SFMono-Regular, Menlo, monospace'
     ctx.textBaseline = 'bottom'
     ctx.textAlign = 'left'
-    ctx.fillText(opts.xLabels[0], PAD + 2, CH - 2)
+    ctx.fillText(opts.xLabels[0], PAD + 2, zy - 5)
     ctx.textAlign = 'right'
-    ctx.fillText(opts.xLabels[1], CW - PAD - 2, CH - 2)
+    ctx.fillText(opts.xLabels[1], CW - PAD - 2, zy - 5)
   }
   if (opts?.yLabels) {
     ctx.fillStyle = 'rgba(226, 232, 240, 0.65)'

@@ -1065,32 +1065,34 @@ export function PrefsTab({
             ariaLabel="Touch resize elastic curve"
           />
           <div className="prefs-slider-row" style={{ marginTop: 8 }}>
-            <label className="prefs-slider-label" htmlFor="prefs-touch-resize-breakout">Breakout</label>
+            <label className="prefs-slider-label" style={{ width: 60 }} htmlFor="prefs-touch-resize-breakout">Breakout</label>
             <input
               id="prefs-touch-resize-breakout"
               type="range"
               className="prefs-slider"
+              style={{ minWidth: 0 }}
               min={MIN_TOUCH_RESIZE_BREAKOUT_PX}
               max={MAX_TOUCH_RESIZE_BREAKOUT_PX}
               step={4}
               value={prefs.touchResizeBreakoutPx}
               onChange={e => setPref('touch-resize-breakout-px', normalizeTouchResizeBreakoutPx(Number(e.target.value)))}
             />
-            <span className="prefs-slider-value">{prefs.touchResizeBreakoutPx}px</span>
+            <span className="prefs-slider-value" style={{ width: 40 }}>{prefs.touchResizeBreakoutPx}px</span>
           </div>
           <div className="prefs-slider-row">
-            <label className="prefs-slider-label" htmlFor="prefs-touch-resize-relock">Re-lock</label>
+            <label className="prefs-slider-label" style={{ width: 60 }} htmlFor="prefs-touch-resize-relock">Re-lock</label>
             <input
               id="prefs-touch-resize-relock"
               type="range"
               className="prefs-slider"
+              style={{ minWidth: 0 }}
               min={MIN_TOUCH_RESIZE_RELOCK_PX}
               max={MAX_TOUCH_RESIZE_RELOCK_PX}
               step={4}
               value={prefs.touchResizeRelockPx}
               onChange={e => setPref('touch-resize-relock-px', normalizeTouchResizeRelockPx(Number(e.target.value)))}
             />
-            <span className="prefs-slider-value">{prefs.touchResizeRelockPx}px</span>
+            <span className="prefs-slider-value" style={{ width: 40 }}>{prefs.touchResizeRelockPx}px</span>
           </div>
           <button
             type="button"

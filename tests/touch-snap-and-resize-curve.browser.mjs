@@ -148,6 +148,21 @@ async function openTabletTouchResizeScenario(t) {
   await targetEl.waitFor({ state: 'visible' })
   await page.waitForTimeout(250)
 
+  // Ensure both panels sit visibly inside the 1180x820 viewport after HUD camera settles.
+  const initialBox = await targetEl.boundingBox()
+  if (initialBox && (initialBox.x < 40 || initialBox.x > 600 || initialBox.y < 60 || initialBox.y > 400)) {
+    await page.evaluate(({ dxScreen, dyScreen }) => {
+      const editor = window.__tldraw_editor__
+      const z = editor.getViewport('wm:fleet-hud')?.camera?.z || 1
+      for (const id of ['shape:neighbor', 'shape:target']) {
+        const s = editor.getShape(id)
+        if (!s) continue
+        editor.updateShape({ id: s.id, type: s.type, x: s.x + dxScreen / z, y: s.y + dyScreen / z })
+      }
+    }, { dxScreen: 120 - initialBox.x, dyScreen: 150 - initialBox.y })
+    await page.waitForTimeout(200)
+  }
+
   const cdp = await context.newCDPSession(page)
   return { page, context, cdp, targetEl }
 }
@@ -251,14 +266,15 @@ test('tablet 2-finger resize: dual top+bottom snapping with sticky pivot, zero c
   //    and ~1:1 width increase, followed by breakout + mid-gesture re-lock check!
   await page.evaluate(() => {
     const editor = window.__tldraw_editor__
-    const hudCam = editor.getViewport('wm:fleet-hud').camera
+    const z = editor.getViewport('wm:fleet-hud')?.camera?.z || 1
     editor.deleteShapes(['shape:neighbor'])
+    const target = editor.getShape('shape:target')
     editor.updateShape({
       id: 'shape:target',
       type: 'fleet-chat',
-      x: -hudCam.x + 180 / hudCam.z,
-      y: -hudCam.y + 180 / hudCam.z,
-      props: { w: 300 / hudCam.z, h: 240 / hudCam.z },
+      x: target.x,
+      y: target.y + 60 / z,
+      props: { w: 300 / z, h: 240 / z },
     })
   })
   await page.waitForTimeout(200)
