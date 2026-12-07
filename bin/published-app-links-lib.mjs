@@ -89,7 +89,7 @@ export function preparePublishedAppLinks(root, remote) {
     if (typeof file !== 'string' || !/^static\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.html$/.test(file)
       || file.split('/').some(part => part === '.' || part === '..')) throw new Error(`Unsafe declared publication page: ${file}`)
     const source = text(file)
-    if ([...source.matchAll(block)].length !== 1) throw new Error(`Expected one existing App-control block: ${file}`)
+    if ([...source.matchAll(block)].length > 1) throw new Error(`Expected at most one existing App-control block: ${file}`)
     const updated = injectFileAppSwitch(source, file, documents[0].classroomCourseId)
     if (source.replace(block, '') !== updated.replace(block, '')) throw new Error(`App-link refresh changed document or bridge bytes: ${file}`)
     if (updated !== source) updates.set(file, updated)

@@ -490,8 +490,12 @@ export async function refreshPublishedSiteReader(siteDir, { decorateFiles = null
   const candidates = ['page-info.json', 'document-manifest.json', 'toc.json', 'manifest.json', ...redirects.keys(), ...available.map(page => page.file)]
   const digest = async file => existsSync(join(root, file)) ? createHash('sha256').update(await readFile(join(root, file))).digest('hex') : null
   const before = new Map(await Promise.all(candidates.map(async file => [file, await digest(file)])))
-  await decoratePublishedSitePages(root, decorateFiles === null ? available
-    : available.filter(page => decorateFiles.includes(page.file)), courseId)
+  const decorateSet = decorateFiles === null ? null : new Set(decorateFiles.flatMap(file => {
+    const match = /^static\/book\/decks\/(.+\.html?)$/i.exec(file)
+    return match ? [file, `static/book/readers/decks/${match[1]}`] : [file]
+  }))
+  await decoratePublishedSitePages(root, decorateSet === null ? available
+    : available.filter(page => decorateSet.has(page.file)), courseId)
   await writePublishedSiteReader(root, document, courseId, available)
   const changed = await Promise.all(candidates.map(async file => before.get(file) !== await digest(file) ? file : null))
   return { files: [...(manifestChanged ? [manifestRel] : []), ...changed.filter(Boolean)], pages: available.length, skipped }

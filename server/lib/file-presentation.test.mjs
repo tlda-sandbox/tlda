@@ -189,3 +189,60 @@ test('patchStagedTreeForDestination refuses staged HTML carrying unstripped .age
     }
   }
 })
+
+test('refreshPublishedSiteReader decorates companion deck reader pages alongside decks, and preparePublishedAppLinks fills missing App-control blocks cleanly', async () => {
+  const { preparePublishedAppLinks } = await import('../../bin/published-app-links-lib.mjs')
+  const root = await mkdtemp(join(tmpdir(), 'publication-deck-reader-'))
+  try {
+    await mkdir(join(root, 'static/book/decks'), { recursive: true })
+    await mkdir(join(root, 'static/book/readers/decks'), { recursive: true })
+    const shell = '<!doctype html><html><head><script>window.__TLDA_CONFIG__={"name":"class-site-test","database":{"http":"https://pic.example.test","ws":"wss://pic.example.test"},"store":{"http":"https://pic.example.test","ws":"wss://pic.example.test"},"pages":"files","basePath":"/test-site/","publicationUrl":"https://qtm285.github.io/test-site/"}</script></head><body></body></html>'
+    await writeFile(join(root, 'app.html'), shell)
+    await writeFile(join(root, 'static/index.html'), original)
+    await writeFile(join(root, 'static/book/index.html'), original)
+    await writeFile(join(root, 'static/book/decks/talk.html'), '<!doctype html><html><head><title>Talk</title></head><body><p>Slides</p></body></html>')
+    await writeFile(join(root, 'static/book/readers/decks/talk.html'), '<!doctype html><html><head><title>Talk Reader</title></head><body><p>Reader</p></body></html>')
+    await writeFile(join(root, 'static/book/tlda-manifest.json'), JSON.stringify({
+      version: 1, kind: 'tlda',
+      pages: [{ file: 'index.html' }, { file: 'decks/talk.html', variant: 'slides' }, { file: 'readers/decks/talk.html' }],
+    }))
+    await writeFile(join(root, 'manifest.json'), JSON.stringify({
+      documents: { course: { classroomCourseId: 'qtm285', pages: 4, pageFiles: [] } },
+    }))
+    execFileSync('git', ['init', '-b', 'main', root], { stdio: 'ignore' })
+    execFileSync('git', ['-C', root, 'config', 'user.name', 'Test'])
+    execFileSync('git', ['-C', root, 'config', 'user.email', 'test@example.invalid'])
+    execFileSync('git', ['-C', root, 'remote', 'add', 'test', 'https://example.invalid/test.git'])
+    execFileSync('git', ['-C', root, 'config', 'branch.main.remote', 'test'])
+    execFileSync('git', ['-C', root, 'config', 'branch.main.merge', 'refs/heads/main'])
+    execFileSync('git', ['-C', root, 'add', '.'])
+    execFileSync('git', ['-C', root, 'commit', '-qm', 'initial'])
+
+    // Decorating only the deck path must also decorate its companion reader page.
+    await refreshPublishedSiteReader(root, { decorateFiles: ['static/book/decks/talk.html'] })
+    const decoratedReader = await readFile(join(root, 'static/book/readers/decks/talk.html'), 'utf8')
+    assert.match(decoratedReader, /<!--tlda-file-app-switch-->/)
+
+    // Now strip the App-control block from the reader page (matching pre-fix sites)
+    // and verify preparePublishedAppLinks injects it without altering any other bytes.
+    const blockRe = /<!--tlda-file-app-switch-->[\s\S]*?<!--\/tlda-file-app-switch-->/g
+    const strippedReader = decoratedReader.replace(blockRe, '')
+    await writeFile(join(root, 'static/book/readers/decks/talk.html'), strippedReader)
+    execFileSync('git', ['-C', root, 'add', '-A'])
+    execFileSync('git', ['-C', root, 'commit', '-qm', 'pre-fix reader without app switch'])
+
+    const plan = preparePublishedAppLinks(root, 'test')
+    const updatedReader = plan.updates.get('static/book/readers/decks/talk.html')
+    assert.ok(updatedReader, 'missing App-control block must be scheduled for injection')
+    assert.match(updatedReader, /<!--tlda-file-app-switch-->/)
+    assert.equal(updatedReader.replace(blockRe, ''), strippedReader)
+
+    // Duplicate App-control blocks must still be refused.
+    await writeFile(join(root, 'static/book/readers/decks/talk.html'), `${decoratedReader}<!--tlda-file-app-switch-->dup<!--/tlda-file-app-switch-->`)
+    execFileSync('git', ['-C', root, 'add', '-A'])
+    execFileSync('git', ['-C', root, 'commit', '-qm', 'duplicate block'])
+    assert.throws(() => preparePublishedAppLinks(root, 'test'), /Expected at most one existing App-control block/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
