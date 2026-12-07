@@ -85,6 +85,8 @@ RUN ARCH="$(dpkg --print-architecture)" \
     && claude --version
 
 COPY --from=builder /app/package.json /app/package-lock.json ./
+COPY --from=builder /app/LICENSE ./LICENSE
+COPY --from=builder /app/THIRD_PARTY_LICENSES ./THIRD_PARTY_LICENSES
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/server ./server

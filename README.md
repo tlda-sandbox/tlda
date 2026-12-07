@@ -533,8 +533,12 @@ EOF
 
 Open **`http://localhost:5176/?project=hello-paper`** to inspect the compiled
 pages, source-anchored highlights, KaTeX sticky notes, browser source editor,
-and version history. Data persists in the `tlda-data` volume; stop and clean up
-with `docker compose down -v`.
+and version history. Data (including `/data/projects/hello-paper` and all
+annotations) persists in the `tlda-data` volume across container restarts: stop
+with `docker compose down` (or `docker compose stop`) and reopen later with
+`docker compose up -d` (or `docker compose start`). To perform a **destructive
+reset** that permanently deletes the `tlda-data` volume and all persisted
+projects and annotations inside it, run `docker compose down -v`.
 
 If you prefer a native install on your machine with direct access to local Git
 checkouts and local agent harnesses, see
@@ -713,7 +717,7 @@ The full private-network, Fly, and collaborator-handoff procedures live in
 ## Third-party licenses
 
 This project uses the [tldraw SDK](https://tldraw.dev) under the
-[tldraw license](https://tldraw.dev/legal/tldraw-license). Local use and
+[tldraw license](https://tldraw.dev/legal/tldraw-license) ([verbatim copy](THIRD_PARTY_LICENSES/tldraw-LICENSE.md)). Local use and
 collaboration over Tailscale or a LAN are unaffected. On a public URL without a
 license, the tldraw canvas goes white after a second; the only clue is red bars
 of varying heights in the browser console. Public deployments need a [tldraw
