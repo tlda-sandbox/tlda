@@ -101,6 +101,12 @@ const DEFAULTS = {
   'voice-backend': '' as string,
   'voice-toggle-key': 'ShiftRight' as string,
   'voice-hud-meter': 'background' as string,
+  // Where recording voice state shows: the floating #voice-hud ('hud'), or
+  // anchored to the active chat composer with the HUD only as fallback
+  // ('composer'). Default 'hud': selecting 'composer' changes nothing until
+  // chosen. Read by src/voice.mjs (normalizeVoiceIndicatorMode) and
+  // src/shapes/FleetChatShape.tsx (useVoiceComposerIndicator).
+  'voice-indicator-mode': 'hud' as 'hud' | 'composer',
   'voice-submit-words': 'send, send it, sent' as string,
   'source-editor-voice-target': false as boolean,
   'voice-pcm-backlog-mb': 64 as number,

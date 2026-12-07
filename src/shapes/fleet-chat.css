@@ -312,6 +312,41 @@
   transition: opacity 0.15s;
   font-family: inherit;
 }
+/* Composer voice indicator (voice-indicator-mode 'composer' only — none of
+   these elements render in hud mode). The strip reserves one idle line under
+   the input area's top border so warnings never shift the composer; the glyph
+   inherits the send target's quiet gray tone. */
+.fleet-voice-strip {
+  font-size: var(--fleet-font-micro);
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  padding: 0 8px 2px;
+  color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.fleet-voice-strip[data-voice-strip='resume'],
+.fleet-voice-strip[data-voice-strip='details'],
+.fleet-voice-strip[data-voice-strip='info'] {
+  color: #e0a96d;
+  opacity: 0.78;
+}
+.fleet-voice-glyph {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 5px;
+}
+.fleet-voice-glyph > svg {
+  display: block;
+}
+.tlda-composer-field.voice-ghost-paused::placeholder {
+  color: #c8956a;
+  opacity: 0.85;
+}
+
 /* Armed: the hint says which tier will fire on release, so letting go is never
    a guess. Escalating weight, and the kill tier is the only loud one. */
 .fleet-chat-send-hint.send-hint-arming {

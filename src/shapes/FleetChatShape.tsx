@@ -48,7 +48,7 @@ import { activityGroupCacheKey } from './chat-render-cache-key'
 // @ts-ignore — vanilla JS module
 import { highlightSyntax, langFromFilePath, renderMarkdown as renderMarkdownUtil } from '../fleet/utils.mjs'
 // @ts-ignore — vanilla JS module
-import { initVoice, setVoiceTarget, resetTranscript, restartRecording, toggleRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget } from '../voice.mjs'
+import { initVoice, setVoiceTarget, resetTranscript, restartRecording, toggleRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus } from '../voice.mjs'
 // @ts-ignore — vanilla JS module
 import { getAgents, getHumanId, getHumanName, getDeviceId, getLastViewingContext, isDeviceReady, updateEventById, sendViewingContext, setViewingEnrichFn, setFleetEventsLiveTailPinned, clearFleetEventsLiveTailPinned, oldestBufferedEventCursor, requestEarlierBufferedChatHistory, recordBrowserActivityRendered, fleetDurable, fleetEphemeral, sendKey, getLastEventId, convertChatEvent, noteRenameFilterRewrite } from '../fleet/fleet-data.mjs'
 // Deliberately NOT calling forgetPanel() on unmount: a panel's tail state
@@ -8655,6 +8655,7 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
   const micSlashMaskId = useId()
   const composerMic = composerMicAppearance(composerRecording)
   useEffect(() => onRecordingChange(setComposerRecording), [])
+  const voiceIndicator = useVoiceComposerIndicator(inputRef)
 
   const toggleComposerVoice = () => {
     const ta = inputRef.current as HTMLTextAreaElement | null
@@ -9981,6 +9982,21 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
             visibility: filterOpen ? 'hidden' : 'visible',
           }}
         >
+          {/* Voice status strip (composer indicator mode only): one reserved
+              line tucked under the top border. Always mounted in the mode —
+              transparent when idle — so warnings never shift the composer. */}
+          {voiceIndicator.mode === 'composer' && (
+            <div
+              className="fleet-voice-strip"
+              data-voice-strip={voiceIndicator.stripText ? (voiceIndicator.stripAction ?? 'info') : 'idle'}
+              title={voiceIndicator.stripTitle ?? undefined}
+              aria-hidden={!voiceIndicator.stripText}
+              onClick={voiceIndicator.stripAction ? (e) => { e.stopPropagation(); e.preventDefault(); activateVoiceIndicatorStatus() } : undefined}
+              style={voiceIndicator.stripAction ? { cursor: 'pointer' } : undefined}
+            >
+              {voiceIndicator.stripText ?? '\u00a0'}
+            </div>
+          )}
           {/* Terminal hover pane — floats below the input area when the terminal icon is hovered or pinned */}
           {(termHoverVisible || termHoverPinned) && activeTerminalHoverId && (
             <TerminalHoverPane
@@ -10038,6 +10054,7 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
               const ta = inputRef.current as HTMLTextAreaElement | null
               if (ta) setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
             }}
+            voiceGlyph={voiceIndicator.glyph ? { glyph: voiceIndicator.glyph, label: voiceIndicator.glyphLabel } : null}
           />
           {deadTargetAgent && (
             <div
@@ -10306,7 +10323,8 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
               draftKey={composerDraftKey}
               voiceTargetSnapshotRef={composerVoiceTargetSnapshotRef}
               claimVoiceOnMount={claimVoiceOnMount}
-              placeholder=""
+              className={voiceIndicator.ghostPaused ? 'voice-ghost-paused' : undefined}
+              placeholder={voiceIndicator.ghost ?? ''}
               style={{
                 width: '100%',
                 background: 'transparent',
@@ -10551,18 +10569,117 @@ export function computeInterruptDragTier({
   return pastTop ? 3 : lines
 }
 
+type VoiceComposerGlyph = 'mic' | 'waves' | 'paused' | 'alert'
+
+type VoiceComposerIndicator = {
+  mode: 'hud' | 'composer'
+  isTarget: boolean
+  glyph: VoiceComposerGlyph | null
+  glyphLabel: string | null
+  ghost: string | null
+  ghostPaused: boolean
+  stripText: string | null
+  stripTitle: string | null
+  stripAction: 'resume' | 'details' | null
+}
+
+// This composer's slice of the voice indicator: only the voice target shows
+// anything, and only in composer mode. The store emits on real transitions,
+// so keystrokes and mic frames never re-render through here.
+function useVoiceComposerIndicator(inputRef: React.RefObject<HTMLTextAreaElement | null>): VoiceComposerIndicator {
+  const [snapshot, setSnapshot] = useState(getVoiceIndicatorState)
+  useEffect(() => onVoiceIndicatorChange(setSnapshot), [])
+  // The ref attaches after first render; re-read once so a subscribed-early
+  // composer notices it is the target. Composer mode only — hud mode renders
+  // nothing extra, ever.
+  useEffect(() => {
+    if (getVoiceIndicatorState().mode === 'composer') setSnapshot(getVoiceIndicatorState())
+  }, [])
+  const ta = inputRef.current
+  const isTarget = snapshot.mode === 'composer' && !!snapshot.target && !!ta && snapshot.target === ta
+  const statusText = isTarget ? snapshot.statusText : null
+  const empty = isTarget ? snapshot.empty : null
+  return {
+    mode: snapshot.mode,
+    isTarget,
+    glyph: isTarget ? (snapshot.glyph as VoiceComposerGlyph | null) : null,
+    glyphLabel: isTarget ? snapshot.glyphLabel : null,
+    ghost: isTarget && empty && statusText ? statusText : null,
+    ghostPaused: isTarget && empty && !!statusText && snapshot.statusAction === 'resume',
+    stripText: isTarget && !empty ? statusText : null,
+    stripTitle: isTarget && !empty ? snapshot.statusTitle : null,
+    stripAction: isTarget && !empty ? (snapshot.statusAction as 'resume' | 'details' | null) : null,
+  }
+}
+
+// The mic mark beside the send target, in the same quiet tone. Same capsule
+// drawing as the composer mic toggle; state rides on slash/amber/waves, never
+// size, so the mark never moves the line it sits on.
+function VoiceMicGlyph({ glyph, label }: { glyph: VoiceComposerGlyph; label: string | null }) {
+  const maskId = useId()
+  const slashed = glyph === 'paused'
+  const amber = glyph === 'paused' || glyph === 'alert'
+  // Paused: this tap resumes capture without touching the send button (no
+  // send, no interrupt drag) and without focusing the field, so no mobile
+  // keyboard. Every other state lets the tap through to the button, which is
+  // what that spot has always done.
+  const resume = glyph === 'paused'
+    ? {
+        onPointerDown: (e: React.PointerEvent) => {
+          e.stopPropagation()
+          e.preventDefault()
+          activateVoiceIndicatorStatus()
+        },
+        onClick: (e: React.MouseEvent) => {
+          e.stopPropagation()
+          e.preventDefault()
+        },
+      }
+    : {}
+  return (
+    <span
+      className="fleet-voice-glyph"
+      data-voice-glyph={glyph}
+      role="img"
+      aria-label={label ?? 'voice'}
+      title={label ?? undefined}
+      style={amber ? { color: '#c8956a' } : undefined}
+      {...resume}
+    >
+      <svg width="11" height="11" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {slashed && <mask id={maskId}>
+          <rect x="0" y="0" width="18" height="18" fill="white" />
+          <line x1="3.2" y1="15.4" x2="15.4" y2="3.2" stroke="black" strokeWidth="3.2" strokeLinecap="round" />
+        </mask>}
+        <g mask={slashed ? `url(#${maskId})` : undefined}>
+          <rect x="6.5" y="2" width="5" height="8" rx="2.5" fill="currentColor" stroke="none" />
+          <path d="M3.5 8.5a5.5 5.5 0 0 0 11 0" />
+          <line x1="9" y1="14" x2="9" y2="16" />
+        </g>
+        {slashed && <line x1="3.9" y1="14.7" x2="14.7" y2="3.9" />}
+        {glyph === 'waves' && (<g>
+          <path d="M14.6 7.4 Q16.2 9 14.6 10.6" />
+          <path d="M16.2 6 Q18.2 9 16.2 12" />
+        </g>)}
+      </svg>
+    </span>
+  )
+}
+
 function SendHint({
   sendTargets,
   inputRef,
   onSubmit,
   onInterruptTier,
   onActivateVoice,
+  voiceGlyph,
 }: {
   sendTargets: string[]
   inputRef: React.RefObject<HTMLTextAreaElement | null>
   onSubmit: () => void
   onInterruptTier: (tier: number) => void
   onActivateVoice?: () => void
+  voiceGlyph?: { glyph: VoiceComposerGlyph; label: string | null } | null
 }) {
   // kind: '' (hidden) | 'empty' (no text, show target) | 'newline' | 'enter'
   const [kind, setKind] = useState<'' | 'empty' | 'newline' | 'enter'>('')
@@ -10709,8 +10826,8 @@ function SendHint({
       }}
     >
       {dragTier > 0 ? INTERRUPT_TIER_LABEL[dragTier]
-        : kind === 'newline' ? '↵ newline'
-        : hasTargets ? <>{enterPrefix}→&nbsp;{targets}</> : '↵'}
+        : (<>{voiceGlyph && <VoiceMicGlyph glyph={voiceGlyph.glyph} label={voiceGlyph.label} />}{kind === 'newline' ? '↵ newline'
+          : hasTargets ? <>{enterPrefix}→&nbsp;{targets}</> : '↵'}</>)}
     </button>
   )
 }
