@@ -58,9 +58,6 @@ body {
   --border: var(--border-base);
   --input-bg: var(--surface);
   --input-border: color-mix(in srgb, var(--border-base) 68%, var(--text-muted));
-  --chrome-rest: color-mix(in srgb, var(--text-bright) calc(var(--ui-tone-rest) * 100%), transparent);
-  --toolbar-ink: color-mix(in srgb, var(--text-bright) calc(var(--ui-tone-dormant) * 100%), transparent);
-  --toolbar-bg: color-mix(in srgb, var(--surface) 78%, transparent);
   --pill-icon-color: var(--text-bright);
   --pill-icon-color-hover: var(--accent);
 }
@@ -91,7 +88,6 @@ body {
   --glass-5: rgba(255,255,255,0.06);
   --glass-6: rgba(255,255,255,0.08);
   --shadow-lg: rgba(0,0,0,0.4);
-  --toolbar-bg: color-mix(in srgb, var(--surface) 65%, transparent);
 }
 
 /* Embedded document iframes (Markdown, Quarto, slides, Lean) are light-authored
@@ -129,7 +125,6 @@ body.fog-light-mode {
   --glass-5: rgba(0,40,55,0.10);
   --glass-6: rgba(0,40,55,0.12);
   --shadow-lg: rgba(0,30,40,0.12);
-  --toolbar-bg: color-mix(in srgb, var(--surface) 65%, transparent);
   --autocomplete-text: #a0b8bc;
 }
 
@@ -157,7 +152,6 @@ body.fog-dark-mode {
   --glass-4: rgba(140,190,200,0.08);
   --glass-5: rgba(140,190,200,0.10);
   --glass-6: rgba(140,190,200,0.12);
-  --toolbar-bg: color-mix(in srgb, var(--surface) 65%, transparent);
   --autocomplete-text: #a0b8bc;
 }
 
@@ -180,7 +174,6 @@ body.warm-light-mode {
   --nick-pink: #b3528f;
   --pill-icon-color: #34312d;
   --pill-icon-color-hover: #8948c4;
-  --toolbar-bg: rgba(251, 248, 242, 0.74);
   --glass-1: rgba(33,31,28,.03);
   --glass-2: rgba(33,31,28,.04);
   --glass-3: rgba(33,31,28,.06);
@@ -209,7 +202,6 @@ body.warm-dark-mode {
   --nick-pink: #dd8ac2;
   --pill-icon-color: #f2ece6;
   --pill-icon-color-hover: #cc96fa;
-  --toolbar-bg: rgba(37, 34, 38, 0.78);
   --glass-1: rgba(242,236,230,.03);
   --glass-2: rgba(242,236,230,.05);
   --glass-3: rgba(242,236,230,.06);
@@ -241,7 +233,6 @@ body.power-light-mode {
   --nick-pink: #d4008c;
   --pill-icon-color: #000000;
   --pill-icon-color-hover: #ff0099;
-  --toolbar-bg: rgba(255, 255, 255, 0.95);
   --glass-1: rgba(0,0,0,.02);
   --glass-2: rgba(0,0,0,.03);
   --glass-3: rgba(0,0,0,.04);

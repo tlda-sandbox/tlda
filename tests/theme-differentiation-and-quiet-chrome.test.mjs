@@ -110,7 +110,7 @@ function hslSaturation(hex) {
   return d / (1 - Math.abs(2 * l - 1))
 }
 
-test('Warm Light and Warm Dark carry unmistakable lilac accents with AA contrast, warm toolbars, and accented pill hover', () => {
+test('Warm Light and Warm Dark carry unmistakable lilac accents with AA contrast and accented pill hover', () => {
   for (const [label, palette, minSat] of [
     ['Warm Light', warmLight, 0.45],
     ['Warm Dark', warmDark, 0.70],
@@ -123,7 +123,6 @@ test('Warm Light and Warm Dark carry unmistakable lilac accents with AA contrast
     assert.ok(contrast(accent, palette['--surface']) >= 4.5, `${label} --accent on surface >= 4.5:1`)
     assert.equal(palette['--purple'], accent)
     assert.equal(palette['--pill-icon-color-hover'], accent)
-    assert.ok(palette['--toolbar-bg']?.startsWith('rgba('), `${label} has warm tinted --toolbar-bg`)
   }
   const nickHumanRule = ruleBody(fleetChatCss, /^\.fleet-chat-shape \.nick-human$/)
   assert.match(nickHumanRule, /color:\s*var\(--nick-human,\s*var\(--accent\)\)/)
@@ -207,15 +206,20 @@ test('3-tier Focus salience leaves non-HUD toolbars/pills untouched while quieti
   assert.doesNotMatch(themesCss, /data-focus/)
   assert.equal(Number(baseOneLight['--ui-tone-dormant']), 0.2)
   assert.equal(Number(baseOneLight['--ui-tone-rest']), 0.55)
+  assert.equal(baseOneLight['--toolbar-ink'], undefined)
+  assert.equal(baseOneLight['--toolbar-bg'], undefined)
+  assert.equal(baseOneLight['--chrome-rest'], undefined)
 
-  // Non-HUD pills & live audio controls stay completely decoupled from Focus.
+  // Non-HUD toolbars, pills & live audio controls stay at pre-restyling state, decoupled from Focus.
   const playbackCss = readFileSync(join(ROOT, 'src', 'pills', 'PlaybackPill.css'), 'utf8')
   const liveAudioCss = readFileSync(join(ROOT, 'src', 'livekit', 'LiveRoomAudio.css'), 'utf8')
   const tldrawChromeCss = readFileSync(join(ROOT, 'src', 'tldrawChrome.css'), 'utf8')
   assert.doesNotMatch(playbackCss, /ui-faint|data-focus/)
   assert.doesNotMatch(liveAudioCss, /ui-faint|data-focus/)
-  assert.doesNotMatch(tldrawChromeCss, /ui-faint|data-focus/)
-  assert.match(tldrawChromeCss, /@media\s*\(pointer:\s*coarse\)[\s\S]*--toolbar-ink:\s*color-mix\(/)
+  assert.doesNotMatch(tldrawChromeCss, /ui-faint|data-focus|--toolbar-ink|--toolbar-bg/)
+  assert.match(tldrawChromeCss, /\.tlui-layout__bottom\s*\{[^}]*--tl-color-text-1:\s*rgba\(0,\s*0,\s*0,\s*0\.15\)/)
+  assert.match(tldrawChromeCss, /\.tl-theme__dark\s+\.tlui-layout__bottom\s*\{[^}]*--tl-color-text-1:\s*rgba\(255,\s*255,\s*255,\s*0\.15\)/)
+  assert.match(tldrawChromeCss, /@media\s*\(pointer:\s*coarse\)[\s\S]*--tl-color-text-1:\s*rgba\(0,\s*0,\s*0,\s*0\.25\)/)
 
   // Live ticker label helpers: Everything ticks per-second; narrower Focus tiers hold calm static text until elapsed.
   const now = 1_700_000_000_000
@@ -234,8 +238,8 @@ test('3-tier Focus salience leaves non-HUD toolbars/pills untouched while quieti
   assert.match(fleetChatCss, /body:is\(\[data-focus="discussion-thinking"\],\s*\[data-focus="discussion"\]\)\s+\.fleet-chat-shape\s+\.waiting-elapsed\s*\{[^}]*display:\s*none/)
   assert.match(fleetChatCss, /body:is\(\[data-focus="discussion-thinking"\],\s*\[data-focus="discussion"\]\)\s+\.chip-opening\s*\{[^}]*animation:\s*none/)
   assert.match(fleetChatCss, /body:is\(\[data-focus="discussion-thinking"\],\s*\[data-focus="discussion"\]\)\s+\.fleet-agents-shape\s+\.fleet-agents-spawn-spinner\s*\{[^}]*animation:\s*none/)
-  assert.match(fleetChatCss, /body\[data-focus="discussion-thinking"\]\s+\.fleet-chat-shape\s+\.chat-activity-card\s+:is\(\.tool-run-card,\s*\.edit-diff,\s*\.code-block-wrap\)\s*\{[^}]*opacity:\s*0\.52/)
-  assert.match(fleetChatCss, /body\[data-focus="discussion"\]\s+\.fleet-chat-shape\s+\.chat-activity-card\s*\{[^}]*opacity:\s*0\.42/)
+  assert.match(fleetChatCss, /body\[data-focus="discussion-thinking"\]\s+\.fleet-chat-shape\s+\.chat-activity-card\s+:is\(\.tool-run-card,\s*\.edit-diff,\s*\.code-block-wrap\)\s*\{[^}]*opacity:\s*0\.62/)
+  assert.match(fleetChatCss, /body\[data-focus="discussion"\]\s+\.fleet-chat-shape\s+\.chat-activity-card\s*\{[^}]*opacity:\s*0\.54/)
 })
 
 test('reading content and tool summary selectors use --content-tone-* rather than --ui-tone-rest/dormant', () => {

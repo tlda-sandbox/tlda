@@ -4931,7 +4931,7 @@ body[data-focus="discussion-thinking"] .chat-thinking {
   opacity: calc(var(--ui-tone-rest) * var(--fleet-chrome-alpha, 1));
 }
 body[data-focus="discussion"] .chat-thinking {
-  opacity: calc(0.38 * var(--fleet-chrome-alpha, 1));
+  opacity: calc(0.48 * var(--fleet-chrome-alpha, 1));
 }
 body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .chat-thinking .thinking-elapsed {
   display: none;
@@ -4944,7 +4944,7 @@ body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card {
   border-color: color-mix(in srgb, var(--border) 55%, transparent);
 }
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.tool-run-card, .edit-diff, .code-block-wrap) {
-  opacity: 0.52;
+  opacity: 0.62;
   transition: opacity 0.15s ease;
 }
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.tool-run-card, .edit-diff, .code-block-wrap):is(:hover, :focus-within) {
@@ -4952,7 +4952,7 @@ body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is
 }
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.activity-badge, .activity-count, .activity-ctx),
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card.collapsed .activity-header > :not(.activity-latest-prose) {
-  opacity: 0.58;
+  opacity: 0.68;
   transition: opacity 0.15s ease;
 }
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card:is(:hover, :focus-within) :is(.activity-badge, .activity-count, .activity-ctx),
@@ -4964,7 +4964,7 @@ body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card.col
    all activity cards (thinking, reasoning, tool runs, and collapsed headers)
    recede quietly until hovered or focused. */
 body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card {
-  opacity: 0.42;
+  opacity: 0.54;
   border-color: color-mix(in srgb, var(--border) 48%, transparent);
   transition: opacity 0.15s ease;
 }
