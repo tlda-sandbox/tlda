@@ -429,7 +429,10 @@ export function buildCmd({
   // the agent after. On resume the same turn replays into the old
   // conversation (measured: --conversation + --prompt-interactive combine),
   // which is what drives the resumed agent to log back in.
-  const agentTag = fleetId || localAgentId || name || null
+  const localTag = localAgentId
+    ? (String(localAgentId).startsWith('local:') ? String(localAgentId) : `local:${localAgentId}`)
+    : null
+  const agentTag = fleetId || localTag || name || null
   if (includePrompt) parts.push('--prompt-interactive', sq(standbyKickoffPrompt(name, { agentTag })))
   appendLaunchFlags(parts, harnessOptions)
   return parts.join(' ')

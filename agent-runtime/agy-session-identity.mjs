@@ -217,25 +217,28 @@ function readPrefixSync(filePath, readFileSync = fs.readFileSync, maxBytes = 256
   }
 }
 
-export function extractAgyOwnerEvidenceFromText(text, into = { names: new Set(), fleetIds: new Set() }) {
+const BARE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function extractAgyOwnerEvidenceFromText(text, into = { names: new Set(), fleetIds: new Set(), mintIds: new Set() }) {
+  if (!into.mintIds) into.mintIds = new Set()
   const src = String(text || '')
   if (!src) return into
 
   for (const m of src.matchAll(/Your name:\s*\\?"([^"\\\r\n]+)\\?"/g)) {
     const name = m[1]?.trim()
-    if (name && !name.startsWith('fleet:')) into.names.add(name)
+    if (name && !name.startsWith('fleet:') && !name.startsWith('local:') && !BARE_UUID_RE.test(name)) into.names.add(name)
   }
   for (const m of src.matchAll(/\\?"friendly_name\\?"\s*:\s*\\?"([^"\\\r\n]+)\\?"/g)) {
     const name = m[1]?.trim()
-    if (name && !name.startsWith('fleet:')) into.names.add(name)
+    if (name && !name.startsWith('fleet:') && !name.startsWith('local:') && !BARE_UUID_RE.test(name)) into.names.add(name)
   }
   for (const m of src.matchAll(/register\(\s*name\s*=\s*\\?"([^"\\\r\n]+)\\?"\s*\)/g)) {
     const name = m[1]?.trim()
-    if (name && !name.startsWith('fleet:')) into.names.add(name)
+    if (name && !name.startsWith('fleet:') && !name.startsWith('local:') && !BARE_UUID_RE.test(name)) into.names.add(name)
   }
   for (const m of src.matchAll(/\bFLEET_NAME=(?:'([^'\r\n]+)'|"([^"\r\n]+)"|([A-Za-z0-9_.-]+))/g)) {
     const name = (m[1] || m[2] || m[3] || '').trim()
-    if (name && !name.startsWith('fleet:')) into.names.add(name)
+    if (name && !name.startsWith('fleet:') && !name.startsWith('local:') && !BARE_UUID_RE.test(name)) into.names.add(name)
   }
   for (const m of src.matchAll(/\b(?:Logged in|Registered)\s+(fleet:[A-Za-z0-9_-]+)/g)) {
     if (m[1]) into.fleetIds.add(m[1])
@@ -247,11 +250,30 @@ export function extractAgyOwnerEvidenceFromText(text, into = { names: new Set(),
     const id = m[1] || m[2] || m[3]
     if (id) into.fleetIds.add(id)
   }
+  for (const m of src.matchAll(/\\?"mint_id\\?"\s*:\s*\\?"([^"\\\r\n]+)\\?"/g)) {
+    const mintId = m[1]?.trim()
+    if (mintId) into.mintIds.add(mintId)
+  }
+  for (const m of src.matchAll(/\b(?:FLEET_MINT_ID|FLEET_LOCAL_ID)=(?:'([^'\r\n]+)'|"([^"\r\n]+)"|([A-Za-z0-9_.:-]+))/g)) {
+    const raw = (m[1] || m[2] || m[3] || '').trim()
+    const mintId = raw.startsWith('local:') ? raw.slice('local:'.length).trim() : raw
+    if (mintId) into.mintIds.add(mintId)
+  }
   for (const m of src.matchAll(/\[tlda-agent:([^\]\r\n]+)\]/g)) {
     const tag = (m[1] || '').trim()
     if (!tag) continue
-    if (tag.startsWith('fleet:')) into.fleetIds.add(tag)
-    else if (!tag.startsWith('local:')) into.names.add(tag)
+    if (tag.startsWith('fleet:')) {
+      into.fleetIds.add(tag)
+    } else if (tag.startsWith('local:')) {
+      const mintId = tag.slice('local:'.length).trim()
+      if (mintId) into.mintIds.add(mintId)
+    } else if (BARE_UUID_RE.test(tag)) {
+      // Bare UUID tags come from local-first CLI mints predating the `local:`
+      // prefix. Keep them in mintIds rather than names so in-flight sessions bind.
+      into.mintIds.add(tag)
+    } else {
+      into.names.add(tag)
+    }
   }
   return into
 }
@@ -262,12 +284,29 @@ export function normalizeExpectedAgentId(agent) {
   return id || null
 }
 
+export function normalizeExpectedAgentMintId(agent) {
+  for (const raw of [agent?.mint_id, agent?.mintId, agent?.local_agent_id, agent?.localAgentId]) {
+    const val = typeof raw === 'string' ? raw.trim() : ''
+    if (!val) continue
+    const clean = val.startsWith('local:') ? val.slice('local:'.length).trim() : val
+    if (clean) return clean
+  }
+  return null
+}
+
 export function normalizeExpectedAgentName(agent) {
   const expectedId = normalizeExpectedAgentId(agent)
+  const expectedMintId = normalizeExpectedAgentMintId(agent)
   for (const raw of [agent?.friendly_name, agent?.friendlyName, agent?.name, agent?.agentName]) {
     const name = typeof raw === 'string' ? raw.trim() : ''
     if (!name) continue
-    if (name.startsWith('fleet:') || (expectedId && name === expectedId)) continue
+    if (
+      name.startsWith('fleet:')
+      || name.startsWith('local:')
+      || BARE_UUID_RE.test(name)
+      || (expectedId && name === expectedId)
+      || (expectedMintId && name === expectedMintId)
+    ) continue
     return name
   }
   return null
@@ -302,7 +341,15 @@ function readAgyConversationEvidence(
     if (!cached.sourcePath || transcriptPathAllowed(cached.sourcePath)) {
       return cached
     }
-    return { names: new Set(), fleetIds: new Set(), namesList: [], fleetIdsList: [], immutable: false }
+    return {
+      names: new Set(),
+      fleetIds: new Set(),
+      mintIds: new Set(),
+      namesList: [],
+      fleetIdsList: [],
+      mintIdsList: [],
+      immutable: false,
+    }
   }
 
   const transcriptPath = agyTranscriptJsonlPath(conversationId, home)
@@ -316,7 +363,8 @@ function readAgyConversationEvidence(
     return cached
   }
 
-  const evidence = { names: new Set(), fleetIds: new Set() }
+  const evidence = { names: new Set(), fleetIds: new Set(), mintIds: new Set() }
+  let hasLoginEvidence = false
   let sourcePath = null
   if (tStat && tAllowed) {
     sourcePath = transcriptPath
@@ -337,16 +385,21 @@ function readAgyConversationEvidence(
         || parsed?.source === 'USER_EXPLICIT'
         || parsed?.step_index === 0
       const content = typeof parsed?.content === 'string' ? parsed.content : JSON.stringify(parsed)
+      const isLoginLine = content.includes('TLDA_LOGIN_MARKER') || content.includes('Logged in fleet:')
       if (isUserStep && !seenFirstUser) {
         seenFirstUser = true
         extractAgyOwnerEvidenceFromText(content, evidence)
+        if (isLoginLine) hasLoginEvidence = true
       } else if (
         lines.length <= 5
-        || content.includes('TLDA_LOGIN_MARKER')
-        || content.includes('Logged in fleet:')
+        || isLoginLine
         || (i <= 3 && content.includes('Your name:'))
       ) {
         extractAgyOwnerEvidenceFromText(content, evidence)
+        if (isLoginLine) hasLoginEvidence = true
+      }
+      if (hasLoginEvidence && evidence.fleetIds.size > 0 && evidence.names.size > 0) {
+        break
       }
     }
   }
@@ -364,16 +417,21 @@ function readAgyConversationEvidence(
           ? row.step_payload.toString('utf8')
           : String(row?.step_payload || '')
         if (!text) continue
+        const isLoginStep = text.includes('TLDA_LOGIN_MARKER') || text.includes('Logged in fleet:')
         if ((row.step_type === 14 || row.idx === 0) && !seenFirstUser) {
           seenFirstUser = true
           extractAgyOwnerEvidenceFromText(text, evidence)
+          if (isLoginStep) hasLoginEvidence = true
         } else if (
           rows.length <= 5
-          || text.includes('TLDA_LOGIN_MARKER')
-          || text.includes('Logged in fleet:')
+          || isLoginStep
           || (i <= 3 && text.includes('Your name:'))
         ) {
           extractAgyOwnerEvidenceFromText(text, evidence)
+          if (isLoginStep) hasLoginEvidence = true
+        }
+        if (hasLoginEvidence && evidence.fleetIds.size > 0 && evidence.names.size > 0) {
+          break
         }
       }
     } catch {
@@ -385,12 +443,19 @@ function readAgyConversationEvidence(
 
   const namesList = [...evidence.names]
   const fleetIdsList = [...evidence.fleetIds]
-  const immutable = namesList.length > 0 || fleetIdsList.length > 0
+  const mintIdsList = [...evidence.mintIds]
+  // Only freeze the cache once login evidence has supplied both fleetId and
+  // friendly_name. Early pre-login kickoff polls stay `sig`-cached (mtime/size)
+  // so `TLDA_LOGIN_MARKER` arriving later in the same conversation is picked up,
+  // while post-login turns remain immune to later chat quotes.
+  const immutable = Boolean(hasLoginEvidence && namesList.length > 0 && fleetIdsList.length > 0)
   const record = {
     names: evidence.names,
     fleetIds: evidence.fleetIds,
+    mintIds: evidence.mintIds,
     namesList,
     fleetIdsList,
+    mintIdsList,
     immutable,
     sourcePath,
     sig,
@@ -418,7 +483,7 @@ export function inspectAgyConversationOwner(
     readFileSync = fs.readFileSync,
   } = {},
 ) {
-  const empty = { status: 'unclaimed', reason: null, names: [], fleetIds: [] }
+  const empty = { status: 'unclaimed', reason: null, names: [], fleetIds: [], mintIds: [] }
   if (!conversationId || !AGY_CONVERSATION_ID_RE.test(String(conversationId))) return empty
 
   const evidence = readAgyConversationEvidence(String(conversationId), {
@@ -428,25 +493,37 @@ export function inspectAgyConversationOwner(
   })
   const names = evidence.namesList
   const fleetIds = evidence.fleetIdsList
-  if (names.length === 0 && fleetIds.length === 0) {
-    return { status: 'unclaimed', reason: null, names, fleetIds }
+  const mintIds = evidence.mintIdsList
+  if (names.length === 0 && fleetIds.length === 0 && mintIds.length === 0) {
+    return { status: 'unclaimed', reason: null, names, fleetIds, mintIds }
   }
   if (!agent) {
-    return { status: 'claimed', reason: null, names, fleetIds }
+    return { status: 'claimed', reason: null, names, fleetIds, mintIds }
   }
 
   const expectedName = normalizeExpectedAgentName(agent)
   const expectedId = normalizeExpectedAgentId(agent)
+  const expectedMintId = normalizeExpectedAgentMintId(agent)
   if (names.length > 0 && expectedName && !evidence.names.has(expectedName)) {
-    return { status: 'mismatch', reason: 'name-mismatch', names, fleetIds }
+    return { status: 'mismatch', reason: 'name-mismatch', names, fleetIds, mintIds }
   }
   if (fleetIds.length > 0 && expectedId && !evidence.fleetIds.has(expectedId)) {
-    return { status: 'mismatch', reason: 'fleet-id-mismatch', names, fleetIds }
+    return { status: 'mismatch', reason: 'fleet-id-mismatch', names, fleetIds, mintIds }
   }
-  if ((expectedName && evidence.names.has(expectedName)) || (expectedId && evidence.fleetIds.has(expectedId))) {
-    return { status: 'verified', reason: null, names, fleetIds }
+  if (mintIds.length > 0 && expectedMintId && !evidence.mintIds.has(expectedMintId)) {
+    return { status: 'mismatch', reason: 'mint-id-mismatch', names, fleetIds, mintIds }
   }
-  return { status: 'mismatch', reason: 'claimed-by-other', names, fleetIds }
+  if (
+    (expectedName && evidence.names.has(expectedName))
+    || (expectedId && evidence.fleetIds.has(expectedId))
+    || (expectedMintId && evidence.mintIds.has(expectedMintId))
+  ) {
+    return { status: 'verified', reason: null, names, fleetIds, mintIds }
+  }
+  if (names.length === 0 && fleetIds.length === 0 && !expectedMintId) {
+    return { status: 'unclaimed', reason: null, names, fleetIds, mintIds }
+  }
+  return { status: 'mismatch', reason: 'claimed-by-other', names, fleetIds, mintIds }
 }
 
 export function readAgyLastConversationsPointer(
