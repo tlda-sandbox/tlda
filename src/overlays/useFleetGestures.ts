@@ -55,9 +55,9 @@ import {
   TOUCH_PIN_BREAKOUT_PX,
   classifySoftGesture,
   createTouchResizeHysteresisState,
-  relockTouchResizeAxis,
   resolveStickyEdgeAxis,
   stepTouchResizeHysteresis,
+  syncTouchResizeAxisOnGuideSnap,
   type GestureFrameSelectors,
   type StickyEdgeAxisState,
   type TouchResizeHysteresisState,
@@ -1210,24 +1210,31 @@ export function useFleetGestures(opts: {
           state.pinX = mergeResizePinAxis(stickyX, snapped.left, snapped.right, fingers.minX, fingers.maxX)
           state.pinY = mergeResizePinAxis(stickyY, snapped.top, snapped.bottom, fingers.minY, fingers.maxY)
 
-          const newlySnappedX =
-            (snapped.left !== null && snapped.left !== state.lastSnapped.left)
-            || (snapped.right !== null && snapped.right !== state.lastSnapped.right)
-          const newlySnappedY =
-            (snapped.top !== null && snapped.top !== state.lastSnapped.top)
-            || (snapped.bottom !== null && snapped.bottom !== state.lastSnapped.bottom)
-
-          if (newlySnappedX && !state.hysteresis.x.locked) {
-            state.hysteresis = {
-              ...state.hysteresis,
-              x: relockTouchResizeAxis(span.x, span.y, resolved.x, resolved.props.w, pageCenter.x),
-            }
-          }
-          if (newlySnappedY && !state.hysteresis.y.locked) {
-            state.hysteresis = {
-              ...state.hysteresis,
-              y: relockTouchResizeAxis(span.y, span.x, resolved.y, resolved.props.h, pageCenter.y),
-            }
+          state.hysteresis = {
+            x: syncTouchResizeAxisOnGuideSnap({
+              axis: state.hysteresis.x,
+              prevStartSnapped: state.lastSnapped.left,
+              prevEndSnapped: state.lastSnapped.right,
+              startSnapped: snapped.left,
+              endSnapped: snapped.right,
+              spanPx: span.x,
+              perpSpanPx: span.y,
+              resolvedStartPage: resolved.x,
+              resolvedSizePage: resolved.props.w,
+              midPage: pageCenter.x,
+            }),
+            y: syncTouchResizeAxisOnGuideSnap({
+              axis: state.hysteresis.y,
+              prevStartSnapped: state.lastSnapped.top,
+              prevEndSnapped: state.lastSnapped.bottom,
+              startSnapped: snapped.top,
+              endSnapped: snapped.bottom,
+              spanPx: span.y,
+              perpSpanPx: span.x,
+              resolvedStartPage: resolved.y,
+              resolvedSizePage: resolved.props.h,
+              midPage: pageCenter.y,
+            }),
           }
           state.lastSnapped = snapped
 

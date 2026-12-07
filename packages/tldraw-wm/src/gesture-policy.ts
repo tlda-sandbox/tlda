@@ -195,6 +195,62 @@ export function relockTouchResizeAxis(
   }
 }
 
+/**
+ * Sync a free axis's hysteresis state after 4-edge guide snapping:
+ * - When BOTH edges on the axis newly snap (e.g. top + bottom match a neighbor),
+ *   re-lock the axis at the exact snapped geometry.
+ * - When only ONE edge newly snaps (e.g. top snaps while stretching bottom),
+ *   keep the axis 1:1 free so the opposite edge stretches without hitting a
+ *   breakout deadzone, while re-seating the free baseline for zero step.
+ */
+export function syncTouchResizeAxisOnGuideSnap(input: {
+  axis: TouchResizeAxisHysteresis
+  prevStartSnapped: number | null
+  prevEndSnapped: number | null
+  startSnapped: number | null
+  endSnapped: number | null
+  spanPx: number
+  perpSpanPx: number
+  resolvedStartPage: number
+  resolvedSizePage: number
+  midPage: number
+}): TouchResizeAxisHysteresis {
+  const {
+    axis,
+    prevStartSnapped,
+    prevEndSnapped,
+    startSnapped,
+    endSnapped,
+    spanPx,
+    perpSpanPx,
+    resolvedStartPage,
+    resolvedSizePage,
+    midPage,
+  } = input
+  if (axis.locked) return axis
+  const bothSnapped = startSnapped !== null && endSnapped !== null
+  const wasBothSnapped = prevStartSnapped !== null && prevEndSnapped !== null
+  const newlyDualSnapped = bothSnapped
+    && (!wasBothSnapped || startSnapped !== prevStartSnapped || endSnapped !== prevEndSnapped)
+  if (newlyDualSnapped) {
+    return relockTouchResizeAxis(spanPx, perpSpanPx, resolvedStartPage, resolvedSizePage, midPage)
+  }
+  const newlySingleSnapped =
+    (startSnapped !== null && startSnapped !== prevStartSnapped)
+    || (endSnapped !== null && endSnapped !== prevEndSnapped)
+  if (newlySingleSnapped) {
+    return {
+      ...axis,
+      anchorSpanPx: spanPx,
+      anchorSizePage: resolvedSizePage,
+      originStartPage: resolvedStartPage,
+      originMidPage: midPage,
+      lastSpanPx: spanPx,
+    }
+  }
+  return axis
+}
+
 export interface TouchResizeHysteresisStepInput {
   state: TouchResizeHysteresisState
   spanX: number

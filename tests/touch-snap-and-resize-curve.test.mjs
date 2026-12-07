@@ -13,6 +13,7 @@ import {
   relockTouchResizeAxis,
   resolveStickyEdgeAxis,
   stepTouchResizeHysteresis,
+  syncTouchResizeAxisOnGuideSnap,
 } from '../packages/tldraw-wm/src/gesture-policy.ts'
 import {
   completeFleetNudgeGuides,
@@ -403,6 +404,70 @@ test('guide-snap re-lock seats axis at snapped geometry with zero jump and absor
   assert.equal(r.lockedX, true)
   assert.equal(r.w, 408)
   assert.equal(r.x, 100)
+})
+
+test('single-edge snap keeps axis 1:1 free while stretching opposite edge, then locks when both top and bottom match', () => {
+  const curveFn = buildLookup(DEFAULT_TOUCH_RESIZE_CURVE.h1, DEFAULT_TOUCH_RESIZE_CURVE.h2)
+  // Stretching Y freely (lockedY=false)
+  let state = createTouchResizeHysteresisState({
+    spanX: 80, spanY: 120, w: 300, h: 200, x: 100, y: 106, midPageX: 250, midPageY: 206, initialFreeAxis: 'y',
+  })
+
+  // Step 1: top snaps to 100 (bottom not snapped yet; resolved y=100, h=206)
+  state = {
+    ...state,
+    y: syncTouchResizeAxisOnGuideSnap({
+      axis: state.y,
+      prevStartSnapped: null,
+      prevEndSnapped: null,
+      startSnapped: 100,
+      endSnapped: null,
+      spanPx: 120,
+      perpSpanPx: 80,
+      resolvedStartPage: 100,
+      resolvedSizePage: 206,
+      midPage: 206,
+    }),
+  }
+  assert.equal(state.y.locked, false, 'single-edge top snap must NOT lock Y into breakout deadzone')
+
+  // Step 2: keep pulling bottom finger down by +20px (well below 64px breakout!) —
+  // must stretch 1:1 immediately with zero deadzone and zero step!
+  let r = stepTouchResizeHysteresis({
+    state, spanX: 80, spanY: 140, midPageX: 250, midPageY: 216, zoom: 1, breakoutPx: 64, relockPx: 56, curveFn,
+  })
+  state = r.state
+  assert.equal(r.lockedY, false)
+  assert.equal(r.y, 100)
+  assert.equal(r.h, 226) // exact 206 + 20, zero deadzone!
+
+  // Step 3: pull further until bottom matches neighbor bottom at 500 (y=100, h=400, BOTH edges snapped)
+  r = stepTouchResizeHysteresis({
+    state, spanX: 80, spanY: 314, midPageX: 250, midPageY: 303, zoom: 1, breakoutPx: 64, relockPx: 56, curveFn,
+  })
+  state = {
+    ...r.state,
+    y: syncTouchResizeAxisOnGuideSnap({
+      axis: r.state.y,
+      prevStartSnapped: 100,
+      prevEndSnapped: null,
+      startSnapped: 100,
+      endSnapped: 500,
+      spanPx: 314,
+      perpSpanPx: 80,
+      resolvedStartPage: 100,
+      resolvedSizePage: 400,
+      midPage: 303,
+    }),
+  }
+  assert.equal(state.y.locked, true, 'dual top+bottom snap must lock Y rock-solid')
+
+  // Step 4: small +15px Y wobble after dual snap is absorbed completely
+  r = stepTouchResizeHysteresis({
+    state, spanX: 80, spanY: 329, midPageX: 250, midPageY: 303, zoom: 1, breakoutPx: 64, relockPx: 56, curveFn,
+  })
+  assert.equal(r.lockedY, true)
+  assert.equal(r.h, 400)
 })
 
 test('evaluateTouchResizeElasticPx clamps non-finite/out-of-range outputs cleanly', () => {
