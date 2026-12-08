@@ -55,6 +55,7 @@ export function sourcePosition({ segments }, offset, read) {
 const CLAIM = /^(theorem|lemma|proposition|corollary|claim|conjecture|thm|lem|prop|cor)s?\*?$/i
 const ASSUMPTION = /^(assumption|condition|hypothesis|setting|assum|as|cond)s?\*?$/i
 const DEFINITION = /^(definition|defn|def)s?\*?$/i
+const REMARK = /^(remark|rem)s?\*?$/i
 const EQUATION = /^(equation|align|gather|multline|eqnarray|flalign|alignat|subequations)\*?$/i
 const HEADING = ['part', 'chapter', 'section', 'subsection', 'subsubsection', 'paragraph']
 
@@ -65,11 +66,13 @@ export function paperKind(envName, environment, isHeading) {
   if (/^(theorem|lemma|proposition|corollary|claim|conjecture)$/i.test(name)) return 'claim'
   if (/^(assumption|condition|hypothesis|setting)$/i.test(name)) return 'assumption'
   if (/^definition$/i.test(name)) return 'definition'
+  if (/^remark$/i.test(name)) return 'remark'
   if (isHeading) return 'section'
   if (!environment) return null
   if (CLAIM.test(environment)) return 'claim'
   if (ASSUMPTION.test(environment)) return 'assumption'
   if (DEFINITION.test(environment)) return 'definition'
+  if (REMARK.test(environment)) return 'remark'
   if (EQUATION.test(environment)) return 'equation'
   return null
 }
@@ -409,6 +412,22 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     return 'none'
   }
 
+  // What an item's statement cites; a cited section stands for the
+  // assumptions and definitions in it, each noted as cited via the section.
+  const citesOf = (item, k) => {
+    const direct = [...new Set(item.cites.flatMap(cite => expand(item.target, cite)))]
+    const cites = direct.map(key), citeVia = {}
+    for (const t of direct.filter(t => t.kind === 'section')) {
+      for (const m of byTarget.get(t.target).items) {
+        if (!(m.offset > t.range.start && m.offset < t.range.end && SECTION_MEMBERS.has(m.kind))) continue
+        if (cites.includes(key(m))) continue
+        cites.push(key(m))
+        citeVia[key(m)] = key(t)
+      }
+    }
+    const own = cites.filter(c => c !== k)
+    return { cites: own, ...(Object.keys(citeVia).length ? { citeVia } : {}) }
+  }
   const rows = []
   const seen = new Map()
   const row = (item, via, depth, parent) => {
@@ -440,10 +459,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     const hiddenFields = lean.flatMap(b => b.fields.filter(f => f.leanOnly).map(f => ({ structure: b.name, field: f.name, path: b.path, line: f.line, comment: f.comment })))
     rows.push({ key: k, target: item.target, label: item.label, kind: item.kind, envName: item.envName, number: item.number, title: item.title,
       page: item.page, body: item.body, file: item.file, line: item.line, endLine: item.endLine, via, depth, parent,
-      cites: [...new Set(item.cites.flatMap(cite => expand(item.target, cite))
-        // A cited section stands for the assumptions and definitions in it.
-        .flatMap(t => t.kind === 'section' ? [t, ...byTarget.get(t.target).items.filter(m => m.offset > t.range.start && m.offset < t.range.end && SECTION_MEMBERS.has(m.kind))] : [t])
-        .map(key))].filter(c => c !== k),
+      ...citesOf(item, k),
       lean: { pairing: pairing(item, lean, fields), blocks: lean, fields, leanOnly, hiddenFields } })
     const next = []
     const add = (target, via) => { if (target && key(target) !== k && !next.some(n => key(n.item) === key(target))) next.push({ item: target, via }) }
@@ -472,9 +488,10 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
   // mapped items Lean reaches through declarations nobody mapped.
   const mappedKeys = new Set([...leanByItem.keys(), ...fieldsByItem.keys()])
   const itemByKey = new Map(scanned.flatMap(s => s.items).map(item => [key(item), item]))
+  const rowByKey = new Map(rows.filter(r => !r.repeat).map(r => [r.key, r]))
   for (const r of rows) {
     if (r.repeat || !r.lean) continue
-    r.lean.edges = edgeCorrespondence(r, { usesByCompanion, itemByDeclaration, tagsByStructure, mappedKeys, kindOf: k => itemByKey.get(k)?.kind, restatements })
+    r.lean.edges = edgeCorrespondence(r, { usesByCompanion, itemByDeclaration, tagsByStructure, mappedKeys, kindOf: k => itemByKey.get(k)?.kind, restatements, citesOf: k => rowByKey.get(k)?.cites || [] })
   }
   return { rows, reached, skipped }
 }
@@ -487,7 +504,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
  * cite. Items a statement cites that nothing maps are `unmapped`. Cited claims
  * are left out: a Lean statement takes hypotheses, not other theorems.
  */
-export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, tagsByStructure, mappedKeys, kindOf, restatements = [] }) {
+export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, tagsByStructure, mappedKeys, kindOf, restatements = [], citesOf = () => [] }) {
   const theorems = row.lean.blocks.filter(b => b.kind === 'theorem' && b.qualified)
   if (!theorems.length) return null
   const graphs = theorems.map(b => usesByCompanion.get(b.path))
@@ -544,15 +561,34 @@ export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, ta
   reached.delete(row.key)
   concluded.delete(row.key)
   const cited = row.cites.filter(k => kindOf(k) !== 'claim')
+  // "Under the conditions of Theorem 3.1": a cited claim brings what its own
+  // statement cites, each noted as cited via that claim. It may be cited for
+  // its conclusion instead, so what it brings and Lean does not assume is no
+  // difference.
+  const via = { ...(row.citeVia || {}) }
+  for (const claim of row.cites.filter(k => kindOf(k) === 'claim')) {
+    for (const k of citesOf(claim)) {
+      if (k === row.key || kindOf(k) === 'claim' || cited.includes(k) || k in via) continue
+      via[k] = claim
+    }
+  }
+  const inherited = Object.keys(via).filter(k => !cited.includes(k))
+  const both = [...cited, ...inherited]
+  const pick = (list, keep) => Object.fromEntries(list.filter(k => k in via).map(k => [k, via[k]]).filter(([k]) => keep.includes(k)))
+  const agree = both.filter(k => mappedKeys.has(k) && reached.has(k))
+  const concludedCited = both.filter(k => mappedKeys.has(k) && !reached.has(k) && concluded.has(k))
+  const viaUnused = both.filter(k => k in via && mappedKeys.has(k) && !reached.has(k) && !concluded.has(k))
   return {
     measured: true,
-    agree: cited.filter(k => mappedKeys.has(k) && reached.has(k)),
+    agree,
     // What the statement cites and Lean's statement concludes rather than
     // assumes: a construction or a verification providing it.
-    concluded: cited.filter(k => mappedKeys.has(k) && !reached.has(k) && concluded.has(k)),
-    paperOnly: cited.filter(k => mappedKeys.has(k) && !reached.has(k) && !concluded.has(k)),
-    leanOnly: [...reached].filter(k => !cited.includes(k)),
+    concluded: concludedCited,
+    paperOnly: cited.filter(k => mappedKeys.has(k) && !reached.has(k) && !concluded.has(k) && !(k in via)),
+    viaUnused,
+    leanOnly: [...reached].filter(k => !both.includes(k)),
     unmapped: cited.filter(k => !mappedKeys.has(k)),
+    via: pick(both, [...agree, ...concludedCited, ...viaUnused, ...cited]),
     truncated: graphs.some(g => g.truncated),
   }
 }

@@ -208,6 +208,11 @@ test('a theorem\'s edges are told as its mapping story under its statement, and 
   const match = paperLeanMarkdown(withEdges({ measured: true, agree: ['S'], paperOnly: [], leanOnly: [], unmapped: [], truncated: false }))
   assert.match(match, /<td class="agree">↔ cited, and Lean's statement assumes it<\/td>/)
   assert.match(match, /1 agree, 0 differ, 0 not measured/)
+  // An item cited through another says which; one Lean does not assume is quiet.
+  const through = paperLeanMarkdown(withEdges({ measured: true, agree: ['S'], paperOnly: [], leanOnly: [], unmapped: [], viaUnused: ['Q'], via: { S: 'P', Q: 'P' }, truncated: false }))
+  assert.match(through, /Assumption S<\/span><span class="quiet"> via Lemma P<\/span>/)
+  assert.match(through, /Lemma Q · p\. 9<\/span><span class="quiet"> via Lemma P<\/span><\/td><td class="lean-map-lean">[^]*?<td class="quiet">cited only via that item; Lean's statement assumes none of these<\/td>/)
+  assert.match(through, /1 agree, 0 differ/)
   // An object Lean's statement uses without a citation is told quietly and is not a difference.
   const asObject = { ...withEdges({ measured: true, agree: [], paperOnly: [], leanOnly: ['S'], unmapped: [], truncated: false }) }
   asObject.rows = asObject.rows.map(r => r.key === 'S' ? { ...r, kind: 'equation', envName: 'Eq.' } : r)
