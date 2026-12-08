@@ -359,6 +359,15 @@ test('edges: what Lean says a statement uses is compared with what the paper cit
   const provided = at(withUses({ edges: { main: ['Conditions'], Conditions: [] }, conclusions: { main: ['Second'] } }), 'thm:main').lean.edges
   assert.deepEqual(provided.paperOnly, [])
   assert.deepEqual(provided.concluded, ['main\u0000as:b'])
+  // The theorem's block explains a difference: it is told with its reason.
+  const why = lean.replace('theorem main', '-- differs: as:b — Lean is more general and does not need it\ntheorem main')
+  const whyRows = paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }, { target: 'supplement', root: 'paper/supplement.tex', read, theoremMap: {} }],
+    companions: [{ ...companion, content: why }],
+    records: new Map([[companion.file, JSON.stringify({ ...JSON.parse(record), sha256: createHash('sha256').update(why).digest('hex'), uses: { assumed: true, edges: { main: ['Conditions'], Conditions: [] } } })]]),
+  }).rows
+  assert.deepEqual(at(whyRows, 'thm:main').lean.edges.paperOnly, [])
+  assert.deepEqual(at(whyRows, 'thm:main').lean.edges.explained, { 'main\u0000as:b': 'Lean is more general and does not need it' })
   // A record that does not split what a statement assumes from what it
   // concludes measures nothing.
   assert.deepEqual(at(withUses({ assumed: undefined, edges: { main: ['Conditions', 'Second'], Conditions: [], Second: [] } }), 'thm:main').lean.edges, { measured: false })
@@ -433,4 +442,12 @@ theorem b (x : X) (c : Conv) : True := trivial
   assert.deepEqual(edges.paperOnly, [])
   assert.deepEqual(edges.leanOnly, [])
   assert.equal(edges.via['main\u0000as:x'], 'main\u0000thm:a')
+  // A cited assumption brings what it says holds, as a cited theorem does.
+  const viaAssumption = paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'main.tex', read: f => f === 'main.tex' ? tex.replace('\\label{as:y} Y.', '\\label{as:y} Assumption~\\ref{as:x} holds, and Y.').replace('Under the conditions of Theorem~\\ref{thm:a}', 'Under Assumption~\\ref{as:y}') : null, theoremMap: {}, body: true }],
+    companions: [{ file, content }],
+    records: new Map([[file, record]]),
+  }).rows.find(r => !r.repeat && r.label === 'thm:b').lean.edges
+  assert.equal(viaAssumption.via['main\u0000as:x'], 'main\u0000as:y')
+  assert.ok(viaAssumption.agree.includes('main\u0000as:x'))
 })

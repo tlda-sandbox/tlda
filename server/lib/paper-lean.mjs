@@ -349,6 +349,7 @@ details > summary:hover { color: #111827; }
 .lean-map tr { transition: background 0.12s ease; }
 .lean-accept { display: inline-block; min-width: 4.5em; font-size: 0.84em; font-weight: 600; white-space: nowrap; }
 td.lean-accept { width: 4.5em; }
+.lean-map .explained { color: #57606a; font-style: italic; }
 .lean-map .agree { color: #1a7f37; } .lean-map .differ { color: #9a5b00; font-weight: 600; } .lean-map .quiet { color: #6a737d; }
 </style>`
 
@@ -417,6 +418,7 @@ const STORY = {
   unmeasured: ['quiet', "○ cited; what Lean's statement assumes is not measured"],
   borrowed: ['differ', '⚠ assumed in Lean, not proved'],
   viaUnused: ['quiet', "cited only via that item; Lean's statement assumes none of these"],
+  explained: ['explained', 'explained in the Lean'],
 }
 
 /**
@@ -448,6 +450,7 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
     // often printed without a \ref; a hypothesis is what must not hide.
     for (const k of edges.leanOnly) add(k, isObject(rowOf(k)) ? 'leanOnlyObject' : 'leanOnly')
     for (const k of edges.unmapped) add(k, 'unmapped')
+    for (const [k, reason] of Object.entries(edges.explained || {})) add(k, 'explained', undefined, { reason })
     // What a cited item brings and Lean does not assume, one line per item
     // it came through: that item may be cited for its conclusion.
     const byVia = new Map()
@@ -472,7 +475,8 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
     ? "Mapping · what the statement cites ⇄ what Lean's statement assumes or concludes"
     : "Mapping · what the statement cites, and its Lean counterparts · Lean's side not measured: no fresh check record of what its statement uses"
   const cells = lines.map(line => {
-    const [tone, text] = STORY[line.story]
+    const [tone, base] = STORY[line.story]
+    const text = line.reason ? `≈ differs, explained: ${line.reason}` : base
     // An item cited through another (a cited theorem's conditions, a cited
     // section's assumptions) says which.
     const through = line.key && (edges.via?.[line.key] || row.citeVia?.[line.key])
@@ -638,8 +642,9 @@ export function paperLeanSections(record) {
   const withEdges = [...shown, ...[...folded.values()].flat()].filter(r => r.lean?.edges)
   const differ = withEdges.filter(r => edgesDiffer(r.lean.edges, k => rowByKey.get(k)))
   const unmeasured = withEdges.filter(r => !r.lean.edges.measured).length
+  const explainedCount = withEdges.filter(r => !edgesDiffer(r.lean.edges, k => rowByKey.get(k)) && Object.keys(r.lean.edges.explained || {}).length).length
   const edgeSummary = withEdges.length
-    ? `Edges, for ${withEdges.length} mapped theorem${withEdges.length === 1 ? '' : 's'}, against what each statement cites: ${withEdges.length - differ.length - unmeasured} agree, ${differ.length} differ${differ.length ? ` (${differ.map(itemName).join(', ')})` : ''}, ${unmeasured} not measured.`
+    ? `Edges, for ${withEdges.length} mapped theorem${withEdges.length === 1 ? '' : 's'}, against what each statement cites: ${withEdges.length - differ.length - unmeasured - explainedCount} agree, ${explainedCount ? `${explainedCount} differ with a reason in the Lean, ` : ''}${differ.length} differ unexplained${differ.length ? ` (${differ.map(itemName).join(', ')})` : ''}, ${unmeasured} not measured.`
     : ''
   const shownKeys = new Set(shown.map(r => r.key))
   const directChildren = new Map()

@@ -347,7 +347,16 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
         ? (parsed?.error ? { status: 'check-failed', error: `${leanCheckRecordPath(companion.file)}: ${parsed.error}` }
           : leanCheckStatus({ record: parsed?.record, label: block.label, part: block.part, currentSha256: sha256, declaration: main.name, uses: block.uses }))
         : null
+      // `-- differs: <label> — <reason>`: the author's account of a difference
+      // between this theorem's statement and the paper's.
+      const differs = {}
+      for (const line of lines.slice(block.startLine - 1, block.endLine)) {
+        const said = /^\s*--\s*differs:\s*(\S+)\s*(?:—|--|-)\s*(.+?)\s*$/.exec(line)
+        const about = said && resolveWritten(said[1])
+        if (about) differs[key(about)] = said[2]
+      }
       const entry = { path: companion.file, startLine: block.startLine, endLine: block.endLine, part: block.part || null,
+        ...(Object.keys(differs).length ? { differs } : {}),
         kind: main?.kind || 'none', name: main?.name || null, qualified: main?.qualified || null, declarations: inBlock.map(d => d.name),
         source: lines.slice(block.startLine - 1, block.endLine).join('\n'),
         // The main declaration alone, with the docstring just above it.
@@ -562,11 +571,12 @@ export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, ta
   concluded.delete(row.key)
   const cited = row.cites.filter(k => kindOf(k) !== 'claim')
   // "Under the conditions of Theorem 3.1": a cited claim brings what its own
-  // statement cites, each noted as cited via that claim. It may be cited for
-  // its conclusion instead, so what it brings and Lean does not assume is no
+  // statement cites, and a cited assumption what it says holds ("Assumptions
+  // 2.1--2.2 hold"), each noted as cited via it. A claim may be cited for its
+  // conclusion instead, so what it brings and Lean does not assume is no
   // difference.
   const via = { ...(row.citeVia || {}) }
-  for (const claim of row.cites.filter(k => kindOf(k) === 'claim')) {
+  for (const claim of row.cites.filter(k => kindOf(k) === 'claim' || kindOf(k) === 'assumption')) {
     for (const k of citesOf(claim)) {
       if (k === row.key || kindOf(k) === 'claim' || cited.includes(k) || k in via) continue
       via[k] = claim
@@ -576,6 +586,9 @@ export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, ta
   const both = [...cited, ...inherited]
   const pick = (list, keep) => Object.fromEntries(list.filter(k => k in via).map(k => [k, via[k]]).filter(([k]) => keep.includes(k)))
   const agree = both.filter(k => mappedKeys.has(k) && reached.has(k))
+  // A difference the Lean explains (`-- differs: <label> — <reason>` in the
+  // theorem's block) is told with its reason, apart from the unexplained.
+  const reasons = Object.assign({}, ...theorems.map(b => b.differs || {}))
   const concludedCited = both.filter(k => mappedKeys.has(k) && !reached.has(k) && concluded.has(k))
   const viaUnused = both.filter(k => k in via && mappedKeys.has(k) && !reached.has(k) && !concluded.has(k))
   return {
@@ -584,9 +597,11 @@ export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, ta
     // What the statement cites and Lean's statement concludes rather than
     // assumes: a construction or a verification providing it.
     concluded: concludedCited,
-    paperOnly: cited.filter(k => mappedKeys.has(k) && !reached.has(k) && !concluded.has(k) && !(k in via)),
+    paperOnly: cited.filter(k => mappedKeys.has(k) && !reached.has(k) && !concluded.has(k) && !(k in via) && !(k in reasons)),
     viaUnused,
-    leanOnly: [...reached].filter(k => !both.includes(k)),
+    leanOnly: [...reached].filter(k => !both.includes(k) && !(k in reasons)),
+    explained: Object.fromEntries(Object.entries(reasons).filter(([k]) =>
+      (cited.includes(k) && mappedKeys.has(k) && !reached.has(k) && !concluded.has(k) && !(k in via)) || (reached.has(k) && !both.includes(k)))),
     unmapped: cited.filter(k => !mappedKeys.has(k)),
     via: pick(both, [...agree, ...concludedCited, ...viaUnused, ...cited]),
     truncated: graphs.some(g => g.truncated),
