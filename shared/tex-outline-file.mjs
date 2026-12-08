@@ -2,8 +2,19 @@ import { parse, stringify } from 'yaml'
 
 const format = 'tlda-tex-outline-v1'
 
+const relative = file => typeof file === 'string' && !file.includes('\\') && !file.split('/').some(p => !p || p === '..' || p === '.')
+
+// Which parser reads `file`. TeX outlines are editable; Markdown and Quarto
+// outlines are a way to read the file.
+export function outlineSourceFormat(file) {
+  const format = !relative(file) ? null : /\.tex$/i.test(file) ? 'tex' : /\.(?:md|qmd)$/i.test(file) ? 'markdown' : null
+  if (!format) throw new Error('Expected a project-relative .tex, .md or .qmd file')
+  return format
+}
+
 export function validateTexPath(file) {
-  if (typeof file !== 'string' || !/\.tex$/i.test(file) || file.includes('\\') || file.split('/').some(p => !p || p === '..' || p === '.')) throw new Error('Expected a project-relative TeX file')
+  if (relative(file) && /\.(?:md|qmd)$/i.test(file)) throw new Error('The outline of ' + file + ' is read-only: Markdown and Quarto outlines cannot be previewed or committed, so edit ' + file + ' itself')
+  if (!relative(file) || !/\.tex$/i.test(file)) throw new Error('Expected a project-relative TeX file')
 }
 
 export function formatTexOutlineFile(metadata, markdown) {

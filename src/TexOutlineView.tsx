@@ -54,7 +54,7 @@ function Changes({ report, snapshot }: { report: Report; snapshot: TexOutlineSna
   </section>
 }
 
-interface OutlineTarget { endpoint: string; file: string; editedBy: string }
+interface OutlineTarget { endpoint: string; file: string; editedBy: string; section?: string; depth?: number }
 
 // Source panels can remount when a build replaces the rendered document.
 // An opened draft lives until its own Close action, including across a build.
@@ -64,11 +64,11 @@ export function openTexOutline(target: OutlineTarget) {
   root.render(<TexOutlineView {...target} onClose={() => { root.unmount(); host.remove() }} />)
 }
 
-export function TexOutlineView({ endpoint, file, editedBy, onClose }: OutlineTarget & { onClose: () => void }) {
+export function TexOutlineView({ endpoint, file, editedBy, section, depth: openDepth, onClose }: OutlineTarget & { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const revision = useRef('')
-  const [scope, setScope] = useState('')
-  const [depth, setDepth] = useState(3)
+  const [scope, setScope] = useState(section ?? '')
+  const [depth, setDepth] = useState(openDepth ?? (section ? 4 : 3))
   const [reload, setReload] = useState(0)
   const [snapshot, setSnapshot] = useState<TexOutlineSnapshot | null>(null)
   const [lock, setLock] = useState<Lock>('moves')
@@ -105,7 +105,9 @@ export function TexOutlineView({ endpoint, file, editedBy, onClose }: OutlineTar
     return () => abort.abort()
   }, [endpoint, file, scope, depth, reload])
 
-  const dirty = snapshot && !submitted && draft !== snapshot.body
+  // A Markdown or Quarto outline is a way to read the file; only TeX is edited here.
+  const readOnly = snapshot?.readOnly === true
+  const dirty = snapshot && !readOnly && !submitted && draft !== snapshot.body
   const mayDiscard = () => !busy && (!dirty || window.confirm('Discard the edited outline draft?'))
   const close = () => { if (mayDiscard()) onClose() }
   const report = preview?.draft === draft ? preview.report : null
@@ -131,30 +133,32 @@ export function TexOutlineView({ endpoint, file, editedBy, onClose }: OutlineTar
     finally { setBusy('') }
   }
 
-  return <dialog ref={dialog} closedby="none" className="tex-outline-dialog" aria-label="TeX outline"
+  return <dialog ref={dialog} closedby="none" className="tex-outline-dialog" aria-label="Outline"
     onCancel={e => e.preventDefault()} onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}
     onKeyDown={e => {
       e.stopPropagation()
       if (e.key === 'Escape' && !(e.target as Element).closest('.cm-editor')) { e.preventDefault(); close() }
     }}>
-    <header><strong>TeX outline</strong><span>{file}</span><button type="button" onClick={close} disabled={!!busy}>Close</button></header>
+    <header><strong>Outline</strong><span>{file}</span><button type="button" onClick={close} disabled={!!busy}>Close</button></header>
     <div className="tex-outline-controls">
       <label>Scope <select value={scope} disabled={!snapshot || !!busy} onChange={e => {
         if (mayDiscard()) { setScope(e.target.value); setDepth(e.target.value ? 4 : 3) }
       }}>
         <option value="">Whole file</option>
+        {scope && !snapshot?.sections.some(s => s.value === scope) && <option value={scope}>{scope}</option>}
         {snapshot?.sections.map(s => <option key={s.value} value={s.value}>{s.rank === 2 ? '　' : ''}{s.title}</option>)}
       </select></label>
       <label>Depth <select value={depth} disabled={!!busy} onChange={e => { if (mayDiscard()) setDepth(Number(e.target.value)) }}>
         {depths.map((d, i) => <option key={d} value={i + 1}>{i + 1} · {d}</option>)}
       </select></label>
-      <label><input type="checkbox" checked={lock === 'moves'} disabled={!snapshot || !!busy || submitted}
+      {!readOnly && <label><input type="checkbox" checked={lock === 'moves'} disabled={!snapshot || !!busy || submitted}
         onChange={e => {
           const next = e.target.checked ? 'moves' : 'none'
           setLock(next); setDraft(setLineLocks(draft, next)); setPreview(null)
-        }} /> Lock text for moves</label>
+        }} /> Lock text for moves</label>}
+      {readOnly && <span>Read-only: every line is the file's own text.</span>}
     </div>
-    {snapshot ? <TexOutlineEdit snapshot={snapshot} draft={draft} onChange={setDraft} readOnly={busy === 'commit' || submitted} />
+    {snapshot ? <TexOutlineEdit snapshot={snapshot} draft={draft} onChange={setDraft} readOnly={readOnly || busy === 'commit' || submitted} />
       : <p role="status">{loadError || 'Loading outline…'}</p>}
     {report && snapshot && <Changes report={report} snapshot={snapshot} />}
     {stale && <p role="alert">{stale}</p>}
@@ -163,10 +167,10 @@ export function TexOutlineView({ endpoint, file, editedBy, onClose }: OutlineTar
       {(loadError || stale || submitted) && <button onClick={() => {
         if (mayDiscard()) { revision.current = ''; setScope(''); setDepth(3); setReload(reload + 1) }
       }}>Open current source</button>}
-      <button disabled={!snapshot || !!busy || submitted} onClick={() => void run('preview')}>{busy === 'preview' ? 'Previewing…' : 'Preview'}</button>
-      <button disabled={!report?.ok || !dirty || !!busy || !!stale || submitted ||
+      {!readOnly && <button disabled={!snapshot || !!busy || submitted} onClick={() => void run('preview')}>{busy === 'preview' ? 'Previewing…' : 'Preview'}</button>}
+      {!readOnly && <button disabled={!report?.ok || !dirty || !!busy || !!stale || submitted ||
         !(report.structural.moved.length || report.structural.inserted.length || report.structural.deleted.length || report.textEdits.length)}
-        onClick={() => void run('commit')}>{busy === 'commit' ? 'Submitting…' : 'Commit'}</button>
+        onClick={() => void run('commit')}>{busy === 'commit' ? 'Submitting…' : 'Commit'}</button>}
     </footer>
   </dialog>
 }

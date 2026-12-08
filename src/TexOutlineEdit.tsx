@@ -58,6 +58,8 @@ export interface TexOutlineSnapshot {
   spans: Record<string, [number, number]>
   sections: Array<{ value: string; rank: number; title: string }>
   meta: { project: string; file: string; expectedRevision: string; section: string | null; depth: number; lock: 'moves' | 'none' }
+  /** Markdown and Quarto: the outline is a view of the file, never a draft. */
+  readOnly?: boolean
 }
 
 export function TexOutlineEdit({ snapshot, draft, onChange, readOnly }: {
@@ -77,7 +79,7 @@ export function TexOutlineEdit({ snapshot, draft, onChange, readOnly }: {
         rowIndex,
         foldService.of((state, from) => state.field(rowIndex).folds.get(from) ?? null),
         foldGutter(), keymap.of(foldKeymap),
-        EditorView.contentAttributes.of({ 'aria-label': 'Editable TeX outline' }),
+        EditorView.contentAttributes.of({ 'aria-label': snapshot.readOnly ? 'Outline' : 'Editable TeX outline' }),
         hoverTooltip((v, pos) => {
           let line = v.state.doc.lineAt(pos)
           while (line.number > 1 && /^ +\| /.test(line.text)) line = v.state.doc.line(line.number - 1)

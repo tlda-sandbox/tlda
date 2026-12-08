@@ -24,6 +24,7 @@ import { projectPickerRows, duplicateProjectTitles } from '../shared/project-pic
 import { subscribeChatArrivals } from './fleet/chat-subscription.mjs'
 import { convertChatEvent } from './fleet/convert-chat-event.mjs'
 import { sendViewingContext, subscribe as subscribeFleet } from './fleet/fleet-data.mjs'
+import { openOutlineFromLocation } from './outlineLink'
 import { currentProjectName, urlWithRenamedProject } from './projectRename'
 import { GradebookWorkspace } from './classroom/GradebookWorkspace'
 import { ClassroomRegistration } from './classroom/ClassroomRegistration'
@@ -368,6 +369,7 @@ function DocumentApp() {
           const roomId = `doc-${current}`
           setState({ phase: 'loading', message: 'Loading document...', roomId })
           loadDocument(current, roomId, undefined, true)
+          void openOutlineFromLocation()
         })
       }
       startupLoaderRef.current = startProject

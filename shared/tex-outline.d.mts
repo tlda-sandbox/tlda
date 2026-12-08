@@ -2,6 +2,8 @@ export interface TexOutlineOptions {
   section?: string | number | null
   depth?: 1 | 2 | 3 | 4 | 5
   lock?: 'moves' | 'none'
+  /** Markdown and Quarto: show a line break inside a sentence as a space. */
+  softBreaks?: boolean
 }
 
 interface Span { start: number; end: number }
