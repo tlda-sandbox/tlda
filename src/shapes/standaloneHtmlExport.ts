@@ -1,5 +1,6 @@
 import { appendToken } from '../authToken'
 import { DATABASE_HTTP } from '../activeConfig'
+import { DEFAULT_PRINT_MIN_SCALE, fitKatexDisplayEquations } from '../../shared/katex-shrink-to-fit.mjs'
 
 let cachedInlineKatexCss: string | null = null
 
@@ -35,6 +36,13 @@ th { background: #f6f8fa; }
   text-decoration: none !important;
 }
 .katex-display { overflow-x: auto; overflow-y: hidden; }
+.katex .frac-line, .katex .overline .overline-line, .katex .underline .underline-line, .katex .rule { border-bottom-width: max(0.04em, 1px) !important; }
+html[data-tlda-print-measure] body {
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  font-size: 11pt;
+}
 @media print {
   @page { margin: 0.75in; }
   html, body {
@@ -47,6 +55,7 @@ th { background: #f6f8fa; }
     padding: 0 !important;
     font-size: 11pt;
   }
+  .katex-display { overflow: visible; }
   h1, h2, h3, h4 { break-after: avoid; page-break-after: avoid; }
   pre, blockquote, table, figure, svg, .katex-display {
     break-inside: avoid;
@@ -147,6 +156,16 @@ export async function buildStandaloneHtml(
     el.remove()
   }
 
+  // Strip screen-measured KaTeX shrink state so exported HTML/PDF fits cleanly
+  // at its own viewport or print page width. Avoid `instanceof HTMLElement`
+  // because `doc` typically comes from a rendered iframe realm.
+  for (const display of clone.querySelectorAll('.katex-display')) {
+    display.removeAttribute('data-tlda-fit-width')
+    const katex = display.querySelector(':scope > .katex') || display.querySelector('.katex')
+    const style = (katex as { style?: CSSStyleDeclaration } | null)?.style
+    if (style?.fontSize) style.fontSize = ''
+  }
+
   // Detect KaTeX usage before stripping external KaTeX <link> stylesheets.
   const katexLinks = Array.from(clone.querySelectorAll('link[rel="stylesheet"]')).filter(link => {
     const href = link.getAttribute('href') || ''
@@ -214,10 +233,13 @@ export function printStandaloneHtml(html: string): Promise<void> {
     const frame = window.document.createElement('iframe')
     frame.setAttribute('aria-hidden', 'true')
     frame.style.position = 'fixed'
-    frame.style.right = '0'
-    frame.style.bottom = '0'
-    frame.style.width = '0'
-    frame.style.height = '0'
+    frame.style.left = '-10000px'
+    frame.style.top = '0'
+    // Match the @page { margin: 0.75in } US Letter printable width (8.5in - 1.5in = 7in)
+    // so wide display math can measure and shrink to fit the page before print.
+    frame.style.width = '7in'
+    frame.style.height = '1px'
+    frame.style.visibility = 'hidden'
     frame.style.border = '0'
     let cleaned = false
     const cleanup = () => {
@@ -236,6 +258,14 @@ export function printStandaloneHtml(html: string): Promise<void> {
       }
       const runPrint = () => {
         try {
+          if (win.document) {
+            win.document.documentElement?.setAttribute('data-tlda-print-measure', '')
+            try {
+              fitKatexDisplayEquations(win.document, { minScale: DEFAULT_PRINT_MIN_SCALE, force: true })
+            } finally {
+              win.document.documentElement?.removeAttribute('data-tlda-print-measure')
+            }
+          }
           win.addEventListener('afterprint', cleanup, { once: true })
           win.focus()
           win.print()

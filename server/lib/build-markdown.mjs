@@ -23,6 +23,7 @@ import { listDocumentColumns, pageInfoFromDocumentColumns } from './document-col
 import { getBuildReporter } from './build-runner.mjs'
 import { createDocumentManifest } from './document-manifest.mjs'
 import { scanMarkdownDependencyClosure } from '../../shared/markdown-deps.mjs'
+import { KATEX_SHRINK_TO_FIT_SCRIPT } from '../../shared/katex-shrink-to-fit.mjs'
 import { stripVolatileMarkdownMarkersForRender } from '../../shared/markdown-volatile.mjs'
 import { baseMacros } from '../../shared/katex-base-macros.mjs'
 
@@ -945,6 +946,7 @@ ${taskDocAssets.style}
 </head>
 <body${isTaskDoc ? ' class="task-doc-body"' : ''} data-tlda-markdown>
 ${content}
+${content.includes('katex-display') ? KATEX_SHRINK_TO_FIT_SCRIPT : ''}
 ${taskDocAssets.script}
 </body>
 </html>`

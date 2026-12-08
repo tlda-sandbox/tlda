@@ -16,6 +16,7 @@ test('buildStandaloneHtml embeds KaTeX fonts, inlines local images, strips scrip
 <body>
   <h1>Theorem 1</h1>
   <p>We have <span class="katex"><span class="katex-html">x^2</span></span> and <a href="texsync://file/notes.md:4" class="doc-link">ref</a>.</p>
+  <span class="katex-display" data-tlda-fit-width="500"><span class="katex" style="font-size: 72.50%"><span class="katex-html">a + b = c</span></span></span>
   <img src="figs/plot.png" alt="plot">
   <div class="tlda-mermaid-placeholder">
     <template data-tlda-mermaid-source>graph TD; A-->B;</template>
@@ -63,10 +64,13 @@ test('buildStandaloneHtml embeds KaTeX fonts, inlines local images, strips scrip
   assert.match(html, /<svg id="mermaid-0">/, 'rendered Mermaid SVG preserved')
   assert.match(html, /@media print/, 'print stylesheet included')
   assert.doesNotMatch(html, /data-theme="dark"/, 'dark theme stripped for clean paper export')
+  assert.doesNotMatch(html, /data-tlda-fit-width/, 'screen fit width marker stripped from export')
+  assert.doesNotMatch(html, /font-size:\s*72\.50%/, 'screen inline shrink font-size stripped from export')
 
   // Live iframe DOM was not mutated.
   assert.ok(dom.window.document.querySelector('script'), 'original document scripts untouched')
   assert.equal(dom.window.document.documentElement.getAttribute('data-theme'), 'dark')
+  assert.equal(dom.window.document.querySelector('.katex-display')?.getAttribute('data-tlda-fit-width'), '500')
 
   // Filename derivation.
   assert.equal(standaloneFilename(['notes/lecture-1.md'], 'html'), 'lecture-1.html')

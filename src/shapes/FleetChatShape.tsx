@@ -47,6 +47,7 @@ import { projectViewResults } from '../fleet/view-result.mjs'
 import { activityGroupCacheKey } from './chat-render-cache-key'
 // @ts-ignore — vanilla JS module
 import { highlightSyntax, langFromFilePath, renderMarkdown as renderMarkdownUtil } from '../fleet/utils.mjs'
+import { fitKatexDisplayEquations } from '../../shared/katex-shrink-to-fit.mjs'
 // @ts-ignore — vanilla JS module
 import { initVoice, setVoiceTarget, resetTranscript, restartRecording, toggleRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus } from '../voice.mjs'
 // @ts-ignore — vanilla JS module
@@ -4454,6 +4455,13 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       next.set(key, item)
     }
     lastRowItemsRef.current = next
+    const keysToFit = measureAllRowsRef.current
+      ? rowElsRef.current.keys()
+      : dirtyRowKeysRef.current.values()
+    for (const key of keysToFit) {
+      const rowEl = rowElsRef.current.get(key)
+      if (rowEl) fitKatexDisplayEquations(rowEl)
+    }
     reconcileRowHeights(undefined, true)
   }, [items, itemByKey, visibleItemKeySignature, viewportHeight, reconcileRowHeights])
 
