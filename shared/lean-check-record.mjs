@@ -81,7 +81,13 @@ export function parseLeanCheckRecord(text) {
  * revision and toolchain where a record exists.
  */
 export function leanCheckStatus({ record = null, label, part = '', currentSha256, currentRevision = null, declaration = null, uses = [] }) {
-  const endpoint = record?.endpoints.find(item => item.label === label) || null
+  // Several blocks may read one label, each with its own theorem: the
+  // endpoint is the one whose name is this block's declaration.
+  const sameLabel = record?.endpoints.filter(item => item.label === label) || []
+  const written = String(declaration || '').replace(/^_root_\./, '')
+  const endpoint = (sameLabel.length > 1 && written
+    ? sameLabel.find(item => item.name === written || item.name.endsWith(`.${written}`))
+    : sameLabel[0]) || null
   const base = {
     label,
     name: endpoint?.name || declaration || null,

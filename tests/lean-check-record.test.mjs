@@ -81,3 +81,13 @@ test('a block’s endpoint is the one theorem or lemma it declares, as the check
   assert.equal(at('-- ---- \\ref{lem:y} ----\nlemma bound : True := trivial\n'), 'bound')
   assert.equal(at('-- ---- \\ref{thm:z} ----\ntheorem a : True := trivial\ntheorem b : True := trivial\n'), null, 'two theorems name no single endpoint')
 })
+
+test('several blocks reading one label each get the endpoint of their own theorem', () => {
+  const endpoint = (name, statement) => ({ label: 'lem:x', name, statement, axioms: ['propext'], sorry: false })
+  const record = { version: 1, toolchain: 'leanprover/lean4:v4.36.0', file: 'checks/X.lean', sha256: 'a', ok: true, checkedAt: '2026-12-01T00:00:00Z',
+    endpoints: [endpoint('N.first', 'A'), endpoint('N.second', 'B')] }
+  assert.equal(leanCheckStatus({ record, label: 'lem:x', currentSha256: 'a', declaration: 'second' }).statement, 'B')
+  assert.equal(leanCheckStatus({ record, label: 'lem:x', currentSha256: 'a', declaration: 'first' }).statement, 'A')
+  // One endpoint for the label: it, whatever the block's declaration is written as.
+  assert.equal(leanCheckStatus({ record: { ...record, endpoints: [endpoint('N.first', 'A')] }, label: 'lem:x', currentSha256: 'a', declaration: 'other' }).statement, 'A')
+})
