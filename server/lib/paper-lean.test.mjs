@@ -200,20 +200,32 @@ test('a theorem\'s edges are told as its mapping story under its statement, and 
   assert.match(unmeasured, /Lean's side not measured/)
   assert.match(unmeasured, /Edges, for 1 mapped theorem, against what each statement cites: 0 agree, 0 differ, 1 not measured\./)
   const differ = paperLeanMarkdown(withEdges({ measured: true, agree: [], paperOnly: ['S'], leanOnly: ['Q'], unmapped: [], truncated: false }))
-  assert.match(differ, /<tr data-lk="lk1"><td><span[^>]*data-lean-jump-label="S"[^>]*>Assumption S<\/span><\/td><td class="lean-map-lean">(?:(?!<\/td>).)*<\/td><td class="differ">≠ cited; Lean's statement does not use it<\/td><\/tr>/)
-  assert.match(differ, /Lemma Q[^]*≠ Lean's statement uses it; not cited/)
+  assert.match(differ, /<tr data-lk="lk1"><td><span[^>]*data-lean-jump-label="S"[^>]*>Assumption S<\/span><\/td><td class="lean-map-lean">(?:(?!<\/td>).)*<\/td><td class="differ">≠ cited; Lean's statement neither assumes nor concludes it<\/td><\/tr>/)
+  assert.match(differ, /Lemma Q[^]*≠ Lean's statement assumes it; not cited/)
   assert.match(differ, /main:has\(\[data-lk="lk1"\]:hover\) \[data-lk="lk1"\]/)
   assert.doesNotMatch(differ, /match the paper/)
   assert.match(differ, /0 agree, 1 differ \(Theorem A\), 0 not measured/)
   const match = paperLeanMarkdown(withEdges({ measured: true, agree: ['S'], paperOnly: [], leanOnly: [], unmapped: [], truncated: false }))
-  assert.match(match, /<td class="agree">↔ cited, and Lean's statement uses it<\/td>/)
+  assert.match(match, /<td class="agree">↔ cited, and Lean's statement assumes it<\/td>/)
   assert.match(match, /1 agree, 0 differ, 0 not measured/)
   // An object Lean's statement uses without a citation is told quietly and is not a difference.
   const asObject = { ...withEdges({ measured: true, agree: [], paperOnly: [], leanOnly: ['S'], unmapped: [], truncated: false }) }
   asObject.rows = asObject.rows.map(r => r.key === 'S' ? { ...r, kind: 'equation', envName: 'Eq.' } : r)
   const object = paperLeanMarkdown(asObject)
-  assert.match(object, /<td class="quiet">Lean's statement uses this object; not cited<\/td>/)
+  assert.match(object, /<td class="quiet">Lean's statement assumes this object; not cited<\/td>/)
   assert.match(object, /1 agree, 0 differ, 0 not measured/)
   // No theorem with edges: no summary line and no mapping table.
   assert.doesNotMatch(paperLeanMarkdown(record), /Edges, for|class="lean-map"/)
+})
+
+test('a result Lean states that no body result reaches is shown beside its page and counted', () => {
+  const lean = record.rows[0].lean
+  const withStandalone = { ...record, rows: record.rows.map(r => r.key === 'U'
+    ? { ...r, envName: 'Proposition', page: 3, clip: { page: 3, yTop: 0, yBottom: 5 }, lean: { ...lean, edges: { measured: false } } }
+    : r.key === 'A' ? { ...r, lean: { ...r.lean, edges: { measured: false } } } : r) }
+  const text = paperLeanMarkdown(withStandalone)
+  assert.match(text, /## p\. 3[^]*Proposition U · p\. 3 · not used by a body result/)
+  assert.match(text, /Edges, for 2 mapped theorems/)
+  // Without a theorem block it stays out, as before.
+  assert.doesNotMatch(paperLeanMarkdown(record), /Lemma U|not used by a body result/)
 })

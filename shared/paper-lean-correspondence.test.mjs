@@ -335,7 +335,7 @@ test('edges: what Lean says a statement uses is compared with what the paper cit
       { target: 'supplement', root: 'paper/supplement.tex', read, theoremMap: {} },
     ],
     companions: [{ ...companion, content }],
-    records: new Map([[companion.file, JSON.stringify({ ...JSON.parse(record), ...(uses ? { uses } : {}) })]]),
+    records: new Map([[companion.file, JSON.stringify({ ...JSON.parse(record), ...(uses ? { uses: { assumed: true, ...uses } } : {}) })]]),
   }).rows
   // No uses in the record: not measured, never a match.
   assert.deepEqual(at(withUses(null), 'thm:main').lean.edges, { measured: false })
@@ -354,6 +354,14 @@ test('edges: what Lean says a statement uses is compared with what the paper cit
   assert.deepEqual(extra.leanOnly, ['main\u0000lem:local'])
   // A record of other bytes than the companion holds says nothing about edges.
   assert.deepEqual(at(withUses({ edges: { main: [] } }, lean + '\n-- edited\n'), 'thm:main').lean.edges, { measured: false })
+  // A cited item Lean's statement concludes rather than assumes is told apart
+  // from one it drops.
+  const provided = at(withUses({ edges: { main: ['Conditions'], Conditions: [] }, conclusions: { main: ['Second'] } }), 'thm:main').lean.edges
+  assert.deepEqual(provided.paperOnly, [])
+  assert.deepEqual(provided.concluded, ['main\u0000as:b'])
+  // A record that does not split what a statement assumes from what it
+  // concludes measures nothing.
+  assert.deepEqual(at(withUses({ assumed: undefined, edges: { main: ['Conditions', 'Second'], Conditions: [], Second: [] } }), 'thm:main').lean.edges, { measured: false })
   // A statement using the proofs' original of a declaration the reader restates
   // uses what the restatement's header maps, when a companion has Lean check the
   // restatement; without that check, it does not.
@@ -363,7 +371,7 @@ test('edges: what Lean says a statement uses is compared with what the paper cit
   const auditedRows = paperLeanCorrespondence({
     targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }, { target: 'supplement', root: 'paper/supplement.tex', read, theoremMap: {} }],
     companions: [{ ...companion, content: audited }],
-    records: new Map([[companion.file, JSON.stringify({ ...JSON.parse(record), sha256: createHash('sha256').update(audited).digest('hex'), uses: viaOriginal })]]),
+    records: new Map([[companion.file, JSON.stringify({ ...JSON.parse(record), sha256: createHash('sha256').update(audited).digest('hex'), uses: { assumed: true, ...viaOriginal } })]]),
   }).rows
   assert.deepEqual(at(auditedRows, 'thm:main').lean.edges.paperOnly, [])
   assert.ok(at(auditedRows, 'thm:main').lean.edges.agree.includes('main\u0000as:b'))
@@ -373,7 +381,7 @@ test('edges: what Lean says a statement uses is compared with what the paper cit
   const namedRows = paperLeanCorrespondence({
     targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }, { target: 'supplement', root: 'paper/supplement.tex', read, theoremMap: {} }],
     companions: [{ ...companion, content: named }],
-    records: new Map([[companion.file, JSON.stringify({ ...JSON.parse(record), sha256: createHash('sha256').update(named).digest('hex'), uses: { edges: { main: ['Conditions', 'Second'], Conditions: [], Second: [] } } })]]),
+    records: new Map([[companion.file, JSON.stringify({ ...JSON.parse(record), sha256: createHash('sha256').update(named).digest('hex'), uses: { assumed: true, edges: { main: ['Conditions', 'Second'], Conditions: [], Second: [] } } })]]),
   }).rows
   assert.ok(at(namedRows, 'thm:main').lean.edges.agree.includes('main\u0000as:b'))
 })

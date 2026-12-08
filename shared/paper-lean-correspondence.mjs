@@ -328,7 +328,10 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     const parsed = recordText === undefined ? null : parseLeanCheckRecord(recordText)
     const sha256 = digest(companion.content)
     // Evidence about bytes the companion no longer holds says nothing now.
-    if (parsed?.record?.uses && parsed.record.sha256 === sha256) usesByCompanion.set(companion.file, parsed.record.uses)
+    // Only a record that splits each endpoint's statement into what it
+    // assumes and what it concludes measures edges: an older one counts a
+    // verification result's conclusion as something it uses.
+    if (parsed?.record?.uses?.assumed === true && parsed.record.sha256 === sha256) usesByCompanion.set(companion.file, parsed.record.uses)
     const decls = companionDeclarations(companion.content, blocks)
     for (const decl of decls) declarations.push({ ...decl, path: companion.file, content: companion.content })
     for (const block of blocks) {
@@ -386,7 +389,10 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     for (const m of code.matchAll(PREMISE_HEAD)) {
       if (code.indexOf('→', m.index + m[0].length) !== -1) heads.add(m[1])
     }
-    const hypotheses = [...heads].flatMap(name => companionNamed(name, own))
+    // A name the statement binds itself (`(u γ mass : ℝ)`) is a variable,
+    // never a declaration it takes.
+    const bound = new Set([...code.matchAll(/[({⦃\[]\s*([^:(){}\[\]⦃⦄]+?)\s*:(?!=)/gu)].flatMap(m => m[1].trim().split(/\s+/)))
+    const hypotheses = [...heads].filter(name => !bound.has(name)).flatMap(name => companionNamed(name, own))
     const named = new Set([...code.matchAll(/[A-Za-z_][A-Za-z0-9_'.₀-₉]*/gu)].map(m => m[0]))
     const definitions = [...named].flatMap(name => companionNamed(name, own).filter(d => d.block))
     return { hypotheses, definitions }
@@ -513,29 +519,38 @@ export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, ta
     for (const suffix of names(name)) if (restated.has(suffix)) return restated.get(suffix)
     return name
   }
-  const reached = new Set()
-  theorems.forEach((block, i) => {
-    const edges = graphs[i].edges
-    const seen = new Set([block.qualified])
-    const queue = [...(edges[block.qualified] || [])]
+  // The mapped items reached from some declarations, through declarations
+  // nobody mapped.
+  const reach = (from, edges, into) => {
+    const seen = new Set()
+    const queue = [...from]
     while (queue.length) {
       const name = queue.shift()
       if (seen.has(name)) continue
       seen.add(name)
       const reader = readerName(name)
       // A structure carries the items its fields name, mapped itself or not.
-      for (const k of tagsByStructure.get(reader) || []) reached.add(k)
+      for (const k of tagsByStructure.get(reader) || []) into.add(k)
       const item = itemByDeclaration.get(reader)
-      if (item) { reached.add(`${item.target}\u0000${item.label}`); continue }
+      if (item) { into.add(`${item.target}\u0000${item.label}`); continue }
       queue.push(...(edges[name] || []))
     }
+  }
+  const reached = new Set(), concluded = new Set()
+  theorems.forEach((block, i) => {
+    reach(graphs[i].edges[block.qualified] || [], graphs[i].edges, reached)
+    reach(graphs[i].conclusions?.[block.qualified] || [], graphs[i].edges, concluded)
   })
   reached.delete(row.key)
+  concluded.delete(row.key)
   const cited = row.cites.filter(k => kindOf(k) !== 'claim')
   return {
     measured: true,
     agree: cited.filter(k => mappedKeys.has(k) && reached.has(k)),
-    paperOnly: cited.filter(k => mappedKeys.has(k) && !reached.has(k)),
+    // What the statement cites and Lean's statement concludes rather than
+    // assumes: a construction or a verification providing it.
+    concluded: cited.filter(k => mappedKeys.has(k) && !reached.has(k) && concluded.has(k)),
+    paperOnly: cited.filter(k => mappedKeys.has(k) && !reached.has(k) && !concluded.has(k)),
     leanOnly: [...reached].filter(k => !cited.includes(k)),
     unmapped: cited.filter(k => !mappedKeys.has(k)),
     truncated: graphs.some(g => g.truncated),

@@ -405,12 +405,13 @@ const isObject = row => row?.kind === 'equation' || row?.kind === 'definition'
 export const edgesDiffer = (edges, rowOf) => edges?.measured && (edges.paperOnly.length > 0 || edges.leanOnly.some(k => !isObject(rowOf(k))))
 
 const STORY = {
-  agree: ['agree', "↔ cited, and Lean's statement uses it"],
-  paperOnly: ['differ', "≠ cited; Lean's statement does not use it"],
-  leanOnly: ['differ', "≠ Lean's statement uses it; not cited"],
-  leanOnlyObject: ['quiet', "Lean's statement uses this object; not cited"],
+  agree: ['agree', "↔ cited, and Lean's statement assumes it"],
+  concluded: ['agree', "↔ cited, and Lean's statement concludes it"],
+  paperOnly: ['differ', "≠ cited; Lean's statement neither assumes nor concludes it"],
+  leanOnly: ['differ', "≠ Lean's statement assumes it; not cited"],
+  leanOnlyObject: ['quiet', "Lean's statement assumes this object; not cited"],
   unmapped: ['quiet', 'cited; no Lean counterpart'],
-  unmeasured: ['quiet', "○ cited; Lean's use not measured"],
+  unmeasured: ['quiet', "○ cited; what Lean's statement assumes is not measured"],
   borrowed: ['differ', '⚠ assumed in Lean, not proved'],
 }
 
@@ -437,6 +438,7 @@ function mappingStory(row, { rowOf, chip, nextLink }) {
   const add = (key, story, names = leanNames(key), extra = {}) => lines.push({ key, story, names, link: nextLink(), ...extra })
   if (edges.measured) {
     for (const k of edges.agree) add(k, 'agree')
+    for (const k of edges.concluded || []) add(k, 'concluded')
     for (const k of edges.paperOnly) add(k, 'paperOnly')
     // An object Lean's statement is built from (an estimator, a weight) is
     // often printed without a \ref; a hypothesis is what must not hide.
@@ -454,7 +456,7 @@ function mappingStory(row, { rowOf, chip, nextLink }) {
   const links = new Map()
   for (const line of lines) for (const name of line.names) if (!links.has(name.token)) links.set(name.token, line.link)
   const head = edges.measured
-    ? "Mapping · what the statement cites ⇄ what Lean's statement uses"
+    ? "Mapping · what the statement cites ⇄ what Lean's statement assumes or concludes"
     : "Mapping · what the statement cites, and its Lean counterparts · Lean's side not measured: no fresh check record of what its statement uses"
   const cells = lines.map(line => {
     const [tone, text] = STORY[line.story]
@@ -583,6 +585,14 @@ export function paperLeanSections(record) {
     if (!folded.has(by)) folded.set(by, [])
     folded.get(by).push(row)
   }
+  // A result Lean states that no body result reaches (a supplement headline)
+  // is shown beside its page too, never left out of the column.
+  const standalone = new Set()
+  for (const row of record.rows.slice(record.reached)) {
+    if (row.repeat || row.kind !== 'claim' || !row.lean?.blocks?.some(b => b.kind === 'theorem')) continue
+    standalone.add(row.key)
+    shown.push(row)
+  }
   const byPage = new Map()
   for (const row of shown) {
     const key = row.clip ? `${row.target}\u0000${row.clip.page}` : `${row.target}\u0000`
@@ -604,7 +614,8 @@ export function paperLeanSections(record) {
   const nextLink = () => `lk${++links}`
   // One line for the whole paper: how many mapped theorems' edges match the
   // paper's, differ, or have no check record that says.
-  const withEdges = [...rowByKey.values()].filter(r => r.lean?.edges)
+  // Counted over what the column shows, so every theorem counted has a place.
+  const withEdges = [...shown, ...[...folded.values()].flat()].filter(r => r.lean?.edges)
   const differ = withEdges.filter(r => edgesDiffer(r.lean.edges, k => rowByKey.get(k)))
   const unmeasured = withEdges.filter(r => !r.lean.edges.measured).length
   const edgeSummary = withEdges.length
@@ -679,7 +690,7 @@ export function paperLeanSections(record) {
         continue
       }
       flushEqStubs()
-      out.push(...itemMarkdown(row, { rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, chip: k => rowOf(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
+      out.push(...itemMarkdown(row, { note: standalone.has(row.key) ? 'not used by a body result' : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, chip: k => rowOf(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
       const proof = folded.get(row.key)
       if (!proof?.length) continue
       out.push('<details>', `<summary>Used in the proof of ${itemName(row)} · ${proof.length} items</summary>`, '')

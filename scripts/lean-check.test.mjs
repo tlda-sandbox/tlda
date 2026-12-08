@@ -139,5 +139,9 @@ test('the uses reply is read only from its own information message', () => {
   assert.equal(usesFrom([{ severity: 'error', data: `tlda-uses ${JSON.stringify({ edges })}` }]), null)
   assert.equal(usesFrom([{ severity: 'information', data: 'tlda-uses not json' }]), null)
   assert.equal(usesFrom([]), null)
+  const conclusions = { 'Demo.main': ['Demo.Result'] }
+  assert.deepEqual(usesFrom([{ severity: 'information', data: `tlda-uses ${JSON.stringify({ edges, conclusions, assumed: true, truncated: false })}` }]), { edges, assumed: true, conclusions, truncated: false })
+  // The probe splits each endpoint's statement into what it assumes and what it concludes.
+  assert.match(usesProbe([{ name: 'Demo.main' }]), /partial def tldaUsesSplit[^]*\("assumed", Lean\.toJson true\)/)
   assert.match(usesProbe([{ name: 'Demo.main' }, { name: 'Demo.«odd name»' }]), /let starts : List Lean\.Name := \[`Demo\.main, `Demo\.«odd name»\]/)
 })

@@ -12,13 +12,16 @@
 //     "statement": "<Lean's pretty-printed type>", "axioms": ["..."], "sorry": false,
 //     "error": "<first Lean error in this endpoint, with position>"?,
 //     "mappings": [ { "project": "<project>", "label": "<its tex label>", "declaration": "<Lean name>"? } ]? } ],
-//   "uses": { "edges": { "<decl>": ["<decl it rests on>", ...] }, "truncated": false }?
+//   "uses": { "edges": { "<decl>": ["<decl it rests on>", ...] }, "conclusions": { "<endpoint>": ["..."] }?,
+//     "assumed": true?, "truncated": false }?
 // }
 //
 // `uses` is what Lean reported each endpoint's statement rests on among the
 // project's own declarations (outside Lean, Std and Mathlib): a definition's
 // type and value, a structure's constructor, a theorem's statement, never a
-// proof. It is evidence about the Lean side only and changes no status.
+// proof. With `assumed`, an endpoint's own edges are what its statement
+// assumes (binder types and premises) and `conclusions` lists what it
+// concludes. It is evidence about the Lean side only and changes no status.
 //
 // `mappings` are the author's `-- uses:` lines in the block, copied as
 // written. They say which claim of another project the author maps this
@@ -62,6 +65,9 @@ export function parseLeanCheckRecord(text) {
     const edges = record.uses?.edges
     if (!edges || typeof edges !== 'object' || Array.isArray(edges)
       || !Object.values(edges).every(list => Array.isArray(list) && list.every(isString))) return { error: 'malformed uses' }
+    const conclusions = record.uses.conclusions
+    if (conclusions !== undefined && (!conclusions || typeof conclusions !== 'object' || Array.isArray(conclusions)
+      || !Object.values(conclusions).every(list => Array.isArray(list) && list.every(isString)))) return { error: 'malformed uses conclusions' }
   }
   return { record }
 }

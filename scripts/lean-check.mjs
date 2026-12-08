@@ -104,6 +104,24 @@ export function probeLines(endpoints, companionLineCount) {
 export function usesProbe(endpoints, { limit = 4000 } = {}) {
   const starts = endpoints.map(endpoint => `\`${endpoint.name.split('.').map(part => /^[A-Za-z_][A-Za-z0-9_'!?₀-₉]*$/u.test(part) || /^«[^«»]*»$/u.test(part) ? part : `«${part}»`).join('.')}`)
   return [
+    // An endpoint's statement split by polarity: what it assumes (binder
+    // types and premises, wherever they sit) and what it concludes (the rest,
+    // and the witnesses it provides). Only what it assumes is an edge.
+    'open Lean in',
+    'partial def tldaUsesSplit (e : Expr) (concl : Bool) (acc : Array Name × Array Name) : Array Name × Array Name :=',
+    '  let add (x : Expr) (assumed : Bool) (acc : Array Name × Array Name) : Array Name × Array Name :=',
+    '    x.getUsedConstants.foldl (fun (a, c) n => if assumed then (a.push n, c) else (a, c.push n)) acc',
+    '  match e with',
+    '  | .forallE _ d b _ => if concl then tldaUsesSplit b concl (add d true acc) else add e true acc',
+    '  | .lam _ d b _ => tldaUsesSplit b concl (add d (!concl) acc)',
+    '  | .letE _ t v b _ => tldaUsesSplit b concl (add v (!concl) (add t (!concl) acc))',
+    '  | .mdata _ x => tldaUsesSplit x concl acc',
+    '  | .app .. =>',
+    '    if e.isAppOfArity `Exists 2 then tldaUsesSplit e.appArg! concl (add e.appFn!.appArg! (!concl) acc)',
+    '    else if e.isAppOfArity `And 2 || e.isAppOfArity `Or 2 || e.isAppOfArity `Iff 2 then',
+    '      tldaUsesSplit e.appArg! concl (tldaUsesSplit e.appFn!.appArg! concl acc)',
+    '    else add e (!concl) acc',
+    '  | _ => add e (!concl) acc',
     '#eval show Lean.Elab.Command.CommandElabM Unit from do',
     '  let env ← Lean.getEnv',
     '  let standard : List Lean.Name := [`Init, `Lean, `Std, `Mathlib, `Batteries, `Aesop, `Qq, `ProofWidgets, `Plausible, `ImportGraph, `LeanSearchClient, `Lake]',
@@ -125,8 +143,17 @@ export function usesProbe(endpoints, { limit = 4000 } = {}) {
     '        if c != n && inProject c && !out.contains c then out := out.push c',
     '    return out',
     '  let mut edges : Array (String × Lean.Json) := #[]',
+    '  let mut conclusions : Array (String × Lean.Json) := #[]',
     '  let mut seen : Lean.NameSet := {}',
-    '  let mut queue : Array Lean.Name := starts.toArray',
+    '  let mut queue : Array Lean.Name := #[]',
+    '  for n in starts do',
+    '    let some info := env.find? n | continue',
+    '    let (assumed, concluded) := tldaUsesSplit info.type true (#[], #[])',
+    '    let keep (xs : Array Lean.Name) : Array Lean.Name := xs.foldl (fun out c => if c != n && inProject c && !out.contains c then out.push c else out) #[]',
+    '    edges := edges.push (n.toString, Lean.toJson ((keep assumed).map (·.toString)))',
+    '    conclusions := conclusions.push (n.toString, Lean.toJson ((keep concluded).map (·.toString)))',
+    '    seen := seen.insert n',
+    '    queue := queue ++ keep assumed',
     '  let mut truncated := false',
     '  while queue.size > 0 do',
     '    let n := queue.back!',
@@ -137,7 +164,7 @@ export function usesProbe(endpoints, { limit = 4000 } = {}) {
     '    let out := deps n',
     '    edges := edges.push (n.toString, Lean.toJson (out.map (·.toString)))',
     '    for d in out do queue := queue.push d',
-    '  Lean.logInfo m!"tlda-uses {(Lean.Json.mkObj [("edges", Lean.Json.mkObj edges.toList), ("truncated", Lean.toJson truncated)]).compress}"',
+    '  Lean.logInfo m!"tlda-uses {(Lean.Json.mkObj [("edges", Lean.Json.mkObj edges.toList), ("conclusions", Lean.Json.mkObj conclusions.toList), ("assumed", Lean.toJson true), ("truncated", Lean.toJson truncated)]).compress}"',
   ].join('\n')
 }
 
@@ -147,7 +174,8 @@ export function usesFrom(messages) {
   if (!reply) return null
   try {
     const parsed = JSON.parse(String(reply.data).slice('tlda-uses '.length))
-    return parsed && typeof parsed.edges === 'object' ? { edges: parsed.edges, truncated: parsed.truncated === true } : null
+    if (!parsed || typeof parsed.edges !== 'object') return null
+    return { edges: parsed.edges, ...(parsed.assumed === true ? { assumed: true, conclusions: parsed.conclusions || {} } : {}), truncated: parsed.truncated === true }
   } catch { return null }
 }
 
