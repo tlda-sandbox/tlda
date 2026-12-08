@@ -29,6 +29,17 @@ export function markdownChipSource(chip) {
 }
 
 /**
+ * A Markdown or standalone Quarto (`.qmd`) note chip that previews in the
+ * rendered annotation viewer rather than the raw-lines file popover.
+ */
+export function notePreviewChipSource(chip) {
+  const md = markdownChipSource(chip)
+  if (md) return md
+  const src = sourcePlaceChipSource(chip)
+  return src && /\.qmd$/i.test(src.path) ? { path: src.path, url: src.url } : null
+}
+
+/**
  * The `.qmd`, `.tex` or `.pdf` file a chat chip names, written any of the ways
  * `markdownChipSource` reads, with its upload and the line it names, if any.
  */
@@ -48,7 +59,7 @@ export function sourcePlaceChipSource(chip) {
  * no line, so it opens at the top.
  */
 export function markdownChipLines(chip) {
-  if (!markdownChipSource(chip)) return null
+  if (!notePreviewChipSource(chip)) return null
   const data = chip.dataset
   const written = data.fileRef ? /:(\d+)(?:-(\d+))?$/.exec(String(data.fileRef).trim()) : null
   const line = Number(written ? written[1] : data.file ? data.line : NaN)
@@ -61,7 +72,7 @@ export function markdownChipLines(chip) {
 export function findMarkdownChipShape(shapes, sourcePath, projectName, sourceDir = '') {
   const clean = value => String(value || '').replace(/\\/g, '/').replace(/^(\.\/)+/, '')
   const path = clean(sourcePath)
-  if (!/\.(md|markdown)$/i.test(path)) return null
+  if (!/\.(md|markdown|qmd)$/i.test(path)) return null
   const root = clean(sourceDir).replace(/\/$/, '')
   const relative = root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path
   if (relative.split('/').includes('..')) return null
@@ -69,7 +80,7 @@ export function findMarkdownChipShape(shapes, sourcePath, projectName, sourceDir
     if (shape.type !== 'html-page') return false
     if (shape.meta?.materializedDoc === projectName) {
       if (clean(shape.meta?.materializedSourcePath) === path) return true
-      if (!relative.startsWith('/') && clean(shape.meta?.materializedFile) === relative.replace(/\.(md|markdown)$/i, '.html')) return true
+      if (!relative.startsWith('/') && clean(shape.meta?.materializedFile) === relative.replace(/\.(md|markdown|qmd)$/i, '.html')) return true
     }
     if (clean(shape.meta?.sharedDocPath) === path) return true
     let route
@@ -145,11 +156,14 @@ export async function markdownChipViewerContent(editor, chip, markdown, { projec
     problem = error instanceof Error ? error.message : String(error)
   }
   const lines = markdownChipLines(chip)
+  const isQmd = /\.qmd$/i.test(path)
   return {
     surfaceKey: `${sourceShapeId}:markdown-preview:${sourceProject ? sourceProject + ':' : ''}${path}`,
     bounds: { x: 0, y: 0, w: 1, h: 1 },
-    frame: { mode: 'section', path: '', href: url || '', at: null, srcDoc: html, problem,
-      markdownSource: { path, url, projectName, sourceShapeId, ...(sourceProject ? { sourceProject } : { eventId }) },
+    frame: { mode: 'section', path: '', href: isQmd ? '' : (url || ''), at: null, srcDoc: html, problem,
+      ...(isQmd
+        ? { renderedNote: true }
+        : { markdownSource: { path, url, projectName, sourceShapeId, ...(sourceProject ? { sourceProject } : { eventId }) } }),
       place: lines ? { kind: 'line', ...lines } : { kind: 'slide', slideId: '' } },
   }
 }

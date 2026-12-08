@@ -2182,11 +2182,11 @@ router.get('/:name/markdown-preview', requireRead, async (req, res) => {
   const project = await readProject(req.params.name)
   if (!project) return res.status(404).json({ error: 'Project not found' })
   const page = String(req.query.page || '')
-  if (!page || page.startsWith('/') || page.includes('\\') || page.split('/').some(part => !part || part === '..' || part === '.') || !/\.(html|md|markdown)$/i.test(page)) {
-    return res.status(400).json({ error: 'a project-relative Markdown page is required' })
+  if (!page || page.startsWith('/') || page.includes('\\') || page.split('/').some(part => !part || part === '..' || part === '.') || !/\.(html|md|markdown|qmd)$/i.test(page)) {
+    return res.status(400).json({ error: 'a project-relative Markdown or Quarto (.qmd) page is required' })
   }
   const candidates = /\.html$/i.test(page)
-    ? ['.md', '.markdown'].map(extension => page.replace(/\.html$/i, extension))
+    ? ['.md', '.markdown', '.qmd'].map(extension => page.replace(/\.html$/i, extension))
     : [page]
   try {
     for (const file of candidates) {
@@ -2194,6 +2194,13 @@ router.get('/:name/markdown-preview', requireRead, async (req, res) => {
       if (source === null) continue
       const { renderMarkdownColumnHtml } = await import('../lib/build-markdown.mjs')
       const { titleFromMarkdown } = await import('../lib/document-columns.mjs')
+      const { injectStandaloneQmdCss, isQmdFile, prepareStandaloneQmdForMarkdown } = await import('../lib/standalone-qmd.mjs')
+      if (isQmdFile(file)) {
+        const prepared = prepareStandaloneQmdForMarkdown(source, file)
+        const html = injectStandaloneQmdCss(renderMarkdownColumnHtml({ source: prepared.markdown, title: prepared.title, isTaskDoc: false }))
+        res.set('Cache-Control', 'no-store')
+        return res.json({ file, title: prepared.title, html })
+      }
       const title = titleFromMarkdown(source) || file
       res.set('Cache-Control', 'no-store')
       return res.json({ file, title, html: renderMarkdownColumnHtml({ source, title, isTaskDoc: false }) })

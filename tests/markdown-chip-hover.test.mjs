@@ -56,3 +56,55 @@ test('every chat chip kind that names a Markdown file routes to the Markdown vie
   assert.equal(markdownChipSource(chipFor(autoDereferenceChatHtml('see src/app.mjs:4'))), null)
   assert.equal(markdownChipSource(chipFor('<span class="file-line-ref" data-file="a.py" data-line="1">a.py:1</span>')), null)
 })
+
+test('standalone .qmd chips route through notePreviewChipSource and render without a /parts filing target', async () => {
+  const { JSDOM } = await import('jsdom')
+  const {
+    notePreviewChipSource,
+    markdownChipLines,
+    markdownChipViewerContent,
+    MARKDOWN_CHIP_SELECTOR,
+  } = await import('../src/shapes/markdown-chip-hover.mjs')
+  const { autoDereferenceChatHtml } = await import('../src/fleet/reference-preview.mjs')
+  const { document } = new JSDOM('<!doctype html><body></body>').window
+  const chipFor = html => {
+    document.body.innerHTML = html
+    return document.body.querySelector(MARKDOWN_CHIP_SELECTOR)
+  }
+
+  const bareQmd = chipFor(autoDereferenceChatHtml('see /Users/you/work/notes/sketch.qmd.'))
+  assert.deepEqual(notePreviewChipSource(bareQmd), { path: '/Users/you/work/notes/sketch.qmd', url: undefined })
+
+  const lineQmd = chipFor(autoDereferenceChatHtml('check notes/proof.qmd:18-24'))
+  assert.equal(notePreviewChipSource(lineQmd)?.path, 'notes/proof.qmd')
+  assert.deepEqual(markdownChipLines(lineQmd), { line: 18, endLine: 24 })
+
+  const uploadedQmd = chipFor('<span class="ref-chip ref-chip-doc" data-path="/r/note.qmd" data-url="/api/file?path=%2Fu%2Fnote.qmd">note.qmd</span>')
+  assert.deepEqual(notePreviewChipSource(uploadedQmd), { path: '/r/note.qmd', url: '/api/file?path=%2Fu%2Fnote.qmd' })
+
+  // Non-note source files (.tex, .pdf, .py) stay out of notePreviewChipSource.
+  assert.equal(notePreviewChipSource(chipFor(autoDereferenceChatHtml('see paper/main.tex:12'))), null)
+  assert.equal(notePreviewChipSource(chipFor(autoDereferenceChatHtml('see slides/deck.pdf'))), null)
+
+  // Standalone .qmd preview renders HTML with renderedNote: true and no markdownSource
+  // (so Go does not attempt to file a .qmd through POST /parts).
+  const calls = []
+  const editor = { getCurrentPageShapes: () => [], getShapePageBounds: () => null }
+  const content = await markdownChipViewerContent(editor, uploadedQmd, notePreviewChipSource(uploadedQmd), {
+    projectName: 'notes', sourceShapeId: 'shape:chat', eventId: 99,
+    base: 'https://tlda.example/?project=notes', signal: new AbortController().signal,
+  }, async url => {
+    calls.push(url)
+    return Response.json({ html: '<h1>Agent Note</h1>' })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(new URL(calls[0]).searchParams.get('render'), 'markdown')
+  assert.equal(content?.frame?.srcDoc, '<h1>Agent Note</h1>')
+  assert.equal(content?.frame?.renderedNote, true)
+  assert.equal(content?.frame?.markdownSource, undefined)
+  assert.equal(content?.frame?.href, '')
+
+  // A .qmd already rendered on the open canvas matches its live html-page shape.
+  const qmdShape = page('qmd-live', 'chapters/intro.qmd', 'book')
+  assert.equal(findMarkdownChipShape([qmdShape], 'chapters/intro.qmd', 'book'), qmdShape)
+})

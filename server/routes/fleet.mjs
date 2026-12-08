@@ -462,7 +462,7 @@ export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, 
     if (!Number.isSafeInteger(eventId) || eventId <= 0 || !filePath) {
       return res.status(400).json({ error: 'event (a message id) and path are required' })
     }
-    if (req.query.render === 'markdown' && !/\.(md|markdown)$/i.test(filePath)) return res.status(400).json({ error: 'Markdown preview requires a Markdown file' })
+    if (req.query.render === 'markdown' && !/\.(md|markdown|qmd)$/i.test(filePath)) return res.status(400).json({ error: 'Markdown preview requires a Markdown or Quarto (.qmd) file' })
     const event = await fleetStore.getEventById(eventId)
     if (!event) return res.status(404).json({ error: `message #${eventId} not found` })
     const sender = await fleetStore.getAgent(event.from)

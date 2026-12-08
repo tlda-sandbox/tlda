@@ -153,6 +153,7 @@ function mountHover(fetcher, events = [], previewBounds = null, slidePreview = a
     openChatWithAgentRef: async ref => { openedChats.push(ref) },
     bindPreviewEyes, eyeOpenDelayMs, insertPreviewEyes, MutationObserver: dom.window.MutationObserver, Element: dom.window.Element,
     markdownChipSource: markdownHover.markdownChipSource,
+    notePreviewChipSource: markdownHover.notePreviewChipSource,
     // The Markdown viewer branch: the canvas this chat is on, and the viewer
     // requests it makes.
     markdownChipViewerContent: (...args) => markdownHover.markdownChipViewerContent(...args, fetcher),
