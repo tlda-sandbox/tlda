@@ -1,6 +1,7 @@
 import { ACTIVE_CONFIG, DATABASE_HTTP } from '../activeConfig'
 import { privateCredentials } from './privateTransport'
 import { readClassroomToken, type ClassroomAccount } from './classroomToken'
+import type { LayerTransferRequest, LayerTransferResult } from './moveBetweenLayers'
 
 export type GradingStatus = 'ungraded' | 'graded' | 'returned'
 export interface Assignment {
@@ -49,8 +50,13 @@ export interface PasskeyAuthResult {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return requestAt<T>(`${DATABASE_HTTP}/api/classroom${path}`, init)
+}
+
+/** The same credentialed request, at an API root outside `/api/classroom`. */
+async function requestAt<T>(url: string, init?: RequestInit): Promise<T> {
   const classroomToken = readClassroomToken()
-  const response = await fetch(`${DATABASE_HTTP}/api/classroom${path}`, {
+  const response = await fetch(url, {
     // The classroom identity may ride as the HttpOnly cookie — the
     // instructor's after the handoff redeem — and a bare fetch sends neither
     // the header nor the cookie. The URL names DATABASE_HTTP, so the cookie
@@ -58,7 +64,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // host the request is cross-origin and carries the student token header
     // only; the instructor cookie needs credentialed CORS (a named origin and
     // Allow-Credentials on the server), which is not built.
-    credentials: privateCredentials(`${DATABASE_HTTP}/api/classroom${path}`),
+    credentials: privateCredentials(url),
     ...init,
     headers: {
       ...(classroomToken ? { 'x-tlda-student-token': classroomToken } : {}),
@@ -212,4 +218,18 @@ export const classroomApi = {
   replySticky: (assignmentId: string, studentId: string, body: { problemId: string; bookRoomId: string; instructorId: string; sticky: unknown }) => request<{ sentSticky: { roomId: string; shapeId: string; recordingId: string } }>(`/assignments/${encodeURIComponent(assignmentId)}/submissions/${encodeURIComponent(studentId)}/reply-sticky`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }),
+}
+
+/**
+ * Move or copy annotations between two layers, performed by the server
+ * against the authoritative room stores (`POST /api/layers/transfer` — a
+ * rooms endpoint, not a classroom one, so it is addressed at the API root).
+ * The caller's identity rides the same carriers as every classroom request.
+ * A refusal throws with the server's message and status; nothing local has
+ * been created or deleted, so the selection simply stays where it was.
+ */
+export function transferLayerShapes(body: LayerTransferRequest): Promise<LayerTransferResult> {
+  return requestAt<LayerTransferResult>(`${DATABASE_HTTP}/api/layers/transfer`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
 }

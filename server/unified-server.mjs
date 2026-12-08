@@ -188,6 +188,7 @@ import { initSyncRooms, withRoomDisposed, allowCreatedProjectRoom, getOrCreateRo
 import { emitShapeChangedDebounced } from './lib/webhooks.mjs'
 import { resolveRoomPrincipal, roomAccessFor } from './lib/room-access.mjs'
 import { createRoomCapabilitiesRouter } from './routes/room-capabilities.mjs'
+import { createLayerTransferRouter } from './routes/layer-transfer.mjs'
 import * as tldaFeedback from './lib/tlda-feedback.mjs'
 import { injectBridge, injectSlidesBridge, injectChapterTitle } from './lib/html-injector.mjs'
 import { resolveProjectDeckRContext } from './lib/deck-r-context.mjs'
@@ -7838,21 +7839,22 @@ app.locals.clickedSourceOwner = (project, path) => clickedSourceOwner({
 app.locals.classroomStore = classroomStore
 
 // What this caller may do in named rooms, without opening sockets to find
-// out. The decision injected here is the sync gate's own — same principal
+// out — and, one mount down, moving annotations between those rooms. The
+// decision injected into both is the sync gate's own — same principal
 // resolution (`resolveRoomPrincipal`, shared with the upgrade handler
-// below), same `roomAccessFor` — resolved once per request, since a
-// lookup names many rooms for one caller.
-app.use('/api/rooms', createRoomCapabilitiesRouter({
-  accessFor: (req, roomId) => {
-    if (!Object.hasOwn(req, '_roomPrincipal')) {
-      req._roomPrincipal = resolveRoomPrincipal(req, {
-        classroomStore,
-        resolveClassroomPrincipal: (r, store) => (app.locals.resolveClassroomPrincipal || classroomPrincipal)(r, store),
-      })
-    }
-    return roomAccessFor({ roomId, principal: req._roomPrincipal, classroomStore })
-  },
-}))
+// below), same `roomAccessFor` — resolved once per request, since a lookup
+// names many rooms for one caller.
+const syncRoomAccessFor = (req, roomId) => {
+  if (!Object.hasOwn(req, '_roomPrincipal')) {
+    req._roomPrincipal = resolveRoomPrincipal(req, {
+      classroomStore,
+      resolveClassroomPrincipal: (r, store) => (app.locals.resolveClassroomPrincipal || classroomPrincipal)(r, store),
+    })
+  }
+  return roomAccessFor({ roomId, principal: req._roomPrincipal, classroomStore })
+}
+app.use('/api/rooms', createRoomCapabilitiesRouter({ accessFor: syncRoomAccessFor }))
+app.use('/api/layers', createLayerTransferRouter({ accessFor: syncRoomAccessFor, projectDir: getProjectDir }))
 
 app.use('/api/projects', projectRoutes)
 const classroomDraftManager = createClassroomDraftManager({

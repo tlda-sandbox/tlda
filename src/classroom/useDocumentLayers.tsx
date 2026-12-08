@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { createShapeId, react } from 'tldraw'
+import { react } from 'tldraw'
 import type { Editor } from 'tldraw'
 import { StudentAnnotationOverlay } from './StudentAnnotationOverlay'
 import { studentOverlayRoomId } from './studentOverlayRoom'
 import { StickyBar } from '../sticky/StickyBar'
-import { classroomApi, type ClassroomIdentity } from './api'
+import { classroomApi, transferLayerShapes, type ClassroomIdentity } from './api'
 import {
   registerLayer,
   registeredLayers,
@@ -16,7 +16,7 @@ import {
   type BookLayerState,
   type BookLayerId,
 } from './bookLayers'
-import { moveShapesToLayer, copyShapesToLayer, layerStore, layerFrameConversion } from './moveBetweenLayers'
+import { moveShapesToLayer, copyShapesToLayer, layerFrameConversion } from './moveBetweenLayers'
 import { getEditorWMCore } from '../wm/editor-wm'
 import { ensureClassroomLayer } from '../wm/classroom-layers'
 import { withOverlayEditor, withoutOverlayEditor } from './overlayEditorRegistry'
@@ -153,38 +153,59 @@ export function useDocumentLayers({
     )
   }, [documentEditor, layers.target])
 
-  const moveSelectionToLayer = useCallback((destination: BookLayerId) => {
-    const destinationEditor = editorForLayer(destination)
+  // Whose Mine this reader has: everyone with an identity has one. Student and
+  // instructor ids are both `<course>:<login>`, so one person is one room
+  // whichever way they signed in.
+  const mineOwnerId = identity?.role === 'student' ? identity.studentId
+    : identity?.role === 'instructor' ? identity.instructorId
+    : null
+
+  // Which sync room holds a layer: the book's own for `common`, the reader's
+  // overlay room for `mine`. A sticky's recording is filed in its layer's room.
+  const roomForLayer = useCallback((id: BookLayerId): string | null => {
+    if (id === 'common') return roomId
+    return mineOwnerId ? studentOverlayRoomId(roomId, mineOwnerId) : null
+  }, [roomId, mineOwnerId])
+
+  // Move and copy are performed by the server against the authoritative room
+  // stores; this side names the rooms, the selection, and the relative frame,
+  // and writes nothing locally. The change arrives through sync like any other
+  // writer's — so a refused transfer needs no rescue here: the annotations are
+  // still on the layer they were on, and the server's reason says why.
+  const transferSelection = useCallback((destination: BookLayerId, op: 'move' | 'copy') => {
     const toDestinationFrame = frameConversionTo(destination)
-    if (!targetEditor || !destinationEditor || !toDestinationFrame || destination === layers.target) return
+    const fromRoom = roomForLayer(layers.target)
+    const toRoom = roomForLayer(destination)
+    if (!targetEditor || !toDestinationFrame || !fromRoom || !toRoom || destination === layers.target) return null
     const ids = targetEditor.getSelectedShapeIds()
-    try {
-      moveShapesToLayer(layerStore(targetEditor), layerStore(destinationEditor), ids, toDestinationFrame)
-      setMoveError('')
-      // The destination is now where the work is, so that is where he is writing.
-      setLayers(current => setWriteTarget(current, destination))
-    } catch (error) {
-      // The move refused rather than half-completing: the annotations are still
-      // on the layer they were on. Say so, because "nothing happened" and
-      // "something was lost" look identical from here.
-      setMoveError((error as Error).message)
+    if (!ids.length) return null
+    const args = {
+      fromRoom,
+      toRoom,
+      ids,
+      toDestinationFrame,
+      toPageId: editorForLayer(destination)?.getCurrentPageId(),
     }
-  }, [targetEditor, editorForLayer, frameConversionTo, layers.target])
+    return op === 'move' ? moveShapesToLayer(transferLayerShapes, args) : copyShapesToLayer(transferLayerShapes, args)
+  }, [targetEditor, editorForLayer, frameConversionTo, roomForLayer, layers.target])
+
+  const moveSelectionToLayer = useCallback((destination: BookLayerId) => {
+    transferSelection(destination, 'move')
+      ?.then(() => {
+        setMoveError('')
+        // The destination is now where the work is, so that is where he is writing.
+        setLayers(current => setWriteTarget(current, destination))
+      })
+      .catch((error: Error) => setMoveError(error.message))
+  }, [transferSelection])
 
   // Copy does not move the write target: the originals are still on it, so that
   // is still where he is working. A move follows the work to its destination.
   const copySelectionToLayer = useCallback((destination: BookLayerId) => {
-    const destinationEditor = editorForLayer(destination)
-    const toDestinationFrame = frameConversionTo(destination)
-    if (!targetEditor || !destinationEditor || !toDestinationFrame || destination === layers.target) return
-    const ids = targetEditor.getSelectedShapeIds()
-    try {
-      copyShapesToLayer(layerStore(targetEditor), layerStore(destinationEditor), ids, createShapeId, toDestinationFrame)
-      setMoveError('')
-    } catch (error) {
-      setMoveError((error as Error).message)
-    }
-  }, [targetEditor, editorForLayer, frameConversionTo, layers.target])
+    transferSelection(destination, 'copy')
+      ?.then(() => setMoveError(''))
+      .catch((error: Error) => setMoveError(error.message))
+  }, [transferSelection])
 
   // Registering is how a layer gets into the list -- the list is what has been
   // registered, not a set anyone maintains. `register` also takes the write
@@ -214,20 +235,6 @@ export function useDocumentLayers({
     register,
     unregister,
   }), [layers, selectionCount, moveSelectionToLayer, copySelectionToLayer, moveError, register, unregister])
-
-  // Whose Mine this reader has: everyone with an identity has one. Student and
-  // instructor ids are both `<course>:<login>`, so one person is one room
-  // whichever way they signed in.
-  const mineOwnerId = identity?.role === 'student' ? identity.studentId
-    : identity?.role === 'instructor' ? identity.instructorId
-    : null
-
-  // Which sync room holds a layer: the book's own for `common`, the reader's
-  // overlay room for `mine`. A sticky's recording is filed in its layer's room.
-  const roomForLayer = (id: BookLayerId): string | null => {
-    if (id === 'common') return roomId
-    return mineOwnerId ? studentOverlayRoomId(roomId, mineOwnerId) : null
-  }
 
   // The overlay room: the reader's own. A reader with no identity gets no
   // overlay and no control, and the document is unchanged.

@@ -21,6 +21,7 @@ import { injectBridge, injectSlidesBridge } from './lib/html-injector.mjs'
 import { createRecordingRouter, recordingDecidesByRoom } from './routes/recordings.mjs'
 import { roomAccessFor } from './lib/room-access.mjs'
 import { createRoomCapabilitiesRouter } from './routes/room-capabilities.mjs'
+import { createLayerTransferRouter } from './routes/layer-transfer.mjs'
 import { bookRoomOf, studentOverlayRoomOwner } from '../shared/classroom-rooms.mjs'
 import { initSyncRooms, getOrCreateRoom, getRoomRecords, getShapesAt, listActiveRooms, assertTypedRoomRecord, flushAllRooms, closeAllRooms } from './lib/sync-rooms.mjs'
 import { readBuildInfo } from './lib/build-info.mjs'
@@ -78,6 +79,13 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
   // the client can gate its controls on without opening sockets to learn
   // them. Only the access string leaves; the refusal reason stays here.
   app.use('/api/rooms', createRoomCapabilitiesRouter({ accessFor: (req, roomId) => roomAccess(req, roomId) }))
+  // Moving annotations between layers, under the same membership-checked
+  // decision; a refused transfer touches neither room.
+  app.use('/api/layers', createLayerTransferRouter({
+    accessFor: (req, roomId) => roomAccess(req, roomId),
+    projectDir: files.projectDir,
+    assertRoom: roomId => files.roomDirectory(roomId),
+  }))
   const readRecords = async roomId => {
     files.roomDirectory(roomId)
     if (!listActiveRooms().includes(roomId)) {
