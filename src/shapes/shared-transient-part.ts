@@ -61,7 +61,7 @@ export function followCommit(
     if ((shape.props as { url?: string }).url !== previewUrl) return
     if (!resolved.ok) {
       editor.run(() => editor.updateShape({
-        id, type: shape.type, meta: { markdownPartState: 'unconfirmed' },
+        id, type: shape.type, meta: { ...shape.meta, markdownPartState: 'unconfirmed', markdownPartError: resolved.error || '' },
       }), { ignoreShapeLock: true })
       fail(resolved.error)
       return
@@ -75,7 +75,7 @@ export function followCommit(
     editor.run(() => editor.updateShape({
       id, type: shape.type,
       props: { url, ...(resolved.projectPath ? { source: resolved.projectPath } : {}) },
-      meta: { ...shape.meta, markdownPartState: null, materializedFile: resolved.outputFile, materializedProjectPath: resolved.projectPath || null },
+      meta: { ...shape.meta, markdownPartState: null, markdownPartError: null, materializedFile: resolved.outputFile, materializedProjectPath: resolved.projectPath || null },
     } as Parameters<Editor['updateShape']>[0]), { ignoreShapeLock: true })
     const loaded = await waiting.loaded
     window.clearTimeout(timeout)

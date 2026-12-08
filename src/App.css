@@ -1173,14 +1173,14 @@ body:has(.index-chat-maximized.index-chat-phone) #voice-hud {
    because the bar was not there, and concluded his own paper assumed something
    it does not.
    A floor of 1 CSS px is above the rounding threshold at every device ratio, so
-   the bar always has at least one whole pixel to occupy. It is the same set of
-   elements KaTeX itself gives `min-height: 1px` -- that floors the box and not
-   the border, which is why it did not help. */
+   the bar always has at least one whole pixel to occupy. KaTeX writes
+   `style="border-bottom-width:0.04em;"` inline on `.frac-line`, so `!important`
+   is required or the inline style overrides this rule on every fraction. */
 .katex .frac-line,
 .katex .overline .overline-line,
 .katex .underline .underline-line,
 .katex .rule {
-  border-bottom-width: max(0.04em, 1px);
+  border-bottom-width: max(0.04em, 1px) !important;
 }
 
 /* Error screen */

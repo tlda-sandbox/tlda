@@ -1211,6 +1211,7 @@ test('a recorded absolute Markdown path stays readable when checkout filing is r
   h.refused('checkout filing refused')
   await settled(); await settled()
   assert.equal(h.updates.at(-1).meta.markdownPartState, 'unconfirmed')
+  assert.equal(h.updates.at(-1).meta.markdownPartError, 'checkout filing refused')
   assert.match(errors.join(' '), /checkout filing refused/)
   assert.equal(h.calls.filter(c => c.method === 'DELETE').length, 0)
 })

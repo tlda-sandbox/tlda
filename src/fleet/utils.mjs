@@ -271,6 +271,28 @@ export function renderMarkdownLine(line) {
 }
 
 // --- Full markdown renderer (marked + DOMPurify with fleet extensions) ---
+const _configuredMarkedParsers = new WeakSet()
+
+function configureChatMarked(parser) {
+  if (!parser || typeof parser.use !== 'function' || _configuredMarkedParsers.has(parser)) return parser
+  _configuredMarkedParsers.add(parser)
+  parser.use({
+    tokenizer: {
+      del(src) {
+        const match = /^~~(?!~)(?=\S)((?:\\[\s\S]|~(?!~)|[^\\~])*?\S)~~(?!~)/.exec(src)
+        if (!match) return undefined
+        return {
+          type: 'del',
+          raw: match[0],
+          text: match[1],
+          tokens: this.lexer.inlineTokens(match[1]),
+        }
+      },
+    },
+  })
+  return parser
+}
+
 export function renderMarkdown(html, extraMacros) {
   // Input arrives esc()'d — unescape back to raw markdown for marked
   let text = html
@@ -386,9 +408,12 @@ export function renderMarkdown(html, extraMacros) {
   // Prefer window.marked (CDN) so browser behaviour matches the historical baseline;
   // fall back to the npm bundle when window.marked is absent — Node.js tests,
   // SSR, and the brief window before the CDN script finishes loading.
-  const _markedParser = (typeof window !== 'undefined' && window.marked)
-    ? window.marked
-    : _markedFallback
+  // Restrict GFM strikethrough to double-tilde `~~...~~` only: single-tilde
+  // `~...~` turns ordinary home paths (`~/a` ... `(~/b)`) and approximations
+  // (`~10` ... `~20`) into struck-out prose.
+  const _markedParser = configureChatMarked(
+    (typeof window !== 'undefined' && window.marked) ? window.marked : _markedFallback,
+  )
   let result = _markedParser.parse(text, { breaks: true })
   // Unwrap single <p> — marked wraps everything in <p> tags, which are block-level
   // and break inline chat layout. Strip if the result is just one paragraph.

@@ -937,6 +937,7 @@ export function renderMarkdownColumnHtml({ sourceBytes, source = sourceBytes?.to
     .doc-link { color: #2563eb; cursor: pointer; border-bottom: 1px dotted currentColor; text-decoration: none; }
     .doc-link:hover { opacity: 0.72; }
     .katex-display { overflow-x: auto; overflow-y: hidden; }
+    .katex .frac-line, .katex .overline .overline-line, .katex .underline .underline-line, .katex .rule { border-bottom-width: max(0.04em, 1px) !important; }
     .math-error { color: red; font-family: monospace; }
     .tlda-mermaid-placeholder { margin: 1.4em 0; width: 100%; }
 ${taskDocAssets.style}

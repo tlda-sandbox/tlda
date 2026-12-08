@@ -2401,11 +2401,17 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         ? { onPointerDown: onInertPointerDown, onPointerUp: onInertPointerUp }
         : {})}
       >
-        {(shape.meta?.markdownPartState === 'filing' || shape.meta?.markdownPartState === 'unconfirmed') && (
-          <span role="status" className="markdown-part-status">
-            {shape.meta.markdownPartState === 'filing' ? 'Preview · Adding to project…' : 'Preview · Filing unconfirmed'}
-          </span>
-        )}
+        {(shape.meta?.markdownPartState === 'filing' || shape.meta?.markdownPartState === 'unconfirmed') && (() => {
+          const reason = typeof shape.meta?.markdownPartError === 'string' ? shape.meta.markdownPartError.trim() : ''
+          const text = shape.meta.markdownPartState === 'filing'
+            ? 'Read-only copy · Saving to project…'
+            : `Read-only copy of clicked file · not saved to project${reason ? ` (${reason})` : ''}`
+          return (
+            <span role="status" className="markdown-part-status" title={text}>
+              {text}
+            </span>
+          )
+        })()}
         <DocumentDownloadButton
           url={urlWithParams || shape.props.url}
           source={shape.meta?.materializedDoc ? '' : shape.props.source}
