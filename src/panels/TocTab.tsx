@@ -1318,19 +1318,29 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
   const currentTitleIndex = windowed ? items.findIndex(h => h.canvasPage === publishedPage) : -1
   const followingIndex = windowed ? items.findIndex((h, i) => i > currentTitleIndex && h.canvasPage !== publishedPage) : -1
   const end = followingIndex < 0 ? rows.length : followingIndex
+  const revealChapters = (side: 'before' | 'after') => {
+    setExpanded(sides => ({ ...sides, [side]: true }))
+    if (currentTitleIndex >= 0) {
+      setCollapsed(prev => {
+        const next = new Set(prev ?? [])
+        next.add(currentTitleIndex)
+        return next
+      })
+    }
+  }
   return (
     <div className={`doc-panel-content${windowed ? ' toc-chapter-window' : ''}`}>
       {normalizedQuery && items.length === 0 && <div className="panel-empty">No results</div>}
       {tocLoaded && !normalizedQuery && items.length === 0 && <div className="panel-empty">No headings found</div>}
       {windowed ? <>
         {first > 0 && <button type="button" className="toc-reveal-chapter" aria-label="Show all earlier chapters"
-          onClick={() => setExpanded(sides => ({ ...sides, before: true }))}>↑</button>}
+          onClick={() => revealChapters('before')}>↑</button>}
         <div className="toc-window-neighbors" ref={earlierChapters}>{rows.slice(0, currentTitleIndex)}</div>
         {rows[currentTitleIndex]}
         <div className="toc-window-sections">{rows.slice(currentTitleIndex + 1, end)}</div>
         <div className="toc-window-neighbors">{rows.slice(end)}</div>
         {last < publishedPages.length - 1 && <button type="button" className="toc-reveal-chapter" aria-label="Show all later chapters"
-          onClick={() => setExpanded(sides => ({ ...sides, after: true }))}>↓</button>}
+          onClick={() => revealChapters('after')}>↓</button>}
       </> : rows}
       {hoveredBipartite && activeBipartite && activeBipartiteItem && typeof document !== 'undefined' && createPortal(
         <div

@@ -7,7 +7,7 @@ import { vim } from '@replit/codemirror-vim'
 import MarkdownIt from 'markdown-it'
 import { renderMarkdownMathWith } from '../../renderMarkdownMath'
 import vimLogo from './vim-logo.png'
-import { mountClassroomInlineQmdEditor, mountClassroomInsertPanel } from './classroom-inline-qmd-editor'
+import { createRInsertButton, mountClassroomInlineQmdEditor, mountClassroomInsertPanel } from './classroom-inline-qmd-editor'
 import { classroomImageAttributes, classroomImageCssWidth } from '../../../server/lib/classroom-image-width.mjs'
 import { classroomAttachmentLinked, classroomLinkedAttachmentMessage } from '../../../server/lib/classroom-library-links.mjs'
 import { openClassroomRunCache } from './classroom-notebook-save'
@@ -207,6 +207,12 @@ function ensureNotebookStyles() {
       border-radius: .5rem; background: var(--bs-body-bg, white);
       box-shadow: 0 .15rem .6rem #0001; max-block-size: 65vh; overflow: auto; }
     .classroom-nb-insert-actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+    .classroom-nb-answer-buttons .classroom-nb-photo-actions { display: inline-flex; align-items: center; gap: .25rem; }
+    .classroom-nb-draft > .classroom-nb-photo-tray:empty { display: none; }
+    .classroom-nb-draft > .classroom-nb-photo-tray:not(:empty) { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: .45rem; margin-top: .5rem; }
+    .classroom-nb-draft > .classroom-nb-photo-tray figure { inline-size: auto; }
+    .classroom-nb-draft > .classroom-nb-photo-tray img { block-size: 5rem; }
+    .classroom-nb-draft > .classroom-nb-answer-feedback-item:not(.visually-hidden) { margin-top: .45rem; }
     .classroom-nb-r-insert-logo { inline-size: 1.5rem; block-size: 1.25rem; object-fit: contain; filter: grayscale(1); opacity: .8; }
     .classroom-nb-insert-drawer .classroom-nb-photo-tray:empty { display: none; }
     .classroom-nb-insert-drawer .classroom-nb-photo-tray:not(:empty) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
@@ -284,6 +290,7 @@ export function mountHomeworkNotebook({
   questions = discoverHomeworkQuestions(document),
   phone = new URL(location.href).searchParams.has('phone'),
   pdfjsBase = '/classroom/notebook-assets/pdfjs/',
+  inlineInsert = (() => { try { return typeof window !== 'undefined' && window.self !== window.top } catch { return true } })(),
 } = {}) {
   if (!adapter || !questions.length) return null
   ensureNotebookStyles()
@@ -406,7 +413,11 @@ export function mountHomeworkNotebook({
   const setupByQuestion = new Map()
   const inlineEditors = new Map()
   const audioPlayers = new Map()
-  const insertMenu = mountClassroomInsertPanel(document.body)
+  // Inside a full-document-height canvas iframe (ClassroomApp / HtmlPageShape),
+  // `position: fixed; inset-block-end: 1rem` strands the floating `+` button
+  // and feedback toast thousands of pixels below the active problem. Mount
+  // insert controls, photo tray, and feedback inline per answer box instead.
+  const insertMenu = inlineInsert ? null : mountClassroomInsertPanel(document.body)
   let navigationQuestion
   let draftMetadata = {}
   let tableLibraryAvailable = adapter.capabilities?.tableLibrary !== false
@@ -451,8 +462,9 @@ export function mountHomeworkNotebook({
 
   const libraryStatus = element('div', '', { className: 'visually-hidden' })
   libraryStatus.setAttribute('role', 'status')
-  const answerFeedback = element('div', '', { className: 'classroom-nb-answer-feedback' })
-  document.body.append(libraryStatus, answerFeedback)
+  const answerFeedback = inlineInsert ? null : element('div', '', { className: 'classroom-nb-answer-feedback' })
+  if (answerFeedback) document.body.append(libraryStatus, answerFeedback)
+  else document.body.append(libraryStatus)
 
   function copyMediaAction(title, label, markdownText, confirmation) {
     let timer
@@ -732,6 +744,10 @@ export function mountHomeworkNotebook({
     else form.append(answerButtons)
 
     const photoActions = element('div', '', { className: 'classroom-nb-photo-actions' })
+    const inlineRButton = inlineInsert ? createRInsertButton(document) : null
+    if (inlineInsert) {
+      answerButtons.prepend(inlineRButton, photoActions)
+    }
     const tray = element('div', '', { className: 'classroom-nb-photo-tray' })
     tray.setAttribute('aria-label', 'Library for this question')
     const itemStatus = element('output')
@@ -740,7 +756,7 @@ export function mountHomeworkNotebook({
     const feedback = element('div', '', { className: 'classroom-nb-answer-feedback-item visually-hidden' })
     const dismiss = element('button', 'Dismiss', { type: 'button', className: 'btn btn-sm btn-outline-secondary', hidden: true })
     feedback.append(itemStatus, itemRetry, dismiss)
-    answerFeedback.append(feedback)
+    if (answerFeedback) answerFeedback.append(feedback)
 
     let retryRequired = false
     function setAnswerStatus(message, { error = false, canRetry = false } = {}) {
@@ -1101,8 +1117,14 @@ export function mountHomeworkNotebook({
         },
         showError: showItemError,
         extensions: proseExtensions,
-        insertPanel: { menu: insertMenu, photoActions, photoTray: tray },
+        insertPanel: insertMenu ? { menu: insertMenu, photoActions, photoTray: tray } : null,
       })
+      if (inlineRButton) {
+        inlineRButton.addEventListener('click', () => {
+          try { inlineEditor?.insertR() }
+          catch (error) { showItemError(error.message) }
+        })
+      }
       editor = inlineEditor.view
       inlineEditors.set(questionId, inlineEditor)
       if (navigationQuestion === questionId) inlineEditor.selectInsert()
@@ -1176,6 +1198,7 @@ export function mountHomeworkNotebook({
     })
     template.addEventListener('pointerdown', () => inlineEditor?.selectInsert())
     form.append(label, answer, renderedAnswer)
+    if (inlineInsert) form.append(tray, feedback)
     templateBody.append(form)
     answerControls.set(questionId, renderLibrary)
 

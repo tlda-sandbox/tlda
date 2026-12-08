@@ -314,19 +314,10 @@ export function mountClassroomInlineQmdEditor({
   return editor
 }
 
-export function mountClassroomInsertPanel(parent) {
-  const doc = parent.ownerDocument
-  const menu = doc.createElement('details')
-  const summary = doc.createElement('summary')
+export function createRInsertButton(doc) {
   const r = doc.createElement('button')
-  const actions = doc.createElement('div')
-  const drawer = doc.createElement('div')
-  menu.className = 'classroom-nb-insert-panel'
-  menu.hidden = true
-  summary.textContent = '+'
-  summary.setAttribute('aria-label', 'Insert into answer')
   r.type = 'button'
-  r.className = 'classroom-nb-photo-action'
+  r.className = 'btn classroom-nb-photo-action'
   r.setAttribute('aria-label', 'R chunk')
   r.title = 'Insert R chunk'
   const icon = doc.createElement('img')
@@ -334,6 +325,20 @@ export function mountClassroomInsertPanel(parent) {
   icon.src = rLogo
   icon.alt = ''
   r.append(icon)
+  return r
+}
+
+export function mountClassroomInsertPanel(parent) {
+  const doc = parent.ownerDocument
+  const menu = doc.createElement('details')
+  const summary = doc.createElement('summary')
+  const r = createRInsertButton(doc)
+  const actions = doc.createElement('div')
+  const drawer = doc.createElement('div')
+  menu.className = 'classroom-nb-insert-panel'
+  menu.hidden = true
+  summary.textContent = '+'
+  summary.setAttribute('aria-label', 'Insert into answer')
   actions.className = 'classroom-nb-insert-actions'
   drawer.className = 'classroom-nb-insert-drawer'
   drawer.append(actions)

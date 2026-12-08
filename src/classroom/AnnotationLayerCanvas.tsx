@@ -60,17 +60,27 @@ import './StudentAnnotationOverlay.css'
  * being safe — the quiet one is the same defect waiting on a different flush —
  * so both go through here.
  */
-function mirror(name: string, observe: () => unknown, write: () => void): () => void {
+function mirror(
+  name: string,
+  observe: () => unknown,
+  write: () => void,
+  options?: { skipInitial?: boolean; shouldSkip?: () => boolean },
+): () => void {
   let queued = false
   let stopped = false
+  let initialized = false
   const stop = react(name, () => {
     observe()
+    const first = !initialized
+    initialized = true
+    if (first && options?.skipInitial) return
+    if (options?.shouldSkip?.()) return
     if (queued) return
     queued = true
     queueMicrotask(() => {
       queued = false
       // The reactor may have been torn down between queueing and running.
-      if (!stopped) write()
+      if (!stopped && !options?.shouldSkip?.()) write()
     })
   })
   return () => { stopped = true; stop() }
@@ -156,6 +166,9 @@ export function AnnotationLayerCanvas({
   bounds,
 }: AnnotationLayerCanvasProps) {
   const overlayRootRef = useRef<HTMLDivElement>(null)
+  // Guards book -> overlay camera writes so the reverse overlay -> book
+  // reactor never queues a stale microtask echo back onto the book editor.
+  const syncingFromBookRef = useRef(false)
   // Whether the camera is owned outside this component. A boolean, not the
   // camera itself, so the effects below do not resubscribe on every pan.
   const cameraIsExternal = explicitCamera !== undefined
@@ -206,7 +219,12 @@ export function AnnotationLayerCanvas({
       const camera = bookEditor.getCamera()
       const current = overlayEditor.getCamera()
       if (current.x === camera.x && current.y === camera.y && current.z === camera.z) return
-      overlayEditor.setCamera(camera, { immediate: true })
+      syncingFromBookRef.current = true
+      try {
+        overlayEditor.setCamera(camera, { immediate: true })
+      } finally {
+        syncingFromBookRef.current = false
+      }
     })
   }, [bookEditor, overlayEditor, explicitCamera])
 
@@ -238,20 +256,20 @@ export function AnnotationLayerCanvas({
   //
   // The two mirrors do not chase each other: each compares before it writes and
   // returns when the cameras already agree, so the pair settles after one pass.
+  // Only carry camera back while this overlay is actively capturing pointer
+  // gestures (drawing tools on the write target). When not capturing, the
+  // overlay is pointer-events: none and takes no gestures, so running a
+  // reverse mirror only risks echoing stale cameras back onto the book during
+  // rapid wheel/momentum scroll or Mine <-> Class layer switches.
   useEffect(() => {
-    // Stands down when the camera is owned outside: `bookEditor` is then the
-    // editor the surface underneath is DERIVED from, not the surface itself, so
-    // writing to it would move every view built on it and feed back into this
-    // layer through the inbound effect. The gesture goes to `onCameraChange`
-    // instead — see the effect below.
-    if (cameraIsExternal || !bookEditor || !overlayEditor || !isWriteTarget) return
+    if (cameraIsExternal || !bookEditor || !overlayEditor || !capturing) return
     return mirror('carry overlay camera back to book', () => overlayEditor.getCamera(), () => {
       const camera = overlayEditor.getCamera()
       const current = bookEditor.getCamera()
       if (current.x === camera.x && current.y === camera.y && current.z === camera.z) return
       bookEditor.setCamera(camera, { immediate: true })
-    })
-  }, [bookEditor, overlayEditor, isWriteTarget, cameraIsExternal])
+    }, { skipInitial: true, shouldSkip: () => syncingFromBookRef.current })
+  }, [bookEditor, overlayEditor, capturing, cameraIsExternal])
 
   // Explicit-camera mode carries nothing back. The surface underneath owns its
   // camera and the follow effect above hands it to this layer; a gesture this
