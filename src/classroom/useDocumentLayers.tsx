@@ -4,8 +4,9 @@ import type { Editor } from 'tldraw'
 import { StudentAnnotationOverlay } from './StudentAnnotationOverlay'
 import { studentOverlayRoomId } from './studentOverlayRoom'
 import { StickyBar } from '../sticky/StickyBar'
-import { classroomApi, transferLayerShapes, type ClassroomIdentity } from './api'
+import { classroomApi, fetchRoomCapabilities, transferLayerShapes, type ClassroomIdentity } from './api'
 import {
+  applyLayerCapabilities,
   registerLayer,
   registeredLayers,
   unregisterLayer,
@@ -15,6 +16,7 @@ import {
   setWriteTarget,
   type BookLayerState,
   type BookLayerId,
+  type LayerCapability,
 } from './bookLayers'
 import { moveShapesToLayer, copyShapesToLayer, layerFrameConversion } from './moveBetweenLayers'
 import { getEditorWMCore } from '../wm/editor-wm'
@@ -167,6 +169,34 @@ export function useDocumentLayers({
     return mineOwnerId ? studentOverlayRoomId(roomId, mineOwnerId) : null
   }, [roomId, mineOwnerId])
 
+  // What the server grants this reader in each layer's room, asked whenever
+  // the document or the reader changes. The seed rows assume every layer is
+  // writable; this is where that stops being an assumption — a read layer
+  // keeps its visibility toggle but cannot become the write target, a denied
+  // layer leaves the list (and its overlay below never opens), and writing
+  // falls back to the first layer that is still writable. BookLayerId names
+  // only these two rooms (registered rows reuse the ids), so the two rooms
+  // are the whole ask. A failed lookup leaves the rows as they stand: the
+  // server still enforces every socket and transfer, so the cost is a
+  // control offering what the server then refuses with its reason.
+  const [capabilities, setCapabilities] = useState<Partial<Record<BookLayerId, LayerCapability>>>({})
+  useEffect(() => {
+    const asked: [BookLayerId, string][] = [['common', roomId]]
+    const mineRoom = roomForLayer('mine')
+    if (mineRoom) asked.push(['mine', mineRoom])
+    let cancelled = false
+    fetchRoomCapabilities(asked.map(([, room]) => room))
+      .then(found => {
+        if (cancelled) return
+        const byLayer: Partial<Record<BookLayerId, LayerCapability>> = {}
+        for (const [id, room] of asked) if (found[room]) byLayer[id] = found[room]
+        setCapabilities(byLayer)
+        setLayers(current => applyLayerCapabilities(current, byLayer))
+      })
+      .catch(() => { /* capabilities unknown; the seed stands and the server enforces */ })
+    return () => { cancelled = true }
+  }, [roomId, identity, roomForLayer])
+
   // Move and copy are performed by the server against the authoritative room
   // stores; this side names the rooms, the selection, and the relative frame,
   // and writes nothing locally. The change arrives through sync like any other
@@ -240,7 +270,7 @@ export function useDocumentLayers({
   // overlay and no control, and the document is unchanged.
   const overlays = (
     <>
-      {mineOwnerId && (
+      {mineOwnerId && capabilities.mine !== 'deny' && (
         <StudentAnnotationOverlay
           key={`${resetKey}:${mineOwnerId}`}
           bookRoomId={roomId}
