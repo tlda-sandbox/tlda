@@ -233,7 +233,8 @@ export function companionDeclarations(content, blocks) {
   return out
 }
 
-const TAG = /(?:^|[\s(,;])([A-Za-z][A-Za-z0-9]*:[A-Za-z0-9_.\-]*[A-Za-z0-9_])(?:\s*\(([^)]*)\))?/g
+// A label, optionally qualified by a TeX target as headers are (`target/label`).
+const TAG = /(?:^|[\s(,;])((?:[A-Za-z0-9_.\-]+\/)?[A-Za-z][A-Za-z0-9]*:[A-Za-z0-9_.\-]*[A-Za-z0-9_])(?:\s*\(([^)]*)\))?/g
 const LEAN_ONLY = /not printed|lean convention|lean wiring|not an assumption/i
 
 /** A structure's fields, each with the paper parts its comment names. */

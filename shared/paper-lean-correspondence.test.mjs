@@ -267,6 +267,20 @@ structure ThirdRow where
   assert.deepEqual(at(rows, 'as:a').lean.fields.map(f => [f.structure, f.field, f.part]), [['FirstRow', 'x', 'c']])
 })
 
+test('a field tag qualified by its TeX target names that target\'s label', () => {
+  const content = `structure Engine : Prop where
+  fast : True  -- supplement/prop:engine (b)
+  slow : True  -- elsewhere/prop:engine
+`
+  const rows = paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }, { target: 'supplement', root: 'paper/supplement.tex', read, theoremMap: {} }],
+    companions: [{ file: 'checks/Engine.lean', content }],
+  }).rows
+  const engine = rows.find(r => !r.repeat && r.label === 'prop:engine')
+  // A prefix that names no target resolves nothing.
+  assert.deepEqual(engine.lean.fields.map(f => [f.structure, f.field, f.part]), [['Engine', 'fast', 'b']])
+})
+
 test('an environment the paper declares itself is the range of the theorem the map says it holds', async () => {
   const { paperItems } = await import('./paper-lean-correspondence.mjs')
   const filler = 'Prose that keeps the next label well away from any heading. '.repeat(6)
