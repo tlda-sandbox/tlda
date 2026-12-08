@@ -16,6 +16,7 @@ import { findQuartoProjectConfigSync, isAnyProjectConfig, isBookProjectType } fr
 import { prepareWalkthroughRender, finishDeckWorkflowOutput } from './deck-workflow-output.mjs'
 import { prepareRenvEnvironment } from './build-renv.mjs'
 import { isMissingCommandError, missingToolchainError } from '../../shared/toolchain-errors.mjs'
+import { BASELINE_STANDALONE_QUARTO_YML } from './standalone-qmd.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -188,6 +189,7 @@ export async function compileQuartoRoot({
   // easier.
   const args = ['render', root]
   let ephemeralProfilePath = null
+  let ephemeralBaselineConfigPath = null
   if (reader) {
     if (!READER_PROFILE_FILES.some(file => existsSync(join(projectDir, file)))) {
       throw new Error(`[quarto] ${root}: reader companion requires the reader profile in this build tree`)
@@ -202,6 +204,15 @@ export async function compileQuartoRoot({
         ephemeralProfilePath,
         `project:\n  type: default\n  render:\n    - ${JSON.stringify(root)}\n`,
       )
+    } else if (!invocation.isDeck && !findQuartoProjectConfigSync(projectDir, { eligible: isAnyProjectConfig, fallback: true })) {
+      // Standalone .qmd with no project _quarto.yml: provide the baseline
+      // HTML styling config (callout-appearance: simple, haddock, katex, svg).
+      // Document YAML frontmatter still overrides any project-level default.
+      const candidate = join(projectDir, '_quarto.yml')
+      if (!existsSync(candidate)) {
+        ephemeralBaselineConfigPath = candidate
+        writeFileSync(ephemeralBaselineConfigPath, BASELINE_STANDALONE_QUARTO_YML)
+      }
     }
   }
   if (outputFile !== null) args.push('--metadata', `output-file:${outputFile}`)
@@ -253,6 +264,7 @@ export async function compileQuartoRoot({
     detach()
     walkthrough.restore()
     if (ephemeralProfilePath) rmSync(ephemeralProfilePath, { force: true })
+    if (ephemeralBaselineConfigPath) rmSync(ephemeralBaselineConfigPath, { force: true })
   }
   // `execFileAsync` resolves only on status 0: reaching the parse means quarto
   // exited cleanly, and the status rides along so a count mismatch says that.

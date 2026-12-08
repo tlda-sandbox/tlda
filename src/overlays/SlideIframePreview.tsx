@@ -41,7 +41,7 @@ function previewDocument(iframe: HTMLIFrameElement | null) {
 
 function markdownSectionDocument(doc: Document | null, frame: AnnotationViewerSlideFrame) {
   return frame.mode === 'section' && !!doc
-    && (frame.srcDoc ? !!frame.markdownSource : doc.body?.hasAttribute('data-tlda-markdown'))
+    && (frame.srcDoc ? !!(frame.markdownSource || frame.renderedNote) : doc.body?.hasAttribute('data-tlda-markdown'))
 }
 
 export function SlideIframePreview(props: PreviewProps) {
@@ -51,7 +51,7 @@ export function SlideIframePreview(props: PreviewProps) {
 function DocumentFrame({ frame, width, height }: PreviewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
-  const staticMarkdown = frame.mode === 'section' && !!frame.srcDoc && !!frame.markdownSource
+  const staticMarkdown = frame.mode === 'section' && !!frame.srcDoc && !!(frame.markdownSource || frame.renderedNote)
   const [src, setSrc] = useState<string | null>(initialSrc(frame))
   const [shown, setShown] = useState(false)
   // The frame is reloaded on a corrected slide at most once. A new place is a
@@ -177,7 +177,7 @@ function DocumentFrame({ frame, width, height }: PreviewProps) {
   const status = frame.problem || `Loading ${frame.mode === 'section' ? `section #${frame.place.kind === 'slide' ? frame.place.slideId : ''}` : slidePlaceLabel(frame.place)}…`
   return (
     <div ref={containerRef} className="annotation-viewer-slide-frame" style={{ position: 'relative', width, height,
-      background: frame.markdownSource ? 'var(--tlda-canvas-background, var(--color-background, var(--tl-color-background, #f8fafb)))' : '#fff' }}>
+      background: (frame.markdownSource || frame.renderedNote) ? 'var(--tlda-canvas-background, var(--color-background, var(--tl-color-background, #f8fafb)))' : '#fff' }}>
       {(src || frame.srcDoc) && (
         <iframe
           ref={iframeRef}
@@ -208,7 +208,7 @@ function DocumentFrame({ frame, width, height }: PreviewProps) {
       {!shown && (
         <div className="annotation-viewer-slide-frame-status" style={{ position: 'absolute', inset: 0, display: 'flex',
           alignItems: 'center', justifyContent: 'center', padding: 16, textAlign: 'center', font: '13px system-ui, sans-serif',
-          color: frame.markdownSource ? 'var(--color-text, var(--tl-color-text, #555))' : '#555' }}>
+          color: (frame.markdownSource || frame.renderedNote) ? 'var(--color-text, var(--tl-color-text, #555))' : '#555' }}>
           {status}
         </div>
       )}

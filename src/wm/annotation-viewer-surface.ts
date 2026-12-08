@@ -37,6 +37,8 @@ export interface AnnotationViewerSlideFrame {
 		sourceShapeId?: string
 		eventId?: string | number | null
 	}
+	/** Read-only rendered note HTML (e.g. a standalone .qmd note) with no /parts filing target. */
+	renderedNote?: boolean
 	mode: 'slide' | 'section'
 	path: string
 	href: string

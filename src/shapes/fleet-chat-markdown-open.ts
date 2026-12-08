@@ -420,7 +420,7 @@ export function openSourcePlaceChip(editor: Editor, target: HTMLElement, beside?
   const key = chipOpenKey(source.url || '', source.path)
   if (!beginChipOpen(element, key)) return true
   const title = chipFileTitle(source.path) || source.path
-  const eventId = element.closest('[data-msg-id]')?.getAttribute('data-msg-id') || null
+  const eventId = element.dataset.fileEvent || element.closest('[data-msg-id]')?.getAttribute('data-msg-id') || null
   const project = openProjectName()
   void (async () => {
     const place = project ? await readSourcePlace(project, source.path, eventId) : { reached: false as const, reason: 'no project is open' }
@@ -452,14 +452,28 @@ export function openSourcePlaceChip(editor: Editor, target: HTMLElement, beside?
       await openChatDocument(mainEditor, { x: rect.right + 16, y: element.getBoundingClientRect().top }, `/docs/${project}/${place.page}`, title, undefined, 'click')
       return
     }
-    const html = await sourceTextPage(source.path, source.url, eventId, source.line, note)
+    let html: string
+    let renderedNote = false
+    if (/\.qmd$/i.test(source.path)) {
+      try {
+        html = await loadMarkdownChipPreview({
+          path: source.path, url: source.url, eventId,
+          base: window.location.href, signal: new AbortController().signal,
+        })
+        renderedNote = true
+      } catch {
+        html = await sourceTextPage(source.path, source.url, eventId, source.line, note)
+      }
+    } else {
+      html = await sourceTextPage(source.path, source.url, eventId, source.line, note)
+    }
     await whenDeviceReady()
     const rect = element.getBoundingClientRect()
     dispatchManagedAnnotationViewerRequest({
-      surfaceKey: `source-text:${eventId || ''}:${source.url || source.path}`,
+      surfaceKey: `${renderedNote ? 'qmd-preview' : 'source-text'}:${eventId || ''}:${source.url || source.path}`,
       bounds: { x: 0, y: 0, w: 1, h: 1 }, label: title, chipRect: rect, pinned: true, centerOnAnchor: true,
       owner: { userId: getHumanId(), deviceId: getDeviceId() }, viewport: { w: window.innerWidth, h: window.innerHeight },
-      frame: { mode: 'section', path: '', href: '', at: null, srcDoc: html,
+      frame: { mode: 'section', path: '', href: '', at: null, srcDoc: html, ...(renderedNote ? { renderedNote: true } : {}),
         place: source.line ? { kind: 'line', line: source.line } : { kind: 'slide', slideId: '' } },
     })
   })()

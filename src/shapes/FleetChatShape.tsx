@@ -179,7 +179,7 @@ import {
 } from '../wm/annotation-viewer-surface'
 import { hideSlideUnlessIntoViewer, resolveCanvasPlaceHref, showAnySlidePreview } from '../sourceSlideHover'
 import { bindPreviewEyes, eyeOpenDelayMs, insertPreviewEyes } from '../previewEye'
-import { chipFileTitle, markdownChipSource, markdownChipViewerContent } from './markdown-chip-hover.mjs'
+import { chipFileTitle, notePreviewChipSource, markdownChipViewerContent } from './markdown-chip-hover.mjs'
 import { createLightboxSurfaceRequest } from '../wm/lightbox-surface'
 import {
   dismissManagedSurface,
@@ -6638,11 +6638,11 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
         if (stillHovered()) showPopover(html)
       }
       const ref = chip.dataset
-      const markdown = markdownChipSource(chip)
+      const markdown = notePreviewChipSource(chip)
       if (markdown) {
         const mainEditor = (window as Window & { __tldraw_editor__?: Editor }).__tldraw_editor__ || editor
         const content = await markdownChipViewerContent(mainEditor, chip, markdown, {
-          projectName: doc?.projectName || '', sourceShapeId: shape.id, eventId: Number(msgId) || null,
+          projectName: doc?.projectName || '', sourceShapeId: shape.id, eventId: Number(ref.fileEvent || msgId) || null,
           base: window.location.href, signal: controller.signal,
         })
         if (!content || !stillHovered() || controller.signal.aborted) return

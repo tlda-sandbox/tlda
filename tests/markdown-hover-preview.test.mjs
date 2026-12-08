@@ -11,7 +11,11 @@ test('preview uses document Markdown renderer with headings, emphasis and math',
   assert.match(html, /<h1[^>]*>Heading/)
   assert.match(html, /<strong>Bold<\/strong>/)
   assert.match(html, /katex/)
-  assert.throws(() => renderMarkdownHover('text', 'script.js'), /Markdown file/)
+  const qmdHtml = renderMarkdownHover('---\ntitle: "Quick Note"\n---\n\n::: {.callout-note}\n$x^2$\n:::\n', 'note.qmd')
+  assert.match(qmdHtml, /<h1[^>]*>Quick Note/)
+  assert.match(qmdHtml, /tlda-qmd-callout-note/)
+  assert.match(qmdHtml, /katex/)
+  assert.throws(() => renderMarkdownHover('text', 'script.js'), /Markdown or Quarto/)
 })
 
 // Skip, 2026-11-23: a Markdown doc opens in the annotation viewer at any size.
