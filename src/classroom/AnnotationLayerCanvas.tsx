@@ -415,9 +415,11 @@ export function AnnotationLayerCanvas({
 }
 
 // The overlay is a sheet of marks over someone else's canvas: no background to
-// paint over the book, and no grid, scribble or handle chrome of its own.
+// paint over the book, no loading splash of its own, and no grid, scribble or
+// handle chrome.
 const OVERLAY_COMPONENTS = {
   Background: null,
+  LoadingScreen: null,
   Grid: null,
   PageMenu: null,
   NavigationPanel: null,
