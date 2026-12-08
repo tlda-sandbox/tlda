@@ -320,11 +320,11 @@ function isRedundantDocstring(doc, row) {
 // Lean is drawn as the app draws a Lean document (lean-source-page.mjs), as
 // one HTML block: markdown-it ends an HTML block at a blank line, and an
 // empty Lean line is a span, never a blank line. Wrapped for the 800 px column.
-function renderLeanExcerpt(raw, { rootNamespace = null, isStructure = false } = {}) {
+function renderLeanExcerpt(raw, { rootNamespace = null, isStructure = false, links = null } = {}) {
   const cleaned = isStructure ? leanCode(raw) : String(raw).replace(/\s+$/, '')
   const { text: shortened, tooltips } = shortenLeanNamespacesWithMap(cleaned, rootNamespace)
   const dimLines = boilerplateLines(shortened, { isStructure })
-  return leanCodeBlockHtml(shortened, { wrap: true, dimLines, tooltips })
+  return leanCodeBlockHtml(shortened, { wrap: true, dimLines, tooltips, links })
 }
 
 const SECTION_STYLE = `<style>
@@ -338,6 +338,15 @@ const SECTION_STYLE = `<style>
 details { margin: 6px 0 10px; padding-left: 10px; border-left: 2px solid rgba(100,116,139,0.22); }
 details > summary { cursor: pointer; color: #374151; font-size: 0.9em; padding: 2px 0; }
 details > summary:hover { color: #111827; }
+.lean-link { border-bottom: 1px dotted rgba(37,99,235,0.22); }
+.lean-item:hover .lean-link { border-bottom-color: rgba(37,99,235,0.6); }
+.lean-map { margin: 6px 0 12px; font-size: 0.84em; color: #374151; }
+.lean-map-head { color: #57606a; margin-bottom: 3px; }
+.lean-map table { border-collapse: collapse; width: 100%; }
+.lean-map td { padding: 2px 8px 2px 0; vertical-align: top; border-top: 1px solid rgba(100,116,139,0.12); }
+.lean-map td.lean-map-lean { font-family: 'SF Mono', 'Fira Mono', monospace; font-size: 0.95em; color: #24292f; }
+.lean-map tr { transition: background 0.12s ease; }
+.lean-map .agree { color: #1a7f37; } .lean-map .differ { color: #9a5b00; font-weight: 600; } .lean-map .quiet { color: #6a737d; }
 </style>`
 
 function dominantNamespace(record) {
@@ -377,17 +386,93 @@ function edgeMarks(edges, nameOf) {
   return marks
 }
 
-function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf = k => k.split('\u0000')[1] } = {}) {
+/** A chip that jumps from `row` to `dep` in the column. */
+function useChip(row, dep, { label = null, tip = null } = {}) {
+  const depPage = dep.clip?.page ?? dep.page ?? null
+  const samePage = dep.target === row.target && depPage === (row.clip?.page ?? row.page ?? null)
+  const pageLabel = depPage && !samePage ? ` · p. ${depPage}` : ''
+  const leanNames = dep.lean?.blocks?.map(b => b.name).filter(Boolean) || []
+  const title = tip || (leanNames.length
+    ? `${leanNames.slice(0, 3).join(', ')} — jump to ${itemName(dep)}${pageLabel} in Paper ⇄ Lean`
+    : `Jump to ${itemName(dep)}${pageLabel} in Paper ⇄ Lean`)
+  return `<span role="button" tabindex="0" class="lean-use-chip" data-lean-jump-label="${escapeHtml(dep.label)}" data-lean-jump-target="${escapeHtml(dep.target)}" data-lean-jump-page="${depPage ?? ''}" data-lean-from="${escapeHtml(itemName(row))}" title="${escapeHtml(title)}">${escapeHtml(label || itemName(dep))}${pageLabel}</span>`
+}
+
+const STORY = {
+  agree: ['agree', "↔ cited, and Lean's statement uses it"],
+  paperOnly: ['differ', "≠ cited; Lean's statement does not use it"],
+  leanOnly: ['differ', "≠ Lean's statement uses it; not cited"],
+  unmapped: ['quiet', 'cited; no Lean counterpart'],
+  unmeasured: ['quiet', "○ cited; Lean's use not measured"],
+  borrowed: ['differ', '⚠ assumed in Lean, not proved'],
+}
+
+/**
+ * The mapping story of a theorem, told under its Lean statement: one line per
+ * paper item its statement cites or Lean's statement reaches, and per
+ * hypothesis Lean assumes that no paper label names, each with the Lean
+ * declarations it is mapped to. The citations are a seed, not the paper's
+ * dependency graph; each line is a lead to read, never a verdict. Each line
+ * and its declarations in the statement share a link id, lit together on hover.
+ */
+function mappingStory(row, { rowOf, chip, nextLink }) {
+  const edges = row.lean.edges
+  if (!edges) return null
+  const leanNames = key => {
+    const target = rowOf(key)
+    if (!target) return []
+    // What a statement names: a block's declaration, or a field's structure.
+    const names = [...target.lean.blocks.filter(b => b.name).map(b => ({ shown: b.name, token: b.name.split('.').at(-1) })),
+      ...target.lean.fields.map(f => ({ shown: `${f.structure}.${f.field}`, token: f.structure.split('.').at(-1) }))]
+    return names.filter((n, i) => names.findIndex(m => m.shown === n.shown) === i)
+  }
+  const lines = []
+  const add = (key, story, names = leanNames(key), extra = {}) => lines.push({ key, story, names, link: nextLink(), ...extra })
+  if (edges.measured) {
+    for (const k of edges.agree) add(k, 'agree')
+    for (const k of edges.paperOnly) add(k, 'paperOnly')
+    for (const k of edges.leanOnly) add(k, 'leanOnly')
+    for (const k of edges.unmapped) add(k, 'unmapped')
+  } else {
+    for (const k of row.cites || []) {
+      const target = rowOf(k)
+      if (!target || target.kind === 'claim' || target.kind === 'section') continue
+      add(k, leanNames(k).length ? 'unmeasured' : 'unmapped')
+    }
+  }
+  for (const h of row.lean.leanOnly.filter(item => item.role === 'hypothesis')) add(null, 'borrowed', [{ shown: h.name, token: h.name.split('.').at(-1) }], { hypothesis: h })
+  if (!lines.length) return null
+  const links = new Map()
+  for (const line of lines) for (const name of line.names) if (!links.has(name.token)) links.set(name.token, line.link)
+  const head = edges.measured
+    ? "Mapping · what the statement cites ⇄ what Lean's statement uses"
+    : "Mapping · what the statement cites, and its Lean counterparts · Lean's side not measured: no fresh check record of what its statement uses"
+  const cells = lines.map(line => {
+    const [tone, text] = STORY[line.story]
+    const paper = line.key ? chip(line.key) : '<span class="quiet">—</span>'
+    const lean = line.hypothesis
+      ? `<span role="button" tabindex="0" data-lean-file="${escapeHtml(line.hypothesis.path)}" data-lean-line="${line.hypothesis.line}" title="${escapeHtml(line.hypothesis.doc ? `${line.hypothesis.doc} (${line.hypothesis.path}:${line.hypothesis.line})` : `Open ${line.hypothesis.path}:${line.hypothesis.line}`)}" style="cursor: pointer; border-bottom: 1px dotted #9a5b00;">${escapeHtml(line.names[0].shown)}</span>`
+      : line.names.length ? line.names.map(n => escapeHtml(n.shown.split('.').slice(-2).join('.'))).join(', ') : '<span class="quiet">—</span>'
+    return `<tr data-lk="${line.link}"><td>${paper}</td><td class="lean-map-lean">${lean}</td><td class="${tone}">${escapeHtml(text)}</td></tr>`
+  })
+  const style = `<style>${lines.map(l => `main:has([data-lk="${l.link}"]:hover) [data-lk="${l.link}"]`).join(',\n')} { background: rgba(37,99,235,0.16); border-radius: 3px; }</style>`
+  return { links, html: `<div class="lean-map">${style}<div class="lean-map-head">${escapeHtml(head)}${edges.truncated ? ' · Lean graph truncated' : ''}</div><table>${cells.join('')}</table></div>` }
+}
+
+function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf = k => k.split('\u0000')[1], rowOf = () => null, chip = null, nextLink = null } = {}) {
   const out = []
   const lean = row.lean
   const theorem = lean.blocks.find(b => b.kind === 'theorem')
+  // A theorem with Lean tells its mapping under its statement; the marks and
+  // chips above the statement are for the rest.
+  const story = chip && nextLink ? mappingStory(row, { rowOf, chip, nextLink }) : null
   const pairs = row.kind === 'claim' ? lean.blocks.filter(b => b.kind === 'theorem') : lean.blocks.filter(b => b.kind === 'structure' || b.kind === 'def')
   const plainMarks = [
     theorem?.check ? STATUS[theorem.check.status] || theorem.check.status : null,
     theorem?.check?.assumes?.length ? `assumes ${theorem.check.assumes.join(', ')}` : null,
     PAIRING[lean.pairing] || null,
   ].filter(Boolean).map(mark => `**${mark}**`)
-  const externalHyps = lean.leanOnly.filter(item => item.role === 'hypothesis')
+  const externalHyps = story ? [] : lean.leanOnly.filter(item => item.role === 'hypothesis')
   if (externalHyps.length) {
     const links = externalHyps.map(item => {
       const tip = item.doc ? `${item.doc} (${item.path}:${item.line})` : `Open ${item.path}:${item.line}`
@@ -395,26 +480,14 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     }).join(', ')
     plainMarks.push(`<span style="color: #9a5b00; font-weight: 600;">⚠ assumed in Lean, not proved:</span> ${links}`)
   }
-  plainMarks.push(...edgeMarks(lean.edges, nameOf))
+  if (!story) plainMarks.push(...edgeMarks(lean.edges, nameOf))
   const where = row.page ? ` · p. ${row.page}` : ''
   const anchor = row.label ? `<span id="${paperLeanAnchor(row.label)}" data-lean-label="${escapeHtml(row.label)}" data-lean-target="${escapeHtml(row.target)}"></span>` : ''
+  if (story) out.push('<div class="lean-item">', '')
   out.push(`### ${anchor}${itemName(row)}${row.title && row.kind !== 'equation' ? ` · ${row.title}` : ''}${note ? `${where} · ${note}` : ''}`, '')
   if (plainMarks.length) out.push(plainMarks.join(' · '), '')
-  if (uses.length) {
-    const chips = uses.map(entry => {
-      const dep = entry.target
-      const depPage = dep.clip?.page ?? dep.page ?? null
-      const samePage = dep.target === row.target && depPage === (row.clip?.page ?? row.page ?? null)
-      const pageLabel = depPage && !samePage ? ` · p. ${depPage}` : ''
-      const labelText = entry.label || itemName(dep)
-      const tip = entry.tip || (() => {
-        const leanNames = dep.lean?.blocks?.map(b => b.name).filter(Boolean) || []
-        return leanNames.length
-          ? `${leanNames.slice(0, 3).join(', ')} — jump to ${itemName(dep)}${pageLabel} in Paper ⇄ Lean`
-          : `Jump to ${itemName(dep)}${pageLabel} in Paper ⇄ Lean`
-      })()
-      return `<span role="button" tabindex="0" class="lean-use-chip" data-lean-jump-label="${escapeHtml(dep.label)}" data-lean-jump-target="${escapeHtml(dep.target)}" data-lean-jump-page="${depPage ?? ''}" data-lean-from="${escapeHtml(itemName(row))}" title="${escapeHtml(tip)}">${escapeHtml(labelText)}${pageLabel}</span>`
-    }).join('')
+  if (uses.length && !story) {
+    const chips = uses.map(entry => useChip(row, entry.target, entry)).join('')
     out.push(`<div class="lean-uses">Uses: ${chips}</div>`, '')
   }
   for (const block of pairs) {
@@ -439,15 +512,16 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
       ? authoredTheoremSignature(block.declaration?.text)
       : null
     if (authored) {
-      out.push(renderLeanExcerpt(authored, { rootNamespace: blockNs, isStructure: false }), '')
+      out.push(renderLeanExcerpt(authored, { rootNamespace: blockNs, isStructure: false, links: story?.links }), '')
       out.push('<details>', '<summary>Kernel-elaborated type</summary>', '')
       out.push(renderLeanExcerpt(block.check.statement, { rootNamespace: blockNs, isStructure: false }), '')
       out.push('</details>', '')
     } else {
       const text = block.check?.statement || block.declaration?.text || leanCode(block.source)
-      if (text) out.push(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure' }), '')
+      if (text) out.push(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null }), '')
     }
   }
+  if (story) out.push(story.html, '')
   if (row.kind === 'claim') for (const block of lean.blocks.filter(b => b.kind === 'structure')) {
     const fieldCount = block.fields?.length || 0
     const countNote = fieldCount ? ` · ${fieldCount} fields` : ''
@@ -471,6 +545,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     for (const field of lean.hiddenFields) out.push(`- ${escapeHtml(`${field.structure}.${field.field}`)} · ${escapeHtml(field.comment)}`)
     out.push('</details>', '')
   }
+  if (story) out.push('</div>', '')
   return out
 }
 
@@ -515,13 +590,16 @@ export function paperLeanSections(record) {
   const rootNamespace = dominantNamespace(record)
   const rowByKey = new Map(record.rows.filter(r => !r.repeat).map(r => [r.key, r]))
   const nameOf = k => rowByKey.has(k) ? itemName(rowByKey.get(k)) : k.split('\u0000')[1]
+  const rowOf = k => rowByKey.get(k) || null
+  let links = 0
+  const nextLink = () => `lk${++links}`
   // One line for the whole paper: how many mapped theorems' edges match the
   // paper's, differ, or have no check record that says.
   const withEdges = [...rowByKey.values()].filter(r => r.lean?.edges)
   const differ = withEdges.filter(r => r.lean.edges.measured && (r.lean.edges.paperOnly.length || r.lean.edges.leanOnly.length))
   const unmeasured = withEdges.filter(r => !r.lean.edges.measured).length
   const edgeSummary = withEdges.length
-    ? `Edges, for ${withEdges.length} mapped theorem${withEdges.length === 1 ? '' : 's'}: ${withEdges.length - differ.length - unmeasured} match the paper, ${differ.length} differ${differ.length ? ` (${differ.map(itemName).join(', ')})` : ''}, ${unmeasured} not measured.`
+    ? `Edges, for ${withEdges.length} mapped theorem${withEdges.length === 1 ? '' : 's'}, against what each statement cites: ${withEdges.length - differ.length - unmeasured} agree, ${differ.length} differ${differ.length ? ` (${differ.map(itemName).join(', ')})` : ''}, ${unmeasured} not measured.`
     : ''
   const shownKeys = new Set(shown.map(r => r.key))
   const directChildren = new Map()
@@ -592,7 +670,7 @@ export function paperLeanSections(record) {
         continue
       }
       flushEqStubs()
-      out.push(...itemMarkdown(row, { rootNamespace, uses: usesForClaim(row), nameOf }))
+      out.push(...itemMarkdown(row, { rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, chip: k => rowOf(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
       const proof = folded.get(row.key)
       if (!proof?.length) continue
       out.push('<details>', `<summary>Used in the proof of ${itemName(row)} · ${proof.length} items</summary>`, '')
