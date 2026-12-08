@@ -345,7 +345,7 @@ function useVisualViewportControlAnchor(active: boolean) {
 }
 
 const IS_TOUCH_DEVICE = (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0)
-  || (typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches)
+  || (typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches))
   || (typeof location !== 'undefined' && new URLSearchParams(location.search).has('forcetouch'))
 
 function activateHlSlot(editor: Editor, idx: number) {

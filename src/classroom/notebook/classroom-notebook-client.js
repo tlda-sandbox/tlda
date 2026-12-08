@@ -48,9 +48,15 @@ function bootstrapNotebook() {
       const notice = document.createElement('section')
       notice.className = 'classroom-nb-toolbar'
       const text = document.createElement('span')
-      text.textContent = 'Student handout preview — sign in as a student to edit and save a homework draft.'
+      text.textContent = 'Instructor preview — edits stay in this browser; sign in as a student to save and hand in.'
       notice.append(text)
       firstAnchor.before(notice)
+      const adapter = createLocalStandaloneAdapter({
+        notebookId: `instructor-preview:${assignmentId || location.pathname}`,
+        documentTitle: document.title || '',
+        questions,
+      })
+      mountHomeworkNotebook({ adapter, questions, phone, pdfjsBase })
       return
     }
     const adapter = createTldaClassroomAdapter({ apiBase, assignmentId, submitUrl })

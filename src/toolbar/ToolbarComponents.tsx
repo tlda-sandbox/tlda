@@ -53,7 +53,7 @@ const highlightColors: Record<string, string> = {
   'light-green': '#c5e8c5', 'light-red': '#f5c5c5', red: '#ff6b6b',
 }
 
-const isTouch = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
+const isTouch = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
 
 /**
  * ToolToggleZones — pen-mode-only touch targets for quick tool switching.

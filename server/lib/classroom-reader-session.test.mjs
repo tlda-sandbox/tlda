@@ -228,3 +228,22 @@ test('denied configured HTML reader receives a 403 capture error; other callers 
   assert.equal(admitted, true)
   assert.equal(allowed.body, undefined)
 })
+
+test('cross-origin approved reader embedded cookies include Partitioned and clearing expires both variants', async () => {
+  const { setClassroomCookie } = await import('./classroom-reader-session.mjs')
+  const crossRes = response()
+  setClassroomCookie(req({ origin: new URL(reader).origin }), crossRes, EMBEDDED_CLASSROOM_COOKIE, 'embedded-tok', { embedded: true })
+  assert.equal(crossRes.headers['Set-Cookie'].length, 1)
+  assert.match(crossRes.headers['Set-Cookie'][0], /HttpOnly; Secure; SameSite=None; Path=\/; Max-Age=\d+; Partitioned$/)
+
+  const clearRes = response()
+  setClassroomCookie(req({ origin: new URL(reader).origin }), clearRes, EMBEDDED_CLASSROOM_COOKIE, null, { embedded: true })
+  assert.equal(clearRes.headers['Set-Cookie'].length, 2)
+  assert.match(clearRes.headers['Set-Cookie'][0], /Max-Age=0; Partitioned$/)
+  assert.doesNotMatch(clearRes.headers['Set-Cookie'][1], /Partitioned/)
+
+  const firstPartyRes = response()
+  setClassroomCookie(req({ origin: 'https://backend.example.test' }), firstPartyRes, EMBEDDED_CLASSROOM_COOKIE, 'embedded-tok', { embedded: true })
+  assert.equal(firstPartyRes.headers['Set-Cookie'].length, 1)
+  assert.doesNotMatch(firstPartyRes.headers['Set-Cookie'][0], /Partitioned/)
+})

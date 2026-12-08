@@ -52,6 +52,8 @@ test('published slides deck takes declared page-info size, restores a shrunk per
     CustomEvent: dom.window.CustomEvent,
     MessageEvent: dom.window.MessageEvent,
     MutationObserver: dom.window.MutationObserver,
+    requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+    cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (input: RequestInfo | URL) => {
       const url = new URL(String(input), dom.window.location.href).pathname

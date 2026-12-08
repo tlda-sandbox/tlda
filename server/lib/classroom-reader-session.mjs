@@ -10,7 +10,19 @@ const ACCOUNT_COOKIE = 'tlda_classroom_account_'
 export function setClassroomCookie(req, res, name, token, { path = '/', embedded = false } = {}) {
   const secure = requestOrigin(req).startsWith('https:')
   if (embedded && !secure) return
-  res.append('Set-Cookie', `${name}=${encodeURIComponent(token || '')}; HttpOnly; ${secure ? 'Secure; ' : ''}SameSite=${embedded ? 'None' : 'Lax'}; Path=${path}; Max-Age=${token ? CLASSROOM_SESSION_MS / 1000 : 0}`)
+  const origin = req.headers?.origin
+  const crossOriginReader = Boolean(embedded && origin && origin !== requestOrigin(req) && approvedReaderOrigins(req).includes(origin))
+  const base = `${name}=${encodeURIComponent(token || '')}; HttpOnly; ${secure ? 'Secure; ' : ''}SameSite=${embedded ? 'None' : 'Lax'}; Path=${path}; Max-Age=${token ? CLASSROOM_SESSION_MS / 1000 : 0}`
+  if (crossOriginReader) {
+    // Cross-origin embedded cookies (e.g. GitHub Pages -> pic) use CHIPS
+    // Partitioned storage so browsers blocking unpartitioned 3P cookies keep
+    // the instructor session across chapter reloads. First-party handoff stays
+    // unpartitioned for Storage Access API. When clearing, expire both variants.
+    res.append('Set-Cookie', `${base}; Partitioned`)
+    if (!token) res.append('Set-Cookie', base)
+    return
+  }
+  res.append('Set-Cookie', base)
 }
 
 function accountCookiePath(courseId) {

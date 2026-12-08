@@ -36,6 +36,7 @@ import { BookLayersControl } from './BookLayersControl'
 import { ClassroomCourseButton } from './ClassroomCourseButton'
 import { presentationPath } from '../presentationRoute'
 import { PublishedBookContext, usePublicationPageInfo } from './usePublicationPageInfo'
+import { matchAssignmentForClassroomPage } from './assignmentMatch'
 import { useFleetTheme } from '../hooks/useFleetTheme'
 import { HighlighterButton } from '../DocumentPanel'
 import { PenToolWheel } from '../overlays/PenToolWheel'
@@ -63,22 +64,18 @@ const CLASSROOM_TOOL_IDS = classroomToolIds()
 const readerComponents = { PageMenu: null, MainMenu: null, SharePanel: null, CursorChatBubble: null,
   Toolbar: () => <FormatToolbar toolIds={CLASSROOM_TOOL_IDS} />, HelperButtons: () => <PenHelperButtons /> }
 
-export async function openClassroomPage(): Promise<ClassroomPage | null> {
-  const documentKey = params().get('document')
-  const file = params().get('file')
-  const anchor = window.location.hash.slice(1)
-  if (documentKey && file && !params().get('location') && !file.startsWith('/') && !file.split('/').includes('..')) return { documentKey, file, anchor }
-  const location = params().get('location')
-  const privateProject = params().get('privateProject')
-  if (!location || location.startsWith('/') || location.split('/').includes('..')) return null
-  if (privateProject) return { documentKey: privateProject, file: location, anchor }
-  if (ACTIVE_CONFIG.pages !== 'files') return null
+export async function resolvePublishedPage(location: string, anchor = ''): Promise<ClassroomPage> {
+  if (!location || location.startsWith('/') || location.split('/').includes('..')) {
+    throw new Error('The requested page is outside this published reader.')
+  }
   const documents = await fetchManifest()
   const names = Object.keys(documents)
   if (names.length !== 1) throw new Error('This published reader does not name one document.')
   const base = new URL(FILES_BASE, window.location.href)
   const target = new URL(location, base)
-  if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname) || target.search || target.hash) throw new Error('The requested page is outside this published reader.')
+  if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname) || target.search || target.hash) {
+    throw new Error('The requested page is outside this published reader.')
+  }
   // The publication's page-info declares a deck's slide size; use it.
   const pageInfo = await fetch(`${FILES_BASE}page-info.json`).then(response => response.ok ? response.json() : []).catch(() => [])
   const declared = Array.isArray(pageInfo) ? pageInfo.find(entry => entry?.file === location) : null
@@ -91,6 +88,19 @@ export async function openClassroomPage(): Promise<ClassroomPage | null> {
   // reader; the chapter's persisted camera remembers the precise place.
   const returning = window.history.state?.tldaReaderRoom === classroomReaderKey(names[0], location)
   return { documentKey: names[0], file: location, sourceUrl: target.href, width: 1041, anchor: returning ? undefined : anchor }
+}
+
+export async function openClassroomPage(): Promise<ClassroomPage | null> {
+  const documentKey = params().get('document')
+  const file = params().get('file')
+  const anchor = window.location.hash.slice(1)
+  if (documentKey && file && !params().get('location') && !file.startsWith('/') && !file.split('/').includes('..')) return { documentKey, file, anchor }
+  const location = params().get('location')
+  const privateProject = params().get('privateProject')
+  if (!location || location.startsWith('/') || location.split('/').includes('..')) return null
+  if (privateProject) return { documentKey: privateProject, file: location, anchor }
+  if (ACTIVE_CONFIG.pages !== 'files') return null
+  return resolvePublishedPage(location, anchor)
 }
 
 export function ClassroomApp() {
@@ -179,15 +189,57 @@ export function ClassroomApp() {
     if (identity.role === 'instructor' && !studentId) return
     let cancelled = false
     void (identity.role === 'student' ? classroomApi.mySubmission(assignmentId) : classroomApi.submission(assignmentId, studentId))
-      .then(value => { if (!cancelled) { setSubmission(value); setPage(current => current?.documentKey === assignment?.solutionsDocKey ? current : receivedPage(value)) } })
-      .catch(failure => { if (!cancelled) { setSubmission(null); setError(failure.message) } })
+      .then(value => {
+        if (!cancelled) {
+          setSubmission(value)
+          setPage(current => (current?.sourceUrl || current?.documentKey === assignment?.solutionsDocKey) ? current : receivedPage(value))
+        }
+      })
+      .catch(failure => {
+        if (cancelled) return
+        setSubmission(null)
+        // Opening a published homework chapter before handing anything in is normal.
+        if (!(page?.sourceUrl && failure.status === 404)) setError(failure.message)
+      })
     return () => { cancelled = true }
-  }, [identity, assignmentId, studentId, revision, assignment?.solutionsDocKey])
+  }, [identity, assignmentId, studentId, revision, assignment?.solutionsDocKey, page?.sourceUrl])
   useEffect(() => {
     let cancelled = false
     void openClassroomPage().then(page => { if (!cancelled) { setPage(page); setRouteReady(true) } })
       .catch(failure => { if (!cancelled) setError(failure.message) })
-    return () => { cancelled = true }
+    const onPopState = () => {
+      void openClassroomPage()
+        .then(next => {
+          if (cancelled) return
+          setPage(next)
+          if (!next) {
+            setAssignmentId(params().get('assignment') || '')
+            setStudentId(params().get('student') || '')
+          }
+        })
+        .catch(failure => { if (!cancelled) setError((failure as Error).message) })
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => { cancelled = true; window.removeEventListener('popstate', onPopState) }
+  }, [])
+  const navigatePage = useCallback((next: ClassroomPage) => {
+    setPage(current => {
+      if (current?.documentKey !== next.documentKey || current?.file !== next.file) {
+        const url = new URL(window.location.href)
+        for (const [key, value] of Object.entries({
+          document: next.sourceUrl ? '' : next.documentKey || '',
+          file: next.sourceUrl ? '' : next.file || '',
+          location: next.sourceUrl ? next.file : '',
+          privateProject: '',
+        })) {
+          if (value) url.searchParams.set(key, value)
+          else url.searchParams.delete(key)
+        }
+        url.hash = next.anchor || ''
+        history.pushState(null, '', url)
+      }
+      return next
+    })
   }, [])
   useEffect(() => {
     if (!routeReady) return
@@ -198,14 +250,41 @@ export function ClassroomApp() {
       else url.searchParams.delete(key)
     }
     url.hash = page?.anchor || ''
-    history.replaceState(null, '', url)
+    history.replaceState(history.state, '', url)
   }, [assignmentId, studentId, identity, page, routeReady])
   useEffect(() => {
-    if (assignmentId || !status || !page) return
-    const matches = status.assignments.filter(row => row.solutionsDocKey === page.documentKey
-      && row.bookPageFile?.replace(/^_book\//, '') === page.file)
-    if (matches.length === 1) setAssignmentId(matches[0].id)
+    if (!status || !page) return
+    const matched = matchAssignmentForClassroomPage(status.assignments, page)
+    if (page.sourceUrl) {
+      const nextId = matched?.id || ''
+      if (nextId !== assignmentId) {
+        setAssignmentId(nextId)
+        if (!nextId) setSubmission(null)
+      }
+    } else if (!assignmentId && matched) {
+      setAssignmentId(matched.id)
+    }
   }, [assignmentId, status, page])
+  const courseBookHref = useMemo(() => {
+    if (ACTIVE_CONFIG.pages !== 'files') return ACTIVE_CONFIG.publicationUrl || ''
+    const url = new URL(presentationPath('app', '', 'static/index.html', 'files', FILES_BASE), window.location.href)
+    url.searchParams.set('course', courseId)
+    return url.href
+  }, [courseId])
+  const openCourseBook = useCallback(async () => {
+    if (!await saveSticky()) return
+    const pageInfo = await fetch(`${FILES_BASE}page-info.json`).then(response => response.ok ? response.json() : []).catch(() => [])
+    const firstFile = Array.isArray(pageInfo) && typeof pageInfo[0]?.file === 'string' ? pageInfo[0].file : 'static/index.html'
+    const next = await resolvePublishedPage(firstFile)
+    navigatePage(next)
+  }, [navigatePage])
+  const onCourseBookClick = ACTIVE_CONFIG.pages === 'files'
+    ? (event: React.MouseEvent<HTMLAnchorElement>) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+      event.preventDefault()
+      void openCourseBook().catch(failure => setError((failure as Error).message))
+    }
+    : undefined
   const openSolutions = async (row: Assignment) => {
     if (!row.solutionsDocKey || !row.bookPageFile) return
     if (!await saveSticky()) return
@@ -267,24 +346,30 @@ export function ClassroomApp() {
         <option value="">Choose homework</option>{status.assignments.map(row => <option key={row.id} value={row.id}>{row.title}</option>)}
       </select></label>}
       {identity && homeworkInView && <label>Hand-in <input aria-label="Built hand-in ZIP" type="file" accept=".zip" disabled={busy || (identity.role === 'instructor' && !studentId)} onChange={event => { const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = '' }} /></label>}
-      {identity?.role === 'student' && assignment && <a href={classroomDraftHref(assignment.id)}>Open homework draft</a>}
+      {identity && assignment && <a href={classroomDraftHref(assignment.id)}>{identity.role === 'instructor' ? 'Preview homework notebook' : 'Open homework notebook'}</a>}
       {submission && <button type="button" onClick={() => setPage(receivedPage(submission))}>{identity?.role === 'instructor' ? 'Open handed-in work' : 'Open your handed-in work'}</button>}
       {assignment?.solutionsDocKey && <button type="button" onClick={() => void openSolutions(assignment).catch(failure => setError(failure.message))}>{identity?.role === 'instructor' ? 'Open solution page' : 'Open your returned homework'}</button>}
       {assignment && <span>{assignment.dueAt ? `Due ${new Date(assignment.dueAt).toLocaleString()}` : 'No recorded deadline'}</span>}
-      {!page && ACTIVE_CONFIG.publicationUrl && <a href={ACTIVE_CONFIG.publicationUrl}>Course book</a>}
+      {!page && courseBookHref && <a href={courseBookHref} onClick={onCourseBookClick}>Course book</a>}
       {page && ACTIVE_CONFIG.publicationUrl && !page.file.startsWith('received/') && !page.documentKey.startsWith('submission-')
         && <a href={new URL(page.file.replace(/^(?:app|_book)\//, ''), ACTIVE_CONFIG.publicationUrl).href}
           onClick={event => { event.currentTarget.hash = location.hash }}>Static</a>}
     </ClassroomCourseButton>
-    <ClassroomAccountChip identity={identity} registerHref={registrationHref()} onSignedIn={reload} />
+    <div className="classroom-top-right">
+      {identity && page && assignment && !page.file.startsWith('received/') && !page.documentKey.startsWith('submission-') && page.variant !== 'solutions'
+        && <a className="classroom-account-chip classroom-notebook-chip" href={classroomDraftHref(assignment.id)}>
+          {identity.role === 'instructor' ? 'Notebook preview' : 'Open notebook'}
+        </a>}
+      <ClassroomAccountChip identity={identity} registerHref={registrationHref()} onSignedIn={reload} />
+    </div>
     {error && <div role="alert" className="classroom-message">{error}<button type="button" onClick={routeReady ? reload : () => window.location.reload()}>Retry connection</button></div>}
-    {!page && status && <section className="classroom-gradebook">{ACTIVE_CONFIG.publicationUrl && <p className="classroom-gradebook-nav"><a href={ACTIVE_CONFIG.publicationUrl}>Open course book</a></p>}<table><thead><tr><th>Student</th>{status.assignments.map(row => <th key={row.id}>{row.title}</th>)}</tr></thead>
+    {!page && status && <section className="classroom-gradebook">{courseBookHref && <p className="classroom-gradebook-nav"><a href={courseBookHref} onClick={onCourseBookClick}>Open course book</a></p>}<table><thead><tr><th>Student</th>{status.assignments.map(row => <th key={row.id}>{row.title}{identity?.role === 'instructor' && <>{' '}<a className="classroom-gradebook-notebook" href={classroomDraftHref(row.id)}>Notebook</a></>}</th>)}</tr></thead>
       <tbody>{status.rows.map(row => <tr key={row.id}><th>{row.displayName}</th>{status.assignments.map(assignment => {
         const cell = row.assignments.find(cell => cell.assignmentId === assignment.id)
-        return <td key={assignment.id}><button type="button" disabled={!cell?.contentRef} onClick={() => { setStudentId(row.id); setAssignmentId(assignment.id); reload() }}>{cell?.state === 'not-submitted' || !cell ? 'Not handed in' : cell.state}</button>{identity?.role === 'student' && <>{' '}<a href={classroomDraftHref(assignment.id)}>Draft</a></>}</td>
+        return <td key={assignment.id}><button type="button" disabled={!cell?.contentRef} onClick={() => { setStudentId(row.id); setAssignmentId(assignment.id); reload() }}>{cell?.state === 'not-submitted' || !cell ? 'Not handed in' : cell.state}</button>{identity?.role === 'student' && <>{' '}<a href={classroomDraftHref(assignment.id)}>Notebook</a></>}</td>
       })}</tr>)}</tbody></table></section>}
     {page && <ClassroomDocument key={`${page.documentKey}/${page.file}`} page={page} beside={handedInBeside(page, identity?.role, assignment, submission)} identity={identity} assignment={assignment}
-      submission={submission} status={status} onStudent={setStudentId} onPage={setPage}
+      submission={submission} status={status} onStudent={setStudentId} onPage={navigatePage}
       onOpenSolution={() => assignment ? openSolutions(assignment) : Promise.resolve()} />}
   </main></ClassroomReaderConnection>
 }
@@ -367,8 +452,13 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
         throw new Error('This link is outside the current Classroom document.')
       if (!await saveSticky()) return
       if (!/\.(?:html?|pdf|png|jpe?g|webp)$/i.test(target.pathname)) { target.search = ''; target.hash = anchor || ''; window.open(appendToken(target.href), '_blank', 'noopener'); return }
-      onPage({ documentKey: page.documentKey, file: decodeURIComponent(target.pathname.slice(base.pathname.length)),
-        ...(page.sourceUrl ? { sourceUrl: `${target.origin}${target.pathname}` } : {}), title: title || undefined, anchor: anchor || undefined })
+      const nextFile = decodeURIComponent(target.pathname.slice(base.pathname.length))
+      if (page.sourceUrl) {
+        const resolved = await resolvePublishedPage(nextFile, anchor || '')
+        onPage(title ? { ...resolved, title } : resolved)
+      } else {
+        onPage({ documentKey: page.documentKey, file: nextFile, title: title || undefined, anchor: anchor || undefined })
+      }
     })().catch(failure => setMediaError(failure.message))
   } }), [page, onPage, shapeId, chapter, readerKey])
   const openTocPage = async (file: string, anchor?: string) => {
@@ -378,12 +468,11 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
       window.dispatchEvent(new CustomEvent('toc-toggle', { detail: { open: false } }))
       return
     }
-    // Open through the published reader entry. It resolves deck dimensions,
-    // solution entitlement and the destination page's own annotation rooms.
-    const url = new URL(presentationPath('app', page.documentKey, file, 'files', FILES_BASE), window.location.href)
-    url.searchParams.set('course', classroomCourseId())
-    url.hash = anchor || ''
-    window.location.assign(url)
+    // Resolve in-app through page-info so deck dimensions, solution pairing,
+    // and the current Classroom sign-in stay intact without a full reload.
+    const next = await resolvePublishedPage(file, anchor || '')
+    onPage(next)
+    window.dispatchEvent(new CustomEvent('toc-toggle', { detail: { open: false } }))
   }
   useEffect(() => {
     if (!editor || !media) return
@@ -473,6 +562,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
       <PenToolWheel />
       <ToolNameHud />
       {page.sourceUrl && <Suspense><PublishedBookPanel page={page} shapeId={shapeId}
+        assignments={status?.assignments} signedIn={!!identity}
         onOpen={(file, anchor) => void openTocPage(file, anchor).catch(error => setMediaError(error.message))} /></Suspense>}
     </Tldraw></PublishedBookContext.Provider>
     {editor && !media && <ClassroomDeckNavigator editor={editor} shapeId={shapeId} anchor={page.anchor} documentKey={`${page.documentKey}/${page.file}`} />}

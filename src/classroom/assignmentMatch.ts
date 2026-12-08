@@ -76,3 +76,34 @@ export function assignmentForOpenedPage<T extends BookPageHolder>(
   }
   return assignments.find(candidate => documentIsAssignmentPage(document, candidate))
 }
+
+export interface ClassroomAssignmentCandidate extends BookPageHolder {
+  solutionsDocKey?: string | null
+}
+
+export interface ClassroomOpenedPage extends PublishedAssignmentPage {
+  documentKey: string
+  file: string
+  sourceUrl?: string
+}
+
+/**
+ * Match a Classroom reader page to its unique assignment.
+ * Published pages (`sourceUrl` present) match by normalized book-page path or
+ * declared solution link, even when the publication documentKey (`qtm285-book`)
+ * differs from `solutionsDocKey` (`qtm285-course`). Private/store pages still
+ * require matching `solutionsDocKey`.
+ */
+export function matchAssignmentForClassroomPage<T extends ClassroomAssignmentCandidate>(
+  assignments: T[],
+  page: ClassroomOpenedPage | null,
+): T | undefined {
+  if (!page) return undefined
+  const matches = assignments.filter(row => {
+    if (isSolutionFor(page, row)) return true
+    if (!row.bookPageFile) return false
+    if (!page.sourceUrl && row.solutionsDocKey && row.solutionsDocKey !== page.documentKey) return false
+    return bookPage(row.bookPageFile) === bookPage(page.file)
+  })
+  return matches.length === 1 ? matches[0] : undefined
+}

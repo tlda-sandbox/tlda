@@ -68,6 +68,7 @@ primary_region = "sjc"
   # app.
   TLDA_PREVIEW_DEPLOYMENT = "preview-store"
   TLDA_STATIC_DIR = "/app/server/persist/static-site"
+  TLDA_CLASSROOM_PUBLICATION_MANIFEST = "/app/server/persist/static-site/manifest.json"
   # THIS BOX TAKES THE COPY, it does not make it. Skip's design, 2026-09-21:
   # *"either it sends buolds directly to the preview box or testing sends them
   # to the preview box (pic) when it gets them back from the builder"* — so the
