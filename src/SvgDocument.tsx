@@ -936,8 +936,10 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
         <CanvasControlsSlot />
         <SlideNavSlot />
       </>
+      const loadingMessage = `Loading ${document.title || document.name}...`
+      const DocumentLoadingScreen = () => <ReaderLoadingScreen message={loadingMessage} />
       return {
-        LoadingScreen: ReaderLoadingScreen,
+        LoadingScreen: DocumentLoadingScreen,
         PageMenu: null,
         SharePanel: null,
         MainMenu: null,

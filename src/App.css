@@ -50,6 +50,16 @@ body.tlda-pan-mode iframe {
   width: 100%;
   height: 100%;
   font-family: system-ui, -apple-system, sans-serif;
+  /* Pin typography and text color to the boot shell (index.html) so mounting
+     inside .tl-container.tl-theme__light before onMount applies dark mode
+     cannot shrink the label to 12px or turn it black on a dark background. */
+  font-size: 1rem;
+  line-height: normal;
+  color: #222;
+}
+
+html[data-theme="dark"] .LoadingScreen {
+  color: #c0c0d4;
 }
 
 .LoadingScreen > .reader-loading-mark {
