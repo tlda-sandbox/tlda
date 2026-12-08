@@ -1809,8 +1809,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     if (operation === 'read-file') return remotes.readFile(params.revision, params.file)
     if (operation === 'read-checkout-markdown') {
       const file = String(params.file || '')
-      if (!file || path.isAbsolute(file) || file.split(/[\\/]/).includes('..') || !/\.(md|markdown)$/i.test(file)) {
-        throw new Error('a project-relative Markdown file is required')
+      if (!file || path.isAbsolute(file) || file.split(/[\\/]/).includes('..') || !/\.(md|markdown|qmd)$/i.test(file)) {
+        throw new Error('a project-relative Markdown or Quarto (.qmd) file is required')
       }
       const root = await fs.promises.realpath(item.sourceDir)
       const absolute = await fs.promises.realpath(path.join(root, file))
