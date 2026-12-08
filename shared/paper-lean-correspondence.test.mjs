@@ -353,6 +353,15 @@ test('edges: what Lean says a statement uses is compared with what the paper cit
   }).rows
   assert.deepEqual(at(auditedRows, 'thm:main').lean.edges.paperOnly, [])
   assert.ok(at(auditedRows, 'thm:main').lean.edges.agree.includes('main\u0000as:b'))
+  // A restatement named `X.Restated.y` stands for the proofs' `X.y`.
+  const named = lean.replace('structure Second', 'namespace Restated\nstructure Second').replace('wiring : True  -- Lean convention (not printed)\n', 'wiring : True  -- Lean convention (not printed)\nend Restated\n')
+  assert.notEqual(named, lean)
+  const namedRows = paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }, { target: 'supplement', root: 'paper/supplement.tex', read, theoremMap: {} }],
+    companions: [{ ...companion, content: named }],
+    records: new Map([[companion.file, JSON.stringify({ ...JSON.parse(record), sha256: createHash('sha256').update(named).digest('hex'), uses: { edges: { main: ['Conditions', 'Second'], Conditions: [], Second: [] } } })]]),
+  }).rows
+  assert.ok(at(namedRows, 'thm:main').lean.edges.agree.includes('main\u0000as:b'))
 })
 
 test('restatements a companion has Lean check', () => {

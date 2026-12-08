@@ -208,6 +208,12 @@ test('a theorem\'s edges are told as its mapping story under its statement, and 
   const match = paperLeanMarkdown(withEdges({ measured: true, agree: ['S'], paperOnly: [], leanOnly: [], unmapped: [], truncated: false }))
   assert.match(match, /<td class="agree">↔ cited, and Lean's statement uses it<\/td>/)
   assert.match(match, /1 agree, 0 differ, 0 not measured/)
+  // An object Lean's statement uses without a citation is told quietly and is not a difference.
+  const asObject = { ...withEdges({ measured: true, agree: [], paperOnly: [], leanOnly: ['S'], unmapped: [], truncated: false }) }
+  asObject.rows = asObject.rows.map(r => r.key === 'S' ? { ...r, kind: 'equation', envName: 'Eq.' } : r)
+  const object = paperLeanMarkdown(asObject)
+  assert.match(object, /<td class="quiet">Lean's statement uses this object; not cited<\/td>/)
+  assert.match(object, /1 agree, 0 differ, 0 not measured/)
   // No theorem with edges: no summary line and no mapping table.
   assert.doesNotMatch(paperLeanMarkdown(record), /Edges, for|class="lean-map"/)
 })

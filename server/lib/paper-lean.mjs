@@ -398,10 +398,17 @@ function useChip(row, dep, { label = null, tip = null } = {}) {
   return `<span role="button" tabindex="0" class="lean-use-chip" data-lean-jump-label="${escapeHtml(dep.label)}" data-lean-jump-target="${escapeHtml(dep.target)}" data-lean-jump-page="${depPage ?? ''}" data-lean-from="${escapeHtml(itemName(row))}" title="${escapeHtml(title)}">${escapeHtml(label || itemName(dep))}${pageLabel}</span>`
 }
 
+const isObject = row => row?.kind === 'equation' || row?.kind === 'definition'
+
+/** Whether a theorem's edges differ from its statement's citations in a way
+ * to read: a cited item Lean does not use, or a hypothesis Lean adds. */
+export const edgesDiffer = (edges, rowOf) => edges?.measured && (edges.paperOnly.length > 0 || edges.leanOnly.some(k => !isObject(rowOf(k))))
+
 const STORY = {
   agree: ['agree', "↔ cited, and Lean's statement uses it"],
   paperOnly: ['differ', "≠ cited; Lean's statement does not use it"],
   leanOnly: ['differ', "≠ Lean's statement uses it; not cited"],
+  leanOnlyObject: ['quiet', "Lean's statement uses this object; not cited"],
   unmapped: ['quiet', 'cited; no Lean counterpart'],
   unmeasured: ['quiet', "○ cited; Lean's use not measured"],
   borrowed: ['differ', '⚠ assumed in Lean, not proved'],
@@ -431,7 +438,9 @@ function mappingStory(row, { rowOf, chip, nextLink }) {
   if (edges.measured) {
     for (const k of edges.agree) add(k, 'agree')
     for (const k of edges.paperOnly) add(k, 'paperOnly')
-    for (const k of edges.leanOnly) add(k, 'leanOnly')
+    // An object Lean's statement is built from (an estimator, a weight) is
+    // often printed without a \ref; a hypothesis is what must not hide.
+    for (const k of edges.leanOnly) add(k, isObject(rowOf(k)) ? 'leanOnlyObject' : 'leanOnly')
     for (const k of edges.unmapped) add(k, 'unmapped')
   } else {
     for (const k of row.cites || []) {
@@ -596,7 +605,7 @@ export function paperLeanSections(record) {
   // One line for the whole paper: how many mapped theorems' edges match the
   // paper's, differ, or have no check record that says.
   const withEdges = [...rowByKey.values()].filter(r => r.lean?.edges)
-  const differ = withEdges.filter(r => r.lean.edges.measured && (r.lean.edges.paperOnly.length || r.lean.edges.leanOnly.length))
+  const differ = withEdges.filter(r => edgesDiffer(r.lean.edges, k => rowByKey.get(k)))
   const unmeasured = withEdges.filter(r => !r.lean.edges.measured).length
   const edgeSummary = withEdges.length
     ? `Edges, for ${withEdges.length} mapped theorem${withEdges.length === 1 ? '' : 's'}, against what each statement cites: ${withEdges.length - differ.length - unmeasured} agree, ${differ.length} differ${differ.length ? ` (${differ.map(itemName).join(', ')})` : ''}, ${unmeasured} not measured.`

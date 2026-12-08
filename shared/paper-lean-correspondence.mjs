@@ -494,9 +494,15 @@ export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, ta
     }
     return null
   }
-  // The reader's restatement a statement's declaration stands for, where a
-  // companion has Lean check that the two are the same.
+  // The reader's restatement a statement's declaration stands for: where a
+  // synced companion has Lean check that the two are the same, and otherwise
+  // by the naming restatements share, the reader's `X.Restated.y` for the
+  // proofs' `X.y`. A paper's audit (such as a ReadingAudit file outside the
+  // reading files) checks that naming; the app does not.
   const restated = new Map()
+  for (const map of [itemByDeclaration, tagsByStructure]) for (const name of map.keys()) {
+    if (/(?:^|\.)Restated\./.test(name)) restated.set(name.replace(/(^|\.)Restated\./, '$1'), name)
+  }
   for (const { copy, original } of restatements) {
     const name = mappedName(copy)
     if (name) restated.set(original, name)
