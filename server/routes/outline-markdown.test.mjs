@@ -35,6 +35,7 @@ test('a Markdown file opens as a read-only outline; a misplaced path names where
   assert.ok(created.ok, await created.text())
   const first = await (await post(api + '/source-room/files', { files: [
     { path: 'note.md', content: note }, { path: 'note.qmd', content: note }, { path: 'paper/sections/intro.tex', content: included },
+    { path: 'paper/twice.tex', content: included }, { path: 'other/twice.tex', content: included },
   ], expectedRevision: null })).json()
   assert.ok(first.revision, JSON.stringify(first))
   const deadline = Date.now() + 180000
@@ -69,9 +70,19 @@ test('a Markdown file opens as a read-only outline; a misplaced path names where
   assert.equal(await (await fetch(api + '/source/note.md')).text(), note)
 
   // The viewer shows an included file by its bare name; the source holds it deeper.
-  const misplaced = await fetch(api + '/tex-outline?file=intro.tex')
-  assert.equal(misplaced.status, 404)
-  assert.match((await misplaced.json()).error, /intro\.tex is not in the accepted source at [a-f0-9]{40}; it holds "paper\/sections\/intro\.tex"/)
+  for (const named of ['intro.tex', 'sections/intro.tex']) {
+    const found = await (await fetch(api + '/tex-outline?editor=1&depth=4&file=' + named)).json()
+    assert.equal(found.meta.file, 'paper/sections/intro.tex', JSON.stringify(found))
+    assert.equal(found.body, tex.body)
+  }
+  const draftByName = await (await fetch(api + '/tex-outline?file=intro.tex')).json()
+  assert.ok(draftByName.markdown.includes('\nfile: paper/sections/intro.tex\n'), draftByName.markdown)
+  // Two files with one name: neither is chosen, and both are named.
+  const ambiguous = await fetch(api + '/tex-outline?file=twice.tex')
+  assert.equal(ambiguous.status, 404)
+  const refusal = (await ambiguous.json()).error
+  assert.match(refusal, /twice\.tex is not in the accepted source at [a-f0-9]{40}; it holds /)
+  assert.ok(refusal.includes('"paper/twice.tex"') && refusal.includes('"other/twice.tex"'), refusal)
   const absent = await fetch(api + '/tex-outline?file=missing.md')
   assert.equal(absent.status, 404)
   assert.match((await absent.json()).error, /it holds no file named "missing\.md"/)

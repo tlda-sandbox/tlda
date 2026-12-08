@@ -2733,16 +2733,21 @@ async function rederiveAfterSubmit(name, slug, base, submitted, edit) {
   }
 }
 
-// A path the accepted source does not hold is usually the right file named
-// from the wrong directory, so the refusal names the files that end the same way.
-async function readOutlineSource(git, name, revision, path) {
+// A viewer names an included file by its bare name (introduction.tex) and the
+// source holds it deeper (revision/sections/introduction.tex). When exactly one
+// accepted file ends with the name given, that file is the one meant; otherwise
+// the refusal names the candidates.
+async function readOutlineSource(git, name, revision, file) {
   try {
-    return await readAcceptedText(name, revision, path)
+    return { path: file, text: await readAcceptedText(name, revision, file) }
   } catch (error) {
     if (error.status !== 404) throw error
-    const base = path.split('/').at(-1).toLowerCase()
-    const near = (await git.readManifest(revision)).map(entry => entry.path).filter(p => p.split('/').at(-1).toLowerCase() === base)
-    error.message += near.length ? `; it holds ${near.map(p => JSON.stringify(p)).join(', ')}` : `; it holds no file named ${JSON.stringify(base)}`
+    const paths = (await git.readManifest(revision)).map(entry => entry.path)
+    const ending = paths.filter(path => path.toLowerCase().endsWith('/' + file.toLowerCase()))
+    if (ending.length === 1) return { path: ending[0], text: await readAcceptedText(name, revision, ending[0]) }
+    const base = file.split('/').at(-1).toLowerCase()
+    const near = ending.length ? ending : paths.filter(path => path.split('/').at(-1).toLowerCase() === base)
+    error.message += near.length ? `; it holds ${near.map(path => JSON.stringify(path)).join(', ')}` : `; it holds no file named ${JSON.stringify(base)}`
     throw error
   }
 }
@@ -2767,8 +2772,8 @@ router.get('/:name/tex-outline', requireRead, async (req, res) => {
     const expectedRevision = req.query.revision ?? await git.head(project)
     if (!expectedRevision) return res.status(404).json({ error: project + ' has no accepted source revision' })
     if (typeof expectedRevision !== 'string' || !/^[a-f0-9]{40}$/i.test(expectedRevision)) throw new Error('Expected a 40-character source revision')
-    const text = await readOutlineSource(git, project, expectedRevision, file)
-    const meta = { project, file, expectedRevision, section, depth, lock }
+    const { path, text } = await readOutlineSource(git, project, expectedRevision, file)
+    const meta = { project, file: path, expectedRevision, section, depth, lock }
     const settings = { ...meta, softBreaks: readOnly }
     const fileRoot = readOnly ? parseMarkdownOutline(text) : parseTexOutline(text)
     const root = selectTexOutline(fileRoot, section)

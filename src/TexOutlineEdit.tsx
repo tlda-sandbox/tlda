@@ -8,6 +8,10 @@ import { getVimMode, subscribeVimMode } from './vimMode'
 const token = / \{#([\w:-]+)(?: \.(?:lead|locked))*\}$/
 type Frame = { start: number; level: number; env?: string }
 
+// A sentence that wraps continues under its own first word, so the left edge
+// of every row still shows its depth.
+const hang = (columns: number) => ({ style: `padding-left: calc(6px + ${columns}ch); text-indent: -${columns}ch` })
+
 function indexRows(doc: Text) {
   const folds = new Map<number, { from: number; to: number }>()
   const styles = new RangeSetBuilder<Decoration>()
@@ -22,7 +26,11 @@ function indexRows(doc: Text) {
     const line = doc.line(i)
     const { text } = line
     if (!text.trim()) continue
-    if (/^ +\| /.test(text)) { end = line.to; continue }
+    if (/^ +\| /.test(text)) {
+      styles.add(line.from, line.from, Decoration.line({ attributes: hang(text.indexOf('|') + 2) }))
+      end = line.to
+      continue
+    }
     const close = /^<!-- end #(\w+) -->$/.exec(text)
     if (close && stack.some(f => f.env === close[1])) {
       while (stack.at(-1)?.env !== close[1]) finish(end)
@@ -38,7 +46,7 @@ function indexRows(doc: Text) {
       stack.push({ start: line.from, level, env })
       const lead = token.exec(text)?.[0].includes(' .lead')
       const cls = heading ? 'heading' : level === 5 ? lead ? 'lead' : 'handle' : 'child'
-      styles.add(line.from, line.from, Decoration.line({ class: 'tex-outline-' + cls }))
+      styles.add(line.from, line.from, Decoration.line({ class: 'tex-outline-' + cls, attributes: hang(row[0].length) }))
     }
     end = line.to
   }

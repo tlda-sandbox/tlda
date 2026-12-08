@@ -139,7 +139,7 @@ export function TexOutlineView({ endpoint, file, editedBy, section, depth: openD
       e.stopPropagation()
       if (e.key === 'Escape' && !(e.target as Element).closest('.cm-editor')) { e.preventDefault(); close() }
     }}>
-    <header><strong>Outline</strong><span>{file}</span><button type="button" onClick={close} disabled={!!busy}>Close</button></header>
+    <header><strong>Outline</strong><span>{snapshot?.meta.file ?? file}</span><button type="button" onClick={close} disabled={!!busy}>Close</button></header>
     <div className="tex-outline-controls">
       <label>Scope <select value={scope} disabled={!snapshot || !!busy} onChange={e => {
         if (mayDiscard()) { setScope(e.target.value); setDepth(e.target.value ? 4 : 3) }
