@@ -25,6 +25,7 @@ import { BESIDE_PAPER_ROLE, placeBesidePaper } from './loaders/besidePaper'
 import type { HtmlPageEntry } from './loaders/htmlLoader'
 import { compareColumnRightEdge, watchBesidePaper } from './besidePaperRestack'
 import { checkLeanLinks, installLeanLinks } from './leanLinks'
+import { installLeanJudgments } from './leanJudgments'
 
 const leanLinksInstalled = new WeakSet<Editor>()
 // A source line's file as the snap records it can be the server's own path
@@ -1125,7 +1126,12 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
   syncDocumentShapes(editor, document)
 
   // Correspondences between the paper and its Lean (leanLinks.ts), once per editor.
-  if (!leanLinksInstalled.has(editor)) { leanLinksInstalled.add(editor); installLeanLinks(editor, file => readProjectSource(document.name, file)) }
+  if (!leanLinksInstalled.has(editor)) {
+    leanLinksInstalled.add(editor)
+    installLeanLinks(editor, file => readProjectSource(document.name, file))
+    // Your highlighter judgments, shown in the Paper ⇄ Lean column (leanJudgments.ts).
+    installLeanJudgments(editor)
+  }
 
   // Markdown parts (scratch/notes) attached to this project, if any. It
   // decides for itself which formats have parts to read.

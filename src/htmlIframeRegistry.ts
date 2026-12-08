@@ -135,6 +135,14 @@ export function noteHtmlIframeUpdateFailed(shapeId: string, url: string) {
  * Record that this shape's iframe finished loading, and release anyone waiting
  * for that particular document. Called from the iframe's own `load` handler.
  */
+// Who wants to know when any frame's document is laid out (the Paper ⇄ Lean
+// judgments, which mark the frame's own document).
+const loadListeners = new Set<(shapeId: string, iframe: HTMLIFrameElement) => void>()
+export function onHtmlIframeLoaded(listener: (shapeId: string, iframe: HTMLIFrameElement) => void): () => void {
+  loadListeners.add(listener)
+  return () => { loadListeners.delete(listener) }
+}
+
 export function noteHtmlIframeLoaded(shapeId: string, iframe: HTMLIFrameElement, register = true): () => void {
   // A page drawn in two places has two frames; only the one laid out answers
   // where a line is. The caller says whether this is that one.
@@ -142,6 +150,7 @@ export function noteHtmlIframeLoaded(shapeId: string, iframe: HTMLIFrameElement,
   const complete = () => {
     const url = loadedUrl(iframe)
     lastLoadedUrl.set(shapeId, url)
+    if (register) for (const listener of loadListeners) listener(shapeId, iframe)
     const waiters = loadWaiters.get(shapeId)
     if (!waiters) return
     for (const waiter of [...waiters]) {

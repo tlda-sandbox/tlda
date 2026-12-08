@@ -346,6 +346,8 @@ details > summary:hover { color: #111827; }
 .lean-map td { padding: 2px 8px 2px 0; vertical-align: top; border-top: 1px solid rgba(100,116,139,0.12); }
 .lean-map td.lean-map-lean { font-family: 'SF Mono', 'Fira Mono', monospace; font-size: 0.95em; color: #24292f; }
 .lean-map tr { transition: background 0.12s ease; }
+.lean-accept { display: inline-block; min-width: 4.5em; font-size: 0.84em; font-weight: 600; white-space: nowrap; }
+td.lean-accept { width: 4.5em; }
 .lean-map .agree { color: #1a7f37; } .lean-map .differ { color: #9a5b00; font-weight: 600; } .lean-map .quiet { color: #6a737d; }
 </style>`
 
@@ -479,7 +481,7 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
     const lean = line.hypothesis
       ? `<span role="button" tabindex="0" data-lean-file="${escapeHtml(line.hypothesis.path)}" data-lean-line="${line.hypothesis.line}" title="${escapeHtml(line.hypothesis.doc ? `${line.hypothesis.doc} (${line.hypothesis.path}:${line.hypothesis.line})` : `Open ${line.hypothesis.path}:${line.hypothesis.line}`)}" style="cursor: pointer; border-bottom: 1px dotted #9a5b00;">${escapeHtml(line.names[0].shown)}</span>`
       : line.names.length ? line.names.map(n => escapeHtml(n.shown.split('.').slice(-2).join('.'))).join(', ') : '<span class="quiet">—</span>'
-    return `<tr data-lk="${line.link}"><td>${paper}</td><td class="lean-map-lean">${lean}</td><td class="${tone}">${escapeHtml(text)}</td></tr>`
+    return `<tr data-lk="${line.link}"><td>${paper}</td><td class="lean-map-lean">${lean}</td><td class="${tone}">${escapeHtml(text)}</td><td class="lean-accept"></td></tr>`
   })
   const style = `<style>${lines.map(l => `main:has([data-lk="${l.link}"]:hover) [data-lk="${l.link}"]`).join(',\n')} { background: rgba(37,99,235,0.16); border-radius: 3px; }</style>`
   return { links, html: `<div class="lean-map">${style}<div class="lean-map-head">${escapeHtml(head)}${edges.truncated ? ' · Lean graph truncated' : ''}</div><table>${cells.join('')}</table></div>` }
@@ -509,8 +511,10 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
   if (!story) plainMarks.push(...edgeMarks(lean.edges, nameOf))
   const where = row.page ? ` · p. ${row.page}` : ''
   const anchor = row.label ? `<span id="${paperLeanAnchor(row.label)}" data-lean-label="${escapeHtml(row.label)}" data-lean-target="${escapeHtml(row.target)}"></span>` : ''
-  if (story) out.push('<div class="lean-item">', '')
-  out.push(`### ${anchor}${itemName(row)}${row.title && row.kind !== 'equation' ? ` · ${row.title}` : ''}${note ? `${where} · ${note}` : ''}`, '')
+  // Every item is a block, so a highlight inside it says which item it is
+  // on; the empty mark is where your highlighter judgment of it is shown.
+  out.push('<div class="lean-item">', '')
+  out.push(`### ${anchor}${itemName(row)}${row.title && row.kind !== 'equation' ? ` · ${row.title}` : ''}${note ? `${where} · ${note}` : ''} <span class="lean-accept"></span>`, '')
   if (plainMarks.length) out.push(plainMarks.join(' · '), '')
   if (uses.length && !story) {
     const chips = uses.map(entry => useChip(row, entry.target, entry)).join('')
@@ -571,7 +575,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     for (const field of lean.hiddenFields) out.push(`- ${escapeHtml(`${field.structure}.${field.field}`)} · ${escapeHtml(field.comment)}`)
     out.push('</details>', '')
   }
-  if (story) out.push('</div>', '')
+  out.push('</div>', '')
   return out
 }
 
