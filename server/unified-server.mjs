@@ -186,8 +186,8 @@ import { reanimateNotificationText } from './lib/reanimate-notification.mjs'
 import { projectSyncHealth as computeProjectSyncHealth, projectsSyncHealth as computeProjectsSyncHealth } from './lib/source-sync-state.mjs'
 import { initSyncRooms, withRoomDisposed, allowCreatedProjectRoom, getOrCreateRoom, flushAllRooms, closeAllRooms, replayCachedSignals, onGlobalEvent, emitGlobalEvent, broadcastSignal, getRoomRecords, listActiveRooms, roomResidency, updateShape, putShape, replaceRoomSnapshot, assertTypedRoomRecord } from './lib/sync-rooms.mjs'
 import { emitShapeChangedDebounced } from './lib/webhooks.mjs'
-import { classroomRoomAccess } from '../shared/classroom-rooms.mjs'
-import { roomAccessFor } from './lib/room-access.mjs'
+import { resolveRoomPrincipal, roomAccessFor } from './lib/room-access.mjs'
+import { createRoomCapabilitiesRouter } from './routes/room-capabilities.mjs'
 import * as tldaFeedback from './lib/tlda-feedback.mjs'
 import { injectBridge, injectSlidesBridge, injectChapterTitle } from './lib/html-injector.mjs'
 import { resolveProjectDeckRContext } from './lib/deck-r-context.mjs'
@@ -7837,6 +7837,22 @@ app.locals.clickedSourceOwner = (project, path) => clickedSourceOwner({
 })
 app.locals.classroomStore = classroomStore
 
+// What this caller may do in named rooms, without opening sockets to find
+// out. The decision injected here is the sync gate's own — same principal
+// resolution (`resolveRoomPrincipal`, shared with the upgrade handler
+// below), same `roomAccessFor` — resolved once per request, since a
+// lookup names many rooms for one caller.
+app.use('/api/rooms', createRoomCapabilitiesRouter({
+  accessFor: (req, roomId) => {
+    if (!Object.hasOwn(req, '_roomPrincipal')) {
+      req._roomPrincipal = resolveRoomPrincipal(req, {
+        classroomStore,
+        resolveClassroomPrincipal: (r, store) => (app.locals.resolveClassroomPrincipal || classroomPrincipal)(r, store),
+      })
+    }
+    return roomAccessFor({ roomId, principal: req._roomPrincipal, classroomStore })
+  },
+}))
 
 app.use('/api/projects', projectRoutes)
 const classroomDraftManager = createClassroomDraftManager({
@@ -8347,17 +8363,17 @@ server.on('upgrade', async (req, socket, head) => {
   // affects new connections only — established daemons stay up.
   //
   // /sync/ rooms are exempt because they carry their own gate:
-  // `classroomRoomAccess` below already decides for a caller with no identity
+  // `roomAccessFor` below already decides for a caller with no identity
   // at all — the book and its common layer stay open to the world, a student's
   // layer is refused — so a Bearer [REDACTED] check here would not add a refusal,
   // only keep the book's own readers out. Skip's ruling is anonymous
-  // admission: the unauthenticated reach the room gate, which grants them at
-  // most read on the book. The book-only scope lives in that verdict, not in
-  // a name check here — scoping this exemption by room name would duplicate
-  // the room parser (including its percent-encoding trap) to arrive at the
-  // same answer, and would keep enrolment-token carriers 401-blocked from
-  // their own layers. This is NOT the config flag: gate-off would
-  // everybodyGrant rw everything.
+  // admission: the unauthenticated reach the room gate, which grants them
+  // what the deployment's `anonymousGrant` says (at most read on the book
+  // unless the deployment grants write). The book-only scope lives in that
+  // verdict, not in a name check here — scoping this exemption by room name
+  // would duplicate the room parser (including its percent-encoding trap) to
+  // arrive at the same answer, and would keep enrolment-token carriers
+  // 401-blocked from their own layers.
   if (isTokenGatingEnabled() && !url.pathname.startsWith('/ws/fleet') && url.pathname !== '/ws/fleet-daemon' && !url.pathname.startsWith('/sync/')) {
     if (!resolveIdentity(extractToken(req))) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
@@ -8409,10 +8425,14 @@ server.on('upgrade', async (req, socket, head) => {
     // Identity, never a bearer level: a browser WebSocket cannot set headers,
     // so the per-person token arrives on the URL as `classroomToken`. The
     // resolver reads it off `query`, alongside the header and cookie carriers.
-    const principalReq = { headers: req.headers, app, query: { classroomToken: url.searchParams.get('classroomToken') } }
-    const principal = classroomStore
-      ? (app?.locals?.resolveClassroomPrincipal || classroomPrincipal)(principalReq, classroomStore)
-      : null
+    // `resolveRoomPrincipal` is the capabilities endpoint's resolution too:
+    // classroom identity first, the operator token only while gating is on,
+    // nobody otherwise (the deployment's `anonymousGrant` then decides).
+    const principalReq = { headers: req.headers, app, url: req.url, query: { classroomToken: url.searchParams.get('classroomToken') } }
+    const principal = resolveRoomPrincipal(principalReq, {
+      classroomStore,
+      resolveClassroomPrincipal: (r, store) => (app?.locals?.resolveClassroomPrincipal || classroomPrincipal)(r, store),
+    })
     // Whose handed-in work this room is, if it is one. The room name is
     // `doc-<project>` for a document room and the bare project name elsewhere,
     // and neither says "submission" — that is a fact in the submissions record,
@@ -8440,6 +8460,7 @@ server.on('upgrade', async (req, socket, head) => {
     if (access === 'deny') {
       const who = principal?.role === 'student' ? `student:${principal.studentId}`
         : principal?.role === 'instructor' ? `instructor:${principal.instructorId}`
+        : principal?.kind === 'operator' ? 'operator'
         : 'nobody'
       console.warn(`[sync] refused "${docName}" session=${sessionId} who=${who} carrier=${url.searchParams.get('classroomToken') ? 'query' : 'none'} course=${principal?.courseId ?? 'none'}`)
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n')
@@ -8491,35 +8512,12 @@ server.on('upgrade', async (req, socket, head) => {
     const sourceSubmission = app?.locals?.classroomStore?.submissionDocumentOwner(project)
     const sourceOwner = sourceSubmission?.studentId ?? null
     if (sourceOwner) {
-      const sourcePrincipalReq = { headers: req.headers, query: { classroomToken: url.searchParams.get('classroomToken') } }
-      const sourcePrincipal = (app?.locals?.resolveClassroomPrincipal || classroomPrincipal)(sourcePrincipalReq, app.locals.classroomStore)
-      const may = classroomRoomAccess({
-        roomId: project,
-        principal: sourcePrincipal,
-        submissionOwnerId: sourceOwner,
-        isInstructorMember: sourcePrincipal
-          ? app.locals.classroomStore.isInstructorOf(sourcePrincipal, sourceSubmission.courseId)
-          : false,
-        // WHAT "NOBODY CAN BE TOLD APART HERE" MEANS, and it is the gate rather
-      // than the class -- tried the other way on 2026-09-21 and reverted the
-      // same hour.
-      //
-      // Skip's sentence is "on servers without classroom grant a group
-      // containing literally everybody rw on everything", so `!hasAnyCourse()`
-      // reads like the faithful predicate. It is not, because two boxes give
-      // the same answer to both facts and want opposite grants: a dev box is
-      // (gate off, courses present) and MUST grant -- gate-off there means
-      // nobody can be identified and whoever reaches it owns it, and deriving
-      // this from the class made every ordinary room read-only for its owner,
-      // writes dropped in silence. A funnelled preview store is also (gate off,
-      // courses present) and must NOT.
-      //
-      // Neither `&&` nor `||` separates them. The real answer is a deployment
-      // saying what its gate-off means, which is config rather than a
-      // derivation; `classroomStore.hasAnyCourse()` exists for that and has no
-      // caller until it lands.
-      everybodyGrant: !isTokenGatingEnabled(),
+      const sourcePrincipalReq = { headers: req.headers, app, url: req.url, query: { classroomToken: url.searchParams.get('classroomToken') } }
+      const sourcePrincipal = resolveRoomPrincipal(sourcePrincipalReq, {
+        classroomStore: app.locals.classroomStore,
+        resolveClassroomPrincipal: (r, store) => (app?.locals?.resolveClassroomPrincipal || classroomPrincipal)(r, store),
       })
+      const may = roomAccessFor({ roomId: project, principal: sourcePrincipal, classroomStore: app.locals.classroomStore })
       if (may === 'deny') {
         socket.write('HTTP/1.1 403 Forbidden\r\n\r\n')
         socket.destroy()

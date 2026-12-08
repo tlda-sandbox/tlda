@@ -17,6 +17,11 @@ buildMaxConcurrency: 2
 # behind localhost or a private network such as Tailscale).
 # tokenGating: false
 
+# Optional anonymous annotation-room grant: write | read | none. Absent
+# derives from tokenGating (off → write, on → read); set it on a gate-off
+# server that holds a class whose private layers must stay withheld.
+# anonymousGrant: read
+
 # Local JetStream message broker (docs/messaging-broker.md).
 # `tlda config init` writes broker/nats-server.conf and broker/password beside
 # server.yaml; `tlda server start` launches `nats-server` (2.11+ on PATH) from

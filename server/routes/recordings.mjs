@@ -80,6 +80,7 @@ export function createRecordingRouter({ projectDir, readProject, materializeAudi
     return answerThreadAccess({
       principal,
       submissionOwnerId: submission?.studentId ?? null,
+      courseId: submission?.courseId ?? null,
     })
   }
 
