@@ -1626,7 +1626,7 @@ export function createSourceRoomDaemon({
         }
       }
       if (!submitted?.ok) {
-        const body = submitted?.status === 'WrongHead' && hasExpectedRevision
+        const body = submitted?.status === 'WrongHead' && hasExpectedRevision && submitted.head !== normalizedPin
           ? staleBaseBody({ expectedRevision: normalizedPin, sourceRevision: submitted.head || null })
           : {
             ok: false,

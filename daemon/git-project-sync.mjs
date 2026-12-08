@@ -2838,13 +2838,15 @@ export function createGitProjectSync({
       //
       // The baseline stays reachable through the branch commit, as before, never through a ref of
       // its own.
+      const acceptedHead = hasExpectedRevision && pin !== null ? pin : await rev(fetchedRef)
       const { commit: buildTreeCommit, base: buildTreeBase } = adoptingAccepted ? { commit: null, base: null } : await overlayOnBuildTree(
-        hasExpectedRevision && pin !== null ? pin : await rev(fetchedRef),
+        acceptedHead,
         files,
         deletedFiles,
       )
       markRoomSubmit('build-tree-overlay')
       const roomRevision = adoptingAccepted ? null : await filteredProjectCommit(candidate, {
+        acceptedParent: acceptedHead,
         namesBuildTree: true,
         extraTrailers: hasExpectedRevision && materialize ? formatGuardedSourcePinTrailer(pin) : null,
         buildTreeCommit,
