@@ -319,7 +319,9 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
   // `uses`), by companion; the item each declaration was mapped to by its
   // header; and the items each structure's field tags name.
   const usesByCompanion = new Map(), itemByDeclaration = new Map(), tagsByStructure = new Map()
+  const restatements = []
   for (const companion of companions) {
+    restatements.push(...restatedPairs(companion.content))
     const blocks = parseSymbolicBlocks(companion.content).flatMap(readingsInHeader)
     const recordText = records.get(companion.file)
     const parsed = recordText === undefined ? null : parseLeanCheckRecord(recordText)
@@ -465,7 +467,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
   const itemByKey = new Map(scanned.flatMap(s => s.items).map(item => [key(item), item]))
   for (const r of rows) {
     if (r.repeat || !r.lean) continue
-    r.lean.edges = edgeCorrespondence(r, { usesByCompanion, itemByDeclaration, tagsByStructure, mappedKeys, kindOf: k => itemByKey.get(k)?.kind })
+    r.lean.edges = edgeCorrespondence(r, { usesByCompanion, itemByDeclaration, tagsByStructure, mappedKeys, kindOf: k => itemByKey.get(k)?.kind, restatements })
   }
   return { rows, reached, skipped }
 }
@@ -478,11 +480,32 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
  * cite. Items a statement cites that nothing maps are `unmapped`. Cited claims
  * are left out: a Lean statement takes hypotheses, not other theorems.
  */
-export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, tagsByStructure, mappedKeys, kindOf }) {
+export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, tagsByStructure, mappedKeys, kindOf, restatements = [] }) {
   const theorems = row.lean.blocks.filter(b => b.kind === 'theorem' && b.qualified)
   if (!theorems.length) return null
   const graphs = theorems.map(b => usesByCompanion.get(b.path))
   if (theorems.some((block, i) => !graphs[i]?.edges?.[block.qualified])) return { measured: false }
+  // A name written partly qualified (under an open namespace) names the
+  // declaration whose full name ends with it.
+  const names = n => [n, ...n.split('.').map((_, i, parts) => parts.slice(i + 1).join('.')).filter(Boolean)]
+  const mappedName = written => {
+    for (const map of [itemByDeclaration, tagsByStructure]) for (const name of map.keys()) {
+      if (name === written || name.endsWith(`.${written}`)) return name
+    }
+    return null
+  }
+  // The reader's restatement a statement's declaration stands for, where a
+  // companion has Lean check that the two are the same.
+  const restated = new Map()
+  for (const { copy, original } of restatements) {
+    const name = mappedName(copy)
+    if (name) restated.set(original, name)
+  }
+  const readerName = name => {
+    if (itemByDeclaration.has(name) || tagsByStructure.has(name)) return name
+    for (const suffix of names(name)) if (restated.has(suffix)) return restated.get(suffix)
+    return name
+  }
   const reached = new Set()
   theorems.forEach((block, i) => {
     const edges = graphs[i].edges
@@ -492,9 +515,10 @@ export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, ta
       const name = queue.shift()
       if (seen.has(name)) continue
       seen.add(name)
+      const reader = readerName(name)
       // A structure carries the items its fields name, mapped itself or not.
-      for (const k of tagsByStructure.get(name) || []) reached.add(k)
-      const item = itemByDeclaration.get(name)
+      for (const k of tagsByStructure.get(reader) || []) reached.add(k)
+      const item = itemByDeclaration.get(reader)
       if (item) { reached.add(`${item.target}\u0000${item.label}`); continue }
       queue.push(...(edges[name] || []))
     }
@@ -509,6 +533,21 @@ export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, ta
     unmapped: cited.filter(k => !mappedKeys.has(k)),
     truncated: graphs.some(g => g.truncated),
   }
+}
+
+/**
+ * The restatements a companion has Lean check: `#restates A B` and
+ * `#restates_inductive A B` commands, and `example : @A = @B := rfl`. Each
+ * says the reader's `A` is the proofs' `B`, so a statement that uses `B`
+ * uses what `A`'s header maps. Names are as written, possibly relative to an
+ * open namespace.
+ */
+export function restatedPairs(content) {
+  const code = maskLeanNonCode(String(content || ''))
+  const pairs = []
+  for (const m of code.matchAll(/^#restates(?:_inductive)?\s+(\S+)\s+(\S+)/gm)) pairs.push({ copy: m[1], original: m[2] })
+  for (const m of code.matchAll(/^example\s*:\s*@(\S+)\s*=\s*@(\S+)\s*:=\s*rfl\b/gm)) pairs.push({ copy: m[1], original: m[2] })
+  return pairs
 }
 
 function leanDoc(content, line) {

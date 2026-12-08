@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { citedLabels, paperLeanCorrespondence } from './paper-lean-correspondence.mjs'
+import { citedLabels, paperLeanCorrespondence, restatedPairs } from './paper-lean-correspondence.mjs'
 
 const files = {
   'paper/main.tex': String.raw`\documentclass{article}
@@ -340,4 +340,22 @@ test('edges: what Lean says a statement uses is compared with what the paper cit
   assert.deepEqual(extra.leanOnly, ['main\u0000lem:local'])
   // A record of other bytes than the companion holds says nothing about edges.
   assert.deepEqual(at(withUses({ edges: { main: [] } }, lean + '\n-- edited\n'), 'thm:main').lean.edges, { measured: false })
+  // A statement using the proofs' original of a declaration the reader restates
+  // uses what the restatement's header maps, when a companion has Lean check the
+  // restatement; without that check, it does not.
+  const viaOriginal = { edges: { main: ['Conditions', 'Proofs.Second'], Conditions: [], 'Proofs.Second': [] } }
+  assert.deepEqual(at(withUses(viaOriginal), 'thm:main').lean.edges.paperOnly, ['main\u0000as:b'])
+  const audited = lean + '\nexample : @Second = @Proofs.Second := rfl\n'
+  const auditedRows = paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }, { target: 'supplement', root: 'paper/supplement.tex', read, theoremMap: {} }],
+    companions: [{ ...companion, content: audited }],
+    records: new Map([[companion.file, JSON.stringify({ ...JSON.parse(record), sha256: createHash('sha256').update(audited).digest('hex'), uses: viaOriginal })]]),
+  }).rows
+  assert.deepEqual(at(auditedRows, 'thm:main').lean.edges.paperOnly, [])
+  assert.ok(at(auditedRows, 'thm:main').lean.edges.agree.includes('main\u0000as:b'))
+})
+
+test('restatements a companion has Lean check', () => {
+  assert.deepEqual(restatedPairs('#restates A.Restated.C A.C\n#restates_inductive R.I I\n-- #restates X Y\nexample : @P.Restated.f = @P.f := rfl\n'),
+    [{ copy: 'A.Restated.C', original: 'A.C' }, { copy: 'R.I', original: 'I' }, { copy: 'P.Restated.f', original: 'P.f' }])
 })
