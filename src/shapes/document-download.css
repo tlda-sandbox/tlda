@@ -1,7 +1,11 @@
-.document-download-button {
+.document-download-wrap {
   position: absolute;
   top: 4px;
   right: 4px;
+  z-index: 4;
+  pointer-events: none;
+}
+.document-download-button {
   width: 24px;
   height: 24px;
   display: grid;
@@ -12,19 +16,83 @@
   background: transparent;
   color: var(--color-text-3, #888);
   cursor: pointer;
-  z-index: 4;
   opacity: var(--ui-tone-dormant, 0.2);
   pointer-events: none;
 }
-.document-download-host:hover > .document-download-button,
+.document-download-host:hover > .document-download-wrap,
+.document-download-wrap[data-open="true"],
+.document-download-wrap:focus-within {
+  pointer-events: auto;
+  z-index: 20;
+}
+.document-download-host:hover > .document-download-wrap > .document-download-button,
+.document-download-wrap[data-open="true"] > .document-download-button,
 .document-download-button:focus-visible {
   pointer-events: auto;
 }
-.document-download-button:focus-visible { opacity: var(--ui-tone-active, 0.85); }
-.doc-card > .document-download-button { right: 22px; }
+.document-download-wrap[data-open="true"] > .document-download-button,
+.document-download-button:focus-visible,
+.document-download-button:hover {
+  opacity: var(--ui-tone-active, 0.85);
+}
+.doc-card > .document-download-wrap { right: 22px; }
 .document-download-button svg { display: block; width: 12px; height: 12px; }
-.doc-card .document-download-host > .document-download-button,
-.annotation-viewer .document-download-button { display: none; }
+.doc-card .document-download-host > .document-download-wrap,
+.annotation-viewer .document-download-wrap { display: none; }
+
+.document-download-panel-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.document-download-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 178px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 6px;
+  border: 1px solid var(--tlda-glass-border, rgba(0, 0, 0, 0.14));
+  background: var(--color-panel, #ffffff);
+  color: var(--color-text-1, #222222);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+  z-index: 40;
+  pointer-events: auto;
+}
+.document-download-menu--up {
+  top: auto;
+  bottom: calc(100% + 4px);
+  left: 0;
+  right: auto;
+}
+html[data-theme="dark"] .document-download-menu {
+  background: var(--color-panel, #24262b);
+  color: var(--color-text-1, #e6e6e6);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+.document-download-menu-item {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: 12px/1.35 system-ui, -apple-system, sans-serif;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.document-download-menu-item:hover,
+.document-download-menu-item:focus-visible {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  outline: none;
+}
 
 .markdown-part-status {
   position: absolute;

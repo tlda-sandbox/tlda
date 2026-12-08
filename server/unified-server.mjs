@@ -252,6 +252,7 @@ import { terminalSubmitReply } from './lib/terminal-submit.mjs'
 import { TERMINAL_RECEIPT_TIMEOUT_MS } from '../shared/terminal-input-policy.mjs'
 import { partialSkillReadSummaries, recordPartialSkillReads, skillReadRanges } from '../shared/partial-skill-reads.mjs'
 import { daemonAddress } from '../shared/agent-move-target.mjs'
+import { buildInlineKatexCss } from './lib/katex-inline-css.mjs'
 import { readBuildInfo } from './lib/build-info.mjs'
 import { createServerPerfHistory } from './lib/server-perf-history.mjs'
 import { proxyDeepgramVoice } from './lib/deepgram-voice-proxy.mjs'
@@ -4795,6 +4796,16 @@ app.get('/api/build-info', async (_req, res) => {
     ok: true,
     ...result.buildInfo,
   })
+})
+
+app.get('/api/katex-inline.css', (_req, res) => {
+  try {
+    const css = buildInlineKatexCss()
+    res.set('Cache-Control', 'public, max-age=86400')
+    res.type('text/css; charset=utf-8').send(css)
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to build inline KaTeX stylesheet.' })
+  }
 })
 
 // Kill playwright Chromium processes that may be poisoning Chrome's speech service.

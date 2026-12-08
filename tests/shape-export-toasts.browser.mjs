@@ -102,6 +102,12 @@ try {
     button?.click()
     return !!button
   })
+  if (clicked) {
+    const sourceItem = page.locator('[data-shape-type="html-page"] [data-download-action="source"]')
+    if (await sourceItem.isVisible().catch(() => false)) {
+      await sourceItem.click()
+    }
+  }
   if (!clicked) {
     failures++
     console.log('FAIL toast on the live canvas: no html-page download button was mounted')

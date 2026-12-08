@@ -1,7 +1,8 @@
 import { useWorkshopEffects } from '../workshopEffects'
-import { DownloadIcon } from '../DownloadIcon'
 import { type ReactNode, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useContext, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { DocumentDownloadButton, type PdfDownloadTarget } from '../shapes/DocumentDownloadButton'
+import { htmlIframeElements } from '../htmlIframeRegistry'
 import { useBook } from '../BookContext'
 import { useEditor, useValue } from 'tldraw'
 import type { TLShapeId, TLViewportId } from 'tldraw'
@@ -110,8 +111,6 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
   const [reloadCount, setReloadCount] = useState(0)
   const [tocLoaded, setTocLoaded] = useState(false)
   const compactControls = useSyncExternalStore(subscribePref, () => getPref('toc-controls-compact'))
-  const [pdfBusy, setPdfBusy] = useState('')
-  const [pdfError, setPdfError] = useState('')
 
   const book = useBook()
 
@@ -134,57 +133,56 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
     if (shapeId === foreignShapeIdRef.current) setForeignOutlineVersion(version => version + 1)
   }), [doc?.pages])
 
-  // The documents on offer as a PDF, and there is one only when this is a LaTeX
-  // render: `hasSourceMapping` is the same predicate the server gates the
-  // compile on, so the control cannot appear for a document the server would
-  // refuse. A project's documents are its targets — the same place the offline
-  // cache and the page URLs read them from — so a project with none has nothing
-  // addressable to download, which is also why the page route refuses it.
-  //
-  // Not shown while reading a book: a book's chapters are its members, not
-  // targets of one LaTeX build, and this control is about the document in front
-  // of you.
-  const pdfDocuments = useMemo(() => {
+  // Compiled PDF targets when this is a LaTeX render (`hasSourceMapping` is the
+  // same predicate the server gates the compile on). Non-LaTeX documents still
+  // render the unified Download button in the same slot with Standalone HTML,
+  // Print-to-PDF, and source options.
+  const pdfDocuments = useMemo<PdfDownloadTarget[]>(() => {
     if (book || !doc || !hasSourceMapping(doc)) return []
     const targets = doc.targets ?? []
     if (targets.length === 0) return []
     return targets.map(target => ({
+      project: doc.projectName,
       texBase: target.name,
       // One document needs no disambiguating: it is the thing you are reading.
-      label: targets.length > 1 ? `PDF: ${target.title || target.name}` : 'Download PDF',
+      label: targets.length > 1 ? `PDF: ${target.title || target.name}` : 'PDF (.pdf)',
     }))
   }, [book, doc])
 
-  const downloadPdf = useCallback(async (projectName: string, texBase: string) => {
-    setPdfBusy(texBase)
-    setPdfError('')
-    try {
-      // Fetched rather than linked so that a failure is reported in the panel.
-      // A plain download link navigates on error and drops the reader on the
-      // server's JSON, and the compile can fail for the ordinary reason that
-      // the document does not compile.
-      const response = await fetch(appendToken(`/docs/${encodeURIComponent(projectName)}/${encodeURIComponent(texBase)}.pdf`))
-      if (!response.ok) {
-        const detail = await response.json().then(body => body?.detail || body?.error).catch(() => null)
-        throw new Error(detail || `${response.status} ${response.statusText}`)
+  const resolvePanelDownloadTarget = useCallback(() => {
+    if (!doc) return {}
+    const foreignId = foreignShapeIdRef.current
+    if (foreignId) {
+      const shape = editor.getShape(foreignId as TLShapeId) as { type?: string; props?: { url?: string; source?: string }; meta?: Record<string, unknown> } | undefined
+      if (shape?.type === 'html-page') {
+        return {
+          project: doc.projectName,
+          url: shape.props?.url || '',
+          source: shape.meta?.materializedDoc ? '' : (shape.props?.source || ''),
+          markdownColumn: shape.meta,
+          visibleFrame: () => htmlIframeElements.get(foreignId) ?? null,
+        }
       }
-      const blob = await response.blob()
-      const url = URL.createObjectURL(blob)
-      const link = window.document.createElement('a')
-      link.href = url
-      link.download = `${texBase}.pdf`
-      window.document.body.appendChild(link)
-      link.click()
-      link.remove()
-      // Revoked on the next frame: Safari abandons the download if the object
-      // URL disappears in the same task as the click.
-      requestAnimationFrame(() => URL.revokeObjectURL(url))
-    } catch (error) {
-      setPdfError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setPdfBusy('')
     }
-  }, [])
+    const center = editor.getViewportPageBounds().center
+    const page = doc.pages.find(p =>
+      center.x >= p.bounds.x && center.x <= p.bounds.x + p.bounds.width
+      && center.y >= p.bounds.y && center.y <= p.bounds.y + p.bounds.height,
+    ) ?? doc.pages[0]
+    const isHtmlLike = doc.format !== 'svg' && doc.format !== 'pdf'
+    const shapeId = page?.shapeId
+    const pageShape = shapeId ? editor.getShape(shapeId as TLShapeId) as { props?: { url?: string; source?: string }; meta?: Record<string, unknown> } | undefined : undefined
+    return {
+      project: doc.projectName,
+      url: page?.src || pageShape?.props?.url || '',
+      source: pageShape?.meta?.materializedDoc ? '' : (page?.source?.file || pageShape?.props?.source || ''),
+      outputFile: page?.file || '',
+      markdownColumn: pageShape?.meta,
+      pdfTargets: pdfDocuments,
+      visibleFrame: isHtmlLike && shapeId ? () => htmlIframeElements.get(shapeId) ?? null : undefined,
+      sourceHint: (doc.format === 'svg' ? 'latex' : doc.format === 'pdf' ? 'pdf' : undefined) as 'latex' | 'pdf' | undefined,
+    }
+  }, [doc, editor, pdfDocuments])
 
   // Resolve document page rows through the project's ordered pageFiles.
   // Carries the project it was fetched for, so a list is never read against a
@@ -1463,21 +1461,13 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
             Clean up ↗
           </button>
         )}
-        {pdfDocuments.map(document => (
-          <button
-            key={document.texBase}
-            className={`toc-diff-hint toc-state-control${pdfError ? ' toc-state-control--error' : ''}`}
-            type="button"
-            onClick={() => { void downloadPdf(doc!.projectName, document.texBase) }}
-            disabled={pdfBusy !== ''}
-            title={pdfError || `Download ${document.texBase}.pdf`}
-          >
-            <DownloadPdfIcon />
-            <span className="toc-state-control-label">
-              {pdfBusy === document.texBase ? 'Preparing PDF…' : pdfError ? 'PDF failed' : document.label}
-            </span>
-          </button>
-        ))}
+        {!book && doc && (
+          <DocumentDownloadButton
+            variant="panel"
+            project={doc.projectName}
+            resolveTarget={resolvePanelDownloadTarget}
+          />
+        )}
       </div>}
     </div>
   )
@@ -1671,14 +1661,6 @@ function GlassesIcon() {
         <path d="M4.2 13.1 3 9.5" />
         <path d="m19.8 13.1 1.2-3.6" />
       </svg>
-    </span>
-  )
-}
-
-function DownloadPdfIcon() {
-  return (
-    <span className="toc-live-glyph-icon" aria-hidden="true">
-      <DownloadIcon />
     </span>
   )
 }

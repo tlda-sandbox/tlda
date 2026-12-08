@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import express from 'express'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+
+const { build } = createRequire(import.meta.resolve('tsx'))('esbuild')
 
 test('the Download button saves the displayed Markdown bytes and reports stale publications', async t => {
   const root = await mkdtemp(join(tmpdir(), 'tlda-markdown-click-'))
@@ -23,7 +25,7 @@ test('the Download button saves the displayed Markdown bytes and reports stale p
   initAuth({ tokenGating: true, tokensFromEnvironmentOnly: true })
   await initProjectStore(projects)
   t.after(async () => { await closeProjectStore(); await rm(root, { recursive: true, force: true }) })
-  createProject({ name: project, format: 'markdown', mainFile: 'index.md' })
+  createProject({ name: project, documentRoots: [{ path: 'index.md', format: 'markdown' }] })
   const git = await (await sourceLifecycleStore(project)).gitRepository()
   const text = '\uFEFF# π\r\n\r\nλ  \r\n'
   const files = [
@@ -45,6 +47,8 @@ test('the Download button saves the displayed Markdown bytes and reports stale p
   app.use(express.json())
   app.use('/api/projects', (await import('../server/routes/projects.mjs')).default)
   app.use((await import('../server/routes/fleet.mjs')).createFleetRouter({ requireOperationRead: requireRead }))
+  const { buildInlineKatexCss } = await import('../server/lib/katex-inline-css.mjs')
+  app.get('/api/katex-inline.css', (_req, res) => res.type('text/css; charset=utf-8').send(buildInlineKatexCss()))
   app.get('/docs/notes/*output', requireRead, async (req, res) => {
     const column = await liveMarkdownColumnForPage(project, await readProject(project), req.params.output.join('/'))
     if (!column) return res.sendStatus(404)
@@ -100,10 +104,16 @@ test('the Download button saves the displayed Markdown bytes and reports stale p
       window.mount({ url, markdownColumn })
     }, { url, markdownColumn, token: process.env.TLDA_TOKEN_READ })
   }
-  const button = page.getByRole('button', { name: 'Download source file' })
+  const button = page.getByRole('button', { name: 'Download document' })
+  const clickDownloadOption = async action => {
+    await button.click()
+    if (await button.getAttribute('aria-expanded') === 'true') {
+      await page.locator(`[data-download-action="${action}"]`).click()
+    }
+  }
   async function verify(url, column, route, filename, content) {
     await show(url, column)
-    const [download] = await Promise.all([page.waitForEvent('download'), page.waitForRequest(req => new URL(req.url()).pathname === route), button.click()])
+    const [download] = await Promise.all([page.waitForEvent('download'), page.waitForRequest(req => new URL(req.url()).pathname === route), clickDownloadOption('source')])
     assert.equal(download.suggestedFilename(), filename)
     assert.deepEqual(await readFile(await download.path()), Buffer.from(content))
     assert.equal((await fetch(base + (route === '/api/file' ? shared : route))).status, 401)
@@ -116,10 +126,20 @@ test('the Download button saves the displayed Markdown bytes and reports stale p
   await verify('/docs/notes/' + part.outputFile, column, '/api/projects/notes/parts/' + part.partId + '/markdown', 'review.md', text + 'uploaded')
   await verify('/docs/notes/linked.html', { ...column, materializedFile: 'linked.html' }, '/api/projects/notes/source/linked.markdown', 'linked.markdown', files[1].content)
   await verify(url, filed, '/api/projects/notes/source/accepted.markdown', 'accepted.markdown', files[2].content)
+
+  // Standalone HTML export embeds KaTeX fonts inline and strips scripts.
+  await show(url, filed)
+  const [htmlDownload] = await Promise.all([page.waitForEvent('download'), clickDownloadOption('standalone-html')])
+  assert.equal(htmlDownload.suggestedFilename(), 'review.html')
+  const exportedHtml = await readFile(await htmlDownload.path(), 'utf8')
+  assert.match(exportedHtml, /data:font\/woff2;base64,/)
+  assert.doesNotMatch(exportedHtml, /<script\b/i)
+  assert.doesNotMatch(exportedHtml, /cdn\.jsdelivr\.net\/npm\/katex/i)
+
   const decline = async message => {
-    await button.click()
+    await clickDownloadOption('source')
     await page.locator('output').filter({ hasText: message }).waitFor()
-    assert.equal(downloads.length, 5)
+    assert.equal(downloads.length, 6)
   }
   files[2].content = text + 'changed at the same path'
   await publish()
