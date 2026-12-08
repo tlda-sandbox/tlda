@@ -76,10 +76,27 @@ test('TocTab folds the current chapter when revealing earlier or later chapters'
   assert.match(src, /onClick=\{\(\) => revealChapters\('after'\)\}>↓<\/button>/)
 })
 
-test('Homework notebook mounts R chunk, photo actions, tray, and feedback inline when embedded in an iframe', () => {
+test('Homework notebook keeps the bottom-right + insert panel and hosts it in ClassroomApp viewport overlay', async () => {
   const core = readFileSync(new URL('../src/classroom/notebook/notebook-core.js', import.meta.url), 'utf8')
-  assert.match(core, /inlineInsert\s*=\s*\(\(\)\s*=>\s*\{[^}]*window\.self !== window\.top/)
-  assert.match(core, /const insertMenu = inlineInsert \? null : mountClassroomInsertPanel\(document\.body\)/)
-  assert.match(core, /if \(inlineInsert\) \{\s*answerButtons\.prepend\(inlineRButton, photoActions\)/)
-  assert.match(core, /if \(inlineInsert\) form\.append\(tray, feedback\)/)
+  const app = readFileSync(new URL('../src/classroom/ClassroomApp.tsx', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('../src/classroom/ClassroomApp.css', import.meta.url), 'utf8')
+  const crop = readFileSync(new URL('../src/classroom/notebook/classroom-crop-modal.js', import.meta.url), 'utf8')
+  // ClassroomApp provides the fixed viewport host and clears it on page navigation
+  assert.match(app, /id="classroom-notebook-overlay-host"/)
+  assert.match(app, /notebookOverlayHostRef\.current\?\.replaceChildren\(\)/)
+  assert.match(css, /\.classroom-notebook-overlay-host\s*\.classroom-nb-insert-panel/)
+  // notebook-core resolves the Classroom viewport host, keeps the single + panel (no inline per-answer buttons),
+  // mirrors bootstrap-icons into the host document, cleans up on pagehide, and hosts crop modals there too
+  assert.match(core, /getElementById\('classroom-notebook-overlay-host'\)/)
+  assert.match(core, /mirrorBootstrapIcons\(targetDoc\)/)
+  assert.match(core, /const insertMenu = mountClassroomInsertPanel\(hostEl\)/)
+  assert.match(core, /window\.addEventListener\('pagehide', cleanupOverlay, \{ once: true \}\)/)
+  assert.doesNotMatch(core, /inlineInsert/)
+  assert.match(crop, /host = document\.body/)
+})
+
+test('Open documents do not mount the top-of-screen TailscaleConnectionBanner popup (quiet offline indicator owns it)', () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(app, /TailscaleConnectionBanner/)
+  assert.match(app, /TailscaleStartupRecoveryPanel/)
 })

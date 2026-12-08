@@ -7,7 +7,7 @@ import { vim } from '@replit/codemirror-vim'
 import MarkdownIt from 'markdown-it'
 import { renderMarkdownMathWith } from '../../renderMarkdownMath'
 import vimLogo from './vim-logo.png'
-import { createRInsertButton, mountClassroomInlineQmdEditor, mountClassroomInsertPanel } from './classroom-inline-qmd-editor'
+import { mountClassroomInlineQmdEditor, mountClassroomInsertPanel } from './classroom-inline-qmd-editor'
 import { classroomImageAttributes, classroomImageCssWidth } from '../../../server/lib/classroom-image-width.mjs'
 import { classroomAttachmentLinked, classroomLinkedAttachmentMessage } from '../../../server/lib/classroom-library-links.mjs'
 import { openClassroomRunCache } from './classroom-notebook-save'
@@ -95,12 +95,44 @@ function waveformFile(waveform, sampleRate) {
   return new Blob([bytes], { type: 'audio/wav' })
 }
 
-let stylesInjected = false
+const styledDocuments = new WeakSet()
 
-function ensureNotebookStyles() {
-  if (stylesInjected) return
-  stylesInjected = true
-  const style = document.createElement('style')
+function mirrorBootstrapIcons(targetDoc) {
+  if (targetDoc === document) return
+  for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
+    const href = link.href
+    if (!href || !/bootstrap-icons/i.test(href)) continue
+    const already = [...targetDoc.querySelectorAll('link[rel="stylesheet"]')].some(existing => existing.href === href)
+    if (!already) {
+      const copy = targetDoc.createElement('link')
+      copy.rel = 'stylesheet'
+      copy.href = href
+      targetDoc.head.append(copy)
+    }
+  }
+}
+
+function resolveNotebookOverlayHost() {
+  try {
+    if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
+      const host = window.parent.document?.getElementById('classroom-notebook-overlay-host')
+      if (host) return host
+    }
+  } catch { /* cross-origin parent: fall back to own document.body */ }
+  return document.body
+}
+
+function resolveAssetUrl(url) {
+  if (!url || /^(?:data:|blob:|https?:|\/)/i.test(url)) return url
+  try { return new URL(url, document.baseURI).href } catch { return url }
+}
+
+function ensureNotebookStyles(targetDoc = document) {
+  if (!targetDoc?.head) return
+  mirrorBootstrapIcons(targetDoc)
+  if (styledDocuments.has(targetDoc)) return
+  styledDocuments.add(targetDoc)
+  const style = targetDoc.createElement('style')
   style.textContent = `
     [data-classroom-nb-question][hidden] { display: none !important; }
     .classroom-nb-draft { position: relative; padding-block: .65rem 1rem; display: grid; gap: .65rem; }
@@ -188,11 +220,15 @@ function ensureNotebookStyles() {
     .classroom-nb-answer-feedback { position: fixed; z-index: 110; inset-inline-start: 1rem;
       inset-block-end: max(1rem, env(safe-area-inset-bottom)); display: grid; gap: .4rem;
       max-inline-size: min(calc(100vw - 5.25rem), 26rem); }
+    .classroom-nb-answer-feedback .visually-hidden { position: absolute !important; width: 1px !important; height: 1px !important;
+      padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important;
+      white-space: nowrap !important; border: 0 !important; }
     .classroom-nb-answer-feedback-item:not(.visually-hidden) { padding: .55rem .7rem; background: var(--bs-body-bg, white);
       color: var(--bs-body-color, #18253d); border: 1px solid var(--bs-border-color, #aaa); border-radius: .4rem;
       box-shadow: 0 .15rem .6rem #0002; }
     .classroom-nb-answer-feedback-item output { display: block; }
-    .classroom-nb-answer-feedback-item button:not([hidden]) { margin: .35rem .35rem 0 0; }
+    .classroom-nb-answer-feedback-item button:not([hidden]) { margin: .35rem .35rem 0 0; cursor: pointer; border-radius: .3rem;
+      border: 1px solid var(--bs-border-color, #aaa); background: transparent; color: inherit; padding: .2rem .5rem; font: inherit; }
     .classroom-nb-insert-panel { position: fixed; inset-inline-end: max(1rem, env(safe-area-inset-right));
       inset-block-end: max(1rem, env(safe-area-inset-bottom)); z-index: 105; }
     .classroom-nb-insert-panel > summary { display: grid; place-items: center; inline-size: 2.8rem; block-size: 2.8rem;
@@ -207,12 +243,7 @@ function ensureNotebookStyles() {
       border-radius: .5rem; background: var(--bs-body-bg, white);
       box-shadow: 0 .15rem .6rem #0001; max-block-size: 65vh; overflow: auto; }
     .classroom-nb-insert-actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-    .classroom-nb-answer-buttons .classroom-nb-photo-actions { display: inline-flex; align-items: center; gap: .25rem; }
-    .classroom-nb-draft > .classroom-nb-photo-tray:empty { display: none; }
-    .classroom-nb-draft > .classroom-nb-photo-tray:not(:empty) { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: .45rem; margin-top: .5rem; }
-    .classroom-nb-draft > .classroom-nb-photo-tray figure { inline-size: auto; }
-    .classroom-nb-draft > .classroom-nb-photo-tray img { block-size: 5rem; }
-    .classroom-nb-draft > .classroom-nb-answer-feedback-item:not(.visually-hidden) { margin-top: .45rem; }
+    .classroom-nb-insert-panel button { cursor: pointer; border-radius: .35rem; }
     .classroom-nb-r-insert-logo { inline-size: 1.5rem; block-size: 1.25rem; object-fit: contain; filter: grayscale(1); opacity: .8; }
     .classroom-nb-insert-drawer .classroom-nb-photo-tray:empty { display: none; }
     .classroom-nb-insert-drawer .classroom-nb-photo-tray:not(:empty) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
@@ -274,7 +305,7 @@ function ensureNotebookStyles() {
     }
     ${CROP_MODAL_STYLES}
   `
-  document.head.append(style)
+  targetDoc.head.append(style)
 }
 
 /**
@@ -288,12 +319,16 @@ function ensureNotebookStyles() {
 export function mountHomeworkNotebook({
   adapter,
   questions = discoverHomeworkQuestions(document),
-  phone = new URL(location.href).searchParams.has('phone'),
+  phone = new URL(location.href).searchParams.has('phone')
+    || Boolean(typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches),
   pdfjsBase = '/classroom/notebook-assets/pdfjs/',
-  inlineInsert = (() => { try { return typeof window !== 'undefined' && window.self !== window.top } catch { return true } })(),
+  overlayHost = resolveNotebookOverlayHost(),
 } = {}) {
   if (!adapter || !questions.length) return null
-  ensureNotebookStyles()
+  const hostEl = overlayHost || document.body
+  const hostDoc = hostEl.ownerDocument || document
+  ensureNotebookStyles(document)
+  if (hostDoc !== document) ensureNotebookStyles(hostDoc)
 
   const firstAnchor = questions[0].question || questions[0].template
   const fromServer = Annotation.define()
@@ -413,11 +448,7 @@ export function mountHomeworkNotebook({
   const setupByQuestion = new Map()
   const inlineEditors = new Map()
   const audioPlayers = new Map()
-  // Inside a full-document-height canvas iframe (ClassroomApp / HtmlPageShape),
-  // `position: fixed; inset-block-end: 1rem` strands the floating `+` button
-  // and feedback toast thousands of pixels below the active problem. Mount
-  // insert controls, photo tray, and feedback inline per answer box instead.
-  const insertMenu = inlineInsert ? null : mountClassroomInsertPanel(document.body)
+  const insertMenu = mountClassroomInsertPanel(hostEl)
   let navigationQuestion
   let draftMetadata = {}
   let tableLibraryAvailable = adapter.capabilities?.tableLibrary !== false
@@ -462,9 +493,16 @@ export function mountHomeworkNotebook({
 
   const libraryStatus = element('div', '', { className: 'visually-hidden' })
   libraryStatus.setAttribute('role', 'status')
-  const answerFeedback = inlineInsert ? null : element('div', '', { className: 'classroom-nb-answer-feedback' })
-  if (answerFeedback) document.body.append(libraryStatus, answerFeedback)
-  else document.body.append(libraryStatus)
+  const answerFeedback = element('div', '', { className: 'classroom-nb-answer-feedback' })
+  document.body.append(libraryStatus)
+  hostEl.append(answerFeedback)
+  if (hostEl !== document.body && typeof window !== 'undefined') {
+    const cleanupOverlay = () => {
+      insertMenu.destroy()
+      answerFeedback.remove()
+    }
+    window.addEventListener('pagehide', cleanupOverlay, { once: true })
+  }
 
   function copyMediaAction(title, label, markdownText, confirmation) {
     let timer
@@ -744,10 +782,6 @@ export function mountHomeworkNotebook({
     else form.append(answerButtons)
 
     const photoActions = element('div', '', { className: 'classroom-nb-photo-actions' })
-    const inlineRButton = inlineInsert ? createRInsertButton(document) : null
-    if (inlineInsert) {
-      answerButtons.prepend(inlineRButton, photoActions)
-    }
     const tray = element('div', '', { className: 'classroom-nb-photo-tray' })
     tray.setAttribute('aria-label', 'Library for this question')
     const itemStatus = element('output')
@@ -756,7 +790,7 @@ export function mountHomeworkNotebook({
     const feedback = element('div', '', { className: 'classroom-nb-answer-feedback-item visually-hidden' })
     const dismiss = element('button', 'Dismiss', { type: 'button', className: 'btn btn-sm btn-outline-secondary', hidden: true })
     feedback.append(itemStatus, itemRetry, dismiss)
-    if (answerFeedback) answerFeedback.append(feedback)
+    answerFeedback.append(feedback)
 
     let retryRequired = false
     function setAnswerStatus(message, { error = false, canRetry = false } = {}) {
@@ -912,7 +946,7 @@ export function mountHomeworkNotebook({
           libraryStatus.textContent = `${item.name} removed from the library.`
           if (restoreFocus) {
             const next = tray.children[Math.min(index, tray.children.length - 1)]?.querySelector('button')
-              || document.querySelector('.classroom-nb-insert-panel summary') || photoActions.querySelector('button')
+              || hostDoc.querySelector('.classroom-nb-insert-panel summary') || photoActions.querySelector('button')
             next?.focus({ preventScroll: true })
           }
         } catch (error) { showItemError(error.message) }
@@ -940,10 +974,11 @@ export function mountHomeworkNotebook({
 
     function openCropForItem(sourceItem, options = {}) {
       openClassroomCropModal({
-        item: sourceItem,
+        item: { ...sourceItem, url: resolveAssetUrl(sourceItem.url) },
         title: options.title || null,
         initialMeta: options.initialMeta || null,
         pdfjsBase,
+        host: hostEl,
         onSave: saveCropPayload,
       })
     }
@@ -972,7 +1007,7 @@ export function mountHomeworkNotebook({
         if (isPdf) {
           thumbnail.append(element('span', '', { className: 'bi bi-file-earmark-pdf' }))
         } else {
-          thumbnail.append(element('img', '', { src: photo.url, alt: photo.name, loading: 'lazy' }))
+          thumbnail.append(element('img', '', { src: resolveAssetUrl(photo.url), alt: photo.name, loading: 'lazy' }))
         }
         const parent = photo.meta?.parentId ? photosById.get(photo.meta.parentId) : null
         const adjustButtons = parent && !parent.removed
@@ -1117,14 +1152,8 @@ export function mountHomeworkNotebook({
         },
         showError: showItemError,
         extensions: proseExtensions,
-        insertPanel: insertMenu ? { menu: insertMenu, photoActions, photoTray: tray } : null,
+        insertPanel: { menu: insertMenu, photoActions, photoTray: tray },
       })
-      if (inlineRButton) {
-        inlineRButton.addEventListener('click', () => {
-          try { inlineEditor?.insertR() }
-          catch (error) { showItemError(error.message) }
-        })
-      }
       editor = inlineEditor.view
       inlineEditors.set(questionId, inlineEditor)
       if (navigationQuestion === questionId) inlineEditor.selectInsert()
@@ -1198,7 +1227,6 @@ export function mountHomeworkNotebook({
     })
     template.addEventListener('pointerdown', () => inlineEditor?.selectInsert())
     form.append(label, answer, renderedAnswer)
-    if (inlineInsert) form.append(tray, feedback)
     templateBody.append(form)
     answerControls.set(questionId, renderLibrary)
 

@@ -404,7 +404,7 @@ test('Tailscale SPA recovery: offline SW startup, open-doc non-shifting banner +
   assert.ok(Math.abs(restored.camera.y - (-520)) < 10, `expected camera y near -520, got ${restored.camera.y}`)
   assert.equal(restored.draft, 'Unsent draft survives VPN-off restart')
 
-  // --- 3. Open document -> backend drops -> small non-shifting banner keeps document & editor mounted -> in-place recovery without remount ---
+  // --- 3. Open document -> backend drops / 503 -> no top-of-screen banner popup (quiet offline indicator owns it), editor stays mounted, silent recovery works ---
   const beforeDrop = await page.evaluate(() => {
     window.__tldaEditorIdentityCheck = window.__tldraw_editor__
     const rect = document.querySelector('.tl-container')?.getBoundingClientRect()
@@ -412,11 +412,14 @@ test('Tailscale SPA recovery: offline SW startup, open-doc non-shifting banner +
   })
   assert.notEqual(beforeDrop.top, null)
 
+  fx.setTailnetMode('503')
+  await page.waitForTimeout(800)
+  assert.equal(await page.getByTestId('tailscale-connection-banner').count(), 0, 'open document must not show top-of-screen server error banner')
+  assert.equal(await page.getByTestId('tailscale-startup-recovery').count(), 0, 'open document must not unmount to startup recovery panel')
+
   fx.setTailnetMode('offline')
-  const banner = page.getByTestId('tailscale-connection-banner')
-  await banner.waitFor({ state: 'visible' })
-  assert.equal(await banner.getAttribute('data-status'), 'unreachable')
-  assert.match(await banner.textContent(), /Can't reach your server/)
+  await page.waitForTimeout(800)
+  assert.equal(await page.getByTestId('tailscale-connection-banner').count(), 0, 'open document must not show top-of-screen offline banner')
 
   // UI stillness & mounted editor check while disconnected
   const duringDrop = await page.evaluate(() => {
@@ -433,72 +436,19 @@ test('Tailscale SPA recovery: offline SW startup, open-doc non-shifting banner +
   assert.deepEqual(
     { top: duringDrop.top, left: duringDrop.left, width: duringDrop.width, height: duringDrop.height },
     beforeDrop,
-    'non-shifting banner must cause 0px layout shift on the open document',
+    'open document must have 0px layout shift while offline',
   )
-
-  // Expand "Make this automatic on this device" inside the fixed banner on a short viewport
-  // and verify the banner stays within viewport height and its drawer scrolls to the bottom.
-  const prevBannerViewport = page.viewportSize()
-  await page.setViewportSize({ width: 390, height: 340 })
-  await page.getByTestId('banner-make-automatic-toggle').click()
-  const bannerScroll = await page.evaluate(() => {
-    const box = document.querySelector('.ts-banner')
-    const drawer = document.querySelector('.ts-banner-drawer')
-    drawer.scrollTop = drawer.scrollHeight
-    const boxRect = box.getBoundingClientRect()
-    const bottomLink = drawer.querySelector('.ts-doc-links')
-    const bottomRect = bottomLink?.getBoundingClientRect()
-    return {
-      bannerBottom: boxRect.bottom,
-      viewportHeight: window.innerHeight,
-      scrollHeight: drawer.scrollHeight,
-      clientHeight: drawer.clientHeight,
-      scrollTop: drawer.scrollTop,
-      bottomVisible: Boolean(bottomRect && bottomRect.bottom <= boxRect.bottom + 2),
-    }
-  })
-  assert.ok(bannerScroll.bannerBottom <= bannerScroll.viewportHeight + 2, 'banner must stay within viewport height')
-  assert.ok(bannerScroll.scrollHeight > bannerScroll.clientHeight, 'expanded banner drawer overflows short viewport')
-  assert.ok(bannerScroll.scrollTop > 0, 'banner drawer must scroll to reveal bottom instructions')
-  assert.equal(bannerScroll.bottomVisible, true, 'bottom of banner setup drawer must be reachable by scrolling')
-  await page.getByTestId('banner-make-automatic-toggle').click()
-  if (prevBannerViewport) await page.setViewportSize(prevBannerViewport)
-
-  // Backend returns -> Retry (or auto-recovery) -> banner disappears AND same editor instance survived in place!
-  fx.setTailnetMode('ok')
-  if (await page.getByTestId('banner-retry-btn').isVisible()) {
-    await page.getByTestId('banner-retry-btn').click({ timeout: 2_000 }).catch(() => {})
-  }
-  await banner.waitFor({ state: 'hidden' })
-  const sameAfterRecovery = await page.evaluate(() => window.__tldraw_editor__ === window.__tldaEditorIdentityCheck)
-  assert.equal(sameAfterRecovery, true, 'in-place recovery must not remount the editor')
-
-  // --- 4. Server 5xx vs 401/403 distinct states (backend reached, never blames Tailscale) ---
-  fx.setTailnetMode('503')
-  await banner.waitFor({ state: 'visible' })
-  assert.equal(await banner.getAttribute('data-status'), 'server-error')
-  assert.match(await banner.textContent(), /Server error/)
-  assert.match(await banner.textContent(), /HTTP 503/)
-  assert.equal(await banner.getByTestId('open-tailscale-action').count(), 0, '5xx must not show Open Tailscale')
-
-  fx.setTailnetMode('401')
-  await page.getByTestId('banner-retry-btn').click()
-  await page.waitForFunction(() => document.querySelector('[data-testid="tailscale-connection-banner"]')?.getAttribute('data-status') === 'auth-required')
-  assert.match(await banner.textContent(), /Sign-in or access required/)
-  assert.match(await banner.textContent(), /HTTP 401/)
-  assert.equal(await banner.getByTestId('open-tailscale-action').count(), 0, '401/403 must not show Open Tailscale')
 
   // Confirm health probes actually hit /api/health with SW bypass query param
   const stats = fx.getHealthStats()
-  assert.ok(stats.healthProbeCount >= 2, 'health probe hit /api/health')
+  assert.ok(stats.healthProbeCount >= 1, 'health probe hit /api/health')
   assert.equal(stats.healthProbeBypassSeen, true, 'health probe carried _tlda_sw_bypass=1')
 
-  // Recover back to ok cleanly
+  // Backend returns -> same editor instance survived in place!
   fx.setTailnetMode('ok')
-  if (await page.getByTestId('banner-retry-btn').isVisible()) {
-    await page.getByTestId('banner-retry-btn').click({ timeout: 2_000 }).catch(() => {})
-  }
-  await banner.waitFor({ state: 'hidden' })
+  await page.waitForTimeout(500)
+  const sameAfterRecovery = await page.evaluate(() => window.__tldraw_editor__ === window.__tldaEditorIdentityCheck)
+  assert.equal(sameAfterRecovery, true, 'in-place recovery must not remount the editor')
 
   // --- 5. Non-tailnet public file-mode reader is completely unaffected ---
   const publicPage = await fx.context.newPage()

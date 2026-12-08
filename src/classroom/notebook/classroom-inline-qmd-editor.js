@@ -314,8 +314,17 @@ export function mountClassroomInlineQmdEditor({
   return editor
 }
 
-export function createRInsertButton(doc) {
+export function mountClassroomInsertPanel(parent) {
+  const doc = parent.ownerDocument
+  const menu = doc.createElement('details')
+  const summary = doc.createElement('summary')
   const r = doc.createElement('button')
+  const actions = doc.createElement('div')
+  const drawer = doc.createElement('div')
+  menu.className = 'classroom-nb-insert-panel'
+  menu.hidden = true
+  summary.textContent = '+'
+  summary.setAttribute('aria-label', 'Insert into answer')
   r.type = 'button'
   r.className = 'btn classroom-nb-photo-action'
   r.setAttribute('aria-label', 'R chunk')
@@ -325,29 +334,18 @@ export function createRInsertButton(doc) {
   icon.src = rLogo
   icon.alt = ''
   r.append(icon)
-  return r
-}
-
-export function mountClassroomInsertPanel(parent) {
-  const doc = parent.ownerDocument
-  const menu = doc.createElement('details')
-  const summary = doc.createElement('summary')
-  const r = createRInsertButton(doc)
-  const actions = doc.createElement('div')
-  const drawer = doc.createElement('div')
-  menu.className = 'classroom-nb-insert-panel'
-  menu.hidden = true
-  summary.textContent = '+'
-  summary.setAttribute('aria-label', 'Insert into answer')
   actions.className = 'classroom-nb-insert-actions'
   drawer.className = 'classroom-nb-insert-drawer'
   drawer.append(actions)
   menu.append(summary, drawer)
+  menu.addEventListener('pointerdown', event => event.stopPropagation())
+  menu.addEventListener('wheel', event => event.stopPropagation())
   parent.append(menu)
   let active
   r.addEventListener('click', () => active?.insertR())
   return {
     close() { menu.open = false },
+    destroy() { menu.remove() },
     register({ photoActions, photoTray }, insertR) {
       const entry = { insertR }
       function activate() {

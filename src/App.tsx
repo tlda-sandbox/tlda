@@ -64,7 +64,7 @@ import { maybeShowRadioSubtitleForIncomingChat, setRadioReplyHandler, setRadioDr
 import { getAppConnectionRecovery, useConnectionRecovery } from './tailscale/appRecovery'
 import { reportBackendFetchFailure } from './tailscale/connectionRecovery'
 import { recoverySnapshotStore } from './tailscale/sessionSnapshot'
-import { TailscaleConnectionBanner, TailscaleStartupRecoveryPanel } from './tailscale/TailscaleRecoveryUI'
+import { TailscaleStartupRecoveryPanel } from './tailscale/TailscaleRecoveryUI'
 import './App.css'
 import './shapes/fleet-chat.css'
 
@@ -755,7 +755,6 @@ function DocumentApp() {
     case 'picker':
       return (
         <div className="App">
-          {hasRecoveryIssue && <TailscaleConnectionBanner snapshot={recovery} onRetry={retryBackend} />}
           <IdentityPicker />
           <DocumentPicker
             isDark={isDark}
@@ -836,7 +835,6 @@ function DocumentApp() {
     case 'book':
       return (
         <div className="App">
-          {hasRecoveryIssue && <TailscaleConnectionBanner snapshot={recovery} onRetry={retryBackend} />}
           <IdentityPicker />
           <ErrorBoundary>
             <WorkshopEffectsContext.Provider value={!isClassroomSurface() || classroomRole === 'instructor'}>
@@ -848,7 +846,6 @@ function DocumentApp() {
     case 'svg':
       return (
         <div className="App">
-          {hasRecoveryIssue && <TailscaleConnectionBanner snapshot={recovery} onRetry={retryBackend} />}
           <IdentityPicker />
           <DocumentRadio />
           <ErrorBoundary>

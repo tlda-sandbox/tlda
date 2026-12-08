@@ -115,6 +115,10 @@ export function ClassroomApp() {
   const [studentId, setStudentId] = useState(params().get('student') || '')
   const [submission, setSubmission] = useState<Submission | null>(null)
   const [page, setPage] = useState<ClassroomPage | null>(null)
+  const notebookOverlayHostRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    notebookOverlayHostRef.current?.replaceChildren()
+  }, [page?.documentKey, page?.file])
   const [routeReady, setRouteReady] = useState(false)
   const [credentialsReady, setCredentialsReady] = useState(() => !params().has('classroomToken'))
   const [busy, setBusy] = useState(false)
@@ -371,6 +375,7 @@ export function ClassroomApp() {
     {page && <ClassroomDocument key={`${page.documentKey}/${page.file}`} page={page} beside={handedInBeside(page, identity?.role, assignment, submission)} identity={identity} assignment={assignment}
       submission={submission} status={status} onStudent={setStudentId} onPage={navigatePage}
       onOpenSolution={() => assignment ? openSolutions(assignment) : Promise.resolve()} />}
+    <div id="classroom-notebook-overlay-host" ref={notebookOverlayHostRef} className="classroom-notebook-overlay-host" />
   </main></ClassroomReaderConnection>
 }
 

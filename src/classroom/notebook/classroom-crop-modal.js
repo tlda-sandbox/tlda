@@ -35,8 +35,8 @@ async function loadPdfjs(pdfjsBase) {
   return pdfjsModulePromise
 }
 
-function el(tag, text = '', props = {}) {
-  const node = document.createElement(tag)
+function el(tag, text = '', props = {}, doc = document) {
+  const node = doc.createElement(tag)
   if (text) node.textContent = text
   return Object.assign(node, props)
 }
@@ -276,11 +276,16 @@ export function openClassroomCropModal({
   title = null,
   initialMeta = null,
   pdfjsBase = '/classroom/notebook-assets/pdfjs/',
+  host = document.body,
   onSave,
 }) {
+  const hostDoc = host?.ownerDocument || document
+  const make = (tag, text = '', props = {}) => el(tag, text, props, hostDoc)
   const isPdf = item.kind === 'pdf'
   const isSvg = String(item.mimeType || '').toLowerCase() === 'image/svg+xml'
-  const returnFocusTo = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  const returnFocusTo = (hostDoc.activeElement || document.activeElement) instanceof HTMLElement
+    ? (hostDoc.activeElement || document.activeElement)
+    : null
 
   let rect = initialMeta?.rect ? clampCropRect(initialMeta.rect) : { x: 0, y: 0, w: 1, h: 1 }
   let rotate = normalizeRotation(initialMeta?.rotate) ?? 0
@@ -295,61 +300,63 @@ export function openClassroomCropModal({
   let busy = false
   let closed = false
 
-  const backdrop = el('div', '', { className: 'classroom-nb-crop-backdrop' })
+  const backdrop = make('div', '', { className: 'classroom-nb-crop-backdrop' })
   backdrop.setAttribute('role', 'dialog')
   backdrop.setAttribute('aria-modal', 'true')
   const headingText = title || (initialMeta ? `Adjust crop of ${item.name}` : `Crop ${item.name}`)
-  const heading = el('h2', headingText, { className: 'classroom-nb-crop-title', id: `classroom-nb-crop-title-${item.id}` })
+  const heading = make('h2', headingText, { className: 'classroom-nb-crop-title', id: `classroom-nb-crop-title-${item.id}` })
   backdrop.setAttribute('aria-labelledby', heading.id)
 
-  const header = el('div', '', { className: 'classroom-nb-crop-header' })
-  const pdfNav = el('div', '', { className: 'classroom-nb-crop-pdf-nav', hidden: !isPdf })
-  const prevPageBtn = el('button', '‹ Prev', { type: 'button', disabled: true })
+  const header = make('div', '', { className: 'classroom-nb-crop-header' })
+  const pdfNav = make('div', '', { className: 'classroom-nb-crop-pdf-nav', hidden: !isPdf })
+  const prevPageBtn = make('button', '‹ Prev', { type: 'button', disabled: true })
   prevPageBtn.setAttribute('aria-label', 'Previous PDF page')
-  const pageLabel = el('span', 'Page 1')
-  const nextPageBtn = el('button', 'Next ›', { type: 'button', disabled: true })
+  const pageLabel = make('span', 'Page 1')
+  const nextPageBtn = make('button', 'Next ›', { type: 'button', disabled: true })
   nextPageBtn.setAttribute('aria-label', 'Next PDF page')
   pdfNav.append(prevPageBtn, pageLabel, nextPageBtn)
 
-  const closeBtn = el('button', '×', { type: 'button', className: 'classroom-nb-crop-close', title: 'Close' })
+  const closeBtn = make('button', '×', { type: 'button', className: 'classroom-nb-crop-close', title: 'Close' })
   closeBtn.setAttribute('aria-label', 'Close cropper')
   header.append(heading, pdfNav, closeBtn)
 
-  const stage = el('div', '', { className: 'classroom-nb-crop-stage' })
-  const frame = el('div', '', { className: 'classroom-nb-crop-frame', hidden: true })
-  const displayCanvas = el('canvas', '', { className: 'classroom-nb-crop-canvas' })
-  const cropBox = el('div', '', { className: 'classroom-nb-crop-box', tabIndex: 0 })
+  const stage = make('div', '', { className: 'classroom-nb-crop-stage' })
+  const frame = make('div', '', { className: 'classroom-nb-crop-frame', hidden: true })
+  const displayCanvas = make('canvas', '', { className: 'classroom-nb-crop-canvas' })
+  const cropBox = make('div', '', { className: 'classroom-nb-crop-box', tabIndex: 0 })
   cropBox.setAttribute('role', 'region')
   cropBox.setAttribute('aria-label', 'Crop selection')
-  const grid = el('div', '', { className: 'classroom-nb-crop-grid' })
+  const grid = make('div', '', { className: 'classroom-nb-crop-grid' })
   cropBox.append(grid)
 
   for (const handleName of ['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w']) {
-    const handle = el('div', '', { className: 'classroom-nb-crop-handle' })
+    const handle = make('div', '', { className: 'classroom-nb-crop-handle' })
     handle.dataset.handle = handleName
     cropBox.append(handle)
   }
   frame.append(displayCanvas, cropBox)
   stage.append(frame)
 
-  const footer = el('div', '', { className: 'classroom-nb-crop-footer' })
-  const tools = el('div', '', { className: 'classroom-nb-crop-tools' })
-  const rotateBtn = el('button', 'Rotate 90°', { type: 'button' })
-  const resetBtn = el('button', 'Reset', { type: 'button' })
+  const footer = make('div', '', { className: 'classroom-nb-crop-footer' })
+  const tools = make('div', '', { className: 'classroom-nb-crop-tools' })
+  const rotateBtn = make('button', 'Rotate 90°', { type: 'button' })
+  const resetBtn = make('button', 'Reset', { type: 'button' })
   tools.append(rotateBtn, resetBtn)
 
-  const status = el('output', 'Loading…', { className: 'classroom-nb-crop-status' })
+  const status = make('output', 'Loading…', { className: 'classroom-nb-crop-status' })
   status.setAttribute('aria-live', 'polite')
 
-  const actions = el('div', '', { className: 'classroom-nb-crop-actions' })
-  const cancelBtn = el('button', 'Cancel', { type: 'button' })
-  const saveBtn = el('button', 'Save crop', { type: 'button', disabled: true })
-  const saveInsertBtn = el('button', 'Save & insert', { type: 'button', className: 'classroom-nb-crop-primary', disabled: true })
+  const actions = make('div', '', { className: 'classroom-nb-crop-actions' })
+  const cancelBtn = make('button', 'Cancel', { type: 'button' })
+  const saveBtn = make('button', 'Save crop', { type: 'button', disabled: true })
+  const saveInsertBtn = make('button', 'Save & insert', { type: 'button', className: 'classroom-nb-crop-primary', disabled: true })
   actions.append(cancelBtn, saveBtn, saveInsertBtn)
   footer.append(tools, status, actions)
 
   backdrop.append(header, stage, footer)
-  document.body.append(backdrop)
+  backdrop.addEventListener('pointerdown', event => event.stopPropagation())
+  backdrop.addEventListener('wheel', event => event.stopPropagation())
+  ;(host || document.body).append(backdrop)
 
   function setStatus(message, { error = false } = {}) {
     status.value = message
@@ -629,12 +636,12 @@ export function openClassroomCropModal({
       close()
     }
   }
-  document.addEventListener('keydown', onKeyDown)
+  hostDoc.addEventListener('keydown', onKeyDown)
 
   function close() {
     if (closed) return
     closed = true
-    document.removeEventListener('keydown', onKeyDown)
+    hostDoc.removeEventListener('keydown', onKeyDown)
     resizeObserver?.disconnect()
     backdrop.remove()
     if (pdfLoading) {
