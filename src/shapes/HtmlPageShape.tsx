@@ -2412,13 +2412,15 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
             </span>
           )
         })()}
-        <DocumentDownloadButton
-          url={urlWithParams || shape.props.url}
-          source={shape.meta?.materializedDoc ? '' : shape.props.source}
-          markdownColumn={shape.meta}
-          visibleFrame={() => iframeRef.current}
-          project={project?.projectName}
-        />
+        {(shape.meta?.temporaryMarkdownColumn === true || shape.meta?.spatialWorldDocument === true) && (
+          <DocumentDownloadButton
+            url={urlWithParams || shape.props.url}
+            source={shape.meta?.materializedDoc ? '' : shape.props.source}
+            markdownColumn={shape.meta}
+            visibleFrame={() => iframeRef.current}
+            project={project?.projectName}
+          />
+        )}
         {/* =====================================================================
             DO NOT CHANGE — SLIDE UNCLIPPING INVARIANT (Skip, 2026-11-05):
             "slide rects shouldn't clip / like if content overflows fking let it.

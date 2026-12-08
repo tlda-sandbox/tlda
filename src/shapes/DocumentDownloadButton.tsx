@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { stopEventPropagation } from 'tldraw'
 import { useToasts } from './shapeToasts'
 import { DownloadIcon } from '../DownloadIcon'
@@ -97,7 +98,9 @@ export function DocumentDownloadButton({
   const [errorText, setErrorText] = useState('')
   const [open, setOpen] = useState(false)
   const [options, setOptions] = useState<DownloadOption[]>([])
+  const [panelMenuPos, setPanelMenuPos] = useState<{ bottom: number; left: number } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const { addToast } = useToasts()
 
   const currentTarget = useCallback((): Required<Pick<DownloadTargetInput, 'url' | 'source' | 'project' | 'outputFile' | 'unavailable'>> & Omit<DownloadTargetInput, 'url' | 'source' | 'project' | 'outputFile' | 'unavailable'> => {
@@ -118,7 +121,8 @@ export function DocumentDownloadButton({
   useEffect(() => {
     if (!open) return
     const onPointerDown = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+      const target = event.target as Node
+      if (!rootRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false)
@@ -271,6 +275,14 @@ export function DocumentDownloadButton({
       if (currentOptions[0]) void executeOption(currentOptions[0])
       return
     }
+    if (variant === 'panel' && rootRef.current) {
+      const rect = rootRef.current.getBoundingClientRect()
+      const menuWidth = 196
+      setPanelMenuPos({
+        bottom: Math.max(8, window.innerHeight - rect.top + 4),
+        left: Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8)),
+      })
+    }
     setOptions(currentOptions)
     setOpen(true)
   }
@@ -303,8 +315,16 @@ export function DocumentDownloadButton({
             {busy ? 'Preparing…' : errorText ? 'Download failed' : label}
           </span>
         </button>
-        {open && (
-          <div className="document-download-menu document-download-menu--up" role="menu" aria-label="Download formats">
+        {open && panelMenuPos && createPortal(
+          <div
+            ref={menuRef}
+            className="document-download-menu document-download-menu--up document-download-menu--portal"
+            role="menu"
+            aria-label="Download formats"
+            style={{ position: 'fixed', top: 'auto', right: 'auto', bottom: panelMenuPos.bottom, left: panelMenuPos.left, zIndex: 10000 }}
+            onPointerDown={stopEventPropagation}
+            onPointerUp={stopEventPropagation}
+          >
             {options.map(option => (
               <button
                 key={option.id}
@@ -317,7 +337,8 @@ export function DocumentDownloadButton({
                 {option.label}
               </button>
             ))}
-          </div>
+          </div>,
+          document.body,
         )}
       </div>
     )

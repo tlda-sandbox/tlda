@@ -150,6 +150,27 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
     }))
   }, [book, doc])
 
+  const resolveActiveDocumentPage = useCallback(() => {
+    if (!doc) return null
+    const currentPageId = editor.getCurrentPageId()
+    const center = editor.getViewportPageBounds().center
+    const onCurrentPage = doc.pages.filter(p => {
+      if (!p.shapeId) return false
+      const shape = editor.getShape(p.shapeId as TLShapeId)
+      return shape?.parentId === currentPageId
+    })
+    const candidates = onCurrentPage.length > 0 ? onCurrentPage : doc.pages
+    const hit = candidates.find(p => {
+      const liveBounds = p.shapeId ? editor.getShapePageBounds(p.shapeId as TLShapeId) : null
+      const x = liveBounds ? liveBounds.x : p.bounds.x
+      const y = liveBounds ? liveBounds.y : p.bounds.y
+      const w = liveBounds ? liveBounds.w : p.bounds.width
+      const h = liveBounds ? liveBounds.h : p.bounds.height
+      return center.x >= x && center.x <= x + w && center.y >= y && center.y <= y + h
+    })
+    return hit ?? candidates[0] ?? null
+  }, [doc, editor])
+
   const resolvePanelDownloadTarget = useCallback(() => {
     if (!doc) return {}
     const foreignId = foreignShapeIdRef.current
@@ -165,14 +186,10 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
         }
       }
     }
-    const center = editor.getViewportPageBounds().center
-    const page = doc.pages.find(p =>
-      center.x >= p.bounds.x && center.x <= p.bounds.x + p.bounds.width
-      && center.y >= p.bounds.y && center.y <= p.bounds.y + p.bounds.height,
-    ) ?? doc.pages[0]
-    const isHtmlLike = doc.format !== 'svg' && doc.format !== 'pdf'
+    const page = resolveActiveDocumentPage()
     const shapeId = page?.shapeId
-    const pageShape = shapeId ? editor.getShape(shapeId as TLShapeId) as { props?: { url?: string; source?: string }; meta?: Record<string, unknown> } | undefined : undefined
+    const pageShape = shapeId ? editor.getShape(shapeId as TLShapeId) as { type?: string; props?: { url?: string; source?: string }; meta?: Record<string, unknown> } | undefined : undefined
+    const isHtmlLike = pageShape?.type === 'html-page' || (doc.format !== 'svg' && doc.format !== 'pdf')
     return {
       project: doc.projectName,
       url: page?.src || pageShape?.props?.url || '',
@@ -181,9 +198,9 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
       markdownColumn: pageShape?.meta,
       pdfTargets: pdfDocuments,
       visibleFrame: isHtmlLike && shapeId ? () => htmlIframeElements.get(shapeId) ?? null : undefined,
-      sourceHint: (doc.format === 'svg' ? 'latex' : doc.format === 'pdf' ? 'pdf' : undefined) as 'latex' | 'pdf' | undefined,
+      sourceHint: (doc.format === 'svg' && !isHtmlLike ? 'latex' : doc.format === 'pdf' && !isHtmlLike ? 'pdf' : undefined) as 'latex' | 'pdf' | undefined,
     }
-  }, [doc, editor, pdfDocuments])
+  }, [doc, editor, pdfDocuments, resolveActiveDocumentPage])
 
   const resolvePanelOutlineTarget = useCallback((): { project: string; file: string } | null => {
     if (!doc) return null
@@ -210,11 +227,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
         if (src) return { project: doc.projectName, file: src }
       }
     }
-    const center = editor.getViewportPageBounds().center
-    const page = doc.pages.find(p =>
-      center.x >= p.bounds.x && center.x <= p.bounds.x + p.bounds.width
-      && center.y >= p.bounds.y && center.y <= p.bounds.y + p.bounds.height,
-    ) ?? doc.pages[0]
+    const page = resolveActiveDocumentPage()
     const shapeId = page?.shapeId
     const pageShape = shapeId ? editor.getShape(shapeId as TLShapeId) as { props?: { source?: string }; meta?: Record<string, unknown> } | undefined : undefined
     const targetFallback = doc.format === 'svg' && doc.targets?.[0]?.name ? `${doc.targets[0].name}.tex` : ''
@@ -223,7 +236,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
       || cleanFile(pageShape?.meta?.materializedProjectPath)
       || cleanFile(targetFallback)
     return file ? { project: doc.projectName, file } : null
-  }, [doc, editor])
+  }, [doc, editor, resolveActiveDocumentPage])
 
   // Resolve document page rows through the project's ordered pageFiles.
   // Carries the project it was fetched for, so a list is never read against a
@@ -1527,7 +1540,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
             <span className="toc-state-control-label">Outline</span>
           </button>
         )}
-        {!book && doc && (
+        {doc && (
           <DocumentDownloadButton
             variant="panel"
             project={doc.projectName}
