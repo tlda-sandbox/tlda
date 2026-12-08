@@ -390,3 +390,47 @@ test('restatements a companion has Lean check', () => {
   assert.deepEqual(restatedPairs('#restates A.Restated.C A.C\n#restates_inductive R.I I\n-- #restates X Y\nexample : @P.Restated.f = @P.f := rfl\n'),
     [{ copy: 'A.Restated.C', original: 'A.C' }, { copy: 'R.I', original: 'I' }, { copy: 'P.Restated.f', original: 'P.f' }])
 })
+
+test('a cited theorem brings what its statement cites, noted as via it; a cited remark is an item', () => {
+  const tex = String.raw`\documentclass{article}
+\begin{document}
+\begin{assumption}\label{as:x} X. \end{assumption}
+\begin{assumption}\label{as:y} Y. \end{assumption}
+\begin{remark}\label{rem:conv} Write $a \ll b$ for a convention. \end{remark}
+\begin{theorem}\label{thm:a} Under Assumptions~\ref{as:x} and~\ref{as:y}, A. \end{theorem}
+\begin{theorem}\label{thm:b} Under the conditions of Theorem~\ref{thm:a}, with $\ll$ as in Remark~\ref{rem:conv}, B. \end{theorem}
+\end{document}`
+  const content = `-- ---- \\ref{as:x} ----
+structure X : Prop where
+  holds : True
+
+-- ---- \\ref{as:y} ----
+structure Y : Prop where
+  holds : True
+
+-- ---- \\ref{rem:conv} ----
+def Conv : Prop := True
+
+-- ---- \\ref{thm:b} ----
+theorem b (x : X) (c : Conv) : True := trivial
+`
+  const file = 'checks/B.lean'
+  const record = JSON.stringify({ version: 1, toolchain: 'leanprover/lean4:v4.36.0', file, sha256: createHash('sha256').update(content).digest('hex'), ok: true, checkedAt: '2026-12-01T00:00:00Z',
+    endpoints: [{ label: 'thm:b', name: 'b', statement: 'X → Conv → True', axioms: [], sorry: false }],
+    uses: { assumed: true, edges: { b: ['X', 'Conv'], X: [], Conv: [] }, conclusions: { b: [] } } })
+  const rows = paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'main.tex', read: f => f === 'main.tex' ? tex : null, theoremMap: {}, body: true }],
+    companions: [{ file, content }],
+    records: new Map([[file, record]]),
+  }).rows
+  const b = rows.find(r => !r.repeat && r.label === 'thm:b')
+  assert.equal(rows.find(r => !r.repeat && r.label === 'rem:conv')?.kind, 'remark')
+  const edges = b.lean.edges
+  // as:x comes through thm:a and Lean assumes it; as:y comes through thm:a and
+  // Lean does not: quiet, never a difference; the remark is cited and assumed.
+  assert.deepEqual(edges.agree.map(k => k.split('\u0000')[1]).sort(), ['as:x', 'rem:conv'])
+  assert.deepEqual(edges.viaUnused.map(k => k.split('\u0000')[1]), ['as:y'])
+  assert.deepEqual(edges.paperOnly, [])
+  assert.deepEqual(edges.leanOnly, [])
+  assert.equal(edges.via['main\u0000as:x'], 'main\u0000thm:a')
+})

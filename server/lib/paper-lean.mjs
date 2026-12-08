@@ -398,7 +398,7 @@ function useChip(row, dep, { label = null, tip = null } = {}) {
   return `<span role="button" tabindex="0" class="lean-use-chip" data-lean-jump-label="${escapeHtml(dep.label)}" data-lean-jump-target="${escapeHtml(dep.target)}" data-lean-jump-page="${depPage ?? ''}" data-lean-from="${escapeHtml(itemName(row))}" title="${escapeHtml(title)}">${escapeHtml(label || itemName(dep))}${pageLabel}</span>`
 }
 
-const isObject = row => row?.kind === 'equation' || row?.kind === 'definition'
+const isObject = row => row?.kind === 'equation' || row?.kind === 'definition' || row?.kind === 'remark'
 
 /** Whether a theorem's edges differ from its statement's citations in a way
  * to read: a cited item Lean does not use, or a hypothesis Lean adds. */
@@ -413,6 +413,7 @@ const STORY = {
   unmapped: ['quiet', 'cited; no Lean counterpart'],
   unmeasured: ['quiet', "○ cited; what Lean's statement assumes is not measured"],
   borrowed: ['differ', '⚠ assumed in Lean, not proved'],
+  viaUnused: ['quiet', "cited only via that item; Lean's statement assumes none of these"],
 }
 
 /**
@@ -423,7 +424,7 @@ const STORY = {
  * dependency graph; each line is a lead to read, never a verdict. Each line
  * and its declarations in the statement share a link id, lit together on hover.
  */
-function mappingStory(row, { rowOf, chip, nextLink }) {
+function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u0000')[1] }) {
   const edges = row.lean.edges
   if (!edges) return null
   const leanNames = key => {
@@ -444,6 +445,15 @@ function mappingStory(row, { rowOf, chip, nextLink }) {
     // often printed without a \ref; a hypothesis is what must not hide.
     for (const k of edges.leanOnly) add(k, isObject(rowOf(k)) ? 'leanOnlyObject' : 'leanOnly')
     for (const k of edges.unmapped) add(k, 'unmapped')
+    // What a cited item brings and Lean does not assume, one line per item
+    // it came through: that item may be cited for its conclusion.
+    const byVia = new Map()
+    for (const k of edges.viaUnused || []) {
+      const through = edges.via?.[k] || row.citeVia?.[k]
+      if (!byVia.has(through)) byVia.set(through, [])
+      byVia.get(through).push(k)
+    }
+    for (const [through, keys] of byVia) add(null, 'viaUnused', [], { through, keys })
   } else {
     for (const k of row.cites || []) {
       const target = rowOf(k)
@@ -460,7 +470,12 @@ function mappingStory(row, { rowOf, chip, nextLink }) {
     : "Mapping · what the statement cites, and its Lean counterparts · Lean's side not measured: no fresh check record of what its statement uses"
   const cells = lines.map(line => {
     const [tone, text] = STORY[line.story]
-    const paper = line.key ? chip(line.key) : '<span class="quiet">—</span>'
+    // An item cited through another (a cited theorem's conditions, a cited
+    // section's assumptions) says which.
+    const through = line.key && (edges.via?.[line.key] || row.citeVia?.[line.key])
+    const paper = line.keys
+      ? `${line.keys.map(chip).join(' ')}<span class="quiet"> via ${escapeHtml(nameOf(line.through))}</span>`
+      : line.key ? `${chip(line.key)}${through ? `<span class="quiet"> via ${escapeHtml(nameOf(through))}</span>` : ''}` : '<span class="quiet">—</span>'
     const lean = line.hypothesis
       ? `<span role="button" tabindex="0" data-lean-file="${escapeHtml(line.hypothesis.path)}" data-lean-line="${line.hypothesis.line}" title="${escapeHtml(line.hypothesis.doc ? `${line.hypothesis.doc} (${line.hypothesis.path}:${line.hypothesis.line})` : `Open ${line.hypothesis.path}:${line.hypothesis.line}`)}" style="cursor: pointer; border-bottom: 1px dotted #9a5b00;">${escapeHtml(line.names[0].shown)}</span>`
       : line.names.length ? line.names.map(n => escapeHtml(n.shown.split('.').slice(-2).join('.'))).join(', ') : '<span class="quiet">—</span>'
@@ -476,7 +491,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
   const theorem = lean.blocks.find(b => b.kind === 'theorem')
   // A theorem with Lean tells its mapping under its statement; the marks and
   // chips above the statement are for the rest.
-  const story = chip && nextLink ? mappingStory(row, { rowOf, chip, nextLink }) : null
+  const story = chip && nextLink ? mappingStory(row, { rowOf, chip, nextLink, nameOf }) : null
   const pairs = row.kind === 'claim' ? lean.blocks.filter(b => b.kind === 'theorem') : lean.blocks.filter(b => b.kind === 'structure' || b.kind === 'def')
   const plainMarks = [
     theorem?.check ? STATUS[theorem.check.status] || theorem.check.status : null,
