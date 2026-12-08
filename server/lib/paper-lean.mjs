@@ -344,7 +344,8 @@ details > summary:hover { color: #111827; }
 .lean-map-head { color: #57606a; margin-bottom: 3px; }
 .lean-map table { border-collapse: collapse; width: 100%; }
 .lean-map td { padding: 2px 8px 2px 0; vertical-align: top; border-top: 1px solid rgba(100,116,139,0.12); }
-.lean-map td.lean-map-lean { font-family: 'SF Mono', 'Fira Mono', monospace; font-size: 0.95em; color: #24292f; }
+.lean-map td.lean-map-lean { font-family: 'SF Mono', 'Fira Mono', monospace; font-size: 0.95em; color: #24292f; overflow-wrap: anywhere; }
+.lean-map td:nth-child(3) { width: 34%; }
 .lean-map tr { transition: background 0.12s ease; }
 .lean-accept { display: inline-block; min-width: 4.5em; font-size: 0.84em; font-weight: 600; white-space: nowrap; }
 td.lean-accept { width: 4.5em; }
