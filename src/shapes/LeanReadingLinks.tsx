@@ -6,6 +6,7 @@ import { showNavigateToast } from './HtmlPageShape'
 import { CitationGroup, CitationLink } from '../classroom/paperLeanCitation'
 import { fetchCrefNames } from '../docInfoCache'
 import { CHECK_BADGE, collapsePaperLeanLinks, hintPaperLeanEntry, jumpToPaperLeanEntry, paperLeanSection } from '../paperLeanJump'
+import { setPaperLeanPoints } from '../leanCircuitPoints'
 
 export function LeanReadingLinks({ project, shapeId, svgText, columnVersion, width, height, editor, content }: {
   project: string; shapeId: TLShapeId; svgText: string; columnVersion?: string; width: number; height: number; editor: Editor
@@ -48,9 +49,16 @@ export function LeanReadingLinks({ project, shapeId, svgText, columnVersion, wid
     return () => { active = false; cancelAnimationFrame(frame) }
   }, [page, sections, content, width, height])
 
+  const items = useMemo(() => page && layout?.page === page && sections.length
+    ? collapsePaperLeanLinks(page.entries, layout.points).filter(item => paperLeanSection(sections, page.target, item.label))
+    : [], [page, layout, sections])
+  // Where each label is printed, for the circuit to the column (LeanCircuit.tsx).
+  useEffect(() => {
+    if (!page) return
+    setPaperLeanPoints(shapeId, page.target, items.map(item => ({ label: item.label, x: item.point.x, y: item.point.y })))
+    return () => setPaperLeanPoints(shapeId, page.target, [])
+  }, [shapeId, page, items])
   if (!page || layout?.page !== page || !sections.length) return null
-  const items = collapsePaperLeanLinks(page.entries, layout.points)
-    .filter(item => paperLeanSection(sections, page.target, item.label))
   return <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
     {items.map(item => {
       const badge = item.checkStatus ? CHECK_BADGE[item.checkStatus] : null
