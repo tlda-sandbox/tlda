@@ -35,11 +35,21 @@ let tokenRead = null
 let tokenRw = null
 let tokenAgent = null
 let gatingEnabled = false
+let anonymousGrantConfig = null
 
 export function initAuth(serverConfig = loadServerConfig()) {
   tokenRead = null
   tokenRw = null
   tokenAgent = null
+  // Read before the gate-off return: what anonymous room callers get is a
+  // posture of its own, and a gate-off deployment is exactly the one that
+  // may need to state it (a funnelled preview holding a class). File
+  // configs are already validated by the schema; inline configs from
+  // embedded callers are checked here so a typo fails at startup either way.
+  if (serverConfig.anonymousGrant !== undefined && !['write', 'read', 'none'].includes(serverConfig.anonymousGrant)) {
+    throw new Error(`[tokens] server.yaml anonymousGrant must be 'write', 'read' or 'none' (got ${JSON.stringify(serverConfig.anonymousGrant)})`)
+  }
+  anonymousGrantConfig = serverConfig.anonymousGrant ?? null
   if (!serverConfig.tokenGating) {
     gatingEnabled = false
     return
@@ -66,6 +76,24 @@ export function initAuth(serverConfig = loadServerConfig()) {
 }
 
 export function isTokenGatingEnabled() { return gatingEnabled }
+
+/**
+ * What a caller with no identity may do in a sync room, as this deployment
+ * states it: 'write' | 'read' | 'none' (`anonymousGrant` in server.yaml).
+ *
+ * This replaces deriving the grant from the token gate. That derivation
+ * could not tell two gate-off boxes apart — a dev box (whoever reaches it
+ * owns it; refusing writes there silenced the owner's own annotations) and
+ * a funnelled preview holding a real class (which must withhold private
+ * layers) — because neither fact the code could read separated them. The
+ * deployment now says which it is. Absent, the derivation stands as the
+ * default so every existing config keeps its current behaviour: gate off
+ * grants 'write', gate on grants 'read' (each room's other-mode, which is
+ * read on the open book and nothing on a private layer).
+ */
+export function getAnonymousGrant() {
+  return anonymousGrantConfig ?? (gatingEnabled ? 'read' : 'write')
+}
 
 /**
  * A shareable link token for handing to somebody else: one of the configured

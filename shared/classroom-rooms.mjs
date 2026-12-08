@@ -3,6 +3,16 @@
 // The room name is a fact both halves need: the client builds it to open the
 // right layer, and the server parses it to decide access. One encoding, in one
 // place — two regexes that agree today are two that disagree after a rename.
+//
+// The decision itself is the unix file model (`shared/room-access.mjs`): each
+// room below is spelled as an (owner, group, mode) triple by
+// `roomMetadataFor`, each caller as a unified principal, and
+// `evaluateRoomAccess` gives the single answer `/sync/:roomId`,
+// `GET /api/rooms/capabilities`, recordings, and exports all share.
+
+import { courseOfPersonId, evaluateRoomAccess, unifiedPrincipalFor } from './room-access.mjs'
+
+export { ANONYMOUS_GRANTS, NOBODY, OPERATOR_PRINCIPAL, courseOfPersonId, evaluateRoomAccess, modeToAccess, normalizeMode, unifiedPrincipalFor } from './room-access.mjs'
 
 const STUDENT_ROOM_MARKER = '::student::'
 // The rooms the old marking overlay kept per answer: an instructor's draft and
@@ -69,20 +79,14 @@ export function isDroppedMarkingRoom(roomId) {
 /**
  * What a caller may do with the annotation thread on one answer.
  *
- * **Provisional, and due to be deleted rather than extended.** The general
- * answer is the unix file model Skip gave: a student's homework is owned by
- * them and grouped to the instructors of the course, and a mark on it inherits
+ * The unix file model Skip gave, applied to one answer: the student's work
+ * is owned by them (`student:<id>`) and grouped to the instructors of the
+ * course (`instructors:<course>`, mode `rw/rw/-`), and a mark on it inherits
  * that owner and group — so "anyone replies to anything" falls out of group
- * membership instead of being encoded as a case. `identity-resolve` is building
- * that carrier (owner = student id, group = `instructors:<courseId>`); measured
- * 2026-09-20, none of it exists yet — no owner/group field, no membership
- * check, and a submission carries an owner but no group.
- *
- * So this is the only live answer, and it is deliberately the narrowest one
- * that unblocks the feature: it hard-codes the single membership the real model
- * will derive. When the carrier lands, this function goes — do not grow a
- * second case into it in the meantime, because two answers to one question is
- * the thing the general model exists to stop.
+ * membership instead of being encoded as a case. This is that evaluation
+ * (`shared/room-access.mjs`) over the answer's metadata, kept as its own
+ * entry point because a thread layer is a recording, not a room; it is no
+ * longer a second answer, only a second spelling of the inputs.
  *
  * Separate from `classroomRoomAccess` below and deliberately not folded into
  * it: that function decides rooms, and a thread layer is a recording, not a
@@ -109,13 +113,29 @@ export function isDroppedMarkingRoom(roomId) {
  * Returns 'write' | 'deny'. There is no read-only case: being able to see a
  * layer and being able to answer it are the same right here.
  */
-export function answerThreadAccess({ principal = null, submissionOwnerId = null }) {
-  // Decided from the identity alone: a caller who resolves to a student is
-  // that student, and no token can talk an identity-based rule out of that.
-  if (principal?.role === 'instructor') return 'write'
-  // Nobody, or an answer whose owner we could not resolve, gets nothing.
-  if (!principal?.studentId || !submissionOwnerId) return 'deny'
-  return principal.studentId === submissionOwnerId ? 'write' : 'deny'
+export function answerThreadAccess({
+  principal = null,
+  submissionOwnerId = null,
+  courseId = null,
+  isInstructorMember,
+  unifiedPrincipal = null,
+} = {}) {
+  // An answer whose owner we could not resolve has no group either, and
+  // gets nothing from anyone; the recordings route already refused an
+  // instructor in that state, so this states its guard as the rule.
+  if (!submissionOwnerId) return 'deny'
+  const course = courseId || courseOfPersonId(submissionOwnerId)
+  const unified = unifiedPrincipal || unifiedPrincipalFor(principal, { isInstructorMember, courseId: course })
+  const access = evaluateRoomAccess(unified, {
+    kind: 'submission',
+    owner: `student:${submissionOwnerId}`,
+    group: course ? `instructors:${course}` : 'instructors',
+    ownerMode: 'rw',
+    groupMode: 'rw',
+    otherMode: '-',
+  })
+  // No read-only case: seeing a layer and answering it are the same right.
+  return access === 'write' ? 'write' : 'deny'
 }
 
 /**
@@ -138,7 +158,15 @@ export function answerThreadAccess({ principal = null, submissionOwnerId = null 
  *   nobody (no identity)       read  the book and its common layer;  denied a student's
  *   enrolled student identity  write the book and its common layer;  write their OWN
  *   instructor member          write everything
+ *   operator (bearer token)    read  the book and its common layer;  denied a student's (the token is the shareable class link, so it grants nothing classroom)
  *   anyone                     denied the old marking overlay's rooms, whose marks were dropped
+ *
+ * Those rows are `roomMetadataFor`'s triples evaluated by
+ * `evaluateRoomAccess`, not branches here: common `rw/rw/r` grouped to the
+ * enrolled, private and submission `rw/rw/-` grouped to the instructors,
+ * instructor-only `rw/rw/r` grouped to the instructors. Nobody's row is
+ * the deployment's `anonymousGrant` (default 'read' at this pure layer;
+ * the server supplies its configured value).
  *
  * "A student's" is two rooms, not one: their private overlay, which the room
  * name says, and the room of the work they handed in, which it does not. The
@@ -155,63 +183,124 @@ export function classroomRoomAccess({
   submissionOwnerId = null,
   isInstructorMember = false,
   everybodyGrant = false,
-}) {
+  anonymousGrant,
+  courseId = null,
+  submissionCourseId = null,
+  overlayCourseId = null,
+  overlayOwnerKind = null,
+  roomKind = null,
+  roomMetadata = null,
+  unifiedPrincipal = null,
+} = {}) {
   // The old marking overlay's rooms hold marks that were dropped, not carried
-  // over. Nobody reaches them, on any server: below, a name that is neither a
-  // submission nor a private layer reads as a book's open common layer.
+  // over. Nobody reaches them, on any server: without this, a name that is
+  // neither a submission nor a private layer reads as a book's open layer.
   if (isDroppedMarkingRoom(roomId)) return 'deny'
 
-  // A SERVER WITH NO CLASS ON IT HAS NOTHING TO WITHHOLD.
-  //
-  // Skip, 2026-09-20: "testing is a dev server", "no auth, no nothing",
-  // "classroom is a *published frontend*" — and, for the grant itself, "on
-  // servers without classroom grant a group containing literally everybody rw
-  // on everything". So this is not a bypass of the rules below; it is the
-  // whole membership of a server that has no course on it.
-  //
-  // Why it has to sit here and not at a call site: on 2026-09-20 the decision
-  // moved off `tokenLevel` onto the resolved principal, and a server with no
-  // auth resolves nobody. Every branch below then read "no principal" as "a
-  // stranger", so the owner of the machine got `read` on his own rooms and
-  // every write was dropped in silence — no filter committed, no annotation
-  // landed. The operator path already had this answer (`resolveIdentity`
-  // returns OPERATOR when gating is off); the classroom path deliberately does
-  // not go through `may()`, so it needed the same answer spelled out, and its
-  // absence is what made the two paths disagree about the same caller.
-  //
-  // Withholding a private layer on a box with no auth protects nobody: anyone
-  // who can reach it is already unauthenticated. The preview server is where
-  // that behaviour is real, which is the reason it exists.
+  // `everybodyGrant` is the pre-unix spelling of a deployment's anonymous
+  // grant, kept for existing callers and tests: a server with nothing to
+  // withhold writes every room. The server now passes `anonymousGrant`
+  // ('write' | 'read' | 'none') from its own configuration instead — see
+  // `evaluateRoomAccess`, where the grant names nobody alone, so an
+  // identified classmate gains nothing from it. A dev box without classroom
+  // uses 'write'; a hosted preview with a class on it uses 'read' or 'none'.
   if (everybodyGrant) return 'write'
 
-  // What a caller may do is a fact about who they are: the principal's own
-  // student id for a student, instructor membership for an instructor, nobody
-  // for null.
-  const callerStudentId = principal?.role === 'student' ? principal.studentId : null
-  const instructorMember = principal?.role === 'instructor' && isInstructorMember === true
-  if (instructorMember) {
-    // Instructor membership writes every room of the course.
-    return 'write'
-  } else if (principal) {
-    // A resolved non-member identity holds no grant of its own: the student
-    // branches below decide what a student may do, and anything else is
-    // nobody with a name. Fall through to the per-room rules.
-  } else {
-    // Nobody: the book and its common layer stay open, everything private is
-    // refused by the branches below.
+  const metadata = roomMetadata || roomMetadataFor({
+    roomId,
+    submissionOwnerId,
+    courseId,
+    submissionCourseId,
+    overlayCourseId,
+    overlayOwnerKind,
+    roomKind,
+  })
+  const unified = unifiedPrincipal || unifiedPrincipalFor(principal, {
+    isInstructorMember,
+    courseId: courseId || submissionCourseId || overlayCourseId,
+  })
+  return evaluateRoomAccess(unified, metadata, { anonymousGrant: anonymousGrant ?? 'read' })
+}
+
+/**
+ * A room's unix triple: who owns it, which one group shares it, and the mode
+ * each of owner / group / other gets. This is the whole per-room policy;
+ * `evaluateRoomAccess` needs nothing else.
+ *
+ * - The book and its common (open class) layer: owned by the course itself,
+ *   grouped to `enrolled:<course>`, `rw/rw/r` — enrolled students and their
+ *   instructors write, the world reads. That openness is what makes a
+ *   public course site possible. With no course on record the group is the
+ *   un-suffixed `enrolled`, which every student principal carries.
+ * - A student's private overlay (their *Mine*) and the room of the work
+ *   they handed in: owned by `student:<id>`, grouped to
+ *   `instructors:<course>`, `rw/rw/-` — theirs, their instructors', and
+ *   nobody else's, not even to read.
+ * - An instructor's *Mine* (the server passes `overlayOwnerKind` from the
+ *   person tables): owned by `instructor:<id>`, same group, same mode.
+ *   Without store knowledge the overlay owner defaults to a student id,
+ *   which still decides correctly: a classmate never matches the
+ *   instructors group, and the instructor reaches it through that group.
+ * - An instructor-only layer (`roomKind: 'instructor-only'`, the board
+ *   only instructors write on): grouped to `instructors:<course>`,
+ *   `rw/rw/r` — instructors write, everyone else watches. No room name
+ *   mints one yet; the predicate supports it so the layer kind is a mode
+ *   choice, not new branching, when a name arrives.
+ * - The old marking overlay's rooms: `dropped-marking`, denied to everyone
+ *   on every server, operator included.
+ */
+export function roomMetadataFor({
+  roomId,
+  submissionOwnerId = null,
+  courseId = null,
+  submissionCourseId = null,
+  overlayCourseId = null,
+  overlayOwnerKind = null,
+  roomKind = null,
+} = {}) {
+  if (isDroppedMarkingRoom(roomId)) {
+    return { kind: 'dropped-marking', owner: null, group: null, ownerMode: '-', groupMode: '-', otherMode: '-' }
   }
-
-  // Handed-in work. Theirs, exactly as their own layer is theirs; nobody with
-  // no identity behind them gets nothing.
-  if (submissionOwnerId) return callerStudentId && callerStudentId === submissionOwnerId ? 'write' : 'deny'
-
-  const owner = studentOverlayRoomOwner(roomId)
-  // Not a private layer: the book itself, or its common layer. Open to the
-  // world, writable by an enrolled student.
-  if (!owner) return callerStudentId ? 'write' : 'read'
-
-  // A private layer is the holder's alone. A visitor with no identity has no
-  // layer of their own and is refused rather than given a look at somebody's.
-  if (callerStudentId && owner.studentId === callerStudentId) return 'write'
-  return 'deny'
+  if (submissionOwnerId) {
+    const course = submissionCourseId || courseId || courseOfPersonId(submissionOwnerId)
+    return {
+      kind: 'submission',
+      owner: `student:${submissionOwnerId}`,
+      group: course ? `instructors:${course}` : 'instructors',
+      ownerMode: 'rw',
+      groupMode: 'rw',
+      otherMode: '-',
+    }
+  }
+  const overlay = studentOverlayRoomOwner(roomId)
+  if (overlay) {
+    const course = overlayCourseId || courseId || courseOfPersonId(overlay.studentId)
+    const ownerKind = overlayOwnerKind === 'instructor' ? 'instructor' : 'student'
+    return {
+      kind: 'private',
+      owner: `${ownerKind}:${overlay.studentId}`,
+      group: course ? `instructors:${course}` : 'instructors',
+      ownerMode: 'rw',
+      groupMode: 'rw',
+      otherMode: '-',
+    }
+  }
+  if (roomKind === 'instructor-only') {
+    return {
+      kind: 'instructor-only',
+      owner: courseId ? `course:${courseId}` : 'course',
+      group: courseId ? `instructors:${courseId}` : 'instructors',
+      ownerMode: 'rw',
+      groupMode: 'rw',
+      otherMode: 'r',
+    }
+  }
+  return {
+    kind: 'common',
+    owner: courseId ? `course:${courseId}` : 'course',
+    group: courseId ? `enrolled:${courseId}` : 'enrolled',
+    ownerMode: 'rw',
+    groupMode: 'rw',
+    otherMode: 'r',
+  }
 }

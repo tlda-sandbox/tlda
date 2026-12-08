@@ -204,6 +204,14 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // True enables the configured shared bearer check; false disables it.
   // The network boundary is a separate deployment setting.
   'tokenGating',
+  // What a caller with no identity at all may do in sync rooms: 'write'
+  // (a dev box whoever reaches it owns), 'read' (the open book only, by
+  // each room's other-mode), or 'none' (no anonymous room access). Absent
+  // derives from the gate — off means 'write', on means 'read' — which is
+  // the pre-key behaviour; the key exists for the deployments that
+  // derivation cannot tell apart, a gate-off box that nonetheless holds a
+  // class to withhold. Read by server/lib/auth.mjs (`getAnonymousGrant`).
+  'anonymousGrant',
   // Take the read/RW tokens ONLY from the environment (`fly secrets`), never from
   // this machine's tokens.json, and refuse to start if neither is present. True on
   // a hosted deployment, where a token file on the box would be the wrong
@@ -473,6 +481,9 @@ export function validateServerConfigTopLevel(root, label = 'server config') {
     if (config[key] !== undefined && typeof config[key] !== 'boolean') {
       throw new Error(`${label}: "${key}" must be a boolean`)
     }
+  }
+  if (config.anonymousGrant !== undefined && !['write', 'read', 'none'].includes(config.anonymousGrant)) {
+    throw new Error(`${label}: "anonymousGrant" must be 'write', 'read' or 'none'`)
   }
   if (config.broker !== undefined) validateBrokerConfig(config.broker, label)
   if (config.email !== undefined) {

@@ -20,6 +20,7 @@ import { privateExercisePreparationPolicy, privatePageIdentityHeaders } from './
 import { injectBridge, injectSlidesBridge } from './lib/html-injector.mjs'
 import { createRecordingRouter, recordingDecidesByRoom } from './routes/recordings.mjs'
 import { roomAccessFor } from './lib/room-access.mjs'
+import { createRoomCapabilitiesRouter } from './routes/room-capabilities.mjs'
 import { bookRoomOf, studentOverlayRoomOwner } from '../shared/classroom-rooms.mjs'
 import { initSyncRooms, getOrCreateRoom, getRoomRecords, getShapesAt, listActiveRooms, assertTypedRoomRecord, flushAllRooms, closeAllRooms } from './lib/sync-rooms.mjs'
 import { readBuildInfo } from './lib/build-info.mjs'
@@ -41,7 +42,7 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
   const readers = classroomReaderUrls(readerUrls)
   // The existing operator gate remains separate from Classroom membership.
   // Never inherit a development server's gate-off grant on this private backend.
-  initAuth({ tokenGating: true, tokensFromEnvironmentOnly: true })
+  initAuth({ tokenGating: true, tokensFromEnvironmentOnly: true, anonymousGrant: 'read' })
   const store = new ClassroomStore(database)
   const files = classroomFiles({ filesRoot, roomsRoot, store })
   initSyncRooms(roomsRoot)
@@ -73,6 +74,10 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
     const access = member ? roomAccessFor({ roomId, principal, classroomStore: store }) : 'deny'
     return { access, reason: access === 'deny' ? 'This identity has no stored membership or permission for the annotation room' : null }
   }
+  // The same decision the sync upgrade below runs, as a lookup: capabilities
+  // the client can gate its controls on without opening sockets to learn
+  // them. Only the access string leaves; the refusal reason stays here.
+  app.use('/api/rooms', createRoomCapabilitiesRouter({ accessFor: (req, roomId) => roomAccess(req, roomId) }))
   const readRecords = async roomId => {
     files.roomDirectory(roomId)
     if (!listActiveRooms().includes(roomId)) {

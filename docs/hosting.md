@@ -60,6 +60,15 @@ private network with `tokenGating` left off in `server.yaml` (its default); the
 tailnet is the authentication boundary. `tailscale serve` can put the local
 server behind the machine's valid `.ts.net` HTTPS name.
 
+Annotation rooms follow their own grant for callers with no identity:
+`anonymousGrant` in `server.yaml` (`write`, `read`, or `none`). Left out, it
+derives from `tokenGating` — off grants anonymous callers `write`, on grants
+`read` on the open book only. A gate-off server that serves a real class
+(a funnelled preview, say) should state `anonymousGrant: read` explicitly, so
+going gate-off for the network's sake does not hand every visitor every
+student's private layer. Identified callers — enrolled students, instructors,
+configured token holders — are decided by who they are, never by this key.
+
 ### Invite a collaborator
 
 Choose the collaborator's level before sending the project. The same levels are

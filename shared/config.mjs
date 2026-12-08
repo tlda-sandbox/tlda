@@ -409,6 +409,16 @@ const STARTER_SERVER_YAML = `# tlda server settings. The file itself is required
 # layer instead, e.g. behind Tailscale, where the tailnet is the auth posture.
 # tokenGating: false
 
+# What a caller with NO identity may do in annotation (sync) rooms: write,
+# read, or none. Absent derives from tokenGating — off means write (whoever
+# reaches a dev box owns it), on means read (the open book only; private
+# student layers stay closed either way). Set it explicitly on a gate-off
+# server that nonetheless holds a class to withhold, e.g. a funnelled
+# preview: anonymousGrant: read keeps its book public without handing every
+# visitor every layer. Identified students, instructors, and token holders
+# are never decided by this key.
+# anonymousGrant: read
+
 # Take the read/RW tokens ONLY from TLDA_TOKEN_READ/TLDA_TOKEN_RW in the
 # environment, never from this machine's tokens.json, and refuse to start if
 # neither is set. True on a hosted deployment, where a token file on the box
