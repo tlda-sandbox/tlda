@@ -153,7 +153,8 @@ export function usesProbe(endpoints, { limit = 4000 } = {}) {
     '    edges := edges.push (n.toString, Lean.toJson ((keep assumed).map (·.toString)))',
     '    conclusions := conclusions.push (n.toString, Lean.toJson ((keep concluded).map (·.toString)))',
     '    seen := seen.insert n',
-    '    queue := queue ++ keep assumed',
+    // What it concludes is followed too, so a concluded structure's parts are known.
+    '    queue := queue ++ keep assumed ++ keep concluded',
     '  let mut truncated := false',
     '  while queue.size > 0 do',
     '    let n := queue.back!',
