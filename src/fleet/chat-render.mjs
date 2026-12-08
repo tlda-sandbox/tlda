@@ -644,7 +644,11 @@ export function renderChatLine(m, ctx) {
     const responseCls = promptResponse === 'approved' ? ' lc-responded lc-approved' : promptResponse === 'rejected' ? ' lc-responded lc-rejected' : ''
     const evId = esc(String(m._dbId || ''))
     const actionBtns = isPermission
-      ? `<span class="lc-actions"><button class="lc-approve-btn" data-agent-id="${esc(m.from)}" data-event-id="${evId}" title="Approve (y)">\u2713</button><button class="lc-deny-btn" data-agent-id="${esc(m.from)}" data-event-id="${evId}" title="Deny (n)">\u2717</button></span>`
+      ? promptResponse === 'approved'
+        ? `<span class="lc-actions"><button class="lc-approve-btn" data-agent-id="${esc(m.from)}" data-event-id="${evId}" title="Approved" aria-pressed="true" disabled>\u2713</button></span>`
+        : promptResponse === 'rejected'
+          ? `<span class="lc-actions"><button class="lc-deny-btn" data-agent-id="${esc(m.from)}" data-event-id="${evId}" title="Denied" aria-pressed="true" disabled>\u2717</button></span>`
+          : `<span class="lc-actions"><button class="lc-approve-btn" data-agent-id="${esc(m.from)}" data-event-id="${evId}" title="Approve (y)">\u2713</button><button class="lc-deny-btn" data-agent-id="${esc(m.from)}" data-event-id="${evId}" title="Deny (n)">\u2717</button></span>`
       : ''
     const cardCls = isPermission ? 'lc-permission-card' : 'lc-terminal-card'
     const snippet = m._snippet ? `<div class="lc-prompt-body"><pre>${esc(m._snippet)}</pre></div>` : ''

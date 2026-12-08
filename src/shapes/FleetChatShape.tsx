@@ -6037,6 +6037,7 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
           renderM._reviewedAction?.revision ?? '',
           renderM._reviewedAction?.digest || '',
           renderM._reviewedAction?.result?.at || '',
+          renderM._promptResponse || '',
           senderPreambleDoc || '',
           lineMacros === preambleMacros ? 'viewer' : senderPreambleDoc || 'sender',
           previousChatLineTimestamp || '',
@@ -7754,30 +7755,45 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
       if (handleReviewedCardClick(e, liveEventsRef.current, FLEET_API)) return
       // Approve/deny buttons on permission prompt cards
       const lcApproveBtn = (e.target as HTMLElement).closest('.lc-approve-btn') as HTMLElement | null
-      if (lcApproveBtn) {
-        const agentId = lcApproveBtn.dataset.agentId
+      const lcDenyBtn = !lcApproveBtn ? (e.target as HTMLElement).closest('.lc-deny-btn') as HTMLElement | null : null
+      const lcPromptBtn = lcApproveBtn || lcDenyBtn
+      if (lcPromptBtn) {
+        const agentId = lcPromptBtn.dataset.agentId
         if (agentId) {
-          fleetEphemeral('send-text', { agent: agentId, text: '1', enter: true })
-          const eventId = lcApproveBtn.dataset.eventId || lcApproveBtn.closest('[data-msg-id]')?.getAttribute('data-msg-id')
+          const isApprove = Boolean(lcApproveBtn)
+          const response = isApprove ? 'approved' : 'rejected'
+          const tsField = isApprove ? 'approvedAt' : 'rejectedAt'
+          const cardEl = lcPromptBtn.closest('.lifecycle-card') as HTMLElement | null
+          if (cardEl?.classList.contains('lc-responded')) return
+          const eventId = lcPromptBtn.dataset.eventId || lcPromptBtn.closest('[data-msg-id]')?.getAttribute('data-msg-id')
+          const appliedAt = new Date().toISOString()
+          // Apply chosen state immediately so the card turns green/red and
+          // hides the non-chosen button without waiting for round-trips; revert
+          // and surface the error if delivering the keystroke fails.
           if (eventId) {
-            fleetDurable('prompt-respond', { eventId, response: 'approved' })
-              .then(() => updateEventById(eventId, { _promptResponse: 'approved', metadata: { approvedAt: new Date().toISOString() } }))
-              .catch((e: Error) => console.warn('[fleet-chat] prompt approve failed:', e.message))
+            updateEventById(eventId, { _promptResponse: response, metadata: { [tsField]: appliedAt } })
+          } else if (cardEl) {
+            cardEl.classList.add('lc-responded', isApprove ? 'lc-approved' : 'lc-rejected')
           }
-          return
-        }
-      }
-      const lcDenyBtn = (e.target as HTMLElement).closest('.lc-deny-btn') as HTMLElement | null
-      if (lcDenyBtn) {
-        const agentId = lcDenyBtn.dataset.agentId
-        if (agentId) {
-          fleetEphemeral('send-text', { agent: agentId, text: '3', enter: true })
-          const eventId = lcDenyBtn.dataset.eventId || lcDenyBtn.closest('[data-msg-id]')?.getAttribute('data-msg-id')
-          if (eventId) {
-            fleetDurable('prompt-respond', { eventId, response: 'rejected' })
-              .then(() => updateEventById(eventId, { _promptResponse: 'rejected', metadata: { rejectedAt: new Date().toISOString() } }))
-              .catch((e: Error) => console.warn('[fleet-chat] prompt reject failed:', e.message))
-          }
+          void Promise.resolve(fleetEphemeral('send-text', { agent: agentId, text: isApprove ? '1' : '3', enter: true }))
+            .then(() => {
+              if (!eventId) return
+              return fleetDurable('prompt-respond', { eventId, response })
+                .catch((err: Error) => console.warn(`[fleet-chat] prompt ${response} persist failed:`, err.message))
+            })
+            .catch((err: Error) => {
+              console.warn(`[fleet-chat] prompt ${response} send-text failed:`, err.message)
+              if (eventId) {
+                updateEventById(eventId, { _promptResponse: '', metadata: { [tsField]: null } })
+              } else if (cardEl) {
+                cardEl.classList.remove('lc-responded', 'lc-approved', 'lc-rejected')
+              }
+              addToast({
+                title: `Could not ${isApprove ? 'approve' : 'deny'} permission prompt`,
+                description: err.message,
+                severity: 'error',
+              })
+            })
           return
         }
       }
