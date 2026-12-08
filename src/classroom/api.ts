@@ -20,7 +20,6 @@ export interface ProblemsView { assignment: Assignment; problems: { problemId: s
 export interface Submission { assignmentId: string; studentId: string; contentRef: string; submittedAt: string; gradingStatus: GradingStatus; feedback: FeedbackMark[]; answerIds?: string[]; pagePath: string | null }
 export interface RegisteredStudent { student: { id: string; courseId: string; displayName: string; preferredName?: string; pronouns?: string | null; layerScope: StudentLayerScope }; enrollmentToken: string }
 export interface DeviceTransfer { transferUrl: string; qrSvg: string; expiresAt: string }
-export interface ClassRoomAccess { roomId: string; access: 'read' | 'write' }
 export interface InstructorHandoff { handoffUrl: string; expiresAt: string }
 export interface RepairLink { student: { id: string; displayName: string }; repairUrl: string; qrSvg: string; expiresAt: string }
 export interface ClassroomPasskey { id: string; label: string; rpId: string; transports: string[]; createdAt: string; lastUsedAt: string | null }
@@ -148,7 +147,6 @@ export const classroomApi = {
     request<PasskeyAuthResult>(`/courses/${encodeURIComponent(courseId)}/passkeys/authenticate/verify`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }),
-  classRoom: (documentKey: string) => request<ClassRoomAccess>(`/documents/${encodeURIComponent(documentKey)}/class-room`),
   // Who the caller is, from their token. The book surface needs this before it
   // can open the student's own annotation room, and there is no assignment in
   // hand there to ask through.
@@ -228,6 +226,26 @@ export const classroomApi = {
  * A refusal throws with the server's message and status; nothing local has
  * been created or deleted, so the selection simply stays where it was.
  */
+/** What this caller may do in one sync room, as the room gate answers it. */
+export type RoomCapability = 'write' | 'read' | 'deny'
+
+/**
+ * What this caller may do in each named room (`GET /api/rooms/capabilities`),
+ * the lookup form of the decision that admits sync sockets and authorizes
+ * transfers. Layer controls gate on it so what they offer is what the server
+ * will accept. An empty ask answers empty without a request; a failure
+ * throws with the server's message and status, like every request here.
+ */
+export async function fetchRoomCapabilities(rooms: string[]): Promise<Record<string, RoomCapability>> {
+  const unique = [...new Set(rooms.filter(room => typeof room === 'string' && room.length > 0))]
+  if (!unique.length) return {}
+  const query = unique.map(encodeURIComponent).join(',')
+  const result = await requestAt<{ capabilities: Record<string, RoomCapability> }>(
+    `${DATABASE_HTTP}/api/rooms/capabilities?rooms=${query}`,
+  )
+  return result.capabilities ?? {}
+}
+
 export function transferLayerShapes(body: LayerTransferRequest): Promise<LayerTransferResult> {
   return requestAt<LayerTransferResult>(`${DATABASE_HTTP}/api/layers/transfer`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),

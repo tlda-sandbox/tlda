@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react'
 import { useOutsidePointerDown, within } from '../outside-pointerdown'
-import type { BookLayerState, BookLayerId } from './bookLayers'
+import { transferAvailability, type BookLayerState, type BookLayerId } from './bookLayers'
 import './BookLayersControl.css'
 
 // The layers control: which layers are shown, and which one takes your marks.
@@ -105,15 +105,22 @@ export function BookLayersControl({
             // rather than the page. Offering the move and landing the ink at
             // the origin is worse than not offering it.
             const receivable = layer.movable !== false
-            const disabled = moving
-              ? (!receivable || isSource)
-              : !layer.targetable
+            // Move and Copy are gated separately, the way the server gates
+            // them: both need a writable, receivable destination (a read-only
+            // destination row offers neither, rather than a pen that silently
+            // cannot write), and a move additionally needs a writable source
+            // because it deletes from it. Visibility below is untouched by
+            // either — a read layer can always be shown or hidden.
+            const availability = transferAvailability(state, layer.id)
+            const moveDisabled = moving ? !availability.move : !layer.targetable
+            const copyDisabled = !availability.copy
+            const sourceTargetable = state.layers.find(l => l.id === state.target)?.targetable ?? false
             return (
               <div key={layer.id} className={`bookLayersOption${!moving && isSource ? ' active' : ''}`}>
                 <button
                   type="button"
                   className="bookLayersOptionName"
-                  disabled={disabled}
+                  disabled={moveDisabled}
                   aria-pressed={!moving && isSource}
                   onClick={() => {
                     if (moving) onMoveSelection(layer.id)
@@ -124,7 +131,10 @@ export function BookLayersControl({
                     moving
                       ? (isSource
                           ? `Already on ${layer.label}`
-                          : receivable ? `Move to ${layer.label}` : `${layer.label} cannot receive a move`)
+                          : !receivable ? `${layer.label} cannot receive a move`
+                          : !layer.targetable ? `${layer.label} is read-only`
+                          : !sourceTargetable ? 'A move deletes from the current layer, which is read-only — Copy can still send it'
+                          : `Move to ${layer.label}`)
                       : (layer.targetable ? `Write to ${layer.label}` : `${layer.label} is not yours to write`)
                   }
                 >
@@ -140,9 +150,13 @@ export function BookLayersControl({
                   <button
                     type="button"
                     className="bookLayersOptionCopy"
-                    disabled={disabled}
+                    disabled={copyDisabled}
                     onClick={() => { onCopySelection(layer.id); setOpen(false) }}
-                    title={`Copy to ${layer.label}, leaving the originals here`}
+                    title={
+                      isSource ? 'Already on this layer'
+                      : !layer.targetable ? `${layer.label} is read-only`
+                      : `Copy to ${layer.label}, leaving the originals here`
+                    }
                   >
                     Copy
                   </button>

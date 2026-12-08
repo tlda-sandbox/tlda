@@ -7,7 +7,7 @@ import { parse as parseYaml } from 'yaml'
 import { DATABASE_HTTP, STORE_HTTP, STORE_WS, LICENSE_KEY, ACTIVE_CONFIG } from '../activeConfig'
 import { INLINE_ASSETS } from '../inlineAssets'
 import { appendToken } from '../authToken'
-import { classroomApi, classroomDraftHref, type Assignment, type ClassroomIdentity, type ClassRoomAccess, type CourseStatus, type Submission } from './api'
+import { classroomApi, classroomDraftHref, fetchRoomCapabilities, type Assignment, type ClassroomIdentity, type CourseStatus, type RoomCapability, type Submission } from './api'
 import { classroomCourseId, forgetClassroomToken, readClassroomToken, rememberClassroomToken } from './classroomToken'
 import { activateClassroomCredential, ClassroomAccountChip } from './ClassroomAccountMenu'
 import { CLASSROOM_SESSION_READY } from './privateTransport'
@@ -396,7 +396,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   const [common, setCommon] = useState<Editor | null>(null)
   const [commonEnabled, setCommonEnabled] = useState(false)
   const [mineVisible, setMineVisible] = useState(true)
-  const [classRoom, setClassRoom] = useState<{ identity: ClassroomIdentity; documentKey: string; capability: ClassRoomAccess | null; error?: string } | null>(null)
+  const [roomCaps, setRoomCaps] = useState<{ identity: ClassroomIdentity; capabilities: Record<string, RoomCapability>; error?: string } | null>(null)
   const [target, setTarget] = useState<'mine' | 'common'>('mine')
   const [mediaError, setMediaError] = useState('')
   const [mediaReady, setMediaReady] = useState(false)
@@ -406,31 +406,52 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   const book = usePublicationPageInfo(!!page.sourceUrl, 'book')
   const owner = identity?.role === 'student' ? identity.studentId : identity?.instructorId
   const roomId = `doc-${page.documentKey}`
-  const currentClassRoom = classRoom?.identity === identity && classRoom?.documentKey === page.documentKey ? classRoom : null
-  const classAccess = currentClassRoom?.capability?.roomId === roomId ? currentClassRoom.capability.access : null
-  const commonActive = !!identity && !!classAccess && commonEnabled
-  const writeTarget = commonActive && classAccess === 'write' && target === 'common' ? 'common' : 'mine'
   // A static site is one document, and each page opens alone at the canvas
   // origin, so its layers are the page's own: without the page part, ink drawn
   // on one deck shows on every other. A posted solution keeps the book's
   // layers, where marking pairs it with the reader's hand-in.
   const layerRoomId = page.sourceUrl && page.variant !== 'solutions' ? pageRoomId(roomId, page.file) : roomId
   const mineRoom = owner ? studentOverlayRoomId(layerRoomId, owner) : null
+  const currentCaps = roomCaps?.identity === identity ? roomCaps : null
+  // The Class layer's verdict, from the one capabilities endpoint every layer
+  // surface now reads. A page room and its book room carry the same verdict,
+  // so the book room's already-loaded answer stands while a new page's is
+  // fetched. 'deny' reads as no Class room at all, as the legacy per-document
+  // endpoint's refusal did.
+  const classCapability = currentCaps?.capabilities[layerRoomId] ?? currentCaps?.capabilities[roomId] ?? null
+  const classAccess = classCapability === 'read' || classCapability === 'write' ? classCapability : null
+  const capsError = currentCaps?.error
+    || (classCapability === 'deny' ? 'No Class room is authorized for this document' : undefined)
+  const mineAccess = mineRoom ? (currentCaps?.capabilities[mineRoom] ?? null) : null
+  const mineTargetable = mineAccess ? mineAccess === 'write' : true
+  const commonActive = !!identity && !!classAccess && commonEnabled
+  const writeTarget = commonActive && classAccess === 'write' && target === 'common' ? 'common' : 'mine'
   const shapeId = useMemo(() => createShapeId(`classroom-${encodeURIComponent(page.file)}`), [page.file])
   const besideShapeId = useMemo(() => createShapeId(`classroom-beside-${encodeURIComponent(page.file)}`), [page.file])
   const besideUrl = beside && !media ? appendToken(documentUrl(beside)) : ''
   const besideWidth = beside?.width || 800
   const targetMine = useCallback(() => { setMineVisible(true); setTarget('mine') }, [])
   useEffect(() => {
+    setRoomCaps(null); setCommonEnabled(false); setCommon(null); targetMine()
+  }, [identity, page.documentKey, targetMine])
+  // The rooms' verdicts, merged as pages of one document are walked: a new
+  // page room's answer joins the ones already held instead of blanking the
+  // control while it is fetched. A failure replaces the held answers with
+  // the error, as the old per-document lookup's failure did.
+  useEffect(() => {
+    if (!identity) return
     let cancelled = false
-    setClassRoom(null); setCommonEnabled(false); setCommon(null); targetMine()
-    if (identity) void classroomApi.classRoom(page.documentKey).then(capability => {
-      if (!cancelled) setClassRoom({ identity, documentKey: page.documentKey, capability })
+    const rooms = [roomId, layerRoomId, ...(mineRoom ? [mineRoom] : [])]
+    void fetchRoomCapabilities(rooms).then(found => {
+      if (cancelled) return
+      setRoomCaps(current => current?.identity === identity && !current.error
+        ? { identity, capabilities: { ...current.capabilities, ...found } }
+        : { identity, capabilities: found })
     }).catch(failure => {
-      if (!cancelled) setClassRoom({ identity, documentKey: page.documentKey, capability: null, error: failure.message })
+      if (!cancelled) setRoomCaps({ identity, capabilities: {}, error: failure.message })
     })
     return () => { cancelled = true }
-  }, [identity, page.documentKey, targetMine])
+  }, [identity, roomId, layerRoomId, mineRoom])
   const freshChapterEditor = useRef<Editor | null>(null)
   const chapter = !!page.sourceUrl && !page.fixedSize && !media && !beside
   const readerKey = classroomReaderKey(page.documentKey, page.file)
@@ -568,18 +589,18 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
     {editor && !media && <ClassroomDeckNavigator editor={editor} shapeId={shapeId} anchor={page.anchor} documentKey={`${page.documentKey}/${page.file}`} />}
     {mediaError && <div className="classroom-message" role="alert">{mediaError}{media && <button type="button" onClick={() => retryMedia(value => value + 1)}>Retry document</button>}</div>}
     {media && !mediaReady && !mediaError && <div className="classroom-media-progress" role="status">{mediaProgress}</div>}
-    {identity && mineRoom && <SyncedLayer roomId={mineRoom} documentEditor={editor} target={writeTarget === 'mine'} visible={mineVisible || writeTarget === 'mine'} onEditor={setMine} />}
+    {identity && mineRoom && mineAccess !== 'deny' && <SyncedLayer roomId={mineRoom} documentEditor={editor} target={writeTarget === 'mine'} visible={mineVisible || writeTarget === 'mine'} onEditor={setMine} />}
     {commonActive && <SyncedLayer roomId={layerRoomId} documentEditor={editor} target={writeTarget === 'common'} onEditor={setCommon} />}
     {identity && classAccess && <div className="classroom-layer-controls"><BookLayersControl
       state={{ target: writeTarget, layers: [
         { id: 'common', label: 'Class', visible: commonActive, targetable: classAccess === 'write' },
-        { id: 'mine', label: 'Mine', visible: mineVisible || writeTarget === 'mine', targetable: true },
+        { id: 'mine', label: 'Mine', visible: mineVisible || writeTarget === 'mine', targetable: mineTargetable },
       ] }}
       onVisibilityChange={(id, visible) => id === 'mine' ? setMineVisible(visible) : setCommonEnabled(visible)}
       onTargetChange={id => { if (id === 'mine') targetMine(); else if (classAccess === 'write') { setCommonEnabled(true); setTarget('common') } }}
     />
     </div>}
-    {currentClassRoom?.error && <div className="classroom-message" role="alert">{currentClassRoom.error}</div>}
+    {capsError && <div className="classroom-message" role="alert">{capsError}</div>}
     {editor && !media && identity?.role === 'instructor' && assignment && status && mine && <ClassroomMarking editor={editor} pageShapeId={shapeId} page={page} assignment={assignment}
       submission={submission} status={status} onStudent={onStudent} onOpenSolution={onOpenSolution} />}
     {editor && identity && (!media || mediaReady) && <ClassroomLecture doc={page.documentKey} documentEditor={editor} mine={writeTarget === 'common' && common ? common : mine} mineRoom={writeTarget === 'common' && common ? layerRoomId : mineRoom} instructor={identity.role === 'instructor'} />}

@@ -153,3 +153,86 @@ export function setWriteTarget(state: BookLayerState, id: BookLayerId): BookLaye
     layers: state.layers.map(l => (l.id === id ? { ...l, visible: true } : l)),
   }
 }
+
+/** What the server says this reader may do in one layer's room. */
+export type LayerCapability = 'write' | 'read' | 'deny'
+
+/**
+ * Fold the server's per-room capabilities into the layer rows.
+ *
+ * The seed rows above state the default shape (every layer the reader has is
+ * writable); what a given deployment grants this reader is the server's
+ * answer, from the same predicate that admits sync sockets. Applying it is
+ * the only place `targetable` stops being a seed assumption:
+ *
+ *   write  the layer may be written and targeted
+ *   read   the layer stays listed and showable, but is not a write target
+ *   deny   the layer is omitted — it is not this reader's to open at all
+ *
+ * A layer with no capability yet (not named in the map) keeps its row as it
+ * stands; the server still enforces every write and transfer, so an unknown
+ * capability costs at most a control that offers what the server then
+ * refuses with its reason. If the current write target stops being
+ * targetable, writing falls back to the first targetable layer; if none is,
+ * the target is left naming a read layer rather than inventing a writable
+ * one, and the write paths find nothing targetable to act on.
+ */
+export function applyLayerCapabilities(
+  state: BookLayerState,
+  capabilities: Partial<Record<BookLayerId, LayerCapability>>,
+): BookLayerState {
+  let changed = false
+  const kept: BookLayer[] = []
+  for (const layer of state.layers) {
+    const capability = capabilities[layer.id]
+    if (capability === 'deny') { changed = true; continue }
+    if (capability === 'write' || capability === 'read') {
+      const targetable = capability === 'write'
+      if (targetable !== layer.targetable) changed = true
+      kept.push({ ...layer, targetable })
+    } else {
+      kept.push(layer)
+    }
+  }
+  let target = state.target
+  const targetRow = kept.find(layer => layer.id === target)
+  if (!targetRow?.targetable) {
+    const firstTargetable = kept.find(layer => layer.targetable)
+    if (firstTargetable) { target = firstTargetable.id; changed = true }
+    else if (!targetRow && kept.length > 0) { target = kept[0].id; changed = true }
+  }
+  const layers = kept.map(layer => {
+    if (layer.id === target && layer.targetable && !layer.visible) {
+      changed = true
+      return { ...layer, visible: true }
+    }
+    return layer
+  })
+  return changed ? { layers, target } : state
+}
+
+/**
+ * Whether a selection on the write target may move or copy to `destinationId`.
+ *
+ * The two verbs have different source requirements, matching the server's:
+ * a move deletes from the source, so the source must be writable; a copy
+ * only reads it, and a layer still listed here is readable by construction
+ * (a denied layer is omitted by `applyLayerCapabilities`). Both need a
+ * destination that is writable and receivable (`movable` — a marking layer
+ * is written into directly and never receives moved ink).
+ */
+export function transferAvailability(
+  state: BookLayerState,
+  destinationId: BookLayerId,
+): { move: boolean; copy: boolean } {
+  const source = state.layers.find(layer => layer.id === state.target)
+  const destination = state.layers.find(layer => layer.id === destinationId)
+  const receivable = destination !== undefined
+    && destinationId !== state.target
+    && destination.targetable
+    && destination.movable !== false
+  return {
+    copy: receivable && Boolean(source),
+    move: receivable && Boolean(source?.targetable),
+  }
+}
