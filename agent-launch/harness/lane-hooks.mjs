@@ -155,6 +155,7 @@ export function resolveLaneArtifacts(agentConfigDir) {
     return {
       laneRoot: null,
       agentsMdPath: null,
+      modelGuidancePath: null,
       skillsDir: null,
       qualificationsPath: null,
       hooks: { PreToolUse: [], PostToolUse: [] },
@@ -170,6 +171,11 @@ export function resolveLaneArtifacts(agentConfigDir) {
     laneRoot && path.join(laneRoot, 'AGENTS.md'),
     path.join(dir, 'CLAUDE.md'),
     laneRoot && path.join(laneRoot, 'claude', 'CLAUDE.md'),
+  ])
+
+  const modelGuidancePath = firstExistingFile([
+    path.join(dir, 'model-guidance.md'),
+    laneRoot && path.join(laneRoot, 'model-guidance.md'),
   ])
 
   const skillsDir = firstExistingDir([
@@ -224,6 +230,7 @@ export function resolveLaneArtifacts(agentConfigDir) {
   return {
     laneRoot,
     agentsMdPath,
+    modelGuidancePath,
     skillsDir,
     qualificationsPath,
     hooks: merged,

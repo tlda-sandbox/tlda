@@ -11,6 +11,7 @@ import { exactTmuxWindowTarget } from '../../shared/tmux-target.mjs'
 import { soleOwnedRuntime } from '../process-tree.mjs'
 import { assertManagedMcpEntry, managedMcpCommand } from '../../shared/managed-mcp.mjs'
 import { agentModeHookCommand, laneHookBridgeCommand, nativeSpawnHookCommand, resolveLaneArtifacts } from './lane-hooks.mjs'
+import { loadModelGuidance } from '../model-guidance.mjs'
 import {
   inspectAgyConversationOwner,
   probeAgyOpenConversations,
@@ -207,22 +208,33 @@ function materializeBundleFile(targetPath, sourcePath) {
   fs.chmodSync(targetPath, stat.mode & 0o777)
 }
 
-function materializeAgyGuidance(targetPath, sourcePath, home) {
+function materializeAgyGuidance(targetPath, sourcePath, home, modelGuidance = '') {
   removeBundleEntry(targetPath)
-  if (!sourcePath) return
-  let guidance = fs.readFileSync(sourcePath, 'utf8')
-  // The generated lane contract extends the base contract already loaded by
-  // Agy's global rule discovery. Carry only its additional text in the bundle;
-  // leave a different or missing global contract and all source files intact.
-  for (const relative of ['AGENTS.md', 'GEMINI.md', 'config/AGENTS.md', 'config/GEMINI.md']) {
-    const globalPath = path.join(home, '.gemini', relative)
-    if (!fs.statSync(globalPath, { throwIfNoEntry: false })?.isFile()) continue
-    const globalGuidance = fs.readFileSync(globalPath, 'utf8')
-    if (globalGuidance && guidance.startsWith(globalGuidance)) {
-      guidance = guidance.slice(globalGuidance.length)
+  let guidance = ''
+  let mode = 0o600
+  if (sourcePath) {
+    guidance = fs.readFileSync(sourcePath, 'utf8')
+    mode = fs.statSync(sourcePath).mode & 0o777
+    // The generated lane contract extends the base contract already loaded by
+    // Agy's global rule discovery. Carry only its additional text in the bundle;
+    // leave a different or missing global contract and all source files intact.
+    for (const relative of ['AGENTS.md', 'GEMINI.md', 'config/AGENTS.md', 'config/GEMINI.md']) {
+      const globalPath = path.join(home, '.gemini', relative)
+      if (!fs.statSync(globalPath, { throwIfNoEntry: false })?.isFile()) continue
+      const globalGuidance = fs.readFileSync(globalPath, 'utf8')
+      if (globalGuidance && guidance.startsWith(globalGuidance)) {
+        guidance = guidance.slice(globalGuidance.length)
+      }
     }
   }
-  if (guidance) fs.writeFileSync(targetPath, guidance, { mode: fs.statSync(sourcePath).mode & 0o777 })
+  const extra = String(modelGuidance || '').trim()
+  if (guidance.trim() && extra) {
+    fs.writeFileSync(targetPath, `${guidance.trimEnd()}\n\n${extra}\n`, { mode })
+  } else if (guidance.trim()) {
+    fs.writeFileSync(targetPath, guidance, { mode })
+  } else if (extra) {
+    fs.writeFileSync(targetPath, `${extra}\n`, { mode })
+  }
 }
 
 function copyDereferencedTree(sourceDir, targetDir, visited = new Set()) {
@@ -280,6 +292,7 @@ export function prepareAgyFleetBundle({
   localAgentId = null,
   name = null,
   cwd = null,
+  model = null,
   agentConfigDir = null,
   env = process.env,
   harnessOptions = {},
@@ -295,7 +308,8 @@ export function prepareAgyFleetBundle({
 
   const effectiveConfigDir = resolveAgyConfigDir(agentConfigDir)
   const lane = resolveLaneArtifacts(effectiveConfigDir)
-  materializeAgyGuidance(path.join(bundleDir, 'AGENTS.md'), lane.agentsMdPath, home)
+  const modelGuidance = loadModelGuidance({ agentConfigDir: effectiveConfigDir, model })
+  materializeAgyGuidance(path.join(bundleDir, 'AGENTS.md'), lane.agentsMdPath, home, modelGuidance)
   materializeBundleDirectory(path.join(agentsDir, 'skills'), lane.skillsDir)
   materializeBundleFile(path.join(bundleDir, 'qualifications.json'), lane.qualificationsPath)
 
@@ -384,7 +398,7 @@ export function buildCmd({
   const agentConfigDir = resolveAgyConfigDir(rawAgentConfigDir)
   const fleet = Boolean(fleetId || localAgentId || agentConfigDir)
   const bundle = fleet
-    ? prepareAgyFleetBundle({ fleetId, localAgentId, name, cwd, agentConfigDir, env, harnessOptions })
+    ? prepareAgyFleetBundle({ fleetId, localAgentId, name, cwd, model, agentConfigDir, env, harnessOptions })
     : null
   const effectiveEnvEntries = [...entries]
   if (agentConfigDir && !effectiveEnvEntries.some(e => e.startsWith('TLDA_AGENT_CONFIG_DIR=')) && !harnessOptions.env?.TLDA_AGENT_CONFIG_DIR) {

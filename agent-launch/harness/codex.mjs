@@ -24,6 +24,7 @@ import { agentModeHookCommand, laneHookBridgeCommand, nativeSpawnHookCommand } f
 import { dnsAliasPreloadPath } from './dns-alias-preload.mjs'
 import { exactTmuxWindowTarget } from '../../shared/tmux-target.mjs'
 import { managedMcpCommand } from '../../shared/managed-mcp.mjs'
+import { loadModelGuidance } from '../model-guidance.mjs'
 
 const CODEX_CONFIG_FILE = path.join(os.homedir(), '.codex', 'config.toml')
 const execFileP = promisify(execFile)
@@ -348,7 +349,7 @@ export function buildCmd({
   // placeholder (`instructions_variables` is absent). On GPT-6 models,
   // `developer_instructions` (or `model_instructions_file`) is what steers
   // behavior at developer-message priority.
-  const resolvedDeveloperInstructions = normalizeCodexDeveloperInstructions(
+  const baseDeveloperInstructions = normalizeCodexDeveloperInstructions(
     developerInstructions
       ?? developer_instructions
       ?? modelOptions?.developerInstructions
@@ -356,6 +357,11 @@ export function buildCmd({
       ?? harnessOptions?.developerInstructions
       ?? harnessOptions?.developer_instructions,
   )
+  const modelGuidance = loadModelGuidance({
+    agentConfigDir: agentConfigDir || harnessOptions?.env?.CODEX_HOME || env?.CODEX_HOME || null,
+    model,
+  })
+  const resolvedDeveloperInstructions = [baseDeveloperInstructions, modelGuidance].filter(Boolean).join('\n\n') || null
   const rawInstructionsFile = normalizeCodexModelInstructionsFile(
     modelInstructionsFile
       ?? model_instructions_file

@@ -18,6 +18,7 @@ import { managedMcpCommand } from '../../shared/managed-mcp.mjs'
 import { agentHookCommand, writeHookAuthHeader } from './agent-hook-command.mjs'
 import { agentModeHookPath, hookNodePath, nativeSpawnHookCommand } from './lane-hooks.mjs'
 import { stableRuntimePath } from '../stable-runtime-path.mjs'
+import { loadModelGuidance } from '../model-guidance.mjs'
 
 // Marked as a system message: the daemon types this into the terminal at spawn,
 // and an unmarked line there reads back as something Skip typed — 328 rows of
@@ -252,6 +253,9 @@ export function buildCmd({
   else if (freshSessionId) parts.push(`--session-id ${sq(freshSessionId)}`)
   parts.push(`--model ${sq(model)}`)
   if (effort) parts.push(`--effort ${sq(effort)}`)
+  const agentConfigDir = launchEnv.TLDA_AGENT_CONFIG_DIR || env?.TLDA_AGENT_CONFIG_DIR || launchEnv.CLAUDE_CONFIG_DIR || env?.CLAUDE_CONFIG_DIR || null
+  const modelGuidance = loadModelGuidance({ agentConfigDir, model })
+  if (modelGuidance) parts.push(`--append-system-prompt ${sq(modelGuidance)}`)
   // Permission flags (--dangerously-skip-permissions / --permission-mode) are NOT
   // derived here; they come from the configured harness options via appendLaunchFlags
   // above, exactly like the codex sandbox flag. The fence (region-set lease) is the

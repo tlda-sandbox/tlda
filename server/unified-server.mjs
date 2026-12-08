@@ -13740,7 +13740,7 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
       await reportDaemonEventFailure(msg, 'activity-write', e)
       throw e
     }
-    if (!historical) await checkQualifications(agent_id, tool, arg, input, msg.skill_reads)
+    if (!historical) await checkQualifications(agent_id, tool, arg, input, msg.skill_reads, msg.surface || null)
     return
   }
 

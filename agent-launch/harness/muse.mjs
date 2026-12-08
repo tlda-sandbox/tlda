@@ -13,6 +13,7 @@ import { soleOwnedRuntime } from '../process-tree.mjs'
 import { managedMcpCommand } from '../../shared/managed-mcp.mjs'
 import { agentModeHookCommand, laneHookBridgeCommand, resolveLaneArtifacts } from './lane-hooks.mjs'
 import { stableRuntimePath } from '../stable-runtime-path.mjs'
+import { loadModelGuidance } from '../model-guidance.mjs'
 
 const execFileP = promisify(execFile)
 
@@ -172,7 +173,7 @@ export function launchEnvHasApiKey({ env = process.env, harnessOptions = {} } = 
   return Boolean({ ...env, ...(harnessOptions.env || {}) }.META_API_KEY)
 }
 
-export function prepareFleetConfig({ fleetId, localAgentId, tmuxSession, name, env = process.env, harnessOptions = {}, permissionGrant = null }) {
+export function prepareFleetConfig({ fleetId, localAgentId, tmuxSession, name, model = null, env = process.env, harnessOptions = {}, permissionGrant = null }) {
   const sourceEnv = { ...env, ...(harnessOptions.env || {}) }
   const sourceRoot = sourceEnv.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
   const identity = localAgentId || fleetId
@@ -287,7 +288,16 @@ export function prepareFleetConfig({ fleetId, localAgentId, tmuxSession, name, e
   }
 
   fs.mkdirSync(target, { recursive: true, mode: 0o700 })
-  if (lane.agentsMdPath) replaceSymlink(path.join(target, 'AGENTS.md'), lane.agentsMdPath)
+  const modelGuidance = loadModelGuidance({ agentConfigDir, model })
+  const targetAgentsMd = path.join(target, 'AGENTS.md')
+  if (modelGuidance) {
+    fs.rmSync(targetAgentsMd, { recursive: true, force: true })
+    const baseText = lane.agentsMdPath ? fs.readFileSync(lane.agentsMdPath, 'utf8').trim() : ''
+    const combined = [baseText, modelGuidance].filter(Boolean).join('\n\n')
+    fs.writeFileSync(targetAgentsMd, `${combined}\n`, { mode: 0o600 })
+  } else if (lane.agentsMdPath) {
+    replaceSymlink(targetAgentsMd, lane.agentsMdPath)
+  }
   if (lane.skillsDir) replaceSymlink(path.join(target, 'skills'), lane.skillsDir)
   if (lane.qualificationsPath) replaceSymlink(path.join(target, 'qualifications.json'), lane.qualificationsPath)
   fs.writeFileSync(path.join(target, 'settings.json'), `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 })

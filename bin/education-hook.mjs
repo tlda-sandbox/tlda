@@ -21,7 +21,7 @@ import { homedir } from 'os'
 import http from 'http'
 import https from 'https'
 import { pathToFileURL } from 'url'
-import { resolveAgentSurface } from '../shared/agent-surface.mjs'
+import { resolveAgentSurface, resolveSurfaceForPath } from '../shared/agent-surface.mjs'
 
 // The hook runs on every edit, so its imports are paid per edit. The config
 // loader and the read-tracking helpers both pull in the yaml parser (~200 ms
@@ -400,9 +400,10 @@ export async function evaluate(hookInput = {}, qualificationTool = null) {
 
   const surface = resolveAgentSurface(process.env)
   const checkBase = `${SERVER}/api/education/check/${encodeURIComponent(FLEET_ID)}`
-  const buildUrl = (extraParams) => {
+  const buildUrl = (extraParams, surfaceOverride = null) => {
     const params = new URLSearchParams(extraParams)
-    if (surface) params.set('surface', surface)
+    const effectiveSurface = surfaceOverride || surface
+    if (effectiveSurface) params.set('surface', effectiveSurface)
     const qs = params.toString()
     return `${checkBase}${qs ? '?' + qs : ''}`
   }
@@ -468,7 +469,8 @@ export async function evaluate(hookInput = {}, qualificationTool = null) {
     owedSet.clear()
     partialBySkill.clear()
     for (const target of editedTargets) {
-      const pending = await httpGet(buildUrl({ tool: target.tool, file: target.filePath }))
+      const targetSurface = resolveSurfaceForPath(target.filePath) || surface
+      const pending = await httpGet(buildUrl({ tool: target.tool, file: target.filePath }, targetSurface))
       const list = Array.isArray(pending?.skills) && pending.skills.length
         ? pending.skills
         : (pending?.skill ? [pending.skill] : [])

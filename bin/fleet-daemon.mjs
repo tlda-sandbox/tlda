@@ -68,6 +68,7 @@ import { createSourceTimingLog } from '../shared/source-timing-log.mjs'
 import { courseSourceLocation } from '../shared/course-source-location.mjs'
 import { createCourseSitePost } from '../daemon/course-site-post.mjs'
 import { createFleetOperationTransport } from '../shared/fleet-operation-transport.mjs'
+import { resolveSurfaceForPath } from '../shared/agent-surface.mjs'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
@@ -547,7 +548,12 @@ function bufferActivity(agentId, evts) {
     } : null
     if (absolutePath && normalizedOperation) jsonlIngestor.recordEdit(agentId, absolutePath, normalizedOperation)
     const normalized = normalizedOperation ? { ...stamped, input: { ...stamped.input, edit_operation: normalizedOperation } } : stamped
-    return source ? { ...normalized, project: source.project, sourceFile: source.file } : normalized
+    const surface = (absolutePath && resolveSurfaceForPath(absolutePath)) || (cwd && resolveSurfaceForPath(cwd)) || null
+    return {
+      ...normalized,
+      ...(source ? { project: source.project, sourceFile: source.file } : {}),
+      ...(surface ? { surface } : {}),
+    }
   })
   // A JSONL line is a per-turn heartbeat. Warm the liveness cache keyed by
   // tmux_session so rpcCheckAlive / wake read "alive" from observed activity,
