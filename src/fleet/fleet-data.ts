@@ -615,7 +615,12 @@ export function patchFleetEventInStores(
   for (const store of new Set(stores)) {
     const existing = store.get(id)
     if (!existing) continue
-    store.upsert({ ...existing, ...updates, id })
+    const existingMeta = existing.metadata && typeof existing.metadata === 'object' ? existing.metadata as Record<string, unknown> : null
+    const updateMeta = updates.metadata && typeof updates.metadata === 'object' ? updates.metadata as Record<string, unknown> : null
+    const merged = existingMeta && updateMeta
+      ? { ...existing, ...updates, metadata: { ...existingMeta, ...updateMeta }, id }
+      : { ...existing, ...updates, id }
+    store.upsert(merged)
     patched++
   }
   return patched

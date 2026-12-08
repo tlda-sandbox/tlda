@@ -1631,34 +1631,27 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   max-height: 120px;
   overflow-y: auto;
 }
-/* Responded states for permission/attention cards */
+/* Responded states for permission/attention cards: unmistakable card-wide
+   color shift matching the chosen button, with the non-chosen button gone. */
 .fleet-chat-shape .lifecycle-card.lc-responded {
   pointer-events: none;
 }
 .fleet-chat-shape .lifecycle-card.lc-approved {
-  border-color: rgba(122, 184, 160, 0.4);
-  background: rgba(122, 184, 160, 0.06);
+  border-color: rgba(0, 200, 100, 0.7);
+  background: rgba(0, 200, 100, 0.22);
 }
 .fleet-chat-shape .lifecycle-card.lc-approved .lc-icon {
-  color: rgb(122, 184, 160);
-}
-.fleet-chat-shape .lifecycle-card.lc-approved .lc-approve-btn {
-  background: rgba(0, 200, 100, 0.35);
-  border-color: rgba(0, 200, 100, 0.5);
+  color: #00c864;
 }
 .fleet-chat-shape .lifecycle-card.lc-approved .lc-deny-btn {
   display: none;
 }
 .fleet-chat-shape .lifecycle-card.lc-rejected {
-  border-color: rgba(229, 85, 85, 0.3);
-  background: rgba(229, 85, 85, 0.04);
+  border-color: rgba(255, 60, 60, 0.7);
+  background: rgba(255, 60, 60, 0.22);
 }
 .fleet-chat-shape .lifecycle-card.lc-rejected .lc-icon {
-  color: rgb(229, 85, 85);
-}
-.fleet-chat-shape .lifecycle-card.lc-rejected .lc-deny-btn {
-  background: rgba(255, 60, 60, 0.35);
-  border-color: rgba(255, 60, 60, 0.5);
+  color: #ff3c3c;
 }
 .fleet-chat-shape .lifecycle-card.lc-rejected .lc-approve-btn {
   display: none;
@@ -1726,6 +1719,18 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 .fleet-chat-shape .lifecycle-card .lc-deny-btn {
   background: rgba(255, 60, 60, 0.15);
   color: #ff3c3c;
+}
+.fleet-chat-shape .lifecycle-card.lc-approved .lc-approve-btn {
+  background: rgba(0, 200, 100, 0.38);
+  color: #00c864;
+  opacity: var(--ui-tone-full);
+  cursor: default;
+}
+.fleet-chat-shape .lifecycle-card.lc-rejected .lc-deny-btn {
+  background: rgba(255, 60, 60, 0.38);
+  color: #ff3c3c;
+  opacity: var(--ui-tone-full);
+  cursor: default;
 }
 
 /* --- Timer messages --- */
