@@ -68,7 +68,8 @@ import { checkLabelInsert } from '../lib/outline/label-insert.mjs'
 import { formatEditableTexOutline, previewTexOutlineEdits, texOutlineEditorData } from '../../shared/tex-outline.mjs'
 import { outlineHeadings, parseTexOutline, selectTexOutline } from '../../shared/tex-outline-parser.mjs'
 import { addTexOutlineClauses } from '../lib/outline/tex-outline-clauses.mjs'
-import { formatTexOutlineFile, readTexOutlineFile, validateTexPath } from '../../shared/tex-outline-file.mjs'
+import { formatTexOutlineFile, outlineSourceFormat, readTexOutlineFile } from '../../shared/tex-outline-file.mjs'
+import { parseMarkdownOutline } from '../../shared/md-outline-parser.mjs'
 import { findHighlightSpanInSource, findTextNearSourceLine, sourceHighlightSpanToPdfSpans, sourceTextSpanToPdfSpans } from '../lib/synctex-query.mjs'
 import { compareHighlightFeedbackBySource, highlightFeedbackFromShape } from '../lib/highlight-feedback.mjs'
 import { inventoryPublicationHalves, inventoryRenderedDocuments } from '../lib/publication-inventory.mjs'
@@ -2732,26 +2733,44 @@ async function rederiveAfterSubmit(name, slug, base, submitted, edit) {
   }
 }
 
+// A path the accepted source does not hold is usually the right file named
+// from the wrong directory, so the refusal names the files that end the same way.
+async function readOutlineSource(git, name, revision, path) {
+  try {
+    return await readAcceptedText(name, revision, path)
+  } catch (error) {
+    if (error.status !== 404) throw error
+    const base = path.split('/').at(-1).toLowerCase()
+    const near = (await git.readManifest(revision)).map(entry => entry.path).filter(p => p.split('/').at(-1).toLowerCase() === base)
+    error.message += near.length ? `; it holds ${near.map(p => JSON.stringify(p)).join(', ')}` : `; it holds no file named ${JSON.stringify(base)}`
+    throw error
+  }
+}
+
 async function submitOpenedFile(req, name, path, content, expectedRevision, editedBy) {
   const daemon = req.app?.locals?.sourceRoomDaemon
   if (!daemon?.submitFiles) throw Object.assign(new Error('source-room Git submission is not configured'), { status: 503 })
   return daemon.submitFiles(name, { files: [{ path, content, encoding: 'utf8' }], expectedRevision, ...(editedBy && { editedBy }) })
 }
 
+// The outline of one accepted source file. A .tex outline is an editable
+// draft; a .md or .qmd outline is the same view of the file, read-only.
 router.get('/:name/tex-outline', requireRead, async (req, res) => {
   const { name: project } = req.params
-  const { file, section = null, lock = 'moves' } = req.query
+  const { file, section = null } = req.query
   const depth = Number(req.query.depth ?? (section ? 4 : 3))
   try {
-    validateTexPath(file)
+    const readOnly = outlineSourceFormat(file) === 'markdown'
+    const lock = readOnly ? 'none' : req.query.lock ?? 'moves'
     if (section !== null && typeof section !== 'string') throw new Error('Expected a single section selector')
     const git = await (await sourceLifecycleStore(project)).gitRepository()
     const expectedRevision = req.query.revision ?? await git.head(project)
     if (!expectedRevision) return res.status(404).json({ error: project + ' has no accepted source revision' })
     if (typeof expectedRevision !== 'string' || !/^[a-f0-9]{40}$/i.test(expectedRevision)) throw new Error('Expected a 40-character source revision')
-    const text = await readAcceptedText(project, expectedRevision, file)
+    const text = await readOutlineSource(git, project, expectedRevision, file)
     const meta = { project, file, expectedRevision, section, depth, lock }
-    const fileRoot = parseTexOutline(text)
+    const settings = { ...meta, softBreaks: readOnly }
+    const fileRoot = readOnly ? parseMarkdownOutline(text) : parseTexOutline(text)
     const root = selectTexOutline(fileRoot, section)
     if (depth === 5) await addTexOutlineClauses(text, root)
     if (req.query.editor === '1') {
@@ -2762,9 +2781,9 @@ router.get('/:name/tex-outline', requireRead, async (req, res) => {
         while (names.has(value)) value = '@' + value
         return { value, title: n.title.text, rank: n.rank }
       })
-      return res.set('Cache-Control', 'no-store').json({ ...texOutlineEditorData(text, meta, root), meta, sections })
+      return res.set('Cache-Control', 'no-store').json({ ...texOutlineEditorData(text, settings, root), meta, sections, readOnly })
     }
-    const markdown = formatTexOutlineFile(meta, formatEditableTexOutline(text, meta, root))
+    const markdown = formatTexOutlineFile(meta, formatEditableTexOutline(text, settings, root))
     return res.set('Cache-Control', 'no-store').json({ markdown, expectedRevision })
   } catch (error) {
     return res.status(error.status || 400).json({ error: error.message })

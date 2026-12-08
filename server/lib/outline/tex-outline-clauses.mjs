@@ -45,7 +45,9 @@ export async function addTexOutlineClauses(source, root) {
       if (first === index || unit.kind !== 'sentence' || unit.opaque) continue
       const raw = source.slice(unit.start, unit.end)
       const safe = clauseBreaks(raw)
-      const bounds = starts.slice(first, index).filter(pos => safe.has(pos - unit.start))
+      // "1." opening a sentence numbers it; it is not a clause of its own.
+      const bounds = starts.slice(first, index).filter(pos => safe.has(pos - unit.start) &&
+        !/^[*_([]*(?:\d{1,3}|[A-Za-z])[.)][*_]*$/.test(source.slice(unit.start, pos).trim()))
       if (!bounds.length) continue
       bounds.unshift(unit.start)
       unit.clauses = bounds.map((start, j) => {

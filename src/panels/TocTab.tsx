@@ -2,6 +2,7 @@ import { useWorkshopEffects } from '../workshopEffects'
 import { type ReactNode, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useContext, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { DocumentDownloadButton, type PdfDownloadTarget } from '../shapes/DocumentDownloadButton'
+import { openOutline } from '../outlineLink'
 import { htmlIframeElements } from '../htmlIframeRegistry'
 import { useBook } from '../BookContext'
 import { useEditor, useValue } from 'tldraw'
@@ -183,6 +184,46 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
       sourceHint: (doc.format === 'svg' ? 'latex' : doc.format === 'pdf' ? 'pdf' : undefined) as 'latex' | 'pdf' | undefined,
     }
   }, [doc, editor, pdfDocuments])
+
+  const resolvePanelOutlineTarget = useCallback((): { project: string; file: string } | null => {
+    if (!doc) return null
+    const cleanFile = (value: unknown) => {
+      const s = typeof value === 'string' ? value.trim().replace(/^(?:\.\/)+/, '') : ''
+      return /\.(?:tex|md|qmd)$/i.test(s) ? s : ''
+    }
+    const foreignId = foreignShapeIdRef.current
+    if (foreignId) {
+      const shape = editor.getShape(foreignId as TLShapeId) as { type?: string; props?: { source?: string }; meta?: Record<string, unknown> } | undefined
+      if (shape?.type === 'html-page') {
+        const identity = typeof shape.meta?.spatialWorldIdentity === 'string' ? shape.meta.spatialWorldIdentity : ''
+        if (identity) {
+          try {
+            const parsed = JSON.parse(identity)
+            if (Array.isArray(parsed) && parsed[0] === 'source' && typeof parsed[1] === 'string' && cleanFile(parsed[2])) {
+              return { project: parsed[1], file: cleanFile(parsed[2]) }
+            }
+          } catch { /* fall through to materialized/source fields */ }
+        }
+        const filed = cleanFile(shape.meta?.materializedProjectPath)
+        if (filed) return { project: String(shape.meta?.materializedDoc || doc.projectName), file: filed }
+        const src = cleanFile(shape.props?.source)
+        if (src) return { project: doc.projectName, file: src }
+      }
+    }
+    const center = editor.getViewportPageBounds().center
+    const page = doc.pages.find(p =>
+      center.x >= p.bounds.x && center.x <= p.bounds.x + p.bounds.width
+      && center.y >= p.bounds.y && center.y <= p.bounds.y + p.bounds.height,
+    ) ?? doc.pages[0]
+    const shapeId = page?.shapeId
+    const pageShape = shapeId ? editor.getShape(shapeId as TLShapeId) as { props?: { source?: string }; meta?: Record<string, unknown> } | undefined : undefined
+    const targetFallback = doc.format === 'svg' && doc.targets?.[0]?.name ? `${doc.targets[0].name}.tex` : ''
+    const file = cleanFile(page?.source?.file)
+      || cleanFile(pageShape?.props?.source)
+      || cleanFile(pageShape?.meta?.materializedProjectPath)
+      || cleanFile(targetFallback)
+    return file ? { project: doc.projectName, file } : null
+  }, [doc, editor])
 
   // Resolve document page rows through the project's ordered pageFiles.
   // Carries the project it was fetched for, so a list is never read against a
@@ -1469,6 +1510,21 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
             title="Open a chat with this interval and your notes, ready to hand to an agent"
           >
             Clean up ↗
+          </button>
+        )}
+        {!book && doc && doc.format !== 'pdf' && (
+          <button
+            type="button"
+            className="toc-diff-hint toc-state-control"
+            title="Read this document as an outline: headings, paragraphs, sentences, clauses"
+            aria-label="Open outline"
+            onClick={() => {
+              const target = resolvePanelOutlineTarget()
+              if (target) openOutline(target)
+            }}
+          >
+            <span aria-hidden="true">¶</span>
+            <span className="toc-state-control-label">Outline</span>
           </button>
         )}
         {!book && doc && (

@@ -6,10 +6,10 @@ export { parseTexOutline }
 const headingCommands = ['section', 'subsection', 'subsubsection', 'paragraph']
 const normalized = text => text.replace(/\r\n/g, '\n')
 
-function options({ section = null, depth = section ? 4 : 3, lock = 'moves' } = {}) {
+function options({ section = null, depth = section ? 4 : 3, lock = 'moves', softBreaks = false } = {}) {
   if (!Number.isInteger(depth) || depth < 1 || depth > 5) throw new Error('TeX outline depth must be 1 through 5')
   if (!['moves', 'none'].includes(lock)) throw new Error('TeX outline lock must be moves or none')
-  return { section, depth, lock }
+  return { section, depth, lock, softBreaks }
 }
 
 function visible(node, depth) {
@@ -33,6 +33,11 @@ function projection(source, opts, preparedRoot) {
   function row(node, type, text, owner, rank = 0, parentId = owner.id) {
     rows.push({ id: node.id, node, type, text, owner, rank, parentId })
   }
+  // In Markdown a line break inside a sentence is a space.
+  const prose = unit => {
+    const text = sentenceView(source, unit)
+    return opts.softBreaks && unit.kind !== 'display' && !unit.opaque ? text.replace(/[ \t]*\r?\n[ \t]*/g, ' ') : text
+  }
   function walk(parent) {
     for (const node of parent.children.filter(n => visible(n, opts.depth))) {
       if (node.kind !== 'paragraph') {
@@ -46,9 +51,9 @@ function projection(source, opts, preparedRoot) {
       for (const [i, unit] of node.children.entries()) {
         const lead = !node.handle && i === 0
         if (!lead && opts.depth < 4) break
-        row(unit, lead ? 'lead' : 'child', sentenceView(source, unit), node, 0, lead ? parent.id : node.id)
+        row(unit, lead ? 'lead' : 'child', prose(unit), node, 0, lead ? parent.id : node.id)
         if (opts.depth === 5) {
-          for (const clause of unit.clauses ?? []) row(clause, 'clause', sentenceView(source, clause), unit)
+          for (const clause of unit.clauses ?? []) row(clause, 'clause', prose(clause), unit)
         }
         if (opts.depth >= 4) {
           for (const note of unit.notes) row(note, 'note', source.slice(note.start, note.end), unit)

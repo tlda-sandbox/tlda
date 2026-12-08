@@ -3,10 +3,11 @@ import { parseArgs } from 'node:util'
 import { readTexOutlineFile } from '../../shared/tex-outline-file.mjs'
 
 export const outlineUsage = [
-  'tlda outline open PROJECT --file PATH.tex [--section LABEL|TITLE|INDEX] [--depth 1..5] [--lock moves|none] [--out DRAFT.md]',
+  'tlda outline open PROJECT --file PATH.tex|PATH.md|PATH.qmd [--section LABEL|TITLE|INDEX] [--depth 1..5] [--lock moves|none] [--out DRAFT.md]',
   'tlda outline preview DRAFT.md [--allow-locked-edit]',
   'tlda outline commit DRAFT.md [--allow-locked-edit]',
   'Open prints Markdown unless --out names a new file. Preview and commit print the structural changes and exact text edits.',
+  'A .md or .qmd outline is read-only: preview and commit refuse it.',
   'Move tagged lines with their children. Remove .locked to change a line. A .lead bullet is the first sentence; add a plain parent above it and indent it to give the paragraph a % outline: handle.',
   'A [^fN] reference keeps a footnote at its place in a sentence. Indented | lines continue multiline TeX.',
   'At depth 5, split sentences show their clauses as nested bullets. Edit the full sentence or the clauses in a single draft.',
@@ -16,7 +17,7 @@ export const outlineUsage = [
 export async function requestTexOutline({ action, project, file, section, depth, lock, draft, markdown, allowLockedEdit, editedBy }, api) {
   const endpoint = p => '/api/projects/' + encodeURIComponent(p) + '/tex-outline'
   if (action === 'open') {
-    if (!project || !file) throw new Error('Opening a TeX outline requires project and file')
+    if (!project || !file) throw new Error('Opening an outline requires project and file')
     const query = new URLSearchParams({ file })
     for (const [key, value] of Object.entries({ section, depth, lock })) if (value != null) query.set(key, value)
     return (await api('GET', endpoint(project) + '?' + query)).markdown

@@ -3225,11 +3225,19 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       onScrollCapture={handleSourceScroll}
     >
       <FleetPanelButtonGroup editor={editor} shape={shape}>
-        {/\.tex$/i.test(file) && doc?.projectName && !activeDocumentVersion && <button
-          type="button" className="fleet-layout-btn" title="Edit the accepted TeX source as an outline"
-          aria-label="Open TeX outline" disabled={status === 'dirty' || status === 'syncing' || currentFileConflicted}
-          onClick={() => openTexOutline({ endpoint: projectApiPath(doc.projectName, '/tex-outline'), file,
-            editedBy: browserEditedBy(shape.props.userId || shape.props.deviceId || 'fleet-source-editor') })}
+        {/\.(?:tex|md|qmd)$/i.test(file) && doc?.projectName && !activeDocumentVersion && <button
+          type="button" className="fleet-layout-btn"
+          title={/\.tex$/i.test(file)
+            ? 'Read or edit this file as an outline: headings, paragraphs, sentences, clauses'
+            : 'Read this file as an outline: headings, paragraphs, sentences, clauses'}
+          aria-label="Open outline" disabled={status === 'dirty' || status === 'syncing' || currentFileConflicted}
+          onClick={() => {
+            // The panel may hold an included file by its bare name
+            // (./introduction.tex); the outline is read by its source path.
+            void resolveSourceFilePath(file).then(path => openTexOutline({
+              endpoint: projectApiPath(doc.projectName, '/tex-outline'), file: path,
+              editedBy: browserEditedBy(shape.props.userId || shape.props.deviceId || 'fleet-source-editor') }))
+          }}
         >¶</button>}
         <button
           type="button"

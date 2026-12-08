@@ -51,6 +51,7 @@ import { highlightSyntax, langFromFilePath, renderMarkdown as renderMarkdownUtil
 import { initVoice, setVoiceTarget, resetTranscript, restartRecording, toggleRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus } from '../voice.mjs'
 // @ts-ignore — vanilla JS module
 import { getAgents, getHumanId, getHumanName, getDeviceId, getLastViewingContext, isDeviceReady, updateEventById, sendViewingContext, setViewingEnrichFn, setFleetEventsLiveTailPinned, clearFleetEventsLiveTailPinned, oldestBufferedEventCursor, requestEarlierBufferedChatHistory, recordBrowserActivityRendered, fleetDurable, fleetEphemeral, sendKey, getLastEventId, convertChatEvent, noteRenameFilterRewrite } from '../fleet/fleet-data.mjs'
+import { openOutlineLink } from '../outlineLink'
 // Deliberately NOT calling forgetPanel() on unmount: a panel's tail state
 // surviving a remount is informative — the viewport-driven unmount at the bottom
 // of this file tears down every subscription, and a remount whose tail goes
@@ -6366,6 +6367,8 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
     }
     // Plain URL links — open in new tab (TLDraw intercepts native <a> navigation)
     const chatLink = (e.target as HTMLElement).closest('.chat-link') as HTMLAnchorElement | null
+    // An outline link opens its outline here, over the chat it was sent in.
+    if (chatLink?.href && openOutlineLink(chatLink.href)) { e.preventDefault(); e.stopPropagation(); return }
     if (chatLink?.href) { e.preventDefault(); window.open(chatLink.href, '_blank'); return }
 
     // Also check for annotation chip clicks
