@@ -1,4 +1,4 @@
-export const EMBEDDED_PAGE_CHROME_CSS = '#quarto-sidebar, #quarto-sidebar-glass, #quarto-sidebar-toc-left, #TOC, #quarto-header .quarto-secondary-nav { display: none !important; }'
+export const EMBEDDED_PAGE_CHROME_CSS = '#quarto-sidebar, #quarto-sidebar-glass, #quarto-sidebar-toc-left, #quarto-margin-sidebar, .quarto-alternate-formats, .quarto-other-links, #TOC, #quarto-header .quarto-secondary-nav { display: none !important; }'
 
 /** Shared carried-snapshot operations. Self-contained for the admitted iframe. */
 export function snapshotResources(host, loadBlob) {

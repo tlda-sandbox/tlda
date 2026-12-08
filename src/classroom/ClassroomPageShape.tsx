@@ -36,6 +36,40 @@ export class ClassroomPageShapeUtil extends BaseBoxShapeUtil<any> {
   indicator(shape: ClassroomPageShape) { return <rect width={shape.props.w} height={shape.props.h} /> }
 }
 
+const CLASSROOM_CHAPTER_LAYOUT_CSS = `
+html, body { background: transparent !important; overflow: visible !important; }
+#quarto-sidebar, #quarto-sidebar-glass, #quarto-sidebar-toc-left,
+#quarto-margin-sidebar, .quarto-alternate-formats, .quarto-other-links,
+#TOC, #quarto-header, .presentation-mode-switch { display: none !important; }
+#quarto-content.page-columns {
+  display: block !important;
+  max-width: 860px !important;
+  margin: 0 auto !important;
+  padding: 16px 36px 48px !important;
+  box-sizing: border-box !important;
+}
+#quarto-content.page-columns main.content,
+#quarto-content.page-columns #quarto-document-content {
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+`.trim()
+
+function measureChapterHeight(doc: Document): number {
+  const main = doc.querySelector('main')
+  let h = 0
+  if (main) {
+    const rect = main.getBoundingClientRect()
+    h = Math.max(h, rect.bottom + (doc.defaultView?.scrollY || 0) + 48)
+  }
+  if (doc.body) {
+    h = Math.max(h, doc.body.scrollHeight)
+  }
+  return Math.max(200, Math.ceil(h))
+}
+
 function chapterColumn(frame: HTMLIFrameElement, shape: ClassroomPageShape) {
   const box = frame.contentDocument?.querySelector('main, article')?.getBoundingClientRect()
   if (!box?.width || !frame.offsetWidth) return { left: shape.x, width: shape.props.w }
@@ -52,6 +86,9 @@ function ClassroomPage({ shape }: { shape: ClassroomPageShape }) {
   const previousNavigation = useRef(navigation)
   const frame = useRef<HTMLIFrameElement | null>(null)
   const detachPencil = useRef<(() => void) | undefined>(undefined)
+  const detachChapterSupport = useRef<(() => void) | undefined>(undefined)
+  const navigationRef = useRef(navigation)
+  navigationRef.current = navigation
   const showFooter = () => {
     const doc = frame.current?.contentDocument
     if (!doc || bookPages === undefined || navigation?.addressShape !== shape.id) return
@@ -148,7 +185,8 @@ function ClassroomPage({ shape }: { shape: ClassroomPageShape }) {
         const box = element.getBoundingClientRect()
         const scale = element.offsetWidth ? box.width / element.offsetWidth : 1
         const deltaScale = data.deltaInFramePx ? scale : 1
-        editor.dispatch({ type: 'wheel', name: 'wheel', delta: new Vec(-(data.deltaX || 0) * deltaScale, -(data.deltaY || 0) * deltaScale, 0),
+        const modeFactor = data.deltaMode === 1 ? 16 : data.deltaMode === 2 ? box.height : 1
+        editor.dispatch({ type: 'wheel', name: 'wheel', delta: new Vec(-(data.deltaX || 0) * modeFactor * deltaScale, -(data.deltaY || 0) * modeFactor * deltaScale, 0),
           point: new Vec(box.left + (data.clientX || 0) * scale, box.top + (data.clientY || 0) * scale),
           shiftKey: false, altKey: false, ctrlKey: !!data.ctrlKey, metaKey: !!data.metaKey, accelKey: !!(data.ctrlKey || data.metaKey) })
       }
@@ -160,22 +198,99 @@ function ClassroomPage({ shape }: { shape: ClassroomPageShape }) {
     <HtmlPageFrame url={source.href} title="Classroom document" active={active} frameRef={frame}
       onCommit={() => { if (frame.current) {
         detachPencil.current?.()
-        const doc = frame.current.contentDocument
-        detachPencil.current = doc ? attachBrowsePencilGestures(editor, doc, frame.current) : undefined
-        noteHtmlIframeLoaded(shape.id, frame.current); applyIframeDarkMode(frame.current, dark); applyIframeCueTrigger(frame.current, 'from-document'); setError('')
+        detachChapterSupport.current?.()
+        const iframe = frame.current
+        const doc = iframe.contentDocument
+        detachPencil.current = doc ? attachBrowsePencilGestures(editor, doc, iframe) : undefined
+        const isDeckDoc = Boolean(navigationRef.current?.fixedSize || doc?.querySelector('.reveal'))
+        if (doc && !isDeckDoc) {
+          // Ensure embedded chapters stay wide and clean (no Quarto margin sidebar / Other Formats),
+          // grow to their full height, scroll under the pointer, and keep link clicks in-app —
+          // even on published reader pages that do not carry the injected bridge script.
+          if (!doc.getElementById('tlda-classroom-chapter-layout')) {
+            const style = doc.createElement('style')
+            style.id = 'tlda-classroom-chapter-layout'
+            style.textContent = CLASSROOM_CHAPTER_LAYOUT_CSS
+            ;(doc.head || doc.documentElement).appendChild(style)
+          }
+          const syncHeight = () => {
+            if (navigationRef.current?.fixedSize || isDeckNavActive(shape.id)) return
+            const measured = measureChapterHeight(doc)
+            const current = editor.getShape(shape.id) as unknown as ClassroomPageShape | undefined
+            if (current && Math.abs(current.props.h - measured) > 4) {
+              editor.store.put([{ ...current, props: { ...current.props, h: measured } } as unknown as TLRecord])
+            }
+          }
+          const onWheel = (e: WheelEvent) => {
+            if (e.defaultPrevented) return
+            if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+              let node = e.target as HTMLElement | null
+              while (node && node !== doc.body) {
+                const ov = doc.defaultView?.getComputedStyle(node).overflowX
+                if ((ov === 'auto' || ov === 'scroll') && node.scrollWidth > node.clientWidth) return
+                node = node.parentElement
+              }
+            }
+            e.preventDefault()
+            const box = iframe.getBoundingClientRect()
+            const scale = iframe.offsetWidth ? box.width / iframe.offsetWidth : 1
+            const modeFactor = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.height : 1
+            editor.dispatch({
+              type: 'wheel',
+              name: 'wheel',
+              delta: new Vec(-e.deltaX * modeFactor * scale, -e.deltaY * modeFactor * scale, 0),
+              point: new Vec(box.left + e.clientX * scale, box.top + e.clientY * scale),
+              shiftKey: e.shiftKey,
+              altKey: e.altKey,
+              ctrlKey: e.ctrlKey,
+              metaKey: e.metaKey,
+              accelKey: !!(e.ctrlKey || e.metaKey),
+            })
+          }
+          const onClick = (e: MouseEvent) => {
+            if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+            const anchor = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+            if (!anchor) return
+            const rawHref = anchor.getAttribute('href') || ''
+            if (!rawHref || rawHref.startsWith('#') || /^(?:mailto:|javascript:|tel:)/i.test(rawHref)) return
+            let resolved: URL
+            try { resolved = new URL(rawHref, iframe.src) } catch { return }
+            if (resolved.origin !== new URL(iframe.src, window.location.href).origin) return
+            e.preventDefault()
+            navigationRef.current?.open(iframe.src, resolved.href, resolved.hash ? resolved.hash.slice(1) : null, anchor.textContent?.trim() || null)
+          }
+          doc.addEventListener('wheel', onWheel, { passive: false })
+          doc.addEventListener('click', onClick)
+          let ro: ResizeObserver | null = null
+          const RO = doc.defaultView?.ResizeObserver || window.ResizeObserver
+          if (RO && doc.body) {
+            ro = new RO(() => syncHeight())
+            ro.observe(doc.body)
+          }
+          syncHeight()
+          void doc.fonts?.ready?.then(() => syncHeight()).catch(() => {})
+          detachChapterSupport.current = () => {
+            doc.removeEventListener('wheel', onWheel)
+            doc.removeEventListener('click', onClick)
+            ro?.disconnect()
+          }
+        }
+        noteHtmlIframeLoaded(shape.id, iframe); applyIframeDarkMode(iframe, dark); applyIframeCueTrigger(iframe, 'from-document'); setError('')
         showFooter()
         if (navigation?.initializeChapterCamera && navigation.addressShape === shape.id) {
-          const { left, width } = chapterColumn(frame.current, shape)
+          const { left, width } = chapterColumn(iframe, shape)
           navigation.initializeChapterCamera(editor, left, width, shape.y)
         }
-        const origin = new URL(frame.current.src).origin
-        if (pendingAnchor.current) frame.current.contentWindow?.postMessage({ type: 'tlda-activate-pane', anchor: pendingAnchor.current }, origin)
-        frame.current.contentWindow?.postMessage({ type: 'tlda-request-figures' }, origin)
+        const origin = new URL(iframe.src).origin
+        if (pendingAnchor.current) iframe.contentWindow?.postMessage({ type: 'tlda-activate-pane', anchor: pendingAnchor.current }, origin)
+        iframe.contentWindow?.postMessage({ type: 'tlda-request-figures' }, origin)
       } }}
       onError={(_url, failure) => setError(failure)} isFailed={() => false}
       onDispose={element => {
         detachPencil.current?.()
         detachPencil.current = undefined
+        detachChapterSupport.current?.()
+        detachChapterSupport.current = undefined
         if (htmlIframeElements.get(shape.id) === element) htmlIframeElements.delete(shape.id)
       }} />
     {error && <div role="alert">{error}<button type="button" onClick={() => setRetry(Date.now())}>Retry document</button></div>}
