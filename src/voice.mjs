@@ -1124,7 +1124,7 @@ const VOICE_INDICATOR_HUD = 'hud'
 const VOICE_INDICATOR_COMPOSER = 'composer'
 
 function normalizeVoiceIndicatorMode(value) {
-  return value === VOICE_INDICATOR_COMPOSER ? VOICE_INDICATOR_COMPOSER : VOICE_INDICATOR_HUD
+  return value === VOICE_INDICATOR_HUD ? VOICE_INDICATOR_HUD : VOICE_INDICATOR_COMPOSER
 }
 
 function micLevelGradient(level, color, alpha) {
@@ -1512,20 +1512,22 @@ function drainDeepgramBacklogTick() {
 // `text` is a string, or a list of strings and DOM nodes when the line carries a
 // mark (a terminal target's glyph) as well as words.
 function showHud(text, stateColor) {
+  const flat = Array.isArray(text)
+    ? text.map(part => (part && typeof part === 'object' && 'textContent' in part ? part.textContent : part)).join('')
+    : String(text ?? '')
+  // When voice is off and neither a radio subtitle nor an active call needs
+  // the HUD, keep #voice-hud hidden instead of painting an idle "off" plaque:
+  // the absence of voice glow plus crossed-out mic icons carry the off state.
+  if (!_recording && (flat === 'off' || flat === '') && !voiceHudForced()) {
+    _composerTransientText = null
+    hideHudElement()
+    renderVoiceIndicator()
+    return
+  }
   // Composer-owned indicator: direct status lines become the strip's
-  // transient toast instead of floating the HUD. The idle 'off' render stays
-  // dark — there is nothing to show.
+  // transient toast instead of floating the HUD.
   const composerOwner = voiceComposerTarget()
   if (composerOwner) {
-    const flat = Array.isArray(text)
-      ? text.map(part => (part && typeof part === 'object' && 'textContent' in part ? part.textContent : part)).join('')
-      : String(text ?? '')
-    if (!_recording && (flat === 'off' || flat === '')) {
-      _composerTransientText = null
-      hideHudElement()
-      renderVoiceIndicator()
-      return
-    }
     _composerTransientText = flat
     hideHudElement()
     renderVoiceIndicator()
@@ -2101,22 +2103,24 @@ function showRecordingHud() {
 
 function hideHud() {
   clearTimeout(_fadeTimer)
-  if (_initialized) {
-    if (_recording) showRecordingHud()
-    else showHud('off', '#9370db')
+  if (_recording) {
+    if (_initialized) showRecordingHud()
     return
   }
-  if (_hud) {
-    _hud.style.opacity = '0'
-    setTimeout(() => { if (_hud) _hud.style.display = 'none' }, 300)
+  if (voiceHudForced()) {
+    if (_initialized) showHud('off', '#9370db')
+    return
   }
+  _composerTransientText = null
+  hideHudElement()
+  renderVoiceIndicator()
 }
 
 function fadeHud(delayMs = 2000) {
   _fadeTimer = setTimeout(hideHud, delayMs)
 }
 
-// --- Composer voice indicator (opt-in; the floating HUD is the default) ---
+// --- Composer voice indicator (default; the floating HUD is opt-in) ---
 // When voice-indicator-mode is 'composer' and the voice target is a chat
 // composer textarea on screen — and no radio subtitle or call segment needs
 // the HUD — recording state renders in the composer itself: the glow ring

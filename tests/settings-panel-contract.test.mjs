@@ -61,7 +61,7 @@ test('TOC keeps its established control order and can compact the state controls
   // Download rightmost. The history anchor is onHandOffCleanup:
   // onToggleWholeDocumentDiff moved to ShadowHistoryOverlay and no longer sits
   // in this row.
-  assert.match(tocTabSource, /toc-bottom-controls.*toc-bottom-controls--compact[\s\S]*<PlaceStackNav \/>[\s\S]*<CameraLinkToggle \/>[\s\S]*<JoinVoiceVideoToggle \/>[\s\S]*onHandOffCleanup[\s\S]*<DownloadPdfIcon \/>/)
+  assert.match(tocTabSource, /toc-bottom-controls.*toc-bottom-controls--compact[\s\S]*<PlaceStackNav \/>[\s\S]*<CameraLinkToggle \/>[\s\S]*<JoinVoiceVideoToggle \/>[\s\S]*onHandOffCleanup[\s\S]*<DocumentDownloadButton[\s\S]*variant="panel"/)
   assert.match(documentPanelCss, /\.toc-bottom-controls--compact \.toc-state-control \{[\s\S]*width: 22px;[\s\S]*height: 22px/)
   assert.match(documentPanelCss, /\.toc-bottom-controls--compact \.toc-state-control-label \{[\s\S]*display: none/)
 })

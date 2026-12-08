@@ -37,7 +37,7 @@ async function openIndex(t, viewport, mobile, dead = false, { voice = false } = 
     timestamp: new Date(Date.UTC(2026, 0, 1, 12, i)).toISOString(),
   }))
   const replies = {
-    register: { agent: human }, login: human, 'prefs-get-all': voice ? { 'voice-backend': 'chrome' } : {},
+    register: { agent: human }, login: human, 'prefs-get-all': voice ? { 'voice-backend': 'chrome', 'voice-indicator-mode': 'hud' } : {},
     'fleet-search': { results: [{ ...events[0], source: 'fleet' }] },
     'agents-page': { agents, totals: { awake: 2, hibernating: 0, total: 2 } },
   }

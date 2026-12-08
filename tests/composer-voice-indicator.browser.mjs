@@ -97,6 +97,10 @@ async function startRecording(page, chat, mobile) {
 }
 
 const hudDisplay = page => page.evaluate(() => document.getElementById('voice-hud')?.style.display ?? 'missing')
+const assertHudHidden = async page => {
+  const display = await hudDisplay(page)
+  assert.ok(display === 'none' || display === 'missing', `expected #voice-hud hidden, got ${display}`)
+}
 
 // Composer close-up including the strip sibling right above the input area.
 async function shotComposer(page, chat, path) {
@@ -111,8 +115,10 @@ async function shotComposer(page, chat, path) {
   } })
 }
 
-test('hud mode renders zero composer chrome', async t => {
-  const { page, chat, errors } = await openIndex(t, { width: 1280, height: 800 }, false)
+test('hud mode renders zero composer chrome and hides HUD when stopped', async t => {
+  const { page, chat, errors } = await openIndex(t, { width: 1280, height: 800 }, false, { indicatorMode: 'hud' })
+  // Before recording starts, #voice-hud stays hidden (no "off" plaque).
+  assert.notEqual(await hudDisplay(page), 'flex')
   await startRecording(page, chat, false)
   await page.locator('#voice-hud').waitFor()
   assert.notEqual(await hudDisplay(page), 'none')
@@ -123,15 +129,23 @@ test('hud mode renders zero composer chrome', async t => {
   assert.equal(await chat.locator('.fleet-chat-input-area textarea').evaluate(el => getComputedStyle(el).backgroundImage), 'none')
   assert.equal(await chat.locator('.fleet-chat-input-area textarea').evaluate(el => el.style.backgroundImage), '')
   assert.equal(await chat.locator('.fleet-chat-input-area').evaluate(el => el.style.backgroundImage), '')
+  // Stopping dictation hides #voice-hud instead of leaving an "off" plaque.
+  await chat.locator('.fleet-composer-mic-toggle').click()
+  await page.waitForFunction(() => {
+    const el = document.getElementById('voice-hud')
+    return !el || el.style.display === 'none'
+  })
   assert.deepEqual(errors, [])
 })
 
-test('composer mode idle recording shows mic glyph, meter, glow, and no HUD', async t => {
-  const { page, chat, errors } = await openIndex(t, { width: 1280, height: 800 }, false, { indicatorMode: 'composer' })
+test('composer mode (the default) idle recording shows mic glyph, meter, glow, and no HUD', async t => {
+  const { page, chat, errors } = await openIndex(t, { width: 1280, height: 800 }, false)
+  // Voice off before recording: #voice-hud never paints an "off" plaque.
+  assert.notEqual(await hudDisplay(page), 'flex')
   await startRecording(page, chat, false)
   const glyph = chat.locator('.fleet-voice-glyph[data-voice-glyph="mic"]')
   await glyph.waitFor()
-  assert.equal(await hudDisplay(page), 'none')
+  await assertHudHidden(page)
   // The glyph sits inside the send hint, ahead of the target.
   const hintText = await chat.locator('.fleet-chat-send-hint').first().textContent()
   assert.match(hintText || '', /→/)
@@ -171,7 +185,7 @@ test('speech level flips the glyph to waves and paints computed meter inside [da
   await chat.locator('.fleet-voice-glyph[data-voice-glyph="mic"]').waitFor()
   await page.evaluate(() => window.__voiceIndicatorTest.setInputLevel(0.65))
   await chat.locator('.fleet-voice-glyph[data-voice-glyph="waves"]').waitFor()
-  assert.equal(await hudDisplay(page), 'none')
+  await assertHudHidden(page)
   const computed = await chat.locator('.fleet-chat-input-area textarea').evaluate(el => {
     const cs = getComputedStyle(el)
     return {
@@ -201,7 +215,7 @@ test('paused composer shows resumable orange status in the shared footer row (ne
   // Empty field stays clean — no ghost placeholder text; status renders in the
   // shared footer status row (ThinkingStatus) without shifting the composer.
   assert.equal(await field.getAttribute('placeholder'), '')
-  assert.equal(await hudDisplay(page), 'none')
+  await assertHudHidden(page)
   const strip = chat.locator('.chat-thinking .fleet-voice-strip[data-voice-strip="resume"]')
   await strip.waitFor()
   assert.equal(await strip.textContent(), 'paused — tap to resume')
@@ -241,7 +255,7 @@ for (const [device, viewport, insets] of [
     const { page, chat, errors } = await openIndex(t, viewport, mobile, { indicatorMode: 'composer', insets })
     await startRecording(page, chat, mobile)
     await chat.locator('.fleet-voice-glyph[data-voice-glyph="mic"]').waitFor()
-    assert.equal(await hudDisplay(page), 'none')
+    await assertHudHidden(page)
     // No separate status strip row is added above the input area when idle.
     assert.equal(await chat.locator('.fleet-voice-strip').count(), 0)
     await page.screenshot({ path: `/tmp/composer-voice-${device}-idle.png` })
@@ -254,7 +268,7 @@ for (const [device, viewport, insets] of [
     const { page, chat, errors } = await openIndex(t, viewport, mobile, { indicatorMode: 'composer', insets })
     await startRecording(page, chat, mobile)
     await chat.locator('.fleet-voice-glyph').waitFor()
-    assert.equal(await hudDisplay(page), 'none')
+    await assertHudHidden(page)
     const chatTop = await chat.locator('.fleet-chat-input-area').evaluate(el => el.getBoundingClientRect().top)
     await page.evaluate(() => {
       document.querySelector('.PickerScreen').scrollTop = document.querySelector('.PickerScreen').scrollHeight
@@ -265,7 +279,7 @@ for (const [device, viewport, insets] of [
     await page.screenshot({ path: `/tmp/composer-voice-${device}-fallback.png` })
     await page.evaluate(() => { document.querySelector('.PickerScreen').scrollTop = 0 })
     await chat.locator('.fleet-voice-glyph').waitFor()
-    assert.equal(await hudDisplay(page), 'none')
+    await assertHudHidden(page)
     assert.ok(Math.abs(await chat.locator('.fleet-chat-input-area').evaluate(el => el.getBoundingClientRect().top) - chatTop) <= 1)
     assert.deepEqual(errors, [])
   })
@@ -276,33 +290,35 @@ test('switching the indicator in Settings repaints live, even idle', async t => 
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const select = page.getByLabel('Voice indicator', { exact: true })
   await select.waitFor()
-  // Idle (never recorded): flipping the pref takes effect immediately without
-  // reserving any extra strip row or disturbing idle HUD chrome.
-  const hudBefore = await hudDisplay(page)
-  const composerTopBefore = await chat.locator('.fleet-chat-input-area').evaluate(el => el.getBoundingClientRect().top)
-  await select.selectOption('composer')
   assert.equal(await select.inputValue(), 'composer')
-  assert.equal(await chat.locator('.fleet-voice-strip').count(), 0)
-  assert.equal(await hudDisplay(page), hudBefore)
-  const composerTopAfter = await chat.locator('.fleet-chat-input-area').evaluate(el => el.getBoundingClientRect().top)
-  assert.ok(Math.abs(composerTopAfter - composerTopBefore) <= 1)
+  // Idle (never recorded): flipping the pref takes effect immediately without
+  // reserving any extra strip row or showing an idle "off" HUD plaque.
+  const composerTopBefore = await chat.locator('.fleet-chat-input-area').evaluate(el => el.getBoundingClientRect().top)
   await select.selectOption('hud')
   assert.equal(await select.inputValue(), 'hud')
+  assert.equal(await chat.locator('.fleet-voice-strip').count(), 0)
+  assert.notEqual(await hudDisplay(page), 'flex')
+  const composerTopAfter = await chat.locator('.fleet-chat-input-area').evaluate(el => el.getBoundingClientRect().top)
+  assert.ok(Math.abs(composerTopAfter - composerTopBefore) <= 1)
+  await select.selectOption('composer')
+  assert.equal(await select.inputValue(), 'composer')
+  assert.notEqual(await hudDisplay(page), 'flex')
   assert.deepEqual(errors, [])
 })
 
-test('switching the indicator mid-recording hands off between HUD and composer', async t => {
+test('switching the indicator mid-recording hands off between composer and HUD', async t => {
   const { page, chat, errors } = await openIndex(t, { width: 1280, height: 800 }, false)
   await startRecording(page, chat, false)
-  await page.locator('#voice-hud').waitFor()
+  await chat.locator('.fleet-voice-glyph').waitFor()
+  await assertHudHidden(page)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const select = page.getByLabel('Voice indicator', { exact: true })
   await select.waitFor()
-  await select.selectOption('composer')
-  await chat.locator('.fleet-voice-glyph').waitFor()
-  assert.equal(await hudDisplay(page), 'none')
   await select.selectOption('hud')
   await page.waitForFunction(() => document.getElementById('voice-hud')?.style.display === 'flex')
   assert.equal(await chat.locator('.fleet-voice-glyph').count(), 0)
+  await select.selectOption('composer')
+  await chat.locator('.fleet-voice-glyph').waitFor()
+  await assertHudHidden(page)
   assert.deepEqual(errors, [])
 })

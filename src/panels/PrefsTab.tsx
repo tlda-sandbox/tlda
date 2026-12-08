@@ -910,8 +910,8 @@ export function PrefsTab({
             onChange={e => setPref('voice-indicator-mode', e.target.value as 'hud' | 'composer')}
             className="prefs-select"
           >
-            <option value="hud">Floating HUD</option>
             <option value="composer">In composer</option>
+            <option value="hud">Floating HUD</option>
           </select>
         </div>
 

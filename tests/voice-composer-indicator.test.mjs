@@ -2,13 +2,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 
-// Opt-in composer voice indicator (voice-indicator-mode 'composer'): with a
+// Default composer voice indicator (voice-indicator-mode 'composer'): with a
 // visible chat composer on screen, recording state renders in the composer —
 // glow ring, bottom-edge meter, mic glyph, ghost/strip status — and the
-// floating #voice-hud stays off screen. Hud mode (the default) renders
-// exactly as before. Anything without a visible chat composer (removed or
-// zero-size or off-screen target, non-composer target, radio subtitle, live
-// call) falls back to the HUD.
+// floating #voice-hud stays off screen. Hud mode (opt-in) renders the HUD
+// while recording. When voice is off, #voice-hud stays hidden in both modes
+// unless an active call or radio subtitle needs it. Anything without a visible
+// chat composer (removed or zero-size or off-screen target, non-composer
+// target, radio subtitle, live call) falls back to the HUD while recording.
 
 let mockGetUserMedia = async () => ({ getAudioTracks: () => [], getTracks: () => [] })
 let mockPermissionState = 'granted'
@@ -169,8 +170,9 @@ function useHudMode() {
 const hudDisplay = () => document.getElementById('voice-hud')?.style.display
 const hudStatusWord = () => document.querySelector('#voice-hud [data-voice-state]')?.dataset?.voiceState
 
-test('hud mode (the default) renders the floating HUD and no composer indicator', () => {
-  assert.equal(prefs.getPref('voice-indicator-mode'), 'hud')
+test('composer mode is the default; hud mode renders the floating HUD and no composer indicator', () => {
+  assert.equal(prefs.getPref('voice-indicator-mode'), 'composer')
+  useHudMode()
   const { area, textarea } = recordingWithComposer()
   try {
     __test.tick()
@@ -183,10 +185,35 @@ test('hud mode (the default) renders the floating HUD and no composer indicator'
     assert.equal(snap.statusText, null)
     assert.equal(area.style.backgroundImage, '')
     assert.equal(textarea.style.backgroundImage, '')
+    // Stopping recording hides the HUD cleanly instead of showing an "off" plaque.
+    voice.stopRecording()
+    assert.equal(hudDisplay(), 'none')
   } finally {
     area.remove()
+    useComposerMode()
     __test.resetForVoiceTest()
   }
+})
+
+test('when voice is off, #voice-hud stays hidden even with no composer target (both modes)', () => {
+  for (const mode of ['composer', 'hud']) {
+    prefs.setPref('voice-indicator-mode', mode)
+    __test.resetForVoiceTest()
+    __test.forceDeepgram()
+    __test.setRecording(true)
+    __test.setRelaySocket({ readyState: 1, bufferedAmount: 0, send() {}, close() {} })
+    __test.tick()
+    assert.equal(hudDisplay(), 'flex', `recording without composer shows HUD in ${mode} mode`)
+    voice.stopRecording()
+    assert.equal(hudDisplay(), 'none', `stopping voice hides #voice-hud in ${mode} mode instead of painting "off"`)
+    // An active call still shows the HUD while dictation is off, and hides it when the call ends.
+    voice.setCallMicState({ inCall: true, micOn: true, participantCount: 1 })
+    assert.equal(hudDisplay(), 'flex', `active call still forces HUD while voice is off in ${mode} mode`)
+    voice.setCallMicState(null)
+    assert.equal(hudDisplay(), 'none', `ending call while voice is off hides HUD in ${mode} mode`)
+  }
+  useComposerMode()
+  __test.resetForVoiceTest()
 })
 
 test('composer mode with a visible chat composer hides the HUD and owns the indicator', async () => {
@@ -464,7 +491,8 @@ test('fallback: a radio subtitle forces the HUD until it collapses', async () =>
   }
 })
 
-test('switching the mode flips the surface; idle stop goes dark in composer mode', () => {
+test('switching the mode flips the surface; idle stop goes dark in both modes', () => {
+  useHudMode()
   const { area, textarea } = recordingWithComposer()
   // Mirror the initVoice subscribePref handler: showRecordingHud re-resolves
   // the surface, renderVoiceIndicator syncs React and the meter. (initVoice

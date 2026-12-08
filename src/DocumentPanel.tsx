@@ -1,6 +1,7 @@
-import { type ReactNode, useState, useEffect, useRef, useCallback, useContext, useMemo, useSyncExternalStore } from 'react'
+import { type ReactNode, useState, useEffect, useId, useRef, useCallback, useContext, useMemo, useSyncExternalStore } from 'react'
 import { setStopRecordingCallback, setFinishPlacementCallback } from './tools/VoiceNoteTool'
-import { setVoiceTarget, clearVoiceTarget, setVoiceAccumulator, stopRecording, isRecording, toggleRecording, voiceTap } from './voice.mjs'
+import { setVoiceTarget, clearVoiceTarget, setVoiceAccumulator, stopRecording, isRecording, onRecordingChange, toggleRecording, voiceTap } from './voice.mjs'
+import { composerMicAppearance } from './composerMicAppearance'
 import { createPortal } from 'react-dom'
 import { useEditor, useValue, stopEventPropagation, DefaultColorStyle } from 'tldraw'
 import { toolNameHud } from './overlays/ToolNameHud'
@@ -1134,20 +1135,42 @@ function VoiceNoteButtonInner({ classroom, voiceNote }: {
   const [dragAnchor, setDragAnchor] = useState<DOMRect | null>(null)
   const [dragSlot, setDragSlot] = useState<number | null>(null)
   const [selectedMode, setSelectedMode] = useState<VoiceButtonMode>(() => readVoiceButtonMode(!!classroom))
+  const [dictating, setDictating] = useState(() => isRecording())
+  useEffect(() => onRecordingChange(setDictating), [])
+  const micSlashMaskId = useId()
+  const dictateMic = composerMicAppearance(dictating)
 
   const voiceSlots = useMemo(() => [
     {
       id: 'dictate-selection',
       // State-aware action label: says what tapping will DO given the current
       // transcription state (resolved live at HUD-show time in onPointerMove).
-      label: 'Toggle transcription on',
+      label: dictating ? 'Toggle transcription off' : 'Toggle transcription on',
       color: '#7ab8a0',
       action: voiceTap,
       render: () => (
-        <svg width="20" height="20" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="6.5" y="2" width="5" height="8" rx="2.5" fill="currentColor" stroke="none" />
-          <path d="M3.5 8.5a5.5 5.5 0 0 0 11 0" />
-          <line x1="9" y1="14" x2="9" y2="16" />
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 18 18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          data-mic-slashed={dictateMic.slashed ? 'true' : 'false'}
+          aria-hidden="true"
+        >
+          {dictateMic.slashed && <mask id={micSlashMaskId}>
+            <rect x="0" y="0" width="18" height="18" fill="white" />
+            <line x1="3.2" y1="15.4" x2="15.4" y2="3.2" stroke="black" strokeWidth="3.2" strokeLinecap="round" />
+          </mask>}
+          <g mask={dictateMic.slashed ? `url(#${micSlashMaskId})` : undefined}>
+            <rect x="6.5" y="2" width="5" height="8" rx="2.5" fill="currentColor" stroke="none" />
+            <path d="M3.5 8.5a5.5 5.5 0 0 0 11 0" />
+            <line x1="9" y1="14" x2="9" y2="16" />
+          </g>
+          {dictateMic.slashed && <line x1="3.9" y1="14.7" x2="14.7" y2="3.9" />}
         </svg>
       ),
     },
@@ -1207,7 +1230,7 @@ function VoiceNoteButtonInner({ classroom, voiceNote }: {
       ),
     },
   ].filter(slot => !classroom || slot.id === 'av-sticky' || (slot.id === 'toggle-recording' && classroom.toggleLecture)),
-  [triggerFromElement, doc?.projectName, classroom, lectureRecording, stickyOpen])
+  [triggerFromElement, doc?.projectName, classroom, lectureRecording, stickyOpen, dictating, dictateMic.slashed, micSlashMaskId])
 
   // A second instance of the highlighter's slider behaviour, with voice slots.
   // Skip: "make the voice notes slider a second instance of that same
@@ -1343,13 +1366,20 @@ function VoiceNoteButtonInner({ classroom, voiceNote }: {
         onPointerCancel={handlePointerCancel}
         onTouchStart={stopEventPropagation}
         onTouchEnd={stopEventPropagation}
-        aria-label={resolvedMode === 'av-sticky' ? (stickyOpen ? 'Wrap AV sticky' : 'Start AV sticky') : undefined}
+        aria-label={resolvedMode === 'av-sticky'
+          ? (stickyOpen ? 'Wrap AV sticky' : 'Start AV sticky')
+          : resolvedMode === 'dictate-selection'
+            ? dictateMic.label
+            : undefined}
+        aria-pressed={resolvedMode === 'dictate-selection' ? dictateMic.ariaPressed : undefined}
         title={resolvedMode === 'av-sticky'
           ? (stickyOpen ? 'Wrap AV sticky' : voiceSlots.length > 1 ? 'AV sticky: record voice and writing. Drag left to choose a voice mode.' : 'AV sticky: record voice and writing.')
           : resolvedMode === 'toggle-recording'
           ? (lectureRecording ? 'Stop recording' : 'Start recording')
+          : resolvedMode === 'dictate-selection'
+          ? dictateMic.label
           : _isTouchDevice
-            ? (resolvedMode === 'dictate-selection' ? 'Toggle transcription' : 'New voice note')
+            ? 'New voice note'
             : (recording ? 'Stop recording' : isPlacing ? 'Cancel placement' : 'Voice note. Drag left for AV sticky and other voice modes.')}
       >
         {voiceSlots[selectedSlot]?.render()}

@@ -221,11 +221,15 @@ OS and browser, so the platform override lives in `localStorage` rather than
 
 ## Voice indicator mode
 
-`voice-indicator-mode` (`'hud'` default / `'composer'`, Preferences → Voice →
-**Voice indicator**: `Floating HUD` / `In composer`) chooses where recording
+`voice-indicator-mode` (`'composer'` default / `'hud'`, Preferences → Voice →
+**Voice indicator**: `In composer` / `Floating HUD`) chooses where recording
 voice state shows. The default lives in `DEFAULTS` in `src/preferences.ts`
-(per "Where the default actually lives" above) — `'hud'`, so nothing changes
-until `'composer'` is chosen. Readers: `src/voice.mjs`
+(per "Where the default actually lives" above) — `'composer'`, so recording
+renders quietly in the active chat composer and falls back to `#voice-hud`
+only when no visible chat composer owns the target (or during a call or radio
+subtitle). When voice is off, `#voice-hud` stays hidden in both modes rather
+than painting an idle `"off"` plaque; crossed-out mic icons and the absence of
+voice glow carry the off state. Readers: `src/voice.mjs`
 (`normalizeVoiceIndicatorMode`, the `showHud` / `showRecordingHud` routing,
 meter painting, tap-resume) and `src/shapes/FleetChatShape.tsx`
 (`useVoiceComposerIndicator`, mic glyph, status strip, ghost placeholder),
