@@ -200,7 +200,7 @@ test('a theorem\'s edges are told as its mapping story under its statement, and 
   assert.match(unmeasured, /Lean's side not measured/)
   assert.match(unmeasured, /Edges, for 1 mapped theorem, against what each statement cites: 0 agree, 0 differ, 1 not measured\./)
   const differ = paperLeanMarkdown(withEdges({ measured: true, agree: [], paperOnly: ['S'], leanOnly: ['Q'], unmapped: [], truncated: false }))
-  assert.match(differ, /<tr data-lk="lk1"><td><span[^>]*data-lean-jump-label="S"[^>]*>Assumption S<\/span><\/td><td class="lean-map-lean">(?:(?!<\/td>).)*<\/td><td class="differ">≠ cited; Lean's statement neither assumes nor concludes it<\/td><\/tr>/)
+  assert.match(differ, /<tr data-lk="lk1"><td><span[^>]*data-lean-jump-label="S"[^>]*>Assumption S<\/span><\/td><td class="lean-map-lean">(?:(?!<\/td>).)*<\/td><td class="differ">≠ cited; Lean's statement neither assumes nor concludes it<\/td><td class="lean-accept"><\/td><\/tr>/)
   assert.match(differ, /Lemma Q[^]*≠ Lean's statement assumes it; not cited/)
   assert.match(differ, /main:has\(\[data-lk="lk1"\]:hover\) \[data-lk="lk1"\]/)
   assert.doesNotMatch(differ, /match the paper/)
