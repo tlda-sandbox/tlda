@@ -4,138 +4,91 @@ import { LayerMoveFailed, moveShapesToLayer, sameFrame } from '../src/classroom/
 import { markingLayerCaptures } from '../src/classroom/markingCapture.ts'
 
 // The Return transition, at the composition boundary the browser cannot make
-// deterministic: what happens when the server half succeeds and the move half
-// does not.
+// deterministic: what happens when the server half records the return and
+// the transfer half does not complete.
 //
-// The two halves cannot commit together — one is a row in the classroom store,
-// the other is shapes in a sync room. Server first fails CLOSED: the record runs
-// ahead of itself, and nothing the student should not see has been published.
-// These are the controls for that claim, and for the retry that clears it.
+// The two halves cannot commit together — one is a row in the classroom
+// store, the other is shapes in a sync room. Server first fails CLOSED: the
+// record runs ahead of itself, and nothing the student should not see has
+// been published. The transfer itself is server-mediated now, so the client
+// half can neither half-publish nor lose the marks: it makes one ask, and a
+// refusal or a dead network comes back as a failure with the marks still
+// private, which is what makes the retry able to finish the job. These are
+// the controls for that claim.
 
-function fakeStore(shapes = [], { refuseCreate = false, onCreate = null } = {}) {
-  const byId = new Map(shapes.map(s => [s.id, s]))
-  let live = true
+const request = ids => ({
+  fromRoom: 'doc-book::student::c:prof',
+  toRoom: 'doc-submission-hw1-ada',
+  ids,
+  toDestinationFrame: sameFrame,
+})
+
+function refusingTransport() {
+  const calls = []
   return {
-    getShape: id => byId.get(id),
-    createShapes: incoming => { onCreate?.(); if (refuseCreate) return; for (const s of incoming) byId.set(s.id, s) },
-    deleteShapes: ids => { for (const id of ids) byId.delete(id) },
-    getCurrentPageId: () => 'page:main',
-    // Whether this store's editor is still the mounted one. A store whose editor
-    // has gone still answers every read from its last state, which is exactly
-    // how a move deleted from a layer nobody was syncing and called it a move.
-    isLive: () => live,
-    goAway: () => { live = false },
-    ids: () => [...byId.keys()].sort(),
+    calls,
+    transport: async body => {
+      calls.push(body)
+      throw Object.assign(new Error('A move needs write access to both layers; this one was refused and nothing was changed'), { status: 403 })
+    },
   }
 }
 
-const mark = id => ({ id, type: 'draw', parentId: 'page:main', index: 'a1', meta: {} })
+function acceptingTransport() {
+  const calls = []
+  return {
+    calls,
+    transport: async body => {
+      calls.push(body)
+      return { ok: true, op: body.op, fromRoom: body.fromRoom, toRoom: body.toRoom, transferredIds: body.shapeIds, createdIds: body.shapeIds }
+    },
+  }
+}
 
-// --- the failure the ordering exists to survive ---
-
-test('a move that fails after the server recorded the return leaves the marks private', () => {
-  const draft = fakeStore([mark('shape:m1'), mark('shape:m2')])
-  const submission = fakeStore([], { refuseCreate: true })
-
-  assert.throws(
-    () => moveShapesToLayer(draft, submission, ['shape:m1', 'shape:m2'], sameFrame),
-    LayerMoveFailed,
-  )
-  // Nothing published...
-  assert.deepEqual(submission.ids(), [], 'marks reached the student despite a failed move')
-  // ...and nothing lost: they are still on the private layer, which is what
-  // makes the retry able to finish the job.
-  assert.deepEqual(draft.ids(), ['shape:m1', 'shape:m2'], 'marks were deleted before the destination took them')
+test('a transfer that fails after the server recorded the return leaves the marks private', async () => {
+  const { transport, calls } = refusingTransport()
+  await assert.rejects(moveShapesToLayer(transport, request(['shape:m1', 'shape:m2'])), LayerMoveFailed)
+  // One ask, refused whole. There is no local create or delete in the client
+  // half for a refusal to strand: nothing published, nothing lost.
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].shapeIds, ['shape:m1', 'shape:m2'])
 })
 
-test('retrying after that failure publishes exactly once', () => {
-  const draft = fakeStore([mark('shape:m1'), mark('shape:m2')])
-  const refusing = fakeStore([], { refuseCreate: true })
-  assert.throws(() => moveShapesToLayer(draft, refusing, draft.ids(), sameFrame), LayerMoveFailed)
+test('retrying after that failure publishes exactly once', async () => {
+  const refusing = refusingTransport()
+  await assert.rejects(moveShapesToLayer(refusing.transport, request(['shape:m1', 'shape:m2'])), LayerMoveFailed)
 
-  // The retry, against a destination that now accepts.
-  const submission = fakeStore()
-  const moved = moveShapesToLayer(draft, submission, draft.ids(), sameFrame)
+  const accepting = acceptingTransport()
+  const moved = await moveShapesToLayer(accepting.transport, request(['shape:m1', 'shape:m2']))
   assert.deepEqual(moved.sort(), ['shape:m1', 'shape:m2'])
-  assert.deepEqual(submission.ids(), ['shape:m1', 'shape:m2'])
-  assert.deepEqual(draft.ids(), [], 'the draft still holds marks that were published')
+  assert.equal(accepting.calls.length, 1, 'the retry is one transfer, not a replay of both halves')
 })
 
-test('pressing Return twice does not duplicate', () => {
-  const draft = fakeStore([mark('shape:m1')])
-  const submission = fakeStore()
-  moveShapesToLayer(draft, submission, draft.ids(), sameFrame)
-  // Second press: the draft is empty, so there is nothing to move and nothing
-  // to duplicate. This is what makes the preserved retry path safe.
-  const again = moveShapesToLayer(draft, submission, draft.ids(), sameFrame)
+test('pressing Return twice does not duplicate', async () => {
+  const accepting = acceptingTransport()
+  await moveShapesToLayer(accepting.transport, request(['shape:m1']))
+  // Second press: the draft layer no longer holds the mark, so the selection
+  // is empty and no ask is made at all. This is what makes the preserved
+  // retry path safe.
+  const again = await moveShapesToLayer(accepting.transport, request([]))
   assert.deepEqual(again, [])
-  assert.deepEqual(submission.ids(), ['shape:m1'])
+  assert.equal(accepting.calls.length, 1)
 })
 
-// --- the source that is gone by the time the delete lands ---
-//
-// Measured in a browser, 2026-09-10: the delete reaches the LIVE draft editor
-// and applies to its store, and the layer is then torn down before the deletion
-// has been pushed. `TLSyncClient.close()` cancels unsent changes rather than
-// flushing them, so the room never hears about it and the replacement layer
-// reads the mark straight back out. `returned 1` was reported throughout.
-//
-// Nothing here can make the room durable — that is the point of the repair
-// above this one, which stops the teardown. What this ordering CAN do is refuse
-// to call it a move. A local delete on a store whose editor has gone is not a
-// move, and reporting one is the lie that survived a verification.
-
-test('a source that goes away during the move refuses instead of reporting one', () => {
-  const draft = fakeStore([mark('shape:m1')])
-  // The forced replacement, deterministically: the destination's create is what
-  // tears the draft layer down, which is the real ordering — the create is a
-  // store change in the editor the panes are derived from.
-  const submission = fakeStore([], { onCreate: () => draft.goAway() })
-
-  assert.throws(
-    () => moveShapesToLayer(draft, submission, ['shape:m1'], sameFrame),
-    LayerMoveFailed,
-    'a move on a source that had gone reported success',
-  )
-  // The marks did reach the student — this is not the pre-create failure — so
-  // the instructor is told the layer was not cleared, not that nothing landed.
-  assert.deepEqual(submission.ids(), ['shape:m1'])
+test('a transfer the network never answered also bounces, and can be retried', async () => {
+  const dead = async () => { throw new Error('fetch failed') }
+  await assert.rejects(moveShapesToLayer(dead, request(['shape:m1'])), LayerMoveFailed)
+  const accepting = acceptingTransport()
+  assert.deepEqual(await moveShapesToLayer(accepting.transport, request(['shape:m1'])), ['shape:m1'])
 })
 
-test('a destination that has gone loses nothing, because the delete never runs', () => {
-  // The worse end of the same question. A store whose editor has gone accepts
-  // every create and answers every read from its own memory, so the verify
-  // passes on a layer that carried the annotations nowhere — and deleting on
-  // that would remove the only copies that existed.
-  const draft = fakeStore([mark('shape:m1')])
-  const submission = fakeStore()
-  submission.goAway()
-
-  assert.throws(
-    () => moveShapesToLayer(draft, submission, ['shape:m1'], sameFrame),
-    LayerMoveFailed,
-    'the move published to a layer that had gone',
-  )
-  assert.deepEqual(draft.ids(), ['shape:m1'], 'the only copies of the marks were deleted')
-})
-
-test('control — the same move on a source that stays live still moves', () => {
-  // Without this the refusal above would pass on a rule that refuses every
-  // move, which "fixes" Return by making it never publish.
-  const draft = fakeStore([mark('shape:m1')])
-  const submission = fakeStore()
-  assert.deepEqual(moveShapesToLayer(draft, submission, ['shape:m1'], sameFrame), ['shape:m1'])
-  assert.deepEqual(draft.ids(), [])
-})
-
-// --- positive control: the instrument can tell success from failure ---
-
-test('control — an accepting destination does publish', () => {
-  const draft = fakeStore([mark('shape:m1')])
-  const submission = fakeStore()
-  assert.deepEqual(moveShapesToLayer(draft, submission, ['shape:m1'], sameFrame), ['shape:m1'])
-  assert.deepEqual(submission.ids(), ['shape:m1'])
-  assert.deepEqual(draft.ids(), [])
+// Positive control: the instrument can tell success from failure. Without
+// this the refusals above would pass on a helper that refuses every move,
+// which "fixes" Return by making it never publish.
+test('control — an accepting server does publish', async () => {
+  const accepting = acceptingTransport()
+  assert.deepEqual(await moveShapesToLayer(accepting.transport, request(['shape:m1'])), ['shape:m1'])
+  assert.equal(accepting.calls[0].op, 'move')
 })
 
 // --- what the marking layer takes the pointer for ---

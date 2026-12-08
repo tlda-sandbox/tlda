@@ -73,6 +73,11 @@ function copyStickyRecording(doc, recordingId, room, projectDir, copies = new Ma
 
 class StickyCopyError extends Error {}
 
+// The layer-transfer route re-scopes a transferred sticky's recordings the
+// same way Return and Send do, so the one copy mechanism is shared rather
+// than reimplemented where its nested-recording rules would drift.
+export { copyStickyRecording, StickyCopyError }
+
 const require = createRequire(import.meta.url)
 const QRCode = require('qrcode-terminal/vendor/QRCode')
 const QRErrorCorrectLevel = require('qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel')

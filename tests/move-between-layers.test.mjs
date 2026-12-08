@@ -1,180 +1,111 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { moveShapesToLayer, copyShapesToLayer, shapeForDestination, layerFrameConversion, sameFrame, LayerMoveFailed, LayerCopyFailed } from '../src/classroom/moveBetweenLayers.ts'
+import {
+  moveShapesToLayer,
+  copyShapesToLayer,
+  frameTransformForConversion,
+  sameFrame,
+  LayerMoveFailed,
+  LayerCopyFailed,
+} from '../src/classroom/moveBetweenLayers.ts'
 
-// Layers are separate sync rooms, so moving an annotation crosses stores. The
-// failure worth testing is not "does tldraw create a shape" — it is the
-// ORDERING, because a move that half-happens is a duplicate or a loss and
-// neither announces itself.
-//
-// These fakes stand in for the two rooms. That is deliberate: the thing under
-// test is create -> verify -> delete and what happens when the middle step
-// fails, which no real store can be made to do on demand.
+// A transfer between layers is performed by the server against the
+// authoritative room stores. The client's half — what this file tests — is
+// the ask it makes and the bounce on refusal: the right rooms, ids, and
+// frame go out; a refusal comes back as a typed failure carrying the
+// server's reason; and no local create or delete exists in the API for a
+// refusal to strand. That last point is structural, and it is the fix: the
+// previous client-side create → verify → delete lost annotations moved to
+// a read-only layer, because the verify read the client's own optimistic
+// store after the room had dropped the write.
 
-function room({ shapes = [], rejectCreate = false, pageId = 'page:dest' } = {}) {
-  const byId = new Map(shapes.map(s => [s.id, s]))
-  const log = []
-  return {
-    log,
-    byId,
-    getShape: id => byId.get(id),
-    createShapes: incoming => {
-      log.push('create')
-      if (rejectCreate) return // a store that drops records without complaining
-      for (const s of incoming) byId.set(s.id, s)
-    },
-    deleteShapes: ids => {
-      log.push('delete')
-      for (const id of ids) byId.delete(id)
-    },
-    getCurrentPageId: () => pageId,
-    isLive: () => true,
+function fakeTransport({ result = null, error = null } = {}) {
+  const calls = []
+  const transport = async body => {
+    calls.push(body)
+    if (error) throw error
+    return result ?? {
+      ok: true, op: body.op, fromRoom: body.fromRoom, toRoom: body.toRoom,
+      transferredIds: body.shapeIds,
+      createdIds: body.op === 'copy' ? body.shapeIds.map(id => `${id}-copy`) : body.shapeIds,
+    }
   }
+  return { transport, calls }
 }
 
-const mark = (id, over) => ({ id, type: 'draw', x: 10, y: 20, parentId: 'page:source', index: 'a1', props: { color: 'red' }, ...over })
-
-test('an annotation moves: it is in the destination and gone from the source', () => {
-  const source = room({ shapes: [mark('shape:one')] })
-  const destination = room()
-
-  const moved = moveShapesToLayer(source, destination, ['shape:one'], sameFrame)
-
-  assert.deepEqual(moved, ['shape:one'])
-  assert.ok(destination.getShape('shape:one'), 'the annotation did not arrive')
-  assert.equal(source.getShape('shape:one'), undefined, 'the annotation is still on the old layer — a copy, not a move')
+const args = over => ({
+  fromRoom: 'doc-book::student::c:ada',
+  toRoom: 'doc-book',
+  ids: ['shape:one'],
+  toDestinationFrame: sameFrame,
+  ...over,
 })
 
-test('it is created before it is deleted, so a crash between them cannot lose it', () => {
-  const source = room({ shapes: [mark('shape:one')] })
-  const destination = room()
-
-  moveShapesToLayer(source, destination, ['shape:one'], sameFrame)
-
-  assert.deepEqual(destination.log, ['create'])
-  assert.deepEqual(source.log, ['delete'])
-  // The whole guarantee in one line: the write happened first.
-  assert.ok(
-    destination.log.indexOf('create') === 0 && source.log.indexOf('delete') === 0,
-    'ordering changed; a failure between the two steps would now lose the annotation',
-  )
+test('a move asks the server to move, and returns where the shapes now are', async () => {
+  const { transport, calls } = fakeTransport()
+  const moved = await moveShapesToLayer(transport, args())
+  assert.deepEqual(moved, ['shape:one'], 'a move keeps the shape id')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0], {
+    fromRoom: 'doc-book::student::c:ada',
+    toRoom: 'doc-book',
+    shapeIds: ['shape:one'],
+    op: 'move',
+    transform: { scale: 1, dx: 0, dy: 0 },
+  })
 })
 
-test('a destination that silently drops the record loses nothing', () => {
-  const source = room({ shapes: [mark('shape:one')] })
-  const destination = room({ rejectCreate: true })
-
-  assert.throws(() => moveShapesToLayer(source, destination, ['shape:one'], sameFrame), LayerMoveFailed)
-
-  // This is the case the ordering exists for.
-  assert.ok(source.getShape('shape:one'), 'the annotation was deleted after the destination refused it')
-  assert.deepEqual(source.log, [], 'the source was written to despite the failure')
+test('a refused move bounces: the server reason, and nothing to undo', async () => {
+  const refused = Object.assign(new Error('A move needs write access to both layers; this one was refused and nothing was changed'), { status: 403 })
+  const { transport, calls } = fakeTransport({ error: refused })
+  await assert.rejects(moveShapesToLayer(transport, args()), error => {
+    assert.ok(error instanceof LayerMoveFailed)
+    assert.equal(error.message, refused.message, 'the server’s own words reach the reader')
+    assert.equal(error.status, 403)
+    return true
+  })
+  assert.equal(calls.length, 1, 'one ask, refused once — no local write preceded it and none follows it')
 })
 
-test('identity and position survive the move', () => {
-  const out = shapeForDestination(mark('shape:one'), 'page:dest', sameFrame)
-
-  assert.equal(out.id, 'shape:one', 'a new id makes it a lookalike rather than the same annotation')
-  assert.equal(out.x, 10)
-  assert.equal(out.y, 20)
-  assert.deepEqual(out.props, { color: 'red' })
+test('a copy returns the fresh ids the server minted', async () => {
+  const { transport, calls } = fakeTransport()
+  const copied = await copyShapesToLayer(transport, args({ ids: ['shape:one', 'shape:two'] }))
+  assert.deepEqual(copied, ['shape:one-copy', 'shape:two-copy'])
+  assert.equal(calls[0].op, 'copy')
 })
 
-test('a page-parented shape is re-parented; one nested in a moving shape is not', () => {
-  const top = shapeForDestination(mark('shape:one', { parentId: 'page:source' }), 'page:dest', sameFrame)
-  assert.equal(top.parentId, 'page:dest', 'kept a parent that does not exist in the destination')
-
-  const nested = shapeForDestination(mark('shape:two', { parentId: 'shape:one' }), 'page:dest', sameFrame)
-  assert.equal(nested.parentId, 'shape:one', 'a child was torn off the parent moving with it')
+test('a refused copy is a copy failure, not a move failure', async () => {
+  const { transport } = fakeTransport({ error: new Error('refused') })
+  await assert.rejects(copyShapesToLayer(transport, args()), LayerCopyFailed)
 })
 
-test("the source room's ordering index is not carried across", () => {
-  const out = shapeForDestination(mark('shape:one'), 'page:dest', sameFrame)
-  assert.equal(out.index, undefined, 'a fractional index from another room means nothing here and can collide')
+test('transferring nothing asks nothing', async () => {
+  const { transport, calls } = fakeTransport()
+  assert.deepEqual(await moveShapesToLayer(transport, args({ ids: [] })), [])
+  assert.deepEqual(await copyShapesToLayer(transport, args({ ids: [] })), [])
+  assert.equal(calls.length, 0)
 })
 
-test('moving nothing does nothing', () => {
-  const source = room({ shapes: [mark('shape:one')] })
-  const destination = room()
-
-  assert.deepEqual(moveShapesToLayer(source, destination, [], sameFrame), [])
-  assert.deepEqual(destination.log, [], 'an empty move still wrote to the destination')
-  assert.deepEqual(source.log, [], 'an empty move still deleted from the source')
+test('a transfer within one room is refused before any ask', async () => {
+  const { transport, calls } = fakeTransport()
+  await assert.rejects(moveShapesToLayer(transport, args({ toRoom: 'doc-book::student::c:ada' })), LayerMoveFailed)
+  assert.equal(calls.length, 0)
 })
 
-// --- copy ---
-//
-// Skip named two operations: "we can expose, like, move and copy." A copy leaves
-// the original, so the loss risk of a move is absent — but it introduces one a
-// move does not have. A move carries the id across because it is the same
-// annotation on another layer; a copy makes a SECOND annotation, and giving both
-// the same id is a collision waiting for either to be moved into the other's
-// room.
-
-test('a copy lands on the destination and the original stays put', () => {
-  const source = room({ shapes: [mark('shape:one')], pageId: 'page:source' })
-  const destination = room({ pageId: 'page:dest' })
-  let n = 0
-  const copied = copyShapesToLayer(source, destination, ['shape:one'], () => `shape:copy${++n}`, sameFrame)
-
-  assert.deepEqual(copied, ['shape:copy1'])
-  assert.ok(destination.getShape('shape:copy1'), 'the copy is on the destination')
-  assert.ok(source.getShape('shape:one'), 'the original is untouched')
-  assert.ok(!destination.log.includes('delete'), 'a copy deletes nothing')
-  assert.ok(!source.log.includes('delete'), 'least of all from the source')
+test('the relative frame is stated as offset and scale, from the conversion itself', async () => {
+  const { transport, calls } = fakeTransport()
+  await moveShapesToLayer(transport, args({ toDestinationFrame: p => ({ x: p.x * 2 + 30, y: p.y * 2 - 12 }), toPageId: 'page:dest' }))
+  assert.deepEqual(calls[0].transform, { scale: 2, dx: 30, dy: -12, toPageId: 'page:dest' })
+  // The counterfactual: stating source-frame coordinates (scale 1, no
+  // offset) would put the annotation wherever those numbers land in the
+  // other layer. Against same-origin layers that is indistinguishable,
+  // which is why this uses a non-identity frame.
+  assert.deepEqual(frameTransformForConversion(p => ({ x: p.x + 7, y: p.y + 9 })), { scale: 1, dx: 7, dy: 9 })
 })
 
-test('a copy gets a new id, so it cannot collide with the shape it came from', () => {
-  const source = room({ shapes: [mark('shape:one')] })
-  const destination = room()
-  const [copied] = copyShapesToLayer(source, destination, ['shape:one'], () => 'shape:fresh', sameFrame)
-  assert.equal(copied, 'shape:fresh')
-  assert.equal(destination.getShape('shape:one'), undefined, 'the source id is not reused')
-})
-
-test('position and props survive a copy; the ordering index does not', () => {
-  const source = room({ shapes: [mark('shape:one', { x: 12, y: 34 })] })
-  const destination = room()
-  copyShapesToLayer(source, destination, ['shape:one'], () => 'shape:fresh', sameFrame)
-  const copy = destination.getShape('shape:fresh')
-  assert.equal(copy.x, 12)
-  assert.equal(copy.y, 34)
-  assert.deepEqual(copy.props, { color: 'red' })
-  assert.equal(copy.index, undefined, "the source room's index means nothing here")
-})
-
-test('a shape nested in another copied shape points at that shape’s copy', () => {
-  const parent = mark('shape:parent')
-  const child = mark('shape:child', { parentId: 'shape:parent' })
-  const source = room({ shapes: [parent, child] })
-  const destination = room({ pageId: 'page:dest' })
-  const order = ['shape:p2', 'shape:c2']
-  let i = 0
-  copyShapesToLayer(source, destination, ['shape:parent', 'shape:child'], () => order[i++], sameFrame)
-
-  assert.equal(destination.getShape('shape:c2').parentId, 'shape:p2',
-    'the copy is nested in the copy, not in the original it came from')
-})
-
-test('a shape nested in something left behind joins the destination page', () => {
-  const child = mark('shape:child', { parentId: 'shape:staying' })
-  const source = room({ shapes: [child] })
-  const destination = room({ pageId: 'page:dest' })
-  copyShapesToLayer(source, destination, ['shape:child'], () => 'shape:c2', sameFrame)
-  assert.equal(destination.getShape('shape:c2').parentId, 'page:dest',
-    'no dangling parent pointing into the room it came from')
-})
-
-test('a destination that silently drops the record reports it, and changes nothing', () => {
-  const source = room({ shapes: [mark('shape:one')] })
-  const destination = room({ rejectCreate: true })
-  assert.throws(() => copyShapesToLayer(source, destination, ['shape:one'], () => 'shape:fresh', sameFrame), LayerCopyFailed)
-  assert.ok(source.getShape('shape:one'), 'the original is still there')
-})
-
-test('copying nothing does nothing', () => {
-  const source = room()
-  const destination = room()
-  assert.deepEqual(copyShapesToLayer(source, destination, [], () => 'shape:x', sameFrame), [])
-  assert.deepEqual(destination.log, [])
+test('a frame that is not a plain offset and uniform scale is refused, not approximated', async () => {
+  const { transport, calls } = fakeTransport()
+  const sheared = p => ({ x: p.x + p.y, y: p.y })
+  await assert.rejects(moveShapesToLayer(transport, args({ toDestinationFrame: sheared })), LayerMoveFailed)
+  assert.equal(calls.length, 0, 'no ask was made with an approximated frame')
 })
