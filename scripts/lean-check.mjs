@@ -4,7 +4,9 @@
 // Lean reports about that endpoint. An author or agent runs this; the build
 // never runs Lean. The record is evidence for the reader, never authority.
 //
-//   node scripts/lean-check.mjs checks/main/claims.lean [--lean PATH] [--revision SHA]
+//   node scripts/lean-check.mjs checks/main/claims.lean... [--lean PATH] [--revision SHA]
+//   node scripts/lean-check.mjs FILE... --emit-probe DIR      (then run Lean elsewhere)
+//   node scripts/lean-check.mjs FILE... --from-probe DIR --toolchain "$(lean --version)"
 //
 // The record lands beside the companion as `<companion>.lean-check.json`
 // (shape: shared/lean-check-record.mjs). `--lean` names the Lean 4 binary
@@ -175,7 +177,7 @@ export function axiomsFrom(name, message) {
  * endpoint; a probe that errors means the endpoint did not elaborate.
  */
 export function checkRecord({ content, file, endpoints, messages, toolchain, revision = null, checkedAt = new Date().toISOString() }) {
-  const lineCount = content.endsWith('\n') ? content.split('\n').length - 1 : content.split('\n').length
+  const lineCount = lineCountOf(content)
   const probe = probeLines(endpoints, lineCount)
   const errors = messages.filter(m => m.severity === 'error')
   const companionErrors = errors.filter(m => (m.pos?.line || 0) <= lineCount)
@@ -221,37 +223,85 @@ export function toolchainName(versionOutput) {
   return `leanprover/lean4:v${version}`
 }
 
+const lineCountOf = content => content.endsWith('\n') ? content.split('\n').length - 1 : content.split('\n').length
+
+/** The companion with its probe appended: what Lean is run on. */
+export function probedSource(content, endpoints) {
+  const probe = probeLines(endpoints, lineCountOf(content))
+  return (content.endsWith('\n') ? content : content + '\n') + probe.map(p => p.text).join('\n') + '\n' + (endpoints.length ? usesProbe(endpoints) + '\n' : '')
+}
+
+/** Lean's `--json` output as messages. */
+const messagesOf = stdout => stdout.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line))
+
+// A companion's probe file name in a probe directory: its path, flattened.
+const probeName = file => file.replace(/[\\/]/g, '__')
+
+function report(file, record, skipped) {
+  for (const endpoint of record.endpoints) {
+    console.log(`${endpoint.label}  ${endpoint.name}  ${endpoint.error ? 'error: ' + endpoint.error : `axioms: [${endpoint.axioms.join(', ')}]`}`)
+  }
+  for (const block of skipped) {
+    console.log(`${block.label}  skipped: line ${block.startLine} declares ${block.names.length} theorems (${block.names.join(', ')}); the record covers one theorem per header`)
+  }
+  console.log(`uses: ${record.uses ? `${Object.keys(record.uses.edges).length} declarations${record.uses.truncated ? ' (truncated)' : ''}` : 'not recorded (the companion does not import Lean, or the probe did not reply)'}`)
+  console.log(`wrote ${leanCheckRecordPath(file)} (${record.toolchain}, ok: ${record.ok})`)
+}
+
 async function main(argv) {
+  const valued = ['--lean', '--revision', '--emit-probe', '--from-probe', '--toolchain']
   const option = name => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null }
-  const file = argv.find((arg, i) => !arg.startsWith('--') && !['--lean', '--revision'].includes(argv[i - 1]))
-  if (!file) throw new Error('usage: lean-check.mjs <companion.lean> [--lean PATH] [--revision SHA]')
+  const files = argv.filter((arg, i) => !arg.startsWith('--') && !valued.includes(argv[i - 1]))
+  if (!files.length) throw new Error('usage: lean-check.mjs <companion.lean>... [--lean PATH] [--revision SHA] [--emit-probe DIR | --from-probe DIR --toolchain VERSION]')
+  // Split mode, for Lean that runs elsewhere (qtm-lean): --emit-probe writes
+  // each companion's probed source into DIR; Lean's --json output for it is
+  // then expected at DIR/<name>.messages, and --from-probe writes the records.
+  const emit = option('--emit-probe'), from = option('--from-probe')
+  if (emit) {
+    for (const file of files) {
+      const content = readFileSync(file, 'utf8')
+      writeFileSync(join(emit, `${probeName(file)}.lean`), probedSource(content, companionEndpoints(content)))
+    }
+    return
+  }
+  if (from) {
+    const toolchain = toolchainName(option('--toolchain') || '')
+    for (const file of files) {
+      const content = readFileSync(file, 'utf8')
+      const skipped = []
+      const endpoints = companionEndpoints(content, skipped)
+      const base = join(from, probeName(file))
+      const probed = readFileSync(`${base}.lean`, 'utf8')
+      if (probed !== probedSource(content, endpoints)) throw new Error(`${file} changed since its probe was emitted; emit and run it again`)
+      const messages = messagesOf(readFileSync(`${base}.messages`, 'utf8'))
+      if (!messages.length) throw new Error(`${file}: Lean printed no messages for its probe: ${firstLine(readFileSync(`${base}.stderr`, 'utf8'))}`)
+      const record = checkRecord({ content, file, endpoints, messages, toolchain, revision: option('--revision') })
+      writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
+      report(file, record, skipped)
+    }
+    return
+  }
   const lean = option('--lean') || 'lean'
-  const content = readFileSync(file, 'utf8')
-  const skipped = []
-  const endpoints = companionEndpoints(content, skipped)
   const toolchain = toolchainName((await run(lean, ['--version'])).stdout)
-  const dir = mkdtempSync(join(tmpdir(), 'lean-check-'))
-  try {
-    const probe = probeLines(endpoints, content.endsWith('\n') ? content.split('\n').length - 1 : content.split('\n').length)
-    const probed = join(dir, basename(file))
-    writeFileSync(probed, (content.endsWith('\n') ? content : content + '\n') + probe.map(p => p.text).join('\n') + '\n' + (endpoints.length ? usesProbe(endpoints) + '\n' : ''))
-    // Lean exits nonzero when the file has errors; its messages are the result.
-    const result = await run(lean, ['--json', probed], { maxBuffer: 64 * 1024 * 1024 }).catch(error => error)
-    if (typeof result.stdout !== 'string') throw result
-    const messages = result.stdout.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line))
-    if (!messages.length && result.code) throw new Error(`lean exited ${result.code} with no messages: ${firstLine(result.stderr)}`)
-    const record = checkRecord({ content, file, endpoints, messages, toolchain, revision: option('--revision') })
-    writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
-    for (const endpoint of record.endpoints) {
-      console.log(`${endpoint.label}  ${endpoint.name}  ${endpoint.error ? 'error: ' + endpoint.error : `axioms: [${endpoint.axioms.join(', ')}]`}`)
+  for (const file of files) {
+    const content = readFileSync(file, 'utf8')
+    const skipped = []
+    const endpoints = companionEndpoints(content, skipped)
+    const dir = mkdtempSync(join(tmpdir(), 'lean-check-'))
+    try {
+      const probed = join(dir, basename(file))
+      writeFileSync(probed, probedSource(content, endpoints))
+      // Lean exits nonzero when the file has errors; its messages are the result.
+      const result = await run(lean, ['--json', probed], { maxBuffer: 64 * 1024 * 1024 }).catch(error => error)
+      if (typeof result.stdout !== 'string') throw result
+      const messages = messagesOf(result.stdout)
+      if (!messages.length && result.code) throw new Error(`lean exited ${result.code} with no messages: ${firstLine(result.stderr)}`)
+      const record = checkRecord({ content, file, endpoints, messages, toolchain, revision: option('--revision') })
+      writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
+      report(file, record, skipped)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
-    for (const block of skipped) {
-      console.log(`${block.label}  skipped: line ${block.startLine} declares ${block.names.length} theorems (${block.names.join(', ')}); the record covers one theorem per header`)
-    }
-    console.log(`uses: ${record.uses ? `${Object.keys(record.uses.edges).length} declarations${record.uses.truncated ? ' (truncated)' : ''}` : 'not recorded (the companion does not import Lean, or the probe did not reply)'}`)
-    console.log(`wrote ${leanCheckRecordPath(file)} (${toolchain}, ok: ${record.ok})`)
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
   }
 }
 
