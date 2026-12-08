@@ -101,14 +101,37 @@ function putHtmlPageShape(editor: Editor, shape: HtmlPageShape) {
   editor.store.put([shape as unknown as Parameters<Editor['store']['put']>[0][number]])
 }
 
+function getAllPageShapesByType(editor: Editor, type: string): Array<{ id: TLShapeId; type: string; meta?: Record<string, unknown> }> {
+  if (typeof editor.store?.allRecords === 'function') {
+    return Object.values(editor.store.allRecords())
+      .filter(record =>
+        typeof record === 'object' &&
+        record !== null &&
+        (record as { typeName?: unknown }).typeName === 'shape' &&
+        (record as { type?: unknown }).type === type
+      ) as unknown as Array<{ id: TLShapeId; type: string; meta?: Record<string, unknown> }>
+  }
+  return editor.getCurrentPageShapes()
+    .filter(s => (s.type as string) === type) as unknown as Array<{ id: TLShapeId; type: string; meta?: Record<string, unknown> }>
+}
+
 function getAllHtmlPageShapes(editor: Editor): HtmlPageShape[] {
-  return Object.values(editor.store.allRecords())
-    .filter(record =>
-      typeof record === 'object' &&
-      record !== null &&
-      (record as { typeName?: unknown }).typeName === 'shape' &&
-      (record as { type?: unknown }).type === 'html-page'
-    ) as unknown as HtmlPageShape[]
+  return getAllPageShapesByType(editor, 'html-page') as unknown as HtmlPageShape[]
+}
+
+function removeDocumentPageShapes(editor: Editor, ids: TLShapeId[]) {
+  if (ids.length === 0) return
+  editor.run(() => editor.deleteShapes(ids), { ignoreShapeLock: true })
+  // In read-only mode `deleteShapes` is a silent no-op; mirror `createHtmlPageShape`'s
+  // local-only store fallback so a read-only viewer still clears colliding/stale shapes.
+  const remaining = ids.filter(id => editor.getShape(id))
+  if (remaining.length > 0 && typeof editor.store?.remove === 'function') {
+    if (typeof editor.store.mergeRemoteChanges === 'function') {
+      editor.store.mergeRemoteChanges(() => editor.store.remove(remaining))
+    } else {
+      editor.store.remove(remaining)
+    }
+  }
 }
 
 function sendDocumentPagesToBack(editor: Editor) {
@@ -131,19 +154,34 @@ function sendDocumentPagesToBack(editor: Editor) {
  * Also handles diff documents (SVG + old page overlay).
  */
 export function createSvgShapes(editor: Editor, document: SvgDocument): boolean {
-  // Remove stale svg-page shapes not in the current document layout
-  // (handles single-target → multi-target transitions where shape IDs change)
+  // Remove stale svg-page shapes not in the current document layout, plus any
+  // owned html-page shapes left behind if this project previously rendered as
+  // HTML/Markdown (excluding companion page columns and deck writing views).
   const expectedIds = new Set(document.pages.map(p => p.shapeId))
-  const stalePages = editor.getCurrentPageShapes()
+  const ownedPrefix = `shape:${document.name}-page-`
+  const staleSvgIds = editor.getCurrentPageShapes()
     .filter(s => (s.type as string) === 'svg-page' && !expectedIds.has(s.id))
-  if (stalePages.length > 0) {
+    .map(s => s.id)
+  const staleCrossTypeIds = getAllHtmlPageShapes(editor)
+    .filter(s =>
+      (String(s.id).startsWith(ownedPrefix) || expectedIds.has(s.id)) &&
+      s.meta?.managedKind !== 'page-column' &&
+      !isDeckWritingShape(s)
+    )
+    .map(s => s.id)
+  const collidingWrongTypeIds = document.pages
+    .map(p => editor.getShape(p.shapeId))
+    .filter((s): s is NonNullable<typeof s> => !!s && (s.type as string) !== 'svg-page')
+    .map(s => s.id)
+  const staleIds = [...new Set([...staleSvgIds, ...staleCrossTypeIds, ...collidingWrongTypeIds])]
+  if (staleIds.length > 0) {
     // Page shapes are created locked, and `deleteShapes` silently drops locked
     // ids (`Editor._getUnlockedShapeIds`), so this sweep removed nothing: a
     // document that lost pages kept every surplus frame forever, and they
     // render blank because their page assets 404. Same lock interaction as
     // `sendDocumentPagesToBack` above, and the same narrow bypass. Measured on
     // a 34-page document holding 88 page shapes, 54 of them past the end.
-    editor.run(() => editor.deleteShapes(stalePages.map(s => s.id)), { ignoreShapeLock: true })
+    removeDocumentPageShapes(editor, staleIds)
   }
 
   // Find which pages are missing (snapshot may have partial set)
@@ -318,21 +356,36 @@ export function createHtmlShapes(
   const ownedPrefix = `shape:${document.name}-page-`
   const staleHtmlShapes = getAllHtmlPageShapes(editor)
     .filter(shape => String(shape.id).startsWith(ownedPrefix) && !expectedIds.has(shape.id))
-  if (staleHtmlShapes.length > 0) {
+  // If this project previously rendered as LaTeX/PDF (`svg-page`), remove those
+  // owned `svg-page` shapes before reconciling `html-page` shapes — otherwise
+  // colliding IDs like `shape:<doc>-page-0` get updated with `props.url` on an
+  // `svg-page` record and crash tldraw's schema validator.
+  const staleSvgShapes = getAllPageShapesByType(editor, 'svg-page')
+    .filter(shape => String(shape.id).startsWith(ownedPrefix) || expectedIds.has(shape.id))
+  const stalePageShapeIds = [...new Set([
+    ...staleHtmlShapes.map(shape => shape.id),
+    ...staleSvgShapes.map(shape => shape.id),
+  ])]
+  if (stalePageShapeIds.length > 0) {
     // Page shapes are created locked, and `deleteShapes` silently drops locked
     // ids, so a page this document no longer has kept its frame -- an iframe
     // that never loads, "Loading..." -- and the sub-page holding it was never
     // empty enough for the orphan sweep below to remove. Same bypass as
     // `createSvgShapes`. Measured 2026-11-14 on homework-07: a tab restored
     // onto `Proposal: Homework 7 passages` showed only "Loading...".
-    editor.run(() => editor.deleteShapes(staleHtmlShapes.map(shape => shape.id)), { ignoreShapeLock: true })
+    removeDocumentPageShapes(editor, stalePageShapeIds)
     changed = true
   }
 
   // Create or update shapes on their respective pages.
   for (const page of document.pages) {
     const targetPageId = page.tldrawPageId ? pageIdMap.get(page.tldrawPageId) : defaultPageId
-    const existing = editor.getShape(page.shapeId) as HtmlPageShape | undefined
+    const rawExisting: unknown = editor.getShape(page.shapeId)
+    if (rawExisting && !isHtmlPageShape(rawExisting)) {
+      removeDocumentPageShapes(editor, [page.shapeId])
+      changed = true
+    }
+    const existing = isHtmlPageShape(rawExisting) ? rawExisting : undefined
     const source = htmlPageSourceProp(page.source)
     if (!existing) {
       createHtmlPageShape(editor, {
@@ -435,23 +488,35 @@ export function createHtmlShapes(
 export function createSlidesShapes(editor: Editor, document: SvgDocument): boolean {
   const existingShapes: unknown[] = editor.getCurrentPageShapes()
   const expectedIds = new Set(document.pages.map(p => p.shapeId))
+  const ownedPrefix = `shape:${document.name}-page-`
   const staleSlidePages: HtmlPageShape[] = []
   for (const shape of existingShapes) {
     if (!isHtmlPageShape(shape) || expectedIds.has(shape.id)) continue
     if (isDeckWritingShape(shape)) continue
     if (shape.meta?.managedKind === 'page-column') continue
     const url = shape.props.url || ''
-    if (url.includes('_tldaH=') || url.includes('_tldaDeck=1') || String(shape.id).startsWith(`shape:${document.name}-page-`)) {
+    if (url.includes('_tldaH=') || url.includes('_tldaDeck=1') || String(shape.id).startsWith(ownedPrefix)) {
       staleSlidePages.push(shape)
     }
   }
+  const staleSvgIds = getAllPageShapesByType(editor, 'svg-page')
+    .filter(shape => String(shape.id).startsWith(ownedPrefix) || expectedIds.has(shape.id))
+    .map(shape => shape.id)
   if (staleSlidePages.length > 0) {
     editor.store.remove(staleSlidePages.map(s => s.id))
   }
+  if (staleSvgIds.length > 0) {
+    removeDocumentPageShapes(editor, staleSvgIds)
+  }
 
-  let changed = staleSlidePages.length > 0
+  let changed = staleSlidePages.length > 0 || staleSvgIds.length > 0
   for (const page of document.pages) {
-    const shape: unknown = editor.getShape(page.shapeId)
+    const rawShape: unknown = editor.getShape(page.shapeId)
+    if (rawShape && !isHtmlPageShape(rawShape)) {
+      removeDocumentPageShapes(editor, [page.shapeId])
+      changed = true
+    }
+    const shape = isHtmlPageShape(rawShape) ? rawShape : undefined
     if (!shape) {
       const deckShape = {
         id: page.shapeId,
