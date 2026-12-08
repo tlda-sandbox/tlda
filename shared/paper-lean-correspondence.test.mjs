@@ -368,6 +368,15 @@ test('edges: what Lean says a statement uses is compared with what the paper cit
   }).rows
   assert.deepEqual(at(whyRows, 'thm:main').lean.edges.paperOnly, [])
   assert.deepEqual(at(whyRows, 'thm:main').lean.edges.explained, { 'main\u0000as:b': 'Lean is more general and does not need it' })
+  // A cited item nothing in Lean maps can be explained too.
+  const unmappedWhy = why.replace('theorem main', '-- differs: as:a — follows from what the statement takes\ntheorem main')
+  const unmappedEdges = at(paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }, { target: 'supplement', root: 'paper/supplement.tex', read, theoremMap: {} }],
+    companions: [{ ...companion, content: unmappedWhy }],
+    records: new Map([[companion.file, JSON.stringify({ ...JSON.parse(record), sha256: createHash('sha256').update(unmappedWhy).digest('hex'), uses: { assumed: true, edges: { main: ['Conditions'], Conditions: [] } } })]]),
+  }).rows, 'thm:main').lean.edges
+  assert.equal(unmappedEdges.explained['main\u0000as:a'], 'follows from what the statement takes')
+  assert.ok(!unmappedEdges.unmapped.includes('main\u0000as:a'))
   // A record that does not split what a statement assumes from what it
   // concludes measures nothing.
   assert.deepEqual(at(withUses({ assumed: undefined, edges: { main: ['Conditions', 'Second'], Conditions: [], Second: [] } }), 'thm:main').lean.edges, { measured: false })

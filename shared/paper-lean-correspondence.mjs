@@ -601,8 +601,8 @@ export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, ta
     viaUnused,
     leanOnly: [...reached].filter(k => !both.includes(k) && !(k in reasons)),
     explained: Object.fromEntries(Object.entries(reasons).filter(([k]) =>
-      (cited.includes(k) && mappedKeys.has(k) && !reached.has(k) && !concluded.has(k) && !(k in via)) || (reached.has(k) && !both.includes(k)))),
-    unmapped: cited.filter(k => !mappedKeys.has(k)),
+      (cited.includes(k) && !reached.has(k) && !concluded.has(k) && !(k in via)) || (reached.has(k) && !both.includes(k)))),
+    unmapped: cited.filter(k => !mappedKeys.has(k) && !(k in reasons)),
     via: pick(both, [...agree, ...concludedCited, ...viaUnused, ...cited]),
     truncated: graphs.some(g => g.truncated),
   }
