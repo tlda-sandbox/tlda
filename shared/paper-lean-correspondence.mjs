@@ -249,8 +249,11 @@ export function structureFields(content, decl) {
   for (let i = 0; i < lines.length; i++) {
     if (!started) { if (/\bwhere\b/.test(code[i])) started = true; continue }
     const field = /^\s+([^\s:(]+)\s*:/.exec(code[i])
-    if (field && !/^\s*\|/.test(code[i])) fields.push({ name: field[1], line: decl.line + i, lines: [lines[i]] })
-    else if (fields.length && /^\s/.test(code[i])) fields.at(-1).lines.push(lines[i])
+    if (field && !/^\s*\|/.test(code[i])) fields.push({ name: field[1], line: decl.line + i, lines: [lines[i]], closed: false })
+    // A `-- >` line quotes the paper for the field that follows it: it ends
+    // the field before it rather than continuing that field's comment.
+    else if (/^\s*--\s*>/.test(lines[i])) { if (fields.length) fields.at(-1).closed = true }
+    else if (fields.length && !fields.at(-1).closed && /^\s/.test(code[i])) fields.at(-1).lines.push(lines[i])
   }
   return fields.map(field => {
     const comment = field.lines.map(line => /--(.*)$/.exec(line)?.[1] || '').join(' ')

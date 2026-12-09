@@ -490,3 +490,22 @@ def Main : Prop := Conditions → Second → Selection → True`)
   assert.equal(block.check.status, 'checked')
   assert.equal(block.check.provedBy, 'mainProof')
 })
+
+// A `-- >` quote introduces the field after it. Read as the previous field's
+// comment continuing, it put Assumption 2.2(b)'s quote under the convention
+// `measurableη` in "Lean conventions not printed in paper" (2026-12-09).
+test("a paper quote between fields belongs to the next field, not the previous field's comment", async () => {
+  const { structureFields } = await import('./paper-lean-correspondence.mjs')
+  const content = [
+    'structure DGP where',
+    '  measurableη : Measurable η  -- Lean convention (not printed)',
+    '  -- > (b) $D_i \\independent Y_i(0) \\mid \\G_i$; and',
+    '  ind : True',
+    '    -- continued explanation of ind',
+  ].join('\n')
+  const [conv, ind] = structureFields(content, { line: 1, endLine: 5 })
+  assert.equal(conv.comment, 'Lean convention (not printed)')
+  assert.equal(conv.leanOnly, true)
+  assert.equal(ind.name, 'ind')
+  assert.match(ind.comment, /continued explanation/)
+})
