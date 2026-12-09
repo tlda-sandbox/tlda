@@ -487,10 +487,13 @@ function excerptIdentifiers(defs, block, from) {
     const decl = defs.index.declarations.get(primary)
     if (own(decl) || own(defs.index.declarations.get(resolved))) return null
     if (!defs.used.has(primary)) defs.used.set(primary, { primary, original: restatement ? resolved : null, checkedAt: restatement?.checkedAt || null })
-    const row = defs.rowByDeclaration.get(primary) || defs.rowByDeclaration.get(resolved)
+    // A field is read in its structure, which shows every field: the link
+    // goes there, and a field has no entry of its own.
+    const target = decl?.kind === 'field' && defs.index.declarations.has(decl.structure) ? decl.structure : primary
+    const row = defs.rowByDeclaration.get(target) || defs.rowByDeclaration.get(primary) || defs.rowByDeclaration.get(resolved)
     const go = row
       ? ` data-lean-jump-label="${escapeHtml(row.label)}" data-lean-jump-target="${escapeHtml(row.target)}" data-lean-jump-page="${row.clip?.page ?? row.page ?? ''}" data-lean-from="${escapeHtml(from)}"`
-      : defs.canvas.jump(primary, from)
+      : defs.canvas.jump(target, from)
     return ` data-lean-def="${escapeHtml(primary)}"${go}`
   }
 }

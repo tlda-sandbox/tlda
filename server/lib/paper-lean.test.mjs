@@ -489,6 +489,14 @@ test("with Lean's references, a field reached through a dot links to the declara
   const line = sections => sections.map(s => s.markdown).join('\n').split('\n').find(l => l.includes('≤') && l.includes('row'))
   const lean = line(paperLeanSections(record, { leanIndex, leanRefs }))
   assert.match(lean, /<span class="lean-def" data-lean-def="P\.Row\.μ"[^>]*>μ<\/span>\.<span class="lean-def" data-lean-def="P\.ControlMean\.ε"[^>]*>ε<\/span>/)
+  // A field is read in its structure: its link goes to the structure's entry,
+  // and the field has no preamble entry of its own (Skip: "redundant
+  // definitions of every one of its fucking fields").
+  assert.match(lean, /data-lean-def="P\.ControlMean\.ε" data-lean-jump-label="lean:P\.ControlMean"/)
+  const all = paperLeanSections(record, { leanIndex, leanRefs }).map(s => s.markdown).join('\n')
+  assert.ok(all.includes('data-lean-label="lean:P.ControlMean"'))
+  assert.ok(!all.includes('data-lean-label="lean:P.ControlMean.ε"'))
+  assert.ok(!all.includes('data-lean-label="lean:P.Row.μ"'))
   // Reading the text alone, the same line links nothing: the counterfactual.
   assert.doesNotMatch(line(paperLeanSections(record, { leanIndex })), /data-lean-def="P\.ControlMean\.ε"/)
 })
