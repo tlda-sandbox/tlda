@@ -438,7 +438,7 @@ test('a supplement result has a local preamble of what only it names; main and s
 test('a proved-by claim shows its whole def and its proof; a block of several declarations shows every one', () => {
   const claim = row('C', { via: 'body', depth: 0, parent: null, lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [{
     kind: 'theorem', provedBy: true, name: 'Corollary33', path: 'checks/C.lean', startLine: 1, part: null, source: '', declarations: ['Corollary33'],
-    declaration: { line: 3, text: 'def Corollary33 (K : ℕ) : Prop :=\n  TwoWayStatement K' },
+    declaration: { line: 3, text: '/-- **Corollary 3.3**, as one statement. -/\ndef Corollary33 (K : ℕ) : Prop :=\n  TwoWayStatement K\n\n/-! ## Corollary 3.4 -/\n-- printed: Suppose' },
     check: { status: 'checked', statement: '∀ (K : ℕ), TwoWayStatement K', provedBy: 'P.Bridge.twoWay', assumes: [] } }] } })
   const assumption = row('as:dgp', { kind: 'assumption', envName: 'Assumption', number: '2.2', via: 'statement', depth: 1, parent: 'C', lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [{
     kind: 'def', name: 'sampleLaw', path: 'checks/M.lean', startLine: 1, part: null, declarations: ['sampleLaw', 'DGP'],
@@ -448,6 +448,8 @@ test('a proved-by claim shows its whole def and its proof; a block of several de
   assert.match(md, /proved by Bridge\.twoWay/)
   const c = md.slice(md.indexOf('data-lean-label="C"'), md.indexOf('data-lean-label="as:dgp"'))
   assert.match(c, />  TwoWayStatement K</, 'the def body, not just its signature')
+  const code = c.slice(c.indexOf('<pre'), c.indexOf('<details>'))
+  assert.ok(!/Corollary 3\.3\*\*|Corollary 3\.4|printed:/.test(code), 'neither its docstring nor the comments after it')
   const a = md.slice(md.indexOf('data-lean-label="as:dgp"'))
   assert.match(a, />sampleLaw</)
   assert.match(a, />DGP</)

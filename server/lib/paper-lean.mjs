@@ -303,6 +303,15 @@ export function authoredTheoremSignature(declarationText) {
   return cleaned || null
 }
 
+/** A definition's own lines: without its docstring (shown as prose) and
+ *  without the comments that follow it up to the next declaration. */
+export function definitionText(declarationText) {
+  if (!declarationText) return null
+  const lines = String(declarationText).replace(/^\s*\/--[\s\S]*?-\/\s*/, '').split('\n')
+  const end = lines.findIndex((line, i) => i > 0 && /^(?:--|\/-)/.test(line))
+  return (end < 0 ? lines : lines.slice(0, end)).join('\n').trimEnd() || null
+}
+
 /** Extract leading `/-- ... -/` Lean docstring from a declaration's text. */
 function extractDocstring(declarationText) {
   const match = /^\s*\/--([\s\S]*?)-\//.exec(String(declarationText || ''))
@@ -687,7 +696,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     const verifiedStatus = block.check?.status === 'checked' || block.check?.status === 'partial'
     // A proved-by definition states the claim in its body: shown whole.
     const authored = block.kind === 'theorem' && verifiedStatus && block.check?.statement
-      ? (block.provedBy ? block.declaration?.text : authoredTheoremSignature(block.declaration?.text))
+      ? (block.provedBy ? definitionText(block.declaration?.text) : authoredTheoremSignature(block.declaration?.text))
       : null
     const identify = excerptIdentifiers(defs, block, itemName(row))
     // The elaborated statement already carries the section's variables.
