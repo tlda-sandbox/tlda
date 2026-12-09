@@ -472,7 +472,8 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     const labelled = name => (declarationByShort.get(name.split('.').at(-1)) || []).some(d => d.block || docResolvesLabel(d))
     const leanOnly = [...hypotheses.values()].filter(d => !d.block && !labelled(d.name) && (d.prop || d.kind === 'structure'))
       .map(d => ({ name: d.name, role: d.prop ? 'hypothesis' : 'setting', path: d.path, line: d.line, doc: leanDoc(d.content, d.line) }))
-    const hiddenFields = lean.flatMap(b => b.fields.filter(f => f.leanOnly).map(f => ({ structure: b.name, field: f.name, path: b.path, line: f.line, comment: f.comment })))
+    // Each under the structure that declares it, not the block's first declaration.
+    const hiddenFields = lean.flatMap(b => b.fields.filter(f => f.leanOnly).map(f => ({ structure: f.structure || b.name, field: f.name, path: b.path, line: f.line, comment: f.comment })))
     rows.push({ key: k, target: item.target, label: item.label, kind: item.kind, envName: item.envName, number: item.number, title: item.title,
       page: item.page, body: item.body, file: item.file, line: item.line, endLine: item.endLine, via, depth, parent,
       ...citesOf(item, k),

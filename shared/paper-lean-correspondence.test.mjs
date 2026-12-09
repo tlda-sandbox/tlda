@@ -509,3 +509,15 @@ test("a paper quote between fields belongs to the next field, not the previous f
   assert.equal(ind.name, 'ind')
   assert.match(ind.comment, /continued explanation/)
 })
+
+// Assumption 2.2's block states part (a) as a def before the structure for
+// (b) and (c); its conventions were listed under the def (`sampleLaw.
+// measurableD`) rather than the structure that declares them.
+test('a Lean convention is listed under the structure that declares it, not the block\'s first declaration', () => {
+  const content = lean.replace('-- ---- \\ref{as:b} ----\n-- > Second.\nstructure Second', '-- ---- \\ref{as:b} ----\n-- > Second.\ndef partA : Prop := True\n\nstructure Second')
+  const { rows } = paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }],
+    companions: [{ file: 'checks/Main.lean', content }], records: new Map(),
+  })
+  assert.deepEqual(at(rows, 'as:b').lean.hiddenFields.map(f => `${f.structure}.${f.field}`), ['Second.wiring'])
+})
