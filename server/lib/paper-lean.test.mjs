@@ -238,3 +238,78 @@ test('a result Lean states that no body result reaches is shown beside its page 
   // Without a theorem block it stays out, as before.
   assert.doesNotMatch(paperLeanMarkdown(record), /Lemma U|not used by a body result/)
 })
+
+test("a project identifier in a block's Lean opens its declaration's card and goes to its definition", async () => {
+  const { paperLeanSections, estimateSectionHeight } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const MarkdownIt = (await import('markdown-it')).default
+  const proofs = 'namespace P.S64\n\nstructure Population (n : ℕ) where\n  law : Fin n → ℝ\n\nend P.S64\n'
+  const objects = 'namespace P.S64\nstructure Restated.Population (n : ℕ) where\n  law : Fin n → ℝ\nend P.S64\n'
+  const body = [
+    'open P.S64',
+    'namespace P.Body',
+    '/-- The potential outcomes. -/',
+    'structure PotentialOutcomes where',
+    '  y : ℝ',
+    '/-- 𝒢 := σ(X). -/',
+    'abbrev sigmaG (X : ℕ → ℝ) : ℕ := 0',
+    '-- ---- \\ref{as:dgp} ----',
+    '/-- Assumption 2.2: one row `s` of unit laws. -/',
+    'structure DGP (s : Population n) (po : PotentialOutcomes) where',
+    '  g : ℕ := sigmaG (fun k => s.law k)  -- uses Population, sigmaG',
+    'end P.Body',
+    '',
+  ].join('\n')
+  const leanIndex = leanDeclarationIndex([
+    { file: 'checks/Proofs/S64.lean', content: proofs },
+    { file: 'checks/Objects.lean', content: objects },
+    { file: 'checks/Body.lean', content: body },
+  ])
+  const lines = body.split('\n')
+  const at = text => lines.findIndex(line => line.includes(text)) + 1
+  const block = (name, from, to, kind = 'structure') => ({ kind, name, qualified: `P.Body.${name}`, path: 'checks/Body.lean', startLine: from, endLine: to, part: null,
+    source: lines.slice(from - 1, to).join('\n'), declaration: { line: from, text: lines.slice(from - 1, to).join('\n') }, check: null, fields: [] })
+  const dgpRecord = {
+    revision: 'b'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 3,
+    rows: [
+      row('T', { via: 'body', depth: 0, parent: null, line: 1 }),
+      row('as:dgp', { via: 'statement', depth: 1, parent: 'T', kind: 'assumption', envName: 'Assumption', number: '2.2', line: 5,
+        lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [block('DGP', at('-- ---- '), at('end P.Body') - 1)] } }),
+      row('as:po', { via: 'statement', depth: 1, parent: 'T', kind: 'assumption', envName: 'Assumption', number: '2.1', line: 3,
+        lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [block('PotentialOutcomes', at('/-- The potential'), at('  y : ℝ'))] } }),
+    ],
+  }
+  const plain = paperLeanSections(dgpRecord)
+  const [section] = paperLeanSections(dgpRecord, { leanIndex })
+  const md = section.markdown
+  const dgp = md.slice(md.indexOf('data-lean-label="as:dgp"'), md.indexOf('<template'))
+  // The proofs' Population, read through the reader's restatement: its file and line.
+  assert.match(dgp, /<span class="lean-def" data-lean-def="P\.S64\.Restated\.Population" data-lean-file="checks\/Objects\.lean" data-lean-line="2">Population<\/span>/)
+  // A declaration the column states goes to its item there.
+  assert.match(dgp, /<span class="lean-def" data-lean-def="P\.Body\.PotentialOutcomes" data-lean-jump-label="as:po" data-lean-jump-target="main" data-lean-jump-page="1" data-lean-from="Assumption 2\.2">PotentialOutcomes<\/span>/)
+  assert.match(dgp, /data-lean-def="P\.Body\.sigmaG" data-lean-file="checks\/Body\.lean" data-lean-line="7">sigmaG</)
+  // Not its own name, a bound variable, a field accessed through one, or a comment's words.
+  assert.ok(!/data-lean-def="P\.Body\.DGP"/.test(dgp))
+  assert.ok(!/data-lean-def="[^"]*">(s|s\.law|k)</.test(dgp))
+  assert.equal([...dgp.matchAll(/data-lean-def="P\.Body\.sigmaG"/g)].length, 1)
+  // One card per declaration, at the end of the section, with where the
+  // proofs' original is and how the two are paired.
+  assert.equal([...md.matchAll(/<template data-lean-def-card="P\.S64\.Restated\.Population">/g)].length, 1)
+  const card = md.slice(md.indexOf('<template data-lean-def-card="P.S64.Restated.Population">'), md.indexOf('</template>', md.indexOf('<template data-lean-def-card="P.S64.Restated.Population">')))
+  assert.match(card, /structure<\/span> <strong title="P\.S64\.Restated\.Population">Restated\.Population<\/strong> · <span role="button" tabindex="0" data-lean-file="checks\/Objects\.lean" data-lean-line="2"/)
+  assert.match(card, /restatement of <span title="P\.S64\.Population">S64\.Population<\/span> · <span[^>]*data-lean-file="checks\/Proofs\/S64\.lean" data-lean-line="3"[^>]*>[^<]*<\/span> · matched by its <code>Restated\.<\/code> name/)
+  assert.ok(!/\n\n/.test(card), 'a card is one HTML block')
+  const poCard = md.slice(md.indexOf('<template data-lean-def-card="P.Body.PotentialOutcomes">'))
+  assert.match(poCard, /In Paper ⇄ Lean as <span role="button" tabindex="0" data-lean-jump-label="as:po"[^>]*>Assumption 2\.1<\/span>/)
+  assert.match(poCard, /The potential outcomes\./)
+  // A card's Lean is not a line of the section, and the cards take no height.
+  assert.ok(!/data-source-line/.test(md.slice(md.indexOf('<template'))))
+  assert.equal(estimateSectionHeight(md), estimateSectionHeight(plain[0].markdown))
+  // Without the project's declarations, the column is as it was.
+  assert.ok(!plain[0].markdown.includes('data-lean-def'))
+  // The section's Markdown renderer passes the marks and cards through.
+  const html = new MarkdownIt({ html: true }).render(md)
+  assert.match(html, /<template data-lean-def-card="P\.S64\.Restated\.Population">\n<div/)
+  assert.match(html, /<span class="lean-def" data-lean-def="P\.Body\.sigmaG"/)
+  assert.ok(!html.includes('&lt;template'))
+})

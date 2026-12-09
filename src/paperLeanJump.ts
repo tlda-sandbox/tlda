@@ -358,9 +358,10 @@ export async function jumpToPaperLeanEntry(
  *   real Lean source file at that exact line on demand;
  * - "Uses" chips (`[data-lean-jump-label]`) jump smoothly within the Paper ⇄ Lean
  *   column to the referenced assumption/definition.
+ * Identifiers naming a project declaration carry one of the two.
  */
 export function attachPaperLeanSourceClick(
-  doc: Document,
+  root: Document | HTMLElement,
   projectName: string,
   openFile: (project: string, file: string, line: number, column?: number, alternate?: boolean) => unknown,
   onJumpLabel?: (target: string, page: number, label: string, fromLabel: string) => void,
@@ -411,6 +412,8 @@ export function attachPaperLeanSourceClick(
   }
   const onHintIn = (event: Event) => setHint(event.target)
   const onHintOut = (event: MouseEvent | FocusEvent) => setHint(event.relatedTarget)
+  // A section's document, or the definition card drawn over the canvas for it.
+  const doc = root as Document
   doc.addEventListener('click', onClick, true)
   doc.addEventListener('keydown', onKeyDown, true)
   doc.addEventListener('pointerover', onHintIn)

@@ -1,6 +1,7 @@
 import { attachBrowsePencilGestures } from '../tools/browsePencilGestures'
 import { attachHtmlSourceClick } from '../htmlSourceClick'
 import { attachPaperLeanSourceClick, hintPaperLeanEntry, jumpToPaperLeanEntry, PAPER_LEAN_URL_RE, showPaperLeanDependency } from '../paperLeanJump'
+import { attachLeanDefinitionHover } from '../leanDefinitionHover'
 import { isLeanVerificationDocView } from './docViewTarget'
 import { setPaperLeanReturn } from '../paperLeanVisibility'
 import { isFleetHudHidden } from '../wm/fleet-hud-state'
@@ -2334,8 +2335,8 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         const source = project?.projectName
           ? attachHtmlSourceClick(doc, project.projectName, pageSource, window.document)
           : () => {}
-        const leanSource = project?.projectName && PAPER_LEAN_URL_RE.test(shape.props.url || '')
-          ? attachPaperLeanSourceClick(doc, project.projectName, openSource, async (target, _page, label, fromLabel) => {
+        const paperLean = project?.projectName && PAPER_LEAN_URL_RE.test(shape.props.url || '')
+          ? (root: Document | HTMLElement) => attachPaperLeanSourceClick(root, project.projectName, openSource, async (target, _page, label, fromLabel) => {
               const onError = (message: string) => showNavigateToast(editor, shape.id, message)
               const panel = !isFleetHudHidden() && editor.getCurrentPageShapes().find(s => isLeanVerificationDocView(s) && isMyFleetShape(s))
               if (panel) {
@@ -2355,8 +2356,11 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                 })
               }
             }, (target, label) => hintPaperLeanEntry(editor, target, label))
-          : () => {}
-        detach = () => { pencil(); source(); leanSource() }
+          : null
+        const leanSource = paperLean ? paperLean(doc) : () => {}
+        // A project identifier's definition card: its links work as the section's do.
+        const leanDefinitions = paperLean ? attachLeanDefinitionHover(doc, iframe, paperLean) : () => {}
+        detach = () => { pencil(); source(); leanSource(); leanDefinitions() }
       }
     }
     iframe.addEventListener('load', attach)

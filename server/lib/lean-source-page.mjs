@@ -56,16 +56,21 @@ export const LEAN_CODE_STYLE = "margin: 0; font: 0.8rem/1.55 'SF Mono', 'Fira Mo
 
 // `links` maps an identifier's last component to a link id: the identifier
 // is marked `data-lk` so the mapping table beside it can light it on hover.
-function renderTokenContent(text, tooltips, links) {
-  if (!tooltips?.size && !links?.size || !text) return escapeText(text)
+// `identify(shown, full)` returns the attributes that mark an identifier as
+// naming a project declaration (`full` is the name before namespace
+// shortening), or null; a comment's words are never identifiers.
+function renderTokenContent(text, tooltips, links, identify) {
+  if (!tooltips?.size && !links?.size && !identify || !text) return escapeText(text)
   const parts = text.split(/([A-Za-z_][A-Za-z0-9_'.]*)/)
   return parts.map((part, idx) => {
     if (idx % 2 === 0) return escapeText(part)
     const link = links?.get(part.split('.').at(-1))
     const tip = tooltips?.get(part)
-    if (!link && !tip) return escapeText(part)
-    const cls = [tip ? 'lean-ns' : null, link ? 'lean-link' : null].filter(Boolean).join(' ')
-    return `<span class="${cls}"${link ? ` data-lk="${escapeAttribute(link)}"` : ''}${tip ? ` title="${escapeAttribute(tip)}"` : ''}>${escapeText(part)}</span>`
+    const def = identify?.(part, tip || part) || null
+    if (!link && !tip && !def) return escapeText(part)
+    // A declaration's card names it in full, so its token needs no title.
+    const cls = [tip && !def ? 'lean-ns' : null, link ? 'lean-link' : null, def ? 'lean-def' : null].filter(Boolean).join(' ')
+    return `<span class="${cls}"${link ? ` data-lk="${escapeAttribute(link)}"` : ''}${def || ''}${tip && !def ? ` title="${escapeAttribute(tip)}"` : ''}>${escapeText(part)}</span>`
   }).join('')
 }
 
@@ -74,7 +79,7 @@ function renderTokenContent(text, tooltips, links) {
  *  `dimLines` optionally marks boilerplate line indices (0-based) with class
  *  `lean-bp` and an optional hover tooltip (when a Map of index → title).
  *  `tooltips` optionally annotates shortened identifiers with full names on hover. */
-export function leanLinesHtml(source, { anchors = true, dimLines = null, tooltips = null, links = null } = {}) {
+export function leanLinesHtml(source, { anchors = true, dimLines = null, tooltips = null, links = null, identify = null } = {}) {
   const lines = leanTokens(source)
   if (source.endsWith('\n') || !source) lines.pop()
   return lines.map((tokens, index) => {
@@ -84,7 +89,7 @@ export function leanLinesHtml(source, { anchors = true, dimLines = null, tooltip
     const titleAttr = tip ? ` title="${escapeAttribute(tip)}"` : ''
     return `<span class="${cls}"${anchors ? ` id="L${index + 1}" data-source-line="${index + 1}"` : ''}${titleAttr}>${tokens.map(token => {
       const italic = token.fontStyle & 1 ? ';font-style:italic' : ''
-      return `<span style="color:${escapeAttribute(String(token.color || ''))}${italic}">${renderTokenContent(token.content, tooltips, links)}</span>`
+      return `<span style="color:${escapeAttribute(String(token.color || ''))}${italic}">${renderTokenContent(token.content, tooltips, links, token.fontStyle & 1 ? null : identify)}</span>`
     }).join('')}</span>`
   }).join('\n')
 }
@@ -93,11 +98,11 @@ export function leanLinesHtml(source, { anchors = true, dimLines = null, tooltip
  *  with no box behind it whatever that page's own code style is. Pass
  *  `wrap: true` for narrow side-by-side columns so long lines wrap instead of
  *  clipping. */
-export function leanCodeBlockHtml(source, { wrap = false, dimLines = null, tooltips = null, links = null } = {}) {
+export function leanCodeBlockHtml(source, { wrap = false, dimLines = null, tooltips = null, links = null, identify = null } = {}) {
   const style = wrap
     ? LEAN_CODE_STYLE.replace('white-space: pre; overflow-x: auto;', 'white-space: pre-wrap; overflow-wrap: anywhere;')
     : LEAN_CODE_STYLE
-  return `<pre style="${style} background: transparent; padding: 0;"><code class="language-lean">${leanLinesHtml(source, { anchors: false, dimLines, tooltips, links })}</code></pre>`
+  return `<pre style="${style} background: transparent; padding: 0;"><code class="language-lean">${leanLinesHtml(source, { anchors: false, dimLines, tooltips, links, identify })}</code></pre>`
 }
 
 export function renderLeanDocumentHtml({ source, title }) {

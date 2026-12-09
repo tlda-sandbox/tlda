@@ -10,6 +10,7 @@ import { paperLeanAnchor } from '../../shared/paper-lean-anchor.mjs'
 import { maskLeanNonCode } from '../../shared/symbolic-reading.mjs'
 import { isCompanionPath } from '../../shared/tex-deps.mjs'
 import { leanCheckRecordPath } from '../../shared/lean-check-record.mjs'
+import { leanBoundNames, leanDeclarationCard, leanDeclarationIndex, leanRestatement, leanScopeAt, resolveLeanIdentifier } from '../../shared/lean-identifiers.mjs'
 import { leanCodeBlockHtml } from './lean-source-page.mjs'
 
 export const paperLeanFile = primary => `${basename(primary, '.tex')}-paper-lean.json`
@@ -71,7 +72,7 @@ export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRe
   renameSync(tmp, file)
   // The same record as the document read beside the paper: one section per
   // paper page that has items, each to sit level with its page.
-  writePaperLeanSections(outDir, mainFiles[0], paperLeanSections(record))
+  writePaperLeanSections(outDir, mainFiles[0], paperLeanSections(record, { leanIndex: leanDeclarationIndex(companions) }))
   log(`Paper ⇄ Lean: ${reached} rows from the body results, ${rows.length - reached} not reached${skipped.length ? `; ${skipped.length} labelled item${skipped.length === 1 ? '' : 's'} with no environment or heading left out: ${skipped.join(', ')}` : ''}`)
   return record
 }
@@ -88,8 +89,8 @@ export const paperLeanIndexFile = primary => `${basename(primary, '.tex')}-paper
 export function estimateSectionHeight(markdown) {
   let height = 60, code = false, folded = false, inStyle = false
   for (const line of String(markdown).split('\n')) {
-    if (/^<style\b/.test(line)) { inStyle = true; continue }
-    if (/^<\/style>/.test(line)) { inStyle = false; continue }
+    if (/^<(style|template)\b/.test(line)) { inStyle = true; continue }
+    if (/^<\/(style|template)>/.test(line)) { inStyle = false; continue }
     if (inStyle) continue
     if (/^<details>/.test(line)) { folded = true; height += 30; continue }
     if (/^<\/details>/.test(line)) { folded = false; continue }
@@ -320,11 +321,87 @@ function isRedundantDocstring(doc, row) {
 // Lean is drawn as the app draws a Lean document (lean-source-page.mjs), as
 // one HTML block: markdown-it ends an HTML block at a blank line, and an
 // empty Lean line is a span, never a blank line. Wrapped for the 800 px column.
-function renderLeanExcerpt(raw, { rootNamespace = null, isStructure = false, links = null } = {}) {
+function renderLeanExcerpt(raw, { rootNamespace = null, isStructure = false, links = null, identify = null } = {}) {
   const cleaned = isStructure ? leanCode(raw) : String(raw).replace(/\s+$/, '')
   const { text: shortened, tooltips } = shortenLeanNamespacesWithMap(cleaned, rootNamespace)
   const dimLines = boilerplateLines(shortened, { isStructure })
-  return leanCodeBlockHtml(shortened, { wrap: true, dimLines, tooltips, links })
+  return leanCodeBlockHtml(shortened, { wrap: true, dimLines, tooltips, links, identify: identify?.(cleaned) })
+}
+
+// ------------------------------------------------- identifiers in an excerpt
+
+/**
+ * What a section needs to mark the project's own declarations in its Lean:
+ * the project's declaration index, the column's item for each declaration a
+ * block of it states, and the cards the section's identifiers have used.
+ */
+function sectionDefinitions(index, rowByDeclaration, rootNamespace) {
+  return index ? { index, rowByDeclaration, rootNamespace, used: new Map() } : null
+}
+
+/**
+ * For one block's excerpt: a function from the excerpt's text to the marker
+ * of each identifier in it. An identifier is marked when, at the block's
+ * place in its file, it names exactly one project declaration and the
+ * excerpt does not bind that name itself. It names the reader's restatement
+ * where the project has one. Clicking it goes where existing column links
+ * go: to the column's item for the declaration, else to its file and line.
+ */
+function excerptIdentifiers(defs, block, from) {
+  if (!defs || !block?.path) return null
+  const declarationLine = block.declaration?.line || block.startLine
+  const scope = leanScopeAt(defs.index, block.path, declarationLine)
+  const own = (decl) => decl.path === block.path && decl.line >= block.startLine && decl.line <= (block.endLine || block.startLine)
+  return text => {
+    const bound = leanBoundNames(text)
+    return (_shown, full) => {
+      if (bound.has(full.split('.')[0])) return null
+      const resolved = resolveLeanIdentifier(defs.index, full, scope)
+      if (!resolved) return null
+      const restatement = leanRestatement(defs.index, resolved)
+      const primary = restatement?.qualified || resolved
+      const decl = defs.index.declarations.get(primary)
+      if (own(decl) || own(defs.index.declarations.get(resolved))) return null
+      if (!defs.used.has(primary)) defs.used.set(primary, { primary, original: restatement ? resolved : null, checkedAt: restatement?.checkedAt || null })
+      const row = defs.rowByDeclaration.get(primary) || defs.rowByDeclaration.get(resolved)
+      const go = row
+        ? ` data-lean-jump-label="${escapeHtml(row.label)}" data-lean-jump-target="${escapeHtml(row.target)}" data-lean-jump-page="${row.clip?.page ?? row.page ?? ''}" data-lean-from="${escapeHtml(from)}"`
+        : ` data-lean-file="${escapeHtml(decl.path)}" data-lean-line="${decl.line}"`
+      return ` data-lean-def="${escapeHtml(primary)}"${go}`
+    }
+  }
+}
+
+const KEYWORD = { theorem: 'theorem', lemma: 'lemma', structure: 'structure', class: 'class', inductive: 'inductive', def: 'def', abbrev: 'abbrev', opaque: 'opaque', axiom: 'axiom', field: 'field' }
+
+/** One `<template>` per declaration a section's identifiers name: the card a
+ * hover shows. Its HTML carries its own styles: it is drawn outside the
+ * section's page. An HTML block, so it holds no blank line. */
+function definitionCards(defs, nameOf) {
+  if (!defs?.used.size) return []
+  const quiet = 'color: #6a737d;'
+  const link = 'cursor: pointer; border-bottom: 1px dotted #8b949e;'
+  return [...defs.used.values()].flatMap(({ primary, original, checkedAt }) => {
+    const card = leanDeclarationCard(defs.index, primary)
+    if (!card) return []
+    const at = (path, line) => `<span role="button" tabindex="0" data-lean-file="${escapeHtml(path)}" data-lean-line="${line}" title="Open ${escapeHtml(path)}:${line}" style="${quiet} ${link}">${escapeHtml(path)}:${line}</span>`
+    const out = [`<template data-lean-def-card="${escapeHtml(primary)}">`]
+    const structure = card.kind === 'field' ? `${escapeHtml(shortenLeanNamespaces(card.structure, defs.rootNamespace))}.` : ''
+    out.push(`<div style="margin-bottom: 4px;"><span style="color: #c0607a;">${KEYWORD[card.keyword] || escapeHtml(card.keyword)}</span> <strong title="${escapeHtml(primary)}">${structure}${escapeHtml(card.name)}</strong> · ${at(card.path, card.line)}</div>`)
+    if (original) {
+      const decl = defs.index.declarations.get(original)
+      const how = checkedAt ? `paired by <code>#restates</code> at ${at(checkedAt.path, checkedAt.line)}` : 'matched by its <code>Restated.</code> name'
+      out.push(`<div style="${quiet} font-size: 0.9em; margin-bottom: 4px;">The reader's restatement of <span title="${escapeHtml(original)}">${escapeHtml(original.split('.').slice(-2).join('.'))}</span> · ${at(decl.path, decl.line)} · ${how}. Lean resolves the name to that original.</div>`)
+    }
+    const row = defs.rowByDeclaration.get(primary) || (original && defs.rowByDeclaration.get(original))
+    if (row) out.push(`<div style="${quiet} font-size: 0.9em; margin-bottom: 4px;">In Paper ⇄ Lean as <span role="button" tabindex="0" data-lean-jump-label="${escapeHtml(row.label)}" data-lean-jump-target="${escapeHtml(row.target)}" data-lean-jump-page="${row.clip?.page ?? row.page ?? ''}" data-lean-from="" style="color: #1d4ed8; ${link}">${escapeHtml(nameOf(row.key))}</span></div>`)
+    if (card.doc) out.push(`<div style="color: #4b5563; margin: 2px 0 6px; line-height: 1.45;">${escapeHtml(card.doc)}</div>`)
+    const { text, tooltips } = shortenLeanNamespacesWithMap(card.signature, defs.rootNamespace)
+    out.push(leanCodeBlockHtml(text, { wrap: true, tooltips }))
+    if (card.more > 0) out.push(`<div style="${quiet} font-size: 0.85em; margin-top: 4px;">${card.more} more line${card.more === 1 ? '' : 's'} at ${at(card.path, card.line)}</div>`)
+    out.push('</template>')
+    return [out.join('\n'), '']
+  })
 }
 
 const SECTION_STYLE = `<style>
@@ -339,6 +416,8 @@ details { margin: 6px 0 10px; padding-left: 10px; border-left: 2px solid rgba(10
 details > summary { cursor: pointer; color: #374151; font-size: 0.9em; padding: 2px 0; }
 details > summary:hover { color: #111827; }
 .lean-link { border-bottom: 1px dotted rgba(37,99,235,0.22); }
+.lean-def { cursor: pointer; text-decoration: underline dotted rgba(37,99,235,0.4); text-underline-offset: 2px; }
+.lean-def:hover { text-decoration-color: rgba(37,99,235,0.9); background: rgba(37,99,235,0.08); border-radius: 2px; }
 .lean-item:hover .lean-link { border-bottom-color: rgba(37,99,235,0.6); }
 .lean-map { margin: 6px 0 12px; font-size: 0.84em; color: #374151; }
 .lean-map-head { color: #57606a; margin-bottom: 3px; }
@@ -492,7 +571,7 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
   return { links, html: `<div class="lean-map">${style}<div class="lean-map-head">${escapeHtml(head)}${edges.truncated ? ' · Lean graph truncated' : ''}</div><table>${cells.join('')}</table></div>` }
 }
 
-function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf = k => k.split('\u0000')[1], rowOf = () => null, chip = null, nextLink = null } = {}) {
+function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf = k => k.split('\u0000')[1], rowOf = () => null, chip = null, nextLink = null, defs = null } = {}) {
   const out = []
   const lean = row.lean
   const theorem = lean.blocks.find(b => b.kind === 'theorem')
@@ -546,14 +625,15 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     const authored = block.kind === 'theorem' && verifiedStatus && block.check?.statement
       ? authoredTheoremSignature(block.declaration?.text)
       : null
+    const identify = excerptIdentifiers(defs, block, itemName(row))
     if (authored) {
-      out.push(renderLeanExcerpt(authored, { rootNamespace: blockNs, isStructure: false, links: story?.links }), '')
+      out.push(renderLeanExcerpt(authored, { rootNamespace: blockNs, isStructure: false, links: story?.links, identify }), '')
       out.push('<details>', '<summary>Kernel-elaborated type</summary>', '')
-      out.push(renderLeanExcerpt(block.check.statement, { rootNamespace: blockNs, isStructure: false }), '')
+      out.push(renderLeanExcerpt(block.check.statement, { rootNamespace: blockNs, isStructure: false, identify }), '')
       out.push('</details>', '')
     } else {
       const text = block.check?.statement || block.declaration?.text || leanCode(block.source)
-      if (text) out.push(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null }), '')
+      if (text) out.push(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null, identify }), '')
     }
   }
   if (story) out.push(story.html, '')
@@ -564,7 +644,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     if (text) {
       out.push('<details>', `<summary><strong>${escapeHtml(block.name)}</strong> · bundled hypotheses${countNote}</summary>`, '')
       out.push(`${fileLine(block.path, block.startLine)}`, '')
-      out.push(renderLeanExcerpt(text, { rootNamespace, isStructure: true }), '')
+      out.push(renderLeanExcerpt(text, { rootNamespace, isStructure: true, identify: excerptIdentifiers(defs, block, itemName(row)) }), '')
       out.push('</details>', '')
     } else {
       out.push(`Hypotheses bundled under this label: **${escapeHtml(block.name)}** · ${fileLine(block.path, block.startLine)}`, '')
@@ -590,7 +670,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
  * on, in the order they appear there. What a proof needs beyond that is
  * listed, folded, under the item whose proof needs it.
  */
-export function paperLeanSections(record) {
+export function paperLeanSections(record, { leanIndex = null } = {}) {
   const reached = record.rows.slice(0, record.reached).filter(row => !row.repeat)
   const byKey = new Map(reached.map(row => [row.key, row]))
   // The item a proof-only row is folded under: the nearest ancestor reached
@@ -636,6 +716,12 @@ export function paperLeanSections(record) {
   const rowOf = k => rowByKey.get(k) || null
   let links = 0
   const nextLink = () => `lk${++links}`
+  // The column's item for each declaration a block of a shown item states:
+  // where an identifier naming that declaration goes.
+  const rowByDeclaration = new Map()
+  for (const row of [...shown, ...[...folded.values()].flat()]) {
+    for (const block of row.lean?.blocks || []) if (block.qualified && !rowByDeclaration.has(block.qualified)) rowByDeclaration.set(block.qualified, row)
+  }
   // One line for the whole paper: how many mapped theorems' edges match the
   // paper's, differ, or have no check record that says.
   // Counted over what the column shows, so every theorem counted has a place.
@@ -694,6 +780,7 @@ export function paperLeanSections(record) {
     const [target, pageText] = key.split('\u0000')
     const page = Number(pageText) || null
     const out = [SECTION_STYLE, '']
+    const defs = sectionDefinitions(leanIndex, rowByDeclaration, rootNamespace)
     if (index === 0) out.push(`What the body results use, beside the page it is printed on. Build ${record.revision.slice(0, 7)}.${proofCount ? ` ${proofCount} items used only in proofs are folded under the result whose proof uses them.` : ''}`, '')
     if (index === 0 && edgeSummary) out.push(edgeSummary, '')
     // The column already carries the title "Paper ⇄ Lean"; the heading names the page.
@@ -715,14 +802,15 @@ export function paperLeanSections(record) {
         continue
       }
       flushEqStubs()
-      out.push(...itemMarkdown(row, { note: standalone.has(row.key) ? 'not used by a body result' : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, chip: k => rowOf(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
+      out.push(...itemMarkdown(row, { note: standalone.has(row.key) ? 'not used by a body result' : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, defs, chip: k => rowOf(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
       const proof = folded.get(row.key)
       if (!proof?.length) continue
       out.push('<details>', `<summary>Used in the proof of ${itemName(row)} · ${proof.length} items</summary>`, '')
-      for (const used of proof) out.push(...itemMarkdown(used, { note: 'used in proof', rootNamespace, nameOf }))
+      for (const used of proof) out.push(...itemMarkdown(used, { note: 'used in proof', rootNamespace, nameOf, defs }))
       out.push('</details>', '')
     }
     flushEqStubs()
+    out.push(...definitionCards(defs, nameOf))
     // In <main>, so the page reports its content's height (html-injector
     // contentHeight), not the frame's: a section is stacked by that height.
     return { target, page, markdown: anchorLeanLines(['<main>', '', ...out, '', '</main>'].join('\n')) }
@@ -734,8 +822,14 @@ export function paperLeanSections(record) {
 // data-source-line, as the renderer gives its own blocks, so a highlight on
 // a Lean line finds it and records where it is.
 function anchorLeanLines(markdown) {
-  return markdown.split('\n').map((line, index) => line.replace(/<span class="line([^"]*)"/, `<span class="line$1" data-source-line="${index + 1}"`)).join('\n')
+  let card = false
+  return markdown.split('\n').map((line, index) => {
+    if (/^<template\b/.test(line)) card = true
+    else if (/^<\/template>/.test(line)) card = false
+    // A card's Lean is not a line of the section a highlight can sit on.
+    return card ? line : line.replace(/<span class="line([^"]*)"/, `<span class="line$1" data-source-line="${index + 1}"`)
+  }).join('\n')
 }
 
 /** The sections as one text: for reading and tests. */
-export const paperLeanMarkdown = record => paperLeanSections(record).map(section => section.markdown).join('\n')
+export const paperLeanMarkdown = (record, options) => paperLeanSections(record, options).map(section => section.markdown).join('\n')
