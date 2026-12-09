@@ -460,3 +460,33 @@ theorem b (x : X) (c : Conv) : True := trivial
   assert.equal(viaAssumption.via['main\u0000as:x'], 'main\u0000as:y')
   assert.ok(viaAssumption.agree.includes('main\u0000as:x'))
 })
+
+// A claim stated as a proposition-valued def and proved by a named theorem
+// is checked by lean-check through that theorem (lean-check-record.mjs). The
+// correspondence read the def as a mismatched kind and the column showed no
+// Lean for the claim (Corollaries 3.3 and 3.4, 2026-12-09).
+test('a def with a `-- proved by:` line is the claim it states, checked through its theorem', () => {
+  const content = lean.replace(`-- ---- \\ref{thm:main} ----
+-- > Then $X = Y$.
+theorem main (h : Conditions) (s : Second) (sel : Selection) : True := trivial`, `theorem mainProof (h : Conditions) (s : Second) (sel : Selection) : True := trivial
+
+-- ---- \\ref{thm:main} ----
+-- > Then $X = Y$.
+-- proved by: mainProof
+def Main : Prop := Conditions → Second → Selection → True`)
+  const file = { file: 'checks/Main.lean', content }
+  const sha256 = createHash('sha256').update(content).digest('hex')
+  const checked = JSON.stringify({ version: 1, toolchain: 'leanprover/lean4:v4.36.0', file: file.file, sha256, ok: true, checkedAt: '2026-12-01T00:00:00Z',
+    endpoints: [{ label: 'thm:main', name: 'Main', provedBy: 'mainProof', statement: 'Conditions → Second → Selection → True', axioms: ['propext'], sorry: false }] })
+  const { rows } = paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }],
+    companions: [file], records: new Map([[file.file, checked]]),
+  })
+  const main = at(rows, 'thm:main')
+  assert.equal(main.lean.pairing, 'paired')
+  const block = main.lean.blocks.find(b => b.name === 'Main')
+  assert.equal(block.kind, 'theorem')
+  assert.equal(block.provedBy, true)
+  assert.equal(block.check.status, 'checked')
+  assert.equal(block.check.provedBy, 'mainProof')
+})

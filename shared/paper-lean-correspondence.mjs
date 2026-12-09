@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { maskLeanNonCode, maskTexComments, parseSymbolicBlocks, readingsInHeader } from './symbolic-reading.mjs'
-import { leanCheckRecordPath, leanCheckStatus, parseLeanCheckRecord } from './lean-check-record.mjs'
+import { leanBlockProvedBy, leanCheckRecordPath, leanCheckStatus, parseLeanCheckRecord } from './lean-check-record.mjs'
 
 const digest = text => createHash('sha256').update(text).digest('hex')
 
@@ -343,7 +343,11 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
       const inBlock = decls.filter(d => d.block === block)
       const main = inBlock[0] || null
       const lines = companion.content.split('\n')
-      const check = main?.kind === 'theorem'
+      // A definition stating the claim as a proposition, with a `-- proved
+      // by:` line naming the theorem that proves it, is the claim's statement,
+      // as lean-check reads it (lean-check-record.mjs).
+      const provedBy = main?.kind === 'def' && leanBlockProvedBy(companion.content, block).some(line => !line.error)
+      const check = main?.kind === 'theorem' || provedBy
         ? (parsed?.error ? { status: 'check-failed', error: `${leanCheckRecordPath(companion.file)}: ${parsed.error}` }
           : leanCheckStatus({ record: parsed?.record, label: block.label, part: block.part, currentSha256: sha256, declaration: main.name, uses: block.uses }))
         : null
@@ -357,7 +361,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
       }
       const entry = { path: companion.file, startLine: block.startLine, endLine: block.endLine, part: block.part || null,
         ...(Object.keys(differs).length ? { differs } : {}),
-        kind: main?.kind || 'none', name: main?.name || null, qualified: main?.qualified || null, declarations: inBlock.map(d => d.name),
+        kind: provedBy ? 'theorem' : main?.kind || 'none', ...(provedBy ? { provedBy: true } : {}), name: main?.name || null, qualified: main?.qualified || null, declarations: inBlock.map(d => d.name),
         source: lines.slice(block.startLine - 1, block.endLine).join('\n'),
         // The main declaration alone, with the docstring just above it.
         declaration: main ? { line: docStart(lines, main.line), text: lines.slice(docStart(lines, main.line) - 1, main.endLine).join('\n').trimEnd() } : null,

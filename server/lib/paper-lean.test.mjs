@@ -431,3 +431,25 @@ test('a supplement result has a local preamble of what only it names; main and s
   const targets = new Set([...all.matchAll(/data-lean-label="([^"]+)"/g)].map(m => m[1]))
   for (const m of all.matchAll(/data-lean-jump-label="([^"]+)"/g)) assert.ok(targets.has(m[1]), m[1])
 })
+
+// A proved-by def states the claim in its body, so the column shows it whole,
+// with the theorem that proves it; a block that holds several declarations
+// (part (a) as a def beside the structure for (b) and (c)) shows them all.
+test('a proved-by claim shows its whole def and its proof; a block of several declarations shows every one', () => {
+  const claim = row('C', { via: 'body', depth: 0, parent: null, lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [{
+    kind: 'theorem', provedBy: true, name: 'Corollary33', path: 'checks/C.lean', startLine: 1, part: null, source: '', declarations: ['Corollary33'],
+    declaration: { line: 3, text: 'def Corollary33 (K : ℕ) : Prop :=\n  TwoWayStatement K' },
+    check: { status: 'checked', statement: '∀ (K : ℕ), TwoWayStatement K', provedBy: 'P.Bridge.twoWay', assumes: [] } }] } })
+  const assumption = row('as:dgp', { kind: 'assumption', envName: 'Assumption', number: '2.2', via: 'statement', depth: 1, parent: 'C', lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [{
+    kind: 'def', name: 'sampleLaw', path: 'checks/M.lean', startLine: 1, part: null, declarations: ['sampleLaw', 'DGP'],
+    source: '-- ---- \\ref{as:dgp} ----\n-- > (a) i.n.i.d.\nabbrev sampleLaw : ℕ := 0\n\nstructure DGP where\n  ind : True',
+    declaration: { line: 3, text: 'abbrev sampleLaw : ℕ := 0' }, check: null }] } })
+  const md = paperLeanMarkdown({ revision: 'e'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 2, rows: [claim, assumption] })
+  assert.match(md, /proved by Bridge\.twoWay/)
+  const c = md.slice(md.indexOf('data-lean-label="C"'), md.indexOf('data-lean-label="as:dgp"'))
+  assert.match(c, />  TwoWayStatement K</, 'the def body, not just its signature')
+  const a = md.slice(md.indexOf('data-lean-label="as:dgp"'))
+  assert.match(a, />sampleLaw</)
+  assert.match(a, />DGP</)
+  assert.match(a, /ind : True/)
+})

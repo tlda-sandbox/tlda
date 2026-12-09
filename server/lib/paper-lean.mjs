@@ -646,6 +646,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
   const pairs = row.kind === 'claim' ? lean.blocks.filter(b => b.kind === 'theorem') : lean.blocks.filter(b => b.kind === 'structure' || b.kind === 'def')
   const plainMarks = [
     theorem?.check ? STATUS[theorem.check.status] || theorem.check.status : null,
+    theorem?.check?.provedBy ? `proved by ${theorem.check.provedBy.split('.').slice(-2).join('.')}` : null,
     theorem?.check?.assumes?.length ? `assumes ${theorem.check.assumes.join(', ')}` : null,
     PAIRING[lean.pairing] || null,
   ].filter(Boolean).map(mark => `**${mark}**`)
@@ -684,8 +685,9 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     // signature (preserving binder names and inline audit notes) up front and
     // keep the raw kernel-elaborated type one click away below it.
     const verifiedStatus = block.check?.status === 'checked' || block.check?.status === 'partial'
+    // A proved-by definition states the claim in its body: shown whole.
     const authored = block.kind === 'theorem' && verifiedStatus && block.check?.statement
-      ? authoredTheoremSignature(block.declaration?.text)
+      ? (block.provedBy ? block.declaration?.text : authoredTheoremSignature(block.declaration?.text))
       : null
     const identify = excerptIdentifiers(defs, block, itemName(row))
     // The elaborated statement already carries the section's variables.
@@ -696,7 +698,9 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
       out.push(renderLeanExcerpt(block.check.statement, { rootNamespace: blockNs, isStructure: false, identify }), '')
       out.push('</details>', '')
     } else {
-      const text = block.check?.statement || block.declaration?.text || leanCode(block.source)
+      // A block of several declarations (a part (a) stated beside the
+      // structure holding (b) and (c)) is shown whole: every one is the item.
+      const text = block.check?.statement || (block.declarations?.length > 1 ? leanCode(block.source) : null) || block.declaration?.text || leanCode(block.source)
       if (text) out.push(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null, identify }), '')
     }
   }
