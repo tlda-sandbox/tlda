@@ -337,20 +337,28 @@ const declarationLabel = qualified => `lean:${qualified}`
 
 /**
  * The project declarations the column names that no item of it states. Each
- * is drawn in the column's Lean definitions, so every name the column links
- * goes to a place on the canvas. `jump` returns the attributes of a link to
- * its entry and enqueues the entry.
+ * is drawn in a preamble, so every name the column links goes to a place on
+ * the canvas. `jump` returns the attributes of a link to its entry, enqueues
+ * the entry, and records that `referrer` (the result or definition being
+ * drawn) names it.
  */
 function definitionsOnCanvas(index, target) {
   const queued = new Map()
+  const names = new Map() // referrer → the declarations it names
   let byLine = null
   return {
     index,
     target,
     queued,
+    names,
+    referrer: null,
     jump(qualified, from) {
       if (!index.declarations.has(qualified)) return null
       if (!queued.has(qualified)) queued.set(qualified, null)
+      if (this.referrer) {
+        if (!names.has(this.referrer)) names.set(this.referrer, new Set())
+        names.get(this.referrer).add(qualified)
+      }
       return ` data-lean-jump-label="${escapeHtml(declarationLabel(qualified))}" data-lean-jump-target="${escapeHtml(target)}" data-lean-jump-page="" data-lean-from="${escapeHtml(from)}"`
     },
     // The declaration at a file and line, for a name the record gives by place.
@@ -834,7 +842,9 @@ export function paperLeanSections(record, { leanIndex = null } = {}) {
     return result
   }
   const canvas = leanIndex && primary ? definitionsOnCanvas(leanIndex, primary) : null
-  const sections = order.map((key, index) => {
+  // Drawn twice when there is a preamble: once to learn which result names
+  // which declarations, then with each local preamble above its result.
+  const render = (local = new Map()) => order.map((key, index) => {
     const [target, pageText] = key.split('\u0000')
     const page = Number(pageText) || null
     const out = [SECTION_STYLE, '']
@@ -860,6 +870,8 @@ export function paperLeanSections(record, { leanIndex = null } = {}) {
         continue
       }
       flushEqStubs()
+      if (canvas) canvas.referrer = `row:${row.key}`
+      if (local.has(row.key)) out.push(...localPreamble(defs, local.get(row.key), itemName(row)))
       out.push(...itemMarkdown(row, { note: standalone.has(row.key) ? 'not used by a body result' : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, defs, chip: k => rowOf(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
       const proof = folded.get(row.key)
       if (!proof?.length) continue
@@ -867,36 +879,92 @@ export function paperLeanSections(record, { leanIndex = null } = {}) {
       for (const used of proof) out.push(...itemMarkdown(used, { note: 'used in proof', rootNamespace, nameOf, defs }))
       out.push('</details>', '')
     }
+    if (canvas) canvas.referrer = null
     flushEqStubs()
     out.push(...definitionCards(defs, nameOf))
     // In <main>, so the page reports its content's height (html-injector
     // contentHeight), not the frame's: a section is stacked by that height.
     return { target, page, markdown: anchorLeanLines(['<main>', '', ...out, '', '</main>'].join('\n')) }
   })
-  // The preamble heads the column, level with the paper's top.
-  const preamble = canvas && definitionsSection(canvas, rowByDeclaration, rootNamespace, nameOf)
-  return preamble ? [preamble, ...sections] : sections
+  const sections = render()
+  if (!canvas?.queued.size) return sections
+  const { main, shared, local } = placePreambles(canvas, rowByDeclaration, rootNamespace, shown, primary)
+  links = 0
+  // The main preamble heads the column, level with the paper's title.
+  return [preambleSection(canvas, rowByDeclaration, rootNamespace, nameOf, main, shared), ...render(local)]
 }
 
 /**
- * The column's Lean definitions: one entry for each project declaration the
- * column names that no item of it states, and for each one those entries
- * name in turn, so every name the column links is drawn on the canvas. It
- * heads the column, in file and line order, and is read through the names
- * that open it rather than top to bottom.
+ * Which preamble each declaration goes in. What a main-text result names, or
+ * what that names in turn, is in the main preamble; what only one supplement
+ * result reaches is in that result's local preamble; what several supplement
+ * results share, and no main-text result reaches, is in the main preamble
+ * under its own heading.
  */
-function definitionsSection(canvas, rowByDeclaration, rootNamespace, nameOf) {
-  const defs = sectionDefinitions(canvas, rowByDeclaration, rootNamespace)
-  const entries = new Map()
-  for (let pending = [...canvas.queued.keys()]; pending.length; pending = [...canvas.queued.keys()].filter(q => !entries.has(q))) {
-    for (const qualified of pending) entries.set(qualified, definitionEntry(defs, qualified))
+function placePreambles(canvas, rowByDeclaration, rootNamespace, shown, primary) {
+  // Every declaration the column reaches, and what each one names.
+  const scratch = sectionDefinitions(canvas, rowByDeclaration, rootNamespace)
+  for (let pending = [...canvas.queued.keys()]; pending.length; pending = [...canvas.queued.keys()].filter(q => !canvas.names.has(`decl:${q}`))) {
+    for (const qualified of pending) {
+      canvas.referrer = `decl:${qualified}`
+      canvas.names.set(canvas.referrer, canvas.names.get(canvas.referrer) || new Set())
+      definitionEntry(scratch, qualified)
+    }
   }
-  if (!entries.size) return null
-  const placed = [...entries.keys()].map(q => canvas.index.declarations.get(q))
-    .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line)
+  canvas.referrer = null
+  const reachedBy = new Map() // declaration → the shown results that reach it
+  for (const row of shown) {
+    const seen = new Set()
+    const stack = [...(canvas.names.get(`row:${row.key}`) || [])]
+    while (stack.length) {
+      const q = stack.pop()
+      if (seen.has(q)) continue
+      seen.add(q)
+      if (!reachedBy.has(q)) reachedBy.set(q, [])
+      reachedBy.get(q).push(row)
+      stack.push(...(canvas.names.get(`decl:${q}`) || []))
+    }
+  }
+  const main = [], shared = [], local = new Map()
+  for (const q of canvas.queued.keys()) {
+    const rows = reachedBy.get(q) || []
+    if (!rows.length || rows.some(row => row.target === primary)) main.push(q)
+    else if (rows.length === 1) {
+      if (!local.has(rows[0].key)) local.set(rows[0].key, [])
+      local.get(rows[0].key).push(q)
+    } else shared.push(q)
+  }
+  return { main, shared, local }
+}
+
+const inSourceOrder = (index, names) => names.map(q => index.declarations.get(q))
+  .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line).map(decl => decl.qualified)
+
+/** One result's local preamble, folded just above it: what only it names. */
+function localPreamble(defs, names, owner) {
+  const out = ['<details class="lean-preamble">', `<summary>Preamble · ${names.length} definition${names.length === 1 ? '' : 's'} only ${escapeHtml(owner)} uses</summary>`, '']
+  for (const q of inSourceOrder(defs.index, names)) out.push(...definitionEntry(defs, q))
+  out.push('</details>', '')
+  return out
+}
+
+/**
+ * The column's main preamble: one entry for each project declaration the
+ * main-text results name that no item of the column states, and for each
+ * one those entries name in turn. It heads the column, in file and line
+ * order, and is read through the names that open it rather than top to
+ * bottom. What several supplement results share follows under its own
+ * heading.
+ */
+function preambleSection(canvas, rowByDeclaration, rootNamespace, nameOf, main, shared) {
+  const defs = sectionDefinitions(canvas, rowByDeclaration, rootNamespace)
   const out = [SECTION_STYLE, '', '## Preamble', '',
-    `<p class="lean-doc">The project's declarations that the column's Lean names and no paper item states: ${entries.size}. Click a name in the column to read its definition here.</p>`, '']
-  for (const decl of placed) out.push(...entries.get(decl.qualified))
+    `<p class="lean-doc">What the main results' Lean names and no paper item states: ${main.length} definition${main.length === 1 ? '' : 's'}. Click a name in the column to read its definition. A supplement result's own definitions are folded just above it.</p>`, '']
+  for (const q of inSourceOrder(canvas.index, main)) out.push(...definitionEntry(defs, q))
+  if (shared.length) {
+    out.push('## Shared by supplement results', '', `<p class="lean-doc">Named by more than one supplement result and by no main result: ${shared.length}.</p>`, '')
+    for (const q of inSourceOrder(canvas.index, shared)) out.push(...definitionEntry(defs, q))
+  }
   out.push(...definitionCards(defs, nameOf))
   return { target: canvas.target, page: null, name: `${canvas.target}-preamble`, markdown: anchorLeanLines(['<main>', '', ...out, '', '</main>'].join('\n')) }
 }

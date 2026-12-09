@@ -381,3 +381,53 @@ test('every name the column links has its definition drawn on the canvas, with t
   assert.equal(paperLeanSections({ revision: 'c'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 2,
     rows: [row('T', { via: 'body', depth: 0, parent: null })] }).length, 1)
 })
+
+// Skip, 2026-12-09: "main preambles, local preambles". What a main result
+// reaches heads the column; what only one supplement result reaches is folded
+// just above that result; what several supplement results share and no main
+// result reaches goes in the main preamble under its own heading.
+test('a supplement result has a local preamble of what only it names; main and shared names head the column', async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const body = [
+    'namespace P',
+    'def mainHelper : ℕ := deepHelper',
+    'def deepHelper : ℕ := 1',
+    'def suppOnly : ℕ := 2',
+    'def suppShared : ℕ := 3',
+    'structure MainA where',
+    '  v : ℕ := mainHelper',
+    'structure SuppB where',
+    '  v : ℕ := suppOnly + suppShared',
+    'structure SuppC where',
+    '  v : ℕ := suppShared',
+    'end P',
+    '',
+  ].join('\n')
+  const leanIndex = leanDeclarationIndex([{ file: 'checks/B.lean', content: body }])
+  const lines = body.split('\n')
+  const at = text => lines.findIndex(line => line.includes(text)) + 1
+  const block = name => ({ kind: 'structure', name, qualified: `P.${name}`, path: 'checks/B.lean', startLine: at(`structure ${name}`), endLine: at(`structure ${name}`) + 1, part: null,
+    source: lines.slice(at(`structure ${name}`) - 1, at(`structure ${name}`) + 1).join('\n'), declaration: { line: at(`structure ${name}`), text: lines.slice(at(`structure ${name}`) - 1, at(`structure ${name}`) + 1).join('\n') }, check: null, fields: [] })
+  const item = (key, target, name, extra = {}) => row(key, { target, kind: 'assumption', envName: 'Assumption', number: key, via: 'statement', depth: 1, parent: 'T',
+    lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [block(name)] }, ...extra })
+  const sections = paperLeanSections({
+    revision: 'd'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }, { target: 'supp', root: 'supp.tex' }], reached: 4,
+    rows: [row('T', { via: 'body', depth: 0, parent: null }), item('a', 'main', 'MainA'), item('b', 'supp', 'SuppB'), item('c', 'supp', 'SuppC')],
+  }, { leanIndex })
+  const names = md => [...md.matchAll(/data-lean-label="lean:P\.([^"]+)" data-lean-target/g)].map(m => m[1])
+  const [preamble, ...pages] = sections
+  const shared = preamble.markdown.indexOf('## Shared by supplement results')
+  assert.deepEqual(names(preamble.markdown.slice(0, shared)), ['mainHelper', 'deepHelper'], 'a main result and what it reaches in turn')
+  assert.deepEqual(names(preamble.markdown.slice(shared)), ['suppShared'])
+  const supp = pages.find(s => s.target === 'supp').markdown
+  assert.deepEqual(names(supp), ['suppOnly'])
+  const fold = supp.indexOf('<details class="lean-preamble">')
+  assert.ok(fold >= 0 && fold < supp.indexOf('data-lean-label="b"'), 'folded just above the result')
+  assert.match(supp, /Preamble · 1 definition only Assumption b uses/)
+  assert.ok(!/data-lean-label="lean:/.test(pages.find(s => s.target === 'main').markdown), 'a main result has no local preamble')
+  // Every link has its target somewhere in the column.
+  const all = sections.map(s => s.markdown).join('\n')
+  const targets = new Set([...all.matchAll(/data-lean-label="([^"]+)"/g)].map(m => m[1]))
+  for (const m of all.matchAll(/data-lean-jump-label="([^"]+)"/g)) assert.ok(targets.has(m[1]), m[1])
+})
