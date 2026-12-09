@@ -268,3 +268,38 @@ test('an importing probe must read the def from the companion\'s own module', ()
   assert.equal(failedImport.status.status, 'check-failed')
   assert.match(failedImport.status.error, /checks\/Paper\.lean:1:0: error: unknown module prefix/)
 })
+
+// Skip, 2026-12-09: "why is it reading the text? Isn't it supposed to read
+// ... the output?" Lake's `.ilean` says what Lean resolved every name in a
+// module to; the record carries it, so the reader links `(row n).μ.ε` to the
+// field Lean chose. A file with no claim to check is recorded for that alone.
+test('--ilean records what Lean resolved each project name to, for a file with no claim too', async t => {
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { execFileSync } = await import('node:child_process')
+  const dir = mkdtempSync(join(tmpdir(), 'lean-check-ilean-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const model = 'structure ControlMean where\n  ε : Nat\n\ndef Bound (μ : ControlMean) : Prop :=\n  μ.ε ≤ 1\n'
+  writeFileSync(join(dir, 'lakefile.toml'), 'name = "checks"\n[[lean_lib]]\nname = "Checks"\nsrcDir = "."\nroots = ["Model"]\n')
+  writeFileSync(join(dir, 'Model.lean'), model)
+  mkdirSync(join(dir, 'lib'))
+  const ref = n => JSON.stringify({ c: { m: 'Model', n } })
+  writeFileSync(join(dir, 'lib', 'Model.ilean'), JSON.stringify({ version: 4, module: 'Model', references: {
+    [ref('ControlMean.ε')]: { definition: [1, 2, 1, 3, 'ControlMean'], usages: [[4, 4, 4, 5, 'Bound']] },
+    [ref('ControlMean')]: { definition: [0, 10, 0, 21, 'ControlMean'], usages: [[3, 15, 3, 26, 'Bound']] },
+    [JSON.stringify({ c: { m: 'Init.Prelude', n: 'Nat' } })]: { definition: null, usages: [[1, 6, 1, 9, 'ControlMean']] },
+  } }))
+  mkdirSync(join(dir, 'probe'))
+  execFileSync(process.execPath, [new URL('./lean-check.mjs', import.meta.url).pathname, 'Model.lean', '--from-probe', 'probe',
+    '--toolchain', 'Lean (version 4.36.0, release)', '--ilean', 'lib'], { cwd: dir, encoding: 'utf8' })
+  const record = JSON.parse(readFileSync(join(dir, 'Model.lean.lean-check.json'), 'utf8'))
+  assert.deepEqual(record.endpoints, [])
+  assert.equal(record.sha256, createHash('sha256').update(model).digest('hex'))
+  const lines = model.split('\n')
+  const resolved = record.references.at.map(([line, col, end, name]) => `${lines[line - 1].slice(col, end)}→${record.references.names[name]}`)
+  assert.deepEqual(resolved, ['ControlMean→ControlMean', 'ε→ControlMean.ε'], 'Lean\'s standard library is left out')
+  // Without --ilean a file with no claim is still refused.
+  assert.throws(() => execFileSync(process.execPath, [new URL('./lean-check.mjs', import.meta.url).pathname, 'Model.lean', '--from-probe', 'probe',
+    '--toolchain', 'Lean (version 4.36.0, release)'], { cwd: dir, encoding: 'utf8', stdio: 'pipe' }))
+})

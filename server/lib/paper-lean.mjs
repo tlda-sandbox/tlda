@@ -3,13 +3,14 @@
 // output. The TeX is the render input the build just compiled; the Lean
 // companions and their check records are read only from the accepted tree,
 // as the paper's Lean readings are.
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
 import { paperLeanCorrespondence } from '../../shared/paper-lean-correspondence.mjs'
 import { paperLeanAnchor } from '../../shared/paper-lean-anchor.mjs'
 import { maskLeanNonCode } from '../../shared/symbolic-reading.mjs'
 import { isCompanionPath } from '../../shared/tex-deps.mjs'
-import { leanCheckRecordPath } from '../../shared/lean-check-record.mjs'
+import { leanCheckRecordPath, parseLeanCheckRecord } from '../../shared/lean-check-record.mjs'
 import { LEAN_IDENT, leanBoundNames, leanDeclarationCard, leanDeclarationIndex, leanRestatement, leanScopeAt, leanVariablesAt, resolveLeanIdentifier } from '../../shared/lean-identifiers.mjs'
 import { leanCodeBlockHtml } from './lean-source-page.mjs'
 
@@ -64,6 +65,12 @@ export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRe
     return { target, root, read, body: index === 0, theoremMap: readJson(join(outDir, `${target}-theorem-map.json`)) || {} }
   })
   const { rows, reached, skipped } = paperLeanCorrespondence({ targets, companions, records })
+  // What Lean resolved each name to, from records that checked these bytes.
+  const leanRefs = new Map()
+  for (const companion of companions) {
+    const recorded = records.has(companion.file) ? parseLeanCheckRecord(records.get(companion.file)).record : null
+    if (recorded?.references && recorded.sha256 === createHash('sha256').update(companion.content).digest('hex')) leanRefs.set(companion.file, recorded.references)
+  }
   const where = clips(outDir, targets)
   for (const row of rows) if (!row.repeat) row.clip = where.get(row.key) || null
   const record = { project: name, revision: sourceRevision, input: readingInput, targets: targets.map(t => ({ target: t.target, root: t.root })), reached, rows }
@@ -72,7 +79,7 @@ export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRe
   renameSync(tmp, file)
   // The same record as the document read beside the paper: one section per
   // paper page that has items, each to sit level with its page.
-  writePaperLeanSections(outDir, mainFiles[0], paperLeanSections(record, { leanIndex: leanDeclarationIndex(companions) }))
+  writePaperLeanSections(outDir, mainFiles[0], paperLeanSections(record, { leanIndex: leanDeclarationIndex(companions), leanRefs }))
   log(`Paper ⇄ Lean: ${reached} rows from the body results, ${rows.length - reached} not reached${skipped.length ? `; ${skipped.length} labelled item${skipped.length === 1 ? '' : 's'} with no environment or heading left out: ${skipped.join(', ')}` : ''}`)
   return record
 }
@@ -351,16 +358,36 @@ const declarationLabel = qualified => `lean:${qualified}`
  * the entry, and records that `referrer` (the result or definition being
  * drawn) names it.
  */
-function definitionsOnCanvas(index, target) {
+function definitionsOnCanvas(index, target, leanRefs = null) {
   const queued = new Map()
   const names = new Map() // referrer → the declarations it names
   let byLine = null
+  const references = new Map()
   return {
     index,
     target,
     queued,
     names,
     referrer: null,
+    // What Lean resolved each name in a companion to, by line, when its
+    // check record carries the build's references for these exact bytes.
+    references(path) {
+      if (!references.has(path)) {
+        const recorded = leanRefs?.get(path)
+        const content = index.contents.get(path)
+        if (!recorded || content === undefined) references.set(path, null)
+        else {
+          const lines = content.split('\n')
+          const byLine = new Map()
+          for (const [line, col, end, name] of recorded.at) {
+            if (!byLine.has(line)) byLine.set(line, [])
+            byLine.get(line).push({ text: (lines[line - 1] || '').slice(col, end), name: recorded.names[name] })
+          }
+          references.set(path, { lines, byLine })
+        }
+      }
+      return references.get(path)
+    },
     jump(qualified, from) {
       if (!index.declarations.has(qualified)) return null
       if (!queued.has(qualified)) queued.set(qualified, null)
@@ -423,25 +450,64 @@ function excerptIdentifiers(defs, block, from) {
   if (!defs || !block?.path) return null
   const declarationLine = block.declaration?.line || block.startLine
   const scope = leanScopeAt(defs.index, block.path, declarationLine)
-  const own = (decl) => decl.path === block.path && decl.line >= block.startLine && decl.line <= (block.endLine || block.startLine)
+  const own = (decl) => decl && decl.path === block.path && decl.line >= block.startLine && decl.line <= (block.endLine || block.startLine)
+  const refs = defs.canvas.references(block.path)
   return text => {
     const bound = leanBoundNames(text)
-    return (_shown, full) => {
+    const textual = (_shown, full) => {
       if (bound.has(full.split('.')[0])) return null
-      const resolved = resolveLeanIdentifier(defs.index, full, scope)
-      if (!resolved) return null
-      const restatement = leanRestatement(defs.index, resolved)
-      const primary = restatement?.qualified || resolved
-      const decl = defs.index.declarations.get(primary)
-      if (own(decl) || own(defs.index.declarations.get(resolved))) return null
-      if (!defs.used.has(primary)) defs.used.set(primary, { primary, original: restatement ? resolved : null, checkedAt: restatement?.checkedAt || null })
-      const row = defs.rowByDeclaration.get(primary) || defs.rowByDeclaration.get(resolved)
-      const go = row
-        ? ` data-lean-jump-label="${escapeHtml(row.label)}" data-lean-jump-target="${escapeHtml(row.target)}" data-lean-jump-page="${row.clip?.page ?? row.page ?? ''}" data-lean-from="${escapeHtml(from)}"`
-        : defs.canvas.jump(primary, from)
-      return ` data-lean-def="${escapeHtml(primary)}"${go}`
+      return mark(resolveLeanIdentifier(defs.index, full, scope))
     }
+    if (!refs) return textual
+    // Lean's own reading of the companion: each excerpt line found in the
+    // file is linked by what Lean resolved its names to. A line not in the
+    // file (an elaborated statement, which prints full names) is read as text.
+    const at = sourceLines(refs.lines, String(text).split('\n'), declarationLine)
+    const seen = new Map()
+    const identify = (shown, full, line) => {
+      const source = line === undefined ? null : at[line]
+      if (!source) return textual(shown, full)
+      const here = (refs.byLine.get(source) || []).filter(ref => ref.text === full || ref.text === shown)
+      if (!here.length) return null
+      const key = `${line}\u0000${here[0].text}`
+      const nth = seen.get(key) || 0
+      seen.set(key, nth + 1)
+      return mark(here[Math.min(nth, here.length - 1)].name)
+    }
+    identify.components = true
+    return identify
   }
+  // A resolved project declaration as a link: to its column item, else to
+  // its preamble entry. Its reader's restatement stands for it where the
+  // project has one.
+  function mark(resolved) {
+    if (!resolved || !defs.index.declarations.has(resolved)) return null
+    const restatement = leanRestatement(defs.index, resolved)
+    const primary = restatement?.qualified || resolved
+    const decl = defs.index.declarations.get(primary)
+    if (own(decl) || own(defs.index.declarations.get(resolved))) return null
+    if (!defs.used.has(primary)) defs.used.set(primary, { primary, original: restatement ? resolved : null, checkedAt: restatement?.checkedAt || null })
+    const row = defs.rowByDeclaration.get(primary) || defs.rowByDeclaration.get(resolved)
+    const go = row
+      ? ` data-lean-jump-label="${escapeHtml(row.label)}" data-lean-jump-target="${escapeHtml(row.target)}" data-lean-jump-page="${row.clip?.page ?? row.page ?? ''}" data-lean-from="${escapeHtml(from)}"`
+      : defs.canvas.jump(primary, from)
+    return ` data-lean-def="${escapeHtml(primary)}"${go}`
+  }
+}
+
+/** For each excerpt line, the 1-based line of the file it is a copy of, or
+ *  null: searched forward from the block's line, then in the whole file. */
+function sourceLines(fileLines, excerptLines, from) {
+  let cursor = Math.max(0, from - 1)
+  return excerptLines.map(line => {
+    const want = line.trimEnd()
+    if (!want.trim()) return null
+    let found = fileLines.findIndex((text, i) => i >= cursor && text.trimEnd() === want)
+    if (found < 0) found = fileLines.findIndex(text => text.trimEnd() === want)
+    if (found < 0) return null
+    cursor = found + 1
+    return found + 1
+  })
 }
 
 const KEYWORD = { theorem: 'theorem', lemma: 'lemma', structure: 'structure', class: 'class', inductive: 'inductive', def: 'def', abbrev: 'abbrev', opaque: 'opaque', axiom: 'axiom', field: 'field' }
@@ -748,7 +814,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
  * on, in the order they appear there. What a proof needs beyond that is
  * listed, folded, under the item whose proof needs it.
  */
-export function paperLeanSections(record, { leanIndex = null } = {}) {
+export function paperLeanSections(record, { leanIndex = null, leanRefs = null } = {}) {
   const reached = record.rows.slice(0, record.reached).filter(row => !row.repeat)
   const byKey = new Map(reached.map(row => [row.key, row]))
   // The item a proof-only row is folded under: the nearest ancestor reached
@@ -856,7 +922,7 @@ export function paperLeanSections(record, { leanIndex = null } = {}) {
     }
     return result
   }
-  const canvas = leanIndex && primary ? definitionsOnCanvas(leanIndex, primary) : null
+  const canvas = leanIndex && primary ? definitionsOnCanvas(leanIndex, primary, leanRefs) : null
   // Drawn twice when there is a preamble: once to learn which result names
   // which declarations, then with each local preamble above its result.
   const render = (local = new Map()) => order.map((key, index) => {

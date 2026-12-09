@@ -455,3 +455,38 @@ test('a proved-by claim shows its whole def and its proof; a block of several de
   assert.match(a, />DGP</)
   assert.match(a, /ind : True/)
 })
+
+// Skip, 2026-12-09, on `(row n).μ.ε` linking to nothing: names come from what
+// Lean resolved them to (the build's `.ilean`, carried by the check record),
+// each component of a field access on its own.
+test("with Lean's references, a field reached through a dot links to the declaration Lean chose", async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const model = [
+    'namespace P',
+    'structure ControlMean where',
+    '  ε : ℕ',
+    'structure Row where',
+    '  μ : ControlMean',
+    '-- ---- \\ref{as:x} ----',
+    'def Bound (row : Row) : Prop :=',
+    '  row.μ.ε ≤ 1',
+    'end P',
+    '',
+  ].join('\n')
+  const leanIndex = leanDeclarationIndex([{ file: 'checks/Model.lean', content: model }])
+  const lines = model.split('\n')
+  const at = text => lines.findIndex(line => line.includes(text)) + 1
+  const use = (text, name) => { const line = at('row.μ.ε'); const col = lines[line - 1].indexOf(text, lines[line - 1].indexOf('row.') + 3); return [line, col, col + text.length, name] }
+  const leanRefs = new Map([['checks/Model.lean', { names: ['P.Row.μ', 'P.ControlMean.ε'], at: [use('μ', 0), use('ε', 1)] }]])
+  const block = { kind: 'def', name: 'Bound', qualified: 'P.Bound', path: 'checks/Model.lean', startLine: at('-- ----'), endLine: at('  row.μ.ε'), part: null, declarations: ['Bound'],
+    source: lines.slice(at('-- ----') - 1, at('  row.μ.ε')).join('\n'), declaration: { line: at('def Bound'), text: lines.slice(at('def Bound') - 1, at('  row.μ.ε')).join('\n') }, check: null }
+  const record = { revision: 'f'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 2,
+    rows: [row('T', { via: 'body', depth: 0, parent: null }), row('as:x', { kind: 'assumption', envName: 'Assumption', number: '1', via: 'statement', depth: 1, parent: 'T',
+      lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [block] } })] }
+  const line = sections => sections.map(s => s.markdown).join('\n').split('\n').find(l => l.includes('≤') && l.includes('row'))
+  const lean = line(paperLeanSections(record, { leanIndex, leanRefs }))
+  assert.match(lean, /<span class="lean-def" data-lean-def="P\.Row\.μ"[^>]*>μ<\/span>\.<span class="lean-def" data-lean-def="P\.ControlMean\.ε"[^>]*>ε<\/span>/)
+  // Reading the text alone, the same line links nothing: the counterfactual.
+  assert.doesNotMatch(line(paperLeanSections(record, { leanIndex })), /data-lean-def="P\.ControlMean\.ε"/)
+})

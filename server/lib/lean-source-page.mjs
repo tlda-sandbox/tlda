@@ -57,21 +57,31 @@ export const LEAN_CODE_STYLE = "margin: 0; font: 0.8rem/1.55 'SF Mono', 'Fira Mo
 
 // `links` maps an identifier's last component to a link id: the identifier
 // is marked `data-lk` so the mapping table beside it can light it on hover.
-// `identify(shown, full)` returns the attributes that mark an identifier as
-// naming a project declaration (`full` is the name before namespace
-// shortening), or null; a comment's words are never identifiers.
-function renderTokenContent(text, tooltips, links, identify) {
+// `identify(shown, full, line)` returns the attributes that mark an
+// identifier on the excerpt's 0-based `line` as naming a project declaration
+// (`full` is the name before namespace shortening), or null; a comment's
+// words are never identifiers. With `identify.components`, a dotted name that
+// names nothing as a whole (`μ.ε` in `(row n).μ.ε`) is read one component at
+// a time, as Lean resolves a field access.
+function renderTokenContent(text, tooltips, links, identify, line) {
   if (!tooltips?.size && !links?.size && !identify || !text) return escapeText(text)
   const parts = text.split(new RegExp(`(${LEAN_NAME})`, 'u'))
   return parts.map((part, idx) => {
     if (idx % 2 === 0) return escapeText(part)
     const link = links?.get(part.split('.').at(-1))
     const tip = tooltips?.get(part)
-    const def = identify?.(part, tip || part) || null
-    if (!link && !tip && !def) return escapeText(part)
+    const def = identify?.(part, tip || part, line) || null
+    let inner = escapeText(part)
+    if (!def && identify?.components && part.includes('.')) {
+      inner = part.split(/(\.)/).map(piece => {
+        const found = piece && piece !== '.' ? identify(piece, piece, line) : null
+        return found ? `<span class="lean-def"${found}>${escapeText(piece)}</span>` : escapeText(piece)
+      }).join('')
+    }
+    if (!link && !tip && !def) return inner
     // A declaration's card names it in full, so its token needs no title.
     const cls = [tip && !def ? 'lean-ns' : null, link ? 'lean-link' : null, def ? 'lean-def' : null].filter(Boolean).join(' ')
-    return `<span class="${cls}"${link ? ` data-lk="${escapeAttribute(link)}"` : ''}${def || ''}${tip && !def ? ` title="${escapeAttribute(tip)}"` : ''}>${escapeText(part)}</span>`
+    return `<span class="${cls}"${link ? ` data-lk="${escapeAttribute(link)}"` : ''}${def || ''}${tip && !def ? ` title="${escapeAttribute(tip)}"` : ''}>${inner}</span>`
   }).join('')
 }
 
@@ -90,7 +100,7 @@ export function leanLinesHtml(source, { anchors = true, dimLines = null, tooltip
     const titleAttr = tip ? ` title="${escapeAttribute(tip)}"` : ''
     return `<span class="${cls}"${anchors ? ` id="L${index + 1}" data-source-line="${index + 1}"` : ''}${titleAttr}>${tokens.map(token => {
       const italic = token.fontStyle & 1 ? ';font-style:italic' : ''
-      return `<span style="color:${escapeAttribute(String(token.color || ''))}${italic}">${renderTokenContent(token.content, tooltips, links, token.fontStyle & 1 ? null : identify)}</span>`
+      return `<span style="color:${escapeAttribute(String(token.color || ''))}${italic}">${renderTokenContent(token.content, tooltips, links, token.fontStyle & 1 ? null : identify, index)}</span>`
     }).join('')}</span>`
   }).join('\n')
 }

@@ -79,7 +79,42 @@ export function parseLeanCheckRecord(text) {
     if (conclusions !== undefined && (!conclusions || typeof conclusions !== 'object' || Array.isArray(conclusions)
       || !Object.values(conclusions).every(list => Array.isArray(list) && list.every(isString)))) return { error: 'malformed uses conclusions' }
   }
+  if (record.references !== undefined) {
+    const { names, at } = record.references || {}
+    if (!Array.isArray(names) || !names.every(isString) || !Array.isArray(at)
+      || !at.every(ref => Array.isArray(ref) && ref.length === 4 && ref.every(Number.isSafeInteger) && ref[0] >= 1 && ref[1] >= 0 && ref[2] > ref[1] && ref[3] >= 0 && ref[3] < names.length)) {
+      return { error: 'malformed references' }
+    }
+  }
   return { record }
+}
+
+// Modules that are Lean's and its libraries', not the project's.
+const STANDARD_MODULES = new Set(['Init', 'Lean', 'Std', 'Mathlib', 'Batteries', 'Aesop', 'Qq', 'ProofWidgets', 'Plausible', 'ImportGraph', 'LeanSearchClient', 'Lake'])
+
+/**
+ * What Lean resolved each name in a module to, from the `.ilean` file Lake
+ * writes beside the module's build (the data go-to-definition reads): every
+ * use of a constant outside Lean and its standard libraries, as
+ * `{ names, at: [[line, startColumn, endColumn, nameIndex], ...] }`, lines
+ * 1-based and columns in UTF-16 code units as Lean reports them. A use that
+ * spans lines is left out: a name never does.
+ */
+export function leanReferencesFromIlean(ilean) {
+  const names = [], index = new Map(), at = []
+  for (const [key, value] of Object.entries(ilean?.references || {})) {
+    let ident
+    try { ident = JSON.parse(key)?.c } catch { continue }
+    if (!ident?.n || STANDARD_MODULES.has(String(ident.m || '').split('.')[0])) continue
+    for (const usage of value?.usages || []) {
+      const [line, col, endLine, endCol] = usage
+      if (![line, col, endLine, endCol].every(Number.isSafeInteger) || line !== endLine || endCol <= col) continue
+      if (!index.has(ident.n)) { index.set(ident.n, names.length); names.push(ident.n) }
+      at.push([line + 1, col, endCol, index.get(ident.n)])
+    }
+  }
+  at.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  return { names, at }
 }
 
 /**
