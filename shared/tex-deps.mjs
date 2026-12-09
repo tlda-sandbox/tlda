@@ -225,6 +225,65 @@ export function leanImportFiles(file, content, io) {
   return localLeanImports(content).map(rel => bases.map(base => base === '.' ? rel : `${base}/${rel}`).find(candidate => io.exists(candidate)) ?? rel)
 }
 
+// The `[[lean_lib]]` tables of a lakefile.toml: each library's name, srcDir,
+// roots and globs. Lake module names hold no quote, `#` or `]`, so a string is
+// read up to its closing quote and an array up to its first `]`.
+function tomlLeanLibraries(text) {
+  const uncommented = text.split('\n').map(line => {
+    let quote = null
+    for (let i = 0; i < line.length; i++) {
+      const char = line[i]
+      if (quote) { if (char === quote) quote = null } else if (char === '"' || char === "'") quote = char
+      else if (char === '#') return line.slice(0, i)
+    }
+    return line
+  }).join('\n')
+  const strings = value => [...value.matchAll(/"([^"\n]*)"|'([^'\n]*)'/g)].map(match => match[1] ?? match[2])
+  const tables = uncommented.split(/^[ \t]*(?=\[)/m)
+  const packageSrcDir = strings((tables[0].match(/^[ \t]*srcDir[ \t]*=[ \t]*("[^"\n]*"|'[^'\n]*')/m) || [, ''])[1])[0] ?? '.'
+  return tables.filter(table => /^\[\[[ \t]*lean_lib[ \t]*\]\]/.test(table)).map(table => {
+    const value = key => table.match(new RegExp(`^[ \\t]*${key}[ \\t]*=[ \\t]*("[^"\\n]*"|'[^'\\n]*'|\\[[^\\]]*\\])`, 'm'))?.[1]
+    const name = strings(value('name') || '')[0]
+    const roots = value('roots')
+    const globs = value('globs')
+    return {
+      srcDir: strings(value('srcDir') || '')[0] ?? packageSrcDir,
+      roots: roots ? strings(roots) : (globs || !name ? [] : [name]),
+      globs: globs ? strings(globs) : [],
+    }
+  })
+}
+
+// The source files a Lake package builds: each library's roots and the
+// modules its globs match (`M.*` is M and every module below it, `M.+` only
+// those below). A lakefile in the closure needs them: they are what `lake
+// build` compiles, so a revision without them does not build. Only
+// lakefile.toml is read; a lakefile.lean contributes no modules here.
+export function lakeLibraryFiles(pkg, { exists, read, list }) {
+  if (!pkg?.config.endsWith('.toml')) return []
+  const files = new Set()
+  const below = dir => {
+    for (const entry of list(dir)) {
+      const file = `${dir}/${entry.name}`
+      if (entry.directory) below(file)
+      else if (entry.name.endsWith('.lean')) files.add(file)
+    }
+  }
+  for (const library of tomlLeanLibraries(read(pkg.config) || '')) {
+    const srcDir = path.posix.normalize(path.posix.join(pkg.dir, library.srcDir))
+    if (srcDir === '..' || srcDir.startsWith('../') || srcDir.startsWith('/')) continue
+    const at = module => (srcDir === '.' ? '' : `${srcDir}/`) + module.replace(/\./g, '/')
+    for (const root of library.roots) if (exists(`${at(root)}.lean`)) files.add(`${at(root)}.lean`)
+    for (const glob of library.globs) {
+      const match = glob.match(/^(.*)\.([*+])$/)
+      const module = match ? match[1] : glob
+      if ((!match || match[2] === '*') && exists(`${at(module)}.lean`)) files.add(`${at(module)}.lean`)
+      if (match) below(at(module))
+    }
+  }
+  return [...files]
+}
+
 // Verification metadata that travels with attached companions: their Lake
 // package's config and toolchain, README files under checks/, and each
 // companion's Lean check record, whose status the paper shows.
@@ -252,7 +311,7 @@ export const createTexClosureMemo = () => new Map()
 
 function memoScope(memo, realRoot, exclusions) {
   const key = JSON.stringify([realRoot, exclusions])
-  if (!memo.has(key)) memo.set(key, { confined: new Map(), isFile: new Map(), read: new Map(), imports: new Map(), blocks: new Map(), checks: null })
+  if (!memo.has(key)) memo.set(key, { confined: new Map(), isFile: new Map(), read: new Map(), imports: new Map(), blocks: new Map(), packages: new Map(), libraries: new Map(), checks: null })
   return memo.get(key)
 }
 
@@ -283,7 +342,15 @@ function addSymbolicDependencies(root, sources, assets, exclude, mainFile, docum
     if (!confined(rel)) return false
     try { return fs.statSync(path.join(realRoot, rel)).isFile() } catch { return false }
   })
-  const io = { exists: isFile, read }
+  const list = rel => {
+    if (!confined(rel)) return []
+    let entries
+    try { entries = fs.readdirSync(path.join(realRoot, rel), { withFileTypes: true }) } catch { return [] }
+    return entries
+      .filter(entry => !excluded(`${rel}/${entry.name}`) && !isLakePath(`${rel}/${entry.name}`))
+      .map(entry => ({ name: entry.name, directory: entry.isDirectory() }))
+  }
+  const io = { exists: isFile, read, list }
   const admit = file => { for (const member of confined(file) || []) assets.add(member) }
   const pending = associations.map(item => item.path)
   // A companion's Lean check record is part of its reading: the status the
@@ -294,6 +361,7 @@ function addSymbolicDependencies(root, sources, assets, exclude, mainFile, docum
   }
   const seen = new Set()
   const lean = new Set()
+  const packages = new Set()
   while (pending.length) {
     const file = pending.shift()
     if (seen.has(file)) continue
@@ -307,6 +375,13 @@ function addSymbolicDependencies(root, sources, assets, exclude, mainFile, docum
     // package's source directories. Do not search installed packages, .lake,
     // or sweep a module's sibling directory.
     pending.push(...remember(scope.imports, file, () => leanImportFiles(file, content, io)))
+    // The package's config joins the closure below, and with it the modules
+    // its libraries build.
+    const pkg = remember(scope.packages, file, () => lakePackage(file, io))
+    if (pkg && !packages.has(pkg.config)) {
+      packages.add(pkg.config)
+      pending.push(...remember(scope.libraries, pkg.config, () => lakeLibraryFiles(pkg, io)))
+    }
   }
   for (const file of [...lakeSupportFiles(lean, io), ...readmes]) if (isFile(file)) admit(file)
 }

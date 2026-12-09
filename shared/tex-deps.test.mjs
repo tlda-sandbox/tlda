@@ -340,6 +340,60 @@ test('roots sharing one memo read each Lean file once and answer what separate w
   assert.deepEqual([...reads].filter(([, count]) => count > 1), [], 'no Lean file was read twice')
 })
 
+// A companion's lakefile joins the closure, and `lake build` compiles every
+// module its libraries name. New proof files that only the lakefile named
+// were never committed, so HEAD's lakefile named roots HEAD did not hold and
+// HEAD did not build (idiosyncratic-randomization, 2026-12-09).
+test('the modules a companion\'s lakefile builds belong to the closure', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tlda-lean-lake-roots-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const put = (file, content) => {
+    mkdirSync(join(dir, file, '..'), { recursive: true })
+    writeFileSync(join(dir, file), content)
+  }
+  put('paper.tex', String.raw`\label{thm:main}`)
+  put('checks/lakefile.toml', `name = "checks"
+defaultTargets = ["Checks"]
+
+[[lean_lib]]
+name = "Proofs"
+srcDir = "Proofs"
+roots = [
+  "Step", # a comment holding "Commented"
+  "Nested.Deep",
+]
+
+[[lean_lib]]
+name = "Checks"
+srcDir = "."
+roots = ["Main", "Unreferenced"]
+
+[[lean_lib]]
+name = "Rates"
+globs = ["Rate.+", "Single"]
+
+[[lean_lib]]
+name = "Bare"
+`)
+  put('checks/Main.lean', '-- ---- \\ref{thm:main} ----\n')
+  put('checks/Unreferenced.lean', 'import Helper\n')
+  put('checks/Helper.lean', 'def h := 1\n')
+  put('checks/Proofs/Step.lean', 'def s := 1\n')
+  put('checks/Proofs/Nested/Deep.lean', 'def d := 1\n')
+  put('checks/Proofs/Commented.lean', 'def c := 1\n')
+  put('checks/Rate.lean', 'def r := 1\n')
+  put('checks/Rate/A.lean', 'def a := 1\n')
+  put('checks/Rate/B/C.lean', 'def c := 1\n')
+  put('checks/Single.lean', 'def s := 1\n')
+  put('checks/Bare.lean', 'def b := 1\n')
+  put('checks/Probe.lean', 'def p := 1\n')
+  const lean = scanTexDependencyClosure('paper.tex', dir).assets.filter(file => file.endsWith('.lean')).sort()
+  assert.deepEqual(lean, [
+    'checks/Bare.lean', 'checks/Helper.lean', 'checks/Main.lean', 'checks/Proofs/Nested/Deep.lean', 'checks/Proofs/Step.lean',
+    'checks/Rate/A.lean', 'checks/Rate/B/C.lean', 'checks/Single.lean', 'checks/Unreferenced.lean',
+  ])
+})
+
 // Overleaf templates commonly keep figures in a folder named by \graphicspath
 // and reference them by bare name. The closure followed only the directories
 // LaTeX tries before the graphics path, so those figures never reached the
