@@ -798,6 +798,8 @@ export function paperLeanSections(record, { leanIndex = null } = {}) {
     ? `Edges, for ${withEdges.length} mapped theorem${withEdges.length === 1 ? '' : 's'}, against what each statement cites: ${withEdges.length - differ.length - unmeasured - explainedCount} agree, ${explainedCount ? `${explainedCount} differ with a reason in the Lean, ` : ''}${differ.length} differ unexplained${differ.length ? ` (${differ.map(itemName).join(', ')})` : ''}, ${unmeasured} not measured.`
     : ''
   const shownKeys = new Set(shown.map(r => r.key))
+  // A chip goes to an item the column draws; a section has no entry of its own.
+  const drawn = new Set([...shownKeys, ...[...folded.values()].flat().map(r => r.key)])
   const directChildren = new Map()
   for (const edge of record.rows.slice(0, record.reached)) {
     if (!edge.parent) continue
@@ -872,7 +874,7 @@ export function paperLeanSections(record, { leanIndex = null } = {}) {
       flushEqStubs()
       if (canvas) canvas.referrer = `row:${row.key}`
       if (local.has(row.key)) out.push(...localPreamble(defs, local.get(row.key), itemName(row)))
-      out.push(...itemMarkdown(row, { note: standalone.has(row.key) ? 'not used by a body result' : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, defs, chip: k => rowOf(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
+      out.push(...itemMarkdown(row, { note: standalone.has(row.key) ? 'not used by a body result' : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, defs, chip: k => drawn.has(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
       const proof = folded.get(row.key)
       if (!proof?.length) continue
       out.push('<details>', `<summary>Used in the proof of ${itemName(row)} · ${proof.length} items</summary>`, '')
