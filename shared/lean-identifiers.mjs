@@ -7,6 +7,15 @@
 import { companionDeclarations, restatedPairs, structureFields } from './paper-lean-correspondence.mjs'
 import { maskLeanNonCode } from './symbolic-reading.mjs'
 
+// A Lean identifier, as Lean reads one: letters of any script (Greek, letterlike
+// symbols, subscripts), `_`, digits and `'` after the first; λ, Π and Σ are
+// binders, never names. `LEAN_NAME` takes dotted components.
+const LEAN_START = "(?![λΠΣ])[\\p{L}_]"
+const LEAN_REST = "[\\p{L}\\p{N}_']"
+export const LEAN_IDENT = `${LEAN_START}${LEAN_REST}*`
+export const LEAN_NAME = `${LEAN_START}[\\p{L}\\p{N}_'.]*`
+const startsIdent = new RegExp(`^${LEAN_START}`, 'u')
+
 // The first line of a `/-- ... -/` docstring ending just above `line`, or `line`.
 function docStart(lines, line) {
   let i = line - 2
@@ -17,26 +26,45 @@ function docStart(lines, line) {
 
 // The `open` commands of a file, each with the namespace it was written in
 // and how far it reaches: to the `end` of the namespace or section it is in.
+// A `variable` command is the line it starts on and the indented lines that
+// continue it.
+function variableCommand(raw, code, i) {
+  let end = i
+  while (end + 1 < code.length && /^\s+\S/.test(code[end + 1])) end++
+  return { text: raw.slice(i, end + 1).join('\n'), last: end }
+}
+
 function scopeEvents(content) {
+  const raw = String(content).split('\n')
   const code = maskLeanNonCode(content).split('\n')
-  const frames = [{ namespace: '', opens: [], start: 1 }]
+  const frames = [{ namespace: '', opens: [], variables: [], start: 1 }]
   const opens = []
+  const variables = []
   const namespaces = []
   for (let i = 0; i < code.length; i++) {
     const line = code[i]
     const top = frames.at(-1)
     const opened = /^\s*namespace\s+(\S+)/.exec(line)
     if (opened) {
-      frames.push({ namespace: top.namespace ? `${top.namespace}.${opened[1]}` : opened[1], opens: [], start: i + 1 })
+      frames.push({ namespace: top.namespace ? `${top.namespace}.${opened[1]}` : opened[1], opens: [], variables: [], start: i + 1 })
       continue
     }
-    if (/^\s*(?:noncomputable\s+)?section\b/.test(line)) { frames.push({ namespace: top.namespace, opens: [], start: i + 1 }); continue }
+    if (/^\s*(?:noncomputable\s+)?section\b/.test(line)) { frames.push({ namespace: top.namespace, opens: [], variables: [], start: i + 1 }); continue }
     if (/^\s*end\b/.test(line)) {
       if (frames.length > 1) {
         const frame = frames.pop()
         namespaces.push({ namespace: frame.namespace, from: frame.start, to: i + 1 })
         for (const open of frame.opens) open.to = i + 1
+        for (const variable of frame.variables) variable.to = i + 1
       }
+      continue
+    }
+    if (/^variable\b/.test(line.trimStart())) {
+      const { text, last } = variableCommand(raw, code, i)
+      const entry = { text, from: i + 1, to: Infinity }
+      top.variables.push(entry)
+      variables.push(entry)
+      i = last
       continue
     }
     const open = /^\s*open\s+(.*)$/.exec(line)
@@ -60,7 +88,13 @@ function scopeEvents(content) {
     }
   }
   for (const frame of frames.slice(1)) namespaces.push({ namespace: frame.namespace, from: frame.start, to: Infinity })
-  return { opens, namespaces }
+  return { opens, variables, namespaces }
+}
+
+/** The `variable` commands in force at a line of a file, in source order:
+ *  the binders Lean adds to a declaration there without its text naming them. */
+export function leanVariablesAt(index, file, line) {
+  return index.scopeEventsOf(file).variables.filter(v => v.from < line && line < v.to).map(v => v.text)
 }
 
 const prefixes = namespace => {
@@ -104,7 +138,7 @@ export function leanDeclarationIndex(files) {
   for (const name of declarations.keys()) for (const prefix of prefixes(name).slice(1)) namespaces.add(prefix)
   const events = new Map()
   const scopeEventsOf = file => {
-    if (!events.has(file)) events.set(file, contents.has(file) ? scopeEvents(contents.get(file)) : { opens: [], namespaces: [] })
+    if (!events.has(file)) events.set(file, contents.has(file) ? scopeEvents(contents.get(file)) : { opens: [], variables: [], namespaces: [] })
     return events.get(file)
   }
   return { declarations, contents, restated, namespaces, scopeEventsOf }
@@ -164,11 +198,11 @@ export function leanRestatement(index, qualified) {
 export function leanBoundNames(text) {
   const code = maskLeanNonCode(String(text || ''))
   const bound = new Set()
-  const words = s => s.trim().split(/\s+/).filter(w => /^[A-Za-z_]/.test(w))
+  const words = s => s.trim().split(/\s+/).filter(w => startsIdent.test(w))
   for (const m of code.matchAll(/[({⦃[]\s*([^:(){}[\]⦃⦄]+?)\s*:(?!=)/gu)) for (const w of words(m[1])) bound.add(w)
   for (const m of code.matchAll(/(?:∀|∃|∃!|fun|λ|Σ|∑|∏|⋃|⋂)\s*([^,:=>]*?)\s*(?:,|:|=>|↦)/gu)) for (const w of words(m[1].replace(/[({⦃[\]})⦄]/g, ' '))) bound.add(w)
-  for (const m of code.matchAll(/\b(?:let|have|obtain|set)\s+([A-Za-z_][A-Za-z0-9_']*)/g)) bound.add(m[1])
-  for (const m of code.matchAll(/^\s+([A-Za-z_][A-Za-z0-9_']*)\s*:(?!=)/gm)) bound.add(m[1])
+  for (const m of code.matchAll(new RegExp(`\\b(?:let|have|obtain|set)\\s+(${LEAN_IDENT})`, 'gu'))) bound.add(m[1])
+  for (const m of code.matchAll(new RegExp(`^\\s+(${LEAN_IDENT})\\s*:(?!=)`, 'gmu'))) bound.add(m[1])
   return bound
 }
 
@@ -199,8 +233,9 @@ function signatureLines(lines, decl) {
   return text
 }
 
-/** The card for one declaration: where it is, its docstring and signature. */
-export function leanDeclarationCard(index, qualified) {
+/** The card for one declaration: where it is, its docstring and signature,
+ *  cut at `lines` lines. */
+export function leanDeclarationCard(index, qualified, { lines: limit = SIGNATURE_LINES } = {}) {
   const decl = index.declarations.get(qualified)
   if (!decl) return null
   const lines = index.contents.get(decl.path).split('\n')
@@ -210,7 +245,7 @@ export function leanDeclarationCard(index, qualified) {
     : decl.kind === 'field' ? (/--\s*(.*)$/.exec(lines[decl.line - 1])?.[1].trim() || null) : null
   const all = signatureLines(lines, decl).filter(line => !/^\s*--\s*(-{4,}|>)/.test(line))
   while (all.length && !all.at(-1).trim()) all.pop()
-  const shown = all.slice(0, SIGNATURE_LINES)
+  const shown = all.slice(0, limit)
   // Re-indent a field's lines to the left margin of the card.
   const indent = Math.min(...shown.filter(l => l.trim()).map(l => l.search(/\S/)))
   const signature = shown.map(l => l.slice(Number.isFinite(indent) ? indent : 0)).join('\n')

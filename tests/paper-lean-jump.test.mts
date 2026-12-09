@@ -106,8 +106,7 @@ test('jumpToPaperLeanEntry pans to an unloaded proof section, then locates and u
   }
 })
 
-test('attachPaperLeanSourceClick opens clicked file:line links and jumps on Uses chips', () => {
-  const opened: Array<[string, string, number, boolean | undefined]> = []
+test('attachPaperLeanSourceClick jumps on names and Uses chips and opens no Lean file', () => {
   const jumped: Array<[string, number, string, string]> = []
   const listeners = new Map<string, Function>()
   const doc: any = {
@@ -116,10 +115,9 @@ test('attachPaperLeanSourceClick opens clicked file:line links and jumps on Uses
   }
   const detach = attachPaperLeanSourceClick(
     doc,
-    'idio',
-    (project, file, line, _col, alt) => { opened.push([project, file, line, alt]) },
     (target, page, label, fromLabel) => { jumped.push([target, page, label, fromLabel]) },
   )
+  // A file:line written by an older build is inert: nothing opens it.
   let prevented = false
   listeners.get('click')!({
     button: 0, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
@@ -127,8 +125,8 @@ test('attachPaperLeanSourceClick opens clicked file:line links and jumps on Uses
     preventDefault: () => { prevented = true },
     stopImmediatePropagation: () => {},
   })
-  assert.equal(prevented, true)
-  assert.deepEqual(opened, [['idio', 'checks/Corollaries.lean', 35, false]])
+  assert.equal(prevented, false)
+  assert.deepEqual(jumped, [])
 
   prevented = false
   listeners.get('click')!({

@@ -8,7 +8,7 @@
  * fixed over the canvas, so a section's frame never clips it and nothing in
  * the section moves when it opens. Clicking the identifier itself is the
  * section's ordinary link (paperLeanJump.ts): to the column's item, or to the
- * declaration's file and line.
+ * declaration's entry in the column's Lean definitions.
  */
 
 const SHOW_DELAY_MS = 220

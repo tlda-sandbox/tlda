@@ -353,52 +353,33 @@ export async function jumpToPaperLeanEntry(
 }
 
 /**
- * Click/Enter handler inside Paper ⇄ Lean sections:
- * - quiet file:line references (`[data-lean-file][data-lean-line]`) open the
- *   real Lean source file at that exact line on demand;
- * - "Uses" chips (`[data-lean-jump-label]`) jump smoothly within the Paper ⇄ Lean
- *   column to the referenced assumption/definition.
- * Identifiers naming a project declaration carry one of the two.
+ * Click/Enter handler inside Paper ⇄ Lean sections: a name or "Uses" chip
+ * (`[data-lean-jump-label]`) jumps on the canvas to the item or definition
+ * it names. Nothing in a section opens a Lean file: the Lean is read on the
+ * canvas and is never edited from it.
  */
 export function attachPaperLeanSourceClick(
   root: Document | HTMLElement,
-  projectName: string,
-  openFile: (project: string, file: string, line: number, column?: number, alternate?: boolean) => unknown,
   onJumpLabel?: (target: string, page: number, label: string, fromLabel: string) => void,
   onHintLabel?: (target: string, label: string) => (() => void) | undefined,
 ) {
   const useChip = (target: EventTarget | null) =>
     (target as Element | null)?.closest?.<HTMLElement>('[data-lean-jump-label]')
-  const activate = (target: EventTarget | null, shiftKey: boolean, event: Event) => {
+  const activate = (target: EventTarget | null, event: Event) => {
     const jumpEl = useChip(target)
-    if (jumpEl && onJumpLabel) {
-      const label = jumpEl.dataset.leanJumpLabel
-      const docTarget = jumpEl.dataset.leanJumpTarget || ''
-      const page = Number(jumpEl.dataset.leanJumpPage) || 0
-      const fromLabel = jumpEl.dataset.leanFrom || ''
-      if (label) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        onJumpLabel(docTarget, page, label, fromLabel)
-        return
-      }
-    }
-    const el = (target as Element | null)?.closest?.<HTMLElement>('[data-lean-file][data-lean-line]')
-    if (!el) return
-    const file = el.dataset.leanFile
-    const line = Number(el.dataset.leanLine)
-    if (!file || !Number.isInteger(line) || line < 1) return
+    const label = jumpEl?.dataset.leanJumpLabel
+    if (!jumpEl || !label || !onJumpLabel) return
     event.preventDefault()
     event.stopImmediatePropagation()
-    void openFile(projectName, file, line, undefined, shiftKey)
+    onJumpLabel(jumpEl.dataset.leanJumpTarget || '', Number(jumpEl.dataset.leanJumpPage) || 0, label, jumpEl.dataset.leanFrom || '')
   }
   const onClick = (event: MouseEvent) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey) return
-    activate(event.target, event.shiftKey, event)
+    activate(event.target, event)
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'Enter' && event.key !== ' ') return
-    activate(event.target, event.shiftKey, event)
+    activate(event.target, event)
   }
   let clearHint: (() => void) | undefined
   let hintedChip: HTMLElement | null | undefined

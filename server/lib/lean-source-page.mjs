@@ -1,5 +1,6 @@
 import { leanSourceLocation } from '../../shared/lean-line-reference.mjs'
 import { leanTokens } from '../../shared/lean-highlight.mjs'
+import { LEAN_NAME } from '../../shared/lean-identifiers.mjs'
 
 function escapeText(text) {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -61,7 +62,7 @@ export const LEAN_CODE_STYLE = "margin: 0; font: 0.8rem/1.55 'SF Mono', 'Fira Mo
 // shortening), or null; a comment's words are never identifiers.
 function renderTokenContent(text, tooltips, links, identify) {
   if (!tooltips?.size && !links?.size && !identify || !text) return escapeText(text)
-  const parts = text.split(/([A-Za-z_][A-Za-z0-9_'.]*)/)
+  const parts = text.split(new RegExp(`(${LEAN_NAME})`, 'u'))
   return parts.map((part, idx) => {
     if (idx % 2 === 0) return escapeText(part)
     const link = links?.get(part.split('.').at(-1))

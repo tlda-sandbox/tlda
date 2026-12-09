@@ -41,11 +41,12 @@ test("a section's height before it renders counts what shows, and not what is fo
   assert.equal(withFold, shown + 30)
 })
 
-test('Lean is drawn as the app draws Lean, flat and coloured, with clickable quiet file:line', () => {
+test('Lean is drawn as the app draws Lean, flat and coloured, with its file:line as quiet text, never a link', () => {
   const text = paperLeanMarkdown(record)
   assert.match(text, /<pre style="[^"]*background: transparent[^"]*"><code class="language-lean"><span class="line"[^>]*>/)
   assert.ok(!text.includes('```'))
-  assert.match(text, /\*\*thmA\*\* · theorem · <span role="button" tabindex="0" data-lean-file="checks\/A\.lean" data-lean-line="7"[^>]*color: #6a737d; font-size: 0\.85em;[^>]*>checks\/A\.lean:7<\/span>/)
+  assert.match(text, /\*\*thmA\*\* · theorem · <span style="color: #6a737d; font-size: 0\.85em;">checks\/A\.lean:7<\/span>/)
+  assert.ok(!text.includes('data-lean-file'), 'no Lean location opens a file')
 })
 
 test('HTML-coloured Lean lines do not inflate estimateSectionHeight through span markup', async () => {
@@ -123,8 +124,9 @@ test('bundled structures fold inline, long Lean wraps, prefixes shorten, boilerp
   // Unbacked equations are compacted into one quiet line with anchors preserved.
   assert.match(md, /No separate Lean block: <span id="lean-label-eq-one" data-lean-label="eq:one" data-lean-target="main">Eq\. \(3\.14\)<\/span>, <span id="lean-label-eq-two" data-lean-label="eq:two" data-lean-target="main">Eq\. \(3\.15\)<\/span>/)
   assert.ok(!md.includes('### <span id="lean-label-eq-one"'))
-  // External hypothesis surfaced with clickable file:line and hover docstring.
-  assert.match(md, /assumed in Lean, not proved:.*data-lean-file="checks\/Hypotheses\.lean" data-lean-line="1146" title="Kuratowski-Ryll-Nardzewski \(checks\/Hypotheses\.lean:1146\)".*>MeasurableSelection<\/span>/)
+  // External hypothesis surfaced with its place and docstring on hover. With
+  // no declaration index it has no definition on the canvas, so it is text.
+  assert.match(md, /assumed in Lean, not proved:.*<span title="Kuratowski-Ryll-Nardzewski \(checks\/Hypotheses\.lean:1146\)"[^>]*>MeasurableSelection<\/span>/)
   // Wrapped Lean code, shortened prefixes with full-name hover tooltips, hover-revealed boilerplate lines.
   assert.match(md, /white-space: pre-wrap; overflow-wrap: anywhere;/)
   assert.match(md, /<span class="lean-ns" title="PanelRevision\.Checks\.TwoWayRow">TwoWayRow<\/span>/)
@@ -280,14 +282,16 @@ test("a project identifier in a block's Lean opens its declaration's card and go
     ],
   }
   const plain = paperLeanSections(dgpRecord)
-  const [section] = paperLeanSections(dgpRecord, { leanIndex })
+  const section = paperLeanSections(dgpRecord, { leanIndex }).find(s => s.page === 1)
   const md = section.markdown
   const dgp = md.slice(md.indexOf('data-lean-label="as:dgp"'), md.indexOf('<template'))
-  // The proofs' Population, read through the reader's restatement: its file and line.
-  assert.match(dgp, /<span class="lean-def" data-lean-def="P\.S64\.Restated\.Population" data-lean-file="checks\/Objects\.lean" data-lean-line="2">Population<\/span>/)
+  // The proofs' Population, read through the reader's restatement: its entry
+  // in the column's Lean definitions, on the canvas.
+  assert.match(dgp, /<span class="lean-def" data-lean-def="P\.S64\.Restated\.Population" data-lean-jump-label="lean:P\.S64\.Restated\.Population" data-lean-jump-target="main" data-lean-jump-page="" data-lean-from="Assumption 2\.2">Population<\/span>/)
   // A declaration the column states goes to its item there.
   assert.match(dgp, /<span class="lean-def" data-lean-def="P\.Body\.PotentialOutcomes" data-lean-jump-label="as:po" data-lean-jump-target="main" data-lean-jump-page="1" data-lean-from="Assumption 2\.2">PotentialOutcomes<\/span>/)
-  assert.match(dgp, /data-lean-def="P\.Body\.sigmaG" data-lean-file="checks\/Body\.lean" data-lean-line="7">sigmaG</)
+  assert.match(dgp, /data-lean-def="P\.Body\.sigmaG" data-lean-jump-label="lean:P\.Body\.sigmaG" data-lean-jump-target="main"[^>]*>sigmaG</)
+  assert.ok(!md.includes('data-lean-file'), 'no name opens a file')
   // Not its own name, a bound variable, a field accessed through one, or a comment's words.
   assert.ok(!/data-lean-def="P\.Body\.DGP"/.test(dgp))
   assert.ok(!/data-lean-def="[^"]*">(s|s\.law|k)</.test(dgp))
@@ -296,8 +300,8 @@ test("a project identifier in a block's Lean opens its declaration's card and go
   // proofs' original is and how the two are paired.
   assert.equal([...md.matchAll(/<template data-lean-def-card="P\.S64\.Restated\.Population">/g)].length, 1)
   const card = md.slice(md.indexOf('<template data-lean-def-card="P.S64.Restated.Population">'), md.indexOf('</template>', md.indexOf('<template data-lean-def-card="P.S64.Restated.Population">')))
-  assert.match(card, /structure<\/span> <strong title="P\.S64\.Restated\.Population">Restated\.Population<\/strong> · <span role="button" tabindex="0" data-lean-file="checks\/Objects\.lean" data-lean-line="2"/)
-  assert.match(card, /restatement of <span title="P\.S64\.Population">S64\.Population<\/span> · <span[^>]*data-lean-file="checks\/Proofs\/S64\.lean" data-lean-line="3"[^>]*>[^<]*<\/span> · matched by its <code>Restated\.<\/code> name/)
+  assert.match(card, /structure<\/span> <strong title="P\.S64\.Restated\.Population">Restated\.Population<\/strong> · <span style="color: #6a737d;">checks\/Objects\.lean:2<\/span>/)
+  assert.match(card, /restatement of <span title="P\.S64\.Population">S64\.Population<\/span> · <span style="color: #6a737d;">checks\/Proofs\/S64\.lean:3<\/span> · matched by its <code>Restated\.<\/code> name/)
   assert.ok(!/\n\n/.test(card), 'a card is one HTML block')
   const poCard = md.slice(md.indexOf('<template data-lean-def-card="P.Body.PotentialOutcomes">'))
   assert.match(poCard, /In Paper ⇄ Lean as <span role="button" tabindex="0" data-lean-jump-label="as:po"[^>]*>Assumption 2\.1<\/span>/)
@@ -312,4 +316,68 @@ test("a project identifier in a block's Lean opens its declaration's card and go
   assert.match(html, /<template data-lean-def-card="P\.S64\.Restated\.Population">\n<div/)
   assert.match(html, /<span class="lean-def" data-lean-def="P\.Body\.sigmaG"/)
   assert.ok(!html.includes('&lt;template'))
+})
+
+// Skip, 2026-12-09, on a name whose definition no paper item states: "put it
+// on the fucking canvas". Every name the column links opens on the canvas,
+// through the DocView like any column link, and never in an editor. The
+// variable lines Lean adds to a declaration are shown with it.
+test('every name the column links has its definition drawn on the canvas, with the variables Lean adds to it', async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const body = [
+    'namespace P.Body',
+    'variable {n : ℕ}',
+    '  (X : Fin n → ℝ)',
+    '/-- The first helper. -/',
+    'def helperA : ℕ := helperB',
+    'def helperB : ℕ := 1',
+    '-- ---- \\ref{as:x} ----',
+    'structure Spec where',
+    '  v : ℕ := helperA',
+    'end P.Body',
+    'def outside : ℕ := 0',
+    '',
+  ].join('\n')
+  const leanIndex = leanDeclarationIndex([{ file: 'checks/Body.lean', content: body }])
+  const lines = body.split('\n')
+  const at = text => lines.findIndex(line => line.includes(text)) + 1
+  const spec = { kind: 'structure', name: 'Spec', qualified: 'P.Body.Spec', path: 'checks/Body.lean', startLine: at('-- ----'), endLine: at('  v :'), part: null,
+    source: lines.slice(at('-- ----') - 1, at('  v :')).join('\n'), declaration: { line: at('structure Spec'), text: lines.slice(at('structure Spec') - 1, at('  v :')).join('\n') }, check: null, fields: [] }
+  const sections = paperLeanSections({
+    revision: 'c'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 2,
+    rows: [
+      row('T', { via: 'body', depth: 0, parent: null }),
+      row('as:x', { via: 'statement', depth: 1, parent: 'T', kind: 'assumption', envName: 'Assumption', number: '1',
+        lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [spec] } }),
+    ],
+  }, { leanIndex })
+  assert.equal(sections.length, 2)
+  const [definitions, page] = sections
+  // The item shows the variables in force above its Lean.
+  const item = page.markdown.slice(page.markdown.indexOf('data-lean-label="as:x"'), page.markdown.indexOf('</main>'))
+  assert.ok(item.indexOf('class="lean-vars"') < item.indexOf('>Spec<'))
+  assert.match(item, /class="lean-vars"[^]*variable[^]*\{n : ℕ\}[^]*\(X : Fin n → ℝ\)/)
+  assert.match(item, /data-lean-def="P\.Body\.helperA" data-lean-jump-label="lean:P\.Body\.helperA" data-lean-jump-target="main"/)
+  // The preamble heads the column, each definition anchored as a column item
+  // is, and includes what a definition names in turn; nothing unnamed.
+  assert.equal(definitions.page, null)
+  assert.equal(definitions.name, 'main-preamble')
+  assert.match(definitions.markdown, /## Preamble/)
+  const md = definitions.markdown
+  const a = md.indexOf('<span id="lean-label-lean-P-Body-helperA" data-lean-label="lean:P.Body.helperA" data-lean-target="main"></span>')
+  const b = md.indexOf('<span id="lean-label-lean-P-Body-helperB" data-lean-label="lean:P.Body.helperB" data-lean-target="main"></span>')
+  assert.ok(a > 0 && b > a, 'both helpers, in file order')
+  assert.ok(!md.includes('outside'))
+  assert.match(md.slice(a, b), /The first helper\./)
+  assert.match(md.slice(a, b), /class="lean-vars"/)
+  assert.match(md.slice(a, b), /data-lean-def="P\.Body\.helperB" data-lean-jump-label="lean:P\.Body\.helperB"/)
+  assert.ok(!md.includes('class="lean-item"'), 'a definition is not a paper item')
+  assert.ok(!md.includes('data-lean-file'))
+  // The column's listing finds each entry as a jump target.
+  const entries = [...md.matchAll(/<span id="lean-label-[^"]+" data-lean-label="([^"]+)"(?: data-lean-target="([^"]+)")?>/g)].map(m => m[1])
+  assert.deepEqual(entries, ['lean:P.Body.helperA', 'lean:P.Body.helperB'])
+  // Without the project's declarations there is nothing to place.
+  assert.equal(paperLeanSections({ revision: 'c'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 2,
+    rows: [row('T', { via: 'body', depth: 0, parent: null })] }).length, 1)
 })

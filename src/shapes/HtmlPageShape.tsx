@@ -5,7 +5,6 @@ import { attachLeanDefinitionHover } from '../leanDefinitionHover'
 import { isLeanVerificationDocView } from './docViewTarget'
 import { setPaperLeanReturn } from '../paperLeanVisibility'
 import { isFleetHudHidden } from '../wm/fleet-hud-state'
-import { openSource } from '../sourceEditorJump'
 import {
   BaseBoxShapeUtil,
   HTMLContainer,
@@ -2332,11 +2331,14 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
           (project?.pages as Array<{ shapeId: string; source?: string }> | undefined)?.find(p => p.shapeId === shape.id)?.source ||
           (project?.slideInfo as { slides?: Array<{ file?: string }> } | undefined)?.slides?.find(s => s?.file)?.file ||
           ''
-        const source = project?.projectName
+        const isPaperLean = Boolean(project?.projectName && PAPER_LEAN_URL_RE.test(shape.props.url || ''))
+        // A Paper ⇄ Lean section is generated from the Lean, which is read on
+        // the canvas and never edited from it: it has no source to open.
+        const source = project?.projectName && !isPaperLean
           ? attachHtmlSourceClick(doc, project.projectName, pageSource, window.document)
           : () => {}
-        const paperLean = project?.projectName && PAPER_LEAN_URL_RE.test(shape.props.url || '')
-          ? (root: Document | HTMLElement) => attachPaperLeanSourceClick(root, project.projectName, openSource, async (target, _page, label, fromLabel) => {
+        const paperLean = project?.projectName && isPaperLean
+          ? (root: Document | HTMLElement) => attachPaperLeanSourceClick(root, async (target, _page, label, fromLabel) => {
               const onError = (message: string) => showNavigateToast(editor, shape.id, message)
               const panel = !isFleetHudHidden() && editor.getCurrentPageShapes().find(s => isLeanVerificationDocView(s) && isMyFleetShape(s))
               if (panel) {
