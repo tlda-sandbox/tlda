@@ -36,11 +36,12 @@ async function canonicalPath(target) {
 export function createGitRemotes({ sourceDir, run = execFile } = {}) {
   if (!sourceDir) throw new Error('sourceDir is required')
 
-  const git = async args => run('git', args, {
+  const git = async (args, extraOptions = undefined) => run('git', args, {
     cwd: sourceDir,
     encoding: 'utf8',
     timeout: 120000,
     maxBuffer: 64 * 1024 * 1024,
+    ...(extraOptions || {}),
   })
   const output = async args => (await git(args)).stdout.trim()
   const lines = async args => (await output(args)).split('\n').map(line => line.trim()).filter(Boolean)
@@ -130,11 +131,21 @@ export function createGitRemotes({ sourceDir, run = execFile } = {}) {
     return mergeFetched(name, branch)
   }
 
-  async function push(name, branch, revision = 'HEAD') {
+  async function push(name, branch, revision = 'HEAD', { env } = {}) {
     await verifyRemote(name)
     await verifyBranch(branch)
     const commit = await output(['rev-parse', '--verify', `${revision}^{commit}`])
-    await git(['push', name, `${commit}:refs/heads/${branch}`])
+    if (revision !== 'HEAD') {
+      const head = await output(['rev-parse', '--verify', 'HEAD^{commit}'])
+      if (commit !== head) {
+        try {
+          await git(['merge-base', '--is-ancestor', commit, 'HEAD'])
+        } catch {
+          throw new Error(`Refusing to push commit ${commit.slice(0, 8)}: it is not on the project branch (not an ancestor of HEAD)`)
+        }
+      }
+    }
+    await git(['push', name, `${commit}:refs/heads/${branch}`], env ? { env } : undefined)
     return { remote: name, branch, commit }
   }
 

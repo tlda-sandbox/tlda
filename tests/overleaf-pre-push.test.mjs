@@ -32,7 +32,8 @@ test('remote and reference recognition, without contacting any service', () => {
 test('real local git pushes refuse missing approval and preserve existing hooks and primary tracking', t => {
   const root = mkdtempSync(path.join(tmpdir(), 'tlda-overleaf-approval-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_') && key !== 'TLDA_PUSH_APPROVAL_ID' && key !== 'OVERLEAF_PUSH_APPROVED'))
+  const AGENT_KEYS = new Set(['FLEET_ID', 'FLEET_MINT_ID', 'FLEET_LOCAL_ID', 'FLEET_HARNESS', 'TLDA_AGENT_CONFIG_DIR', 'TLDA_FENCED_SHELL', 'CLAUDECODE', 'ANTIGRAVITY_AGENTAPI_EXE', 'TLDA_REMOTE_PUSH'])
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_') && !AGENT_KEYS.has(key) && key !== 'TLDA_PUSH_APPROVAL_ID' && key !== 'OVERLEAF_PUSH_APPROVED'))
   Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' })
   const repo = path.join(root, 'paper')
   const run = (cwd, args, extra = {}) => {
@@ -134,5 +135,57 @@ test('real local git pushes refuse missing approval and preserve existing hooks 
   assert.equal(guardNamed.status, 0, guardNamed.stderr)
   assert.equal(targetHead('overleaf').stdout.trim(), secondHead)
   outcomes.push({ action: 'overleaf push with OVERLEAF_PUSH_APPROVED=#<id>', exit: guardNamed.status })
+
+  // Agent sessions must never run raw `git push` to Overleaf, even with an approval env var.
+  writeFileSync(path.join(repo, 'paper.txt'), 'Third local control.\n')
+  git('commit', '-am', 'Third local push')
+  const thirdHead = git('rev-parse', 'HEAD')
+  for (const extra of [
+    { FLEET_ID: 'fleet:test-agent', TLDA_PUSH_APPROVAL_ID: 'chat#12345' },
+    { CLAUDECODE: '1', OVERLEAF_PUSH_APPROVED: 'chat#12345' },
+  ]) {
+    const rawAgentPush = run(repo, ['push', 'overleaf', 'main'], extra)
+    assert.notEqual(rawAgentPush.status, 0)
+    assert.match(rawAgentPush.stderr, /agents may not run raw `git push`/i)
+    assert.match(rawAgentPush.stderr, /tlda project remote push overleaf/)
+    assert.equal(targetHead('overleaf').stdout.trim(), secondHead)
+  }
+  const tldaRemotePush = run(repo, ['push', 'overleaf', 'main'], {
+    FLEET_ID: 'fleet:test-agent',
+    TLDA_REMOTE_PUSH: '1',
+    TLDA_PUSH_APPROVAL_ID: 'chat#12345',
+  })
+  assert.equal(tldaRemotePush.status, 0, tldaRemotePush.stderr)
+  assert.equal(targetHead('overleaf').stdout.trim(), thirdHead)
+  outcomes.push({ action: 'agent raw push refused; TLDA_REMOTE_PUSH=1 with approval accepted', exit: tldaRemotePush.status })
   t.diagnostic(JSON.stringify({ surface: 'real git push to disposable local bare remotes only', outcomes }))
+})
+
+test('createGitRemotes.push refuses detached off-branch commits not reachable from HEAD', async t => {
+  const { createGitRemotes } = await import('../shared/git-remotes.mjs')
+  const root = mkdtempSync(path.join(tmpdir(), 'tlda-remote-offbranch-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const repo = path.join(root, 'paper')
+  const bare = path.join(root, 'overleaf.git')
+  const cleanEnv = { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' }
+  const runGit = (cwd, args) => {
+    const res = spawnSync('git', args, { cwd, env: cleanEnv, encoding: 'utf8' })
+    assert.equal(res.status, 0, res.stderr)
+    return res.stdout.trim()
+  }
+  runGit(root, ['init', '--initial-branch=main', repo])
+  runGit(root, ['init', '--bare', bare])
+  runGit(repo, ['remote', 'add', 'overleaf', bare])
+  runGit(repo, ['config', 'user.name', 'Test'])
+  runGit(repo, ['config', 'user.email', 'test@example.invalid'])
+  writeFileSync(path.join(repo, 'a.txt'), 'v1\n')
+  runGit(repo, ['add', 'a.txt'])
+  runGit(repo, ['commit', '-m', 'base'])
+  const tree = runGit(repo, ['rev-parse', 'HEAD^{tree}'])
+  const synthetic = runGit(repo, ['commit-tree', tree, '-m', 'detached synthetic'])
+  const remotes = createGitRemotes({ sourceDir: repo })
+  await assert.rejects(
+    remotes.push('overleaf', 'main', synthetic),
+    /not an ancestor of HEAD/,
+  )
 })

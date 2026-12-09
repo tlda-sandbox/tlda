@@ -10,15 +10,30 @@ a tlda chat reference for each push to Overleaf or an explicitly classified
 coauthor copy. The cited message must explicitly approve pushing that work to
 that destination. A request to finish the work is not push approval.
 
-The reference belongs to the push, not its commits:
+The reference belongs to the push, not its commits. Agents must **never** run
+raw `git push` to Overleaf or a coauthor copy — raw pushes bypass tlda's sync
+layer and can synthesize detached commits that diverge from the project branch.
+Agents must push through `tlda project remote push` with Skip's explicit
+approval chat id:
+
+```sh
+tlda project remote push overleaf main --approval chat#<approval-message-id>
+```
+
+For manual human pushes from an interactive shell (outside an agent session),
+`bin/overleaf-pre-push.mjs` also accepts:
 
 ```sh
 TLDA_PUSH_APPROVAL_ID='chat#<approval-message-id>' git push overleaf
 ```
 
-Replace the placeholder with the id of the actual approval. `#<id>` and a
-positive numeric id are also accepted, and so is the same reference in
-`OVERLEAF_PUSH_APPROVED`, the name the agent command guard reads. Do not export a default reference in a shell profile.
+Inside an agent session (`FLEET_ID` / `FLEET_MINT_ID` / `CLAUDECODE` / etc.),
+both `bin/overleaf-pre-push.mjs` and `bin/git-credential-overleaf.mjs` refuse
+raw `git push` unless it is invoked through `tlda project remote push`
+(`TLDA_REMOTE_PUSH=1`), and `tlda project remote push` refuses to push commits
+that are not ancestors of the project branch's `HEAD`. Replace the placeholder
+with the id of the actual approval. `#<id>` and a positive numeric id are also
+accepted. Do not export a default reference in a shell profile.
 The helper checks reference syntax, not the message's existence or meaning;
 forgery, reuse and approval of individual commits are outside its scope.
 

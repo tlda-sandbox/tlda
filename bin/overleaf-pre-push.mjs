@@ -1,7 +1,14 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
-import { parseCanonicalEventReference } from '../shared/canonical-references.mjs'
+import {
+  isAgentEnvironment,
+  isTldaRemotePush,
+  pushApprovalFromEnv,
+  pushApprovalReference,
+} from '../shared/overleaf-approval.mjs'
+
+export { isAgentEnvironment, isTldaRemotePush, pushApprovalFromEnv, pushApprovalReference }
 
 export function isOverleafRemote(name, destination) {
   if (name?.toLowerCase() === 'overleaf') return true
@@ -17,22 +24,7 @@ export function isOverleafRemote(name, destination) {
   return ['overleaf.com', 'git.overleaf.com'].includes(host?.toLowerCase())
 }
 
-export function pushApprovalReference(value) {
-  // Accepts chat#<id>, #<id> and a bare <id>.
-  const text = String(value || '').trim().replace(/^#(?=\d+$)/, '')
-  const reference = parseCanonicalEventReference(/^\d+$/.test(text) ? `chat#${text}` : text)
-  return reference?.type === 'chat' && Number.isSafeInteger(reference.id) && reference.id > 0
-    ? `chat#${reference.id}`
-    : null
-}
-
-// The push's approval reference, under either name an agent may use:
-// TLDA_PUSH_APPROVAL_ID, or OVERLEAF_PUSH_APPROVED (the name bash-guard reads).
-export function pushApprovalFromEnv(env = process.env) {
-  return pushApprovalReference(env.TLDA_PUSH_APPROVAL_ID) || pushApprovalReference(env.OVERLEAF_PUSH_APPROVED)
-}
-
-export function checkPushApproval(remote, destination, approval = pushApprovalFromEnv()) {
+export function checkPushApproval(remote, destination, approval = pushApprovalFromEnv(), env = process.env) {
   if (!remote || !destination) {
     console.error('Push refused: the approval hook requires Git pre-push remote and destination arguments.')
     return 1
@@ -50,9 +42,13 @@ export function checkPushApproval(remote, destination, approval = pushApprovalFr
     required = setting.stdout.trim() === 'true'
   }
   if (!required) return 0
+  if (isAgentEnvironment(env) && !isTldaRemotePush(env)) {
+    console.error(`Push refused: agents may not run raw \`git push\` to Overleaf or a coauthor copy — it bypasses tlda sync and can create a divergent history.\nWith Skip's explicit approval, run: tlda project remote push ${remote} <branch> --approval chat#<id>`)
+    return 1
+  }
   const reference = pushApprovalReference(approval)
   if (!reference) {
-    console.error('Push refused: Overleaf or a coauthor copy needs a tlda chat id of Skip\'s message explicitly approving pushing this work to that destination. A request to have the work done is not approval to push.\nPass that reference for this push with TLDA_PUSH_APPROVAL_ID=\'chat#<id>\' git push <remote>. The reference belongs to the push, not each commit.')
+    console.error(`Push refused: Overleaf or a coauthor copy needs a tlda chat id of Skip's message explicitly approving pushing this work to that destination. A request to have the work done is not approval to push.\nPass that reference via \`tlda project remote push ${remote} <branch> --approval chat#<id>\` (or for manual human pushes, \`TLDA_PUSH_APPROVAL_ID='chat#<id>' git push ${remote}\`). The reference belongs to the push, not each commit.`)
     return 1
   }
   console.error(`Push approval reference supplied: ${reference}. The caller asserts that this message explicitly approves this push; the hook does not verify the message.`)

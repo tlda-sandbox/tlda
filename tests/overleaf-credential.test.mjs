@@ -52,3 +52,26 @@ test('real Git credential protocol consumes dummy token privately with command-l
   assert.notEqual(wrong.status, 0)
   assert.equal((wrong.stdout + wrong.stderr).includes(dummy), false)
 })
+
+test('agent raw pushes are denied credentials even with OVERLEAF_PUSH_APPROVED, while fetches and TLDA_REMOTE_PUSH work', () => {
+  const run = () => assert.fail('must not query Keychain when OVERLEAF_TOKEN is set')
+  const pushing = { pushAncestor: () => ({ push: true, pid: 4242 }) }
+  const messages = []
+  assert.equal(
+    credential('get', request, { OVERLEAF_TOKEN: dummy, FLEET_ID: 'fleet:test', OVERLEAF_PUSH_APPROVED: 'chat#12345' }, run, msg => messages.push(msg), pushing),
+    '',
+  )
+  assert.equal(messages.length, 1)
+  assert.match(messages[0], /agents may not run raw `git push`/i)
+  assert.match(messages[0], /tlda project remote push overleaf/)
+  // Agent fetch remains allowed.
+  assert.equal(
+    credential('get', request, { OVERLEAF_TOKEN: dummy, FLEET_ID: 'fleet:test' }, run, undefined, fetching),
+    `username=git\npassword=${dummy}\n\n`,
+  )
+  // Sanctioned tlda remote push with explicit approval is allowed.
+  assert.equal(
+    credential('get', request, { OVERLEAF_TOKEN: dummy, FLEET_ID: 'fleet:test', TLDA_REMOTE_PUSH: '1', TLDA_PUSH_APPROVAL_ID: 'chat#12345' }, run, undefined, pushing),
+    `username=git\npassword=${dummy}\n\n`,
+  )
+})

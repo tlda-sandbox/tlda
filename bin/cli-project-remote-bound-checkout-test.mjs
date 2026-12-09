@@ -60,6 +60,39 @@ try {
   assert.equal(request.op, 'project-git-remote')
   assert.deepEqual(request.params, { project: 'paper', operation: 'push', name: 'origin' })
   assert.match(stdout, /"branch": "bound-branch"/)
+
+  // Verify --approval forwards normalized chat#<id> to project-git-remote.
+  request = null
+  const approvedChild = spawn(process.execPath, [join(repo, 'cli/tlda.mjs'), '--env', 'test', 'project', 'remote', 'push', 'overleaf', 'main', '--project', 'paper', '--approval', 'chat#11285973'], {
+    cwd: outsideCheckout,
+    env: { ...process.env, TLDA_CONFIG_DIR: configDir, TLDA_ENV: 'test' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let approvedStderr = ''
+  approvedChild.stderr.on('data', chunk => { approvedStderr += chunk })
+  const approvedStatus = await new Promise((resolve, reject) => {
+    approvedChild.on('error', reject)
+    approvedChild.on('exit', resolve)
+  })
+  assert.equal(approvedStatus, 0, approvedStderr)
+  assert.deepEqual(request.params, { project: 'paper', operation: 'push', name: 'overleaf', branch: 'main', approval: 'chat#11285973' })
+
+  // Verify invalid --approval fails before calling the daemon.
+  request = null
+  const badChild = spawn(process.execPath, [join(repo, 'cli/tlda.mjs'), '--env', 'test', 'project', 'remote', 'push', 'overleaf', 'main', '--project', 'paper', '--approval', 'yes'], {
+    cwd: outsideCheckout,
+    env: { ...process.env, TLDA_CONFIG_DIR: configDir, TLDA_ENV: 'test' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let badStderr = ''
+  badChild.stderr.on('data', chunk => { badStderr += chunk })
+  const badStatus = await new Promise((resolve, reject) => {
+    badChild.on('error', reject)
+    badChild.on('exit', resolve)
+  })
+  assert.notEqual(badStatus, 0)
+  assert.match(badStderr, /Invalid --approval reference/)
+  assert.equal(request, null)
 } finally {
   await new Promise(resolve => daemon.close(resolve))
   rmSync(root, { recursive: true, force: true })

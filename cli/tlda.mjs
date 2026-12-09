@@ -43,6 +43,7 @@ import { managedMcpCommand } from '../shared/managed-mcp.mjs'
 import { declaredLaunchdEnvNames, formatMissingLaunchdEnvWarning, renderEnvironmentPlist, resolveLaunchdEnv } from './lib/config-apply-env.mjs'
 import { botServicePaths as declaredBotServicePaths, parseBotMintId, resolveBotScript } from '../shared/bot-declaration.mjs'
 import { formatSystemStatus } from './lib/system-status.mjs'
+import { pushApprovalReference } from '../shared/overleaf-approval.mjs'
 import { rotateBeforeOpen } from '../shared/rotating-log.mjs'
 import {
   bootstrapLaunchdJob,
@@ -274,7 +275,7 @@ const COMMAND_HELP = {
   unlink:  'tlda project unlink <name> <source>\n\n  Detach exactly the local checkout currently linked to the project. The source must match the existing binding.',
   add:     'tlda project add <file> [file ...] [--project <name>] [--from <branch>]\n\n  Put files into the project this checkout is linked to, by putting them on its\n  tlda branch. The existing branch and history are preserved: this never\n  unlinks or reseeds. Running it twice adds nothing the second time.\n\n  A file that is present but untracked is staged with `git add` first, so the\n  settle includes it in the project branch.\n  --from  Take a file that is not in this working tree from another branch\n          (`git checkout <branch> -- <file>`), which is how you pull a file\n          that only exists on main into the project.',
   merge:   'tlda project merge [project] [--into <branch>] [--repo <path>] [--ff-only] [--from <repo>]\ntlda project merge --continue | --abort | --status [--repo <path>]\n\n  Land the version history tlda accumulated for a project on a real branch —\n  your own repository, or a linked remote such as Overleaf.\n\n  The app\'s copy shares no commit identity with your repository, so this is a\n  replay rather than a merge: every change is re-applied as its own commit,\n  keeping its author, date and message. Commits already present are recognised\n  by content, so running it twice lands nothing the second time.\n\n  --ff-only  Play the whole sequence or move nothing. This is the mode the\n             server runs unattended; it never resolves a conflict.\n  (default)  Play patches until one needs a decision, then stop with that\n             conflict in a scratch working tree for you to resolve.\n\n  --into     Branch to land on (default: the checked-out branch).\n  --repo     Repository to land in (default: the current directory).\n  --from     Replay from a repository already on this box instead of fetching.',
-  remote:  'tlda project remote add <remote> <url> [--project <name>]\ntlda project remote delete <remote> [--project <name>]\ntlda project remote pull|push|checkout <remote> [branch] [--project <name>]\n\n  Manage remotes on the existing Git repository linked to the project. The project is inferred from the current checkout unless --project is supplied.',
+  remote:  'tlda project remote add <remote> <url> [--project <name>]\ntlda project remote delete <remote> [--project <name>]\ntlda project remote pull|checkout <remote> [branch] [--project <name>]\ntlda project remote push <remote> [branch] [--project <name>] [--approval chat#<id>]\n\n  Manage remotes on the existing Git repository linked to the project. The project is inferred from the current checkout unless --project is supplied. Overleaf and coauthor remotes require Skip\'s explicit push approval via --approval chat#<id>.',
   push:    'tlda project push [name] [--dir /path]\n\n  Push source files to the server and trigger a rebuild.\n  Project name is inferred from the current directory if omitted.',
   promote: 'tlda project promote <name> --from <source-environment> [--revision <sha>]\n\n  Publish a project from another environment to THIS one. The destination is\n  the active environment — set it with TLDA_ENV or environments.default.\n\n  The server does the transfer: it resolves --from through the destination\'s\n  own config and fetches the built artifact itself, so nothing is uploaded and\n  the source\'s credentials are never needed here.\n\n  --revision  Exact 40-character sha. Promotion is deliberately exact, so that\n              what students get is what somebody walked through. Omitted, the\n              source\'s accepted revision is resolved and printed.\n\n  A project already on the destination is republished in place: the promoted\n  render replaces the old one and everything else the project holds is carried\n  forward. Promoting a revision the destination already has changes nothing.',
   watch:   'tlda daemon [start|restart|stop|status|log|run|install|uninstall]\n\n  Control the per-machine fleet-daemon (bin/fleet-daemon.mjs).\n  The daemon watches Claude Code session JSONLs and project source\n  dirs locally, pushing events to the tlda server over WebSocket.',
@@ -322,7 +323,7 @@ const VALUE_FLAGS = new Set([
   'source', 'handout', 'solutions', 'solutions-version', 'handout-filter', 'solution-filter',
   'homework-root', 'homework', 'project-prefix', 'quarto-bin',
   'handout-generator', 'support-file', 'extension', 'work-dir',
-  'to', 'subdir', 'url', 'accepted-revision', 'tree', 'onto',
+  'to', 'subdir', 'url', 'accepted-revision', 'tree', 'onto', 'approval',
   'evidence-dir',
   // The preview destination's. A flag that is not here returns `true` rather
   // than its value, silently -- `--to-preview tlda-pic` gave `previewApp ===
@@ -2096,13 +2097,21 @@ async function cmdRemote() {
   const value = getPositional(2)
   const project = getFlag('project') || await inferProjectName()
   if (!project) throw new Error('Could not infer the linked project; pass --project <name>')
+  const approvalRaw = getFlag('approval')
   if (!['add', 'delete', 'pull', 'push', 'checkout'].includes(operation) || !remote) {
     console.error('Usage: tlda project remote add <remote> <url> [--project <name>]')
     console.error('       tlda project remote delete <remote> [--project <name>]')
-    console.error('       tlda project remote pull|push|checkout <remote> [branch] [--project <name>]')
+    console.error('       tlda project remote pull|checkout <remote> [branch] [--project <name>]')
+    console.error('       tlda project remote push <remote> [branch] [--project <name>] [--approval chat#<id>]')
     process.exit(1)
   }
   if (operation === 'add' && !value) throw new Error('remote add requires a URL')
+  if (approvalRaw && operation !== 'push') throw new Error('--approval is only valid with remote push')
+  let approval
+  if (approvalRaw) {
+    approval = pushApprovalReference(approvalRaw)
+    if (!approval) throw new Error(`Invalid --approval reference ${JSON.stringify(approvalRaw)}: pass Skip's explicit approval message as chat#<id>`)
+  }
   const branch = value
   const result = await callLocalDaemonLifecycle('project-git-remote', {
     project,
@@ -2110,6 +2119,7 @@ async function cmdRemote() {
     name: remote,
     ...(operation === 'add' ? { url: value } : {}),
     ...(branch ? { branch } : {}),
+    ...(approval ? { approval } : {}),
   }, { timeoutMs: 300000 })
   console.log(JSON.stringify(result, null, 2))
 }

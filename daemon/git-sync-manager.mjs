@@ -19,6 +19,7 @@ import { installSandboxPush, launchSandboxRename } from './sandbox-push.mjs'
 import { renameLocalProjectName } from './project-name-rename.mjs'
 import { applyBookItemRename, planBookItemRename } from './book-item-rename.mjs'
 import { isLeanReadingFile } from '../shared/tex-deps.mjs'
+import { pushApprovalReference } from '../shared/overleaf-approval.mjs'
 
 const defaultExecFile = promisify(execFileCb)
 const watchSourceTree = (root, onChange) => fs.watch(root, { recursive: true, persistent: true }, onChange)
@@ -1884,7 +1885,20 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       const merge = () => remotes.mergeFetched(params.name, branch)
       return runtime ? runtime.sync.withCheckout(merge) : merge()
     }
-    if (operation === 'push') return remotes.push(params.name, branch, params.revision)
+    if (operation === 'push') {
+      let approved = null
+      if (params.approval !== undefined && params.approval !== null && params.approval !== '') {
+        approved = pushApprovalReference(params.approval)
+        if (!approved) throw new Error("Invalid push approval reference: pass Skip's explicit approval message as chat#<id>")
+      }
+      const pushEnv = {
+        ...process.env,
+        TLDA_REMOTE_PUSH: '1',
+        TLDA_PUSH_APPROVAL_ID: approved || '',
+        OVERLEAF_PUSH_APPROVED: '',
+      }
+      return remotes.push(params.name, branch, params.revision, { env: pushEnv })
+    }
     if (operation === 'checkout') {
       // As the pull: the fetch outside the checkout's serialized chain, the
       // clean-tree check and the checkout inside it.

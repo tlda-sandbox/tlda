@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { pushApprovalFromEnv } from './overleaf-pre-push.mjs'
+import { isAgentEnvironment, isTldaRemotePush, pushApprovalFromEnv } from '../shared/overleaf-approval.mjs'
 
 // Whether this credential request serves a push. Git sends the same request
 // for fetch and push, so the answer comes from the Git process that started
@@ -39,13 +39,20 @@ export function credential(operation, input, env = process.env, run = spawnSync,
   }))
   if (fields.protocol !== 'https' || fields.host !== 'git.overleaf.com'
       || (fields.username && fields.username !== 'git')) return ''
-  // Overleaf is fetch-only for agents. A push gets a credential only with the
-  // same approval reference the pre-push hook requires.
-  if (!pushApprovalFromEnv(env)) {
+  // Overleaf is fetch-only for agents unless the push runs through
+  // `tlda project remote push ... --approval chat#<id>`.
+  const agentRawPush = isAgentEnvironment(env) && !isTldaRemotePush(env)
+  if (agentRawPush || !pushApprovalFromEnv(env)) {
     const ancestry = pushAncestor()
     if (!ancestry || ancestry.push) {
+      if (agentRawPush) {
+        report(ancestry
+          ? `Overleaf credential withheld: agents may not run raw \`git push\` to Overleaf (Git process ${ancestry.pid}). With Skip's explicit approval, run \`tlda project remote push overleaf <branch> --approval chat#<id>\`.`
+          : 'Overleaf credential withheld: the Git process ancestry could not be read with ps in an agent session, so this request cannot be shown to be a fetch rather than a raw push. With Skip\'s explicit approval, run `tlda project remote push overleaf <branch> --approval chat#<id>`.')
+        return ''
+      }
       report(ancestry
-        ? `Overleaf credential withheld: this request serves a push (Git process ${ancestry.pid}) and neither TLDA_PUSH_APPROVAL_ID nor OVERLEAF_PUSH_APPROVED holds a chat reference. Pushing to Overleaf needs Skip's explicit approval; pass its chat id for this push as TLDA_PUSH_APPROVAL_ID='chat#<id>'.`
+        ? `Overleaf credential withheld: this request serves a push (Git process ${ancestry.pid}) and neither TLDA_PUSH_APPROVAL_ID nor OVERLEAF_PUSH_APPROVED holds a chat reference. Pushing to Overleaf needs Skip's explicit approval; pass its chat id via \`tlda project remote push overleaf <branch> --approval chat#<id>\`.`
         : 'Overleaf credential withheld: the Git process ancestry could not be read with ps, so this request cannot be shown to be a fetch rather than a push, and neither TLDA_PUSH_APPROVAL_ID nor OVERLEAF_PUSH_APPROVED holds a chat reference.')
       return ''
     }
