@@ -757,11 +757,15 @@ async function buildHistoricalDvi(ctx) {
     )
     // Per-target sidecar: the scalar above is last-writer-wins across
     // targets, so each target also records its own measured count where
-    // no other target's build can overwrite it.
+    // no other target's build can overwrite it. Atomic write so concurrent
+    // multi-target /meta calls never observe truncated JSON.
+    const sidecarDest = join(ctx.outDir, `${texBase}.meta.json`)
+    const sidecarTmp = `${sidecarDest}.partial.${process.pid}.${Date.now()}`
     writeFileSync(
-      join(ctx.outDir, `${texBase}.meta.json`),
+      sidecarTmp,
       JSON.stringify({ ...(leanReading && { leanReading }), ...(labels && { labels }), texBase, pages, version: ctx.version, compiledAt: Date.now() }),
     )
+    renameSync(sidecarTmp, sidecarDest)
     console.log(`[ensure] DVI ready: ${ctx.name}@${ctx.version} (${pages ?? '?'} pages)`)
   } finally {
     if (readingDir) rmSync(readingDir, { recursive: true, force: true })

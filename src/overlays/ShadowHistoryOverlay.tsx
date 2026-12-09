@@ -182,6 +182,11 @@ export function ShadowHistoryOverlay({
       {(wholeDocumentDiffError || layoutError) && (
         <div role="alert" className="shadow-history-error">{wholeDocumentDiffError || layoutError}</div>
       )}
+      {loading && activeVersion && !layoutError && !wholeDocumentDiffError && (
+        <div role="status" className="shadow-history-error">
+          Loading version {activeVersion.hash.slice(0, 7)}…
+        </div>
+      )}
       {wholeDocumentDiffPending && !wholeDocumentDiffError && (
         <div role="status" className="shadow-history-error">
           Scroll to page {wholeDocumentDiffPending.page} in the {wholeDocumentDiffPending.pane} column

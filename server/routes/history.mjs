@@ -737,25 +737,32 @@ router.get('/shadow/:hash7/meta', requireRead, async (req, res) => {
   // resolver distinguishes that absence (after following renames) from an
   // unreadable history or failed compile, which must still fail loudly.
   if (liveTargets.length > 0) {
-    const targets = []
-    for (const t of liveTargets) {
+    // Compile missing targets concurrently so multi-target manuscripts (e.g.
+    // manuscript + supplement + appendices) do not serialize full TeX compiles
+    // while the history column sits waiting for /meta.
+    const results = await Promise.all(liveTargets.map(async (t) => {
       let sidecar = await readJsonOr(join(shadowDir, `${t.texBase}.meta.json`), null)
       if (!sidecar || !Number.isInteger(sidecar.pages) || sidecar.pages < 1) {
         try {
           await ensure(historicalCtx(name, hash7, t.texBase), `${t.texBase}.meta.json`)
         } catch (e) {
-          if (e.code === 'HISTORICAL_DOCUMENT_ABSENT') continue
-          return res.status(500).json({ error: `Historical build failed for target ${t.texBase}: ${e.message}` })
+          if (e.code === 'HISTORICAL_DOCUMENT_ABSENT') return { absent: true }
+          return { error: `Historical build failed for target ${t.texBase}: ${e.message}` }
         }
         sidecar = await readJsonOr(join(shadowDir, `${t.texBase}.meta.json`), null)
       }
       if (!sidecar || !Number.isInteger(sidecar.pages) || sidecar.pages < 1) {
-        return res.status(500).json({ error: `No measured historical page count for target ${t.texBase}` })
+        return { error: `No measured historical page count for target ${t.texBase}` }
       }
       // Labels as this revision compiled them; null for a version whose
       // sidecar predates their recording (not today's labels in their place).
-      targets.push({ texBase: t.texBase, pages: sidecar.pages, labels: Array.isArray(sidecar.labels) ? sidecar.labels : null })
-    }
+      return {
+        target: { texBase: t.texBase, pages: sidecar.pages, labels: Array.isArray(sidecar.labels) ? sidecar.labels : null },
+      }
+    }))
+    const failed = results.find(r => r.error)
+    if (failed) return res.status(500).json({ error: failed.error })
+    const targets = results.filter(r => r.target).map(r => r.target)
     if (targets.length === 0) {
       let selected
       try {

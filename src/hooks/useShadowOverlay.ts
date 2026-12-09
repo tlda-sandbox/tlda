@@ -645,10 +645,15 @@ export function useShadowOverlay(
     if (idx < 0) handleScrubVersion(null)
   }
 
+  // A committed LaTeX version has zero pages in the column until its /meta
+  // layout arrives; expose that wait in shadowLoading so the scrubber never
+  // looks settled beside an empty column while historical targets compile.
+  const metaPending = Boolean(committedVersion && !htmlPages && !layoutForRender)
+
   return {
     shadowTimeBounds: timeBounds,
     shadowActiveVersion: activeVersion,
-    shadowLoading: loading,
+    shadowLoading: loading || metaPending,
     shadowVisible: visible,
     shadowColumnX: columnX,
     shadowYOffset,

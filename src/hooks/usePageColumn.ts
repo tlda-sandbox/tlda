@@ -153,7 +153,7 @@ function parseSvgTextMinX(svgText: string): number | null {
 }
 
 function parseSvgDimensions(svgText: string) {
-  const vbMatch = svgText.match(/viewBox="([^"]+)"/)
+  const vbMatch = svgText.match(/viewBox=["']([^"']+)["']/)
   if (vbMatch) {
     const parts = vbMatch[1].split(/[\s,]+/).map(Number)
     if (parts.length === 4) {
@@ -163,8 +163,8 @@ function parseSvgDimensions(svgText: string) {
       }
     }
   }
-  const w = parseFloat(svgText.match(/width="([\d.]+)"/)?.[1] || '') || PDF_WIDTH
-  const h = parseFloat(svgText.match(/height="([\d.]+)"/)?.[1] || '') || PDF_HEIGHT
+  const w = parseFloat(svgText.match(/width=["']([\d.]+)/)?.[1] || '') || PDF_WIDTH
+  const h = parseFloat(svgText.match(/height=["']([\d.]+)/)?.[1] || '') || PDF_HEIGHT
   return { width: w, height: h, viewBox: { minX: 0, minY: 0, width: w, height: h } }
 }
 
