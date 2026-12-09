@@ -971,8 +971,9 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null } 
   if (!canvas?.queued.size) return sections
   const { main, shared, local } = placePreambles(canvas, rowByDeclaration, rootNamespace, shown, primary)
   links = 0
-  // The main preamble heads the column, level with the paper's title.
-  return [preambleSection(canvas, rowByDeclaration, rootNamespace, nameOf, main, shared), ...render(local)]
+  // The main preamble goes below the paper's pages: each page's Lean stays
+  // level with its page, and a name opens its definition in the DocView.
+  return [...render(local), preambleSection(canvas, rowByDeclaration, rootNamespace, nameOf, main, shared)]
 }
 
 /**
@@ -1032,8 +1033,8 @@ function localPreamble(defs, names, owner) {
 /**
  * The column's main preamble: one entry for each project declaration the
  * main-text results name that no item of the column states, and for each
- * one those entries name in turn. It heads the column, in file and line
- * order, and is read through the names that open it rather than top to
+ * one those entries name in turn. It follows the paper's pages, in file and
+ * line order, and is read through the names that open it rather than top to
  * bottom. What several supplement results share follows under its own
  * heading.
  */

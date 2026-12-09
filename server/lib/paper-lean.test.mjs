@@ -353,14 +353,15 @@ test('every name the column links has its definition drawn on the canvas, with t
     ],
   }, { leanIndex })
   assert.equal(sections.length, 2)
-  const [definitions, page] = sections
+  const [page, definitions] = sections
   // The item shows the variables in force above its Lean.
   const item = page.markdown.slice(page.markdown.indexOf('data-lean-label="as:x"'), page.markdown.indexOf('</main>'))
   assert.ok(item.indexOf('class="lean-vars"') < item.indexOf('>Spec<'))
   assert.match(item, /class="lean-vars"[^]*variable[^]*\{n : ℕ\}[^]*\(X : Fin n → ℝ\)/)
   assert.match(item, /data-lean-def="P\.Body\.helperA" data-lean-jump-label="lean:P\.Body\.helperA" data-lean-jump-target="main"/)
-  // The preamble heads the column, each definition anchored as a column item
-  // is, and includes what a definition names in turn; nothing unnamed.
+  // The preamble follows the paper's pages, so each page's Lean stays level
+  // with its page; each definition is anchored as a column item is, and it
+  // includes what a definition names in turn; nothing unnamed.
   assert.equal(definitions.page, null)
   assert.equal(definitions.name, 'main-preamble')
   assert.match(definitions.markdown, /## Preamble/)
@@ -416,7 +417,8 @@ test('a supplement result has a local preamble of what only it names; main and s
     rows: [row('T', { via: 'body', depth: 0, parent: null }), item('a', 'main', 'MainA'), item('b', 'supp', 'SuppB'), item('c', 'supp', 'SuppC')],
   }, { leanIndex })
   const names = md => [...md.matchAll(/data-lean-label="lean:P\.([^"]+)" data-lean-target/g)].map(m => m[1])
-  const [preamble, ...pages] = sections
+  const preamble = sections.at(-1)
+  const pages = sections.slice(0, -1)
   const shared = preamble.markdown.indexOf('## Shared by supplement results')
   assert.deepEqual(names(preamble.markdown.slice(0, shared)), ['mainHelper', 'deepHelper'], 'a main result and what it reaches in turn')
   assert.deepEqual(names(preamble.markdown.slice(shared)), ['suppShared'])
