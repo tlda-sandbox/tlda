@@ -129,10 +129,10 @@ function writePaperLeanSections(outDir, primary, sections) {
   const index = join(outDir, paperLeanIndexFile(primary))
   if (!sections.length) { rmSync(index, { force: true }); return }
   mkdirSync(dir, { recursive: true })
-  const entries = sections.map(({ target, page, markdown, name }) => {
+  const entries = sections.map(({ target, page, markdown, name, preamble }) => {
     const file = `${paperLeanSectionsDir(primary)}/${name || `${target}-p${page ?? 'none'}`}.md`
     writeFileSync(join(outDir, file), markdown)
-    return { file, target, page, height: estimateSectionHeight(markdown) }
+    return { file, target, page, height: estimateSectionHeight(markdown), ...(preamble ? { preamble: true } : {}) }
   })
   writeFileSync(index + '.tmp', JSON.stringify(entries))
   renameSync(index + '.tmp', index)
@@ -974,9 +974,9 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null } 
   if (!canvas?.queued.size) return sections
   const { main, shared, local } = placePreambles(canvas, rowByDeclaration, rootNamespace, shown, primary)
   links = 0
-  // The main preamble goes below the paper's pages: each page's Lean stays
-  // level with its page, and a name opens its definition in the DocView.
-  return [...render(local), preambleSection(canvas, rowByDeclaration, rootNamespace, nameOf, main, shared)]
+  // The main preamble is in the column above the paper's top (the client
+  // places it there), so it pushes no page's Lean down.
+  return [preambleSection(canvas, rowByDeclaration, rootNamespace, nameOf, main, shared), ...render(local)]
 }
 
 /**
@@ -1036,9 +1036,9 @@ function localPreamble(defs, names, owner) {
 /**
  * The column's main preamble: one entry for each project declaration the
  * main-text results name that no item of the column states, and for each
- * one those entries name in turn. It follows the paper's pages, in file and
- * line order, and is read through the names that open it rather than top to
- * bottom. What several supplement results share follows under its own
+ * one those entries name in turn, in file and line order. It sits in the
+ * column above the paper's top, and is read through the names that open it
+ * rather than top to bottom. What several supplement results share follows under its own
  * heading.
  */
 function preambleSection(canvas, rowByDeclaration, rootNamespace, nameOf, main, shared) {
@@ -1051,7 +1051,7 @@ function preambleSection(canvas, rowByDeclaration, rootNamespace, nameOf, main, 
     for (const q of inSourceOrder(canvas.index, shared)) out.push(...definitionEntry(defs, q))
   }
   out.push(...definitionCards(defs, nameOf))
-  return { target: canvas.target, page: null, name: `${canvas.target}-preamble`, markdown: anchorLeanLines(['<main>', '', ...out, '', '</main>'].join('\n')) }
+  return { target: canvas.target, page: null, preamble: true, name: `${canvas.target}-preamble`, markdown: anchorLeanLines(['<main>', '', ...out, '', '</main>'].join('\n')) }
 }
 
 function definitionEntry(defs, qualified) {

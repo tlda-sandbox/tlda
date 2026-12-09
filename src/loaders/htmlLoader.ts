@@ -24,7 +24,7 @@ export interface HtmlPageEntry {
   slides?: DeckSlide[]
   tldaRole?: string
   /** A section of the paper's Lean: the paper page it is read beside. */
-  paperPage?: { target: string; page: number | null }
+  paperPage?: { target: string; page: number | null; preamble?: boolean }
   paperLeanEntries?: SvgPage['paperLeanEntries']
   source?: {
     type?: string

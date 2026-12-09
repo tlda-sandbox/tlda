@@ -25,6 +25,28 @@ export function stackBesidePaper(tops: (number | null)[], heights: number[], sta
   return ys
 }
 
+/** Where each section's top goes. Page sections stack from the paper's top
+ *  as before; the Lean preamble sits above the paper, its bottom at the
+ *  paper's top, so it pushes no page's Lean down. */
+export function besidePaperTops(
+  sections: { top: number | null; h: number; preamble: boolean }[],
+  start: number,
+): number[] {
+  const column = sections.flatMap((section, i) => section.preamble ? [] : [i])
+  const ys = stackBesidePaper(column.map(i => sections[i].top), column.map(i => sections[i].h), start)
+  let above = start
+  const tops = sections.map(() => start)
+  column.forEach((i, k) => { tops[i] = ys[k] })
+  for (let i = sections.length - 1; i >= 0; i--) {
+    if (!sections[i].preamble) continue
+    above -= sections[i].h + BESIDE_PAPER_GAP
+    tops[i] = above
+  }
+  return tops
+}
+
+export const isLeanPreamble = (part: Pick<SvgPage, 'paperPage'>) => part.paperPage?.preamble === true
+
 /** The top of the paper page a section is read beside, or null. */
 export function paperPageTop(paper: SvgPage[], section: SvgPage['paperPage']): number | null {
   if (!section || section.page === null) return null
@@ -50,7 +72,7 @@ export function placeBesidePaper(
   if (!paperPageId || !paper.length) return parts
   const sections = parts.filter(part => part.tldaRole === BESIDE_PAPER_ROLE)
   const x = besidePaperX(paper, options)
-  const ys = stackBesidePaper(sections.map(part => paperPageTop(paper, part.paperPage)), sections.map(part => part.bounds.h), paper[0].bounds.y)
+  const ys = besidePaperTops(sections.map(part => ({ top: paperPageTop(paper, part.paperPage), h: part.bounds.h, preamble: isLeanPreamble(part) })), paper[0].bounds.y)
   return parts.map(part => {
     const i = sections.indexOf(part)
     if (i < 0) return part
