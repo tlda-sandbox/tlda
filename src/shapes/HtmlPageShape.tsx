@@ -1,9 +1,8 @@
 import { attachBrowsePencilGestures } from '../tools/browsePencilGestures'
 import { attachHtmlSourceClick } from '../htmlSourceClick'
-import { attachPaperLeanSourceClick, hintPaperLeanEntry, jumpToPaperLeanEntry, PAPER_LEAN_URL_RE, showPaperLeanDependency } from '../paperLeanJump'
+import { attachPaperLeanSourceClick, hintPaperLeanEntry, PAPER_LEAN_URL_RE, paperLeanEntryBounds, showPaperLeanDependency } from '../paperLeanJump'
 import { attachLeanDefinitionHover } from '../leanDefinitionHover'
 import { isLeanVerificationDocView } from './docViewTarget'
-import { setPaperLeanReturn } from '../paperLeanVisibility'
 import { isFleetHudHidden } from '../wm/fleet-hud-state'
 import {
   BaseBoxShapeUtil,
@@ -2338,25 +2337,40 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
           ? attachHtmlSourceClick(doc, project.projectName, pageSource, window.document)
           : () => {}
         const paperLean = project?.projectName && isPaperLean
-          ? (root: Document | HTMLElement) => attachPaperLeanSourceClick(root, async (target, _page, label, fromLabel) => {
+          ? (root: Document | HTMLElement) => attachPaperLeanSourceClick(root, async (target, _page, label, _fromLabel, link) => {
               const onError = (message: string) => showNavigateToast(editor, shape.id, message)
               const panel = !isFleetHudHidden() && editor.getCurrentPageShapes().find(s => isLeanVerificationDocView(s) && isMyFleetShape(s))
               if (panel) {
                 await showPaperLeanDependency(editor, panel, target, label, onError)
                 return
               }
-              const prevCam = editor.getCamera()
-              const moved = await jumpToPaperLeanEntry(editor, {
-                target,
-                label,
-                onError,
-              })
-              if (moved && project?.projectName) {
-                setPaperLeanReturn(project.projectName, {
-                  label: fromLabel || 'previous result',
-                  camera: { x: prevCam.x, y: prevCam.y, z: prevCam.z },
-                })
+              // As a link in the paper does: show the item in a viewer at the
+              // link, and leave the camera where the reader put it.
+              const owner = isDeviceReady() ? { userId: getHumanId() || '', deviceId: getDeviceId() || '' } : null
+              if (!owner?.userId || !owner.deviceId) {
+                onError(`Paper ⇄ Lean could not show ${label} at ${new Date().toISOString()}: this viewer's identity is not ready.`)
+                return
               }
+              const local = link.getBoundingClientRect()
+              const frameScale = link.ownerDocument === window.document || !iframe.offsetWidth ? 1 : iframe.getBoundingClientRect().width / iframe.offsetWidth
+              const origin = link.ownerDocument === window.document ? { left: 0, top: 0 } : iframe.getBoundingClientRect()
+              const chipRect = {
+                left: origin.left + local.left * frameScale, top: origin.top + local.top * frameScale,
+                right: origin.left + local.right * frameScale, bottom: origin.top + local.bottom * frameScale,
+                width: local.width * frameScale, height: local.height * frameScale,
+              }
+              const entry = await paperLeanEntryBounds(editor, target, label, onError)
+              if (!entry) return
+              dispatchManagedAnnotationViewerRequest({
+                surfaceKey: `${shape.id}:paper-lean:${target}:${label}`,
+                bounds: entry.bounds,
+                shapeIds: [entry.shapeId],
+                label: entry.title,
+                chipRect,
+                owner,
+                source: `${shape.id}:paper-lean`,
+                viewport: { w: window.innerWidth, h: window.innerHeight },
+              })
             }, (target, label) => hintPaperLeanEntry(editor, target, label))
           : null
         const leanSource = paperLean ? paperLean(doc) : () => {}

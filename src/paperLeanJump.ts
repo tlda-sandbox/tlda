@@ -225,6 +225,51 @@ export async function showPaperLeanDependency(
 }
 
 /**
+ * Where a column item or preamble definition is on the canvas, for showing
+ * it in a viewer: its declaration, from its heading to its first code block.
+ * Waits for the section's frame to load when it has not; never moves the
+ * camera.
+ */
+export async function paperLeanEntryBounds(
+  editor: Editor,
+  target: string,
+  label: string,
+  onError: (message: string) => void,
+): Promise<{ shapeId: TLShapeId; title: string; bounds: { x: number; y: number; w: number; h: number } } | null> {
+  const section = paperLeanSection(getPaperLeanSections(editor), target, label)
+  if (!section) {
+    onError(`Paper ⇄ Lean could not locate ${label} for ${target} at ${new Date().toISOString()}.`)
+    return null
+  }
+  let element = findEntry(section, target, label)
+  if (!element) {
+    const waiting = whenHtmlIframeLoaded(section.shapeId, '')
+    const timeout = setTimeout(waiting.dispose, ANCHOR_RESOLVE_TIMEOUT_MS)
+    try {
+      element = (await waiting.loaded) ? findEntry(section, target, label) : undefined
+    } finally {
+      clearTimeout(timeout)
+      waiting.dispose()
+    }
+  }
+  const shapeBounds = editor.getShapePageBounds(section.shapeId)
+  if (!element || !shapeBounds) {
+    onError(`Paper ⇄ Lean could not show ${label} at ${new Date().toISOString()}: ${describeHtmlIframeLayout(htmlIframeElements.get(section.shapeId))}.`)
+    return null
+  }
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    if (parent.tagName === 'DETAILS') (parent as HTMLDetailsElement).open = true
+  }
+  const extent = declarationExtent(element)
+  const heading = element.closest<HTMLElement>('h3') ?? element
+  return {
+    shapeId: section.shapeId as TLShapeId,
+    title: heading.textContent?.trim() || label,
+    bounds: { x: shapeBounds.x, y: shapeBounds.y + extent.top, w: shapeBounds.w, h: extent.height },
+  }
+}
+
+/**
  * Link from a position in the paper into the corresponding item in the
  * readable Paper ⇄ Lean column, bringing paper and Lean cleanly into
  * side-by-side view without spawning a separate floating card.
@@ -354,13 +399,13 @@ export async function jumpToPaperLeanEntry(
 
 /**
  * Click/Enter handler inside Paper ⇄ Lean sections: a name or "Uses" chip
- * (`[data-lean-jump-label]`) jumps on the canvas to the item or definition
- * it names. Nothing in a section opens a Lean file: the Lean is read on the
+ * (`[data-lean-jump-label]`) shows the item or definition it names, as a
+ * link in the paper does. Nothing in a section opens a Lean file: the Lean is read on the
  * canvas and is never edited from it.
  */
 export function attachPaperLeanSourceClick(
   root: Document | HTMLElement,
-  onJumpLabel?: (target: string, page: number, label: string, fromLabel: string) => void,
+  onJumpLabel?: (target: string, page: number, label: string, fromLabel: string, link: HTMLElement) => void,
   onHintLabel?: (target: string, label: string) => (() => void) | undefined,
 ) {
   const useChip = (target: EventTarget | null) =>
@@ -371,7 +416,7 @@ export function attachPaperLeanSourceClick(
     if (!jumpEl || !label || !onJumpLabel) return
     event.preventDefault()
     event.stopImmediatePropagation()
-    onJumpLabel(jumpEl.dataset.leanJumpTarget || '', Number(jumpEl.dataset.leanJumpPage) || 0, label, jumpEl.dataset.leanFrom || '')
+    onJumpLabel(jumpEl.dataset.leanJumpTarget || '', Number(jumpEl.dataset.leanJumpPage) || 0, label, jumpEl.dataset.leanFrom || '', jumpEl)
   }
   const onClick = (event: MouseEvent) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey) return
