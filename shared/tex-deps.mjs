@@ -383,6 +383,12 @@ function addSymbolicDependencies(root, sources, assets, exclude, mainFile, docum
       pending.push(...remember(scope.libraries, pkg.config, () => lakeLibraryFiles(pkg, io)))
     }
   }
+  // Any Lean file's check record travels with it: what Lean said about the
+  // file, including what it resolved each name to, which the reader links by.
+  for (const file of lean) {
+    const record = leanCheckRecordPath(file)
+    if (isFile(record)) admit(record)
+  }
   for (const file of [...lakeSupportFiles(lean, io), ...readmes]) if (isFile(file)) admit(file)
 }
 

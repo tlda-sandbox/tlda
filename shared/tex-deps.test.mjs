@@ -387,7 +387,13 @@ name = "Bare"
   put('checks/Single.lean', 'def s := 1\n')
   put('checks/Bare.lean', 'def b := 1\n')
   put('checks/Probe.lean', 'def p := 1\n')
-  const lean = scanTexDependencyClosure('paper.tex', dir).assets.filter(file => file.endsWith('.lean')).sort()
+  put('checks/Proofs/Step.lean.lean-check.json', '{}')
+  put('checks/Probe.lean.lean-check.json', '{}')
+  const assets = scanTexDependencyClosure('paper.tex', dir).assets
+  const lean = assets.filter(file => file.endsWith('.lean')).sort()
+  // A reached file's check record travels with it; an unreached file's does not.
+  assert.ok(assets.includes('checks/Proofs/Step.lean.lean-check.json'))
+  assert.ok(!assets.includes('checks/Probe.lean.lean-check.json'))
   assert.deepEqual(lean, [
     'checks/Bare.lean', 'checks/Helper.lean', 'checks/Main.lean', 'checks/Proofs/Nested/Deep.lean', 'checks/Proofs/Step.lean',
     'checks/Rate/A.lean', 'checks/Rate/B/C.lean', 'checks/Single.lean', 'checks/Unreferenced.lean',
