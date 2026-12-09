@@ -10,7 +10,10 @@ export interface ReadingEntry {
 /** shared/lean-check-record.mjs leanCheckStatus: evidence of one Lean run, never authority. */
 export interface LeanCheck {
   status: 'not-checked' | 'stale' | 'check-failed' | 'partial' | 'checked'
-  label: string; name: string | null; statement: string | null; assumes: string[]; admitted: boolean; part: string | null; error: string | null
+  label: string; name: string | null
+  /** For a def endpoint: the theorem Lean verified proves it (its `-- proved by:` line). */
+  provedBy?: string | null
+  statement: string | null; assumes: string[]; admitted: boolean; part: string | null; error: string | null
   toolchain: string | null; checkedRevision: string | null; checkedSha256: string | null; checkedAt: string | null
   currentSha256: string; currentRevision: string | null
   /** The author's `-- uses:` mappings: statements, not evidence; no checked revision. */

@@ -4,6 +4,21 @@
 // Lean reports about that endpoint. An author or agent runs this; the build
 // never runs Lean. The record is evidence for the reader, never authority.
 //
+// A block may instead state its claim as a proposition-valued `def` and name
+// the theorem that proves it on one line in the block:
+//
+//   -- proved by: <theorem>                  (declared in this companion)
+//   -- proved by: <theorem> from <Module>    (declared in Module, which imports this companion)
+//
+// <theorem> is resolved as Lean resolves it in the def's namespace, so
+// `TheoremsProof.theorem31` under `namespace A.B` finds `A.B.TheoremsProof.theorem31`.
+// The probe verifies in Lean that the theorem, applied to the def's own
+// parameters, closes `<def> <params>` with no hypothesis or instance the def
+// does not state, and records `#print axioms` of the theorem. When any block
+// names a module, the probe imports those modules instead of carrying the
+// companion's text, so it reads the built modules: run it after `lake build`
+// (qtm-lean does), through --emit-probe / --from-probe.
+//
 //   node scripts/lean-check.mjs checks/main/claims.lean... [--lean PATH] [--revision SHA]
 //   node scripts/lean-check.mjs FILE... --emit-probe DIR      (then run Lean elsewhere)
 //   node scripts/lean-check.mjs FILE... --from-probe DIR --toolchain "$(lean --version)"
@@ -20,7 +35,7 @@ import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { parseSymbolicBlocks, readingsInHeader } from '../shared/symbolic-reading.mjs'
-import { leanCheckRecordPath, parseLeanCheckRecord } from '../shared/lean-check-record.mjs'
+import { leanBlockProvedBy, leanCheckRecordPath, parseLeanCheckRecord, PROPOSITION_DEF } from '../shared/lean-check-record.mjs'
 
 const run = promisify(execFile)
 
@@ -47,8 +62,11 @@ function code(text) {
 
 /**
  * The endpoint of each reading block: the one theorem or lemma it declares,
- * fully qualified by the namespaces open at that line. A block declaring none
- * or several has no endpoint and gets no status.
+ * fully qualified by the namespaces open at that line, or the one `def` it
+ * declares when the block has a `-- proved by:` line (the endpoint then
+ * carries `provedBy` and the def's namespace as `scope`). A block declaring
+ * none or several has no endpoint and gets no status; `skipped` receives the
+ * blocks the record cannot cover, with the reason.
  */
 export function companionEndpoints(content, skipped = []) {
   const lines = code(content).split('\n')
@@ -65,30 +83,109 @@ export function companionEndpoints(content, skipped = []) {
   }
   const endpoints = []
   for (const block of parseSymbolicBlocks(content).flatMap(readingsInHeader)) {
-    const found = []
+    const provedBy = leanBlockProvedBy(content, block)
+    const found = [], defs = []
     for (let line = block.startLine; line <= block.endLine; line++) {
-      const match = DECLARATION.exec(lines[line - 1]?.trimStart() || '')
-      if (match && /^\S/.test(lines[line - 1])) found.push({ line, name: match[1] })
+      if (!/^\S/.test(lines[line - 1] || '')) continue
+      const theorem = DECLARATION.exec(lines[line - 1])
+      const def = PROPOSITION_DEF.exec(lines[line - 1])
+      if (theorem) found.push({ line, name: theorem[1] })
+      else if (def) defs.push({ line, name: def[1], def: true })
     }
+    const skip = reason => skipped.push({ label: block.label, startLine: block.startLine, reason })
+    if (provedBy.length) found.push(...defs)
+    else if (!found.length && defs.length === 1) skip(`def ${defs[0].name} is read as source: add \`-- proved by: <theorem>\` (or \`... from <Module>\`) to check it`)
     if (found.length > 1) skipped.push({ label: block.label, startLine: block.startLine, names: found.map(f => f.name) })
     if (found.length !== 1) continue
-    const { line, name } = found[0]
-    const prefix = name.startsWith('_root_.') ? '' : namespaceAt[line - 1]
+    const { line, name, def } = found[0]
+    if (provedBy.length && !def) { skip(`\`-- proved by:\` names the proof of a def, but this block declares theorem ${name}`); continue }
+    if (provedBy.some(p => p.error)) { skip(provedBy.find(p => p.error).error); continue }
+    if (provedBy.length > 1) { skip(`${provedBy.length} \`-- proved by:\` lines; a def is checked through one theorem`); continue }
+    const scope = name.startsWith('_root_.') ? '' : namespaceAt[line - 1]
     endpoints.push({ label: block.label, startLine: block.startLine, endLine: block.endLine,
-      name: (prefix ? `${prefix}.` : '') + name.replace(/^_root_\./, ''),
+      name: (scope ? `${scope}.` : '') + name.replace(/^_root_\./, ''),
+      ...(def ? { provedBy: provedBy[0], scope } : {}),
       ...(block.uses?.length ? { mappings: block.uses } : {}) })
   }
   return endpoints
 }
 
-/** The probe appended after the companion: Lean's type and axioms of each endpoint. */
-export function probeLines(endpoints, companionLineCount) {
-  const commands = []
+// A Lean name as a quoted name literal: `A.b, with odd parts in «».
+const nameLiteral = name => name ? `\`${name.split('.').map(part => /^[A-Za-z_][A-Za-z0-9_'!?₀-₉]*$/u.test(part) || /^«[^«»]*»$/u.test(part) ? part : `«${part}»`).join('.')}` : 'Lean.Name.anonymous'
+
+/**
+ * Whether the companion's probe imports modules rather than carrying its
+ * text: when some def endpoint is proved in another module. The header is
+ * those imports, and Lean's errors on it are the run's own.
+ */
+export function probeHeader(endpoints) {
+  const modules = [...new Set(endpoints.map(endpoint => endpoint.provedBy?.module).filter(Boolean))]
+  return modules.length ? [...modules.map(module => `import ${module}`), 'import Lean'] : null
+}
+
+/**
+ * Verifies, in Lean, that `proof` proves the proposition-valued def `claim`:
+ * in the context of the def's parameters (its instance parameters as local
+ * instances), `apply proof` must close `claim params` leaving no goal, so the
+ * theorem holds for every argument and needs nothing the def does not state.
+ * Definitional unfolding counts, since it is still a proof of the def. On
+ * success it logs `tlda-proved-by {"claim","proof","statement"}` and runs
+ * `#print axioms` on the resolved theorem; otherwise it fails with the reason.
+ */
+const PROVED_BY_HELPER = [
+  'open Lean Meta Elab Command in',
+  'def tldaProvedBy (scope claim : Name) (proof : Syntax) : CommandElabM Unit := do',
+  '  let proofName ← withScope (fun s => { s with currNamespace := scope }) <| liftCoreM <| realizeGlobalConstNoOverload proof',
+  '  let env ← getEnv',
+  '  let some claimInfo := env.find? claim | throwError "tlda-proved-by: unknown definition {claim}"',
+  '  unless claimInfo matches .defnInfo _ do throwError "tlda-proved-by: {claim} is not a definition"',
+  '  let some proofInfo := env.find? proofName | throwError "tlda-proved-by: unknown declaration {proofName}"',
+  '  let statement ← liftTermElabM do',
+  '    forallTelescope claimInfo.type fun xs body => do',
+  '      unless body.isProp do throwError "tlda-proved-by: {claim} is not a proposition: its type ends in {body}"',
+  '      let goal ← mkFreshExprMVar (mkAppN (mkConst claim (claimInfo.levelParams.map mkLevelParam)) xs)',
+  '      let left ← try goal.mvarId!.apply (← mkConstWithFreshMVarLevels proofName)',
+  '        catch e => throwError "tlda-proved-by: {proofName} does not prove {claim}: {e.toMessageData}"',
+  '      let left ← left.filterM fun g => return !(← g.isAssigned)',
+  '      unless left.isEmpty do',
+  '        throwError "tlda-proved-by: {proofName} does not prove {claim}: it needs {left.length} hypothesis(es) {claim} does not state: {← left.mapM fun g => g.getType}"',
+  '      if (← instantiateMVars goal).hasMVar then throwError "tlda-proved-by: {proofName} does not prove {claim} for every argument"',
+  '    return toString (← ppExpr proofInfo.type)',
+  '  logInfo m!"tlda-proved-by {(Json.mkObj [("claim", toJson claim.toString), ("proof", toJson proofName.toString), ("statement", toJson statement)]).compress}"',
+  '  withScope (fun s => { s with currNamespace := .anonymous, openDecls := [] }) <| elabCommand (← `(#print axioms $(mkIdent proofName)))',
+]
+
+// The module each endpoint was read from, for an importing probe.
+const modulesProbe = endpoints => '#eval show Lean.Elab.Command.CommandElabM Unit from do let env ← Lean.getEnv; '
+  + `Lean.logInfo m!"tlda-modules {(Lean.Json.mkObj ([${endpoints.map(endpoint => nameLiteral(endpoint.name)).join(', ')}].map fun (n : Lean.Name) => `
+  + '(n.toString, Lean.toJson ((env.getModuleIdxFor? n).map fun i => (env.header.moduleNames[i.toNat]!).toString)))).compress}"'
+
+// Every probe line after `offset` (the companion's lines, or the import
+// header's), and the commands among them that answer for an endpoint.
+function probe(endpoints, offset) {
+  const lines = [], commands = []
+  const push = (text, entry) => {
+    lines.push(text)
+    if (entry) commands.push({ ...entry, line: offset + lines.length, text })
+  }
   endpoints.forEach((endpoint, index) => {
-    commands.push({ index, kind: 'statement', line: companionLineCount + 1 + commands.length, text: `#check @${endpoint.name}` })
-    commands.push({ index, kind: 'axioms', line: companionLineCount + 1 + commands.length, text: `#print axioms ${endpoint.name}` })
+    if (endpoint.provedBy) return
+    push(`#check @${endpoint.name}`, { index, kind: 'statement' })
+    push(`#print axioms ${endpoint.name}`, { index, kind: 'axioms' })
   })
-  return commands
+  if (endpoints.some(endpoint => endpoint.provedBy)) {
+    for (const line of PROVED_BY_HELPER) push(line)
+    endpoints.forEach((endpoint, index) => {
+      if (endpoint.provedBy) push(`#eval tldaProvedBy ${nameLiteral(endpoint.scope)} ${nameLiteral(endpoint.name)} (Lean.mkIdent ${nameLiteral(endpoint.provedBy.declaration)})`, { index, kind: 'proved-by' })
+    })
+  }
+  if (probeHeader(endpoints)) push(modulesProbe(endpoints))
+  return { lines, commands }
+}
+
+/** The probe after the companion: Lean's type and axioms of each endpoint. */
+export function probeLines(endpoints, companionLineCount) {
+  return probe(endpoints, companionLineCount).commands
 }
 
 /**
@@ -169,6 +266,20 @@ export function usesProbe(endpoints, { limit = 4000 } = {}) {
   ].join('\n')
 }
 
+// The probe's one `<prefix>{json}` information reply, parsed, or null.
+function replyFrom(messages, prefix) {
+  const reply = messages.find(m => m.severity === 'information' && String(m.data || '').startsWith(prefix))
+  if (!reply) return null
+  try { return JSON.parse(String(reply.data).slice(prefix.length)) } catch { return null }
+}
+
+// Whether a module name is the companion file: its parts end the path.
+function moduleIsFile(module, file) {
+  const path = file.replace(/^(?:\.\/)+/, '').replace(/\.lean$/, '').split('/')
+  const parts = module.split('.')
+  return parts.length <= path.length && parts.every((part, i) => part === path[path.length - parts.length + i])
+}
+
 /** The `uses` graph from the probe's reply, or null when there is none. */
 export function usesFrom(messages) {
   const reply = messages.find(m => m.severity === 'information' && String(m.data || '').startsWith('tlda-uses '))
@@ -181,6 +292,8 @@ export function usesFrom(messages) {
 }
 
 const firstLine = text => String(text || '').split('\n')[0].trim()
+// Lean's verdict up to its first blank line, on one line: the reason without the goal display.
+const firstParagraph = text => String(text || '').split(/\n\s*\n/)[0].replace(/\s+/g, ' ').trim()
 const where = (file, message) => `${file}:${message.pos?.line}:${message.pos?.column}: error: ${firstLine(message.data)}`
 
 /**
@@ -206,8 +319,12 @@ export function axiomsFrom(name, message) {
  * endpoint; a probe that errors means the endpoint did not elaborate.
  */
 export function checkRecord({ content, file, endpoints, messages, toolchain, revision = null, checkedAt = new Date().toISOString() }) {
-  const lineCount = lineCountOf(content)
+  // An importing probe carries no companion text: its own lines are the
+  // imports, and it says which module each endpoint was read from.
+  const header = probeHeader(endpoints)
+  const lineCount = header ? header.length : lineCountOf(content)
   const probe = probeLines(endpoints, lineCount)
+  const modules = header ? replyFrom(messages, 'tlda-modules ') : null
   const errors = messages.filter(m => m.severity === 'error')
   const companionErrors = errors.filter(m => (m.pos?.line || 0) <= lineCount)
   const record = {
@@ -215,7 +332,10 @@ export function checkRecord({ content, file, endpoints, messages, toolchain, rev
     ...(revision ? { revision } : {}), checkedAt, ok: companionErrors.length === 0,
     ...(companionErrors.length ? { error: where(file, companionErrors[0]) } : {}),
     endpoints: endpoints.map((endpoint, index) => {
-      const own = companionErrors.find(m => m.pos.line >= endpoint.startLine && m.pos.line <= endpoint.endLine)
+      // An importing probe's own errors are its imports failing: every endpoint's.
+      const own = header ? companionErrors[0] || null : companionErrors.find(m => m.pos.line >= endpoint.startLine && m.pos.line <= endpoint.endLine)
+      const module = header && !own ? moduleError(endpoint.name) : null
+      if (endpoint.provedBy) return provedEndpoint(endpoint, index, own, module)
       const at = kind => probe.find(p => p.index === index && p.kind === kind).line
       const reply = kind => messages.find(m => m.pos?.line === at(kind) && m.severity !== 'error')
       const failed = errors.find(m => m.pos?.line === at('statement') || m.pos?.line === at('axioms'))
@@ -224,7 +344,7 @@ export function checkRecord({ content, file, endpoints, messages, toolchain, rev
       const axioms = axiomsReply.axioms || []
       const error = own ? where(file, own)
         : failed ? `${endpoint.name} did not elaborate: ${firstLine(failed.data)}`
-          : axiomsReply.error || null
+          : axiomsReply.error || module || null
       return {
         label: endpoint.label, name: endpoint.name,
         ...(statement && !error ? { statement: statement.replace(/^\s*\S+\s*:\s*/s, '').trim() } : {}),
@@ -235,6 +355,38 @@ export function checkRecord({ content, file, endpoints, messages, toolchain, rev
         ...(endpoint.mappings ? { mappings: endpoint.mappings } : {}),
       }
     }),
+  }
+  // An importing probe must have read each endpoint from this companion's
+  // module, not from another module declaring the same name.
+  function moduleError(name) {
+    if (!modules) return `${name}: no tlda-modules reply from the importing probe`
+    const module = modules[name]
+    if (typeof module !== 'string') return `${name} is in none of the modules the probe imported`
+    return moduleIsFile(module, file) ? null : `${name} was read from module ${module}, not from ${file}`
+  }
+  // A def endpoint: Lean's verdict that its named theorem proves it, then
+  // `#print axioms` of that theorem, both answering the one #eval line.
+  function provedEndpoint(endpoint, index, own, module) {
+    const line = probe.find(p => p.index === index && p.kind === 'proved-by').line
+    const here = messages.filter(m => m.pos?.line === line)
+    const failed = here.find(m => m.severity === 'error')
+    const verdict = replyFrom(here, 'tlda-proved-by ')
+    const proof = verdict?.claim === endpoint.name && typeof verdict.proof === 'string' ? verdict.proof : null
+    const axiomsReply = proof ? axiomsFrom(proof, here.find(m => m.severity === 'information' && String(m.data).startsWith(`'${proof}' `))) : null
+    const axioms = axiomsReply?.axioms || []
+    const error = own ? where(file, own)
+      : failed ? `${endpoint.name} is not proved by ${endpoint.provedBy.declaration}: ${firstParagraph(failed.data)}`
+        : !verdict ? `${endpoint.name}: no tlda-proved-by reply`
+          : !proof ? `${endpoint.name}: the tlda-proved-by reply is about ${verdict.claim}`
+            : axiomsReply.error || module || null
+    return {
+      label: endpoint.label, name: endpoint.name,
+      ...(proof ? { provedBy: proof } : {}),
+      ...(verdict?.statement && !error ? { statement: String(verdict.statement).trim() } : {}),
+      axioms, sorry: axioms.includes('sorryAx'),
+      ...(error ? { error } : {}),
+      ...(endpoint.mappings ? { mappings: endpoint.mappings } : {}),
+    }
   }
   // What Lean says each endpoint's statement rests on, among the project's
   // own declarations; absent when the probe could not run.
@@ -254,10 +406,15 @@ export function toolchainName(versionOutput) {
 
 const lineCountOf = content => content.endsWith('\n') ? content.split('\n').length - 1 : content.split('\n').length
 
-/** The companion with its probe appended: what Lean is run on. */
+/**
+ * What Lean is run on: the companion with its probe appended, or, when a def
+ * is proved in another module, the probe alone after importing those modules.
+ */
 export function probedSource(content, endpoints) {
-  const probe = probeLines(endpoints, lineCountOf(content))
-  return (content.endsWith('\n') ? content : content + '\n') + probe.map(p => p.text).join('\n') + '\n' + (endpoints.length ? usesProbe(endpoints) + '\n' : '')
+  const header = probeHeader(endpoints)
+  const { lines } = probe(endpoints, header ? header.length : lineCountOf(content))
+  const head = header ? header.join('\n') + '\n' : content.endsWith('\n') ? content : content + '\n'
+  return head + lines.join('\n') + '\n' + (endpoints.length ? usesProbe(endpoints) + '\n' : '')
 }
 
 /** Lean's `--json` output as messages. */
@@ -268,10 +425,11 @@ const probeName = file => file.replace(/[\\/]/g, '__')
 
 function report(file, record, skipped) {
   for (const endpoint of record.endpoints) {
-    console.log(`${endpoint.label}  ${endpoint.name}  ${endpoint.error ? 'error: ' + endpoint.error : `axioms: [${endpoint.axioms.join(', ')}]`}`)
+    console.log(`${endpoint.label}  ${endpoint.name}${endpoint.provedBy ? ` (proved by ${endpoint.provedBy})` : ''}  ${endpoint.error ? 'error: ' + endpoint.error : `axioms: [${endpoint.axioms.join(', ')}]`}`)
   }
   for (const block of skipped) {
-    console.log(`${block.label}  skipped: line ${block.startLine} declares ${block.names.length} theorems (${block.names.join(', ')}); the record covers one theorem per header`)
+    console.log(block.reason ? `${block.label}  skipped: line ${block.startLine}: ${block.reason}`
+      : `${block.label}  skipped: line ${block.startLine} declares ${block.names.length} theorems (${block.names.join(', ')}); the record covers one theorem per header`)
   }
   console.log(`uses: ${record.uses ? `${Object.keys(record.uses.edges).length} declarations${record.uses.truncated ? ' (truncated)' : ''}` : 'not recorded (the companion does not import Lean, or the probe did not reply)'}`)
   console.log(`wrote ${leanCheckRecordPath(file)} (${record.toolchain}, ok: ${record.ok})`)
@@ -303,6 +461,7 @@ async function main(argv) {
       const probed = readFileSync(`${base}.lean`, 'utf8')
       if (probed !== probedSource(content, endpoints)) throw new Error(`${file} changed since its probe was emitted; emit and run it again`)
       const messages = messagesOf(readFileSync(`${base}.messages`, 'utf8'))
+      if (!messages.length && !endpoints.length) throw new Error(`${file}: nothing to check: no reading block declares one theorem or lemma, or one def with a \`-- proved by:\` line${skipped.length ? `; ${skipped.map(block => `${block.label} (line ${block.startLine}): ${block.reason || `declares ${block.names.join(', ')}`}`).join('; ')}` : ''}`)
       if (!messages.length) throw new Error(`${file}: Lean printed no messages for its probe: ${firstLine(readFileSync(`${base}.stderr`, 'utf8'))}`)
       const record = checkRecord({ content, file, endpoints, messages, toolchain, revision: option('--revision') })
       writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
@@ -316,6 +475,8 @@ async function main(argv) {
     const content = readFileSync(file, 'utf8')
     const skipped = []
     const endpoints = companionEndpoints(content, skipped)
+    const header = probeHeader(endpoints)
+    if (header) throw new Error(`${file}: a def here is proved in ${header.slice(0, -1).map(line => line.slice('import '.length)).join(', ')}; its probe imports the built modules, so run it with --emit-probe after \`lake build\` and record it with --from-probe (qtm-lean does all three)`)
     const dir = mkdtempSync(join(tmpdir(), 'lean-check-'))
     try {
       const probed = join(dir, basename(file))

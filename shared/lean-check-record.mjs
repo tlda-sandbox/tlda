@@ -10,6 +10,7 @@
 //   "checkedAt": "<ISO time>", "ok": true, "error": "<first Lean error, with position>"?,
 //   "endpoints": [ { "label": "<tex label>", "name": "<fully qualified decl>",
 //     "statement": "<Lean's pretty-printed type>", "axioms": ["..."], "sorry": false,
+//     "provedBy": "<fully qualified theorem proving a def endpoint>"?,
 //     "error": "<first Lean error in this endpoint, with position>"?,
 //     "mappings": [ { "project": "<project>", "label": "<its tex label>", "declaration": "<Lean name>"? } ]? } ],
 //   "uses": { "edges": { "<decl>": ["<decl it rests on>", ...] }, "conclusions": { "<endpoint>": ["..."] }?,
@@ -23,6 +24,12 @@
 // assumes (binder types and premises) and `conclusions` lists what it
 // concludes. It is evidence about the Lean side only and changes no status.
 //
+// An endpoint with `provedBy` is a `def` stating the claim as a proposition,
+// in a block with a `-- proved by:` line. Lean verified that `provedBy`
+// proves it: applied to the def's own parameters, with no hypothesis or
+// instance the def does not state, the theorem closes the goal `<def> <params>`.
+// Its `statement` and `axioms` are then the theorem's.
+//
 // `mappings` are the author's `-- uses:` lines in the block, copied as
 // written. They say which claim of another project the author maps this
 // claim onto; they are not evidence, carry no revision, and never change
@@ -33,7 +40,7 @@
 export const STANDARD_AXIOMS = new Set(['propext', 'Classical.choice', 'Quot.sound'])
 const SORRY = 'sorryAx'
 
-import { maskLeanNonCode } from './symbolic-reading.mjs'
+import { maskLeanBlockComments, maskLeanNonCode } from './symbolic-reading.mjs'
 
 const isString = value => typeof value === 'string'
 
@@ -54,6 +61,9 @@ export function parseLeanCheckRecord(text) {
     if (!isString(endpoint.name) || !endpoint.name) return { error: `endpoint ${index} has no name` }
     if (endpoint.axioms !== undefined && !(Array.isArray(endpoint.axioms) && endpoint.axioms.every(isString))) {
       return { error: `endpoint ${index} has malformed axioms` }
+    }
+    if (endpoint.provedBy !== undefined && !(isString(endpoint.provedBy) && endpoint.provedBy)) {
+      return { error: `endpoint ${index} has malformed provedBy` }
     }
     if (endpoint.mappings !== undefined && !(Array.isArray(endpoint.mappings) && endpoint.mappings.every(mapping =>
       mapping && typeof mapping === 'object' && isString(mapping.project) && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(mapping.project)
@@ -97,6 +107,8 @@ export function leanCheckStatus({ record = null, label, part = '', currentSha256
   const base = {
     label,
     name: endpoint?.name || declaration || null,
+    // The theorem Lean verified proves a def endpoint, as the record names it.
+    provedBy: endpoint?.provedBy || null,
     toolchain: record?.toolchain || null,
     checkedRevision: record?.revision || null,
     checkedSha256: record?.sha256 || null,
@@ -134,13 +146,44 @@ export function leanCheckRecordPath(companionPath) {
 // A declaration a check can record: a theorem or lemma, as scripts/lean-check.mjs
 // records them. A definition, structure or instance is not a claim, so a block
 // of them has no endpoint and is read as source, never as a pending check;
-// `example` names nothing.
+// `example` names nothing. The one exception is a definition stating the
+// claim as a proposition in a block with a `-- proved by:` line: the check
+// records it through the theorem that line names.
 const NAMED = /^(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|unsafe|partial|nonrec)\s+)*(?:theorem|lemma)\s+([^\s:({\[]+)/u
+export const PROPOSITION_DEF = /^(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|nonrec)\s+)*(?:def|abbrev)\s+([^\s:({\[⦃]+)/u
+
+// `-- proved by: <declaration> [from <Module>]` inside a block: the theorem
+// that proves the block's `def`. The declaration is resolved as Lean resolves
+// it in the def's namespace (or written in full, or with `_root_.`); `from`
+// names the module that declares it when that is not the companion itself.
+// The check verifies in Lean that the theorem proves the def in full
+// generality, and records the theorem's axioms.
+const PROVED_BY = /^\s*--\s*proved by:\s*(.*?)\s*$/
+const PART = String.raw`(?:«[^«»\n]*»|[^\s.\x60«»()\[\]{}"',;:]+)`
+const LEAN_NAME = new RegExp(`^${PART}(?:\\.${PART})*$`, 'u')
+const MODULE_NAME = /^[^\s.`«»()[\]{}"',;:]+(?:\.[^\s.`«»()[\]{}"',;:]+)*$/u
+
+/**
+ * The block's `-- proved by:` lines, each `{ declaration, module? }`, or
+ * `{ error }` for one that is not of that form.
+ */
+export function leanBlockProvedBy(content, { startLine, endLine }) {
+  return maskLeanBlockComments(content).split('\n').slice(startLine - 1, endLine).flatMap(line => {
+    const written = PROVED_BY.exec(line)?.[1]
+    if (written === undefined) return []
+    const [, declaration, module] = /^((?:«[^«»\n]*»|[^\s«»])+)(?:\s+from\s+(\S+))?$/u.exec(written) || []
+    if (!declaration || !LEAN_NAME.test(declaration) || (module !== undefined && !MODULE_NAME.test(module))) {
+      return [{ error: `\`-- proved by: ${written}\` is not \`-- proved by: <declaration>\` or \`-- proved by: <declaration> from <Module>\`` }]
+    }
+    return [{ declaration, ...(module ? { module } : {}) }]
+  })
+}
 
 /**
  * The named declarations a reading block makes at top level, each with the
  * namespaces open where it stands. Read from the companion's text, so a claim
- * nobody has checked still names its endpoint.
+ * nobody has checked still names its endpoint. A block with a `-- proved by:`
+ * line also counts its definitions.
  */
 export function leanBlockDeclarations(content, { startLine, endLine }) {
   const lines = maskLeanNonCode(content).split('\n')
@@ -151,7 +194,8 @@ export function leanBlockDeclarations(content, { startLine, endLine }) {
     const ended = /^\s*end\s+(\S+)/.exec(line)
     if (ended && open.at(-1) === ended[1]) open.pop()
   }
-  return lines.slice(startLine - 1, endLine).filter(line => !/^\s/.test(line)).map(line => NAMED.exec(line)?.[1]).filter(Boolean)
+  const proved = leanBlockProvedBy(content, { startLine, endLine }).length > 0
+  return lines.slice(startLine - 1, endLine).filter(line => !/^\s/.test(line)).map(line => NAMED.exec(line)?.[1] || (proved && PROPOSITION_DEF.exec(line)?.[1])).filter(Boolean)
     .map(name => name.startsWith('_root_.') ? name.slice('_root_.'.length) : [...open, name].join('.'))
 }
 

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
-import { checkRecord, companionEndpoints, probeLines, toolchainName, usesFrom, usesProbe } from './lean-check.mjs'
+import { checkRecord, companionEndpoints, probeHeader, probedSource, probeLines, toolchainName, usesFrom, usesProbe } from './lean-check.mjs'
 import { leanCheckStatus } from '../shared/lean-check-record.mjs'
 
 const companion = [
@@ -144,4 +144,127 @@ test('the uses reply is read only from its own information message', () => {
   // The probe splits each endpoint's statement into what it assumes and what it concludes.
   assert.match(usesProbe([{ name: 'Demo.main' }]), /partial def tldaUsesSplit[^]*\("assumed", Lean\.toJson true\)/)
   assert.match(usesProbe([{ name: 'Demo.main' }, { name: 'Demo.«odd name»' }]), /let starts : List Lean\.Name := \[`Demo\.main, `Demo\.«odd name»\]/)
+})
+
+// A def stating the claim, proved by a named theorem. The reply texts are the
+// ones Lean v4.36.0 printed for the probe's helper on a real run.
+const defCompanion = [
+  'import Lean',                                      // 1
+  'namespace Paper',                                  // 2
+  '-- ---- \\ref{thm:main} ----',                     // 3
+  '-- > Adding zero preserves the value.',            // 4
+  '-- proved by: Proofs.main',                        // 5
+  'def Main (n : Nat) : Prop := n + 0 = n',           // 6
+  '/-! Proofs -/',                                    // 7
+  'theorem Proofs.main (n : Nat) : Main n := rfl',    // 8
+  'end Paper',                                        // 9
+  '',
+].join('\n')
+
+test('a def with a proved-by line is an endpoint, with its proof and namespace; without one it is skipped with the reason', () => {
+  const skipped = []
+  assert.deepEqual(companionEndpoints(defCompanion, skipped), [{ label: 'thm:main', startLine: 3, endLine: 6, name: 'Paper.Main', provedBy: { declaration: 'Proofs.main' }, scope: 'Paper' }])
+  assert.deepEqual(skipped, [])
+  const bare = defCompanion.replace('-- proved by: Proofs.main\n', '')
+  assert.deepEqual(companionEndpoints(bare, skipped), [])
+  assert.match(skipped[0].reason, /def Main is read as source: add `-- proved by: <theorem>`/)
+  const elsewhere = companionEndpoints(defCompanion.replace('Proofs.main\n', 'TheoremsProof.theorem31 from TheoremsProof\n'))
+  assert.deepEqual(elsewhere[0].provedBy, { declaration: 'TheoremsProof.theorem31', module: 'TheoremsProof' })
+})
+
+test('a proved-by line on a theorem, a malformed one, or two of them is skipped, never an endpoint', () => {
+  const reasons = content => { const skipped = []; assert.deepEqual(companionEndpoints(content, skipped), []); return skipped.map(s => s.reason).join() }
+  assert.match(reasons('-- ---- \\ref{thm:t} ----\n-- proved by: other\ntheorem t : True := trivial\n'), /names the proof of a def, but this block declares theorem t/)
+  assert.match(reasons('-- ---- \\ref{thm:m} ----\n-- proved by: a b c\ndef M : Prop := True\n'), /is not `-- proved by: <declaration>`/)
+  assert.match(reasons('-- ---- \\ref{thm:m} ----\n-- proved by: a\n-- proved by: b\ndef M : Prop := True\n'), /2 `-- proved by:` lines/)
+})
+
+test('the probe verifies the def in Lean; a companion of theorems only gets the probe it always had', () => {
+  const endpoints = companionEndpoints(defCompanion)
+  const source = probedSource(defCompanion, endpoints)
+  assert.ok(source.startsWith(defCompanion), 'a same-file proof keeps the companion text')
+  assert.match(source, /def tldaProvedBy \(scope claim : Name\) \(proof : Syntax\)/)
+  assert.match(source, /goal\.mvarId!\.apply/)
+  assert.match(source, /elabCommand \(← `\(#print axioms \$\(mkIdent proofName\)\)\)/)
+  const [eval_] = probeLines(endpoints, 9)
+  assert.equal(eval_.kind, 'proved-by')
+  assert.equal(eval_.text, '#eval tldaProvedBy `Paper `Paper.Main (Lean.mkIdent `Proofs.main)')
+  assert.equal(source.split('\n')[eval_.line - 1], eval_.text, 'the command stands on the line the record reads')
+  assert.equal(probeHeader(endpoints), null)
+  const theorems = probedSource(companion, companionEndpoints(companion))
+  assert.doesNotMatch(theorems, /tldaProvedBy|tlda-modules/)
+  assert.equal(theorems.split('\n').slice(14, 18).join('\n'), '#check @Claims.exact\n#print axioms Claims.exact\n#check @Claims.partial_claim\n#print axioms Claims.partial_claim')
+})
+
+test('a proof in another module makes the probe import it instead of carrying the companion', () => {
+  const content = defCompanion.replace('Proofs.main\n', 'TheoremsProof.theorem31 from TheoremsProof\n')
+  const endpoints = companionEndpoints(content)
+  assert.deepEqual(probeHeader(endpoints), ['import TheoremsProof', 'import Lean'])
+  const source = probedSource(content, endpoints)
+  assert.ok(source.startsWith('import TheoremsProof\nimport Lean\nopen Lean Meta Elab Command in\n'))
+  assert.ok(!source.includes('def Main'), 'the companion is read from its built module')
+  assert.match(source, /tlda-modules .*\[`Paper\.Main\]/)
+  const [eval_] = probeLines(endpoints, 2)
+  assert.equal(source.split('\n')[eval_.line - 1], '#eval tldaProvedBy `Paper `Paper.Main (Lean.mkIdent `TheoremsProof.theorem31)')
+})
+
+function defRun(reply, content = defCompanion, file = 'checks/Paper.lean') {
+  const endpoints = companionEndpoints(content)
+  const header = probeHeader(endpoints)
+  const [eval_] = probeLines(endpoints, header ? header.length : 9)
+  const result = checkRecord({ content, file, endpoints, messages: reply(eval_.line), toolchain: 'leanprover/lean4:v4.36.0', checkedAt: 'T' })
+  return { result, status: leanCheckStatus({ record: result, label: 'thm:main', currentSha256: result.sha256 }) }
+}
+const verdict = (line, proof = 'Paper.Proofs.main', claim = 'Paper.Main') => info(line, `tlda-proved-by ${JSON.stringify({ claim, proof, statement: '∀ (n : Nat), Paper.Main n' })}`)
+
+test('Lean\'s verdict and the theorem\'s axioms make the def checked, naming its proof', () => {
+  const { result, status } = defRun(line => [verdict(line), info(line, "'Paper.Proofs.main' does not depend on any axioms")])
+  assert.deepEqual(result.endpoints[0], { label: 'thm:main', name: 'Paper.Main', provedBy: 'Paper.Proofs.main', statement: '∀ (n : Nat), Paper.Main n', axioms: [], sorry: false })
+  assert.equal(status.status, 'checked')
+  assert.equal(status.provedBy, 'Paper.Proofs.main')
+  assert.equal(status.name, 'Paper.Main')
+})
+
+test('a theorem of the wrong type, or one needing hypotheses the def does not state, is check failed with Lean\'s reason', () => {
+  const wrong = defRun(line => [err(line, 0, 'tlda-proved-by: Paper.Proofs.main does not prove Paper.Main: Tactic `apply` failed: could not unify the conclusion of the term\n  Paper.Claim.{0} ?f\nwith the goal\n  Paper.Main n\n\nn : Nat\n⊢ Paper.Main n')])
+  assert.equal(wrong.status.status, 'check-failed')
+  assert.equal(wrong.status.error, 'Paper.Main is not proved by Proofs.main: tlda-proved-by: Paper.Proofs.main does not prove Paper.Main: Tactic `apply` failed: could not unify the conclusion of the term Paper.Claim.{0} ?f with the goal Paper.Main n')
+  assert.equal(wrong.result.endpoints[0].statement, undefined)
+  const extra = defRun(line => [err(line, 0, 'tlda-proved-by: Paper.Proofs.main does not prove Paper.Main: it needs 1 hypothesis(es) Paper.Main does not state: [n =\n   1]')])
+  assert.equal(extra.status.status, 'check-failed')
+  assert.match(extra.status.error, /does not state: \[n = 1\]$/)
+  const unknown = defRun(line => [err(line, 0, 'Unknown constant `Proofs.main`')])
+  assert.match(unknown.status.error, /Paper\.Main is not proved by Proofs\.main: Unknown constant/)
+})
+
+test('the proving theorem\'s axioms decide the status: a nonstandard one is assumed, sorry is partial, no reply is a failure', () => {
+  const assumed = defRun(line => [verdict(line), info(line, "'Paper.Proofs.main' depends on axioms: [Paper.borrowed, propext]")])
+  assert.equal(assumed.status.status, 'checked')
+  assert.deepEqual(assumed.status.assumes, ['Paper.borrowed'])
+  const admitted = defRun(line => [verdict(line), info(line, "'Paper.Proofs.main' depends on axioms: [sorryAx]")])
+  assert.equal(admitted.status.status, 'partial')
+  assert.equal(admitted.status.admitted, true)
+  const silent = defRun(line => [verdict(line)])
+  assert.equal(silent.status.status, 'check-failed')
+  assert.match(silent.status.error, /Paper\.Proofs\.main: no #print axioms reply/)
+  const none = defRun(() => [])
+  assert.match(none.status.error, /Paper\.Main: no tlda-proved-by reply/)
+  const other = defRun(line => [verdict(line, 'Paper.Proofs.main', 'Paper.Other'), info(line, "'Paper.Proofs.main' does not depend on any axioms")])
+  assert.match(other.status.error, /the tlda-proved-by reply is about Paper\.Other/)
+})
+
+test('an importing probe must read the def from the companion\'s own module', () => {
+  const content = defCompanion.replace('Proofs.main\n', 'Proofs.main from PaperProof\n')
+  const modules = map => info(99, `tlda-modules ${JSON.stringify(map)}`)
+  const ok = line => [verdict(line), info(line, "'Paper.Proofs.main' does not depend on any axioms")]
+  assert.equal(defRun(line => [...ok(line), modules({ 'Paper.Main': 'Paper' })], content).status.status, 'checked')
+  assert.equal(defRun(line => [...ok(line), modules({ 'Paper.Main': 'Paper' })], content, 'Paper.lean').status.status, 'checked')
+  const other = defRun(line => [...ok(line), modules({ 'Paper.Main': 'OldPaper' })], content)
+  assert.equal(other.status.status, 'check-failed')
+  assert.equal(other.status.error, 'Paper.Main was read from module OldPaper, not from checks/Paper.lean')
+  assert.match(defRun(ok, content).status.error, /no tlda-modules reply/)
+  const failedImport = defRun(() => [err(1, 0, 'unknown module prefix \'PaperProof\'')], content)
+  assert.equal(failedImport.result.ok, false)
+  assert.equal(failedImport.status.status, 'check-failed')
+  assert.match(failedImport.status.error, /checks\/Paper\.lean:1:0: error: unknown module prefix/)
 })

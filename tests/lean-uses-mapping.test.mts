@@ -82,3 +82,13 @@ test('the interface shows the mapping as the author\'s, with no checked revision
   assert.match(doc, /<dt>Uses<\/dt><dd><code>xp-upstream:thm:base<\/code> via <code>Upstream\.base<\/code> <span class="q" data-mapping="author">author mapping — no Lean evidence · no checked revision<\/span><\/dd>/)
   assert.doesNotMatch(doc, /<dt>Uses<\/dt><dd>[^<]*revision [0-9a-f]{12}/, 'no revision is ever given to a mapping')
 })
+
+test('the interface names the theorem a def endpoint is proved by, and only then', () => {
+  const record = { version: 1, toolchain: 'leanprover/lean4:v4.36.0', file: 'Theorems.lean', sha256: 'a'.repeat(64), ok: true, checkedAt: 'T',
+    endpoints: [{ label: 'th:main', name: 'Paper.Theorem31', provedBy: 'Paper.TheoremsProof.theorem31', statement: '∀ (n : Nat), Paper.Theorem31 n', axioms: [], sorry: false }] }
+  const check = leanCheckStatus({ record, label: 'th:main', currentSha256: 'a'.repeat(64), declaration: 'Paper.Theorem31' })
+  const doc = leanInterfacePage({ check, name: 'Theorem 3.1', label: 'th:main', revision: 'b'.repeat(40) }).html.replace(/\s+/g, ' ')
+  assert.match(doc, /<dt>Declaration<\/dt><dd><code>Paper\.Theorem31<\/code><\/dd><dt>Proved by<\/dt><dd><code>Paper\.TheoremsProof\.theorem31<\/code><\/dd><dt>Statement<\/dt>/)
+  const theorem = leanCheckStatus({ record: { ...record, endpoints: [{ ...record.endpoints[0], provedBy: undefined }] }, label: 'th:main', currentSha256: 'a'.repeat(64) })
+  assert.doesNotMatch(leanInterfacePage({ check: theorem, name: 'Theorem 3.1', label: 'th:main', revision: 'b'.repeat(40) }).html, /Proved by/)
+})

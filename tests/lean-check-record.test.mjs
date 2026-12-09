@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { leanCheckStatus, parseLeanCheckRecord, leanCheckRecordPath, leanBlockDeclaration } from '../shared/lean-check-record.mjs'
+import { leanCheckStatus, parseLeanCheckRecord, leanCheckRecordPath, leanBlockDeclaration, leanBlockProvedBy } from '../shared/lean-check-record.mjs'
 
 const SHA = 'a'.repeat(64)
 const OTHER = 'b'.repeat(64)
@@ -90,4 +90,41 @@ test('several blocks reading one label each get the endpoint of their own theore
   assert.equal(leanCheckStatus({ record, label: 'lem:x', currentSha256: 'a', declaration: 'first' }).statement, 'A')
   // One endpoint for the label: it, whatever the block's declaration is written as.
   assert.equal(leanCheckStatus({ record: { ...record, endpoints: [endpoint('N.first', 'A')] }, label: 'lem:x', currentSha256: 'a', declaration: 'other' }).statement, 'A')
+})
+
+test('a def is the endpoint of a block with a proved-by line, and only then', () => {
+  const at = text => leanBlockDeclaration(text, { startLine: 1, endLine: text.split('\n').length })
+  const block = '-- ---- \\ref{th:main} ----\n-- > The claim.\n-- proved by: TheoremsProof.theorem31 from TheoremsProof\ndef Theorem31 (n : Nat) : Prop := n + 0 = n\n'
+  assert.equal(at(block), 'Theorem31')
+  const namespaced = `namespace A.B\n${block}end A.B\n`
+  assert.equal(leanBlockDeclaration(namespaced, { startLine: 2, endLine: 5 }), 'A.B.Theorem31')
+  assert.equal(at(block.replace('def Theorem31', 'abbrev Theorem31')), 'Theorem31')
+  assert.equal(at(block.replace(/-- proved by:.*\n/, '')), null, 'without the line the def is read as source')
+  assert.equal(at(block + 'theorem other : True := trivial\n'), null, 'a def and a theorem name no single endpoint')
+  assert.equal(at(block.replace('-- proved by:', '/- -- proved by:').replace('TheoremsProof\n', 'TheoremsProof -/\n')), null, 'a proved-by line inside a block comment does not count')
+})
+
+test('proved-by lines parse as a declaration and an optional module, and a malformed one says so', () => {
+  const lines = text => leanBlockProvedBy(text, { startLine: 1, endLine: text.split('\n').length })
+  assert.deepEqual(lines('-- proved by: TheoremsProof.theorem31 from TheoremsProof\n'), [{ declaration: 'TheoremsProof.theorem31', module: 'TheoremsProof' }])
+  assert.deepEqual(lines('--proved by:   _root_.A.«odd name»\n'), [{ declaration: '_root_.A.«odd name»' }])
+  assert.deepEqual(lines('-- proved by: Checks.Paper.thm from Checks.Proofs.Main\n'), [{ declaration: 'Checks.Paper.thm', module: 'Checks.Proofs.Main' }])
+  assert.match(lines('-- proved by: theorem31 (see TheoremsProof)\n')[0].error, /is not `-- proved by: <declaration>`/)
+  assert.match(lines('-- proved by:\n')[0].error, /is not/)
+  assert.deepEqual(lines('-- proof by: x\n-- proved: y\n'), [])
+})
+
+test('a def endpoint\'s record names its proof, and the status carries it', () => {
+  const proved = { label: 'th:main', name: 'Paper.Theorem31', provedBy: 'Paper.TheoremsProof.theorem31', statement: '∀ (row : R), Paper.Theorem31 row', axioms: ['propext', 'Classical.choice', 'Quot.sound'], sorry: false }
+  assert.ok(parseLeanCheckRecord(JSON.stringify(record([proved]))).record)
+  assert.match(parseLeanCheckRecord(JSON.stringify(record([{ ...proved, provedBy: 7 }]))).error, /malformed provedBy/)
+  assert.match(parseLeanCheckRecord(JSON.stringify(record([{ ...proved, provedBy: '' }]))).error, /malformed provedBy/)
+  const status = leanCheckStatus({ record: record([proved]), label: 'th:main', currentSha256: SHA, declaration: 'Paper.Theorem31' })
+  assert.equal(status.status, 'checked')
+  assert.equal(status.provedBy, 'Paper.TheoremsProof.theorem31')
+  assert.deepEqual(status.assumes, [])
+  assert.equal(leanCheckStatus({ record: record([exact]), label: 'thm:exact', currentSha256: SHA }).provedBy, null, 'a theorem endpoint has none')
+  const failed = leanCheckStatus({ record: record([{ label: 'th:main', name: 'Paper.Theorem31', axioms: [], sorry: false, error: 'Paper.Theorem31 is not proved by x: ...' }]), label: 'th:main', currentSha256: SHA })
+  assert.equal(failed.status, 'check-failed')
+  assert.equal(failed.provedBy, null)
 })

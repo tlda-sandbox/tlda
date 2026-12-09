@@ -211,6 +211,7 @@ export function leanInterfacePage({ check, name, label, revision, measure }: {
   const short = (value: string | null) => value ? value.slice(0, 12) : null
   const rows: [string, string][] = [
     ['Declaration', check.name ? `<code>${escape(check.name)}</code>` : 'The block names no single declaration.'],
+    ...(check.provedBy ? [['Proved by', `<code>${escape(check.provedBy)}</code>`] as [string, string]] : []),
     ['Statement', check.statement ? `<pre>${escape(check.statement)}</pre>` : check.status === 'check-failed' ? 'Lean did not elaborate it.' : 'Not available: Lean has not checked it.'],
     ['Assumes', check.assumes.length ? check.assumes.map(name => `<code>${escape(name)}</code>`).join(', ') + ' <span class="q">named external inputs</span>' : check.statement ? 'No named external inputs.' : '—'],
     ['Checked', check.toolchain ? `revision ${escape(short(check.checkedRevision) || 'not recorded')} · ${escape(check.toolchain)}` : 'No check record.'],

@@ -61,3 +61,56 @@ test('a malformed record checks nothing and says why', async t => {
   assert.equal(checks['thm:exact'].status, 'not-checked')
   assert.match(checks['thm:exact'].error, /claims\.lean\.lean-check\.json: unsupported version/)
 })
+
+// A claim stated as a paper-notation def and proved by a theorem in another
+// module: the block's endpoint is the def, and its record names the proof.
+const defPaper = ['\\documentclass{article}', '\\begin{document}',
+  '\\begin{theorem}\\label{th:main_result}', 'Adding zero preserves the value.', '\\end{theorem}',
+  '\\begin{theorem}\\label{th:bare}', 'Zero added on the left preserves the value.', '\\end{theorem}',
+  '\\end{document}', ''].join('\n')
+const defCompanion = ['namespace Paper', '-- ---- \\ref{th:main_result} ----', '-- > Adding zero preserves the value.',
+  '-- proved by: TheoremsProof.theorem31 from TheoremsProof', 'def Theorem31 (n : Nat) : Prop := n + 0 = n', '',
+  '-- ---- \\ref{th:bare} ----', '-- > Zero added on the left preserves the value.', 'def Bare (n : Nat) : Prop := 0 + n = n',
+  'end Paper', ''].join('\n')
+const defFile = 'checks/Theorems.lean'
+const defSha = createHash('sha256').update(defCompanion).digest('hex')
+const defRecord = endpoint => JSON.stringify({ version: 1, toolchain: 'leanprover/lean4:v4.36.0', file: 'Theorems.lean', sha256: defSha,
+  revision: 'c'.repeat(40), checkedAt: '2026-12-09T00:00:00.000Z', ok: true, endpoints: [endpoint] })
+const proved = { label: 'th:main_result', name: 'Paper.Theorem31', provedBy: 'Paper.TheoremsProof.theorem31',
+  statement: '∀ (n : Nat), Paper.Theorem31 n', axioms: ['propext', 'Quot.sound'], sorry: false }
+
+function defProject(t, recordText) {
+  const dir = mkdtempSync(join(tmpdir(), 'tlda-lean-def-check-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'checks'), { recursive: true })
+  writeFileSync(join(dir, 'main.tex'), defPaper)
+  writeFileSync(join(dir, defFile), defCompanion)
+  if (recordText !== undefined) writeFileSync(join(dir, `${defFile}.lean-check.json`), recordText)
+  return dir
+}
+
+test('a def proved by a named theorem reads as checked, naming the def and its proof', async t => {
+  const checks = byLabel(await collectReadingBlocks(defProject(t, defRecord(proved)), 'main.tex', ['main.tex'], all))
+  const main = checks['th:main_result']
+  assert.equal(main.status, 'checked')
+  assert.equal(main.name, 'Paper.Theorem31')
+  assert.equal(main.provedBy, 'Paper.TheoremsProof.theorem31')
+  assert.equal(main.statement, '∀ (n : Nat), Paper.Theorem31 n')
+  assert.deepEqual(main.assumes, [])
+  // A def with no proved-by line is source: no endpoint, never a pending check of a named declaration.
+  assert.equal(checks['th:bare'].status, 'not-checked')
+  assert.equal(checks['th:bare'].name, null)
+})
+
+test('a def whose named theorem failed the check reads as check failed; before any record it is not checked but named', async t => {
+  const failed = { label: 'th:main_result', name: 'Paper.Theorem31', axioms: [], sorry: false,
+    error: 'Paper.Theorem31 is not proved by TheoremsProof.theorem31: tlda-proved-by: Paper.TheoremsProof.theorem31 does not prove Paper.Theorem31: it needs 1 hypothesis(es) Paper.Theorem31 does not state: [n = 1]' }
+  const checks = byLabel(await collectReadingBlocks(defProject(t, defRecord(failed)), 'main.tex', ['main.tex'], all))
+  assert.equal(checks['th:main_result'].status, 'check-failed')
+  assert.match(checks['th:main_result'].error, /does not state: \[n = 1\]/)
+  const none = byLabel(await collectReadingBlocks(defProject(t), 'main.tex', ['main.tex'], all))
+  assert.equal(none['th:main_result'].status, 'not-checked')
+  assert.equal(none['th:main_result'].name, 'Paper.Theorem31')
+  const stale = byLabel(await collectReadingBlocks(defProject(t, defRecord(proved).replace(defSha, 'f'.repeat(64))), 'main.tex', ['main.tex'], all))
+  assert.equal(stale['th:main_result'].status, 'stale')
+})
