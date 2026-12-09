@@ -287,6 +287,15 @@ export function AnnotationViewer({
     return bounds ? { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h } : null
   }, [data?.useFullBounds, shapeIdsKey, mainEditor])
   const targetBounds = liveHtmlPageBounds || data?.bounds || null
+  // A place in an HTML page off the paper's column (a Paper ⇄ Lean section, a
+  // document column) is clipped to that page's own width, not the paper's.
+  const htmlPageColumn = useValue('annotation-viewer-html-page-column', () => {
+    if (data?.useFullBounds || !data?.shapeIds?.length) return null
+    const shapeId = data.shapeIds[0] as TLShapeId
+    if ((mainEditor.getShape(shapeId) as { type?: string } | undefined)?.type !== 'html-page') return null
+    const bounds = mainEditor.getShapePageBounds(shapeId)
+    return bounds ? { x: bounds.x, w: bounds.w } : null
+  }, [data?.useFullBounds, shapeIdsKey, mainEditor])
 
   const handleGo = useCallback(async (e: React.MouseEvent) => {
     stopEventPropagation(e)
@@ -535,12 +544,12 @@ export function AnnotationViewer({
       w: targetBounds.w + 40,
       h: targetBounds.h + 40,
     } : {
-      x: 0,
+      x: htmlPageColumn?.x ?? 0,
       y: targetBounds.y - 200,
-      w: 800,
+      w: htmlPageColumn?.w ?? 800,
       h: 1035,
     }
-  }, [data, targetBounds])
+  }, [data, targetBounds, htmlPageColumn?.x, htmlPageColumn?.w])
 
   if (!data || !clipBounds) return null
 
