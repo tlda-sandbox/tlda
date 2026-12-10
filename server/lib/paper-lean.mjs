@@ -960,7 +960,7 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null } 
       flushEqStubs()
       if (canvas) canvas.referrer = `row:${row.key}`
       if (local.has(row.key)) out.push(...localPreamble(defs, local.get(row.key), itemName(row)))
-      out.push(...itemMarkdown(row, { note: standalone.has(row.key) ? 'not used by a body result' : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, defs, chip: k => drawn.has(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
+      out.push(...itemMarkdown(row, { note: standalone.has(row.key) ? 'no result cites it' : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, defs, chip: k => drawn.has(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
       const proof = folded.get(row.key)
       if (!proof?.length) continue
       out.push('<details>', `<summary>Used in the proof of ${itemName(row)} · ${proof.length} items</summary>`, '')
