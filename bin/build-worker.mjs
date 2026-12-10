@@ -7,7 +7,8 @@
 // writes) are shipped back to the parent over IPC, which performs them in the
 // server process where the live rooms actually are. See setBuildReporter.
 
-import { finalizeBuildVersion, getBuildReporter, setBuildReporter, setBuildOutputSink } from '../server/lib/build-runner.mjs'
+import { finalizeBuildVersion, getBuildReporter, setBuildReporter, setBuildOutputSink, texRenderRoots } from '../server/lib/build-runner.mjs'
+import { writePaperLean } from '../server/lib/paper-lean.mjs'
 import { getProjectsDir, initProjectStore, readProject, projectDir, sourceLifecycleStore, setProjectPathOverride } from '../server/lib/project-store.mjs'
 import { reasonWithStack } from '../server/lib/child-output.mjs'
 import { ordinaryRootsToCompile } from '../server/lib/build-quarto-project.mjs'
@@ -639,10 +640,15 @@ process.on('message', async (msg) => {
     })
     const readings = relevance?.inspectReading
       ? await changedReadings(acceptedProject, msg, await lifecycle.gitRepository(), relevance, instance) : null
-    if (readings) {
+    // The Paper ⇄ Lean column shows the paper's Lean and its check records'
+    // statuses. A revision that changed only those renders no TeX, but the
+    // column must be rewritten, from the last render's output: a new check
+    // record otherwise reaches the column only with the next TeX edit.
+    const priorOutput = join(liveProject, 'output')
+    const paperLeanChanged = !readings && relevance?.inspectReading && relevance.skip && existsSync(priorOutput)
+    if (readings || paperLeanChanged) {
       relevance.skip = false
-      relevance.reason = 'reading-changed'
-      const priorOutput = join(liveProject, 'output')
+      relevance.reason = readings ? 'reading-changed' : 'paper-lean-changed'
       if (existsSync(priorOutput)) {
         rmdirSync(instance.output)
         await cloneTree(priorOutput, instance.output)
@@ -724,7 +730,16 @@ process.on('message', async (msg) => {
           mkdirSync(join(instanceProject, 'output'))
         }
       }
+      if (paperLeanChanged) reusedPaper = true
       if (reusedPaper) {
+        const source = join(instanceProject, 'source')
+        await writePaperLean({
+          name: msg.name, srcDir: source, outDir: join(instanceProject, 'output'),
+          mainFiles: texRenderRoots(project, source), sourceRevision: msg.sourceRevision, readingInput: msg.buildTree,
+          readAcceptedReadings: async paths => acceptedReadingFiles((await lifecycle.gitRepository()).gitDir, msg.sourceRevision, paths, msg.buildTree),
+          log: line => console.log(`[build-worker] ${msg.name}: ${line}`),
+        })
+        await buildProjectPartsView(msg.name)
         writeFileSync(join(instanceProject, 'output', 'build.stamp'), String(msg.acceptSeq))
         await finalizeBuildVersion({ name: msg.name, projDir: instanceProject, sourceRevision: msg.sourceRevision,
           acceptSeq: msg.acceptSeq, expectedPages: project.pages, emitSuccessCard: false, forceEmpty: true })
