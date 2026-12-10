@@ -235,10 +235,10 @@ test('a result Lean states that no body result reaches is shown beside its page 
     ? { ...r, envName: 'Proposition', page: 3, clip: { page: 3, yTop: 0, yBottom: 5 }, lean: { ...lean, edges: { measured: false } } }
     : r.key === 'A' ? { ...r, lean: { ...r.lean, edges: { measured: false } } } : r) }
   const text = paperLeanMarkdown(withStandalone)
-  assert.match(text, /## p\. 3[^]*Proposition U · p\. 3 · no result cites it/)
+  assert.match(text, /## p\. 3[^]*Proposition U · p\. 3 · outside the main theorems’ closure/)
   assert.match(text, /Edges, for 2 mapped theorems/)
   // Without a theorem block it stays out, as before.
-  assert.doesNotMatch(paperLeanMarkdown(record), /Lemma U|no result cites it/)
+  assert.doesNotMatch(paperLeanMarkdown(record), /Lemma U|outside the main theorems’ closure/)
 })
 
 test('an item paired with Lean that nothing cites, such as an equation, is shown beside its page', () => {
@@ -247,7 +247,7 @@ test('an item paired with Lean that nothing cites, such as an equation, is shown
   const withEquation = { ...record, rows: record.rows.map(r => r.key === 'U'
     ? { ...r, kind: 'equation', envName: 'Eq.', page: 3, clip: { page: 3, yTop: 0, yBottom: 5 }, lean: { ...lean, pairing: 'paired', blocks: [block], edges: null } }
     : r) }
-  assert.match(paperLeanMarkdown(withEquation), /## p\. 3[^]*Eq\. \(U\) · p\. 3 · no result cites it/)
+  assert.match(paperLeanMarkdown(withEquation), /## p\. 3[^]*Eq\. \(U\) · p\. 3 · outside the main theorems’ closure/)
   // Unpaired, it stays out.
   const unpaired = { ...withEquation, rows: withEquation.rows.map(r => r.key === 'U' ? { ...r, lean: { ...r.lean, pairing: 'none', blocks: [] } } : r) }
   assert.doesNotMatch(paperLeanMarkdown(unpaired), /Eq\. \(U\)/)
