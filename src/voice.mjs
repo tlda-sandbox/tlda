@@ -2276,7 +2276,12 @@ function clearComposerMeter() {
 }
 
 function paintComposerMeter(level = _micLevel) {
-  const owner = _recording ? voiceComposerTarget() : null
+  // The composer that owns the indicator, as last resolved. Resolving it reads
+  // layout, and this runs every mic frame right after writing styles: a forced
+  // style and layout pass at 60 Hz. Scrolls, resizes and unmounts re-resolve
+  // it through scheduleVoiceVisibilityCheck.
+  const ta = _recording ? _lastVoiceIndicatorSnapshot?.target ?? null : null
+  const owner = ta && ta.isConnected ? { ta } : null
   if (_composerMeterTextarea && (!owner || _composerMeterTextarea !== owner.ta)) clearComposerMeter()
   if (!owner) return
   const displayedLevel = Math.max(0.025, Math.min(1, Math.max(0, level)))

@@ -553,3 +553,28 @@ test('indicator emissions fire once per change, never per render', () => {
     __test.resetForVoiceTest()
   }
 })
+
+test('a mic frame paints the composer meter without reading layout', async () => {
+  useComposerMode()
+  const { area, textarea } = recordingWithComposer()
+  try {
+    __test.renderIndicator()
+    // The first loud frame flips to "hearing you", which re-resolves the
+    // indicator once. The frames after it only paint.
+    __test.setInputLevel(0.5)
+    await new Promise(resolve => setTimeout(resolve, 5))
+    let reads = 0
+    const box = area.getBoundingClientRect
+    area.getBoundingClientRect = () => { reads++; return box() }
+    for (const level of [0.6, 0.4, 0.7]) {
+      __test.setInputLevel(level)
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    assert.match(textarea.style.backgroundImage, /linear-gradient/)
+    assert.equal(reads, 0, 'the meter frames measured the composer')
+  } finally {
+    area.remove()
+    useHudMode()
+    __test.resetForVoiceTest()
+  }
+})

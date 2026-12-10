@@ -10633,26 +10633,37 @@ type VoiceComposerIndicator = {
 // always renders in the shared footer status row (ThinkingStatus) rather than
 // switching between textarea ghost text and a separate strip row.
 function useVoiceComposerIndicator(inputRef: React.RefObject<HTMLTextAreaElement | null>): VoiceComposerIndicator {
-  const [snapshot, setSnapshot] = useState(getVoiceIndicatorState)
-  useEffect(() => onVoiceIndicatorChange(setSnapshot), [])
+  // What this composer shows. A change it does not show — the glyph flipping
+  // between "mic live" and "hearing you" on another composer — keeps the same
+  // object, so React skips the render: every chat panel subscribes, and the
+  // flip follows the room's noise several times a second.
+  const view = useCallback((snapshot: ReturnType<typeof getVoiceIndicatorState>): VoiceComposerIndicator => {
+    const ta = inputRef.current
+    const isTarget = snapshot.mode === 'composer' && !!snapshot.target && !!ta && snapshot.target === ta
+    const statusText = isTarget ? snapshot.statusText : null
+    return {
+      mode: snapshot.mode,
+      isTarget,
+      glyph: isTarget ? (snapshot.glyph as VoiceComposerGlyph | null) : null,
+      glyphLabel: isTarget ? snapshot.glyphLabel : null,
+      stripText: statusText,
+      stripTitle: statusText ? snapshot.statusTitle : null,
+      stripAction: statusText ? (snapshot.statusAction as 'resume' | 'details' | null) : null,
+    }
+  }, [inputRef])
+  const [indicator, setIndicator] = useState(() => view(getVoiceIndicatorState()))
+  const update = useCallback((snapshot: ReturnType<typeof getVoiceIndicatorState>) => setIndicator(prev => {
+    const next = view(snapshot)
+    return (Object.keys(next) as (keyof VoiceComposerIndicator)[]).every(key => prev[key] === next[key]) ? prev : next
+  }), [view])
+  useEffect(() => onVoiceIndicatorChange(update), [update])
   // The ref attaches after first render; re-read once so a subscribed-early
   // composer notices it is the target. Composer mode only — hud mode renders
   // nothing extra, ever.
   useEffect(() => {
-    if (getVoiceIndicatorState().mode === 'composer') setSnapshot(getVoiceIndicatorState())
-  }, [])
-  const ta = inputRef.current
-  const isTarget = snapshot.mode === 'composer' && !!snapshot.target && !!ta && snapshot.target === ta
-  const statusText = isTarget ? snapshot.statusText : null
-  return {
-    mode: snapshot.mode,
-    isTarget,
-    glyph: isTarget ? (snapshot.glyph as VoiceComposerGlyph | null) : null,
-    glyphLabel: isTarget ? snapshot.glyphLabel : null,
-    stripText: statusText,
-    stripTitle: statusText ? snapshot.statusTitle : null,
-    stripAction: statusText ? (snapshot.statusAction as 'resume' | 'details' | null) : null,
-  }
+    if (getVoiceIndicatorState().mode === 'composer') update(getVoiceIndicatorState())
+  }, [update])
+  return indicator
 }
 
 // The mic mark beside the send target, in the same quiet tone. Same capsule
