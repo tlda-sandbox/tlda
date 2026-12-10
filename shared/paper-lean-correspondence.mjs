@@ -471,7 +471,14 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     }
     const labelled = name => (declarationByShort.get(name.split('.').at(-1)) || []).some(d => d.block || docResolvesLabel(d))
     const leanOnly = [...hypotheses.values()].filter(d => !d.block && !labelled(d.name) && (d.prop || d.kind === 'structure'))
-      .map(d => ({ name: d.name, role: d.prop ? 'hypothesis' : 'setting', path: d.path, line: d.line, doc: leanDoc(d.content, d.line) }))
+      .map(d => {
+        const doc = leanDoc(d.content, d.line)
+        // A Lean convention the print does not state, said in its docstring
+        // in the words structure fields use ("Lean convention (not printed)",
+        // "not an assumption"): shown quietly, never as an unproved assumption.
+        const role = !d.prop ? 'setting' : doc && LEAN_ONLY.test(doc) ? 'convention' : 'hypothesis'
+        return { name: d.name, role, path: d.path, line: d.line, doc }
+      })
     // Each under the structure that declares it, not the block's first declaration.
     const hiddenFields = lean.flatMap(b => b.fields.filter(f => f.leanOnly).map(f => ({ structure: f.structure || b.name, field: f.name, path: b.path, line: f.line, comment: f.comment })))
     rows.push({ key: k, target: item.target, label: item.label, kind: item.kind, envName: item.envName, number: item.number, title: item.title,

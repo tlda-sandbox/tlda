@@ -127,6 +127,11 @@ test('bundled structures fold inline, long Lean wraps, prefixes shorten, boilerp
   // External hypothesis surfaced with its place and docstring on hover. With
   // no declaration index it has no definition on the canvas, so it is text.
   assert.match(md, /assumed in Lean, not proved:.*<span title="Kuratowski-Ryll-Nardzewski \(checks\/Hypotheses\.lean:1146\)"[^>]*>MeasurableSelection<\/span>/)
+  // A hypothesis marked as a Lean convention is listed quietly, never as unproved.
+  const conventionRecord = { ...richRecord, rows: richRecord.rows.map(r => r.lean?.leanOnly?.length ? { ...r, lean: { ...r.lean, leanOnly: r.lean.leanOnly.map(h => ({ ...h, role: 'convention' })) } } : r) }
+  const conventionMd = paperLeanSections(conventionRecord)[0].markdown
+  assert.match(conventionMd, /Lean conventions, not assumptions:.*MeasurableSelection/)
+  assert.doesNotMatch(conventionMd, /assumed in Lean, not proved/)
   // Wrapped Lean code, shortened prefixes with full-name hover tooltips, hover-revealed boilerplate lines.
   assert.match(md, /white-space: pre-wrap; overflow-wrap: anywhere;/)
   assert.match(md, /<span class="lean-ns" title="PanelRevision\.Checks\.TwoWayRow">TwoWayRow<\/span>/)

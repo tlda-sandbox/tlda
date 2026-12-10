@@ -155,6 +155,15 @@ test('a hypothesis Lean takes that no paper label heads is listed as assumed in 
   assert.deepEqual(second.lean.hiddenFields.map(f => f.field), ['wiring'])
 })
 
+test('a hypothesis whose docstring calls it a Lean convention is a convention, not an unproved assumption', () => {
+  const marked = { ...companion, content: companion.content.replace('/-- A published result taken as a hypothesis. -/', '/-- Lean convention (not printed): how rows are indexed. -/') }
+  const rows = paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }, { target: 'supplement', root: 'paper/supplement.tex', read, theoremMap: {} }],
+    companions: [marked], records: new Map([[marked.file, record]]),
+  }).rows
+  assert.deepEqual(at(rows, 'thm:main').lean.leanOnly.map(item => [item.name, item.role]), [['Selection', 'convention']])
+})
+
 test('a stale record is reported as stale, not checked', () => {
   const rows = paperLeanCorrespondence({
     targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }],

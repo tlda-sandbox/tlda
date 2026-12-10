@@ -639,6 +639,7 @@ const STORY = {
   unmapped: ['quiet', 'cited; no Lean counterpart'],
   unmeasured: ['quiet', "○ cited; what Lean's statement assumes is not measured"],
   borrowed: ['differ', '⚠ assumed in Lean, not proved'],
+  convention: ['quiet', 'a Lean convention, not an assumption'],
   viaUnused: ['quiet', "cited only via that item; Lean's statement assumes none of these"],
   explained: ['explained', 'explained in the Lean'],
 }
@@ -690,6 +691,7 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
     }
   }
   for (const h of row.lean.leanOnly.filter(item => item.role === 'hypothesis')) add(null, 'borrowed', [{ shown: h.name, token: h.name.split('.').at(-1) }], { hypothesis: h })
+  for (const h of row.lean.leanOnly.filter(item => item.role === 'convention')) add(null, 'convention', [{ shown: h.name, token: h.name.split('.').at(-1) }], { hypothesis: h })
   if (!lines.length) return null
   const links = new Map()
   for (const line of lines) for (const name of line.names) if (!links.has(name.token)) links.set(name.token, line.link)
@@ -706,7 +708,7 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
       ? `${line.keys.map(chip).join(' ')}<span class="quiet"> via ${escapeHtml(nameOf(line.through))}</span>`
       : line.key ? `${chip(line.key)}${through ? `<span class="quiet"> via ${escapeHtml(nameOf(through))}</span>` : ''}` : '<span class="quiet">—</span>'
     const lean = line.hypothesis
-      ? placedName(defs, { ...line.hypothesis, name: line.names[0].shown }, itemName(row), 'border-bottom: 1px dotted #9a5b00;')
+      ? placedName(defs, { ...line.hypothesis, name: line.names[0].shown }, itemName(row), line.story === 'convention' ? 'border-bottom: 1px dotted #6a737d;' : 'border-bottom: 1px dotted #9a5b00;')
       : line.names.length ? line.names.map(n => escapeHtml(n.shown.split('.').slice(-2).join('.'))).join(', ') : '<span class="quiet">—</span>'
     return `<tr data-lk="${line.link}"><td>${paper}</td><td class="lean-map-lean">${lean}</td><td class="${tone}">${escapeHtml(text)}</td><td class="lean-accept"></td></tr>`
   })
@@ -732,6 +734,11 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
   if (externalHyps.length) {
     const links = externalHyps.map(item => placedName(defs, item, itemName(row), 'color: #9a5b00; font-weight: 600; border-bottom: 1px dotted #9a5b00;')).join(', ')
     plainMarks.push(`<span style="color: #9a5b00; font-weight: 600;">⚠ assumed in Lean, not proved:</span> ${links}`)
+  }
+  const conventions = story ? [] : lean.leanOnly.filter(item => item.role === 'convention')
+  if (conventions.length) {
+    const links = conventions.map(item => placedName(defs, item, itemName(row), 'color: #6a737d; border-bottom: 1px dotted #6a737d;')).join(', ')
+    plainMarks.push(`<span style="color: #6a737d;">Lean conventions, not assumptions:</span> ${links}`)
   }
   if (!story) plainMarks.push(...edgeMarks(lean.edges, nameOf))
   const where = row.page ? ` · p. ${row.page}` : ''
