@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync, closeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { createConnection } from 'node:net'
 
 const [mode, roleArg] = process.argv.slice(2)
@@ -373,24 +373,26 @@ function inputFiles(listeners = declaredListeners()) {
     .concat(['role-start.sh', 'role-stop.sh', 'role-ports.sh'].map(file => join(role, 'bin', file)),
       [join(role, 'config/imac.env'), ...voiceInputs, configPath])
 }
-// The outer deployment owns one schedule and evaluator. The installer distributes
-// byte-identical copies here and pins both in the existing private deploy config.
-// Neither is read from the candidate being pushed or replaced at app cutover.
-function teachingInputs() {
-  const cfg = readJson(configPath).teachingGuard
-  if (!cfg || Object.keys(cfg).sort().join(',') !== 'helperSha256,scheduleSha256'
-    || !/^[a-f0-9]{64}$/.test(cfg.helperSha256 || '') || !/^[a-f0-9]{64}$/.test(cfg.scheduleSha256 || '')) {
-    throw new Error('deploy.json teachingGuard requires helperSha256 and scheduleSha256 from the authoritative deployment schedule installation')
-  }
-  const helper = join(role, 'bin/teaching-window.mjs'), schedule = join(role, 'config/teaching-windows.json')
-  if (digest(helper) !== cfg.helperSha256 || digest(schedule) !== cfg.scheduleSha256) throw new Error('installed teaching evaluator or schedule differs from deployment-owned pinned bytes; deployment refused')
-  return { helper, schedule }
+// A deploy honours the quiet windows of the servers it replaces, as their own
+// explicit operations do (`quietWindows` in each server.yaml; docs/live-deploy.md):
+// while a served server reports one active, the deploy is refused unless the
+// push carries `-o quiet-window-override`. A server that cannot be read does
+// not refuse: it is the one being replaced, and it may be down.
+function pushOptions() {
+  const count = Number(process.env.GIT_PUSH_OPTION_COUNT || 0)
+  return Array.from({ length: count }, (_, i) => process.env[`GIT_PUSH_OPTION_${i}`] || '')
 }
-async function checkTeaching(phase, sha) {
-  const { helper, schedule } = teachingInputs()
-  const { checkTeachingWindow, TEACHING_GUARD_VERSION } = await import(pathToFileURL(helper).href)
-  if (TEACHING_GUARD_VERSION !== 2) throw new Error('installed teaching evaluator must implement operation/duration protocol version 2')
-  emit(`teaching guard phase=${phase} sha=${sha}: ${checkTeachingWindow(schedule, process.env, new Date(), 'deploy')}`)
+async function checkQuietWindow(phase, sha) {
+  const override = pushOptions().includes('quiet-window-override')
+  for (const [name, origin] of [['testing', 'http://127.0.0.1:5176'], ['preview', 'http://127.0.0.1:5179']]) {
+    if (!declaredListeners().includes(name)) continue
+    let quiet
+    try { quiet = (await json(`${origin}/api/health`))?.quietWindow } catch { continue }
+    if (!quiet?.active) continue
+    const what = `the ${name} server (${origin}) reported quiet window ${JSON.stringify(quiet.active)} active at ${quiet.evaluatedAt}`
+    if (override) { emit(`quiet window phase=${phase} sha=${sha}: OVERRIDE; ${what}`); continue }
+    throw new Error(`quiet window phase=${phase} sha=${sha}: ${what}; deploy refused before ${phase === 'admission' ? 'building' : 'cutover'}, nothing changed. To deploy anyway: git push -o quiet-window-override`)
+  }
 }
 function snapshot() {
   const status = git(checkout, ['status', '--porcelain', '--untracked-files=all'])
@@ -736,12 +738,12 @@ async function pre() {
   emit(`receive: ${JSON.stringify(updates)}`)
   checkAbort()
   if (updates.length !== 1 || updates[0].length !== 3 || updates[0][2] !== 'refs/heads/main' || sha === zero) throw new Error('only one non-deletion update to refs/heads/main is deployable')
-  await checkTeaching('admission', sha)
-  const count = Number(process.env.GIT_PUSH_OPTION_COUNT || 0)
-  for (let i = 0; i < count; i++) {
-    const option = process.env[`GIT_PUSH_OPTION_${i}`]
-    if (option !== 'teaching-override' && !option.startsWith('teaching-message-id=')) throw new Error('iMac role deploy supports only teaching-override and teaching-message-id push options')
+  // teaching-override and teaching-message-id are what an older outer hook
+  // still forwards; they are accepted and mean nothing.
+  for (const option of pushOptions()) {
+    if (option !== 'quiet-window-override' && option !== 'teaching-override' && !option.startsWith('teaching-message-id=')) throw new Error(`iMac role deploy supports only the quiet-window-override push option; got ${JSON.stringify(option)}`)
   }
+  await checkQuietWindow('admission', sha)
   mkdirSync(join(role, 'run'), { recursive: true })
   attempt = { sha, log, pid: process.pid, signature: identity(process.pid), parent: process.ppid,
     parentSignature: identity(process.ppid), phase: 'preparing', candidate: join(role, `.deploy-${sha}-${process.pid}`), previous: join(role, `.previous-${sha}-${process.pid}`) }
@@ -858,7 +860,7 @@ terminal.onExit(({ exitCode }) => { clearTimeout(timer); if (exitCode !== 0 || !
     emit(`candidate role scripts: ${JSON.stringify(candidateScripts(attempt.candidate))}`)
     if (JSON.stringify(snapshot()) !== JSON.stringify(attempt.before)) throw new Error('current checkout or deployment inputs changed while preparing; refusing cutover')
     checkAbort()
-    await checkTeaching('role-cutover', sha)
+    await checkQuietWindow('role-cutover', sha)
     attempt.phase = 'cutover'; save()
     // Leaving the broker (a rollback to a release without one): stop every
     // writer first, keeping the broker, so nothing can reach it after the drain

@@ -227,9 +227,11 @@ function controls(h, from, to, { failCandidate = false, corruptStaged = null, dr
   })
   vm.runInContext(sourceText ? functionsFrom(sourceText) : functions, context)
   Object.assign(context, {
-    // Rollback controls keep admission inert; deployment _utils exercises the
-    // actual teaching evaluator and receiver through real Git pushes.
-    checkTeaching: async () => events.push('teaching-boundary'),
+    // Rollback controls keep admission inert: the quiet-window check reads a
+    // live server's health, which this suite has none of.
+    checkQuietWindow: async () => events.push('quiet-window-boundary'),
+    // An older receiver source (the migration tests) calls its teaching check.
+    checkTeaching: async () => events.push('quiet-window-boundary'),
     emit: message => events.push(message), identity: () => 'test identity', alive: () => false,
     stdin: async () => [[from, to, 'refs/heads/main']],
     verifyOnce: async () => events.push('verify-before'),

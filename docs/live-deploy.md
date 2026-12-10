@@ -43,105 +43,28 @@ stays settled.
 - Read `/api/build-info` and `/api/health` after the push, and confirm the
   machine daemon reports the pushed sha, as described under Verify.
 
-## Teaching-time refusal
+## Quiet windows
 
-The guarded receive hooks read one deployment-owned schedule at
-`<deploy-root>/config/teaching-windows.json`. The evaluator and shell adapter
-are versioned in the deployment root's `_utils` repository. Missing or malformed
-configuration refuses deployment, including when an override was supplied.
-The schedule declares an IANA `timeZone`, `leadMinutes`, nonempty `windows`,
-and the operation durations and measurements shown below. Windows have `days`
-(`Sun` through `Sat`), `start`, and `end` in `HH:MM`. The protected
-interval includes its start minus the lead and excludes its end. Windows and
-their lead must stay within one local day. For example, this generic schedule
-protects Monday 08:30 through 10:00 in the configured timezone:
+Quiet windows are the one setting for times when nothing should change under
+a reader: `quietWindows` in a server's `server.yaml` (below). A deploy to the
+iMac honours the quiet windows of the servers it replaces. At admission, and
+again just before cutover, the iMac receiver reads each served server's
+`/api/health` and refuses while one reports `quietWindow.active`, before
+building or before cutover, so a refusal changes nothing. A server that cannot
+be read does not refuse: it is the one being replaced, and it may be down.
 
-```json
-{
-  "timeZone": "America/New_York",
-  "leadMinutes": 30,
-  "windows": [{ "days": ["Mon"], "start": "09:00", "end": "10:00" }],
-  "expectedSeconds": {
-    "deploy": 900, "relink": 900, "base-propagation": 900,
-    "rebuild": 600, "config-apply": 300
-  },
-  "measurements": {
-    "deploy": { "longestSeconds": 120, "source": "EXAMPLE: retained deploy receipt and seven-day observation window" },
-    "relink": { "longestSeconds": 60, "source": "EXAMPLE: retained relink receipt and seven-day observation window" },
-    "base-propagation": { "longestSeconds": null, "source": "EXAMPLE: no retained sample; explicit 900-second floor only" },
-    "rebuild": { "longestSeconds": 90, "source": "EXAMPLE: request-through-terminal build receipt and seven-day observation window" },
-    "config-apply": { "longestSeconds": 30, "source": "EXAMPLE: actual apply receipt and seven-day observation window" }
-  }
-}
-```
-
-For each operation, the maintainer records the longest measured duration in
-retained logs from the preceding seven days, doubles it, rounds up to a whole
-minute, and takes the greater of that value and its floor. Floors are 900 seconds
-for deploy, relink and base propagation, 600 for rebuild and 300 for config apply.
-The evaluator verifies that arithmetic for all five entries. Only base propagation
-permits a null measurement, explicitly recording no retained sample and using its
-900-second floor. A source must identify the receipts, observation window and
-coverage limits; the evaluator cannot establish the completeness of retained logs.
-Use the generic deploy maximum across targets with the current single deploy
-operation. Callers cannot lower these deployment-owned values.
-
-During a protected interval, a push is refused before validation, building,
-forwarding, or runtime changes. The refusal says Skip is teaching and gives the
-exact local window end, timezone and UTC offset. An operation also refuses before
-the window if its expected completion reaches or crosses protected time. Receipts
-record the operation, expected seconds, expected end, measurement source,
-observed time and schedule hash. Git may transfer quarantined objects before
-the hook runs; refusal does not change the deployment ref.
-
-The explicit override is:
+The override is a plain push option, logged with the deploy:
 
 ```bash
-git push -o teaching-override -o teaching-message-id=<Skip-message-id> <deploy-root>/testing main:refs/heads/main
+git push -o quiet-window-override <deploy-root>/testing main:refs/heads/main
 ```
 
-Use these options **only when Skip is actively talking to the agent and has
-asked for that deploy**. Record his requesting canonical message ID, as a positive
-integer; the hook records it in the push log and forwards the same options to
-the iMac. The flag alone, ID alone, malformed IDs, and duplicate teaching options
-are refused. The hook validates and records the assertion; it does not prove a
-conversation occurred or grant permission. The override does not lift a separate
-deployment freeze.
-
-Installation is an attended operation owned by the deployment maintainer. Install
-the reviewed `_utils` evaluator and adapter in their canonical location. Distribute
-byte-identical copies of the evaluator and authoritative private schedule to the
-iMac's `bin/teaching-window.mjs` and `config/teaching-windows.json`. Record their
-SHA-256 hashes in the existing private `config/deploy.json`:
-
-```json
-"teachingGuard": {
-  "helperSha256": "<SHA-256 of authoritative _utils/teaching-window.mjs>",
-  "scheduleSha256": "<SHA-256 of authoritative deployment-owned schedule>"
-}
-```
-
-The receiver requires evaluator protocol version 2 and verifies both pins at admission and immediately before stopping the
-role. Its existing input snapshot also prevents the declared pins changing during
-a build. This is one schedule authority with installed copies, not independently
-maintained schedules. Record the source commit, schedule hash, destination hashes
-and installation time together. Enable `receive.advertisePushOptions` on the
-iMac bare deployment repository as well as the outer deployment repositories.
-
-The same check runs before forwarding, each Fly deploy, the preview-content
-swap, and the local runtime symlink/restart. A build admitted before the protected
-interval is refused at a later boundary if that boundary falls inside it. These
-checks do not cancel a mutation command already running when the interval starts.
-A Fly command can span the boundary; stopping and starting a role takes time too.
-Late refusal can leave an earlier coupled target or the server already changed;
-a post-receive runtime refusal cannot unaccept Git's ref. Its message reports that
-partial state. Recovery and rollback keep their existing semantics.
+The testing hook forwards it to the iMac receiver.
 
 ### Explicit source and configuration operations
 
 Explicit rebuild, relink, base-propagation and config-apply operations are
-refused during quiet windows, which are an ordinary `server.yaml` setting. This
-is separate from the deploy refusal above, which keeps its own schedule.
+refused during quiet windows, which are an ordinary `server.yaml` setting.
 
 ```yaml
 quietWindows:
