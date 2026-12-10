@@ -25,7 +25,8 @@ import { presentationLocationMatchesPage, presentationRoute } from '../presentat
 import { createMeasuredGeometryWriter } from '../measuredGeometryWrite'
 import { ANCHOR_RESOLVE_TIMEOUT_MS, bookMemberLinkPath, createLinkPeekTracker, linkPlaceMissing, linkTargetNotFoundMessage, createNavigateDedupe, docviewInLayoutExtent, findNavigateTargetShape, iframeServesShapeId, isFailedDocumentLoad, htmlPageReloadUrl, resolvePageLinkPreviewHref, workspaceLinkHref } from '../html-page-navigation-helpers'
 import { goToDeckPlace, hideSlide, showAnySlidePreview } from '../sourceSlideHover'
-import { eyeOpenDelayMs, eyeTriggerOpens, linkPreviewMode } from '../previewEye'
+import { bindPreviewEyes, eyeOpenDelayMs, eyeTriggerOpens, insertPreviewEyes, linkPreviewMode } from '../previewEye'
+import { PREVIEW_EYE_CSS } from '../../shared/preview-eye-css.mjs'
 import { getDeviceId, getHumanId, isDeviceReady } from '../fleet/fleet-data.mjs'
 import { dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
 import { getMainEditor } from '../wm/editor-host-bridge'
@@ -69,6 +70,9 @@ import { presentationPath } from '../presentationRoute'
 import { clearHtmlHeadingOutline, setHtmlHeadingOutline } from '../htmlHeadingOutline'
 import { DeckMidLevel } from './DeckMidLevel'
 import { DeckWalkthrough } from '../DeckWorkflow'
+
+// A Paper ⇄ Lean name: its preview eye and its click.
+const LEAN_LINK_SELECTOR = '[data-lean-jump-label]'
 
 /** The app route this window opened, when it names one page of a document. */
 const APP_ROUTE = (() => { const route = presentationRoute(window.location.pathname, window.location.search); return route?.mode === 'app' && route.location ? route : null })()
@@ -2385,26 +2389,38 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
             }, (target, label) => hintPaperLeanEntry(mainEditor, target, label))
           : null
         const leanSource = paperLean ? paperLean(doc) : () => {}
-        // Hovering a Lean name opens the viewer on its definition, as a paper
-        // link's hover does; leaving closes it unless the pointer went into it.
-        let leanHoverTimer: ReturnType<typeof setTimeout> | null = null
-        let leanHovered: HTMLElement | null = null
-        const leanOver = (event: Event) => {
-          const link = (event.target as Element | null)?.closest?.<HTMLElement>('[data-lean-jump-label]') ?? null
-          if (!paperLean || link === leanHovered) return
-          leanHovered = link
-          if (leanHoverTimer) clearTimeout(leanHoverTimer)
-          leanHoverTimer = link ? setTimeout(() => {
-            leanHoverTimer = null
-            const label = link.dataset.leanJumpLabel
-            if (label && leanHovered === link) void showLeanPlace(link.dataset.leanJumpTarget || '', label, link)
-          }, 300) : setTimeout(() => {
-            leanHoverTimer = null
-            if (!document.querySelector('.annotation-viewer:hover')) hideSlide()
-          }, 120)
+        // A Lean name's preview opens from the eye before it (src/previewEye.ts),
+        // as a paper link's does: resting on or clicking the eye, per Link
+        // previews. Clicking the name itself is the column's own click above.
+        let leanEyeTimer: ReturnType<typeof setTimeout> | null = null
+        let leanEyes = () => {}
+        if (paperLean) {
+          if (!doc.querySelector('style[data-tlda-preview-eye]')) {
+            const style = doc.createElement('style')
+            style.dataset.tldaPreviewEye = ''
+            style.textContent = PREVIEW_EYE_CSS
+            ;(doc.head || doc.documentElement).appendChild(style)
+          }
+          insertPreviewEyes(doc, LEAN_LINK_SELECTOR)
+          leanEyes = bindPreviewEyes(doc, LEAN_LINK_SELECTOR, {
+            open(link, _eye, trigger) {
+              if (leanEyeTimer) clearTimeout(leanEyeTimer)
+              leanEyeTimer = setTimeout(() => {
+                leanEyeTimer = null
+                const label = link.dataset.leanJumpLabel
+                if (label) void showLeanPlace(link.dataset.leanJumpTarget || '', label, link)
+              }, eyeOpenDelayMs(trigger, 300))
+            },
+            close(_link, _eye, related, dismiss) {
+              if (leanEyeTimer) { clearTimeout(leanEyeTimer); leanEyeTimer = null }
+              if (dismiss) return
+              setTimeout(() => {
+                if (!document.querySelector('.annotation-viewer:hover')) hideSlide()
+              }, 120)
+            },
+          })
         }
-        if (paperLean) doc.addEventListener('pointerover', leanOver)
-        const leanHover = () => { if (leanHoverTimer) clearTimeout(leanHoverTimer); doc.removeEventListener('pointerover', leanOver) }
+        const leanHover = () => { if (leanEyeTimer) clearTimeout(leanEyeTimer); leanEyes() }
         detach = () => { pencil(); source(); leanSource(); leanHover() }
       }
     }

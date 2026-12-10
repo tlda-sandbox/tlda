@@ -6530,8 +6530,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   border-radius: 3px;
   overflow: hidden;
 }
-.fleet-outline-preview-peek,
-.tlda-preview-eye {
+.fleet-outline-preview-peek {
   appearance: none;
   border: 0;
   background: transparent;
@@ -6542,28 +6541,39 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   opacity: 0;
   transition: opacity 120ms ease;
 }
-/* The link preview eye (src/previewEye.ts) is the deck outline's eye, placed
-   before a link. Empty, so it adds no text; the glyph is drawn here. */
-.tlda-preview-eye {
-  user-select: none;
-}
-.tlda-preview-eye::before {
-  content: '👁';
-}
 .fleet-outline-preview-slide-head:hover .fleet-outline-preview-peek,
-.fleet-outline-preview-beat-row:hover .fleet-outline-preview-peek,
-:hover > .tlda-preview-eye {
+.fleet-outline-preview-beat-row:hover .fleet-outline-preview-peek {
   opacity: 0.55;
 }
 .fleet-outline-preview-peek:hover,
-.fleet-outline-preview-peek:focus-visible,
-.tlda-preview-eye:hover {
+.fleet-outline-preview-peek:focus-visible {
   opacity: 1;
 }
-@media (hover: none) {
-  .tlda-preview-eye {
-    opacity: 0.55;
-  }
+/* The link preview eye (src/previewEye.ts), placed before a link. Empty, so it
+   adds no text; the glyph is drawn here. Always shown, gray: Skip, 2026-12-10,
+   "a subtler eye ... the eye like,of horus gray glyph ... instead of having it
+   appear/dissapear it could just always be there". shared/preview-eye-css.mjs
+   draws the same eye in frames that do not load this stylesheet. */
+.tlda-preview-eye {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  font-family: 'Noto Sans Egyptian Hieroglyphs', 'Noto Sans EgyptHiero', sans-serif;
+  font-size: var(--fleet-font-micro);
+  font-style: normal;
+  font-weight: normal;
+  line-height: 1;
+  color: currentColor;
+  cursor: pointer;
+  opacity: 0.4;
+  user-select: none;
+}
+.tlda-preview-eye::before {
+  content: '\13079';
+}
+.tlda-preview-eye:hover {
+  opacity: 0.9;
 }
 .fleet-outline-preview-chip,
 .fleet-outline-preview-jump {

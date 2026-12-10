@@ -22,6 +22,7 @@ import { privatePageCaptureScript } from './private-page-capture.mjs'
 import { fitMarkdownFenceScrollRange, markdownFenceWheelX, overflowingCodeFence, scrollMarkdownFence } from '../../shared/markdown-fence-wheel.mjs'
 import { OVERLAY_SVG_ATTRIBUTES, OVERLAY_SVG_ELEMENTS } from '../../shared/overlay-svg.mjs'
 import { EMBEDDED_PAGE_CHROME_CSS } from '../../shared/html-snapshot-resources.mjs'
+import { PREVIEW_EYE_CSS } from '../../shared/preview-eye-css.mjs'
 import { readSlideMarks } from '../../shared/slide-marks.mjs'
 import { deferLiveRUntilRun } from './live-r-on-demand.mjs'
 import { foldHiddenOnlySlides } from './slides-parser.mjs'
@@ -386,16 +387,6 @@ const FAULT_BEACON_SCRIPT = `
 </script>
 `
 
-// The link preview eye (src/previewEye.ts) inside rendered pages and decks.
-// Frames do not load the app's stylesheet, so the eye's rules from
-// src/shapes/fleet-chat.css travel inline.
-const PREVIEW_EYE_CSS = [
-  '.tlda-preview-eye{appearance:none;border:0;background:transparent;padding:0 2px;font-size:10px;line-height:1;cursor:pointer;opacity:0;transition:opacity 120ms ease;user-select:none;}',
-  ".tlda-preview-eye::before{content:'\\1F441';}",
-  ':hover>.tlda-preview-eye{opacity:0.55;}',
-  '.tlda-preview-eye:hover{opacity:1;}',
-  '@media (hover:none){.tlda-preview-eye{opacity:0.55;}}',
-].join('\n')
 
 // Bridge half of the eye. tldaPreviewEyes(selector, accept, open, close) puts
 // an empty eye before each outermost link matching selector and accept, and
