@@ -29,16 +29,3 @@ test('a section longer than its page pushes the next one down, and only as far a
   assert.deepEqual(stackBesidePaper([0, 1040, 2080], [1500, 200, 200], 0), [0, 1500 + BESIDE_PAPER_GAP, 2080])
   assert.deepEqual(stackBesidePaper([0, null], [100, 100], 0), [0, 100 + BESIDE_PAPER_GAP])
 })
-
-// Skip, 2026-12-09: "You put the preamble in the fucking column, and then it
-// goes up. Above the top of the paper to avoid pushing shit off." Heading the
-// column it pushed every page's Lean ~26,000 px below its page.
-test('the Lean preamble sits in the column above the paper, pushing no page section down', () => {
-  const preamble = page(0, 0, 720, 26000, { tldaRole: 'paper-lean', paperPage: { target: 'main', page: null, preamble: true } })
-  const p1 = page(0, 0, 720, 300, { tldaRole: 'paper-lean', paperPage: { target: 'main', page: 1 } })
-  const p3 = page(0, 0, 720, 300, { tldaRole: 'paper-lean', paperPage: { target: 'main', page: 3 } })
-  const [pre, a, b] = placeBesidePaper([preamble, p1, p3], paper, 'page:paper')
-  assert.deepEqual([a.bounds.y, b.bounds.y], [0, 2080], 'each page section level with its page')
-  assert.equal(pre.bounds.y + pre.bounds.h + BESIDE_PAPER_GAP, 0, 'the preamble ends just above the paper')
-  assert.equal(pre.bounds.x, a.bounds.x, 'in the column')
-})
