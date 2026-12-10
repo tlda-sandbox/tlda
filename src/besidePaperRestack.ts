@@ -1,6 +1,6 @@
 import { createShapeId, type Editor, type TLShape, type TLShapeId } from 'tldraw'
 import type { SvgPage } from './loaders/types'
-import { BESIDE_PAPER_ROLE, besidePaperTops, besidePaperX, isLeanPreamble, paperPageTop } from './loaders/besidePaper'
+import { BESIDE_PAPER_ROLE, besidePaperX, paperPageTop, stackBesidePaper } from './loaders/besidePaper'
 import { ColumnHandle, COLUMN_HANDLE_HEIGHT } from './hooks/columnHandle'
 import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from './wm/page-column-surface'
 import { requestManagedSurface } from './wm/managed-surfaces'
@@ -53,7 +53,6 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
   if (!sections.length || !paper.length) return
   const ids = sections.map(part => part.shapeId as TLShapeId)
   const tops = sections.map(part => paperPageTop(paper, part.paperPage))
-  const preamble = sections.map(isLeanPreamble)
   const start = paper[0].bounds.y
   const offset = readOffset(project)
   const readingOffset = { dx: 0, dy: 0 }
@@ -104,7 +103,7 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
     const shapes = ids.map(id => editor.getShape(id))
     if (shapes.some(shape => !shape)) return
     const dy = offset.dy + readingOffset.dy
-    const ys = besidePaperTops(shapes.map((shape, i) => ({ top: tops[i] === null ? null : tops[i]! + dy, h: (shape!.props as { h: number }).h, preamble: preamble[i] })), currentY())
+    const ys = stackBesidePaper(tops.map(top => top === null ? null : top + dy), shapes.map(shape => (shape!.props as { h: number }).h), currentY())
     const x = currentX()
     const moves = shapes.flatMap((shape, i) => shape!.y === ys[i] && shape!.x === x ? [] : [{ id: shape!.id, type: shape!.type, x, y: ys[i] }])
     const apply = () => {

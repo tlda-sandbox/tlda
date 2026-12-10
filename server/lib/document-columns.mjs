@@ -317,11 +317,11 @@ async function addPaperLeanColumn(columns, name) {
   const outDir = getOutputDir(name)
   let sections = []
   try { sections = JSON.parse(await readFile(join(outDir, paperLeanIndexFile(paper)), 'utf8')) } catch { return }
-  for (const { file, target, page, height, preamble } of Array.isArray(sections) ? sections : []) {
+  for (const { file, target, page, height } of Array.isArray(sections) ? sections : []) {
     if (typeof file !== 'string' || file.split('/').includes('..')) continue
     const before = columns.length
     await addMarkdownColumn(columns, { sourceFile: file, outputFile: file.replace(/\.md$/, '.html'), srcDir: outDir, title: 'Paper ⇄ Lean', paperLeanTarget: target })
-    if (columns.length > before) Object.assign(columns.at(-1), { tldaRole: 'paper-lean', paperPage: { target, page, ...(preamble === true ? { preamble: true } : {}) },
+    if (columns.length > before) Object.assign(columns.at(-1), { tldaRole: 'paper-lean', paperPage: { target, page },
       ...(Number.isFinite(height) && height > 0 ? { height } : {}) })
   }
 }
