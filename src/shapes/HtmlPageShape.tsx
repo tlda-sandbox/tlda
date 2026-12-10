@@ -28,6 +28,7 @@ import { goToDeckPlace, hideSlide, showAnySlidePreview } from '../sourceSlideHov
 import { eyeOpenDelayMs, eyeTriggerOpens, linkPreviewMode } from '../previewEye'
 import { getDeviceId, getHumanId, isDeviceReady } from '../fleet/fleet-data.mjs'
 import { dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
+import { getMainEditor } from '../wm/editor-host-bridge'
 import { htmlMarkedElementNear, htmlSlideCanvasBox } from '../htmlSourceAnchors'
 import { placeElement, placeStep, resolveSlideFrame } from '../slideFramePlace'
 import { parseDocPlaceFragment } from '../../shared/doc-place.mjs'
@@ -1103,7 +1104,9 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
   const isNearOwnViewport = useValue('near-viewport-' + shape.id + (viewportId ?? ''),
     () => pageNearItsViewport(editor, shape, PREFETCH_PAGES, viewportId ? visibilityViewportPageBounds(editor, viewportId) : undefined),
     [editor, viewportId, shape.id, shape.x, shape.y, shape.props.w, shape.props.h])
-  const isNearViewport = isTemporaryMarkdownColumn || isInActiveViewport || isNearOwnViewport || PAPER_LEAN_URL_RE.test(shape.props.url || '')
+  // A Paper ⇄ Lean section stays loaded on the main canvas (canCull); a
+  // viewer's copy loads only what the viewer shows.
+  const isNearViewport = isTemporaryMarkdownColumn || isInActiveViewport || isNearOwnViewport || (!viewportId && PAPER_LEAN_URL_RE.test(shape.props.url || ''))
   // ONE PAGE WHEN THE ROUTE NAMES ONE. An app route to a page of a book
   // (`/docs/<project>/app/<page>`) aims the camera at that page, and every
   // other page of the document still sits beside it in the strip, so the
@@ -2340,8 +2343,11 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
           : () => {}
         // A Lean name's place on the canvas, in the annotation viewer at the
         // name, as a link in the paper shows its target; the camera stays.
+        // The main canvas's editor: a name inside an opened definition (a
+        // viewer's copy of the section) is followed on the canvas the same way.
+        const mainEditor = getMainEditor(editor) ?? editor
         const showLeanPlace = async (target: string, label: string, link: HTMLElement) => {
-              const onError = (message: string) => showNavigateToast(editor, shape.id, message)
+              const onError = (message: string) => showNavigateToast(mainEditor, shape.id, message)
               const owner = isDeviceReady() ? { userId: getHumanId() || '', deviceId: getDeviceId() || '' } : null
               if (!owner?.userId || !owner.deviceId) {
                 onError(`Paper ⇄ Lean could not show ${label} at ${new Date().toISOString()}: this viewer's identity is not ready.`)
@@ -2355,7 +2361,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                 right: origin.left + local.right * frameScale, bottom: origin.top + local.bottom * frameScale,
                 width: local.width * frameScale, height: local.height * frameScale,
               }
-              const entry = await paperLeanEntryBounds(editor, target, label, onError)
+              const entry = await paperLeanEntryBounds(mainEditor, target, label, onError)
               if (!entry) return
               dispatchManagedAnnotationViewerRequest({
                 surfaceKey: `${shape.id}:paper-lean:${target}:${label}`,
@@ -2370,13 +2376,13 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         }
         const paperLean = project?.projectName && isPaperLean
           ? (root: Document | HTMLElement) => attachPaperLeanSourceClick(root, async (target, _page, label, _fromLabel, link) => {
-              const panel = !isFleetHudHidden() && editor.getCurrentPageShapes().find(s => isLeanVerificationDocView(s) && isMyFleetShape(s))
+              const panel = !isFleetHudHidden() && mainEditor.getCurrentPageShapes().find(s => isLeanVerificationDocView(s) && isMyFleetShape(s))
               if (panel) {
-                await showPaperLeanDependency(editor, panel, target, label, message => showNavigateToast(editor, shape.id, message))
+                await showPaperLeanDependency(mainEditor, panel, target, label, message => showNavigateToast(mainEditor, shape.id, message))
                 return
               }
               await showLeanPlace(target, label, link)
-            }, (target, label) => hintPaperLeanEntry(editor, target, label))
+            }, (target, label) => hintPaperLeanEntry(mainEditor, target, label))
           : null
         const leanSource = paperLean ? paperLean(doc) : () => {}
         // Hovering a Lean name opens the viewer on its definition, as a paper
