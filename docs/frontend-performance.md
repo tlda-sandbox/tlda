@@ -145,6 +145,29 @@ timestamped numeric values with a verified process-to-tab mapping. Otherwise
 mark these as unmeasured rather than creating another instrument or requesting
 artificial activity. Await the actual packet before proposing further fixes.
 
+## Patterns found in live profiles
+
+These came from read-only CPU profiles and mutation counts in a user's running
+tab, and each was confirmed by the fix that removed it.
+
+- **Counting React renders from outside React.** React 19 rewrites a controlled
+  `<input>`'s `name` and `type` attributes on every update, even when they are
+  unchanged. A `MutationObserver` on those attributes, filtered to one input's
+  class, counts that component's renders in a production tab with no dev build
+  or DevTools. Read-only: it changes nothing the user sees.
+- **No layout reads in a per-frame paint.** A `requestAnimationFrame` loop that
+  writes styles and then calls `getBoundingClientRect` forces a full style and
+  layout pass every frame. Resolve geometry when it can change (scroll, resize,
+  unmount) and paint against the cached result. The voice mic meter did this at
+  60 Hz while the mic was live (`src/voice.mjs`, `paintComposerMeter`).
+- **Subscribers to a frequent signal bail out on changes they do not show.** A
+  store that notifies every subscribed panel of every change makes each panel
+  re-render. When a panel shows only a slice of the snapshot, update with a
+  functional `setState` that returns the previous object when that slice is
+  unchanged; React then skips the render. Every chat composer re-rendered on
+  each speech-glyph flip, which only one composer displays
+  (`useVoiceComposerIndicator` in `src/shapes/FleetChatShape.tsx`).
+
 ## Live sampler details
 
 The live sampler (`src/livePerfProbe.ts`) runs every ten seconds unless `perf=0`
