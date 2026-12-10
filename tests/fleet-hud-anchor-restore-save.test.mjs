@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-const { ANCHOR_RULES, hudAnyPanelOnScreen, readStoredAnchor } = await import('../src/overlays/fleet-hud-anchor-rule.ts')
+const { hudAnyPanelOnScreen, readFleetHudMarginOffsets, readStoredAnchor, writeFleetHudAnchor } = await import('../src/overlays/fleet-hud-anchor-rule.ts')
 const { computeFleetBoundsFromShapes } = await import('../src/overlays/fleet-bounds.ts')
 
 // Retained only so slices of the BOX-verdict production source (the stashed
@@ -71,9 +71,9 @@ function loadSaveAnchorOffsets(metrics) {
   // production signature changes, this replace stops matching and evaluation
   // fails loudly, which is the correct stale-extraction behaviour.
   code = code
-    .replace('editor: Editor, panOffset: number, cameraY: number, flowAxis: Axis', 'editor, panOffset, cameraY, flowAxis')
-    .replaceAll(' as any', '')
-    .replaceAll(' as const', '')
+    .replace('editor: Editor, panOffset: number, cameraY: number, flowAxis: Axis, marginOffsets?: FleetMargins',
+      'editor, panOffset, cameraY, flowAxis, marginOffsets')
+    .replaceAll(' as TLShapeId', '')
   const deps = {
     probe: { isEnabled: () => false, record: () => {} },
     log: { metric: (ns, msg, payload) => metrics.push({ ns, msg, payload }) },
@@ -82,7 +82,7 @@ function loadSaveAnchorOffsets(metrics) {
     getDeviceId: () => DEVICE_ID,
     isDeviceReady: () => true,
     getMyAnchorId: () => ANCHOR_ID,
-    ANCHOR_RULES,
+    writeFleetHudAnchor,
     computeFleetBoundsFromShapes,
     ownerFleetPredicate: () => (shape) => shape.props?.userId === HUMAN_ID && shape.props?.deviceId === DEVICE_ID,
     hudAnchorBoundsOnScreen,
@@ -130,6 +130,7 @@ function runRenderInitial({ meta, defaultAnchor }) {
     hudAnchorRef: { current: null },
     hudAnchorPositionedRef: positioned,
     readAnchorShapeForTelemetry: () => ({ saved: readStoredAnchor(meta, null) }),
+    readFleetHudMarginOffsets,
     readStoredAnchor,
     mainEditor: { getShape: () => ({ meta }) },
     getMyAnchorId: () => ANCHOR_ID,

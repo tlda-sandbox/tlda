@@ -12,6 +12,7 @@ import { isDeckWritingShape } from '../loaders/deckWriting'
 import { defaultFleetLayoutChatFilters, type FleetChatFilter } from './fleet-layout-seeding'
 import { adaptiveInnerColumnWidth, currentVisibleViewportSize, projectedDocumentSpan, singleChatViewportPanelSize } from './fleet-layout-sizing'
 import { fleetLayoutDx } from './fleet-layout-offset-policy'
+import { getPaperLeanSections } from '../paperLeanVisibility'
 
 export type DocumentPageBounds = {
   pageShapes: any[]
@@ -97,7 +98,7 @@ export function buildFleetLayoutPlanInput({
   const gap = layoutTokens.gap
   const marginGap = layoutTokens.marginGap
 
-  const flowAxis = documentFlowAxis(editor, getDocumentPageBounds)
+  const flowAxis = documentPageFlowAxis(editor)
   const marginAxis = crossAxis(flowAxis)
 
   // A layout is sized against the screen dimension on the axis it is PINNED to,
@@ -318,9 +319,11 @@ function getCurrentVisibleDocumentPlaceBounds(editor: Editor): DocumentPageBound
       maxBottom: strip.bounds.y + strip.bounds.h,
     }
   }
+  const shapes = editor.getCurrentPageShapes()
+  if (!shapes.some(shape => shape.meta?.temporaryMarkdownColumn)) return null
   const viewport = editor.getViewportPageBounds()
   let best: { shape: any; area: number } | null = null
-  for (const shape of editor.getCurrentPageShapes().filter(isCanvasPageShape)) {
+  for (const shape of shapes.filter(isCanvasPageShape)) {
     const bounds = editor.getShapePageBounds(shape.id)
     if (!bounds) continue
     const overlapW = Math.max(0, Math.min(bounds.x + bounds.w, viewport.x + viewport.w) - Math.max(bounds.x, viewport.x))
@@ -344,5 +347,10 @@ function getCurrentVisibleDocumentPlaceBounds(editor: Editor): DocumentPageBound
 /** The axis this document's pages run along. See document-flow-axis.ts for the
  *  rule everything about HUD placement is stated in. */
 export function documentPageFlowAxis(editor: Editor): Axis {
-  return documentFlowAxis(editor, getDocumentPageBounds)
+  return documentFlowAxis(editor, view => {
+    const bounds = getDocumentPageBounds(view)
+    const leanIds = new Set(getPaperLeanSections(view).map(section => section.shapeId))
+    if (!bounds || leanIds.size === 0) return bounds
+    return { pageShapes: bounds.pageShapes.filter(shape => !leanIds.has(shape.id)) }
+  })
 }

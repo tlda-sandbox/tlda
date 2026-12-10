@@ -90,6 +90,9 @@ export function spatialDeckStripInView(editor: Editor): {
   shape: TLShape
   bounds: { x: number; y: number; w: number; h: number }
 } | null {
+  const strips = editor.getCurrentPageShapes().filter(shape => asShapeLike(shape).type === 'html-page'
+    && String((shape as { props?: { url?: unknown } }).props?.url || '').includes('_tldaDeck=1'))
+  if (strips.length === 0) return null
   const viewport = editor.getViewportPageBounds()
   let best: {
     shape: TLShape
@@ -97,11 +100,7 @@ export function spatialDeckStripInView(editor: Editor): {
     overlap: number
   } | null = null
   const candidates: Array<{ shape: TLShape; bounds: { x: number; y: number; w: number; h: number } }> = []
-  for (const shape of editor.getCurrentPageShapes()) {
-    const like = asShapeLike(shape)
-    if (like.type !== 'html-page') continue
-    const url = String((shape as { props?: { url?: unknown } }).props?.url || '')
-    if (!url.includes('_tldaDeck=1')) continue
+  for (const shape of strips) {
     const b = editor.getShapePageBounds(shape.id as TLShapeId)
     if (!b) continue
     candidates.push({ shape, bounds: { x: b.x, y: b.y, w: b.w, h: b.h } })

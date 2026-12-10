@@ -93,6 +93,11 @@ export function getPaperLeanSections(editor: Editor): readonly SvgPage[] {
   return editorColumn.get(editor)?.sections ?? emptySections
 }
 
+export function getVisiblePaperLeanSections(editor: Editor): readonly SvgPage[] {
+  const column = editorColumn.get(editor)
+  return column && isPaperLeanVisible(column.project) ? column.sections : emptySections
+}
+
 export function getPaperLeanPlacement(editor: Editor): PaperLeanPlacement | undefined {
   return editorColumn.get(editor)?.placement
 }

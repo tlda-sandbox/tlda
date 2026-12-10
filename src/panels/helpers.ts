@@ -56,7 +56,7 @@ function wrapHudBetweenShapes(editor: Editor, fromShape: HtmlPageNavShape | unde
     { x: fromShape.x, y: fromShape.y, w: fromShape.props.w, h: fromShape.props.h },
     { x: toShape.x, y: toShape.y, w: toShape.props.w, h: toShape.props.h },
   )
-  if (plan.moves.length > 0) dispatchFleetHudWrap({ dx: plan.dx, dy: plan.dy })
+  if (plan.moves.length > 0) dispatchFleetHudWrap({ dx: plan.dx, dy: plan.dy, marginMotion: plan.marginMotion, panelDy: plan.dy })
 }
 
 function recordAnnotationViewerNavigationStart() {

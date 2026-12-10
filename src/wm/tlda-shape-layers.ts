@@ -1,4 +1,4 @@
-import type { Editor, TLShape } from 'tldraw'
+import type { Editor, TLShape, TLViewportId } from 'tldraw'
 import type { LayerId, WMCore } from './wm-core.ts'
 import {
 	getEditorWMCore,
@@ -10,13 +10,22 @@ import { installSurfaceLayerDisposal } from './shape-surface-layers.ts'
 import {
 	FLEET_HUD_DOCUMENT_LAYER_ID,
 	FLEET_HUD_OVERLAY_LAYER_ID,
+	FLEET_HUD_RIGHT_VIEWPORT_ID,
 	FLEET_HUD_ROOT_LAYER_ID,
 	FLEET_HUD_VIEWPORT_ID,
 	ensureFleetHudLayers,
 } from './fleet-hud-layer.ts'
 import { ensureLayer } from './editor-wm.ts'
 import { isMyFleetShape } from '../shapes/fleet-ownership.ts'
+import { fleetLayoutMarginSide } from '../shapes/fleet-layout-wrap.ts'
 import { registerManagedSurfaceCore } from './managed-surfaces.ts'
+
+export function fleetHudViewportIdForShape(editor: Editor, shape: TLShape): TLViewportId | undefined {
+	const right = FLEET_HUD_RIGHT_VIEWPORT_ID as TLViewportId
+	if (fleetLayoutMarginSide(shape) === 'right' && getRegisteredViewportLayer(editor, right)) return right
+	const left = FLEET_HUD_VIEWPORT_ID as TLViewportId
+	return getRegisteredViewportLayer(editor, left) ? left : undefined
+}
 
 /**
  * tlda's answer to "which layer is this shape in".
@@ -51,8 +60,8 @@ export function tldaShapeLayerId(editor: Editor, shape: unknown): LayerId | null
 		// viewport, the main canvas is the only thing drawing these panels, and
 		// they are in `document-page` like everything else — which is the truth,
 		// not a fallback: membership follows the projection.
-		const hud = getRegisteredViewportLayer(editor, FLEET_HUD_VIEWPORT_ID as never)
-		if (hud) return hud.coordinateLayerId
+		const viewportId = fleetHudViewportIdForShape(editor, shape as TLShape)
+		if (viewportId) return viewportCoordinateLayerId(viewportId)
 	}
 
 	return FLEET_HUD_DOCUMENT_LAYER_ID

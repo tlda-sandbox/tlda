@@ -184,7 +184,7 @@ export function activateSpatialDocument(
   editor.setCamera({ x: camera.x - plan.dx, y: camera.y - plan.dy, z: camera.z })
   // The anchor compensation exists to hold moved panels in place. Nothing
   // moved, nothing to compensate.
-  if (plan.moves.length > 0) dispatchFleetHudWrap({ dx: plan.dx, dy: plan.dy })
+  if (plan.moves.length > 0) dispatchFleetHudWrap({ dx: plan.dx, dy: plan.dy, marginMotion: plan.marginMotion, panelDy: plan.dy })
 }
 
 /**
@@ -252,7 +252,7 @@ export function openSpatialDocument(
   // FleetHUD, which shifts it by the same delta the camera moved. That delta is
   // no longer plan.dy, so it is measured rather than assumed; the x likewise
   // when the arrival centers instead of translating.
-  if (plan.moves.length > 0) dispatchFleetHudWrap({ dx: camera.x - nextX, dy: camera.y - nextY })
+  if (plan.moves.length > 0) dispatchFleetHudWrap({ dx: camera.x - nextX, dy: camera.y - nextY, marginMotion: plan.marginMotion, panelDy: plan.dy })
 }
 
 export function focusSpatialDocument(editor: Editor, node: SpatialDocumentNode) {

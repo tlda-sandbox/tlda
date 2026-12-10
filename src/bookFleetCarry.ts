@@ -7,18 +7,20 @@
  * chapter's document. Positioning reuses the wrap rule (`planFleetLayoutWrap`)
  * with the old document's bounds as source and the new one's as target — the
  * same three-move shape as `activateSpatialDocument`, split across the remount.
- * The HUD anchor itself is never migrated: the arrival dispatches the existing
- * wrap event and the FleetHUD handler translates and re-saves it.
+ * An edge-relative HUD anchor carries with its panels. Older layouts use the
+ * wrap event so the FleetHUD can translate its camera.
  *
  * The bare-room guard is the whole safety case: a chapter the reader already
  * arranged keeps its own layout and is never touched. No clobber, ever.
  */
 
-import type { Editor, TLShape } from 'tldraw'
-import { planFleetLayoutWrap, type FleetLayoutWrapPlan, type WrapDocumentBounds } from './shapes/fleet-layout-wrap'
+import type { Editor, TLShape, TLShapeId } from 'tldraw'
+import { fleetLayoutMarginSide, planFleetLayoutWrap, type FleetLayoutWrapPlan, type FleetMargins, type FleetMarginSide, type WrapDocumentBounds } from './shapes/fleet-layout-wrap'
 import { fleetPanelDefaultProps } from './shapes/fleet-panel-registry'
-import { isFleetShapeForOwnerKey } from './shapes/fleet-ownership'
+import { getAnchorIdForOwnerKey, isFleetShapeForOwnerKey } from './shapes/fleet-ownership'
 import { isDocumentPageShape } from './shapes/document-pages'
+import { translateFleetHudMarginOffsets } from './overlays/fleet-hud-anchor'
+import { readFleetHudMarginOffsets, readStoredAnchor, writeFleetHudAnchor, type StoredAnchor } from './overlays/fleet-hud-anchor-rule'
 import { carriedPropsFor } from './bookFleetCarryProps'
 import { getHumanId, getDeviceId } from './fleet/fleet-data.mjs'
 
@@ -29,6 +31,8 @@ export type CarriedPanel = {
   y: number
   w: number
   h: number
+  side?: FleetMarginSide
+  meta: TLShape['meta']
   props: Record<string, unknown>
 }
 
@@ -37,6 +41,7 @@ export type FleetCarrySnapshot = {
   source: WrapDocumentBounds
   userId: string
   deviceId: string
+  marginAnchor?: StoredAnchor & { offsets: FleetMargins }
 }
 
 /**
@@ -75,6 +80,10 @@ export function snapshotOwnedFleetLayout(editor: Editor): FleetCarrySnapshot | n
   const userId = getHumanId()
   const deviceId = getDeviceId()
   if (!userId || !deviceId) return null
+  const meta = editor.getShape(getAnchorIdForOwnerKey(userId, deviceId) as TLShapeId)?.meta
+  const stored = readStoredAnchor(meta, 'y')
+  const offsets = readFleetHudMarginOffsets(meta)
+  const marginAnchor = stored && offsets ? { ...stored, offsets } : undefined
   const panels: CarriedPanel[] = []
   for (const shape of editor.getCurrentPageShapes()) {
     if (!isFleetShapeForOwnerKey(shape, userId, deviceId)) continue
@@ -87,17 +96,19 @@ export function snapshotOwnedFleetLayout(editor: Editor): FleetCarrySnapshot | n
       y: shape.y,
       w: bounds.w,
       h: bounds.h,
+      side: marginAnchor ? fleetLayoutMarginSide(shape) : undefined,
+      meta: shape.meta,
       props: { ...(shape.props as unknown as Record<string, unknown>) },
     })
   }
   if (panels.length === 0) return null
   const source = primaryDocumentBounds(editor)
   if (!source) return null
-  return { panels, source, userId, deviceId }
+  return { panels, source, userId, deviceId, marginAnchor }
 }
 
 export type FleetCarryResult =
-  | { status: 'carried'; plan: FleetLayoutWrapPlan }
+  | { status: 'carried'; plan: FleetLayoutWrapPlan; carriedAnchor: boolean }
   | { status: 'kept' }
   | { status: 'not-ready' }
 
@@ -116,7 +127,7 @@ export function carryFleetLayoutToEditor(editor: Editor, snapshot: FleetCarrySna
   const plan = planFleetLayoutWrap({ panels: snapshot.panels, source: snapshot.source, target })
   const moveById = new Map(plan.moves.map(move => [move.id, move]))
   const existing = new Set<string>(editor.getCurrentPageShapes().map(shape => shape.id))
-  const creates: Array<{ id: string; type: string; x: number; y: number; props: Record<string, unknown> }> = []
+  const creates: Array<{ id: string; type: string; x: number; y: number; meta: TLShape['meta']; props: Record<string, unknown> }> = []
   for (const panel of snapshot.panels) {
     // Rooms are separate stores, so the deterministic slot ids are safe to
     // recreate verbatim; the skip is belt-and-braces against a double carry.
@@ -127,6 +138,11 @@ export function carryFleetLayoutToEditor(editor: Editor, snapshot: FleetCarrySna
       type: panel.type,
       x: move ? move.x : panel.x,
       y: move ? move.y : panel.y,
+      meta: {
+        ...(panel.meta.fleetLayout ? { fleetLayout: panel.meta.fleetLayout } : {}),
+        ...(panel.meta.fleetLayoutOffset ? { fleetLayoutOffset: panel.meta.fleetLayoutOffset } : {}),
+        ...(panel.side ? { fleetMargin: panel.side } : {}),
+      },
       props: {
         ...fleetPanelDefaultProps(panel.type),
         ...carriedPropsFor(panel.type, panel.props),
@@ -143,6 +159,15 @@ export function carryFleetLayoutToEditor(editor: Editor, snapshot: FleetCarrySna
   // The boundary cast is the shape-plan equivalent of the layout planner's own
   // untyped plan: ids and types are carried verbatim from live shapes.
   type CreateShapesArg = Parameters<Editor['createShapes']>[0]
-  editor.run(() => { editor.createShapes(creates as unknown as CreateShapesArg) }, { history: 'ignore' })
-  return { status: 'carried', plan }
+  editor.run(() => {
+    editor.createShapes(creates as unknown as CreateShapesArg)
+    if (snapshot.marginAnchor) {
+      const { panOffset, cameraY, offsets } = snapshot.marginAnchor
+      writeFleetHudAnchor(editor, getAnchorIdForOwnerKey(snapshot.userId, snapshot.deviceId) as TLShapeId, 'y', {
+        panOffset: panOffset - plan.dx,
+        cameraY: cameraY - plan.dy,
+      }, translateFleetHudMarginOffsets(offsets, plan.marginMotion))
+    }
+  }, { history: 'ignore' })
+  return { status: 'carried', plan, carriedAnchor: !!snapshot.marginAnchor }
 }

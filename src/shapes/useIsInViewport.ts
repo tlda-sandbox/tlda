@@ -8,7 +8,7 @@
 import { Fragment, createContext, createElement, useContext, useSyncExternalStore, type ReactNode } from 'react'
 import { useEditor, useValue } from 'tldraw'
 import type { Editor, TLShapeId, TLViewportId } from 'tldraw'
-import { FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
+import { FLEET_HUD_RIGHT_VIEWPORT_ID, FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
 import { FLEET_MAXIMIZED_VIEWPORT_ID } from './fleet-maximize'
 import { CLASSROOM_DOCVIEW_PLAYBACK_VIEWPORT_ID } from '../overlays/classroom-doc-view-playback-selection'
 
@@ -52,7 +52,8 @@ export function useMainCanvasFleetShapeHiddenByHud(): boolean {
     isFleetHudOpenBodyState,
     () => false,
   )
-  if (viewportId) return viewportId !== FLEET_HUD_VIEWPORT_ID && viewportId !== FLEET_MAXIMIZED_VIEWPORT_ID
+  if (viewportId) return viewportId !== FLEET_HUD_VIEWPORT_ID
+    && viewportId !== FLEET_HUD_RIGHT_VIEWPORT_ID && viewportId !== FLEET_MAXIMIZED_VIEWPORT_ID
   return hudOpen
 }
 

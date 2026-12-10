@@ -28,6 +28,7 @@ import { log } from '../logger'
 import { clientLogUrl } from '../crashBeacon'
 import { twoFingerShapeGestureSuppressed } from './fleet-gesture-tool-gate'
 import { pagePointToClient } from '../wm/viewport-coordinates'
+import { fleetHudViewportIdForShape } from '../wm/tlda-shape-layers'
 import { buildLookup } from '../curveEditor'
 import {
   getPref,
@@ -572,10 +573,11 @@ function clusterOf(overlay: Editor, seedIds: Set<string>, viewportId?: string): 
     // somewhere plausible and wrong rather than visibly broken. Routing through
     // the registered viewport layer also means the frame is re-read per
     // conversion, so a panel that has moved cannot be split against a stale rect.
+    const frame = shape && fleetHudViewportIdForShape(overlay, shape)
     const centerX = pagePointToClient(
       overlay,
       { x: boundsX + boundsWidth / 2, y: 0 },
-      viewportId as TLViewportId | undefined,
+      frame || viewportId as TLViewportId | undefined,
     ).x
     return centerX < docScreenMidX ? 'L' : 'R'
   }
@@ -664,8 +666,9 @@ export function useFleetGestures(opts: {
   mainEditor: Editor
   expanded: boolean
   viewportId?: string
+  onLayoutChange?: () => void
 }) {
-  const { hudRef, overlayEditorRef, mainEditor, expanded, viewportId } = opts
+  const { hudRef, overlayEditorRef, mainEditor, expanded, viewportId, onLayoutChange } = opts
 
   useEffect(() => {
     if (!expanded) return
@@ -673,6 +676,7 @@ export function useFleetGestures(opts: {
     if (!el) return
 
     let state: GestureState = { kind: 'none' }
+    let gestureViewportId = viewportId
     // What was selected before the current touch sequence started. The longest
     // finger lands first, so a gesture meant as two or three fingers reaches
     // TLDraw as one and can open a selection brush before the rest arrive.
@@ -790,6 +794,8 @@ export function useFleetGestures(opts: {
         const hit1 = fleetHitAtScreen(overlay, ts[1].clientX, ts[1].clientY, viewportId)
         const s0 = hit0?.shape ?? null
         const s1 = hit1?.shape ?? null
+        const hitShape = s0 ?? s1
+        gestureViewportId = hitShape ? fleetHudViewportIdForShape(overlay, hitShape) ?? viewportId : viewportId
         postTouchTelemetry('two-touch start', {
           touches: ts.map(t => ({
             identifier: t.identifier,
@@ -875,15 +881,15 @@ export function useFleetGestures(opts: {
           main.markHistoryStoppingPoint()
           const mainShape = (main.getShape(shape.id as any) ?? overlay.getShape(shape.id as any)) as any
           const c0 = touchCenter(ts)
-          const pivotPage = screenPointToOverlayPage(overlay, c0.x, c0.y, viewportId)
+          const pivotPage = screenPointToOverlayPage(overlay, c0.x, c0.y, gestureViewportId)
           const boundsAny = b as any
           const boundsX = boundsAny?.x ?? 0
           const boundsY = boundsAny?.y ?? 0
           const relX = w0 * Math.max(0, Math.min(1, w0 > 0 ? (pivotPage.x - boundsX) / w0 : 0.5))
           const relY = height0 * Math.max(0, Math.min(1, height0 > 0 ? (pivotPage.y - boundsY) / height0 : 0.5))
           const span0 = touchSpan(ts[0], ts[1])
-          const f0 = overlayFingerBoundsPage(overlay, ts, viewportId)
-          const zoom0 = overlayViewportZoom(overlay, main, viewportId)
+          const f0 = overlayFingerBoundsPage(overlay, ts, gestureViewportId)
+          const zoom0 = overlayViewportZoom(overlay, main, gestureViewportId)
           const aligned0 = detectAlignedFleetPanelEdges(
             main,
             mainShape,
@@ -979,7 +985,7 @@ export function useFleetGestures(opts: {
             anchor: { x: cx, y: cy },
             clusterX0: clusterMinX, clusterY0: clusterMinY, clusterW0, clusterH0,
             d0: touchDist(ts[0], ts[1]), sx0: span0.x, sy0: span0.y, c0,
-            p0: screenPointToOverlayPage(overlay, c0.x, c0.y, viewportId),
+            p0: screenPointToOverlayPage(overlay, c0.x, c0.y, gestureViewportId),
             curveFn: resizeCfg.curveFn, breakoutPx: resizeCfg.breakoutPx, relockPx: resizeCfg.relockPx,
             hysteresis: null,
             writeCount: 0,
@@ -1087,9 +1093,9 @@ export function useFleetGestures(opts: {
             resizeAfterMoveThreshold: RESIZE_LOCK_AFTER_MOVE,
           })
         }
-        const pageCenter = screenPointToOverlayPage(overlay, c.x, c.y, viewportId)
-        const fingers = overlayFingerBoundsPage(overlay, ts, viewportId)
-        const zoom = overlayViewportZoom(overlay, main, viewportId)
+        const pageCenter = screenPointToOverlayPage(overlay, c.x, c.y, gestureViewportId)
+        const fingers = overlayFingerBoundsPage(overlay, ts, gestureViewportId)
+        const zoom = overlayViewportZoom(overlay, main, gestureViewportId)
         const dx = state.moveActive ? pageCenter.x - state.p0.x : 0
         const dy = state.moveActive ? pageCenter.y - state.p0.y : 0
         const current = main.getShape(state.id as any) as any
@@ -1303,8 +1309,8 @@ export function useFleetGestures(opts: {
             resizeAfterMoveThreshold: RESIZE_LOCK_AFTER_MOVE,
           })
         }
-        const pageCenter = screenPointToOverlayPage(overlay, c.x, c.y, viewportId)
-        const zoom = overlayViewportZoom(overlay, main, viewportId)
+        const pageCenter = screenPointToOverlayPage(overlay, c.x, c.y, gestureViewportId)
+        const zoom = overlayViewportZoom(overlay, main, gestureViewportId)
         const dx = state.moveActive ? pageCenter.x - state.p0.x : 0
         const dy = state.moveActive ? pageCenter.y - state.p0.y : 0
         // Scale the whole cluster about its pivot using the same 1:1 per-axis
@@ -1368,7 +1374,10 @@ export function useFleetGestures(opts: {
       if (state.kind !== 'none' && e.touches.length < 2) {
         log.debug(LOG_NS, 'gesture reset', { previousKind: state.kind, remainingTouches: e.touches.length, eventType: e.type })
       }
-      if (e.touches.length < 2) state = { kind: 'none' }
+      if (e.touches.length < 2) {
+        if ((state.kind === 'shape' || state.kind === 'cluster') && state.writeCount > 0) onLayoutChange?.()
+        state = { kind: 'none' }
+      }
       if (e.touches.length < 2) setGestureActive(false, 250)
     }
 
@@ -1391,5 +1400,5 @@ export function useFleetGestures(opts: {
     }
     w.__fleetGestureCleanup = cleanup
     return cleanup
-  }, [expanded, hudRef, overlayEditorRef, mainEditor, viewportId])
+  }, [expanded, hudRef, overlayEditorRef, mainEditor, viewportId, onLayoutChange])
 }

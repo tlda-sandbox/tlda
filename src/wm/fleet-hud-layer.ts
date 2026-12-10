@@ -16,8 +16,10 @@ import { crossAxis, type Axis } from '../shapes/document-flow-axis.ts'
 export const FLEET_HUD_ROOT_LAYER_ID = 'screen'
 export const FLEET_HUD_MAIN_CAMERA_LAYER_ID = 'main-camera'
 export const FLEET_HUD_OVERLAY_LAYER_ID = 'fleet-overlay'
+export const FLEET_HUD_RIGHT_LAYER_ID = 'fleet-overlay-right'
 export const FLEET_HUD_DOCUMENT_LAYER_ID = 'document-page'
 export const FLEET_HUD_VIEWPORT_ID = 'wm:fleet-hud'
+export const FLEET_HUD_RIGHT_VIEWPORT_ID = 'wm:fleet-hud-right'
 export const FLEET_HUD_Z_BAND = 'hud-overlay'
 export const FLEET_HUD_HIT_POLICY = 'fleet-shapes-catch-layout-gestures'
 const FLEET_HUD_RESIZE_EDGE_PX = 10
@@ -152,6 +154,14 @@ export function readFleetHudOverlayLayer(
 		zBand: FLEET_HUD_Z_BAND,
 		hitPolicy: FLEET_HUD_HIT_POLICY,
 	}
+}
+
+export function setFleetHudRightCamera(wm: WMCore, camera: Camera): void {
+	ensureLayer(wm, FLEET_HUD_RIGHT_LAYER_ID, {
+		parent: FLEET_HUD_ROOT_LAYER_ID,
+		policy: { x: 'pin', y: 'pin', zoom: 'lock' },
+	})
+	wm.setTransform(FLEET_HUD_RIGHT_LAYER_ID, { x: camera.x, y: camera.y, scale: 1 })
 }
 
 export function projectFleetHudDocumentLeft(editor: FleetHudProjectionEditor, docPageLeft: number): number {

@@ -73,7 +73,7 @@ function attemptFleetCarry(editor: Editor, snapshot: FleetCarrySnapshot) {
       // positions and the anchor must follow even when the plan did not move
       // (same-size chapters), so this fires without the moves gate the
       // same-room path applies.
-      dispatchFleetHudWrap({ dx: result.plan.dx, dy: result.plan.dy })
+      if (!result.carriedAnchor) dispatchFleetHudWrap({ dx: result.plan.dx, dy: result.plan.dy })
       return
     }
     if (result.status === 'kept') {

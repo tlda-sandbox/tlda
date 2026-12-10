@@ -162,6 +162,14 @@ body.fleet-hud-open .fleet-hud-wrap {
   pointer-events: auto !important;
 }
 
+.fleet-hud-wrap[data-active-margin="left"] .clip-panel-fullvp.fleet-hud-right > .clip-panel-canvas > .tl-canvas,
+.fleet-hud-wrap[data-active-margin="right"] .clip-panel-fullvp:not(.fleet-hud-right) > .clip-panel-canvas > .tl-canvas {
+  pointer-events: none !important;
+}
+.fleet-hud-wrap[data-active-margin="right"] > .clip-panel-fullvp:not(.fleet-hud-right) {
+  z-index: 1;
+}
+
 /* The HUD mirrors document records (including html-page shapes that contain
    iframes for markdown/HTML projects) so the user can see the doc behind the
    fleet shapes. iframes capture pointer events regardless of any pe:none on
@@ -334,6 +342,10 @@ body.fleet-hud-open.fleet-hud-fleet-selected .tl-canvas-overlays {
 }
 body.fleet-hud-open.fleet-hud-fleet-selected .fleet-hud-wrap .tl-canvas.fleet-hud > .tl-canvas-overlays {
   visibility: visible;
+}
+body.fleet-hud-open.fleet-hud-fleet-selected .fleet-hud-wrap[data-active-margin="left"] .tl-canvas.fleet-hud-right > .tl-canvas-overlays,
+body.fleet-hud-open.fleet-hud-fleet-selected .fleet-hud-wrap[data-active-margin="right"] .tl-canvas.fleet-hud:not(.fleet-hud-right) > .tl-canvas-overlays {
+  visibility: hidden;
 }
 
 

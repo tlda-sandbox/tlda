@@ -1,9 +1,37 @@
 import type { ClipBounds } from '../CanvasClipPanel'
 import { crossAxis, type Axis } from '../shapes/document-flow-axis'
+import type { FleetMargins } from '../shapes/fleet-layout-wrap'
 
 export type FleetHudDefaultAnchor = {
   panOffset: number
   cameraY: number
+}
+
+/** Each camera adds a constant screen-pixel offset to its document edge.
+ * Panel coordinates and widths are already in the HUD's unscaled frame. */
+export function fleetHudMarginCameras(edges: FleetMargins, offsets: FleetMargins): FleetMargins {
+  return { left: edges.left + offsets.left, right: edges.right + offsets.right }
+}
+
+export function translateFleetHudMarginOffsets(offsets: FleetMargins, panelMotion: FleetMargins): FleetMargins {
+  return { left: offsets.left - panelMotion.left, right: offsets.right - panelMotion.right }
+}
+
+export function fleetHudMarginOffsets({
+  leftCamera, rightPanelStart, edges, paperRight, defaultGap, positioned,
+}: {
+  leftCamera: number
+  rightPanelStart: number
+  edges: FleetMargins
+  paperRight: number
+  defaultGap: number
+  positioned: boolean
+}): FleetMargins {
+  const oldRightPanel = rightPanelStart + leftCamera
+  let rightGap = defaultGap
+  if (positioned && oldRightPanel >= edges.right) rightGap = oldRightPanel - edges.right
+  else if (positioned && oldRightPanel < paperRight) rightGap = oldRightPanel - paperRight
+  return { left: leftCamera - edges.left, right: rightGap - rightPanelStart }
 }
 
 /** Compare document and panel edges in the panel's owner coordinate frame. */

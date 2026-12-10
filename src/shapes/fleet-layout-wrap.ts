@@ -4,13 +4,34 @@ import type { Axis } from './document-flow-axis'
 
 export type WrapDocumentBounds = { x: number; y: number; w: number; h: number }
 
-export type FleetLayoutWrapPanel = { id: string; x: number; y: number; w: number }
+export type FleetMarginSide = 'left' | 'right'
+
+export type FleetLayoutWrapPanel = { id: string; x: number; y: number; w: number; side?: FleetMarginSide }
+
+export function fleetLayoutMarginSide(shape: {
+  id: string
+  type: string
+  meta?: { fleetLayout?: unknown; fleetMargin?: unknown }
+}): FleetMarginSide | undefined {
+  if (shape.meta?.fleetLayout !== 'both-margins') return undefined
+  if (shape.meta.fleetMargin === 'left' || shape.meta.fleetMargin === 'right') return shape.meta.fleetMargin
+  return shape.type === 'fleet-source-editor' || shape.type === 'fleet-deck-library'
+    || shape.id.startsWith('shape:fleet-chat-1-') || shape.id.startsWith('shape:fleet-lean-verification-')
+    ? 'right' : 'left'
+}
+
+export type FleetMargins = { left: number; right: number }
+
+export function fleetMarginMotion(source: FleetMargins, target: FleetMargins): FleetMargins {
+  return { left: target.left - source.left, right: target.right - source.right }
+}
 
 export type FleetLayoutWrapPlan = {
   /** How far the document's left edge moved. The camera translates by this. */
   dx: number
   /** How far the document's top edge moved. */
   dy: number
+  marginMotion: FleetMargins
   moves: Array<{ id: string; x: number; y: number }>
 }
 
@@ -125,16 +146,19 @@ export function planFleetLayoutWrap({
    */
   sourceCenterX?: number
 }): FleetLayoutWrapPlan {
-  const dx = target.x - source.x
-  const dxRight = target.x + target.w - (source.x + source.w)
+  const shifts = fleetMarginMotion(
+    { left: source.x, right: source.x + source.w },
+    { left: target.x, right: target.x + target.w },
+  )
   const dy = target.y - source.y
   const moves: FleetLayoutWrapPlan['moves'] = []
   for (const panel of panels) {
-    const panelDx = panel.x + panel.w / 2 <= sourceCenterX ? dx : dxRight
+    const side = panel.side ?? (panel.x + panel.w / 2 <= sourceCenterX ? 'left' : 'right')
+    const panelDx = shifts[side]
     if (panelDx === 0 && dy === 0) continue
     moves.push({ id: panel.id, x: panel.x + panelDx, y: panel.y + dy })
   }
-  return { dx, dy, moves }
+  return { dx: shifts.left, dy, marginMotion: shifts, moves }
 }
 
 /**
@@ -156,7 +180,9 @@ export function wrapFleetLayoutAroundDocument(
     const bounds = editor.getShapePageBounds(shape.id)
     if (!bounds) continue
     shapes.set(shape.id, shape)
-    panels.push({ id: shape.id, x: shape.x, y: shape.y, w: bounds.w })
+    const side = shape.meta?.fleetMargin === 'left' || shape.meta?.fleetMargin === 'right'
+      ? shape.meta.fleetMargin : undefined
+    panels.push({ id: shape.id, x: shape.x, y: shape.y, w: bounds.w, side })
   }
   const plan = planFleetLayoutWrap({ panels, source, target, sourceCenterX })
   if (plan.moves.length > 0) {

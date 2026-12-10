@@ -30,7 +30,7 @@ export type FleetLayoutShapePlan = {
   y: number
   isLocked: boolean
   props: Record<string, any>
-  meta?: { fleetLayoutOffset: { x: number; y: number }; fleetLayout?: 'both-margins' }
+  meta?: { fleetLayoutOffset: { x: number; y: number }; fleetLayout?: 'both-margins'; fleetMargin?: 'left' | 'right' }
 }
 
 export type FleetLayoutPlan = {
@@ -114,7 +114,13 @@ export function planFleetLayoutShapes(input: FleetLayoutPlanInput): FleetLayoutP
       ...shape,
       meta: {
         fleetLayoutOffset: { x: input.dx, y: input.dy ?? 0 },
-        ...(isTwoMarginLayout(input.variant) ? { fleetLayout: 'both-margins' as const } : {}),
+        ...(isTwoMarginLayout(input.variant) ? {
+          fleetLayout: 'both-margins' as const,
+          ...(input.flowAxis === 'y' ? {
+            fleetMargin: shape.x >= input.docMaxRight + input.marginGap + input.dx
+              ? 'right' as const : 'left' as const,
+          } : {}),
+        } : {}),
       },
     })),
   }

@@ -100,7 +100,7 @@ test('two projects do not share a position for the same file name', () => {
 test('the HUD wrap is dispatched with the camera delta, not the plan delta', () => {
   const source = readFileSync(new URL('../src/spatialDocumentWorld.ts', import.meta.url), 'utf8')
   const open = source.slice(source.indexOf('export function openSpatialDocument'))
-  assert.match(open, /dispatchFleetHudWrap\(\{ dx: camera\.x - nextX, dy: camera\.y - nextY \}\)/)
+  assert.match(open, /dispatchFleetHudWrap\(\{ dx: camera\.x - nextX, dy: camera\.y - nextY, marginMotion: plan\.marginMotion, panelDy: plan\.dy \}\)/)
 })
 
 // The arrival x is a pure rule over numbers, so unlike the y above it is

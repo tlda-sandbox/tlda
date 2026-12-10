@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { computeFleetHudDefaultAnchor, fleetHudAnchorForPersistence, translateFleetHudAnchorForDocumentWrap } from '../src/overlays/fleet-hud-anchor.ts'
+import { computeFleetHudDefaultAnchor, fleetHudAnchorForPersistence, fleetHudMarginCameras, fleetHudMarginOffsets, translateFleetHudAnchorForDocumentWrap, translateFleetHudMarginOffsets } from '../src/overlays/fleet-hud-anchor.ts'
+import { readFleetHudMarginOffsets } from '../src/overlays/fleet-hud-anchor-rule.ts'
 
 // Measured on the deployed build at 1470x866, project rc-anchored-list-probe.
 // A paper flows down, so marginAxis is 'x' and the layout rides in the side margin.
@@ -84,4 +85,36 @@ test('a paper document-root jump cannot move the HUD above the screen', () => {
     dx: 0,
     dy: 1513.4275911680796,
   }), base)
+})
+
+test('both HUD margins keep their pixel gaps as the paper zooms and Lean opens', () => {
+  const edges = { left: 200, right: 900 }
+  const offsets = fleetHudMarginOffsets({
+    leftCamera: 0, rightPanelStart: 920, edges, paperRight: 900, defaultGap: 20, positioned: false,
+  })
+  const restored = readFleetHudMarginOffsets({ marginOffsets: offsets })
+  for (const projected of [edges, { left: 120, right: 1040 }, { left: 120, right: 1570 }]) {
+    const cameras = fleetHudMarginCameras(projected, restored)
+    assert.equal(projected.left - (180 + cameras.left), 20)
+    assert.equal(920 + cameras.right - projected.right, 20)
+    assert.equal(885 + cameras.right - projected.right, -15, 'an inward drag may overlap the document')
+  }
+})
+
+test('a legacy right group overlapping just Lean starts outside the column', () => {
+  const edges = { left: 200, right: 1300 }
+  const offsets = fleetHudMarginOffsets({
+    leftCamera: 0, rightPanelStart: 920, edges, paperRight: 900, defaultGap: 20, positioned: true,
+  })
+  assert.deepEqual(fleetHudMarginCameras(edges, offsets), { left: 0, right: 400 })
+})
+
+test('wrapping around a wider document preserves both gaps at reading zoom', () => {
+  const source = { left: 160, right: 800 }
+  const target = { left: 160, right: 1120 }
+  const moved = { left: 1000, right: 1400 }
+  const offsets = translateFleetHudMarginOffsets({ left: -source.left, right: -source.right }, moved)
+  const cameras = fleetHudMarginCameras(target, offsets)
+  assert.equal(target.left - (140 + moved.left + cameras.left), 20)
+  assert.equal(820 + moved.right + cameras.right - target.right, 20)
 })

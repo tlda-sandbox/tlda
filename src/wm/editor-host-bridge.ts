@@ -1,4 +1,5 @@
 import type { Editor } from 'tldraw'
+import type { FleetMargins } from '../shapes/fleet-layout-wrap'
 
 export const FLEET_HUD_RESET_EVENT = 'fleet-hud-reset'
 export const FLEET_HUD_TOGGLE_EVENT = 'fleet-hud-toggle'
@@ -15,6 +16,9 @@ export type FleetHudWrapDetail = {
   dy: number
   /** Additional screen displacement of the document edge from a new view fit. */
   screenDx?: number
+  /** Changes already applied to the layout's shape coordinates. */
+  marginMotion?: FleetMargins
+  panelDy?: number
 }
 
 export type FleetHudToggleDetail = {

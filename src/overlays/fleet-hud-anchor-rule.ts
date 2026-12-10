@@ -7,6 +7,15 @@
 // gate and fails for everyone who has used the surface before.
 
 import type { Axis } from '../shapes/document-flow-axis'
+import type { FleetMargins } from '../shapes/fleet-layout-wrap'
+import type { Editor, TLShapeId } from 'tldraw'
+
+export function readFleetHudMarginOffsets(meta: unknown): FleetMargins | null {
+  const offsets = (meta as { marginOffsets?: Partial<FleetMargins> } | undefined)?.marginOffsets
+  return typeof offsets?.left === 'number' && Number.isFinite(offsets.left)
+    && typeof offsets.right === 'number' && Number.isFinite(offsets.right)
+    ? { left: offsets.left, right: offsets.right } : null
+}
 
 /**
  * The placement rule a stored anchor was written under, per flow axis.
@@ -39,6 +48,30 @@ export const ANCHOR_RULES: Record<Axis, string> = {
 export interface StoredAnchor {
   panOffset: number
   cameraY: number
+}
+
+export function writeFleetHudAnchor(
+  editor: Editor,
+  id: TLShapeId,
+  flowAxis: Axis,
+  anchor: StoredAnchor,
+  marginOffsets?: FleetMargins,
+) {
+  const existing = editor.getShape(id)
+  const meta = {
+    ...existing?.meta,
+    ...anchor,
+    rule: ANCHOR_RULES[flowAxis],
+    axis: flowAxis,
+    ...(marginOffsets || existing?.meta.marginOffsets ? { marginOffsets: marginOffsets ?? null } : {}),
+  }
+  if (existing) {
+    if (existing.isLocked) editor.updateShape({ id, type: 'geo', isLocked: false })
+    editor.updateShape({ id, type: 'geo', meta, isLocked: true })
+  } else {
+    editor.createShape({ id, type: 'geo', x: 0, y: 0, opacity: 0, isLocked: true,
+      props: { w: 1, h: 1, geo: 'rectangle' }, meta })
+  }
 }
 
 /**
