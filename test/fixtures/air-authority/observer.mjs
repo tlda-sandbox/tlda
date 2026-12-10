@@ -155,6 +155,12 @@ export function installFixture() {
         return spec ? {digest:()=>spec[2]} : createHash(algorithm).update(bytes)
       }}
     },
+    async requireTeachingOperation(operation) {
+      console.log('fixture: quiet window checked')
+      assert.equal(operation,'config-apply')
+      if (input.protected || input.protectedAfterStop && serviceStopped) throw Error('fixture: quiet window')
+      return receipt
+    },
     checkTeachingWindow(schedule, options, now, operation) {
       console.log('fixture: evaluated installed v2 authority')
       assert.equal(schedule, root+'/config/teaching-windows.json'); assert.deepEqual(options,{GIT_PUSH_OPTION_COUNT:'0'})
@@ -186,6 +192,7 @@ export function installFixture() {
       if (specifier.endsWith('/permission-ledger.mjs')) return data('export const readDaemonConfig=globalThis.airFixture.role')
       if (specifier === './pinned-module.mjs') return data('export const importPinnedModule=globalThis.airFixture.importPinnedModule')
       if (specifier === './config-apply-staged-daemon.mjs') return data('import {readStagedDaemonFile as read} from '+JSON.stringify(staged)+';export const readStagedDaemonFile=p=>p.startsWith("/Library/") ? globalThis.airFixture.readInstalled(p) : read(p)')
+      if (specifier.endsWith('/shared/teaching-guard.mjs')) return data('export const requireTeachingOperation=globalThis.airFixture.requireTeachingOperation')
       if (specifier === helper) return data('export const TEACHING_GUARD_VERSION='+(input.version??2)+',checkTeachingWindow=globalThis.airFixture.checkTeachingWindow')
     }
     return next(specifier,context)
