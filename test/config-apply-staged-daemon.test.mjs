@@ -334,43 +334,6 @@ test('CLI detects owner edit between snapshot and output and leaves the new byte
   assert.deepEqual(readdirSync(f.config), ['daemon.yaml'])
 })
 
-const authorityOnly = ['--only', 'air-daemon-authority']
-
-test('ordinary apply refuses Air enrollment before any staged read, log, or job change', t => {
-  const f = fixture(t)
-  const before = inventory(f.dir)
-  const result = f.run(authorityOnly)
-  assert.notEqual(result.status, 0)
-  assert.match(result.output, /unprivileged Darwin owner|fixed owner configuration/)
-  assert.deepEqual(inventory(f.dir), before)
-})
-
-test('Air authority dry run requires the testing role and an unprivileged native owner', t => {
-  const f = fixture(t)
-  const before = inventory(f.dir)
-  const wrong = f.run([...authorityOnly, '--dry-run', '--env', 'sibling'])
-  assert.notEqual(wrong.status, 0)
-  assert.match(wrong.output, /only the Air testing daemon/)
-  const role = f.run([...authorityOnly, '--dry-run', '--env', 'testing'])
-  assert.notEqual(role.status, 0)
-  assert.match(role.output, /Darwin owner|fixed owner configuration/)
-  assert.deepEqual(inventory(f.dir), before)
-})
-
-test('Air authority cannot be supplied a source, path, override or second role', t => {
-  const f = fixture(t)
-  const before = inventory(f.dir)
-  for (const args of [
-    [...authorityOnly, '--from', f.staged], [...authorityOnly, '--role-root', f.dir],
-    [...authorityOnly, '--teaching-override'], [...authorityOnly, '--only', label],
-    ['--only', 'imac-role', ...authorityOnly], ['--only=air-daemon-authority'],
-  ]) {
-    const result = f.run([...args, '--dry-run'])
-    assert.notEqual(result.status, 0)
-    assert.match(result.output, /accepts only --only air-daemon-authority/)
-    assert.deepEqual(inventory(f.dir), before)
-  }
-})
 
 const observerModule = new URL('./fixtures/air-authority/observer.mjs', import.meta.url).href
 const observerPreload = 'data:text/javascript,' + encodeURIComponent('import {installFixture} from ' + JSON.stringify(observerModule) + ';installFixture()')
@@ -391,74 +354,25 @@ function airFixture(t, oldRoot = '/Users/skip/work/code/tlda') {
   return {...f, state, stageArgs, run}
 }
 
-test('ordinary authority selector binds zero-arg prepare and apply, then inspects installed state', t => {
+test('ordinary staged apply checks quiet windows on first migration and rerun; no second restart', t => {
   const f = airFixture(t)
-  for (const [input, preview, status, reason, called] of [
-    [{}, false, 0, /authority installed and inspected; daemon unchanged/, 'apply only'],
-    [{}, true, 0, /read-only authority plan/i, 'prepare only'],
-    [{protected:true}, true, 1, /Teaching admission refused: fixture: protected teaching window/, 'prepare only'],
-    [{identity:'mini'}, false, 1, /installed air machine declaration/, ''],
-    [{machineId:null}, false, 1, /installed air machine declaration/, ''],
-    [{machineId:'imac'}, false, 1, /installed air machine declaration/, ''],
-    [{daemon:false}, false, 1, /testing daemon/, ''],
-    [{euid:0}, false, 1, /unprivileged Darwin owner/, ''],
-    [{manager:'Background'}, false, 1, /configuration is not applied/, ''],
-    [{untrusted:true}, false, 1, /installer digest mismatch/, ''],
-    [{installerError:true}, false, 1, /installer refused/, 'apply only'],
-    [{noFiles:true}, false, 1, /Incomplete deployment authority receipt/, 'apply only'],
-    [{partial:true}, false, 1, /installation incomplete/, 'apply only'],
-    [{malformed:true}, false, 1, /Incomplete installed authority inspection/, 'apply only'],
-    [{version:1}, false, 1, /protocol version 2/, 'apply only'],
-    [{drift:true}, false, 1, /changed during inspection/, 'apply only'],
-    [{wrongBytes:true}, false, 1, /Installed state differs/, 'apply only'],
-    [{already:true}, false, 0, /authority already installed and inspected; unchanged/, 'apply only'],
-  ]) {
-    f.state(input)
-    const before = inventory(f.dir)
-    const result = f.run([...authorityOnly, ...(preview ? ['--dry-run'] : [])])
-    assert.equal(result.status, status, result.output)
-    assert.match(result.output, reason)
-    if (called) assert.ok(result.output.includes('fixture: '+called), result.output)
-    assert.equal(result.output.includes('fixture: apply only'), called === 'apply only')
-    assert.equal(result.output.includes('fixture: prepare only'), called === 'prepare only')
-    assert.doesNotMatch(result.output, /fixture: supervisor|ERR_ACCESS_DENIED/)
-    if (status === 0 && !preview) assert.match(result.output,/evaluated installed v2 authority/)
-    assert.deepEqual(inventory(f.dir), before)
-  }
-})
-
-test('ordinary staged apply uses installed authority on first migration and rerun; no second restart', t => {
-  const f = airFixture(t)
-  f.state({needsInstall:true})
-  const before = inventory(f.dir)
-  const missing = f.run(f.stageArgs())
-  assert.equal(missing.status, 1, missing.output)
-  assert.match(missing.output, /installation incomplete/)
-  assert.deepEqual(inventory(f.dir), before)
-  const prepared = f.run([...authorityOnly, '--dry-run'])
-  assert.equal(prepared.status, 0, prepared.output)
-  assert.deepEqual(inventory(f.dir), before)
-  const install = f.run(authorityOnly, true)
-  assert.equal(install.status, 0, install.output)
-  assert.match(install.output, /authority installed and inspected; daemon unchanged/)
-  assert.doesNotMatch(install.output, /fixture: supervisor/)
+  f.state({})
   const one = f.run(f.stageArgs(), true)
   assert.equal(one.status, 0, one.output)
   assert.match(one.output, /Verified com.tlda.fleet-daemon.testing: pid 7002.*daemon welcome, 3 projects/)
-  assert.ok(one.output.indexOf('evaluated installed v2 authority') < one.output.indexOf('supervisor bootout'))
-  assert.doesNotMatch(one.output, /apply only|prepare only/)
+  assert.ok(one.output.indexOf('fixture: quiet window checked') < one.output.indexOf('supervisor bootout'))
   assert.deepEqual(readFileSync(f.daemon), readFileSync(f.staged))
   // Second subprocess observes the same already-supervised PID and its log.
-  f.state({existingPid:7002, needsInstall:true})
+  f.state({existingPid:7002})
   const two = f.run(f.stageArgs(), true)
   assert.equal(two.status, 0, two.output)
-  assert.match(two.output,/evaluated installed v2 authority/)
-  assert.doesNotMatch(two.output,/fixture: supervisor|apply only|prepare only/)
+  assert.match(two.output,/fixture: quiet window checked/)
+  assert.doesNotMatch(two.output,/fixture: supervisor/)
 })
 
 for (const [name, state, reason] of [
   ['restored previous HTTP 410 process', {noWelcome:true}, /previous files and supervision restored. Air enrollment failed/],
-  ['teaching admission changes after stop', {protectedAfterStop:true}, /protected teaching window; previous files and supervision restored. Air enrollment failed/],
+  ['a quiet window begins after stop', {protectedAfterStop:true}, /fixture: quiet window; previous files and supervision restored. Air enrollment failed/],
   ['bootstrap has no PID until kickstart', {delayedPid:true,noWelcome:true}, /previous files and supervision restored. Air enrollment failed/],
   ['KeepAlive replaces the initially started process', {replacedPid:true,noWelcome:true}, /previous files and supervision restored. Air enrollment failed/],
   ['previous process fails to start', {noWelcome:true,oldFails:true}, /previous files restored, previous supervision unverified: fixture: previous bootstrap refused/],
@@ -484,11 +398,10 @@ for (const [name, state, reason] of [
   })
 }
 
-test('changing preimages, authority or role refuses before the first supervisor effect', t => {
+test('changing preimages, quiet window or role refuses before the first supervisor effect', t => {
   const f = airFixture(t)
   for (const [input, edit, why] of [
-    [{protected:true}, a=>a, /protected teaching window/],
-    [{partial:true}, a=>a, /installation incomplete/],
+    [{protected:true}, a=>a, /fixture: quiet window/],
     [{}, a=>[...a,'--role-root','/fixture'], /requires only/],
     [{}, a=>a.slice(0,-2), /requires only/],
     [{}, a=>[...a.slice(0,-1),'0'.repeat(64)], /both installed hashes/],
