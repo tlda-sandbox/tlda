@@ -241,6 +241,18 @@ test('a result Lean states that no body result reaches is shown beside its page 
   assert.doesNotMatch(paperLeanMarkdown(record), /Lemma U|not used by a body result/)
 })
 
+test('an item paired with Lean that nothing cites, such as an equation, is shown beside its page', () => {
+  const lean = record.rows[0].lean
+  const block = { ...lean.blocks[0], kind: 'def', name: 'estimator', qualified: 'P.estimator' }
+  const withEquation = { ...record, rows: record.rows.map(r => r.key === 'U'
+    ? { ...r, kind: 'equation', envName: 'Eq.', page: 3, clip: { page: 3, yTop: 0, yBottom: 5 }, lean: { ...lean, pairing: 'paired', blocks: [block], edges: null } }
+    : r) }
+  assert.match(paperLeanMarkdown(withEquation), /## p\. 3[^]*Eq\. \(U\) · p\. 3 · not used by a body result/)
+  // Unpaired, it stays out.
+  const unpaired = { ...withEquation, rows: withEquation.rows.map(r => r.key === 'U' ? { ...r, lean: { ...r.lean, pairing: 'none', blocks: [] } } : r) }
+  assert.doesNotMatch(paperLeanMarkdown(unpaired), /Eq\. \(U\)/)
+})
+
 test("a project identifier in a block's Lean opens its declaration's card and goes to its definition", async () => {
   const { paperLeanSections, estimateSectionHeight } = await import('./paper-lean.mjs')
   const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')

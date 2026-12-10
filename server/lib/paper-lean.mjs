@@ -837,10 +837,14 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null } 
     folded.get(by).push(row)
   }
   // A result Lean states that no body result reaches (a supplement headline)
-  // is shown beside its page too, never left out of the column.
+  // is shown beside its page too, never left out of the column; so is any
+  // other item paired with Lean, such as an equation nothing cites (the
+  // estimator, the balancing problems), which is what a statement is about.
   const standalone = new Set()
   for (const row of record.rows.slice(record.reached)) {
-    if (row.repeat || row.kind !== 'claim' || !row.lean?.blocks?.some(b => b.kind === 'theorem')) continue
+    if (row.repeat || row.kind === 'section') continue
+    const theorem = row.kind === 'claim' && row.lean?.blocks?.some(b => b.kind === 'theorem')
+    if (!theorem && !(row.lean?.pairing === 'paired' && row.lean.blocks?.length)) continue
     standalone.add(row.key)
     shown.push(row)
   }
