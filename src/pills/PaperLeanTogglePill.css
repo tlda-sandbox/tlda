@@ -6,22 +6,20 @@
 
 .paper-lean-return {
   color: #1d4ed8;
-  border-color: rgba(37, 99, 235, 0.28);
 }
 
 html[data-theme="dark"] .paper-lean-return {
   color: #93c5fd;
-  border-color: rgba(147, 197, 253, 0.32);
 }
 
 .paper-lean-toggle {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 7px;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.72);
+  /* Text and its dot, like the rest of the chrome: no box (Skip, 2026-12-10). */
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
   color: rgba(0, 0, 0, 0.55);
   font-size: 10px;
   font-family: -apple-system, BlinkMacSystemFont, sans-serif;
@@ -30,13 +28,11 @@ html[data-theme="dark"] .paper-lean-return {
   cursor: pointer;
   pointer-events: all;
   user-select: none;
-  transition: color 0.15s, border-color 0.15s, background 0.15s, opacity 0.15s;
+  transition: color 0.15s, opacity 0.15s;
 }
 
 .paper-lean-toggle:hover {
   color: rgba(0, 0, 0, 0.85);
-  border-color: rgba(0, 0, 0, 0.25);
-  background: rgba(255, 255, 255, 0.92);
 }
 
 .paper-lean-toggle-dot {
@@ -49,8 +45,6 @@ html[data-theme="dark"] .paper-lean-return {
 
 .paper-lean-toggle.hidden {
   color: rgba(0, 0, 0, 0.36);
-  border-color: rgba(0, 0, 0, 0.08);
-  background: rgba(255, 255, 255, 0.45);
 }
 
 .paper-lean-toggle.hidden .paper-lean-toggle-dot {
@@ -59,19 +53,15 @@ html[data-theme="dark"] .paper-lean-return {
 }
 
 html[data-theme="dark"] .paper-lean-toggle {
-  background: rgba(30, 30, 30, 0.75);
-  border-color: rgba(255, 255, 255, 0.14);
   color: rgba(255, 255, 255, 0.65);
 }
 
 html[data-theme="dark"] .paper-lean-toggle:hover {
   color: rgba(255, 255, 255, 0.92);
-  border-color: rgba(255, 255, 255, 0.3);
 }
 
 html[data-theme="dark"] .paper-lean-toggle.hidden {
   color: rgba(255, 255, 255, 0.35);
-  border-color: rgba(255, 255, 255, 0.08);
 }
 
 html[data-theme="dark"] .paper-lean-toggle.hidden .paper-lean-toggle-dot {
