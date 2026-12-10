@@ -1,7 +1,6 @@
 import { attachBrowsePencilGestures } from '../tools/browsePencilGestures'
 import { attachHtmlSourceClick } from '../htmlSourceClick'
 import { attachPaperLeanSourceClick, hintPaperLeanEntry, PAPER_LEAN_URL_RE, paperLeanEntryBounds, showPaperLeanDependency } from '../paperLeanJump'
-import { attachLeanDefinitionHover } from '../leanDefinitionHover'
 import { isLeanVerificationDocView } from './docViewTarget'
 import { isFleetHudHidden } from '../wm/fleet-hud-state'
 import {
@@ -2336,16 +2335,10 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         const source = project?.projectName && !isPaperLean
           ? attachHtmlSourceClick(doc, project.projectName, pageSource, window.document)
           : () => {}
-        const paperLean = project?.projectName && isPaperLean
-          ? (root: Document | HTMLElement) => attachPaperLeanSourceClick(root, async (target, _page, label, _fromLabel, link) => {
+        // A Lean name's place on the canvas, in the annotation viewer at the
+        // name, as a link in the paper shows its target; the camera stays.
+        const showLeanPlace = async (target: string, label: string, link: HTMLElement) => {
               const onError = (message: string) => showNavigateToast(editor, shape.id, message)
-              const panel = !isFleetHudHidden() && editor.getCurrentPageShapes().find(s => isLeanVerificationDocView(s) && isMyFleetShape(s))
-              if (panel) {
-                await showPaperLeanDependency(editor, panel, target, label, onError)
-                return
-              }
-              // As a link in the paper does: show the item in a viewer at the
-              // link, and leave the camera where the reader put it.
               const owner = isDeviceReady() ? { userId: getHumanId() || '', deviceId: getDeviceId() || '' } : null
               if (!owner?.userId || !owner.deviceId) {
                 onError(`Paper ⇄ Lean could not show ${label} at ${new Date().toISOString()}: this viewer's identity is not ready.`)
@@ -2371,12 +2364,39 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                 source: `${shape.id}:paper-lean`,
                 viewport: { w: window.innerWidth, h: window.innerHeight },
               })
+        }
+        const paperLean = project?.projectName && isPaperLean
+          ? (root: Document | HTMLElement) => attachPaperLeanSourceClick(root, async (target, _page, label, _fromLabel, link) => {
+              const panel = !isFleetHudHidden() && editor.getCurrentPageShapes().find(s => isLeanVerificationDocView(s) && isMyFleetShape(s))
+              if (panel) {
+                await showPaperLeanDependency(editor, panel, target, label, message => showNavigateToast(editor, shape.id, message))
+                return
+              }
+              await showLeanPlace(target, label, link)
             }, (target, label) => hintPaperLeanEntry(editor, target, label))
           : null
         const leanSource = paperLean ? paperLean(doc) : () => {}
-        // A project identifier's definition card: its links work as the section's do.
-        const leanDefinitions = paperLean ? attachLeanDefinitionHover(doc, iframe, paperLean) : () => {}
-        detach = () => { pencil(); source(); leanSource(); leanDefinitions() }
+        // Hovering a Lean name opens the viewer on its definition, as a paper
+        // link's hover does; leaving closes it unless the pointer went into it.
+        let leanHoverTimer: ReturnType<typeof setTimeout> | null = null
+        let leanHovered: HTMLElement | null = null
+        const leanOver = (event: Event) => {
+          const link = (event.target as Element | null)?.closest?.<HTMLElement>('[data-lean-jump-label]') ?? null
+          if (!paperLean || link === leanHovered) return
+          leanHovered = link
+          if (leanHoverTimer) clearTimeout(leanHoverTimer)
+          leanHoverTimer = link ? setTimeout(() => {
+            leanHoverTimer = null
+            const label = link.dataset.leanJumpLabel
+            if (label && leanHovered === link) void showLeanPlace(link.dataset.leanJumpTarget || '', label, link)
+          }, 300) : setTimeout(() => {
+            leanHoverTimer = null
+            if (!document.querySelector('.annotation-viewer:hover')) hideSlide()
+          }, 120)
+        }
+        if (paperLean) doc.addEventListener('pointerover', leanOver)
+        const leanHover = () => { if (leanHoverTimer) clearTimeout(leanHoverTimer); doc.removeEventListener('pointerover', leanOver) }
+        detach = () => { pencil(); source(); leanSource(); leanHover() }
       }
     }
     iframe.addEventListener('load', attach)
