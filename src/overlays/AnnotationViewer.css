@@ -115,6 +115,35 @@
   height: 72px;
 }
 
+/* Move strip: the top edge between the two corner buttons. Faint, like the
+   buttons; it shows on hover so it can be found. */
+.annotation-viewer-move {
+  position: absolute;
+  top: 0;
+  left: 72px;
+  right: 72px;
+  height: 12px;
+  z-index: 998;
+  cursor: grab;
+}
+.annotation-viewer-move::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  width: 36px;
+  height: 3px;
+  margin-left: -18px;
+  border-radius: 2px;
+  background: rgba(140, 140, 140, 0.25);
+}
+.annotation-viewer-move:hover::after {
+  background: rgba(140, 140, 140, 0.6);
+}
+.annotation-viewer-move:active {
+  cursor: grabbing;
+}
+
 /* Resize handle (bottom-right corner) */
 .annotation-viewer-resize {
   position: absolute;

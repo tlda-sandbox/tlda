@@ -35,7 +35,7 @@ test('viewer capture handlers pin previews and yield pinned canvases', () => {
   assert.match(source, /const shouldLetPreviewCanvasPan = \(event: React\.PointerEvent<HTMLDivElement>\) =>/)
   assert.match(source, /event\.pointerType === 'touch' \|\| event\.pointerType === 'pen'/)
   assert.match(source, /const shouldLetResizeHandleOwnEvent = \(event: React\.PointerEvent<HTMLDivElement>\) =>/)
-  assert.ok(source.includes("closest('.annotation-viewer-resize')"))
+  assert.ok(source.includes("closest('.annotation-viewer-resize, .annotation-viewer-move')"))
   for (const handler of ['onPointerDownCapture', 'onPointerMoveCapture', 'onPointerUpCapture', 'onPointerCancelCapture']) {
     const start = source.indexOf(`${handler}={(e) => {`)
     assert.notEqual(start, -1)

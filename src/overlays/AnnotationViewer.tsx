@@ -92,6 +92,10 @@ export function AnnotationViewer({
   const [data, setData] = useState<ViewerData | null>(null)
   const [state, setState] = useState<ViewerState>('hovering')
   const [size, setSize] = useState({ w: 650, h: 450 })
+  // Where the reader dragged the viewer, held until it closes. Skip, 2026-12-10:
+  // "To what extent would it be hard to make the annotation viewer repositionable?"
+  const [moved, setMoved] = useState<{ left: number; top: number } | null>(null)
+  useEffect(() => { if (!data) setMoved(null) }, [data])
   const [opening, setOpening] = useState(false)
   const [openError, setOpenError] = useState<string | null>(null)
   const openingRef = useRef(false)
@@ -508,6 +512,29 @@ export function AnnotationViewer({
     closeViewer()
   }, [closeViewer])
 
+  // Move drag: the strip along the top edge, between the corner buttons.
+  const handleMoveStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    stopEventPropagation(e)
+    const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect()
+    const start = { x: e.clientX, y: e.clientY, left: box.left, top: box.top }
+    const onMove = (ev: PointerEvent) => {
+      // Keep enough of the viewer on screen to grab it again.
+      setMoved({
+        left: Math.min(window.innerWidth - 120, Math.max(120 - box.width, start.left + ev.clientX - start.x)),
+        top: Math.min(window.innerHeight - 40, Math.max(0, start.top + ev.clientY - start.y)),
+      })
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }, [])
+
   // Resize drag
   const resizeRef = useRef<{ startX: number; startY: number; startW: number; startH: number } | null>(null)
   const handleResizeStart = useCallback((e: React.PointerEvent) => {
@@ -574,7 +601,7 @@ export function AnnotationViewer({
     !!event.target.closest('.annotation-viewer-canvas')
   const shouldLetResizeHandleOwnEvent = (event: React.PointerEvent<HTMLDivElement>) =>
     event.target instanceof Element &&
-    !!event.target.closest('.annotation-viewer-resize')
+    !!event.target.closest('.annotation-viewer-resize, .annotation-viewer-move')
   const backArrowPath = (
     <path d="M238 125 H12 M80 12 L12 125 L80 238" fill="none" stroke="currentColor"
       strokeWidth="48" strokeLinecap="square" strokeLinejoin="miter" />
@@ -591,7 +618,10 @@ export function AnnotationViewer({
   const chip = data.chipRect
   let left: number
   let top: number
-  if (data.managedPlacement?.left != null && data.managedPlacement?.top != null) {
+  if (moved) {
+    left = moved.left
+    top = moved.top
+  } else if (data.managedPlacement?.left != null && data.managedPlacement?.top != null) {
     left = data.managedPlacement.left
     top = data.managedPlacement.top
   } else if (chip) {
@@ -781,6 +811,15 @@ export function AnnotationViewer({
             </svg>
           </button>
         </>
+      )}
+
+      {/* Move strip */}
+      {isPinnedOrNav && (
+        <div
+          className="annotation-viewer-move"
+          title="Drag to move"
+          onPointerDown={handleMoveStart}
+        />
       )}
 
       {/* Resize handle */}
