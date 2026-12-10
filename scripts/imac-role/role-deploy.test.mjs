@@ -108,8 +108,8 @@ function controls(h, { failCandidate = false, failStop = false, failRestore = fa
     stdin: async () => [[h.fromSha, h.candidateSha, 'refs/heads/main']],
     snapshot: () => before,
     // This suite controls admission/build/health to exercise rollback. The
-    // teaching guard is exercised through real receive-pack in deployment _utils.
-    checkTeaching: async () => events.push('teaching-boundary'),
+    // quiet-window check reads a live server's health, which this suite has none of.
+    checkQuietWindow: async () => events.push('quiet-window-boundary'),
     verifyOnce: async () => events.push('verify-before'),
     verify: async () => events.push('verify-running'),
     startChild: () => ({ stdin: { end() {} }, stdout: { pipe() {} }, result: Promise.resolve() }),
