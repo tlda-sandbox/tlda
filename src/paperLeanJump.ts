@@ -314,7 +314,9 @@ export async function jumpToPaperLeanEntry(
 
     const lastTop = vp.maxY - Math.min(height, vp.h)
     const leanX = columnFits ? x : Math.max(left, Math.min(right, x))
-    const leanY = y >= vp.minY && y <= lastTop ? y : Math.max(vp.minY, Math.min(lastTop, paperY))
+    // Skip: "i click to see theorem 3.1's lean, it should align there." The
+    // item comes level with the citation clicked, kept on screen.
+    const leanY = Math.max(vp.minY, Math.min(lastTop, paperY))
     return placement.moveBy(leanX - x, leanY - y)
   }
 

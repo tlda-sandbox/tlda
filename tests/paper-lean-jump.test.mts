@@ -190,6 +190,13 @@ test('wide paper citations bring the declaration into view without moving the pa
     assert.equal(leanBounds.y + heading.offsetTop, 1200)
     assert.equal(await jumpToPaperLeanEntry(editor, citation), true)
     assert.equal(shifts.length, 2, 'a readable declaration is highlighted in place')
+    // On screen but not level with the citation (the column slid): a click
+    // brings it level with the citation (Skip, 2026-12-09: "i click to see
+    // theorem 3.1's lean, it should align there").
+    leanBounds.y += 100
+    assert.equal(await jumpToPaperLeanEntry(editor, citation), true)
+    assert.deepEqual(shifts.at(-1), { dx: 0, dy: -100 })
+    assert.equal(leanBounds.y + heading.offsetTop, 1200)
   } finally {
     htmlIframeElements.delete(section.shapeId)
     unregister()
