@@ -2411,7 +2411,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                 if (label) void showLeanPlace(link.dataset.leanJumpTarget || '', label, link)
               }, eyeOpenDelayMs(trigger, 300))
             },
-            close(_link, _eye, related, dismiss) {
+            close(_link, _eye, _related, dismiss) {
               if (leanEyeTimer) { clearTimeout(leanEyeTimer); leanEyeTimer = null }
               if (dismiss) return
               setTimeout(() => {
