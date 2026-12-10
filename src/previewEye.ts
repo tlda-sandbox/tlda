@@ -39,10 +39,18 @@ export function eyeTriggerOpens(trigger: unknown, mode: LinkPreviewMode): boolea
   return trigger === 'click' || (trigger === 'hover' && mode === 'hover')
 }
 
+/**
+ * Whether a value is an element, from this window or a same-origin frame's: a
+ * frame's elements are not `instanceof` this window's Element.
+ */
+function isElement(value: unknown): value is Element {
+  return !!value && (value as Node).nodeType === 1
+}
+
 /** The link an eye stands before. */
 export function previewEyeLink(eye: Element | null | undefined): HTMLElement | null {
   const next = eye?.nextElementSibling
-  return next instanceof Element ? next as HTMLElement : null
+  return isElement(next) ? next as HTMLElement : null
 }
 
 function makeEye(doc: Document): HTMLElement {
@@ -68,7 +76,7 @@ export function insertPreviewEyes(
 ): number {
   let added = 0
   const links = Array.from(root.querySelectorAll<HTMLElement>(selector))
-  if (root instanceof Element && root.matches(selector)) links.unshift(root as HTMLElement)
+  if (isElement(root) && root.matches(selector)) links.unshift(root as HTMLElement)
   for (const link of links) {
     if (link.parentElement?.closest(selector)) continue
     if (!accept(link)) continue
@@ -172,7 +180,7 @@ export function bindPreviewEyes(
   // path, given what was pressed, so a press inside the preview keeps it.
   const onOutsideDown = (e: Event) => {
     if (!opened) return
-    const target = e.target instanceof Element ? e.target : null
+    const target = isElement(e.target) ? e.target : null
     if (target && opened.eye.contains(target)) return
     dismiss(target)
   }

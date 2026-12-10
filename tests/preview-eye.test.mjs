@@ -230,3 +230,18 @@ test('the eye tells the surface its trigger, and only resting waits', () => {
   assert.equal(m.eyeOpenDelayMs('hover', 300), 300)
   assert.equal(m.eyeOpenDelayMs('click', 300), 0)
 })
+
+test("a same-origin frame's eye opens its preview: the frame's elements are not this window's Element", () => {
+  const m = load('')
+  // The Paper ⇄ Lean column binds eyes in each section's frame from the app's
+  // window. A second JSDOM is a second window with its own Element.
+  const frame = new JSDOM('<pre><span data-lean-jump-label="lean:A" id="a">A</span></pre>')
+  const doc = frame.window.document
+  assert.equal(m.insertPreviewEyes(doc, '[data-lean-jump-label]'), 1)
+  const opened = []
+  m.bindPreviewEyes(doc, '[data-lean-jump-label]', { open: (link, _eye, trigger) => opened.push([link.id, trigger]), close() {} }, () => 'click')
+  const click = new frame.window.MouseEvent('click', { bubbles: true, cancelable: true })
+  doc.querySelector('.tlda-preview-eye').dispatchEvent(click)
+  assert.deepEqual(opened, [['a', 'click']])
+  assert.equal(click.defaultPrevented, true)
+})
