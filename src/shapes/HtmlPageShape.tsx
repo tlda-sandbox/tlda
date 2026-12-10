@@ -727,7 +727,10 @@ export class HtmlPageShapeUtil extends BaseBoxShapeUtil<any> {
    * does not shift when the pages move further apart — a margin in viewports
    * would have, and did when slides went to half a slide apart.
    */
-  override canCull = (shape: any) => !pageOrArrangementNearViewport(this.editor, shape, PREFETCH_PAGES)
+  // A Paper ⇄ Lean section stays loaded wherever it is: a name opens its
+  // definition from its place in a section, which has to be laid out to be
+  // found, however far the section is from the view (the preamble).
+  override canCull = (shape: any) => !PAPER_LEAN_URL_RE.test(shape.props?.url || '') && !pageOrArrangementNearViewport(this.editor, shape, PREFETCH_PAGES)
 
   component(shape: any) {
     // The capture walks its own clone. Loading the canvas and writing decks
@@ -1100,7 +1103,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
   const isNearOwnViewport = useValue('near-viewport-' + shape.id + (viewportId ?? ''),
     () => pageNearItsViewport(editor, shape, PREFETCH_PAGES, viewportId ? visibilityViewportPageBounds(editor, viewportId) : undefined),
     [editor, viewportId, shape.id, shape.x, shape.y, shape.props.w, shape.props.h])
-  const isNearViewport = isTemporaryMarkdownColumn || isInActiveViewport || isNearOwnViewport
+  const isNearViewport = isTemporaryMarkdownColumn || isInActiveViewport || isNearOwnViewport || PAPER_LEAN_URL_RE.test(shape.props.url || '')
   // ONE PAGE WHEN THE ROUTE NAMES ONE. An app route to a page of a book
   // (`/docs/<project>/app/<page>`) aims the camera at that page, and every
   // other page of the document still sits beside it in the strip, so the
