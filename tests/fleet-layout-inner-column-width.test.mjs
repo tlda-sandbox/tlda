@@ -104,3 +104,14 @@ test('the columns that are not the inner column are untouched', () => {
   const twoChat = plan('two-chat').shapes.filter(shape => shape.type === 'fleet-chat')
   assert.deepEqual(twoChat.map(shape => shape.props.w), [COLUMN_W, COLUMN_W])
 })
+
+test('verification puts a chat over a DocView in each margin: paper on the left, Lean past the document', () => {
+  const shapes = plan('verification').shapes
+  const left = shapes.filter(shape => shape.x === 100 + 200 + 12)
+  const right = shapes.filter(shape => shape.x === 900 + 40)
+  assert.deepEqual(left.map(shape => [shape.type, shape.props.mode]), [['fleet-chat', undefined], ['fleet-docview', 'manual']])
+  assert.deepEqual(right.map(shape => [shape.type, shape.props.mode]), [['fleet-chat', undefined], ['fleet-docview', 'lean-verification']])
+  for (const panel of [...left, ...right]) assert.equal(panel.props.w, INNER_COLUMN_W)
+  for (const name of ['fleet-agents', 'fleet-search']) assert.ok(shapes.some(shape => shape.type === name), `verification keeps ${name}`)
+  assert.ok(shapes.every(shape => shape.meta?.fleetLayout === 'both-margins'), 'the HUD treats it as a two-margin layout')
+})

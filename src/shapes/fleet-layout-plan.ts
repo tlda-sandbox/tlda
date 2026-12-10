@@ -8,7 +8,7 @@ import { LEAN_VERIFICATION_DOCVIEW } from './docViewTarget'
 export type FleetLayoutVariant = 'single-chat' | 'two-chat' | '3-col' | '2x2' | 'big-chat' | 'both-margins' | 'writing' | 'verification'
 
 export function isTwoMarginLayout(variant: unknown): boolean {
-  return variant === 'both-margins' || variant === 'writing'
+  return variant === 'both-margins' || variant === 'writing' || variant === 'verification'
 }
 
 /** Width of the two-margin layout's source editor. On a horizontal deck it sits
@@ -144,23 +144,6 @@ function planFleetLayoutInOwnerLane(input: FleetLayoutPlanInput): FleetLayoutPla
     defaultChatTrafficMode = 'normal',
     filters: [filter1, filter2, filter3, filter4],
   } = input
-
-  if (variant === 'verification') {
-    return {
-      shapes: [
-        panelShape('fleet-docview', {
-          id: makeSlotId('lean-verification'),
-          x: anchorX, y: anchorY, isLocked: false,
-          props: {
-            w: innerColumnW, h: totalH, mode: LEAN_VERIFICATION_DOCVIEW,
-            label: '', page: 0, yTop: 0, yBottom: 0, title: 'Lean dependency', sources: '[]',
-          },
-        }, myId, myDevice),
-      ],
-      dispatchHudReset: false,
-      permanentGuides: boxGuides(anchorX, anchorY, innerColumnW, totalH),
-    }
-  }
 
   if (variant === 'single-chat') {
     const size = singleChatViewportPanelSize(input.viewport)
@@ -302,6 +285,44 @@ function planFleetLayoutInOwnerLane(input: FleetLayoutPlanInput): FleetLayoutPla
         x: anchorX + leftW + gap + columnW + gap, y: anchorY + rightChatH + gap,
         isLocked: false,
         props: { w: innerColumnW, h: docviewH, mode: 'manual', label: '', page: 1, yTop: 0, yBottom: 300, title: '', sources: '["ref"]' },
+      }, myId, myDevice),
+    )
+  } else if (variant === 'verification') {
+    // Skip, 2026-12-10: "a two margin layout where the right margin is the
+    // verification margin and has ... a chat over a doc view. And the left
+    // margin has the same, and that has ... the agents panel and search and
+    // all that crap to the left of that." The left DocView follows paper
+    // links; the right one, past the Lean column, follows Lean links.
+    const rightX = flowAxis === 'x'
+      ? anchorX + leftW + gap + innerColumnW + marginGap
+      : docMaxRight + marginGap + dx
+    shapes.push(
+      panelShape('fleet-chat', {
+        id: makeSlotId('chat-0'),
+        x: anchorX + leftW + gap, y: anchorY,
+        isLocked: false,
+        props: { w: innerColumnW, h: rightChatH, filter: filter1, trafficMode: defaultChatTrafficMode },
+      }, myId, myDevice),
+      panelShape('fleet-docview', {
+        id: makeSlotId('docview'),
+        x: anchorX + leftW + gap, y: anchorY + rightChatH + gap,
+        isLocked: false,
+        props: { w: innerColumnW, h: docviewH, mode: 'manual', label: '', page: 1, yTop: 0, yBottom: 300, title: '', sources: '["ref"]' },
+      }, myId, myDevice),
+      panelShape('fleet-chat', {
+        id: makeSlotId('chat-1'),
+        x: rightX, y: anchorY,
+        isLocked: false,
+        props: { w: innerColumnW, h: rightChatH, filter: filter2, trafficMode: defaultChatTrafficMode },
+      }, myId, myDevice),
+      panelShape('fleet-docview', {
+        id: makeSlotId('lean-verification'),
+        x: rightX, y: anchorY + rightChatH + gap,
+        isLocked: false,
+        props: {
+          w: innerColumnW, h: docviewH, mode: LEAN_VERIFICATION_DOCVIEW,
+          label: '', page: 0, yTop: 0, yBottom: 0, title: 'Lean dependency', sources: '[]',
+        },
       }, myId, myDevice),
     )
   } else {

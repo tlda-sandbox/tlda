@@ -68,7 +68,7 @@ const LAYOUT_PRESETS: { id: LayoutId; title: string }[] = [
   { id: 'big-chat', title: 'Big chat: large chat over source editor' },
   { id: 'both-margins', title: 'Both margins: chat + docview | document | source editor' },
   { id: 'writing', title: 'Writing: document viewer | source editor' },
-  { id: 'verification', title: 'Verification: dependency | paper | Lean statement' },
+  { id: 'verification', title: 'Verification: chat + paper docview | paper | Lean | chat + Lean docview' },
 ]
 
 /** Mini SVG diagram showing the layout arrangement */
@@ -110,10 +110,16 @@ function LayoutIcon({ id, size = 20 }: { id: LayoutId; size?: number }) {
 
   const layouts: Record<LayoutId, React.JSX.Element> = {
     'verification': (
+      // [agents/search + chat/docview] | DOC | LEAN | [chat/Lean docview]
       <>
-        <rect x={0} y={0} width={s * 0.30} height={s} rx={r} fill={dv} opacity={0.5} />
-        {docEl(s * 0.38)}
-        {editorEl(s * 0.68, 0, s * 0.32, s)}
+        <rect x={0} y={0} width={s*0.12} height={s*0.55} rx={r} fill={ap} />
+        <rect x={0} y={s*0.55+g} width={s*0.12} height={s*0.45-g} rx={r} fill={sr} />
+        <rect x={s*0.12+g} y={0} width={s*0.18-g} height={s*0.7} rx={r} fill={ch} />
+        <rect x={s*0.12+g} y={s*0.7+g} width={s*0.18-g} height={s*0.3-g} rx={r} fill={dv} opacity={0.5} />
+        {docEl(s*0.3+g)}
+        {editorEl(s*0.52+g, 0, s*0.18-g, s)}
+        <rect x={s*0.82} y={0} width={s*0.18} height={s*0.7} rx={r} fill={ch} />
+        <rect x={s*0.82} y={s*0.7+g} width={s*0.18} height={s*0.3-g} rx={r} fill={dv} opacity={0.5} />
       </>
     ),
     'writing': (
