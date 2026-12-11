@@ -1163,3 +1163,40 @@ test("a definition card's Lean links each name it uses, as the column's entries 
   // And a click on it lands on an entry in the column.
   assert.match(md, /data-lean-label="lean:P\.treatedK"/)
 })
+
+// `\ref{label}` in a Lean comment is the paper item it names, as a chip that
+// opens the item's entry, so a corollary's Lean can point at the theorem it
+// leans on. Code is never read for it; an unknown label stays as written.
+test('a \\ref{label} in a Lean comment is a chip to that item; an unknown label is marked; code is untouched', async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const body = [
+    'namespace P',
+    '-- ---- \\ref{cor:interval} ----',
+    '-- uses the interval of \\ref{th:bootstrap}, not \\ref{th:nowhere}',
+    'theorem corInterval : True := trivial',
+    'def refName : String := "\\\\ref{th:bootstrap}"',
+    'end P',
+    '',
+  ].join('\n')
+  const leanIndex = leanDeclarationIndex([{ file: 'checks/C.lean', content: body }])
+  const lines = body.split('\n')
+  const at = text => lines.findIndex(line => line.includes(text)) + 1
+  const block = { kind: 'theorem', name: 'corInterval', qualified: 'P.corInterval', path: 'checks/C.lean', startLine: at('\\ref{cor:interval}'), endLine: at('def refName'), part: null,
+    source: lines.slice(at('\\ref{cor:interval}') - 1, at('def refName')).join('\n'), declarations: ['corInterval', 'refName'],
+    declaration: null, check: null, fields: [] }
+  const md = paperLeanSections({
+    revision: 'a'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 2,
+    rows: [
+      row('cor:interval', { label: 'cor:interval', number: '3.3', envName: 'Corollary', via: 'body', depth: 0, parent: null, page: 19, clip: { page: 19, yTop: 0, yBottom: 10 },
+        lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [block] } }),
+      row('th:bootstrap', { label: 'th:bootstrap', number: '3.2', envName: 'Theorem', via: 'body', depth: 0, parent: null, page: 18, clip: { page: 18, yTop: 0, yBottom: 10 } }),
+    ],
+  }, { leanIndex }).map(s => s.markdown).join('\n')
+  const comment = md.split('\n').find(line => line.includes('uses the interval of')) || ''
+  assert.match(comment, /<span class="lean-use-chip" role="button" tabindex="0" style="font-style: normal;" data-lean-jump-label="th:bootstrap" data-lean-jump-target="main" data-lean-jump-page="18" data-lean-from="[^"]*"[^>]*>Theorem 3\.2<\/span>/)
+  assert.match(comment, /<span style="color: #9a5b00; font-style: normal;" title="not a label in this paper">\\ref\{th:nowhere\}<\/span>/)
+  // In code (a string here), `\ref` is left as written.
+  const code = md.split('\n').find(line => line.includes('refName')) || ''
+  assert.doesNotMatch(code, /lean-use-chip|data-lean-jump-label="th:bootstrap"/)
+})
