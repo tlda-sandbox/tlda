@@ -144,6 +144,14 @@ test('the uses reply is read only from its own information message', () => {
   // The probe splits each endpoint's statement into what it assumes and what it concludes.
   assert.match(usesProbe([{ name: 'Demo.main' }]), /partial def tldaUsesSplit[^]*\("assumed", Lean\.toJson true\)/)
   assert.match(usesProbe([{ name: 'Demo.main' }, { name: 'Demo.«odd name»' }]), /let starts : List Lean\.Name := \[`Demo\.main, `Demo\.«odd name»\]/)
+  // A `-- proved by:` definition's statement is its value, split after its
+  // parameters; a Prop definition it concludes is opened once. Lean checked
+  // this against a real paper on 2026-12-10: the probe's splits gave the
+  // corollaries' bundles and the definitions' nested premises.
+  const probe = usesProbe([{ name: 'Demo.main' }])
+  assert.match(probe, /partial def tldaStripLam/)
+  assert.match(probe, /\.defnInfo d => if info\.type\.getForallBody\.isProp then tldaUsesSplit \(tldaStripLam d\.value\) true/)
+  assert.match(probe, /let assumed := concluded\.foldl \(fun acc c => acc \+\+ unfoldOnce c\) assumed1/)
 })
 
 // A def stating the claim, proved by a named theorem. The reply texts are the

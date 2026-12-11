@@ -223,6 +223,12 @@ export function usesProbe(endpoints, { limit = 4000 } = {}) {
     '      tldaUsesSplit e.appArg! concl (tldaUsesSplit e.appFn!.appArg! concl acc)',
     '    else add e (!concl) acc',
     '  | _ => add e (!concl) acc',
+    // A `-- proved by:` definition states the claim in its value; its type is
+    // only `∀ params, Prop`. The value after its parameters is split too.
+    'partial def tldaStripLam : Lean.Expr → Lean.Expr',
+    '  | .lam _ _ b _ => tldaStripLam b',
+    '  | .mdata _ x => tldaStripLam x',
+    '  | e => e',
     '#eval show Lean.Elab.Command.CommandElabM Unit from do',
     '  let env ← Lean.getEnv',
     '  let standard : List Lean.Name := [`Init, `Lean, `Std, `Mathlib, `Batteries, `Aesop, `Qq, `ProofWidgets, `Plausible, `ImportGraph, `LeanSearchClient, `Lake]',
@@ -249,7 +255,17 @@ export function usesProbe(endpoints, { limit = 4000 } = {}) {
     '  let mut queue : Array Lean.Name := #[]',
     '  for n in starts do',
     '    let some info := env.find? n | continue',
-    '    let (assumed, concluded) := tldaUsesSplit info.type true (#[], #[])',
+    '    let (assumed0, concluded0) := tldaUsesSplit info.type true (#[], #[])',
+    '    let (assumed1, concluded) := match info with',
+    '      | .defnInfo d => if info.type.getForallBody.isProp then tldaUsesSplit (tldaStripLam d.value) true (assumed0, concluded0) else (assumed0, concluded0)',
+    '      | _ => (assumed0, concluded0)',
+    // A Prop definition it concludes, opened once: a premise inside a
+    // conclusion is still a premise of the claim (A → (B → C) assumes B).
+    '    let unfoldOnce (c : Lean.Name) : Array Lean.Name := Id.run do',
+    '      let some (.defnInfo d) := env.find? c | return #[]',
+    '      unless inProject c && d.type.getForallBody.isProp do return #[]',
+    '      return (tldaUsesSplit (tldaStripLam d.value) true (#[], #[])).1',
+    '    let assumed := concluded.foldl (fun acc c => acc ++ unfoldOnce c) assumed1',
     '    let keep (xs : Array Lean.Name) : Array Lean.Name := xs.foldl (fun out c => if c != n && inProject c && !out.contains c then out.push c else out) #[]',
     '    edges := edges.push (n.toString, Lean.toJson ((keep assumed).map (·.toString)))',
     '    conclusions := conclusions.push (n.toString, Lean.toJson ((keep concluded).map (·.toString)))',
