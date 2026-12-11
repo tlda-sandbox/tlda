@@ -612,7 +612,30 @@ function excerptIdentifiers(defs, block, from) {
     identify.components = true
     identify.symbols = textual.symbols
     if (edits && refs.notations.size) {
-      const ranges = notationExcerptRanges(refs, text, edits, declarationLine, block.endLine || declarationLine, (use, shown) => {
+      // A use's card sits on the notation's own symbol (`P̂[`, not its `]`),
+      // or, for a bracketed application, on the name applied.
+      const inForce = new Set(leanNotationsUsedBy(defs.index, block.path, declarationLine, block.source || block.declaration?.text || '', { imported: true }).map(n => n.symbol))
+      const anchor = (use, rawLine) => {
+        const atom = rawLine.slice(use.start, use.end)
+        if (inForce.has(atom.trim())) return { start: use.start, end: use.end, shown: atom }
+        if (atom !== '(' && atom !== ')' || !use.head) return null
+        let open = use.start
+        if (atom === ')') {
+          for (let depth = 0; open >= 0; open--) {
+            if (rawLine[open] === ')') depth++
+            else if (rawLine[open] === '(' && --depth === 0) break
+          }
+          if (open < 0) return null
+        }
+        let at = open + 1
+        while (rawLine[at] === ' ' || rawLine[at] === '@') at++
+        NAME_AT.lastIndex = at
+        const name = NAME_AT.exec(rawLine)?.[0]
+        // The name must be the application's own head, as Lean elaborated it.
+        if (!name || name.split('.').at(-1) !== use.head.split('.').at(-1)) return null
+        return { start: at, end: at + name.length, shown: name }
+      }
+      const ranges = notationExcerptRanges(refs, text, edits, declarationLine, block.endLine || declarationLine, anchor, (use, shown) => {
         const link = mark(use.head) || mark(symbol(shown))
         return link && `${link} role="button" tabindex="0" data-lean-notation="${escapeHtml(`${shown} : ${use.type} := ${use.expansion}`)}"`
       })
@@ -705,7 +728,7 @@ function fieldStructure(index, field) {
   return structure
 }
 
-function notationExcerptRanges(refs, text, edits, firstLine, lastLine, link) {
+function notationExcerptRanges(refs, text, edits, firstLine, lastLine, anchor, link) {
   const ranges = new Map()
   let cursor = firstLine - 1
   let offset = 0
@@ -736,13 +759,19 @@ function notationExcerptRanges(refs, text, edits, firstLine, lastLine, link) {
       }
       return result
     }
-    const here = []
+    const placed = []
     for (const use of refs.notations.get(source + 1) || []) {
-      if (use.end + indent > line.length) continue
-      const start = displayColumn(use.start), end = displayColumn(use.end)
-      if (start === null || end === null || start < (here.at(-1)?.end ?? 0) || end <= start) continue
-      const attrs = link(use, raw.slice(use.start, use.end))
-      if (attrs) here.push({ start, end, attrs })
+      const at = anchor(use, raw)
+      if (!at || at.end + indent > line.length) continue
+      const start = displayColumn(at.start), end = displayColumn(at.end)
+      if (start === null || end === null || end <= start) continue
+      const attrs = link(use, at.shown)
+      if (attrs) placed.push({ start, end, attrs })
+    }
+    // In order, one card to a place.
+    const here = []
+    for (const range of placed.sort((a, b) => a.start - b.start)) {
+      if (range.start >= (here.at(-1)?.end ?? 0)) here.push(range)
     }
     if (here.length) ranges.set(index, here)
   }

@@ -877,3 +877,42 @@ test('a notation whose meaning is a lambda goes where the lambda\'s body goes', 
   assert.match(box.replace(/<[^>]*>/g, '').replaceAll('&gt;', '>'), /local notation "Pr" => \(fun n => \(row n\)\.u\.sampleLaw\)/)
   assert.match(box, /data-lean-def="P\.Units\.sampleLaw"[^>]*>u\.sampleLaw</)
 })
+
+test("a notation use's card sits on its symbol, never on a closing bracket; an application's on its head name", async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const content = [
+    'namespace P',
+    'def empirical (f : ℕ → ℝ) : ℝ := f 0',
+    'def poissonRow (n : ℕ) : ℕ → ℝ := fun _ => n',
+    'local notation "P̂[" f "]" => empirical f',
+    '-- ---- \\ref{eq:e} ----',
+    'def nominal (n : ℕ) : ℝ := P̂[ (poissonRow n) ]',
+    'end P',
+    '',
+  ].join('\n')
+  const file = 'checks/Main.lean'
+  const lines = content.split('\n')
+  const line = lines[5]
+  const col = text => line.indexOf(text)
+  // What Lean's notation probe records: a row per atom of each macro use.
+  const notations = [
+    { line: 6, start: col('P̂['), end: col('P̂[') + 'P̂['.length, expansion: 'empirical (poissonRow n)', type: 'ℝ', head: 'P.empirical' },
+    { line: 6, start: line.lastIndexOf(']'), end: line.lastIndexOf(']') + 1, expansion: 'empirical (poissonRow n)', type: 'ℝ', head: 'P.empirical' },
+    { line: 6, start: col('(poissonRow'), end: col('(poissonRow') + 1, expansion: 'poissonRow n', type: 'ℕ → ℝ', head: 'P.poissonRow' },
+    { line: 6, start: col('n) ]') + 1, end: col('n) ]') + 2, expansion: 'poissonRow n', type: 'ℕ → ℝ', head: 'P.poissonRow' },
+  ]
+  const leanIndex = leanDeclarationIndex([{ file, content }])
+  const block = { kind: 'def', name: 'nominal', qualified: 'P.nominal', path: file, startLine: 5, endLine: 6, part: null,
+    source: lines.slice(4, 6).join('\n'), declaration: { line: 6, text: line }, check: null, fields: [] }
+  const record = { revision: 'b'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 1,
+    rows: [row('eq:e', { via: 'body', depth: 0, parent: null, line: 1, kind: 'equation', envName: null, number: '1',
+      lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [block] } })] }
+  const md = paperLeanSections(record, { leanIndex, leanRefs: new Map([[file, { names: [], at: [], notations }]]) }).map(s => s.markdown).join('\n')
+  const code = md.slice(md.indexOf('nominal</span>'))
+  const cards = [...code.matchAll(/data-lean-notation="([^"]*)"[^>]*>((?:<[^>]*>)*)([^<]*)</g)].map(m => [m[3], m[1]])
+  assert.deepEqual(cards, [
+    ['P̂[', 'P̂[ : ℝ := empirical (poissonRow n)'],
+    ['poissonRow', 'poissonRow : ℕ → ℝ := poissonRow n'],
+  ])
+})
