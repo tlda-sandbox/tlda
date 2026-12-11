@@ -44,10 +44,12 @@ export function compareColumnRightEdge(editor: Editor): number | null {
   return maxRight
 }
 
-const watched = new WeakMap<Editor, () => void>()
+const watched = new WeakMap<Editor, (successor?: boolean) => void>()
 
 export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPage[], project: string) {
-  watched.get(editor)?.()
+  // A rebuild re-watches the column: the previous watch leaves its handle for
+  // this one to take over, so a drag in progress is not cut off.
+  watched.get(editor)?.(true)
   watched.delete(editor)
   const sections = parts.filter(part => part.tldaRole === BESIDE_PAPER_ROLE)
   if (!sections.length || !paper.length) return
@@ -172,20 +174,19 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
         restack()
       },
     })
-    const existing = editor.getShape(handle.id)
-    if (existing) editor.deleteShapes([existing.id])
     handle.create(currentX() - 10, currentY())
   }
   if (isDeviceReady()) createHandle()
   else void whenDeviceReady().then(createHandle)
 
-  watched.set(editor, () => {
+  watched.set(editor, (successor = false) => {
     disposed = true
     stops.forEach(s => s())
     unsubVisibility()
     unregisterEditor()
     styleEl?.remove()
-    handle?.destroy()
+    if (successor) handle?.detach()
+    else handle?.destroy()
   })
   restack()
 }

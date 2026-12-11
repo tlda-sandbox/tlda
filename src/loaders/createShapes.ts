@@ -414,10 +414,16 @@ export function createHtmlShapes(
     const w = isSingleSlide
       ? page.bounds.w
       : Math.max(page.bounds.w, existing.props.w)
-    // A section of the paper's Lean is stacked by its real height
-    // (besidePaperRestack.ts): it starts from its estimate and grows to its
-    // content, never stretched to the viewport or kept taller than it is.
-    const h = isSingleSlide || page.tldaRole === BESIDE_PAPER_ROLE
+    // A section of the paper's Lean is placed and sized by its column
+    // (besidePaperRestack.ts): by its real height, at this viewer's offset. A
+    // rebuild leaves it where it is; resetting it to the unoffset layout
+    // moved the whole column away and back on every build.
+    const column = page.tldaRole === BESIDE_PAPER_ROLE
+    const x = column ? existing.x : page.bounds.x
+    const y = column ? existing.y : page.bounds.y
+    const h = column
+      ? existing.props.h
+      : isSingleSlide
       ? page.bounds.h
       : isBookDeck
         ? Math.max(page.bounds.h, existing.props.h)
@@ -426,8 +432,8 @@ export function createHtmlShapes(
           : existing.props.h
     if (
       existing.parentId === targetPageId &&
-      existing.x === page.bounds.x &&
-      existing.y === page.bounds.y &&
+      existing.x === x &&
+      existing.y === y &&
       existing.isLocked === true &&
       existing.props?.w === w &&
       existing.props?.h === h &&
@@ -437,8 +443,8 @@ export function createHtmlShapes(
     putHtmlPageShape(editor, {
       ...existing,
       parentId: targetPageId,
-      x: page.bounds.x,
-      y: page.bounds.y,
+      x,
+      y,
       isLocked: true,
       meta: page.meta ? { ...(existing.meta || {}), ...page.meta } : existing.meta,
       props: {

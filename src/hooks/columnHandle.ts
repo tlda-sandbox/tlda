@@ -63,7 +63,10 @@ export class ColumnHandle {
   /** Place the handle with its middle at `middleY`, and start following drags. */
   create(x: number, middleY: number) {
     const y = middleY - COLUMN_HANDLE_HEIGHT / 2
-    this.editor.createShape(this.shape(x, y))
+    // One left by the column's previous layout is taken over, not replaced:
+    // replacing it ended a drag in progress whenever the column was rebuilt.
+    if (this.editor.getShape(this.options.id)) this.editor.updateShape(this.shape(x, y))
+    else this.editor.createShape(this.shape(x, y))
     this.pos = { x, y }
     this.unsub = this.editor.store.listen(({ changes, source }) => {
       if (this.destroyed) return
@@ -114,6 +117,13 @@ export class ColumnHandle {
   moveBy(dx: number, dy: number) {
     const handle = this.editor.getShape(this.options.id)
     if (handle) this.moveTo(handle.x + dx, handle.y + dy)
+  }
+
+  /** Stop following drags and leave the shape for a successor to take over. */
+  detach() {
+    this.destroyed = true
+    this.unsub?.()
+    this.unsub = null
   }
 
   destroy() {
