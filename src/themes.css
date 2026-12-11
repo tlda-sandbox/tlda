@@ -62,8 +62,10 @@ body {
   --pill-icon-color-hover: var(--accent);
 }
 
-:where(html[data-theme="dark"]) body,
-:where(html:not([data-theme])) body:where(:has(.tl-theme__dark)) {
+/* Never anchor a :has() on body or html here: Chrome then restyles every
+   element on the page after any DOM change (about 55 ms per change on a
+   paper canvas). index.html and the classroom set data-theme before render. */
+:where(html[data-theme="dark"]) body {
   color-scheme: dark;
   --tlda-canvas-background: #0f0f1a;
   --text-bright: #c0c0d4;

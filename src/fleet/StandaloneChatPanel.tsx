@@ -118,6 +118,9 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
     const viewport = window.visualViewport
     const style = slot.current!.style
     const root = document.documentElement.style
+    // A body class, not `body:has(...)`: a :has() anchored on <body> makes
+    // every DOM change anywhere restyle the whole document.
+    if (phone) document.body.classList.add('index-chat-phone-maximized')
     const measure = () => {
       if (!viewport) return
       style.setProperty('--index-chat-left', viewport.offsetLeft + 'px')
@@ -179,6 +182,7 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
       window.clearInterval(flushTimer)
       flush()
       root.removeProperty('--index-chat-hud-top')
+      document.body.classList.remove('index-chat-phone-maximized')
     }
   }, [maximized, phone])
 

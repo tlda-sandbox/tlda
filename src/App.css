@@ -353,7 +353,7 @@ html[data-theme="dark"] .LoadingScreen {
    sits just under the chat's top instead. The fallback is the measured
    log-top-plus-6 with the 44px pull strip gone (safe-area + ~7 on 390x844
    and 375x667); the property itself is set from the live log on maximize. */
-body:has(.index-chat-maximized.index-chat-phone) #voice-hud {
+body.index-chat-phone-maximized #voice-hud {
   top: var(--index-chat-hud-top, calc(env(safe-area-inset-top) + 8px)) !important;
   bottom: auto !important;
   max-height: calc(100dvh - var(--index-chat-hud-top, calc(env(safe-area-inset-top) + 8px)) - 12px) !important;
