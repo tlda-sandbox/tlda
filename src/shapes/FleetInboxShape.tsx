@@ -53,7 +53,7 @@ import { esc, timeShort } from '../fleet/chat-render.mjs'
 import { fleetDurable } from '../fleet/fleet-data.mjs'
 import { answerChoiceTask, dismissChoiceTask, markAllUnreadRead } from '../fleet-data-adapter'
 // @ts-ignore — vanilla JS module
-import { highlightSyntax, langFromFilePath } from '../fleet/utils.mjs'
+import { highlightSyntax, langFromFilePath, loadPanelState, savePanelState } from '../fleet/utils.mjs'
 // @ts-ignore — vanilla JS module
 import { getHumanId } from '../fleet/fleet-data.mjs'
 import { FleetHudRenderGate, useIsInViewport } from './useIsInViewport'
@@ -216,12 +216,16 @@ type PaperDetailItem = Exclude<DetailItem, { kind: 'fleet-task' }>
 
 type SortMode = 'time' | 'type'
 
-interface Thread {
+interface Correspondent {
   partnerId: string
   partnerName: string
   friendly: string      // stable filter value for drag-to-chat (friendly name)
+  dmLabel: string
   color: string         // nick hex for the drag pill
   nickClass: string
+}
+
+interface Thread extends Correspondent {
   messages: any[]       // chat events in this thread, oldest → newest
   last: any             // newest message
   lastTs: string
@@ -452,7 +456,18 @@ function FleetInboxInner({ shape }: { shape: any }) {
     )
   }, [filter, bufferKey, myId, myName])
   // Which thread is open (partnerId), or null = thread list.
-  const [openPartner, setOpenPartner] = useState<string | null>(null)
+  const conversationScope = myId ? JSON.stringify(['inbox', projectName, shape.id, myId]) : null
+  const storedPartner = useMemo(() => {
+    const value = conversationScope && loadPanelState(conversationScope, 'openPartner')
+    return typeof value === 'string' && value ? value : null
+  }, [conversationScope])
+  const [selection, setSelection] = useState<{ scope: string; partnerId: string | null } | null>(null)
+  const openPartner = selection && selection.scope === conversationScope ? selection.partnerId : storedPartner
+  const setOpenPartner = useCallback((partnerId: string | null) => {
+    if (!conversationScope) return
+    setSelection({ scope: conversationScope, partnerId })
+    savePanelState(conversationScope, 'openPartner', partnerId)
+  }, [conversationScope])
   const [openItemKey, setOpenItemKey] = useState<string | null>(null)
 
   // Sort mode — time (one interleaved stream, newest first) or type (grouped
@@ -468,6 +483,22 @@ function FleetInboxInner({ shape }: { shape: any }) {
     try { localStorage.setItem('fleet-inbox-sort', m) } catch { /* private mode */ }
   }, [])
 
+  const describeCorrespondent = useCallback((partnerId: string): Correspondent => {
+    const agent = agents.find((a: any) => a.id === partnerId)
+    const partnerName = agent ? agentDisplayLabel(agent) : partnerId.replace('fleet:', '')
+    const friendlyName = agent?.friendly_name as string | undefined
+    return {
+      partnerId,
+      partnerName,
+      // Filters resolve friendly names, never IDs (see app-development), so the
+      // drag value is the friendly name, falling back to the display name.
+      friendly: friendlyName || partnerName,
+      dmLabel: friendlyName || partnerId,
+      nickClass: ctx.getNickClass(partnerId),
+      color: ctx.getAgentColor(partnerId),
+    }
+  }, [agents, ctx])
+
   // Group chat messages into per-correspondent threads.
   const threads = useMemo<Thread[]>(() => {
     if (!myId) return []
@@ -476,16 +507,8 @@ function FleetInboxInner({ shape }: { shape: any }) {
     for (const [partnerId, msgs] of byPartner) {
       msgs.sort((a, b) => ((a.timestamp || '') < (b.timestamp || '') ? -1 : 1))
       const last = msgs[msgs.length - 1]
-      const a = agents.find((x: any) => x.id === partnerId)
-      const partnerName = a ? agentDisplayLabel(a) : partnerId.replace('fleet:', '')
       out.push({
-        partnerId,
-        partnerName,
-        // Filters resolve friendly names, never IDs (see app-development), so the
-        // drag value is the friendly name, falling back to the display name.
-        friendly: (a?.friendly_name as string) || partnerName,
-        nickClass: ctx.getNickClass(partnerId),
-        color: ctx.getAgentColor(partnerId),
+        ...describeCorrespondent(partnerId),
         messages: msgs,
         last,
         lastTs: last?.timestamp || '',
@@ -497,11 +520,15 @@ function FleetInboxInner({ shape }: { shape: any }) {
     // Newest thread on top (inbox order).
     out.sort((a, b) => (a.lastTs < b.lastTs ? 1 : -1))
     return out
-  }, [events, myId, agents, ctx, resolveParticipant])
+  }, [events, myId, describeCorrespondent, resolveParticipant])
 
   const visibleThreads = threads
   // A partner the tab does not hold would show as a bare ID; fetch it.
-  useEffect(() => { ensureFleetAgentsHeld(threads.map(t => t.partnerId)) }, [threads])
+  useEffect(() => {
+    const partners = threads.map(t => t.partnerId)
+    if (openPartner) partners.push(openPartner)
+    ensureFleetAgentsHeld(partners)
+  }, [threads, openPartner])
   const totalUnread = useMemo(() => visibleThreads.reduce((n, t) => n + t.unread, 0), [visibleThreads])
   // Unread is counted over the messages loaded so far: the first page plus live
   // arrivals. While the server says older history exists, older unread
@@ -727,11 +754,13 @@ function FleetInboxInner({ shape }: { shape: any }) {
   const openThread = useCallback((t: Thread) => {
     setOpenPartner(t.partnerId)
     markThreadRead(t)
-  }, [markThreadRead])
+  }, [setOpenPartner, markThreadRead])
 
+  // The opened conversation queries its own history, including when its partner
+  // is outside the initial inbox page.
   const activeThread = useMemo(
-    () => (openPartner ? threads.find(t => t.partnerId === openPartner) || null : null),
-    [openPartner, threads],
+    () => openPartner ? describeCorrespondent(openPartner) : null,
+    [openPartner, describeCorrespondent],
   )
   const openInboxMarkdownTag = useCallback((tag: InboxMarkdownTag, sourceEl: HTMLElement) => {
     // Live resolution only — the tag's path opens as the versioned document,
@@ -1295,12 +1324,12 @@ function ItemDetail({ item, onApprove }: { item: PaperDetailItem; onApprove: (t:
  * The filter is the DM filter the chat panel's own DM mode uses, so a thread
  * here and the same conversation in a chat panel are the same query.
  */
-function ConversationView({ thread, myName }: { thread: Thread; myName: string }) {
+function ConversationView({ thread, myName }: { thread: Correspondent; myName: string }) {
   const editor = useEditor()
   const frame = useFleetInteractionFrame()
   const filter = useMemo(
-    () => buildFleetDmFilter(myName, thread.friendly) as [string, string][][],
-    [myName, thread.friendly],
+    () => buildFleetDmFilter(myName, thread.dmLabel) as [string, string][][],
+    [myName, thread.dmLabel],
   )
   return (
     <StandaloneChatPanel
