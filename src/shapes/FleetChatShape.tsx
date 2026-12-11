@@ -192,7 +192,7 @@ import { clientPointToPage } from '../wm/viewport-coordinates'
 import { fleetInteractionFrame, fleetPointerEventPagePoint, type FleetInteractionFrame } from '../wm/fleet-interaction-frame'
 import { useFleetInteractionFrame } from '../wm/useFleetInteractionFrame'
 import { cancelWMDrop, finishWMDrop, registerWMDropTarget, updateWMDrop, type WMDropPayload } from '../wm/drop-targets'
-import { CHAT_DOC_LINK_SELECTOR, chatPlaceLink, chatRecordReference, openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchChatDocument, forgetPrefetchedChatDocument, noteSharedChatMessages, preopenSharedChatDocuments, openChatMarkdownColumn, openMarkdownChipFromTarget as openMarkdownChipFromTargetElement, openSourcePlaceChip } from './fleet-chat-markdown-open'
+import { CHAT_DOC_LINK_SELECTOR, chatPlaceLink, chatRecordReference, openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchChatDocument, forgetPrefetchedChatDocument, noteSharedChatMessages, preopenSharedChatDocuments, openChatMarkdownColumn, openMarkdownChipFromTarget as openMarkdownChipFromTargetElement, openSourceLineChip, openSourcePlaceChip } from './fleet-chat-markdown-open'
 import { MINI_CHAT_TYPE, miniChatClassName } from './miniChatType'
 import { consumeBulletContexts, subscribeBulletContext, getBulletContexts } from '../stores/bulletContextStore'
 import { clearComposerDraft, peekClearedComposerDraft, stashClearedComposerDraft, takeClearedComposerDraft, dropClearedComposerDraft } from '../stores/composerDraftStore'
@@ -6384,6 +6384,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     const chipTarget = (e.target as HTMLElement).closest('.ref-chip-annotation')
     if (chipTarget) { handleRefChipClick(e); return }
 
+    if (openSourceLineChip(e.target as HTMLElement)) { e.preventDefault(); e.stopPropagation(); return }
     if (openMarkdownChipFromTarget(e.target as HTMLElement, () => e.stopPropagation())) return
     if (openSourcePlaceChip(editor, e.target as HTMLElement, shapeContainerRef.current, message => addToast({ title: message, severity: 'error' }))) { e.preventDefault(); e.stopPropagation(); return }
     if (openChatFileCard(editor, e.target as HTMLElement, shapeContainerRef.current)) { e.preventDefault(); e.stopPropagation(); return }
@@ -9661,6 +9662,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
           if (!openChatPlaceLink(editor, downTargetEl, shapeContainerRef.current, message => addToast({ title: message, severity: 'error' }))
             && !openRecordFromTarget(downTargetEl)
             && !openAgentChatFromTarget(downTargetEl)
+            && !openSourceLineChip(downTargetEl)
             && !openMarkdownChipFromTarget(downTargetEl, () => {})
             && !openSourcePlaceChip(editor, downTargetEl, shapeContainerRef.current, message => addToast({ title: message, severity: 'error' }))) openChatFileCard(editor, downTargetEl, shapeContainerRef.current)
         }

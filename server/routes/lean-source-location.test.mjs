@@ -67,8 +67,9 @@ test('Lean citations use the original owner or the shared upload, each at the ci
     dom.window.document.body.innerHTML = renderActivityGroup([convertChatEvent(record)], {
       agentLabel: id => id, getNickClass: () => '', getAgents: () => [], renderMarkdown: text => text,
     })
-    anchor = dom.window.document.querySelector('.pretty-msg-body a')
-    assert.equal(anchor.textContent, 'Lean declaration')
+    anchor = dom.window.document.querySelector('.pretty-msg-body a.ref-chip-doc')
+    assert.equal(anchor.textContent, '📎Lean declaration')
+    assert.equal(anchor.dataset.line, '23')
     assert.equal(anchor.hash, '#L23')
     assert.equal(new URL(anchor.href).pathname, '/api/file')
   } finally { globalThis.window = priorWindow }
@@ -89,7 +90,7 @@ test('Lean citations use the original owner or the shared upload, each at the ci
   await assert.rejects(resolveActivityFileLinks({ ...paste, agent_id: 'fleet:unbound', arg: authored }, handlers.rechat), /cwd unavailable/)
   await writeFile(file, source('-- subsequent version'))
   const readPage = async (url, line = 23) => {
-    url.searchParams.set('render', 'lean')
+    url.searchParams.set('render', 'source')
     url.searchParams.set('line', String(line))
     const res = await fetch(url)
     const doc = new JSDOM(await res.text()).window.document
