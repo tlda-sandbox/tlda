@@ -13,6 +13,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { beginMarkdownFenceDrag, markdownFenceWheelX, scrollMarkdownFenceInFrame, targetInFrame } from '../shared/markdown-fence-wheel.mjs'
 import { ProjectContext } from './PanelContext'
+import { installCoverClickThrough } from './clipCoverClick'
 import { filedSourcePath, htmlSourceClick } from './htmlSourceClick'
 import { TldrawViewport, Vec, stopEventPropagation, useValue } from 'tldraw'
 import type { Editor, TLShape, TLViewportId } from 'tldraw'
@@ -131,9 +132,22 @@ interface CanvasClipPanelProps {
    */
   panInteraction?: boolean
   /**
+<<<<<<< Updated upstream
    * Hand a completed plain click on the pan cover (select tool, no drag, no
    * modifier) to the element under it in the frame beneath, so a link in the
    * content can still be followed while the cover keeps the wheel and drags.
+=======
+   * A completed click on the pan cover reaches the content under it (a link in
+   * the document). Default on; a host whose own click means something else
+   * (a hover preview, where a click pins it) turns it off.
+   */
+  clickThrough?: boolean
+  /**
+   * The wheel anywhere over this panel, its frames included, scrolls this
+   * panel and never the canvas under it, while presses stay with the content
+   * (a click inside a frame reaches it). For a pinned card that is read
+   * rather than panned around.
+>>>>>>> Stashed changes
    */
   clickThrough?: boolean
   /** The canvas's height on screen, when the host sizes the panel itself. */
@@ -203,7 +217,12 @@ export function CanvasClipPanel({
   softAxisLock = false,
   fitBounds = false,
   panInteraction,
+<<<<<<< Updated upstream
   clickThrough = false,
+=======
+  clickThrough = true,
+  wheelScrollsClip = false,
+>>>>>>> Stashed changes
   height,
   wheelToMain = false,
   shapePredicate: hostShapePredicate,
@@ -505,6 +524,7 @@ export function CanvasClipPanel({
   }, [hasCover, mainEditor, markdownShapeId, projectName, interactionMode])
   useEffect(() => {
     const panel = panelRef.current
+<<<<<<< Updated upstream
     if (!hasCover || !clickThrough || !panel) return
     // Observed in capture, before the pan handler takes the press.
     let press: PointerEvent | null = null
@@ -533,6 +553,14 @@ export function CanvasClipPanel({
       document.removeEventListener('pointerdown', down, true)
       panel.removeEventListener('click', click, true)
     }
+=======
+    const cover = panel?.querySelector<HTMLElement>('.clip-panel-wheel-capture')
+    if (!hasCover || !clickThrough || !panel || !cover) return
+    return installCoverClickThrough(panel, cover, {
+      dragDistanceSquared: () => mainEditor.options.dragDistanceSquared,
+      enabled: () => mainEditor.getCurrentToolId() === 'select' && !document.body.classList.contains('tlda-pan-mode'),
+    })
+>>>>>>> Stashed changes
   }, [clickThrough, hasCover, mainEditor])
   const dragFence = useRef<ReturnType<typeof beginMarkdownFenceDrag>>(null)
   const markdownFrame = useCallback(() => {
