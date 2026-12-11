@@ -6,7 +6,7 @@
 // beside the paper so a reader can judge it.
 import { createHash } from 'node:crypto'
 import path from 'node:path'
-import { maskLeanNonCode, maskTexComments, parseSymbolicBlocks, readingsInHeader } from './symbolic-reading.mjs'
+import { maskLeanNonCode, maskTexComments, matchReadingQuotes, parseSymbolicBlocks, readingsInHeader, texReadingScopes } from './symbolic-reading.mjs'
 import { leanBlockProvedBy, leanCheckRecordPath, leanCheckStatus, parseLeanCheckRecord } from './lean-check-record.mjs'
 import { leanDeclarationIndex, leanNotationsUsedBy, leanScopeAt, resolveLeanIdentifier } from './lean-identifiers.mjs'
 
@@ -346,6 +346,27 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
   // header; and the items each structure's field tags name.
   const usesByCompanion = new Map(), itemByDeclaration = new Map(), tagsByStructure = new Map()
   const restatements = []
+  // The print a block's `-- >` quotes were taken from, compared with the TeX
+  // the label prints now (as the classroom's source card compares them,
+  // server/lib/lean-reading.mjs). A Lean check says nothing of this.
+  const scopes = new Map()
+  const printOf = (item, block) => {
+    const read = targets.find(t => t.target === item.target)?.read
+    if (!read || !item.file) return null
+    if (!scopes.has(item.file)) {
+      const content = read(item.file)
+      scopes.set(item.file, typeof content === 'string' ? texReadingScopes(content) : null)
+    }
+    const scope = scopes.get(item.file)
+    const definition = scope?.labels.find(l => l.label === item.label)
+    if (!definition) return null
+    const match = matchReadingQuotes(scope.text, definition.ranges, block.quotes)
+    const status = match.status === 'differs' && !match.quotes.some(q => q.sourceLine) ? 'unplaced' : match.status
+    return { status, reason: match.reason,
+      changes: status === 'matched' || status === 'commentary' ? [] : match.quotes
+        .filter(q => q.placement !== 'exact')
+        .map(q => ({ quote: q.quote, line: q.line, ...(q.paperText !== undefined ? { paperText: q.paperText, sourceLine: q.sourceLine, quoteChanges: q.quoteChanges || [], paperChanges: q.paperChanges || [] } : {}) })) }
+  }
   for (const companion of companions) {
     restatements.push(...restatedPairs(companion.content))
     const blocks = parseSymbolicBlocks(companion.content).flatMap(readingsInHeader)
@@ -381,7 +402,9 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
         const about = said && resolveWritten(said[1])
         if (about) differs[key(about)] = said[2]
       }
+      const print = printOf(item, block)
       const entry = { path: companion.file, startLine: block.startLine, endLine: block.endLine, part: block.part || null,
+        ...(print ? { print } : {}),
         ...(Object.keys(differs).length ? { differs } : {}),
         kind: provedBy ? 'theorem' : main?.kind || 'none', ...(provedBy ? { provedBy: true } : {}), name: main?.name || null, qualified: main?.qualified || null, declarations: inBlock.map(d => d.name), declared: inBlock.map(d => ({ name: d.name, qualified: d.qualified, ...printedAtAbove(lines, d.line) })),
         source: lines.slice(block.startLine - 1, block.endLine).join('\n'),

@@ -145,6 +145,31 @@ function writePaperLeanSections(outDir, primary, sections) {
 const escapeHtml = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 const fileLine = (path, line) => `<span style="color: #6a737d; font-size: 0.85em;">${escapeHtml(path)}:${line}</span>`
 const STATUS = { checked: '✓ checked', partial: '◐ partial', stale: '↻ stale', 'check-failed': '✗ check failed', 'not-checked': '○ not checked' }
+// A block whose `-- >` quotes no longer read as the paper prints them: the
+// pairing is stale, whatever Lean's check says of the Lean.
+const PRINT_STALE = { differs: 'the printed statement changed since this Lean quoted it', unplaced: 'the quoted print is no longer found' }
+const printStale = block => (block?.print && PRINT_STALE[block.print.status]) || null
+const markedHtml = (text, changes = []) => {
+  let out = '', at = 0
+  for (const { start, end } of [...changes].sort((a, b) => a.start - b.start)) {
+    if (start < at) continue
+    out += escapeHtml(text.slice(at, start)) + `<mark style="background: rgba(154,91,0,0.18);">${escapeHtml(text.slice(start, end))}</mark>`
+    at = end
+  }
+  return out + escapeHtml(text.slice(at))
+}
+// What changed: each quote as the Lean has it, against what the paper prints now.
+function printChangesHtml(block, label) {
+  const lines = (block.print?.changes || []).map(change => {
+    const old = `<code>${markedHtml(change.quote, change.quoteChanges)}</code>`
+    const now = change.paperText !== undefined
+      ? `the paper now prints (line ${change.sourceLine}): <code>${markedHtml(change.paperText, change.paperChanges)}</code>`
+      : `not found in what \\label{${escapeHtml(label)}} prints now`
+    return `<div>Lean quoted (${escapeHtml(block.path)}:${change.line}): ${old}<br>${now}</div>`
+  })
+  return lines.length ? [`<div class="lean-print-change" style="font-size: 0.84em; color: #57606a; margin: 2px 0 8px; border-left: 2px solid #9a5b00; padding-left: 8px;">${lines.join('')}</div>`, ''] : []
+}
+
 const PAIRING = { 'kind-mismatch': 'kind mismatch', fields: 'no block of its own: fields only', 'empty-header': 'Lean header with no declaration', none: 'no Lean counterpart' }
 const LEAN_CONVENTION = /not printed|lean convention|lean wiring|not an assumption/i
 const PAPER_TAG = /(?:^|[\s(,;])((?:[A-Za-z0-9_.\-]+\/)?[A-Za-z][A-Za-z0-9]*:[A-Za-z0-9_.\-]*[A-Za-z0-9_])/
@@ -991,6 +1016,9 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
   const head = edges.measured
     ? "Mapping · what the statement cites ⇄ what Lean's statement assumes or concludes"
     : "Mapping · what the statement cites, and its Lean counterparts · Lean's side not measured: no fresh check record of what its statement uses"
+  // Compared with the print as this Lean quoted it, when the paper has changed since.
+  const staleHead = row.lean.blocks.some(block => block.kind === 'theorem' && printStale(block))
+    ? ' · compared with the statement as this Lean quoted it; the paper has changed it since' : ''
   const cells = lines.map(line => {
     const [tone, base] = STORY[line.story]
     const text = line.reason ? `≈ differs, explained: ${line.reason}` : base
@@ -1006,7 +1034,7 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
     return `<tr data-lk="${line.link}"><td>${paper}</td><td class="lean-map-lean">${lean}</td><td class="${tone}">${escapeHtml(text)}</td><td class="lean-accept"></td></tr>`
   })
   const style = `<style>${lines.map(l => `main:has([data-lk="${l.link}"]:hover) [data-lk="${l.link}"]`).join(',\n')} { background: rgba(37,99,235,0.16); border-radius: 3px; }</style>`
-  return { links, html: `<div class="lean-map">${style}<div class="lean-map-head">${escapeHtml(head)}${edges.truncated ? ' · Lean graph truncated' : ''}</div><table>${cells.join('')}</table></div>` }
+  return { links, html: `<div class="lean-map">${style}<div class="lean-map-head">${escapeHtml(head + staleHead)}${edges.truncated ? ' · Lean graph truncated' : ''}</div><table>${cells.join('')}</table></div>` }
 }
 
 function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf = k => k.split('\u0000')[1], rowOf = () => null, chip = null, nextLink = null, defs = null, printedAt = null } = {}) {
@@ -1032,8 +1060,15 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     .flatMap(m => m[1].split(/[\s,]+/).filter(Boolean))
     .map(name => resolveLeanIdentifier(defs.index, name, leanScopeAt(defs.index, block.path, block.declaration?.line || block.startLine)))
     .filter(Boolean)))] : []
+  // A stale pairing never reads as a plain ✓: Lean's result stands, beside
+  // a statement the paper no longer prints.
+  const stale = printStale(theorem)
+  const checkMark = theorem?.check ? STATUS[theorem.check.status] || theorem.check.status : null
   const plainMarks = [
-    theorem?.check ? STATUS[theorem.check.status] || theorem.check.status : null,
+    checkMark && stale
+      ? `<span style="color: #9a5b00;">${checkMark.replace(/^✓ checked$/, '✓ Lean checked').replace(/^◐ partial$/, '◐ Lean partial')} · ⚠ ${stale}</span>`
+      : checkMark,
+    !theorem && pairs.some(printStale) ? `<span style="color: #9a5b00;">⚠ ${printStale(pairs.find(printStale))}</span>` : null,
     theorem?.check?.provedBy ? `proved by ${proofLink(theorem.check.provedBy, 'Open the declaration that proves it, with its proof')}` : null,
     argumentNames.length ? `argument: ${argumentNames.map(q => proofLink(q, 'Open the argument, with its proof')).join(', ')}` : null,
     about.length ? `Lean result about it: ${about.map(b => `${proofLink(b.qualified, 'Open this result, with its proof')}${b.check ? ` (${STATUS[b.check.status] || b.check.status})` : ''}`).join(', ')}` : null,
@@ -1051,6 +1086,11 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     plainMarks.push(`<span style="color: #6a737d;">Lean conventions, not assumptions:</span> ${links}`)
   }
   if (!story) plainMarks.push(...edgeMarks(lean.edges, nameOf))
+  // Quotes of no TeX: nothing compares the pairing with the print.
+  const compared = theorem ? [theorem] : pairs
+  if (compared.length && compared.every(block => block.print?.status === 'commentary')) {
+    plainMarks.push('<span style="color: #6a737d; font-weight: normal;">pairing not compared with the print</span>')
+  }
   const where = row.page ? ` · p. ${row.page}` : ''
   const anchor = row.label ? `<span id="${paperLeanAnchor(row.label)}" data-lean-label="${escapeHtml(row.label)}" data-lean-target="${escapeHtml(row.target)}"></span>` : ''
   // Every item is a block, so a highlight inside it says which item it is
@@ -1058,6 +1098,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
   out.push('<div class="lean-item">', '')
   out.push(`### ${anchor}${itemName(row)}${row.title && row.kind !== 'equation' ? ` · ${row.title}` : ''}${note ? `${where} · ${note}` : ''} <span class="lean-accept"></span>`, '')
   if (plainMarks.length) out.push(plainMarks.join(' · '), '')
+  for (const block of (theorem ? [theorem] : pairs).filter(printStale)) out.push(...printChangesHtml(block, row.label))
   if (uses.length && !story) {
     const chips = uses.map(entry => useChip(row, entry.target, entry)).join('')
     out.push(`<div class="lean-uses">Uses: ${chips}</div>`, '')
