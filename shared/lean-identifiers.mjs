@@ -148,8 +148,11 @@ function notationsAt(index, file, line, imported) {
 }
 const notationsCache = new WeakMap()
 
-// Each notation symbol's pattern, as a token in text: few, and reused by every build.
-const symbolPatterns = new Map()
+// Where a notation symbol is a token: the characters that may not touch it.
+const NAME_START = /^[\p{L}\p{N}_']/u
+const NAME_END = /[\p{L}\p{N}\p{M}_']$/u
+const BEFORE_NAME = /^[\p{L}\p{N}_'.]$/u
+const AFTER_NAME = /^[\p{L}\p{N}\p{M}_'*]$/u
 
 // The quoted token a notation command is known by, without the spacing a
 // keyword carries (`"repeat "` is the token `repeat`).
@@ -162,17 +165,20 @@ const notationSymbol = command => /"([^"]+)"/.exec(command)?.[1]?.trim() || null
  * and line that declare it.
  */
 export function leanNotationsUsedBy(index, file, line, text, { imported = false } = {}) {
+  // A name-like end of the symbol must not run into a neighbouring name; a
+  // bracketed end (a postfix `(X)` written after its argument) may.
   const uses = (symbol, within) => {
-    let pattern = symbolPatterns.get(symbol)
-    if (!pattern) {
-      const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      // A name-like end of the symbol must not run into a neighbouring name; a
-      // bracketed end (a postfix `(X)` written after its argument) may.
-      const before = /^[\p{L}\p{N}_']/u.test(symbol) ? `(?<![\\p{L}\\p{N}_'.])` : ''
-      const after = /[\p{L}\p{N}\p{M}_']$/u.test(symbol) ? `(?![\\p{L}\\p{N}\\p{M}_'*])` : ''
-      symbolPatterns.set(symbol, pattern = new RegExp(`${before}${escaped}${after}`, 'u'))
+    const guardBefore = NAME_START.test(symbol), guardAfter = NAME_END.test(symbol)
+    for (let at = within.indexOf(symbol); at >= 0; at = within.indexOf(symbol, at + 1)) {
+      // The character before, whole when it is astral (`𝓝`).
+      const low = at > 0 ? within.charCodeAt(at - 1) : 0
+      const before = at > 1 && low >= 0xdc00 && low <= 0xdfff ? within.slice(at - 2, at) : within[at - 1]
+      if (guardBefore && at > 0 && BEFORE_NAME.test(before)) continue
+      const next = within.codePointAt(at + symbol.length)
+      if (guardAfter && next !== undefined && AFTER_NAME.test(String.fromCodePoint(next))) continue
+      return true
     }
-    return within.includes(symbol) && pattern.test(within)
+    return false
   }
   const commands = notationsAt(index, file, line, imported).flatMap(({ text: command, path, from }) => {
     const symbol = notationSymbol(command)
@@ -195,8 +201,17 @@ export function leanNotationsUsedBy(index, file, line, text, { imported = false 
 }
 
 // Whether a file may declare notation for another file (a `local` one is
-// its own): a cheap test before reading its scopes.
-const DECLARES_NOTATION = /(?:^|\n)[ \t]*(?:scoped[ \t]+)?(?:notation3?|infixl?|infixr|prefix|postfix)\b/u
+// its own): a cheap test before reading its scopes. A command word found,
+// with nothing but `scoped` before it on its line.
+const NOTATION_WORD = /notation|infix|prefix|postfix/g
+function declaresNotation(content) {
+  const text = String(content)
+  for (const m of text.matchAll(NOTATION_WORD)) {
+    const lead = text.slice(text.lastIndexOf('\n', m.index) + 1, m.index)
+    if (/^[ \t]*(?:scoped[ \t]+)?$/.test(lead)) return true
+  }
+  return false
+}
 
 const prefixes = namespace => {
   const parts = namespace ? namespace.split('.') : []
@@ -264,8 +279,19 @@ export function leanDeclarationIndex(files) {
   const imports = new Map()
   const importsOf = path => {
     if (!imports.has(path)) {
-      imports.set(path, [...String(contents.get(path) || '').matchAll(/^(?:public\s+)?(?:meta\s+)?import\s+(.+)$/gmu)]
-        .flatMap(m => m[1].replace(/--.*$/, '').trim().split(/\s+/)).map(moduleFile).filter(Boolean))
+      // The header: imports, then the first command ends it.
+      const names = []
+      let comment = false
+      for (const raw of String(contents.get(path) || '').split('\n', 400)) {
+        const line = raw.trim()
+        if (comment) { comment = !line.includes('-/'); continue }
+        if (!line || line.startsWith('--')) continue
+        if (line.startsWith('/-')) { comment = !line.slice(2).includes('-/'); continue }
+        const m = /^(?:public\s+)?(?:meta\s+)?import\s+(.+)$/u.exec(line)
+        if (!m) { if (line !== 'module' && line !== 'prelude') break; continue }
+        names.push(...m[1].replace(/--.*$/, '').trim().split(/\s+/))
+      }
+      imports.set(path, names.map(moduleFile).filter(Boolean))
     }
     return imports.get(path)
   }
@@ -273,7 +299,7 @@ export function leanDeclarationIndex(files) {
   // notation need not be read for its scopes.
   const exported = new Map()
   const exportedOf = path => {
-    if (!exported.has(path)) exported.set(path, DECLARES_NOTATION.test(contents.get(path))
+    if (!exported.has(path)) exported.set(path, declaresNotation(contents.get(path))
       ? (scopeEventsOf(path).notations || []).filter(n => n.kind !== 'local').map(n => ({ ...n, path })) : [])
     return exported.get(path)
   }

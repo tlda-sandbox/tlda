@@ -514,8 +514,11 @@ test("with Lean's references, a field reached through a dot links to the declara
   assert.ok(all.includes('data-lean-label="lean:P.ControlMean"'))
   assert.ok(!all.includes('data-lean-label="lean:P.ControlMean.ε"'))
   assert.ok(!all.includes('data-lean-label="lean:P.Row.μ"'))
-  // Reading the text alone, the same line links nothing: the counterfactual.
-  assert.doesNotMatch(line(paperLeanSections(record, { leanIndex })), /data-lean-def="P\.ControlMean\.ε"/)
+  // Reading the text alone, the path is read through the binder's type to
+  // its last field, and no component is Lean's: the counterfactual.
+  const textual = line(paperLeanSections(record, { leanIndex }))
+  assert.doesNotMatch(textual, /data-lean-def="P\.Row\.μ"/)
+  assert.match(textual, /data-lean-def="P\.ControlMean\.ε"[^>]*>row\.μ\.ε</)
 })
 
 test('"proved by" and "argument" open their declarations, each drawn with its proof folded', async () => {
@@ -775,4 +778,71 @@ test('a postfix notation written in another notation goes where that one goes, t
   // The alias's own entry links the alias it is written in.
   const entry = itemOf(md, 'lean:Proj.Reader.historyValues')
   assert.match(entry, /data-lean-def="Proj\.Reader\.common"[^>]*>common</)
+})
+
+test("a field path through a declaration's own binder links by the binder's type", async () => {
+  const content = [
+    'namespace P',
+    'structure Units where',
+    '  law : ℕ → ℝ',
+    'structure Fits where',
+    '  μtilde : ℕ → ℝ',
+    '  F : Type',
+    'section Assignment',
+    'set_option hygiene false',
+    'local notation "P" => u.law',
+    'set_option hygiene true',
+    '-- ---- \\ref{as:dgp} ----',
+    'structure DGP (u : Units) where',
+    '  π : ℕ → ℝ',
+    '  bounded : ∀ i, P i ≤ π i',
+    'end Assignment',
+    '-- ---- \\ref{eq:fit} ----',
+    'def residual (t : Fits) (f : t.F) (k : ℕ) : ℝ := t.μtilde k',
+    '-- ---- \\ref{eq:two} ----',
+    'def clash (k : ℕ) : ℝ := (fun (t : Fits) => t.μtilde k) ⟨id, ℕ⟩ + (fun (t : Units) => t.law k) ⟨id⟩',
+    'end P',
+    '',
+  ].join('\n')
+  const file = 'checks/Main.lean'
+  const lines = content.split('\n')
+  const block = (name, header, last) => ({ kind: name === 'DGP' ? 'structure' : 'def', name, qualified: `P.${name}`, path: file, startLine: header, endLine: last, part: null,
+    source: lines.slice(header - 1, last).join('\n'), declaration: { line: header + 1, text: lines.slice(header, last).join('\n') }, check: null, fields: [] })
+  const md = await columnOf([{ file, content }], [['as:dgp', block('DGP', 11, 14)], ['eq:fit', block('residual', 16, 17)], ['eq:two', block('clash', 18, 19)]])
+  const dgp = itemOf(md, 'as:dgp'), fit = itemOf(md, 'eq:fit'), two = itemOf(md, 'eq:two')
+  // The notation's `u` is the structure's own parameter.
+  assert.match(dgp, /data-lean-def="P\.Units\.law"[^>]*>u\.law</)
+  // A binder of the declaration, in its body and in another binder's type.
+  assert.match(fit, /data-lean-def="P\.Fits\.μtilde"[^>]*>t\.μtilde</)
+  assert.match(fit, /data-lean-def="P\.Fits\.F"[^>]*>t\.F</)
+  // One name bound at two types is neither.
+  assert.doesNotMatch(two, /data-lean-def="[^"]*"[^>]*>t\.(μtilde|law)</)
+})
+
+test('a field path after an application links by the function\'s result type', async () => {
+  const content = [
+    'namespace P',
+    'structure Units where',
+    '  law : ℕ → ℝ',
+    'structure Row (n : ℕ) where',
+    '  u : Units',
+    'variable (row : ∀ n, Row n)',
+    'local notation "P" => (row n).u.law',
+    '-- ---- \\ref{eq:p} ----',
+    'def total (n : ℕ) : ℝ := P 0 + (row (n + 1)).u.law 1',
+    '-- ---- \\ref{eq:q} ----',
+    'def mixed (n : ℕ) (other : ℕ → Row n) : ℝ := (row n).u.law 0 + (other n).u.law 0',
+    'end P',
+    '',
+  ].join('\n')
+  const file = 'checks/Main.lean'
+  const lines = content.split('\n')
+  const block = (name, header) => ({ kind: 'def', name, qualified: `P.${name}`, path: file, startLine: header, endLine: header + 1, part: null,
+    source: lines.slice(header - 1, header + 1).join('\n'), declaration: { line: header + 1, text: lines[header] }, check: null, fields: [] })
+  const md = await columnOf([{ file, content }], [['eq:p', block('total', 8)], ['eq:q', block('mixed', 10)]])
+  const p = itemOf(md, 'eq:p'), q = itemOf(md, 'eq:q')
+  // In the notation box: `(row n).u.law`, read through `row : ∀ n, Row n`.
+  assert.match(p, /data-lean-def="P\.Units\.law"[^>]*>u\.law</)
+  // Two different functions applied before the same path: neither is guessed.
+  assert.doesNotMatch(q, /data-lean-def="[^"]*"[^>]*>u\.law</)
 })

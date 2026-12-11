@@ -486,22 +486,24 @@ function excerptIdentifiers(defs, block, from) {
   const scope = leanScopeAt(defs.index, block.path, declarationLine)
   const own = (decl) => decl && decl.path === block.path && decl.line >= block.startLine && decl.line <= (block.endLine || block.startLine)
   const refs = defs.canvas.references(block.path)
-  // A field access through a `variable` (`model.fit.Δ`), as Lean reads it:
-  // the variable's structure, then each field's own structure, to the last
-  // name it reaches. Lean's recorded references do not cover notation lines.
+  // A field access through a `variable` or a binder (`model.fit.Δ`, `t.μtilde`
+  // for `(t : Fits)`), as Lean reads it: the variable's structure, then each
+  // field's own structure, to the last name it reaches. Lean's recorded
+  // references do not cover notation lines.
   let variableTypes = null
-  const projection = full => {
+  let headerTypes = null
+  const projection = (full, local = null) => {
     const parts = full.split('.')
     if (parts.length < 2) return null
     if (!variableTypes) {
-      variableTypes = new Map()
-      for (const line of leanVariablesAt(defs.index, block.path, declarationLine)) {
-        for (const m of line.matchAll(/[({]\s*([^:(){}\[\]]+?)\s*:\s*(?:∀[^,]*,\s*)?([^\s(){}\[\],]+)/gu)) {
-          for (const name of m[1].trim().split(/\s+/)) variableTypes.set(name, m[2])
-        }
-      }
+      variableTypes = binderTypes(leanVariablesAt(defs.index, block.path, declarationLine).join('\n'), { latest: true })
+      // The block's own binders: a notation written for it with hygiene
+      // off (`P => u.law` above `structure PerUnitDGP (u : Units n Ω)`).
+      headerTypes = binderTypes(block.source || block.declaration?.text || '')
     }
-    const type = variableTypes.get(parts[0])
+    // A name the excerpt binds is read by its own binder, else by none;
+    // a free one is a variable, else the block's own binder.
+    const type = local ? local.get(parts[0]) : variableTypes.get(parts[0]) ?? headerTypes.get(parts[0])
     let structure = type ? resolveLeanIdentifier(defs.index, type, scope) : null
     let found = null
     for (const name of parts.slice(1)) {
@@ -548,9 +550,41 @@ function excerptIdentifiers(defs, block, from) {
   }
   return (text, edits) => {
     const bound = leanBoundNames(text)
+    // A field path after an application (`(row n).u.law`) is read from the
+    // function's result type: `row : ∀ n, Row n …` gives `Row.u.law`. Each
+    // place the excerpt writes the path must apply the same name.
+    let typed = null
+    let applied = null
+    const appliedPath = full => {
+      if (!applied) {
+        // Each name written after `(f …).`, with the functions applied there.
+        applied = new Map()
+        const source = String(text)
+        for (let at = source.indexOf(').'); at >= 0; at = source.indexOf(').', at + 2)) {
+          NAME_AT.lastIndex = at + 2
+          const name = NAME_AT.exec(source)?.[0]
+          const open = source.lastIndexOf('(', at)
+          if (!name || open < 0 || source.lastIndexOf(')', at - 1) > open) continue
+          IDENT_AT.lastIndex = open + 1
+          const head = IDENT_AT.exec(source)?.[0]
+          if (!applied.has(name)) applied.set(name, new Set())
+          applied.get(name).add(head && /\s/.test(source[open + 1 + head.length]) ? head : null)
+        }
+      }
+      const heads = applied.get(full)
+      if (!heads || heads.size !== 1) return null
+      const head = [...heads][0]
+      return !head ? null : bound.has(head) ? projection(`${head}.${full}`, typed ||= binderTypes(text)) : projection(`${head}.${full}`)
+    }
+    // A field path through a name the excerpt binds, by the type it binds it at.
+    const boundPath = full => {
+      if (!full.includes('.')) return null
+      typed ||= binderTypes(text)
+      return mark(projection(full, typed))
+    }
     const textual = (_shown, full) => {
-      if (bound.has(full.split('.')[0])) return null
-      return mark(resolveLeanIdentifier(defs.index, full, scope) || projection(full) || symbol(full))
+      if (bound.has(full.split('.')[0])) return boundPath(full)
+      return mark(resolveLeanIdentifier(defs.index, full, scope) || projection(full) || symbol(full) || appliedPath(full))
     }
     textual.symbols = unnamed()
     if (!refs) return textual
@@ -563,7 +597,13 @@ function excerptIdentifiers(defs, block, from) {
       const source = line === undefined ? null : at[line]
       if (!source) return textual(shown, full)
       const here = (refs.byLine.get(source) || []).filter(ref => ref.text === full || ref.text === shown)
-      if (!here.length) return bound.has(full.split('.')[0]) ? null : mark(projection(full) || symbol(full))
+      if (!here.length) {
+        // Lean's reading of the path's components, where it recorded them,
+        // is read one component at a time.
+        const parts = full.split('.')
+        if (parts.length > 1 && (refs.byLine.get(source) || []).some(ref => parts.includes(ref.text))) return null
+        return bound.has(parts[0]) ? boundPath(full) : mark(projection(full) || symbol(full) || appliedPath(full))
+      }
       const key = `${line}\u0000${here[0].text}`
       const nth = seen.get(key) || 0
       seen.set(key, nth + 1)
@@ -599,6 +639,33 @@ function excerptIdentifiers(defs, block, from) {
       : defs.canvas.jump(target, from)
     return ` data-lean-def="${escapeHtml(primary)}"${go}`
   }
+}
+
+const NAME_AT = new RegExp(LEAN_NAME, 'uy')
+const IDENT_AT = new RegExp(LEAN_IDENT, 'uy')
+const FIELD_LINE = new RegExp(`^[ \\t]+(${LEAN_IDENT})[ \\t]*:(?!=)[ \\t]*(?:∀[^,\\n]*,[ \\t]*)?([^\\s(){}\\[\\],]+)`, 'gmu')
+const binderTypesOf = new Map()
+
+// The type each name in Lean text is bound at, by its head (`Units` for
+// `(u : Units n Ω)`, `Row` for `(row : ∀ n, Row n …)`, a structure field's
+// type in a `where` block). A name bound at two different types is null, or,
+// with `latest` (`variable` commands, each shadowing the last), the last.
+function binderTypes(text, { latest = false } = {}) {
+  text = String(text)
+  // The same block's text is read by each of its excerpts: once per build.
+  const key = `${latest ? 1 : 0}${text}`
+  const known = binderTypesOf.get(key)
+  if (known) return known
+  if (binderTypesOf.size > 2000) binderTypesOf.clear()
+  const types = new Map()
+  binderTypesOf.set(key, types)
+  const bind = (name, type) => types.set(name, latest || !types.has(name) || types.get(name) === type ? type : null)
+  const code = maskLeanNonCode(text)
+  for (const m of code.matchAll(/[({⦃]\s*([^:(){}\[\]⦃⦄]+?)\s*:(?!=)\s*(?:∀[^,]*,\s*)?([^\s(){}\[\],⦃⦄]+)/gu)) {
+    for (const name of m[1].trim().split(/\s+/)) bind(name, m[2])
+  }
+  for (const m of code.matchAll(FIELD_LINE)) bind(m[1], m[2])
+  return types
 }
 
 // The structure a field's type names, or null: what a field access through
