@@ -435,7 +435,9 @@ function variablesHtml(defs, block, rootNamespace, from) {
   if (!defs || !block?.path) return []
   const line = block.declaration?.line || block.startLine
   const variables = leanVariablesAt(defs.index, block.path, line)
-  const shown = block.declaration?.text || block.source || ''
+  // A block of several declarations is shown whole, so its notation is
+  // what any of them uses.
+  const shown = (block.declarations?.length > 1 ? block.source : block.declaration?.text || block.source) || ''
   const notations = leanNotationsUsedBy(defs.index, block.path, line, shown).map(n => n.text)
   if (!variables.length && !notations.length) return []
   const identify = excerptIdentifiers(defs, block, from)

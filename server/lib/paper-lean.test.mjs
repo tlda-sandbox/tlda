@@ -580,3 +580,31 @@ test('a definition opened from the column shows its notation, each meaning linke
   assert.match(box, /data-lean-def="P\.Fits\.Δ"[^>]*>model\.fit\.Δ</, 'a declaration in the field\'s structure namespace')
   assert.match(box, /data-lean-def="P\.Fits\.μtilde"[^>]*>model\.fit\.μtilde</, 'a field of a field')
 })
+
+test("a block of several declarations shows the notation any of them uses", async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const body = [
+    'namespace P',
+    'def historyValues (k : ℕ) : ℝ := k',
+    'local notation "π" => (1 : ℝ)',
+    'local postfix:max "(X)" => historyValues',
+    '-- ---- \\ref{eq:two} ----',
+    'def first : ℝ := π',
+    'def second : ℝ := π(X)',
+    'end P',
+    '',
+  ].join('\n')
+  const leanIndex = leanDeclarationIndex([{ file: 'checks/Main.lean', content: body }])
+  const lines = body.split('\n')
+  const block = { kind: 'def', name: 'first', qualified: 'P.first', declarations: ['first', 'second'], path: 'checks/Main.lean', startLine: 5, endLine: 7, part: null,
+    source: lines.slice(4, 7).join('\n'), declaration: { line: 6, text: lines[5] }, check: null, fields: [] }
+  const record = { revision: 'b'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 1,
+    rows: [row('eq:two', { via: 'body', depth: 0, parent: null, line: 1, kind: 'equation', envName: null, number: '1',
+      lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [block] } })] }
+  const md = paperLeanSections(record, { leanIndex }).map(s => s.markdown).join('\n')
+  const notation = md.slice(md.indexOf('notation in force'))
+  const box = notation.slice(0, notation.indexOf('</div>'))
+  assert.match(box, /postfix/, 'the second declaration\'s notation is shown')
+  assert.match(box, /data-lean-def="P\.historyValues"/)
+})

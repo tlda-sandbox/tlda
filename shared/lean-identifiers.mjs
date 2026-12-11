@@ -126,7 +126,11 @@ export function leanNotationsUsedBy(index, file, line, text) {
     const symbol = /"([^"]+)"/.exec(command)?.[1]
     if (!symbol) return []
     const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    if (!new RegExp(`(?<![\\p{L}\\p{N}_'.])${escaped}(?![\\p{L}\\p{N}\\p{M}_'*])`, 'u').test(text)) return []
+    // A name-like end of the symbol must not run into a neighbouring name; a
+    // bracketed end (a postfix `(X)` written after its argument) may.
+    const before = /^[\p{L}\p{N}_']/u.test(symbol) ? `(?<![\\p{L}\\p{N}_'.])` : ''
+    const after = /[\p{L}\p{N}\p{M}_']$/u.test(symbol) ? `(?![\\p{L}\\p{N}\\p{M}_'*])` : ''
+    if (!new RegExp(`${before}${escaped}${after}`, 'u').test(text)) return []
     const arrow = command.indexOf('=>')
     return [{ text: command, symbol, rhs: arrow < 0 ? '' : command.slice(arrow + 2) }]
   })
