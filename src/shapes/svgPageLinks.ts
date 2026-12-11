@@ -20,6 +20,7 @@ export function classifySvgLinkHref(rawHref: string): { anchor: string | null; e
  */
 export function rewriteSvgPageLinks(container: ParentNode, doc: Document = document) {
   const links = container.querySelectorAll('a')
+  const needHitRect: Element[] = []
   for (const link of links) {
     const href = link.getAttribute('xlink:href') || link.getAttribute('href') || ''
     const title = link.getAttribute('xlink:title') || ''
@@ -36,26 +37,30 @@ export function rewriteSvgPageLinks(container: ParentNode, doc: Document = docum
     link.removeAttribute('href')
     if (!classified.anchor && !classified.externalHref) continue
     link.style.cursor = 'pointer'
-
-    const svgElForLink = link.closest('svg')
-    if (svgElForLink && link.childElementCount > 0) {
-      try {
-        const svgGraphics = link as unknown as { getBBox?: () => { x: number; y: number; width: number; height: number } }
-        const bbox = svgGraphics.getBBox?.()
-        if (bbox && bbox.width > 0 && bbox.height > 0) {
-          const pad = 4
-          const rect = doc.createElementNS('http://www.w3.org/2000/svg', 'rect')
-          rect.setAttribute('x', String(bbox.x - pad))
-          rect.setAttribute('y', String(bbox.y - pad))
-          rect.setAttribute('width', String(bbox.width + pad * 2))
-          rect.setAttribute('height', String(bbox.height + pad * 2))
-          rect.setAttribute('fill', 'transparent')
-          rect.setAttribute('pointer-events', 'all')
-          link.insertBefore(rect, link.firstChild)
-        }
-      } catch { /* getBBox may fail for off-screen elements */ }
-    }
+    if (link.childElementCount > 0 && link.closest('svg')) needHitRect.push(link)
   }
+  // Read every box before writing any rect. Interleaving getBBox with the
+  // insertBefore below forces a fresh layout of the page for every link, and
+  // laying out a page of math costs a few hundred milliseconds: a paper page
+  // with a dozen links froze the tab for one to three seconds on injection.
+  const boxes = needHitRect.map(link => {
+    try {
+      return (link as unknown as { getBBox?: () => { x: number; y: number; width: number; height: number } }).getBBox?.() ?? null
+    } catch { return null /* getBBox may fail for off-screen elements */ }
+  })
+  const pad = 4
+  needHitRect.forEach((link, i) => {
+    const bbox = boxes[i]
+    if (!bbox || !(bbox.width > 0) || !(bbox.height > 0)) return
+    const rect = doc.createElementNS('http://www.w3.org/2000/svg', 'rect')
+    rect.setAttribute('x', String(bbox.x - pad))
+    rect.setAttribute('y', String(bbox.y - pad))
+    rect.setAttribute('width', String(bbox.width + pad * 2))
+    rect.setAttribute('height', String(bbox.height + pad * 2))
+    rect.setAttribute('fill', 'transparent')
+    rect.setAttribute('pointer-events', 'all')
+    link.insertBefore(rect, link.firstChild)
+  })
 }
 
 export function handleSvgPageLinkClick(
