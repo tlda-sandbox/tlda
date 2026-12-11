@@ -583,7 +583,7 @@ function excerptIdentifiers(defs, block, from) {
       return mark(projection(full, typed))
     }
     const textual = (_shown, full) => {
-      if (bound.has(full.split('.')[0])) return boundPath(full)
+      if (bound.has(full.split('.')[0])) return boundPath(full) || mark(appliedPath(full))
       return mark(resolveLeanIdentifier(defs.index, full, scope) || projection(full) || symbol(full) || appliedPath(full))
     }
     textual.symbols = unnamed()
@@ -602,7 +602,7 @@ function excerptIdentifiers(defs, block, from) {
         // is read one component at a time.
         const parts = full.split('.')
         if (parts.length > 1 && (refs.byLine.get(source) || []).some(ref => parts.includes(ref.text))) return null
-        return bound.has(parts[0]) ? boundPath(full) : mark(projection(full) || symbol(full) || appliedPath(full))
+        return bound.has(parts[0]) ? boundPath(full) || mark(appliedPath(full)) : mark(projection(full) || symbol(full) || appliedPath(full))
       }
       const key = `${line}\u0000${here[0].text}`
       const nth = seen.get(key) || 0

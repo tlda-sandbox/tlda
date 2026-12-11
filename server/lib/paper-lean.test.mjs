@@ -832,6 +832,8 @@ test('a field path after an application links by the function\'s result type', a
     'def total (n : ℕ) : ℝ := P 0 + (row (n + 1)).u.law 1',
     '-- ---- \\ref{eq:q} ----',
     'def mixed (n : ℕ) (other : ℕ → Row n) : ℝ := (row n).u.law 0 + (other n).u.law 0',
+    '-- ---- \\ref{eq:r} ----',
+    'def shadow (u : ℕ) : ℝ := (row u).u.law 0',
     'end P',
     '',
   ].join('\n')
@@ -839,8 +841,10 @@ test('a field path after an application links by the function\'s result type', a
   const lines = content.split('\n')
   const block = (name, header) => ({ kind: 'def', name, qualified: `P.${name}`, path: file, startLine: header, endLine: header + 1, part: null,
     source: lines.slice(header - 1, header + 1).join('\n'), declaration: { line: header + 1, text: lines[header] }, check: null, fields: [] })
-  const md = await columnOf([{ file, content }], [['eq:p', block('total', 8)], ['eq:q', block('mixed', 10)]])
+  const md = await columnOf([{ file, content }], [['eq:p', block('total', 8)], ['eq:q', block('mixed', 10)], ['eq:r', block('shadow', 12)]])
   const p = itemOf(md, 'eq:p'), q = itemOf(md, 'eq:q')
+  // `u` is bound here as a number; after `(row u).` the path is still Row's.
+  assert.match(itemOf(md, 'eq:r'), /data-lean-def="P\.Units\.law"[^>]*>u\.law</)
   // In the notation box: `(row n).u.law`, read through `row : ∀ n, Row n`.
   assert.match(p, /data-lean-def="P\.Units\.law"[^>]*>u\.law</)
   // Two different functions applied before the same path: neither is guessed.
