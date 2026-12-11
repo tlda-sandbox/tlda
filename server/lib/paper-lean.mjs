@@ -462,11 +462,42 @@ function excerptIdentifiers(defs, block, from) {
   const scope = leanScopeAt(defs.index, block.path, declarationLine)
   const own = (decl) => decl && decl.path === block.path && decl.line >= block.startLine && decl.line <= (block.endLine || block.startLine)
   const refs = defs.canvas.references(block.path)
+  // A field access through a `variable` (`model.fit.Δ`), as Lean reads it:
+  // the variable's structure, then each field's own structure, to the last
+  // name it reaches. Lean's recorded references do not cover notation lines.
+  let variableTypes = null
+  const projection = full => {
+    const parts = full.split('.')
+    if (parts.length < 2) return null
+    if (!variableTypes) {
+      variableTypes = new Map()
+      for (const line of leanVariablesAt(defs.index, block.path, declarationLine)) {
+        for (const m of line.matchAll(/[({]\s*([^:(){}\[\]]+?)\s*:\s*(?:∀[^,]*,\s*)?([^\s(){}\[\],]+)/gu)) {
+          for (const name of m[1].trim().split(/\s+/)) variableTypes.set(name, m[2])
+        }
+      }
+    }
+    const type = variableTypes.get(parts[0])
+    let structure = type ? resolveLeanIdentifier(defs.index, type, scope) : null
+    let found = null
+    for (const name of parts.slice(1)) {
+      // A field, or a declaration in the structure's namespace (`t.Δ` is
+      // `Fits.Δ t`), which ends the walk.
+      const field = structure && defs.index.declarations.get(`${structure}.${name}`)
+      if (!field) break
+      found = field.qualified
+      if (field.kind !== 'field') break
+      const head = /:\s*(?:∀[^,]*,\s*)?([^\s(){}\[\],:]+)/u.exec((defs.index.contents.get(field.path) || '').split('\n')[field.line - 1] || '')?.[1]
+      structure = head ? resolveLeanIdentifier(defs.index, head, leanScopeAt(defs.index, field.path, field.line)) : null
+      if (structure && defs.index.declarations.get(structure)?.kind !== 'structure') structure = null
+    }
+    return found
+  }
   return text => {
     const bound = leanBoundNames(text)
     const textual = (_shown, full) => {
       if (bound.has(full.split('.')[0])) return null
-      return mark(resolveLeanIdentifier(defs.index, full, scope))
+      return mark(resolveLeanIdentifier(defs.index, full, scope) || projection(full))
     }
     if (!refs) return textual
     // Lean's own reading of the companion: each excerpt line found in the
@@ -478,7 +509,7 @@ function excerptIdentifiers(defs, block, from) {
       const source = line === undefined ? null : at[line]
       if (!source) return textual(shown, full)
       const here = (refs.byLine.get(source) || []).filter(ref => ref.text === full || ref.text === shown)
-      if (!here.length) return null
+      if (!here.length) return bound.has(full.split('.')[0]) ? null : mark(projection(full))
       const key = `${line}\u0000${here[0].text}`
       const nth = seen.get(key) || 0
       seen.set(key, nth + 1)
@@ -1100,7 +1131,8 @@ function definitionEntry(defs, qualified) {
   const anchor = `<span id="${paperLeanAnchor(label)}" data-lean-label="${escapeHtml(label)}" data-lean-target="${escapeHtml(defs.canvas.target)}"></span>`
   const ns = qualified.includes('.') ? qualified.split('.')[0] : defs.rootNamespace
   const shown = card.kind === 'field' ? `${shortenLeanNamespaces(card.structure, ns)}.${card.name}` : shortenLeanNamespaces(qualified, ns)
-  const block = { path: card.path, startLine: card.line, endLine: card.endLine, declaration: { line: card.line } }
+  // Its text, so the notation its definition uses is shown above it, linked.
+  const block = { path: card.path, startLine: card.line, endLine: card.endLine, declaration: { line: card.line, text: card.signature } }
   const out = ['<div class="lean-decl">', '',
     `### ${anchor}<span style="color: #c0607a;">${KEYWORD[card.keyword] || escapeHtml(card.keyword)}</span> <span title="${escapeHtml(qualified)}">${escapeHtml(shown)}</span>`, '',
     `${fileLine(card.path, card.line)}${original && defs.index.declarations.has(original) ? ` · <span style="color: #6a737d; font-size: 0.85em;">the reader's restatement of ${escapeHtml(original.split('.').slice(-2).join('.'))} · ${escapeHtml(defs.index.declarations.get(original).path)}:${defs.index.declarations.get(original).line}</span>` : ''}`, '']

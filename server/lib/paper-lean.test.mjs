@@ -547,3 +547,36 @@ test('"proved by" and "argument" open their declarations, each drawn with its pr
   assert.match(md, /data-lean-label="lean:P\.mainHolds"[^]*?<details class="lean-proof"><summary>Proof · 2 lines · checks\/Main\.lean:8<\/summary>[^]*?exact deepArgument/)
   assert.match(md, /data-lean-label="lean:P\.deepArgument"[^]*?<details class="lean-proof"><summary>Proof · 2 lines/)
 })
+
+test('a definition opened from the column shows its notation, each meaning linked through field access', async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const body = [
+    'namespace P',
+    'structure Fits where',
+    '  μtilde : ℕ → ℝ',
+    'def Fits.Δ (t : Fits) (k : ℕ) : ℝ := t.μtilde k',
+    'structure Row where',
+    '  fit : Fits',
+    'variable (model : Row)',
+    'local notation "Δ" => model.fit.Δ',
+    'local notation "μ̃" => model.fit.μtilde',
+    'def residualSum : ℝ := Δ 0 + μ̃ 1',
+    '-- ---- \\ref{thm:main} ----',
+    'theorem mainClaim : residualSum model = residualSum model := rfl',
+    'end P',
+    '',
+  ].join('\n')
+  const leanIndex = leanDeclarationIndex([{ file: 'checks/Main.lean', content: body }])
+  const lines = body.split('\n')
+  const claim = { kind: 'theorem', name: 'mainClaim', qualified: 'P.mainClaim', path: 'checks/Main.lean', startLine: 11, endLine: 12, part: null,
+    source: lines.slice(10, 12).join('\n'), declaration: { line: 12, text: lines[11] }, check: null, fields: [] }
+  const record = { revision: 'b'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 1,
+    rows: [row('thm:main', { via: 'body', depth: 0, parent: null, line: 1, lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [claim] } })] }
+  const md = paperLeanSections(record, { leanIndex }).map(s => s.markdown).join('\n')
+  const entry = md.slice(md.indexOf('data-lean-label="lean:P.residualSum"'))
+  const notation = entry.slice(entry.indexOf('notation in force'))
+  const box = notation.slice(0, notation.indexOf('</div>'))
+  assert.match(box, /data-lean-def="P\.Fits\.Δ"[^>]*>model\.fit\.Δ</, 'a declaration in the field\'s structure namespace')
+  assert.match(box, /data-lean-def="P\.Fits\.μtilde"[^>]*>model\.fit\.μtilde</, 'a field of a field')
+})
