@@ -192,7 +192,7 @@ import { clientPointToPage } from '../wm/viewport-coordinates'
 import { fleetInteractionFrame, fleetPointerEventPagePoint, type FleetInteractionFrame } from '../wm/fleet-interaction-frame'
 import { useFleetInteractionFrame } from '../wm/useFleetInteractionFrame'
 import { cancelWMDrop, finishWMDrop, registerWMDropTarget, updateWMDrop, type WMDropPayload } from '../wm/drop-targets'
-import { CHAT_DOC_LINK_SELECTOR, chatPlaceLink, chatRecordReference, openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchChatDocument, forgetPrefetchedChatDocument, noteSharedChatMessages, preopenSharedChatDocuments, openChatMarkdownColumn, openMarkdownChipFromTarget as openMarkdownChipFromTargetElement, openSourceLineChip, openSourcePlaceChip } from './fleet-chat-markdown-open'
+import { CHAT_DOC_LINK_SELECTOR, chatPlaceLink, chatRecordReference, openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchChatDocument, forgetPrefetchedChatDocument, noteSharedChatMessages, preopenSharedChatDocuments, openChatMarkdownColumn, openMarkdownChipFromTarget as openMarkdownChipFromTargetElement, openProjectPageLink, openSourceLineChip, openSourcePlaceChip } from './fleet-chat-markdown-open'
 import { MINI_CHAT_TYPE, miniChatClassName } from './miniChatType'
 import { consumeBulletContexts, subscribeBulletContext, getBulletContexts } from '../stores/bulletContextStore'
 import { clearComposerDraft, peekClearedComposerDraft, stashClearedComposerDraft, takeClearedComposerDraft, dropClearedComposerDraft } from '../stores/composerDraftStore'
@@ -6374,6 +6374,12 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       e.stopPropagation()
       return
     }
+    // A link to a page of the project being read moves this reader there.
+    if (openProjectPageLink(editor, e.target as HTMLElement, doc, message => addToast({ title: message, severity: 'error' }))) {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
     // Plain URL links — open in new tab (TLDraw intercepts native <a> navigation)
     const chatLink = (e.target as HTMLElement).closest('.chat-link') as HTMLAnchorElement | null
     // An outline link opens its outline here, over the chat it was sent in.
@@ -9660,6 +9666,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
         // browser still emits one.
         if (downTargetEl) {
           if (!openChatPlaceLink(editor, downTargetEl, shapeContainerRef.current, message => addToast({ title: message, severity: 'error' }))
+            && !openProjectPageLink(editor, downTargetEl, docRef.current, message => addToast({ title: message, severity: 'error' }))
             && !openRecordFromTarget(downTargetEl)
             && !openAgentChatFromTarget(downTargetEl)
             && !openSourceLineChip(downTargetEl)

@@ -210,3 +210,47 @@ test('a link to another page of this build never opens a tab, and resolves once 
     dom.window.close()
   }
 })
+
+// Skip clicked G's `[Open p. 21](/?project=idiosyncratic-randomization&page=21)`
+// in chat and got a new browser tab. A link to a page of the project being
+// read moves this reader there and records the place it left; a link to
+// another project is not claimed. Runs in the window the test above installed.
+test('a chat link to a page of the open project moves this reader there and opens no tab', async () => {
+  const { openProjectPageLink } = await import('../src/shapes/fleet-chat-markdown-open.ts')
+  const win = globalThis.window as unknown as Window
+  const opened: string[] = []
+  const priorOpen = win.open
+  const priorCustomEvent = globalThis.CustomEvent
+  Object.defineProperty(globalThis, 'CustomEvent', { configurable: true, writable: true, value: (win as unknown as { CustomEvent: typeof CustomEvent }).CustomEvent })
+  win.open = ((url?: string | URL) => { opened.push(String(url)); return null }) as typeof win.open
+  const centered: Array<{ x: number; y: number }> = []
+  const editor = {
+    getShape: () => undefined, getPages: () => [], getCurrentPageShapes: () => [], getCurrentPageId: () => 'page:page',
+    getCamera: () => ({ x: 0, y: 0, z: 1 }), getViewportPageBounds: () => ({ x: 0, y: 0, w: 800, h: 1000, minX: 0, minY: 0, maxX: 800, maxY: 1000, center: { x: 400, y: 500 } }),
+    getViewportScreenBounds: () => ({ x: 0, y: 0, w: 800, h: 1000 }), getInstanceState: () => ({}), centerOnPoint: (point: { x: number; y: number }) => { centered.push(point) },
+  }
+  const pages = [1, 2, 3, 4, 5].map(n => ({ bounds: { x: 0, y: (n - 1) * 1000, width: 800, height: 1000 }, width: 800, height: 1000 }))
+  const doc = { projectName: 'paper', pages }
+  const link = (href: string) => {
+    const a = win.document.createElement('a')
+    a.className = 'chat-link'
+    a.target = '_blank'
+    a.setAttribute('href', href)
+    a.innerHTML = '<span>Open p. 4</span>'
+    win.document.body.append(a)
+    return a.firstElementChild as HTMLElement
+  }
+  try {
+    assert.equal(openProjectPageLink(editor as never, link('/?project=paper&page=4'), doc), true)
+    assert.deepEqual(centered, [{ x: 400, y: 3500 }], 'page 4 is centred in this reader')
+    assert.equal(openProjectPageLink(editor as never, link('/?project=other&page=4'), doc), false, 'another project is not claimed')
+    assert.equal(openProjectPageLink(editor as never, link('/?project=paper'), doc), false, 'no page names no place')
+    const errors: string[] = []
+    assert.equal(openProjectPageLink(editor as never, link('/?project=paper&page=9'), doc, message => errors.push(message)), true)
+    assert.match(errors[0], /paper has 5 pages in this reader, so page 9 cannot be shown/)
+    assert.deepEqual(opened, [], 'no tab is opened')
+  } finally {
+    win.open = priorOpen
+    Object.defineProperty(globalThis, 'CustomEvent', { configurable: true, writable: true, value: priorCustomEvent })
+  }
+})
