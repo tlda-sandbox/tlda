@@ -13,6 +13,11 @@ import { isPaperLeanVisible, registerPaperLeanEditor, subscribePaperLeanVisibili
 // there is room. The set moves as one by the same handle as the history
 // column (columnHandle.ts): up or down, or sideways on a strongly horizontal
 // drag. Where it was put is remembered for the project, on this device.
+//
+// Each viewer places the column by their own offset, so its placement (the
+// sections' places and the handle's) stays in this tab and is not synced: a
+// placement synced from another viewer would put this column at theirs. A
+// position that arrives from elsewhere is put back by this viewer's re-stack.
 
 type Offset = { dx: number; dy: number }
 const offsetKey = (project: string) => `tlda-paper-lean-offset:${project}`
@@ -63,7 +68,6 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
   const minimumX = () => besidePaperX(paper, { compareColumnRight: compareColumnRightEdge(editor) })
   const currentX = () => minimumX() + offset.dx + readingOffset.dx
   const currentY = () => start + offset.dy + readingOffset.dy
-  const hasReadingOffset = () => readingOffset.dx !== 0 || readingOffset.dy !== 0
 
   let handle: ColumnHandle | null = null
   let disposed = false
@@ -102,7 +106,7 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
     }
   }
 
-  const restack = (local = hasReadingOffset()) => {
+  const restack = () => {
     if (disposed) return
     const shapes = ids.map(id => editor.getShape(id))
     if (shapes.some(shape => !shape)) return
@@ -110,14 +114,11 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
     const ys = stackBesidePaper(tops.map(top => top === null ? null : top + dy), shapes.map(shape => (shape!.props as { h: number }).h), currentY())
     const x = currentX()
     const moves = shapes.flatMap((shape, i) => shape!.y === ys[i] && shape!.x === x ? [] : [{ id: shape!.id, type: shape!.type, x, y: ys[i] }])
-    const apply = () => {
+    // Sync only sends user changes: applied as remote, these stay in this tab.
+    editor.store.mergeRemoteChanges(() => {
       if (moves.length) editor.run(() => editor.updateShapes(moves), { history: 'ignore', ignoreShapeLock: true })
       syncHandle(x)
-    }
-    // A paper citation adjusts this reader's view. Sync only sends user
-    // changes, so applying these positions as remote keeps them in this tab.
-    if (local) editor.store.mergeRemoteChanges(apply)
-    else apply()
+    })
   }
 
   const unregisterEditor = registerPaperLeanEditor(editor, project, sections, {
@@ -127,7 +128,7 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
       if (dx || dy) {
         readingOffset.dx += dx
         readingOffset.dy += dy
-        restack(true)
+        restack()
       }
       return true
     },
@@ -141,10 +142,16 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
   }
 
   const stops = [
-    editor.store.sideEffects.registerAfterChangeHandler('shape', (before, after) => {
+    editor.store.sideEffects.registerAfterChangeHandler('shape', (before, after, source) => {
+      const moved = before.x !== after.x || before.y !== after.y
       if (ids.includes(after.id)) {
-        if ((before.props as { h?: number }).h !== (after.props as { h?: number }).h ||
-          (hasReadingOffset() && (before.x !== after.x || before.y !== after.y))) scheduleRestack()
+        if ((before.props as { h?: number }).h !== (after.props as { h?: number }).h || (moved && source === 'remote')) scheduleRestack()
+        return
+      }
+      // Another viewer's placement of the handle (this tab's own come back here
+      // as remote too, and re-stack to where they already are).
+      if (after.id === handleId) {
+        if (moved && source === 'remote') scheduleRestack()
         return
       }
       if (isCompareColumnShape(after) && (before.x !== after.x || (before.props as { w?: number }).w !== (after.props as { w?: number }).w)) {
@@ -168,6 +175,7 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
     handle = new ColumnHandle(editor, {
       id: handleId,
       opacity: 0.3,
+      local: true,
       meta: bounds => pageColumnHandleShapeMeta(requestManagedSurface(window, createPageColumnHandleSurfaceRequest({ columnKey: `paper-lean-${project}`, bounds, owner, source }))),
       onDrag: (dx, dy) => {
         offset.dx += dx

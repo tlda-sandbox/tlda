@@ -6,7 +6,9 @@
 // node tests/paper-lean-column-browser.mjs <origin> <project> <checkout> [check ...] [--out DIR]
 //   <checkout>: the project's linked checkout; a rebuild is a source edit there.
 //   checks (default: all): frame drift restack complete remote reading
-//                          rebuild dragrebuild marker fit2499 fit1600 release
+//                          rebuild dragrebuild edge twotab marker fit2499
+//                          fit1600 release
+// twotab opens a second reader of the project with its own offset.
 // rebuild also fails if a section on screen gets shorter while the rebuild
 // lands: that cut off the Lean it showed until the new frame was measured.
 // restack and reading set a reading offset through the app's module, which
@@ -285,6 +287,29 @@ const checks = {
     return { landed, tool, before: before.offset, after: after.offset, change: change(before, after), expect: { dx: 0, dy: DY },
       pass: landed && change(before, after).dx === 0 && change(before, after).dy === DY }
   },
+  // A drag that ends near the window's edge, held there: the canvas scrolls
+  // under the pointer, and the column still moves by the hand's movement.
+  edge: { viewport: { width: 2499, height: 1289 }, offset: { dx: 0, dy: 0 }, async run(page) {
+    const before = await read(page)
+    const at = await barOnScreen(page)
+    const z = await page.evaluate(() => window.__tldraw_editor__.getZoomLevel())
+    const camera0 = await page.evaluate(() => window.__tldraw_editor__.getCamera())
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.down()
+    const bottom = 1289 - 3
+    for (let i = 1; i <= 30; i++) { await page.mouse.move(at.x, at.y + (bottom - at.y) * i / 30); await sleep(16) }
+    await sleep(1500)
+    await page.mouse.up()
+    await sleep(3000)
+    const after = await read(page)
+    const camera1 = await page.evaluate(() => window.__tldraw_editor__.getCamera())
+    const hand = Math.round((bottom - at.y) / z)
+    return { hand, cameraScrolled: Math.round(camera0.y - camera1.y), change: change(before, after), expect: { dx: 0, dy: hand },
+      pass: change(before, after).dx === 0 && Math.abs(change(before, after).dy - hand) <= 1 }
+  } },
+  // Two readers of one project, each with their own saved offset: one drags
+  // while a rebuild lands; each column stays at its own reader's placement.
+  twotab: { viewport: { width: 2499, height: 1289 }, offset: { dx: 0, dy: 3000 }, run: page => twoReaders(page) },
   // A Lean citation clicked on the paper, at a reading zoom where the column
   // cannot sit beside the paper on screen: the passage clicked stays on screen.
   async marker(page) {
@@ -334,6 +359,64 @@ const checks = {
       offsetWritesAfterRelease: log.filter(e => e.kind === 'offset'),
       pass: new Set(seen).size === 1 && change(before, after).dx === 0 && change(before, after).dy === DY }
   },
+}
+
+// Every lemma's proof one step longer or shorter: each section showing one
+// is rebuilt with new content and a new height.
+function rebuildHeights() {
+  rebuild()
+  const lean = join(checkout, 'checks/main/claims.lean')
+  const extra = '\n  have extra : 1 + 1 = 2 := rfl'
+  const text = readFileSync(lean, 'utf8').split(extra).join('')
+  writeFileSync(lean, revision % 2 ? text.replace(/\n  exact ⟨by omega/g, extra + '\n  exact ⟨by omega') : text)
+}
+
+// Where this reader's column is: its first section's place, and the bar's.
+const placement = page => page.evaluate(([bar, section]) => {
+  const editor = window.__tldraw_editor__
+  const first = editor.getShape(`${section}0`)
+  const handle = editor.getShape(bar)
+  return { section: first && { x: Math.round(first.x), y: Math.round(first.y) }, bar: handle && { x: Math.round(handle.x), y: Math.round(handle.y) } }
+}, [BAR, SECTION])
+
+async function twoReaders(a) {
+  const other = await open(browser, 'twotab-b', { viewport: { width: 2499, height: 1289 }, offset: { dx: 0, dy: 0 } })
+  const b = other.page
+  try {
+    const before = { a: await read(a), b: await read(b), aAt: await placement(a), bAt: await placement(b) }
+    const at = await barOnScreen(a)
+    await a.mouse.move(at.x, at.y)
+    await a.mouse.down()
+    let y = 0
+    const step = async dy => { y += dy; await a.mouse.move(at.x, at.y + y); await sleep(16) }
+    for (let i = 0; i < 20; i++) await step(5)
+    const t = (await read(a)).t
+    rebuildHeights()
+    const deadline = Date.now() + 120_000
+    let landed = false
+    for (let i = 0; !landed && Date.now() < deadline; i++) {
+      await step(i % 40 < 20 ? 2 : -2)
+      if (i % 10 === 0) landed = await a.evaluate(t => window.__column.urls.some(u => u.t > t), t)
+    }
+    for (let i = 0; i < 60; i++) await step(3)
+    await a.mouse.up()
+    await sleep(5000)
+    const after = { a: await read(a), b: await read(b), aAt: await placement(a), bAt: await placement(b) }
+    // Each column where its own reader's offset puts it: the two columns
+    // stand apart by the difference of the two offsets, and the reader who
+    // did not drag sees their column where it was.
+    const aDrag = change(before.a, after.a)
+    const bDrag = change(before.b, after.b)
+    const apart = after.aAt.section && after.bAt.section ? after.aAt.section.y - after.bAt.section.y : null
+    const expectApart = Math.round(after.a.offset.dy - after.b.offset.dy)
+    const bMoved = before.bAt.section && after.bAt.section ? after.bAt.section.y - before.bAt.section.y : null
+    return { landed, pointer: y, aOffset: after.a.offset, bOffset: after.b.offset, aDrag, bDrag, before: { a: before.aAt, b: before.bAt }, after: { a: after.aAt, b: after.bAt },
+      columnsApart: apart, expectApart, bColumnMoved: bMoved,
+      pass: landed && aDrag.dx === 0 && Math.abs(aDrag.dy - y) <= 1 && bDrag.dx === 0 && bDrag.dy === 0 &&
+        apart !== null && Math.abs(apart - expectApart) <= 1 && bMoved === 0 }
+  } finally {
+    await other.context.close()
+  }
 }
 
 async function fitted(page, { width, height }) {

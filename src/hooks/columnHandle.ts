@@ -14,9 +14,11 @@ import type { Editor, IndexKey, TLEventInfo, TLLineShape, TLParentId, TLRecord, 
 // this viewer moving the column, so only a translate of the handle in
 // progress counts, and it counts as the pointer's whole movement since the
 // press, given to the column once: a repeated write, the translate's write
-// on release and every placement by anyone else add nothing. The handle is
-// read on its page; it is not taken into a frame or other container it is
-// dragged over.
+// on release and every placement by anyone else add nothing. The movement is
+// the pointer's on screen, at the canvas's zoom: the canvas scrolling under a
+// held pointer (at the window's edge, or moved by a reload) is not the hand
+// moving. The handle is read on its page; it is not taken into a frame or
+// other container it is dragged over.
 
 export const COLUMN_HANDLE_HEIGHT = 99999
 // A page's id, as tldraw's PageRecordType.isId reads it; kept local so this module loads without tldraw.
@@ -40,9 +42,15 @@ export interface ColumnHandleOptions {
   opacity?: number
   /** Line weight of the vertical rail (defaults to 's'). */
   size?: 's' | 'm' | 'l' | 'xl'
+  /**
+   * The handle's placements are this viewer's alone: the column's own moves
+   * of it are kept out of sync, as each viewer places it by their own offset.
+   */
+  local?: boolean
 }
 
 type Point = { x: number; y: number }
+// Screen points: where the press began and where it was let go.
 type Gesture = { origin: Point; end: Point | null; given: { dx: number; dy: number }; closed: boolean }
 
 // The press moving a handle, per editor and handle. It outlives a handle
@@ -110,7 +118,7 @@ export class ColumnHandle {
     const map = gesturesOf(this.editor)
     let gesture = map.get(this.options.id)
     if (!gesture) {
-      const origin = this.editor.inputs.getOriginPagePoint()
+      const origin = this.editor.inputs.getOriginScreenPoint()
       map.set(this.options.id, gesture = { origin: { x: origin.x, y: origin.y }, end: null, given: { dx: 0, dy: 0 }, closed: false })
     }
     return gesture
@@ -127,18 +135,22 @@ export class ColumnHandle {
       this.emitScheduled = false
       const gesture = gesturesOf(this.editor).get(this.options.id)
       if (this.destroyed || !gesture) return
-      const point = gesture.end ?? this.editor.inputs.getCurrentPagePoint()
-      const whole = axisLockedDrag(point.x - gesture.origin.x, point.y - gesture.origin.y)
+      const point = gesture.end ?? this.editor.inputs.getCurrentScreenPoint()
+      const zoom = this.editor.getZoomLevel()
+      const whole = axisLockedDrag((point.x - gesture.origin.x) / zoom, (point.y - gesture.origin.y) / zoom)
       const dx = whole.dx - gesture.given.dx
       const dy = whole.dy - gesture.given.dy
-      if (gesture.end) {
+      const closing = !!gesture.end
+      if (closing) {
         gesture.closed = true
         this.toPage()
       }
-      if (Math.abs(dy) < 0.5 && Math.abs(dx) < 0.5) return
+      // On release the column is told even of no further movement, so it puts
+      // the handle back level with itself wherever the translate left it.
+      if (!closing && Math.abs(dy) < 0.5 && Math.abs(dx) < 0.5) return
       gesture.given = whole
       const handle = this.editor.getShape(this.options.id)
-      const at = handle ? this.pagePoint(handle) : point
+      const at = handle ? this.pagePoint(handle) : this.editor.screenToPage(point)
       this.writeMeta(at.x, at.y)
       this.options.onDrag(dx, dy, at)
     }, 0)
@@ -151,7 +163,7 @@ export class ColumnHandle {
     // replacing it ended a drag in progress whenever the column was rebuilt.
     if (this.editor.getShape(this.options.id)) {
       this.toPage()
-      this.editor.updateShape(this.shape(x, y))
+      this.place(() => this.editor.updateShape(this.shape(x, y)))
     } else this.editor.createShape(this.shape(x, y))
     this.pos = { x, y }
     // A container the handle is dragged over (a frame, a drop target) does
@@ -168,7 +180,7 @@ export class ColumnHandle {
       if (info.name === 'pointer_up') {
         const gesture = map.get(this.options.id)
         if (!gesture || gesture.end) return
-        const end = this.editor.inputs.getCurrentPagePoint()
+        const end = this.editor.inputs.getCurrentScreenPoint()
         gesture.end = { x: end.x, y: end.y }
         this.scheduleEmit()
       }
@@ -197,10 +209,16 @@ export class ColumnHandle {
     }))
   }
 
+  /** One of the column's own placements of the handle: kept in this tab when the handle is local. */
+  private place(write: () => void) {
+    if (this.options.local) this.editor.store.mergeRemoteChanges(write)
+    else write()
+  }
+
   private writeMeta(x: number, y: number) {
     const handle = this.editor.getShape(this.options.id)
     if (!handle) return
-    this.editor.updateShape({ id: handle.id, type: handle.type, meta: { ...handle.meta, ...this.options.meta({ x, y, w: 1, h: COLUMN_HANDLE_HEIGHT }) } })
+    this.place(() => this.editor.updateShape({ id: handle.id, type: handle.type, meta: { ...handle.meta, ...this.options.meta({ x, y, w: 1, h: COLUMN_HANDLE_HEIGHT }) } }))
   }
 
   /** Move the handle, on its page, without it counting as a drag. */
@@ -209,7 +227,7 @@ export class ColumnHandle {
     if (!handle) return
     this.pos = { x, y }
     if (!isPageId(handle.parentId)) this.toPage()
-    this.editor.updateShape({ id: handle.id, type: handle.type, x, y, meta: { ...handle.meta, ...this.options.meta({ x, y, w: 1, h: COLUMN_HANDLE_HEIGHT }) } })
+    this.place(() => this.editor.updateShape({ id: handle.id, type: handle.type, x, y, meta: { ...handle.meta, ...this.options.meta({ x, y, w: 1, h: COLUMN_HANDLE_HEIGHT }) } }))
   }
 
   moveBy(dx: number, dy: number) {
