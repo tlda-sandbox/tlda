@@ -2368,14 +2368,15 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
               const entry = await paperLeanEntryBounds(mainEditor, target, label, onError)
               if (!entry) return
               const leanNotation = link.dataset.leanNotation
-              const readingNotation = Boolean(leanNotation || iframe.closest('.annotation-viewer')?.querySelector('.annotation-viewer-lean-notation'))
               dispatchManagedAnnotationViewerRequest({
                 surfaceKey: `${shape.id}:paper-lean:${target}:${label}`,
                 bounds: entry.bounds,
                 shapeIds: [entry.shapeId],
                 label: entry.title,
                 leanNotation,
-                pinned: clicked && readingNotation,
+                // A click opens it to read; only resting on a name previews it.
+                // Opened unpinned, a clicked name closed itself 0.3 s later.
+                pinned: clicked,
                 chipRect,
                 owner,
                 source: `${shape.id}:paper-lean`,

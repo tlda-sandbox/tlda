@@ -3,7 +3,8 @@
 // column, moved and resized by the reader so its Lean overflows: the wheel
 // over it scrolls the card, never the paper under it, in both directions and
 // past both ends of its declaration, where it stops; a click on a name
-// inside it still opens that name.
+// inside it still opens that name; and a plain name clicked in the column
+// opens a viewer that stays open while the pointer rests.
 // Driven with a real mouse and wheel in a real browser, against a running app
 // that serves its section frames from its own origin, on a TeX project whose
 // Lean companion has a check record with notation uses
@@ -74,12 +75,6 @@ const inFrame = (frameSelector, selector) => page.evaluate(([frameSelector, sele
   }
   return null
 }, [frameSelector, selector])
-const notation = await inFrame(`[data-shape-id="${sectionId}"] iframe`, '[data-lean-notation]')
-assert.ok(notation, `the notation link in ${sectionId} has no place on screen`)
-await page.mouse.click(notation.x, notation.y)
-await page.waitForSelector('.annotation-viewer .annotation-viewer-lean-notation', { timeout: 20_000 })
-await page.waitForFunction(() => document.querySelector('.annotation-viewer')?.className.includes('annotation-viewer--pinned'), null, { timeout: 10_000 }).catch(() => {})
-await sleep(2500)
 const card = () => page.evaluate(() => {
   const viewer = document.querySelector('.annotation-viewer')
   if (!viewer) return null
@@ -91,6 +86,30 @@ const card = () => page.evaluate(() => {
     box: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
     clipY: translate ? Math.round(Number(translate[2])) : null }
 })
+// A plain name clicked in the column opens it pinned: held still, it stays.
+const plain = await inFrame(`[data-shape-id="${sectionId}"] iframe`, '[data-lean-jump-label]:not([data-lean-notation])')
+const plainHit = plain && await page.evaluate(({ x, y, id }) => document.elementFromPoint(x, y)?.closest('[data-shape-id]')?.getAttribute('data-shape-id') === id && !document.elementFromPoint(x, y)?.closest('.annotation-viewer'), { ...plain, id: sectionId })
+if (plain && plainHit) {
+  await page.mouse.click(plain.x, plain.y)
+  await page.waitForSelector('.annotation-viewer', { timeout: 15_000 }).catch(() => {})
+  await sleep(1200)
+  const held = await card()
+  check('a name clicked in the column opens pinned and stays open while the pointer rests', /annotation-viewer--pinned/.test(held?.state || ''), { clicked: plain, after1200ms: held && { state: held.state, box: held.box } })
+} else check('a name clicked in the column opens pinned and stays open while the pointer rests', false, { error: `no plain Lean name of ${sectionId} under the pointer on the canvas`, plain })
+// Close it again for the notation card, as a reader does.
+const close = page.locator('.annotation-viewer [aria-label="Close viewer"]')
+if (await close.count()) {
+  await close.first().click()
+  await page.waitForSelector('.annotation-viewer', { state: 'detached', timeout: 5000 }).catch(() => {})
+  await sleep(500)
+}
+
+const notation = await inFrame(`[data-shape-id="${sectionId}"] iframe`, '[data-lean-notation]')
+assert.ok(notation, `the notation link in ${sectionId} has no place on screen`)
+await page.mouse.click(notation.x, notation.y)
+await page.waitForSelector('.annotation-viewer .annotation-viewer-lean-notation', { timeout: 20_000 })
+await page.waitForFunction(() => document.querySelector('.annotation-viewer')?.className.includes('annotation-viewer--pinned'), null, { timeout: 10_000 }).catch(() => {})
+await sleep(2500)
 const opened = await card()
 check('a click on a notation opens a pinned notation card', /annotation-viewer--pinned/.test(opened?.state || '') && !!opened?.notation, { clicked: notation, card: opened })
 
