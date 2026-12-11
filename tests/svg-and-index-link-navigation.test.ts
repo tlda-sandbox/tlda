@@ -367,3 +367,50 @@ test('a page opened at ?item=<label> goes to the item once and drops it from the
     sourceMap.clear()
   }
 })
+
+// viewer-stress-test, real copy: Corollary 3.3's Lean sat 157 px from the item
+// after an item link, because the link levelled it with the label's top and a
+// margin marker click levels it with the marker's point. The link uses the
+// marker's point once the page has drawn it.
+test('an item link levels the reader with the margin marker\'s point, as a marker click does', async () => {
+  const { openProjectPageLink } = await import('../src/shapes/fleet-chat-markdown-open.ts')
+  const sourceMap = await import('../src/sourceMap.ts')
+  const { registerPaperLeanEditor } = await import('../src/paperLeanVisibility.ts')
+  const { setPaperLeanPoints } = await import('../src/leanCircuitPoints.ts')
+  const win = globalThis.window as unknown as Window
+  const priorFetch = globalThis.fetch
+  globalThis.fetch = (async (url: string) => /\/docs\/paper\/(main-)?source-map\.json/.test(String(url))
+    ? Response.json({ labels: [{ label: 'cor:two-way', type: 'cor', number: '3.3', page: 2, title: '', yTop: 300 }], pages: {} })
+    : new Response('missing', { status: 404 })) as typeof fetch
+  const priorCustomEvent = globalThis.CustomEvent
+  Object.defineProperty(globalThis, 'CustomEvent', { configurable: true, writable: true, value: (win as unknown as { CustomEvent: typeof CustomEvent }).CustomEvent })
+  const shapes = [0, 1, 2].map(i => ({ id: `shape:page-${i}`, type: 'svg-page', props: { pageIndex: i } }))
+  const centered: Array<{ x: number; y: number }> = []
+  const editor = {
+    isDisposed: false, getShape: () => undefined, getPages: () => [], getCurrentPageShapes: () => shapes, getCurrentPageId: () => 'page:page',
+    getShapePageBounds: (id: string) => /^shape:page-\d$/.test(id) ? { x: 0, y: Number(id.slice(-1)) * 1035, w: 800, h: 1035 } : undefined,
+    getCamera: () => ({ x: 0, y: 0, z: 1 }), getViewportPageBounds: () => ({ x: 0, y: 0, w: 800, h: 900, minX: 0, minY: 0, maxX: 800, maxY: 900, center: { x: 400, y: 450 } }),
+    getViewportScreenBounds: () => ({ x: 0, y: 0, w: 800, h: 900 }), getInstanceState: () => ({}),
+    centerOnPoint: (point: { x: number; y: number }) => { centered.push(point) },
+  }
+  const unregister = registerPaperLeanEditor(editor as never, 'paper',
+    [{ shapeId: 'shape:column-p2', paperLeanEntries: [{ target: 'main', label: 'cor:two-way' }] } as never])
+  try {
+    sourceMap.clear()
+    await sourceMap.load('paper', [{ name: 'main', pages: 3 }])
+    // The marker LeanReadingLinks drew for the item, 157 px below the label's top.
+    const labelOffset = (300 + 72) * (1035 / 792)
+    setPaperLeanPoints('shape:page-1' as never, 'main', [{ label: 'cor:two-way', x: 700, y: labelOffset + 157 }])
+    const a = win.document.createElement('a')
+    a.setAttribute('href', '/?project=paper&item=cor:two-way')
+    win.document.body.append(a)
+    assert.equal(openProjectPageLink(editor as never, a, { projectName: 'paper', pages: [] }, () => {}), true)
+    assert.deepEqual(centered[0], { x: 400, y: 1035 + labelOffset + 157 + 900 / 6 })
+  } finally {
+    unregister()
+    setPaperLeanPoints('shape:page-1' as never, 'main', [])
+    globalThis.fetch = priorFetch
+    Object.defineProperty(globalThis, 'CustomEvent', { configurable: true, writable: true, value: priorCustomEvent })
+    sourceMap.clear()
+  }
+})

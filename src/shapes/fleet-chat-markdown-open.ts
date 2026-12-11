@@ -217,11 +217,26 @@ function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectNa
   const known = printedAt()
   editor.centerOnPoint({ x: place.pageBounds.x + place.pageBounds.width / 2, y: (known ? place.pageBounds.y + known.y : place.canvasY) + view.h / 6 })
   if (!section) return
+  const levelWith = (point: { x: number; y: number } | null) =>
+    point ? { paperOffsetX: point.x, paperOffsetY: point.y } : { paperOffsetY: place.canvasY - place.pageBounds.y }
   const jump = (point: { x: number; y: number } | null) => void jumpToPaperLeanEntry(editor, {
-    target: section.target, label: label.label, paperShapeId: pageShape.id,
-    ...(point ? { paperOffsetX: point.x, paperOffsetY: point.y } : { paperOffsetY: place.canvasY - place.pageBounds.y }),
-    onError: showError,
-  })
+    target: section.target, label: label.label, paperShapeId: pageShape.id, ...levelWith(point), onError: showError,
+  }).then(() => relevel())
+  // The column restacks while the layout settles after the move, which can
+  // take it off the item's level. While the view is where the move left it,
+  // the column alone is brought level again (keepCamera: the paper and the
+  // view never move); the reader moving the view ends this.
+  const relevel = async () => {
+    const camera = editor.getCamera()
+    const started = Date.now()
+    while (Date.now() - started < RELEVEL_MS) {
+      await new Promise(resolve => setTimeout(resolve, 300))
+      if (editor.isDisposed) return
+      const now = editor.getCamera()
+      if (now.x !== camera.x || now.y !== camera.y || now.z !== camera.z) return
+      await jumpToPaperLeanEntry(editor, { target: section.target, label: label.label, paperShapeId: pageShape.id, ...levelWith(printedAt()), keepCamera: true, pulse: false })
+    }
+  }
   if (known) return jump(known)
   // The page's printed points are measured once it renders on screen.
   const started = Date.now()
@@ -238,6 +253,8 @@ function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectNa
 // How long a paper item link waits for its page's printed points before
 // bringing the Lean level with the source map's place instead.
 const PRINTED_POINT_WAIT_MS = 2000
+// How long after the move the column is levelled again as the layout settles.
+const RELEVEL_MS = 6000
 
 let initialItemHandled = ''
 

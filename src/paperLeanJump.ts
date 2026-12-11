@@ -292,6 +292,7 @@ export async function jumpToPaperLeanEntry(
     paperOffsetX,
     paperOffsetY,
     keepCamera = false,
+    pulse = true,
     onError,
   }: {
     target: string
@@ -303,6 +304,8 @@ export async function jumpToPaperLeanEntry(
     /** Only the column moves, by the reading offset: the view never pans or
      *  zooms, and when the column cannot be brought level, `onError` says why. */
     keepCamera?: boolean
+    /** Flash the entry's heading on arrival; off for a quiet re-levelling. */
+    pulse?: boolean
     onError?: (message: string) => void
   },
 ): Promise<boolean> {
@@ -411,7 +414,7 @@ export async function jumpToPaperLeanEntry(
   const leanY = bounds.y + offsetTopInDoc(element)
   const extent = declarationExtent(element)
   if (keepPaperInPlace(leanX, leanW, bounds.y + extent.top, extent.height, bounds.y + extent.statement)) {
-    pulseHeadingElement(element)
+    if (pulse) pulseHeadingElement(element)
     return true
   }
   if (keepCamera) {
