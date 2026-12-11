@@ -27,6 +27,7 @@ export const TOOL_MUTATION_CLASS = Object.freeze({
   note: 'yes',
   ref: 'no',                  // explicitly read-only, project- and version-aware
   tex_outline: 'conditional',
+  reading_capture: 'no',       // reads one build's artifacts and the canvas's column version
   annotations: 'no',
   reply_note: 'yes',
   delete: 'yes',

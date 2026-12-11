@@ -72,7 +72,7 @@ import { uploadBufferToServer, uploadFileToServer } from '../shared/chat-file-pr
 import { sha256Buffer } from '../shared/inbox-reference-materialization.mjs'
 import { pendingViewsFor, startViewPreparation } from './lib/view-result.mjs'
 import { createDocumentReader } from './lib/document-reader.mjs'
-import { ATTEND_TOOL, REHEARSE_TOOL, SOURCE_TOOL, TEX_OUTLINE_TOOL, VIEW_TOOL } from './lib/document-tools.mjs'
+import { ATTEND_TOOL, READING_CAPTURE_TOOL, REHEARSE_TOOL, SOURCE_TOOL, TEX_OUTLINE_TOOL, VIEW_TOOL } from './lib/document-tools.mjs'
 import { requestTexOutline } from '../cli/lib/tex-outline.mjs'
 import { createDeckRehearsal } from './lib/deck-rehearsal.mjs'
 import { withOutputOption, withToolOutput } from './lib/tool-output.mjs'
@@ -2034,6 +2034,7 @@ const listTools = () => ({
     },
     SOURCE_TOOL,
     TEX_OUTLINE_TOOL,
+    READING_CAPTURE_TOOL,
     {
       name: 'annotations',
       mutates: 'no',
@@ -2533,6 +2534,18 @@ const handleToolWithOutput = withToolOutput(async (request) => {
       return { content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result, null, 2) }], isError: result?.ok === false }
     } catch (error) {
       return { content: [{ type: 'text', text: error.message }], isError: true }
+    }
+  }
+
+  if (name === 'reading_capture') {
+    const query = [['page', args?.page], ['version', args?.version], ['target', args?.target]]
+      .filter(([, value]) => value !== undefined && value !== null && value !== '')
+      .map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`).join('&')
+    try {
+      const result = await _tldaFetch(`/api/projects/${encodeURIComponent(String(args?.project || ''))}/reading-capture?${query}`, { server: TLDA_SERVER, token: TLDA_TOKEN })
+      return { content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result, null, 2) }] }
+    } catch (error) {
+      return { content: [{ type: 'text', text: `reading_capture ${args?.project} p. ${args?.page}: ${error.message}` }], isError: true }
     }
   }
 

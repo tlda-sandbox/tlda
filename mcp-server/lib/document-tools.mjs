@@ -37,6 +37,17 @@ export const TEX_OUTLINE_TOOL = {
     allowLockedEdit: { type: 'boolean', description: 'Explicitly allow text edits on lines still marked .locked.' },
   } },
 }
+export const READING_CAPTURE_TOOL = {
+  name: 'reading_capture',
+  mutates: 'no',
+  description: 'A read-only capture of one paper page as its reader has it beside its Paper ⇄ Lean column, as Markdown: the build (version, source revision, input), each item on the page with its Lean blocks and check status (record sha against source sha), the column section exactly as served (with its ?v=) and the definitions its links open, the TeX lines the page typesets at that build, and links back (/?project=<p>&page=<n> and each item\'s place in the paper). Says at the top when the reader holds another section version than the current build; pass the reader\'s build hash as version to list what changed since. Use output to save it as a file to hand a collaborator.',
+  inputSchema: { type: 'object', required: ['project', 'page'], properties: {
+    project: { type: 'string', description: 'Paper project name.' },
+    page: { type: 'integer', minimum: 1, description: 'Paper page, numbered within its TeX target.' },
+    version: { type: 'string', description: 'What the reader holds: the column section\'s ?v= (12 hex), or the reader\'s build hash (7+ hex, as project_version lists). Omitted, the version on the column shape of the project\'s canvas is used.' },
+    target: { type: 'string', description: 'TeX target (texBase), when the paper has more than one; the first by default.' },
+  } },
+}
 export const VIEW_TOOL = {
       name: 'view',
       mutates: 'conditional',
