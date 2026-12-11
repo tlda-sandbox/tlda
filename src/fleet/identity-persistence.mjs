@@ -30,6 +30,20 @@ export function completedRegistrationIdentity(response) {
   return { id }
 }
 
+/**
+ * Who this tab is at boot, and whether logging in may save it to the browser.
+ * The URL beats the browser's stored identity, as before. With neither, a tab
+ * that was given a temporary identity is still that identity after a reload:
+ * it logs in under that name again and keeps it to this tab (sessionStorage),
+ * rather than minting a new reader whose HUD and drafts start empty.
+ */
+export function bootIdentity({ urlName, storedName, temporaryName }) {
+  if (urlName) return { name: urlName, temporary: false, fromUrl: true }
+  if (storedName) return { name: storedName, temporary: false, fromUrl: false }
+  if (temporaryName) return { name: temporaryName, temporary: true, fromUrl: false }
+  return null
+}
+
 export function shouldUseRequestedIdentity({ needsIdentity, id, name }) {
   return !!needsIdentity && !id && !isUsableIdentityName(name)
 }

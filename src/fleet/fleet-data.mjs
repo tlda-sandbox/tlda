@@ -52,7 +52,7 @@ import { createRecoveryRefresher } from './recovery-refresh.mjs'
 import { agentDeltaRowsToHold } from './agent-delta-held.mjs'
 import { createHeldAgentLookup } from './held-agent-lookup.mjs'
 import { DATABASE_HTTP, DATABASE_WS } from '../activeConfig.ts'
-import { completedLoginIdentity, completedRegistrationIdentity, isUsableIdentityName, sanitizeIdentityName, storedIdentityLoginFailureAction } from './identity-persistence.mjs'
+import { bootIdentity, completedLoginIdentity, completedRegistrationIdentity, isUsableIdentityName, sanitizeIdentityName, storedIdentityLoginFailureAction } from './identity-persistence.mjs'
 import { resetWsRequestIdleTimers, startWsRequest, WsReconnectBuffer } from '../../shared/fleet-browser-transport.mjs'
 import { createFleetOperationTransport } from '../../shared/fleet-operation-transport.mjs'
 import { DECK_DEPTH_PREF } from '../../shared/deck-workflow.mjs'
@@ -659,7 +659,17 @@ function writeStoredIdentity(name) {
 
 function writeTemporaryIdentity(name) {
   try { sessionStorage.setItem('tlda-temporary-identity', name) } catch {
-    // Temporary identity storage is diagnostic only; registration already succeeded.
+    // Registration already succeeded; without the key a reload of this tab
+    // mints a new temporary identity instead of resuming this one.
+  }
+}
+
+function readTemporaryIdentity() {
+  try {
+    const clean = sanitizeIdentityName(sessionStorage.getItem('tlda-temporary-identity'))
+    return isUsableIdentityName(clean) ? clean : null
+  } catch {
+    return null
   }
 }
 
@@ -677,7 +687,8 @@ function clearIdentityRetry() {
 }
 
 /** Log in as an existing agent. Used by returning users and ?name= auto-login. */
-export async function login(name) {
+/** @param {string} name @param {{persist?: boolean}} [options] */
+export async function login(name, { persist = true } = {}) {
   const clean = sanitizeIdentityName(name)
   if (!isUsableIdentityName(clean)) throw new Error('invalid identity name')
   _socketHumanId = null
@@ -690,8 +701,12 @@ export async function login(name) {
   _identityResolved = true
   _identifyPending = false
   clearIdentityRetry()
-  writeStoredIdentity(identity.name)
-  clearTemporaryIdentity()
+  if (persist) {
+    writeStoredIdentity(identity.name)
+    clearTemporaryIdentity()
+  } else {
+    writeTemporaryIdentity(identity.name)
+  }
   notify('identity', { type: 'identity', id: _humanId, name: _humanName, identityResolved: true })
   bumpIdentityEpoch()
   _startHeartbeat()
@@ -726,18 +741,18 @@ export async function registerHuman(name, { persist = true, agentId = null, pret
   return res
 }
 
-function retryStoredIdentity(storedName) {
+function retryStoredIdentity(storedName, temporary = false) {
   if (!storedName) return
   if (_identityRetryTimer) return
   _identityRetryTimer = window.setTimeout(() => {
     _identityRetryTimer = null
     if (!_ws || _ws.readyState !== 1) return
-    if (readStoredIdentity() !== storedName) return
+    if ((temporary ? readTemporaryIdentity() : readStoredIdentity()) !== storedName) return
     if (_humanId && _humanName === storedName) return
-    login(storedName).catch(() => {
+    login(storedName, { persist: !temporary }).catch(() => {
       _identifyPending = true
       notify('identity', { type: 'identity', id: null, name: storedName, identityResolved: _identityResolved, needsIdentity: true })
-      retryStoredIdentity(storedName)
+      retryStoredIdentity(storedName, temporary)
     })
   }, 5000)
 }
@@ -1456,7 +1471,9 @@ export function connect() {
     // Log in if we have a requested or stored identity. The URL is explicit for
     // this tab and must beat stale browser storage.
     const urlName = readUrlIdentity()
-    const storedName = urlName || readStoredIdentity()
+    const boot = bootIdentity({ urlName, storedName: readStoredIdentity(), temporaryName: readTemporaryIdentity() })
+    const storedName = boot?.name ?? null
+    const temporary = !!boot?.temporary
     _identityResolved = true
     if (storedName) {
       _identifyPending = true
@@ -1465,7 +1482,7 @@ export function connect() {
         _humanName = storedName
         notify('identity', { type: 'identity', id: null, name: storedName, identityResolved: true, needsIdentity: true })
       }
-      login(storedName).catch((err) => {
+      login(storedName, { persist: !temporary }).catch((err) => {
         // A deploy/restart can drop or time out this login request. Do not erase
         // or mask the browser's chosen identity with a generated temporary human:
         // the stored name is the durable "who I am" claim, so keep retrying it.
@@ -1474,13 +1491,13 @@ export function connect() {
           if (!_humanId || _humanName !== storedName) {
             notify('identity', { type: 'identity', id: null, name: storedName, identityResolved: true, needsIdentity: true })
           }
-          retryStoredIdentity(storedName)
+          retryStoredIdentity(storedName, temporary)
           return
         }
         // Fresh/test servers may not have the human row yet. Preserve the
         // browser identity by creating that same human instead of forcing a
         // manual switch or temporary identity.
-        registerHuman(storedName, { persist: !urlName }).catch(() => {
+        registerHuman(storedName, { persist: !urlName && !temporary }).catch(() => {
           _identifyPending = true
           if (!_humanId || _humanName !== storedName) {
             notify('identity', { type: 'identity', id: null, name: storedName, identityResolved: true, needsIdentity: true })
