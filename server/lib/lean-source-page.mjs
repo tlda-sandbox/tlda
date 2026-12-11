@@ -65,6 +65,28 @@ export const LEAN_CODE_STYLE = "margin: 0; font: 0.8rem/1.55 'SF Mono', 'Fira Mo
 // a time, as Lean resolves a field access.
 function renderTokenContent(text, tooltips, links, identify, line) {
   if (!tooltips?.size && !links?.size && !identify || !text) return escapeText(text)
+  // A notation symbol that is not a name (a postfix `(X)`, a mark-bearing
+  // `μ̃`) is one token: cut out whole before the rest is read as names.
+  const symbols = identify?.symbols
+  if (symbols?.length) {
+    let splitter = symbolSplitters.get(symbols)
+    if (!splitter) symbolSplitters.set(symbols, splitter = new RegExp(`(${symbols.map(escapeRegExp).join('|')})`, 'u'))
+    const pieces = text.split(splitter)
+    if (pieces.length > 1) {
+      return pieces.map((piece, idx) => {
+        if (idx % 2 === 0) return piece ? renderNames(piece, tooltips, links, identify, line) : ''
+        const def = identify(piece, piece, line)
+        return def ? `<span class="lean-def"${def}>${escapeText(piece)}</span>` : escapeText(piece)
+      }).join('')
+    }
+  }
+  return renderNames(text, tooltips, links, identify, line)
+}
+
+const symbolSplitters = new WeakMap()
+const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+function renderNames(text, tooltips, links, identify, line) {
   const parts = text.split(new RegExp(`(${LEAN_NAME})`, 'u'))
   return parts.map((part, idx) => {
     if (idx % 2 === 0) return escapeText(part)

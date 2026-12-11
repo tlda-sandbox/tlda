@@ -498,9 +498,12 @@ function excerptIdentifiers(defs, block, from) {
   // A notation symbol in force here (`Δ`) stands for its meaning: it goes
   // where the meaning's first name goes, as Lean's go-to-definition does.
   let symbols = null
+  const symbolsKey = `${block.path}:${declarationLine}:${block.source || block.declaration?.text || ''}`
   const symbol = name => {
+    if (!symbols) symbols = defs.symbols?.get(symbolsKey) || null
     if (!symbols) {
       symbols = new Map()
+      ;(defs.symbols ||= new Map()).set(symbolsKey, symbols)
       for (const n of leanNotationsUsedBy(defs.index, block.path, declarationLine, block.source || block.declaration?.text || '')) {
         const head = new RegExp(LEAN_NAME, 'u').exec(n.rhs)?.[0]
         const meaning = head && (resolveLeanIdentifier(defs.index, head, scope) || projection(head))
@@ -509,12 +512,21 @@ function excerptIdentifiers(defs, block, from) {
     }
     return symbols.get(name) || null
   }
+  // The symbols that are not names, which the renderer reads whole, longest first.
+  let unnamedSymbols = null
+  const unnamed = () => {
+    if (unnamedSymbols) return unnamedSymbols
+    symbol('')
+    const name = new RegExp(`^${LEAN_NAME}$`, 'u')
+    return (unnamedSymbols = [...symbols.keys()].filter(s => !name.test(s)).sort((a, b) => b.length - a.length))
+  }
   return text => {
     const bound = leanBoundNames(text)
     const textual = (_shown, full) => {
       if (bound.has(full.split('.')[0])) return null
       return mark(resolveLeanIdentifier(defs.index, full, scope) || projection(full) || symbol(full))
     }
+    textual.symbols = unnamed()
     if (!refs) return textual
     // Lean's own reading of the companion: each excerpt line found in the
     // file is linked by what Lean resolved its names to. A line not in the
@@ -532,6 +544,7 @@ function excerptIdentifiers(defs, block, from) {
       return mark(here[Math.min(nth, here.length - 1)].name)
     }
     identify.components = true
+    identify.symbols = textual.symbols
     return identify
   }
   // A resolved project declaration as a link: to its column item, else to
