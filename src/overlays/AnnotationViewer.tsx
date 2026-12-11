@@ -810,8 +810,8 @@ export function AnnotationViewer({
           // opened at: scrolled past it, the reader lost the declaration
           // among others, and the wheel could come to rest on a frame's
           // edge, where no document receives it.
-          panInteraction={!leanNotation}
-          wheelScrollsClip={!!leanNotation}
+          panInteraction={!leanDeclaration}
+          wheelScrollsClip={leanDeclaration}
           height={leanDeclaration ? canvasWrapHeight : undefined}
           zoom={leanDeclaration ? openedWidth / clipBounds.w : undefined}
           className="annotation-viewer-clip"
