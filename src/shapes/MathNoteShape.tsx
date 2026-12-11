@@ -19,7 +19,7 @@ import 'katex/dist/katex.min.css'
 import MarkdownIt from 'markdown-it'
 import { ProjectContext } from '../PanelContext'
 import { fetchProofInfo } from '../docInfoCache'
-import { linkifyArrowRefs, linkifyAtRefs, linkifyLeanPairs, refToCanvas, type LabelRegionInfo, type ResolvedRef } from '../docLinks'
+import { linkifyArrowRefs, linkifyAtRefs, linkifyLeanPairs, type LabelRegionInfo } from '../docLinks'
 import { PDF_HEIGHT } from '../layoutConstants'
 
 const md = new MarkdownIt({ html: true, breaks: true, linkify: true })
@@ -56,7 +56,7 @@ import {
   dispatchManagedAnnotationViewerHide,
   dispatchManagedAnnotationViewerRequest,
 } from '../wm/annotation-viewer-surface'
-import { bindPreviewEyes, insertPreviewEyes } from '../previewEye'
+import { bindPreviewEyes, eyeOpenDelayMs, insertPreviewEyes } from '../previewEye'
 import { cancelWMDrop, currentWMDropPointer, finishWMDrop, updateWMDrop } from '../wm/drop-targets'
 
 // CodeMirror imports
@@ -336,7 +336,14 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
     const isDraggingRef = useRef(false)
     const dragStartRef = useRef({ y: 0, splitPx: 0 })
     const previewRef = useRef<HTMLDivElement>(null)
-    const contentRef = useRef<HTMLDivElement>(null)
+    const contentRef = useRef<HTMLDivElement | null>(null)
+    // The rendered content is not mounted while the note is being written, so
+    // what binds to it (the doc-link eyes) follows the element, not the mount.
+    const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null)
+    const bindContent = useCallback((el: HTMLDivElement | null) => {
+      contentRef.current = el
+      setContentEl(el)
+    }, [])
     const [cursorFraction, setCursorFraction] = useState(0)
     const [replyContext, setReplyContextState] = useState<string | null>(null)
 
@@ -881,7 +888,47 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
       }
     }, [editor, useVim])
 
-    // Click handler for [->label] doc-link spans
+    // [->label] doc-links: the card they open, and their click.
+    const docLinkHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+    // The place a paper link names, in a card: the preview, or pinned when
+    // the reader asked for it (a click on the eye or on the link's words).
+    const openDocLinkCard = useCallback((target: HTMLElement, pinned: boolean, delayMs: number) => {
+        if (!pageDoc) return
+        if (target.classList.contains('doc-link-unresolved') || target.classList.contains('lean-pair-link')) return
+        if (docLinkHoverTimerRef.current) clearTimeout(docLinkHoverTimerRef.current)
+        docLinkHoverTimerRef.current = setTimeout(() => {
+          const page = parseInt(target.dataset.refPage || '')
+          const yTop = parseFloat(target.dataset.refYTop || '')
+          if (isNaN(page) || !pageDoc) return
+          const pageIdx = page - 1
+          if (pageIdx < 0 || pageIdx >= pageDoc.pages.length) return
+          const pageBounds = pageDoc.pages[pageIdx].bounds
+          const REGION_H = pageBounds.height * 0.3
+          let cy: number
+          if (!isNaN(yTop)) {
+            const scale = pageBounds.height / PDF_HEIGHT
+            cy = pageBounds.y + yTop * scale
+          } else {
+            cy = pageBounds.y + pageBounds.height / 2
+          }
+	          const bounds = { x: pageBounds.x, y: cy - REGION_H / 2, w: pageBounds.width, h: REGION_H }
+	          const chipRect = target.getBoundingClientRect()
+	          const label = target.textContent?.trim() || `p.${page}`
+	          dispatchManagedAnnotationViewerRequest({
+	            surfaceKey: `${shape.id}:math-note-doc-link:${label}:${page}:${isNaN(yTop) ? 'page' : yTop}`,
+	            bounds,
+	            shapeIds: [],
+	            label,
+	            chipRect: { left: chipRect.left, top: chipRect.top, right: chipRect.right, bottom: chipRect.bottom, width: chipRect.width, height: chipRect.height },
+	            owner: currentManagedSurfaceOwner(),
+	            source: `${shape.id}:doc-link:${target.dataset.refValue || label}`,
+	            viewport: managedViewportSize(),
+	            pinned,
+	          })
+	        }, delayMs)
+    }, [pageDoc, shape.id])
+
     const handleDocLinkClick = useCallback((e: React.MouseEvent) => {
       const target = (e.target as HTMLElement).closest('.doc-link') as HTMLElement | null
       if (!target || !pageDoc) return
@@ -892,15 +939,10 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
         return
       }
       if (target.classList.contains('doc-link-unresolved')) return
-      const page = parseInt(target.dataset.refPage || '')
-      const yTop = parseFloat(target.dataset.refYTop || '')
-      if (isNaN(page)) return
-      const resolved: ResolvedRef = { page, pdfY: !isNaN(yTop) ? yTop : undefined }
-      const canvasPos = refToCanvas(resolved, pageDoc.pages, PDF_HEIGHT)
-      if (!canvasPos) return
+      // The place it names, pinned in a card, as a click on its eye opens it.
       e.stopPropagation()
-      editor.centerOnPoint(canvasPos, { animation: { duration: 300 } })
-    }, [pageDoc, editor, shape])
+      openDocLinkCard(target, true, 0)
+    }, [pageDoc, editor, shape, openDocLinkCard])
 
     const handleBulletClick = useCallback((e: React.MouseEvent): boolean => {
       if (!isOutlineTabActive) return false
@@ -955,7 +997,8 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
     const handleContentPointerDown = useCallback((e: React.PointerEvent) => {
       // A Lean pairing is followed on the press, as a bullet is: one action,
       // whether or not the note is selected.
-      if (e.button === 0 && (e.target as HTMLElement).closest('.lean-pair-link')) {
+      // So is a paper link's: a click on an unselected note never reaches onClick.
+      if (e.button === 0 && (e.target as HTMLElement).closest('.lean-pair-link, .doc-link:not(.doc-link-unresolved)')) {
         stopEventPropagation(e)
         handleDocLinkClick(e)
         return
@@ -968,7 +1011,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
     // A focused Lean pairing follows on Enter or Space, as a link does.
     const handleContentKeyDown = useCallback((e: React.KeyboardEvent) => {
       if (e.key !== 'Enter' && e.key !== ' ') return
-      const link = (e.target as HTMLElement).closest<HTMLElement>('.lean-pair-link')
+      const link = (e.target as HTMLElement).closest<HTMLElement>('.lean-pair-link, .doc-link:not(.doc-link-unresolved)')
       if (!link) return
       e.preventDefault()
       stopEventPropagation(e)
@@ -977,51 +1020,16 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
 
     const handleContentClick = useCallback((e: React.MouseEvent) => {
       // Followed on the press already (handleContentPointerDown).
-      if ((e.target as HTMLElement).closest('.lean-pair-link')) return
+      if ((e.target as HTMLElement).closest('.lean-pair-link, .doc-link:not(.doc-link-unresolved)')) return
       handleDocLinkClick(e)
     }, [handleDocLinkClick])
 
-    // Hover handler for [->label] doc-link spans
-    const docLinkHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    // [->label] doc-links' preview eyes, on whatever content element is mounted.
     useEffect(() => {
-      const el = contentRef.current
+      const el = contentEl
       if (!el) return
       // The eye before a doc-link is its preview trigger (src/previewEye.ts);
       // resting on the link's words previews nothing.
-      function onMouseOver(target: HTMLElement) {
-        if (!pageDoc) return
-        if (target.classList.contains('doc-link-unresolved')) return
-        if (docLinkHoverTimerRef.current) clearTimeout(docLinkHoverTimerRef.current)
-        docLinkHoverTimerRef.current = setTimeout(() => {
-          const page = parseInt(target.dataset.refPage || '')
-          const yTop = parseFloat(target.dataset.refYTop || '')
-          if (isNaN(page) || !pageDoc) return
-          const pageIdx = page - 1
-          if (pageIdx < 0 || pageIdx >= pageDoc.pages.length) return
-          const pageBounds = pageDoc.pages[pageIdx].bounds
-          const REGION_H = pageBounds.height * 0.3
-          let cy: number
-          if (!isNaN(yTop)) {
-            const scale = pageBounds.height / PDF_HEIGHT
-            cy = pageBounds.y + yTop * scale
-          } else {
-            cy = pageBounds.y + pageBounds.height / 2
-          }
-	          const bounds = { x: pageBounds.x, y: cy - REGION_H / 2, w: pageBounds.width, h: REGION_H }
-	          const chipRect = target.getBoundingClientRect()
-	          const label = target.textContent?.trim() || `p.${page}`
-	          dispatchManagedAnnotationViewerRequest({
-	            surfaceKey: `${shape.id}:math-note-doc-link:${label}:${page}:${isNaN(yTop) ? 'page' : yTop}`,
-	            bounds,
-	            shapeIds: [],
-	            label,
-	            chipRect: { left: chipRect.left, top: chipRect.top, right: chipRect.right, bottom: chipRect.bottom, width: chipRect.width, height: chipRect.height },
-	            owner: currentManagedSurfaceOwner(),
-	            source: `${shape.id}:doc-link:${target.dataset.refValue || label}`,
-	            viewport: managedViewportSize(),
-	          })
-	        }, 800)
-	      }
       function onMouseOut(related: Element | null) {
 	        if (related?.closest('.annotation-viewer')) return false
 	        if (docLinkHoverTimerRef.current) clearTimeout(docLinkHoverTimerRef.current)
@@ -1038,7 +1046,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
       })
       eyeObserver.observe(el, { childList: true, subtree: true })
       const unbindEyes = bindPreviewEyes(el, '.doc-link', {
-        open: link => onMouseOver(link),
+        open: (link, _eye, trigger) => openDocLinkCard(link, trigger === 'click', eyeOpenDelayMs(trigger, 800)),
         close: (_link, _eye, related) => onMouseOut(related),
       })
       return () => {
@@ -1046,7 +1054,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
         unbindEyes()
         if (docLinkHoverTimerRef.current) clearTimeout(docLinkHoverTimerRef.current)
       }
-    }, [pageDoc, editor])
+    }, [contentEl, openDocLinkCard])
 
     // Divider drag handlers
     const handleDividerPointerDown = useCallback((e: React.PointerEvent) => {
@@ -1334,7 +1342,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
 
       content = (
         <div
-          ref={contentRef}
+          ref={bindContent}
           onPointerDown={handleContentPointerDown}
           onClick={handleContentClick}
           onKeyDown={handleContentKeyDown}
