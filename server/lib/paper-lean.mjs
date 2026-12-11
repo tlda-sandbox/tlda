@@ -452,7 +452,10 @@ function variablesHtml(defs, block, rootNamespace, from) {
   if (!defs || !block?.path) return []
   const line = block.declaration?.line || block.startLine
   const variables = leanVariablesAt(defs.index, block.path, line)
-  const notations = blockNotations(defs.index, block)
+  // A block of several declarations is shown whole, so its notation is
+  // what any of them uses.
+  const shown = (block.declarations?.length > 1 ? block.source : block.declaration?.text || block.source) || ''
+  const notations = leanNotationsUsedBy(defs.index, block.path, line, shown, { imported: true })
   if (!variables.length && !notations.length) return []
   const identify = excerptIdentifiers(defs, block, from)
   const out = []
@@ -469,61 +472,9 @@ function variablesHtml(defs, block, rootNamespace, from) {
     out.push(`<div class="lean-vars" title="The notation in force here: what each symbol in the declaration below stands for.">`,
       ...runs.map(run => renderLeanExcerpt(run.lines.join('\n'), { rootNamespace, sourceNotation: false,
         identify: run.path === block.path ? identify : excerptIdentifiers(defs, { path: run.path, startLine: run.line, endLine: run.line, declaration: { line: run.line } }, from) })),
-      ...notationDifferences(defs, notations, from),
       '</div>', '')
   }
   return out
-}
-
-// The notation a block's excerpt uses. A block of several declarations is
-// shown whole, so its notation is what any of them uses.
-function blockNotations(index, block) {
-  const line = block.declaration?.line || block.startLine
-  const shown = (block.declarations?.length > 1 ? block.source : block.declaration?.text || block.source) || ''
-  return leanNotationsUsedBy(index, block.path, line, shown, { imported: true })
-}
-
-const notationMeaning = n => n.rhs.replace(/\s+/g, ' ').trim()
-
-/** Each symbol's meanings across the items the column shows: for each
- *  differently written meaning, the first item that uses it. */
-function notationMeanings(index, rows) {
-  const meanings = new Map()
-  for (const row of rows) {
-    for (const block of row.lean?.blocks || []) {
-      if (!block.path) continue
-      for (const n of blockNotations(index, block)) {
-        if (!meanings.has(n.symbol)) meanings.set(n.symbol, new Map())
-        const known = meanings.get(n.symbol)
-        if (!known.has(notationMeaning(n))) known.set(notationMeaning(n), row)
-      }
-    }
-  }
-  return meanings
-}
-
-/** Below a notation box: each symbol whose meaning here is written
- *  differently from its meaning in another item the column shows, with
- *  that item. Nothing when they agree. */
-function notationDifferences(defs, notations, from) {
-  const meanings = defs.canvas.meanings
-  if (!meanings) return []
-  const lines = []
-  const seen = new Set()
-  for (const n of notations) {
-    if (seen.has(n.symbol)) continue
-    seen.add(n.symbol)
-    const here = notationMeaning(n)
-    const others = [...(meanings.get(n.symbol) || [])].filter(([meaning]) => meaning !== here)
-    if (!others.length) continue
-    const where = others.slice(0, 3).map(([meaning, row]) => {
-      const page = row.clip?.page ?? row.page
-      return `<span role="button" tabindex="0" class="lean-use-chip" data-lean-jump-label="${escapeHtml(row.label)}" data-lean-jump-target="${escapeHtml(row.target)}" data-lean-jump-page="${page ?? ''}" data-lean-from="${escapeHtml(from)}" title="There ${escapeHtml(n.symbol)} is ${escapeHtml(meaning)}">${escapeHtml(itemName(row))}</span>`
-    })
-    const more = others.length > 3 ? ` and ${others.length - 3} more` : ''
-    lines.push(`<code>${escapeHtml(n.symbol)}</code> here ≠ <code>${escapeHtml(n.symbol)}</code> in ${where.join(', ')}${more}`)
-  }
-  return lines.length ? [`<p class="lean-notation-differs" style="color: #b45309; font-size: 0.85em; margin: 0.2em 0 0;" title="The same symbol is written to mean something else in another item this column shows.">${lines.join('<br>')}</p>`] : []
 }
 
 /**
@@ -1311,9 +1262,6 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null } 
   // The paper item each declaration is printed as: the first item whose
   // Lean block declares it, whether or not the column shows that item.
   if (canvas) {
-    // What each notation symbol is written to mean across the shown items,
-    // so a box can say where the same symbol means something else.
-    canvas.meanings = notationMeanings(leanIndex, [...shown, ...[...folded.values()].flat()])
     canvas.printed = new Map()
     for (const row of record.rows) {
       if (row.repeat) continue
