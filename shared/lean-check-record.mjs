@@ -15,7 +15,9 @@
 //     "mappings": [ { "project": "<project>", "label": "<its tex label>", "declaration": "<Lean name>"? } ]? } ],
 //   "uses": { "edges": { "<decl>": ["<decl it rests on>", ...] }, "conclusions": { "<endpoint>": ["..."] }?,
 //     "assumed": true?, "truncated": false }?
+//   "notations": [ { "line": 1, "start": 0, "end": 1, "expansion": "<term>", "type": "<type>", "head": "<constant>"? } ]?
 // }
+// Notation ranges use 1-based lines and 0-based UTF-16 columns, end exclusive.
 //
 // `uses` is what Lean reported each endpoint's statement rests on among the
 // project's own declarations (outside Lean, Std and Mathlib): a definition's
@@ -86,6 +88,11 @@ export function parseLeanCheckRecord(text) {
       return { error: 'malformed references' }
     }
   }
+  if (record.notations !== undefined && (!Array.isArray(record.notations) || !record.notations.every(use =>
+    use && [use.line, use.start, use.end].every(Number.isSafeInteger)
+    && use.line >= 1 && use.start >= 0 && use.end > use.start
+    && isString(use.expansion) && use.expansion && isString(use.type) && use.type
+    && (use.head === undefined || (isString(use.head) && use.head))))) return { error: 'malformed notations' }
   return { record }
 }
 

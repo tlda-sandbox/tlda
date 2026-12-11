@@ -590,6 +590,7 @@ export function AnnotationViewer({
   }
 
   const isPinnedOrNav = state === 'pinned' || state === 'navigated'
+  const leanNotation = data.managedRequest.payload.leanNotation
   // A frame naming no document (a file shown as text) has nowhere for Go to go.
   const hasDestination = !data?.frame || Boolean(data.frame.reading || data.frame.markdownSource || data.frame.href)
   const shouldLetCanvasOwnEvent = (event: { target: EventTarget | null }) =>
@@ -687,7 +688,7 @@ export function AnnotationViewer({
       data-managed-surface-id={data.managedSurfaceId}
       data-managed-layer-id={data.managedLayerId}
       data-managed-hit-policy={data.managedHitPolicy}
-      style={{ width: size.w, position: 'fixed', left, top, zIndex: 9999, pointerEvents: 'auto' }}
+      style={{ width: size.w, height: leanNotation ? size.h : undefined, position: 'fixed', left, top, zIndex: 9999, pointerEvents: 'auto' }}
       onMouseEnter={() => {
         if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current)
       }}
@@ -752,8 +753,9 @@ export function AnnotationViewer({
         stopEventPropagation(e)
       }}
     >
+      {leanNotation && <code className="annotation-viewer-lean-notation">{leanNotation}</code>}
       {/* Canvas — read-only, full page width, click anywhere to pin */}
-      <div ref={canvasWrapRef} className="annotation-viewer-canvas" style={{ height: size.h }}>
+      <div ref={canvasWrapRef} className="annotation-viewer-canvas" style={leanNotation ? { flex: 1 } : { height: size.h }}>
         {data.frame ? (
           <SlideIframePreview key={data.managedSurfaceId} frame={data.frame} width={size.w} height={size.h} />
         ) : (

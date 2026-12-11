@@ -69,7 +69,9 @@ export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRe
   const leanRefs = new Map()
   for (const companion of companions) {
     const recorded = records.has(companion.file) ? parseLeanCheckRecord(records.get(companion.file)).record : null
-    if (recorded?.references && recorded.sha256 === createHash('sha256').update(companion.content).digest('hex')) leanRefs.set(companion.file, recorded.references)
+    if ((recorded?.references || recorded?.notations) && recorded.sha256 === createHash('sha256').update(companion.content).digest('hex')) {
+      leanRefs.set(companion.file, { ...recorded.references, notations: recorded.notations })
+    }
   }
   const where = clips(outDir, targets)
   for (const row of rows) if (!row.repeat) row.clip = where.get(row.key) || null
@@ -159,7 +161,7 @@ const leanCode = source => String(source).split('\n').filter(line => !/^\s*--\s*
 /** Shorten repeated project-local namespace prefixes (`Root.Sub.Name` → `Name`)
  *  when unambiguous within the excerpt, returning both the shortened text and
  *  a tooltip map (`short` → `full`) so hovering shows the exact Lean name. */
-export function shortenLeanNamespacesWithMap(text, rootNamespace) {
+export function shortenLeanNamespacesWithMap(text, rootNamespace, onShorten) {
   const tooltips = new Map()
   if (!rootNamespace || !text) return { text: String(text || ''), tooltips }
   const escaped = rootNamespace.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -172,11 +174,14 @@ export function shortenLeanNamespacesWithMap(text, rootNamespace) {
     if (!byShort.has(short)) byShort.set(short, new Set())
     byShort.get(short).add(full)
   }
-  const shortened = String(text).replace(re, full => {
+  const shortened = String(text).replace(re, (full, offset) => {
     const parts = full.split('.')
     const short = parts.at(-1)
     const display = byShort.get(short)?.size === 1 ? short : parts.slice(-2).join('.')
-    if (display !== full) tooltips.set(display, full)
+    if (display !== full) {
+      tooltips.set(display, full)
+      onShorten?.(offset, full.length, display.length)
+    }
     return display
   })
   return { text: shortened, tooltips }
@@ -338,11 +343,13 @@ function isRedundantDocstring(doc, row) {
 // Lean is drawn as the app draws a Lean document (lean-source-page.mjs), as
 // one HTML block: markdown-it ends an HTML block at a blank line, and an
 // empty Lean line is a span, never a blank line. Wrapped for the 800 px column.
-function renderLeanExcerpt(raw, { rootNamespace = null, isStructure = false, links = null, identify = null } = {}) {
+function renderLeanExcerpt(raw, { rootNamespace = null, isStructure = false, links = null, identify = null, sourceNotation = true } = {}) {
   const cleaned = isStructure ? leanCode(raw) : String(raw).replace(/\s+$/, '')
-  const { text: shortened, tooltips } = shortenLeanNamespacesWithMap(cleaned, rootNamespace)
+  const edits = []
+  const { text: shortened, tooltips } = shortenLeanNamespacesWithMap(cleaned, rootNamespace,
+    (offset, length, shown) => edits.push({ offset, length, shown }))
   const dimLines = boilerplateLines(shortened, { isStructure })
-  return leanCodeBlockHtml(shortened, { wrap: true, dimLines, tooltips, links, identify: identify?.(cleaned) })
+  return leanCodeBlockHtml(shortened, { wrap: true, dimLines, tooltips, links, identify: identify?.(cleaned, sourceNotation ? edits : null) })
 }
 
 // ------------------------------------------------- identifiers in an excerpt
@@ -381,11 +388,16 @@ function definitionsOnCanvas(index, target, leanRefs = null) {
         else {
           const lines = content.split('\n')
           const byLine = new Map()
-          for (const [line, col, end, name] of recorded.at) {
+          for (const [line, col, end, name] of recorded.at || []) {
             if (!byLine.has(line)) byLine.set(line, [])
             byLine.get(line).push({ text: (lines[line - 1] || '').slice(col, end), name: recorded.names[name] })
           }
-          references.set(path, { lines, byLine })
+          const notations = new Map()
+          for (const use of recorded.notations || []) {
+            if (!notations.has(use.line)) notations.set(use.line, [])
+            notations.get(use.line).push(use)
+          }
+          references.set(path, { lines, byLine, notations, hasReferences: Boolean(recorded.at) })
         }
       }
       return references.get(path)
@@ -443,10 +455,10 @@ function variablesHtml(defs, block, rootNamespace, from) {
   const identify = excerptIdentifiers(defs, block, from)
   const out = []
   if (variables.length) out.push(`<div class="lean-vars" title="The variable lines in force here: Lean adds these binders to the declaration below.">`,
-    renderLeanExcerpt(variables.join('\n'), { rootNamespace, identify }), '</div>', '')
+    renderLeanExcerpt(variables.join('\n'), { rootNamespace, identify, sourceNotation: false }), '</div>', '')
   // What a symbol in the statement stands for; its names link like any other.
   if (notations.length) out.push(`<div class="lean-vars" title="The notation in force here: what each symbol in the declaration below stands for.">`,
-    renderLeanExcerpt(notations.join('\n'), { rootNamespace, identify }), '</div>', '')
+    renderLeanExcerpt(notations.join('\n'), { rootNamespace, identify, sourceNotation: false }), '</div>', '')
   return out
 }
 
@@ -520,7 +532,7 @@ function excerptIdentifiers(defs, block, from) {
     const name = new RegExp(`^${LEAN_NAME}$`, 'u')
     return (unnamedSymbols = [...symbols.keys()].filter(s => !name.test(s)).sort((a, b) => b.length - a.length))
   }
-  return text => {
+  return (text, edits) => {
     const bound = leanBoundNames(text)
     const textual = (_shown, full) => {
       if (bound.has(full.split('.')[0])) return null
@@ -533,7 +545,7 @@ function excerptIdentifiers(defs, block, from) {
     // file (an elaborated statement, which prints full names) is read as text.
     const at = sourceLines(refs.lines, String(text).split('\n'), declarationLine)
     const seen = new Map()
-    const identify = (shown, full, line) => {
+    const identify = refs.hasReferences ? (shown, full, line) => {
       const source = line === undefined ? null : at[line]
       if (!source) return textual(shown, full)
       const here = (refs.byLine.get(source) || []).filter(ref => ref.text === full || ref.text === shown)
@@ -542,9 +554,16 @@ function excerptIdentifiers(defs, block, from) {
       const nth = seen.get(key) || 0
       seen.set(key, nth + 1)
       return mark(here[Math.min(nth, here.length - 1)].name)
-    }
+    } : textual
     identify.components = true
     identify.symbols = textual.symbols
+    if (edits && refs.notations.size) {
+      const ranges = notationExcerptRanges(refs, text, edits, declarationLine, block.endLine || declarationLine, (use, shown) => {
+        const link = mark(use.head) || mark(symbol(shown))
+        return link && `${link} role="button" tabindex="0" data-lean-notation="${escapeHtml(`${shown} : ${use.type} := ${use.expansion}`)}"`
+      })
+      identify.notations = line => ranges.get(line) || []
+    }
     return identify
   }
   // A resolved project declaration as a link: to its column item, else to
@@ -566,6 +585,50 @@ function excerptIdentifiers(defs, block, from) {
       : defs.canvas.jump(target, from)
     return ` data-lean-def="${escapeHtml(primary)}"${go}`
   }
+}
+
+function notationExcerptRanges(refs, text, edits, firstLine, lastLine, link) {
+  const ranges = new Map()
+  let cursor = firstLine - 1
+  let offset = 0
+  for (const [index, line] of text.split('\n').entries()) {
+    const startOfLine = offset
+    offset += line.length + 1
+    const wanted = line.trim()
+    if (!wanted) continue
+    // Only written lines in this declaration can have an elaborated use.
+    const limit = Math.min(lastLine, refs.lines.length)
+    let source = cursor
+    for (; source < limit; source++) {
+      const raw = refs.lines[source].trim()
+      if (raw === wanted || (raw.startsWith(wanted) && /^\s*:=/.test(raw.slice(wanted.length)))) break
+    }
+    if (source >= limit) continue
+    cursor = source + 1
+    const raw = refs.lines[source]
+    const indent = line.search(/\S/) - raw.search(/\S/)
+    const displayColumn = col => {
+      let result = col + indent
+      const position = startOfLine + result
+      for (const edit of edits) {
+        if (edit.offset < startOfLine) continue
+        if (edit.offset >= position) break
+        if (edit.offset + edit.length > position) return null
+        result += edit.shown - edit.length
+      }
+      return result
+    }
+    const here = []
+    for (const use of refs.notations.get(source + 1) || []) {
+      if (use.end + indent > line.length) continue
+      const start = displayColumn(use.start), end = displayColumn(use.end)
+      if (start === null || end === null || start < (here.at(-1)?.end ?? 0) || end <= start) continue
+      const attrs = link(use, raw.slice(use.start, use.end))
+      if (attrs) here.push({ start, end, attrs })
+    }
+    if (here.length) ranges.set(index, here)
+  }
+  return ranges
 }
 
 /** For each excerpt line, the 1-based line of the file it is a copy of, or
@@ -867,13 +930,13 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     if (authored) {
       out.push(renderLeanExcerpt(authored, { rootNamespace: blockNs, isStructure: false, links: story?.links, identify }), '')
       out.push('<details>', '<summary>Kernel-elaborated type</summary>', '')
-      out.push(renderLeanExcerpt(block.check.statement, { rootNamespace: blockNs, isStructure: false, identify }), '')
+      out.push(renderLeanExcerpt(block.check.statement, { rootNamespace: blockNs, isStructure: false, identify, sourceNotation: false }), '')
       out.push('</details>', '')
     } else {
       // A block of several declarations (a part (a) stated beside the
       // structure holding (b) and (c)) is shown whole: every one is the item.
       const text = block.check?.statement || (block.declarations?.length > 1 ? leanCode(block.source) : null) || block.declaration?.text || leanCode(block.source)
-      if (text) out.push(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null, identify }), '')
+      if (text) out.push(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null, identify, sourceNotation: !block.check?.statement }), '')
     }
   }
   if (story) out.push(story.html, '')

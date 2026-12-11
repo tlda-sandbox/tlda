@@ -107,6 +107,33 @@ function renderNames(text, tooltips, links, identify, line) {
   }).join('')
 }
 
+function renderLeanLine(tokens, tooltips, links, identify, line) {
+  const ranges = identify?.notations?.(line) || []
+  let offset = 0, range = 0, html = ''
+  for (const token of tokens) {
+    const italic = token.fontStyle & 1 ? ';font-style:italic' : ''
+    const colored = content => `<span style="color:${escapeAttribute(String(token.color || ''))}${italic}">${content}</span>`
+    const tokenStart = offset
+    const end = tokenStart + token.content.length
+    const take = to => token.content.slice(offset - tokenStart, to - tokenStart)
+    while (offset < end) {
+      const notation = ranges[range]
+      if (!notation || offset < notation.start) {
+        const stop = Math.min(end, notation?.start ?? end)
+        html += colored(renderTokenContent(take(stop), tooltips, links, italic ? null : identify, line))
+        offset = stop
+      } else {
+        if (offset === notation.start) html += `<span class="lean-def"${notation.attrs}>`
+        const stop = Math.min(end, notation.end)
+        html += colored(escapeText(take(stop)))
+        offset = stop
+        if (offset === notation.end) { html += '</span>'; range++ }
+      }
+    }
+  }
+  return html
+}
+
 /** Lean source as coloured line spans. `anchors` gives each line its
  *  `id="L<n>"` and `data-source-line`, for a page that is the file itself.
  *  `dimLines` optionally marks boilerplate line indices (0-based) with class
@@ -120,10 +147,7 @@ export function leanLinesHtml(source, { anchors = true, dimLines = null, tooltip
     const tip = dimLines instanceof Map ? dimLines.get(index) : null
     const cls = isDim ? 'line lean-bp' : 'line'
     const titleAttr = tip ? ` title="${escapeAttribute(tip)}"` : ''
-    return `<span class="${cls}"${anchors ? ` id="L${index + 1}" data-source-line="${index + 1}"` : ''}${titleAttr}>${tokens.map(token => {
-      const italic = token.fontStyle & 1 ? ';font-style:italic' : ''
-      return `<span style="color:${escapeAttribute(String(token.color || ''))}${italic}">${renderTokenContent(token.content, tooltips, links, token.fontStyle & 1 ? null : identify, index)}</span>`
-    }).join('')}</span>`
+    return `<span class="${cls}"${anchors ? ` id="L${index + 1}" data-source-line="${index + 1}"` : ''}${titleAttr}>${renderLeanLine(tokens, tooltips, links, identify, index)}</span>`
   }).join('\n')
 }
 
