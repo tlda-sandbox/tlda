@@ -530,3 +530,30 @@ test('a Lean convention is listed under the structure that declares it, not the 
   })
   assert.deepEqual(at(rows, 'as:b').lean.hiddenFields.map(f => `${f.structure}.${f.field}`), ['Second.wiring'])
 })
+
+test("a statement reaches what its notation stands for, and one definition's body further", () => {
+  const withNotation = lean
+    .replace('def Selection : Prop := ∀ n : ℕ, 0 ≤ n\n', `def Selection : Prop := ∀ n : ℕ, 0 ≤ n
+
+local notation "τ̂" => estimate 0
+
+def estimate (n : ℕ) : ℕ := appendixThing n
+
+-- ---- \\ref{lem:appendix-only} ----
+-- > Nobody in the body needs this.
+def appendixThing (n : ℕ) : ℕ := n
+`)
+    .replace('theorem main (h : Conditions) (s : Second) (sel : Selection) : True := trivial', 'theorem main (h : Conditions) (s : Second) (sel : Selection) : τ̂ = τ̂ := rfl')
+  const marked = { ...companion, content: withNotation }
+  const run2 = content => paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }, { target: 'supplement', root: 'paper/supplement.tex', read, theoremMap: {} }],
+    companions: [{ ...companion, content }], records: new Map([[companion.file, record]]),
+  })
+  const reachedVia = (result, label) => {
+    const index = result.rows.findIndex(row => !row.repeat && row.label === label)
+    return index >= 0 && index < result.reached ? [result.rows[index].via, result.rows[index].parent] : null
+  }
+  assert.deepEqual(reachedVia(run2(marked.content), 'lem:appendix-only'), ['lean', 'main\u0000thm:main'])
+  // Without the notation in the statement, nothing reaches it.
+  assert.equal(reachedVia(run2(withNotation.replace(': τ̂ = τ̂ := rfl', ': True := trivial')), 'lem:appendix-only'), null)
+})

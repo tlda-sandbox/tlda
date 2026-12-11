@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { maskLeanNonCode, maskTexComments, parseSymbolicBlocks, readingsInHeader } from './symbolic-reading.mjs'
 import { leanBlockProvedBy, leanCheckRecordPath, leanCheckStatus, parseLeanCheckRecord } from './lean-check-record.mjs'
+import { leanDeclarationIndex, leanNotationsUsedBy, leanScopeAt, resolveLeanIdentifier } from './lean-identifiers.mjs'
 
 const digest = text => createHash('sha256').update(text).digest('hex')
 
@@ -401,6 +402,12 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
   // What a Lean statement takes: the companion declarations heading its
   // hypotheses (binder types and premises), and the paper-labelled
   // definitions it names anywhere.
+  // Names a text binds itself (`(row : …)`, `(u γ mass : ℝ)`, `fun n sample =>`):
+  // variables, never declarations it takes.
+  const boundNames = code => new Set([
+    ...[...code.matchAll(/[({⦃\[]\s*([^:(){}\[\]⦃⦄]+?)\s*:(?!=)/gu)].flatMap(m => m[1].trim().split(/\s+/)),
+    ...[...code.matchAll(/\bfun\s+([^=]+?)=>/gu)].flatMap(m => m[1].trim().split(/\s+/)),
+  ])
   const companionNamed = (name, own) => (declarationByShort.get(name.split('.').at(-1)) || []).filter(d => !own.has(d.name) && d.kind !== 'theorem')
   const leanTakes = (text, own) => {
     const code = maskLeanNonCode(text || '')
@@ -410,11 +417,42 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     }
     // A name the statement binds itself (`(u γ mass : ℝ)`) is a variable,
     // never a declaration it takes.
-    const bound = new Set([...code.matchAll(/[({⦃\[]\s*([^:(){}\[\]⦃⦄]+?)\s*:(?!=)/gu)].flatMap(m => m[1].trim().split(/\s+/)))
+    const bound = boundNames(code)
     const hypotheses = [...heads].filter(name => !bound.has(name)).flatMap(name => companionNamed(name, own))
     const named = new Set([...code.matchAll(/[A-Za-z_][A-Za-z0-9_'.₀-₉]*/gu)].map(m => m[0]))
     const definitions = [...named].flatMap(name => companionNamed(name, own).filter(d => d.block))
     return { hypotheses, definitions }
+  }
+  // What a statement reaches through the notation it uses and, one level
+  // down, the bodies of the definitions it names: `τ̂` stands for
+  // `estimate`, whose body is the paper's estimator. Tagged declarations only.
+  let notationIndex = null
+  const namesIn = text => {
+    const code = maskLeanNonCode(text || '')
+    const bound = boundNames(code)
+    return [...new Set([...code.matchAll(/[A-Za-z_][A-Za-z0-9_'.₀-₉]*/gu)].map(m => m[0]))].filter(name => !bound.has(name))
+  }
+  const leanReachesThrough = (block, statement, own) => {
+    notationIndex ||= leanDeclarationIndex(companions.map(c => ({ file: c.file, content: c.content })))
+    const byQualified = new Map(declarations.map(d => [d.qualified, d]))
+    // Each name resolved where it is written, as Lean would: a section
+    // variable called `model` is not some other file's `def model`.
+    const resolved = (path, line, text) => {
+      const scope = leanScopeAt(notationIndex, path, line)
+      return namesIn(text).map(name => resolveLeanIdentifier(notationIndex, name, scope)).map(q => q && byQualified.get(q))
+        .filter(d => d && !own.has(d.name) && d.kind !== 'theorem')
+    }
+    const line = block.declaration?.line || block.startLine
+    // The block's own text too: a `-- proved by:` definition's checked
+    // statement only applies it, and its body is where the notation is.
+    const text = `${statement || ''}\n${block.source || ''}`
+    const rhs = leanNotationsUsedBy(notationIndex, block.path, line, text).map(n => n.rhs).join('\n')
+    const first = resolved(block.path, line, `${text}\n${rhs}`)
+    // A definition's own lines, tagged or not: `estimate` may sit in another
+    // item's block, and its body is still where the estimator is.
+    const second = first.filter(d => d.kind !== 'structure')
+      .flatMap(d => resolved(d.path, d.line, d.content.split('\n').slice(d.line - 1, d.endLine).join('\n')))
+    return [...resolved(block.path, line, rhs), ...second].filter(d => d.block)
   }
 
   const pairing = (item, lean, fields) => {
@@ -456,9 +494,11 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     const takes = new Map(), hypotheses = new Map()
     for (const block of lean) {
       if (block.kind !== 'theorem') continue
-      const found = leanTakes(block.check?.statement || block.source, own)
+      const statement = block.check?.statement || block.source
+      const found = leanTakes(statement, own)
       for (const decl of found.hypotheses) { hypotheses.set(decl.name, decl); takes.set(decl.name, decl) }
       for (const decl of found.definitions) takes.set(decl.name, decl)
+      for (const decl of leanReachesThrough(block, statement, own)) if (!takes.has(decl.name)) takes.set(decl.name, decl)
     }
     // A hypothesis no paper label heads: something Lean takes that the paper
     // does not state as an assumption of this item. Declarations whose own

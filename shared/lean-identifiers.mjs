@@ -116,6 +116,22 @@ export function leanNotationsAt(index, file, line) {
   return (index.scopeEventsOf(file).notations || []).filter(v => v.from < line && line < v.to).map(v => v.text)
 }
 
+/**
+ * The notation in force at a line that `text` uses: each command whose first
+ * quoted token appears in it as a token (`D` is not the D of `Design`, nor `τ`
+ * the τ of `τ̂`), with what it stands for (`rhs`, after `=>`).
+ */
+export function leanNotationsUsedBy(index, file, line, text) {
+  return leanNotationsAt(index, file, line).flatMap(command => {
+    const symbol = /"([^"]+)"/.exec(command)?.[1]
+    if (!symbol) return []
+    const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (!new RegExp(`(?<![\\p{L}\\p{N}_'.])${escaped}(?![\\p{L}\\p{N}\\p{M}_'*])`, 'u').test(text)) return []
+    const arrow = command.indexOf('=>')
+    return [{ text: command, symbol, rhs: arrow < 0 ? '' : command.slice(arrow + 2) }]
+  })
+}
+
 const prefixes = namespace => {
   const parts = namespace ? namespace.split('.') : []
   return parts.map((_, i) => parts.slice(0, parts.length - i).join('.'))
