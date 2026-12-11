@@ -2350,7 +2350,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         // The main canvas's editor: a name inside an opened definition (a
         // viewer's copy of the section) is followed on the canvas the same way.
         const mainEditor = getMainEditor(editor) ?? editor
-        const showLeanPlace = async (target: string, label: string, link: HTMLElement) => {
+        const showLeanPlace = async (target: string, label: string, link: HTMLElement, clicked = false) => {
               const onError = (message: string) => showNavigateToast(mainEditor, shape.id, message)
               const owner = isDeviceReady() ? { userId: getHumanId() || '', deviceId: getDeviceId() || '' } : null
               if (!owner?.userId || !owner.deviceId) {
@@ -2367,12 +2367,14 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
               }
               const entry = await paperLeanEntryBounds(mainEditor, target, label, onError)
               if (!entry) return
+              const leanNotation = link.dataset.leanNotation
               dispatchManagedAnnotationViewerRequest({
                 surfaceKey: `${shape.id}:paper-lean:${target}:${label}`,
                 bounds: entry.bounds,
                 shapeIds: [entry.shapeId],
                 label: entry.title,
-                leanNotation: link.dataset.leanNotation,
+                leanNotation,
+                pinned: clicked && Boolean(leanNotation),
                 chipRect,
                 owner,
                 source: `${shape.id}:paper-lean`,
@@ -2386,7 +2388,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                 await showPaperLeanDependency(mainEditor, panel, target, label, message => showNavigateToast(mainEditor, shape.id, message))
                 return
               }
-              await showLeanPlace(target, label, link)
+              await showLeanPlace(target, label, link, true)
             }, (target, label) => hintPaperLeanEntry(mainEditor, target, label))
           : null
         const leanSource = paperLean ? paperLean(doc) : () => {}
@@ -2409,7 +2411,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
               leanEyeTimer = setTimeout(() => {
                 leanEyeTimer = null
                 const label = link.dataset.leanJumpLabel
-                if (label) void showLeanPlace(link.dataset.leanJumpTarget || '', label, link)
+                if (label) void showLeanPlace(link.dataset.leanJumpTarget || '', label, link, trigger === 'click')
               }, eyeOpenDelayMs(trigger, 300))
             },
             close(_link, _eye, _related, dismiss) {
