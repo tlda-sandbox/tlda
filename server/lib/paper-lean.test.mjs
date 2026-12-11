@@ -664,3 +664,115 @@ test('a postfix notation symbol at its use links to what it stands for', async (
   assert.match(measured, /data-lean-def="P\.historyValues"[^>]+data-lean-notation="\(X\) : ℝ := historyValues k"[^]*?\(X\)<\/span>[^]*?data-lean-notation="\(X\) : ℝ := historyValues j"/)
   assert.equal([...measured.matchAll(/data-lean-notation=/g)].length, 2)
 })
+
+// Two files as a reader's companion has them: a scoped mixfix notation in
+// one, and in the other a `D` that means something different in each section.
+const scopedNotationFiles = () => {
+  const reader = [
+    'namespace Proj.Reader',
+    '/-- the function f at every unit -/',
+    'abbrev repeatAcrossUnits {n : ℕ} {Ω : Type*} (f : Ω → ℝ) : Fin n → Ω → ℝ := fun _ z => f z',
+    'scoped notation:max "repeat " n:max f:max => @repeatAcrossUnits n _ f',
+    'end Proj.Reader',
+    '',
+  ].join('\n')
+  const paper = [
+    'import Reader',
+    'namespace Proj.Paper',
+    'open scoped Proj.Reader',
+    'structure PO where',
+    '  D : ℕ → ℝ',
+    'structure Model where',
+    '  po : PO',
+    'variable {n : ℕ}',
+    'section One',
+    'variable (model : Model)',
+    'local notation "D" => repeat n model.po.D',
+    '-- ---- \\ref{eq:one} ----',
+    'def first : Fin n → ℕ → ℝ := D',
+    'end One',
+    'section Two',
+    'variable (po : PO) (sample : ℕ → ℕ)',
+    'local notation "D" => po.D ∘ sample',
+    '-- ---- \\ref{eq:two} ----',
+    'def second : ℕ → ℝ := D',
+    'end Two',
+    'end Proj.Paper',
+    '',
+  ].join('\n')
+  return { reader, paper }
+}
+
+const columnOf = async (files, blocks) => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const leanIndex = leanDeclarationIndex(files)
+  const record = { revision: 'b'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: blocks.length,
+    rows: blocks.map(([label, block], i) => row(label, { via: 'body', depth: 0, parent: null, line: i + 1, kind: 'equation', envName: null, number: String(i + 1),
+      lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [block] } })) }
+  return paperLeanSections(record, { leanIndex }).map(s => s.markdown).join('\n')
+}
+
+const blockAt = (path, content, name, qualified, header) => {
+  const lines = content.split('\n')
+  return { kind: 'def', name, qualified, path, startLine: header, endLine: header + 1, part: null,
+    source: lines.slice(header - 1, header + 1).join('\n'), declaration: { line: header + 1, text: lines[header] }, check: null, fields: [] }
+}
+
+// One item's part of the column: from its anchor to the next item's.
+const itemOf = (md, label) => {
+  const from = md.indexOf(`data-lean-label="${label}"`)
+  const next = md.indexOf('data-lean-label="', from + 1)
+  return md.slice(from, next < 0 ? undefined : next)
+}
+
+test('a scoped mixfix notation from another file links where it is used, and each section\'s D goes to its own meaning', async () => {
+  const { reader, paper } = scopedNotationFiles()
+  const md = await columnOf([{ file: 'checks/Reader.lean', content: reader }, { file: 'checks/Paper.lean', content: paper }], [
+    ['eq:one', blockAt('checks/Paper.lean', paper, 'first', 'Proj.Paper.first', 12)],
+    ['eq:two', blockAt('checks/Paper.lean', paper, 'second', 'Proj.Paper.second', 18)],
+  ])
+  const one = itemOf(md, 'eq:one'), two = itemOf(md, 'eq:two')
+  const boxOf = item => item.slice(item.indexOf('notation in force'), item.indexOf('</div>', item.indexOf('notation in force')))
+  const text = html => html.replace(/<[^>]*>/g, '').replaceAll('&gt;', '>')
+  // Section One: the whole local binding above the declaration, every name in it linked.
+  assert.match(text(boxOf(one)), /local notation "D" => repeat n model\.po\.D/)
+  assert.match(boxOf(one), /data-lean-def="Proj\.Reader\.repeatAcrossUnits"[^>]*>repeatAcrossUnits</, 'the other file\'s notation, its names read there')
+  assert.match(boxOf(one), /data-lean-def="Proj\.Reader\.repeatAcrossUnits"[^>]*>repeat</, 'the keyword of a scoped notation from another file')
+  assert.match(boxOf(one), /data-lean-def="Proj\.Paper\.PO\.D"[^>]*>model\.po\.D</, 'a field path through the section\'s variable')
+  assert.doesNotMatch(boxOf(one), /∘ sample/, 'the other section\'s D is not in force here')
+  // Section One's D opens what it stands for: repeat, the scoped notation's function.
+  assert.match(one, /data-lean-def="Proj\.Reader\.repeatAcrossUnits"[^>]*>D</)
+  // Section Two: its own D.
+  assert.match(text(boxOf(two)), /local notation "D" => po\.D ∘ sample/)
+  assert.match(boxOf(two), /data-lean-def="Proj\.Paper\.PO\.D"[^>]*>po\.D</)
+  assert.doesNotMatch(boxOf(two), /repeat/)
+  assert.match(two, /data-lean-def="Proj\.Paper\.PO\.D"[^>]*>D</)
+  assert.doesNotMatch(two, /repeatAcrossUnits"[^>]*>D</)
+})
+
+test('a postfix notation written in another notation goes where that one goes, through nested aliases', async () => {
+  const { reader } = scopedNotationFiles()
+  const paper = [
+    'import Reader',
+    'namespace Proj.Reader',
+    'def common (f : ℕ → ℝ) : ℕ → ℕ → ℝ := fun _ => f',
+    'def historyValues (f : ℕ → ℝ) := common f',
+    'variable {n : ℕ}',
+    'local notation:max f:max "(X)" => repeat n f',
+    'local notation "μ̃" => historyValues',
+    '-- ---- \\ref{eq:x} ----',
+    'def residual (g : ℕ → ℝ) := g(X) + μ̃ g 0 0',
+    'end Proj.Reader',
+    '',
+  ].join('\n')
+  const md = await columnOf([{ file: 'checks/Reader.lean', content: reader }, { file: 'checks/Paper.lean', content: paper }], [
+    ['eq:x', blockAt('checks/Paper.lean', paper, 'residual', 'Proj.Reader.residual', 8)],
+  ])
+  const code = md.slice(md.indexOf('residual</span>'))
+  assert.match(code, /data-lean-def="Proj\.Reader\.repeatAcrossUnits"[^>]*>\(X\)</, '(X) is repeat n f: it goes where repeat goes')
+  assert.match(code, /data-lean-def="Proj\.Reader\.historyValues"[^>]*>μ̃</)
+  // The alias's own entry links the alias it is written in.
+  const entry = itemOf(md, 'lean:Proj.Reader.historyValues')
+  assert.match(entry, /data-lean-def="Proj\.Reader\.common"[^>]*>common</)
+})
