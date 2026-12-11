@@ -166,7 +166,8 @@
   width: 16px;
   height: 16px;
   cursor: nwse-resize;
-  z-index: 5;
+  /* Above the clip's pan cover (z-index 10), which otherwise took the press. */
+  z-index: 998;
 }
 .annotation-viewer-resize::after {
   content: '';

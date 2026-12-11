@@ -217,6 +217,19 @@ export function AnnotationViewer({
   }, [mainEditor])
 
   const canvasWrapRef = useRef<HTMLDivElement>(null)
+  // A notation card's canvas takes what its header leaves of the viewer. The
+  // clip is sized to it, so its scroll reaches both ends of the declaration.
+  const [notationCanvasH, setNotationCanvasH] = useState<number | null>(null)
+  const notationCard = Boolean(data?.managedRequest.payload.leanNotation)
+  useEffect(() => {
+    const el = canvasWrapRef.current
+    if (!notationCard || !el) return
+    const measure = () => setNotationCanvasH(el.clientHeight || null)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [notationCard, data])
 
   useEffect(() => {
     if (data?.bulletIdx == null) return
@@ -786,12 +799,14 @@ export function AnnotationViewer({
           maxHeightFraction={0.5}
           emphasizeShapeIds={data.shapeIds}
           readOnly={state === 'hovering'}
-          panInteraction={!leanNotation}
+          panInteraction
+          clickThrough={!!leanNotation}
+          height={leanNotation ? notationCanvasH ?? undefined : size.h}
           className="annotation-viewer-clip"
           requestedShapeIds={data.shapeIds}
           shapePredicate={isDocumentClipContentShape}
           interactionMode={state === 'hovering' ? 'preview' : 'pinned'}
-          unboundedPanning
+          unboundedPanning={!leanNotation}
           softAxisLock
         />
         )}
