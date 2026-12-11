@@ -15,9 +15,12 @@ import type { Editor, IndexKey, TLEventInfo, TLLineShape, TLParentId, TLRecord, 
 // progress counts, and it counts as the pointer's whole movement since the
 // press, given to the column once: a repeated write, the translate's write
 // on release and every placement by anyone else add nothing. The movement is
-// the pointer's on screen, at the canvas's zoom: the canvas scrolling under a
-// held pointer (at the window's edge, or moved by a reload) is not the hand
-// moving. The handle is read on its page; it is not taken into a frame or
+// the pointer's in the window, at the canvas's zoom: the canvas scrolling
+// under a held pointer (at the window's edge, or moved by a reload) is not the
+// hand moving, and neither is a point read in another viewport's frame. A
+// release followed by movement with the button still held was not the hand
+// letting go (a rebuild landing mid-drag delivered one): the drag goes on
+// until the button is up. The handle is read on its page; it is not taken into a frame or
 // other container it is dragged over.
 
 export const COLUMN_HANDLE_HEIGHT = 99999
@@ -50,8 +53,10 @@ export interface ColumnHandleOptions {
 }
 
 type Point = { x: number; y: number }
-// Screen points: where the press began and where it was let go.
-type Gesture = { origin: Point; end: Point | null; given: { dx: number; dy: number }; closed: boolean }
+// Window (client) points: where the press began, where the pointer is, and
+// where it was let go.
+type Gesture = { pointerId: number; origin: Point; at: Point; end: Point | null; given: { dx: number; dy: number }; closed: boolean }
+type Press = { pointerId: number; point: Point }
 
 // The press moving a handle, per editor and handle. It outlives a handle
 // instance, so a column rebuilt mid-drag takes the drag over where it was.
@@ -61,6 +66,8 @@ const gesturesOf = (editor: Editor) => {
   if (!map) gestures.set(editor, map = new Map())
   return map
 }
+// The latest press, per editor.
+const presses = new WeakMap<Editor, Press>()
 
 export class ColumnHandle {
   /** Where the handle was last seen on its page: where it comes back if deleted. */
@@ -118,8 +125,9 @@ export class ColumnHandle {
     const map = gesturesOf(this.editor)
     let gesture = map.get(this.options.id)
     if (!gesture) {
-      const origin = this.editor.inputs.getOriginScreenPoint()
-      map.set(this.options.id, gesture = { origin: { x: origin.x, y: origin.y }, end: null, given: { dx: 0, dy: 0 }, closed: false })
+      const press = presses.get(this.editor)
+      const origin = press?.point ?? { x: 0, y: 0 }
+      map.set(this.options.id, gesture = { pointerId: press?.pointerId ?? 1, origin: { ...origin }, at: { ...origin }, end: null, given: { dx: 0, dy: 0 }, closed: false })
     }
     return gesture
   }
@@ -135,7 +143,7 @@ export class ColumnHandle {
       this.emitScheduled = false
       const gesture = gesturesOf(this.editor).get(this.options.id)
       if (this.destroyed || !gesture) return
-      const point = gesture.end ?? this.editor.inputs.getCurrentScreenPoint()
+      const point = gesture.end ?? gesture.at
       const zoom = this.editor.getZoomLevel()
       const whole = axisLockedDrag((point.x - gesture.origin.x) / zoom, (point.y - gesture.origin.y) / zoom)
       const dx = whole.dx - gesture.given.dx
@@ -150,7 +158,7 @@ export class ColumnHandle {
       if (!closing && Math.abs(dy) < 0.5 && Math.abs(dx) < 0.5) return
       gesture.given = whole
       const handle = this.editor.getShape(this.options.id)
-      const at = handle ? this.pagePoint(handle) : this.editor.screenToPage(point)
+      const at = handle ? this.pagePoint(handle) : this.editor.inputs.getCurrentPagePoint()
       this.writeMeta(at.x, at.y)
       this.options.onDrag(dx, dy, at)
     }, 0)
@@ -175,18 +183,45 @@ export class ColumnHandle {
     const onEvent = (info: TLEventInfo) => {
       if (info.type !== 'pointer') return
       const map = gesturesOf(this.editor)
-      if (info.name === 'pointer_down') map.delete(this.options.id)
-      if (info.name === 'pointer_move' && this.translating()) this.openGesture()
+      if (info.name === 'pointer_down') {
+        map.delete(this.options.id)
+        presses.set(this.editor, { pointerId: info.pointerId, point: { x: info.point.x, y: info.point.y } })
+      }
+      if (info.name === 'pointer_move') {
+        const gesture = this.translating() ? this.openGesture() : map.get(this.options.id)
+        if (gesture && !gesture.end) gesture.at = { x: info.point.x, y: info.point.y }
+      }
       if (info.name === 'pointer_up') {
         const gesture = map.get(this.options.id)
         if (!gesture || gesture.end) return
-        const end = this.editor.inputs.getCurrentScreenPoint()
-        gesture.end = { x: end.x, y: end.y }
+        gesture.end = { x: info.point.x, y: info.point.y }
         this.scheduleEmit()
       }
     }
     this.editor.on('event', onEvent)
     this.stops.push(() => this.editor.off('event', onEvent))
+    // The window's own pointer moves: with the button still held after a
+    // release, the drag was not let go and goes on from where it is.
+    const doc = this.editor.getContainer().ownerDocument
+    const onMove = (e: PointerEvent) => {
+      const gesture = gesturesOf(this.editor).get(this.options.id)
+      if (!gesture || e.pointerId !== gesture.pointerId || !(e.buttons & 1)) return
+      gesture.at = { x: e.clientX, y: e.clientY }
+      if (gesture.end) {
+        gesture.end = null
+        gesture.closed = false
+      }
+      this.scheduleEmit()
+    }
+    // Any new press, wherever it lands, ends a let-go drag for good.
+    const onDown = () => {
+      const map = gesturesOf(this.editor)
+      if (map.get(this.options.id)?.end) map.delete(this.options.id)
+    }
+    doc.addEventListener('pointermove', onMove, true)
+    doc.addEventListener('pointerdown', onDown, true)
+    this.stops.push(() => doc.removeEventListener('pointermove', onMove, true))
+    this.stops.push(() => doc.removeEventListener('pointerdown', onDown, true))
     this.stops.push(this.editor.store.listen(({ changes, source }) => {
       if (this.destroyed) return
       for (const r of Object.values(changes.removed) as TLRecord[]) {

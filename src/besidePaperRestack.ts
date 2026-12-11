@@ -4,7 +4,7 @@ import { BESIDE_PAPER_ROLE, besidePaperX, paperPageTop, stackBesidePaper } from 
 import { ColumnHandle, COLUMN_HANDLE_HEIGHT } from './hooks/columnHandle'
 import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from './wm/page-column-surface'
 import { requestManagedSurface } from './wm/managed-surfaces'
-import { getDeviceId, getHumanId, isDeviceReady, whenDeviceReady } from './fleet/fleet-data.mjs'
+import { getDeviceId, getHumanId, isDeviceReady, subscribe, whenDeviceReady } from './fleet/fleet-data.mjs'
 import { isPaperLeanVisible, registerPaperLeanEditor, subscribePaperLeanVisibility } from './paperLeanVisibility'
 
 // The paper's Lean sections, kept beside their pages. They grow to their
@@ -100,13 +100,15 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
   applyLocalVisibility()
 
   const syncHandle = (x: number) => {
-    if (!handle) return
-    const shape = editor.getShape(handle.id)
+    const shape = editor.getShape(handleId)
     const targetX = x - 10
     const targetY = currentY() - COLUMN_HANDLE_HEIGHT / 2
-    if (shape && (Math.abs(shape.x - targetX) > 0.5 || Math.abs(shape.y - targetY) > 0.5)) {
-      handle.moveTo(targetX, targetY)
-    }
+    if (!shape || (Math.abs(shape.x - targetX) <= 0.5 && Math.abs(shape.y - targetY) <= 0.5)) return
+    // Until this viewer's identity is known there is no handle to follow
+    // drags, but the bar the canvas already holds (where another viewer last
+    // put it) is still put beside this viewer's column, in this tab only.
+    if (handle) handle.moveTo(targetX, targetY)
+    else editor.store.mergeRemoteChanges(() => editor.run(() => editor.updateShape({ id: shape.id, type: shape.type, x: targetX, y: targetY }), { history: 'ignore', ignoreShapeLock: true }))
   }
 
   const restack = () => {
@@ -192,9 +194,13 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
   }
   if (isDeviceReady()) createHandle()
   else void whenDeviceReady().then(createHandle)
+  // Identity can resolve after the column is laid out; the handle then comes
+  // with it rather than with the next rebuild.
+  const unsubIdentity = subscribe('identity', null, createHandle)
 
   watched.set(editor, { project, readingOffset, stop: (successor = false) => {
     disposed = true
+    unsubIdentity()
     stops.forEach(s => s())
     unsubVisibility()
     unregisterEditor()

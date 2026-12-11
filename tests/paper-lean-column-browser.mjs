@@ -6,9 +6,9 @@
 // node tests/paper-lean-column-browser.mjs <origin> <project> <checkout> [check ...] [--out DIR]
 //   <checkout>: the project's linked checkout; a rebuild is a source edit there.
 //   checks (default: all): frame drift restack complete remote reading
-//                          rebuild dragrebuild edge twotab over marker
-//                          fit2499 fit1600 cite200z16 cite200z1 cite32kz16
-//                          cite32kz1 release
+//                          rebuild dragrebuild edge strayup afterrelease
+//                          twotab over fresh marker fit2499 fit1600
+//                          cite200z16 cite200z1 cite32kz16 cite32kz1 release
 // twotab opens a second reader of the project with its own offset.
 // rebuild also fails if a section on screen gets shorter while the rebuild
 // lands: that cut off the Lean it showed until the new frame was measured.
@@ -320,6 +320,33 @@ const checks = {
     return { barOnScreen: at, tool, before: before.offset, after: after.offset, change: change(before, after), expect: { dy: DY },
       pass: tool.endsWith('translating') && after.offset.dx >= 0 && change(before, after).dy === DY }
   } },
+  // A release the hand did not make: a pointerup arrives mid-drag (seen on a
+  // real client as a rebuild landed, button still held). The drag goes on,
+  // and the column moves by the whole of the hand's movement.
+  async strayup(page) {
+    const before = await read(page)
+    const at = await barOnScreen(page)
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.down()
+    for (let i = 1; i <= 15; i++) { await page.mouse.move(at.x, at.y + DY / 2 * i / 15); await sleep(16) }
+    const stray = await page.evaluate(([x, y]) => {
+      const canvas = document.querySelector('.tl-canvas')
+      canvas.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 0, clientX: x, clientY: y }))
+      return window.__tldraw_editor__.getPath()
+    }, [at.x, at.y + DY / 2])
+    await sleep(100)
+    const afterStray = (await read(page)).tool
+    for (let i = 1; i <= 15; i++) { await page.mouse.move(at.x, at.y + DY / 2 + DY / 2 * i / 15); await sleep(16) }
+    await page.mouse.up()
+    await sleep(3000)
+    const after = await read(page)
+    return { stray, afterStray, change: change(before, after), expect: { dx: 0, dy: DY },
+      pass: change(before, after).dx === 0 && change(before, after).dy === DY }
+  },
+  // A fresh tab whose viewer's identity is slow to arrive, on a canvas whose
+  // shared bar another viewer left far away: the bar is put beside this
+  // tab's column, where a press takes it.
+  fresh: { viewport: { width: 2499, height: 1289 }, offset: { dx: 0, dy: 0 }, run: page => freshTab(page) },
   // Two readers of one project, each with their own saved offset: one drags
   // while a rebuild lands; each column stays at its own reader's placement.
   twotab: { viewport: { width: 2499, height: 1289 }, offset: { dx: 0, dy: 3000 }, run: page => twoReaders(page) },
@@ -486,6 +513,54 @@ async function cited(page, z) {
   const level = seen.lean?.statementY != null && seen.cite ? Math.abs(seen.lean.statementY - seen.cite.point) : null
   return { clicked: cite, zoom: z, verticalJumpPx, acrossPx: Math.round((camera0.x - camera1.x) * camera1.z), citeOnScreen, statementToItemPx: level, leanLeftOnScreen: seen.lean?.left,
     pass: verticalJumpPx === 0 && citeOnScreen && level !== null && level <= 4 }
+}
+
+async function freshTab(other) {
+  // Another viewer's far-off placement of the shared bar.
+  await other.evaluate(bar => {
+    const editor = window.__tldraw_editor__
+    const shape = editor.getShape(bar)
+    editor.updateShape({ id: bar, type: 'line', x: shape.x - 60000, y: shape.y + 1406656 })
+  }, BAR)
+  await sleep(3000)
+  const context = await browser.newContext({ viewport: { width: 2499, height: 1289 }, serviceWorkers: 'block' })
+  // The fleet connection, which brings this viewer's identity, opens 15 s late.
+  await context.routeWebSocket(/\/ws\/fleet/, ws => {
+    const held = []
+    ws.onMessage(message => held.push(message))
+    setTimeout(() => { const server = ws.connectToServer(); for (const message of held) server.send(message) }, 15_000)
+  })
+  const page = await context.newPage()
+  try {
+    await page.goto(`${origin}/?project=${encodeURIComponent(project)}&name=column-fresh-${Date.now() % 100000}`, { waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(([bar, section]) => {
+      const editor = window.__tldraw_editor__
+      return editor?.getShape(bar) && editor.getCurrentPageShapes().filter(s => s.id.startsWith(section)).length > 1
+    }, [BAR, SECTION], { timeout: 120_000 })
+    await sleep(4000)
+    // Where this tab's column is, and where its bar is.
+    const seen = await page.evaluate(([bar, section]) => {
+      const editor = window.__tldraw_editor__
+      const column = editor.getCurrentPageShapes().filter(s => s.id.startsWith(section)).sort((a, b) => a.y - b.y)[2]
+      editor.centerOnPoint({ x: column.x + 100, y: column.y + 200 })
+      const handle = editor.getShape(bar)
+      return { column: { x: Math.round(column.x), y: Math.round(column.y) }, bar: { x: Math.round(handle.x), y: Math.round(handle.y) } }
+    }, [BAR, SECTION])
+    await sleep(500)
+    // Press where the bar belongs: just left of the column, mid-window.
+    const at = await page.evaluate(x => {
+      const editor = window.__tldraw_editor__
+      return editor.pageToScreen({ x, y: editor.getViewportPageBounds().midY })
+    }, seen.column.x - 10)
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.down()
+    for (let i = 1; i <= 10; i++) { await page.mouse.move(at.x, at.y + 10 * i); await sleep(16) }
+    const tool = await page.evaluate(() => window.__tldraw_editor__.getPath())
+    await page.mouse.up()
+    return { seen, pressedAt: at, tool, pass: tool.endsWith('translating') && seen.bar.x === seen.column.x - 10 }
+  } finally {
+    await context.close()
+  }
 }
 
 async function fitted(page, { width, height }) {
