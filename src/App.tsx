@@ -1,3 +1,4 @@
+import type { Editor } from 'tldraw'
 import { ReaderLoadingScreen } from './ReaderLoadingScreen'
 import { isReaderLaunch, lastReaderProject, rememberReaderProject } from './readerLaunch'
 import { useState, useEffect, useMemo, useRef, useSyncExternalStore, Component, type ReactNode } from 'react'
@@ -218,6 +219,14 @@ function parseInitialCamera(): { x: number; y: number; z: number; page?: string;
     sourcePath: routed?.location || undefined,
     hasPosition: cx != null || cy != null || cz != null,
   }
+}
+
+// A reader opened at `?item=<label>` goes to that paper item once the
+// document is ready (shapes/fleet-chat-markdown-open.ts openInitialPaperItem).
+// Loaded only for such an address, so the chat module stays out of the entry.
+function openInitialPaperItemWhenNamed(editor: Editor | null, projectName: string) {
+  if (!editor || !new URLSearchParams(window.location.search).get('item')) return
+  void import('./shapes/fleet-chat-markdown-open').then(({ openInitialPaperItem }) => openInitialPaperItem(editor, projectName))
 }
 
 function DocumentApp() {
@@ -852,7 +861,7 @@ function DocumentApp() {
           <DocumentRadio />
           <ErrorBoundary>
             <WorkshopEffectsContext.Provider value={!isClassroomSurface() || classroomRole === 'instructor'}>
-              <DocumentWithLayers document={state.document} roomId={state.roomId} initialCamera={initialCamera} onEditorMount={editor => { attachAppRecordingEditor(editor); openPendingRoutedDocument(editor) }} />
+              <DocumentWithLayers document={state.document} roomId={state.roomId} initialCamera={initialCamera} onEditorMount={editor => { attachAppRecordingEditor(editor); openPendingRoutedDocument(editor); openInitialPaperItemWhenNamed(editor, state.document.name) }} />
             </WorkshopEffectsContext.Provider>
           </ErrorBoundary>
         </div>

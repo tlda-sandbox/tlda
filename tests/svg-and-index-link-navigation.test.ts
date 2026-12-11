@@ -317,3 +317,53 @@ test('a chat link to a paper item by its label moves this reader to the printed 
     sourceMap.clear()
   }
 })
+
+// A reader opened at `?item=` in a fresh tab landed on page 1: only the chat
+// click handled the item. On load it goes there once, then the address loses
+// `item` and `target` so a reload does not jump again.
+test('a page opened at ?item=<label> goes to the item once and drops it from the address', async () => {
+  const { openInitialPaperItem } = await import('../src/shapes/fleet-chat-markdown-open.ts')
+  const sourceMap = await import('../src/sourceMap.ts')
+  const win = globalThis.window as unknown as Window & { __tldaCameraRestoredAt?: number }
+  const priorFetch = globalThis.fetch
+  globalThis.fetch = (async (url: string) => {
+    const name = /\/docs\/paper\/(\w+)-source-map\.json/.exec(String(url))?.[1]
+    const maps: Record<string, unknown> = {
+      main: { labels: [{ label: 'thm:exact', type: 'thm', number: '1', page: 2, title: '', yTop: 300 }], pages: {} },
+      supplement: { labels: [{ label: 'prop:permutation', type: 'prop', number: 'S1', page: 2, title: '', yTop: 100 }], pages: {} },
+    }
+    return name && maps[name] ? Response.json(maps[name]) : new Response('missing', { status: 404 })
+  }) as typeof fetch
+  const priorCustomEvent = globalThis.CustomEvent
+  Object.defineProperty(globalThis, 'CustomEvent', { configurable: true, writable: true, value: (win as unknown as { CustomEvent: typeof CustomEvent }).CustomEvent })
+  const priorHref = win.location.href
+  try {
+    sourceMap.clear()
+    await sourceMap.load('paper', [{ name: 'main', pages: 3 }, { name: 'supplement', pages: 2 }])
+    win.__tldaCameraRestoredAt = Date.now()
+    const shapes = [0, 1, 2, 3, 4].map(i => ({ id: `shape:page-${i}`, type: 'svg-page', props: { pageIndex: i } }))
+    const centered: Array<{ x: number; y: number }> = []
+    const editor = {
+      isDisposed: false, getShape: () => undefined, getPages: () => [], getCurrentPageShapes: () => shapes, getCurrentPageId: () => 'page:page',
+      getShapePageBounds: (id: string) => { const i = Number(id.split('-').pop()); return { x: 0, y: i * 1035, w: 800, h: 1035 } },
+      getCamera: () => ({ x: 0, y: 0, z: 1 }), getViewportPageBounds: () => ({ x: 0, y: 0, w: 800, h: 900, minX: 0, minY: 0, maxX: 800, maxY: 900, center: { x: 400, y: 450 } }),
+      getViewportScreenBounds: () => ({ x: 0, y: 0, w: 800, h: 900 }), getInstanceState: () => ({}),
+      centerOnPoint: (point: { x: number; y: number }) => { centered.push(point) },
+    }
+    const settle = async () => { for (let i = 0; i < 80 && !centered.length; i++) await new Promise(resolve => setTimeout(resolve, 100)) }
+    win.history.replaceState(null, '', '/?project=paper&name=reader&item=prop:permutation&target=supplement')
+    openInitialPaperItem(editor as never, 'paper')
+    await settle()
+    // No Paper ⇄ Lean column on this canvas: it waits a few seconds for one, then goes.
+    assert.deepEqual(centered, [{ x: 400, y: 4 * 1035 + (100 + 72) * (1035 / 792) + 900 / 6 }])
+    assert.equal(win.location.search, '?project=paper&name=reader', 'item and target leave the address')
+    openInitialPaperItem(editor as never, 'paper')
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.equal(centered.length, 1, 'a page without ?item= does not jump')
+  } finally {
+    globalThis.fetch = priorFetch
+    Object.defineProperty(globalThis, 'CustomEvent', { configurable: true, writable: true, value: priorCustomEvent })
+    win.history.replaceState(null, '', priorHref)
+    sourceMap.clear()
+  }
+})

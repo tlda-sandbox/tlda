@@ -24,6 +24,7 @@ import { resolveSlideFrame } from '../slideFramePlace'
 import { allLabels, firstTypesetLine, resolveSourcePlace } from '../sourceMap'
 import { jumpToPaperLeanEntry } from '../paperLeanJump'
 import { getPaperLeanSections } from '../paperLeanVisibility'
+import { htmlIframeElements } from '../htmlIframeRegistry'
 import { navigateToAnchor, navigateToPage, navigateToSourcePage } from '../panels/helpers'
 import { recordPlaceDeparture } from '../placeStack'
 import type { ProjectContextValue } from '../PanelContext'
@@ -183,7 +184,7 @@ export function openProjectPageLink(editor: Editor, target: HTMLElement, doc: Pi
  * the item its declaration is brought level with it, as a margin marker's
  * click does (jumpToPaperLeanEntry, the paper kept in place).
  */
-function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectName'>, item: string, texTarget: string | null, showError: (message: string) => void) {
+function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectName'>, item: string, texTarget: string | null, showError: (message: string) => void, { recordDeparture = true } = {}) {
   const matches = allLabels().filter(label => label.label === item && (!texTarget || label.targetName === texTarget))
   // Without a target, the first target's label: what `\ref` in it prints.
   const label = matches[0]
@@ -201,7 +202,7 @@ function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectNa
     showError(`${doc.projectName}: ${item} is printed on page ${label.page}, which is not on this canvas.`)
     return
   }
-  recordPlaceDeparture(editor)
+  if (recordDeparture) recordPlaceDeparture(editor)
   const view = editor.getViewportPageBounds()
   editor.centerOnPoint({ x: place.pageBounds.x + place.pageBounds.width / 2, y: place.canvasY + view.h / 6 })
   const section = getPaperLeanSections(editor).flatMap(page => page.paperLeanEntries || [])
@@ -211,6 +212,57 @@ function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectNa
     target: section.target, label: label.label, paperShapeId: pageShape.id, paperOffsetY: place.canvasY - place.pageBounds.y,
     onError: showError,
   })
+}
+
+let initialItemHandled = ''
+
+/**
+ * A reader opened at `/?project=<p>&item=<label>[&target=<texBase>]` (a link
+ * followed from outside chat, or a new tab): once the source map, the item's
+ * page and the session's camera restore are in, and the Paper ⇄ Lean column
+ * when the paper has one, the reader goes to the item as a chat click takes
+ * it there (openPaperItem). Done once; `item` and `target` then leave the
+ * address, so a reload does not jump again.
+ */
+export function openInitialPaperItem(editor: Editor, projectName: string) {
+  const params = new URLSearchParams(window.location.search)
+  const item = params.get('item')
+  if (!item || params.get('project') !== projectName || initialItemHandled === window.location.href) return
+  initialItemHandled = window.location.href
+  const texTarget = params.get('target')
+  const started = Date.now()
+  const attempt = () => {
+    if (editor.isDisposed) return
+    const elapsed = Date.now() - started
+    const labels = allLabels()
+    const label = labels.find(entry => entry.label === item && (!texTarget || entry.targetName === texTarget))
+    const pageReady = !label || editor.getCurrentPageShapes().some(shape => (shape as { type: string }).type === 'svg-page'
+      && (shape.props as { pageIndex?: number }).pageIndex === label.page - 1)
+    const restored = Boolean((window as Window & { __tldaCameraRestoredAt?: number }).__tldaCameraRestoredAt) || elapsed > 1500
+    // The column is listed once its sections are placed; a paper without one
+    // waits a few seconds for it and then goes without.
+    const sections = getPaperLeanSections(editor)
+    const section = label && sections.find(page => page.paperLeanEntries?.some(entry => entry.label === label.label
+      && (!label.targetName || entry.target === label.targetName)))
+    // The section's frame reports loaded before its entries are in on a
+    // first load; the jump then finds no entry. Wait for the entry itself.
+    const entryLoaded = !section || Boolean(htmlIframeElements.get(section.shapeId)?.contentDocument
+      ?.querySelector(`[data-lean-label="${CSS.escape(label.label)}"]`)) || elapsed > 8000
+    const columnReady = !label || (sections.length > 0 && entryLoaded) || elapsed > 5000 && !section
+    if (elapsed < 20_000 && (!labels.length || !pageReady || !restored || !columnReady)) {
+      window.setTimeout(attempt, 150)
+      return
+    }
+    const address = new URL(window.location.href)
+    address.searchParams.delete('item')
+    address.searchParams.delete('target')
+    try { window.history.replaceState(window.history.state, '', address.toString()) } catch { /* restricted history */ }
+    openPaperItem(editor, { projectName }, item, texTarget, message => {
+      log.error('paper-item', message)
+      void import('./HtmlPageShape').then(({ showNavigateToast }) => showNavigateToast(editor, 'shape:none' as TLShapeId, message))
+    }, { recordDeparture: false })
+  }
+  attempt()
 }
 
 type DocumentSourceRead = Awaited<ReturnType<typeof documentSourceFile>> | { error: unknown }
