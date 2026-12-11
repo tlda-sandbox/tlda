@@ -846,6 +846,8 @@ export function AnnotationViewer({
           maxHeightFraction={0.5}
           emphasizeShapeIds={data.shapeIds}
           readOnly={state === 'hovering'}
+          // A click on a hovering preview pins it; it follows a link once pinned.
+          clickThrough={state !== 'hovering'}
           // A notation card's names are links: presses reach its Lean, and
           // its wheel scrolls the card, never the paper under it (a
           // frame's own wheel went to the paper). A viewer opened on a Lean

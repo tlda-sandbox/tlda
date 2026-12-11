@@ -13,6 +13,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { beginMarkdownFenceDrag, markdownFenceWheelX, scrollMarkdownFenceInFrame, targetInFrame } from '../shared/markdown-fence-wheel.mjs'
 import { ProjectContext } from './PanelContext'
+import { installCoverClickThrough } from './clipCoverClick'
 import { filedSourcePath, htmlSourceClick } from './htmlSourceClick'
 import { TldrawViewport, Vec, stopEventPropagation, useValue } from 'tldraw'
 import type { Editor, TLShape, TLViewportId } from 'tldraw'
@@ -131,6 +132,12 @@ interface CanvasClipPanelProps {
    */
   panInteraction?: boolean
   /**
+   * A completed click on the pan cover reaches the content under it (a link in
+   * the document). Default on; a host whose own click means something else
+   * (a hover preview, where a click pins it) turns it off.
+   */
+  clickThrough?: boolean
+  /**
    * The wheel anywhere over this panel, its frames included, scrolls this
    * panel and never the canvas under it, while presses stay with the content
    * (a click inside a frame reaches it). For a pinned card that is read
@@ -206,6 +213,7 @@ export function CanvasClipPanel({
   softAxisLock = false,
   fitBounds = false,
   panInteraction,
+  clickThrough = true,
   wheelScrollsClip = false,
   height,
   zoom: fixedZoom,
@@ -507,6 +515,15 @@ export function CanvasClipPanel({
       panel.removeEventListener('click', click, true)
     }
   }, [hasCover, mainEditor, markdownShapeId, projectName, interactionMode])
+  useEffect(() => {
+    const panel = panelRef.current
+    const cover = panel?.querySelector<HTMLElement>('.clip-panel-wheel-capture')
+    if (!hasCover || !clickThrough || !panel || !cover) return
+    return installCoverClickThrough(panel, cover, {
+      dragDistanceSquared: () => mainEditor.options.dragDistanceSquared,
+      enabled: () => mainEditor.getCurrentToolId() === 'select' && !document.body.classList.contains('tlda-pan-mode'),
+    })
+  }, [clickThrough, hasCover, mainEditor])
   const dragFence = useRef<ReturnType<typeof beginMarkdownFenceDrag>>(null)
   const markdownFrame = useCallback(() => {
     if (!isMarkdownClip || !markdownShapeId) return null
