@@ -619,7 +619,10 @@ async function main(argv) {
       const content = readFileSync(file, 'utf8')
       const parsed = existsSync(leanCheckRecordPath(file)) ? parseLeanCheckRecord(readFileSync(leanCheckRecordPath(file), 'utf8')) : null
       if (!parsed?.record) throw new Error(`${file}: no readable record to refresh${parsed?.error ? ` (${parsed.error})` : ''}`)
-      if (parsed.record.sha256 !== createHash('sha256').update(content).digest('hex')) throw new Error(`${file}: its record checked other bytes; check it again instead`)
+      if (parsed.record.sha256 !== createHash('sha256').update(content).digest('hex')) {
+        console.error(`${file}: skipped: its record checked other bytes than the file holds now; check it again instead`)
+        continue
+      }
       const { references: recorded, libraryReferences: _oldLib, library: _oldCards, ...kept } = parsed.record
       const record = withReferences(kept, file, option('--ilean'), option('--library'))
       // A build that did not compile these bytes places names on other lines:
@@ -628,8 +631,11 @@ async function main(argv) {
         console.error(`${file}: skipped: the .ilean under ${option('--ilean')} places this file's project names differently from its record (${record.references.at.length} uses against ${recorded.at.length}), so it is not the build of these bytes; rebuild and check it again`)
         continue
       }
-      writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
-      report(file, record, [])
+      // In the record's own key order, so the file changes only where its reading did.
+      const { references, libraryReferences, library } = record
+      const refreshed = { ...parsed.record, references, ...(libraryReferences ? { libraryReferences, library } : {}) }
+      writeFileSync(leanCheckRecordPath(file), JSON.stringify(refreshed, null, 2) + '\n')
+      report(file, refreshed, [])
     }
     return
   }
