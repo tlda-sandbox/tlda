@@ -451,6 +451,7 @@ function withReferences(record, file, ileanDir) {
 
 const notationRunner = new URL('./lean-notation.lean', import.meta.url)
 const notationPrefix = 'tlda-notations '
+const aliasPrefix = 'tlda-alias-bodies '
 const notationSource = file => `source-${probeName(file)}`
 
 function notationModule(file) {
@@ -474,7 +475,9 @@ run_cmd do
   }
   if result.exitCode != 0 then
     throwError (result.stdout ++ result.stderr)
-  logInfo result.stdout
+  for line in result.stdout.splitOn "\\n" do
+    if line.startsWith ${JSON.stringify(notationPrefix)} || line.startsWith ${JSON.stringify(aliasPrefix)} then
+      logInfo line
 `
 }
 
@@ -487,7 +490,7 @@ function readNotationProbe(dir, file, content) {
   return messagesOf(readFileSync(`${base}.messages`, 'utf8'))
 }
 
-function withNotations(record, file, notations, detail) {
+function withNotations(record, file, notations, detail, aliasBodies) {
   if (!Array.isArray(notations)) {
     console.warn(`${file}: Lean notation uses were not recorded: ${detail || 'the probe did not reply'}`)
     return record
@@ -498,7 +501,8 @@ function withNotations(record, file, notations, detail) {
     if (!unique.has(key)) unique.set(key, use)
     else if (JSON.stringify(unique.get(key)) !== JSON.stringify(use)) unique.set(key, null)
   }
-  const result = { ...record, notations: [...unique.values()].filter(Boolean).sort((a, b) => a.line - b.line || a.start - b.start) }
+  const result = { ...record, notations: [...unique.values()].filter(Boolean).sort((a, b) => a.line - b.line || a.start - b.start),
+    ...(aliasBodies !== null && aliasBodies !== undefined ? { aliasBodies } : {}) }
   const checked = parseLeanCheckRecord(JSON.stringify(result))
   if (checked.error) throw new Error(`lean-check produced an invalid record: ${checked.error}`)
   return result
@@ -540,6 +544,7 @@ function report(file, record, skipped) {
   }
   if (record.references) console.log(`references: ${record.references.at.length} uses of ${record.references.names.length} project names`)
   if (record.notations) console.log(`notations: ${record.notations.length} elaborated uses`)
+  if (record.aliasBodies) console.log(`alias bodies: ${Object.keys(record.aliasBodies).length} unfolded declarations`)
   console.log(`uses: ${record.uses ? `${Object.keys(record.uses.edges).length} declarations${record.uses.truncated ? ' (truncated)' : ''}` : 'not recorded (the companion does not import Lean, or the probe did not reply)'}`)
   console.log(`wrote ${leanCheckRecordPath(file)} (${record.toolchain}, ok: ${record.ok})`)
 }
@@ -576,9 +581,10 @@ async function main(argv) {
       const base = join(from, probeName(file))
       const notationMessages = readNotationProbe(from, file, content)
       const notations = notationMessages && replyFrom(notationMessages, notationPrefix)
+      const aliasBodies = notationMessages && replyFrom(notationMessages, aliasPrefix)
       const addNotations = record => notationMessages ? withNotations(record, file, notations, notations ? null :
         firstLine(notationMessages.find(message => message.severity === 'error')?.data
-          || (existsSync(`${base}.notation.stderr`) && readFileSync(`${base}.notation.stderr`, 'utf8')))) : record
+          || (existsSync(`${base}.notation.stderr`) && readFileSync(`${base}.notation.stderr`, 'utf8'))), aliasBodies) : record
       if (!endpoints.length && (option('--ilean') || notations)) {
         // No claim, so no probe: what Lean resolved its names to, from the
         // build that compiled these bytes.
@@ -621,9 +627,10 @@ async function main(argv) {
         const source = join(dir, notationSource(file))
         writeFileSync(source, content)
         const notation = await run(lean, ['--run', fileURLToPath(notationRunner), source, notationModule(file)], { maxBuffer: 64 * 1024 * 1024 }).catch(error => error)
-        const reply = notation instanceof Error ? null : notation.stdout.split('\n').find(line => line.startsWith(notationPrefix))
+        const replies = notation instanceof Error ? [] : notation.stdout.split('\n').map(data => ({ severity: 'information', data }))
+        const reply = replyFrom(replies, notationPrefix)
         const detail = reply ? null : firstLine(notation.stderr || notation.stdout || notation.message)
-        record = withNotations(record, file, reply ? JSON.parse(reply.slice(notationPrefix.length)) : null, detail)
+        record = withNotations(record, file, reply, detail, replyFrom(replies, aliasPrefix))
       }
       writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
       report(file, record, skipped)

@@ -16,6 +16,7 @@
 //   "uses": { "edges": { "<decl>": ["<decl it rests on>", ...] }, "conclusions": { "<endpoint>": ["..."] }?,
 //     "assumed": true?, "truncated": false }?
 //   "notations": [ { "line": 1, "start": 0, "end": 1, "expansion": "<term>", "type": "<type>", "head": "<constant>"? } ]?
+//   "aliasBodies": { "<fully qualified declaration>": "<Lean's pretty-printed unfolded body>" }?
 // }
 // Notation ranges use 1-based lines and 0-based UTF-16 columns, end exclusive.
 //
@@ -93,6 +94,10 @@ export function parseLeanCheckRecord(text) {
     && use.line >= 1 && use.start >= 0 && use.end > use.start
     && isString(use.expansion) && use.expansion && isString(use.type) && use.type
     && (use.head === undefined || (isString(use.head) && use.head))))) return { error: 'malformed notations' }
+  if (record.aliasBodies !== undefined && (!record.aliasBodies || typeof record.aliasBodies !== 'object'
+    || Array.isArray(record.aliasBodies) || !Object.entries(record.aliasBodies).every(([name, body]) => name && isString(body) && body))) {
+    return { error: 'malformed alias bodies' }
+  }
   return { record }
 }
 
