@@ -467,7 +467,8 @@ test('AnchoredChatList batches reads before writes, caches tailTop, skips no-op 
 
 test('AnchoredChatList keeps trailing __status__ flush across arrivals, in-place growth, ResizeObserver oscillation, and bottom scroll without snap-back', async () => {
   const { JSDOM } = await import('jsdom')
-  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'https://tlda.test/?project=testing' })
+  // A visible tab: jsdom reports document.hidden unless it pretends to paint.
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'https://tlda.test/?project=testing', pretendToBeVisual: true })
   const PADDING_Y = 4
   const realHeights = new Map<string, number>()
   let rowObserverCb: ResizeObserverCallback | null = null

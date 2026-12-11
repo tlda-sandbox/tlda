@@ -3280,8 +3280,6 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   // Rows reconcileRowHeights must measure on its next pass; see there.
   const dirtyRowKeysRef = useRef<Set<string>>(new Set())
   const measureAllRowsRef = useRef(true)
-  const fittedRowsRef = useRef(new WeakSet<HTMLElement>())
-  const rowRetryCountRef = useRef(new Map<string, number>())
   const lastViewportHeightRef = useRef<number | null>(null)
   const lastRowItemsRef = useRef<Map<string, AnchoredChatItem>>(new Map())
   const modelTopRef = useRef(0)
@@ -4257,7 +4255,6 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     if (!measureAll && dirty.size === 0 && !forceTailSync) return
     const measured: Array<[string, number]> = []
     const preReadRects = new Map<string, DOMRect>()
-    const retry: string[] = []
     let detectedScale: number | null | undefined
     const getDetectedScale = () => {
       if (detectedScale === undefined) detectedScale = detectCssScale(scrollerRef.current)
@@ -4280,23 +4277,16 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         preReadRects.set(key, rect)
         nextHeight = cssHeightFromRowRect(row, rect, getDetectedScale())
       }
-      // Not measurable yet (detached, display:none): measured again next pass,
-      // as it was when every pass measured every row.
-      if (typeof nextHeight !== 'number' || !Number.isFinite(nextHeight) || nextHeight <= 0) { retry.push(key); continue }
+      // Not measurable (detached, display:none, a hidden panel): dropped, not
+      // retried. Each row is observed (rowSizeObserverRef), and the observer
+      // reports it when it gets a size. Kept dirty "for the next pass", every
+      // such row was measured and KaTeX-fitted again on every activity tick,
+      // which locked Skip's tab (client 1c3b7e6, 2026-12-11).
+      if (typeof nextHeight !== 'number' || !Number.isFinite(nextHeight) || nextHeight <= 0) continue
       measured.push([key, nextHeight])
     }
     measureAllRowsRef.current = false
     dirty.clear()
-    // A row still unmeasurable after a few passes (a collapsed panel, a
-    // culled shape) waits for the next full measure instead of forcing a
-    // layout read on every pass a live chat makes.
-    const retries = rowRetryCountRef.current
-    for (const [key] of measured) retries.delete(key)
-    for (const key of retry) {
-      const n = (retries.get(key) || 0) + 1
-      retries.set(key, n)
-      if (n <= 3) dirty.add(key)
-    }
     let topAdjustment = 0
     let strictlyAboveAdjustment = 0
     let changed = false
@@ -4466,28 +4456,29 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       next.set(key, item)
     }
     lastRowItemsRef.current = next
-    // A hidden tab neither fits nor measures: nothing is painted, and the
-    // forced layouts of a live chat kept a hidden reader's main thread busy.
-    // It measures everything again once shown (the visibility listener).
-    if (typeof document !== 'undefined' && document.hidden) {
-      measureAllRowsRef.current = true
-      return
-    }
-    // Fit a row's display math once, when the row is new or the viewport
-    // width it was fitted at changed -- not on every items change. Fitting
-    // reads layout, and a live chat changes items many times a second: on a
-    // large page that kept the reader's main thread busy (Skip, 2026-12-11).
+    // A hidden tab paints nothing: the marks wait, and are measured once it is shown.
+    if (document.hidden) return
     const keysToFit = measureAllRowsRef.current
       ? rowElsRef.current.keys()
       : dirtyRowKeysRef.current.values()
     for (const key of keysToFit) {
       const rowEl = rowElsRef.current.get(key)
-      if (!rowEl || fittedRowsRef.current.has(rowEl)) continue
-      fittedRowsRef.current.add(rowEl)
-      fitKatexDisplayEquations(rowEl)
+      if (rowEl) fitKatexDisplayEquations(rowEl)
     }
     reconcileRowHeights(undefined, true)
   }, [items, itemByKey, visibleItemKeySignature, viewportHeight, reconcileRowHeights])
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.hidden) return
+      for (const key of dirtyRowKeysRef.current) {
+        const rowEl = rowElsRef.current.get(key)
+        if (rowEl) fitKatexDisplayEquations(rowEl)
+      }
+      reconcileRowHeightsRef.current()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [])
 
   // Follow-pin reconciliation after a spacer/geometry update changed tailTop()
   // without a viewport resize (uses cached tailTop(), zero extra layout reads).
