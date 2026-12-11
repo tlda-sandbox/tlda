@@ -169,3 +169,48 @@ test('the notation in force at a line: a local one ends with its section, a glob
   assert.deepEqual(leanNotationsAt(index, 'checks/N.lean', 4), ['notation "G" => globalThing', 'local notation "τ̂" => (fun n => estimate n)'])
   assert.deepEqual(leanNotationsAt(index, 'checks/N.lean', 6), ['notation "G" => globalThing'])
 })
+
+test('notation another file declares is in force where Lean would have it: imported, and scoped to a namespace open or enclosing there', async () => {
+  const { leanDeclarationIndex, leanNotationsUsedBy } = await import('./lean-identifiers.mjs')
+  const files = [
+    { file: 'checks/Lib/Reader.lean', content: [
+      'namespace Proj.Reader',
+      'def spread (f : ℕ → ℝ) : ℕ → ℝ := f',
+      'scoped notation:max "repeat " f:max => @spread f',
+      'end Proj.Reader',
+      'notation "G" => Proj.Reader.spread id',
+      '',
+    ].join('\n') },
+    { file: 'checks/Uses.lean', content: [
+      'import Lib.Reader',
+      'namespace Other',
+      'def a := repeat f + G',
+      'end Other',
+      'namespace Proj.Reader.Inner',
+      'def b := repeat f',
+      'end Proj.Reader.Inner',
+      'open scoped Proj.Reader',
+      'def c := repeat f',
+      '',
+    ].join('\n') },
+    { file: 'checks/NoImport.lean', content: 'namespace Proj.Reader\ndef d := repeat f + G\nend Proj.Reader\n' },
+  ]
+  const index = leanDeclarationIndex(files)
+  const used = (file, line, text) => leanNotationsUsedBy(index, file, line, text, { imported: true }).map(n => `${n.symbol}@${n.path}:${n.line}`)
+  assert.deepEqual(used('checks/Uses.lean', 3, 'def a := repeat f + G'), ['G@checks/Lib/Reader.lean:5'], 'a global notation comes with the import; a scoped one needs its namespace')
+  assert.deepEqual(used('checks/Uses.lean', 6, 'def b := repeat f'), ['repeat@checks/Lib/Reader.lean:3'], 'inside the namespace, or one within it; the keyword without its spacing')
+  assert.deepEqual(used('checks/Uses.lean', 9, 'def c := repeat f'), ['repeat@checks/Lib/Reader.lean:3'], '`open scoped`')
+  assert.deepEqual(used('checks/NoImport.lean', 2, 'def d := repeat f + G'), [], 'a file not imported declares nothing in force')
+  // Without `imported`, as before: a file's own notation only.
+  assert.deepEqual(leanNotationsUsedBy(index, 'checks/Uses.lean', 9, 'def c := repeat f'), [])
+  // `open scoped` opens no names.
+  const { leanScopeAt } = await import('./lean-identifiers.mjs')
+  assert.deepEqual(leanScopeAt(index, 'checks/Uses.lean', 9).opens, [])
+})
+
+test('a notation a used one is written in is used too', async () => {
+  const { leanDeclarationIndex, leanNotationsUsedBy } = await import('./lean-identifiers.mjs')
+  const content = ['local notation "H" => base', 'local notation:max f:max "(X)" => H f', 'def x := y(X)', ''].join('\n')
+  const index = leanDeclarationIndex([{ file: 'checks/N.lean', content }])
+  assert.deepEqual(leanNotationsUsedBy(index, 'checks/N.lean', 3, 'def x := y(X)', { imported: true }).map(n => n.symbol), ['H', '(X)'])
+})

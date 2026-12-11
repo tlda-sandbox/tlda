@@ -450,15 +450,25 @@ function variablesHtml(defs, block, rootNamespace, from) {
   // A block of several declarations is shown whole, so its notation is
   // what any of them uses.
   const shown = (block.declarations?.length > 1 ? block.source : block.declaration?.text || block.source) || ''
-  const notations = leanNotationsUsedBy(defs.index, block.path, line, shown).map(n => n.text)
+  const notations = leanNotationsUsedBy(defs.index, block.path, line, shown, { imported: true })
   if (!variables.length && !notations.length) return []
   const identify = excerptIdentifiers(defs, block, from)
   const out = []
   if (variables.length) out.push(`<div class="lean-vars" title="The variable lines in force here: Lean adds these binders to the declaration below.">`,
     renderLeanExcerpt(variables.join('\n'), { rootNamespace, identify, sourceNotation: false }), '</div>', '')
   // What a symbol in the statement stands for; its names link like any other.
-  if (notations.length) out.push(`<div class="lean-vars" title="The notation in force here: what each symbol in the declaration below stands for.">`,
-    renderLeanExcerpt(notations.join('\n'), { rootNamespace, identify, sourceNotation: false }), '</div>', '')
+  // A notation another file declares has its names read where it is written.
+  if (notations.length) {
+    const runs = []
+    for (const n of notations) {
+      if (runs.at(-1)?.path === n.path) runs.at(-1).lines.push(n.text)
+      else runs.push({ path: n.path, line: n.line, lines: [n.text] })
+    }
+    out.push(`<div class="lean-vars" title="The notation in force here: what each symbol in the declaration below stands for.">`,
+      ...runs.map(run => renderLeanExcerpt(run.lines.join('\n'), { rootNamespace, sourceNotation: false,
+        identify: run.path === block.path ? identify : excerptIdentifiers(defs, { path: run.path, startLine: run.line, endLine: run.line, declaration: { line: run.line } }, from) })),
+      '</div>', '')
+  }
   return out
 }
 
@@ -501,9 +511,7 @@ function excerptIdentifiers(defs, block, from) {
       if (!field) break
       found = field.qualified
       if (field.kind !== 'field') break
-      const head = /:\s*(?:∀[^,]*,\s*)?([^\s(){}\[\],:]+)/u.exec((defs.index.contents.get(field.path) || '').split('\n')[field.line - 1] || '')?.[1]
-      structure = head ? resolveLeanIdentifier(defs.index, head, leanScopeAt(defs.index, field.path, field.line)) : null
-      if (structure && defs.index.declarations.get(structure)?.kind !== 'structure') structure = null
+      structure = fieldStructure(defs.index, field)
     }
     return found
   }
@@ -516,10 +524,16 @@ function excerptIdentifiers(defs, block, from) {
     if (!symbols) {
       symbols = new Map()
       ;(defs.symbols ||= new Map()).set(symbolsKey, symbols)
-      for (const n of leanNotationsUsedBy(defs.index, block.path, declarationLine, block.source || block.declaration?.text || '')) {
+      // In source order, so a later notation of the same symbol wins; one
+      // whose meaning begins with another notation (`D => repeat n po.D`)
+      // goes where that one goes.
+      for (const n of leanNotationsUsedBy(defs.index, block.path, declarationLine, block.source || block.declaration?.text || '', { imported: true })) {
         const head = new RegExp(LEAN_NAME, 'u').exec(n.rhs)?.[0]
-        const meaning = head && (resolveLeanIdentifier(defs.index, head, scope) || projection(head))
+        // Its names are read where it is declared, which may be another file.
+        const meaning = head && (resolveLeanIdentifier(defs.index, head, leanScopeAt(defs.index, n.path, n.line)) || resolveLeanIdentifier(defs.index, head, scope)
+          || projection(head) || symbols.get(head))
         if (meaning) symbols.set(n.symbol, meaning)
+        else symbols.delete(n.symbol)
       }
     }
     return symbols.get(name) || null
@@ -585,6 +599,28 @@ function excerptIdentifiers(defs, block, from) {
       : defs.canvas.jump(target, from)
     return ` data-lean-def="${escapeHtml(primary)}"${go}`
   }
+}
+
+// The structure a field's type names, or null: what a field access through
+// it reads next. Once per field, for the column.
+const fieldStructures = new WeakMap()
+function fieldStructure(index, field) {
+  let known = fieldStructures.get(index)
+  if (!known) fieldStructures.set(index, known = new Map())
+  if (known.has(field.qualified)) return known.get(field.qualified)
+  const text = index.contents.get(field.path) || ''
+  let start = 0
+  for (let i = 1; i < field.line && start >= 0; i++) {
+    const next = text.indexOf('\n', start)
+    start = next < 0 ? -1 : next + 1
+  }
+  const end = text.indexOf('\n', start)
+  const line = start < 0 ? '' : text.slice(start, end < 0 ? undefined : end)
+  const head = /:\s*(?:∀[^,]*,\s*)?([^\s(){}\[\],:]+)/u.exec(line)?.[1]
+  let structure = head ? resolveLeanIdentifier(index, head, leanScopeAt(index, field.path, field.line)) : null
+  if (structure && index.declarations.get(structure)?.kind !== 'structure') structure = null
+  known.set(field.qualified, structure)
+  return structure
 }
 
 function notationExcerptRanges(refs, text, edits, firstLine, lastLine, link) {

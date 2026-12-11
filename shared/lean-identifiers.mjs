@@ -75,7 +75,8 @@ function scopeEvents(content) {
     const notation = /^\s*(?:(local|scoped)\s+)?(?:notation3?|infixl?|infixr|prefix|postfix)\b/.exec(line)
     if (notation) {
       const { text, last } = variableCommand(raw, code, i)
-      const entry = { text, from: i + 1, to: Infinity }
+      // Where it is declared, so another file can tell whether it is in force.
+      const entry = { text, from: i + 1, to: Infinity, kind: notation[1] || 'global', namespace: top.namespace }
       if (notation[1]) (top.notations ||= []).push(entry)
       notations.push(entry)
       i = last
@@ -84,9 +85,18 @@ function scopeEvents(content) {
     const open = /^\s*open\s+(.*)$/.exec(line)
     if (!open) continue
     const words = open[1].trim().split(/\s+/)
-    // `open scoped X` brings in notation, not names; `open X in` reaches the
-    // next command only, which this text reading does not delimit.
-    if (words[0] === 'scoped' || words.includes('in')) continue
+    // `open X in` reaches the next command only, which this text reading
+    // does not delimit.
+    if (words.includes('in')) continue
+    // `open scoped X` brings in X's scoped notation, not its names.
+    if (words[0] === 'scoped') {
+      for (const name of words.slice(1)) {
+        const entry = { name, within: top.namespace, from: i + 1, to: Infinity, only: null, scopedOnly: true }
+        top.opens.push(entry)
+        opens.push(entry)
+      }
+      continue
+    }
     const cut = words.findIndex(word => word === 'hiding' || word === 'renaming')
     const names = []
     let only = null
@@ -111,30 +121,82 @@ export function leanVariablesAt(index, file, line) {
   return index.scopeEventsOf(file).variables.filter(v => v.from < line && line < v.to).map(v => v.text)
 }
 
-/** The notation commands in force at a line of a file, in source order. */
-export function leanNotationsAt(index, file, line) {
-  return (index.scopeEventsOf(file).notations || []).filter(v => v.from < line && line < v.to).map(v => v.text)
+/** The notation commands in force at a line of a file, in source order.
+ *  With `imported`, a project file it imports adds, ahead of its own, its
+ *  global notation and the `scoped` notation of a namespace that is open
+ *  at the line or encloses it. */
+export function leanNotationsAt(index, file, line, { imported = false } = {}) {
+  return notationsAt(index, file, line, imported).map(n => n.text)
 }
+
+// Each notation command in force, with the file and line that declare it.
+function notationsAt(index, file, line, imported) {
+  let cache = notationsCache.get(index)
+  if (!cache) notationsCache.set(index, cache = new Map())
+  const key = `${imported ? 1 : 0}${line}:${file}`
+  if (cache.has(key)) return cache.get(key)
+  let found = (index.scopeEventsOf(file).notations || []).filter(v => v.from < line && line < v.to).map(v => ({ ...v, path: file }))
+  const from = imported ? index.importedNotations(file) : []
+  if (from.length) {
+    const scope = leanScopeAt(index, file, line)
+    const inForce = namespace => namespace === scope.namespace || scope.namespace.startsWith(`${namespace}.`)
+      || scope.scoped.some(open => open === namespace)
+    found = [...from.filter(n => n.kind === 'global' || inForce(n.namespace)), ...found]
+  }
+  cache.set(key, found)
+  return found
+}
+const notationsCache = new WeakMap()
+
+// Each notation symbol's pattern, as a token in text: few, and reused by every build.
+const symbolPatterns = new Map()
+
+// The quoted token a notation command is known by, without the spacing a
+// keyword carries (`"repeat "` is the token `repeat`).
+const notationSymbol = command => /"([^"]+)"/.exec(command)?.[1]?.trim() || null
 
 /**
  * The notation in force at a line that `text` uses: each command whose first
  * quoted token appears in it as a token (`D` is not the D of `Design`, nor `τ`
- * the τ of `τ̂`), with what it stands for (`rhs`, after `=>`).
+ * the τ of `τ̂`), with what it stands for (`rhs`, after `=>`) and the file
+ * and line that declare it.
  */
-export function leanNotationsUsedBy(index, file, line, text) {
-  return leanNotationsAt(index, file, line).flatMap(command => {
-    const symbol = /"([^"]+)"/.exec(command)?.[1]
+export function leanNotationsUsedBy(index, file, line, text, { imported = false } = {}) {
+  const uses = (symbol, within) => {
+    let pattern = symbolPatterns.get(symbol)
+    if (!pattern) {
+      const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      // A name-like end of the symbol must not run into a neighbouring name; a
+      // bracketed end (a postfix `(X)` written after its argument) may.
+      const before = /^[\p{L}\p{N}_']/u.test(symbol) ? `(?<![\\p{L}\\p{N}_'.])` : ''
+      const after = /[\p{L}\p{N}\p{M}_']$/u.test(symbol) ? `(?![\\p{L}\\p{N}\\p{M}_'*])` : ''
+      symbolPatterns.set(symbol, pattern = new RegExp(`${before}${escaped}${after}`, 'u'))
+    }
+    return within.includes(symbol) && pattern.test(within)
+  }
+  const commands = notationsAt(index, file, line, imported).flatMap(({ text: command, path, from }) => {
+    const symbol = notationSymbol(command)
     if (!symbol) return []
-    const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    // A name-like end of the symbol must not run into a neighbouring name; a
-    // bracketed end (a postfix `(X)` written after its argument) may.
-    const before = /^[\p{L}\p{N}_']/u.test(symbol) ? `(?<![\\p{L}\\p{N}_'.])` : ''
-    const after = /[\p{L}\p{N}\p{M}_']$/u.test(symbol) ? `(?![\\p{L}\\p{N}\\p{M}_'*])` : ''
-    if (!new RegExp(`${before}${escaped}${after}`, 'u').test(text)) return []
     const arrow = command.indexOf('=>')
-    return [{ text: command, symbol, rhs: arrow < 0 ? '' : command.slice(arrow + 2) }]
+    return [{ text: command, symbol, rhs: arrow < 0 ? '' : command.slice(arrow + 2), path, line: from }]
   })
+  // With `imported`, also the notation a used one's meaning is written in
+  // (`D => repeat n po.D` uses `repeat`): the reader meets it through D.
+  const used = new Set()
+  let reading = String(text)
+  for (;;) {
+    const found = commands.filter(n => !used.has(n) && uses(n.symbol, reading))
+    if (!found.length) break
+    for (const n of found) used.add(n)
+    if (!imported) break
+    reading = found.map(n => n.rhs).join('\n')
+  }
+  return commands.filter(n => used.has(n))
 }
+
+// Whether a file may declare notation for another file (a `local` one is
+// its own): a cheap test before reading its scopes.
+const DECLARES_NOTATION = /(?:^|\n)[ \t]*(?:scoped[ \t]+)?(?:notation3?|infixl?|infixr|prefix|postfix)\b/u
 
 const prefixes = namespace => {
   const parts = namespace ? namespace.split('.') : []
@@ -180,7 +242,60 @@ export function leanDeclarationIndex(files) {
     if (!events.has(file)) events.set(file, contents.has(file) ? scopeEvents(contents.get(file)) : { opens: [], variables: [], namespaces: [] })
     return events.get(file)
   }
-  return { declarations, contents, restated, namespaces, scopeEventsOf }
+  // A module a file imports, as the project file it names: `import A.B` is
+  // the one file whose path ends `A/B.lean`.
+  let modules = null
+  const moduleFile = name => {
+    if (!modules) {
+      modules = new Map()
+      for (const path of contents.keys()) {
+        const parts = path.replace(/\.lean$/, '').split('/')
+        for (let i = 0; i < parts.length; i++) {
+          const key = parts.slice(i).join('.')
+          modules.set(key, modules.has(key) ? null : path)
+        }
+      }
+    }
+    return modules.get(name) || null
+  }
+  // The notation a file's imports, direct and indirect, declare for other
+  // files: global, or scoped to a namespace. A dependency comes before its
+  // dependents, as Lean loads them.
+  const imports = new Map()
+  const importsOf = path => {
+    if (!imports.has(path)) {
+      imports.set(path, [...String(contents.get(path) || '').matchAll(/^(?:public\s+)?(?:meta\s+)?import\s+(.+)$/gmu)]
+        .flatMap(m => m[1].replace(/--.*$/, '').trim().split(/\s+/)).map(moduleFile).filter(Boolean))
+    }
+    return imports.get(path)
+  }
+  // What a file declares for files that import it; one that declares no
+  // notation need not be read for its scopes.
+  const exported = new Map()
+  const exportedOf = path => {
+    if (!exported.has(path)) exported.set(path, DECLARES_NOTATION.test(contents.get(path))
+      ? (scopeEventsOf(path).notations || []).filter(n => n.kind !== 'local').map(n => ({ ...n, path })) : [])
+    return exported.get(path)
+  }
+  const importedNotations = new Map()
+  const importedNotationsOf = file => {
+    if (importedNotations.has(file)) return importedNotations.get(file)
+    const order = []
+    const seen = new Set([file])
+    const visit = path => {
+      for (const dep of importsOf(path)) {
+        if (seen.has(dep)) continue
+        seen.add(dep)
+        visit(dep)
+        order.push(dep)
+      }
+    }
+    visit(file)
+    const found = order.flatMap(exportedOf)
+    importedNotations.set(file, found)
+    return found
+  }
+  return { declarations, contents, restated, namespaces, scopeEventsOf, importedNotations: importedNotationsOf }
 }
 
 /** The namespace and opened namespaces in force at a line of a file. */
@@ -189,13 +304,18 @@ export function leanScopeAt(index, file, line) {
   const namespace = namespaces.filter(n => n.from <= line && line < n.to).sort((a, b) => b.namespace.length - a.namespace.length)[0]?.namespace || ''
   const known = name => index.namespaces.has(name) || index.declarations.has(name)
   const opened = []
+  const scoped = []
   for (const open of opens) {
     if (open.from > line || line >= open.to) continue
     // `open X` under namespace `A.B` opens `A.B.X`, `A.X` or `X`, whichever exists.
-    const target = [...prefixes(open.within).map(p => `${p}.${open.name}`), open.name].find(known)
-    if (target) opened.push({ namespace: target, only: open.only })
+    const candidates = [...prefixes(open.within).map(p => `${p}.${open.name}`), open.name]
+    const target = candidates.find(known)
+    // Either form brings in X's scoped notation. A namespace that holds
+    // only notation declares no name to find it by: each place it could be.
+    scoped.push(...(target ? [target] : candidates))
+    if (target && !open.scopedOnly) opened.push({ namespace: target, only: open.only })
   }
-  return { file, line, namespace, opens: opened }
+  return { file, line, namespace, opens: opened, scoped }
 }
 
 /**
