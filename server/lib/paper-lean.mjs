@@ -1234,6 +1234,19 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null } 
     return result
   }
   const canvas = leanIndex && primary ? definitionsOnCanvas(leanIndex, primary, leanRefs) : null
+  // The paper item each declaration is printed as: the first item whose
+  // Lean block declares it, whether or not the column shows that item.
+  if (canvas) {
+    canvas.printed = new Map()
+    for (const row of record.rows) {
+      if (row.repeat) continue
+      for (const block of row.lean?.blocks || []) {
+        const ns = block.qualified?.includes('.') ? block.qualified.slice(0, block.qualified.lastIndexOf('.')) : ''
+        const names = [block.qualified, ...(block.declarations || []).map(name => ns ? `${ns}.${name}` : name)]
+        for (const name of names) if (name && !canvas.printed.has(name)) canvas.printed.set(name, row)
+      }
+    }
+  }
   // Drawn twice when there is a preamble: once to learn which result names
   // which declarations, then with each local preamble above its result.
   const render = (local = new Map()) => order.map((key, index) => {
@@ -1375,6 +1388,16 @@ function definitionEntry(defs, qualified) {
   const out = ['<div class="lean-decl">', '',
     `### ${anchor}<span style="color: #c0607a;">${KEYWORD[card.keyword] || escapeHtml(card.keyword)}</span> <span title="${escapeHtml(qualified)}">${escapeHtml(shown)}</span>`, '',
     `${fileLine(card.path, card.line)}${original && defs.index.declarations.has(original) ? ` · <span style="color: #6a737d; font-size: 0.85em;">the reader's restatement of ${escapeHtml(original.split('.').slice(-2).join('.'))} · ${escapeHtml(defs.index.declarations.get(original).path)}:${defs.index.declarations.get(original).line}</span>` : ''}`, '']
+  // The paper item it is printed as, linked when the column shows that item.
+  const printed = defs.canvas.printed?.get(qualified) || (original && defs.canvas.printed?.get(original))
+  if (printed) {
+    const page = printed.clip?.page ?? printed.page
+    const where = `${escapeHtml(itemName(printed))}${page ? ` · p. ${page}` : ''}`
+    const inColumn = [...defs.rowByDeclaration.values()].includes(printed)
+    out.push(`<p class="lean-printed" style="color: #6a737d; font-size: 0.85em;">printed as ${inColumn
+      ? `<span role="button" tabindex="0" class="lean-use-chip" data-lean-jump-label="${escapeHtml(printed.label)}" data-lean-jump-target="${escapeHtml(printed.target)}" data-lean-jump-page="${page ?? ''}" data-lean-from="${escapeHtml(shown)}" title="Jump to ${escapeHtml(itemName(printed))} in Paper ⇄ Lean">${where}</span>`
+      : `<span title="No result the column shows reaches ${escapeHtml(itemName(printed))}, so it has no entry here.">${where}</span>`}</p>`, '')
+  }
   if (card.doc) out.push(`<p class="lean-doc">${escapeHtml(card.doc)}</p>`, '')
   out.push(...variablesHtml(defs, block, ns, shown))
   out.push(renderLeanExcerpt(card.signature, { rootNamespace: ns, identify: excerptIdentifiers(defs, block, shown) }), '')

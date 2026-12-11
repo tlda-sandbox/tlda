@@ -920,3 +920,42 @@ test("a notation use's card sits on its symbol, never on a closing bracket; an a
     ['poissonRow', 'poissonRow : ℕ → ℝ := poissonRow n'],
   ])
 })
+
+test('a definition entry says which paper item it is printed as, linked when the column shows that item', async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const content = [
+    'namespace P',
+    '-- ---- \\ref{eq:loss} ----',
+    'def forecastLoss (k : ℕ) : ℝ := k',
+    'def fittedMean (k : ℕ) : ℝ := k',
+    '-- ---- \\ref{eq:mean} ----',
+    'def meanTarget (k : ℕ) : ℝ := k',
+    'def meanHelper (k : ℕ) : ℝ := k',
+    '-- ---- \\ref{thm:main} ----',
+    'theorem main : forecastLoss 0 + fittedMean 0 = meanTarget 0 + meanHelper 0 := rfl',
+    'end P',
+    '',
+  ].join('\n')
+  const file = 'checks/Main.lean'
+  const lines = content.split('\n')
+  const leanIndex = leanDeclarationIndex([{ file, content }])
+  const block = (name, names, header, last, kind = 'def') => ({ kind, name, qualified: `P.${name}`, declarations: names, path: file, startLine: header, endLine: last, part: null,
+    source: lines.slice(header - 1, last).join('\n'), declaration: { line: header + 1, text: lines[header] }, check: null, fields: [] })
+  const lean = blocks => ({ pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks })
+  const record = { revision: 'b'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 2,
+    rows: [
+      row('thm:main', { via: 'body', depth: 0, parent: null, line: 1, page: 3, clip: { page: 3, yTop: 0, yBottom: 1 }, lean: lean([block('main', ['main'], 8, 9, 'theorem')]) }),
+      row('eq:mean', { via: 'statement', depth: 1, parent: 'thm:main', kind: 'equation', envName: null, number: '2.1', page: 5, clip: { page: 5, yTop: 0, yBottom: 1 }, lean: lean([block('meanTarget', ['meanTarget', 'meanHelper'], 5, 7)]) }),
+      // Printed in the appendix, which no result the column shows reaches.
+      row('eq:loss', { via: 'unreached', depth: 0, parent: null, kind: 'equation', envName: null, number: 'A.3', page: 44, clip: { page: 44, yTop: 0, yBottom: 1 }, lean: { ...lean([block('forecastLoss', ['forecastLoss', 'fittedMean'], 2, 4)]), pairing: 'empty-header' } }),
+    ] }
+  const md = paperLeanSections(record, { leanIndex }).map(s => s.markdown).join('\n')
+  const entry = name => itemOf(md, `lean:P.${name}`)
+  // Both declarations of (A.3)'s block, though the column does not show (A.3).
+  for (const name of ['forecastLoss', 'fittedMean']) {
+    assert.match(entry(name), /class="lean-printed"[^>]*>printed as <span title="[^"]*">Eq\. \(A\.3\) · p\. 44<\/span>/)
+  }
+  // A declaration beside (2.1)'s own, which the column shows: a link to it.
+  assert.match(entry('meanHelper'), /class="lean-printed"[^>]*>printed as <span role="button"[^>]*data-lean-jump-label="eq:mean"[^>]*>Eq\. \(2\.1\) · p\. 5<\/span>/)
+})
