@@ -641,7 +641,8 @@ test('a postfix notation symbol at its use links to what it stands for', async (
   const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
   const body = [
     'namespace P',
-    'def historyValues (k : ℕ) : ℝ := k',
+    'abbrev Outcome := ℝ',
+    'def historyValues (k : ℕ) : Outcome := k',
     'local postfix:max "(X)" => historyValues',
     '-- ---- \\ref{eq:res} ----',
     'def residual (k j : ℕ) : ℝ := P.historyValues k + k(X) + j(X)',
@@ -650,21 +651,21 @@ test('a postfix notation symbol at its use links to what it stands for', async (
   ].join('\n')
   const leanIndex = leanDeclarationIndex([{ file: 'checks/Main.lean', content: body }])
   const lines = body.split('\n')
-  const block = { kind: 'def', name: 'residual', qualified: 'P.residual', path: 'checks/Main.lean', startLine: 4, endLine: 5, part: null,
-    source: lines.slice(3, 5).join('\n'), declaration: { line: 5, text: lines[4] }, check: null, fields: [] }
+  const block = { kind: 'def', name: 'residual', qualified: 'P.residual', path: 'checks/Main.lean', startLine: 5, endLine: 6, part: null,
+    source: lines.slice(4, 6).join('\n'), declaration: { line: 6, text: lines[5] }, check: null, fields: [] }
   const record = { revision: 'b'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 1,
     rows: [row('eq:res', { via: 'body', depth: 0, parent: null, line: 1, kind: 'equation', envName: null, number: '1',
       lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [block] } })] }
   const md = paperLeanSections(record, { leanIndex }).map(s => s.markdown).join('\n')
   const code = md.slice(md.indexOf('residual</span>'))
   assert.match(code, /data-lean-def="P\.historyValues"[^>]*>\(X\)</)
-  const first = lines[4].indexOf('(X)'), last = lines[4].lastIndexOf('(X)')
+  const first = lines[5].indexOf('(X)'), last = lines[5].lastIndexOf('(X)')
   const leanRefs = new Map([['checks/Main.lean', { names: [], at: [], notations: [
-    { line: 5, start: first, end: first + 3, expansion: 'historyValues k', type: 'ℝ', head: 'P.historyValues' },
-    { line: 5, start: last, end: last + 3, expansion: 'historyValues j', type: 'ℝ', head: 'P.historyValues' },
+    { line: 6, start: first, end: first + 3, expansion: 'historyValues k', type: 'ℝ', elaboratedType: 'Outcome', head: 'P.historyValues' },
+    { line: 6, start: last, end: last + 3, expansion: 'historyValues j', type: 'ℝ', head: 'P.historyValues' },
   ] }]])
   const measured = paperLeanSections(record, { leanIndex, leanRefs }).map(s => s.markdown).join('\n')
-  assert.match(measured, /data-lean-def="P\.historyValues"[^>]+data-lean-notation="\(X\) : ℝ := historyValues k"[^]*?\(X\)<\/span>[^]*?data-lean-notation="\(X\) : ℝ := historyValues j"/)
+  assert.match(measured, /data-lean-def="P\.historyValues"[^>]+data-lean-notation="\(X\) : Outcome \(= ℝ\) := historyValues k"[^]*?\(X\)<\/span>[^]*?data-lean-notation="\(X\) : ℝ := historyValues j"/)
   assert.equal([...measured.matchAll(/data-lean-notation=/g)].length, 2)
 })
 
