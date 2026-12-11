@@ -363,19 +363,24 @@ export function projectLinkTarget(value, baseUrl) {
     const project = target.searchParams.get('project') || ''
     if (!/^[A-Za-z0-9_-]+$/.test(project)) return null
     const page = Number(target.searchParams.get('page'))
-    return { project, page: Number.isSafeInteger(page) && page > 0 ? page : null }
+    // A paper item by its \label (shared/paper-item-link.mjs), and the TeX
+    // target that defines it when that is not the first.
+    const item = target.searchParams.get('item') || null
+    const texTarget = target.searchParams.get('target') || null
+    return { project, page: Number.isSafeInteger(page) && page > 0 ? page : null, item, target: texTarget }
   } catch { return null }
 }
 
 /** The project a viewer link opens, as the server records it. */
-export async function loadProjectLinkPreview({ project, page }, fetcher = fetch) {
+/** @param {{ project: string, page: number | null, item?: string | null }} link */
+export async function loadProjectLinkPreview({ project, page, item = null }, fetcher = fetch) {
   try {
     const data = await (await fetchOk(fetcher, `/api/projects/${encodeURIComponent(project)}`)).json()
     // The project's documents, not a main file: the count, or the one there is.
     const roots = Array.isArray(data.documentRoots) ? data.documentRoots.map(root => typeof root === 'string' ? root : root?.path).filter(Boolean) : []
     const documents = roots.length === 1 ? roots[0] : roots.length > 1 ? `${roots.length} documents` : ''
     const formats = [...new Set((Array.isArray(data.documentRoots) ? data.documentRoots : []).map(root => typeof root === 'string' ? '' : root?.format).filter(Boolean))].join('+')
-    const facts = [formats || data.type, documents, data.buildStatus ? `build ${data.buildStatus}` : '', page ? `page ${page}` : '']
+    const facts = [formats || data.type, documents, data.buildStatus ? `build ${data.buildStatus}` : '', page ? `page ${page}` : '', item ? `item ${item}` : '']
       .filter(Boolean).map(fact => esc(String(fact))).join(' · ')
     return `<div class="reference-preview-project">`
       + `<div class="reference-preview-time">${facts}</div>`

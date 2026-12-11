@@ -254,3 +254,66 @@ test('a chat link to a page of the open project moves this reader there and open
     Object.defineProperty(globalThis, 'CustomEvent', { configurable: true, writable: true, value: priorCustomEvent })
   }
 })
+
+// Agents tell Skip "Definition S5.1" and he cannot click through to it. A
+// link to a paper item by its \label moves this reader to where it is
+// printed; a later target's label is found among that target's labels; an
+// unknown label is reported, never a dead click.
+test('a chat link to a paper item by its label moves this reader to the printed item', async () => {
+  const { openProjectPageLink } = await import('../src/shapes/fleet-chat-markdown-open.ts')
+  const sourceMap = await import('../src/sourceMap.ts')
+  const win = globalThis.window as unknown as Window
+  const priorFetch = globalThis.fetch
+  const maps: Record<string, unknown> = {
+    main: { labels: [{ label: 'thm:exact', type: 'thm', number: '1', page: 2, title: '', yTop: 300, yBottom: 330 }], pages: {} },
+    supplement: { labels: [{ label: 'prop:permutation', type: 'prop', number: 'S1', page: 2, title: '', yTop: 100, yBottom: 130 }], pages: {} },
+  }
+  globalThis.fetch = (async (url: string) => {
+    const name = /\/docs\/paper\/(\w+)-source-map\.json/.exec(String(url))?.[1]
+    return name && maps[name] ? Response.json(maps[name]) : new Response('missing', { status: 404 })
+  }) as typeof fetch
+  const priorCustomEvent = globalThis.CustomEvent
+  Object.defineProperty(globalThis, 'CustomEvent', { configurable: true, writable: true, value: (win as unknown as { CustomEvent: typeof CustomEvent }).CustomEvent })
+  try {
+    sourceMap.clear()
+    await sourceMap.load('paper', [{ name: 'main', pages: 3 }, { name: 'supplement', pages: 2 }])
+    // Five 800×1035 page shapes stacked down the canvas: PDF 612×792 at a scale of 1.307.
+    const shapes = [0, 1, 2, 3, 4].map(i => ({ id: `shape:page-${i}`, type: 'svg-page', props: { pageIndex: i } }))
+    const centered: Array<{ x: number; y: number }> = []
+    const editor = {
+      getShape: () => undefined, getPages: () => [], getCurrentPageShapes: () => shapes, getCurrentPageId: () => 'page:page',
+      getShapePageBounds: (id: string) => { const i = Number(id.split('-').pop()); return { x: 0, y: i * 1035, w: 800, h: 1035 } },
+      getCamera: () => ({ x: 0, y: 0, z: 1 }), getViewportPageBounds: () => ({ x: 0, y: 0, w: 800, h: 900, minX: 0, minY: 0, maxX: 800, maxY: 900, center: { x: 400, y: 450 } }),
+      getViewportScreenBounds: () => ({ x: 0, y: 0, w: 800, h: 900 }), getInstanceState: () => ({}),
+      centerOnPoint: (point: { x: number; y: number }) => { centered.push(point) },
+    }
+    const doc = { projectName: 'paper', pages: [] }
+    const link = (href: string) => {
+      const a = win.document.createElement('a')
+      a.className = 'chat-link'
+      a.setAttribute('href', href)
+      a.textContent = 'item'
+      win.document.body.append(a)
+      return a
+    }
+    const errors: string[] = []
+    const scale = 1035 / 792
+    assert.equal(openProjectPageLink(editor as never, link('/?project=paper&item=thm:exact'), doc, m => errors.push(m)), true)
+    // Page 2 (index 1), the label's top a sixth of the view above centre.
+    assert.deepEqual(centered.at(-1), { x: 400, y: 1035 + (300 + 72) * scale + 900 / 6 })
+    assert.equal(openProjectPageLink(editor as never, link('/?project=paper&item=prop:permutation&target=supplement'), doc, m => errors.push(m)), true)
+    // The supplement's page 2 is the reader's page 5 (index 4).
+    assert.deepEqual(centered.at(-1), { x: 400, y: 4 * 1035 + (100 + 72) * scale + 900 / 6 })
+    assert.deepEqual(errors, [])
+    assert.equal(openProjectPageLink(editor as never, link('/?project=paper&item=prop:permutation&target=main'), doc, m => errors.push(m)), true)
+    assert.equal(openProjectPageLink(editor as never, link('/?project=paper&item=def:missing'), doc, m => errors.push(m)), true)
+    assert.match(errors[0], /^paper has no item "prop:permutation" in main: none of the 2 labels/)
+    assert.match(errors[1], /^paper has no item "def:missing": none of the 2 labels in this reader's source map is "def:missing"\.$/)
+    assert.equal(centered.length, 2, 'an unknown item moves nothing')
+    assert.equal(openProjectPageLink(editor as never, link('/?project=other&item=thm:exact'), doc), false, 'another project is not claimed')
+  } finally {
+    globalThis.fetch = priorFetch
+    Object.defineProperty(globalThis, 'CustomEvent', { configurable: true, writable: true, value: priorCustomEvent })
+    sourceMap.clear()
+  }
+})

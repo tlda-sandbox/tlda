@@ -1,6 +1,7 @@
 // Shared document readers. Local and hosted MCPs use the same selection,
 // capture drivers and artifact identity; transports own admission and delivery.
 import { captureFailureMessage } from './capture-failure.mjs';
+import { paperItemMarkdownLink } from '../../shared/paper-item-link.mjs';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -458,6 +459,7 @@ function viewUploadCache(recordPath, artifactId) {
     let anchorLine = 0;
     let resolvedRef = null;
     let refNote = '';
+    let linkNote = '';
     if (args.ref && !(args.startLine > 0)) {
       // Labels live in per-target source maps; a label resolves through the
       // root that defines it. Without recorded targets this is the one
@@ -595,6 +597,13 @@ function viewUploadCache(recordPath, artifactId) {
         file: found.file, line: found.line };
       refNote = ` (ref "${q}" → ${resolvedRef.number || found.label} @ ${found.file}:${found.line})`;
       if (!compiled) refNote += ' [compiled page unavailable]';
+      // The link a reader clicks to go to the item in the paper. A later
+      // target's label names its target.
+      if (compiled) {
+        resolvedRef.link = paperItemMarkdownLink({ project: doc, label: found.label, type: e.type, number: resolvedRef.number,
+          target: bases.length > 1 && match.texBase !== bases[0] ? match.texBase : null });
+        linkNote = `\nLink it in chat: ${resolvedRef.link}`;
+      }
     }
     if (args.include === 'location' && resolvedRef) {
       return { content: [{ type: 'text', text: JSON.stringify({ project: doc, version: args.version || null, ...(sourceRevision && { sourceRevision }), ...resolvedRef }, null, 2) }] };
@@ -641,7 +650,7 @@ function viewUploadCache(recordPath, artifactId) {
     } else if (body.length > MAX) { body = body.slice(0, MAX); capNote = `\n→ output capped at ${MAX} chars — narrow the range with endLine.`; }
     const pageNote = end < total ? `\n→ ${total - end} more lines — call again with startLine=${end + 1}.` : '';
     const header = `${doc}/${relFile}${versionNote}${refNote} — lines ${off + 1}–${end} of ${total}:`;
-    return { content: [{ type: 'text', text: `${header}${sourceRevision ? ` revision ${sourceRevision}` : ''}\n${body}${capNote}${pageNote}` }],
+    return { content: [{ type: 'text', text: `${header}${sourceRevision ? ` revision ${sourceRevision}` : ''}${linkNote}\n${body}${capNote}${pageNote}` }],
       ...(withIdentity && { structuredContent: { project: doc, file: relFile, ...(args.version ? { version: historyVersion } : { sourceRevision }), startLine: off + 1, endLine: end, totalLines: total, hasMore: end < total || Boolean(capNote), content: body } }) };
   }
 
