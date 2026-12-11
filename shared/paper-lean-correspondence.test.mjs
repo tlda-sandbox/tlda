@@ -582,3 +582,23 @@ test('a declaration whose docstring names a paper assumption carries it into the
   assert.ok(run3('/-- Assumption 2.1 (as:a), as printed. -/').agree.includes('main\u0000as:a'))
   assert.ok(!run3('/-- Used in the proof of Lemma 3.2 (lem:local). -/').leanOnly.includes('main\u0000lem:local'))
 })
+
+test('an author pairs a declaration with a printed place by `-- printed at:`, and a `-- printed:` quote pairs nothing', async () => {
+  const { printedAtAbove } = await import('./paper-lean-correspondence.mjs')
+  const lines = [
+    'def unrelated : Nat := 0',
+    '-- printed: \\finvar \;:=\; \\frac{1}{\\bar\\pi}',
+    '-- printed at: \\ref{eq:variance}',
+    '-- printed at: revision/sections/estimator.tex:812',
+    '-- printed at: the display on p. 50',
+    'noncomputable def samplingVariance := 1',
+  ]
+  assert.deepEqual(printedAtAbove(lines, 6).printedAt, [
+    { ref: 'eq:variance', line: 3 },
+    { file: 'revision/sections/estimator.tex', sourceLine: 812, line: 4 },
+    { unread: 'the display on p. 50', line: 5 },
+  ])
+  // Only the comments directly above: a code line ends them.
+  assert.deepEqual(printedAtAbove(lines, 1), {})
+  assert.deepEqual(printedAtAbove(['-- printed: x = y', 'def f := 1'], 2), {})
+})

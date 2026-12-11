@@ -1,6 +1,6 @@
 import { attachBrowsePencilGestures } from '../tools/browsePencilGestures'
 import { attachHtmlSourceClick } from '../htmlSourceClick'
-import { attachPaperLeanSourceClick, hintPaperLeanEntry, PAPER_LEAN_URL_RE, paperLeanEntryBounds, showPaperLeanDependency } from '../paperLeanJump'
+import { alignPaperLeanEntryWithPrinted, attachPaperLeanSourceClick, hintPaperLeanEntry, PAPER_LEAN_URL_RE, paperLeanEntryBounds, showPaperLeanDependency } from '../paperLeanJump'
 import { isLeanVerificationDocView } from './docViewTarget'
 import { isFleetHudHidden } from '../wm/fleet-hud-state'
 import {
@@ -2391,7 +2391,12 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                 return
               }
               await showLeanPlace(target, label, link, true)
-            }, (target, label) => hintPaperLeanEntry(mainEditor, target, label), message => showNavigateToast(mainEditor, shape.id, message))
+            }, (target, label) => hintPaperLeanEntry(mainEditor, target, label), message => showNavigateToast(mainEditor, shape.id, message),
+            link => void alignPaperLeanEntryWithPrinted(mainEditor, {
+              label: link.dataset.printedAt || '', target: link.dataset.printedTarget || '',
+              page: Number(link.dataset.printedPage), y: Number(link.dataset.printedY),
+              onError: message => showNavigateToast(mainEditor, shape.id, message),
+            }))
           : null
         const leanSource = paperLean ? paperLean(doc) : () => {}
         // A Lean name's preview opens from the eye before it (src/previewEye.ts),

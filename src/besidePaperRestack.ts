@@ -126,6 +126,7 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
 
   const unregisterEditor = registerPaperLeanEditor(editor, project, sections, {
     minimumX,
+    paperPage: (target, page) => paper.find((p, index) => (p.targetName || paper[0]?.targetName) === target && (p.pageInTarget ?? index + 1) === page),
     moveBy(dx, dy) {
       if (disposed || editor.getIsReadonly() || ids.some(id => !editor.getShape(id))) return false
       if (dx || dy) {

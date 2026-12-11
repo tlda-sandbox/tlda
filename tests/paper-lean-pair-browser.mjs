@@ -18,6 +18,15 @@
 //             brings the pairing back
 //   rebuild   after a source edit is built, the declaration is still level
 //             (no click), and a click keeps it so
+//   keyboard  the link focused and Enter does what a press does, and does not
+//             start editing the note
+// and the author's pairings, `-- printed at:` lines in the fixture's Lean:
+//   authorUnread  a line that is not a \ref or a file.tex:line says so
+//   authorRef     "treatedMean printed at p. 17" (a \ref), its equation on
+//                 screen: the declaration comes level with it, only the column moves
+//   authorLine    "samplingVariance printed at p. 43" (a source line), off
+//                 screen: the paper comes to the declaration, which stays where
+//                 it is read; the view moves only up or down
 // A rebuild is a source submission through the project's source room, as a
 // linked checkout's edit is. The test must be run against a dev server (vite)
 // whose /src modules the page can import: it reads the passage's place
@@ -101,6 +110,65 @@ const measure = page => page.evaluate(async ([anchorId, section]) => {
   const sections = editor.getCurrentPageShapes().filter(s => s.id.startsWith(section))
   return { camera: editor.getCamera(), passage, statement, paper, sectionUrls: Object.fromEntries(sections.map(s => [s.id, s.props.url])) }
 }, [ANCHOR, SECTION])
+
+// The author's pairings: a declaration's line on screen, and the place the
+// paper prints what it is paired with, read the ways the app already reads
+// them (a source line as a note's anchor resolves; a \ref as a doc link does).
+const measureAt = (page, anchorId, place) => page.evaluate(async ([anchorId, place]) => {
+  const editor = window.__tldraw_editor__
+  const sheets = editor.getCurrentPageShapes().filter(s => s.type === 'svg-page' && !s.id.includes('--parts-')).sort((a, b) => a.y - b.y)
+  const pages = sheets.map(s => ({ bounds: { x: s.x, y: s.y, width: s.props.w, height: s.props.h }, width: s.props.w, height: s.props.h }))
+  let pageY = null
+  if (place.file) {
+    const { resolveAnnotationSourceAnchor } = await import('/src/annotationSourceAnchor.ts')
+    const resolved = await resolveAnnotationSourceAnchor(editor, { name: new URLSearchParams(location.search).get('project'), format: 'svg', pages }, { file: place.file, line: place.line, column: 0 })
+    if (resolved?.anchored) pageY = resolved.canvasY
+  } else {
+    const { resolveLabel } = await import('/src/sourceMap.ts')
+    const { refToCanvas } = await import('/src/docLinks.ts')
+    const label = resolveLabel(place.ref)
+    const at = label && refToCanvas({ page: label.page, pdfY: label.yTop }, pages, 792)
+    if (at) pageY = at.y
+  }
+  let statement = null
+  for (const frame of document.querySelectorAll('iframe')) {
+    let el = null
+    try { el = frame.contentDocument?.getElementById(anchorId) } catch { continue }
+    if (!el) continue
+    const at = frame.getBoundingClientRect()
+    const scale = at.width / (frame.offsetWidth || at.width)
+    const line = (el.closest('.line') || el).getBoundingClientRect()
+    const container = editor.getContainer().getBoundingClientRect()
+    statement = { screenY: at.y + line.y * scale - container.y, text: (el.closest('.line') || el).textContent.trim().slice(0, 80) }
+  }
+  const paper = Object.fromEntries(sheets.map(s => [s.id, [s.x, s.y]]))
+  return { camera: editor.getCamera(), passage: pageY === null ? null : { pageY, screenY: editor.pageToViewport({ x: 0, y: pageY }).y }, statement, paper }
+}, [anchorId, place])
+
+// A chip in a Paper ⇄ Lean section, by its text, pressed with the mouse.
+async function clickInColumn(page, selector, text) {
+  const at = await page.evaluate(([selector, text]) => {
+    for (const frame of document.querySelectorAll('iframe')) {
+      let el = null
+      try { el = [...frame.contentDocument.querySelectorAll(selector)].find(e => e.textContent.includes(text)) } catch { continue }
+      if (!el) continue
+      const f = frame.getBoundingClientRect()
+      const scale = f.width / (frame.offsetWidth || f.width)
+      const r = el.getBoundingClientRect()
+      const x = f.x + (r.x + r.width / 2) * scale, y = f.y + (r.y + r.height / 2) * scale
+      if (y < 0 || y > innerHeight || x < 0 || x > innerWidth) continue
+      return { x, y, text: el.textContent, title: el.title || '' }
+    }
+    return null
+  }, [selector, text])
+  if (at) { await page.mouse.click(at.x, at.y); await sleep(3000) }
+  return at
+}
+
+// The column shows a section's text: for an assertion on what it says.
+const columnText = (page, text) => page.evaluate(text => [...document.querySelectorAll('iframe')].some(frame => {
+  try { return frame.contentDocument.body.textContent.includes(text) } catch { return false }
+}), text)
 
 const level = m => m.passage && m.statement ? Math.abs(m.passage.screenY - m.statement.screenY) : null
 const sameCamera = (a, b) => Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01 && Math.abs(a.z - b.z) < 1e-6
@@ -214,6 +282,64 @@ try {
     cameraKept: sameCamera(t0.camera, built.camera) && sameCamera(built.camera, rebuilt.camera), paperMoved: paperMoved(t0, rebuilt),
     pass: level(built) !== null && level(built) <= TOLERANCE && level(rebuilt) !== null && level(rebuilt) <= TOLERANCE && sameCamera(t0.camera, rebuilt.camera) && paperMoved(t0, rebuilt) === 0 }
   if (outDir) await page.screenshot({ path: join(outDir, 'rebuilt.png') })
+
+  // Keyboard: the column moved away, the note's link focused, Enter.
+  const awayCitation = await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.paper-lean-citation')].filter(x => !x.closest('.fleet-docview'))
+      .map(x => ({ r: x.getBoundingClientRect(), label: x.dataset.label })).find(x => x.r.y > 80 && x.r.y < 820 && x.r.x > 0 && x.r.x < 1400)
+    return b && { x: b.r.x + b.r.width / 2, y: b.r.y + b.r.height / 2, label: b.label }
+  })
+  if (awayCitation) { await page.mouse.click(awayCitation.x, awayCitation.y); await sleep(2500) }
+  const away = await measure(page)
+  const keyCamera = away.camera
+  const focused = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('.lean-pair-link')].find(e => e.getBoundingClientRect().width > 0)
+    el?.focus()
+    return document.activeElement === el
+  })
+  await page.keyboard.press('Enter')
+  await sleep(2500)
+  const keyed = await measure(page)
+  const editing = await page.evaluate(() => window.__tldraw_editor__.getEditingShapeId())
+  // Only a column moved away first shows that Enter brought it back.
+  results.keyboard = { focused, levelAwayPx: level(away), levelPx: level(keyed), editing,
+    pass: focused && level(away) !== null && level(away) > 50 && level(keyed) !== null && level(keyed) <= TOLERANCE && sameCamera(keyCamera, keyed.camera) && !editing }
+
+  // The author's pairings, read in the column at p. 17.
+  await page.evaluate(section => {
+    const editor = window.__tldraw_editor__
+    const p17 = editor.getCurrentPageShapes().filter(s => s.type === 'svg-page' && !s.id.includes('--parts-')).sort((a, b) => a.y - b.y)[16]
+    editor.setCamera({ x: -p17.x + 60, y: -(p17.y + 250), z: 1 })
+  }, SECTION)
+  await sleep(3000)
+  // The reader brings the column to p. 17 as one does: a Lean citation there.
+  const p17citation = await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.paper-lean-citation')].filter(x => !x.closest('.fleet-docview'))
+      .map(x => ({ r: x.getBoundingClientRect(), label: x.dataset.label })).find(x => x.r.y > 80 && x.r.y < 820 && x.r.x > 0 && x.r.x < 1400)
+    return b && { x: b.r.x + b.r.width / 2, y: b.r.y + b.r.height / 2, label: b.label }
+  })
+  if (p17citation) await page.mouse.click(p17citation.x, p17citation.y)
+  await sleep(4000)
+  results.authorUnread = { shown: await columnText(page, 'not a \\ref{label} or a file.tex:line'), pass: await columnText(page, 'not a \\ref{label} or a file.tex:line') }
+
+  // On screen: treatedMean beside its labelled equation on p. 17. Only the column moves.
+  const refBefore = await measureAt(page, 'lean-label-lean-M-treatedMean', { ref: 'eq:sampling-variance' })
+  const refChip = await clickInColumn(page, '[data-printed-at]', 'treatedMean printed at')
+  const refAfter = await measureAt(page, 'lean-label-lean-M-treatedMean', { ref: 'eq:sampling-variance' })
+  results.authorRef = { chip: refChip, levelPx: level(refAfter), passage: refAfter.passage, statement: refAfter.statement, paperMoved: paperMoved(refBefore, refAfter),
+    pass: !!refChip && /linked by author|pairing, not part of Lean/.test(refChip.title) && level(refAfter) !== null && level(refAfter) <= TOLERANCE && sameCamera(refBefore.camera, refAfter.camera) && paperMoved(refBefore, refAfter) === 0 }
+
+  // Off screen: samplingVariance beside its unlabelled reprint on p. 43, by
+  // source line. The paper comes to the declaration, which stays where it was read.
+  const lineBefore = await measureAt(page, 'lean-label-lean-M-samplingVariance', { file: './main.tex', line: display.line })
+  const lineChip = await clickInColumn(page, '[data-printed-at]', 'samplingVariance printed at')
+  const lineAfter = await measureAt(page, 'lean-label-lean-M-samplingVariance', { file: './main.tex', line: display.line })
+  const stayed = lineBefore.statement && lineAfter.statement ? Math.abs(lineBefore.statement.screenY - lineAfter.statement.screenY) : null
+  results.authorLine = { chip: lineChip, levelPx: level(lineAfter), declarationMovedOnScreenPx: stayed, passage: lineAfter.passage, statement: lineAfter.statement,
+    cameraX: [lineBefore.camera.x, lineAfter.camera.x], zoom: [lineBefore.camera.z, lineAfter.camera.z], paperMoved: paperMoved(lineBefore, lineAfter),
+    pass: !!lineChip && level(lineAfter) !== null && level(lineAfter) <= TOLERANCE && stayed !== null && stayed <= TOLERANCE &&
+      lineBefore.camera.x === lineAfter.camera.x && lineBefore.camera.z === lineAfter.camera.z && paperMoved(lineBefore, lineAfter) === 0 }
+  if (outDir) await page.screenshot({ path: join(outDir, 'author-line.png') })
 } catch (error) {
   results.error = { pass: false, error: String(error?.stack || error) }
 }
@@ -222,5 +348,5 @@ for (const [name, result] of Object.entries(results)) console.log(`${result.pass
 console.log(`page errors: ${JSON.stringify(errors.slice(0, 5))}`)
 if (outDir) writeFileSync(join(outDir, 'results.json'), JSON.stringify({ results, errors }, null, 1))
 const failed = Object.entries(results).filter(([, r]) => !r.pass).map(([n]) => n)
-const expected = ['authored', 'aligned', 'again', 'rebuild'].filter(n => !results[n])
+const expected = ['authored', 'aligned', 'again', 'rebuild', 'keyboard', 'authorUnread', 'authorRef', 'authorLine'].filter(n => !results[n])
 assert.equal(failed.length + expected.length, 0, `failed: ${[...failed, ...expected.map(n => `${n} (not reached)`)].join(', ')} (fixture ${project} at ${origin}, ${new Date().toISOString()})`)

@@ -965,6 +965,16 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
       }
     }, [handleBulletClick, handleDocLinkClick])
 
+    // A focused Lean pairing follows on Enter or Space, as a link does.
+    const handleContentKeyDown = useCallback((e: React.KeyboardEvent) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return
+      const link = (e.target as HTMLElement).closest<HTMLElement>('.lean-pair-link')
+      if (!link) return
+      e.preventDefault()
+      stopEventPropagation(e)
+      handleDocLinkClick({ target: link, stopPropagation: () => {} } as unknown as React.MouseEvent)
+    }, [handleDocLinkClick])
+
     const handleContentClick = useCallback((e: React.MouseEvent) => {
       // Followed on the press already (handleContentPointerDown).
       if ((e.target as HTMLElement).closest('.lean-pair-link')) return
@@ -1327,6 +1337,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
           ref={contentRef}
           onPointerDown={handleContentPointerDown}
           onClick={handleContentClick}
+          onKeyDown={handleContentKeyDown}
           onPointerUp={(e) => {
             // Trackpad click in pen mode: enter editing if shape is already selected
             if (!editor.getInstanceState().isPenMode) return

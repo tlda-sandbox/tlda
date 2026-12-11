@@ -19,6 +19,8 @@ const listeners = new Set<() => void>()
 interface PaperLeanPlacement {
   minimumX: () => number
   moveBy: (dx: number, dy: number) => boolean
+  /** The paper page shape a TeX target prints as its `page` (1-based within the target). */
+  paperPage?: (target: string, page: number) => SvgPage | undefined
 }
 const editorColumn = new WeakMap<Editor, { project: string; sections: readonly SvgPage[]; placement?: PaperLeanPlacement }>()
 const emptySections: readonly SvgPage[] = []

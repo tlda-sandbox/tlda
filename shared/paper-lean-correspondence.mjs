@@ -237,6 +237,24 @@ export function companionDeclarations(content, blocks) {
   return out
 }
 
+/**
+ * The author's pairing of a declaration with a printed passage: a
+ * `-- printed at: \ref{<label>}` or `-- printed at: <file>.tex:<line>` line in
+ * the comments directly above it. Distinct from `-- printed:`, which quotes
+ * the printed text and pairs nothing. Nothing here judges the pairing.
+ */
+const PRINTED_AT = /^\s*--\s*printed at:\s*(?:\\ref\{([^{}]+)\}|([^\s:]+\.tex):(\d+))\s*$/
+export function printedAtAbove(lines, line) {
+  const printedAt = []
+  for (let at = line - 2; at >= 0 && /^\s*--/.test(lines[at]); at--) {
+    const match = PRINTED_AT.exec(lines[at])
+    // Written as a pairing and not readable as one: kept, so it is reported.
+    if (!match && /^\s*--\s*printed at:/.test(lines[at])) printedAt.unshift({ unread: lines[at].replace(/^\s*--\s*printed at:\s*/, '').trim(), line: at + 1 })
+    if (match) printedAt.unshift(match[1] ? { ref: match[1].trim(), line: at + 1 } : { file: match[2].replace(/^\.\//, ''), sourceLine: Number(match[3]), line: at + 1 })
+  }
+  return printedAt.length ? { printedAt } : {}
+}
+
 // A label, optionally qualified by a TeX target as headers are (`target/label`).
 const TAG = /(?:^|[\s(,;])((?:[A-Za-z0-9_.\-]+\/)?[A-Za-z][A-Za-z0-9]*:[A-Za-z0-9_.\-]*[A-Za-z0-9_])(?:\s*\(([^)]*)\))?/g
 const LEAN_ONLY = /not printed|lean convention|lean wiring|not an assumption/i
@@ -365,7 +383,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
       }
       const entry = { path: companion.file, startLine: block.startLine, endLine: block.endLine, part: block.part || null,
         ...(Object.keys(differs).length ? { differs } : {}),
-        kind: provedBy ? 'theorem' : main?.kind || 'none', ...(provedBy ? { provedBy: true } : {}), name: main?.name || null, qualified: main?.qualified || null, declarations: inBlock.map(d => d.name), declared: inBlock.map(d => ({ name: d.name, qualified: d.qualified })),
+        kind: provedBy ? 'theorem' : main?.kind || 'none', ...(provedBy ? { provedBy: true } : {}), name: main?.name || null, qualified: main?.qualified || null, declarations: inBlock.map(d => d.name), declared: inBlock.map(d => ({ name: d.name, qualified: d.qualified, ...printedAtAbove(lines, d.line) })),
         source: lines.slice(block.startLine - 1, block.endLine).join('\n'),
         // The main declaration alone, with the docstring just above it.
         declaration: main ? { line: docStart(lines, main.line), text: lines.slice(docStart(lines, main.line) - 1, main.endLine).join('\n').trimEnd() } : null,
