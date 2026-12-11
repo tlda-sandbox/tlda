@@ -1,4 +1,4 @@
-import type { Editor, IndexKey, TLLineShape, TLRecord, TLShape, TLShapeId, TLShapePartial } from 'tldraw'
+import type { Editor, IndexKey, TLEventInfo, TLLineShape, TLParentId, TLRecord, TLShape, TLShapeId, TLShapePartial } from 'tldraw'
 
 // The handle a column beside the paper is moved by: a faint, very tall line
 // near the column's left edge. Dragging it moves the column up or down; a
@@ -6,8 +6,21 @@ import type { Editor, IndexKey, TLLineShape, TLRecord, TLShape, TLShapeId, TLSha
 // history column (usePageColumn) and the paper's Lean (besidePaperRestack)
 // use this one handle. A line shape hides its selection bounds, so clicking
 // it shows no box; deleted by accident (eraser, a sweep), it comes back.
+//
+// Several writers place the handle: the select tool's translate, which puts
+// it where the pointer has taken it; the column, which puts it back level
+// with where the column now is (axis-locked, re-stacked, rebuilt); other
+// viewers and agents, whose writes arrive through sync. Only the first is
+// this viewer moving the column, so only a translate of the handle in
+// progress counts, and it counts as the pointer's whole movement since the
+// press, given to the column once: a repeated write, the translate's write
+// on release and every placement by anyone else add nothing. The handle is
+// read on its page; it is not taken into a frame or other container it is
+// dragged over.
 
 export const COLUMN_HANDLE_HEIGHT = 99999
+// A page's id, as tldraw's PageRecordType.isId reads it; kept local so this module loads without tldraw.
+const isPageId = (id: TLParentId) => id.startsWith('page:')
 const AXIS_RATIO = 3  // a drag must be this much more horizontal than vertical to move sideways
 
 /** The part of a drag the column follows: vertical by default, horizontal only when strongly so. */
@@ -29,10 +42,24 @@ export interface ColumnHandleOptions {
   size?: 's' | 'm' | 'l' | 'xl'
 }
 
+type Point = { x: number; y: number }
+type Gesture = { origin: Point; end: Point | null; given: { dx: number; dy: number }; closed: boolean }
+
+// The press moving a handle, per editor and handle. It outlives a handle
+// instance, so a column rebuilt mid-drag takes the drag over where it was.
+const gestures = new WeakMap<Editor, Map<TLShapeId, Gesture>>()
+const gesturesOf = (editor: Editor) => {
+  let map = gestures.get(editor)
+  if (!map) gestures.set(editor, map = new Map())
+  return map
+}
+
 export class ColumnHandle {
-  private pos: { x: number; y: number } | null = null
-  private unsub: (() => void) | null = null
+  /** Where the handle was last seen on its page: where it comes back if deleted. */
+  private pos: Point | null = null
+  private stops: (() => void)[] = []
   private destroyed = false
+  private emitScheduled = false
 
   private editor: Editor
   private options: ColumnHandleOptions
@@ -60,12 +87,95 @@ export class ColumnHandle {
     }
   }
 
+  /** Where a version of the handle's record is on its page. */
+  private pagePoint(rec: TLShape): Point {
+    if (isPageId(rec.parentId)) return { x: rec.x, y: rec.y }
+    return this.editor.getShapePageTransform(rec.parentId as TLShapeId).applyToPoint({ x: rec.x, y: rec.y })
+  }
+
+  /** The handle back on its page where it is, if a container took it. */
+  private toPage() {
+    const handle = this.editor.getShape(this.options.id)
+    if (!handle || isPageId(handle.parentId)) return
+    this.editor.reparentShapes([handle.id], this.editor.getAncestorPageId(handle) ?? this.editor.getCurrentPageId())
+  }
+
+  /** Is this viewer's pointer translating the handle right now? */
+  private translating() {
+    return this.editor.isIn('select.translating') && this.editor.getSelectedShapeIds().includes(this.options.id)
+  }
+
+  /** The press translating the handle, from where it was pressed. */
+  private openGesture(): Gesture {
+    const map = gesturesOf(this.editor)
+    let gesture = map.get(this.options.id)
+    if (!gesture) {
+      const origin = this.editor.inputs.getOriginPagePoint()
+      map.set(this.options.id, gesture = { origin: { x: origin.x, y: origin.y }, end: null, given: { dx: 0, dy: 0 }, closed: false })
+    }
+    return gesture
+  }
+
+  /**
+   * Give the column the part of the gesture's movement it has not had yet.
+   * Runs outside the store listener: store writes cannot happen inside one.
+   */
+  private scheduleEmit() {
+    if (this.emitScheduled) return
+    this.emitScheduled = true
+    setTimeout(() => {
+      this.emitScheduled = false
+      const gesture = gesturesOf(this.editor).get(this.options.id)
+      if (this.destroyed || !gesture) return
+      const point = gesture.end ?? this.editor.inputs.getCurrentPagePoint()
+      const whole = axisLockedDrag(point.x - gesture.origin.x, point.y - gesture.origin.y)
+      const dx = whole.dx - gesture.given.dx
+      const dy = whole.dy - gesture.given.dy
+      if (gesture.end) {
+        gesture.closed = true
+        this.toPage()
+      }
+      if (Math.abs(dy) < 0.5 && Math.abs(dx) < 0.5) return
+      gesture.given = whole
+      const handle = this.editor.getShape(this.options.id)
+      const at = handle ? this.pagePoint(handle) : point
+      this.writeMeta(at.x, at.y)
+      this.options.onDrag(dx, dy, at)
+    }, 0)
+  }
+
   /** Place the handle with its middle at `middleY`, and start following drags. */
   create(x: number, middleY: number) {
     const y = middleY - COLUMN_HANDLE_HEIGHT / 2
-    this.editor.createShape(this.shape(x, y))
+    // One left by the column's previous layout is taken over, not replaced:
+    // replacing it ended a drag in progress whenever the column was rebuilt.
+    if (this.editor.getShape(this.options.id)) {
+      this.toPage()
+      this.editor.updateShape(this.shape(x, y))
+    } else this.editor.createShape(this.shape(x, y))
     this.pos = { x, y }
-    this.unsub = this.editor.store.listen(({ changes, source }) => {
+    // A container the handle is dragged over (a frame, a drop target) does
+    // not take it in: in a container its x and y are the container's, and
+    // the column read them as a drag the size of the container's position.
+    this.stops.push(this.editor.sideEffects.registerBeforeChangeHandler('shape', (prev, next, source) =>
+      next.id === this.options.id && source === 'user' && isPageId(prev.parentId) && next.parentId !== prev.parentId ? prev : next))
+    // Each press begins its own gesture; letting go ends it where the pointer was let go.
+    const onEvent = (info: TLEventInfo) => {
+      if (info.type !== 'pointer') return
+      const map = gesturesOf(this.editor)
+      if (info.name === 'pointer_down') map.delete(this.options.id)
+      if (info.name === 'pointer_move' && this.translating()) this.openGesture()
+      if (info.name === 'pointer_up') {
+        const gesture = map.get(this.options.id)
+        if (!gesture || gesture.end) return
+        const end = this.editor.inputs.getCurrentPagePoint()
+        gesture.end = { x: end.x, y: end.y }
+        this.scheduleEmit()
+      }
+    }
+    this.editor.on('event', onEvent)
+    this.stops.push(() => this.editor.off('event', onEvent))
+    this.stops.push(this.editor.store.listen(({ changes, source }) => {
       if (this.destroyed) return
       for (const r of Object.values(changes.removed) as TLRecord[]) {
         if (r.typeName !== 'shape' || r.id !== this.options.id) continue
@@ -74,26 +184,17 @@ export class ColumnHandle {
       }
       for (const [, rec] of Object.values(changes.updated) as [TLRecord, TLRecord][]) {
         if (rec.typeName !== 'shape' || rec.id !== this.options.id) continue
-        const prev = this.pos
+        this.pos = this.pagePoint(rec)
         // The handle is one shape every viewer of the column shares, and each
-        // viewer places it by its own offset. Only this viewer's own pointer
-        // moves it as a drag; a move synced from another viewer is that
-        // viewer's placement, and taking it as a drag here sent the two
-        // viewers' corrections back and forth, the column running away.
-        if (!prev || source !== 'user') { this.pos = { x: rec.x, y: rec.y }; return }
-        const dx = rec.x - prev.x
-        const dy = rec.y - prev.y
-        this.pos = { x: rec.x, y: rec.y }
-        if (Math.abs(dy) < 0.5 && Math.abs(dx) < 0.5) return
-        const drag = axisLockedDrag(dx, dy)
-        // Store writes cannot happen inside a listener.
-        setTimeout(() => {
-          if (this.destroyed) return
-          this.writeMeta(rec.x, rec.y)
-          this.options.onDrag(drag.dx, drag.dy, { x: rec.x, y: rec.y })
-        }, 0)
+        // viewer places it by its own offset; agents place it too. A move
+        // synced from elsewhere is someone else's placement, and taking one
+        // as a drag sent the column after it. The column's own placements
+        // are not this viewer's pointer either.
+        if (source !== 'user' || !this.translating()) continue
+        if (this.openGesture().closed) continue
+        this.scheduleEmit()
       }
-    })
+    }))
   }
 
   private writeMeta(x: number, y: number) {
@@ -102,24 +203,33 @@ export class ColumnHandle {
     this.editor.updateShape({ id: handle.id, type: handle.type, meta: { ...handle.meta, ...this.options.meta({ x, y, w: 1, h: COLUMN_HANDLE_HEIGHT }) } })
   }
 
-  /** Move the handle without it counting as a drag. */
+  /** Move the handle, on its page, without it counting as a drag. */
   moveTo(x: number, y: number) {
     const handle = this.editor.getShape(this.options.id)
     if (!handle) return
-    // Recorded before writing so the drag listener does not apply this move.
     this.pos = { x, y }
+    if (!isPageId(handle.parentId)) this.toPage()
     this.editor.updateShape({ id: handle.id, type: handle.type, x, y, meta: { ...handle.meta, ...this.options.meta({ x, y, w: 1, h: COLUMN_HANDLE_HEIGHT }) } })
   }
 
   moveBy(dx: number, dy: number) {
     const handle = this.editor.getShape(this.options.id)
-    if (handle) this.moveTo(handle.x + dx, handle.y + dy)
+    if (!handle) return
+    const at = this.pagePoint(handle)
+    this.moveTo(at.x + dx, at.y + dy)
+  }
+
+  /** Stop following drags and leave the shape for a successor to take over. */
+  detach() {
+    this.destroyed = true
+    this.stops.forEach(stop => stop())
+    this.stops = []
   }
 
   destroy() {
     this.destroyed = true
-    this.unsub?.()
-    this.unsub = null
+    this.stops.forEach(stop => stop())
+    this.stops = []
     const handle = this.editor.getShape(this.options.id)
     if (handle) {
       if (handle.isLocked) this.editor.updateShape({ id: handle.id, type: handle.type, isLocked: false })

@@ -668,6 +668,33 @@ test('a postfix notation symbol at its use links to what it stands for', async (
   assert.equal([...measured.matchAll(/data-lean-notation=/g)].length, 2)
 })
 
+test('a declaration shows its recorded alias body immediately beneath its signature', async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const lines = [
+    'namespace P',
+    'abbrev common (f : Nat → Nat) : Nat → Nat → Nat := fun _ => f',
+    'abbrev historyValues (f : Nat → Nat) := common f',
+    '-- ---- \\ref{eq:res} ----',
+    'def residual (f : Nat → Nat) := historyValues f 0 1',
+    'end P',
+  ]
+  const path = 'checks/Main.lean'
+  const leanIndex = leanDeclarationIndex([{ file: path, content: lines.join('\n') }])
+  const block = { kind: 'def', name: 'residual', qualified: 'P.residual', path, startLine: 4, endLine: 5, part: null,
+    source: lines.slice(3, 5).join('\n'), declaration: { line: 5, text: lines[4] }, check: null, fields: [] }
+  const record = { revision: 'b'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 1,
+    rows: [row('eq:res', { via: 'body', depth: 0, parent: null, line: 1, kind: 'equation', envName: null, number: '1',
+      lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [block] } })] }
+  const aliasBodies = { 'P.historyValues': 'fun (_ : Nat) (z : Nat) => f z' }
+  const leanRefs = new Map([[path, { aliasBodies }]])
+  const preamble = paperLeanSections(record, { leanIndex, leanRefs }).find(section => section.name === 'main-preamble').markdown
+  assert.match(preamble, /data-lean-label="lean:P\.historyValues"[^]*?<\/pre>\n\n<div class="lean-alias-body">/)
+  assert.match(preamble.replace(/<[^>]*>/g, ''), /Unfolds to\s*fun \(_ : Nat\) \(z : Nat\) =&gt; f z/)
+  const withoutBodies = paperLeanSections(record, { leanIndex }).find(section => section.name === 'main-preamble').markdown
+  assert.doesNotMatch(withoutBodies, /class="lean-alias-body"/)
+})
+
 // Two files as a reader's companion has them: a scoped mixfix notation in
 // one, and in the other a `D` that means something different in each section.
 const scopedNotationFiles = () => {
@@ -989,4 +1016,19 @@ test('the notation box says where the same symbol means something else, and noth
   assert.equal(text(note('eq:two')), 'D here ≠ D in Eq. (1)')
   // `repeat` means one thing everywhere: no note for it.
   assert.doesNotMatch(md, /repeat<\/code> here ≠/)
+})
+
+test('a block edited after its Lean check shows the Lean as it now reads, and says so', async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const body = ['namespace P', '-- ---- \\ref{thm:main} ----', 'theorem mainClaim : 2 = 2 := rfl', 'end P', ''].join('\n')
+  const lines = body.split('\n')
+  const claim = { kind: 'theorem', name: 'mainClaim', qualified: 'P.mainClaim', path: 'checks/Main.lean', startLine: 2, endLine: 3, part: null,
+    source: lines.slice(1, 3).join('\n'), declaration: { line: 3, text: lines[2] },
+    check: { status: 'stale', statement: 'OLD_STATEMENT : 1 = 1', checkedAt: '2026-12-11T07:00:00.000Z', assumes: [] }, fields: [] }
+  const record = { revision: 'b'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 1,
+    rows: [row('thm:main', { via: 'body', depth: 0, parent: null, line: 1, lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [claim] } })] }
+  const md = paperLeanSections(record).map(s => s.markdown).join('\n')
+  assert.doesNotMatch(md, /OLD_STATEMENT/, 'the statement from before the edit is not shown')
+  assert.match(md, /Edited after its last Lean check \(last checked 2026-12-11 07:00 UTC\)/)
+  assert.match(md, /mainClaim/)
 })

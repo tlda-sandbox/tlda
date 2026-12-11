@@ -44,10 +44,14 @@ export function compareColumnRightEdge(editor: Editor): number | null {
   return maxRight
 }
 
-const watched = new WeakMap<Editor, () => void>()
+const watched = new WeakMap<Editor, { project: string; readingOffset: Offset; stop: (successor?: boolean) => void }>()
 
 export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPage[], project: string) {
-  watched.get(editor)?.()
+  // A rebuild re-watches the column: the previous watch leaves its handle for
+  // this one to take over, so a drag in progress is not cut off, and the
+  // column stays where this reader's citations last brought it.
+  const previous = watched.get(editor)
+  previous?.stop(true)
   watched.delete(editor)
   const sections = parts.filter(part => part.tldaRole === BESIDE_PAPER_ROLE)
   if (!sections.length || !paper.length) return
@@ -55,7 +59,7 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
   const tops = sections.map(part => paperPageTop(paper, part.paperPage))
   const start = paper[0].bounds.y
   const offset = readOffset(project)
-  const readingOffset = { dx: 0, dy: 0 }
+  const readingOffset = previous?.project === project ? { ...previous.readingOffset } : { dx: 0, dy: 0 }
   const minimumX = () => besidePaperX(paper, { compareColumnRight: compareColumnRightEdge(editor) })
   const currentX = () => minimumX() + offset.dx + readingOffset.dx
   const currentY = () => start + offset.dy + readingOffset.dy
@@ -172,20 +176,19 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
         restack()
       },
     })
-    const existing = editor.getShape(handle.id)
-    if (existing) editor.deleteShapes([existing.id])
     handle.create(currentX() - 10, currentY())
   }
   if (isDeviceReady()) createHandle()
   else void whenDeviceReady().then(createHandle)
 
-  watched.set(editor, () => {
+  watched.set(editor, { project, readingOffset, stop: (successor = false) => {
     disposed = true
     stops.forEach(s => s())
     unsubVisibility()
     unregisterEditor()
     styleEl?.remove()
-    handle?.destroy()
-  })
+    if (successor) handle?.detach()
+    else handle?.destroy()
+  } })
   restack()
 }

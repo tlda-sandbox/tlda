@@ -43,6 +43,39 @@ private def notationRows (tree : InfoTree) : IO (Array Json) := do
         ("expansion", toJson expansion), ("type", toJson type)] ++
         (head.toList.map fun name => ("head", toJson name))
 
+private def projectDefinition? (env : Environment) (name : Name) : Option DefinitionVal :=
+  let standard := #[`Init, `Lean, `Std, `Mathlib, `Batteries, `Aesop, `Qq,
+    `ProofWidgets, `Plausible, `ImportGraph, `LeanSearchClient, `Lake]
+  if (env.getModuleIdxFor? name).any (fun i => standard.contains (env.header.moduleNames[i.toNat]!).getRoot) then
+    none
+  else match env.find? name with
+  | some (.defnInfo info) => some info
+  | _ => none
+
+private partial def unfoldAlias (env : Environment) (term : Expr) (seen : NameSet := {}) : Expr := Id.run do
+  let term := term.consumeMData
+  let .const name levels := term.getAppFn | return term
+  if seen.contains name then return term
+  let some info := projectDefinition? env name | return term
+  let value := info.value.instantiateLevelParams info.levelParams levels
+  return unfoldAlias env (value.beta term.getAppArgs) (seen.insert name)
+
+private def aliasBodies (env : Environment) : MetaM Json := do
+  let mut bodies := []
+  for (name, constant) in env.constants.map₂ do
+    let .defnInfo info := constant | continue
+    if name.isInternal then continue
+    let body ← Meta.lambdaTelescope info.value fun _ body => do
+      let unfolded := unfoldAlias env body
+      if unfolded == body.consumeMData then return none
+      -- Keep the target's lambda names and name any remaining function arguments.
+      let shown ← Meta.lambdaTelescope unfolded fun args body => do
+        Meta.forallTelescope (← Meta.inferType body) fun extra _ =>
+          Meta.mkLambdaFVars (args ++ extra) (mkAppN body extra)
+      return some (← withOptions (pp.funBinderTypes.set · true) (Meta.ppExpr shown)).pretty
+    if let some body := body then bodies := (name.toString, toJson body) :: bodies
+  return Json.mkObj bodies
+
 def main (args : List String) : IO Unit := do
   let [file, moduleName] := args | throw <| IO.userError "expected a Lean source path and module name"
   unsafe Lean.enableInitializersExecution
@@ -61,3 +94,8 @@ def main (args : List String) : IO Unit := do
         throw <| IO.userError s!"{file}:{message.pos.line}:{message.pos.column}: {← message.data.toString}"
   let rows ← trees.foldlM (fun acc tree => return acc ++ (← notationRows tree)) #[]
   IO.println <| "tlda-notations " ++ (toJson rows).compress
+  let some state := Language.Lean.waitForFinalCmdState? snap
+    | throw <| IO.userError s!"{file}: Lean produced no final command state"
+  let env := state.env.setExporting false
+  let (bodies, _) ← (aliasBodies env).run'.toIO { fileName := file, fileMap := ctx.fileMap } { env }
+  IO.println <| "tlda-alias-bodies " ++ bodies.compress

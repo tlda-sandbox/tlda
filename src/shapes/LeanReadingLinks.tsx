@@ -77,6 +77,7 @@ export function LeanReadingLinks({ project, shapeId, svgText, columnVersion, wid
                 target: page.target,
                 label: item.label,
                 paperShapeId: shapeId,
+                paperOffsetX: item.point.x,
                 paperOffsetY: item.point.y,
                 onError: message => showNavigateToast(editor, shapeId, message),
               })

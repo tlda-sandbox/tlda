@@ -8,6 +8,8 @@ import type { LeanCheck, ReadingEntry } from './leanReading'
 import { isLeanVerificationDocView } from './shapes/docViewTarget'
 
 export const PAPER_LEAN_URL_RE = /-paper-lean\//
+/** How much of a Paper ⇄ Lean section a reader needs in view to read it. */
+const PAPER_LEAN_READ_WIDTH = 600
 
 const CHECK_PRIORITY: Record<LeanCheck['status'], number> = {
   checked: 5,
@@ -133,6 +135,7 @@ function declarationExtent(element: HTMLElement) {
   // The statement itself, below the heading and the variables in force: the
   // line a paper item is read level with.
   const statement = end === heading ? top : offsetTopInDoc(end)
+  if (end.nextElementSibling?.matches('.lean-alias-body')) end = end.nextElementSibling as HTMLElement
   return { top, statement, height: Math.max(60, offsetTopInDoc(end) + (end.offsetHeight || 0) - top) }
 }
 
@@ -283,12 +286,15 @@ export async function jumpToPaperLeanEntry(
     target,
     label,
     paperShapeId,
+    paperOffsetX,
     paperOffsetY,
     onError,
   }: {
     target: string
     label: string
     paperShapeId?: TLShapeId
+    /** Where on the paper page the clicked item is printed. */
+    paperOffsetX?: number
     paperOffsetY?: number
     onError?: (message: string) => void
   },
@@ -306,6 +312,7 @@ export async function jumpToPaperLeanEntry(
 
   const paperBounds = paperShapeId ? editor.getShapePageBounds(paperShapeId) : null
   const paperY = paperBounds ? paperBounds.y + (paperOffsetY ?? 0) : null
+  const paperX = paperBounds && paperOffsetX !== undefined ? paperBounds.x + paperOffsetX : null
   const placement = paperBounds && getPaperLeanPlacement(editor)
   const keepPaperInPlace = (x: number, width: number, y: number, height: number, level?: number) => {
     if (!placement || !paperBounds || paperY === null) return false
@@ -313,7 +320,24 @@ export async function jumpToPaperLeanEntry(
     const left = Math.max(vp.minX, placement.minimumX())
     const right = vp.maxX - width
     const columnFits = x >= vp.minX && x <= right && (x >= left || x + width <= paperBounds.x)
-    if ((!columnFits && left > right) || paperY < vp.minY || paperY >= vp.maxY) return false
+    if (paperY < vp.minY || paperY >= vp.maxY) return false
+    if (!columnFits && left > right) {
+      // The whole column does not fit beside the paper on screen. The view
+      // goes across, and only across, as little as brings the column's
+      // reading width into view, if the printed item stays on screen; the
+      // column then comes level with the item. Centring on the column
+      // instead moved the view up or down the paper and off the item.
+      const readRight = x + Math.min(width, PAPER_LEAN_READ_WIDTH)
+      const across = readRight > vp.maxX ? readRight - vp.maxX : x < vp.minX ? x - vp.minX : 0
+      if (paperX !== null && (paperX < vp.minX + across || paperX >= vp.maxX + across)) return false
+      if (across) {
+        const camera = editor.getCamera()
+        editor.setCamera({ ...camera, x: camera.x - across })
+      }
+      if (level !== undefined) return placement.moveBy(0, paperY - level)
+      const lastTop = vp.maxY - Math.min(height, vp.h)
+      return placement.moveBy(0, (y >= vp.minY && y <= lastTop ? y : Math.max(vp.minY, Math.min(lastTop, paperY))) - y)
+    }
 
     const leanX = columnFits ? x : Math.max(left, Math.min(right, x))
     // A located statement is read level with the printed item; what heads it
