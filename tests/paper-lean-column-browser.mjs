@@ -1,0 +1,347 @@
+#!/usr/bin/env node
+// The Paper ⇄ Lean column's place, drag and rebuild behaviour, driven with a
+// real mouse in a real browser against a running app, on a TeX project whose
+// paper has a Lean column (tests/fixtures/paper-lean-column/make-project.mjs).
+//
+// node tests/paper-lean-column-browser.mjs <origin> <project> <checkout> [check ...] [--out DIR]
+//   <checkout>: the project's linked checkout; a rebuild is a source edit there.
+//   checks (default: all): frame drift restack complete remote reading
+//                          rebuild dragrebuild release
+// Each check starts from a saved column offset (TLDA_COLUMN_OFFSET, default
+// {"dx":-200,"dy":26000}) and records every write of the drag bar and of the
+// saved offset, with the writer's stack, into <out>/<check>.json.
+import assert from 'node:assert/strict'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { chromium } from 'playwright'
+
+const args = process.argv.slice(2)
+const outDir = args.includes('--out') ? args.splice(args.indexOf('--out'), 2)[1] : null
+const [origin, project, checkout, ...only] = args
+if (!origin || !project || !checkout) {
+  console.error('usage: node tests/paper-lean-column-browser.mjs <origin> <project> <checkout> [check ...] [--out DIR]')
+  process.exit(2)
+}
+const OFFSET = JSON.parse(process.env.TLDA_COLUMN_OFFSET || '{"dx":-200,"dy":26000}')
+const KEY = `tlda-paper-lean-offset:${project}`
+const BAR = `shape:paper-lean-handle-${project}`
+const SECTION = `shape:${project}--parts-page-`
+const DY = 300
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+if (outDir) mkdirSync(outDir, { recursive: true })
+
+// A source edit to the statement of every theorem in the main target's Lean
+// (so every section showing one is rebuilt with new content), and to the paper.
+let revision = Date.now() % 1_000_000
+function rebuild() {
+  revision++
+  const lean = join(checkout, 'checks/main/claims.lean')
+  writeFileSync(lean, readFileSync(lean, 'utf8').replace(/(\ntheorem t\d+ : )(D \+ 0|0 \+ D)( \+ )/g, (_, head, term, tail) => head + (term === 'D + 0' ? '0 + D' : 'D + 0') + tail))
+  const tex = join(checkout, 'main.tex')
+  writeFileSync(tex, readFileSync(tex, 'utf8').replace(/% rev \d+\n/g, '') + `% rev ${revision}\n`)
+}
+
+async function open(browser, name) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
+  await context.addInitScript(([key, offset]) => {
+    try {
+      if (!sessionStorage.getItem('column-test-seeded')) {
+        localStorage.setItem(key, JSON.stringify(offset))
+        sessionStorage.setItem('column-test-seeded', '1')
+      }
+    } catch { /* storage unavailable: the check reports the offset it reads */ }
+  }, [KEY, OFFSET])
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  // An isolated test identity on a sandbox server.
+  await page.goto(`${origin}/?project=${encodeURIComponent(project)}&name=column-${name}`, { waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(([bar, section]) => {
+    const editor = window.__tldraw_editor__
+    return editor?.getShape(bar) && editor.getCurrentPageShapes().filter(s => s.id.startsWith(section)).length > 1
+  }, [BAR, SECTION], { timeout: 120_000 })
+  await sleep(5000)
+  await page.evaluate(([key, bar, section]) => {
+    const editor = window.__tldraw_editor__
+    const t0 = performance.now()
+    const now = () => Math.round(performance.now() - t0)
+    const log = []
+    const stack = () => new Error().stack.split('\n').slice(3).map(line => line.trim().replace(/^at /, '').replace(/ \(.*$/, ''))
+      .filter(frame => !/^(transact|HistoryManager\.batch|Editor\.run|Editor\._updateShapes|Editor\.updateShapes|Editor\.updateShape|Store\.atomic|Store\.put|<anonymous>)$/.test(frame) && !frame.startsWith('http'))
+      .slice(0, 6).join(' < ')
+    const store = editor.store
+    const put = store.put.bind(store)
+    store.put = (records, phase) => {
+      for (const record of records) {
+        const before = store.get(record.id)
+        if (!before || (before.x === record.x && before.y === record.y && before.parentId === record.parentId)) continue
+        if (record.id === bar) log.push({ t: now(), kind: 'bar', x: Math.round(record.x), y: Math.round(record.y), dx: Math.round(record.x - before.x), dy: Math.round(record.y - before.y), parent: record.parentId, tool: editor.getPath(), stack: stack() })
+        else if (record.id.startsWith(section)) log.push({ t: now(), kind: 'section', id: record.id, dx: Math.round(record.x - before.x), dy: Math.round(record.y - before.y), stack: stack() })
+      }
+      return put(records, phase)
+    }
+    const setItem = Storage.prototype.setItem
+    Storage.prototype.setItem = function (k, v) {
+      if (k === key) log.push({ t: now(), kind: 'offset', value: JSON.parse(v), tool: editor.getPath(), stack: stack() })
+      return setItem.call(this, k, v)
+    }
+    const urls = []
+    const last = new Map()
+    const tick = () => {
+      for (const shape of editor.getCurrentPageShapes()) {
+        if (!shape.id.startsWith(section)) continue
+        if (last.has(shape.id) && last.get(shape.id) !== shape.props.url) urls.push({ t: now(), id: shape.id })
+        last.set(shape.id, shape.props.url)
+      }
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+    window.__column = { now, log, urls }
+  }, [KEY, BAR, SECTION])
+  // The column on screen: a section near the top of the paper, centred.
+  await page.evaluate(section => {
+    const editor = window.__tldraw_editor__
+    const shape = editor.getCurrentPageShapes().filter(s => s.id.startsWith(section)).sort((a, b) => a.y - b.y)[2]
+    editor.centerOnPoint({ x: shape.x + 100, y: shape.y + 200 })
+  }, SECTION)
+  await sleep(1500)
+  return { page, context, errors }
+}
+
+const read = page => page.evaluate(([key, bar, section]) => {
+  const editor = window.__tldraw_editor__
+  const shape = editor.getShape(bar)
+  const sections = editor.getCurrentPageShapes().filter(s => s.id.startsWith(section))
+  return {
+    t: window.__column.now(),
+    offset: JSON.parse(localStorage.getItem(key) || 'null'),
+    bar: shape && { x: shape.x, y: shape.y, parent: shape.parentId, page: editor.getShapePageBounds(bar) && { x: editor.getShapePageBounds(bar).x, y: editor.getShapePageBounds(bar).y } },
+    tool: editor.getPath(),
+    sections: Object.fromEntries(sections.map(s => [s.id, { x: s.x, y: s.y }])),
+  }
+}, [KEY, BAR, SECTION])
+const since = (page, t) => page.evaluate(t => ({ log: window.__column.log.filter(e => e.t > t), urls: window.__column.urls.filter(e => e.t > t) }), t)
+const barOnScreen = page => page.evaluate(bar => {
+  const editor = window.__tldraw_editor__
+  const pagePoint = editor.getShapePageBounds(bar)
+  return editor.pageToScreen({ x: pagePoint.x, y: editor.getViewportPageBounds().midY })
+}, BAR)
+const rebuildLanded = (page, t) => page.waitForFunction(t => window.__column.urls.some(u => u.t > t), t, { timeout: 120_000 })
+const change = (a, b) => ({ dx: Math.round(b.offset.dx - a.offset.dx), dy: Math.round(b.offset.dy - a.offset.dy) })
+const moved = (a, b) => Object.entries(b.sections).reduce((most, [id, at]) => a.sections[id]
+  ? Math.max(most, Math.abs(at.x - a.sections[id].x), Math.abs(at.y - a.sections[id].y)) : most, 0)
+
+// A real mouse drag of the bar, DY down in `steps` moves, the pointer
+// drifting `drift` to the right; `during(i)` runs after move i.
+async function drag(page, { steps = 30, drift = 0, during } = {}) {
+  const at = await barOnScreen(page)
+  await page.mouse.move(at.x, at.y)
+  await page.mouse.down()
+  for (let i = 1; i <= steps; i++) {
+    await page.mouse.move(at.x + drift * i / steps, at.y + DY * i / steps)
+    await sleep(16)
+    await during?.(i)
+  }
+  const tool = (await read(page)).tool
+  await page.mouse.up()
+  return { at, tool }
+}
+
+const checks = {
+  // A container under the bar where it is dragged must not take it in, and
+  // the column moves by the drag alone.
+  async frame(page) {
+    const at = await barOnScreen(page)
+    const frame = await page.evaluate(([at, dy]) => {
+      const editor = window.__tldraw_editor__
+      const p = editor.screenToPage({ x: at.x, y: at.y + dy })
+      editor.createShape({ id: 'shape:column-test-frame', type: 'frame', x: p.x - 200, y: p.y - 150, props: { w: 400, h: 300 } })
+      return { x: p.x - 200, y: p.y - 150 }
+    }, [at, DY])
+    const before = await read(page)
+    const { tool } = await drag(page)
+    await sleep(3000)
+    const after = await read(page)
+    return { frame, tool, before, after, change: change(before, after), expect: { dx: 0, dy: DY },
+      pass: change(before, after).dx === 0 && change(before, after).dy === DY && after.bar.parent.startsWith('page:') }
+  },
+  // A slow vertical drag that drifts sideways moves the column only down.
+  async drift(page) {
+    const before = await read(page)
+    const { tool } = await drag(page, { steps: 150, drift: 60 })
+    await sleep(3000)
+    const after = await read(page)
+    return { tool, before, after, change: change(before, after), expect: { dx: 0, dy: DY },
+      pass: change(before, after).dx === 0 && change(before, after).dy === DY }
+  },
+  // A re-stack while the bar is held (a citation aligning the column) is not
+  // read back as part of the drag.
+  async restack(page) {
+    const before = await read(page)
+    const { tool } = await drag(page, {
+      during: i => i === 15 && page.evaluate(async () => {
+        const { getPaperLeanPlacement } = await import('/src/paperLeanVisibility.ts')
+        getPaperLeanPlacement(window.__tldraw_editor__)?.moveBy(0, 700)
+      }),
+    })
+    await sleep(3000)
+    const after = await read(page)
+    return { tool, before, after, change: change(before, after), expect: { dx: 0, dy: DY },
+      pass: change(before, after).dx === 0 && change(before, after).dy === DY }
+  },
+  // The translate's own write on release adds nothing: a vertical drag with
+  // a little sideways drift at the end moves the column only down.
+  async complete(page) {
+    const before = await read(page)
+    const { tool } = await drag(page, { steps: 30, drift: 10 })
+    await sleep(3000)
+    const after = await read(page)
+    return { tool, before, after, change: change(before, after), expect: { dx: 0, dy: DY },
+      pass: change(before, after).dx === 0 && change(before, after).dy === DY }
+  },
+  // Someone else placing the bar, then the column re-stacking, with no drag:
+  // the saved offset stays.
+  async remote(page) {
+    const before = await read(page)
+    await page.evaluate(([bar, section]) => {
+      const editor = window.__tldraw_editor__
+      const shape = editor.getShape(bar)
+      editor.store.mergeRemoteChanges(() => editor.store.put([{ ...shape, y: shape.y - 4878 }]))
+      // A section's measured height changes: the column re-stacks.
+      const s = editor.getCurrentPageShapes().find(x => x.id.startsWith(section))
+      editor.run(() => editor.updateShape({ id: s.id, type: s.type, props: { h: s.props.h + 1 } }), { ignoreShapeLock: true })
+    }, [BAR, SECTION])
+    await sleep(4000)
+    const after = await read(page)
+    return { before, after, change: change(before, after), expect: { dx: 0, dy: 0 },
+      pass: change(before, after).dx === 0 && change(before, after).dy === 0 }
+  },
+  // A column a citation aligned stays where it is through a rebuild.
+  async reading(page) {
+    await page.evaluate(async () => {
+      const { getPaperLeanPlacement } = await import('/src/paperLeanVisibility.ts')
+      getPaperLeanPlacement(window.__tldraw_editor__)?.moveBy(0, 700)
+    })
+    await sleep(1500)
+    const before = await read(page)
+    rebuild()
+    await rebuildLanded(page, before.t)
+    await sleep(5000)
+    const after = await read(page)
+    return { before, after, sectionsMovedPx: moved(before, after), change: change(before, after),
+      pass: moved(before, after) < 200 && change(before, after).dy === 0 }
+  },
+  // A rebuild with nothing held leaves the column where it is: no section is
+  // written away from its place and back.
+  async rebuild(page) {
+    const before = await read(page)
+    rebuild()
+    await rebuildLanded(page, before.t)
+    await sleep(5000)
+    const after = await read(page)
+    const { log, urls } = await since(page, before.t)
+    const writes = log.filter(e => e.kind === 'section')
+    const far = writes.filter(e => Math.abs(e.dx) > 500 || Math.abs(e.dy) > 500)
+    return { before: before.offset, after: after.offset, reloadedSections: new Set(urls.map(u => u.id)).size,
+      sectionWrites: writes.length, farSectionWrites: far.length, farSample: far.slice(0, 4), sectionsMovedPx: moved(before, after),
+      pass: far.length === 0 && moved(before, after) < 200 }
+  },
+  // A rebuild while the bar is held: the drag goes on, and the column moves by it.
+  async dragrebuild(page) {
+    const before = await read(page)
+    const at = await barOnScreen(page)
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.down()
+    for (let i = 1; i <= 15; i++) { await page.mouse.move(at.x, at.y + DY / 2 * i / 15); await sleep(16) }
+    const t = (await read(page)).t
+    rebuild()
+    const deadline = Date.now() + 120_000
+    let landed = false
+    let wiggle = 0
+    while (!landed && Date.now() < deadline) {
+      await page.mouse.move(at.x, at.y + DY / 2 + (wiggle++ % 2))
+      await sleep(100)
+      landed = await page.evaluate(t => window.__column.urls.some(u => u.t > t), t)
+    }
+    await sleep(2000)
+    for (let i = 1; i <= 15; i++) { await page.mouse.move(at.x, at.y + DY / 2 + DY / 2 * i / 15); await sleep(16) }
+    const tool = (await read(page)).tool
+    await page.mouse.up()
+    await sleep(3000)
+    const after = await read(page)
+    return { landed, tool, before: before.offset, after: after.offset, change: change(before, after), expect: { dx: 0, dy: DY },
+      pass: landed && change(before, after).dx === 0 && change(before, after).dy === DY }
+  },
+  // A Lean citation clicked on the paper, at a reading zoom where the column
+  // cannot sit beside the paper on screen: the passage clicked stays on screen.
+  async marker(page) {
+    const target = await page.evaluate(project => {
+      const editor = window.__tldraw_editor__
+      const paper = editor.getShape(`shape:${project}-main-page-4`)
+      editor.setCamera({ ...editor.getCamera(), z: 1.6 })
+      editor.centerOnPoint({ x: paper.x + paper.props.w / 2, y: paper.y + paper.props.h * 0.3 })
+      return paper.id
+    }, project)
+    await sleep(3000)
+    const citations = await page.$$eval('.paper-lean-citation', buttons => buttons
+      .filter(b => !b.closest('.fleet-docview'))
+      .map(b => { const r = b.getBoundingClientRect(); return { label: b.dataset.label, x: r.x + r.width / 2, y: r.y + r.height / 2 } }))
+    const cite = citations.find(c => c.x > 0 && c.x < 1440 && c.y > 60 && c.y < 840)
+    if (!cite) return { pass: false, error: `no Lean citation on screen near ${target}; ${citations.length} in the page` }
+    const before = await read(page)
+    const camera0 = await page.evaluate(() => window.__tldraw_editor__.getCamera())
+    await page.mouse.click(cite.x, cite.y)
+    await sleep(3000)
+    const after = await read(page)
+    const camera1 = await page.evaluate(() => window.__tldraw_editor__.getCamera())
+    const onScreen = await page.$$eval(`.paper-lean-citation[data-label="${cite.label}"]`, buttons => buttons
+      .filter(b => !b.closest('.fleet-docview'))
+      .map(b => { const r = b.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y) } }))
+    const viewJump = { x: Math.round(camera1.x - camera0.x), y: Math.round(camera1.y - camera0.y) }
+    const stillSeen = onScreen.some(r => r.y > 0 && r.y < 900)
+    return { clicked: cite, zoom: camera0.z, viewJump, citationAfter: onScreen, stillSeen, before: before.offset, after: after.offset,
+      pass: stillSeen && Math.abs(viewJump.y) < 900 }
+  },
+  // After letting go, the saved offset stays put.
+  async release(page) {
+    const before = await read(page)
+    await drag(page, { drift: 6 })
+    const up = await read(page)
+    const seen = []
+    for (let i = 0; i < 20; i++) { seen.push(JSON.stringify((await read(page)).offset)); await sleep(500) }
+    const { log } = await since(page, up.t + 200)
+    const after = await read(page)
+    return { before: before.offset, after: after.offset, change: change(before, after), distinctAfterRelease: [...new Set(seen)],
+      offsetWritesAfterRelease: log.filter(e => e.kind === 'offset'),
+      pass: new Set(seen).size === 1 && change(before, after).dx === 0 && change(before, after).dy === DY }
+  },
+}
+
+const names = only.length ? only : Object.keys(checks)
+const browser = await chromium.launch()
+const results = {}
+for (const name of names) {
+  const { page, context, errors } = await open(browser, name)
+  let result
+  try {
+    result = await checks[name](page)
+  } catch (error) {
+    result = { pass: false, error: String(error?.stack || error) }
+  }
+  // The room is shared: leave nothing of this check on the canvas for the next.
+  await page.evaluate(() => {
+    const editor = window.__tldraw_editor__
+    if (editor.getShape('shape:column-test-frame')) editor.deleteShapes(['shape:column-test-frame'])
+  }).catch(() => {})
+  await sleep(1000)
+  result.errors = errors.slice(0, 5)
+  const { log } = await since(page, -1).catch(() => ({ log: [] }))
+  if (outDir) writeFileSync(join(outDir, `${name}.json`), JSON.stringify({ ...result, trace: log }, null, 1))
+  const { before, after, ...summary } = result
+  results[name] = summary
+  console.log(`${result.pass ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify(summary)}`)
+  await context.close()
+}
+await browser.close()
+const failed = Object.entries(results).filter(([, r]) => !r.pass).map(([n]) => n)
+assert.equal(failed.length, 0, `failed: ${failed.join(', ')} (offset ${JSON.stringify(OFFSET)}, ${new Date().toISOString()})`)
