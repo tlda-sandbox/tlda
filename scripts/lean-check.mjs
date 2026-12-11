@@ -32,9 +32,9 @@
 // the reader links names by.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { parseSymbolicBlocks, readingsInHeader } from '../shared/symbolic-reading.mjs'
@@ -449,6 +449,61 @@ function withReferences(record, file, ileanDir) {
   return withRefs
 }
 
+const notationRunner = new URL('./lean-notation.lean', import.meta.url)
+const notationPrefix = 'tlda-notations '
+const notationSource = file => `source-${probeName(file)}`
+
+function notationModule(file) {
+  const rel = relative(process.cwd(), resolve(file)).replace(/\\/g, '/')
+  if (rel.startsWith('../')) return basename(file, '.lean')
+  const pkg = lakePackage(rel, { exists: existsSync, read: path => { try { return readFileSync(path, 'utf8') } catch { return null } } })
+  const source = pkg?.srcDirs.find(dir => dir !== '.' && rel.startsWith(`${dir}/`))
+  return (source ? rel.slice(source.length + 1) : rel).replace(/\.lean$/, '').split('/').filter(Boolean).join('.')
+}
+
+function notationProbe(file) {
+  return `import Lean
+open Lean Elab Command in
+run_cmd do
+  let probe : System.FilePath := (← read).fileName
+  let dir := probe.parent.getD "." / "notation"
+  let lean ← IO.appPath
+  let result ← liftIO <| IO.Process.output {
+    cmd := lean.toString
+    args := #["--run", (dir / "Probe.lean").toString, (dir / ${JSON.stringify(notationSource(file))}).toString, ${JSON.stringify(notationModule(file))}]
+  }
+  if result.exitCode != 0 then
+    throwError (result.stdout ++ result.stderr)
+  logInfo result.stdout
+`
+}
+
+function readNotationProbe(dir, file, content) {
+  const base = join(dir, `${probeName(file)}.notation`)
+  if (!existsSync(`${base}.lean`)) return null
+  if (readFileSync(join(dir, 'notation', notationSource(file)), 'utf8') !== content) {
+    throw new Error(`${file} changed since its notation probe was emitted; emit and run it again`)
+  }
+  return messagesOf(readFileSync(`${base}.messages`, 'utf8'))
+}
+
+function withNotations(record, file, notations, detail) {
+  if (!Array.isArray(notations)) {
+    console.warn(`${file}: Lean notation uses were not recorded: ${detail || 'the probe did not reply'}`)
+    return record
+  }
+  const unique = new Map()
+  for (const use of notations) {
+    const key = `${use.line}:${use.start}:${use.end}`
+    if (!unique.has(key)) unique.set(key, use)
+    else if (JSON.stringify(unique.get(key)) !== JSON.stringify(use)) unique.set(key, null)
+  }
+  const result = { ...record, notations: [...unique.values()].filter(Boolean).sort((a, b) => a.line - b.line || a.start - b.start) }
+  const checked = parseLeanCheckRecord(JSON.stringify(result))
+  if (checked.error) throw new Error(`lean-check produced an invalid record: ${checked.error}`)
+  return result
+}
+
 /** Lean's own version line, as an elan toolchain name. */
 export function toolchainName(versionOutput) {
   const version = /version\s+(\d+\.\d+\.\d+(?:-[\w.]+)?)/.exec(versionOutput)?.[1]
@@ -484,6 +539,7 @@ function report(file, record, skipped) {
       : `${block.label}  skipped: line ${block.startLine} declares ${block.names.length} theorems (${block.names.join(', ')}); the record covers one theorem per header`)
   }
   if (record.references) console.log(`references: ${record.references.at.length} uses of ${record.references.names.length} project names`)
+  if (record.notations) console.log(`notations: ${record.notations.length} elaborated uses`)
   console.log(`uses: ${record.uses ? `${Object.keys(record.uses.edges).length} declarations${record.uses.truncated ? ' (truncated)' : ''}` : 'not recorded (the companion does not import Lean, or the probe did not reply)'}`)
   console.log(`wrote ${leanCheckRecordPath(file)} (${record.toolchain}, ok: ${record.ok})`)
 }
@@ -498,12 +554,16 @@ async function main(argv) {
   // then expected at DIR/<name>.messages, and --from-probe writes the records.
   const emit = option('--emit-probe'), from = option('--from-probe')
   if (emit) {
+    mkdirSync(join(emit, 'notation'), { recursive: true })
+    writeFileSync(join(emit, 'notation', 'Probe.lean'), readFileSync(notationRunner))
     for (const file of files) {
       const content = readFileSync(file, 'utf8')
       const endpoints = companionEndpoints(content)
       // A file with no claim to check is recorded for its references alone
       // (--from-probe --ilean); Lean need not run on it again.
       if (endpoints.length) writeFileSync(join(emit, `${probeName(file)}.lean`), probedSource(content, endpoints))
+      writeFileSync(join(emit, 'notation', notationSource(file)), content)
+      writeFileSync(join(emit, `${probeName(file)}.notation.lean`), notationProbe(file))
     }
     return
   }
@@ -513,22 +573,27 @@ async function main(argv) {
       const content = readFileSync(file, 'utf8')
       const skipped = []
       const endpoints = companionEndpoints(content, skipped)
-      if (!endpoints.length && option('--ilean')) {
+      const base = join(from, probeName(file))
+      const notationMessages = readNotationProbe(from, file, content)
+      const notations = notationMessages && replyFrom(notationMessages, notationPrefix)
+      const addNotations = record => notationMessages ? withNotations(record, file, notations, notations ? null :
+        firstLine(notationMessages.find(message => message.severity === 'error')?.data
+          || (existsSync(`${base}.notation.stderr`) && readFileSync(`${base}.notation.stderr`, 'utf8')))) : record
+      if (!endpoints.length && (option('--ilean') || notations)) {
         // No claim, so no probe: what Lean resolved its names to, from the
         // build that compiled these bytes.
-        const record = withReferences({ version: 1, toolchain, file, sha256: createHash('sha256').update(content).digest('hex'),
-          ...(option('--revision') ? { revision: option('--revision') } : {}), checkedAt: new Date().toISOString(), ok: true, endpoints: [] }, file, option('--ilean'))
+        const record = addNotations(withReferences({ version: 1, toolchain, file, sha256: createHash('sha256').update(content).digest('hex'),
+          ...(option('--revision') ? { revision: option('--revision') } : {}), checkedAt: new Date().toISOString(), ok: true, endpoints: [] }, file, option('--ilean')))
         writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
         report(file, record, skipped)
         continue
       }
-      const base = join(from, probeName(file))
       const probed = readFileSync(`${base}.lean`, 'utf8')
       if (probed !== probedSource(content, endpoints)) throw new Error(`${file} changed since its probe was emitted; emit and run it again`)
       const messages = messagesOf(readFileSync(`${base}.messages`, 'utf8'))
       if (!messages.length && !endpoints.length) throw new Error(`${file}: nothing to check: no reading block declares one theorem or lemma, or one def with a \`-- proved by:\` line${skipped.length ? `; ${skipped.map(block => `${block.label} (line ${block.startLine}): ${block.reason || `declares ${block.names.join(', ')}`}`).join('; ')}` : ''}`)
       if (!messages.length) throw new Error(`${file}: Lean printed no messages for its probe: ${firstLine(readFileSync(`${base}.stderr`, 'utf8'))}`)
-      const record = withReferences(checkRecord({ content, file, endpoints, messages, toolchain, revision: option('--revision') }), file, option('--ilean'))
+      const record = addNotations(withReferences(checkRecord({ content, file, endpoints, messages, toolchain, revision: option('--revision') }), file, option('--ilean')))
       writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
       report(file, record, skipped)
     }
@@ -551,7 +616,15 @@ async function main(argv) {
       if (typeof result.stdout !== 'string') throw result
       const messages = messagesOf(result.stdout)
       if (!messages.length && result.code) throw new Error(`lean exited ${result.code} with no messages: ${firstLine(result.stderr)}`)
-      const record = withReferences(checkRecord({ content, file, endpoints, messages, toolchain, revision: option('--revision') }), file, option('--ilean'))
+      let record = withReferences(checkRecord({ content, file, endpoints, messages, toolchain, revision: option('--revision') }), file, option('--ilean'))
+      if (record.ok) {
+        const source = join(dir, notationSource(file))
+        writeFileSync(source, content)
+        const notation = await run(lean, ['--run', fileURLToPath(notationRunner), source, notationModule(file)], { maxBuffer: 64 * 1024 * 1024 }).catch(error => error)
+        const reply = notation instanceof Error ? null : notation.stdout.split('\n').find(line => line.startsWith(notationPrefix))
+        const detail = reply ? null : firstLine(notation.stderr || notation.stdout || notation.message)
+        record = withNotations(record, file, reply ? JSON.parse(reply.slice(notationPrefix.length)) : null, detail)
+      }
       writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
       report(file, record, skipped)
     } finally {

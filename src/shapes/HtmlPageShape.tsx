@@ -2372,6 +2372,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                 bounds: entry.bounds,
                 shapeIds: [entry.shapeId],
                 label: entry.title,
+                leanNotation: link.dataset.leanNotation,
                 chipRect,
                 owner,
                 source: `${shape.id}:paper-lean`,
@@ -2381,7 +2382,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         const paperLean = project?.projectName && isPaperLean
           ? (root: Document | HTMLElement) => attachPaperLeanSourceClick(root, async (target, _page, label, _fromLabel, link) => {
               const panel = !isFleetHudHidden() && mainEditor.getCurrentPageShapes().find(s => isLeanVerificationDocView(s) && isMyFleetShape(s))
-              if (panel) {
+              if (panel && !link.dataset.leanNotation) {
                 await showPaperLeanDependency(mainEditor, panel, target, label, message => showNavigateToast(mainEditor, shape.id, message))
                 return
               }

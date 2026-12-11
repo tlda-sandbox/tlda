@@ -22,6 +22,20 @@
   cursor: default;
 }
 
+.annotation-viewer:has(> .annotation-viewer-lean-notation) {
+  display: flex;
+  flex-direction: column;
+}
+
+.annotation-viewer-lean-notation {
+  max-height: 40%;
+  overflow: auto;
+  padding: 8px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 /* Canvas area */
 .annotation-viewer-canvas {
   position: relative;

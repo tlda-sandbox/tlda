@@ -641,7 +641,7 @@ test('a postfix notation symbol at its use links to what it stands for', async (
     'def historyValues (k : ℕ) : ℝ := k',
     'local postfix:max "(X)" => historyValues',
     '-- ---- \\ref{eq:res} ----',
-    'def residual (k : ℕ) : ℝ := k(X)',
+    'def residual (k j : ℕ) : ℝ := P.historyValues k + k(X) + j(X)',
     'end P',
     '',
   ].join('\n')
@@ -655,4 +655,12 @@ test('a postfix notation symbol at its use links to what it stands for', async (
   const md = paperLeanSections(record, { leanIndex }).map(s => s.markdown).join('\n')
   const code = md.slice(md.indexOf('residual</span>'))
   assert.match(code, /data-lean-def="P\.historyValues"[^>]*>\(X\)</)
+  const first = lines[4].indexOf('(X)'), last = lines[4].lastIndexOf('(X)')
+  const leanRefs = new Map([['checks/Main.lean', { names: [], at: [], notations: [
+    { line: 5, start: first, end: first + 3, expansion: 'historyValues k', type: 'ℝ', head: 'P.historyValues' },
+    { line: 5, start: last, end: last + 3, expansion: 'historyValues j', type: 'ℝ', head: 'P.historyValues' },
+  ] }]])
+  const measured = paperLeanSections(record, { leanIndex, leanRefs }).map(s => s.markdown).join('\n')
+  assert.match(measured, /data-lean-def="P\.historyValues"[^>]+data-lean-notation="\(X\) : ℝ := historyValues k"[^]*?\(X\)<\/span>[^]*?data-lean-notation="\(X\) : ℝ := historyValues j"/)
+  assert.equal([...measured.matchAll(/data-lean-notation=/g)].length, 2)
 })
