@@ -642,7 +642,8 @@ function excerptIdentifiers(defs, block, from) {
       }
       const ranges = notationExcerptRanges(refs, text, edits, declarationLine, block.endLine || declarationLine, anchor, (use, shown) => {
         const link = mark(use.head) || mark(symbol(shown))
-        return link && `${link} role="button" tabindex="0" data-lean-notation="${escapeHtml(`${shown} : ${use.type} := ${use.expansion}`)}"`
+        const type = use.elaboratedType && use.elaboratedType !== use.type ? `${use.elaboratedType} (= ${use.type})` : use.type
+        return link && `${link} role="button" tabindex="0" data-lean-notation="${escapeHtml(`${shown} : ${type} := ${use.expansion}`)}"`
       })
       identify.notations = line => ranges.get(line) || []
     }
