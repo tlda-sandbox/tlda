@@ -608,3 +608,27 @@ test("a block of several declarations shows the notation any of them uses", asyn
   assert.match(box, /postfix/, 'the second declaration\'s notation is shown')
   assert.match(box, /data-lean-def="P\.historyValues"/)
 })
+
+test('a notation symbol in a declaration goes where its meaning goes', async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const body = [
+    'namespace P',
+    'def forecastResidual : ℝ := 1',
+    'local notation "Δ" => forecastResidual',
+    '-- ---- \\ref{eq:sum} ----',
+    'def contributions : ℝ := Δ + Δ',
+    'end P',
+    '',
+  ].join('\n')
+  const leanIndex = leanDeclarationIndex([{ file: 'checks/Main.lean', content: body }])
+  const lines = body.split('\n')
+  const block = { kind: 'def', name: 'contributions', qualified: 'P.contributions', path: 'checks/Main.lean', startLine: 4, endLine: 5, part: null,
+    source: lines.slice(3, 5).join('\n'), declaration: { line: 5, text: lines[4] }, check: null, fields: [] }
+  const record = { revision: 'b'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 1,
+    rows: [row('eq:sum', { via: 'body', depth: 0, parent: null, line: 1, kind: 'equation', envName: null, number: '1',
+      lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [block] } })] }
+  const md = paperLeanSections(record, { leanIndex }).map(s => s.markdown).join('\n')
+  const code = md.slice(md.indexOf('contributions</span>'))
+  assert.match(code, /data-lean-def="P\.forecastResidual"[^>]*>Δ</)
+})

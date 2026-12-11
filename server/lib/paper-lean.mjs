@@ -11,7 +11,7 @@ import { paperLeanAnchor } from '../../shared/paper-lean-anchor.mjs'
 import { maskLeanNonCode } from '../../shared/symbolic-reading.mjs'
 import { isCompanionPath } from '../../shared/tex-deps.mjs'
 import { leanCheckRecordPath, parseLeanCheckRecord } from '../../shared/lean-check-record.mjs'
-import { LEAN_IDENT, leanBoundNames, leanDeclarationCard, leanDeclarationIndex, leanNotationsUsedBy, leanRestatement, leanScopeAt, leanVariablesAt, resolveLeanIdentifier } from '../../shared/lean-identifiers.mjs'
+import { LEAN_IDENT, LEAN_NAME, leanBoundNames, leanDeclarationCard, leanDeclarationIndex, leanNotationsUsedBy, leanRestatement, leanScopeAt, leanVariablesAt, resolveLeanIdentifier } from '../../shared/lean-identifiers.mjs'
 import { leanCodeBlockHtml } from './lean-source-page.mjs'
 
 export const paperLeanFile = primary => `${basename(primary, '.tex')}-paper-lean.json`
@@ -495,11 +495,25 @@ function excerptIdentifiers(defs, block, from) {
     }
     return found
   }
+  // A notation symbol in force here (`Δ`) stands for its meaning: it goes
+  // where the meaning's first name goes, as Lean's go-to-definition does.
+  let symbols = null
+  const symbol = name => {
+    if (!symbols) {
+      symbols = new Map()
+      for (const n of leanNotationsUsedBy(defs.index, block.path, declarationLine, block.source || block.declaration?.text || '')) {
+        const head = new RegExp(LEAN_NAME, 'u').exec(n.rhs)?.[0]
+        const meaning = head && (resolveLeanIdentifier(defs.index, head, scope) || projection(head))
+        if (meaning) symbols.set(n.symbol, meaning)
+      }
+    }
+    return symbols.get(name) || null
+  }
   return text => {
     const bound = leanBoundNames(text)
     const textual = (_shown, full) => {
       if (bound.has(full.split('.')[0])) return null
-      return mark(resolveLeanIdentifier(defs.index, full, scope) || projection(full))
+      return mark(resolveLeanIdentifier(defs.index, full, scope) || projection(full) || symbol(full))
     }
     if (!refs) return textual
     // Lean's own reading of the companion: each excerpt line found in the
@@ -511,7 +525,7 @@ function excerptIdentifiers(defs, block, from) {
       const source = line === undefined ? null : at[line]
       if (!source) return textual(shown, full)
       const here = (refs.byLine.get(source) || []).filter(ref => ref.text === full || ref.text === shown)
-      if (!here.length) return bound.has(full.split('.')[0]) ? null : mark(projection(full))
+      if (!here.length) return bound.has(full.split('.')[0]) ? null : mark(projection(full) || symbol(full))
       const key = `${line}\u0000${here[0].text}`
       const nth = seen.get(key) || 0
       seen.set(key, nth + 1)
