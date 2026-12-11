@@ -7,7 +7,8 @@
 //   <checkout>: the project's linked checkout; a rebuild is a source edit there.
 //   checks (default: all): frame drift restack complete remote reading
 //                          rebuild dragrebuild edge twotab over marker
-//                          fit2499 fit1600 release
+//                          fit2499 fit1600 cite200z16 cite200z1 cite32kz16
+//                          cite32kz1 release
 // twotab opens a second reader of the project with its own offset.
 // rebuild also fails if a section on screen gets shorter while the rebuild
 // lands: that cut off the Lean it showed until the new frame was measured.
@@ -358,6 +359,15 @@ const checks = {
   // item clicked stays on screen, and its Lean statement comes level with it.
   fit2499: { viewport: { width: 2499, height: 1289 }, offset: { dx: 0, dy: 0 }, run: page => fitted(page, { width: 2499, height: 1289 }) },
   fit1600: { viewport: { width: 1600, height: 1000 }, offset: { dx: 0, dy: 0 }, run: page => fitted(page, { width: 1600, height: 1000 }) },
+  // A Lean citation clicked, whatever the reader's saved column offset: the
+  // cited Lean comes level with the item, the view does not move up or down
+  // the paper, and the item stays on screen. A column saved right of its
+  // place (dx +200), and far down (dy 32,552, a real reader's), at a reading
+  // zoom and at 1.
+  cite200z16: { offset: { dx: 200, dy: 26000 }, run: page => cited(page, 1.6) },
+  cite200z1: { offset: { dx: 200, dy: 26000 }, run: page => cited(page, 1) },
+  cite32kz16: { offset: { dx: 0, dy: 32552 }, run: page => cited(page, 1.6) },
+  cite32kz1: { offset: { dx: 0, dy: 32552 }, run: page => cited(page, 1) },
   // After letting go, the saved offset stays put.
   async release(page) {
     const before = await read(page)
@@ -429,6 +439,53 @@ async function twoReaders(a) {
   } finally {
     await other.context.close()
   }
+}
+
+async function cited(page, z) {
+  await page.evaluate(([project, z]) => {
+    const editor = window.__tldraw_editor__
+    const paper = editor.getShape(`shape:${project}-main-page-4`)
+    editor.setCamera({ ...editor.getCamera(), z })
+    editor.centerOnPoint({ x: paper.x + paper.props.w / 2, y: paper.y + paper.props.h * 0.3 })
+  }, [project, z])
+  await sleep(3000)
+  const viewport = page.viewportSize()
+  const citations = await page.$$eval('.paper-lean-citation', buttons => buttons
+    .filter(b => !b.closest('.fleet-docview'))
+    .map(b => { const r = b.getBoundingClientRect(); return { label: b.dataset.label, x: r.x + r.width / 2, y: r.y + r.height / 2 } }))
+  const cite = citations.find(c => c.x > 0 && c.x < viewport.width && c.y > 60 && c.y < viewport.height - 60)
+  if (!cite) return { pass: false, error: `no Lean citation on screen at zoom ${z}; ${citations.length} in the page` }
+  const camera0 = await page.evaluate(() => window.__tldraw_editor__.getCamera())
+  await page.mouse.click(cite.x, cite.y)
+  await sleep(3500)
+  const camera1 = await page.evaluate(() => window.__tldraw_editor__.getCamera())
+  const seen = await page.evaluate(label => {
+    const editor = window.__tldraw_editor__
+    const button = [...document.querySelectorAll('.paper-lean-citation')].find(b => b.dataset.label === label && !b.closest('.fleet-docview'))
+    const cite = button?.getBoundingClientRect()
+    let lean = null
+    for (const frame of document.querySelectorAll('iframe')) {
+      let anchor = null
+      try { anchor = frame.contentDocument?.querySelector(`[data-lean-label="${label}"]`) } catch { continue }
+      if (!anchor) continue
+      const at = frame.getBoundingClientRect()
+      const scale = at.width / (frame.offsetWidth || at.width)
+      // The statement: the first code block after the item's heading, past
+      // the variables and notation in force (each in its own block).
+      let block = anchor.closest('h3')
+      do block = block?.nextElementSibling
+      while (block && !block.matches('pre, h1, h2, h3, h4, details'))
+      const statement = block?.matches('pre') ? block.getBoundingClientRect() : null
+      lean = { statementY: statement ? at.y + statement.y * scale : null, left: Math.round(at.x) }
+    }
+    // The citation is drawn 10 canvas px above the point its item is read at.
+    return { cite: cite && { x: Math.round(cite.x), y: cite.y, point: cite.y + 10 * editor.getZoomLevel() }, lean }
+  }, cite.label)
+  const verticalJumpPx = Math.round((camera1.y - camera0.y) * camera1.z)
+  const citeOnScreen = !!seen.cite && seen.cite.x >= 0 && seen.cite.x < viewport.width && seen.cite.y >= 0 && seen.cite.y < viewport.height
+  const level = seen.lean?.statementY != null && seen.cite ? Math.abs(seen.lean.statementY - seen.cite.point) : null
+  return { clicked: cite, zoom: z, verticalJumpPx, acrossPx: Math.round((camera0.x - camera1.x) * camera1.z), citeOnScreen, statementToItemPx: level, leanLeftOnScreen: seen.lean?.left,
+    pass: verticalJumpPx === 0 && citeOnScreen && level !== null && level <= 4 }
 }
 
 async function fitted(page, { width, height }) {

@@ -346,16 +346,24 @@ export async function jumpToPaperLeanEntry(
       // reading width into view, if the printed item stays on screen; the
       // column then comes level with the item. Centring on the column
       // instead moved the view up or down the paper and off the item.
-      const readRight = x + Math.min(width, PAPER_LEAN_READ_WIDTH)
-      const across = readRight > vp.maxX ? readRight - vp.maxX : x < vp.minX ? x - vp.minX : 0
-      if (paperX !== null && (paperX < vp.minX + across || paperX >= vp.maxX + across)) return false
+      // A column saved right of its place beside the paper first comes back
+      // toward that place, as far as its reading width needs and never left
+      // of it: a reader's saved offset must not decide whether the item stays
+      // on screen.
+      const readWidth = Math.min(width, PAPER_LEAN_READ_WIDTH)
+      const leanX = x + readWidth > vp.maxX ? Math.min(x, Math.max(placement.minimumX(), vp.maxX - readWidth)) : x
+      const readRight = leanX + readWidth
+      let across = readRight > vp.maxX ? readRight - vp.maxX : leanX < vp.minX ? leanX - vp.minX : 0
+      // Where the item would leave the screen, the view stays: the column is
+      // still level with it, beside the paper, and the paper never moves.
+      if (paperX !== null && (paperX < vp.minX + across || paperX >= vp.maxX + across)) across = 0
       if (across) {
         const camera = editor.getCamera()
         editor.setCamera({ ...camera, x: camera.x - across })
       }
-      if (level !== undefined) return placement.moveBy(0, paperY - level)
+      if (level !== undefined) return placement.moveBy(leanX - x, paperY - level)
       const lastTop = vp.maxY - Math.min(height, vp.h)
-      return placement.moveBy(0, (y >= vp.minY && y <= lastTop ? y : Math.max(vp.minY, Math.min(lastTop, paperY))) - y)
+      return placement.moveBy(leanX - x, (y >= vp.minY && y <= lastTop ? y : Math.max(vp.minY, Math.min(lastTop, paperY))) - y)
     }
 
     const leanX = columnFits ? x : Math.max(left, Math.min(right, x))
