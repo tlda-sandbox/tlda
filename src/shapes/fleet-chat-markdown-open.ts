@@ -24,6 +24,7 @@ import { resolveSlideFrame } from '../slideFramePlace'
 import { allLabels, firstTypesetLine, resolveSourcePlace } from '../sourceMap'
 import { jumpToPaperLeanEntry } from '../paperLeanJump'
 import { getPaperLeanSections } from '../paperLeanVisibility'
+import { keyOf, paperPoints, subscribe as subscribePaperPoints } from '../leanCircuitPoints'
 import { htmlIframeElements } from '../htmlIframeRegistry'
 import { navigateToAnchor, navigateToPage, navigateToSourcePage } from '../panels/helpers'
 import { recordPlaceDeparture } from '../placeStack'
@@ -182,7 +183,10 @@ export function openProjectPageLink(editor: Editor, target: HTMLElement, doc: Pi
  * (shared/paper-item-link.mjs): the reader moves to where the item is printed,
  * a third of the way down the view, and when the Paper ⇄ Lean column carries
  * the item its declaration is brought level with it, as a margin marker's
- * click does (jumpToPaperLeanEntry, the paper kept in place).
+ * click does (jumpToPaperLeanEntry, the paper kept in place). Level with the
+ * point the marker is drawn at (where the item is printed, measured on the
+ * page once it renders), not the source map's top of the item, which sits
+ * lower (measured 81 px at zoom 1).
  */
 function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectName'>, item: string, texTarget: string | null, showError: (message: string) => void, { recordDeparture = true } = {}) {
   const matches = allLabels().filter(label => label.label === item && (!texTarget || label.targetName === texTarget))
@@ -203,16 +207,37 @@ function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectNa
     return
   }
   if (recordDeparture) recordPlaceDeparture(editor)
-  const view = editor.getViewportPageBounds()
-  editor.centerOnPoint({ x: place.pageBounds.x + place.pageBounds.width / 2, y: place.canvasY + view.h / 6 })
   const section = getPaperLeanSections(editor).flatMap(page => page.paperLeanEntries || [])
     .find(entry => entry.label === label.label && (!label.targetName || entry.target === label.targetName))
+  const printedAt = () => {
+    const point = section && paperPoints.get(keyOf(section.target, label.label))
+    return point && point.shapeId === pageShape.id ? point : null
+  }
+  const view = editor.getViewportPageBounds()
+  const known = printedAt()
+  editor.centerOnPoint({ x: place.pageBounds.x + place.pageBounds.width / 2, y: (known ? place.pageBounds.y + known.y : place.canvasY) + view.h / 6 })
   if (!section) return
-  void jumpToPaperLeanEntry(editor, {
-    target: section.target, label: label.label, paperShapeId: pageShape.id, paperOffsetY: place.canvasY - place.pageBounds.y,
+  const jump = (point: { x: number; y: number } | null) => void jumpToPaperLeanEntry(editor, {
+    target: section.target, label: label.label, paperShapeId: pageShape.id,
+    ...(point ? { paperOffsetX: point.x, paperOffsetY: point.y } : { paperOffsetY: place.canvasY - place.pageBounds.y }),
     onError: showError,
   })
+  if (known) return jump(known)
+  // The page's printed points are measured once it renders on screen.
+  const started = Date.now()
+  const stop = subscribePaperPoints(() => {
+    const point = printedAt()
+    if (!point) return
+    stop()
+    clearTimeout(timer)
+    jump(point)
+  })
+  const timer = setTimeout(() => { stop(); jump(printedAt()) }, PRINTED_POINT_WAIT_MS - (Date.now() - started))
 }
+
+// How long a paper item link waits for its page's printed points before
+// bringing the Lean level with the source map's place instead.
+const PRINTED_POINT_WAIT_MS = 2000
 
 let initialItemHandled = ''
 

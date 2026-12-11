@@ -7,7 +7,7 @@
 //   <checkout>: the project's linked checkout; a rebuild is a source edit there.
 //   checks (default: all): frame drift restack complete remote reading
 //                          rebuild dragrebuild edge strayup afterrelease
-//                          settle twotab over fresh marker fit2499 fit1600
+//                          settle twotab over fresh chatlinks marker fit2499 fit1600
 //                          cite200z16 cite200z1 cite32kz16 cite32kz1 release
 // twotab opens a second reader of the project with its own offset.
 // rebuild also fails if a section on screen gets shorter while the rebuild
@@ -438,6 +438,11 @@ const checks = {
     const seen = await page.evaluate(() => ({ ...window.__settle, lowest: Math.round(window.__settle.lowest), last: Math.round(window.__settle.last) }))
     return { ...seen, pass: seen.section !== null && seen.lowest >= seen.height - 1 && Math.abs(seen.last - seen.height) <= 1 }
   },
+  // A link in a chat message to this paper's item (&item=<label>), clicked:
+  // the same tab moves to the item, its Lean statement comes level with it
+  // as a margin citation's click brings it, and Back returns. The same for a
+  // &page= link. Needs the app and the column's frames on one origin.
+  chatlinks: { viewport: { width: 2499, height: 1289 }, offset: { dx: 0, dy: 0 }, run: page => chatLinks(page) },
   // A fresh tab whose viewer's identity is slow to arrive, on a canvas whose
   // shared bar another viewer left far away: the bar is put beside this
   // tab's column, where a press takes it.
@@ -608,6 +613,116 @@ async function cited(page, z) {
   const level = seen.lean?.statementY != null && seen.cite ? Math.abs(seen.lean.statementY - seen.cite.point) : null
   return { clicked: cite, zoom: z, verticalJumpPx, acrossPx: Math.round((camera0.x - camera1.x) * camera1.z), citeOnScreen, statementToItemPx: level, leanLeftOnScreen: seen.lean?.left,
     pass: verticalJumpPx === 0 && citeOnScreen && level !== null && level <= 4 }
+}
+
+// A chat message from another viewer to this reader, rendered in the
+// reader's chat panel on screen; returns where its link is on screen.
+async function chatLinkOnScreen(reader, href) {
+  const stamp = `${Date.now() % 1_000_000}`
+  const sender = await open(browser, `linksender-${stamp}`)
+  try {
+    const readerId = await reader.evaluate(() => window.__tldaFleetIdentity?.().id ?? null)
+    const senderName = await sender.page.evaluate(() => window.__tldaFleetIdentity?.().name ?? null)
+    await reader.evaluate(name => {
+      const editor = window.__tldraw_editor__
+      const chat = editor.getCurrentPageShapes().filter(s => s.type === 'fleet-chat').find(s => {
+        const r = document.querySelector(`[data-shape-id="${s.id}"]`)?.getBoundingClientRect()
+        return r && r.x >= 0 && r.x < innerWidth && r.width > 100
+      })
+      if (chat) editor.updateShape({ id: chat.id, type: 'fleet-chat', props: { filter: [[['from', name]]] } })
+    }, senderName)
+    // Sent over the fleet protocol the app's own transport speaks, as the sender.
+    await sender.page.evaluate(([to, from, message]) => new Promise(resolve => {
+      const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/ws/fleet')
+      ws.onmessage = m => {
+        let d = null
+        try { d = JSON.parse(m.data) } catch { return }
+        if (d.id === 'link-login') ws.send(JSON.stringify({ id: 'link-send', type: 'chat', to, from: d.result?.id, message }))
+        if (d.id === 'link-send') { ws.close(); resolve(d) }
+      }
+      ws.onopen = () => ws.send(JSON.stringify({ id: 'link-login', type: 'login', name: from }))
+      setTimeout(() => resolve(null), 10_000)
+    }), [readerId, senderName, `See [Item](${href}) ${stamp}`])
+    await reader.waitForFunction(h => [...document.querySelectorAll('a[href]')].some(a => a.getAttribute('href') === h && a.getBoundingClientRect().width > 0), href, { timeout: 20_000 }).catch(() => {})
+    return reader.evaluate(h => {
+      const r = [...document.querySelectorAll('a[href]')].filter(a => a.getAttribute('href') === h).map(a => a.getBoundingClientRect())
+        .find(r => r.width > 0 && r.x > 0 && r.x < innerWidth && r.y > 0 && r.y < innerHeight)
+      return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null
+    }, href)
+  } finally {
+    await sender.context.close()
+  }
+}
+
+// Back, by the reader's own control in the table of contents.
+async function placeBack(page) {
+  const at = async label => page.evaluate(label => {
+    const r = document.querySelector(`button[aria-label="${label}"]`)?.getBoundingClientRect()
+    return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null
+  }, label)
+  const toc = await at('Open table of contents')
+  if (toc) { await page.mouse.click(toc.x, toc.y); await sleep(1200) }
+  const back = await at('Back to the previous document')
+  if (back) await page.mouse.click(back.x, back.y)
+  await sleep(2000)
+  return !!back
+}
+
+// How far the item's Lean statement is from the item, as `cited` measures it.
+const itemLevel = (page, label) => page.evaluate(label => {
+  const editor = window.__tldraw_editor__
+  const button = [...document.querySelectorAll('.paper-lean-citation')].find(b => b.dataset.label === label && !b.closest('.fleet-docview'))
+  const cite = button?.getBoundingClientRect()
+  let statementY = null
+  for (const frame of document.querySelectorAll('iframe')) {
+    let anchor = null
+    try { anchor = frame.contentDocument?.querySelector(`[data-lean-label="${label}"]`) } catch { continue }
+    if (!anchor || frame.style.visibility === 'hidden') continue
+    const at = frame.getBoundingClientRect()
+    const scale = at.width / (frame.offsetWidth || at.width)
+    let block = anchor.closest('h3')
+    do block = block?.nextElementSibling
+    while (block && !block.matches('pre, h1, h2, h3, h4, details'))
+    if (block?.matches('pre')) statementY = at.y + block.getBoundingClientRect().y * scale
+  }
+  const point = cite ? cite.y + 10 * editor.getZoomLevel() : null
+  return { itemY: point && Math.round(point), onScreen: !!cite && cite.y > 0 && cite.y < innerHeight, statementY: statementY && Math.round(statementY),
+    gap: point !== null && statementY !== null ? Math.round((statementY - point) * 100) / 100 : null }
+}, label)
+
+async function chatLinks(page) {
+  // The reader at the top of the paper, the paper centred, as it opens: its
+  // chat panel sits in the margin beside it, on screen.
+  await page.evaluate(project => {
+    const editor = window.__tldraw_editor__
+    const paper = editor.getShapePageBounds(`shape:${project}-main-page-1`)
+    editor.centerOnPoint({ x: paper.midX, y: paper.y + editor.getViewportPageBounds().h / 2 - 50 })
+  }, project)
+  await sleep(2000)
+  const results = {}
+  for (const [name, href] of [['item', `/?project=${encodeURIComponent(project)}&item=lem:m2`], ['page', `/?project=${encodeURIComponent(project)}&page=5`]]) {
+    const link = await chatLinkOnScreen(page, href)
+    if (!link) { results[name] = { pass: false, error: `the link ${href} is not on screen in the reader's chat panel` }; continue }
+    await page.evaluate(() => { window.__sameDocument = true })
+    const camera0 = await page.evaluate(() => window.__tldraw_editor__.getCamera())
+    const url0 = page.url()
+    const tabs0 = page.context().pages().length
+    await page.mouse.click(link.x, link.y)
+    await sleep(3500)
+    const sameTab = page.url() === url0 && page.context().pages().length === tabs0 && await page.evaluate(() => window.__sameDocument === true)
+    const there = name === 'item' ? await itemLevel(page, 'lem:m2') : await page.evaluate(() => {
+      const editor = window.__tldraw_editor__
+      const shape = editor.getCurrentPageShapes().find(s => s.type === 'svg-page' && s.props.pageIndex === 4)
+      const top = shape && editor.pageToScreen({ x: 0, y: editor.getShapePageBounds(shape.id).y }).y
+      return { pageTopY: top && Math.round(top), onScreen: top !== undefined && top >= 0 && top < innerHeight }
+    })
+    const pressedBack = await placeBack(page)
+    const camera2 = await page.evaluate(() => window.__tldraw_editor__.getCamera())
+    const backReturned = Math.abs(camera2.x - camera0.x) < 1 && Math.abs(camera2.y - camera0.y) < 1 && Math.abs(camera2.z - camera0.z) < 0.001
+    results[name] = { sameTab, ...there, pressedBack, backReturned,
+      pass: sameTab && there.onScreen && backReturned && (name !== 'item' || (there.gap !== null && Math.abs(there.gap) <= 4)) }
+  }
+  return { ...results, pass: Object.values(results).every(r => r.pass) }
 }
 
 async function freshTab(other) {
