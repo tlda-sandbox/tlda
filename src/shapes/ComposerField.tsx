@@ -21,7 +21,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 // @ts-ignore — vanilla JS module
 import { setVoiceTarget, clearVoiceTarget, completeMessageSend, submitWhenVoiceFinal, isRecording, onRecordingChange, getActiveVoiceTextarea, hasActiveVoiceTarget, isVoiceAccumulatorActive } from '../voice.mjs'
 import { stripPendingSpeechMark } from '../voice-pending-mark.mjs'
-import { getComposerDraft, saveComposerDraft, flushComposerDraft, clearComposerDraft } from '../stores/composerDraftStore'
+import { getComposerDraft, saveComposerDraft, flushAllComposerDrafts, clearComposerDraft } from '../stores/composerDraftStore'
 
 type DispatchedComposerSend = {
   accepted: true
@@ -202,8 +202,14 @@ export function ComposerField({
   // Unsent text outlives the textarea. Anything that unmounts this component —
   // filter mode opening on a chat panel, the viewport culling shell, an inbox
   // thread switch, a terminal pane dismiss — used to destroy the only copy.
-  // Restore on mount, write back on the way out. The field stays uncontrolled:
-  // we read and set `.value`, never feed it back through a `value` prop.
+  // Restore on mount. The field stays uncontrolled: we read and set `.value`,
+  // never feed it back through a `value` prop.
+  //
+  // Every change to the field is recorded as it happens (recordDraft, on the
+  // input event voice also sends), so the store already holds the draft. The
+  // way out only writes the store through. It never writes this field's value:
+  // two composers can share a key (a panel shown in the HUD and maximized), and
+  // a twin that was empty or stale deleted or rolled back the draft on reload.
   useEffect(() => {
     if (!draftKey) return
     const ta = inputRef.current
@@ -215,17 +221,7 @@ export function ComposerField({
         ta.dispatchEvent(new Event('input', { bubbles: true }))
       }
     }
-    const flushNow = () => { flushComposerDraft(draftKey, ta?.value ?? '') }
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') flushNow()
-    }
-    document.addEventListener('visibilitychange', onVisibility)
-    window.addEventListener('pagehide', flushNow)
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility)
-      window.removeEventListener('pagehide', flushNow)
-      flushNow()
-    }
+    return () => { flushAllComposerDrafts() }
   }, [draftKey, inputRef, style?.maxHeight])
   const [recording, setRecording] = useState(() => isRecording())
   useEffect(() => onRecordingChange(setRecording), [])

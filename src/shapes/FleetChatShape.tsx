@@ -9764,6 +9764,8 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       const after = ta.value.slice(pos)
       const insert = (before && !before.endsWith('\n') ? '\n' : '') + text + (after && !after.startsWith('\n') ? '\n' : '')
       ta.value = before + insert + after
+      // Recorded as a draft like any other edit to the field.
+      ta.dispatchEvent(new Event('input', { bubbles: true }))
       if (focus !== false) ta.focus()
     }
     const filterHandler = (e: Event) => {
