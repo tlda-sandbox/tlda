@@ -347,10 +347,9 @@ export function CanvasClipPanel({
     const next = (() => {
       if (wmSurface) return canvasClipSurfaceCamera(wmSurface, fullViewport)
       if (!bounds) return { x: 0, y: 0, z: 1 }
-      if (fixedZoom) return { x: -bounds.x, y: -bounds.y, z: fixedZoom }
       const plan = createCanvasClipPanelPlan({
         bounds, panelWidth, viewportHeight: window.innerHeight,
-        maxHeightFraction, lockCamera,
+        maxHeightFraction, lockCamera, zoom: fixedZoom,
         minVisibleLines: MIN_VISIBLE_LINES, lineHeightEstimate: LINE_HEIGHT_ESTIMATE,
       })
       if (!fitBounds) return plan.camera

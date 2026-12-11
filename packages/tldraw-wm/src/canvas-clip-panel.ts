@@ -79,6 +79,12 @@ export interface CanvasClipPanelPlanInput {
 	lockCamera?: boolean
 	minVisibleLines?: number
 	lineHeightEstimate?: number
+	/**
+	 * A scale the host holds, such as the one a reader opened a card at.
+	 * Absent, `bounds` is fitted to `panelWidth`, so a wider panel draws the
+	 * same content larger.
+	 */
+	zoom?: number
 }
 
 export interface CanvasClipPanelPlan {
@@ -100,8 +106,9 @@ export function createCanvasClipPanelPlan({
 	lockCamera = false,
 	minVisibleLines = 0,
 	lineHeightEstimate = 0,
+	zoom: heldZoom,
 }: CanvasClipPanelPlanInput): CanvasClipPanelPlan {
-	const zoom = panelWidth / bounds.w
+	const zoom = heldZoom ?? panelWidth / bounds.w
 	const contentScreenH = bounds.h * zoom
 	const minScreenH = minVisibleLines * lineHeightEstimate * zoom
 	const cappedViewportH = Math.min(contentScreenH, viewportHeight * maxHeightFraction)
