@@ -1003,3 +1003,53 @@ test('a definition entry says which paper item it is printed as, linked when the
   // A declaration beside (2.1)'s own, which the column shows: a link to it.
   assert.match(entry('meanHelper'), /class="lean-printed"[^>]*>printed as <span role="button"[^>]*data-lean-jump-label="eq:mean"[^>]*>Eq\. \(2\.1\) · p\. 5<\/span>/)
 })
+
+// A pairing is the TeX a block's `-- >` quotes beside the Lean under them. A
+// Lean check compares the Lean with its record only, so when the paper's
+// statement changes and the Lean does not, the check still reads ✓: the
+// column says the pairing is stale, and shows what changed.
+test('a ✓ never vouches for a pairing whose printed statement changed since the Lean quoted it', async () => {
+  const { createHash } = await import('node:crypto')
+  const { paperLeanCorrespondence } = await import('../../shared/paper-lean-correspondence.mjs')
+  const lean = (quote, quoted = true) => `-- ---- \\ref{lem:sym} ----
+${quoted ? `-- > ${quote}\n` : ''}theorem sym : True := trivial
+`
+  const quote = 'For every assignment $a$, the statistic is symmetric in $a$.'
+  const column = (printed, companion) => {
+    const files = { 'main.tex': `\\documentclass{article}\n\\begin{document}\n\\begin{lemma}\\label{lem:sym}\n${printed}\n\\end{lemma}\n\\end{document}\n` }
+    const content = companion
+    const record = JSON.stringify({ version: 1, toolchain: 'leanprover/lean4:v4.36.0', file: 'checks/Sym.lean', sha256: createHash('sha256').update(content).digest('hex'),
+      ok: true, checkedAt: '2026-12-01T00:00:00Z', endpoints: [{ label: 'lem:sym', name: 'sym', statement: 'True', axioms: [], sorry: false }] })
+    const { rows, reached } = paperLeanCorrespondence({
+      targets: [{ target: 'main', root: 'main.tex', read: file => files[file] ?? null, theoremMap: { 'lem:sym': { envName: 'Lemma', number: '1', page: 1 } }, body: true }],
+      companions: [{ file: 'checks/Sym.lean', content }], records: new Map([['checks/Sym.lean', record]]),
+    })
+    const block = rows.find(r => r.label === 'lem:sym').lean.blocks.find(b => b.kind === 'theorem')
+    assert.equal(block.check.status, 'checked', 'the Lean and its record agree: Lean checked it')
+    return { block, md: paperLeanMarkdown({ revision: 'c'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached, rows }) }
+  }
+  // The print as the Lean quoted it: a plain ✓.
+  const same = column(quote, lean(quote))
+  assert.match(same.md, /\*\*✓ checked\*\*/)
+  assert.doesNotMatch(same.md, /⚠ the printed statement changed|no longer found|not compared with the print/)
+
+  // The paper changed a word; the Lean and its record did not.
+  const changed = column('For every assignment $a$, the statistic is antisymmetric in $a$.', lean(quote))
+  assert.doesNotMatch(changed.md, /\*\*✓ checked\*\*/)
+  assert.match(changed.md, /✓ Lean checked · ⚠ the printed statement changed since this Lean quoted it/)
+  assert.match(changed.md, /Lean quoted \(checks\/Sym\.lean:2\): <code>[^<]*<mark[^>]*>symmetric<\/mark>/)
+  assert.match(changed.md, /the paper now prints \(line 4\): <code>[^<]*<mark[^>]*>antisymmetric<\/mark>/)
+
+  // Rewritten past recognising: the quote is no longer found.
+  const rewritten = column('For every finite family of assignments $\\mathcal A$, the statistic is invariant under relabelling.', lean(quote))
+  assert.doesNotMatch(rewritten.md, /\*\*✓ checked\*\*/)
+  assert.match(rewritten.md, /✓ Lean checked · ⚠ the quoted print is no longer found/)
+  assert.match(rewritten.md, /not found in what \\label\{lem:sym\} prints now/)
+
+  // No quotes: nothing compares the pairing with the print; the check stands.
+  const commentary = column(quote, lean(quote, false))
+  assert.match(commentary.md, /\*\*✓ checked\*\*/)
+  assert.match(commentary.md, /pairing not compared with the print/)
+  // What the build recorded of each pairing.
+  assert.deepEqual([same, changed, rewritten, commentary].map(c => c.block.print?.status), ['matched', 'differs', 'unplaced', 'commentary'])
+})
