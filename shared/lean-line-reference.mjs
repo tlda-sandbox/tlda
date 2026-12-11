@@ -1,11 +1,21 @@
-// Validate the filename and location separately: a line belongs to this Lean
+// Validate the filename and location separately: a line belongs to this
 // file, and is never part of the filesystem lookup.
-export function leanSourceLocation(path, start, end = null) {
-  if (typeof path !== 'string' || !/\.lean$/i.test(path)) return null
+export function sourceLineLocation(path, start, end = null) {
+  if (typeof path !== 'string' || !path) return null
   const lineNumber = value => (typeof value === 'number' || typeof value === 'string') &&
     /^[1-9]\d*$/.test(String(value)) && Number.isSafeInteger(Number(value))
   if (!lineNumber(start) || (end !== null && (!lineNumber(end) || Number(end) < Number(start)))) return null
   return { path, line: Number(start), endLine: end === null ? null : Number(end) }
+}
+
+export function leanSourceLocation(path, start, end = null) {
+  return typeof path === 'string' && /\.lean$/i.test(path) ? sourceLineLocation(path, start, end) : null
+}
+
+// `path/to/file.ext:N` or `:N-M`, for any file with an extension.
+export function parseSourceLineReference(value) {
+  const match = /^(.+\.[A-Za-z0-9]+):(\d+)(?:-(\d+))?$/.exec(value || '')
+  return match && sourceLineLocation(match[1], match[2], match[3] ?? null)
 }
 
 export function parseLeanLineReference(value) {

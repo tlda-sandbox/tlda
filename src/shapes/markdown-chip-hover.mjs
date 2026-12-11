@@ -49,7 +49,7 @@ export function sourcePlaceChipSource(chip) {
   const written = data.fileRef ? /^(.*?)(?::(\d+)(?:-\d+)?)?$/.exec(String(data.fileRef).trim()) : null
   const path = data.path || written?.[1] || data.file || ''
   if (!/\.(qmd|tex|pdf)$/i.test(path)) return null
-  const line = Number(written?.[2] || (data.file ? data.line : NaN))
+  const line = Number(written?.[2] || data.line)
   return { path, url: data.path ? data.url : undefined, ...(line >= 1 ? { line } : {}) }
 }
 
@@ -62,8 +62,8 @@ export function markdownChipLines(chip) {
   if (!notePreviewChipSource(chip)) return null
   const data = chip.dataset
   const written = data.fileRef ? /:(\d+)(?:-(\d+))?$/.exec(String(data.fileRef).trim()) : null
-  const line = Number(written ? written[1] : data.file ? data.line : NaN)
-  const endLine = Number(written ? written[2] : data.file ? data.endLine : NaN)
+  const line = Number(written ? written[1] : data.line)
+  const endLine = Number(written ? written[2] : data.endLine)
   if (!(line >= 1)) return null
   return endLine > line ? { line, endLine } : { line }
 }
