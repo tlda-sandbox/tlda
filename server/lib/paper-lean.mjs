@@ -1062,6 +1062,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     const chips = uses.map(entry => useChip(row, entry.target, entry)).join('')
     out.push(`<div class="lean-uses">Uses: ${chips}</div>`, '')
   }
+  const declared = new Set()
   for (const block of pairs) {
     const qualified = block.check?.name || block.name || ''
     const blockNs = qualified.includes('.') ? qualified.split('.')[0] : rootNamespace
@@ -1097,7 +1098,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     // The elaborated statement already carries the section's variables.
     if (authored || !recordStatement) out.push(...variablesHtml(defs, block, blockNs, itemName(row)))
     if (authored) {
-      out.push(renderLeanExcerpt(authored, { rootNamespace: blockNs, isStructure: false, links: story?.links, identify }), '')
+      out.push(anchorDeclarations(renderLeanExcerpt(authored, { rootNamespace: blockNs, isStructure: false, links: story?.links, identify }), block, row.target, declared), '')
       out.push(...aliasBodyHtml(defs, block.qualified))
       if (recordStatement) {
         out.push('<details>', '<summary>Kernel-elaborated type</summary>', '')
@@ -1108,7 +1109,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
       // A block of several declarations (a part (a) stated beside the
       // structure holding (b) and (c)) is shown whole: every one is the item.
       const text = recordStatement || (block.declarations?.length > 1 ? leanCode(block.source) : null) || block.declaration?.text || leanCode(block.source)
-      if (text) out.push(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null, identify, sourceNotation: !recordStatement }), '',
+      if (text) out.push(anchorDeclarations(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null, identify, sourceNotation: !recordStatement }), block, row.target, declared), '',
         ...aliasBodyHtml(defs, block.qualified))
     }
   }
@@ -1459,6 +1460,24 @@ function leanDeclarationProof(index, qualified) {
     }
   }
   return ''
+}
+
+// The line that declares each of a block's declarations is a column target,
+// `lean:<qualified>`, as a definition's entry in the preamble is: an
+// annotation's `[->lean:<qualified>]` brings that line beside its passage.
+const DECLARING = /^\s*(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|unsafe|partial|nonrec)\s+)*(?:theorem|lemma|structure|class|inductive|def|abbrev|instance|opaque|axiom)\s+([^\s:({[⦃]+)/u
+const lineText = html => html.replace(/<[^>]*>/g, '').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&amp;', '&')
+function anchorDeclarations(html, block, target, declared) {
+  const wanted = (block.declared || []).filter(d => d.qualified && !declared.has(d.qualified))
+  if (!wanted.length) return html
+  return html.split('\n').map(line => {
+    const name = DECLARING.exec(lineText(line))?.[1]
+    const decl = name && wanted.find(d => !declared.has(d.qualified) && (d.name === name || d.name.endsWith(`.${name}`) || name.endsWith(`.${d.name}`)))
+    if (!decl) return line
+    declared.add(decl.qualified)
+    const label = declarationLabel(decl.qualified)
+    return line.replace(/<span class="line[^"]*"[^>]*>/, open => `${open}<span id="${paperLeanAnchor(label)}" data-lean-label="${escapeHtml(label)}" data-lean-target="${escapeHtml(target)}"></span>`)
+  }).join('\n')
 }
 
 // Each Lean line is its own line of the section's Markdown, inside one HTML

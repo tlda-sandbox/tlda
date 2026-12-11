@@ -92,11 +92,15 @@ export function collapsePaperLeanLinks(
 }
 
 export function paperLeanSection(sections: readonly SvgPage[], target: string, label: string): SvgPage | undefined {
-  return sections.find(section => section.paperLeanEntries?.some(entry => entry.target === target && entry.label === label))
+  const has = (section: SvgPage) => section.paperLeanEntries?.some(entry => entry.target === target && entry.label === label)
+  // A declaration an item's Lean declares is also in the preamble when other
+  // results name it: its place beside its page comes first.
+  return sections.find(section => section.paperPage?.page != null && has(section)) ?? sections.find(has)
 }
 
 function pulseHeadingElement(el: HTMLElement) {
-  const target = (el.closest('h1,h2,h3,h4') as HTMLElement | null) || el
+  // A declaration inside an item's Lean is marked on its own line.
+  const target = (el.closest('h1,h2,h3,h4,.line') as HTMLElement | null) || el
   const prevBg = target.style.backgroundColor
   const prevTransition = target.style.transition
   const prevRadius = target.style.borderRadius
@@ -289,6 +293,7 @@ export async function jumpToPaperLeanEntry(
     paperShapeId,
     paperOffsetX,
     paperOffsetY,
+    keepCamera = false,
     onError,
   }: {
     target: string
@@ -297,6 +302,9 @@ export async function jumpToPaperLeanEntry(
     /** Where on the paper page the clicked item is printed. */
     paperOffsetX?: number
     paperOffsetY?: number
+    /** Only the column moves, by the reading offset: the view never pans or
+     *  zooms, and when the column cannot be brought level, `onError` says why. */
+    keepCamera?: boolean
     onError?: (message: string) => void
   },
 ): Promise<boolean> {
@@ -322,6 +330,15 @@ export async function jumpToPaperLeanEntry(
     const right = vp.maxX - width
     const columnFits = x >= vp.minX && x <= right && (x >= left || x + width <= paperBounds.x)
     if (paperY < vp.minY || paperY >= vp.maxY) return false
+    if (keepCamera && !columnFits) {
+      // The column comes across to the paper's side of the screen, as far as
+      // its reading width allows, and level with the passage; the view stays.
+      const readWidth = Math.min(width, PAPER_LEAN_READ_WIDTH)
+      const leanX = x >= left && x + readWidth <= vp.maxX ? x : Math.max(left, Math.min(vp.maxX - readWidth, x))
+      if (level !== undefined) return placement.moveBy(leanX - x, paperY - level)
+      const lastTop = vp.maxY - Math.min(height, vp.h)
+      return placement.moveBy(leanX - x, (y >= vp.minY && y <= lastTop ? y : Math.max(vp.minY, Math.min(lastTop, paperY))) - y)
+    }
     if (!columnFits && left > right) {
       // The whole column does not fit beside the paper on screen. The view
       // goes across, and only across, as little as brings the column's
@@ -361,7 +378,7 @@ export async function jumpToPaperLeanEntry(
       const x = initialBounds.x + Math.min(260, initialBounds.w) / 2
       const y = initialBounds.y + Math.min(120, initialBounds.h) / 2
       if ((x < viewport.minX || x > viewport.maxX || y < viewport.minY || y > viewport.maxY) &&
-        !keepPaperInPlace(initialBounds.x, initialBounds.w, initialBounds.y, Math.min(120, initialBounds.h))) {
+        !keepPaperInPlace(initialBounds.x, initialBounds.w, initialBounds.y, Math.min(120, initialBounds.h)) && !keepCamera) {
         editor.centerOnPoint({ x, y }, { animation: { duration: 220 } })
       }
       const loaded = await waiting.loaded
@@ -393,6 +410,15 @@ export async function jumpToPaperLeanEntry(
   if (keepPaperInPlace(leanX, leanW, bounds.y + extent.top, extent.height, bounds.y + extent.statement)) {
     pulseHeadingElement(element)
     return true
+  }
+  if (keepCamera) {
+    const vp = editor.getViewportPageBounds()
+    onError?.(paperY === null
+      ? `Paper ⇄ Lean found ${label} but no paper page to bring it beside (at ${new Date().toISOString()}).`
+      : paperY < vp.minY || paperY >= vp.maxY
+        ? `The passage is at y ${Math.round(paperY)}, off screen (view ${Math.round(vp.minY)}–${Math.round(vp.maxY)}), so ${label} was not moved beside it (at ${new Date().toISOString()}).`
+        : `Paper ⇄ Lean could not move the column beside the passage for ${label} (at ${new Date().toISOString()}).`)
+    return false
   }
 
   const vp = editor.getViewportPageBounds()
@@ -426,6 +452,51 @@ export async function jumpToPaperLeanEntry(
 
   pulseHeadingElement(element)
   return true
+}
+
+/** The `[->lean:…]` link an annotation carries: its column label. */
+export const LEAN_PAIR_PREFIX = 'lean:'
+
+/**
+ * An authored pairing followed: a note anchored to a printed passage links a
+ * column entry (`[->lean:<qualified>]`, or a paper item's label). The entry's
+ * statement comes level with the passage by this tab's reading offset; the
+ * view and the paper stay where they are. The passage is the canvas point
+ * the note's source anchor resolves to now, so following the link again after
+ * other reading or a rebuild brings the same pairing back.
+ */
+export async function alignPaperLeanEntryWithPassage(
+  editor: Editor,
+  { label, passage, onError }: { label: string; passage: { x?: number; y: number }; onError: (message: string) => void },
+): Promise<boolean> {
+  const sections = getPaperLeanSections(editor)
+  const owners = sections.flatMap(section => (section.paperLeanEntries ?? []).filter(entry => entry.label === label))
+  if (!owners.length) {
+    onError(sections.length
+      ? `No Paper ⇄ Lean entry is labelled ${label} in the ${sections.length} column sections on this canvas (at ${new Date().toISOString()}).`
+      : `This canvas has no Paper ⇄ Lean column to show ${label} in (at ${new Date().toISOString()}).`)
+    return false
+  }
+  // The paper page the passage is printed on.
+  const page = editor.getCurrentPageShapes().find(shape => {
+    if ((shape.type as string) !== 'svg-page') return false
+    const bounds = editor.getShapePageBounds(shape.id)
+    return !!bounds && passage.y >= bounds.minY && passage.y < bounds.maxY
+  })
+  const bounds = page && editor.getShapePageBounds(page.id)
+  if (!page || !bounds) {
+    onError(`The passage linked to ${label} is at canvas y ${Math.round(passage.y)}, on no paper page here (at ${new Date().toISOString()}).`)
+    return false
+  }
+  return jumpToPaperLeanEntry(editor, {
+    target: owners[0].target,
+    label,
+    paperShapeId: page.id,
+    paperOffsetY: passage.y - bounds.y,
+    ...(passage.x !== undefined ? { paperOffsetX: passage.x - bounds.x } : {}),
+    keepCamera: true,
+    onError,
+  })
 }
 
 /**

@@ -63,6 +63,14 @@ function htmlPageAtCanvasPoint(editor: Editor, x: number, y: number) {
   // 2) Canvas margin beside a non-deck html-page whose vertical span covers `y`.
   //    Previously, margin notes and margin pen strokes placed left/right of a
   //    Markdown or Quarto page returned null and failed to anchor at all.
+  //    A point on a paper page is on that page, never in the margin of the
+  //    Paper ⇄ Lean section beside it: a note on the paper anchors to the paper.
+  const onPaper = editor.getCurrentPageShapes().some(shape => {
+    if ((shape.type as string) !== 'svg-page') return false
+    const bounds = editor.getShapePageBounds(shape.id)
+    return !!bounds && x >= bounds.minX && x <= bounds.maxX && y >= bounds.minY && y <= bounds.maxY
+  })
+  if (onPaper) return null
   let nearest: { shape: HtmlPageSourceShape; bounds: any; dist: number } | null = null
   for (const shape of candidates) {
     if (shape.props.url?.includes('_tldaDeck=1')) continue

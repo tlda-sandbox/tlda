@@ -47,19 +47,39 @@ def bracketed (n : Nat) : Nat := n * 2
 local postfix:max "(X)" => bracketed
 
 `
+// The sampling variance: defined in an equation item early in the main
+// paper, its Lean a block declaring two definitions, and printed again, with
+// no label, near the end. A reader's note on the late display links the
+// definition (`[->lean:Main.samplingVariance]`).
+const VARIANCE_DEFINED = 8
+const VARIANCE_REPRINTED = 21
+function variance(prefix, i) {
+  if (prefix !== 'm') return ''
+  if (i === VARIANCE_DEFINED) return `The sampling variance is\n\\begin{equation}\\label{eq:sampling-variance}\nV_n = \\frac{1}{n} \\sum_{i=1}^n (Y_i - \\bar Y)^2 .\n\\end{equation}\n${filler}\n\n`
+  if (i === VARIANCE_REPRINTED) return `Its sampling variance, printed again here,\n% unlabelled sampling variance display\n\\[ V_n = \\frac{1}{n} \\sum_{i=1}^n (Y_i - \\bar Y)^2 \\]\nis what the interval is built from.\n${filler}\n\n`
+  return ''
+}
+const varianceLean = `-- ---- \\ref{eq:sampling-variance} ----
+-- > The sampling variance.
+def treatedMean (ys : List Nat) : Nat := ys.sum / ys.length
+def samplingVariance (ys : List Nat) : Nat :=
+  (ys.map (fun y => (y - treatedMean ys) ^ 2)).sum / ys.length
+
+`
 function target(name, title, parts, prefix) {
   const space = prefix.toUpperCase() + prefix.slice(1)
   const tex = [preamble, `\\title{${title}}\n\\author{Sample Author}\n\\begin{document}\n\\maketitle\n`]
   const lean = [`namespace ${space}\n\n`, idioms]
   for (let i = 1; i <= parts; i++) {
     const label = `${prefix}${i}`
-    tex.push(`\\section{Part ${i}}\n${filler}\n\n\\begin{theorem}\\label{thm:${label}}\nAdding zero to ${i} leaves it unchanged.\n\\end{theorem}\n${filler}\n\n${filler}\n\n\\newpage\n${filler}\n\n\\begin{lemma}\\label{lem:${label}}\nA model's fitted gap with ${i} added is at least ${i}.\n\\end{lemma}\n${filler}\n\n\\newpage\n`)
+    tex.push(`\\section{Part ${i}}\n${filler}\n\n\\begin{theorem}\\label{thm:${label}}\nAdding zero to ${i} leaves it unchanged.\n\\end{theorem}\n${filler}\n\n${filler}\n\n\\newpage\n${filler}\n\n\\begin{lemma}\\label{lem:${label}}\nA model's fitted gap with ${i} added is at least ${i}.\n\\end{lemma}\n${filler}\n\n${variance(prefix, i)}\\newpage\n`)
     const scope = i % 2 ? 'Left' : 'Right'
     const D = i % 2 ? '(2 : Nat)' : 'model.fit.Δ'
     lean.push(`section ${scope}${i}\nlocal notation "D" => ${D}\n-- ---- \\ref{thm:${label}} ----\n-- > Adding zero to ${i} leaves it unchanged.\ntheorem t${i} : D + 0 + ${i} = D + ${i} := by\n  simp\nend ${scope}${i}\n\n`)
     // Every fifth lemma is long, so its section is tall.
     const steps = i % 5 === 0 ? 30 : 3 + i % 6
     const body = Array.from({ length: steps - 1 }, (_, k) => `  have h${k + 1} : model.fit.Δ + ${k + 1} ≥ ${k + 1} := Nat.le_add_left ${k + 1} model.fit.Δ\n`).join('')
+    if (prefix === 'm' && i === VARIANCE_DEFINED) lean.push(varianceLean)
     lean.push(`-- ---- \\ref{lem:${label}} ----\n-- > A model's fitted gap with ${i} added is at least ${i}.\ntheorem l${i} : model.fit.Δ + ${i} ≥ ${i} ∧ μ̃ = 4 ∧ (3 : Nat)(X) = 6 ∧ historyValues ${i} 0 = ${i} := by\n${body}  exact ⟨by omega, rfl, rfl, rfl⟩\n\n`)
   }
   tex.push('\\end{document}\n')

@@ -236,6 +236,23 @@ function escAttr(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
 }
 
+// --- Authored Lean pairings: [->lean:<qualified>] ---
+
+/**
+ * `[->lean:<qualified>]` in an annotation: a link, written by whoever wrote
+ * the annotation, from the passage the annotation is anchored to to that
+ * declaration in the Paper ⇄ Lean column. It names who linked it, and carries
+ * nothing of Lean's check: a checked declaration says nothing of the pairing.
+ */
+export function linkifyLeanPairs(html: string, linkedBy: string): string {
+  if (!html.includes('[-&gt;lean:') && !html.includes('[->lean:')) return html
+  const by = escAttr(linkedBy)
+  return html.split(/(<[^>]+>)/).map((part, i) => i % 2 ? part : part.replace(/\[-(?:&gt;|>)(lean:[^\]\s]+)\]/g, (_, label: string) => {
+    const name = label.slice('lean:'.length).split('.').pop() || label
+    return `<span class="doc-link lean-pair-link" style="white-space:nowrap" role="link" tabindex="0" data-lean-pair="${escAttr(label)}" title="${escAttr(label)}, linked by ${by}: an annotation, not part of Lean's check">⇄ ${escAttr(name)}</span><span class="lean-pair-by" style="opacity:0.65;font-size:0.85em"> · linked by ${by}</span>`
+  })).join('')
+}
+
 // --- Arrow ref links: [->label] and [->Display Name] ---
 
 export interface LabelRegionInfo {
