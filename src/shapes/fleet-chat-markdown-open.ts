@@ -25,6 +25,7 @@ import { allLabels, firstTypesetLine, resolveSourcePlace } from '../sourceMap'
 import { jumpToPaperLeanEntry } from '../paperLeanJump'
 import { getPaperLeanSections } from '../paperLeanVisibility'
 import { htmlIframeElements } from '../htmlIframeRegistry'
+import { keyOf, paperPoints } from '../leanCircuitPoints'
 import { navigateToAnchor, navigateToPage, navigateToSourcePage } from '../panels/helpers'
 import { recordPlaceDeparture } from '../placeStack'
 import type { ProjectContextValue } from '../PanelContext'
@@ -195,23 +196,61 @@ function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectNa
       : 'this reader has no source map loaded (the project is not a built TeX paper).'}`)
     return
   }
-  const place = pdfToEditorCanvas(editor, label.page, 0, label.yTop ?? 0)
-  const pageShape = editor.getCurrentPageShapes().find(shape => (shape as { type: string }).type === 'svg-page'
-    && (shape.props as { pageIndex?: number }).pageIndex === label.page - 1)
-  if (!place || !pageShape) {
+  // Where the item is printed, read afresh each time: the page's shape, and
+  // the point its margin marker is drawn at (LeanReadingLinks), which is the
+  // place a marker click levels the Lean with; until the marker is drawn, the
+  // label's own top from the source map.
+  const placeNow = () => {
+    const pageShape = editor.getCurrentPageShapes().find(shape => (shape as { type: string }).type === 'svg-page'
+      && (shape.props as { pageIndex?: number }).pageIndex === label.page - 1)
+    const fromLabel = pdfToEditorCanvas(editor, label.page, 0, label.yTop ?? 0)
+    if (!pageShape || !fromLabel) return null
+    const entry = getPaperLeanSections(editor).flatMap(page => page.paperLeanEntries || [])
+      .find(candidate => candidate.label === label.label && (!label.targetName || candidate.target === label.targetName))
+    const marker = entry ? paperPoints.get(keyOf(entry.target, label.label)) : undefined
+    const bounds = fromLabel.pageBounds
+    const offsetY = marker && marker.shapeId === pageShape.id ? marker.y : fromLabel.canvasY - bounds.y
+    return { shapeId: pageShape.id, x: bounds.x + bounds.width / 2, y: bounds.y + offsetY, offsetY, entry, marker: Boolean(marker) }
+  }
+  const first = placeNow()
+  if (!first) {
     showError(`${doc.projectName}: ${item} is printed on page ${label.page}, which is not on this canvas.`)
     return
   }
   if (recordDeparture) recordPlaceDeparture(editor)
-  const view = editor.getViewportPageBounds()
-  editor.centerOnPoint({ x: place.pageBounds.x + place.pageBounds.width / 2, y: place.canvasY + view.h / 6 })
-  const section = getPaperLeanSections(editor).flatMap(page => page.paperLeanEntries || [])
-    .find(entry => entry.label === label.label && (!label.targetName || entry.target === label.targetName))
-  if (!section) return
-  void jumpToPaperLeanEntry(editor, {
-    target: section.target, label: label.label, paperShapeId: pageShape.id, paperOffsetY: place.canvasY - place.pageBounds.y,
-    onError: showError,
-  })
+  const apply = async (place: NonNullable<ReturnType<typeof placeNow>>) => {
+    editor.centerOnPoint({ x: place.x, y: place.y + editor.getViewportPageBounds().h / 6 })
+    if (place.entry) {
+      await jumpToPaperLeanEntry(editor, {
+        target: place.entry.target, label: label.label, paperShapeId: place.shapeId, paperOffsetY: place.offsetY, onError: showError,
+      })
+    }
+    return editor.getCamera()
+  }
+  // The layout settles after the first move: the page is restacked, the
+  // column restacks beside it, the page's marker is drawn once the page is in
+  // view. While the camera is still where this put it, the move is made
+  // again whenever the place has changed, and the Lean levelled again; the
+  // moment the reader moves the view, this stops.
+  void (async () => {
+    let applied = first
+    let camera = await apply(first)
+    const started = Date.now()
+    while (Date.now() - started < 6000) {
+      await new Promise(resolve => setTimeout(resolve, 300))
+      if (editor.isDisposed) return
+      const now = editor.getCamera()
+      if (Math.abs(now.x - camera.x) > 1 || Math.abs(now.y - camera.y) > 1 || now.z !== camera.z) return
+      const place = placeNow()
+      if (!place) return
+      const moved = Math.abs(place.y - applied.y) > 1 || Math.abs(place.x - applied.x) > 1 || place.marker !== applied.marker
+        || Boolean(place.entry) !== Boolean(applied.entry)
+      // The column can be restacked under the item without the item moving.
+      if (!moved && !place.entry) continue
+      applied = place
+      camera = await apply(place)
+    }
+  })()
 }
 
 let initialItemHandled = ''

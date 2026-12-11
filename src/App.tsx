@@ -210,7 +210,9 @@ function parseInitialCamera(): { x: number; y: number; z: number; page?: string;
   const params = new URLSearchParams(window.location.search)
   const cx = params.get('cx'), cy = params.get('cy'), cz = params.get('cz')
   const routed = presentationRoute(window.location.pathname, window.location.search)
-  if (cx == null && cy == null && cz == null && !params.get('page') && !routed?.location) return undefined
+  // An `item=` names a place too (openInitialPaperItem): without this, a
+  // first visit's landing on the first document ran after the item's move.
+  if (cx == null && cy == null && cz == null && !params.get('page') && !params.get('item') && !routed?.location) return undefined
   return {
     x: cx ? parseFloat(cx) : 0,
     y: cy ? parseFloat(cy) : 0,
