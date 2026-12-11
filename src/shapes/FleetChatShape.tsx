@@ -3280,6 +3280,8 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   // Rows reconcileRowHeights must measure on its next pass; see there.
   const dirtyRowKeysRef = useRef<Set<string>>(new Set())
   const measureAllRowsRef = useRef(true)
+  const fittedRowsRef = useRef(new WeakSet<HTMLElement>())
+  const rowRetryCountRef = useRef(new Map<string, number>())
   const lastViewportHeightRef = useRef<number | null>(null)
   const lastRowItemsRef = useRef<Map<string, AnchoredChatItem>>(new Map())
   const modelTopRef = useRef(0)
@@ -4285,7 +4287,16 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     }
     measureAllRowsRef.current = false
     dirty.clear()
-    for (const key of retry) dirty.add(key)
+    // A row still unmeasurable after a few passes (a collapsed panel, a
+    // culled shape) waits for the next full measure instead of forcing a
+    // layout read on every pass a live chat makes.
+    const retries = rowRetryCountRef.current
+    for (const [key] of measured) retries.delete(key)
+    for (const key of retry) {
+      const n = (retries.get(key) || 0) + 1
+      retries.set(key, n)
+      if (n <= 3) dirty.add(key)
+    }
     let topAdjustment = 0
     let strictlyAboveAdjustment = 0
     let changed = false
@@ -4455,12 +4466,25 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       next.set(key, item)
     }
     lastRowItemsRef.current = next
+    // A hidden tab neither fits nor measures: nothing is painted, and the
+    // forced layouts of a live chat kept a hidden reader's main thread busy.
+    // It measures everything again once shown (the visibility listener).
+    if (typeof document !== 'undefined' && document.hidden) {
+      measureAllRowsRef.current = true
+      return
+    }
+    // Fit a row's display math once, when the row is new or the viewport
+    // width it was fitted at changed -- not on every items change. Fitting
+    // reads layout, and a live chat changes items many times a second: on a
+    // large page that kept the reader's main thread busy (Skip, 2026-12-11).
     const keysToFit = measureAllRowsRef.current
       ? rowElsRef.current.keys()
       : dirtyRowKeysRef.current.values()
     for (const key of keysToFit) {
       const rowEl = rowElsRef.current.get(key)
-      if (rowEl) fitKatexDisplayEquations(rowEl)
+      if (!rowEl || fittedRowsRef.current.has(rowEl)) continue
+      fittedRowsRef.current.add(rowEl)
+      fitKatexDisplayEquations(rowEl)
     }
     reconcileRowHeights(undefined, true)
   }, [items, itemByKey, visibleItemKeySignature, viewportHeight, reconcileRowHeights])
