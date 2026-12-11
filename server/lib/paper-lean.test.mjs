@@ -517,3 +517,33 @@ test("with Lean's references, a field reached through a dot links to the declara
   // Reading the text alone, the same line links nothing: the counterfactual.
   assert.doesNotMatch(line(paperLeanSections(record, { leanIndex })), /data-lean-def="P\.ControlMean\.ε"/)
 })
+
+test('"proved by" and "argument" open their declarations, each drawn with its proof folded', async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const body = [
+    'namespace P',
+    '-- ---- \\ref{thm:main} ----',
+    '-- proved by: mainHolds',
+    '-- argument: deepArgument',
+    'def mainClaim : Prop := True',
+    'theorem deepArgument : True := by',
+    '  trivial',
+    'theorem mainHolds : mainClaim := by',
+    '  exact deepArgument',
+    'end P',
+    '',
+  ].join('\n')
+  const leanIndex = leanDeclarationIndex([{ file: 'checks/Main.lean', content: body }])
+  const lines = body.split('\n')
+  const claim = { kind: 'theorem', provedBy: true, name: 'mainClaim', qualified: 'P.mainClaim', path: 'checks/Main.lean', startLine: 2, endLine: 5, part: null,
+    source: lines.slice(1, 5).join('\n'), declaration: { line: 5, text: lines[4] }, check: { status: 'checked', provedBy: 'P.mainHolds', assumes: [] }, fields: [] }
+  const record = { revision: 'b'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 1,
+    rows: [row('thm:main', { via: 'body', depth: 0, parent: null, line: 1, lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [claim] } })] }
+  const md = paperLeanSections(record, { leanIndex }).map(s => s.markdown).join('\n')
+  assert.match(md, /proved by <span role="button" tabindex="0" class="lean-def" data-lean-jump-label="lean:P\.mainHolds"/)
+  assert.match(md, /argument: <span role="button" tabindex="0" class="lean-def" data-lean-jump-label="lean:P\.deepArgument"/)
+  // Each is drawn in the preamble with its proof, folded.
+  assert.match(md, /data-lean-label="lean:P\.mainHolds"[^]*?<details class="lean-proof"><summary>Proof · 2 lines · checks\/Main\.lean:8<\/summary>[^]*?exact deepArgument/)
+  assert.match(md, /data-lean-label="lean:P\.deepArgument"[^]*?<details class="lean-proof"><summary>Proof · 2 lines/)
+})

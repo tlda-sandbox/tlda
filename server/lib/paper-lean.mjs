@@ -360,6 +360,7 @@ const declarationLabel = qualified => `lean:${qualified}`
  */
 function definitionsOnCanvas(index, target, leanRefs = null) {
   const queued = new Map()
+  const proofs = new Set() // declarations drawn with their proof: what proves a result, its argument
   const names = new Map() // referrer → the declarations it names
   let byLine = null
   const references = new Map()
@@ -367,6 +368,7 @@ function definitionsOnCanvas(index, target, leanRefs = null) {
     index,
     target,
     queued,
+    proofs,
     names,
     referrer: null,
     // What Lean resolved each name in a companion to, by line, when its
@@ -388,9 +390,10 @@ function definitionsOnCanvas(index, target, leanRefs = null) {
       }
       return references.get(path)
     },
-    jump(qualified, from) {
+    jump(qualified, from, { proof = false } = {}) {
       if (!index.declarations.has(qualified)) return null
       if (!queued.has(qualified)) queued.set(qualified, null)
+      if (proof) proofs.add(qualified)
       if (this.referrer) {
         if (!names.has(this.referrer)) names.set(this.referrer, new Set())
         names.get(this.referrer).add(qualified)
@@ -731,9 +734,21 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
   // chips above the statement are for the rest.
   const story = chip && nextLink ? mappingStory(row, { rowOf, chip, nextLink, nameOf, defs }) : null
   const pairs = row.kind === 'claim' ? lean.blocks.filter(b => b.kind === 'theorem') : lean.blocks.filter(b => b.kind === 'structure' || b.kind === 'def')
+  // What proves the result, and where its argument is (`-- argument: <name>`
+  // in the block): each opens its declaration, drawn with its proof.
+  const proofLink = (qualified, title) => {
+    const shown = escapeHtml(qualified.split('.').slice(-2).join('.'))
+    const go = defs?.canvas.jump(qualified, itemName(row), { proof: true })
+    return go ? `<span role="button" tabindex="0" class="lean-def"${go} title="${escapeHtml(title)}">${shown}</span>` : shown
+  }
+  const argumentNames = theorem && defs ? [...String(theorem.source || '').matchAll(/^\s*--\s*argument:\s*(.+?)\s*$/gm)]
+    .flatMap(m => m[1].split(/[\s,]+/).filter(Boolean))
+    .map(name => resolveLeanIdentifier(defs.index, name, leanScopeAt(defs.index, theorem.path, theorem.declaration?.line || theorem.startLine)))
+    .filter(Boolean) : []
   const plainMarks = [
     theorem?.check ? STATUS[theorem.check.status] || theorem.check.status : null,
-    theorem?.check?.provedBy ? `proved by ${theorem.check.provedBy.split('.').slice(-2).join('.')}` : null,
+    theorem?.check?.provedBy ? `proved by ${proofLink(theorem.check.provedBy, 'Open the declaration that proves it, with its proof')}` : null,
+    argumentNames.length ? `argument: ${argumentNames.map(q => proofLink(q, 'Open the argument, with its proof')).join(', ')}` : null,
     theorem?.check?.assumes?.length ? `assumes ${theorem.check.assumes.join(', ')}` : null,
     PAIRING[lean.pairing] || null,
   ].filter(Boolean).map(mark => `**${mark}**`)
@@ -1087,8 +1102,36 @@ function definitionEntry(defs, qualified) {
   if (card.doc) out.push(`<p class="lean-doc">${escapeHtml(card.doc)}</p>`, '')
   out.push(...variablesHtml(defs, block, ns, shown))
   out.push(renderLeanExcerpt(card.signature, { rootNamespace: ns, identify: excerptIdentifiers(defs, block, shown) }), '')
+  // What proves a result, and its argument, with the proof: folded, and its
+  // names unlinked, so the column does not draw everything a proof uses.
+  const proof = defs.canvas.proofs.has(qualified) ? leanDeclarationProof(defs.index, qualified) : ''
+  if (proof) {
+    const count = proof.split('\n').length
+    out.push(`<details class="lean-proof"><summary>Proof · ${count} line${count === 1 ? '' : 's'} · ${escapeHtml(card.path)}:${card.line}</summary>`, '',
+      renderLeanExcerpt(proof, { rootNamespace: ns }), '', '</details>', '')
+  }
   out.push('</div>', '')
   return out
+}
+
+/** A theorem's proof: its declaration's text from the `:=` that ends its statement. */
+function leanDeclarationProof(index, qualified) {
+  const decl = index.declarations.get(qualified)
+  if (!decl || decl.kind !== 'theorem') return ''
+  const lines = index.contents.get(decl.path).split('\n').slice(decl.line - 1, decl.endLine)
+  const code = maskLeanNonCode(lines.join('\n')).split('\n')
+  let depth = 0
+  for (let i = 0; i < code.length; i++) {
+    for (let j = 0; j < code[i].length; j++) {
+      const ch = code[i][j]
+      if ('([{⦃⟨'.includes(ch)) depth++
+      else if (')]}⦄⟩'.includes(ch)) depth = Math.max(0, depth - 1)
+      else if (depth === 0 && ch === ':' && code[i][j + 1] === '=') {
+        return [lines[i].slice(j), ...lines.slice(i + 1)].join('\n').replace(/\s+$/, '')
+      }
+    }
+  }
+  return ''
 }
 
 // Each Lean line is its own line of the section's Markdown, inside one HTML
