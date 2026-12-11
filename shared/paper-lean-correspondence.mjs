@@ -393,6 +393,23 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
       }
     }
   }
+  // A declaration no tagged block heads, whose docstring names paper labels
+  // (`Assumption A.8 (as:panel_eta) (b)`), carries those items, as a tagged
+  // field does: what the statement reaches through it is cited there.
+  for (const decl of declarations) {
+    if (itemByDeclaration.has(decl.qualified)) continue
+    const doc = leanDoc(decl.content, decl.line)
+    if (!doc) continue
+    for (const m of doc.matchAll(TAG)) {
+      if (/^https?:/.test(m[1])) continue
+      const item = resolveWritten(m[1])
+      // A result named in passing ("used by Corollary 3.4") is not what the
+      // declaration states.
+      if (!item || item.kind === 'claim') continue
+      if (!tagsByStructure.has(decl.qualified)) tagsByStructure.set(decl.qualified, new Set())
+      tagsByStructure.get(decl.qualified).add(key(item))
+    }
+  }
   const declarationByShort = new Map()
   for (const decl of declarations) {
     if (!declarationByShort.has(decl.short)) declarationByShort.set(decl.short, [])
@@ -556,7 +573,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
   // Edges in correspondence: where a check record says what a theorem's
   // statement rests on, compare the paper items its statement cites with the
   // mapped items Lean reaches through declarations nobody mapped.
-  const mappedKeys = new Set([...leanByItem.keys(), ...fieldsByItem.keys()])
+  const mappedKeys = new Set([...leanByItem.keys(), ...fieldsByItem.keys(), ...[...tagsByStructure.values()].flatMap(keys => [...keys])])
   const itemByKey = new Map(scanned.flatMap(s => s.items).map(item => [key(item), item]))
   const rowByKey = new Map(rows.filter(r => !r.repeat).map(r => [r.key, r]))
   for (const r of rows) {

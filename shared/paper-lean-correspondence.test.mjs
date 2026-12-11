@@ -568,3 +568,17 @@ test("a name Lean's own split puts among the conclusions is not listed as assume
   assert.deepEqual(listed(['Conditions', 'Second', 'Selection']), ['Selection'])
   assert.deepEqual(listed(['Conditions', 'Second']), [])
 })
+
+test('a declaration whose docstring names a paper assumption carries it into the edges; a result named in passing does not', () => {
+  const run3 = docstring => {
+    const content = lean.replace('/-- A published result taken as a hypothesis. -/', docstring)
+    const withUses = JSON.stringify({ ...JSON.parse(record), sha256: createHash('sha256').update(content).digest('hex'),
+      uses: { assumed: true, truncated: false, edges: { main: ['Selection'] }, conclusions: { main: [] } } })
+    return at(paperLeanCorrespondence({
+      targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }, { target: 'supplement', root: 'paper/supplement.tex', read, theoremMap: {} }],
+      companions: [{ ...companion, content }], records: new Map([[companion.file, withUses]]),
+    }).rows, 'thm:main').lean.edges
+  }
+  assert.ok(run3('/-- Assumption 2.1 (as:a), as printed. -/').agree.includes('main\u0000as:a'))
+  assert.ok(!run3('/-- Used in the proof of Lemma 3.2 (lem:local). -/').leanOnly.includes('main\u0000lem:local'))
+})
