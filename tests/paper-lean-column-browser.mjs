@@ -6,8 +6,8 @@
 // node tests/paper-lean-column-browser.mjs <origin> <project> <checkout> [check ...] [--out DIR]
 //   <checkout>: the project's linked checkout; a rebuild is a source edit there.
 //   checks (default: all): frame drift restack complete remote reading
-//                          rebuild dragrebuild edge twotab marker fit2499
-//                          fit1600 release
+//                          rebuild dragrebuild edge twotab over marker
+//                          fit2499 fit1600 release
 // twotab opens a second reader of the project with its own offset.
 // rebuild also fails if a section on screen gets shorter while the rebuild
 // lands: that cut off the Lean it showed until the new frame was measured.
@@ -15,7 +15,7 @@
 // only a dev server (vite) serves; marker, fit2499 and fit1600 read the Lean
 // inside the section frames, which needs the app and the frames on one origin.
 // Each check starts from a saved column offset (TLDA_COLUMN_OFFSET, default
-// {"dx":-200,"dy":26000}) and records every write of the drag bar and of the
+// {"dx":200,"dy":26000}) and records every write of the drag bar and of the
 // saved offset, with the writer's stack, into <out>/<check>.json.
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -29,7 +29,7 @@ if (!origin || !project || !checkout) {
   console.error('usage: node tests/paper-lean-column-browser.mjs <origin> <project> <checkout> [check ...] [--out DIR]')
   process.exit(2)
 }
-const OFFSET = JSON.parse(process.env.TLDA_COLUMN_OFFSET || '{"dx":-200,"dy":26000}')
+const OFFSET = JSON.parse(process.env.TLDA_COLUMN_OFFSET || '{"dx":200,"dy":26000}')
 const KEY = `tlda-paper-lean-offset:${project}`
 const BAR = `shape:paper-lean-handle-${project}`
 const SECTION = `shape:${project}--parts-page-`
@@ -306,6 +306,18 @@ const checks = {
     const hand = Math.round((bottom - at.y) / z)
     return { hand, cameraScrolled: Math.round(camera0.y - camera1.y), change: change(before, after), expect: { dx: 0, dy: hand },
       pass: change(before, after).dx === 0 && Math.abs(change(before, after).dy - hand) <= 1 }
+  } },
+  // A column saved left of its place beside the paper (dx -1,438, seen on a
+  // real client, where the bar lay under the HUD panels and a press on it
+  // never started a drag): the column is beside the paper, and its bar can
+  // be taken and dragged.
+  over: { viewport: { width: 1600, height: 1000 }, offset: { dx: -1438, dy: 26450 }, async run(page) {
+    const before = await read(page)
+    const { at, tool } = await drag(page)
+    await sleep(3000)
+    const after = await read(page)
+    return { barOnScreen: at, tool, before: before.offset, after: after.offset, change: change(before, after), expect: { dy: DY },
+      pass: tool.endsWith('translating') && after.offset.dx >= 0 && change(before, after).dy === DY }
   } },
   // Two readers of one project, each with their own saved offset: one drags
   // while a rebuild lands; each column stays at its own reader's placement.

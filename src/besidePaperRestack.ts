@@ -25,7 +25,8 @@ const offsetKey = (project: string) => `tlda-paper-lean-offset:${project}`
 function readOffset(project: string): Offset {
   try {
     const value = JSON.parse(localStorage.getItem(offsetKey(project)) || 'null')
-    if (Number.isFinite(value?.dx) && Number.isFinite(value?.dy)) return { dx: value.dx, dy: value.dy }
+    // Never left of its place beside the paper: an offset saved further left reads as there.
+    if (Number.isFinite(value?.dx) && Number.isFinite(value?.dy)) return { dx: Math.max(0, value.dx), dy: value.dy }
   } catch { /* none remembered */ }
   return { dx: 0, dy: 0 }
 }
@@ -66,7 +67,9 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
   const offset = readOffset(project)
   const readingOffset = previous?.project === project ? { ...previous.readingOffset } : { dx: 0, dy: 0 }
   const minimumX = () => besidePaperX(paper, { compareColumnRight: compareColumnRightEdge(editor) })
-  const currentX = () => minimumX() + offset.dx + readingOffset.dx
+  // The column never lies over the paper: it goes right of its place beside
+  // the paper, never left of it.
+  const currentX = () => minimumX() + Math.max(0, offset.dx + readingOffset.dx)
   const currentY = () => start + offset.dy + readingOffset.dy
 
   let handle: ColumnHandle | null = null
@@ -178,7 +181,7 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
       local: true,
       meta: bounds => pageColumnHandleShapeMeta(requestManagedSurface(window, createPageColumnHandleSurfaceRequest({ columnKey: `paper-lean-${project}`, bounds, owner, source }))),
       onDrag: (dx, dy) => {
-        offset.dx += dx
+        offset.dx = Math.max(0, offset.dx + dx)
         offset.dy += dy
         writeOffset(project, offset)
         restack()
