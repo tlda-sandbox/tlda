@@ -98,7 +98,10 @@ export async function startRecorder(page, project) {
       }
       let offset = null
       try { offset = localStorage.getItem(key) } catch {}
-      rec.frames.push({ t: performance.now() - rec.t0, cam: [cam.x, cam.y, cam.z], handle: h ? [h.x, h.y] : null, offset, sections, tool: ed.getPath?.() || '' })
+      // The printed paper: the page at the viewport's centre, its page y.
+      const cy = vp.y + vp.h / 2
+      const pp = ed.getCurrentPageShapes().find(p => p.type === 'svg-page' && p.y <= cy && cy <= p.y + (p.props.h || 0))
+      rec.frames.push({ paper: pp ? [pp.id, Math.round(pp.y * 10) / 10] : null, t: performance.now() - rec.t0, cam: [cam.x, cam.y, cam.z], handle: h ? [h.x, h.y] : null, offset, sections, tool: ed.getPath?.() || '' })
       requestAnimationFrame(sample)
     }
     requestAnimationFrame(sample)
@@ -147,7 +150,13 @@ export async function startRecorder(page, project) {
       for (const [from, to] of Object.values(changes.updated)) {
         if (to.typeName !== 'shape' || (to.id !== handleId && !isSection(to))) continue
         if (from.x === to.x && from.y === to.y && from.props?.h === to.props?.h) continue
-        rec.writes.push({ t: performance.now() - rec.t0, id: to.id, source, dx: to.x - from.x, dy: to.y - from.y, dh: (to.props?.h ?? 0) - (from.props?.h ?? 0), stack })
+        const dh = (to.props?.h ?? 0) - (from.props?.h ?? 0)
+        let frames = null
+        if (dh) {
+          // A height change: which of the shape's frames exist and which are hidden (a staging frame) at this moment.
+          frames = [...document.querySelectorAll(`[data-shape-id="${CSS.escape(to.id)}"] iframe`)].map(f => ({ hidden: f.style.visibility === 'hidden' || getComputedStyle(f).visibility === 'hidden', v: (f.getAttribute('src') || '').split('?v=')[1]?.split('&')[0] || '' }))
+        }
+        rec.writes.push({ t: performance.now() - rec.t0, id: to.id, source, dx: to.x - from.x, dy: to.y - from.y, dh, ...(dh ? { hFrom: from.props?.h, hTo: to.props?.h, v: (to.props?.url || '').split('?v=')[1]?.split('&')[0] || '', vBefore: (from.props?.url || '').split('?v=')[1]?.split('&')[0] || '', frames } : {}), stack })
       }
       for (const r of Object.values(changes.removed)) if (r.typeName === 'shape' && (r.id === handleId || isSection(r))) rec.writes.push({ t: performance.now() - rec.t0, id: r.id, source, removed: true, stack })
       for (const r of Object.values(changes.added)) if (r.typeName === 'shape' && (r.id === handleId || isSection(r))) rec.writes.push({ t: performance.now() - rec.t0, id: r.id, source, added: true, stack })

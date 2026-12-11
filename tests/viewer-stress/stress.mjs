@@ -27,6 +27,7 @@
 //   --out DIR            results + screenshots (default ./viewer-stress-out)
 //   --viewport WxH       window size (default 1600x1000); --zoom Z for the marker case (default 0.9)
 //   --path 'ITEM|a>b>c'  the path case: open ITEM's section, click a, then b and c inside the viewer, then Back
+//   --section N          hold the view on the Nth column section (by y) in the stationary and rebuild-drag cases
 //   --label TEXT         e.g. "fixture-based" or "real copy"
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -122,7 +123,7 @@ async function caseStationary(browser, run) {
   for (const variant of variants) {
     const ctx = await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
     const page = await openProject(ctx, origin, project, { offset: OFFSETS[offsetNames[run % offsetNames.length]] })
-    const at = await viewSection(page, 12)
+    const at = await viewSection(page, args.section ? Number(args.section) : 12)
     const before = await columnState(page, project)
     await startRecorder(page, project)
     await page.waitForTimeout(800)
@@ -145,6 +146,7 @@ async function caseStationary(browser, run) {
       variant, offset: offsetNames[run % offsetNames.length], landedMs: tLand === null ? null : Math.round(tLand - tTrigger), changedClaim: claim,
       maxVisibleMovePx: move.max, worstMove: move.worst, textGaps: gaps.slice(0, 6), onScreenSectionsCutShort: cut.slice(0, 6), cameraMove: cam,
       writes: summarizeWrites(rec.writes, tTrigger), screenshots: [s0, s1, s2].filter(Boolean),
+      heightChanges: rec.writes.filter(w => w.dh).map(w => ({ t: Math.round(w.t), id: w.id, source: w.source, h: `${w.hFrom}→${w.hTo}`, v: w.v, vBefore: w.vBefore, frames: w.frames })),
     })
     await ctx.close()
   }
@@ -214,7 +216,7 @@ async function caseDrag(browser, run) {
 async function caseRebuildDrag(browser, run) {
   const ctx = await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
   const page = await openProject(ctx, origin, project, { offset: OFFSETS[offsetNames[run % offsetNames.length]] })
-  const at = await viewSection(page, 8)
+  const at = await viewSection(page, args.section ? Number(args.section) : 8)
   const start = await columnState(page, project)
   await startRecorder(page, project)
   await page.waitForTimeout(500)
@@ -270,6 +272,8 @@ async function caseRebuildDrag(browser, run) {
     pathAtRelease: d.pathAtRelease, pointerDy, offsetDy: moved, barJumps: jumps, grab: d.grab, viewport: VIEW,
     cameraAtDown: rec.frames.find(f => f.t >= d.tDown)?.cam, cameraAtUp: rec.frames.findLast(f => f.t <= d.tUp)?.cam, expected: pointerDy / z, ...a,
     writesDuringDrag: summarizeWrites(rec.writes, d.tDown, d.tUp), screenshots: shots,
+    heightChanges: rec.writes.filter(w => w.dh).map(w => ({ t: Math.round(w.t), id: w.id, source: w.source, h: `${w.hFrom}→${w.hTo}`, v: w.v, vBefore: w.vBefore, frames: w.frames })),
+    tLanded: landed === null ? null : Math.round(landed), tUp: Math.round(d.tUp),
     pointerEventsDuringDrag: (rec.pointer || []).filter(p => p.t >= d.tDown - 50 && p.t <= d.tUp + 200).map(p => ({ ...p, t: Math.round(p.t) })).slice(0, 40),
     barPutsOver1000: (rec.puts || []).filter(p => Math.abs(p.dx) + Math.abs(p.dy) > 1000).map(p => ({ ...p, t: Math.round(p.t) })),
   })
