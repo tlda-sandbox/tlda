@@ -1549,10 +1549,21 @@ export function printedAtPlaces(outDir, targets) {
       const lines = map.lookup?.lines
       if (!lines) continue
       const own = String(map.lookup.meta?.texFile || map.root).replace(/^\.\//, '')
-      const key = line => spec.file === own ? String(line) : `${spec.file}:${line}`
+      // The lookup names an input by the name the root reads it under, which
+      // can be shorter than the repository path an author writes
+      // (`revision/sections/x.tex` is `x.tex` there): try both.
+      const names = [...new Set([spec.file, basename(spec.file)])]
+      const ownFile = name => name === own || name === basename(own) || spec.file === map.root
+      const entryAt = line => {
+        for (const name of names) {
+          const entry = lines[ownFile(name) ? String(line) : `${name}:${line}`]
+          if (entry) return entry
+        }
+        return null
+      }
       // A line synctex placed nothing on (a blank, a \begin) reads the nearest that it did.
       for (const offset of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5]) {
-        const entry = lines[key(spec.sourceLine + offset)]
+        const entry = entryAt(spec.sourceLine + offset)
         // Lookup y is synctex's, from the page's top less dvisvgm's 72 pt shift.
         if (entry && Number.isFinite(entry.y)) return { target: map.target, page: entry.page, y: entry.y + 72 }
       }

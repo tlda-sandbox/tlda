@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { paperLeanMarkdown } from './paper-lean.mjs'
+import { printedAtPlaces as printedAtPlacesForTest } from './paper-lean.mjs'
 
 const row = (key, extra) => ({ key, target: 'main', label: key, kind: 'claim', envName: 'Theorem', number: key, page: 1, file: 'main.tex', line: 1,
   clip: { page: 1, yTop: 0, yBottom: 10 }, lean: { pairing: 'none', blocks: [], fields: [], leanOnly: [], hiddenFields: [] }, ...extra })
@@ -1052,4 +1053,16 @@ ${quoted ? `-- > ${quote}\n` : ''}theorem sym : True := trivial
   assert.match(commentary.md, /pairing not compared with the print/)
   // What the build recorded of each pairing.
   assert.deepEqual([same, changed, rewritten, commentary].map(c => c.block.print?.status), ['matched', 'differs', 'unplaced', 'commentary'])
+})
+
+test('an author\'s `-- printed at:` source line is found whether written as the repository path or as the root reads it', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'printed-at-'))
+  writeFileSync(join(dir, 'main-lookup.json'), JSON.stringify({ meta: { texFile: 'main.tex' }, lines: { 'appendix.tex:163': { page: 50, y: 300 } } }))
+  writeFileSync(join(dir, 'main-source-map.json'), JSON.stringify({ labels: [] }))
+  const place = printedAtPlacesForTest(dir, [{ target: 'main', root: 'revision/main.tex' }])
+  assert.deepEqual(place({ file: 'appendix.tex', sourceLine: 163 }), { target: 'main', page: 50, y: 372 })
+  assert.deepEqual(place({ file: 'revision/sections/appendix.tex', sourceLine: 163 }), { target: 'main', page: 50, y: 372 })
 })
