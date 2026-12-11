@@ -7,6 +7,8 @@
 //   <checkout>: the project's linked checkout; a rebuild is a source edit there.
 //   checks (default: all): frame drift restack complete remote reading
 //                          rebuild dragrebuild marker fit2499 fit1600 release
+// rebuild also fails if a section on screen gets shorter while the rebuild
+// lands: that cut off the Lean it showed until the new frame was measured.
 // restack and reading set a reading offset through the app's module, which
 // only a dev server (vite) serves; marker, fit2499 and fit1600 read the Lean
 // inside the section frames, which needs the app and the frames on one origin.
@@ -89,17 +91,24 @@ async function open(browser, name, { viewport = { width: 1440, height: 900 }, of
       return setItem.call(this, k, v)
     }
     const urls = []
+    const shrinks = []
     const last = new Map()
+    const height = new Map()
     const tick = () => {
+      const view = editor.getViewportPageBounds()
       for (const shape of editor.getCurrentPageShapes()) {
         if (!shape.id.startsWith(section)) continue
         if (last.has(shape.id) && last.get(shape.id) !== shape.props.url) urls.push({ t: now(), id: shape.id })
         last.set(shape.id, shape.props.url)
+        // A section on screen that gets shorter cuts off the Lean it shows.
+        const onScreen = shape.y < view.maxY && shape.y + shape.props.h > view.minY && shape.x < view.maxX && shape.x + shape.props.w > view.minX
+        if (onScreen && height.has(shape.id) && shape.props.h < height.get(shape.id) - 1) shrinks.push({ t: now(), id: shape.id, from: Math.round(height.get(shape.id)), to: Math.round(shape.props.h) })
+        height.set(shape.id, shape.props.h)
       }
       requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
-    window.__column = { now, log, urls }
+    window.__column = { now, log, urls, shrinks }
   }, [KEY, BAR, SECTION])
   // The column on screen: a section near the top of the paper, centred.
   await page.evaluate(section => {
@@ -123,7 +132,7 @@ const read = page => page.evaluate(([key, bar, section]) => {
     sections: Object.fromEntries(sections.map(s => [s.id, { x: s.x, y: s.y }])),
   }
 }, [KEY, BAR, SECTION])
-const since = (page, t) => page.evaluate(t => ({ log: window.__column.log.filter(e => e.t > t), urls: window.__column.urls.filter(e => e.t > t) }), t)
+const since = (page, t) => page.evaluate(t => ({ log: window.__column.log.filter(e => e.t > t), urls: window.__column.urls.filter(e => e.t > t), shrinks: window.__column.shrinks.filter(e => e.t > t) }), t)
 const barOnScreen = page => page.evaluate(bar => {
   const editor = window.__tldraw_editor__
   const pagePoint = editor.getShapePageBounds(bar)
@@ -242,12 +251,13 @@ const checks = {
     await rebuildLanded(page, before.t)
     await sleep(5000)
     const after = await read(page)
-    const { log, urls } = await since(page, before.t)
+    const { log, urls, shrinks } = await since(page, before.t)
     const writes = log.filter(e => e.kind === 'section')
     const far = writes.filter(e => Math.abs(e.dx) > 500 || Math.abs(e.dy) > 500)
     return { before: before.offset, after: after.offset, reloadedSections: new Set(urls.map(u => u.id)).size,
       sectionWrites: writes.length, farSectionWrites: far.length, farSample: far.slice(0, 4), sectionsMovedPx: moved(before, after),
-      pass: far.length === 0 && moved(before, after) < 200 }
+      onScreenSectionsCutShort: shrinks,
+      pass: far.length === 0 && moved(before, after) < 200 && shrinks.length === 0 }
   },
   // A rebuild while the bar is held: the drag goes on, and the column moves by it.
   async dragrebuild(page) {
