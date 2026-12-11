@@ -6,7 +6,10 @@
 // node tests/paper-lean-column-browser.mjs <origin> <project> <checkout> [check ...] [--out DIR]
 //   <checkout>: the project's linked checkout; a rebuild is a source edit there.
 //   checks (default: all): frame drift restack complete remote reading
-//                          rebuild dragrebuild release
+//                          rebuild dragrebuild marker fit2499 fit1600 release
+// restack and reading set a reading offset through the app's module, which
+// only a dev server (vite) serves; marker, fit2499 and fit1600 read the Lean
+// inside the section frames, which needs the app and the frames on one origin.
 // Each check starts from a saved column offset (TLDA_COLUMN_OFFSET, default
 // {"dx":-200,"dy":26000}) and records every write of the drag bar and of the
 // saved offset, with the writer's stack, into <out>/<check>.json.
@@ -41,8 +44,8 @@ function rebuild() {
   writeFileSync(tex, readFileSync(tex, 'utf8').replace(/% rev \d+\n/g, '') + `% rev ${revision}\n`)
 }
 
-async function open(browser, name) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
+async function open(browser, name, { viewport = { width: 1440, height: 900 }, offset = OFFSET } = {}) {
+  const context = await browser.newContext({ viewport, serviceWorkers: 'block' })
   await context.addInitScript(([key, offset]) => {
     try {
       if (!sessionStorage.getItem('column-test-seeded')) {
@@ -50,7 +53,7 @@ async function open(browser, name) {
         sessionStorage.setItem('column-test-seeded', '1')
       }
     } catch { /* storage unavailable: the check reports the offset it reads */ }
-  }, [KEY, OFFSET])
+  }, [KEY, offset])
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -302,6 +305,12 @@ const checks = {
     return { clicked: cite, zoom: camera0.z, viewJump, citationAfter: onScreen, stillSeen, before: before.offset, after: after.offset,
       pass: stillSeen && Math.abs(viewJump.y) < 900 }
   },
+  // The geometry the marker jump was reproduced at on a real paper: saved
+  // offset 0, zoom 1.012, the column's left edge on screen 509 px from the
+  // right, too narrow for the whole column. The view goes only across, the
+  // item clicked stays on screen, and its Lean statement comes level with it.
+  fit2499: { viewport: { width: 2499, height: 1289 }, offset: { dx: 0, dy: 0 }, run: page => fitted(page, { width: 2499, height: 1289 }) },
+  fit1600: { viewport: { width: 1600, height: 1000 }, offset: { dx: 0, dy: 0 }, run: page => fitted(page, { width: 1600, height: 1000 }) },
   // After letting go, the saved offset stays put.
   async release(page) {
     const before = await read(page)
@@ -317,14 +326,62 @@ const checks = {
   },
 }
 
+async function fitted(page, { width, height }) {
+  const z = 1.012
+  await page.evaluate(([project, section, z, width, height]) => {
+    const editor = window.__tldraw_editor__
+    const paper = editor.getShape(`shape:${project}-main-page-4`)
+    const column = editor.getCurrentPageShapes().filter(s => s.id.startsWith(section)).reduce((a, b) => (a && a.x <= b.x ? a : b), null)
+    const y = paper.y + paper.props.h * 0.3
+    editor.setCamera({ x: (width - 509) / z - column.x, y: height / 2 / z - y, z })
+  }, [project, SECTION, z, width, height])
+  await sleep(3000)
+  const citations = await page.$$eval('.paper-lean-citation', buttons => buttons
+    .filter(b => !b.closest('.fleet-docview'))
+    .map(b => { const r = b.getBoundingClientRect(); return { label: b.dataset.label, x: r.x + r.width / 2, y: r.y + r.height / 2 } }))
+  const cite = citations.find(c => c.x > 40 && c.x < width - 600 && c.y > 100 && c.y < height - 100)
+  if (!cite) return { pass: false, error: `no Lean citation on screen; ${citations.length} in the page: ${JSON.stringify(citations.slice(0, 4))}` }
+  const column = await page.evaluate(section => {
+    const editor = window.__tldraw_editor__
+    const s = editor.getCurrentPageShapes().filter(x => x.id.startsWith(section)).reduce((a, b) => (a && a.x <= b.x ? a : b), null)
+    return { leftOnScreen: Math.round(editor.pageToScreen({ x: s.x, y: s.y }).x), width: s.props.w }
+  }, SECTION)
+  const camera0 = await page.evaluate(() => window.__tldraw_editor__.getCamera())
+  await page.mouse.click(cite.x, cite.y)
+  await sleep(3000)
+  const camera1 = await page.evaluate(() => window.__tldraw_editor__.getCamera())
+  const seen = await page.evaluate(label => {
+    const button = [...document.querySelectorAll('.paper-lean-citation')].find(b => b.dataset.label === label && !b.closest('.fleet-docview'))
+    const cite = button?.getBoundingClientRect()
+    let lean = null
+    for (const frame of document.querySelectorAll('iframe')) {
+      let anchor = null
+      try { anchor = frame.contentDocument?.querySelector(`[data-lean-label="${label}"]`) } catch { continue }
+      if (!anchor || frame.style.visibility === 'hidden') continue
+      const at = frame.getBoundingClientRect()
+      const scale = at.width / frame.contentDocument.documentElement.clientWidth
+      const statement = anchor.closest('.lean-item')?.querySelector('pre')?.getBoundingClientRect()
+      lean = { headingY: Math.round(at.y + anchor.getBoundingClientRect().y * scale), statementY: statement ? Math.round(at.y + statement.y * scale) : null, left: Math.round(at.x), right: Math.round(at.x + Math.min(at.width, 600 * scale)) }
+    }
+    return { cite: cite && { x: Math.round(cite.x), y: Math.round(cite.y) }, lean }
+  }, cite.label)
+  const viewJump = { x: Math.round((camera0.x - camera1.x) * camera1.z), y: Math.round((camera0.y - camera1.y) * camera1.z) }
+  const citeOnScreen = !!seen.cite && seen.cite.x >= 0 && seen.cite.x < width && seen.cite.y >= 0 && seen.cite.y < height
+  const leanInView = !!seen.lean && seen.lean.left >= 0 && seen.lean.right <= width + 1
+  const level = seen.lean?.statementY != null && seen.cite ? Math.abs(seen.lean.statementY - seen.cite.y) : null
+  return { clicked: cite, column, viewJumpScreenPx: viewJump, after: seen, citeOnScreen, leanInView, statementToItemPx: level,
+    pass: Math.abs(viewJump.y) < 1 && citeOnScreen && leanInView && level !== null && level < 80 }
+}
+
 const names = only.length ? only : Object.keys(checks)
 const browser = await chromium.launch()
 const results = {}
 for (const name of names) {
-  const { page, context, errors } = await open(browser, name)
+  const check = typeof checks[name] === 'function' ? { run: checks[name] } : checks[name]
+  const { page, context, errors } = await open(browser, name, check)
   let result
   try {
-    result = await checks[name](page)
+    result = await check.run(page)
   } catch (error) {
     result = { pass: false, error: String(error?.stack || error) }
   }
