@@ -186,10 +186,10 @@ test('wide paper citations bring the declaration into view without moving the pa
       contentDocument: { querySelectorAll: () => [anchor] },
     } as unknown as HTMLIFrameElement)
     assert.equal(await jumping, true)
-    assert.deepEqual(shifts.at(-1), { dx: 0, dy: -380 }, 'clipped declaration is aligned to the paper passage')
-    assert.equal(leanBounds.y + heading.offsetTop, 1200)
+    assert.deepEqual(shifts.at(-1), { dx: 0, dy: -420 }, 'the statement is aligned to the paper passage, its heading above')
+    assert.equal(leanBounds.y + heading.nextElementSibling.offsetTop, 1200)
     assert.equal(await jumpToPaperLeanEntry(editor, citation), true)
-    assert.equal(shifts.length, 2, 'a readable declaration is highlighted in place')
+    assert.equal(shifts.length, 2, 'a statement already level is highlighted in place')
   } finally {
     htmlIframeElements.delete(section.shapeId)
     unregister()
