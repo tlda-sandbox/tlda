@@ -81,7 +81,7 @@ export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRe
   renameSync(tmp, file)
   // The same record as the document read beside the paper: one section per
   // paper page that has items, each to sit level with its page.
-  writePaperLeanSections(outDir, mainFiles[0], paperLeanSections(record, { leanIndex: leanDeclarationIndex(companions), leanRefs }))
+  writePaperLeanSections(outDir, mainFiles[0], paperLeanSections(record, { leanIndex: leanDeclarationIndex(companions), leanRefs, printedAt: printedAtPlaces(outDir, targets) }))
   log(`Paper ⇄ Lean: ${reached} rows from the body results, ${rows.length - reached} not reached${skipped.length ? `; ${skipped.length} labelled item${skipped.length === 1 ? '' : 's'} with no environment or heading left out: ${skipped.join(', ')}` : ''}`)
   return record
 }
@@ -1009,7 +1009,7 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
   return { links, html: `<div class="lean-map">${style}<div class="lean-map-head">${escapeHtml(head)}${edges.truncated ? ' · Lean graph truncated' : ''}</div><table>${cells.join('')}</table></div>` }
 }
 
-function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf = k => k.split('\u0000')[1], rowOf = () => null, chip = null, nextLink = null, defs = null } = {}) {
+function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf = k => k.split('\u0000')[1], rowOf = () => null, chip = null, nextLink = null, defs = null, printedAt = null } = {}) {
   const out = []
   const lean = row.lean
   // An assumption's or definition's statement is its definition; a theorem
@@ -1112,6 +1112,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
       if (text) out.push(anchorDeclarations(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null, identify, sourceNotation: !recordStatement }), block, row.target, declared), '',
         ...aliasBodyHtml(defs, block.qualified))
     }
+    out.push(...printedAtLines(block, row.target, printedAt))
   }
   if (story) out.push(story.html, '')
   if (row.kind === 'claim') for (const block of lean.blocks.filter(b => b.kind === 'structure')) {
@@ -1148,7 +1149,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
  * on, in the order they appear there. What a proof needs beyond that is
  * listed, folded, under the item whose proof needs it.
  */
-export function paperLeanSections(record, { leanIndex = null, leanRefs = null } = {}) {
+export function paperLeanSections(record, { leanIndex = null, leanRefs = null, printedAt = null } = {}) {
   const reached = record.rows.slice(0, record.reached).filter(row => !row.repeat)
   const byKey = new Map(reached.map(row => [row.key, row]))
   // The item a proof-only row is folded under: the nearest ancestor reached
@@ -1304,11 +1305,11 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null } 
       flushEqStubs()
       if (canvas) canvas.referrer = `row:${row.key}`
       if (local.has(row.key)) out.push(...localPreamble(defs, local.get(row.key), itemName(row)))
-      out.push(...itemMarkdown(row, { note: standalone.has(row.key) ? 'outside the main theorems’ closure' : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, defs, chip: k => drawn.has(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
+      out.push(...itemMarkdown(row, { note: standalone.has(row.key) ? 'outside the main theorems’ closure' : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, defs, printedAt, chip: k => drawn.has(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
       const proof = folded.get(row.key)
       if (!proof?.length) continue
       out.push('<details>', `<summary>Used in the proof of ${itemName(row)} · ${proof.length} items</summary>`, '')
-      for (const used of proof) out.push(...itemMarkdown(used, { note: 'used in proof', rootNamespace, nameOf, defs }))
+      for (const used of proof) out.push(...itemMarkdown(used, { note: 'used in proof', rootNamespace, nameOf, defs, printedAt }))
       out.push('</details>', '')
     }
     if (canvas) canvas.referrer = null
@@ -1478,6 +1479,67 @@ function anchorDeclarations(html, block, target, declared) {
     const label = declarationLabel(decl.qualified)
     return line.replace(/<span class="line[^"]*"[^>]*>/, open => `${open}<span id="${paperLeanAnchor(label)}" data-lean-label="${escapeHtml(label)}" data-lean-target="${escapeHtml(target)}"></span>`)
   }).join('\n')
+}
+
+// ------------------------------------------------ the author's pairings
+
+/**
+ * Where each target prints things, for an author's `-- printed at:`: a
+ * `\ref` label by the target's source map, a source line by its lookup. The
+ * place is the page within its target and the distance from that page's top,
+ * in PDF points, as a label's `yTop` is.
+ */
+export function printedAtPlaces(outDir, targets) {
+  const maps = targets.map(({ target, root }) => ({
+    target, root: String(root).replace(/^\.\//, ''),
+    labels: new Map((readJson(join(outDir, `${target}-source-map.json`))?.labels || []).map(label => [label.label, label])),
+    lookup: readJson(join(outDir, `${target}-lookup.json`)),
+  }))
+  return (spec, preferred) => {
+    const order = [...maps].sort((a, b) => (b.target === preferred) - (a.target === preferred))
+    if (spec.ref) {
+      for (const map of order) {
+        const label = map.labels.get(spec.ref)
+        if (label && Number.isSafeInteger(label.page) && Number.isFinite(label.yTop)) return { target: map.target, page: label.page, y: label.yTop }
+      }
+      return null
+    }
+    for (const map of order) {
+      const lines = map.lookup?.lines
+      if (!lines) continue
+      const own = String(map.lookup.meta?.texFile || map.root).replace(/^\.\//, '')
+      const key = line => spec.file === own ? String(line) : `${spec.file}:${line}`
+      // A line synctex placed nothing on (a blank, a \begin) reads the nearest that it did.
+      for (const offset of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5]) {
+        const entry = lines[key(spec.sourceLine + offset)]
+        // Lookup y is synctex's, from the page's top less dvisvgm's 72 pt shift.
+        if (entry && Number.isFinite(entry.y)) return { target: map.target, page: entry.page, y: entry.y + 72 }
+      }
+    }
+    return null
+  }
+}
+
+/**
+ * Under a block, what its author paired each declaration with: "printed at
+ * p. N · linked by author", which brings the declaration level with that
+ * place. A pairing is the author's; nothing in it is Lean's check.
+ */
+function printedAtLines(block, target, resolve) {
+  const out = []
+  for (const decl of block.declared || []) {
+    for (const spec of decl.printedAt || []) {
+      const short = decl.name.split('.').at(-1)
+      const written = spec.unread !== undefined ? spec.unread : spec.ref ? `\\ref{${spec.ref}}` : `${spec.file}:${spec.sourceLine}`
+      const at = spec.unread === undefined && resolve ? resolve(spec, target) : null
+      const where = `${escapeHtml(block.path)}:${spec.line}`
+      out.push(at
+        ? `<p class="lean-printed-at" style="color: #6a737d; font-size: 0.85em;"><span role="button" tabindex="0" class="lean-use-chip" data-printed-at="${escapeHtml(declarationLabel(decl.qualified))}" data-printed-target="${escapeHtml(at.target)}" data-printed-page="${at.page}" data-printed-y="${at.y}" title="${escapeHtml(short)} beside ${escapeHtml(written)}, as the author paired them at ${where}: a pairing, not part of Lean's check">${escapeHtml(short)} printed at p. ${at.page}${at.target !== target ? ` of ${escapeHtml(at.target)}` : ''}</span> · linked by author</p>`
+        : `<p class="lean-printed-at" style="color: #9a5b00; font-size: 0.85em;">${escapeHtml(short)} · printed at ${escapeHtml(written)} (${where}): ${spec.unread !== undefined ? 'not a \\ref{label} or a file.tex:line' : 'not found in this build'} · linked by author</p>`, '')
+      if (at) out.push('')
+    }
+  }
+  return out
 }
 
 // Each Lean line is its own line of the section's Markdown, inside one HTML

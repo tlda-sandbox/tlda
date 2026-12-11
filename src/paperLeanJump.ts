@@ -7,6 +7,7 @@ import type { SvgPage } from './loaders/types'
 import type { LeanCheck, ReadingEntry } from './leanReading'
 import { isLeanVerificationDocView } from './shapes/docViewTarget'
 import { getNavigateToAnchor } from './stores/anchorIndex'
+import { PDF_HEIGHT } from './layoutConstants'
 
 export const PAPER_LEAN_URL_RE = /-paper-lean\//
 /** How much of a Paper ⇄ Lean section a reader needs in view to read it. */
@@ -500,6 +501,40 @@ export async function alignPaperLeanEntryWithPassage(
 }
 
 /**
+ * An author's pairing followed from the column ("printed at p. N", from a
+ * `-- printed at:` line in the Lean): the declaration comes level with the
+ * place the paper prints it. Where that place is on screen, only the column
+ * moves. Where it is not, the view slides up or down the paper so that place
+ * comes to where the declaration is read now, and the declaration stays where
+ * the reader is looking: the paper is brought to it.
+ */
+export async function alignPaperLeanEntryWithPrinted(
+  editor: Editor,
+  { label, target, page, y, onError }: { label: string; target: string; page: number; y: number; onError: (message: string) => void },
+): Promise<boolean> {
+  const sheet = getPaperLeanPlacement(editor)?.paperPage?.(target, page)
+  const bounds = sheet && editor.getShapePageBounds(sheet.shapeId)
+  if (!bounds) {
+    onError(`${label} is printed on p. ${page} of ${target}, a page this canvas does not hold (at ${new Date().toISOString()}).`)
+    return false
+  }
+  const passage = bounds.y + y * bounds.h / PDF_HEIGHT
+  const vp = editor.getViewportPageBounds()
+  if (passage < vp.minY || passage >= vp.maxY) {
+    const section = paperLeanSection(getPaperLeanSections(editor), target, label) ??
+      getPaperLeanSections(editor).find(s => s.paperLeanEntries?.some(entry => entry.label === label))
+    const element = section && findEntry(section, section.paperLeanEntries?.find(entry => entry.label === label)?.target ?? target, label)
+    const sectionBounds = section && editor.getShapePageBounds(section.shapeId)
+    const statement = element && sectionBounds ? sectionBounds.y + declarationExtent(element).statement : null
+    // Where the declaration is read now, or the middle of the view.
+    const readAt = statement !== null && statement >= vp.minY && statement < vp.maxY ? statement - vp.minY : vp.h / 2
+    const camera = editor.getCamera()
+    editor.setCamera({ ...camera, y: camera.y - (passage - readAt - vp.minY) })
+  }
+  return alignPaperLeanEntryWithPassage(editor, { label, passage: { y: passage }, onError })
+}
+
+/**
  * Click/Enter handler inside Paper ⇄ Lean sections: a name or "Uses" chip
  * (`[data-lean-jump-label]`) shows the item or definition it names, as a
  * link in the paper does. Nothing in a section opens a Lean file: the Lean is read on the
@@ -530,10 +565,19 @@ export function attachPaperLeanSourceClick(
   onJumpLabel?: (target: string, page: number, label: string, fromLabel: string, link: HTMLElement) => void,
   onHintLabel?: (target: string, label: string) => (() => void) | undefined,
   onPaperError?: (message: string) => void,
+  onPrintedAt?: (link: HTMLElement) => void,
 ) {
   const useChip = (target: EventTarget | null) =>
     (target as Element | null)?.closest?.<HTMLElement>('[data-lean-jump-label]')
   const activate = (target: EventTarget | null, event: Event) => {
+    // An author's "printed at p. N": the declaration comes level with that place.
+    const printedAt = (target as Element | null)?.closest?.<HTMLElement>('[data-printed-at]')
+    if (printedAt && onPrintedAt) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      onPrintedAt(printedAt)
+      return
+    }
     const paper = (target as Element | null)?.closest?.<HTMLElement>('[data-paper-label]')
     if (paper?.dataset.paperLabel && onPaperError) {
       event.preventDefault()

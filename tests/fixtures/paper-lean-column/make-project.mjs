@@ -59,9 +59,17 @@ function variance(prefix, i) {
   if (i === VARIANCE_REPRINTED) return `Its sampling variance, printed again here,\n% unlabelled sampling variance display\n\\[ V_n = \\frac{1}{n} \\sum_{i=1}^n (Y_i - \\bar Y)^2 \\]\nis what the interval is built from.\n${filler}\n\n`
   return ''
 }
+// The author pairs each definition with a printed place (`-- printed at:`):
+// treatedMean with the labelled equation, samplingVariance with the
+// unlabelled reprint by its source line, filled in once main.tex is written.
+// The third line is not a pairing the column can read, and says so.
 const varianceLean = `-- ---- \\ref{eq:sampling-variance} ----
 -- > The sampling variance.
+-- printed at: \\ref{eq:sampling-variance}
 def treatedMean (ys : List Nat) : Nat := ys.sum / ys.length
+-- printed: V_n = \\frac{1}{n} \\sum_{i=1}^n (Y_i - \\bar Y)^2
+-- printed at: main.tex:REPRINT_LINE
+-- printed at: the reprint near the end
 def samplingVariance (ys : List Nat) : Nat :=
   (ys.map (fun y => (y - treatedMean ys) ^ 2)).sum / ys.length
 
@@ -84,9 +92,11 @@ function target(name, title, parts, prefix) {
   }
   tex.push('\\end{document}\n')
   lean.push(`end ${space}\n`)
-  writeFileSync(join(dir, `${name}.tex`), tex.join(''))
+  const texText = tex.join('')
+  const reprint = texText.split('\n').findIndex(line => line.includes('% unlabelled sampling variance display')) + 2
+  writeFileSync(join(dir, `${name}.tex`), texText)
   mkdirSync(join(dir, 'checks', name), { recursive: true })
-  writeFileSync(join(dir, 'checks', name, 'claims.lean'), lean.join(''))
+  writeFileSync(join(dir, 'checks', name, 'claims.lean'), lean.join('').replace('REPRINT_LINE', String(reprint)))
 }
 mkdirSync(dir, { recursive: true })
 target('main', 'Column Test Paper', 22, 'm')
