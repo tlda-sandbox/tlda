@@ -44,12 +44,14 @@ export function compareColumnRightEdge(editor: Editor): number | null {
   return maxRight
 }
 
-const watched = new WeakMap<Editor, (successor?: boolean) => void>()
+const watched = new WeakMap<Editor, { project: string; readingOffset: Offset; stop: (successor?: boolean) => void }>()
 
 export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPage[], project: string) {
   // A rebuild re-watches the column: the previous watch leaves its handle for
-  // this one to take over, so a drag in progress is not cut off.
-  watched.get(editor)?.(true)
+  // this one to take over, so a drag in progress is not cut off, and the
+  // column stays where this reader's citations last brought it.
+  const previous = watched.get(editor)
+  previous?.stop(true)
   watched.delete(editor)
   const sections = parts.filter(part => part.tldaRole === BESIDE_PAPER_ROLE)
   if (!sections.length || !paper.length) return
@@ -57,7 +59,7 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
   const tops = sections.map(part => paperPageTop(paper, part.paperPage))
   const start = paper[0].bounds.y
   const offset = readOffset(project)
-  const readingOffset = { dx: 0, dy: 0 }
+  const readingOffset = previous?.project === project ? { ...previous.readingOffset } : { dx: 0, dy: 0 }
   const minimumX = () => besidePaperX(paper, { compareColumnRight: compareColumnRightEdge(editor) })
   const currentX = () => minimumX() + offset.dx + readingOffset.dx
   const currentY = () => start + offset.dy + readingOffset.dy
@@ -179,7 +181,7 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
   if (isDeviceReady()) createHandle()
   else void whenDeviceReady().then(createHandle)
 
-  watched.set(editor, (successor = false) => {
+  watched.set(editor, { project, readingOffset, stop: (successor = false) => {
     disposed = true
     stops.forEach(s => s())
     unsubVisibility()
@@ -187,6 +189,6 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
     styleEl?.remove()
     if (successor) handle?.detach()
     else handle?.destroy()
-  })
+  } })
   restack()
 }

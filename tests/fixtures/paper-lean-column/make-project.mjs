@@ -1,0 +1,77 @@
+#!/usr/bin/env node
+// A disposable TeX + Lean project for tests/paper-lean-column-browser.mjs:
+// two targets (main, 22 parts over ~45 pages; supplement, 8 parts over ~17
+// pages), each part a theorem and a lemma on their own pages, and a Lean
+// companion per target that gives the Paper ⇄ Lean column one section per
+// page with items (61 in all, some tall). The Lean uses a scoped `D` that
+// means different things in alternate sections, composite notation (`μ̃`, a
+// postfix `(X)`), nested abbreviations and a field path through a `variable`
+// (`model.fit.Δ`). It is written to be read beside the paper; it is not
+// checked here.
+//
+// node tests/fixtures/paper-lean-column/make-project.mjs <dir>
+// then, from <dir>: tlda project link <name> main.tex supplement.tex
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const dir = process.argv[2]
+if (!dir) {
+  console.error('usage: node tests/fixtures/paper-lean-column/make-project.mjs <dir>')
+  process.exit(2)
+}
+const preamble = String.raw`\documentclass{article}
+\usepackage{amsmath,amsthm}
+\usepackage{hyperref}
+\usepackage{cleveref}
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+`
+const filler = Array(12).fill('Natural numbers are closed under addition and the order is total.').join(' ')
+const idioms = `structure Fit where
+  Δ : Nat
+  scale : Nat
+
+structure Model where
+  fit : Fit
+  name : String
+
+variable (model : Model)
+
+abbrev common (f : Nat) : Nat → Nat := fun _ => f
+abbrev historyValues (f : Nat) : Nat → Nat := common f
+
+def tilde (μ : Nat) : Nat := μ + 1
+local notation "μ̃" => tilde 3
+def bracketed (n : Nat) : Nat := n * 2
+local postfix:max "(X)" => bracketed
+
+`
+function target(name, title, parts, prefix) {
+  const space = prefix.toUpperCase() + prefix.slice(1)
+  const tex = [preamble, `\\title{${title}}\n\\author{Sample Author}\n\\begin{document}\n\\maketitle\n`]
+  const lean = [`namespace ${space}\n\n`, idioms]
+  for (let i = 1; i <= parts; i++) {
+    const label = `${prefix}${i}`
+    tex.push(`\\section{Part ${i}}\n${filler}\n\n\\begin{theorem}\\label{thm:${label}}\nAdding zero to ${i} leaves it unchanged.\n\\end{theorem}\n${filler}\n\n${filler}\n\n\\newpage\n${filler}\n\n\\begin{lemma}\\label{lem:${label}}\nA model's fitted gap with ${i} added is at least ${i}.\n\\end{lemma}\n${filler}\n\n\\newpage\n`)
+    const scope = i % 2 ? 'Left' : 'Right'
+    const D = i % 2 ? '(2 : Nat)' : 'model.fit.Δ'
+    lean.push(`section ${scope}${i}\nlocal notation "D" => ${D}\n-- ---- \\ref{thm:${label}} ----\n-- > Adding zero to ${i} leaves it unchanged.\ntheorem t${i} : D + 0 + ${i} = D + ${i} := by\n  simp\nend ${scope}${i}\n\n`)
+    // Every fifth lemma is long, so its section is tall.
+    const steps = i % 5 === 0 ? 30 : 3 + i % 6
+    const body = Array.from({ length: steps - 1 }, (_, k) => `  have h${k + 1} : model.fit.Δ + ${k + 1} ≥ ${k + 1} := Nat.le_add_left ${k + 1} model.fit.Δ\n`).join('')
+    lean.push(`-- ---- \\ref{lem:${label}} ----\n-- > A model's fitted gap with ${i} added is at least ${i}.\ntheorem l${i} : model.fit.Δ + ${i} ≥ ${i} ∧ μ̃ = 4 ∧ (3 : Nat)(X) = 6 ∧ historyValues ${i} 0 = ${i} := by\n${body}  exact ⟨by omega, rfl, rfl, rfl⟩\n\n`)
+  }
+  tex.push('\\end{document}\n')
+  lean.push(`end ${space}\n`)
+  writeFileSync(join(dir, `${name}.tex`), tex.join(''))
+  mkdirSync(join(dir, 'checks', name), { recursive: true })
+  writeFileSync(join(dir, 'checks', name, 'claims.lean'), lean.join(''))
+}
+mkdirSync(dir, { recursive: true })
+target('main', 'Column Test Paper', 22, 'm')
+target('supplement', 'Column Test Supplement', 8, 's')
+execFileSync('git', ['init', '-q'], { cwd: dir })
+execFileSync('git', ['add', '-A'], { cwd: dir })
+execFileSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'Paper ⇄ Lean column fixture'], { cwd: dir })
+console.log(`wrote ${dir}: main.tex, supplement.tex, checks/main/claims.lean, checks/supplement/claims.lean`)
