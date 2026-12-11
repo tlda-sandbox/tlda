@@ -729,7 +729,11 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
 function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf = k => k.split('\u0000')[1], rowOf = () => null, chip = null, nextLink = null, defs = null } = {}) {
   const out = []
   const lean = row.lean
-  const theorem = lean.blocks.find(b => b.kind === 'theorem')
+  // An assumption's or definition's statement is its definition; a theorem
+  // beside it is a result about it (a sufficient condition), which neither
+  // gives the item its status nor counts in its mapping.
+  const theorem = lean.blocks.find(b => b.kind === 'theorem' && (row.kind === 'claim' || b.provedBy))
+  const about = row.kind === 'claim' ? [] : lean.blocks.filter(b => b.kind === 'theorem' && !b.provedBy && b.qualified)
   // A theorem with Lean tells its mapping under its statement; the marks and
   // chips above the statement are for the rest.
   const story = chip && nextLink ? mappingStory(row, { rowOf, chip, nextLink, nameOf, defs }) : null
@@ -741,14 +745,15 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     const go = defs?.canvas.jump(qualified, itemName(row), { proof: true })
     return go ? `<span role="button" tabindex="0" class="lean-def"${go} title="${escapeHtml(title)}">${shown}</span>` : shown
   }
-  const argumentNames = theorem && defs ? [...String(theorem.source || '').matchAll(/^\s*--\s*argument:\s*(.+?)\s*$/gm)]
+  const argumentNames = defs ? [...new Set((theorem ? [theorem] : pairs).flatMap(block => [...String(block.source || '').matchAll(/^\s*--\s*argument:\s*(.+?)\s*$/gm)]
     .flatMap(m => m[1].split(/[\s,]+/).filter(Boolean))
-    .map(name => resolveLeanIdentifier(defs.index, name, leanScopeAt(defs.index, theorem.path, theorem.declaration?.line || theorem.startLine)))
-    .filter(Boolean) : []
+    .map(name => resolveLeanIdentifier(defs.index, name, leanScopeAt(defs.index, block.path, block.declaration?.line || block.startLine)))
+    .filter(Boolean)))] : []
   const plainMarks = [
     theorem?.check ? STATUS[theorem.check.status] || theorem.check.status : null,
     theorem?.check?.provedBy ? `proved by ${proofLink(theorem.check.provedBy, 'Open the declaration that proves it, with its proof')}` : null,
     argumentNames.length ? `argument: ${argumentNames.map(q => proofLink(q, 'Open the argument, with its proof')).join(', ')}` : null,
+    about.length ? `Lean result about it: ${about.map(b => `${proofLink(b.qualified, 'Open this result, with its proof')}${b.check ? ` (${STATUS[b.check.status] || b.check.status})` : ''}`).join(', ')}` : null,
     theorem?.check?.assumes?.length ? `assumes ${theorem.check.assumes.join(', ')}` : null,
     PAIRING[lean.pairing] || null,
   ].filter(Boolean).map(mark => `**${mark}**`)

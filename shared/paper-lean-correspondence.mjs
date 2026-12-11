@@ -510,7 +510,9 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     const own = new Set(lean.flatMap(b => b.declarations))
     const takes = new Map(), hypotheses = new Map()
     for (const block of lean) {
-      if (block.kind !== 'theorem') continue
+      // A theorem beside an assumption or definition is a result about it:
+      // what it takes is not what the item takes.
+      if (block.kind !== 'theorem' || (item.kind !== 'claim' && !block.provedBy)) continue
       const statement = block.check?.statement || block.source
       const found = leanTakes(statement, own)
       // Lean's own split of the statement, where the record has one for this
@@ -592,7 +594,10 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
  * are left out: a Lean statement takes hypotheses, not other theorems.
  */
 export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, tagsByStructure, mappedKeys, kindOf, restatements = [], citesOf = () => [] }) {
-  const theorems = row.lean.blocks.filter(b => b.kind === 'theorem' && b.qualified)
+  // An assumption's or definition's own statement is a definition. A theorem
+  // beside it (a sufficient condition for it) is a result about it, and its
+  // premises are not the item's.
+  const theorems = row.lean.blocks.filter(b => b.kind === 'theorem' && b.qualified && (row.kind === 'claim' || b.provedBy))
   if (!theorems.length) return null
   const graphs = theorems.map(b => usesByCompanion.get(b.path))
   if (theorems.some((block, i) => !graphs[i]?.edges?.[block.qualified])) return { measured: false }
