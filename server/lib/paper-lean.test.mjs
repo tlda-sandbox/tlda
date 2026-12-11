@@ -218,7 +218,7 @@ test('a theorem\'s edges are told as its mapping story under its statement, and 
   // An item cited through another says which; one Lean does not assume is quiet.
   const through = paperLeanMarkdown(withEdges({ measured: true, agree: ['S'], paperOnly: [], leanOnly: [], unmapped: [], viaUnused: ['Q'], via: { S: 'P', Q: 'P' }, truncated: false }))
   assert.match(through, /Assumption S<\/span><span class="quiet"> via Lemma P<\/span>/)
-  assert.match(through, /Lemma Q · p\. 9<\/span><span class="quiet"> via Lemma P<\/span><\/td><td class="lean-map-lean">[^]*?<td class="quiet">cited only via that item; Lean's statement assumes none of these<\/td>/)
+  assert.match(through, /Lemma Q · p\. 9<\/span><span class="quiet"> via Lemma P<\/span><\/td><td class="lean-map-lean">[^]*?<td class="quiet">cited only via that item; Lean's statement does not name these on their own \(that item's Lean may carry them\)<\/td>/)
   assert.match(through, /1 agree, 0 differ unexplained/)
   // A difference the Lean explains is told with its reason and counted apart.
   const explained = paperLeanMarkdown(withEdges({ measured: true, agree: [], paperOnly: [], leanOnly: [], unmapped: [], explained: { S: 'Lean is more general here' }, truncated: false }))

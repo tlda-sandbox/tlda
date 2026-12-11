@@ -933,7 +933,7 @@ const STORY = {
   unmeasured: ['quiet', "○ cited; what Lean's statement assumes is not measured"],
   borrowed: ['differ', '⚠ assumed in Lean, not proved'],
   convention: ['quiet', 'a Lean convention, not an assumption'],
-  viaUnused: ['quiet', "cited only via that item; Lean's statement assumes none of these"],
+  viaUnused: ['quiet', "cited only via that item; Lean's statement does not name these on their own (that item's Lean may carry them)"],
   explained: ['explained', 'explained in the Lean'],
 }
 
