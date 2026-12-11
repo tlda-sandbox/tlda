@@ -31,6 +31,8 @@ export async function openProject(context, origin, project, { offset = null, set
 // Runs in the page before the app: long-animation-frame capture and a
 // recorder the cases start and stop.
 const INSTRUMENT = () => {
+  // Deep enough stacks to reach the caller of a store write.
+  Error.stackTraceLimit = 60
   window.__loaf = []
   try {
     new PerformanceObserver(list => {
@@ -68,7 +70,7 @@ export async function startRecorder(page, project) {
     const ed = window.__tldraw_editor__
     const handleId = `shape:paper-lean-handle-${project}`
     const isSection = s => s && s.type === 'html-page' && /-paper-lean\//.test(s.props?.url || '')
-    const rec = window.__rec = { frames: [], writes: [], callers: [], running: true, t0: performance.now() }
+    const rec = window.__rec = { frames: [], writes: [], callers: [], puts: [], running: true, t0: performance.now() }
     const key = `tlda-paper-lean-offset:${project}`
     const sample = () => {
       if (!rec.running) return
@@ -115,6 +117,31 @@ export async function startRecorder(page, project) {
         }
       }
     }
+    // Pointer events the editor gets (not moves), and the DOM's own ends of a press, with what they hit.
+    rec.pointer = []
+    const where = t => { const el = t instanceof Element ? t : null; return el ? `${el.tagName.toLowerCase()}${el.closest('[data-shape-id]') ? ' in ' + el.closest('[data-shape-id]').dataset.shapeId : ''}` : String(t && t.nodeName) }
+    const onEvent = i => {
+      if (!rec.running || i.type !== 'pointer') return
+      const row = { t: performance.now() - rec.t0, via: 'editor', name: i.name, viewportId: i.viewportId ?? null, button: i.button, buttons: i.buttons ?? null, point: i.point && [Math.round(i.point.x), Math.round(i.point.y)], path: ed.getPath() }
+      // Moves are kept in a ring so those near a jump can be reported.
+      if (i.name === 'pointer_move') { (rec.moves ||= []).push(row); if (rec.moves.length > 400) rec.moves.shift() } else rec.pointer.push(row)
+    }
+    ed.on('event', onEvent)
+    const domEnds = e => { if (rec.running) rec.pointer.push({ t: performance.now() - rec.t0, via: 'dom', name: e.type, target: where(e.target), trusted: e.isTrusted, buttons: e.buttons, path: ed.getPath() }) }
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerdown']) document.addEventListener(type, domEnds, true)
+    rec.unpointer = () => { ed.off('event', onEvent); for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerdown']) document.removeEventListener(type, domEnds, true) }
+    // The stack at the write itself: every store.put of the bar.
+    if (!ed.store.__stressPut) {
+      ed.store.__stressPut = true
+      const put = ed.store.put.bind(ed.store)
+      ed.store.put = (records, ...rest) => {
+        if (window.__rec?.running) for (const r of records || []) if (r && r.id === handleId) {
+          const prev = ed.store.get(r.id)
+          if (prev && (Math.abs(r.x - prev.x) > 0.5 || Math.abs(r.y - prev.y) > 0.5)) window.__rec.puts.push({ t: performance.now() - window.__rec.t0, dx: r.x - prev.x, dy: r.y - prev.y, to: [r.x, r.y], stack: new Error().stack.split('\n').slice(2, 24).map(l => l.trim().replace(/\(?https?:\/\/[^/]+\//, '(').replace(/\?[^:)]*/, '')).join(' < ') })
+        }
+        return put(records, ...rest)
+      }
+    }
     rec.unlisten = ed.store.listen(({ changes, source }) => {
       const stack = new Error().stack.split('\n').slice(2, 9).map(l => l.trim().replace(/\(?https?:\/\/[^/]+\//, '(').replace(/\?[^:)]*/, '')).join(' < ')
       for (const [from, to] of Object.values(changes.updated)) {
@@ -133,7 +160,8 @@ export async function stopRecorder(page) {
     const rec = window.__rec
     rec.running = false
     rec.unlisten?.()
-    return { frames: rec.frames, writes: rec.writes, callers: rec.callers }
+    rec.unpointer?.()
+    return { frames: rec.frames, writes: rec.writes, callers: rec.callers, pointer: rec.pointer, puts: rec.puts, moves: rec.moves || [] }
   })
 }
 

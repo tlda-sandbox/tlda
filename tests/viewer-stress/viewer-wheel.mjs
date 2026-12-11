@@ -22,22 +22,45 @@ const viewer = page => page.evaluate(() => {
   const r = v.getBoundingClientRect()
   const f = v.querySelector('.annotation-viewer-canvas iframe, .annotation-viewer-canvas [data-shape-id]')
   const fr = f?.getBoundingClientRect()
+  const iframe = v.querySelector('.annotation-viewer-canvas iframe')
+  const scale = iframe ? iframe.getBoundingClientRect().width / (iframe.offsetWidth || 1) : null
+  // Scrolled containers inside the viewer (a card that scrolls its own content rather than a clip camera).
+  let scrollTop = 0
+  for (const e of v.querySelectorAll('*')) if (e.scrollHeight > e.clientHeight + 2 && e.scrollTop) scrollTop += e.scrollTop
+  for (const fr2 of v.querySelectorAll('iframe')) { try { scrollTop += fr2.contentWindow.scrollY || 0 } catch {} }
+  const sources = [...new Set([...v.querySelectorAll('[data-shape-id]')].map(e => e.dataset.shapeId))].sort().join(',')
   const ed = window.__tldraw_editor__
   const c = ed.getCamera()
-  return { state: [...v.classList].find(c => c.startsWith('annotation-viewer--')), box: { x: r.x, y: r.y, w: r.width, h: r.height }, content: fr ? { x: fr.x, y: fr.y } : null, cam: { x: c.x, y: c.y, z: c.z } }
+  // The main canvas as painted: the paper pages and column sections outside the viewer, by their screen boxes.
+  const anchors = [...document.querySelectorAll('.tl-shape[data-shape-id]')].filter(e => !e.closest('.annotation-viewer') && /page/.test(e.dataset.shapeId))
+  const anchor = anchors.map(e => ({ id: e.dataset.shapeId, r: e.getBoundingClientRect() })).find(a => a.r.height > 50 && a.r.bottom > 0 && a.r.top < innerHeight)
+  window.__anchorId ||= anchor?.id
+  const fixed = window.__anchorId && document.querySelector(`.tl-shape[data-shape-id="${CSS.escape(window.__anchorId)}"]`)
+  const ar = fixed && !fixed.closest('.annotation-viewer') ? fixed.getBoundingClientRect() : null
+  return { notationCard: !!v.querySelector('.annotation-viewer-lean-notation'), state: [...v.classList].find(c => c.startsWith('annotation-viewer--')), box: { x: r.x, y: r.y, w: r.width, h: r.height }, content: fr ? { x: fr.x, y: fr.y } : null, scrollTop, scale, sources, cam: { x: c.x, y: c.y, z: c.z }, mainAnchor: ar ? { x: ar.x, y: ar.y } : null }
 })
 
-async function wheelBurst(page, label, dy, n) {
+async function wheelBurst(page, label, dy, n, at = 'inside') {
   const a = await viewer(page)
   if (!a) return { label, error: 'viewer closed' }
-  await page.mouse.move(a.box.x + a.box.w / 2, a.box.y + a.box.h * 0.6)
+  // inside: the content; outside: 6 px beyond the right edge; lower: the lowest band of the content.
+  const px = at === 'outside' ? a.box.x + a.box.w + 6 : a.box.x + a.box.w / 2
+  const py = at === 'lower' ? a.box.y + a.box.h - 18 : a.box.y + a.box.h * 0.6
+  await page.mouse.move(px, py)
+  const clip = { x: Math.max(0, a.box.x + 4), y: Math.max(0, a.box.y + 30), width: Math.max(10, a.box.w - 8), height: Math.max(10, a.box.h - 40) }
+  const pixBefore = await page.screenshot({ clip }).catch(() => null)
+  await page.evaluate(() => { window.__wheels = []; if (!window.__wheelLog) { window.__wheelLog = true; window.addEventListener('wheel', e => window.__wheels.push({ ctrl: e.ctrlKey, meta: e.metaKey, dy: e.deltaY }), true) } })
   for (let i = 0; i < n; i++) { await page.mouse.wheel(0, dy); await page.waitForTimeout(30) }
   await page.waitForTimeout(400)
   const b = await viewer(page)
   if (!b) return { label, error: 'viewer closed during wheel' }
-  const mainMoved = Math.hypot((b.cam.x - a.cam.x) * b.cam.z, (b.cam.y - a.cam.y) * b.cam.z)
+  // Measured on the painted main canvas; the editor global can be a clip panel's editor.
+  const mainMoved = a.mainAnchor && b.mainAnchor ? Math.hypot(b.mainAnchor.x - a.mainAnchor.x, b.mainAnchor.y - a.mainAnchor.y) : NaN
   const clipMoved = a.content && b.content ? b.content.y - a.content.y : null
-  return { label, wheel: dy * n, mainCameraMovedPx: Math.round(mainMoved), clipContentMovedPx: clipMoved === null ? null : Math.round(clipMoved), boxMoved: Math.round(Math.hypot(b.box.x - a.box.x, b.box.y - a.box.y)) }
+  const wheels = await page.evaluate(() => window.__wheels)
+  const pixAfter = await page.screenshot({ clip }).catch(() => null)
+  const cardPixelsChanged = pixBefore && pixAfter ? !pixBefore.equals(pixAfter) : null
+  return { label, at, wheel: dy * n, cardPixelsChanged, mainCameraMovedPx: Math.round(mainMoved), clipContentMovedPx: clipMoved === null ? null : Math.round(clipMoved), cardScrolledPx: Math.round((b.scrollTop || 0) - (a.scrollTop || 0)), clipScaleBefore: a.scale && +a.scale.toFixed(3), clipScaleAfter: b.scale && +b.scale.toFixed(3), sourceChanged: a.sources !== b.sources, boxMoved: Math.round(Math.hypot(b.box.x - a.box.x, b.box.y - a.box.y)), wheelsSeen: wheels.length, ctrlOrMeta: wheels.filter(w => w.ctrl || w.meta).length, state: b.state }
 }
 
 async function dragStrip(page, selector, dx, dy) {
@@ -58,17 +81,18 @@ async function dragStrip(page, selector, dx, dy) {
   return {
     moved: atRelease && before ? { dx: Math.round(atRelease.box.x - before.box.x), dy: Math.round(atRelease.box.y - before.box.y), dw: Math.round(atRelease.box.w - before.box.w), dh: Math.round(atRelease.box.h - before.box.h) } : null,
     followedAfterRelease: after && atRelease ? Math.round(Math.hypot(after.box.x - atRelease.box.x, after.box.y - atRelease.box.y) + Math.abs(after.box.w - atRelease.box.w) + Math.abs(after.box.h - atRelease.box.h)) : null,
-    mainCameraMovedPx: after && before ? Math.round(Math.hypot(after.cam.x - before.cam.x, after.cam.y - before.cam.y) * after.cam.z) : null,
+    mainCameraMovedPx: after?.mainAnchor && before?.mainAnchor ? Math.round(Math.hypot(after.mainAnchor.x - before.mainAnchor.x, after.mainAnchor.y - before.mainAnchor.y)) : null,
   }
 }
 
 const browser = await launch({ proxy: args.proxy })
 const results = []
 for (let run = 0; run < RUNS; run++) {
-  const ctx = await browser.newContext({ viewport: { width: W, height: H } })
+  const ctx = await browser.newContext({ viewport: { width: W, height: H }, ...(args.state ? { storageState: args.state } : {}) })
   const page = await openProject(ctx, args.origin, args.project)
   const row = { run, item: args.item, name: args.name, phases: [] }
   try {
+    await page.evaluate(() => { window.__surfReq = []; window.addEventListener('wm-managed-surface-request', e => { const r = e.detail?.request; if (r?.kind === 'annotation-viewer') window.__surfReq.push({ surfaceId: r.surfaceId, bounds: r.payload?.bounds, extent: r.extent, shapeIds: r.payload?.shapeIds, label: r.payload?.label, leanNotation: r.payload?.leanNotation ?? null }) }) })
     // Find the item and the name in its section, bring it on screen, click it.
     const where = await page.evaluate(async ([item, name]) => {
       const ed = window.__tldraw_editor__
@@ -87,7 +111,9 @@ for (let run = 0; run < RUNS; run++) {
     const find = () => frame.evaluate(([item, name]) => {
       const head = [...document.querySelectorAll('h3')].find(h => h.textContent.includes(item))
       const all = [...document.querySelectorAll('[data-lean-jump-label]')].filter(e => e.textContent.trim() === name)
-      const e = all.find(e => head && (head.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)) || all[0]
+      const after = all.filter(e => head && (head.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING))
+      // A symbol that carries its notation (a notation card) is preferred over the same text in the notation box.
+      const e = after.find(e => e.dataset.leanNotation) || after[0] || all[0]
       if (!e) return null
       const r = e.getBoundingClientRect()
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
@@ -102,8 +128,31 @@ for (let run = 0; run < RUNS; run++) {
     await page.waitForTimeout(250)
     const opened = await viewer(page)
     if (!opened) throw new Error('no viewer opened')
+    row.opening = await page.evaluate(() => {
+      const v = document.querySelector('.annotation-viewer')
+      const req = window.__surfReq.at(-1) || null
+      const ed = window.__tldraw_editor__
+      const sec = req?.shapeIds?.[0] && ed.getShape(req.shapeIds[0])
+      return { managedSurfaceId: v?.dataset.managedSurfaceId, request: req, clipTransform: v?.querySelector('.tl-html-layer.tl-shapes')?.style.transform || null, sectionH: sec?.props?.h ?? null, notationLine: v?.querySelector('.annotation-viewer-lean-notation')?.textContent || null }
+    })
+    // Held still for 1 s after the click: is it still open, and pinned?
+    await page.waitForTimeout(1000)
+    row.after1sStill = (await viewer(page))?.state || 'closed'
+    if (row.after1sStill !== 'closed' && args.hover !== 'no') {
+      row.hoverWheel = [await wheelBurst(page, 'hover: down 3 inside', 120, 3), await wheelBurst(page, 'hover: down 3 just outside', 120, 3, 'outside')]
+    }
+    if (!(await viewer(page))) {
+      // Reopen it for the pinned phases.
+      await placeCamera(page, where.x + off.x, where.y + off.y, Math.round(W * 0.4), Math.round(H * 0.35), 1)
+      await page.waitForTimeout(1500)
+      const fb3 = await fe.boundingBox(); const off3 = await find()
+      await page.mouse.click(fb3.x + off3.x, fb3.y + off3.y)
+      await page.waitForTimeout(250)
+    }
+    const reopened = await viewer(page)
+    if (!reopened) throw new Error('viewer did not reopen for the pinned phases')
     // Pin: a press inside the viewer, away from its links.
-    await page.mouse.click(opened.box.x + opened.box.w - 40, opened.box.y + opened.box.h - 30)
+    if (reopened.state !== 'annotation-viewer--pinned') await page.mouse.click(reopened.box.x + reopened.box.w - 40, reopened.box.y + reopened.box.h - 30)
     await page.waitForTimeout(400)
     row.pinned = (await viewer(page))?.state
     await page.screenshot({ path: join(OUT, `run${run}-pinned.png`) })
@@ -114,6 +163,8 @@ for (let run = 0; run < RUNS; run++) {
       p.bursts.push(await wheelBurst(page, 'up again at top', -120, 5))
       p.bursts.push(await wheelBurst(page, 'down past bottom', 120, 60))
       p.bursts.push(await wheelBurst(page, 'down again at bottom', 120, 5))
+      p.bursts.push(await wheelBurst(page, 'up 3 over the lower band', -120, 3, 'lower'))
+      p.bursts.push(await wheelBurst(page, 'down 3 just outside the edge', 120, 3, 'outside'))
       await page.screenshot({ path: join(OUT, `run${run}-${phase}.png`) })
       return p
     }

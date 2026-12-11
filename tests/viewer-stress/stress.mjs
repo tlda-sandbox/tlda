@@ -120,7 +120,7 @@ async function caseStationary(browser, run) {
   // Variants by where the changed section is relative to the reader's window.
   const variants = REBUILD.startsWith('local:') ? ['above', 'inview', 'below', 'paper-only'] : ['external']
   for (const variant of variants) {
-    const ctx = await browser.newContext({ viewport: VIEW })
+    const ctx = await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
     const page = await openProject(ctx, origin, project, { offset: OFFSETS[offsetNames[run % offsetNames.length]] })
     const at = await viewSection(page, 12)
     const before = await columnState(page, project)
@@ -185,7 +185,7 @@ function afterRelease(rec, tUp, graceMs = 150) {
 
 async function caseDrag(browser, run) {
   for (const name of offsetNames) {
-    const ctx = await browser.newContext({ viewport: VIEW })
+    const ctx = await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
     const page = await openProject(ctx, origin, project, { offset: OFFSETS[name] })
     await viewSection(page, 6)
     const start = await columnState(page, project)
@@ -212,7 +212,7 @@ async function caseDrag(browser, run) {
 }
 
 async function caseRebuildDrag(browser, run) {
-  const ctx = await browser.newContext({ viewport: VIEW })
+  const ctx = await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
   const page = await openProject(ctx, origin, project, { offset: OFFSETS[offsetNames[run % offsetNames.length]] })
   const at = await viewSection(page, 8)
   const start = await columnState(page, project)
@@ -229,7 +229,8 @@ async function caseRebuildDrag(browser, run) {
       const versions = new Map(start.sections.map(s => [s.id, s.url]))
       while (Date.now() - t0 < REBUILD_WAIT) {
         step++
-        const dy = step % 20 < 10 ? 6 : -4
+        // Zero-mean wiggle, so the pointer stays inside the window however long the build takes.
+        const dy = step % 20 < 10 ? 5 : -5
         total += dy
         await page.mouse.move(x, y + total)
         await page.waitForTimeout(100)
@@ -254,12 +255,23 @@ async function caseRebuildDrag(browser, run) {
   const pointerDy = 120 + (d.duringResult?.pointerTotalAfterInitial || 0)
   const moved = start.offset && end.offset ? end.offset.dy - start.offset.dy : end.offset?.dy
   const a = afterRelease(rec, d.tUp)
+  // The camera and bar around any jump of the bar over 1,000 px, and the pointer path the driver sent.
+  const jumps = rec.writes.filter(w => w.id.includes('paper-lean-handle') && Math.abs(w.dy || 0) + Math.abs(w.dx || 0) > 1000).slice(0, 3).map(w => ({
+    t: Math.round(w.t), dx: w.dx, dy: w.dy, source: w.source, stack: w.stack,
+    putsNear: (rec.puts || []).filter(p => Math.abs(p.t - w.t) < 500).map(p => ({ ...p, t: Math.round(p.t) })),
+    pointerNear: (rec.pointer || []).filter(p => Math.abs(p.t - w.t) < 1500).map(p => ({ ...p, t: Math.round(p.t) })),
+    movesNear: (rec.moves || []).filter(p => Math.abs(p.t - w.t) < 1500).map(p => ({ ...p, t: Math.round(p.t) })).slice(-30),
+    frames: rec.frames.filter(f => Math.abs(f.t - w.t) < 250).map(f => ({ t: Math.round(f.t), cam: f.cam.map(v => Math.round(v * 1000) / 1000), handle: f.handle, tool: f.tool })),
+  }))
   const ok = landed !== null && handleLost.length === 0 && leftTranslate.length === 0 && Math.abs(moved - pointerDy / z) <= 6 && a.writesAfter === 0
   record('rebuild-drag', run, ok, {
     offset: offsetNames[run % offsetNames.length], landedDuringDrag: landed !== null, handleRemovedOrAdded: handleLost.map(w => ({ t: Math.round(w.t), removed: !!w.removed, added: !!w.added, stack: w.stack })),
     framesOutOfTranslate: leftTranslate.length, firstOutOfTranslate: leftTranslate[0] && { t: Math.round(leftTranslate[0].t), tool: leftTranslate[0].tool },
-    pathAtRelease: d.pathAtRelease, pointerDy, offsetDy: moved, expected: pointerDy / z, ...a,
+    pathAtRelease: d.pathAtRelease, pointerDy, offsetDy: moved, barJumps: jumps, grab: d.grab, viewport: VIEW,
+    cameraAtDown: rec.frames.find(f => f.t >= d.tDown)?.cam, cameraAtUp: rec.frames.findLast(f => f.t <= d.tUp)?.cam, expected: pointerDy / z, ...a,
     writesDuringDrag: summarizeWrites(rec.writes, d.tDown, d.tUp), screenshots: shots,
+    pointerEventsDuringDrag: (rec.pointer || []).filter(p => p.t >= d.tDown - 50 && p.t <= d.tUp + 200).map(p => ({ ...p, t: Math.round(p.t) })).slice(0, 40),
+    barPutsOver1000: (rec.puts || []).filter(p => Math.abs(p.dx) + Math.abs(p.dy) > 1000).map(p => ({ ...p, t: Math.round(p.t) })),
   })
   await ctx.close()
 }
@@ -312,7 +324,7 @@ async function levels(page, sectionId, label) {
 }
 
 async function caseMarker(browser, run) {
-  const ctx = await browser.newContext({ viewport: VIEW })
+  const ctx = await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
   const page = await openProject(ctx, origin, project, { offset: OFFSETS[offsetNames[run % offsetNames.length]] })
   const item = await findItem(page, args.marker, 4 + run * 3)
   if (!item) { record('marker', run, false, { error: `no column item ${args.marker || ''}` }); await ctx.close(); return }
@@ -437,7 +449,7 @@ async function clickInSection(page, sectionId, text, attr = 'data-lean-jump-labe
 }
 
 async function caseNames(browser, run) {
-  const ctx = await browser.newContext({ viewport: VIEW })
+  const ctx = await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
   const page = await openProject(ctx, origin, project)
   await page.evaluate(() => { window.__surf = []; window.addEventListener('wm-managed-surface-request', e => window.__surf.push(`${e.detail?.request?.kind}:${e.detail?.request?.payload?.label ?? ''}`)) })
   const names = (args.names || 'historyValues,Δ,(X),D,μ̃').split(',')
@@ -520,7 +532,7 @@ async function casePath(browser, run) {
   const spec = args.path || 'Theorem 3.2|nominalIntervals>percentile>distribution>poissonRow'
   const [itemText, chain] = spec.split('|')
   const names = chain.split('>')
-  const ctx = await browser.newContext({ viewport: VIEW })
+  const ctx = await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
   const page = await openProject(ctx, origin, project)
   await page.evaluate(() => { window.__surf = []; window.addEventListener('wm-managed-surface-request', e => window.__surf.push(`${e.detail?.request?.kind}:${e.detail?.request?.payload?.label ?? ''}`)) })
   const item = await findItem(page, itemText, 0)
@@ -552,7 +564,7 @@ async function casePath(browser, run) {
 }
 
 async function casePanZoom(browser, run) {
-  const ctx = await browser.newContext({ viewport: VIEW })
+  const ctx = await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
   const page = await openProject(ctx, origin, project, { offset: OFFSETS[offsetNames[run % offsetNames.length]] })
   await viewSection(page, 5 + run, 200, 0.8)
   await startRecorder(page, project)
@@ -583,8 +595,8 @@ async function casePanZoom(browser, run) {
 async function caseTwoTabs(browser, run) {
   // Same browser profile (same device, shared localStorage), as a reader with two tabs.
   const shared = run % 2 === 0
-  const ctxA = await browser.newContext({ viewport: VIEW })
-  const ctxB = shared ? ctxA : await browser.newContext({ viewport: VIEW })
+  const ctxA = await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
+  const ctxB = shared ? ctxA : await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
   const a = await openProject(ctxA, origin, project)
   const b = await openProject(ctxB, origin, project)
   await viewSection(a, 6)
@@ -619,7 +631,7 @@ async function caseTwoTabs(browser, run) {
 const browser = await launch({ proxy: args.proxy })
 let commit = null
 {
-  const ctx = await browser.newContext({ viewport: VIEW })
+  const ctx = await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
   const page = await ctx.newPage()
   await page.goto(`${origin}/api/build-info`).catch(() => {})
   commit = await page.evaluate(() => document.body.innerText).catch(() => null)
