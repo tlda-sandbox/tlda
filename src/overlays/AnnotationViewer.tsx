@@ -565,6 +565,11 @@ export function AnnotationViewer({
   // state update would snap the camera back and undo any pan the user did.
   const clipBounds = useMemo<ClipBounds | null>(() => {
     if (!data || !targetBounds) return null
+    if (data.managedRequest.payload.leanNotation) return {
+      ...data.bounds,
+      y: data.bounds.y - 12,
+      h: data.bounds.h + 24,
+    }
     return data.useFullBounds ? {
       x: targetBounds.x - 20,
       y: targetBounds.y - 20,

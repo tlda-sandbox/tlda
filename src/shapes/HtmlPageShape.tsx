@@ -2376,7 +2376,6 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                 label: entry.title,
                 leanNotation,
                 pinned: clicked && readingNotation,
-                useFullBounds: readingNotation,
                 chipRect,
                 owner,
                 source: `${shape.id}:paper-lean`,
