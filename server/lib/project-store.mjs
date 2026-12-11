@@ -1281,6 +1281,8 @@ export function parseLatexErrors(logText) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
 
+    if (line.startsWith('This is pdfTeX,')) fileStack.length = 0
+
     for (let ci = 0; ci < line.length; ci++) {
       if (line[ci] === '(') {
         const rest = line.slice(ci + 1)

@@ -97,6 +97,18 @@ test('a changed .aux that \\externaldocument read during the dump invalidates th
   assert.ok(logs.some(l => l.startsWith('Format built in')), JSON.stringify(logs))
 })
 
+test('a format dumped before an external .aux exists is rebuilt when the .aux arrives', { skip: !PDFLATEX && 'no pdflatex' }, async t => {
+  const { srcDir, root, build } = paper(t)
+  writeFileSync(join(srcDir, 'main.tex'), '\\documentclass{article}\n\\usepackage{xr}\n\\externaldocument[s:]{supp}\n\\begin{document}\n\\ref{s:x}\n\\end{document}\n')
+  assert.ok((await build()).some(l => l.startsWith('Format built in')))
+
+  mkdirSync(join(root, 'build-cache'), { recursive: true })
+  writeFileSync(join(root, 'build-cache', 'supp.aux'), '\\newlabel{x}{{2}{1}}\n')
+  const logs = await build()
+  assert.ok(logs.some(l => l.startsWith('Format built in')), JSON.stringify(logs))
+  assert.ok((await build()).includes('Using cached format'))
+})
+
 // On a cold build-cache the first xr pass dumps the format before the sibling
 // target has written its .aux, so \externaldocument finds whatever stale copy
 // sits in the source dir. Once the build dir holds the fresh .aux it comes

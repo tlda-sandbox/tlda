@@ -820,7 +820,8 @@ function texEnv({ buildDir, texDir, srcDir }) {
 // into the format. Returns { key }, or { unreadable } naming the first input
 // that cannot be read.
 function formatCacheKey(preamble, { srcDir, buildDir }, inputs) {
-  const hash = createHash('sha256').update(PRETEX + '\n' + preamble)
+  // Older keys may describe a dump that missed an external .aux entirely.
+  const hash = createHash('sha256').update('xr-complete\0' + PRETEX + '\n' + preamble)
   const named = inputs.map(({ root, path }) => ({ root, path, name: root === 'build' ? `${path} (build dir)` : path }))
   for (const { root, path, name } of named.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
     let content
@@ -950,6 +951,19 @@ async function ensureFormat(ctx) {
   }
 
   addLog(`Format built in ${((Date.now() - fmtStart) / 1000).toFixed(1)}s`)
+
+  // xr can finish the dump with missing labels. The recorder only lists files
+  // that opened, so such a key cannot see the .aux arrive on a later pass.
+  const logPath = join(buildDir, `${fmtBase}.log`)
+  try {
+    if (readFileSync(logPath, 'utf8').includes('LABELS NOT IMPORTED.')) {
+      addLog('Format not cached: xr could not import labels from an external .aux')
+      return fmtBase
+    }
+  } catch (e) {
+    addLog(`Format not cached: its log ${logPath} could not be read (${e.code || e.message})`)
+    return fmtBase
+  }
 
   // Cache the format under a key over what it read. Without a readable record
   // of its inputs the key could not cover them, so the format serves this
@@ -1877,7 +1891,7 @@ export async function generateTheoremMap(ctx) {
 function saveBuildCache(ctx) {
   const { buildDir, projDir, addLog } = ctx
   const cacheDir = join(projDir, 'build-cache')
-  const CACHE_EXTS = /\.(aux|bbl|bib-inputs\.json|toc|out|synctex\.gz|fmt)$/
+  const CACHE_EXTS = /\.(aux|bbl|bib-inputs\.json|toc|out|synctex\.gz)$/
   try {
     mkdirSync(cacheDir, { recursive: true })
     for (const f of readdirSync(buildDir)) {
@@ -2644,6 +2658,7 @@ export function dviPaperSize(dviPath) {
 async function compileLatexTargets({ name, ctx, status, mainFiles, srcDir, outDir, sourceRevision = null, acceptSeq = null, readingInput = null, readAcceptedReadings }) {
   let totalPages = 0
   const targetMeta = []   // [{ texBase, mainFile, expectedPages }]
+  const finalLatexLogs = []
 
   // Order targets by xr dependency: documents pulled in by
   // \externaldocument{X} must be built BEFORE the documents that
@@ -2759,6 +2774,8 @@ async function compileLatexTargets({ name, ctx, status, mainFiles, srcDir, outDi
     if (isFinalPass) {
       targetMeta.push({ texBase: tBase, mainFile: mf, expectedPages: expectedPages ?? 0 })
       totalPages += expectedPages ?? 0
+      const logPath = join(tBuildDir, `${tBase}.log`)
+      if (mainFiles.length > 1 && existsSync(logPath)) finalLatexLogs.push(readFileSync(logPath, 'utf8'))
     }
     saveBuildCache(tCtx)
 
@@ -2768,6 +2785,10 @@ async function compileLatexTargets({ name, ctx, status, mainFiles, srcDir, outDi
     }
   }
   } // end pass loop
+
+  // compileLaTeX keeps the active target's log for immediate diagnostics.
+  // On success the reader needs the final warnings of every target.
+  if (finalLatexLogs.length) writeFileSync(join(ctx.projDir, 'latex.log'), finalLatexLogs.join('\n\n'))
 
   // Every target's theorem and source maps are published: the paper beside
   // its Lean, ordered from the primary target's body results.
