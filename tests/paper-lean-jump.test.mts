@@ -267,3 +267,46 @@ test('Paper ⇄ Lean local visibility toggles per project and returns back after
   unregister()
   assert.equal(hasActivePaperLean(project), false)
 })
+
+test('a paper item the column has no entry for opens where the paper prints it, as a \\ref does, or says what is known', async () => {
+  const { setNavigateToAnchor } = await import('../src/stores/anchorIndex.ts')
+  const listeners = new Map<string, Function>()
+  const doc: any = {
+    addEventListener: (type: string, fn: Function) => listeners.set(type, fn),
+    removeEventListener: (type: string) => listeners.delete(type),
+  }
+  const jumped: string[] = []
+  const errors: string[] = []
+  const detach = attachPaperLeanSourceClick(doc, (_target, _page, label) => { jumped.push(label) }, undefined, message => { errors.push(message) })
+  const printed = { dataset: { paperLabel: 'eq:loss', paperTarget: 'manuscript', paperName: 'Eq. (A.3)', paperPage: '44' } }
+  const click = () => {
+    let prevented = false
+    listeners.get('click')!({
+      button: 0, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
+      target: { closest: (sel: string) => sel.includes('data-paper-label') ? printed : null },
+      preventDefault: () => { prevented = true },
+      stopImmediatePropagation: () => {},
+    })
+    return prevented
+  }
+  try {
+    // The paper's own navigator: the one a \ref click inside the paper uses.
+    const navigated: Array<[string, string, string | undefined]> = []
+    setNavigateToAnchor((anchor, title, target) => { navigated.push([anchor, title, target]); return true })
+    assert.equal(click(), true)
+    assert.deepEqual(navigated, [['eq:loss', 'eq:loss', 'manuscript']])
+    assert.deepEqual(jumped, [], 'not a column jump')
+    assert.deepEqual(errors, [])
+    // The paper cannot resolve it: the toast carries what is known.
+    setNavigateToAnchor(() => false)
+    click()
+    assert.match(errors.at(-1)!, /^Eq\. \(A\.3\) is printed on p\. 44 of manuscript; the paper on this canvas resolved no label eq:loss for manuscript \(at \d{4}-/)
+    // No paper on the canvas at all.
+    setNavigateToAnchor(null)
+    click()
+    assert.match(errors.at(-1)!, /^Eq\. \(A\.3\) is printed on p\. 44 of manuscript; no paper is open on this canvas to show it/)
+  } finally {
+    setNavigateToAnchor(null)
+    detach()
+  }
+})
