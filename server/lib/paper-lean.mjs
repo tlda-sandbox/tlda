@@ -70,7 +70,8 @@ export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRe
   for (const companion of companions) {
     const recorded = records.has(companion.file) ? parseLeanCheckRecord(records.get(companion.file)).record : null
     if ((recorded?.references || recorded?.notations || recorded?.aliasBodies) && recorded.sha256 === createHash('sha256').update(companion.content).digest('hex')) {
-      leanRefs.set(companion.file, { ...recorded.references, notations: recorded.notations, aliasBodies: recorded.aliasBodies })
+      leanRefs.set(companion.file, { ...recorded.references, notations: recorded.notations, aliasBodies: recorded.aliasBodies,
+        libraryReferences: recorded.libraryReferences, library: recorded.library })
     }
   }
   const where = clips(outDir, targets)
@@ -395,6 +396,14 @@ const declarationLabel = qualified => `lean:${qualified}`
  */
 function definitionsOnCanvas(index, target, leanRefs = null) {
   const queued = new Map()
+  // Mathlib's and Lean's declarations the column names, from the check
+  // records' `library`: each is drawn after the preamble, as its own
+  // source gives it, so a library name opens like a project one.
+  const library = new Map()
+  for (const recorded of leanRefs?.values() || []) {
+    for (const [name, card] of Object.entries(recorded.library || {})) if (!library.has(name)) library.set(name, card)
+  }
+  const libraryQueued = new Set()
   const proofs = new Set() // declarations drawn with their proof: what proves a result, its argument
   const names = new Map() // referrer → the declarations it names
   let byLine = null
@@ -403,6 +412,8 @@ function definitionsOnCanvas(index, target, leanRefs = null) {
     index,
     target,
     queued,
+    library,
+    libraryQueued,
     proofs,
     names,
     referrer: null,
@@ -425,6 +436,10 @@ function definitionsOnCanvas(index, target, leanRefs = null) {
             if (!byLine.has(line)) byLine.set(line, [])
             byLine.get(line).push({ text: (lines[line - 1] || '').slice(col, end), name: recorded.names[name] })
           }
+          for (const [line, col, end, name] of recorded.libraryReferences?.at || []) {
+            if (!byLine.has(line)) byLine.set(line, [])
+            byLine.get(line).push({ text: (lines[line - 1] || '').slice(col, end), name: recorded.libraryReferences.names[name] })
+          }
           const notations = new Map()
           for (const use of recorded.notations || []) {
             if (!notations.has(use.line)) notations.set(use.line, [])
@@ -434,6 +449,12 @@ function definitionsOnCanvas(index, target, leanRefs = null) {
         }
       }
       return references.get(path)
+    },
+    // A library name's link: to its entry after the preamble.
+    libraryJump(name, from) {
+      if (!library.has(name)) return null
+      libraryQueued.add(name)
+      return ` data-lean-jump-label="${escapeHtml(declarationLabel(name))}" data-lean-jump-target="${escapeHtml(target)}" data-lean-jump-page="" data-lean-from="${escapeHtml(from)}"`
     },
     jump(qualified, from, { proof = false } = {}) {
       if (!index.declarations.has(qualified)) return null
@@ -683,7 +704,11 @@ function excerptIdentifiers(defs, block, from) {
   // its preamble entry. Its reader's restatement stands for it where the
   // project has one.
   function mark(resolved) {
-    if (!resolved || !defs.index.declarations.has(resolved)) return null
+    if (resolved && !defs.index.declarations.has(resolved)) {
+      const go = defs.canvas.libraryJump(resolved, from)
+      return go ? ` data-lean-def="${escapeHtml(resolved)}"${go}` : null
+    }
+    if (!resolved) return null
     const restatement = leanRestatement(defs.index, resolved)
     const primary = restatement?.qualified || resolved
     const decl = defs.index.declarations.get(primary)
@@ -1392,7 +1417,7 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
     return { target, page, markdown: anchorLeanLines(['<main>', '', ...out, '', '</main>'].join('\n')) }
   })
   const sections = render()
-  if (!canvas?.queued.size) return sections
+  if (!canvas?.queued.size && !canvas?.libraryQueued.size) return sections
   const { main, shared, local } = placePreambles(canvas, rowByDeclaration, rootNamespace, shown, primary)
   links = 0
   // The main preamble goes below the paper's pages: each page's Lean stays
@@ -1471,6 +1496,11 @@ function preambleSection(canvas, rowByDeclaration, rootNamespace, nameOf, main, 
     out.push('## Shared by supplement results', '', `<p class="lean-doc">Named by more than one supplement result and by no main result: ${shared.length}.</p>`, '')
     for (const q of inSourceOrder(canvas.index, shared)) out.push(...definitionEntry(defs, q))
   }
+  if (canvas.libraryQueued.size) {
+    const names = [...canvas.libraryQueued].sort((a, b) => canvas.library.get(a).module.localeCompare(canvas.library.get(b).module) || a.localeCompare(b))
+    out.push('## Mathlib and Lean', '', `<p class="lean-doc">The library declarations the column's Lean names: ${names.length}, each as its library's source states it.</p>`, '')
+    for (const name of names) out.push(...libraryEntry(canvas, name))
+  }
   out.push(...definitionCards(defs, nameOf))
   return { target: canvas.target, page: null, name: `${canvas.target}-preamble`, markdown: anchorLeanLines(['<main>', '', ...out, '', '</main>'].join('\n')) }
 }
@@ -1512,6 +1542,19 @@ function definitionEntry(defs, qualified) {
       renderLeanExcerpt(proof, { rootNamespace: ns }), '', close, '')
   }
   out.push('</div>', '')
+  return out
+}
+
+/** A library declaration's entry: its source's signature and docstring, and where it is. */
+function libraryEntry(canvas, name) {
+  const card = canvas.library.get(name)
+  const label = declarationLabel(name)
+  const anchor = `<span id="${paperLeanAnchor(label)}" data-lean-label="${escapeHtml(label)}" data-lean-target="${escapeHtml(canvas.target)}"></span>`
+  const out = ['<div class="lean-decl">', '',
+    `### ${anchor}<span style="color: #c0607a;">${KEYWORD[card.keyword] || escapeHtml(card.keyword)}</span> <span title="${escapeHtml(name)}">${escapeHtml(name)}</span>`, '',
+    `<span style="color: #6a737d; font-size: 0.85em;">${escapeHtml(card.module)} · ${escapeHtml(card.path)}:${card.line}</span>`, '']
+  if (card.doc) out.push(`<p class="lean-doc">${escapeHtml(card.doc)}</p>`, '')
+  out.push(renderLeanExcerpt(card.signature, { rootNamespace: '' }), '', '</div>', '')
   return out
 }
 

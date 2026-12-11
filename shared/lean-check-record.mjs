@@ -95,6 +95,20 @@ export function parseLeanCheckRecord(text) {
     && isString(use.expansion) && use.expansion && isString(use.type) && use.type
     && (use.elaboratedType === undefined || (isString(use.elaboratedType) && use.elaboratedType))
     && (use.head === undefined || (isString(use.head) && use.head))))) return { error: 'malformed notations' }
+  if (record.libraryReferences !== undefined) {
+    const { names, modules, at } = record.libraryReferences || {}
+    if (!Array.isArray(names) || !names.every(isString) || !Array.isArray(modules) || modules.length !== names.length || !modules.every(isString)
+      || !Array.isArray(at) || !at.every(ref => Array.isArray(ref) && ref.length === 4 && ref.every(Number.isSafeInteger) && ref[0] >= 1 && ref[1] >= 0 && ref[2] > ref[1] && ref[3] >= 0 && ref[3] < names.length)) {
+      return { error: 'malformed library references' }
+    }
+  }
+  if (record.library !== undefined && (!record.library || typeof record.library !== 'object' || Array.isArray(record.library)
+    || !Object.entries(record.library).every(([name, card]) => name && card && typeof card === 'object'
+      && isString(card.module) && card.module && isString(card.path) && card.path && Number.isSafeInteger(card.line) && card.line >= 1
+      && isString(card.keyword) && card.keyword && isString(card.signature) && card.signature
+      && (card.doc === null || isString(card.doc))))) {
+    return { error: 'malformed library' }
+  }
   if (record.aliasBodies !== undefined && (!record.aliasBodies || typeof record.aliasBodies !== 'object'
     || Array.isArray(record.aliasBodies) || !Object.entries(record.aliasBodies).every(([name, body]) => name && isString(body) && body))) {
     return { error: 'malformed alias bodies' }
@@ -128,6 +142,29 @@ export function leanReferencesFromIlean(ilean) {
   }
   at.sort((a, b) => a[0] - b[0] || a[1] - b[1])
   return { names, at }
+}
+
+/**
+ * The uses `leanReferencesFromIlean` leaves out: constants of Mathlib and
+ * Lean's other libraries, with the module each is declared in, as
+ * `{ names, modules, at }` in the same positions. A reader opens them as
+ * go-to-definition does, from the library's own source.
+ */
+export function leanLibraryReferencesFromIlean(ilean) {
+  const names = [], modules = [], index = new Map(), at = []
+  for (const [key, value] of Object.entries(ilean?.references || {})) {
+    let ident
+    try { ident = JSON.parse(key)?.c } catch { continue }
+    if (!ident?.n || !ident.m || !STANDARD_MODULES.has(String(ident.m).split('.')[0])) continue
+    for (const usage of value?.usages || []) {
+      const [line, col, endLine, endCol] = usage
+      if (![line, col, endLine, endCol].every(Number.isSafeInteger) || line !== endLine || endCol <= col) continue
+      if (!index.has(ident.n)) { index.set(ident.n, names.length); names.push(ident.n); modules.push(String(ident.m)) }
+      at.push([line + 1, col, endCol, index.get(ident.n)])
+    }
+  }
+  at.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  return { names, modules, at }
 }
 
 /**

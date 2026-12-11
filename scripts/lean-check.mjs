@@ -22,6 +22,7 @@
 //   node scripts/lean-check.mjs checks/main/claims.lean... [--lean PATH] [--revision SHA]
 //   node scripts/lean-check.mjs FILE... --emit-probe DIR      (then run Lean elsewhere)
 //   node scripts/lean-check.mjs FILE... --from-probe DIR --toolchain "$(lean --version)" [--ilean BUILD_LIB_LEAN]
+//   node scripts/lean-check.mjs FILE... --references-only --ilean BUILD_LIB_LEAN [--library LAKE_PACKAGES]
 //
 // The record lands beside the companion as `<companion>.lean-check.json`
 // (shape: shared/lean-check-record.mjs). `--lean` names the Lean 4 binary
@@ -29,16 +30,19 @@
 // the companion was checked at. `--ilean` names a copy of the package's built
 // `.lake/build/lib/lean`; each record then carries `references`, what Lean
 // resolved every project name in the companion to (from its `.ilean`), which
-// the reader links names by.
+// the reader links names by. `--library` names the build's `.lake/packages`;
+// the record then also carries the Mathlib and Lean names the companion uses,
+// each with its declaration from the library's source (`library`).
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { parseSymbolicBlocks, readingsInHeader } from '../shared/symbolic-reading.mjs'
-import { leanBlockProvedBy, leanCheckRecordPath, leanReferencesFromIlean, parseLeanCheckRecord, PROPOSITION_DEF } from '../shared/lean-check-record.mjs'
+import { leanBlockProvedBy, leanCheckRecordPath, leanLibraryReferencesFromIlean, leanReferencesFromIlean, parseLeanCheckRecord, PROPOSITION_DEF } from '../shared/lean-check-record.mjs'
+import { leanDeclarationCard, leanDeclarationIndex } from '../shared/lean-identifiers.mjs'
 import { lakePackage } from '../shared/tex-deps.mjs'
 
 const run = promisify(execFile)
@@ -437,13 +441,64 @@ export function companionIlean(file, dir) {
   return null
 }
 
+/**
+ * The library names a companion uses (Mathlib's and Lean's), each with the
+ * declaration a reader opens for it, read from the library's own source as
+ * go-to-definition reads it: `dir` is the build's `.lake/packages`, whose
+ * packages each hold their sources and their `.lake/build/lib/lean`, and
+ * may add, after a `:`, the toolchain's `src` (Lean's own `Init`). A name
+ * whose source is not there (Lean's core, a build without sources) has no
+ * card and stays text.
+ */
+const libraryModules = new Map()
+function libraryModule(dir, module) {
+  if (libraryModules.has(`${dir}\0${module}`)) return libraryModules.get(`${dir}\0${module}`)
+  let found = null
+  const rel = `${module.split('.').join('/')}.lean`
+  const packages = String(dir).split(':').filter(Boolean).flatMap(root => existsSync(root) ? readdirSync(root).map(pkg => [root, pkg]) : [])
+  for (const [root, pkg] of packages) {
+    const source = join(root, pkg, rel)
+    if (!existsSync(source)) continue
+    const iLean = join(root, pkg, '.lake', 'build', 'lib', 'lean', `${module.split('.').join('/')}.ilean`)
+    let defined = new Map()
+    try {
+      for (const [key, value] of Object.entries(JSON.parse(readFileSync(iLean, 'utf8')).references || {})) {
+        const name = JSON.parse(key)?.c?.n
+        if (name && Array.isArray(value?.definition)) defined.set(name, value.definition[0] + 1)
+      }
+    } catch { defined = new Map() }
+    const path = `${pkg}/${rel}`
+    found = { path, defined, index: leanDeclarationIndex([{ file: path, content: readFileSync(source, 'utf8') }]) }
+    break
+  }
+  libraryModules.set(`${dir}\0${module}`, found)
+  return found
+}
+
+export function libraryReading(ilean, dir) {
+  const libraryReferences = leanLibraryReferencesFromIlean(ilean)
+  const library = {}
+  libraryReferences.names.forEach((name, i) => {
+    const mod = libraryModule(dir, libraryReferences.modules[i])
+    if (!mod) return
+    // The declaration Lean says defines it, else the one the source reading names so.
+    const line = mod.defined.get(name)
+    const decl = [...mod.index.declarations.values()].find(d => line ? d.line === line : d.qualified === name)
+      || mod.index.declarations.get(name)
+    const card = decl && leanDeclarationCard(mod.index, decl.qualified)
+    if (!card?.signature) return
+    library[name] = { module: libraryReferences.modules[i], path: card.path, line: card.line, keyword: card.keyword, signature: card.signature, doc: card.doc ?? null }
+  })
+  return { libraryReferences, library }
+}
+
 /** The record with what Lean resolved each name in the companion to, when
  *  `--ilean` gives the build's reference files. */
-function withReferences(record, file, ileanDir) {
+function withReferences(record, file, ileanDir, libraryDir = null) {
   if (!ileanDir) return record
   const ilean = companionIlean(file, ileanDir)
   if (!ilean) throw new Error(`${file}: no .ilean for its module under ${ileanDir}; run it after \`lake build\` with the build's lib/lean directory`)
-  const withRefs = { ...record, references: leanReferencesFromIlean(ilean) }
+  const withRefs = { ...record, references: leanReferencesFromIlean(ilean), ...(libraryDir ? libraryReading(ilean, libraryDir) : {}) }
   const checked = parseLeanCheckRecord(JSON.stringify(withRefs))
   if (checked.error) throw new Error(`lean-check produced an invalid record: ${checked.error}`)
   return withRefs
@@ -544,16 +599,40 @@ function report(file, record, skipped) {
   }
   if (record.references) console.log(`references: ${record.references.at.length} uses of ${record.references.names.length} project names`)
   if (record.notations) console.log(`notations: ${record.notations.length} elaborated uses`)
+  if (record.library) console.log(`library: ${Object.keys(record.library).length} of ${record.libraryReferences.names.length} Mathlib and Lean names have a declaration to open`)
   if (record.aliasBodies) console.log(`alias bodies: ${Object.keys(record.aliasBodies).length} unfolded declarations`)
   console.log(`uses: ${record.uses ? `${Object.keys(record.uses.edges).length} declarations${record.uses.truncated ? ' (truncated)' : ''}` : 'not recorded (the companion does not import Lean, or the probe did not reply)'}`)
   console.log(`wrote ${leanCheckRecordPath(file)} (${record.toolchain}, ok: ${record.ok})`)
 }
 
 async function main(argv) {
-  const valued = ['--lean', '--revision', '--emit-probe', '--from-probe', '--toolchain', '--ilean']
+  const valued = ['--lean', '--revision', '--emit-probe', '--from-probe', '--toolchain', '--ilean', '--library']
   const option = name => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null }
   const files = argv.filter((arg, i) => !arg.startsWith('--') && !valued.includes(argv[i - 1]))
-  if (!files.length) throw new Error('usage: lean-check.mjs <companion.lean>... [--lean PATH] [--revision SHA] [--emit-probe DIR | --from-probe DIR --toolchain VERSION] [--ilean BUILD_LIB_LEAN]')
+  if (!files.length) throw new Error('usage: lean-check.mjs <companion.lean>... [--lean PATH] [--revision SHA] [--emit-probe DIR | --from-probe DIR --toolchain VERSION] [--ilean BUILD_LIB_LEAN [--library LAKE_PACKAGES]]')
+  // References only: a record that checked these exact bytes keeps its
+  // verdicts; what Lean resolved each name to (and, with --library, the
+  // library declarations) is read again from the build's `.ilean`.
+  if (argv.includes('--references-only')) {
+    if (!option('--ilean')) throw new Error('--references-only needs --ilean BUILD_LIB_LEAN')
+    for (const file of files) {
+      const content = readFileSync(file, 'utf8')
+      const parsed = existsSync(leanCheckRecordPath(file)) ? parseLeanCheckRecord(readFileSync(leanCheckRecordPath(file), 'utf8')) : null
+      if (!parsed?.record) throw new Error(`${file}: no readable record to refresh${parsed?.error ? ` (${parsed.error})` : ''}`)
+      if (parsed.record.sha256 !== createHash('sha256').update(content).digest('hex')) throw new Error(`${file}: its record checked other bytes; check it again instead`)
+      const { references: recorded, libraryReferences: _oldLib, library: _oldCards, ...kept } = parsed.record
+      const record = withReferences(kept, file, option('--ilean'), option('--library'))
+      // A build that did not compile these bytes places names on other lines:
+      // where the record already has Lean's reading, the build must agree.
+      if (recorded && JSON.stringify(recorded) !== JSON.stringify(record.references)) {
+        console.error(`${file}: skipped: the .ilean under ${option('--ilean')} places this file's project names differently from its record (${record.references.at.length} uses against ${recorded.at.length}), so it is not the build of these bytes; rebuild and check it again`)
+        continue
+      }
+      writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
+      report(file, record, [])
+    }
+    return
+  }
   // Split mode, for Lean that runs elsewhere (qtm-lean): --emit-probe writes
   // each companion's probed source into DIR; Lean's --json output for it is
   // then expected at DIR/<name>.messages, and --from-probe writes the records.
@@ -589,7 +668,7 @@ async function main(argv) {
         // No claim, so no probe: what Lean resolved its names to, from the
         // build that compiled these bytes.
         const record = addNotations(withReferences({ version: 1, toolchain, file, sha256: createHash('sha256').update(content).digest('hex'),
-          ...(option('--revision') ? { revision: option('--revision') } : {}), checkedAt: new Date().toISOString(), ok: true, endpoints: [] }, file, option('--ilean')))
+          ...(option('--revision') ? { revision: option('--revision') } : {}), checkedAt: new Date().toISOString(), ok: true, endpoints: [] }, file, option('--ilean'), option('--library')))
         writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
         report(file, record, skipped)
         continue
@@ -599,7 +678,7 @@ async function main(argv) {
       const messages = messagesOf(readFileSync(`${base}.messages`, 'utf8'))
       if (!messages.length && !endpoints.length) throw new Error(`${file}: nothing to check: no reading block declares one theorem or lemma, or one def with a \`-- proved by:\` line${skipped.length ? `; ${skipped.map(block => `${block.label} (line ${block.startLine}): ${block.reason || `declares ${block.names.join(', ')}`}`).join('; ')}` : ''}`)
       if (!messages.length) throw new Error(`${file}: Lean printed no messages for its probe: ${firstLine(readFileSync(`${base}.stderr`, 'utf8'))}`)
-      const record = addNotations(withReferences(checkRecord({ content, file, endpoints, messages, toolchain, revision: option('--revision') }), file, option('--ilean')))
+      const record = addNotations(withReferences(checkRecord({ content, file, endpoints, messages, toolchain, revision: option('--revision') }), file, option('--ilean'), option('--library')))
       writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
       report(file, record, skipped)
     }
@@ -622,7 +701,7 @@ async function main(argv) {
       if (typeof result.stdout !== 'string') throw result
       const messages = messagesOf(result.stdout)
       if (!messages.length && result.code) throw new Error(`lean exited ${result.code} with no messages: ${firstLine(result.stderr)}`)
-      let record = withReferences(checkRecord({ content, file, endpoints, messages, toolchain, revision: option('--revision') }), file, option('--ilean'))
+      let record = withReferences(checkRecord({ content, file, endpoints, messages, toolchain, revision: option('--revision') }), file, option('--ilean'), option('--library'))
       if (record.ok) {
         const source = join(dir, notationSource(file))
         writeFileSync(source, content)

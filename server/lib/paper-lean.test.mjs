@@ -1200,3 +1200,44 @@ test('a \\ref{label} in a Lean comment is a chip to that item; an unknown label 
   const code = md.split('\n').find(line => line.includes('refName')) || ''
   assert.doesNotMatch(code, /lean-use-chip|data-lean-jump-label="th:bootstrap"/)
 })
+
+// Skip, 2026-12-11: "This tool should not be shittier than VS Code." A Mathlib
+// or Lean name opens its library declaration, as go-to-definition does: the
+// check record's `library` carries it from the library's own source.
+test('a library name Lean resolved links to its library entry after the preamble', async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const model = [
+    'namespace P',
+    '-- ---- \\ref{as:x} ----',
+    'def Law (Ω : Type) [MeasurableSpace Ω] : Type := ProbabilityMeasure Ω',
+    'end P',
+    '',
+  ].join('\n')
+  const leanIndex = leanDeclarationIndex([{ file: 'checks/Model.lean', content: model }])
+  const lines = model.split('\n')
+  const at = text => lines.findIndex(line => line.includes(text)) + 1
+  const line = at('def Law')
+  const col = lines[line - 1].indexOf('ProbabilityMeasure')
+  const card = { module: 'Mathlib.MeasureTheory.Measure.ProbabilityMeasure', path: 'mathlib/Mathlib/MeasureTheory/Measure/ProbabilityMeasure.lean', line: 102,
+    keyword: 'def', signature: 'def ProbabilityMeasure (Ω : Type*) [MeasurableSpace Ω] : Type _ :=\n  { μ : Measure Ω // IsProbabilityMeasure μ }', doc: 'Probability measures.' }
+  const libraryReferences = { names: ['MeasureTheory.ProbabilityMeasure'], modules: [card.module], at: [[line, col, col + 'ProbabilityMeasure'.length, 0]] }
+  const block = { kind: 'def', name: 'Law', qualified: 'P.Law', path: 'checks/Model.lean', startLine: at('-- ----'), endLine: line, part: null, declarations: ['Law'],
+    source: lines.slice(at('-- ----') - 1, line).join('\n'), declaration: { line, text: lines[line - 1] }, check: null }
+  const record = { revision: 'f'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 2,
+    rows: [row('T', { via: 'body', depth: 0, parent: null }), row('as:x', { kind: 'assumption', envName: 'Assumption', number: '1', via: 'statement', depth: 1, parent: 'T',
+      lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [block] } })] }
+  const read = refs => paperLeanSections(record, { leanIndex, leanRefs: new Map([['checks/Model.lean', refs]]) }).map(s => s.markdown).join('\n')
+  const all = read({ names: [], at: [], libraryReferences, library: { 'MeasureTheory.ProbabilityMeasure': card } })
+  assert.match(all, /data-lean-def="MeasureTheory\.ProbabilityMeasure" data-lean-jump-label="lean:MeasureTheory\.ProbabilityMeasure" data-lean-jump-target="main"[^>]*>ProbabilityMeasure</)
+  // Its entry: anchored as a preamble entry is, with the library's own text.
+  const entry = all.slice(all.indexOf('## Mathlib and Lean'))
+  assert.match(entry, /<span id="lean-label-lean-MeasureTheory-ProbabilityMeasure" data-lean-label="lean:MeasureTheory\.ProbabilityMeasure" data-lean-target="main"><\/span>/)
+  assert.match(entry, /Mathlib\.MeasureTheory\.Measure\.ProbabilityMeasure · mathlib\/Mathlib\/MeasureTheory\/Measure\/ProbabilityMeasure\.lean:102/)
+  assert.match(entry, /Probability measures\./)
+  assert.match(entry, /IsProbabilityMeasure/)
+  // Without the declaration's card, the name stays text: the counterfactual.
+  const without = read({ names: [], at: [], libraryReferences })
+  assert.doesNotMatch(without, /data-lean-def="MeasureTheory\.ProbabilityMeasure"/)
+  assert.ok(!without.includes('## Mathlib and Lean'))
+})
