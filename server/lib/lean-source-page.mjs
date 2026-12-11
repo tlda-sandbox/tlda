@@ -121,7 +121,12 @@ function renderLeanLine(tokens, tooltips, links, identify, line) {
       const notation = ranges[range]
       if (!notation || offset < notation.start) {
         const stop = Math.min(end, notation?.start ?? end)
-        html += colored(renderTokenContent(take(stop), tooltips, links, italic ? null : identify, line))
+        const piece = take(stop)
+        // A comment's words are never names; a `\ref{label}` in it is the
+        // paper item it names, as the reader's page shows it (identify.refs).
+        html += colored(italic && identify?.refs && piece.includes('\\ref{')
+          ? piece.split(/(\\ref\{[^{}]+\})/).map((part, i) => i % 2 ? identify.refs(part.slice(5, -1)) ?? escapeText(part) : renderTokenContent(part, tooltips, links, null, line)).join('')
+          : renderTokenContent(piece, tooltips, links, italic ? null : identify, line))
         offset = stop
       } else {
         if (offset === notation.start) html += `<span class="lean-def"${notation.attrs}>`

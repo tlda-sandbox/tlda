@@ -620,6 +620,7 @@ function excerptIdentifiers(defs, block, from) {
       return mark(resolveLeanIdentifier(defs.index, full, scope) || projection(full) || symbol(full) || appliedPath(full))
     }
     textual.symbols = unnamed()
+    textual.refs = written => commentRef(defs, written, from)
     if (!refs) return textual
     // Lean's own reading of the companion: each excerpt line found in the
     // file is linked by what Lean resolved its names to. A line not in the
@@ -644,6 +645,7 @@ function excerptIdentifiers(defs, block, from) {
     } : textual
     identify.components = true
     identify.symbols = textual.symbols
+    identify.refs = textual.refs
     if (edits && refs.notations.size) {
       // A use's card sits on the notation's own symbol (`P̂[`, not its `]`),
       // or, for a bracketed application, on the name applied.
@@ -1326,6 +1328,15 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
   // The paper item each declaration is printed as: the first item whose
   // Lean block declares it, whether or not the column shows that item.
   if (canvas) {
+    // The paper's items by label, for a `\ref{label}` in a Lean comment, and
+    // which of them the column draws.
+    canvas.labelRows = new Map()
+    for (const row of record.rows) {
+      if (row.repeat || !row.label) continue
+      if (!canvas.labelRows.has(row.label)) canvas.labelRows.set(row.label, [])
+      canvas.labelRows.get(row.label).push(row)
+    }
+    canvas.drawn = drawn
     canvas.printed = new Map()
     for (const row of record.rows) {
       if (row.repeat) continue
@@ -1540,6 +1551,30 @@ function anchorDeclarations(html, block, target, declared) {
     const label = declarationLabel(decl.qualified)
     return line.replace(/<span class="line[^"]*"[^>]*>/, open => `${open}<span id="${paperLeanAnchor(label)}" data-lean-label="${escapeHtml(label)}" data-lean-target="${escapeHtml(target)}"></span>`)
   }).join('\n')
+}
+
+// ------------------------------------------- a \ref in a Lean comment
+
+/**
+ * `\ref{<label>}` or `\ref{<target>/<label>}` written in a Lean `--` comment:
+ * the paper item it names, by its printed name ("Theorem 3.2"), as the chip
+ * "printed as" uses: it opens the item's entry in the column, or where the
+ * paper prints it when the column has no entry for it. A label the paper does
+ * not define stays as written, marked. Code is never read for it.
+ */
+function commentRef(defs, written, from) {
+  const slash = written.indexOf('/')
+  const target = slash > 0 ? written.slice(0, slash) : null
+  const label = slash > 0 ? written.slice(slash + 1) : written
+  const rows = defs.canvas.labelRows?.get(label.trim()) || []
+  const row = target ? rows.find(r => r.target === target) : rows.find(r => r.target === defs.canvas.target) || (rows.length === 1 ? rows[0] : null)
+  if (!row) return `<span style="color: #9a5b00; font-style: normal;" title="not a label in this paper">\\ref{${escapeHtml(written)}}</span>`
+  const page = row.clip?.page ?? row.page
+  const name = escapeHtml(itemName(row))
+  const chip = 'class="lean-use-chip" role="button" tabindex="0" style="font-style: normal;"'
+  return defs.canvas.drawn?.has(row.key)
+    ? `<span ${chip} data-lean-jump-label="${escapeHtml(row.label)}" data-lean-jump-target="${escapeHtml(row.target)}" data-lean-jump-page="${page ?? ''}" data-lean-from="${escapeHtml(from)}" title="Open ${name} in Paper ⇄ Lean">${name}</span>`
+    : `<span ${chip} data-paper-label="${escapeHtml(row.label)}" data-paper-target="${escapeHtml(row.target)}" data-paper-name="${name}" data-paper-page="${page ?? ''}" title="Show ${name} where the paper prints it. No result the column shows reaches it, so it has no entry here.">${name}</span>`
 }
 
 // ------------------------------------------------ the author's pairings
