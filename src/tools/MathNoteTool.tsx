@@ -1,6 +1,7 @@
 import { StateNode, createShapeId, DefaultColorStyle, type JsonObject } from 'tldraw'
 import { noteSourceAnchorMeta, annotationAnchorLabel } from '../noteSourceAnchor'
 import { NOTE_COLORS } from '../shapes/MathNoteShape'
+import { getHumanId, getHumanName } from '../fleet/fleet-data.mjs'
 
 const NOTE_W = 200
 const NOTE_H = 50
@@ -66,7 +67,8 @@ export class MathNoteTool extends StateNode {
       type: 'math-note' as any,
       x: point.x - NOTE_W / 2,
       y: point.y - NOTE_H / 2,
-      meta: { createdAt: Date.now(), ...anchorMeta } as unknown as Partial<JsonObject>,
+      // Who wrote it: a link it carries (`[->lean:…]`) is shown as theirs.
+      meta: { createdAt: Date.now(), ...anchorMeta, ...(getHumanId() ? { authorId: getHumanId(), authorName: getHumanName() || getHumanId() } : {}) } as unknown as Partial<JsonObject>,
       props: {
         w: NOTE_W,
         h: NOTE_H,

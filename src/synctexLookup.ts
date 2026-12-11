@@ -193,13 +193,24 @@ export async function resolveAnchorStatic(
 
   let resolvedLine = anchor.line
 
+  // Determine lookup key — use "file:line" for input files, plain line for main file.
+  // A paper of several documents keys every line "file:line" (mergeTexLookups).
+  const anchorFile = anchor.file?.replace(/^\.\//, '')
+  const isInputFile = anchorFile && lookup.meta.inputFiles?.includes(anchorFile)
+  const keyPrefix = isInputFile ? `${anchorFile}:` : ''
+  // The lines of the anchor's own file, by number.
+  const fileLines: Array<[number, LookupEntry]> = Object.entries(lookup.lines).flatMap(([key, entry]) => {
+    if (keyPrefix ? !key.startsWith(keyPrefix) : key.includes(':')) return []
+    const line = Number(key.slice(keyPrefix.length))
+    return Number.isSafeInteger(line) ? [[line, entry] as [number, LookupEntry]] : []
+  })
+
   // If we have content, search for it
   if (anchor.content) {
     const searchContent = anchor.content
     let bestMatch: { line: number; distance: number } | null = null
 
-    for (const [lineStr, entry] of Object.entries(lookup.lines)) {
-      const lineNum = parseInt(lineStr)
+    for (const [lineNum, entry] of fileLines) {
       // Check if content matches (exact substring)
       if (entry.content.includes(searchContent) || searchContent.includes(entry.content)) {
         const distance = Math.abs(lineNum - anchor.line)
@@ -212,8 +223,7 @@ export async function resolveAnchorStatic(
     // Also try normalized match (collapse whitespace)
     if (!bestMatch) {
       const normalizedSearch = searchContent.replace(/\s+/g, ' ').trim()
-      for (const [lineStr, entry] of Object.entries(lookup.lines)) {
-        const lineNum = parseInt(lineStr)
+      for (const [lineNum, entry] of fileLines) {
         const normalizedContent = entry.content.replace(/\s+/g, ' ').trim()
         if (normalizedContent.includes(normalizedSearch) || normalizedSearch.includes(normalizedContent)) {
           const distance = Math.abs(lineNum - anchor.line)
@@ -233,11 +243,6 @@ export async function resolveAnchorStatic(
       console.warn(`[SyncTeX] Content not found in lookup, using original line ${anchor.line}`)
     }
   }
-
-  // Determine lookup key — use "file:line" for input files, plain line for main file
-  const anchorFile = anchor.file?.replace(/^\.\//, '')
-  const isInputFile = anchorFile && lookup.meta.inputFiles?.includes(anchorFile)
-  const keyPrefix = isInputFile ? `${anchorFile}:` : ''
 
   // Look up the resolved line
   const entry = lookup.lines[`${keyPrefix}${resolvedLine}`]

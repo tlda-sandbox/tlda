@@ -54,6 +54,15 @@ test('a second document\'s page resolves in its own lookup, at its place in the 
   assert.equal(lookupLineEntry(lookup!, 5, 'revision/appendix.tex')?.page, 3)
 })
 
+test('a note\'s anchor finds its moved line by its words in a merged lookup', async () => {
+  // The merged table keys every line "file:line"; reading a key as a number
+  // made every line NaN, and no note on a paper of two documents resolved.
+  clearLookupCache('paper')
+  setTexLayout('paper', [{ texBase: 'main', pages: 2 }, { texBase: 'appendix', pages: 1 }])
+  assert.deepEqual(await resolveAnchorStatic('paper', { file: './main.tex', line: 12, content: 'main ten' }), { page: 1, x: 0, y: 100 })
+  assert.deepEqual(await resolveAnchorStatic('paper', { file: 'revision/appendix.tex', line: 9, content: 'appendix five' }), { page: 3, x: 0, y: 150 })
+})
+
 test('a project with one document reads the bare lookup, as before', async () => {
   requested.length = 0
   clearLookupCache('paper')

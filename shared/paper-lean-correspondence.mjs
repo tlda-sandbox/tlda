@@ -365,7 +365,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
       }
       const entry = { path: companion.file, startLine: block.startLine, endLine: block.endLine, part: block.part || null,
         ...(Object.keys(differs).length ? { differs } : {}),
-        kind: provedBy ? 'theorem' : main?.kind || 'none', ...(provedBy ? { provedBy: true } : {}), name: main?.name || null, qualified: main?.qualified || null, declarations: inBlock.map(d => d.name),
+        kind: provedBy ? 'theorem' : main?.kind || 'none', ...(provedBy ? { provedBy: true } : {}), name: main?.name || null, qualified: main?.qualified || null, declarations: inBlock.map(d => d.name), declared: inBlock.map(d => ({ name: d.name, qualified: d.qualified })),
         source: lines.slice(block.startLine - 1, block.endLine).join('\n'),
         // The main declaration alone, with the docstring just above it.
         declaration: main ? { line: docStart(lines, main.line), text: lines.slice(docStart(lines, main.line) - 1, main.endLine).join('\n').trimEnd() } : null,

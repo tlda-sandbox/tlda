@@ -6,7 +6,10 @@ import {
   useValue,
   stopEventPropagation,
   AssetRecordType,
+  type Editor,
+  type TLShapeId,
 } from 'tldraw'
+import type { AnchorDocument } from '../annotationSourceAnchor'
 import { mathNoteProps } from '../../shared/shapes/math-note-schema.mjs'
 // Type imports not needed with 'any' approach
 import { useCallback, useRef, useEffect, useState, useMemo, useSyncExternalStore, useContext } from 'react'
@@ -16,7 +19,7 @@ import 'katex/dist/katex.min.css'
 import MarkdownIt from 'markdown-it'
 import { ProjectContext } from '../PanelContext'
 import { fetchProofInfo } from '../docInfoCache'
-import { linkifyArrowRefs, linkifyAtRefs, refToCanvas, type LabelRegionInfo, type ResolvedRef } from '../docLinks'
+import { linkifyArrowRefs, linkifyAtRefs, linkifyLeanPairs, refToCanvas, type LabelRegionInfo, type ResolvedRef } from '../docLinks'
 import { PDF_HEIGHT } from '../layoutConstants'
 
 const md = new MarkdownIt({ html: true, breaks: true, linkify: true })
@@ -199,6 +202,35 @@ function stopIfNotPenTouch(editor: any, isEditing: boolean) {
   }
 }
 
+/**
+ * A note's `[->lean:…]` link followed: the passage is where the note's source
+ * anchor resolves now (the note itself may have been dragged aside), and the
+ * column's entry comes level with it (paperLeanJump.ts).
+ */
+async function followLeanPair(
+  editor: Editor,
+  shape: { id: TLShapeId; meta?: Record<string, unknown> },
+  doc: { projectName: string; format?: AnchorDocument['format']; pages: AnchorDocument['pages'] },
+  label: string,
+) {
+  const [{ alignPaperLeanEntryWithPassage }, { showNavigateToast }, { resolveAnnotationSourceAnchor }] = await Promise.all([
+    import('../paperLeanJump'), import('./HtmlPageShape'), import('../annotationSourceAnchor'),
+  ])
+  const toast = (message: string) => showNavigateToast(editor, shape.id, message)
+  const anchor = shape.meta?.sourceAnchor as Parameters<typeof resolveAnnotationSourceAnchor>[2] | undefined
+  if (!anchor) {
+    toast(`This note is not anchored to a passage, so ${label} has nowhere to come beside (note ${shape.id}, at ${new Date().toISOString()}).`)
+    return
+  }
+  const at = await resolveAnnotationSourceAnchor(editor, { name: doc.projectName, format: doc.format, pages: doc.pages }, anchor).catch(() => null)
+  if (!at?.anchored) {
+    const where = 'file' in anchor && anchor.file ? `${anchor.file}${'line' in anchor && anchor.line ? `:${anchor.line}` : ''}` : 'its source'
+    toast(`The passage this note is anchored to (${where}) does not resolve in the current build${at && !at.anchored ? ` (${at.reason})` : ''}, so ${label} was not moved (at ${new Date().toISOString()}).`)
+    return
+  }
+  await alignPaperLeanEntryWithPassage(editor, { label, passage: { y: at.canvasY }, onError: toast })
+}
+
 export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
   static override type = 'math-note' as const
   // Shared with the server sync schema (server/lib/sync-rooms.mjs) so the two
@@ -373,6 +405,9 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
         const t = shape.props.text || ''
         if (!hasMath(t) && !hasMarkdown(t) && !t.includes('[->') && !t.includes('@')) return null
         let html = renderMarkdownMath(t)
+        // Before the paper's arrow links, which would take `lean:` names as
+        // unresolved paper labels.
+        html = linkifyLeanPairs(html, String(shape.meta?.friendly_name || shape.meta?.authorName || shape.meta?.authorId || 'an unnamed reader'))
         if (Object.keys(labelRegions).length > 0) {
           html = linkifyArrowRefs(html, labelRegions)
           html = linkifyAtRefs(html, labelRegions)
@@ -380,7 +415,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
         return html
       },
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [shape.props.text, imgVersion, labelRegions],
+      [shape.props.text, imgVersion, labelRegions, shape.meta?.friendly_name, shape.meta?.authorName, shape.meta?.authorId],
     )
 
     // Inject bullet-selected class into <li> elements that have active bullets
@@ -850,6 +885,12 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
     const handleDocLinkClick = useCallback((e: React.MouseEvent) => {
       const target = (e.target as HTMLElement).closest('.doc-link') as HTMLElement | null
       if (!target || !pageDoc) return
+      const leanPair = target.dataset.leanPair
+      if (leanPair) {
+        e.stopPropagation()
+        void followLeanPair(editor, shape, pageDoc, leanPair)
+        return
+      }
       if (target.classList.contains('doc-link-unresolved')) return
       const page = parseInt(target.dataset.refPage || '')
       const yTop = parseFloat(target.dataset.refYTop || '')
@@ -859,7 +900,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
       if (!canvasPos) return
       e.stopPropagation()
       editor.centerOnPoint(canvasPos, { animation: { duration: 300 } })
-    }, [pageDoc, editor])
+    }, [pageDoc, editor, shape])
 
     const handleBulletClick = useCallback((e: React.MouseEvent): boolean => {
       if (!isOutlineTabActive) return false
@@ -912,12 +953,21 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
     // Bullet clicks must intercept on pointerDown — TLDraw's capture-phase
     // listeners prevent onClick from ever firing on unselected shape content.
     const handleContentPointerDown = useCallback((e: React.PointerEvent) => {
+      // A Lean pairing is followed on the press, as a bullet is: one action,
+      // whether or not the note is selected.
+      if (e.button === 0 && (e.target as HTMLElement).closest('.lean-pair-link')) {
+        stopEventPropagation(e)
+        handleDocLinkClick(e)
+        return
+      }
       if (handleBulletClick(e)) {
         stopEventPropagation(e)
       }
-    }, [handleBulletClick])
+    }, [handleBulletClick, handleDocLinkClick])
 
     const handleContentClick = useCallback((e: React.MouseEvent) => {
+      // Followed on the press already (handleContentPointerDown).
+      if ((e.target as HTMLElement).closest('.lean-pair-link')) return
       handleDocLinkClick(e)
     }, [handleDocLinkClick])
 
@@ -967,7 +1017,7 @@ export class MathNoteShapeUtil extends BaseBoxShapeUtil<any> {
 	        if (docLinkHoverTimerRef.current) clearTimeout(docLinkHoverTimerRef.current)
 	        dispatchManagedAnnotationViewerHide()
 	      }
-      const docLinkSelector = '.doc-link:not(.doc-link-unresolved)'
+      const docLinkSelector = '.doc-link:not(.doc-link-unresolved):not(.lean-pair-link)'
       insertPreviewEyes(el, docLinkSelector)
       const eyeObserver = new MutationObserver(records => {
         for (const record of records) {
