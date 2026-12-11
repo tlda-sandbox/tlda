@@ -154,3 +154,18 @@ test("a card shows a declaration's docstring, definition body, or theorem statem
   assert.equal(big.more, 7)
   assert.equal(leanDeclarationCard(index, 'Nope'), null)
 })
+
+test('the notation in force at a line: a local one ends with its section, a global one does not', async () => {
+  const { leanDeclarationIndex, leanNotationsAt } = await import('./lean-identifiers.mjs')
+  const content = [
+    'notation "G" => globalThing',
+    'section A',
+    'local notation "τ̂" => (fun n => estimate n)',
+    'def inA : Prop := True',
+    'end A',
+    'def after : Prop := True',
+  ].join('\n')
+  const index = leanDeclarationIndex([{ file: 'checks/N.lean', content }])
+  assert.deepEqual(leanNotationsAt(index, 'checks/N.lean', 4), ['notation "G" => globalThing', 'local notation "τ̂" => (fun n => estimate n)'])
+  assert.deepEqual(leanNotationsAt(index, 'checks/N.lean', 6), ['notation "G" => globalThing'])
+})

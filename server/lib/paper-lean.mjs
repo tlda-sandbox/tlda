@@ -11,7 +11,7 @@ import { paperLeanAnchor } from '../../shared/paper-lean-anchor.mjs'
 import { maskLeanNonCode } from '../../shared/symbolic-reading.mjs'
 import { isCompanionPath } from '../../shared/tex-deps.mjs'
 import { leanCheckRecordPath, parseLeanCheckRecord } from '../../shared/lean-check-record.mjs'
-import { LEAN_IDENT, leanBoundNames, leanDeclarationCard, leanDeclarationIndex, leanRestatement, leanScopeAt, leanVariablesAt, resolveLeanIdentifier } from '../../shared/lean-identifiers.mjs'
+import { LEAN_IDENT, leanBoundNames, leanDeclarationCard, leanDeclarationIndex, leanNotationsAt, leanRestatement, leanScopeAt, leanVariablesAt, resolveLeanIdentifier } from '../../shared/lean-identifiers.mjs'
 import { leanCodeBlockHtml } from './lean-source-page.mjs'
 
 export const paperLeanFile = primary => `${basename(primary, '.tex')}-paper-lean.json`
@@ -432,10 +432,26 @@ function variablesHtml(defs, block, rootNamespace, from) {
   if (!defs || !block?.path) return []
   const line = block.declaration?.line || block.startLine
   const variables = leanVariablesAt(defs.index, block.path, line)
-  if (!variables.length) return []
+  // Only the notation the declaration uses: its first quoted token appears
+  // in the declaration's text.
+  const shown = block.declaration?.text || block.source || ''
+  const notations = leanNotationsAt(defs.index, block.path, line)
+    .filter(text => {
+      const symbol = /"([^"]+)"/.exec(text)?.[1]
+      if (!symbol) return false
+      // As a token: `D` is not the D of `Design`, nor `τ` the τ of `τ̂`.
+      const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      return new RegExp(`(?<![\\p{L}\\p{N}_'.])${escaped}(?![\\p{L}\\p{N}\\p{M}_'*])`, 'u').test(shown)
+    })
+  if (!variables.length && !notations.length) return []
   const identify = excerptIdentifiers(defs, block, from)
-  return [`<div class="lean-vars" title="The variable lines in force here: Lean adds these binders to the declaration below.">`,
-    renderLeanExcerpt(variables.join('\n'), { rootNamespace, identify }), '</div>', '']
+  const out = []
+  if (variables.length) out.push(`<div class="lean-vars" title="The variable lines in force here: Lean adds these binders to the declaration below.">`,
+    renderLeanExcerpt(variables.join('\n'), { rootNamespace, identify }), '</div>', '')
+  // What a symbol in the statement stands for; its names link like any other.
+  if (notations.length) out.push(`<div class="lean-vars" title="The notation in force here: what each symbol in the declaration below stands for.">`,
+    renderLeanExcerpt(notations.join('\n'), { rootNamespace, identify }), '</div>', '')
+  return out
 }
 
 /**

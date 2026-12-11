@@ -40,22 +40,24 @@ function scopeEvents(content) {
   const frames = [{ namespace: '', opens: [], variables: [], start: 1 }]
   const opens = []
   const variables = []
+  const notations = []
   const namespaces = []
   for (let i = 0; i < code.length; i++) {
     const line = code[i]
     const top = frames.at(-1)
     const opened = /^\s*namespace\s+(\S+)/.exec(line)
     if (opened) {
-      frames.push({ namespace: top.namespace ? `${top.namespace}.${opened[1]}` : opened[1], opens: [], variables: [], start: i + 1 })
+      frames.push({ namespace: top.namespace ? `${top.namespace}.${opened[1]}` : opened[1], opens: [], variables: [], notations: [], start: i + 1 })
       continue
     }
-    if (/^\s*(?:noncomputable\s+)?section\b/.test(line)) { frames.push({ namespace: top.namespace, opens: [], variables: [], start: i + 1 }); continue }
+    if (/^\s*(?:noncomputable\s+)?section\b/.test(line)) { frames.push({ namespace: top.namespace, opens: [], variables: [], notations: [], start: i + 1 }); continue }
     if (/^\s*end\b/.test(line)) {
       if (frames.length > 1) {
         const frame = frames.pop()
         namespaces.push({ namespace: frame.namespace, from: frame.start, to: i + 1 })
         for (const open of frame.opens) open.to = i + 1
         for (const variable of frame.variables) variable.to = i + 1
+        for (const notation of frame.notations || []) notation.to = i + 1
       }
       continue
     }
@@ -64,6 +66,18 @@ function scopeEvents(content) {
       const entry = { text, from: i + 1, to: Infinity }
       top.variables.push(entry)
       variables.push(entry)
+      i = last
+      continue
+    }
+    // A notation the reader meets in a statement (`τ̂`, `P̂[…]`): shown with
+    // the variables in force, so the symbol says what it stands for. A local
+    // or scoped one ends with its section or namespace.
+    const notation = /^\s*(?:(local|scoped)\s+)?(?:notation3?|infixl?|infixr|prefix|postfix)\b/.exec(line)
+    if (notation) {
+      const { text, last } = variableCommand(raw, code, i)
+      const entry = { text, from: i + 1, to: Infinity }
+      if (notation[1]) (top.notations ||= []).push(entry)
+      notations.push(entry)
       i = last
       continue
     }
@@ -88,13 +102,18 @@ function scopeEvents(content) {
     }
   }
   for (const frame of frames.slice(1)) namespaces.push({ namespace: frame.namespace, from: frame.start, to: Infinity })
-  return { opens, variables, namespaces }
+  return { opens, variables, notations, namespaces }
 }
 
 /** The `variable` commands in force at a line of a file, in source order:
  *  the binders Lean adds to a declaration there without its text naming them. */
 export function leanVariablesAt(index, file, line) {
   return index.scopeEventsOf(file).variables.filter(v => v.from < line && line < v.to).map(v => v.text)
+}
+
+/** The notation commands in force at a line of a file, in source order. */
+export function leanNotationsAt(index, file, line) {
+  return (index.scopeEventsOf(file).notations || []).filter(v => v.from < line && line < v.to).map(v => v.text)
 }
 
 const prefixes = namespace => {
