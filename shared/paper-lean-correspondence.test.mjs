@@ -602,3 +602,17 @@ test('an author pairs a declaration with a printed place by `-- printed at:`, an
   assert.deepEqual(printedAtAbove(lines, 1), {})
   assert.deepEqual(printedAtAbove(['-- printed: x = y', 'def f := 1'], 2), {})
 })
+
+test("each Prop declaration in an assumption's block is that assumption, not only the block's first", () => {
+  // as:b's block declares its two cases; the statement uses only the second.
+  const twoCases = lean.replace('  wiring : True  -- Lean convention (not printed)\n', '  wiring : True  -- Lean convention (not printed)\n/-- The second case. -/\nstructure SecondGrowing : Prop where\n  big : True\n')
+  assert.notEqual(twoCases, lean)
+  const rows = paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }, { target: 'supplement', root: 'paper/supplement.tex', read, theoremMap: {} }],
+    companions: [{ ...companion, content: twoCases }],
+    records: new Map([[companion.file, JSON.stringify({ ...JSON.parse(record), sha256: createHash('sha256').update(twoCases).digest('hex'), uses: { assumed: true, edges: { main: ['Conditions', 'SecondGrowing'], Conditions: [], SecondGrowing: [] } } })]]),
+  }).rows
+  const edges = at(rows, 'thm:main').lean.edges
+  assert.ok(edges.agree.includes('main\u0000as:b'), JSON.stringify(edges))
+  assert.deepEqual(edges.paperOnly, [])
+})

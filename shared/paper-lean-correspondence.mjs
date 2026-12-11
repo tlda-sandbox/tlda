@@ -392,6 +392,9 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
       if (!leanByItem.has(key(item))) leanByItem.set(key(item), [])
       leanByItem.get(key(item)).push(entry)
       if (main) itemByDeclaration.set(main.qualified, item)
+      // An assumption's block may state it in cases (A.8 (a) and (b) as two
+      // structures): each Prop declared there is that assumption.
+      if (item.kind === 'assumption') for (const d of inBlock.slice(1)) if (d.prop && !itemByDeclaration.has(d.qualified)) itemByDeclaration.set(d.qualified, item)
     }
     for (const decl of decls.filter(d => d.kind === 'structure')) {
       for (const field of structureFields(companion.content, decl)) for (const tag of field.tags) {
