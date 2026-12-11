@@ -258,6 +258,14 @@ const ALLOWED = {
       + 'subject. Endpoint: /ws/fleet.',
   },
 
+  'tests/paper-lean-column-browser.mjs': {
+    count: 1,
+    category: 'tooling',
+    reason: 'A second browser identity sends the reader a chat over a bare page socket, so the chat-link check '
+      + 'clicks a link that arrived as any other agent\'s message would. The sender is a test fixture, not the '
+      + 'product client under test (the reader is), so it speaks the fleet wire directly. Endpoint: /ws/fleet.',
+  },
+
   'test/chat-docs-link-ingress-wire.test.mjs': {
     count: 1,
     category: 'tooling',
