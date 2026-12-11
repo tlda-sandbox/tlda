@@ -736,7 +736,8 @@ test('a scoped mixfix notation from another file links where it is used, and eac
     ['eq:two', blockAt('checks/Paper.lean', paper, 'second', 'Proj.Paper.second', 18)],
   ])
   const one = itemOf(md, 'eq:one'), two = itemOf(md, 'eq:two')
-  const boxOf = item => item.slice(item.indexOf('notation in force'), item.indexOf('</div>', item.indexOf('notation in force')))
+  // The box's own lines, without the note on other items' meanings.
+  const boxOf = item => item.slice(item.indexOf('notation in force'), item.indexOf('</div>', item.indexOf('notation in force'))).replace(/<p class="lean-notation-differs"[^]*?<\/p>/, '')
   const text = html => html.replace(/<[^>]*>/g, '').replaceAll('&gt;', '>')
   // Section One: the whole local binding above the declaration, every name in it linked.
   assert.match(text(boxOf(one)), /local notation "D" => repeat n model\.po\.D/)
@@ -958,4 +959,34 @@ test('a definition entry says which paper item it is printed as, linked when the
   }
   // A declaration beside (2.1)'s own, which the column shows: a link to it.
   assert.match(entry('meanHelper'), /class="lean-printed"[^>]*>printed as <span role="button"[^>]*data-lean-jump-label="eq:mean"[^>]*>Eq\. \(2\.1\) · p\. 5<\/span>/)
+})
+
+test('the notation box says where the same symbol means something else, and nothing where it agrees', async () => {
+  const { reader, paper } = scopedNotationFiles()
+  // A third section whose D is written as section One's.
+  const more = paper.replace('end Proj.Paper', [
+    'section Three',
+    'variable (model : Model)',
+    'local notation "D" => repeat n model.po.D',
+    '-- ---- \\ref{eq:three} ----',
+    'def third : Fin n → ℕ → ℝ := D',
+    'end Three',
+    'end Proj.Paper',
+  ].join('\n'))
+  const md = await columnOf([{ file: 'checks/Reader.lean', content: reader }, { file: 'checks/Paper.lean', content: more }], [
+    ['eq:one', blockAt('checks/Paper.lean', more, 'first', 'Proj.Paper.first', 12)],
+    ['eq:two', blockAt('checks/Paper.lean', more, 'second', 'Proj.Paper.second', 18)],
+    ['eq:three', blockAt('checks/Paper.lean', more, 'third', 'Proj.Paper.third', 24)],
+  ])
+  const note = label => /<p class="lean-notation-differs"[^]*?<\/p>/.exec(itemOf(md, label))?.[0] || ''
+  const text = html => html.replace(/<[^>]*>/g, '')
+  // One and Three agree with each other and differ from Two: each names Two.
+  for (const label of ['eq:one', 'eq:three']) {
+    assert.equal(text(note(label)), 'D here ≠ D in Eq. (2)')
+    assert.match(note(label), /data-lean-jump-label="eq:two"[^>]*title="There D is po\.D ∘ sample"/)
+  }
+  // Two differs from the meaning One and Three share: named once, first where shown.
+  assert.equal(text(note('eq:two')), 'D here ≠ D in Eq. (1)')
+  // `repeat` means one thing everywhere: no note for it.
+  assert.doesNotMatch(md, /repeat<\/code> here ≠/)
 })
