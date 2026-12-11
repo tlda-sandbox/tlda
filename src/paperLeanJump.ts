@@ -133,6 +133,7 @@ function declarationExtent(element: HTMLElement) {
   // The statement itself, below the heading and the variables in force: the
   // line a paper item is read level with.
   const statement = end === heading ? top : offsetTopInDoc(end)
+  if (end.nextElementSibling?.matches('.lean-alias-body')) end = end.nextElementSibling as HTMLElement
   return { top, statement, height: Math.max(60, offsetTopInDoc(end) + (end.offsetHeight || 0) - top) }
 }
 

@@ -69,8 +69,8 @@ export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRe
   const leanRefs = new Map()
   for (const companion of companions) {
     const recorded = records.has(companion.file) ? parseLeanCheckRecord(records.get(companion.file)).record : null
-    if ((recorded?.references || recorded?.notations) && recorded.sha256 === createHash('sha256').update(companion.content).digest('hex')) {
-      leanRefs.set(companion.file, { ...recorded.references, notations: recorded.notations })
+    if ((recorded?.references || recorded?.notations || recorded?.aliasBodies) && recorded.sha256 === createHash('sha256').update(companion.content).digest('hex')) {
+      leanRefs.set(companion.file, { ...recorded.references, notations: recorded.notations, aliasBodies: recorded.aliasBodies })
     }
   }
   const where = clips(outDir, targets)
@@ -378,6 +378,11 @@ function definitionsOnCanvas(index, target, leanRefs = null) {
     proofs,
     names,
     referrer: null,
+    aliasBody(qualified) {
+      const decl = index.declarations.get(qualified)
+      const bodies = leanRefs?.get(decl?.path)?.aliasBodies
+      return bodies && Object.hasOwn(bodies, qualified) ? bodies[qualified] : null
+    },
     // What Lean resolved each name in a companion to, by line, when its
     // check record carries the build's references for these exact bytes.
     references(path) {
@@ -795,6 +800,12 @@ function sourceLines(fileLines, excerptLines, from) {
 
 const KEYWORD = { theorem: 'theorem', lemma: 'lemma', structure: 'structure', class: 'class', inductive: 'inductive', def: 'def', abbrev: 'abbrev', opaque: 'opaque', axiom: 'axiom', field: 'field' }
 
+function aliasBodyHtml(defs, qualified) {
+  const body = defs?.canvas.aliasBody(qualified)
+  return body ? [`<div class="lean-alias-body"><span class="lean-doc">Unfolds to</span>`,
+    leanCodeBlockHtml(body, { wrap: true }), '</div>', ''] : []
+}
+
 /** One `<template>` per declaration a section's identifiers name: the card a
  * hover shows. Its HTML carries its own styles: it is drawn outside the
  * section's page. An HTML block, so it holds no blank line. */
@@ -819,6 +830,7 @@ function definitionCards(defs, nameOf) {
     if (card.doc) out.push(`<div style="color: #4b5563; margin: 2px 0 6px; line-height: 1.45;">${escapeHtml(card.doc)}</div>`)
     const { text, tooltips } = shortenLeanNamespacesWithMap(card.signature, defs.rootNamespace)
     out.push(leanCodeBlockHtml(text, { wrap: true, tooltips }))
+    out.push(...aliasBodyHtml(defs, primary).filter(Boolean))
     if (card.more > 0) out.push(`<div style="${quiet} font-size: 0.85em; margin-top: 4px;">${card.more} more line${card.more === 1 ? '' : 's'} at ${at(card.path, card.line)}</div>`)
     out.push('</template>')
     return [out.join('\n'), '']
@@ -1076,6 +1088,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     if (authored || !block.check?.statement) out.push(...variablesHtml(defs, block, blockNs, itemName(row)))
     if (authored) {
       out.push(renderLeanExcerpt(authored, { rootNamespace: blockNs, isStructure: false, links: story?.links, identify }), '')
+      out.push(...aliasBodyHtml(defs, block.qualified))
       out.push('<details>', '<summary>Kernel-elaborated type</summary>', '')
       out.push(renderLeanExcerpt(block.check.statement, { rootNamespace: blockNs, isStructure: false, identify, sourceNotation: false }), '')
       out.push('</details>', '')
@@ -1083,7 +1096,8 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
       // A block of several declarations (a part (a) stated beside the
       // structure holding (b) and (c)) is shown whole: every one is the item.
       const text = block.check?.statement || (block.declarations?.length > 1 ? leanCode(block.source) : null) || block.declaration?.text || leanCode(block.source)
-      if (text) out.push(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null, identify, sourceNotation: !block.check?.statement }), '')
+      if (text) out.push(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null, identify, sourceNotation: !block.check?.statement }), '',
+        ...aliasBodyHtml(defs, block.qualified))
     }
   }
   if (story) out.push(story.html, '')
@@ -1378,6 +1392,7 @@ function definitionEntry(defs, qualified) {
   if (card.doc) out.push(`<p class="lean-doc">${escapeHtml(card.doc)}</p>`, '')
   out.push(...variablesHtml(defs, block, ns, shown))
   out.push(renderLeanExcerpt(card.signature, { rootNamespace: ns, identify: excerptIdentifiers(defs, block, shown) }), '')
+  out.push(...aliasBodyHtml(defs, qualified))
   // What proves a result, and its argument, with the proof: folded, and its
   // names unlinked, so the column does not draw everything a proof uses.
   const proof = defs.canvas.proofs.has(qualified) ? leanDeclarationProof(defs.index, qualified) : ''
