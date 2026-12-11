@@ -20,10 +20,18 @@ const record = {
   ],
 }
 
-test('what only a proof uses is folded under the result whose proof uses it', () => {
+test('what only a proof uses is listed under the result whose proof uses it, always shown', () => {
   const text = paperLeanMarkdown(record)
-  const details = text.slice(text.indexOf('<details>'), text.indexOf('</details>'))
-  assert.match(details, /<summary>Used in the proof of Theorem A · 2 items<\/summary>/)
+  // The block, to its own closing tag: items inside are divs of their own.
+  const start = text.indexOf('<div class="lean-unfolded lean-proof-uses">')
+  assert.ok(start >= 0)
+  let depth = 0, end = start
+  for (const tag of text.slice(start).matchAll(/<div\b|<\/div>/g)) {
+    depth += tag[0] === '</div>' ? -1 : 1
+    if (!depth) { end = start + tag.index; break }
+  }
+  const details = text.slice(start, end)
+  assert.match(details, /<p class="lean-unfolded-label">Used in the proof of Theorem A · 2 items<\/p>/)
   assert.match(details, /### <span id="lean-label-P" data-lean-label="P" data-lean-target="companion"><\/span>Lemma P · p\. 9 · used in proof/)
   assert.match(details, /### <span id="lean-label-Q" data-lean-label="Q" data-lean-target="main"><\/span>Lemma Q · p\. 9 · used in proof/)
   // A statement dependency stays on its own page, outside the fold.
@@ -31,15 +39,15 @@ test('what only a proof uses is folded under the result whose proof uses it', ()
   assert.match(text, /### <span id="lean-label-S" data-lean-label="S" data-lean-target="main"><\/span>Assumption S/)
   // Nothing a body result does not reach is listed.
   assert.ok(!text.includes('Theorem U'))
-  assert.match(text, /2 items used only in proofs are folded/)
+  assert.match(text, /2 items used only in proofs are listed under the result whose proof uses them/)
 })
 
-test("a section's height before it renders counts what shows, and not what is folded", async () => {
+test("a section's height before it renders counts everything it shows: nothing is folded", async () => {
   const { estimateSectionHeight } = await import('./paper-lean.mjs')
   const shown = estimateSectionHeight('## p. 1\n\n### Theorem 1\n\n```lean\na\nb\n```\n')
-  const withFold = estimateSectionHeight('## p. 1\n\n### Theorem 1\n\n```lean\na\nb\n```\n<details>\n<summary>Used in the proof</summary>\n\n' + '### Lemma\n\ntext\n'.repeat(50) + '</details>\n')
+  const withUses = estimateSectionHeight('## p. 1\n\n### Theorem 1\n\n```lean\na\nb\n```\n<div class="lean-unfolded">\n<p class="lean-unfolded-label">Used in the proof</p>\n\n' + '### Lemma\n\ntext\n'.repeat(50) + '</div>\n')
   assert.ok(shown < 400)
-  assert.equal(withFold, shown + 30)
+  assert.ok(withUses > shown + 50 * 40, 'the fifty lemmas listed under it count')
 })
 
 test('Lean is drawn as the app draws Lean, flat and coloured, with its file:line as quiet text, never a link', () => {
@@ -137,15 +145,15 @@ test('bundled structures fold inline, long Lean wraps, prefixes shorten, boilerp
   assert.match(md, /white-space: pre-wrap; overflow-wrap: anywhere;/)
   assert.match(md, /<span class="lean-ns" title="PanelRevision\.Checks\.TwoWayRow">TwoWayRow<\/span>/)
   assert.match(md, /<span class="line lean-bp" data-source-line="\d+" title="Lean typeclass \/ implicit-variable plumbing \(hover to read clearly\)">.*MeasurableSpace/)
-  // Bundled structure folded inline with raw TeX quote lines stripped and Lean convention field hover-dimmed.
-  assert.match(md, /<summary><strong>TwoWayRow<\/strong> · bundled hypotheses · 2 fields<\/summary>/)
+  // Bundled structure shown inline with raw TeX quote lines stripped and Lean convention field hover-dimmed.
+  assert.match(md, /<p class="lean-unfolded-label"><strong>TwoWayRow<\/strong> · bundled hypotheses · 2 fields<\/p>/)
   assert.ok(!md.includes('-- > $1/C'))
   assert.match(md, /<span class="line lean-bp" data-source-line="\d+" title="Lean convention not printed in the paper \(hover to read clearly\)">.*mV/)
-  // Hidden Lean conventions folded in <details>.
-  assert.match(md, /<summary>1 Lean convention not printed in paper<\/summary>/)
+  // Hidden Lean conventions listed under their own label.
+  assert.match(md, /<p class="lean-unfolded-label">1 Lean convention not printed in paper<\/p>/)
 })
 
-test('claims link to Uses on the same and other pages and render authored signatures with folded kernel types', async () => {
+test('claims link to Uses on the same and other pages and render authored signatures with their kernel types shown', async () => {
   const { paperLeanSections, authoredTheoremSignature } = await import('./paper-lean.mjs')
   const declText = [
     '/-- Linear representation for the positive-part dual estimator. -/',
@@ -198,7 +206,7 @@ test('claims link to Uses on the same and other pages and render authored signat
   assert.match(p17.markdown, /<p class="lean-doc">Linear representation for the positive-part dual estimator\.<\/p>/)
   // Authored signature appears up front (with `let _ :` dimmed) and kernel type folds cleanly underneath.
   assert.match(p17.markdown, /class="line lean-bp" data-source-line="\d+" title="Lean instance \/ probability-measure wiring \(hover to read clearly\)"/)
-  assert.match(p17.markdown, /<summary>Kernel-elaborated type<\/summary>/)
+  assert.match(p17.markdown, /<p class="lean-unfolded-label">Kernel-elaborated type<\/p>/)
   assert.match(p17.markdown, /class="line lean-bp" data-source-line="\d+" title="Lean proof-term witness abbreviated by the pretty-printer \(hover to read clearly\)"/)
 })
 
@@ -442,8 +450,8 @@ test('a supplement result has a local preamble of what only it names; main and s
   assert.deepEqual(names(preamble.markdown.slice(shared)), ['suppShared'])
   const supp = pages.find(s => s.target === 'supp').markdown
   assert.deepEqual(names(supp), ['suppOnly'])
-  const fold = supp.indexOf('<details class="lean-preamble">')
-  assert.ok(fold >= 0 && fold < supp.indexOf('data-lean-label="b"'), 'folded just above the result')
+  const fold = supp.indexOf('<div class="lean-unfolded lean-preamble">')
+  assert.ok(fold >= 0 && fold < supp.indexOf('data-lean-label="b"'), 'just above the result')
   assert.match(supp, /Preamble · 1 definition only Assumption b uses/)
   assert.ok(!/data-lean-label="lean:/.test(pages.find(s => s.target === 'main').markdown), 'a main result has no local preamble')
   // Every link has its target somewhere in the column.
@@ -468,7 +476,7 @@ test('a proved-by claim shows its whole def and its proof; a block of several de
   assert.match(md, /proved by Bridge\.twoWay/)
   const c = md.slice(md.indexOf('data-lean-label="C"'), md.indexOf('data-lean-label="as:dgp"'))
   assert.match(c, />  TwoWayStatement K</, 'the def body, not just its signature')
-  const code = c.slice(c.indexOf('<pre'), c.indexOf('<details>'))
+  const code = c.slice(c.indexOf('<pre'), c.indexOf('<div class="lean-unfolded'))
   assert.ok(!/Corollary 3\.3\*\*|Corollary 3\.4|printed:/.test(code), 'neither its docstring nor the comments after it')
   const a = md.slice(md.indexOf('data-lean-label="as:dgp"'))
   assert.match(a, />sampleLaw</)
@@ -522,7 +530,7 @@ test("with Lean's references, a field reached through a dot links to the declara
   assert.match(textual, /data-lean-def="P\.ControlMean\.ε"[^>]*>row\.μ\.ε</)
 })
 
-test('"proved by" and "argument" open their declarations, each drawn with its proof folded', async () => {
+test('"proved by" and "argument" open their declarations, each drawn with its proof shown', async () => {
   const { paperLeanSections } = await import('./paper-lean.mjs')
   const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
   const body = [
@@ -547,9 +555,9 @@ test('"proved by" and "argument" open their declarations, each drawn with its pr
   const md = paperLeanSections(record, { leanIndex }).map(s => s.markdown).join('\n')
   assert.match(md, /proved by <span role="button" tabindex="0" class="lean-def" data-lean-jump-label="lean:P\.mainHolds"/)
   assert.match(md, /argument: <span role="button" tabindex="0" class="lean-def" data-lean-jump-label="lean:P\.deepArgument"/)
-  // Each is drawn in the preamble with its proof, folded.
-  assert.match(md, /data-lean-label="lean:P\.mainHolds"[^]*?<details class="lean-proof"><summary>Proof · 2 lines · checks\/Main\.lean:8<\/summary>[^]*?exact deepArgument/)
-  assert.match(md, /data-lean-label="lean:P\.deepArgument"[^]*?<details class="lean-proof"><summary>Proof · 2 lines/)
+  // Each is drawn in the preamble with its proof, shown.
+  assert.match(md, /data-lean-label="lean:P\.mainHolds"[^]*?<div class="lean-unfolded lean-proof">\n<p class="lean-unfolded-label">Proof · 2 lines · checks\/Main\.lean:8<\/p>[^]*?exact deepArgument/)
+  assert.match(md, /data-lean-label="lean:P\.deepArgument"[^]*?<div class="lean-unfolded lean-proof">\n<p class="lean-unfolded-label">Proof · 2 lines/)
 })
 
 test('a definition opened from the column shows its notation, each meaning linked through field access', async () => {
@@ -1065,4 +1073,56 @@ test('an author\'s `-- printed at:` source line is found whether written as the 
   const place = printedAtPlacesForTest(dir, [{ target: 'main', root: 'revision/main.tex' }])
   assert.deepEqual(place({ file: 'appendix.tex', sourceLine: 163 }), { target: 'main', page: 50, y: 372 })
   assert.deepEqual(place({ file: 'revision/sections/appendix.tex', sourceLine: 163 }), { target: 'main', page: 50, y: 372 })
+})
+
+// Skip, 2026-12-11: "why the fuck is anything folded. this is literally a
+// canvas and folding makes shit move." Nothing in the column folds: what was
+// a fold (a result's local preamble, a proof, the kernel type, what only a
+// proof uses) is a labelled block, in the page as served.
+test('the column folds nothing: no <details> or <summary>, and preamble definitions and proofs are in the page as served', async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const { renderMarkdownColumnHtml } = await import('./build-markdown.mjs')
+  const body = [
+    'namespace P',
+    'def suppOnly : ℕ := 2',
+    'structure SuppB where',
+    '  v : ℕ := suppOnly',
+    '-- ---- \\ref{thm:main} ----',
+    '-- proved by: mainHolds',
+    'def mainClaim : Prop := True',
+    'theorem mainHolds : mainClaim := by',
+    '  exact trivialArgumentStep',
+    'theorem trivialArgumentStep : True := trivial',
+    'end P',
+    '',
+  ].join('\n')
+  const leanIndex = leanDeclarationIndex([{ file: 'checks/B.lean', content: body }])
+  const lines = body.split('\n')
+  const at = text => lines.findIndex(line => line.includes(text)) + 1
+  const supp = { kind: 'structure', name: 'SuppB', qualified: 'P.SuppB', path: 'checks/B.lean', startLine: at('structure SuppB'), endLine: at('structure SuppB') + 1, part: null,
+    source: lines.slice(at('structure SuppB') - 1, at('structure SuppB') + 1).join('\n'), declaration: { line: at('structure SuppB'), text: lines.slice(at('structure SuppB') - 1, at('structure SuppB') + 1).join('\n') }, check: null, fields: [] }
+  const claim = { kind: 'theorem', provedBy: true, name: 'mainClaim', qualified: 'P.mainClaim', path: 'checks/B.lean', startLine: at('\\ref{thm:main}'), endLine: at('def mainClaim'), part: null,
+    source: lines.slice(at('\\ref{thm:main}') - 1, at('def mainClaim')).join('\n'), declaration: { line: at('def mainClaim'), text: lines[at('def mainClaim') - 1] },
+    check: { status: 'checked', provedBy: 'P.mainHolds', assumes: [], statement: 'True' }, fields: [] }
+  const sections = paperLeanSections({
+    revision: 'e'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }, { target: 'supp', root: 'supp.tex' }], reached: 3,
+    rows: [
+      row('thm:main', { via: 'body', depth: 0, parent: null, lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [claim] } }),
+      row('b', { target: 'supp', kind: 'assumption', envName: 'Assumption', number: 'b', via: 'statement', depth: 1, parent: 'thm:main',
+        lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [supp] } }),
+      row('P', { via: 'proof', depth: 1, parent: 'thm:main', envName: 'Lemma', line: 50 }),
+    ],
+  }, { leanIndex })
+  const served = sections.map(section => renderMarkdownColumnHtml({ source: section.markdown, title: section.name || `${section.target} p. ${section.page}` }))
+  for (const html of served) assert.doesNotMatch(html, /<details|<summary/, 'nothing folds')
+  const all = served.join('\n')
+  // A result's local preamble: its definition, in the page.
+  assert.match(all, /Preamble · 1 definition only Assumption b uses/)
+  assert.match(all, /data-lean-label="lean:P\.suppOnly"/)
+  // What proves the claim, drawn with its proof, in the page.
+  assert.match(all, /Proof · 2 lines/)
+  assert.match(all, /trivialArgumentStep/)
+  // What only a proof uses, listed under the result.
+  assert.match(all, /Used in the proof of Theorem thm:main · 1 items/)
 })

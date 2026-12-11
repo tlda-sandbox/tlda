@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// A name in a Paper ⇄ Lean result whose definition is folded in the result's
-// local preamble, just above it: clicking it opens a viewer on the
-// definition without moving the result the reader is reading, on any frame
-// (the first one after the click included), while the viewer is open and
-// after it closes; and the fold the viewer opened is closed again after.
+// A name in a Paper ⇄ Lean result whose definition is in the result's local
+// preamble, just above it: clicking it opens a viewer on the definition
+// without moving the result the reader is reading, on any frame (the first
+// one after the click included), while the viewer is open and after it
+// closes. Nothing folds: the preamble is shown the whole time.
 // Driven with a real mouse in a real browser, against a running app that
 // serves its section frames from its own origin, on the fixture
 // tests/fixtures/paper-lean-column/make-project.mjs (supplement Theorem 3
@@ -47,8 +47,8 @@ const found = await page.evaluate(() => {
   for (const frame of document.querySelectorAll('iframe')) {
     if (frame.closest('.annotation-viewer')) continue
     let fold = null
-    try { fold = frame.contentDocument?.querySelector('details.lean-preamble') } catch { continue }
-    if (!fold || fold.open) continue
+    try { fold = frame.contentDocument?.querySelector('.lean-preamble') } catch { continue }
+    if (!fold) continue
     // The result the fold sits above, and a name in it the fold defines.
     let block = fold.nextElementSibling
     while (block && !block.querySelector('[data-lean-label]') && !block.matches('[data-lean-label]')) block = block.nextElementSibling
@@ -56,11 +56,11 @@ const found = await page.evaluate(() => {
     // A name in the result that the fold defines.
     const defined = new Set([...fold.querySelectorAll('[data-lean-label]')].map(e => e.dataset.leanLabel))
     const name = [...(block?.querySelectorAll('[data-lean-jump-label]') || [])].find(link => defined.has(link.dataset.leanJumpLabel))
-    return { sectionId: frame.closest('[data-shape-id]')?.getAttribute('data-shape-id'), label: anchor?.dataset.leanLabel, name: name?.dataset.leanJumpLabel, summary: fold.querySelector('summary')?.textContent, defined: [...defined] }
+    return { sectionId: frame.closest('[data-shape-id]')?.getAttribute('data-shape-id'), label: anchor?.dataset.leanLabel, name: name?.dataset.leanJumpLabel, heading: fold.querySelector('.lean-unfolded-label, summary')?.textContent, defined: [...defined] }
   }
   return null
 })
-assert.ok(found?.sectionId && found.label && found.name, `no closed local preamble fold with a result and a name it defines below it: ${JSON.stringify(found)}`)
+assert.ok(found?.sectionId && found.label && found.name, `no local preamble with a result and a name it defines below it: ${JSON.stringify(found)}`)
 await page.evaluate(({ sectionId, label }) => {
   const editor = window.__tldraw_editor__
   const shape = editor.getShape(sectionId)
@@ -83,7 +83,7 @@ await page.evaluate(({ sectionId, label }) => {
     if (frame && anchor) {
       const at = frame.getBoundingClientRect()
       const scale = frame.offsetWidth ? at.height / frame.offsetHeight : 1
-      samples.push({ t: Math.round(performance.now() - t0), y: Math.round((at.top + anchor.getBoundingClientRect().top * scale) * 10) / 10, foldOpen: !!doc.querySelector('details.lean-preamble')?.open, viewer: !!document.querySelector('.annotation-viewer') })
+      samples.push({ t: Math.round(performance.now() - t0), y: Math.round((at.top + anchor.getBoundingClientRect().top * scale) * 10) / 10, preambleShown: (doc.querySelector('.lean-preamble [data-lean-label]')?.getBoundingClientRect().height ?? 0) > 0, viewer: !!document.querySelector('.annotation-viewer') })
     }
     requestAnimationFrame(tick)
   }
@@ -121,12 +121,11 @@ const firstAfter = samples.find(s => s.t > clickedAt + 5)
 const whileOpen = samples.filter(s => s.t > clickedAt && s.t <= closedAt)
 const afterClose = samples.filter(s => s.t > closedAt)
 const off = list => list.reduce((most, s) => Math.max(most, Math.abs(s.y - y0)), 0)
-check('a click on a name defined in the fold opens a viewer on it', !!viewer && /annotation-viewer--pinned/.test(viewer.state) && new RegExp(found.name.split('.').pop()).test(viewer.surface), { clicked: link, viewer })
-check('the fold opened while the viewer was open', whileOpen.some(s => s.foldOpen), { foldOpenFrames: whileOpen.filter(s => s.foldOpen).length, frames: whileOpen.length })
+check('a click on a name defined in the local preamble opens a viewer on it', !!viewer && /annotation-viewer--pinned/.test(viewer.state) && new RegExp(found.name.split('.').pop()).test(viewer.surface), { clicked: link, viewer })
+check('the preamble is shown before, during and after: nothing folds', samples.length > 0 && samples.every(s => s.preambleShown), { hiddenFrames: samples.filter(s => !s.preambleShown).length, frames: samples.length })
 check("the reader's result does not move on the first frame after the click", firstAfter && Math.abs(firstAfter.y - y0) <= 1, { y0, firstAfter })
 check("the reader's result does not move while the viewer is open", whileOpen.length > 0 && off(whileOpen) <= 1, { y0, mostOff: off(whileOpen), frames: whileOpen.length, firstOff: whileOpen.find(s => Math.abs(s.y - y0) > 1) })
 check("the reader's result does not move when the viewer closes", afterClose.length > 0 && off(afterClose) <= 1, { y0, mostOff: off(afterClose), frames: afterClose.length, firstOff: afterClose.find(s => Math.abs(s.y - y0) > 1) })
-check('the fold is closed again after the viewer closes', afterClose.length > 0 && !afterClose.at(-1).foldOpen, { lastSample: afterClose.at(-1) })
 
 if (outDir) writeFileSync(join(outDir, 'lean-preamble-fold.json'), JSON.stringify({ found, link, viewer, clickedAt, closedAt, results, samples, errors }, null, 1))
 await browser.close()
