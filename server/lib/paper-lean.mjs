@@ -96,14 +96,11 @@ export const paperLeanIndexFile = primary => `${basename(primary, '.tex')}-paper
 // its content and the sections below move down (src/besidePaperRestack.ts),
 // but one drawn too tall leaves the next section below its page.
 export function estimateSectionHeight(markdown) {
-  let height = 60, code = false, folded = false, inStyle = false
+  let height = 60, code = false, inStyle = false
   for (const line of String(markdown).split('\n')) {
     if (/^<(style|template)\b/.test(line)) { inStyle = true; continue }
     if (/^<\/(style|template)>/.test(line)) { inStyle = false; continue }
     if (inStyle) continue
-    if (/^<details>/.test(line)) { folded = true; height += 30; continue }
-    if (/^<\/details>/.test(line)) { folded = false; continue }
-    if (folded) continue
     const trimmed = line.trim()
     if (!trimmed || trimmed === '<main>' || trimmed === '</main>') continue
     if (/^`{3,}/.test(line)) { code = !code; if (code) height += 20; continue }
@@ -169,6 +166,12 @@ function printChangesHtml(block, label) {
   })
   return lines.length ? [`<div class="lean-print-change" style="font-size: 0.84em; color: #57606a; margin: 2px 0 8px; border-left: 2px solid #9a5b00; padding-left: 8px;">${lines.join('')}</div>`, ''] : []
 }
+
+// What the column once folded, always shown: a small label line, then the
+// content. `close` ends it. Skip, 2026-12-11: "why the fuck is anything
+// folded. this is literally a canvas and folding makes shit move."
+const unfolded = (label, cls = '') => [`<div class="lean-unfolded${cls ? ` ${cls}` : ''}">`, `<p class="lean-unfolded-label">${label}</p>`, '']
+const close = '</div>'
 
 const PAIRING = { 'kind-mismatch': 'kind mismatch', fields: 'no block of its own: fields only', 'empty-header': 'Lean header with no declaration', none: 'no Lean counterpart' }
 const LEAN_CONVENTION = /not printed|lean convention|lean wiring|not an assumption/i
@@ -873,9 +876,10 @@ const SECTION_STYLE = `<style>
 .lean-doc { font-size: 0.88em; color: #4b5563; margin: 2px 0 8px; line-height: 1.45; }
 .lean-vars { opacity: 0.55; transition: opacity 0.15s ease; margin-bottom: 4px; }
 .lean-vars:hover { opacity: 1; }
-details { margin: 6px 0 10px; padding-left: 10px; border-left: 2px solid rgba(100,116,139,0.22); }
-details > summary { cursor: pointer; color: #374151; font-size: 0.9em; padding: 2px 0; }
-details > summary:hover { color: #111827; }
+/* Nothing in the column folds: a fold opening grew its section and moved
+   everything below it on the canvas. What was folded is a labelled block. */
+.lean-unfolded { margin: 6px 0 10px; padding-left: 10px; border-left: 2px solid rgba(100,116,139,0.22); }
+.lean-unfolded-label { color: #374151; font-size: 0.9em; padding: 2px 0; margin: 0 0 4px; }
 .lean-link { border-bottom: 1px dotted rgba(37,99,235,0.22); }
 .lean-def { cursor: pointer; text-decoration: underline dotted rgba(37,99,235,0.4); text-underline-offset: 2px; }
 .lean-def:hover { text-decoration-color: rgba(37,99,235,0.9); background: rgba(37,99,235,0.08); border-radius: 2px; }
@@ -1142,9 +1146,9 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
       out.push(anchorDeclarations(renderLeanExcerpt(authored, { rootNamespace: blockNs, isStructure: false, links: story?.links, identify }), block, row.target, declared), '')
       out.push(...aliasBodyHtml(defs, block.qualified))
       if (recordStatement) {
-        out.push('<details>', '<summary>Kernel-elaborated type</summary>', '')
+        out.push(...unfolded('Kernel-elaborated type'))
         out.push(renderLeanExcerpt(recordStatement, { rootNamespace: blockNs, isStructure: false, identify, sourceNotation: false }), '')
-        out.push('</details>', '')
+        out.push(close, '')
       }
     } else {
       // A block of several declarations (a part (a) stated beside the
@@ -1161,11 +1165,11 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     const countNote = fieldCount ? ` · ${fieldCount} fields` : ''
     const text = block.declaration?.text || leanCode(block.source)
     if (text) {
-      out.push('<details>', `<summary><strong>${escapeHtml(block.name)}</strong> · bundled hypotheses${countNote}</summary>`, '')
+      out.push(...unfolded(`<strong>${escapeHtml(block.name)}</strong> · bundled hypotheses${countNote}`))
       out.push(`${fileLine(block.path, block.startLine)}`, '')
       out.push(...variablesHtml(defs, block, rootNamespace, itemName(row)))
       out.push(renderLeanExcerpt(text, { rootNamespace, isStructure: true, identify: excerptIdentifiers(defs, block, itemName(row)) }), '')
-      out.push('</details>', '')
+      out.push(close, '')
     } else {
       out.push(`Hypotheses bundled under this label: **${escapeHtml(block.name)}** · ${fileLine(block.path, block.startLine)}`, '')
     }
@@ -1176,9 +1180,9 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     out.push('')
   }
   if (lean.hiddenFields.length) {
-    out.push('<details>', `<summary>${lean.hiddenFields.length} Lean convention${lean.hiddenFields.length === 1 ? '' : 's'} not printed in paper</summary>`, '')
+    out.push(...unfolded(`${lean.hiddenFields.length} Lean convention${lean.hiddenFields.length === 1 ? '' : 's'} not printed in paper`))
     for (const field of lean.hiddenFields) out.push(`- ${escapeHtml(`${field.structure}.${field.field}`)} · ${escapeHtml(field.comment)}`)
-    out.push('</details>', '')
+    out.push('', close, '')
   }
   out.push('</div>', '')
   return out
@@ -1188,7 +1192,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
  * The paper's Lean, as one document read beside the paper: the items the
  * body results' statements reach, grouped by the paper page they are printed
  * on, in the order they appear there. What a proof needs beyond that is
- * listed, folded, under the item whose proof needs it.
+ * listed under the item whose proof needs it.
  */
 export function paperLeanSections(record, { leanIndex = null, leanRefs = null, printedAt = null } = {}) {
   const reached = record.rows.slice(0, record.reached).filter(row => !row.repeat)
@@ -1323,7 +1327,7 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
     const page = Number(pageText) || null
     const out = [SECTION_STYLE, '']
     const defs = sectionDefinitions(canvas, rowByDeclaration, rootNamespace)
-    if (index === 0) out.push(`What the body results use, beside the page it is printed on. Build ${record.revision.slice(0, 7)}.${proofCount ? ` ${proofCount} items used only in proofs are folded under the result whose proof uses them.` : ''}`, '')
+    if (index === 0) out.push(`What the body results use, beside the page it is printed on. Build ${record.revision.slice(0, 7)}.${proofCount ? ` ${proofCount} items used only in proofs are listed under the result whose proof uses them.` : ''}`, '')
     if (index === 0 && edgeSummary) out.push(edgeSummary, '')
     // The column already carries the title "Paper ⇄ Lean"; the heading names the page.
     out.push(`## ${page ? `p. ${page}` : 'No printed position'}${target !== primary ? ` · ${target}` : ''}`, '')
@@ -1349,9 +1353,9 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
       out.push(...itemMarkdown(row, { note: standalone.has(row.key) ? 'outside the main theorems’ closure' : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, defs, printedAt, chip: k => drawn.has(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
       const proof = folded.get(row.key)
       if (!proof?.length) continue
-      out.push('<details>', `<summary>Used in the proof of ${itemName(row)} · ${proof.length} items</summary>`, '')
+      out.push(...unfolded(`Used in the proof of ${itemName(row)} · ${proof.length} items`, 'lean-proof-uses'))
       for (const used of proof) out.push(...itemMarkdown(used, { note: 'used in proof', rootNamespace, nameOf, defs, printedAt }))
-      out.push('</details>', '')
+      out.push(close, '')
     }
     if (canvas) canvas.referrer = null
     flushEqStubs()
@@ -1415,11 +1419,11 @@ function placePreambles(canvas, rowByDeclaration, rootNamespace, shown, primary)
 const inSourceOrder = (index, names) => names.map(q => index.declarations.get(q))
   .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line).map(decl => decl.qualified)
 
-/** One result's local preamble, folded just above it: what only it names. */
+/** One result's local preamble, just above it: what only it names. */
 function localPreamble(defs, names, owner) {
-  const out = ['<details class="lean-preamble">', `<summary>Preamble · ${names.length} definition${names.length === 1 ? '' : 's'} only ${escapeHtml(owner)} uses</summary>`, '']
+  const out = unfolded(`Preamble · ${names.length} definition${names.length === 1 ? '' : 's'} only ${escapeHtml(owner)} uses`, 'lean-preamble')
   for (const q of inSourceOrder(defs.index, names)) out.push(...definitionEntry(defs, q))
-  out.push('</details>', '')
+  out.push(close, '')
   return out
 }
 
@@ -1434,7 +1438,7 @@ function localPreamble(defs, names, owner) {
 function preambleSection(canvas, rowByDeclaration, rootNamespace, nameOf, main, shared) {
   const defs = sectionDefinitions(canvas, rowByDeclaration, rootNamespace)
   const out = [SECTION_STYLE, '', '## Preamble', '',
-    `<p class="lean-doc">What the main results' Lean names and no paper item states: ${main.length} definition${main.length === 1 ? '' : 's'}. Click a name in the column to read its definition. A supplement result's own definitions are folded just above it.</p>`, '']
+    `<p class="lean-doc">What the main results' Lean names and no paper item states: ${main.length} definition${main.length === 1 ? '' : 's'}. Click a name in the column to read its definition. A supplement result's own definitions are just above it.</p>`, '']
   for (const q of inSourceOrder(canvas.index, main)) out.push(...definitionEntry(defs, q))
   if (shared.length) {
     out.push('## Shared by supplement results', '', `<p class="lean-doc">Named by more than one supplement result and by no main result: ${shared.length}.</p>`, '')
@@ -1472,13 +1476,13 @@ function definitionEntry(defs, qualified) {
   out.push(...variablesHtml(defs, block, ns, shown))
   out.push(renderLeanExcerpt(card.signature, { rootNamespace: ns, identify: excerptIdentifiers(defs, block, shown) }), '')
   out.push(...aliasBodyHtml(defs, qualified))
-  // What proves a result, and its argument, with the proof: folded, and its
+  // What proves a result, and its argument, with the proof shown, and its
   // names unlinked, so the column does not draw everything a proof uses.
   const proof = defs.canvas.proofs.has(qualified) ? leanDeclarationProof(defs.index, qualified) : ''
   if (proof) {
     const count = proof.split('\n').length
-    out.push(`<details class="lean-proof"><summary>Proof · ${count} line${count === 1 ? '' : 's'} · ${escapeHtml(card.path)}:${card.line}</summary>`, '',
-      renderLeanExcerpt(proof, { rootNamespace: ns }), '', '</details>', '')
+    out.push(...unfolded(`Proof · ${count} line${count === 1 ? '' : 's'} · ${escapeHtml(card.path)}:${card.line}`, 'lean-proof'),
+      renderLeanExcerpt(proof, { rootNamespace: ns }), '', close, '')
   }
   out.push('</div>', '')
   return out

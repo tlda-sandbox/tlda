@@ -1,6 +1,6 @@
 import { attachBrowsePencilGestures } from '../tools/browsePencilGestures'
 import { attachHtmlSourceClick } from '../htmlSourceClick'
-import { alignPaperLeanEntryWithPrinted, attachPaperLeanSourceClick, hintPaperLeanEntry, PAPER_LEAN_URL_RE, paperLeanEntryBounds, releaseWhenViewerCloses, showPaperLeanDependency } from '../paperLeanJump'
+import { alignPaperLeanEntryWithPrinted, attachPaperLeanSourceClick, hintPaperLeanEntry, PAPER_LEAN_URL_RE, paperLeanEntryBounds, showPaperLeanDependency } from '../paperLeanJump'
 import { isLeanVerificationDocView } from './docViewTarget'
 import { isFleetHudHidden } from '../wm/fleet-hud-state'
 import {
@@ -28,7 +28,7 @@ import { goToDeckPlace, hideSlide, showAnySlidePreview } from '../sourceSlideHov
 import { bindPreviewEyes, eyeOpenDelayMs, eyeTriggerOpens, insertPreviewEyes, linkPreviewMode } from '../previewEye'
 import { PREVIEW_EYE_CSS } from '../../shared/preview-eye-css.mjs'
 import { getDeviceId, getHumanId, isDeviceReady } from '../fleet/fleet-data.mjs'
-import { createAnnotationViewerSurfaceRequest, dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
+import { dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
 import { getMainEditor } from '../wm/editor-host-bridge'
 import { htmlMarkedElementNear, htmlSlideCanvasBox } from '../htmlSourceAnchors'
 import { placeElement, placeStep, resolveSlideFrame } from '../slideFramePlace'
@@ -2384,8 +2384,6 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                 viewport: { w: window.innerWidth, h: window.innerHeight },
               }
               dispatchManagedAnnotationViewerRequest(request)
-              // A fold opened in the column to show the entry closes with the viewer.
-              if (entry.release) releaseWhenViewerCloses(createAnnotationViewerSurfaceRequest(request).surfaceId, entry.release)
         }
         const paperLean = project?.projectName && isPaperLean
           ? (root: Document | HTMLElement) => attachPaperLeanSourceClick(root, async (target, _page, label, _fromLabel, link) => {
@@ -2409,6 +2407,20 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         let leanEyeTimer: ReturnType<typeof setTimeout> | null = null
         let leanEyes = () => {}
         if (paperLean) {
+          // Nothing in the column folds (server/lib/paper-lean.mjs). A section
+          // built before that still carries folds: shown open, with no toggle,
+          // so nothing in it opens or closes under the reader.
+          if (!doc.querySelector('style[data-tlda-paper-lean-unfolded]')) {
+            const style = doc.createElement('style')
+            style.dataset.tldaPaperLeanUnfolded = ''
+            style.textContent = 'details > summary { display: none; }'
+            ;(doc.head || doc.documentElement).appendChild(style)
+          }
+          for (const fold of doc.querySelectorAll('details')) fold.open = true
+          doc.addEventListener('toggle', event => {
+            const fold = event.target as HTMLDetailsElement
+            if (fold?.tagName === 'DETAILS' && !fold.open) fold.open = true
+          }, true)
           if (!doc.querySelector('style[data-tlda-preview-eye]')) {
             const style = doc.createElement('style')
             style.dataset.tldaPreviewEye = ''

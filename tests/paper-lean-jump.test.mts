@@ -43,20 +43,21 @@ test('collapsePaperLeanLinks collapses repeated per-block entries for the same l
   assert.deepEqual(collapsed[1].point, { x: 720, y: 385 })
 })
 
-test('jumpToPaperLeanEntry pans to an unloaded proof section, then locates and unfolds the exact entry', async () => {
+test('jumpToPaperLeanEntry pans to an unloaded proof section, then locates the exact entry', async () => {
   const centered: Array<{ x: number; y: number }> = []
   const shapes = new Map<string, any>([
     ['shape:paper-p23', { id: 'shape:paper-p23', type: 'svg-page', x: 0, y: 23480, props: { w: 800, h: 1035 } }],
     ['shape:lean-p23', { id: 'shape:lean-p23', type: 'html-page', x: 848, y: 23480, props: { w: 800, h: 2026, url: '/docs/idio/manuscript-paper-lean/manuscript-p23.html' } }],
   ])
-  const details = { tagName: 'DETAILS', open: false, parentElement: null }
+  // Nothing in the column folds: the entry's ancestors are plain blocks.
+  const block = { tagName: 'DIV', parentElement: null }
   const heading = { style: { backgroundColor: '', transition: '', borderRadius: '' } }
   const anchorEl = {
     id: 'lean-label-cor-two-way',
     dataset: { leanLabel: 'cor:two-way', leanTarget: 'companion' },
     offsetTop: 420,
     offsetParent: null,
-    parentElement: details,
+    parentElement: block,
     closest: () => heading,
   }
   const editor: any = {
@@ -88,13 +89,11 @@ test('jumpToPaperLeanEntry pans to an unloaded proof section, then locates and u
     })
     assert.equal(centered.length, 1, 'the unloaded section is brought into view')
     assert.equal(isPaperLeanVisible('idio'), true, 'jumping reveals the same column')
-    assert.equal(details.open, false)
     noteHtmlIframeLoaded('shape:lean-p23', {
       src: '/docs/idio/manuscript-paper-lean/manuscript-p23.html',
       contentDocument: { querySelectorAll: () => [anchorEl] },
     } as unknown as HTMLIFrameElement)
     assert.equal(await moved, true)
-    assert.equal(details.open, true, 'closed proof <details> unfolded when targeted')
     assert.equal(centered.length, 2, 'camera then frames the measured anchor')
     assert.equal(centered[1].y, 23962.5)
     assert.equal(heading.style.backgroundColor, 'rgba(255, 201, 64, 0.45)')
