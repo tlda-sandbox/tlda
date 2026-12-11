@@ -9,6 +9,8 @@ import type { DeckSlide } from './deckLayout'
 export interface HtmlPageEntry {
   file: string
   url?: string
+  /** The content's version, for a page rewritten in place at the same path. */
+  version?: string
   width: number
   height: number
   title?: string
@@ -41,7 +43,10 @@ function isBookDeck(info: HtmlPageEntry): boolean {
 }
 
 function pageUrl(info: HtmlPageEntry, basePath: string): string {
-  const url = info.url || basePath + info.file
+  const base = info.url || basePath + info.file
+  // A section rewritten in place (the paper's Lean) names its content, so its
+  // frame's address changes when the section does.
+  const url = info.version ? `${base}${base.includes('?') ? '&' : '?'}v=${encodeURIComponent(info.version)}` : base
   if (isBookDeck(info) && info.slideIndex == null) {
     const separator = url.includes('?') ? '&' : '?'
     return `${url}${separator}_tldaDeck=1&view=scroll`

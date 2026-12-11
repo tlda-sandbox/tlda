@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { basename, dirname, isAbsolute, join, posix } from 'node:path'
 
 import { readProject, sourceDir as getSourceDir, outputDir as getOutputDir, projectPartsRoot, projectDocumentRoots } from './project-store.mjs'
@@ -399,6 +400,10 @@ async function addMarkdownColumn(columns, { sourceFile, outputFile, srcDir, titl
     height: DEFAULT_COLUMN_HEIGHT,
     title: title || titleFromMarkdown(source) || posix.basename(String(sourceFile || '').replace(/\\/g, '/')).replace(/\.(md|markdown)$/i, ''),
     ...(paperLeanTarget === null ? {} : {
+      // A section is rewritten in place at the same path, so its address
+      // carries its content: a reader's frame reloads when, and only when,
+      // the section it shows has changed.
+      version: createHash('sha256').update(source).digest('hex').slice(0, 12),
       paperLeanEntries: [...source.matchAll(/<span id="lean-label-[^"]+" data-lean-label="([^"]+)"(?: data-lean-target="([^"]+)")?>/g)]
         .map(([, label, target]) => ({ label: decodeHtmlEntities(label), target: target ? decodeHtmlEntities(target) : paperLeanTarget })),
     }),
@@ -425,6 +430,7 @@ function columnPageInfo(column) {
     ...(column.tldaRole ? { tldaRole: column.tldaRole } : {}),
     ...(column.paperPage ? { paperPage: column.paperPage } : {}),
     ...(column.paperLeanEntries ? { paperLeanEntries: column.paperLeanEntries } : {}),
+    ...(column.version ? { version: column.version } : {}),
   }
 }
 
