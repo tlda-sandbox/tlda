@@ -557,3 +557,14 @@ def appendixThing (n : ℕ) : ℕ := n
   // Without the notation in the statement, nothing reaches it.
   assert.equal(reachedVia(run2(withNotation.replace(': τ̂ = τ̂ := rfl', ': True := trivial')), 'lem:appendix-only'), null)
 })
+
+test("a name Lean's own split puts among the conclusions is not listed as assumed", () => {
+  const split = (assumed) => JSON.stringify({ ...JSON.parse(record), uses: { assumed: true, truncated: false, edges: { main: assumed }, conclusions: { main: [] } } })
+  const rows = uses => paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'paper/main.tex', read, theoremMap, body: true }, { target: 'supplement', root: 'paper/supplement.tex', read, theoremMap: {} }],
+    companions: [companion], records: new Map([[companion.file, split(uses)]]),
+  }).rows
+  const listed = uses => at(rows(uses), 'thm:main').lean.leanOnly.map(item => item.name)
+  assert.deepEqual(listed(['Conditions', 'Second', 'Selection']), ['Selection'])
+  assert.deepEqual(listed(['Conditions', 'Second']), [])
+})

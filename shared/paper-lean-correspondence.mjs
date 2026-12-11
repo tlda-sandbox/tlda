@@ -496,7 +496,13 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
       if (block.kind !== 'theorem') continue
       const statement = block.check?.statement || block.source
       const found = leanTakes(statement, own)
-      for (const decl of found.hypotheses) { hypotheses.set(decl.name, decl); takes.set(decl.name, decl) }
+      // Lean's own split of the statement, where the record has one for this
+      // endpoint, says which names are premises: the text reading counts a
+      // conclusion as a premise when any → follows it. A `-- proved by:`
+      // definition's split covers only its type, not the statement.
+      const assumed = !block.provedBy && block.qualified ? usesByCompanion.get(block.path)?.edges?.[block.qualified] : null
+      const premise = decl => !assumed || assumed.includes(decl.qualified)
+      for (const decl of found.hypotheses) { if (premise(decl)) hypotheses.set(decl.name, decl); takes.set(decl.name, decl) }
       for (const decl of found.definitions) takes.set(decl.name, decl)
       for (const decl of leanReachesThrough(block, statement, own)) if (!takes.has(decl.name)) takes.set(decl.name, decl)
     }
