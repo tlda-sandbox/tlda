@@ -80,6 +80,42 @@ interface ViewerData {
   frame?: AnnotationViewerSlideFrame
 }
 
+/**
+ * Follow a drag started on `e`'s element until it is released, wherever the
+ * pointer goes. The element captures the pointer: listening on the window
+ * lost the moves and the release whenever the pointer crossed an embedded
+ * frame (the viewer's own content is one), so the viewer stuck to the pointer
+ * and lagged. Moves are applied once per animation frame.
+ */
+function capturePointerDrag(e: React.PointerEvent<Element>, apply: (ev: PointerEvent) => void, done?: () => void) {
+  const el = e.currentTarget as HTMLElement
+  const id = e.pointerId
+  try { el.setPointerCapture(id) } catch { /* the pointer is already gone */ }
+  let last: PointerEvent | null = null
+  let raf = 0
+  const flush = () => { raf = 0; if (last) apply(last) }
+  const onMove = (ev: PointerEvent) => {
+    if (ev.pointerId !== id) return
+    last = ev
+    if (!raf) raf = requestAnimationFrame(flush)
+  }
+  const end = (ev: PointerEvent) => {
+    if (ev.pointerId !== id) return
+    if (raf) cancelAnimationFrame(raf)
+    if (ev.type === 'pointerup') apply(ev)
+    el.removeEventListener('pointermove', onMove)
+    el.removeEventListener('pointerup', end)
+    el.removeEventListener('pointercancel', end)
+    el.removeEventListener('lostpointercapture', end)
+    try { el.releasePointerCapture(id) } catch { /* already released */ }
+    done?.()
+  }
+  el.addEventListener("pointermove", onMove)
+  el.addEventListener('pointerup', end)
+  el.addEventListener('pointercancel', end)
+  el.addEventListener('lostpointercapture', end)
+}
+
 export function AnnotationViewer({
   mainEditor,
 }: AnnotationViewerProps) {
@@ -518,21 +554,11 @@ export function AnnotationViewer({
     stopEventPropagation(e)
     const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect()
     const start = { x: e.clientX, y: e.clientY, left: box.left, top: box.top }
-    const onMove = (ev: PointerEvent) => {
-      // Keep enough of the viewer on screen to grab it again.
-      setMoved({
-        left: Math.min(window.innerWidth - 120, Math.max(120 - box.width, start.left + ev.clientX - start.x)),
-        top: Math.min(window.innerHeight - 40, Math.max(0, start.top + ev.clientY - start.y)),
-      })
-    }
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
+    // Keep enough of the viewer on screen to grab it again.
+    capturePointerDrag(e, ev => setMoved({
+      left: Math.min(window.innerWidth - 120, Math.max(120 - box.width, start.left + ev.clientX - start.x)),
+      top: Math.min(window.innerHeight - 40, Math.max(0, start.top + ev.clientY - start.y)),
+    }))
   }, [])
 
   // Resize drag
@@ -540,23 +566,12 @@ export function AnnotationViewer({
   const handleResizeStart = useCallback((e: React.PointerEvent) => {
     e.preventDefault()
     stopEventPropagation(e)
-    resizeRef.current = { startX: e.clientX, startY: e.clientY, startW: size.w, startH: size.h }
-    const onMove = (ev: PointerEvent) => {
-      if (!resizeRef.current) return
-      const dw = ev.clientX - resizeRef.current.startX
-      const dh = ev.clientY - resizeRef.current.startY
-      setSize({
-        w: Math.max(300, resizeRef.current.startW + dw),
-        h: Math.max(200, resizeRef.current.startH + dh),
-      })
-    }
-    const onUp = () => {
-      resizeRef.current = null
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
+    const start = { startX: e.clientX, startY: e.clientY, startW: size.w, startH: size.h }
+    resizeRef.current = start
+    capturePointerDrag(e, ev => setSize({
+      w: Math.max(300, start.startW + ev.clientX - start.startX),
+      h: Math.max(200, start.startH + ev.clientY - start.startY),
+    }), () => { resizeRef.current = null })
   }, [size])
 
   // Stable bounds reference for CanvasClipPanel. The inner clip panel has a
