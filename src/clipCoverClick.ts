@@ -61,26 +61,43 @@ export function installCoverClickThrough(panel: HTMLElement, cover: HTMLElement,
 
 type Beneath = { element: Element; x: number; y: number; view: Window & typeof globalThis }
 
-/** The element at a point once the cover is out of the way, in a frame if one is hit. */
+// What a click is for: a page link (an svg page's rewritten <a>, or the blue
+// printed reference it marks), an HTML link, a Lean name.
+const LINK_TARGET = '[data-anchor], [data-href], a[href], .doc-link, [data-lean-jump-label], [data-paper-label]'
+// Drawn over the content, and never what a click is for. The canvas overlays
+// and the line-number gutter lie between the cover and the page's text, so
+// the topmost element under the cover was one of them and the click on the
+// printed "(3.15)" landed there and did nothing (2026-12-11, client 04b773b).
+const DECORATION = 'canvas.tl-canvas-overlays, .line-number-overlay'
+
+/**
+ * The element a click at a point beneath the cover is for, in this panel:
+ * the first one inside a link target, else the first that is not decoration;
+ * inside a same-origin frame if the walk reaches one first.
+ */
 export function elementBeneath(cover: HTMLElement, x: number, y: number): Beneath | null {
   const doc = cover.ownerDocument
-  const before = cover.style.pointerEvents
-  cover.style.pointerEvents = 'none'
-  let hit: Element | null
-  try { hit = doc.elementFromPoint(x, y) } finally { cover.style.pointerEvents = before }
-  if (!hit || hit === cover) return null
-  if (hit instanceof (doc.defaultView as Window & typeof globalThis).HTMLIFrameElement) {
-    const frame = hit as HTMLIFrameElement
-    const view = frame.contentWindow as (Window & typeof globalThis) | null
-    const inner = view ? targetInFrame(frame, { clientX: x, clientY: y }) : null
-    if (!inner || !view) return null
-    const rect = frame.getBoundingClientRect()
-    return {
-      element: inner,
-      x: (x - rect.left) * frame.clientWidth / (rect.width || 1),
-      y: (y - rect.top) * frame.clientHeight / (rect.height || 1),
-      view,
-    }
+  const view = doc.defaultView as Window & typeof globalThis
+  const panel = cover.parentElement?.closest('.clip-panel') ?? cover.parentElement
+  const stack = doc.elementsFromPoint(x, y).filter(el => el !== cover && !!panel?.contains(el))
+  let fallback: Element | null = null
+  for (const el of stack) {
+    if (el instanceof view.HTMLIFrameElement) return inFrame(el, x, y) ?? (fallback ? { element: fallback, x, y, view } : null)
+    if (el.closest(LINK_TARGET)) return { element: el, x, y, view }
+    if (!fallback && !el.closest(DECORATION)) fallback = el
   }
-  return { element: hit, x, y, view: doc.defaultView as Window & typeof globalThis }
+  return fallback ? { element: fallback, x, y, view } : null
+}
+
+function inFrame(frame: HTMLIFrameElement, x: number, y: number): Beneath | null {
+  const view = frame.contentWindow as (Window & typeof globalThis) | null
+  const inner = view ? targetInFrame(frame, { clientX: x, clientY: y }) : null
+  if (!inner || !view) return null
+  const rect = frame.getBoundingClientRect()
+  return {
+    element: inner,
+    x: (x - rect.left) * frame.clientWidth / (rect.width || 1),
+    y: (y - rect.top) * frame.clientHeight / (rect.height || 1),
+    view,
+  }
 }

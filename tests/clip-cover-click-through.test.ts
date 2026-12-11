@@ -1,27 +1,43 @@
 // "The doc-view surface simply accepted no click" (Skip, 2026-12-11). A clip
 // panel's pan cover lay over its content and took every click, so the printed
 // "(3.15)" in a HUD document view could not be followed. A completed click on
-// the cover now reaches the element under it; a drag still pans and clicks
-// nothing.
+// the cover now reaches the link under it, past the overlays drawn between;
+// a drag still pans and clicks nothing.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 
+// The stack at the click point on the real copy (viewer-stress-test 11353344,
+// client 04b773b), top first: the cover, tldraw's overlay canvas, the
+// line-number overlay, a div, and the page's svg text inside its link.
 const dom = new JSDOM(`<!doctype html><body>
-  <div class="clip-panel"><div class="content"><a class="doc-link" href="#eq-3-15">(3.15)</a></div>
-  <div class="clip-panel-wheel-capture"></div></div></body>`, { pretendToBeVisual: true, url: 'https://tlda.test/' })
+  <div class="clip-panel"><div class="clip-panel-canvas">
+    <div class="page"><svg><a data-anchor="eq:3.15" data-title="(3.15)"><text><tspan class="ref">(3.15)</tspan></text></a></svg></div>
+    <div class="line-overlay-host"><div class="line-number-overlay"></div></div>
+    <canvas class="tl-canvas-overlays"></canvas>
+    <div class="clip-panel-wheel-capture"></div>
+  </div></div>
+  <div class="outside"></div></body>`, { pretendToBeVisual: true, url: 'https://tlda.test/' })
 Object.assign(globalThis, { window: dom.window, document: dom.window.document })
 const { installCoverClickThrough } = await import('../src/clipCoverClick.ts')
 
 const doc = dom.window.document
 const panel = doc.querySelector('.clip-panel') as HTMLElement
 const cover = doc.querySelector('.clip-panel-wheel-capture') as HTMLElement
-const link = doc.querySelector('.doc-link') as HTMLElement
-// No layout in jsdom: the cover is on top unless it lets pointers through.
-doc.elementFromPoint = () => (cover.style.pointerEvents === 'none' ? link : cover)
+const tspan = doc.querySelector('tspan.ref') as Element
+const stack = () => [cover, doc.querySelector('canvas.tl-canvas-overlays')!, doc.querySelector('.line-number-overlay')!,
+  doc.querySelector('.line-overlay-host')!, tspan, doc.querySelector('.outside')!]
+  .filter(el => (el as HTMLElement).style?.pointerEvents !== 'none')
+// No layout in jsdom: hit testing answers with the measured stack.
+doc.elementsFromPoint = () => stack()
+doc.elementFromPoint = () => stack()[0] ?? null
 
-const clicks: Array<{ x: number; y: number }> = []
-link.addEventListener('click', e => { clicks.push({ x: (e as MouseEvent).clientX, y: (e as MouseEvent).clientY }); e.preventDefault() })
+// What the svg page's own handler does: it finds the link from the click's target.
+const clicks: Array<{ x: number; y: number; anchor: string | null }> = []
+panel.addEventListener('click', e => {
+  const anchor = (e.target as Element).closest?.('[data-anchor]')
+  if (anchor) clicks.push({ x: (e as MouseEvent).clientX, y: (e as MouseEvent).clientY, anchor: anchor.getAttribute('data-anchor') })
+})
 
 const PointerEvent = class extends dom.window.MouseEvent {
   pointerId: number
@@ -36,7 +52,7 @@ test('a completed click on the cover reaches the link under it; a drag does not'
   const uninstall = installCoverClickThrough(panel, cover, { dragDistanceSquared: () => 16, enabled: () => true })
 
   press(100, 50); release(101, 51)
-  assert.deepEqual(clicks, [{ x: 101, y: 51 }], 'a click on the cover must reach the link under it')
+  assert.deepEqual(clicks, [{ x: 101, y: 51, anchor: 'eq:3.15' }], 'a click on the cover must reach the link under the overlays')
   assert.equal(cover.style.pointerEvents, '', 'the cover keeps taking presses afterwards')
 
   press(100, 50); moveTo(140, 50); release(140, 50)
