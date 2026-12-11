@@ -92,3 +92,16 @@ test('a record that checked other bytes than the source is shown as differing', 
     assert.match(await capture(), /check: \*\*stale\*\* · record sha dddddddddddd ≠ source sha cccccccccccc/)
   } finally { writeFileSync(join(outDir, 'main-paper-lean.json'), JSON.stringify(record)) }
 })
+
+test('a later target\'s page links to the reader\'s page across every target', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'reading-capture-targets-'))
+  writeFileSync(join(dir, 'main-lookup.json'), JSON.stringify({ lines: { 1: { page: 1 }, 40: { page: 54 } } }))
+  writeFileSync(join(dir, 'main-paper-lean-sections.json'), '[]')
+  const md = await readingCapture({
+    name: 'fixture',
+    project: { documentRoots: [{ path: 'main.tex', format: 'svg' }, { path: 'supp.tex', format: 'svg' }], targets: [{ texBase: 'main', mainFile: 'main.tex' }, { texBase: 'supp', mainFile: 'supp.tex' }] },
+    page: 80, target: 'supp', outDir: dir,
+    resolveBuild: async () => null, readBuildFile: async () => null,
+  })
+  assert.match(md, /\[p\. 80 of supp \(the reader's p\. 134\) in the reader\]\(\/\?project=fixture&page=134\)/)
+})

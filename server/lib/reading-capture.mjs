@@ -16,6 +16,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
+import { pageOffsetFor, projectTargets } from '../../shared/root-lookup.mjs'
 import { leanCheckRecordPath } from '../../shared/lean-check-record.mjs'
 import { paperLeanFile, paperLeanIndexFile } from './paper-lean.mjs'
 
@@ -133,12 +134,20 @@ export async function readingCapture({ name, project, page, version = null, outD
   const build = await resolveBuild()
   const publication = sourceMap?.publication || null
 
-  const pageLink = `/?project=${encodeURIComponent(name)}&page=${page}`
+  // `page` is the target's own page; the reader numbers the canvas across every
+  // target, so a supplement's p. 80 is the reader's p. 80 + the pages before it.
+  const targets = projectTargets(project)
+  const targetIndex = targets ? targets.findIndex(t => t.texBase === texBase) : -1
+  const entries = targetIndex > 0
+    ? await Promise.all(targets.slice(0, targetIndex).map(async t => ({ ...t, lookup: await readJson(join(outDir, `${t.texBase}-lookup.json`)) })))
+    : []
+  const readerPage = page + (targetIndex > 0 ? pageOffsetFor(entries, targetIndex) : 0)
+  const pageLink = `/?project=${encodeURIComponent(name)}&page=${readerPage}`
   const placeLink = (file, line) => `/docs/${name}/${tex.mainFile.replace(/\.tex$/i, '')}.html#L${line}@${file}`
   const sectionHtml = section ? section.file.replace(/\.md$/, '.html') : null
   const out = []
   out.push(`# p. ${page} of ${name}, as its reader has it: read-only capture`, '')
-  out.push(`- Captured ${now.toISOString()} by \`GET /api/projects/${name}/reading-capture?page=${page}${version ? `&version=${version}` : ''}\` from the artifacts the server holds; nothing was navigated or rebuilt.`)
+  out.push(`- Captured ${now.toISOString()} by \`GET /api/projects/${name}/reading-capture?page=${page}${target ? `&target=${target}` : ''}${version ? `&version=${version}` : ''}\` from the artifacts the server holds; nothing was navigated or rebuilt.`)
   out.push(build
     ? `- Build: version ${short(build.hash)} (built ${new Date(build.timestamp).toISOString()}), source revision ${build.sourceRevision}, build input ${build.input}.`
     : '- Build: the project has no recorded build version.')
@@ -177,7 +186,7 @@ export async function readingCapture({ name, project, page, version = null, outD
     lines.push(`- Reader's copy: no column shape for \`${sectionHtml}\` is on the project's canvas, so what the reader holds is unknown; this capture is the current build.`)
   }
   out.push(...lines)
-  out.push('', `Return to the passage: [p. ${page} in the reader](${pageLink})`, '')
+  out.push('', `Return to the passage: [${readerPage === page ? `p. ${page}` : `p. ${page} of ${texBase} (the reader's p. ${readerPage})`} in the reader](${pageLink})`, '')
 
   // Items printed on this page, each with its Lean blocks and their checks.
   const rows = (record?.rows || []).filter(row => row?.target === texBase && (row.page === page || row.clip?.page === page))
