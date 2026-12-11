@@ -343,6 +343,53 @@ const checks = {
     return { stray, afterStray, change: change(before, after), expect: { dx: 0, dy: DY },
       pass: change(before, after).dx === 0 && change(before, after).dy === DY }
   },
+  // After a drag is let go, the column stays put: a mouse moved with no
+  // button, and later a press inside a section's frame dragged out of it
+  // with the button held, move nothing.
+  async afterrelease(page) {
+    const before = await read(page)
+    const { at } = await drag(page)
+    await sleep(1000)
+    const released = await read(page)
+    // The mouse moved with no button held.
+    for (let i = 1; i <= 10; i++) { await page.mouse.move(at.x, at.y + DY + 20 * i); await sleep(16) }
+    await sleep(1000)
+    const moved = await read(page)
+    // A press inside a column section's frame, dragged out of it.
+    const inside = await page.evaluate(section => {
+      const editor = window.__tldraw_editor__
+      const view = editor.getViewportPageBounds()
+      const overlap = s => Math.min(s.y + s.props.h, view.maxY) - Math.max(s.y, view.minY)
+      const shape = editor.getCurrentPageShapes().filter(s => s.id.startsWith(section)).sort((a, b) => overlap(b) - overlap(a))[0]
+      if (!shape || overlap(shape) < 100) return null
+      const p = editor.pageToScreen({ x: shape.x + 200, y: Math.max(shape.y, view.minY) + overlap(shape) / 3 })
+      const el = document.elementFromPoint(p.x, p.y)
+      return { x: p.x, y: p.y, element: el?.tagName ?? null }
+    }, SECTION)
+    if (!inside) return { pass: false, error: 'no column section across the middle of the view' }
+    await page.mouse.move(inside.x, inside.y)
+    await page.mouse.down()
+    for (let i = 1; i <= 20; i++) { await page.mouse.move(inside.x - 15 * i, inside.y + 10 * i); await sleep(16) }
+    await page.mouse.up()
+    await sleep(3000)
+    const after = await read(page)
+    // A press the page never hears of (stopped before it reaches the
+    // document, as a frame's or a panel's own press is), then a drag with
+    // the button held across the canvas.
+    await page.evaluate(() => {
+      const stop = e => { e.stopImmediatePropagation(); window.removeEventListener('pointerdown', stop, true) }
+      window.addEventListener('pointerdown', stop, true)
+    })
+    await page.mouse.move(at.x + 300, at.y)
+    await page.mouse.down()
+    for (let i = 1; i <= 20; i++) { await page.mouse.move(at.x + 300, at.y + 10 * i); await sleep(16) }
+    await page.mouse.up()
+    await sleep(3000)
+    const unheard = await read(page)
+    return { pressedOn: inside.element, drag: change(before, released), noButton: change(released, moved), frameDrag: change(released, after), unheardPressDrag: change(after, unheard),
+      pass: change(before, released).dy === DY && change(released, moved).dx === 0 && change(released, moved).dy === 0 &&
+        change(released, after).dx === 0 && change(released, after).dy === 0 && change(after, unheard).dx === 0 && change(after, unheard).dy === 0 }
+  },
   // A fresh tab whose viewer's identity is slow to arrive, on a canvas whose
   // shared bar another viewer left far away: the bar is put beside this
   // tab's column, where a press takes it.

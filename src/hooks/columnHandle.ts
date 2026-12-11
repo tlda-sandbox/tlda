@@ -18,14 +18,17 @@ import type { Editor, IndexKey, TLEventInfo, TLLineShape, TLParentId, TLRecord, 
 // the pointer's in the window, at the canvas's zoom: the canvas scrolling
 // under a held pointer (at the window's edge, or moved by a reload) is not the
 // hand moving, and neither is a point read in another viewport's frame. A
-// release followed by movement with the button still held was not the hand
-// letting go (a rebuild landing mid-drag delivered one): the drag goes on
-// until the button is up. The handle is read on its page; it is not taken into a frame or
+// release followed at once by movement with the button still held was not the
+// hand letting go (a rebuild landing mid-drag delivered one): the drag goes
+// on. Only at once: a let-go drag expires REOPEN_MS after its release, or at
+// a second release or any press, and nothing after that reopens it. The handle is read on its page; it is not taken into a frame or
 // other container it is dragged over.
 
 export const COLUMN_HANDLE_HEIGHT = 99999
 // A page's id, as tldraw's PageRecordType.isId reads it; kept local so this module loads without tldraw.
 const isPageId = (id: TLParentId) => id.startsWith('page:')
+// How long after a release movement with the button held still counts as the same drag.
+const REOPEN_MS = 500
 const AXIS_RATIO = 3  // a drag must be this much more horizontal than vertical to move sideways
 
 /** The part of a drag the column follows: vertical by default, horizontal only when strongly so. */
@@ -55,7 +58,7 @@ export interface ColumnHandleOptions {
 type Point = { x: number; y: number }
 // Window (client) points: where the press began, where the pointer is, and
 // where it was let go.
-type Gesture = { pointerId: number; origin: Point; at: Point; end: Point | null; given: { dx: number; dy: number }; closed: boolean }
+type Gesture = { pointerId: number; origin: Point; at: Point; end: Point | null; releasedAt: number; given: { dx: number; dy: number }; closed: boolean }
 type Press = { pointerId: number; point: Point }
 
 // The press moving a handle, per editor and handle. It outlives a handle
@@ -127,7 +130,7 @@ export class ColumnHandle {
     if (!gesture) {
       const press = presses.get(this.editor)
       const origin = press?.point ?? { x: 0, y: 0 }
-      map.set(this.options.id, gesture = { pointerId: press?.pointerId ?? 1, origin: { ...origin }, at: { ...origin }, end: null, given: { dx: 0, dy: 0 }, closed: false })
+      map.set(this.options.id, gesture = { pointerId: press?.pointerId ?? 1, origin: { ...origin }, at: { ...origin }, end: null, releasedAt: 0, given: { dx: 0, dy: 0 }, closed: false })
     }
     return gesture
   }
@@ -195,6 +198,8 @@ export class ColumnHandle {
         const gesture = map.get(this.options.id)
         if (!gesture || gesture.end) return
         gesture.end = { x: info.point.x, y: info.point.y }
+        gesture.releasedAt = performance.now()
+        setTimeout(() => { if (map.get(this.options.id) === gesture && gesture.end) map.delete(this.options.id) }, REOPEN_MS)
         this.scheduleEmit()
       }
     }
@@ -206,22 +211,29 @@ export class ColumnHandle {
     const onMove = (e: PointerEvent) => {
       const gesture = gesturesOf(this.editor).get(this.options.id)
       if (!gesture || e.pointerId !== gesture.pointerId || !(e.buttons & 1)) return
-      gesture.at = { x: e.clientX, y: e.clientY }
       if (gesture.end) {
+        if (performance.now() - gesture.releasedAt > REOPEN_MS) {
+          gesturesOf(this.editor).delete(this.options.id)
+          return
+        }
         gesture.end = null
         gesture.closed = false
       }
+      gesture.at = { x: e.clientX, y: e.clientY }
       this.scheduleEmit()
     }
-    // Any new press, wherever it lands, ends a let-go drag for good.
-    const onDown = () => {
+    // A new press, or a second release, ends a let-go drag for good. (The
+    // first release reaches this listener before the canvas records it.)
+    const onEnd = () => {
       const map = gesturesOf(this.editor)
       if (map.get(this.options.id)?.end) map.delete(this.options.id)
     }
     doc.addEventListener('pointermove', onMove, true)
-    doc.addEventListener('pointerdown', onDown, true)
+    doc.addEventListener('pointerdown', onEnd, true)
+    doc.addEventListener('pointerup', onEnd, true)
     this.stops.push(() => doc.removeEventListener('pointermove', onMove, true))
-    this.stops.push(() => doc.removeEventListener('pointerdown', onDown, true))
+    this.stops.push(() => doc.removeEventListener('pointerdown', onEnd, true))
+    this.stops.push(() => doc.removeEventListener('pointerup', onEnd, true))
     this.stops.push(this.editor.store.listen(({ changes, source }) => {
       if (this.destroyed) return
       for (const r of Object.values(changes.removed) as TLRecord[]) {
