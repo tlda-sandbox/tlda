@@ -4255,7 +4255,6 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     if (!measureAll && dirty.size === 0 && !forceTailSync) return
     const measured: Array<[string, number]> = []
     const preReadRects = new Map<string, DOMRect>()
-    const retry: string[] = []
     let detectedScale: number | null | undefined
     const getDetectedScale = () => {
       if (detectedScale === undefined) detectedScale = detectCssScale(scrollerRef.current)
@@ -4278,14 +4277,16 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         preReadRects.set(key, rect)
         nextHeight = cssHeightFromRowRect(row, rect, getDetectedScale())
       }
-      // Not measurable yet (detached, display:none): measured again next pass,
-      // as it was when every pass measured every row.
-      if (typeof nextHeight !== 'number' || !Number.isFinite(nextHeight) || nextHeight <= 0) { retry.push(key); continue }
+      // Not measurable (detached, display:none, a hidden panel): dropped, not
+      // retried. Each row is observed (rowSizeObserverRef), and the observer
+      // reports it when it gets a size. Kept dirty "for the next pass", every
+      // such row was measured and KaTeX-fitted again on every activity tick,
+      // which locked Skip's tab (client 1c3b7e6, 2026-12-11).
+      if (typeof nextHeight !== 'number' || !Number.isFinite(nextHeight) || nextHeight <= 0) continue
       measured.push([key, nextHeight])
     }
     measureAllRowsRef.current = false
     dirty.clear()
-    for (const key of retry) dirty.add(key)
     let topAdjustment = 0
     let strictlyAboveAdjustment = 0
     let changed = false
@@ -4455,6 +4456,8 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       next.set(key, item)
     }
     lastRowItemsRef.current = next
+    // A hidden tab paints nothing: the marks wait, and are measured once it is shown.
+    if (document.hidden) return
     const keysToFit = measureAllRowsRef.current
       ? rowElsRef.current.keys()
       : dirtyRowKeysRef.current.values()
@@ -4464,6 +4467,18 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     }
     reconcileRowHeights(undefined, true)
   }, [items, itemByKey, visibleItemKeySignature, viewportHeight, reconcileRowHeights])
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.hidden) return
+      for (const key of dirtyRowKeysRef.current) {
+        const rowEl = rowElsRef.current.get(key)
+        if (rowEl) fitKatexDisplayEquations(rowEl)
+      }
+      reconcileRowHeightsRef.current()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [])
 
   // Follow-pin reconciliation after a spacer/geometry update changed tailTop()
   // without a viewport resize (uses cached tailTop(), zero extra layout reads).
