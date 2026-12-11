@@ -846,3 +846,34 @@ test('a field path after an application links by the function\'s result type', a
   // Two different functions applied before the same path: neither is guessed.
   assert.doesNotMatch(q, /data-lean-def="[^"]*"[^>]*>u\.law</)
 })
+
+test('a notation whose meaning is a lambda goes where the lambda\'s body goes', async () => {
+  const content = [
+    'namespace P',
+    'structure Units where',
+    '  law : ℕ → ℝ',
+    'def Units.sampleLaw (u : Units) : ℕ → ℝ := u.law',
+    'structure Row (n : ℕ) where',
+    '  u : Units',
+    'variable (row : ∀ n, Row n)',
+    'local notation "Pr" => (fun n => (row n).u.sampleLaw)',
+    'local notation "L" => fun k => λ j => (row k).u.law j',
+    '-- ---- \\ref{eq:pr} ----',
+    'def chance (n : ℕ) : ℝ := Pr n 0 + L n 1',
+    'end P',
+    '',
+  ].join('\n')
+  const file = 'checks/Main.lean'
+  const lines = content.split('\n')
+  const block = { kind: 'def', name: 'chance', qualified: 'P.chance', path: file, startLine: 10, endLine: 11, part: null,
+    source: lines.slice(9, 11).join('\n'), declaration: { line: 11, text: lines[10] }, check: null, fields: [] }
+  const md = await columnOf([{ file, content }], [['eq:pr', block]])
+  const item = itemOf(md, 'eq:pr')
+  const code = item.slice(item.indexOf('chance</span>'))
+  assert.match(code, /data-lean-def="P\.Units\.sampleLaw"[^>]*>Pr</)
+  assert.match(code, /data-lean-def="P\.Units\.law"[^>]*>L</)
+  // The whole binding is in the box, its path linked.
+  const box = item.slice(item.indexOf('notation in force'), item.indexOf('</div>', item.indexOf('notation in force')))
+  assert.match(box.replace(/<[^>]*>/g, '').replaceAll('&gt;', '>'), /local notation "Pr" => \(fun n => \(row n\)\.u\.sampleLaw\)/)
+  assert.match(box, /data-lean-def="P\.Units\.sampleLaw"[^>]*>u\.sampleLaw</)
+})

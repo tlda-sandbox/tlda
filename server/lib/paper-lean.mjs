@@ -530,7 +530,7 @@ function excerptIdentifiers(defs, block, from) {
       // whose meaning begins with another notation (`D => repeat n po.D`)
       // goes where that one goes.
       for (const n of leanNotationsUsedBy(defs.index, block.path, declarationLine, block.source || block.declaration?.text || '', { imported: true })) {
-        const head = new RegExp(LEAN_NAME, 'u').exec(n.rhs)?.[0]
+        const head = meaningHead(n.rhs)
         // Its names are read where it is declared, which may be another file.
         const meaning = head && (resolveLeanIdentifier(defs.index, head, leanScopeAt(defs.index, n.path, n.line)) || resolveLeanIdentifier(defs.index, head, scope)
           || projection(head) || symbols.get(head))
@@ -640,6 +640,21 @@ function excerptIdentifiers(defs, block, from) {
     return ` data-lean-def="${escapeHtml(primary)}"${go}`
   }
 }
+
+// The name a notation's meaning leads with, as Lean's go-to-definition
+// reads it: inside a lambda, its body (`fun n => (row n).u.law` leads with
+// `(row n).u.law`); a field path after an application is read through the
+// applied function (`row.u.law`), whose type says what the path is.
+function meaningHead(rhs) {
+  let body = String(rhs).trim()
+  for (let lambda; (lambda = LAMBDA.exec(body));) body = body.slice(lambda[0].length)
+  const applied = APPLIED_PATH.exec(body)
+  if (applied) return `${applied[1]}.${applied[2]}`
+  return FIRST_NAME.exec(body)?.[0] || null
+}
+const LAMBDA = /^\(?\s*(?:fun|λ)(?![\p{L}\p{N}_'])[^]*?(?:=>|↦)\s*/u
+const APPLIED_PATH = new RegExp(`^\\(+\\s*(${LEAN_IDENT})\\s[^()]*\\)\\.(${LEAN_NAME})`, 'u')
+const FIRST_NAME = new RegExp(LEAN_NAME, 'u')
 
 const NAME_AT = new RegExp(LEAN_NAME, 'uy')
 const IDENT_AT = new RegExp(LEAN_IDENT, 'uy')
