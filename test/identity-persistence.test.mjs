@@ -33,3 +33,16 @@ test('temporary identity waits until identity absence is resolved', () => {
   assert.equal(shouldAutoAssignTemporaryIdentity({ identityResolved: true, needsIdentity: true, id: 'fleet:skip', name: null }), false)
   assert.equal(shouldAutoAssignTemporaryIdentity({ identityResolved: true, needsIdentity: true, id: null, name: 'skip' }), false)
 })
+
+test('a reloaded tab resumes its temporary identity without saving it to the browser', async () => {
+  const { bootIdentity } = await import('../src/fleet/identity-persistence.mjs')
+  // A temporary reader reloads: the tab's own name comes back, kept to the tab.
+  assert.deepEqual(bootIdentity({ urlName: null, storedName: null, temporaryName: 'count-w8kg' }),
+    { name: 'count-w8kg', temporary: true, fromUrl: false })
+  // The URL and the browser's stored identity still win, as before.
+  assert.deepEqual(bootIdentity({ urlName: 'skip', storedName: 'other', temporaryName: 'count-w8kg' }),
+    { name: 'skip', temporary: false, fromUrl: true })
+  assert.deepEqual(bootIdentity({ urlName: null, storedName: 'skip', temporaryName: 'count-w8kg' }),
+    { name: 'skip', temporary: false, fromUrl: false })
+  assert.equal(bootIdentity({ urlName: null, storedName: null, temporaryName: null }), null)
+})
