@@ -196,6 +196,9 @@ export function dispatchAnnotationViewerDismiss() {
 	dismissManagedSurface(window, 'annotation-viewer')
 }
 
+/** Sent on window by the annotation viewer when the viewer it shows closes or gives way to another; detail `{ surfaceId }`. */
+export const ANNOTATION_VIEWER_CLOSED_EVENT = 'annotation-viewer-closed'
+
 export function dispatchManagedAnnotationViewerRequest(
 	input: AnnotationViewerSurfaceInput,
 	target: Window = window,

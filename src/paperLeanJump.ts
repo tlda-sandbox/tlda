@@ -6,6 +6,7 @@ import { getPaperLeanPlacement, getPaperLeanSections, revealPaperLeanForEditor }
 import type { SvgPage } from './loaders/types'
 import type { LeanCheck, ReadingEntry } from './leanReading'
 import { isLeanVerificationDocView } from './shapes/docViewTarget'
+import { ANNOTATION_VIEWER_CLOSED_EVENT } from './wm/annotation-viewer-surface'
 import { getNavigateToAnchor } from './stores/anchorIndex'
 import { PDF_HEIGHT } from './layoutConstants'
 
@@ -247,7 +248,7 @@ export async function paperLeanEntryBounds(
   target: string,
   label: string,
   onError: (message: string) => void,
-): Promise<{ shapeId: TLShapeId; title: string; bounds: { x: number; y: number; w: number; h: number } } | null> {
+): Promise<{ shapeId: TLShapeId; title: string; bounds: { x: number; y: number; w: number; h: number }; release?: () => void } | null> {
   const section = paperLeanSection(getPaperLeanSections(editor), target, label)
   if (!section) {
     onError(`Paper ⇄ Lean could not locate ${label} for ${target} at ${new Date().toISOString()}.`)
@@ -269,16 +270,91 @@ export async function paperLeanEntryBounds(
     onError(`Paper ⇄ Lean could not show ${label} at ${new Date().toISOString()}: ${describeHtmlIframeLayout(htmlIframeElements.get(section.shapeId))}.`)
     return null
   }
-  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-    if (parent.tagName === 'DETAILS') (parent as HTMLDetailsElement).open = true
-  }
+  const release = openFoldsInPlace(editor, element, htmlIframeElements.get(section.shapeId), shapeBounds.w)
+  // Read after the column may have moved to keep the reader's place.
+  const placed = editor.getShapePageBounds(section.shapeId) ?? shapeBounds
   const extent = declarationExtent(element)
   const heading = element.closest<HTMLElement>('h3') ?? element
   return {
     shapeId: section.shapeId as TLShapeId,
     title: heading.textContent?.trim() || label,
-    bounds: { x: shapeBounds.x, y: shapeBounds.y + extent.top, w: shapeBounds.w, h: extent.height },
+    bounds: { x: placed.x, y: placed.y + extent.top, w: placed.w, h: extent.height },
+    ...(release ? { release } : {}),
   }
+}
+
+// Folds opened in the column for viewers, by their outermost fold: how many
+// viewers still show something inside, and whether the column moved for them.
+type FoldHold = { count: number; folds: HTMLDetailsElement[]; outer: HTMLDetailsElement; moved: boolean; scale: number }
+const foldHolds = new WeakMap<HTMLDetailsElement, FoldHold>()
+
+/**
+ * Open the closed folds an entry sits in (a result's local preamble), so it
+ * can be shown, without moving what the reader is reading. A fold opened in
+ * the column grows its section, and everything below it moved down under the
+ * reader (3,687 px on a real paper). The fold's growth is measured in the
+ * same task it opens in, and this tab's reading offset moves the column up by
+ * it before anything paints: the content above the fold moves up out of
+ * view, and the reader's block stays where it was painted. The returned
+ * release closes those folds again, if they are still open, and moves the
+ * column back, once every viewer showing something inside them has closed; a
+ * fold the reader had open is left as it was.
+ */
+function openFoldsInPlace(editor: Editor, element: HTMLElement, frame: HTMLIFrameElement | undefined, shapeWidth: number): (() => void) | undefined {
+  const ancestors: HTMLDetailsElement[] = []
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    if (parent.tagName === 'DETAILS') ancestors.push(parent as HTMLDetailsElement)
+  }
+  // Another viewer already opened these folds: this one shares them.
+  let hold = ancestors.map(fold => foldHolds.get(fold)).find(Boolean)
+  if (hold) hold.count++
+  else {
+    const folds = ancestors.filter(fold => !fold.open)
+    if (!folds.length) return undefined
+    const outer = folds[folds.length - 1]
+    // Frame pixels to canvas units.
+    const scale = frame?.offsetWidth ? shapeWidth / frame.offsetWidth : 1
+    const closedHeight = outer.getBoundingClientRect().height
+    for (const fold of folds) fold.open = true
+    const grown = (outer.getBoundingClientRect().height - closedHeight) * scale
+    const moved = grown > 0 && getPaperLeanPlacement(editor)?.moveBy(0, -grown) === true
+    hold = { count: 1, folds, outer, moved, scale }
+    for (const fold of folds) foldHolds.set(fold, hold)
+  }
+  const held = hold
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    if (--held.count > 0) return
+    for (const fold of held.folds) foldHolds.delete(fold)
+    const open = held.folds.filter(fold => fold.isConnected && fold.open)
+    // The reader closed it, or a rebuild replaced the page: what they see
+    // is theirs, and nothing is moved back.
+    if (!open.length) return
+    const openHeight = held.outer.getBoundingClientRect().height
+    for (const fold of open) fold.open = false
+    const shrunk = (openHeight - held.outer.getBoundingClientRect().height) * held.scale
+    if (held.moved && shrunk > 0) getPaperLeanPlacement(editor)?.moveBy(0, shrunk)
+  }
+}
+
+const releasesByViewer = new Map<string, () => void>()
+let releasesListening = false
+
+/** Run `release` when the viewer `surfaceId` closes, or another viewer replaces it. */
+export function releaseWhenViewerCloses(surfaceId: string, release: () => void) {
+  releasesByViewer.get(surfaceId)?.()
+  releasesByViewer.set(surfaceId, release)
+  if (releasesListening || typeof window === 'undefined') return
+  releasesListening = true
+  window.addEventListener(ANNOTATION_VIEWER_CLOSED_EVENT, event => {
+    const id = (event as CustomEvent<{ surfaceId?: string }>).detail?.surfaceId
+    const run = id ? releasesByViewer.get(id) : undefined
+    if (!id || !run) return
+    releasesByViewer.delete(id)
+    run()
+  })
 }
 
 /**

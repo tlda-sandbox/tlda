@@ -27,7 +27,7 @@ import type {
   ManagedSurfaceRequest,
 } from '../wm/managed-surfaces'
 import { requestManagedSurface } from '../wm/managed-surfaces'
-import { dispatchManagedAnnotationViewerHide } from '../wm/annotation-viewer-surface'
+import { ANNOTATION_VIEWER_CLOSED_EVENT, dispatchManagedAnnotationViewerHide } from '../wm/annotation-viewer-surface'
 import { sendCanvasPageShapesToBack } from '../shapes/document-pages'
 import { suppressFleetHudCameraTracking } from '../wm/fleet-hud-state'
 import { recordPlaceDeparture } from '../placeStack'
@@ -185,6 +185,14 @@ export function AnnotationViewer({
       if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current)
     }
   }, [mainEditor])
+
+  // Whoever opened something for this viewer (a fold in the column) is told
+  // when it closes or another viewer takes its place.
+  const shownSurfaceId = data?.managedSurfaceId ?? null
+  useEffect(() => {
+    if (!shownSurfaceId) return
+    return () => { window.dispatchEvent(new CustomEvent(ANNOTATION_VIEWER_CLOSED_EVENT, { detail: { surfaceId: shownSurfaceId } })) }
+  }, [shownSurfaceId])
 
   const canvasWrapRef = useRef<HTMLDivElement>(null)
   // A viewer opened on a Lean declaration is as tall as the reader makes it;

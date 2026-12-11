@@ -1,6 +1,6 @@
 import { attachBrowsePencilGestures } from '../tools/browsePencilGestures'
 import { attachHtmlSourceClick } from '../htmlSourceClick'
-import { alignPaperLeanEntryWithPrinted, attachPaperLeanSourceClick, hintPaperLeanEntry, PAPER_LEAN_URL_RE, paperLeanEntryBounds, showPaperLeanDependency } from '../paperLeanJump'
+import { alignPaperLeanEntryWithPrinted, attachPaperLeanSourceClick, hintPaperLeanEntry, PAPER_LEAN_URL_RE, paperLeanEntryBounds, releaseWhenViewerCloses, showPaperLeanDependency } from '../paperLeanJump'
 import { isLeanVerificationDocView } from './docViewTarget'
 import { isFleetHudHidden } from '../wm/fleet-hud-state'
 import {
@@ -28,7 +28,7 @@ import { goToDeckPlace, hideSlide, showAnySlidePreview } from '../sourceSlideHov
 import { bindPreviewEyes, eyeOpenDelayMs, eyeTriggerOpens, insertPreviewEyes, linkPreviewMode } from '../previewEye'
 import { PREVIEW_EYE_CSS } from '../../shared/preview-eye-css.mjs'
 import { getDeviceId, getHumanId, isDeviceReady } from '../fleet/fleet-data.mjs'
-import { dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
+import { createAnnotationViewerSurfaceRequest, dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
 import { getMainEditor } from '../wm/editor-host-bridge'
 import { htmlMarkedElementNear, htmlSlideCanvasBox } from '../htmlSourceAnchors'
 import { placeElement, placeStep, resolveSlideFrame } from '../slideFramePlace'
@@ -2368,7 +2368,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
               const entry = await paperLeanEntryBounds(mainEditor, target, label, onError)
               if (!entry) return
               const leanNotation = link.dataset.leanNotation
-              dispatchManagedAnnotationViewerRequest({
+              const request = {
                 surfaceKey: `${shape.id}:paper-lean:${target}:${label}`,
                 bounds: entry.bounds,
                 shapeIds: [entry.shapeId],
@@ -2382,7 +2382,10 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                 owner,
                 source: `${shape.id}:paper-lean`,
                 viewport: { w: window.innerWidth, h: window.innerHeight },
-              })
+              }
+              dispatchManagedAnnotationViewerRequest(request)
+              // A fold opened in the column to show the entry closes with the viewer.
+              if (entry.release) releaseWhenViewerCloses(createAnnotationViewerSurfaceRequest(request).surfaceId, entry.release)
         }
         const paperLean = project?.projectName && isPaperLean
           ? (root: Document | HTMLElement) => attachPaperLeanSourceClick(root, async (target, _page, label, _fromLabel, link) => {

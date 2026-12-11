@@ -7,8 +7,10 @@
 // means different things in alternate sections, composite notation (`μ̃`, a
 // postfix `(X)`), nested abbreviations and a field path through a `variable`
 // (`model.fit.Δ`). The notation `μ̃` stands for `tilde`, whose definition is
-// long, so a card showing it overflows. Lean 4.36 checks it; run
-// scripts/lean-check.mjs on each companion for the notation uses the column links.
+// long, so a card showing it overflows. Supplement Theorem 3 alone uses the
+// long `sThreeOnly`, which the column folds into a local preamble above it.
+// Lean 4.36 checks it; run scripts/lean-check.mjs on each companion for the
+// notation uses the column links.
 //
 // node tests/fixtures/paper-lean-column/make-project.mjs <dir>
 // then, from <dir>: tlda project link <name> main.tex supplement.tex
@@ -83,7 +85,11 @@ function target(name, title, parts, prefix) {
     tex.push(`\\section{Part ${i}}\n${filler}\n\n\\begin{theorem}\\label{thm:${label}}\nAdding zero to ${i} leaves it unchanged.\n\\end{theorem}\n${filler}\n\n${filler}\n\n\\newpage\n${filler}\n\n\\begin{lemma}\\label{lem:${label}}\nA model's fitted gap with ${i} added is at least ${i}.\n\\end{lemma}\n${filler}\n\n${variance(prefix, i)}\\newpage\n`)
     const scope = i % 2 ? 'Left' : 'Right'
     const D = i % 2 ? '(2 : Nat)' : 'model.fit.Δ'
-    lean.push(`section ${scope}${i}\nlocal notation "D" => ${D}\n-- ---- \\ref{thm:${label}} ----\n-- > Adding zero to ${i} leaves it unchanged.\ntheorem t${i} : D + 0 + ${i} = D + ${i} := by\n  simp\nend ${scope}${i}\n\n`)
+    // Supplement Theorem 3 alone uses `sThreeOnly`, so the column folds that
+    // long definition into a local preamble just above the result.
+    const own = prefix === 's' && i === 3
+    if (own) lean.push('def sThreeOnly (n : Nat) : Nat :=\n' + Array.from({ length: 30 }, (_, k) => `  let _b${k} := n + ${k}\n`).join('') + '  n + 1\n\n')
+    lean.push(`section ${scope}${i}\nlocal notation "D" => ${D}\n-- ---- \\ref{thm:${label}} ----\n-- > Adding zero to ${i} leaves it unchanged.\ntheorem t${i} : D + 0 + ${i} = D + ${i}${own ? ' ∧ sThreeOnly 0 = 1' : ''} := by\n  ${own ? 'exact ⟨by simp, rfl⟩' : 'simp'}\nend ${scope}${i}\n\n`)
     // Every fifth lemma is long, so its section is tall.
     const steps = i % 5 === 0 ? 30 : 3 + i % 6
     const body = Array.from({ length: steps - 1 }, (_, k) => `  have h${k + 1} : model.fit.Δ + ${k + 1} ≥ ${k + 1} := Nat.le_add_left ${k + 1} model.fit.Δ\n`).join('')
