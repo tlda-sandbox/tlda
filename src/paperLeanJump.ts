@@ -6,6 +6,7 @@ import { getPaperLeanPlacement, getPaperLeanSections, revealPaperLeanForEditor }
 import type { SvgPage } from './loaders/types'
 import type { LeanCheck, ReadingEntry } from './leanReading'
 import { isLeanVerificationDocView } from './shapes/docViewTarget'
+import { getNavigateToAnchor } from './stores/anchorIndex'
 
 export const PAPER_LEAN_URL_RE = /-paper-lean\//
 /** How much of a Paper ⇄ Lean section a reader needs in view to read it. */
@@ -433,14 +434,42 @@ export async function jumpToPaperLeanEntry(
  * link in the paper does. Nothing in a section opens a Lean file: the Lean is read on the
  * canvas and is never edited from it.
  */
+/**
+ * A paper item the column has no entry for (`[data-paper-label]`, a
+ * definition's "printed as (A.3) · p. 44") is shown where the paper prints
+ * it, by the navigator a `\ref` click inside the paper uses: the passage in
+ * the reader's reference view, with no camera or column movement. When the
+ * paper cannot show it, `onError` says what is known.
+ */
+export function showPaperPlace(link: HTMLElement, onError: (message: string) => void): boolean {
+  const { paperLabel: label = '', paperTarget: target = '', paperName: name = label, paperPage: page = '' } = link.dataset
+  const navigate = getNavigateToAnchor()
+  const printed = `${name} is printed on ${page ? `p. ${page} of ` : ''}${target}`
+  if (!navigate) {
+    onError(`${printed}; no paper is open on this canvas to show it (at ${new Date().toISOString()}).`)
+    return false
+  }
+  if (navigate(label, label, target || undefined)) return true
+  onError(`${printed}; the paper on this canvas resolved no label ${label} for ${target} (at ${new Date().toISOString()}).`)
+  return false
+}
+
 export function attachPaperLeanSourceClick(
   root: Document | HTMLElement,
   onJumpLabel?: (target: string, page: number, label: string, fromLabel: string, link: HTMLElement) => void,
   onHintLabel?: (target: string, label: string) => (() => void) | undefined,
+  onPaperError?: (message: string) => void,
 ) {
   const useChip = (target: EventTarget | null) =>
     (target as Element | null)?.closest?.<HTMLElement>('[data-lean-jump-label]')
   const activate = (target: EventTarget | null, event: Event) => {
+    const paper = (target as Element | null)?.closest?.<HTMLElement>('[data-paper-label]')
+    if (paper?.dataset.paperLabel && onPaperError) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      showPaperPlace(paper, onPaperError)
+      return
+    }
     const jumpEl = useChip(target)
     const label = jumpEl?.dataset.leanJumpLabel
     if (!jumpEl || !label || !onJumpLabel) return

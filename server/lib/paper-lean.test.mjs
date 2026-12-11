@@ -997,7 +997,8 @@ test('a definition entry says which paper item it is printed as, linked when the
   const entry = name => itemOf(md, `lean:P.${name}`)
   // Both declarations of (A.3)'s block, though the column does not show (A.3).
   for (const name of ['forecastLoss', 'fittedMean']) {
-    assert.match(entry(name), /class="lean-printed"[^>]*>printed as <span title="[^"]*">Eq\. \(A\.3\) · p\. 44<\/span>/)
+    assert.match(entry(name), /class="lean-printed"[^>]*>printed as <span role="button"[^>]* data-paper-label="eq:loss" data-paper-target="main" data-paper-name="Eq\. \(A\.3\)" data-paper-page="44"[^>]*>Eq\. \(A\.3\) · p\. 44<\/span>/)
+    assert.doesNotMatch(/<p class="lean-printed"[^]*?<\/p>/.exec(entry(name))[0], /data-lean-jump-label/, 'not a column jump: the column has no entry for it')
   }
   // A declaration beside (2.1)'s own, which the column shows: a link to it.
   assert.match(entry('meanHelper'), /class="lean-printed"[^>]*>printed as <span role="button"[^>]*data-lean-jump-label="eq:mean"[^>]*>Eq\. \(2\.1\) · p\. 5<\/span>/)

@@ -2390,7 +2390,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                 return
               }
               await showLeanPlace(target, label, link, true)
-            }, (target, label) => hintPaperLeanEntry(mainEditor, target, label))
+            }, (target, label) => hintPaperLeanEntry(mainEditor, target, label), message => showNavigateToast(mainEditor, shape.id, message))
           : null
         const leanSource = paperLean ? paperLean(doc) : () => {}
         // A Lean name's preview opens from the eye before it (src/previewEye.ts),
