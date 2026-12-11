@@ -93,6 +93,16 @@ const EMPTY_MARKS: TocMarks = { byPage: new Map<number, TocMarkRow>(), bySource:
 
 const EMPTY_PAGE_FILES: readonly string[] = []
 
+// React 19 compares `dangerouslySetInnerHTML` by object, so a fresh
+// `{ __html }` on each render rewrites the row's DOM even when its HTML is
+// unchanged: every outline render re-parsed every title. One object per title.
+const TITLE_HTML = new Map<string, { __html: string }>()
+function titleHtml(html: string): { __html: string } {
+  let prop = TITLE_HTML.get(html)
+  if (!prop) TITLE_HTML.set(html, prop = { __html: html })
+  return prop
+}
+
 export function TocTab({ query = '', rowAddition, singlePageOutline = false, pageFilesOverride, onOpenPublishedPage }: { query?: string; rowAddition?: (key: string | undefined, row?: { targetFile?: string; level: string }) => ReactNode; singlePageOutline?: boolean; pageFilesOverride?: readonly string[]; onOpenPublishedPage?: (file: string, anchor?: string) => void }) {
   const workshopEffects = useWorkshopEffects()
   const editor = useEditor()
@@ -1300,7 +1310,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
           <span className="toc-fold-spacer" />
         )}
         {renderCenterButton(h)}
-        <span className="toc-title" onClick={h.unbuilt ? undefined : h.nav} dangerouslySetInnerHTML={{ __html: h.title }} />
+        <span className="toc-title" onClick={h.unbuilt ? undefined : h.nav} dangerouslySetInnerHTML={titleHtml(h.title)} />
         {renderBipartiteBadges(i)}
         {renderRowTiming(h)}
         {addition}
@@ -1363,7 +1373,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
       >
         <span className="toc-fold-spacer" />
         {renderCenterButton(h)}
-        <span className="toc-title" onClick={h.nav} dangerouslySetInnerHTML={{ __html: h.title }} />
+        <span className="toc-title" onClick={h.nav} dangerouslySetInnerHTML={titleHtml(h.title)} />
         {renderBipartiteBadges(i)}
         {renderRowTiming(h)}
       </div>
