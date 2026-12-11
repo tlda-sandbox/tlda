@@ -65,7 +65,7 @@ export class ColumnHandle {
     const y = middleY - COLUMN_HANDLE_HEIGHT / 2
     this.editor.createShape(this.shape(x, y))
     this.pos = { x, y }
-    this.unsub = this.editor.store.listen(({ changes }) => {
+    this.unsub = this.editor.store.listen(({ changes, source }) => {
       if (this.destroyed) return
       for (const r of Object.values(changes.removed) as TLRecord[]) {
         if (r.typeName !== 'shape' || r.id !== this.options.id) continue
@@ -75,7 +75,12 @@ export class ColumnHandle {
       for (const [, rec] of Object.values(changes.updated) as [TLRecord, TLRecord][]) {
         if (rec.typeName !== 'shape' || rec.id !== this.options.id) continue
         const prev = this.pos
-        if (!prev) { this.pos = { x: rec.x, y: rec.y }; return }
+        // The handle is one shape every viewer of the column shares, and each
+        // viewer places it by its own offset. Only this viewer's own pointer
+        // moves it as a drag; a move synced from another viewer is that
+        // viewer's placement, and taking it as a drag here sent the two
+        // viewers' corrections back and forth, the column running away.
+        if (!prev || source !== 'user') { this.pos = { x: rec.x, y: rec.y }; return }
         const dx = rec.x - prev.x
         const dy = rec.y - prev.y
         this.pos = { x: rec.x, y: rec.y }
