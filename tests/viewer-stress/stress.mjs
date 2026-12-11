@@ -563,6 +563,43 @@ async function casePath(browser, run) {
   await ctx.close()
 }
 
+/** After a drag is released: wait 1 s, then press elsewhere on the canvas and drag with the button held. The column must stay still. */
+async function caseAfterRelease(browser, run) {
+  const ctx = await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
+  const page = await openProject(ctx, origin, project, { offset: OFFSETS[offsetNames[run % offsetNames.length]] })
+  await viewSection(page, 6)
+  await startRecorder(page, project)
+  const d = await dragOnce(page, { dy: 200 })
+  await page.waitForTimeout(1000)
+  const mid = await columnState(page, project)
+  const tSecond = await recorderNow(page)
+  // A second press on empty canvas left of the paper, dragged with the button held.
+  const x0 = 40, y0 = Math.round(VIEW.height * 0.5)
+  await page.mouse.move(x0, y0); await page.mouse.down()
+  for (let i = 1; i <= 20; i++) { await page.mouse.move(x0 + 3 * i, y0 + 12 * i); await page.waitForTimeout(16) }
+  await page.mouse.up()
+  await page.waitForTimeout(3000)
+  const rec = await stopRecorder(page)
+  const end = await columnState(page, project)
+  const barWrites = rec.writes.filter(w => w.t > tSecond && w.id.includes('paper-lean-handle'))
+  const sectionMoves = new Set(rec.frames.filter(f => f.t > tSecond).map(f => f.sections.map(x => `${x[1]},${x[2]}`).join('|'))).size
+  const ok = JSON.stringify(mid.offset) === JSON.stringify(end.offset) && barWrites.length === 0 && sectionMoves <= 1
+  record('afterrelease', run, ok, { offsetAfterFirstDrag: mid.offset, offsetAtEnd: end.offset, barWritesDuringSecondDrag: barWrites.length, sectionLayoutsDuringSecondDrag: sectionMoves, firstDragPath: d.pathAtRelease, screenshot: await shot(page, `afterrelease-${run}`) })
+  await ctx.close()
+}
+
+/** A fresh tab: is the drag bar beside the column when the page has loaded? */
+async function caseFreshBar(browser, run) {
+  const ctx = await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
+  const page = await openProject(ctx, origin, project)
+  const st = await columnState(page, project)
+  const top = [...st.sections].sort((a, b) => a.y - b.y)[0]
+  const besideX = top ? top.x - 10 : null
+  const gap = st.handle && besideX !== null ? Math.round(st.handle.x - besideX) : null
+  record('freshbar', run, gap !== null && Math.abs(gap) <= 1, { bar: st.handle, columnX: top?.x, barMinusBesideX: gap, offset: st.offset })
+  await ctx.close()
+}
+
 async function casePanZoom(browser, run) {
   const ctx = await browser.newContext({ viewport: VIEW, ...(args.state ? { storageState: args.state } : {}) })
   const page = await openProject(ctx, origin, project, { offset: OFFSETS[offsetNames[run % offsetNames.length]] })
@@ -640,7 +677,7 @@ let commit = null
   await ctx.close()
 }
 console.log(`origin ${origin} project ${project} commit ${JSON.stringify(commit)}`)
-const table = { path: casePath, stationary: caseStationary, drag: caseDrag, 'rebuild-drag': caseRebuildDrag, marker: caseMarker, names: caseNames, panzoom: casePanZoom, 'two-tabs': caseTwoTabs }
+const table = { afterrelease: caseAfterRelease, freshbar: caseFreshBar, path: casePath, stationary: caseStationary, drag: caseDrag, 'rebuild-drag': caseRebuildDrag, marker: caseMarker, names: caseNames, panzoom: casePanZoom, 'two-tabs': caseTwoTabs }
 for (const name of CASES) {
   for (let run = 0; run < RUNS; run++) {
     try { await table[name](browser, run) } catch (e) { record(name, run, false, { error: String(e?.stack || e).slice(0, 800) }) }
