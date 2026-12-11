@@ -189,7 +189,7 @@ import {
   requestManagedSurface,
 } from '../wm/managed-surfaces'
 import { clientPointToPage } from '../wm/viewport-coordinates'
-import { fleetInteractionFrame, fleetPointerEventPagePoint } from '../wm/fleet-interaction-frame'
+import { fleetInteractionFrame, fleetPointerEventPagePoint, type FleetInteractionFrame } from '../wm/fleet-interaction-frame'
 import { useFleetInteractionFrame } from '../wm/useFleetInteractionFrame'
 import { cancelWMDrop, finishWMDrop, registerWMDropTarget, updateWMDrop, type WMDropPayload } from '../wm/drop-targets'
 import { CHAT_DOC_LINK_SELECTOR, chatPlaceLink, chatRecordReference, openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchChatDocument, forgetPrefetchedChatDocument, noteSharedChatMessages, preopenSharedChatDocuments, openChatMarkdownColumn, openMarkdownChipFromTarget as openMarkdownChipFromTargetElement, openSourcePlaceChip } from './fleet-chat-markdown-open'
@@ -5121,9 +5121,10 @@ function showYankToast(toasts: Pick<ReturnType<typeof useToasts>, 'addToast' | '
   })
 }
 
-type FleetChatMountedProps = { shape: any; maximize?: PanelMaximizeControl }
+export type FleetChatDragCanvas = { editor: Editor; frame: FleetInteractionFrame }
+type FleetChatMountedProps = { shape: any; maximize?: PanelMaximizeControl; senderDragCanvas?: FleetChatDragCanvas }
 
-function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedProps & { showUnreadRail: boolean }) {
+function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: FleetChatMountedProps & { showUnreadRail: boolean }) {
   const toasts = useToasts()
   const { addToast } = toasts
   // The chat log's listeners are registered once; they read the current one.
@@ -8956,6 +8957,7 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
     started: boolean
     captureEl: HTMLElement | null
     pointerId: number
+    canvas?: FleetChatDragCanvas
     _onMain?: boolean
     held?: boolean
   } | null>(null)
@@ -8988,10 +8990,11 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
   const isSelectedRef = useRef(false)
   isSelectedRef.current = useValue('isSelected', () => editor.getSelectedShapeIds().includes(shape.id), [editor, shape.id])
 
+  const senderDragEditor = senderDragCanvas?.editor
+  const senderDragFrame = senderDragCanvas?.frame
   useEffect(() => {
     const logEl = chatLogEl
     if (!logEl) return
-    const frame = interactionFrame
 
     // Document-level capture listeners: fires before tldraw's tl-container
     // listener can intercept. We scope to this chat by checking if the target
@@ -9093,11 +9096,13 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
           const fallbackName = nickEl.dataset.agentName || agentId.replace('fleet:', '')
           const displayName = names[agentId] || fallbackName
           const exactName = exactNames[agentId] || fallbackName
+          senderDragEditor?.markEventAsHandled(e)
           drag = {
             pillId: null, pillType: 'agent' as any, value: exactName,
             displayName, color: ctxRef.current.getAgentColor?.(agentId) || getFleetAgentNickColor(agentId),
             startX: e.clientX, startY: e.clientY,
             started: false, captureEl: logEl, pointerId: e.pointerId,
+            canvas: senderDragEditor && senderDragFrame ? { editor: senderDragEditor, frame: senderDragFrame } : undefined,
           }
         }
       }
@@ -9416,7 +9421,7 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
       if (drag?.pillId) {
         const mainEditor = (window as TldrawEditorWindow).__tldraw_editor__
         const onMain = !!drag._onMain
-        const deleteEditor = onMain && mainEditor ? mainEditor : editor
+        const deleteEditor = onMain && mainEditor ? mainEditor : drag.canvas?.editor ?? editor
         // Delete (and so record) before clearing ACTIVE — see fleet-pill-forensics.
         deleteFleetPill(deleteEditor, drag.pillId as TLShapeId, 'drag-cancel', { surface: 'chat' })
         markFleetPillInactive(String(drag.pillId))
@@ -9450,15 +9455,17 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
     function onPointerMove(e: PointerEvent) {
       const drag = dragRef.current
       if (!drag) return
+      const dragEditor = drag.canvas?.editor ?? editor
+      const frame = drag.canvas?.frame ?? interactionFrame
       // stopImmediatePropagation/preventDefault handled by dragCoordinator
       const dx = e.clientX - drag.startX
       const dy = e.clientY - drag.startY
       if (!drag.started) {
         if (Math.abs(dx) < DRAG_THRESHOLD && Math.abs(dy) < DRAG_THRESHOLD) return
         drag.started = true
-        const pagePos = fleetPointerEventPagePoint(editor, frame, e)
+        const pagePos = fleetPointerEventPagePoint(dragEditor, frame, e)
         const pillId = createShapeId()
-        editor.createShape({
+        dragEditor.createShape({
           id: pillId,
           type: 'fleet-pill' as any,
           x: pagePos.x - 35,
@@ -9475,11 +9482,11 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
         drag.pillId = pillId as unknown as string
         markFleetPillActive(String(pillId))
         // Reset tldraw's state machine via API — avoids cancelling the real pointer stream.
-        editor.cancel()
+        dragEditor.cancel()
       }
       if (drag.pillId) {
-        const pagePos = fleetPointerEventPagePoint(editor, frame, e)
-        editor.updateShape({
+        const pagePos = fleetPointerEventPagePoint(dragEditor, frame, e)
+        dragEditor.updateShape({
           id: drag.pillId as any,
           type: 'fleet-pill' as any,
           x: pagePos.x - 35,
@@ -9495,7 +9502,7 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
         updateWMDrop({
           kind: 'fleet-pill',
           data: {
-            editor,
+            editor: dragEditor,
             pillId: String(drag.pillId),
             pillType: drag.pillType,
             value: drag.value,
@@ -9666,13 +9673,13 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
 
       const onMain = !!drag._onMain
       const mainEditor = (window as TldrawEditorWindow).__tldraw_editor__
-      const dropEditor = (onMain && mainEditor) ? mainEditor : editor
+      const dropEditor = (onMain && mainEditor) ? mainEditor : drag.canvas?.editor ?? editor
       // The drag left this panel and landed on the main canvas, so it is a main
       // canvas gesture from here on. The frame has to move with the point: the
       // conversion below and everything downstream — the drop's hit test, its
       // page/client round trips — must be told the same frame, or the point is
       // in one and the probe is in another.
-      const dropFrame = onMain ? fleetInteractionFrame(dropEditor, undefined) : frame
+      const dropFrame = onMain ? fleetInteractionFrame(dropEditor, undefined) : (drag.canvas?.frame ?? interactionFrame)
       const pagePos = fleetPointerEventPagePoint(dropEditor, dropFrame, e)
       // Give a registered WM drop target — the chat filter zones — first refusal,
       // then fall back. This is the same order FleetAgentsShape uses, and the
@@ -9722,7 +9729,7 @@ function FleetChatInner({ shape, maximize, showUnreadRail }: FleetChatMountedPro
       document.removeEventListener('pointerup', clearPendingPointer, { capture: true })
       document.removeEventListener('pointercancel', clearPendingPointer, { capture: true })
     }
-  }, [addToast, chatLogEl, editor, interactionFrame, openAgentChatFromTarget, openRecordFromTarget, openMarkdownChipFromTarget, suppressSkillHoverDuringChatDrag])
+  }, [addToast, chatLogEl, editor, interactionFrame, senderDragEditor, senderDragFrame, openAgentChatFromTarget, openRecordFromTarget, openMarkdownChipFromTarget, suppressSkillHoverDuringChatDrag])
 
   // Deleting an in-flight pill belongs to unmount alone, so it is its own effect.
   // It used to sit in the cleanup above, which re-runs on every dep change --
@@ -10553,7 +10560,7 @@ function useUnreadRailSubscription(enabled: boolean) {
  * `EditorContext` — including the index editor, which has no canvas behind it —
  * can render this directly. See src/fleet/index-editor.ts.
  */
-export function FleetChatMounted({ shape, maximize }: FleetChatMountedProps) {
+export function FleetChatMounted({ shape, maximize, senderDragCanvas }: FleetChatMountedProps) {
   const editor = useEditor()
   const identity = useFleetIdentity()
   const unreadRailMode = useSyncExternalStore(
@@ -10576,7 +10583,7 @@ export function FleetChatMounted({ shape, maximize }: FleetChatMountedProps) {
   // visible symptom is a flash even when the chat is idle, and the remount also
   // rebuilds the message/rendering hooks. Keep the chat mounted; the inner
   // render cache and live-store views handle event-side cost.
-  return <FleetChatInner shape={shape} maximize={maximize} showUnreadRail={showUnreadRail} />
+  return <FleetChatInner shape={shape} maximize={maximize} senderDragCanvas={senderDragCanvas} showUnreadRail={showUnreadRail} />
 }
 
 export const FleetChatComponent = memo(function FleetChatComponent({ shape }: { shape: any }) {

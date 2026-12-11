@@ -21,7 +21,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EditorContext, TldrawUiToastsProvider, useValue } from 'tldraw'
-import { FleetChatMounted } from '../shapes/FleetChatShape'
+import { FleetChatMounted, type FleetChatDragCanvas } from '../shapes/FleetChatShape'
 import type { PanelMaximizeControl } from '../shapes/FleetPanelChrome'
 import { asEditorContextValue, createIndexEditor, type IndexEditorShape } from './index-editor'
 import { useFleetIdentity } from '../fleet-data-adapter'
@@ -66,6 +66,7 @@ type StandaloneChatProps = {
   /** Distinguishes one panel's state from another's. See panelShapeId. */
   panelKey?: string
   maximize?: PanelMaximizeControl
+  senderDragCanvas?: FleetChatDragCanvas
 }
 
 // Where the visual viewport and the maximized panel were, read-only, at each
@@ -195,6 +196,7 @@ export function StandaloneChatPanel({
   className,
   panelKey = 'index',
   maximize,
+  senderDragCanvas,
 }: StandaloneChatProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const identity = useFleetIdentity()
@@ -287,7 +289,7 @@ export function StandaloneChatPanel({
       {shape && (
         <EditorContext.Provider value={contextValue}>
           <TldrawUiToastsProvider>
-            <FleetChatMounted shape={shape} maximize={maximize} />
+            <FleetChatMounted shape={shape} maximize={maximize} senderDragCanvas={senderDragCanvas} />
           </TldrawUiToastsProvider>
         </EditorContext.Provider>
       )}

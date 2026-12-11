@@ -26,6 +26,7 @@ import { agentDisplayLabel, nudgeFleetPanelResize, nudgeFleetPanelTranslate } fr
 import { FleetPanelButtonGroup } from './FleetPanelChrome'
 import { usePillDrag, type FleetPillDropData } from './FleetAgentsShape'
 import { registerWMDropTarget, type WMDropPayload } from '../wm/drop-targets'
+import { useFleetInteractionFrame } from '../wm/useFleetInteractionFrame'
 // @ts-ignore — vanilla JS module
 import { inboxNoteTask, inboxTaskTransfer, notesClaimedByTasks, projectOwnedFleetTasks } from './fleet-task-inbox.mjs'
 // FleetTaskDetail still has its own composer: a task's reply box is not a chat
@@ -1295,6 +1296,8 @@ function ItemDetail({ item, onApprove }: { item: PaperDetailItem; onApprove: (t:
  * here and the same conversation in a chat panel are the same query.
  */
 function ConversationView({ thread, myName }: { thread: Thread; myName: string }) {
+  const editor = useEditor()
+  const frame = useFleetInteractionFrame()
   const filter = useMemo(
     () => buildFleetDmFilter(myName, thread.friendly) as [string, string][][],
     [myName, thread.friendly],
@@ -1305,6 +1308,7 @@ function ConversationView({ thread, myName }: { thread: Thread; myName: string }
       className="fleet-inbox-conv-panel"
       filter={filter}
       panelKey={`inbox:${thread.partnerId}`}
+      senderDragCanvas={{ editor, frame }}
     />
   )
 }
