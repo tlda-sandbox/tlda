@@ -2374,6 +2374,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                 shapeIds: [entry.shapeId],
                 label: entry.title,
                 leanNotation,
+                leanDeclaration: true,
                 // A click opens it to read; only resting on a name previews it.
                 // Opened unpinned, a clicked name closed itself 0.3 s later.
                 pinned: clicked,

@@ -54,6 +54,8 @@ export interface AnnotationViewerSurfaceInput {
 	shapeIds?: string[]
 	label?: string
 	leanNotation?: string
+	/** The bounds are a Lean declaration's: the viewer reads that declaration and no further. */
+	leanDeclaration?: boolean
 	color?: string
 	chipRect: ManagedSurfaceClientRect
 	useFullBounds?: boolean
@@ -81,6 +83,7 @@ export interface AnnotationViewerSurfacePayload {
 	shapeIds: string[]
 	label?: string
 	leanNotation?: string
+	leanDeclaration?: boolean
 	color?: string
 	chipRect: ManagedSurfaceClientRect
 	useFullBounds: boolean
@@ -96,6 +99,7 @@ export function createAnnotationViewerSurfaceRequest({
 	shapeIds = [],
 	label,
 	leanNotation,
+	leanDeclaration = false,
 	color,
 	chipRect,
 	useFullBounds = false,
@@ -164,6 +168,7 @@ export function createAnnotationViewerSurfaceRequest({
 			shapeIds,
 			label,
 			...(leanNotation ? { leanNotation } : {}),
+			...(leanDeclaration ? { leanDeclaration } : {}),
 			color,
 			chipRect,
 			useFullBounds,

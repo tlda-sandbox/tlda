@@ -92,6 +92,11 @@ export function AnnotationViewer({
   const [data, setData] = useState<ViewerData | null>(null)
   const [state, setState] = useState<ViewerState>('hovering')
   const [size, setSize] = useState({ w: 650, h: 450 })
+  // The width a viewer opened at, which sets a declaration viewer's reading
+  // scale. A resize shows more or less of the declaration at that scale:
+  // refitting the declaration to the new width changed the size of the text
+  // (0.813 → 1.125 on a real paper).
+  const [openedWidth, setOpenedWidth] = useState(650)
   // Where the reader dragged the viewer, held until it closes. Skip, 2026-12-10:
   // "To what extent would it be hard to make the annotation viewer repositionable?"
   const [moved, setMoved] = useState<{ left: number; top: number } | null>(null)
@@ -141,6 +146,7 @@ export function AnnotationViewer({
         frame: payload.frame,
       })
       setSize({ w: request.extent.w, h: request.extent.h })
+      setOpenedWidth(request.extent.w)
       setState(request.persistence.pinned ? 'pinned' : 'hovering')
       prevViewStackRef.current = []
       forwardViewStackRef.current = []
@@ -181,19 +187,20 @@ export function AnnotationViewer({
   }, [mainEditor])
 
   const canvasWrapRef = useRef<HTMLDivElement>(null)
-  // A Lean notation card is as tall as the reader makes it; its clip scrolls
-  // within the height its canvas is given, not a height read from the Lean.
+  // A viewer opened on a Lean declaration is as tall as the reader makes it;
+  // its clip scrolls within the height its canvas is given, not a height
+  // read from the Lean.
   const [canvasWrapHeight, setCanvasWrapHeight] = useState<number | undefined>(undefined)
-  const notationCard = !!data?.managedRequest.payload.leanNotation
+  const declarationView = !!(data?.managedRequest.payload.leanNotation || data?.managedRequest.payload.leanDeclaration)
   useEffect(() => {
     const el = canvasWrapRef.current
-    if (!notationCard || !el) { setCanvasWrapHeight(undefined); return }
+    if (!declarationView || !el) { setCanvasWrapHeight(undefined); return }
     const read = () => setCanvasWrapHeight(Math.max(1, Math.round(el.clientHeight)))
     read()
     const observer = new ResizeObserver(read)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [notationCard, data])
+  }, [declarationView, data])
 
   useEffect(() => {
     if (data?.bulletIdx == null) return
@@ -581,7 +588,7 @@ export function AnnotationViewer({
   // state update would snap the camera back and undo any pan the user did.
   const clipBounds = useMemo<ClipBounds | null>(() => {
     if (!data || !targetBounds) return null
-    if (data.managedRequest.payload.leanNotation) return {
+    if (data.managedRequest.payload.leanNotation || data.managedRequest.payload.leanDeclaration) return {
       ...data.bounds,
       y: data.bounds.y - 12,
       h: data.bounds.h + 24,
@@ -612,6 +619,7 @@ export function AnnotationViewer({
 
   const isPinnedOrNav = state === 'pinned' || state === 'navigated'
   const leanNotation = data.managedRequest.payload.leanNotation
+  const leanDeclaration = !!(leanNotation || data.managedRequest.payload.leanDeclaration)
   // A frame naming no document (a file shown as text) has nowhere for Go to go.
   const hasDestination = !data?.frame || Boolean(data.frame.reading || data.frame.markdownSource || data.frame.href)
   const shouldLetCanvasOwnEvent = (event: { target: EventTarget | null }) =>
@@ -789,18 +797,20 @@ export function AnnotationViewer({
           readOnly={state === 'hovering'}
           // A notation card's names are links: presses reach its Lean, and
           // its wheel scrolls the card, never the paper under it (a
-          // frame's own wheel went to the paper). It scrolls within the
-          // declaration it shows: scrolled past it, the reader lost the
-          // declaration among others, and the wheel could come to rest on a
-          // frame's edge, where no document receives it.
+          // frame's own wheel went to the paper). A viewer opened on a Lean
+          // declaration scrolls within that declaration, at the scale it
+          // opened at: scrolled past it, the reader lost the declaration
+          // among others, and the wheel could come to rest on a frame's
+          // edge, where no document receives it.
           panInteraction={!leanNotation}
           wheelScrollsClip={!!leanNotation}
-          height={leanNotation ? canvasWrapHeight : undefined}
+          height={leanDeclaration ? canvasWrapHeight : undefined}
+          zoom={leanDeclaration ? openedWidth / clipBounds.w : undefined}
           className="annotation-viewer-clip"
           requestedShapeIds={data.shapeIds}
           shapePredicate={isDocumentClipContentShape}
           interactionMode={state === 'hovering' ? 'preview' : 'pinned'}
-          unboundedPanning={!leanNotation}
+          unboundedPanning={!leanDeclaration}
           softAxisLock
         />
         )}
