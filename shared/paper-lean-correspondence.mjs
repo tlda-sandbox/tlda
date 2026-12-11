@@ -699,7 +699,10 @@ export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, ta
  * open namespace.
  */
 export function restatedPairs(content) {
-  const code = maskLeanNonCode(String(content || ''))
+  const text = String(content || '')
+  // Most files restate nothing: neither command appears in them at all.
+  if (!text.includes('#restates') && !text.includes('example')) return []
+  const code = maskLeanNonCode(text)
   const pairs = []
   for (const m of code.matchAll(/^#restates(?:_inductive)?\s+(\S+)\s+(\S+)/gm)) pairs.push({ copy: m[1], original: m[2] })
   for (const m of code.matchAll(/^example\s*:\s*@(\S+)\s*=\s*@(\S+)\s*:=\s*rfl\b/gm)) pairs.push({ copy: m[1], original: m[2] })

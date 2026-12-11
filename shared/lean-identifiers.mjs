@@ -203,12 +203,17 @@ export function leanNotationsUsedBy(index, file, line, text, { imported = false 
 // Whether a file may declare notation for another file (a `local` one is
 // its own): a cheap test before reading its scopes. A command word found,
 // with nothing but `scoped` before it on its line.
-const NOTATION_WORD = /notation|infix|prefix|postfix/g
+const NOTATION_WORDS = ['notation', 'infix', 'prefix', 'postfix']
 function declaresNotation(content) {
   const text = String(content)
-  for (const m of text.matchAll(NOTATION_WORD)) {
-    const lead = text.slice(text.lastIndexOf('\n', m.index) + 1, m.index)
-    if (/^[ \t]*(?:scoped[ \t]+)?$/.test(lead)) return true
+  const spaces = at => { while (text.charCodeAt(at) === 32 || text.charCodeAt(at) === 9) at++; return at }
+  for (let line = 0; line < text.length;) {
+    let at = spaces(line)
+    if (text.startsWith('scoped', at)) at = spaces(at + 6) > at + 6 ? spaces(at + 6) : -1
+    if (at >= 0 && NOTATION_WORDS.some(word => text.startsWith(word, at))) return true
+    const next = text.indexOf('\n', line)
+    if (next < 0) break
+    line = next + 1
   }
   return false
 }
@@ -282,8 +287,12 @@ export function leanDeclarationIndex(files) {
       // The header: imports, then the first command ends it.
       const names = []
       let comment = false
-      for (const raw of String(contents.get(path) || '').split('\n', 400)) {
-        const line = raw.trim()
+      const text = String(contents.get(path) || '')
+      for (let start = 0; start < text.length;) {
+        const newline = text.indexOf('\n', start)
+        const end = newline < 0 ? text.length : newline
+        const line = text.slice(start, end).trim()
+        start = end + 1
         if (comment) { comment = !line.includes('-/'); continue }
         if (!line || line.startsWith('--')) continue
         if (line.startsWith('/-')) { comment = !line.slice(2).includes('-/'); continue }
