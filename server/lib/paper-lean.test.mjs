@@ -1126,3 +1126,40 @@ test('the column folds nothing: no <details> or <summary>, and preamble definiti
   // What only a proof uses, listed under the result.
   assert.match(all, /Used in the proof of Theorem thm:main · 1 items/)
 })
+
+// Nested reading: a name in a definition's card opens that name's
+// definition, as the same name does in the column. A card drew its Lean as
+// plain text, so `treatedK` inside `Dperm`'s card could not be followed.
+test("a definition card's Lean links each name it uses, as the column's entries do", async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const body = [
+    'namespace P',
+    'def treatedK : ℕ := 3',
+    'def Dperm : ℕ := treatedK + 1',
+    '-- ---- \\ref{eq:est} ----',
+    'def estimator : ℕ := Dperm * 2',
+    'end P',
+    '',
+  ].join('\n')
+  const leanIndex = leanDeclarationIndex([{ file: 'checks/E.lean', content: body }])
+  const lines = body.split('\n')
+  const at = text => lines.findIndex(line => line.includes(text)) + 1
+  const estimator = { kind: 'def', name: 'estimator', qualified: 'P.estimator', path: 'checks/E.lean', startLine: at('\\ref{eq:est}'), endLine: at('def estimator'), part: null,
+    source: lines.slice(at('\\ref{eq:est}') - 1, at('def estimator')).join('\n'), declaration: { line: at('def estimator'), text: lines[at('def estimator') - 1] }, check: null, fields: [] }
+  const md = paperLeanSections({
+    revision: 'f'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 1,
+    rows: [row('eq:est', { via: 'body', depth: 0, parent: null, kind: 'equation', envName: '', lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [estimator] } })],
+  }, { leanIndex }).map(s => s.markdown).join('\n')
+  const card = name => md.match(new RegExp(`<template data-lean-def-card="${name.replace('.', '\\.')}">[^]*?</template>`))?.[0] || ''
+  // The column's entry links Dperm.
+  assert.match(md, /data-lean-def="P\.Dperm" data-lean-jump-label="lean:P\.Dperm"/)
+  // Dperm's card links treatedK with the same element the column uses.
+  const dperm = card('P.Dperm')
+  assert.ok(dperm, 'Dperm has a card')
+  assert.match(dperm, /<span class="lean-def" data-lean-def="P\.treatedK" data-lean-jump-label="lean:P\.treatedK"[^>]*>treatedK<\/span>/)
+  // And treatedK, first linked in a card, has its own card to open.
+  assert.ok(card('P.treatedK'), 'treatedK has a card')
+  // And a click on it lands on an entry in the column.
+  assert.match(md, /data-lean-label="lean:P\.treatedK"/)
+})

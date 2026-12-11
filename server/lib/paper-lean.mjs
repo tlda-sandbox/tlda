@@ -840,30 +840,46 @@ function aliasBodyHtml(defs, qualified) {
  * section's page. An HTML block, so it holds no blank line. */
 function definitionCards(defs, nameOf) {
   if (!defs?.used.size) return []
+  // A card's names are links, as the column's are; a name first linked in a
+  // card gets its card too, so the cards are drawn until none is new.
+  const drawn = new Set()
+  const cards = []
+  for (let pending = [...defs.used.values()]; pending.length; pending = [...defs.used.values()].filter(u => !drawn.has(u.primary))) {
+    for (const use of pending) {
+      drawn.add(use.primary)
+      cards.push(...definitionCard(defs, nameOf, use))
+    }
+  }
+  return cards
+}
+
+function definitionCard(defs, nameOf, { primary, original, checkedAt }) {
   const quiet = 'color: #6a737d;'
   const link = 'cursor: pointer; border-bottom: 1px dotted #8b949e;'
-  return [...defs.used.values()].flatMap(({ primary, original, checkedAt }) => {
-    const card = leanDeclarationCard(defs.index, primary)
-    if (!card) return []
-    const at = (path, line) => `<span style="${quiet}">${escapeHtml(path)}:${line}</span>`
-    const out = [`<template data-lean-def-card="${escapeHtml(primary)}">`]
-    const structure = card.kind === 'field' ? `${escapeHtml(shortenLeanNamespaces(card.structure, defs.rootNamespace))}.` : ''
-    out.push(`<div style="margin-bottom: 4px;"><span style="color: #c0607a;">${KEYWORD[card.keyword] || escapeHtml(card.keyword)}</span> <strong title="${escapeHtml(primary)}">${structure}${escapeHtml(card.name)}</strong> · ${at(card.path, card.line)}</div>`)
-    if (original) {
-      const decl = defs.index.declarations.get(original)
-      const how = checkedAt ? `paired by <code>#restates</code> at ${at(checkedAt.path, checkedAt.line)}` : 'matched by its <code>Restated.</code> name'
-      out.push(`<div style="${quiet} font-size: 0.9em; margin-bottom: 4px;">The reader's restatement of <span title="${escapeHtml(original)}">${escapeHtml(original.split('.').slice(-2).join('.'))}</span> · ${at(decl.path, decl.line)} · ${how}. Lean resolves the name to that original.</div>`)
-    }
-    const row = defs.rowByDeclaration.get(primary) || (original && defs.rowByDeclaration.get(original))
-    if (row) out.push(`<div style="${quiet} font-size: 0.9em; margin-bottom: 4px;">In Paper ⇄ Lean as <span role="button" tabindex="0" data-lean-jump-label="${escapeHtml(row.label)}" data-lean-jump-target="${escapeHtml(row.target)}" data-lean-jump-page="${row.clip?.page ?? row.page ?? ''}" data-lean-from="" style="color: #1d4ed8; ${link}">${escapeHtml(nameOf(row.key))}</span></div>`)
-    if (card.doc) out.push(`<div style="color: #4b5563; margin: 2px 0 6px; line-height: 1.45;">${escapeHtml(card.doc)}</div>`)
-    const { text, tooltips } = shortenLeanNamespacesWithMap(card.signature, defs.rootNamespace)
-    out.push(leanCodeBlockHtml(text, { wrap: true, tooltips }))
-    out.push(...aliasBodyHtml(defs, primary).filter(Boolean))
-    if (card.more > 0) out.push(`<div style="${quiet} font-size: 0.85em; margin-top: 4px;">${card.more} more line${card.more === 1 ? '' : 's'} at ${at(card.path, card.line)}</div>`)
-    out.push('</template>')
-    return [out.join('\n'), '']
-  })
+  const card = leanDeclarationCard(defs.index, primary)
+  if (!card) return []
+  const at = (path, line) => `<span style="${quiet}">${escapeHtml(path)}:${line}</span>`
+  const out = [`<template data-lean-def-card="${escapeHtml(primary)}">`]
+  const structure = card.kind === 'field' ? `${escapeHtml(shortenLeanNamespaces(card.structure, defs.rootNamespace))}.` : ''
+  out.push(`<div style="margin-bottom: 4px;"><span style="color: #c0607a;">${KEYWORD[card.keyword] || escapeHtml(card.keyword)}</span> <strong title="${escapeHtml(primary)}">${structure}${escapeHtml(card.name)}</strong> · ${at(card.path, card.line)}</div>`)
+  if (original) {
+    const decl = defs.index.declarations.get(original)
+    const how = checkedAt ? `paired by <code>#restates</code> at ${at(checkedAt.path, checkedAt.line)}` : 'matched by its <code>Restated.</code> name'
+    out.push(`<div style="${quiet} font-size: 0.9em; margin-bottom: 4px;">The reader's restatement of <span title="${escapeHtml(original)}">${escapeHtml(original.split('.').slice(-2).join('.'))}</span> · ${at(decl.path, decl.line)} · ${how}. Lean resolves the name to that original.</div>`)
+  }
+  const row = defs.rowByDeclaration.get(primary) || (original && defs.rowByDeclaration.get(original))
+  if (row) out.push(`<div style="${quiet} font-size: 0.9em; margin-bottom: 4px;">In Paper ⇄ Lean as <span role="button" tabindex="0" data-lean-jump-label="${escapeHtml(row.label)}" data-lean-jump-target="${escapeHtml(row.target)}" data-lean-jump-page="${row.clip?.page ?? row.page ?? ''}" data-lean-from="" style="color: #1d4ed8; ${link}">${escapeHtml(nameOf(row.key))}</span></div>`)
+  if (card.doc) out.push(`<div style="color: #4b5563; margin: 2px 0 6px; line-height: 1.45;">${escapeHtml(card.doc)}</div>`)
+  // Its names resolved as its entry's are (definitionEntry): each one the
+  // column's link to the declaration it names.
+  const ns = primary.includes('.') ? primary.split('.')[0] : defs.rootNamespace
+  const shown = card.kind === 'field' ? `${shortenLeanNamespaces(card.structure, ns)}.${card.name}` : shortenLeanNamespaces(primary, ns)
+  const block = { path: card.path, startLine: card.line, endLine: card.endLine, declaration: { line: card.line, text: card.signature } }
+  out.push(renderLeanExcerpt(card.signature, { rootNamespace: ns, identify: excerptIdentifiers(defs, block, shown) }))
+  out.push(...aliasBodyHtml(defs, primary).filter(Boolean))
+  if (card.more > 0) out.push(`<div style="${quiet} font-size: 0.85em; margin-top: 4px;">${card.more} more line${card.more === 1 ? '' : 's'} at ${at(card.path, card.line)}</div>`)
+  out.push('</template>')
+  return [out.join('\n'), '']
 }
 
 const SECTION_STYLE = `<style>
