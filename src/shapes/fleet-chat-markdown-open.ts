@@ -19,10 +19,12 @@ import { fleetSearchResultAgentChatFilter } from '../../shared/filter-semantics.
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter'
 import type { AnnotationViewerSlideFrame } from '../wm/annotation-viewer-surface'
 import { dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
-import { documentPreviewTarget, loadDocumentLinkPreview, slidePreviewTarget } from '../fleet/reference-preview.mjs'
+import { documentPreviewTarget, loadDocumentLinkPreview, projectLinkTarget, slidePreviewTarget } from '../fleet/reference-preview.mjs'
 import { resolveSlideFrame } from '../slideFramePlace'
 import { firstTypesetLine, resolveSourcePlace } from '../sourceMap'
-import { navigateToSourcePage } from '../panels/helpers'
+import { navigateToAnchor, navigateToPage, navigateToSourcePage } from '../panels/helpers'
+import { recordPlaceDeparture } from '../placeStack'
+import type { ProjectContextValue } from '../PanelContext'
 import { updateReferenceDocviews } from '../docviewReference'
 import { pdfToEditorCanvas, SYNCTEX_VIEWBOX_OFFSET } from '../synctexAnchor'
 import { PDF_HEIGHT } from '../layoutConstants'
@@ -139,6 +141,30 @@ export function openSourceLineChip(target: HTMLElement): boolean {
   try { address = new URL(href, window.location.href) } catch { return false }
   if (address.origin !== window.location.origin || address.searchParams.get('render') !== 'source') return false
   window.open(appendToken(address.toString()), '_blank', 'noopener,noreferrer')
+  return true
+}
+
+/**
+ * A plain click on a link to a page of the project being read,
+ * `/?project=<this project>&page=N` (with an optional `#anchor`), moves this
+ * reader there, as the table of contents does, and records the place it left
+ * so Back returns to it. A link to another project is not claimed.
+ */
+export function openProjectPageLink(editor: Editor, target: HTMLElement, doc: Pick<ProjectContextValue, 'pages' | 'projectName'> | null | undefined, showError?: (message: string) => void): boolean {
+  const element = target.closest<HTMLAnchorElement>('a[href]')
+  if (!element || !doc?.projectName) return false
+  const href = element.getAttribute('href') || ''
+  const link = projectLinkTarget(href, window.location.href)
+  if (!link?.page || link.project !== doc.projectName) return false
+  const mainEditor = (window as Window & { __tldraw_editor__?: Editor }).__tldraw_editor__ || editor
+  if (link.page > doc.pages.length) {
+    showError?.(`${href}: ${doc.projectName} has ${doc.pages.length} page${doc.pages.length === 1 ? '' : 's'} in this reader, so page ${link.page} cannot be shown.`)
+    return true
+  }
+  const anchor = decodeURIComponent(new URL(href, window.location.href).hash.slice(1))
+  recordPlaceDeparture(mainEditor)
+  if (anchor) navigateToAnchor(mainEditor, doc, link.page, anchor)
+  else navigateToPage(mainEditor, doc, link.page)
   return true
 }
 
