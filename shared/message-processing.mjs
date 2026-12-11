@@ -1,7 +1,7 @@
 // message-processing.mjs — shared pipeline for chat message text processing.
 // Used by MCP chat()/compose(), daemon rechat RPC, and server unquote-file.
 import { describeFetchError } from './fetch-error.mjs'
-import { parseLeanLineReference } from './lean-line-reference.mjs'
+import { parseSourceLineReference, sourceLineLocation } from './lean-line-reference.mjs'
 import fs from 'fs'
 import path from 'path'
 import { assertChatAttachmentPathAllowed, guessMimeType, resolveFilePath, uploadBufferToServer, uploadFileToServer } from './chat-file-processing.mjs'
@@ -13,6 +13,7 @@ const pathRe = new RegExp(
   `(?<![\\/\\w])((?:~?\\/|\\.\\.?\\/|\\.[\\w\\-]+\\/|[\\w])[\\w.\\-\\/]*\\.(?:${PATH_EXT}))(?!\\w)`,
   'g'
 )
+const pathLineRe = new RegExp(`${pathRe.source}(?::([1-9]\\d*)(?:-([1-9]\\d*))?(?![\\w:]))?`, 'g')
 
 // A page of a tlda document, `/docs/<project>/<file>.html#L420`, is an app
 // route, not a file on this machine: it names a place for the reader's chat to
@@ -108,11 +109,11 @@ export function detectAttachments(message, agentCwd, serverBaseUrl = null, optio
     const apiPath = apiFileUrlToLocalPath(href, serverBaseUrl)
     let filePath = apiPath || markdownHrefToLocalPath(href, agentCwd)
     // The explicit link still shares a snapshot. Upload the file, and carry
-    // the source location separately. Ordinary files (including literal
-    // colon-named files) keep their existing attachment semantics.
+    // the source location separately. A literal colon-named file that exists
+    // keeps its existing attachment semantics.
     let location = null
     if (!apiPath && (!filePath || !fs.existsSync(filePath))) {
-      const ref = parseLeanLineReference(filePath || href)
+      const ref = parseSourceLineReference(filePath || href)
       const source = ref && (filePath ? ref.path : markdownHrefToLocalPath(ref.path, agentCwd))
       if (source) {
         filePath = source
@@ -162,8 +163,13 @@ export function detectAttachments(message, agentCwd, serverBaseUrl = null, optio
   // 3a-quater. Bare tlda document routes stay as written (see DOC_ROUTE_RE).
   working = working.replace(DOC_ROUTE_RE, (m) => (isDocRoute(m) ? maskToken('U', m) : m))
   // 3b. Bare file paths — any match enters the pipeline; missing files are marked broken.
-  working = working.replace(pathRe, (match, filePath) => {
+  // A `:N` or `:N-M` written right after the path is the line it names: it
+  // is carried on the attachment, not left behind as text after the chip.
+  working = working.replace(pathLineRe, (match, filePath, line, endLine) => {
     const resolved = resolveFilePath(filePath, agentCwd)
+    const location = line ? sourceLineLocation(filePath, line, endLine ?? null) : null
+    // A range that runs backwards names no line: the path alone is attached.
+    const unread = line && !location ? match.slice(filePath.length) : ''
     options.onBarePath?.(filePath, resolved)
     if (
       fs.existsSync(resolved) &&
@@ -173,12 +179,13 @@ export function detectAttachments(message, agentCwd, serverBaseUrl = null, optio
       return match
     }
     const id = attIdx++
+    const lines = location ? { line: location.line, ...(location.endLine ? { endLine: location.endLine } : {}) } : null
     if (fs.existsSync(resolved)) {
-      inlineAttachments.push({ type: 'file', id, path: resolved, name: path.basename(resolved) })
+      inlineAttachments.push({ type: 'file', id, path: resolved, name: path.basename(resolved), ...lines })
     } else {
-      inlineAttachments.push({ type: 'file', id, path: resolved, name: path.basename(resolved), broken: true })
+      inlineAttachments.push({ type: 'file', id, path: resolved, name: path.basename(resolved), ...lines, broken: true })
     }
-    return `{{att:${id}}}`
+    return `{{att:${id}}}${unread}`
   })
   // Restore masked regions (inline spans first, then fences — reverse of masking order)
   working = working.replace(/\x00I(\d+)\x00/g, (_, i) => masked[+i])

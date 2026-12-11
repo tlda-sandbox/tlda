@@ -126,7 +126,7 @@ test('the italicized Lean citation opens the whole path at its cited line on the
   assert.ok(anchor, body.querySelector('.pretty-msg-body')?.innerHTML)
   assert.equal(anchor.textContent, citation)
   assert.deepEqual(Object.fromEntries(new URL(anchor.href).searchParams), {
-    path: leanPath, event: '41', render: 'lean', line: '23',
+    path: leanPath, event: '41', render: 'source', line: '23',
   })
   assert.equal(new URL(anchor.href).hash, '#L23')
 })

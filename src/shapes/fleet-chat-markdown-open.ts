@@ -125,6 +125,23 @@ export function openChatFileCard(_editor: Editor, target: HTMLElement, _beside?:
   return true
 }
 
+/**
+ * A file shared with a cited line that has no place in a document of its own
+ * here (Lean, code, text): its uploaded copy as a page scrolled to that line,
+ * with the line marked. Markdown, Quarto, TeX and PDF chips are not claimed;
+ * their openers read the line from the chip.
+ */
+export function openSourceLineChip(target: HTMLElement): boolean {
+  const element = target.closest<HTMLElement>('a.ref-chip-doc[data-url][data-line]')
+  if (!element || /\.(?:md|markdown|qmd|tex|pdf)$/i.test(element.dataset.path || '')) return false
+  const href = element.getAttribute('href') || ''
+  let address: URL
+  try { address = new URL(href, window.location.href) } catch { return false }
+  if (address.origin !== window.location.origin || address.searchParams.get('render') !== 'source') return false
+  window.open(appendToken(address.toString()), '_blank', 'noopener,noreferrer')
+  return true
+}
+
 type DocumentSourceRead = Awaited<ReturnType<typeof documentSourceFile>> | { error: unknown }
 // Only the current hover owns this read. Leaving the link discards it; clicking
 // consumes it. This starts the existing source lookup before the click, while

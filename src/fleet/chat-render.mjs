@@ -1,4 +1,4 @@
-import { leanSourceLocation, missingLiteralLeanReference } from '../../shared/lean-line-reference.mjs'
+import { leanSourceLocation, missingLiteralLeanReference, sourceLineLocation } from '../../shared/lean-line-reference.mjs'
 import { renderReviewedAction } from './reviewed-action-card.mjs'
 // chat-render.mjs — Standalone chat line renderer.
 //
@@ -158,26 +158,35 @@ function pendingAttachmentFootnoteHtml(renderedPending) {
   return renderedPending ? `<div class="chat-attachment-footnote">${esc(PENDING_ATTACHMENT_FOOTNOTE)}</div>` : ''
 }
 
-// Plain citations and old records open through the message owner's existing
-// read route. An explicit share with uploaded bytes stays on that snapshot.
-function leanSourceLink(ref, eventId, label, uploadUrl) {
+// The uploaded file as a page scrolled to the cited line, with the line
+// marked: GET /api/file?render=source (server/lib/lean-source-page.mjs).
+// Only an upload on this origin; any other address is returned unchanged.
+export function sourceLinePageUrl(uploadUrl, location) {
   const origin = globalThis.window?.location?.origin || 'https://tlda.local'
   let url
-  if (uploadUrl) {
-    try { url = new URL(uploadUrl, origin) } catch { return null }
-    if (url.origin !== origin || url.pathname !== '/api/file' || !url.searchParams.get('path')) return null
-  } else {
-    if (!Number.isSafeInteger(eventId) || eventId <= 0) return null
-    url = new URL('/api/file-preview', origin)
-    url.searchParams.set('path', ref.path)
-    url.searchParams.set('event', String(eventId))
-  }
-  url.searchParams.set('render', 'lean')
+  try { url = new URL(uploadUrl, origin) } catch { return uploadUrl }
+  if (url.origin !== origin || url.pathname !== '/api/file' || !url.searchParams.get('path')) return uploadUrl
+  url.searchParams.set('render', 'source')
+  url.searchParams.set('line', String(location.line))
+  if (location.endLine) url.searchParams.set('endLine', String(location.endLine))
+  return `${url.pathname}${url.search}#L${location.line}`
+}
+
+// A citation with no upload (an old record whose literal `File.lean:23` was
+// looked up as a filename) opens through the message owner's existing read
+// route.
+function leanSourceLink(ref, eventId) {
+  if (!Number.isSafeInteger(eventId) || eventId <= 0) return null
+  const origin = globalThis.window?.location?.origin || 'https://tlda.local'
+  const url = new URL('/api/file-preview', origin)
+  url.searchParams.set('path', ref.path)
+  url.searchParams.set('event', String(eventId))
+  url.searchParams.set('render', 'source')
   url.searchParams.set('line', String(ref.line))
   if (ref.endLine) url.searchParams.set('endLine', String(ref.endLine))
   const location = `${ref.path}:${ref.line}${ref.endLine ? '-' + ref.endLine : ''}`
-  const hover = uploadUrl ? '' : ` data-file-event="${eventId}" data-file="${esc(ref.path)}" data-line="${ref.line}"${ref.endLine ? ` data-end-line="${ref.endLine}"` : ''}`
-  return `<a class="chat-link${uploadUrl ? '' : ' file-line-ref'}" href="${esc(url.pathname + url.search)}#L${ref.line}" target="_blank" rel="noopener" title="${esc(location)}"${hover}>${esc(label || location)}</a>`
+  const hover = ` data-file-event="${eventId}" data-file="${esc(ref.path)}" data-line="${ref.line}"${ref.endLine ? ` data-end-line="${ref.endLine}"` : ''}`
+  return `<a class="chat-link file-line-ref" href="${esc(url.pathname + url.search)}#L${ref.line}" target="_blank" rel="noopener" title="${esc(location)}"${hover}>${esc(location)}</a>`
 }
 
 // The Markdown renderer has already excluded existing anchors and fenced code.
@@ -202,16 +211,16 @@ export function attachmentTokenHtml(message, inlineAttachments, idx) {
     }
   }
   if (att?.type === 'file') {
-    const name = esc(att.label || att.name || att.path?.split('/').pop() || 'file')
+    // A cited line belongs to the file named, of any type. It is kept on the
+    // chip, which the click opens at that line.
+    const cited = att.line && att.url && !att.broken ? sourceLineLocation(att.path, att.line, att.endLine ?? null) : null
+    const fileName = att.name || att.path?.split('/').pop() || 'file'
+    const name = esc(att.label || (cited ? `${fileName}:${cited.line}${cited.endLine ? `-${cited.endLine}` : ''}` : fileName))
     const filePath = esc(att.path || '')
     const reason = att.error || att.reason || (att.broken ? 'upload failed or file not found' : '')
     const legacy = missingLiteralLeanReference(att)
     if (legacy) {
       const html = leanSourceLink(legacy, message?._dbId)
-      if (html) return { html, pending: false }
-    } else if (att.line && att.url && !att.broken) {
-      const location = leanSourceLocation(att.path, att.line, att.endLine)
-      const html = location && leanSourceLink(location, message?._dbId, att.label, att.url)
       if (html) return { html, pending: false }
     }
     // An attachment that did not upload still renders as the path. It used to
@@ -256,9 +265,12 @@ export function attachmentTokenHtml(message, inlineAttachments, idx) {
       ? ` data-project="${esc(projectRef.project)}" data-project-artifact-id="${esc(projectRef.id)}" data-project-version="${esc(projectRef.version)}"${projectRef.hash ? ` data-project-hash="${esc(projectRef.hash)}"` : ''}`
       : ''
     const pathAttr = ` data-path="${esc(projectRef?.path || att.path || '')}"`
-    const titleAttr = projectRef ? ` title="Project version ${esc(projectRef.version)} for this message"` : ''
+    const lineAttrs = cited ? ` data-line="${cited.line}"${cited.endLine ? ` data-end-line="${cited.endLine}"` : ''}` : ''
+    const titleAttr = projectRef ? ` title="Project version ${esc(projectRef.version)} for this message"`
+      : cited ? ` title="${esc(`${att.path}:${cited.line}${cited.endLine ? `-${cited.endLine}` : ''}`)}"` : ''
+    const tag = referenceTag(cited ? sourceLinePageUrl(url, cited) : url)
     return {
-      html: `${referenceTag(url).open} class="ref-chip ref-chip-doc"${pathAttr}${urlAttr}${projectAttrs}${titleAttr}><span class="ref-chip-doc-icon">${icon}</span>${name}${projectVersionChipHtml(projectRef)}${referenceTag(url).close}`,
+      html: `${tag.open} class="ref-chip ref-chip-doc"${pathAttr}${urlAttr}${lineAttrs}${projectAttrs}${titleAttr}><span class="ref-chip-doc-icon">${icon}</span>${name}${projectVersionChipHtml(projectRef)}${tag.close}`,
       pending: false,
     }
   }

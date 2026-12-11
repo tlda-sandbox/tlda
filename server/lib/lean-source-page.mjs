@@ -1,4 +1,4 @@
-import { leanSourceLocation } from '../../shared/lean-line-reference.mjs'
+import { sourceLineLocation } from '../../shared/lean-line-reference.mjs'
 import { leanTokens } from '../../shared/lean-highlight.mjs'
 import { LEAN_NAME } from '../../shared/lean-identifiers.mjs'
 
@@ -9,12 +9,13 @@ function escapeText(text) {
 // The caller supplies only the source already admitted by the upload or
 // message-owner reader. A real fragment puts the cited line in view without JS.
 // Without a line (a shared Lean file rather than a citation), the whole file
-// is shown and nothing is marked.
+// is shown and nothing is marked. A cited line of any text file is shown the
+// same way: the file, scrolled to that line, with the line marked.
 export async function sendLeanSourcePage(res, file, { line, endLine }, read) {
   const whole = (line === undefined || line === '') && (endLine === undefined || endLine === '')
   if (whole && !/\.lean$/i.test(String(file))) return res.status(400).type('text').send('Expected a Lean file.')
-  const ref = whole ? null : leanSourceLocation(file, line, endLine)
-  if (!whole && !ref) return res.status(400).type('text').send('Expected a Lean file and a positive source line.')
+  const ref = whole ? null : sourceLineLocation(String(file), line, endLine === undefined || endLine === '' ? null : endLine)
+  if (!whole && !ref) return res.status(400).type('text').send('Expected a positive source line.')
   const text = await read()
   const lines = text.split(/\r?\n/)
   const finalNewline = text.endsWith('\n')

@@ -474,7 +474,7 @@ export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, 
       : readSharedDocumentThroughOwner({ fleetStore, sendDaemonEphemeral, document: { authorId: event.from, path: filePath } })
     let read
     try {
-      if (req.query.render === 'lean') {
+      if (req.query.render === 'source') {
         // This opens the full source. Keep it tied to the file named in
         // this event, including a terminal text event's original attachment.
         const cited = event.metadata?.tool === '_text' ? { ...event, text: event.metadata.arg } : event
@@ -849,7 +849,7 @@ export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, 
         res.download(resolved, path.basename(resolved), { dotfiles: 'allow' })
         return
       }
-      if (req.query.render === 'lean') {
+      if (req.query.render === 'source') {
         return await sendLeanSourcePage(res, resolved, req.query, () => fs.promises.readFile(resolved, 'utf8'))
       }
       if (req.query.render === 'markdown') {
