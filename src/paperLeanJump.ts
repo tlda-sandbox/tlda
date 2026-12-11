@@ -130,7 +130,10 @@ function declarationExtent(element: HTMLElement) {
     if (sibling.matches('h1,h2,h3,h4,details')) break
     if (sibling.matches('pre')) { end = sibling; break }
   }
-  return { top, height: Math.max(60, offsetTopInDoc(end) + (end.offsetHeight || 0) - top) }
+  // The statement itself, below the heading and the variables in force: the
+  // line a paper item is read level with.
+  const statement = end === heading ? top : offsetTopInDoc(end)
+  return { top, statement, height: Math.max(60, offsetTopInDoc(end) + (end.offsetHeight || 0) - top) }
 }
 
 function findEntry(section: SvgPage, target: string, label: string, frame = htmlIframeElements.get(section.shapeId)): HTMLElement | undefined {
@@ -304,7 +307,7 @@ export async function jumpToPaperLeanEntry(
   const paperBounds = paperShapeId ? editor.getShapePageBounds(paperShapeId) : null
   const paperY = paperBounds ? paperBounds.y + (paperOffsetY ?? 0) : null
   const placement = paperBounds && getPaperLeanPlacement(editor)
-  const keepPaperInPlace = (x: number, width: number, y: number, height: number) => {
+  const keepPaperInPlace = (x: number, width: number, y: number, height: number, level?: number) => {
     if (!placement || !paperBounds || paperY === null) return false
     const vp = editor.getViewportPageBounds()
     const left = Math.max(vp.minX, placement.minimumX())
@@ -312,8 +315,11 @@ export async function jumpToPaperLeanEntry(
     const columnFits = x >= vp.minX && x <= right && (x >= left || x + width <= paperBounds.x)
     if ((!columnFits && left > right) || paperY < vp.minY || paperY >= vp.maxY) return false
 
-    const lastTop = vp.maxY - Math.min(height, vp.h)
     const leanX = columnFits ? x : Math.max(left, Math.min(right, x))
+    // A located statement is read level with the printed item; what heads it
+    // (its title, the variables in force) sits above.
+    if (level !== undefined) return placement.moveBy(leanX - x, paperY - level)
+    const lastTop = vp.maxY - Math.min(height, vp.h)
     const leanY = y >= vp.minY && y <= lastTop ? y : Math.max(vp.minY, Math.min(lastTop, paperY))
     return placement.moveBy(leanX - x, leanY - y)
   }
@@ -359,7 +365,7 @@ export async function jumpToPaperLeanEntry(
   const leanW = bounds.w
   const leanY = bounds.y + offsetTopInDoc(element)
   const extent = declarationExtent(element)
-  if (keepPaperInPlace(leanX, leanW, bounds.y + extent.top, extent.height)) {
+  if (keepPaperInPlace(leanX, leanW, bounds.y + extent.top, extent.height, bounds.y + extent.statement)) {
     pulseHeadingElement(element)
     return true
   }
