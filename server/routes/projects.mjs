@@ -37,7 +37,7 @@ import {
   projectPartsRoot, readProjectPartsManifest, writeProjectPartsManifest, referencedSourcePaths,
   projectDocumentRoots,
   listDocumentAssociations,
-  isClientOwnedSourcePath, readClientSourceManifest,
+  isClientOwnedSourcePath, readClientSourceManifest, validateSourceFilePath,
   beginProjectSourceTransaction,
   updateClientSourceManifest,
   replaceSourceFilesAsync,
@@ -49,7 +49,7 @@ import {
 import { deriveBookCollections, hasRetainedBookPage } from '../lib/book-collections.mjs'
 import { deleteProjectAndBuildSubmissions, serializedPublication, withBuildAdmissionsHeld, rerunFailedRevision, rebuildMissingArtifacts, reconcileStrandedLifecycles, acceptedRevisionBuildStatus, isRevisionQueued, killBuild, revisionAcceptedAt, runningBuildOf, runningBuildsOf, activeBuildRevisionsOf, builtSavesOf } from '../lib/build-dispatch.mjs'
 import { DEFAULT_ONLINE_PRUNE_EXPIRE, pruneSourceGitRefsAndScheduleRepack } from '../lib/source-git-maintenance.mjs'
-import { shadowRepoDir } from '../lib/shadow-repo.mjs'
+import { historicalRenderInput, listVersions, shadowRepoDir } from '../lib/shadow-repo.mjs'
 
 // The wire status says `building` for a waiting build and a running one alike, as it
 // always has, so nothing that waits on it changes. This says which: true only while
@@ -1224,6 +1224,44 @@ router.get('/:name/source-place', requireRead, async (req, res) => {
       }
     }
     res.json({ reached: true, projectPath, page, pageSource, revision })
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error?.message || String(error) })
+  }
+})
+
+// A read-only capture of one paper page as its reader has it beside its
+// Paper ⇄ Lean column (server/lib/reading-capture.mjs). `version` is the
+// reader's section `?v=` or the reader's build hash; omitted, the version on
+// the column shape of the project's canvas is used.
+router.get('/:name/reading-capture', requireRead, async (req, res) => {
+  try {
+    const name = req.params.name
+    const project = await readProject(name)
+    if (!project) return res.status(404).json({ error: `No project "${name}"` })
+    const page = Number(req.query.page)
+    if (!Number.isSafeInteger(page) || page < 1) return res.status(400).json({ error: `page must be a positive page number, not ${JSON.stringify(req.query.page ?? null)}` })
+    const version = typeof req.query.version === 'string' && req.query.version.trim() ? req.query.version.trim() : null
+    if (version && !/^[0-9a-f]{7,40}$/i.test(version)) return res.status(400).json({ error: `version must be a section version (?v=) or a build hash, not ${JSON.stringify(version)}` })
+    const resolveBuild = async ref => {
+      const hash = ref || (await listVersions(name, { limit: 1 }))[0]?.hash
+      if (!hash) return null
+      const selected = await historicalRenderInput(name, hash)
+      return { hash: selected.revision, sourceRevision: selected.sourceRevision || selected.revision, input: selected.input, timestamp: selected.timestamp, repoDir: selected.repoDir }
+    }
+    const readBuildFile = async (build, file) => {
+      validateSourceFilePath(name, file)
+      try {
+        return (await execFileAsync('git', ['show', `${build.input}:${file}`], { cwd: build.repoDir, encoding: 'utf8', timeout: 10000, maxBuffer: 20 * 1024 * 1024 })).stdout
+      } catch { return null }
+    }
+    const { readingCapture } = await import('../lib/reading-capture.mjs')
+    const markdown = await readingCapture({
+      name, project, page, version, outDir: getOutputDir(name),
+      shapes: await getRoomRecords(syncRoomName(name), 'html-page'),
+      target: typeof req.query.target === 'string' && req.query.target ? req.query.target : null,
+      resolveBuild, readBuildFile,
+    })
+    res.set('Cache-Control', 'no-store').type('text/markdown; charset=utf-8').send(markdown)
   } catch (error) {
     res.status(error.status || 500).json({ error: error?.message || String(error) })
   }
