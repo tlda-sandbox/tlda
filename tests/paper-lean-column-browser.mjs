@@ -7,7 +7,7 @@
 //   <checkout>: the project's linked checkout; a rebuild is a source edit there.
 //   checks (default: all): frame drift restack complete remote reading
 //                          rebuild dragrebuild edge strayup afterrelease
-//                          twotab over fresh marker fit2499 fit1600
+//                          settle twotab over fresh marker fit2499 fit1600
 //                          cite200z16 cite200z1 cite32kz16 cite32kz1 release
 // twotab opens a second reader of the project with its own offset.
 // rebuild also fails if a section on screen gets shorter while the rebuild
@@ -41,6 +41,14 @@ if (outDir) mkdirSync(outDir, { recursive: true })
 // A source edit to the statement of every theorem in the main target's Lean
 // (so every section showing one is rebuilt with new content), and to the paper.
 let revision = Date.now() % 1_000_000
+// The same edit to the Lean alone (the paper is not rebuilt): each changed
+// section's frame is replaced behind the one on screen.
+function rebuildLean() {
+  revision++
+  const lean = join(checkout, 'checks/main/claims.lean')
+  writeFileSync(lean, readFileSync(lean, 'utf8').replace(/(\ntheorem t\d+ : )(D \+ 0|0 \+ D)( \+ )/g, (_, head, term, tail) => head + (term === 'D + 0' ? '0 + D' : 'D + 0') + tail))
+}
+
 function rebuild() {
   revision++
   const lean = join(checkout, 'checks/main/claims.lean')
@@ -389,6 +397,46 @@ const checks = {
     return { pressedOn: inside.element, drag: change(before, released), noButton: change(released, moved), frameDrag: change(released, after), unheardPressDrag: change(after, unheard),
       pass: change(before, released).dy === DY && change(released, moved).dx === 0 && change(released, moved).dy === 0 &&
         change(released, after).dx === 0 && change(released, after).dy === 0 && change(after, unheard).dx === 0 && change(after, unheard).dy === 0 }
+  },
+  // A rebuild's new frame first reports a height short of its true one, then
+  // the true one about half a second later (measured on a real copy: 1,591
+  // reported 1,555 first, 2,100 reported 1,957). The section on screen keeps
+  // its height through the swap and ends at the true height.
+  async settle(page) {
+    // Every section is watched; the first whose frame is swapped gets the
+    // short-then-true reports.
+    await page.evaluate(section => {
+      const editor = window.__tldraw_editor__
+      const watched = editor.getCurrentPageShapes().filter(s => s.id.startsWith(section))
+        .map(s => ({ id: s.id, h: s.props.h, staged: false }))
+      window.__settle = { watched: watched.length, staged: 0, error: null, section: null, height: null, swappedAt: null, lowest: Infinity, last: null }
+      const t0 = performance.now()
+      const watch = () => { try { step() } catch (error) { window.__settle.error = String(error) } requestAnimationFrame(watch) }
+      const step = () => {
+        const settle = window.__settle
+        for (const w of watched) {
+          if (settle.section) break
+          const frames = [...document.querySelectorAll('iframe')].filter(f => f.closest('[data-shape-id]')?.getAttribute('data-shape-id') === w.id)
+          if (frames.some(f => f.style.visibility === 'hidden') && !w.staged) { w.staged = true; settle.staged++ }
+          else if (w.staged && frames.length === 1) {
+            Object.assign(settle, { section: w.id, height: Math.round(w.h), swappedAt: Math.round(performance.now() - t0) })
+            const report = height => window.dispatchEvent(new MessageEvent('message', { data: { type: 'tlda-resize', shapeId: w.id, height }, source: frames[0].contentWindow }))
+            setTimeout(() => report(w.h - 150), 50)
+            setTimeout(() => report(w.h), 600)
+          }
+        }
+        const h = settle.section && editor.getShape(settle.section)?.props.h
+        if (typeof h === 'number') { settle.lowest = Math.min(settle.lowest, h); settle.last = h }
+      }
+      requestAnimationFrame(watch)
+    }, SECTION)
+    const t = (await read(page)).t
+    rebuildLean()
+    await rebuildLanded(page, t)
+    await page.waitForFunction(() => window.__settle.section !== null, null, { timeout: 60_000 }).catch(() => {})
+    await sleep(4000)
+    const seen = await page.evaluate(() => ({ ...window.__settle, lowest: Math.round(window.__settle.lowest), last: Math.round(window.__settle.last) }))
+    return { ...seen, pass: seen.section !== null && seen.lowest >= seen.height - 1 && Math.abs(seen.last - seen.height) <= 1 }
   },
   // A fresh tab whose viewer's identity is slow to arrive, on a canvas whose
   // shared bar another viewer left far away: the bar is put beside this

@@ -99,6 +99,12 @@ const navigateDedupe = createNavigateDedupe()
 // member joining a book does not need to be seen faster than that. A failed
 // read answers no membership, which leaves the link's own failure report.
 const BOOK_MEMBERSHIP_TTL_MS = 60_000
+// After a frame swap: how long a decrease waits for a contradicting report,
+// and for how long after the swap decreases wait at all.
+const FRAME_SWAP_DECREASE_HOLD_MS = 1000
+const FRAME_SWAP_SETTLE_MS = 3000
+// Height reports re-delivered once they have held: applied as they stand.
+const settledResizeReports = new WeakSet<Event>()
 let bookMembershipRead: { at: number; collections: Promise<BookCollection[]> } | null = null
 function bookMembershipForLinks(): Promise<BookCollection[]> {
   if (!bookMembershipRead || Date.now() - bookMembershipRead.at > BOOK_MEMBERSHIP_TTL_MS) {
@@ -907,6 +913,13 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
   const pageLinkHoverSeqRef = useRef(0)
   const measuredGeometryWriterRef = useRef(createMeasuredGeometryWriter())
   const markingDocumentWidthRef = useRef<number | null>(null)
+  // A replacement frame reports a height short of its true one at first and
+  // its true height about half a second later (measured on a real copy: 1,591
+  // reported 1,555 first; 2,100 reported 1,957). Shortly after a swap, a
+  // decrease is applied only once no other report has followed it for a while.
+  const frameSwappedAtRef = useRef(-Infinity)
+  const frameCommittedRef = useRef(false)
+  const heldDecreaseRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const detachRglSyncRef = useRef<(() => void) | null>(null)
   const detachCanvasMarksRef = useRef<(() => void) | null>(null)
@@ -2187,6 +2200,18 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         const isSlideShape = current.props.url?.includes('_tldaH=')
         const minH = isSlideShape ? current.props.h : 200
         const newH = Math.max(minH, 200, Math.round(e.data.height))
+        if (heldDecreaseRef.current) { clearTimeout(heldDecreaseRef.current); heldDecreaseRef.current = null }
+        if (newH < current.props.h - 5 && !settledResizeReports.has(e) &&
+          performance.now() - frameSwappedAtRef.current < FRAME_SWAP_SETTLE_MS) {
+          const { data, source } = e
+          heldDecreaseRef.current = setTimeout(() => {
+            heldDecreaseRef.current = null
+            const settled = new MessageEvent('message', { data, source })
+            settledResizeReports.add(settled)
+            window.dispatchEvent(settled)
+          }, FRAME_SWAP_DECREASE_HOLD_MS)
+          return
+        }
         const hasMarkingChrome = Boolean(iframeRef.current?.contentDocument?.querySelector('.tlda-marking-pick'))
         if (hasMarkingChrome && markingDocumentWidthRef.current === null) {
           // The answer is deliberately outside the chapter column. Remember
@@ -2292,6 +2317,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
     return () => {
       if (!viewportId) clearLiveDeckLayout(shape.id)
       window.removeEventListener('message', handler)
+      if (heldDecreaseRef.current) { clearTimeout(heldDecreaseRef.current); heldDecreaseRef.current = null }
       window.removeEventListener('pointerdown', noteDocviewTouch, true)
       window.removeEventListener('wheel', noteDocviewTouch, true)
       if (docLinkHoverTimerRef.current) clearTimeout(docLinkHoverTimerRef.current)
@@ -2549,6 +2575,8 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
               onCommit={swapped => {
                 const frame = iframeRef.current
                 if (!frame) return
+                if (frameCommittedRef.current) frameSwappedAtRef.current = performance.now()
+                frameCommittedRef.current = true
                 handleIframeLoad(swapped)
                 setFrameEpoch(epoch => epoch + 1)
               }}
