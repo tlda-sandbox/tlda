@@ -101,7 +101,7 @@ test('a fragmentless document previews at its top; a viewer link names its proje
   assert.equal(preview.documentPreviewTarget('/docs/course/d.html#their-peers', base), null, 'a fragment is a place')
   assert.equal(preview.documentPreviewTarget('/docs/course/d.html?token=t', base), null)
   assert.equal(preview.documentPreviewTarget('https://elsewhere.test/docs/course/d.html', base), null)
-  assert.deepEqual(preview.projectLinkTarget('/?project=homework-07&page=3', base), { project: 'homework-07', page: 3 })
+  assert.deepEqual(preview.projectLinkTarget('/?project=homework-07&page=3', base), { project: 'homework-07', page: 3, item: null, target: null })
   assert.equal(preview.projectLinkTarget('https://elsewhere.test/?project=a', base), null)
 })
 

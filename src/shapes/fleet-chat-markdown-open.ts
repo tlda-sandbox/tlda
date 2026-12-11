@@ -21,7 +21,9 @@ import type { AnnotationViewerSlideFrame } from '../wm/annotation-viewer-surface
 import { dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
 import { documentPreviewTarget, loadDocumentLinkPreview, projectLinkTarget, slidePreviewTarget } from '../fleet/reference-preview.mjs'
 import { resolveSlideFrame } from '../slideFramePlace'
-import { firstTypesetLine, resolveSourcePlace } from '../sourceMap'
+import { allLabels, firstTypesetLine, resolveSourcePlace } from '../sourceMap'
+import { jumpToPaperLeanEntry } from '../paperLeanJump'
+import { getPaperLeanSections } from '../paperLeanVisibility'
 import { navigateToAnchor, navigateToPage, navigateToSourcePage } from '../panels/helpers'
 import { recordPlaceDeparture } from '../placeStack'
 import type { ProjectContextValue } from '../PanelContext'
@@ -148,15 +150,21 @@ export function openSourceLineChip(target: HTMLElement): boolean {
  * A plain click on a link to a page of the project being read,
  * `/?project=<this project>&page=N` (with an optional `#anchor`), moves this
  * reader there, as the table of contents does, and records the place it left
- * so Back returns to it. A link to another project is not claimed.
+ * so Back returns to it; `&item=<label>` moves it to that paper item
+ * (openPaperItem). A link to another project is not claimed.
  */
 export function openProjectPageLink(editor: Editor, target: HTMLElement, doc: Pick<ProjectContextValue, 'pages' | 'projectName'> | null | undefined, showError?: (message: string) => void): boolean {
   const element = target.closest<HTMLAnchorElement>('a[href]')
   if (!element || !doc?.projectName) return false
   const href = element.getAttribute('href') || ''
   const link = projectLinkTarget(href, window.location.href)
-  if (!link?.page || link.project !== doc.projectName) return false
+  if (!link || link.project !== doc.projectName || (!link.page && !link.item)) return false
   const mainEditor = (window as Window & { __tldraw_editor__?: Editor }).__tldraw_editor__ || editor
+  if (link.item) {
+    openPaperItem(mainEditor, doc, link.item, link.target, message => showError?.(message))
+    return true
+  }
+  if (!link.page) return false
   if (link.page > doc.pages.length) {
     showError?.(`${href}: ${doc.projectName} has ${doc.pages.length} page${doc.pages.length === 1 ? '' : 's'} in this reader, so page ${link.page} cannot be shown.`)
     return true
@@ -166,6 +174,43 @@ export function openProjectPageLink(editor: Editor, target: HTMLElement, doc: Pi
   if (anchor) navigateToAnchor(mainEditor, doc, link.page, anchor)
   else navigateToPage(mainEditor, doc, link.page)
   return true
+}
+
+/**
+ * A paper item by its \label, `/?project=<p>&item=<label>[&target=<texBase>]`
+ * (shared/paper-item-link.mjs): the reader moves to where the item is printed,
+ * a third of the way down the view, and when the Paper ⇄ Lean column carries
+ * the item its declaration is brought level with it, as a margin marker's
+ * click does (jumpToPaperLeanEntry, the paper kept in place).
+ */
+function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectName'>, item: string, texTarget: string | null, showError: (message: string) => void) {
+  const matches = allLabels().filter(label => label.label === item && (!texTarget || label.targetName === texTarget))
+  // Without a target, the first target's label: what `\ref` in it prints.
+  const label = matches[0]
+  if (!label) {
+    const loaded = allLabels().length
+    showError(`${doc.projectName} has no item "${item}"${texTarget ? ` in ${texTarget}` : ''}: ${loaded
+      ? `none of the ${loaded} labels in this reader's source map is "${item}".`
+      : 'this reader has no source map loaded (the project is not a built TeX paper).'}`)
+    return
+  }
+  const place = pdfToEditorCanvas(editor, label.page, 0, label.yTop ?? 0)
+  const pageShape = editor.getCurrentPageShapes().find(shape => (shape as { type: string }).type === 'svg-page'
+    && (shape.props as { pageIndex?: number }).pageIndex === label.page - 1)
+  if (!place || !pageShape) {
+    showError(`${doc.projectName}: ${item} is printed on page ${label.page}, which is not on this canvas.`)
+    return
+  }
+  recordPlaceDeparture(editor)
+  const view = editor.getViewportPageBounds()
+  editor.centerOnPoint({ x: place.pageBounds.x + place.pageBounds.width / 2, y: place.canvasY + view.h / 6 })
+  const section = getPaperLeanSections(editor).flatMap(page => page.paperLeanEntries || [])
+    .find(entry => entry.label === label.label && (!label.targetName || entry.target === label.targetName))
+  if (!section) return
+  void jumpToPaperLeanEntry(editor, {
+    target: section.target, label: label.label, paperShapeId: pageShape.id, paperOffsetY: place.canvasY - place.pageBounds.y,
+    onError: showError,
+  })
 }
 
 type DocumentSourceRead = Awaited<ReturnType<typeof documentSourceFile>> | { error: unknown }

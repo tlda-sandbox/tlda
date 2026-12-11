@@ -2,7 +2,7 @@
 export const SOURCE_TOOL = {
       name: 'ref',
       mutates: 'no',
-      description: 'Read a tlda project\'s source (read-only) — project- and version-aware. Resolves the project name to a source file and reads a paginated line window (default 400 lines). Pass `version` (a git hash) to read a past version from the project\'s snapshot history, or `sourceRevision` to pin a source commit in the owning checkout. These selectors are mutually exclusive; omit both for current synchronized source. Pass `ref` (a label/theorem number like "thm:main" or "2.1") to jump straight to that location. Header reports the window + total lines, with a hint to page. For annotations use annotations.',
+      description: 'Read a tlda project\'s source (read-only) — project- and version-aware. Resolves the project name to a source file and reads a paginated line window (default 400 lines). Pass `version` (a git hash) to read a past version from the project\'s snapshot history, or `sourceRevision` to pin a source commit in the owning checkout. These selectors are mutually exclusive; omit both for current synchronized source. Pass `ref` (a label/theorem number like "thm:main" or "2.1") to jump straight to that location; a compiled ref also returns the chat link that takes a reader to the item in the paper, e.g. [Proposition S7.1](/?project=<p>&item=prop:permutation). Header reports the window + total lines, with a hint to page. For annotations use annotations.',
       inputSchema: {
         type: 'object',
         properties: {
