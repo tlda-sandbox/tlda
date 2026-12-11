@@ -916,3 +916,18 @@ test("a notation use's card sits on its symbol, never on a closing bracket; an a
     ['poissonRow', 'poissonRow : ℕ → ℝ := poissonRow n'],
   ])
 })
+
+test('a block edited after its Lean check shows the Lean as it now reads, and says so', async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const body = ['namespace P', '-- ---- \\ref{thm:main} ----', 'theorem mainClaim : 2 = 2 := rfl', 'end P', ''].join('\n')
+  const lines = body.split('\n')
+  const claim = { kind: 'theorem', name: 'mainClaim', qualified: 'P.mainClaim', path: 'checks/Main.lean', startLine: 2, endLine: 3, part: null,
+    source: lines.slice(1, 3).join('\n'), declaration: { line: 3, text: lines[2] },
+    check: { status: 'stale', statement: 'OLD_STATEMENT : 1 = 1', checkedAt: '2026-12-11T07:00:00.000Z', assumes: [] }, fields: [] }
+  const record = { revision: 'b'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 1,
+    rows: [row('thm:main', { via: 'body', depth: 0, parent: null, line: 1, lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [claim] } })] }
+  const md = paperLeanSections(record).map(s => s.markdown).join('\n')
+  assert.doesNotMatch(md, /OLD_STATEMENT/, 'the statement from before the edit is not shown')
+  assert.match(md, /Edited after its last Lean check \(last checked 2026-12-11 07:00 UTC\)/)
+  assert.match(md, /mainClaim/)
+})

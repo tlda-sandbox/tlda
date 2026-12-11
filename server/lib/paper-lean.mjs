@@ -1067,23 +1067,34 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     // signature (preserving binder names and inline audit notes) up front and
     // keep the raw kernel-elaborated type one click away below it.
     const verifiedStatus = block.check?.status === 'checked' || block.check?.status === 'partial'
+    // A block edited after its Lean check is shown as it now reads. Its
+    // record's statement is the text before the edit: showing that left the
+    // reader looking at the old Lean with nothing saying a change was waiting.
+    const stale = block.check?.status === 'stale'
+    const recordStatement = stale ? null : block.check?.statement
+    if (stale) {
+      const when = block.check.checkedAt ? ` (last checked ${escapeHtml(String(block.check.checkedAt).replace('T', ' ').slice(0, 16))} UTC)` : ''
+      out.push(`<p class="lean-doc" style="color: #9a5b00;">Edited after its last Lean check${when}. This is the Lean as it now reads; Lean has not checked it yet.</p>`, '')
+    }
     // A proved-by definition states the claim in its body: shown whole.
-    const authored = block.kind === 'theorem' && verifiedStatus && block.check?.statement
+    const authored = block.kind === 'theorem' && ((verifiedStatus && recordStatement) || stale)
       ? (block.provedBy ? definitionText(block.declaration?.text) : authoredTheoremSignature(block.declaration?.text))
       : null
     const identify = excerptIdentifiers(defs, block, itemName(row))
     // The elaborated statement already carries the section's variables.
-    if (authored || !block.check?.statement) out.push(...variablesHtml(defs, block, blockNs, itemName(row)))
+    if (authored || !recordStatement) out.push(...variablesHtml(defs, block, blockNs, itemName(row)))
     if (authored) {
       out.push(renderLeanExcerpt(authored, { rootNamespace: blockNs, isStructure: false, links: story?.links, identify }), '')
-      out.push('<details>', '<summary>Kernel-elaborated type</summary>', '')
-      out.push(renderLeanExcerpt(block.check.statement, { rootNamespace: blockNs, isStructure: false, identify, sourceNotation: false }), '')
-      out.push('</details>', '')
+      if (recordStatement) {
+        out.push('<details>', '<summary>Kernel-elaborated type</summary>', '')
+        out.push(renderLeanExcerpt(recordStatement, { rootNamespace: blockNs, isStructure: false, identify, sourceNotation: false }), '')
+        out.push('</details>', '')
+      }
     } else {
       // A block of several declarations (a part (a) stated beside the
       // structure holding (b) and (c)) is shown whole: every one is the item.
-      const text = block.check?.statement || (block.declarations?.length > 1 ? leanCode(block.source) : null) || block.declaration?.text || leanCode(block.source)
-      if (text) out.push(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null, identify, sourceNotation: !block.check?.statement }), '')
+      const text = recordStatement || (block.declarations?.length > 1 ? leanCode(block.source) : null) || block.declaration?.text || leanCode(block.source)
+      if (text) out.push(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null, identify, sourceNotation: !recordStatement }), '')
     }
   }
   if (story) out.push(story.html, '')
