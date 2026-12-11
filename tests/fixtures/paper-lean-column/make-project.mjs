@@ -6,8 +6,9 @@
 // page with items (61 in all, some tall). The Lean uses a scoped `D` that
 // means different things in alternate sections, composite notation (`μ̃`, a
 // postfix `(X)`), nested abbreviations and a field path through a `variable`
-// (`model.fit.Δ`). It is written to be read beside the paper; it is not
-// checked here.
+// (`model.fit.Δ`). The notation `μ̃` stands for `tilde`, whose definition is
+// long, so a card showing it overflows. Lean 4.36 checks it; run
+// scripts/lean-check.mjs on each companion for the notation uses the column links.
 //
 // node tests/fixtures/paper-lean-column/make-project.mjs <dir>
 // then, from <dir>: tlda project link <name> main.tex supplement.tex
@@ -41,8 +42,7 @@ variable (model : Model)
 abbrev common (f : Nat) : Nat → Nat := fun _ => f
 abbrev historyValues (f : Nat) : Nat → Nat := common f
 
-def tilde (μ : Nat) : Nat := μ + 1
-local notation "μ̃" => tilde 3
+${'def tilde (μ : Nat) : Nat :=\n' + Array.from({ length: 40 }, (_, k) => `  let _a${k} := μ + ${k}\n`).join('') + '  μ + 1\n'}local notation "μ̃" => tilde 3
 def bracketed (n : Nat) : Nat := n * 2
 local postfix:max "(X)" => bracketed
 

@@ -181,6 +181,19 @@ export function AnnotationViewer({
   }, [mainEditor])
 
   const canvasWrapRef = useRef<HTMLDivElement>(null)
+  // A Lean notation card is as tall as the reader makes it; its clip scrolls
+  // within the height its canvas is given, not a height read from the Lean.
+  const [canvasWrapHeight, setCanvasWrapHeight] = useState<number | undefined>(undefined)
+  const notationCard = !!data?.managedRequest.payload.leanNotation
+  useEffect(() => {
+    const el = canvasWrapRef.current
+    if (!notationCard || !el) { setCanvasWrapHeight(undefined); return }
+    const read = () => setCanvasWrapHeight(Math.max(1, Math.round(el.clientHeight)))
+    read()
+    const observer = new ResizeObserver(read)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [notationCard, data])
 
   useEffect(() => {
     if (data?.bulletIdx == null) return
@@ -512,52 +525,55 @@ export function AnnotationViewer({
     closeViewer()
   }, [closeViewer])
 
-  // Move drag: the strip along the top edge, between the corner buttons.
-  const handleMoveStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+  // A handle follows the pointer that pressed it until that pointer lets go.
+  // The handle captures the pointer: without that, a pointer off the thin
+  // strip or corner was over the viewer (which keeps its own pointer events)
+  // or over a frame (which keeps them all), so the drag stopped following and
+  // the release was never seen; the next press then dragged with the old one.
+  const followPointer = useCallback((e: React.PointerEvent<HTMLDivElement>, onMove: (ev: PointerEvent) => void) => {
     e.preventDefault()
     stopEventPropagation(e)
+    const handle = e.currentTarget
+    const pointerId = e.pointerId
+    try { handle.setPointerCapture(pointerId) } catch { /* the press already ended */ }
+    const move = (ev: PointerEvent) => { if (ev.pointerId === pointerId) onMove(ev) }
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return
+      handle.removeEventListener('pointermove', move)
+      handle.removeEventListener('pointerup', end)
+      handle.removeEventListener('pointercancel', end)
+      handle.removeEventListener('lostpointercapture', end)
+      try { handle.releasePointerCapture(pointerId) } catch { /* already released */ }
+    }
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', end)
+    handle.addEventListener('pointercancel', end)
+    handle.addEventListener('lostpointercapture', end)
+  }, [])
+
+  // Move drag: the strip along the top edge, between the corner buttons.
+  const handleMoveStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect()
     const start = { x: e.clientX, y: e.clientY, left: box.left, top: box.top }
-    const onMove = (ev: PointerEvent) => {
+    followPointer(e, ev => {
       // Keep enough of the viewer on screen to grab it again.
       setMoved({
         left: Math.min(window.innerWidth - 120, Math.max(120 - box.width, start.left + ev.clientX - start.x)),
         top: Math.min(window.innerHeight - 40, Math.max(0, start.top + ev.clientY - start.y)),
       })
-    }
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
-  }, [])
+    })
+  }, [followPointer])
 
-  // Resize drag
-  const resizeRef = useRef<{ startX: number; startY: number; startW: number; startH: number } | null>(null)
-  const handleResizeStart = useCallback((e: React.PointerEvent) => {
-    e.preventDefault()
-    stopEventPropagation(e)
-    resizeRef.current = { startX: e.clientX, startY: e.clientY, startW: size.w, startH: size.h }
-    const onMove = (ev: PointerEvent) => {
-      if (!resizeRef.current) return
-      const dw = ev.clientX - resizeRef.current.startX
-      const dh = ev.clientY - resizeRef.current.startY
+  // Resize drag: the corner at the bottom right.
+  const handleResizeStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const start = { x: e.clientX, y: e.clientY, w: size.w, h: size.h }
+    followPointer(e, ev => {
       setSize({
-        w: Math.max(300, resizeRef.current.startW + dw),
-        h: Math.max(200, resizeRef.current.startH + dh),
+        w: Math.max(300, start.w + ev.clientX - start.x),
+        h: Math.max(200, start.h + ev.clientY - start.y),
       })
-    }
-    const onUp = () => {
-      resizeRef.current = null
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-  }, [size])
+    })
+  }, [followPointer, size])
 
   // Stable bounds reference for CanvasClipPanel. The inner clip panel has a
   // useEffect that resets its camera whenever `bounds` changes; with an inline
@@ -760,7 +776,7 @@ export function AnnotationViewer({
     >
       {leanNotation && <code className="annotation-viewer-lean-notation">{leanNotation}</code>}
       {/* Canvas — read-only, full page width, click anywhere to pin */}
-      <div ref={canvasWrapRef} className="annotation-viewer-canvas" style={leanNotation ? { flex: 1 } : { height: size.h }}>
+      <div ref={canvasWrapRef} className="annotation-viewer-canvas" style={leanNotation ? { flex: 1, minHeight: 0 } : { height: size.h }}>
         {data.frame ? (
           <SlideIframePreview key={data.managedSurfaceId} frame={data.frame} width={size.w} height={size.h} />
         ) : (
@@ -771,12 +787,20 @@ export function AnnotationViewer({
           maxHeightFraction={0.5}
           emphasizeShapeIds={data.shapeIds}
           readOnly={state === 'hovering'}
+          // A notation card's names are links: presses reach its Lean, and
+          // its wheel scrolls the card, never the paper under it (a
+          // frame's own wheel went to the paper). It scrolls within the
+          // declaration it shows: scrolled past it, the reader lost the
+          // declaration among others, and the wheel could come to rest on a
+          // frame's edge, where no document receives it.
           panInteraction={!leanNotation}
+          wheelScrollsClip={!!leanNotation}
+          height={leanNotation ? canvasWrapHeight : undefined}
           className="annotation-viewer-clip"
           requestedShapeIds={data.shapeIds}
           shapePredicate={isDocumentClipContentShape}
           interactionMode={state === 'hovering' ? 'preview' : 'pinned'}
-          unboundedPanning
+          unboundedPanning={!leanNotation}
           softAxisLock
         />
         )}
