@@ -1421,7 +1421,8 @@ function definitionEntry(defs, qualified) {
     const inColumn = [...defs.rowByDeclaration.values()].includes(printed)
     out.push(`<p class="lean-printed" style="color: #6a737d; font-size: 0.85em;">printed as ${inColumn
       ? `<span role="button" tabindex="0" class="lean-use-chip" data-lean-jump-label="${escapeHtml(printed.label)}" data-lean-jump-target="${escapeHtml(printed.target)}" data-lean-jump-page="${page ?? ''}" data-lean-from="${escapeHtml(shown)}" title="Jump to ${escapeHtml(itemName(printed))} in Paper ⇄ Lean">${where}</span>`
-      : `<span title="No result the column shows reaches ${escapeHtml(itemName(printed))}, so it has no entry here.">${where}</span>`}</p>`, '')
+      // Not in the column: it opens where the paper prints it, as a \ref there does.
+      : `<span role="button" tabindex="0" class="lean-use-chip" data-paper-label="${escapeHtml(printed.label)}" data-paper-target="${escapeHtml(printed.target)}" data-paper-name="${escapeHtml(itemName(printed))}" data-paper-page="${page ?? ''}" title="Show ${escapeHtml(itemName(printed))} where the paper prints it. No result the column shows reaches it, so it has no entry here.">${where}</span>`}</p>`, '')
   }
   if (card.doc) out.push(`<p class="lean-doc">${escapeHtml(card.doc)}</p>`, '')
   out.push(...variablesHtml(defs, block, ns, shown))
