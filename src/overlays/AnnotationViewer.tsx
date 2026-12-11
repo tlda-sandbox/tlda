@@ -766,7 +766,7 @@ export function AnnotationViewer({
           maxHeightFraction={0.5}
           emphasizeShapeIds={data.shapeIds}
           readOnly={state === 'hovering'}
-          panInteraction
+          panInteraction={!leanNotation}
           className="annotation-viewer-clip"
           requestedShapeIds={data.shapeIds}
           shapePredicate={isDocumentClipContentShape}
