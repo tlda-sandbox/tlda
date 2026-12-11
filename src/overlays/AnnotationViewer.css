@@ -106,6 +106,13 @@
   left: 0;
 }
 
+.annotation-viewer-nav-hop {
+  left: 72px;
+}
+.annotation-viewer-nav-hop svg {
+  top: 0;
+  left: 0;
+}
 .annotation-viewer-nav-right {
   right: 0;
 }

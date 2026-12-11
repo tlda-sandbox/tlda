@@ -5,7 +5,9 @@
 // companion per target that gives the Paper ⇄ Lean column one section per
 // page with items (61 in all, some tall). The Lean uses a scoped `D` that
 // means different things in alternate sections, composite notation (`μ̃`, a
-// postfix `(X)`), nested abbreviations and a field path through a `variable`
+// postfix `(X)`), nested abbreviations (historyValues → common → constant,
+// a chain of three definitions, the first long enough to scroll) and a
+// field path through a `variable`
 // (`model.fit.Δ`). The notation `μ̃` stands for `tilde`, whose definition is
 // long, so a card showing it overflows. Supplement Theorem 3 alone uses the
 // long `sThreeOnly`, which the column shows in a local preamble above it.
@@ -41,9 +43,9 @@ structure Model where
 
 variable (model : Model)
 
-abbrev common (f : Nat) : Nat → Nat := fun _ => f
-abbrev historyValues (f : Nat) : Nat → Nat := common f
-
+abbrev constant (f : Nat) : Nat → Nat := fun _ => f
+abbrev common (f : Nat) : Nat → Nat := constant f
+${'abbrev historyValues (f : Nat) : Nat → Nat :=\n' + Array.from({ length: 30 }, (_, k) => `  let _h${k} := f + ${k}\n`).join('') + '  common f\n'}
 ${'def tilde (μ : Nat) : Nat :=\n' + Array.from({ length: 40 }, (_, k) => `  let _a${k} := μ + ${k}\n`).join('') + '  μ + 1\n'}local notation "μ̃" => tilde 3
 def bracketed (n : Nat) : Nat := n * 2
 local postfix:max "(X)" => bracketed

@@ -2401,6 +2401,9 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                 label: entry.title,
                 leanNotation,
                 leanDeclaration: true,
+                // A name inside an opened viewer replaces what it shows; its
+                // Back steps back over the hop.
+                hop: !!iframe.closest('.annotation-viewer'),
                 // A click opens it to read; only resting on a name previews it.
                 // Opened unpinned, a clicked name closed itself 0.3 s later.
                 pinned: clicked,

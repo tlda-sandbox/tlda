@@ -56,6 +56,8 @@ export interface AnnotationViewerSurfaceInput {
 	leanNotation?: string
 	/** The bounds are a Lean declaration's: the viewer reads that declaration and no further. */
 	leanDeclaration?: boolean
+	/** Opened from a name inside the viewer already showing: a hop its Back steps back over. */
+	hop?: boolean
 	color?: string
 	chipRect: ManagedSurfaceClientRect
 	useFullBounds?: boolean
@@ -84,6 +86,7 @@ export interface AnnotationViewerSurfacePayload {
 	label?: string
 	leanNotation?: string
 	leanDeclaration?: boolean
+	hop?: boolean
 	color?: string
 	chipRect: ManagedSurfaceClientRect
 	useFullBounds: boolean
@@ -100,6 +103,7 @@ export function createAnnotationViewerSurfaceRequest({
 	label,
 	leanNotation,
 	leanDeclaration = false,
+	hop = false,
 	color,
 	chipRect,
 	useFullBounds = false,
@@ -169,6 +173,7 @@ export function createAnnotationViewerSurfaceRequest({
 			label,
 			...(leanNotation ? { leanNotation } : {}),
 			...(leanDeclaration ? { leanDeclaration } : {}),
+			...(hop ? { hop } : {}),
 			color,
 			chipRect,
 			useFullBounds,

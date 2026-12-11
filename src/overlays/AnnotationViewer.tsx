@@ -116,6 +116,16 @@ export function AnnotationViewer({
   }, [])
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const clickStartRef = useRef<{ x: number; y: number } | null>(null)
+  // The definitions a reader came through by clicking names inside this
+  // viewer, each as it was left: what it showed, where, at what size, and
+  // scrolled how far. Back steps to the last; closing the viewer forgets them.
+  type Hop = { data: ViewerData; size: { w: number; h: number }; openedWidth: number; moved: { left: number; top: number } | null; camera: { x: number; y: number; z: number } | null }
+  const hopsRef = useRef<Hop[]>([])
+  const [hopDepth, setHopDepth] = useState(0)
+  const [restoredCamera, setRestoredCamera] = useState<{ x: number; y: number; z: number } | null>(null)
+  const shownRef = useRef<{ data: ViewerData | null; size: { w: number; h: number }; openedWidth: number; moved: { left: number; top: number } | null; camera: { x: number; y: number; z: number } | null }>({ data: null, size: { w: 650, h: 450 }, openedWidth: 650, moved: null, camera: null })
+  shownRef.current = { ...shownRef.current, data, size, openedWidth, moved }
+  const onClipCamera = useCallback((camera: { x: number; y: number; z: number }) => { shownRef.current.camera = { x: camera.x, y: camera.y, z: camera.z } }, [])
 
   // Listen for show/hide events from FleetChatShape
   useEffect(() => {
@@ -127,6 +137,15 @@ export function AnnotationViewer({
       setOpening(false)
       setOpenError(null)
       const payload = request.payload
+      // A name clicked inside the declaration this viewer shows is a hop:
+      // what it showed is kept for Back. Anything else starts a new history.
+      const shown = shownRef.current
+      if (payload.hop && shown.data && (shown.data.managedRequest.payload.leanDeclaration || shown.data.managedRequest.payload.leanNotation)) {
+        hopsRef.current = [...hopsRef.current, { data: shown.data, size: shown.size, openedWidth: shown.openedWidth, moved: shown.moved, camera: shown.camera }]
+      } else hopsRef.current = []
+      setHopDepth(hopsRef.current.length)
+      setRestoredCamera(null)
+      shownRef.current.camera = null
       setData({
         managedRequest: request,
         bounds: payload.bounds,
@@ -532,7 +551,31 @@ export function AnnotationViewer({
     prevViewStackRef.current = []
     forwardViewStackRef.current = []
     syncNavDepth()
+    hopsRef.current = []
+    setHopDepth(0)
+    setRestoredCamera(null)
   }, [data, mainEditor, syncNavDepth])
+
+  // Back one hop: the definition shown before the last name clicked inside
+  // this viewer, where it was, at its size, scrolled as it was left.
+  const handleHopBack = useCallback((e: React.MouseEvent) => {
+    stopEventPropagation(e)
+    const hop = hopsRef.current[hopsRef.current.length - 1]
+    if (!hop) return
+    hopsRef.current = hopsRef.current.slice(0, -1)
+    setHopDepth(hopsRef.current.length)
+    openSequenceRef.current++
+    openingRef.current = false
+    setOpening(false)
+    setOpenError(null)
+    setData(hop.data)
+    setSize(hop.size)
+    setOpenedWidth(hop.openedWidth)
+    setMoved(hop.moved)
+    setState('pinned')
+    setRestoredCamera(hop.camera)
+    shownRef.current.camera = hop.camera
+  }, [])
 
   // Close
   const handleClose = useCallback((e: React.MouseEvent) => {
@@ -820,6 +863,8 @@ export function AnnotationViewer({
           interactionMode={state === 'hovering' ? 'preview' : 'pinned'}
           unboundedPanning={!leanDeclaration}
           softAxisLock
+          onCamera={onClipCamera}
+          cameraOverride={restoredCamera}
         />
         )}
       </div>
@@ -845,6 +890,18 @@ export function AnnotationViewer({
               ) : (
                 backArrowPath
               )}
+            </svg>
+          </button>}
+
+          {state === 'pinned' && hopDepth > 0 && <button
+            className="annotation-viewer-nav-btn annotation-viewer-nav-hop"
+            aria-label="Back to the previous definition"
+            title="Back to the previous definition"
+            onPointerDown={stopEventPropagation}
+            onClick={handleHopBack}
+          >
+            <svg width="250" height="250" viewBox="0 0 250 250">
+              {backArrowPath}
             </svg>
           </button>}
 
