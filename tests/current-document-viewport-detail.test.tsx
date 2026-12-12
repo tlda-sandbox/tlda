@@ -19,7 +19,7 @@ test('Current-document detail renders the document below map zoom while ordinary
   const { createRoot } = await import('react-dom/client')
   let fullDetail = false, zoom = 0.2003867539976604
   const Render = vm.runInNewContext(`${compiled}; SpatialLodHtmlPage`, {
-    React, ExportPlayback: {}, useContext: () => false,
+    React,
     useEditor: () => ({}), useVisibilityViewportId: () => 'document-panel',
     useViewportFullDetail: () => fullDetail, useValue: (_name: string, read: () => unknown) => read(),
     getOptionalVisibilityViewport: () => ({ camera: { z: zoom } }),
@@ -28,10 +28,11 @@ test('Current-document detail renders the document below map zoom while ordinary
     HTMLContainer: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
     MapPagePlaceholder: () => <div data-map-placeholder />,
     HtmlPageComponent: () => <iframe title="document" />,
-    DeckWalkthrough: () => null, DeckMidLevel: () => <div data-mid-level />,
   })
+  // The front end's side of the page: not exporting, and its mid-zoom companion.
+  const host = { useExporting: () => false, pageCompanions: (_shape: unknown, level: string) => level === 'mid' ? <div data-mid-level /> : null }
   const root = createRoot(document.getElementById('root')!)
-  const render = () => React.act(async () => root.render(<Render shape={{ id: 'shape:deck', props: { url: '/deck?_tldaDeck=1' } }} />))
+  const render = () => React.act(async () => root.render(<Render shape={{ id: 'shape:deck', props: { url: '/deck?_tldaDeck=1' } }} host={host} />))
   try {
     await render()
     assert.ok(document.querySelector('[data-map-placeholder]'), 'ordinary panels keep their existing map behavior')

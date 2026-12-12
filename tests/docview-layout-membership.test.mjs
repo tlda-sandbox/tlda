@@ -21,7 +21,7 @@ function declarations(path, names) {
 }
 
 const source = [
-  declarations('../src/shapes/HtmlPageShape.tsx', ['isFleetDocviewShapeRecord', 'memberLayoutDocview']),
+  declarations('../src/shapes/appReaderHost.tsx', ['isFleetDocviewShapeRecord', 'memberLayoutDocview']),
   declarations('../src/shapes/fleet-ownership.ts', ['isFleetShapeForOwnerKey', 'isMyFleetShape']),
   declarations('../src/shapes/document-pages.ts', ['asShapeLike', 'isDocumentPageShape']),
   declarations('../src/loaders/deckWriting.ts', ['DECK_WRITING_KIND', 'isDeckWritingShape']),

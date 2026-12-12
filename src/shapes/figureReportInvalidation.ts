@@ -45,3 +45,10 @@ export function staleFigureShapeIds(
   }
   return stale
 }
+
+// Last figure-membership key reported per page, keyed by shape ID. Figure
+// records are addressed by doc-order index, which a rebuild can reassign,
+// so a new or changed key retires every record from the old document (see the
+// tlda-figures handler). Skipped inactive-pane indices are never
+// re-reported, which is what used to leave them painting stale figures.
+export const htmlFigureKeys = new Map<string, string>()

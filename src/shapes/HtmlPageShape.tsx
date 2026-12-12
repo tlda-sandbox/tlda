@@ -1,164 +1,61 @@
 import { attachBrowsePencilGestures } from '../tools/browsePencilGestures'
 import { showNavigateToast } from '../document-pages/navigateToast'
+import { isHtmlPageShapeRecord, type HtmlPageShapeRecord } from '../document-pages/htmlPageRecord'
+import type { ReaderDocLink, ReaderHost, ReaderPage } from '../document-pages/readerHost'
+import { appReaderHost } from './appReaderHost'
+import { htmlFigureKeys } from './figureReportInvalidation'
 import { createHtmlBridgeDispatcher, type HtmlBridgeMessage } from '../document-pages/htmlBridgeDispatcher'
-import { htmlDocHealth, htmlHeadingPositions, htmlScrollyRegions, PANE_ACTIVATION_RETRY_MS, pendingPaneActivations, postPaneActivationToShapeIframes, retryPendingPaneActivation, type DocHealthReport } from '../document-pages/htmlPageRegistries'
-import { attachHtmlSourceClick } from '../htmlSourceClick'
-import { alignPaperLeanEntryWithPrinted, attachPaperLeanSourceClick, hintPaperLeanEntry, PAPER_LEAN_URL_RE, paperLeanEntryBounds, showPaperLeanDependency } from '../paperLeanJump'
-import { isLeanVerificationDocView } from './docViewTarget'
-import { isFleetHudHidden } from '../wm/fleet-hud-state'
+import { htmlDocHealth, htmlHeadingPositions, htmlScrollyRegions, retryPendingPaneActivation, type DocHealthReport } from '../document-pages/htmlPageRegistries'
+import { attachPaperLeanSourceClick, PAPER_LEAN_URL_RE } from '../paperLeanJump'
 import {
   BaseBoxShapeUtil,
   HTMLContainer,
   T,
   Vec,
-  createShapeId,
   useEditor,
   useValue,
   stopEventPropagation,
-  Box,
 } from 'tldraw'
-import type { Editor, TLPageId, TLShape, TLShapeId } from 'tldraw'
-import { useContext, useEffect, useRef, useState, useCallback } from 'react'
-import { appendToken, canPresent, isPresentPermissionKnown, subscribeCanPresent } from '../authToken'
-import { isClassroomDocumentWorkspace } from '../classroom/classroomDocumentWorkspace'
-import { isClassroomSurface } from '../classroom/classroomSurface'
-import { DeckLintFlagPills } from '../DeckLintFlags'
-import { lintFlagsSurfaceAllowed } from '../deck-lint-flags.mjs'
-import { presentationLocationMatchesPage, presentationRoute } from '../presentationRoute'
-import { createMeasuredGeometryWriter } from '../measuredGeometryWrite'
-import { ANCHOR_RESOLVE_TIMEOUT_MS, bookMemberLinkPath, createLinkPeekTracker, linkPlaceMissing, linkTargetNotFoundMessage, createNavigateDedupe, docviewInLayoutExtent, findNavigateTargetShape, isFailedDocumentLoad, htmlPageReloadUrl, resolvePageLinkPreviewHref, workspaceLinkHref } from '../html-page-navigation-helpers'
-import { goToDeckPlace, hideSlide, showAnySlidePreview } from '../sourceSlideHover'
+import type { TLShapeId } from 'tldraw'
+import { useContext, useEffect, useMemo, useRef, useState, useCallback } from 'react'
+import { isFailedDocumentLoad, htmlPageReloadUrl } from '../html-page-navigation-helpers'
 import { bindPreviewEyes, eyeOpenDelayMs, eyeTriggerOpens, insertPreviewEyes, linkPreviewMode } from '../previewEye'
 import { attachLeanTypeHover } from '../leanTypeHover'
 import { PREVIEW_EYE_CSS } from '../../shared/preview-eye-css.mjs'
-import { getDeviceId, getHumanId, isDeviceReady } from '../fleet/fleet-data.mjs'
-import { dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
-import { getMainEditor } from '../wm/editor-host-bridge'
-import { htmlMarkedElementNear, htmlSlideCanvasBox } from '../htmlSourceAnchors'
-import { placeElement, placeStep, resolveSlideFrame } from '../slideFramePlace'
-import { parseDocPlaceFragment } from '../../shared/doc-place.mjs'
-import { isMyFleetShape } from './fleet-ownership'
-import { isDocumentPageShape } from './document-pages'
-import { staleFigureShapeIds } from './figureReportInvalidation'
 import { htmlIframeElements, noteHtmlIframeLoaded, noteHtmlIframeUpdateFailed, disposeHtmlIframeLoadWaiters } from '../htmlIframeRegistry'
 import { HtmlPageFrame } from './HtmlPageFrame'
-import { recordPlaceDeparture } from '../placeStack'
-import {
-  installHtmlNavigationHistory,
-  recordHtmlNavigationEnd,
-  recordHtmlNavigationStart,
-} from '../html-page-navigation-history'
 import { spatialLodLevelForZoom } from '../spatialDocumentWorld'
 import { getOptionalVisibilityViewport, useIsInViewport, useVisibilityViewportId, useViewportFullDetail, visibilityViewportPageBounds } from './useIsInViewport'
-import { PDF_HEIGHT } from '../layoutConstants'
 import { deckLayout, deckArrangementOptions, DECK_FRAME_OUTSET, withMeasuredHeights, type DeckSlideRect } from '../loaders/deckLayout'
 import { deckArrangementLevel, deckArrangementPresented, pageNearItsViewport, pageOrArrangementNearViewport } from '../loaders/deckWriting'
 import { clearLiveDeckLayout, recordLiveDeckLayout } from '../loaders/bookDeckInView'
 import { holdDeckStill } from '../deckCameraHold'
 import { deckReloadAddress, noteDeckFragmentReport, noteDeckFrameLoaded } from '../deckFramePlace'
 import { isDeckNavActive, postDeckNavActive, slideIframe } from '../deckNavHandshake'
-import { clearHtmlTextSelection, recordHtmlTextSelection } from '../htmlSelection'
-import { attachRglFigureSync } from '../rglFigureSync'
-import { attachCanvasMarksInput } from '../canvasMarksInput'
+import { clearHtmlTextSelection } from '../htmlSelection'
 import { GestureInterpreter } from '@tldraw/editor'
 import { PAGES_FROM } from '../activeConfig'
-import { documentBase, fetchBookCollections, FILES_BASE, type BookCollection } from '../pageSource'
+import { FILES_BASE } from '../pageSource'
 import { resolveShapeUrlForCurrentPage, resolveShapeUrlForServeBase } from '../shapeUrlBase'
-import { ProjectContext, PanelContext } from '../PanelContext'
-import { DocumentDownloadButton } from './DocumentDownloadButton'
-import { previewShapeUrl, retriedPreviewUrl } from '../hooks/docVersionReload'
+import { ProjectContext } from '../PanelContext'
+import { retriedPreviewUrl } from '../hooks/docVersionReload'
 import type { PreviewUrl } from '../hooks/docVersionReload'
-import { isLinearizeCaptureRequested } from '../linearizeDeckExport'
-import { ExportPlayback } from '../recording/exportPlayback'
-import { presentationPath } from '../presentationRoute'
 import { clearHtmlHeadingOutline, setHtmlHeadingOutline } from '../htmlHeadingOutline'
-import { DeckMidLevel } from './DeckMidLevel'
-import { DeckWalkthrough } from '../DeckWorkflow'
 
 // A Paper ⇄ Lean name: its preview eye and its click.
 const LEAN_LINK_SELECTOR = '[data-lean-jump-label]'
-
-/** The app route this window opened, when it names one page of a document. */
-const APP_ROUTE = (() => { const route = presentationRoute(window.location.pathname, window.location.search); return route?.mode === 'app' && route.location ? route : null })()
 
 /** How many pages either side of the viewport keep their iframe mounted, on
  *  each axis. Measured in pages rather than viewports so it means the same
  *  thing however far apart a document sets them. */
 const PREFETCH_PAGES = 3
 
-// Last link peek, for the second-click-commits rule: a repeated click on the
-// same link, with no docview interaction in between, navigates the main view.
-const linkPeekTracker = createLinkPeekTracker()
-
-// One post, one handling: every mount of the target shape hears the same
-// postMessage, and the second mount would read the first mount's fresh peek
-// as a repeat click and commit it.
-const navigateDedupe = createNavigateDedupe()
-
-// Book membership for routing links between members. One read serves the
-// clicks of the next minute: it took 3.9s on testing (2026-11-06), and a
-// member joining a book does not need to be seen faster than that. A failed
-// read answers no membership, which leaves the link's own failure report.
-const BOOK_MEMBERSHIP_TTL_MS = 60_000
 // After a frame swap: how long a decrease waits for a contradicting report,
 // and for how long after the swap decreases wait at all.
 const FRAME_SWAP_DECREASE_HOLD_MS = 1000
 const FRAME_SWAP_SETTLE_MS = 3000
 // Height reports re-delivered once they have held: applied as they stand.
 const settledResizeReports = new WeakSet<Event>()
-let bookMembershipRead: { at: number; collections: Promise<BookCollection[]> } | null = null
-function bookMembershipForLinks(): Promise<BookCollection[]> {
-  if (!bookMembershipRead || Date.now() - bookMembershipRead.at > BOOK_MEMBERSHIP_TTL_MS) {
-    bookMembershipRead = {
-      at: Date.now(),
-      collections: fetchBookCollections().then(r => r.collections).catch(error => {
-        console.warn('[tlda-navigate] book membership unavailable for link routing', error)
-        bookMembershipRead = null
-        return []
-      }),
-    }
-  }
-  return bookMembershipRead.collections
-}
-
-/** Resolve link places from the target's own live document, including deck beats. */
-function htmlLinkPosition(editor: Editor, target: HtmlPageShapeRecord, anchor: string) {
-  const place = parseDocPlaceFragment(anchor)
-  const heading = place?.kind === 'slide' ? place.slideId : anchor
-  const iframe = htmlIframeElements.get(target.id)
-  const doc = iframe?.contentDocument
-  const element = doc && (place?.kind === 'line'
-    ? htmlMarkedElementNear(doc, target.props.source || '', place.file || target.props.source || '', place.line)
-    : place ? placeElement(doc, place) : doc.getElementById(heading))
-  if (element && doc && iframe) {
-    const box = htmlSlideCanvasBox(target, editor.getShapePageBounds(target.id), () => element)
-    if (!box && target.props.url?.includes('_tldaDeck=1')) return null
-    const section = element.closest('section')
-    const reveal = (iframe.contentWindow as (Window & {
-      Reveal?: { isReady?: () => boolean; getIndices?: (slide: Element) => { h: number; v?: number } }
-    }) | null)?.Reveal
-    const at = section && reveal?.isReady?.() ? reveal.getIndices?.(section) : null
-    if (place && (box || at)) return {
-      y: box ? box.y - target.y : 0,
-      centerX: box ? box.x + box.w / 2 : target.x + target.props.w / 2,
-      deckPlace: {
-        shapeId: target.id,
-        indexh: box?.indexh ?? at!.h,
-        indexv: box?.indexv ?? at!.v ?? 0,
-        step: placeStep(place, element),
-      },
-    }
-    if (place?.kind === 'line' && element.getClientRects().length) {
-      const frameRect = iframe.getBoundingClientRect()
-      const scale = iframe.clientHeight ? frameRect.height / iframe.clientHeight : 1
-      const point = editor.screenToPage({ x: frameRect.left, y: frameRect.top + element.getBoundingClientRect().top * scale })
-      return { y: point.y - target.y }
-    }
-  }
-  const y = htmlHeadingPositions.get(target.id)?.[heading]
-  return y == null ? null : { y }
-}
-
 /** Clean up global maps for a deleted shape. Call from store listener on shape removal. */
 export function cleanupHtmlShapeData(shapeId: string) {
   htmlHeadingPositions.delete(shapeId)
@@ -171,13 +68,6 @@ export function cleanupHtmlShapeData(shapeId: string) {
   htmlScrollyRegions.delete(shapeId)
   clearHtmlTextSelection(shapeId)
 }
-
-// Last figure-membership key reported per page, keyed by shape ID. Figure
-// records are addressed by doc-order index, which a rebuild can reassign,
-// so a new or changed key retires every record from the old document (see the
-// tlda-figures handler). Skipped inactive-pane indices are never
-// re-reported, which is what used to leave them painting stale figures.
-const htmlFigureKeys = new Map<string, string>()
 
 
 // Post-hydration figure reconcile, called once per document from the
@@ -207,195 +97,12 @@ export function reconcileFigureReportsAfterHydration(shapeIds: TLShapeId[]) {
   }
 }
 
-type HtmlPageShapeRecord = {
-  id: TLShapeId
-  x: number
-  y: number
-  parentId?: TLPageId
-  props: { w: number; h: number; url?: string; source?: string }
-  meta?: Record<string, unknown>
-}
-
-function isHtmlPageShapeRecord(value: unknown): value is HtmlPageShapeRecord {
-  if (!value || typeof value !== 'object') return false
-  const candidate = value as { type?: unknown; x?: unknown; y?: unknown; props?: { w?: unknown; h?: unknown } }
-  return (
-    candidate.type === 'html-page' &&
-    typeof candidate.x === 'number' &&
-    typeof candidate.y === 'number' &&
-    typeof candidate.props?.w === 'number' &&
-    typeof candidate.props?.h === 'number'
-  )
-}
-
 function htmlPageIframeTitle(shape: HtmlPageShapeRecord) {
   const source = shape.props.source?.trim()
   if (source) return `HTML document page: ${source}`
   const path = (shape.props.url || '').split(/[?#]/)[0]
   const filename = path.split('/').filter(Boolean).pop()
   return filename ? `HTML document page: ${filename}` : 'HTML document page'
-}
-
-type FleetDocviewShapeRecord = {
-  id: TLShapeId
-  type: 'fleet-docview'
-  isLocked?: boolean
-  meta?: { fleetLayoutOffset?: { x: number; y: number } }
-  props: Record<string, unknown>
-}
-
-function setCameraKeepingDocumentMargin(
-  editor: Editor,
-  targetShape: HtmlPageShapeRecord,
-  targetY: number,
-  targetScreenYFraction: number,
-  sourceLeftScreen: number | null,
-  animation = true,
-) {
-  const camera = editor.getCamera()
-  const viewport = editor.getViewportScreenBounds()
-  const z = camera.z || 1
-  const targetScreenY = viewport.y + viewport.h * targetScreenYFraction
-  // Subtract the canvas origin before dividing by zoom. tldraw's projection is
-  // `(x + camera.x) * camera.z + screenBounds.x`, so its inverse has to remove
-  // screenBounds first; dividing a raw client coordinate by z treats the canvas
-  // as if it started at the window origin. That is true today, which is why this
-  // has never misbehaved — and it stops being true the moment the canvas is
-  // inset, at which point the camera lands somewhere plausible and wrong. The Y
-  // term already carried `viewport.y` into the numerator without ever taking it
-  // out again, so the two axes disagreed about their own convention.
-  const nextCamera = {
-    x: sourceLeftScreen == null ? camera.x : (sourceLeftScreen - viewport.x) / z - targetShape.x,
-    y: (targetScreenY - viewport.y) / z - targetY,
-    z,
-  }
-  editor.setCamera(nextCamera, animation ? { animation: { duration: 300 } } : undefined)
-}
-
-function isFleetDocviewShapeRecord(value: unknown): value is FleetDocviewShapeRecord {
-  if (!value || typeof value !== 'object') return false
-  const candidate = value as { id?: unknown; type?: unknown; isLocked?: unknown; props?: unknown }
-  return (
-    typeof candidate.id === 'string' &&
-    candidate.type === 'fleet-docview' &&
-    (candidate.isLocked === undefined || typeof candidate.isLocked === 'boolean') &&
-    !!candidate.props &&
-    typeof candidate.props === 'object'
-  )
-}
-
-function updateFleetDocview(
-  editor: Editor,
-  shape: FleetDocviewShapeRecord,
-  props: Record<string, unknown>,
-) {
-  const write = () => {
-    if (shape.isLocked) {
-      editor.updateShape({ id: shape.id, type: shape.type, isLocked: false } as unknown as Parameters<typeof editor.updateShape>[0])
-    }
-    editor.updateShape({
-      id: shape.id,
-      type: shape.type,
-      props: { ...shape.props, ...props },
-    } as unknown as Parameters<typeof editor.updateShape>[0])
-  }
-  editor.run(write, { history: 'ignore' })
-}
-
-function activeFleetDocview(editor: Editor) {
-  const shapes = (editor.getCurrentPageShapes() as unknown[]).filter(isFleetDocviewShapeRecord)
-    .filter(shape => !isLeanVerificationDocView(shape))
-  return shapes.find(shape => String(shape.id).endsWith('-app-local')) ?? shapes[0]
-}
-
-/**
- * The reader's layout docview on this page, if they have one: owned by this
- * reader and placed within the visible layout around the document. Another
- * reader's panel is never a target, and neither is a shape marooned thousands
- * of units from the document. Without one, link clicks navigate the main view.
- */
-function memberLayoutDocview(editor: Editor): FleetDocviewShapeRecord | undefined {
-  let mine: FleetDocviewShapeRecord[] = []
-  try {
-    mine = (editor.getCurrentPageShapes() as unknown[]).filter(
-      (s): s is FleetDocviewShapeRecord => isFleetDocviewShapeRecord(s) && isMyFleetShape(s) && !isLeanVerificationDocView(s),
-    )
-  } catch {
-    return undefined
-  }
-  if (mine.length === 0) return undefined
-  let doc: { x: number; y: number; w: number; h: number } | null = null
-  try {
-    let minLeft = Infinity, minTop = Infinity, maxRight = -Infinity, maxBottom = -Infinity
-    for (const s of editor.getCurrentPageShapes()) {
-      if (!isDocumentPageShape(s)) continue
-      const b = editor.getShapePageBounds(s.id)
-      if (!b) continue
-      if (b.x < minLeft) minLeft = b.x
-      if (b.y < minTop) minTop = b.y
-      if (b.x + b.w > maxRight) maxRight = b.x + b.w
-      if (b.y + b.h > maxBottom) maxBottom = b.y + b.h
-    }
-    if (isFinite(minLeft) && isFinite(minTop) && isFinite(maxRight) && isFinite(maxBottom)) {
-      doc = { x: minLeft, y: minTop, w: maxRight - minLeft, h: maxBottom - minTop }
-    }
-  } catch {
-    doc = null
-  }
-  if (!doc) return undefined
-  const placed = mine.filter(s => {
-    try {
-      const b = editor.getShapePageBounds(s.id)
-      // Layout panels live in their owner's lane; compare in document coordinates.
-      const offset = s.meta?.fleetLayoutOffset
-      return !!b && docviewInLayoutExtent(doc!, {
-        x: b.x - (offset?.x ?? 0),
-        y: b.y - (offset?.y ?? 0),
-        w: b.w,
-        h: b.h,
-      })
-    } catch {
-      return false
-    }
-  })
-  return placed.find(s => String(s.id).endsWith('-app-local')) ?? placed[0]
-}
-
-type MermaidDiagramPayload = {
-  id: string
-  source: string
-  offsetX: number
-  offsetY: number
-  w?: number
-  h?: number
-  docWidth?: number
-}
-
-const MERMAID_RENDER_VERSION = 3
-const mermaidRenderInFlight = new Set<string>()
-
-type MermaidShapeMeta = {
-  tldaMermaid?: {
-    htmlShapeId?: TLShapeId
-    diagramId?: string
-    fingerprint?: string
-    renderVersion?: number
-  }
-}
-
-function hashMermaidSource(source: string) {
-  let hash = 5381
-  for (let i = 0; i < source.length; i++) hash = ((hash << 5) + hash) ^ source.charCodeAt(i)
-  return (hash >>> 0).toString(36)
-}
-
-function isShapeRecord(record: unknown): record is TLShape {
-  return (
-    !!record &&
-    typeof record === 'object' &&
-    (record as { typeName?: unknown }).typeName === 'shape' &&
-    typeof (record as { id?: unknown }).id === 'string'
-  )
 }
 
 function quartoColumnLayoutWidth(doc: Document): number | null {
@@ -460,129 +167,6 @@ function htmlPageDocumentWidth(iframe: HTMLIFrameElement | null): number | null 
   return Number.isFinite(width) && width > 0 ? Math.ceil(width) : null
 }
 
-function htmlPageBoundsOnCurrentPage(editor: Editor, shapeId: TLShapeId, nextW: number, nextH: number): Box | null {
-  return editor.getCurrentPageShapes()
-    .filter((s: any) => s.type === 'html-page')
-    .reduce((acc: Box | null, s: any) => {
-      const w = s.id === shapeId ? nextW : s.props.w
-      const h = s.id === shapeId ? nextH : s.props.h
-      const box = new Box(s.x, s.y, w, h)
-      return acc ? acc.union(box) : box
-    }, null)
-}
-
-function getMermaidMeta(shape: TLShape) {
-  return (shape.meta as MermaidShapeMeta).tldaMermaid
-}
-
-function getGeneratedMermaidShapes(editor: Editor, htmlShapeId: TLShapeId) {
-  return Object.values(editor.store.allRecords())
-    .filter((record): record is TLShape => isShapeRecord(record) && getMermaidMeta(record)?.htmlShapeId === htmlShapeId)
-}
-
-function getCreatedMermaidShapes(editor: Editor, created: TLShape[], htmlShape: HtmlPageShapeRecord, diagram: MermaidDiagramPayload) {
-  const scale = htmlShape.props.w / Math.max(1, diagram.docWidth || 800)
-  const left = htmlShape.x + (Number(diagram.offsetX) || 0) * scale
-  const top = htmlShape.y + (Number(diagram.offsetY) || 0) * scale
-  const right = htmlShape.x + htmlShape.props.w
-  const bottom = top + Math.max(1200, (Number(diagram.h) || 0) * scale + 1200)
-
-  return created.filter(record => {
-    const bounds = editor.getShapePageBounds(record.id)
-    if (!bounds) return false
-    return (
-      bounds.maxX >= left - 24 &&
-      bounds.minX <= right + 1200 &&
-      bounds.maxY >= top - 24 &&
-      bounds.minY <= bottom
-    )
-  })
-}
-
-async function syncMermaidDiagrams(
-  editor: Editor,
-  htmlShape: HtmlPageShapeRecord,
-  diagrams: MermaidDiagramPayload[],
-) {
-  if (htmlShape.parentId && htmlShape.parentId !== editor.getCurrentPageId()) return
-
-  const currentIds = new Set(diagrams.map(d => d.id))
-  const generated = getGeneratedMermaidShapes(editor, htmlShape.id)
-  const stale = generated.filter(s => !currentIds.has(String(getMermaidMeta(s)?.diagramId || '')))
-  if (stale.length > 0) editor.deleteShapes(stale.map(s => s.id))
-
-  const { createMermaidDiagram } = await import('@tldraw/mermaid')
-
-  for (const diagram of diagrams) {
-    const source = String(diagram.source || '').trim()
-    if (!diagram.id || !source) continue
-    const fingerprint = hashMermaidSource(source)
-    const renderKey = `${htmlShape.id}:${diagram.id}:${fingerprint}`
-    const existing = getGeneratedMermaidShapes(editor, htmlShape.id)
-      .filter(s => getMermaidMeta(s)?.diagramId === diagram.id)
-    if (existing.length > 0 && existing.every(s =>
-      getMermaidMeta(s)?.fingerprint === fingerprint &&
-      getMermaidMeta(s)?.renderVersion === MERMAID_RENDER_VERSION
-    )) {
-      continue
-    }
-    if (mermaidRenderInFlight.has(renderKey)) continue
-    mermaidRenderInFlight.add(renderKey)
-    if (existing.length > 0) editor.deleteShapes(existing.map(s => s.id))
-
-    try {
-      const beforeIds = new Set(
-        Object.values(editor.store.allRecords())
-          .filter(isShapeRecord)
-          .map(record => record.id)
-      )
-      const scale = htmlShape.props.w / Math.max(1, diagram.docWidth || 800)
-      const position = {
-        x: htmlShape.x + (Number(diagram.offsetX) || 0) * scale,
-        y: htmlShape.y + (Number(diagram.offsetY) || 0) * scale,
-      }
-
-      await createMermaidDiagram(editor, source, {
-        mermaidConfig: {
-          flowchart: { nodeSpacing: 32, rankSpacing: 36, padding: 8 },
-          state: { nodeSpacing: 32, rankSpacing: 36, padding: 8 },
-          mindmap: { padding: 8 },
-          sequence: { actorMargin: 28, noteMargin: 12 },
-          themeVariables: { fontSize: '8px' },
-        },
-        blueprintRender: { position, centerOnPosition: false },
-      })
-      const created = Object.values(editor.store.allRecords())
-        .filter((record): record is TLShape => isShapeRecord(record) && !beforeIds.has(record.id))
-      const mermaidShapes = getCreatedMermaidShapes(editor, created, htmlShape, diagram)
-      if (mermaidShapes.length === 0) {
-        console.warn('[html-page] Mermaid diagram produced no in-page TLDraw shapes', diagram.id)
-        continue
-      }
-      for (const createdShape of mermaidShapes) {
-        editor.updateShape({
-          id: createdShape.id,
-          type: createdShape.type,
-          meta: {
-            ...createdShape.meta,
-            tldaMermaid: {
-              htmlShapeId: htmlShape.id,
-              diagramId: diagram.id,
-              fingerprint,
-              renderVersion: MERMAID_RENDER_VERSION,
-            },
-          },
-        })
-      }
-    } catch (error) {
-      console.warn('[html-page] Mermaid diagram render failed', error)
-      continue
-    } finally {
-      mermaidRenderInFlight.delete(renderKey)
-    }
-  }
-}
-
 export class HtmlPageShapeUtil extends BaseBoxShapeUtil<any> {
   static override type = 'html-page' as const
   static override props = {
@@ -623,10 +207,8 @@ export class HtmlPageShapeUtil extends BaseBoxShapeUtil<any> {
   override canCull = (shape: any) => !PAPER_LEAN_URL_RE.test(shape.props?.url || '') && !pageOrArrangementNearViewport(this.editor, shape, PREFETCH_PAGES)
 
   component(shape: any) {
-    // The capture walks its own clone. Loading the canvas and writing decks
-    // as well repeats Reveal layout and can starve the clone's navigation reply.
-    if (isLinearizeCaptureRequested()) return null
-    return <SpatialLodHtmlPage shape={shape} />
+    if (!appReaderHost.drawsPages()) return null
+    return <SpatialLodHtmlPage shape={shape} host={appReaderHost} />
   }
 
   backgroundComponent(shape: any) {
@@ -644,8 +226,8 @@ export class HtmlPageShapeUtil extends BaseBoxShapeUtil<any> {
   }
 }
 
-function SpatialLodHtmlPage({ shape }: { shape: any }) {
-  const exporting = useContext(ExportPlayback)
+function SpatialLodHtmlPage({ shape, host }: { shape: any; host: ReaderHost }) {
+  const exporting = host.useExporting()
   const editor = useEditor()
   const viewportId = useVisibilityViewportId()
   const fullDetail = useViewportFullDetail()
@@ -667,7 +249,7 @@ function SpatialLodHtmlPage({ shape }: { shape: any }) {
     [editor, shape.id, viewportId, fullDetail],
   )
   if (!exporting && level === 'map') {
-    return <HTMLContainer><MapPagePlaceholder shape={shape} /></HTMLContainer>
+    return <HTMLContainer><MapPagePlaceholder shape={shape} host={host} /></HTMLContainer>
   }
   // A deck at mid zoom keeps its live page, drawn as a sketch, with the
   // slide cells over it. One tree for both levels, so crossing the zoom
@@ -675,33 +257,18 @@ function SpatialLodHtmlPage({ shape }: { shape: any }) {
   const deckSketch = level === 'mid' && String(shape.props.url || '').includes('_tldaDeck=1')
   return (
     <>
-      <HtmlPageComponent shape={shape} gestalt={deckSketch} />
-      {String(shape.props.url || '').includes('_tldaDeck=1') ? <DeckWalkthrough shape={shape} /> : null}
-      {deckSketch ? <DeckMidLevel shape={shape} /> : null}
+      <HtmlPageComponent shape={shape} gestalt={deckSketch} host={host} />
+      {host.pageCompanions(shape, deckSketch ? 'mid' : 'full')}
     </>
   )
 }
 
-function MapPagePlaceholder({ shape }: { shape: any }) {
+function MapPagePlaceholder({ shape, host }: { shape: any; host: ReaderHost }) {
   const doc = useContext(ProjectContext)
   const activate = (event: React.PointerEvent) => {
     if (!shape.meta?.spatialWorldDocument || !doc) return
     stopEventPropagation(event)
-    const pageIndex = doc.pages.findIndex(page => page.shapeId === shape.id)
-    if (pageIndex < 0) return
-    if (doc.format === 'slides') {
-      window.postMessage({ type: 'tlda-slide-activate', projectName: doc.projectName, index: pageIndex }, '*')
-      return
-    }
-    const page = doc.pages[pageIndex]
-    if (!page.presentationLocation) return
-    const url = new URL(presentationPath('app', doc.projectName, page.presentationLocation, PAGES_FROM === 'files' ? 'files' : 'docs', documentBase(doc.projectName)), window.location.origin)
-    const deckIndex = doc.pages
-      .slice(0, pageIndex)
-      .filter(candidate => candidate.presentationLocation === page.presentationLocation)
-      .length
-    url.searchParams.set('slide', String(deckIndex + 1))
-    window.location.assign(url.toString())
+    host.openFromMap(shape, doc)
   }
   return (
     <div
@@ -732,21 +299,22 @@ function applyIframeGestalt(iframe: HTMLIFrameElement, on: boolean) {
   iframe.contentWindow?.postMessage({ type: 'tlda-gestalt', on }, '*')
 }
 
-function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any; gestalt?: boolean }) {
-  const panel = useContext(PanelContext)
+function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shape: any; gestalt?: boolean; host: ReaderHost }) {
+  const editor = useEditor()
+  const iframeRef = useRef<HTMLIFrameElement>(null)
+  const page = useMemo<ReaderPage>(() => ({ editor, shapeId: storedShape.id, frame: () => iframeRef.current }), [editor, storedShape.id])
+  const pageHost = host.usePage(page)
   // The URL a failed page's Retry requested. It is this viewer's alone: a Retry
   // written to the shared shape reloaded every viewer's frame.
   const [retried, setRetried] = useState<PreviewUrl | null>(null)
-  const previewUrl = previewShapeUrl(storedShape.id, storedShape.props.url, panel?.heldPreviewUrls, panel?.previewUrls)
+  const previewUrl = pageHost.shownUrl(storedShape.props.url)
   const url = retriedPreviewUrl(previewUrl, retried)
   const shape = url === storedShape.props.url ? storedShape : { ...storedShape, props: { ...storedShape.props, url } }
-  const exporting = useContext(ExportPlayback)
+  const exporting = pageHost.exporting
   const project = useContext(ProjectContext)
-  const editor = useEditor()
   const [isDark, setIsDark] = useState(
     () => document.documentElement.dataset.theme === 'dark'
   )
-  const iframeRef = useRef<HTMLIFrameElement>(null)
   const layoutReadyCleanupRef = useRef<(() => void) | null>(null)
   useEffect(() => () => { layoutReadyCleanupRef.current?.() }, [])
   const [frameEpoch, setFrameEpoch] = useState(0)
@@ -790,7 +358,6 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
   const pageLinkHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pageLinkOutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pageLinkHoverSeqRef = useRef(0)
-  const measuredGeometryWriterRef = useRef(createMeasuredGeometryWriter())
   const markingDocumentWidthRef = useRef<number | null>(null)
   // A replacement frame reports a height short of its true one at first and
   // its true height about half a second later (measured on a real copy: 1,591
@@ -800,8 +367,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
   const frameCommittedRef = useRef(false)
   const heldDecreaseRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const detachRglSyncRef = useRef<(() => void) | null>(null)
-  const detachCanvasMarksRef = useRef<(() => void) | null>(null)
+  const detachHostFrameRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     const root = document.documentElement
@@ -813,29 +379,14 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
   }, [])
 
   useEffect(() => {
-    measuredGeometryWriterRef.current = createMeasuredGeometryWriter()
-    return subscribeCanPresent(() => {
-      measuredGeometryWriterRef.current.resolve({
-        permissionKnown: isPresentPermissionKnown(),
-        mayWrite: canPresent(),
-      })
-    })
-  }, [shape.id])
-
-  // Register iframe ref for SvgFigureShape to send transform messages
-  useEffect(() => {
     const iframe = iframeRef.current
     return () => {
       // Only this copy's own frame: another copy may still be showing the page.
       if (htmlIframeElements.get(shape.id) === (iframeRef.current ?? iframe)) htmlIframeElements.delete(shape.id)
-      detachRglSyncRef.current?.()
-      detachRglSyncRef.current = null
-      detachCanvasMarksRef.current?.()
-      detachCanvasMarksRef.current = null
+      detachHostFrameRef.current?.()
+      detachHostFrameRef.current = null
     }
   }, [shape.id])
-
-  useEffect(() => installHtmlNavigationHistory(editor), [editor])
 
   // Iframes are pointer-events:none by default so TLDraw tools work normally.
   // Browse/text-select modes keep HTML clicks and text selection active; the
@@ -1003,16 +554,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
   // A Paper ⇄ Lean section stays loaded on the main canvas (canCull); a
   // viewer's copy loads only what the viewer shows.
   const isNearViewport = isTemporaryMarkdownColumn || isInActiveViewport || isNearOwnViewport || (!viewportId && PAPER_LEAN_URL_RE.test(shape.props.url || ''))
-  // ONE PAGE WHEN THE ROUTE NAMES ONE. An app route to a page of a book
-  // (`/docs/<project>/app/<page>`) aims the camera at that page, and every
-  // other page of the document still sits beside it in the strip, so the
-  // neighbour renders in the margin. Skip, 2026-10-14, opening a homework to
-  // mark it: "why the fuck am i looking at two homeworks side by side". A page
-  // the route did not name renders nothing; it keeps its place in the room.
-  // The same matcher the document uses to find the routed page.
-  const routedElsewhere = !exporting && APP_ROUTE?.location
-    ? !presentationLocationMatchesPage(APP_ROUTE, shape.props.source, shape.props.url)
-    : false
+  const routedElsewhere = pageHost.hidesPage(shape)
 
   // Send dark mode state to iframe content (semantic dark mode, no CSS invert)
   useEffect(() => {
@@ -1074,16 +616,8 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
     applyIframeDarkMode(iframe, isDark)
     applyIframeCueTrigger(iframe, isSlide ? 'slides' : 'chapters')
     applyIframeGestalt(iframe, gestaltRef.current)
-    // Bind any rgl WebGL figures in this deck to the shared orientation props.
-    // Runs on every load, including the remount that follows the viewport-gated
-    // teardown below — that remount is why a figure would otherwise silently
-    // return to its render-time orientation mid-session.
-    detachRglSyncRef.current?.()
-    detachRglSyncRef.current = attachRglFigureSync(editor, shape.id, iframe)
-    // Canvas-marks resolver (Berkeley warm-up): self-scoping, a no-op on any
-    // page without the exercise cell. Same remount rationale as rgl above.
-    detachCanvasMarksRef.current?.()
-    detachCanvasMarksRef.current = attachCanvasMarksInput(editor, shape.id, iframe)
+    detachHostFrameRef.current?.()
+    detachHostFrameRef.current = pageHost.attachFrame(iframe)
   }, [isDark, shape.id, shape.props.url, editor, readPageInert])
 
   // Listen for height reports from iframe content
@@ -1154,7 +688,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         clearTimeout(pageLinkOutTimerRef.current)
         pageLinkOutTimerRef.current = null
       }
-      if (hideViewer) hideSlide()
+      if (hideViewer) pageHost.dismissPreview()
     }
     const topLevelChipRect = (e: MessageEvent) => {
       const iframe = iframeRef.current
@@ -1181,23 +715,17 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         docLinkOutTimerRef.current = null
       }
     }
-    const showHtmlDocLinkViewer = (e: MessageEvent, mapped: NonNullable<ReturnType<typeof htmlDocLinkBounds>>) => {
-      const owner = isDeviceReady() ? { userId: getHumanId() || '', deviceId: getDeviceId() || '' } : null
-      const chipRect = topLevelChipRect(e)
-      if (!owner?.userId || !owner.deviceId || !chipRect) return
+    const docLinkOf = (e: MessageEvent, mapped: NonNullable<ReturnType<typeof htmlDocLinkBounds>>): ReaderDocLink => {
       const label = htmlDocLinkLabel(e)
-      const refKey = String(e.data?.refLabel || e.data?.refFile || label)
-      const lineKey = String(e.data?.refLine ?? Math.round(mapped.bounds.y))
-      dispatchManagedAnnotationViewerRequest({
-        surfaceKey: `${shape.id}:html-doc-link:${refKey}:${lineKey}`,
+      return {
         bounds: mapped.bounds,
-        shapeIds: [shape.id],
+        page: { y: mapped.current.y, h: mapped.current.props.h },
         label,
-        chipRect,
-        owner,
-        source: `${shape.id}:html-doc-link`,
-        viewport: { w: window.innerWidth, h: window.innerHeight },
-      })
+        refLabel: e.data?.refLabel || '',
+        refKey: String(e.data?.refLabel || e.data?.refFile || label),
+        lineKey: String(e.data?.refLine ?? Math.round(mapped.bounds.y)),
+        chipRect: topLevelChipRect(e),
+      }
     }
     const messages: Record<string, HtmlBridgeMessage> = {
       'tlda-page-link-hover': { shape: 'optional', handle: e => {
@@ -1211,16 +739,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         if (!anchor && !targetPath?.startsWith('/docs/')) return
         pageLinkHoverTimerRef.current = setTimeout(() => {
           pageLinkHoverTimerRef.current = null
-          void (async () => {
-            const sourceShape = editor.store.get(shape.id) as HtmlPageShapeRecord | undefined
-            const sourceUrl = sourceShape?.props?.url || shape.props.url || null
-            const needsBook = Boolean(targetPath && !/^\/docs\//i.test(targetPath))
-            const collections = needsBook ? await bookMembershipForLinks() : []
-            if (pageLinkHoverSeqRef.current !== seq) return
-            const href = resolvePageLinkPreviewHref(targetPath, anchor, sourceUrl, collections)
-            if (!href) return
-            await showAnySlidePreview(href, chipRect, 'html-page-link', () => pageLinkHoverSeqRef.current === seq)
-          })()
+          void pageHost.previewLink({ targetPath, anchor, pageUrl: shape.props.url || null }, chipRect, () => pageLinkHoverSeqRef.current === seq)
         }, eyeOpenDelayMs(e.data.eyeTrigger, 300))
       } },
       'tlda-page-link-out': { shape: 'optional', handle: e => {
@@ -1242,16 +761,11 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         const screenY = iframeRect && typeof e.data.clientY === 'number'
           ? iframeRect.top + e.data.clientY * scale
           : null
-        if (screenX !== null && screenY !== null) {
-          const under = document.elementFromPoint(screenX, screenY)
-          if (under && typeof under.closest === 'function' && under.closest('.annotation-viewer')) {
-            return
-          }
-        }
+        if (screenX !== null && screenY !== null && pageHost.previewHovered({ x: screenX, y: screenY })) return
         pageLinkOutTimerRef.current = setTimeout(() => {
           pageLinkOutTimerRef.current = null
-          if (document.querySelector('.annotation-viewer:hover')) return
-          hideSlide()
+          if (pageHost.previewHovered()) return
+          pageHost.dismissPreview()
         }, 120)
       } },
       'tlda-pointerdown': { shape: 'optional', handle: () => {
@@ -1264,37 +778,22 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
           docLinkHoverTimerRef.current = null
           const mapped = htmlDocLinkBounds(e)
           if (!mapped) return
-          showHtmlDocLinkViewer(e, mapped)
+          pageHost.previewDocLink(docLinkOf(e, mapped))
         }, 300)
       } },
       'tlda-doc-link-out': { shape: 'required', handle: () => {
         clearDocLinkTimers()
         docLinkOutTimerRef.current = setTimeout(() => {
           docLinkOutTimerRef.current = null
-          if (document.querySelector('.annotation-viewer:hover')) return
-          hideSlide()
+          if (pageHost.previewHovered()) return
+          pageHost.dismissPreview()
         }, 120)
       } },
       'tlda-doc-link-click': { shape: 'handler', handle: e => {
         clearDocLinkTimers()
         const mapped = htmlDocLinkBounds(e)
         if (!mapped) return
-        const dvShape = activeFleetDocview(editor)
-        if (dvShape) {
-          const pageBounds = mapped.current
-          const pdfScale = pageBounds.props.h / PDF_HEIGHT
-          const yTop = Math.max(0, Math.round((mapped.bounds.y - pageBounds.y) / pdfScale))
-          const yBottom = Math.max(yTop + 1, Math.round((mapped.bounds.y + mapped.bounds.h - pageBounds.y) / pdfScale))
-          updateFleetDocview(editor, dvShape, {
-            mode: 'manual',
-            label: e.data?.refLabel || '',
-            page: 1,
-            yTop,
-            yBottom,
-            title: htmlDocLinkLabel(e),
-          })
-        }
-        showHtmlDocLinkViewer(e, mapped)
+        pageHost.openDocLink(docLinkOf(e, mapped))
       } },
       'tlda-touches': { shape: 'required', handle: e => {
         const iframe = iframeRef.current
@@ -1405,394 +904,14 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         })
       } },
       'tlda-text-selection': { shape: 'required', handle: e => {
-        recordHtmlTextSelection(e.data)
+        pageHost.textSelected(e.data)
       } },
       'tlda-navigate': { shape: 'optional', handle: e => {
         clearPageLinkHover(true)
-        const navMsgKey = `navigate::${e.data.shapeId ?? ''}::${e.data.targetFile ?? ''}::${e.data.targetPath ?? ''}::${e.data.anchor ?? ''}::${e.data.__tldaOpened ? 1 : 0}::${e.data.__tldaBookResolved ? 1 : 0}`
-        if (!navigateDedupe.shouldHandle(navMsgKey)) return
-        const workspaceHref = workspaceLinkHref(e.data.targetPath, e.data.anchor)
-        if (workspaceHref) {
-          window.open(workspaceHref, '_blank')
-          return
-        }
-        // Route navigation from iframe links to camera movement + anchor scroll.
-        const sourceShape = editor.store.get(shape.id) as any
-        const isTemporaryMarkdownNavigation = !!sourceShape?.meta?.temporaryMarkdownColumn
-        const allHtmlShapes = Object.values(editor.store.allRecords())
-          .filter((r: any) => r.typeName === 'shape' && r.type === 'html-page') as any[]
-        const candidateHtmlShapes = isTemporaryMarkdownNavigation
-          ? allHtmlShapes.filter((s: any) => s.parentId === sourceShape?.parentId)
-          : allHtmlShapes
-        const anchor = typeof e.data.anchor === 'string' ? e.data.anchor.replace(/^#/, '').replace(/^\/+/, '') || null : null
-        const targetShape: any = findNavigateTargetShape(
-          candidateHtmlShapes,
-          e.data.targetFile ?? null,
-          e.data.shapeId ?? null,
-          e.data.targetPath ?? null,
-        )
-        if (!targetShape) {
-          // A document of this project that has no shape on the canvas yet —
-          // which, now that a linked document is not a page of this one, is the
-          // ordinary case for following a link. It is created and placed exactly
-          // the way clicking a Markdown chip in chat creates and places one:
-          // the same call, so it lands away from the reader by the same rule and
-          // shows up in the Project tab by the same meta. Skip, 2026-08-13
-          // 01:57 EDT: "Suppose I had a fucking document with no links
-          // whatsoever. And then I fucking clicked a fucking markdown file in
-          // chat. That would create a document somewhere on the fucking canvas
-          // far away from where I fucking am, and it would go in the fucking
-          // project tab. Why the fuck is this any different?"
-          if (e.data.__tldaOpened) {
-            // The document was created and the target still matches nothing.
-            // Say so: a navigation that dies here used to be silent, which is
-            // how broken links stayed invisible for days.
-            console.warn('[tlda-navigate] target still unresolved after open', {
-              targetFile: e.data.targetFile ?? null,
-              targetPath: e.data.targetPath ?? null,
-              anchor: e.data.anchor ?? null,
-              shapeId: e.data.shapeId ?? null,
-            })
-            showNavigateToast(editor, shape.id,
-              `Opened the document, but "${e.data.targetFile ?? e.data.targetPath ?? 'that link'}" still matches nothing on this canvas.`)
-            return
-          }
-          const targetPath = typeof e.data.targetPath === 'string' ? e.data.targetPath : ''
-          const projectDoc = targetPath.split('?', 1)[0].match(/^\/docs\/([^/]+)\/(.+\.html)$/)
-          if (!projectDoc && !e.data.__tldaBookResolved) {
-            // A course-relative link to another book member. Ask the book which
-            // project owns the file, then navigate again with that document's
-            // path so the open below handles it; see bookMemberLinkPath.
-            void bookMembershipForLinks().then(collections => {
-              const memberPath = bookMemberLinkPath(targetPath, sourceShape?.props?.url, collections)
-              renavigate({ ...e.data, ...(memberPath ? { targetPath: memberPath } : {}), __tldaBookResolved: true })
-            })
-            return
-          }
-          if (!projectDoc) {
-            console.warn('[tlda-navigate] no shape matches link target', {
-              targetFile: e.data.targetFile ?? null,
-              targetPath: e.data.targetPath ?? null,
-              anchor: e.data.anchor ?? null,
-              shapeId: e.data.shapeId ?? null,
-            })
-            // Said on the surface, not just the console: a click that does
-            // nothing is indistinguishable from a broken app. The path knows
-            // the target and that nothing matches it — including that a .qmd
-            // href survived the build, which is what an unbuilt link target
-            // leaves behind.
-            showNavigateToast(editor, shape.id, linkTargetNotFoundMessage(e.data.targetFile ?? e.data.targetPath ?? null, anchor,
-              'no open page or project document matches it'))
-            return
-          }
-          const [, encodedProject, encodedFile] = projectDoc
-          const outputFile = decodeURIComponent(encodedFile)
-          const title = (typeof e.data.targetTitle === 'string' && e.data.targetTitle)
-            || outputFile.replace(/\.html$/, '').split('/').pop()
-            || outputFile
-          void import('./FleetPillShape').then(async ({ createTemporaryMarkdownColumn }) => {
-            const place = parseDocPlaceFragment(anchor || '') || { kind: 'slide' as const, slideId: '' }
-            const resolved = await resolveSlideFrame(targetPath, place)
-            // An embedded Reveal without deck mode is locked to slide one by
-            // its bridge. Open decks through their existing canvas mode so the
-            // requested slide and fragment can be addressed after they load.
-            // That mode is deck mode in Reveal's scroll view, as a project's own
-            // deck is opened (slidesLoader): scroll view takes only at
-            // initialization, and without it no slide has a box, so the link's
-            // place is never found and the deck stays on its title slide.
-            const documentUrl = new URL(targetPath, window.location.href)
-            if (resolved.deck) {
-              documentUrl.searchParams.set('_tldaDeck', '1')
-              documentUrl.searchParams.set('view', 'scroll')
-            }
-            await createTemporaryMarkdownColumn(
-              editor,
-              editor.getViewportPageBounds().center,
-              title,
-              '',
-              { materializedDoc: decodeURIComponent(encodedProject), materializedFile: outputFile },
-              `${documentUrl.pathname}${documentUrl.search}`,
-            )
-            // The document exists but the place the link names is not in it: it
-            // is opened at its start, and the reader is told the link's target
-            // was not found, so a broken link never reads like a working one.
-            if (linkPlaceMissing(anchor, resolved)) {
-              showNavigateToast(editor, shape.id, linkTargetNotFoundMessage(e.data.targetFile ?? outputFile, anchor, resolved.problem))
-              // Still go to the document, at its start: the reader followed a
-              // link and should see where it leads. A deck already open keeps
-              // its slide unless told, so the go below sends it to the start.
-              renavigate({ ...e.data, anchor: null, __tldaOpened: true, __tldaDeckStart: resolved.deck === true })
-              return
-            }
-            // Finish the navigation the reader asked for. __tldaOpened means the
-            // document has been created once, so a target still missing on the
-            // second pass stops rather than opening again.
-            renavigate({ ...e.data, __tldaOpened: true })
-          })
-          return
-        }
-        // A deck already open: the place the link names may not be in it. Ask the
-        // deck, as a newly opened one is asked above, and treat a missing place
-        // the same way: say so, and go to the deck at its start.
-        if (anchor && !e.data.__tldaOpened && !e.data.__tldaPlaceChecked && String(targetShape.props?.url || '').includes('_tldaDeck=1')) {
-          const place = parseDocPlaceFragment(anchor)
-          if (place) {
-            const deckPath = String(targetShape.props.url).split('?', 1)[0]
-            void resolveSlideFrame(deckPath, place).then(resolved => {
-              if (!linkPlaceMissing(anchor, resolved)) return renavigate({ ...e.data, __tldaPlaceChecked: true })
-              showNavigateToast(editor, shape.id, linkTargetNotFoundMessage(e.data.targetFile ?? deckPath.split('/').pop() ?? null, anchor, resolved.problem))
-              renavigate({ ...e.data, anchor: null, __tldaOpened: true, __tldaDeckStart: true })
-            })
-            return
-          }
-        }
-        // Resolve again as the target loads. Only the first resolved deck place
-        // steps its fragments; subsequent geometry reports must not rewind it.
-        let deckAddressed = false
-        if (e.data.__tldaDeckStart) {
-          // The deck's first slide: a deck opened earlier is on whatever slide it
-          // was left on, and one just opened may resume. The goto is sent once
-          // Reveal can take it; the camera goes to that slide, as it does for a
-          // named one, once the slide has a place on the canvas, which can come
-          // later.
-          let sent = false
-          const toStart = () => {
-            const reveal = (htmlIframeElements.get(targetShape.id)?.contentWindow as (Window & {
-              Reveal?: { isReady?: () => boolean; getSlide?: (h: number, v?: number) => Element | undefined }
-            }) | undefined)?.Reveal
-            if (!reveal?.isReady?.()) return false
-            const fresh = editor.getShape(targetShape.id) as HtmlPageShapeRecord | undefined
-            // The slide at h 0 can be a section wrapping the one with an id.
-            const start = reveal.getSlide?.(0, 0)
-            const firstId = start?.id || start?.querySelector('section[id]')?.id
-              || htmlIframeElements.get(targetShape.id)?.contentDocument?.querySelector('.reveal .slides section[id]')?.id
-            const position = fresh && firstId ? htmlLinkPosition(editor, fresh, firstId) : null
-            if (!sent) sent = goToDeckPlace({ shapeId: targetShape.id, indexh: 0, indexv: 0, step: 0 })
-            if (!sent || !fresh || position?.y == null) return false
-            editor.centerOnPoint({ x: position.centerX ?? fresh.x + fresh.props.w / 2, y: fresh.y + position.y + editor.getViewportPageBounds().h * 0.35 }, { animation: { duration: 300 } })
-            return true
-          }
-          // Polled, never at once: the move below to the deck's top must not land
-          // after the move to its first slide.
-          const poll = setInterval(() => { if (toStart()) clearInterval(poll) }, 200)
-          setTimeout(() => clearInterval(poll), ANCHOR_RESOLVE_TIMEOUT_MS)
-        }
-        let targetCenterX = targetShape.x + targetShape.props.w / 2
-        const readAnchorY = () => {
-          if (!anchor) return null
-          const fresh = editor.getShape(targetShape.id) as HtmlPageShapeRecord | undefined
-          if (!fresh) return null
-          const position = htmlLinkPosition(editor, fresh, anchor)
-          if (position?.centerX != null) targetCenterX = position.centerX
-          if (position?.deckPlace && !deckAddressed) deckAddressed = goToDeckPlace(position.deckPlace)
-          return position?.y ?? null
-        }
-        // The reader's layout docview takes the click (peek); without one the
-        // main view navigates instead (go). A second click on the same link,
-        // with no docview interaction in between, commits and goes too.
-        // A deck is not peeked: the peek shows it in the docview, which sits
-        // behind a deck strip filling the view, so the reader saw nothing move
-        // (measured by claude-j7wmaary and again here). A link to a deck goes
-        // to it.
-        const dvShape = String(targetShape.props?.url || '').includes('_tldaDeck=1') ? undefined : memberLayoutDocview(editor)
-        const peekKey = `${targetShape.id}::${anchor ?? ''}`
-        const commitPeek = !!dvShape
-          && !isTemporaryMarkdownNavigation
-          && linkPeekTracker.shouldCommit(String(editor.getCurrentPageId()), peekKey)
-        if (commitPeek) linkPeekTracker.clear()
-        if (dvShape && !isTemporaryMarkdownNavigation && !commitPeek) {
-          let active = true
-          let measuring = false
-          const showTarget = (anchorY: number | null) => {
-            const current = editor.getShape(dvShape.id)
-            if (!active || !isFleetDocviewShapeRecord(current)) return
-            measuring = true
-            try {
-              updateFleetDocview(editor, current, {
-                mode: 'manual',
-                targetShapeId: targetShape.id,
-                useFullBounds: anchorY == null,
-                yTop: anchorY ?? 0,
-                yBottom: anchorY == null ? 0 : targetShape.props.h,
-                label: anchor || '',
-                title: (typeof e.data.targetTitle === 'string' && e.data.targetTitle)
-                  || targetShape.props?.source
-                  || '',
-              })
-            } finally { measuring = false }
-          }
-          const anchorY = readAnchorY()
-          showTarget(anchorY ?? null)
-          if (anchor) {
-            // Positions measured mid-load go stale (measured: a figure in a
-            // loading tabset reported y=5 against a true y=1039), and the
-            // bridge re-reports as layout settles — so track changes, not
-            // just the null-to-valued transition, but only during this visit.
-            // Observe departures synchronously: Back followed by Forward
-            // between ticks must not revive an old measurement callback.
-            let shown = anchorY ?? null
-            const stop = () => {
-              active = false
-              clearInterval(poll)
-              clearTimeout(timeout)
-              stopChanges()
-              stopDeletes()
-            }
-            const stopChanges = editor.store.sideEffects.registerAfterChangeHandler('shape', (before, after) => {
-              if (after.id !== dvShape.id || measuring) return
-              const keys = ['targetShapeId', 'page', 'label', 'yTop', 'yBottom', 'useFullBounds', 'sources'] as const
-              if (keys.some(key => (before.props as Record<string, unknown>)[key] !== (after.props as Record<string, unknown>)[key])) stop()
-            })
-            const stopDeletes = editor.store.sideEffects.registerAfterDeleteHandler('shape', deleted => {
-              if (deleted.id === dvShape.id) stop()
-            })
-            const poll = setInterval(() => {
-              if (!active) return
-              const resolved = readAnchorY()
-              if (resolved == null || resolved === shown) return
-              shown = resolved
-              showTarget(resolved)
-            }, 200)
-            const timeout = setTimeout(stop, ANCHOR_RESOLVE_TIMEOUT_MS)
-          }
-          linkPeekTracker.recordPeek(String(editor.getCurrentPageId()), peekKey)
-          if (anchor) {
-            postPaneActivationToShapeIframes(targetShape.id, anchor)
-            pendingPaneActivations.set(targetShape.id, { anchor, until: Date.now() + PANE_ACTIVATION_RETRY_MS })
-          }
-          return
-        }
-        // The place stack records where the reader was, on the path where a
-        // navigation actually happens. The branch this came from still had the
-        // older `if (!targetShape) return` above; main creates the document
-        // instead and returns, so that path is not a departure and never
-        // reaches here.
-        recordPlaceDeparture(editor)
-        recordHtmlNavigationStart(editor)
-        const sourceLeftScreen = isTemporaryMarkdownNavigation
-          ? editor.pageToScreen({ x: sourceShape.x, y: sourceShape.y }).x
-          : null
-        if (sourceShape?.meta?.temporaryMarkdownColumn) {
-          window.dispatchEvent(new CustomEvent('annotation-viewer-navigation-start', {
-            detail: { shapeId: shape.id },
-          }))
-        }
-
-        const targetPageId = targetShape.parentId as TLPageId
-        const pageChanged = !isTemporaryMarkdownNavigation && targetPageId !== editor.getCurrentPageId()
-        if (pageChanged) {
-          editor.setCurrentPage(targetPageId)
-        }
-
-        const centerTarget = () => {
-          // Center on anchor or page top
-          const vpHeight = editor.getViewportPageBounds().h
-          const cx = targetShape.x + targetShape.props.w / 2
-          if (anchor) {
-            const yOff = readAnchorY()
-            // Place heading at ~15% from top (center + 0.35*vh pushes heading up from center)
-            const centerOnAnchorY = (y: number | null) => {
-              if (y != null) {
-                if (isTemporaryMarkdownNavigation && !deckAddressed) {
-                  setCameraKeepingDocumentMargin(editor, targetShape, targetShape.y + y, 0.15, sourceLeftScreen)
-                } else {
-                  editor.centerOnPoint({ x: targetCenterX, y: targetShape.y + y + vpHeight * 0.35 }, { animation: { duration: 300 } })
-                }
-              } else {
-                // Anchor not resolved yet — center on page top, poll for anchor
-                if (isTemporaryMarkdownNavigation) {
-                  setCameraKeepingDocumentMargin(editor, targetShape, targetShape.y, 0.2, sourceLeftScreen)
-                } else {
-                  editor.centerOnPoint({ x: cx, y: targetShape.y + vpHeight * 0.3 }, { animation: { duration: 300 } })
-                }
-              }
-              recordHtmlNavigationEnd(editor)
-            }
-            centerOnAnchorY(yOff ?? null)
-            // Positions measured mid-load go stale (measured: a figure in a
-            // loading tabset reported y=5 against a true y=1039), and the
-            // bridge re-reports as layout settles — so re-center when the
-            // value arrives or changes. Once only: unlike the docview peek,
-            // repeated camera corrections would yank a reader who has started
-            // scrolling.
-            const shown = yOff ?? null
-            const shownCenterX = targetCenterX
-            const poll = setInterval(() => {
-              const yOff2 = readAnchorY()
-              if (yOff2 == null || (yOff2 === shown && targetCenterX === shownCenterX)) return
-              clearInterval(poll)
-              const fresh = editor.store.get(targetShape.id) as any
-              if (fresh) {
-                const vph = editor.getViewportPageBounds().h
-                if (isTemporaryMarkdownNavigation && !deckAddressed) {
-                  setCameraKeepingDocumentMargin(editor, fresh, fresh.y + yOff2, 0.15, sourceLeftScreen)
-                } else {
-                  editor.centerOnPoint({ x: targetCenterX, y: fresh.y + yOff2 + vph * 0.35 }, { animation: { duration: 300 } })
-                }
-              }
-            }, 200)
-            setTimeout(() => clearInterval(poll), ANCHOR_RESOLVE_TIMEOUT_MS)
-          } else {
-            if (isTemporaryMarkdownNavigation) {
-              setCameraKeepingDocumentMargin(editor, targetShape, targetShape.y, 0.2, sourceLeftScreen)
-            } else {
-              editor.centerOnPoint({ x: cx, y: targetShape.y + vpHeight * 0.3 }, { animation: { duration: 300 } })
-            }
-            recordHtmlNavigationEnd(editor)
-          }
-        }
-        // A page switch restores its saved camera after setCurrentPage. Let
-        // that finish before applying the navigation target.
-        if (pageChanged) setTimeout(centerTarget, 100)
-        else centerTarget()
+        pageHost.followLink(e.data, renavigate)
       } },
       'tlda-navigate-rel': { shape: 'optional', handle: e => {
-        // Prev/next chapter navigation from footer links
-        const sourceShape = editor.store.get(shape.id) as any
-        const isTemporaryMarkdownNavigation = !!sourceShape?.meta?.temporaryMarkdownColumn
-        if (isTemporaryMarkdownNavigation) {
-          const samePageHtmlShapes = (Object.values(editor.store.allRecords()) as unknown[])
-            .filter(isHtmlPageShapeRecord)
-            .filter(r => r.parentId === sourceShape?.parentId)
-            .sort((a, b) => a.x - b.x)
-          const currentIdx = samePageHtmlShapes.findIndex(s => s.id === shape.id)
-          const targetIdx = e.data.direction === 'next' ? currentIdx + 1 : currentIdx - 1
-          const targetShape = samePageHtmlShapes[targetIdx]
-          if (!targetShape) return
-          recordPlaceDeparture(editor)
-          recordHtmlNavigationStart(editor)
-          const sourceLeftScreen = isTemporaryMarkdownNavigation
-            ? editor.pageToScreen({ x: sourceShape.x, y: sourceShape.y }).x
-            : null
-          window.dispatchEvent(new CustomEvent('annotation-viewer-navigation-start', {
-            detail: { shapeId: shape.id },
-          }))
-          setCameraKeepingDocumentMargin(editor, targetShape, targetShape.y, 0.2, sourceLeftScreen)
-          recordHtmlNavigationEnd(editor)
-          return
-        }
-
-        const match = String(shape.id).match(/^(shape:.*-page-)(\d+)$/)
-        const targetShape = match
-          ? editor.store.get(`${match[1]}${Number(match[2]) + (e.data.direction === 'next' ? 1 : -1)}` as TLShapeId) as HtmlPageShapeRecord | undefined
-          : undefined
-        if (targetShape?.parentId) {
-          recordHtmlNavigationStart(editor)
-          const pageChanged = targetShape.parentId !== editor.getCurrentPageId()
-          if (pageChanged) editor.setCurrentPage(targetShape.parentId)
-          const centerTarget = () => {
-            const fresh = editor.store.get(targetShape.id) as HtmlPageShapeRecord | undefined
-            if (!fresh) return
-            const vpHeight = editor.getViewportPageBounds().h
-            editor.centerOnPoint(
-              { x: fresh.x + fresh.props.w / 2, y: fresh.y + vpHeight * 0.3 },
-              { animation: { duration: 300 } }
-            )
-            recordHtmlNavigationEnd(editor)
-          }
-          if (pageChanged) setTimeout(centerTarget, 100)
-          else centerTarget()
-        }
+        pageHost.followRelative(e.data.direction === 'next' ? 'next' : 'prev')
       } },
       'tlda-doc-health': { shape: 'required', handle: e => {
         const report = e.data.report as DocHealthReport
@@ -1818,132 +937,13 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         if (back) iframeRef.current?.contentWindow?.postMessage({ type: 'tlda-fragment-goto', ...back, requestId: `fragment-restore:${shape.id}` }, '*')
       } },
       'tlda-figures': { shape: 'required', layout: true, handle: e => {
-        // Defer figure shape creation so it doesn't block initial render
-        requestAnimationFrame(() => {
-          const current = editor.store.get(shape.id) as any
-          if (!current) return
-          // Retire records from an older document before rebuilding: the
-          // report's membership key changes exactly when the figure set does,
-          // and anything the new report skips (inactive panes are never
-          // re-reported) would otherwise paint stale figures indefinitely.
-          // The first keyed report after load retires too: room snapshots
-          // persist figure records across loads, so a fresh memory map is no
-          // evidence the store is clean. A baseline set before hydration is
-          // reset by the synced-remote effect, so the retiring report is
-          // always post-hydration. Reports without a key (older injected
-          // pages) keep the legacy update-only path.
-          const incomingKey = typeof e.data.figuresKey === 'string' ? e.data.figuresKey : null
-          const lastKey = htmlFigureKeys.get(shape.id)
-          if (incomingKey !== null) htmlFigureKeys.set(shape.id, incomingKey)
-          if (incomingKey !== null && incomingKey !== lastKey) {
-            const stale = staleFigureShapeIds(editor.store.allRecords(), shape.id)
-            // Locked shapes: deleteShapes skips them, so remove from the
-            // store directly (same reason as RibbonEraserTool).
-            if (stale.length > 0) editor.store.remove(stale as TLShapeId[])
-          }
-          const figures = e.data.figures as Array<{
-            svgUrl: string; inline?: boolean; offsetX?: number; offsetY: number; w: number; h: number;
-            id: string | null; caption: string | null; index: number;
-            group?: string | null;
-            pane?: string | null;
-          }>
-          // Batch: collect all new shapes, create in one call
-          const toCreate: any[] = []
-          for (const fig of figures) {
-            const figShapeId = createShapeId(`fig-${shape.id}-${fig.index}`)
-            const existing = editor.store.get(figShapeId)
-            if (!existing) {
-              toCreate.push({
-                id: figShapeId,
-                type: 'svg-figure' as any,
-                x: current.x + (fig.offsetX || 0),
-                y: current.y + fig.offsetY,
-                isLocked: true,
-                // Locked figures are app-managed, not drawn: pin opacity so
-                // creation never inherits the 0.7 drawing default again.
-                opacity: 1,
-                // Absent optionals stay out: ['put', undefined] goes
-                // ["put",null] on the JSON wire and the schema rejects it.
-                props: {
-                  w: fig.w,
-                  h: fig.h,
-                  svgUrl: fig.svgUrl,
-                  parentShapeId: shape.id,
-                  offsetY: fig.offsetY,
-                  ...(fig.caption ? { caption: fig.caption } : null),
-                  ...(fig.group ? { group: fig.group } : null),
-                  ...(fig.pane ? { paneId: fig.pane } : null),
-                  ...(fig.inline ? { figureIdx: fig.index } : null),
-                },
-              })
-            } else {
-              const existingPane = (existing as any).props.paneId || null
-              const incomingPane = fig.pane || null
-              const newX = current.x + (fig.offsetX || 0)
-              const newY = current.y + fig.offsetY
-              // The report defines what figure lives at this index, so the record is
-              // kept agreeing with it: identity and content fields are rewritten with
-              // position, exactly as creation writes them, and a slot a later report
-              // re-uses shows the reported figure rather than a stale one. Absent
-              // optional keys are deleted, never written undefined: a patch turns an
-              // added undefined into null on the wire and the schema rejects it
-              // (creation's full put drops undefined keys; patches do not).
-              const p = (existing as any).props || {}
-              const identityDiffers =
-                (p.svgUrl || '') !== (fig.svgUrl || '') ||
-                (p.offsetY || 0) !== fig.offsetY ||
-                (p.caption || null) !== (fig.caption || null) ||
-                (p.group || null) !== (fig.group || null) ||
-                ((p.figureIdx ?? null) !== (fig.inline ? fig.index : null))
-              // Locked figures are app-managed: an opacity below 1 on one is the
-              // inherited drawing default, never a user edit (locked shapes
-              // are unselectable). An explicitly unlocked record keeps its own.
-              const opacityDefaulted = (existing as any).isLocked !== false && (existing as any).opacity !== 1
-              if (Math.abs((existing as any).x - newX) > 3 ||
-                  Math.abs((existing as any).y - newY) > 3 ||
-                  Math.abs((existing as any).props.h - fig.h) > 3 ||
-                  Math.abs((existing as any).props.w - fig.w) > 3 ||
-                  existingPane !== incomingPane ||
-                  identityDiffers ||
-                  opacityDefaulted) {
-                editor.store.update(figShapeId, (s: any) => {
-                  const nextProps: any = { ...s.props, w: fig.w, h: fig.h, svgUrl: fig.svgUrl, offsetY: fig.offsetY }
-                  if (fig.caption) nextProps.caption = fig.caption
-                  else if ('caption' in (s.props || {})) delete nextProps.caption
-                  if (fig.group) nextProps.group = fig.group
-                  else if ('group' in (s.props || {})) delete nextProps.group
-                  if (fig.inline) nextProps.figureIdx = fig.index
-                  else if ('figureIdx' in (s.props || {})) delete nextProps.figureIdx
-                  if (incomingPane) nextProps.paneId = incomingPane
-                  else if ('paneId' in (s.props || {})) delete nextProps.paneId
-                  const next: any = { ...s, x: newX, y: newY, props: nextProps }
-                  if (s.isLocked !== false && s.opacity !== 1) next.opacity = 1
-                  return next
-                })
-              }
-            }
-          }
-          if (toCreate.length > 0) {
-            editor.createShapes(toCreate)
-          }
-        })
+        pageHost.figuresReported(e.data)
       } },
       'tlda-mermaid-diagrams': { shape: 'required', layout: true, handle: e => {
-        const current = editor.store.get(shape.id)
-        if (!isHtmlPageShapeRecord(current)) return
-        const diagrams = Array.isArray(e.data.diagrams) ? e.data.diagrams : []
-        void syncMermaidDiagrams(editor, current, diagrams)
+        pageHost.mermaidReported(Array.isArray(e.data.diagrams) ? e.data.diagrams : [])
       } },
       'tlda-element-position': { shape: 'required', handle: e => {
-        // Convert iframe element position to canvas coordinates and scroll camera
-        const current = editor.store.get(shape.id) as any
-        if (current) {
-          const docWidth = e.data.docWidth > 0 ? e.data.docWidth : current.props.w
-          const scale = current.props.w / docWidth // iframe viewport, measured per report
-          const canvasY = current.y + (e.data.offsetTop * scale)
-          const canvasX = current.x + current.props.w / 2
-          editor.centerOnPoint({ x: canvasX, y: canvasY }, { animation: { duration: 300 } })
-        }
+        pageHost.showElement({ offsetTop: e.data.offsetTop, docWidth: e.data.docWidth })
       } },
       'tlda-slide-ready': { shape: 'required', handle: () => {
         // A (re)loaded deck starts with native controls visible; re-assert the
@@ -1996,38 +996,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
           Math.abs(layout.stripWidth - deckShape.props.w) > 5 ||
           Math.abs(layout.stripHeight - deckShape.props.h) > 5
         ) {
-          let appliedDeckLocally = false
-          const applyLocalDeckMeasurement = () => {
-            const latest = editor.store.get(shape.id)
-            if (!isHtmlPageShapeRecord(latest)) return
-            editor.store.mergeRemoteChanges(() => {
-              editor.store.update(shape.id, (s) => {
-                const record = s as unknown as HtmlPageShapeRecord
-                return {
-                  ...s,
-                  props: { ...record.props, w: layout.stripWidth, h: layout.stripHeight },
-                }
-              })
-            })
-            appliedDeckLocally = true
-          }
-          const wrote = measuredGeometryWriterRef.current.report({
-            permissionKnown: isPresentPermissionKnown(),
-            mayWrite: canPresent(),
-          }, () => {
-            const latest = editor.store.get(shape.id)
-            if (!isHtmlPageShapeRecord(latest)) return
-            editor.store.update(shape.id, (s) => {
-              const record = s as unknown as HtmlPageShapeRecord
-              return {
-                ...s,
-                props: { ...record.props, w: layout.stripWidth, h: layout.stripHeight },
-              }
-            })
-          }, applyLocalDeckMeasurement)
-          if (!wrote && !appliedDeckLocally && (isClassroomDocumentWorkspace() || PAGES_FROM === 'files')) {
-            applyLocalDeckMeasurement()
-          }
+          pageHost.setMeasuredSize({ w: layout.stripWidth, h: layout.stripHeight }, 'deck')
         }
       } },
       'tlda-resize': { shape: 'required', layout: true, handle: e => {
@@ -2066,81 +1035,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         const newW = markingDocumentWidthRef.current
           ?? (documentW ? Math.max(current.props.w, documentW) : current.props.w)
         if (Math.abs(newH - current.props.h) > 5 || Math.abs(newW - current.props.w) > 5) {
-          const updateCameraBounds = () => {
-            if (isSlideShape) {
-              const slideShapes = editor.getCurrentPageShapes()
-                .filter((s: any) => s.type === 'html-page' && (s.props?.url?.includes('_tldaDeck=1') || s.props?.url?.includes('_tldaH=')))
-              const bounds = slideShapes.reduce((acc: Box | null, s: any) => {
-                const h = s.id === shape.id ? newH : s.props.h
-                const box = new Box(s.x, s.y, s.props.w, h)
-                return acc ? acc.union(box) : box
-              }, null)
-              if (bounds) {
-                editor.setCameraOptions({
-                  constraints: {
-                    bounds,
-                    padding: { x: 16, y: 16 },
-                    origin: { x: 0, y: 0 },
-                    initialZoom: 'default',
-                    baseZoom: 'default',
-                    behavior: 'free',
-                  },
-                })
-              }
-            } else {
-              const bounds = htmlPageBoundsOnCurrentPage(editor, shape.id, newW, newH)
-              if (bounds) {
-                const cam = editor.getCamera()
-                editor.setCameraOptions({
-                  constraints: {
-                    bounds,
-                    padding: { x: 100, y: 50 },
-                    origin: { x: 0.5, y: 0 },
-                    initialZoom: 'fit-x-100',
-                    baseZoom: 'default',
-                    behavior: 'free',
-                  },
-                })
-                editor.setCamera({ x: cam.x, y: cam.y, z: cam.z })
-              }
-            }
-          }
-          // Keep the measurement itself, not the shared-write callback, for a
-          // classroom reader whose operator permission resolves denied later.
-          // mergeRemoteChanges applies geometry locally without a shared push.
-          let appliedLocally = false
-          const applyLocalMeasurement = () => {
-            const latest = editor.store.get(shape.id)
-            if (!isHtmlPageShapeRecord(latest)) return
-            editor.store.mergeRemoteChanges(() => {
-              editor.store.update(shape.id, (s: any) => ({
-                ...s,
-                props: { ...s.props, w: newW, h: newH },
-              }))
-            })
-            updateCameraBounds()
-            appliedLocally = true
-          }
-          const wrote = measuredGeometryWriterRef.current.report({
-            permissionKnown: isPresentPermissionKnown(),
-            mayWrite: canPresent(),
-          }, () => {
-            const latest = editor.store.get(shape.id)
-            if (!isHtmlPageShapeRecord(latest) || (
-              Math.abs(newH - latest.props.h) <= 5 &&
-              Math.abs(newW - latest.props.w) <= 5
-            )) return
-            editor.store.update(shape.id, (s: any) => ({
-              ...s,
-              props: { ...s.props, w: newW, h: newH },
-            }))
-          }, isClassroomSurface() ? applyLocalMeasurement : undefined)
-          // These existing local views never initialize viewer auth, so their
-          // unknown permission must not wait for resolution.
-          if (!wrote && !appliedLocally && (isClassroomDocumentWorkspace() || PAGES_FROM === 'files')) {
-            applyLocalMeasurement()
-          }
-          if (!appliedLocally) updateCameraBounds()
+          pageHost.setMeasuredSize({ w: newW, h: newH }, isSlideShape ? 'slide' : 'page')
         }
       } },
     }
@@ -2151,23 +1046,11 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
       foreign: mirrorDocviewFragmentState,
       messages,
     })
-    // Second-click-commits needs to know whether the reader did anything in the
-    // docview since the peek: any pointer press or wheel gesture inside it.
-    const noteDocviewTouch = (e: Event) => {
-      const el = e.target as unknown as { closest?: (sel: string) => unknown } | null
-      if (el && typeof el.closest === 'function' && el.closest('.fleet-docview')) {
-        linkPeekTracker.noteTouch()
-      }
-    }
-    window.addEventListener('pointerdown', noteDocviewTouch, true)
-    window.addEventListener('wheel', noteDocviewTouch, { capture: true, passive: true })
     window.addEventListener('message', handler)
     return () => {
       if (!viewportId) clearLiveDeckLayout(shape.id)
       window.removeEventListener('message', handler)
       if (heldDecreaseRef.current) { clearTimeout(heldDecreaseRef.current); heldDecreaseRef.current = null }
-      window.removeEventListener('pointerdown', noteDocviewTouch, true)
-      window.removeEventListener('wheel', noteDocviewTouch, true)
       if (docLinkHoverTimerRef.current) clearTimeout(docLinkHoverTimerRef.current)
       if (docLinkOutTimerRef.current) clearTimeout(docLinkOutTimerRef.current)
       pageLinkHoverSeqRef.current += 1
@@ -2192,7 +1075,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         )
   // Pass shape ID and auth token to iframe
   const urlWithParams = shapeSrcUrl
-    ? appendToken(shapeSrcUrl + (shapeSrcUrl.includes('?') ? '&' : '?') + `_tldaShape=${shape.id}`)
+    ? pageHost.authorizeUrl(shapeSrcUrl + (shapeSrcUrl.includes('?') ? '&' : '?') + `_tldaShape=${shape.id}`)
     : ''
   const iframeTitle = htmlPageIframeTitle(shape)
 
@@ -2208,77 +1091,16 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
       const doc = iframe.contentDocument
       if (doc) {
         const pencil = attachBrowsePencilGestures(editor, doc, iframe)
-        const pageSource =
-          shape.props.source ||
-          (project?.pages as Array<{ shapeId: string; source?: string }> | undefined)?.find(p => p.shapeId === shape.id)?.source ||
-          (project?.slideInfo as { slides?: Array<{ file?: string }> } | undefined)?.slides?.find(s => s?.file)?.file ||
-          ''
         const isPaperLean = Boolean(project?.projectName && PAPER_LEAN_URL_RE.test(shape.props.url || ''))
         // A Paper ⇄ Lean section is generated from the Lean, which is read on
         // the canvas and never edited from it: it has no source to open.
-        const source = project?.projectName && !isPaperLean
-          ? attachHtmlSourceClick(doc, project.projectName, pageSource, window.document)
-          : () => {}
-        // A Lean name's place on the canvas, in the annotation viewer at the
-        // name, as a link in the paper shows its target; the camera stays.
-        // The main canvas's editor: a name inside an opened definition (a
-        // viewer's copy of the section) is followed on the canvas the same way.
-        const mainEditor = getMainEditor(editor) ?? editor
-        const showLeanPlace = async (target: string, label: string, link: HTMLElement, clicked = false) => {
-              const onError = (message: string) => showNavigateToast(mainEditor, shape.id, message)
-              const owner = isDeviceReady() ? { userId: getHumanId() || '', deviceId: getDeviceId() || '' } : null
-              if (!owner?.userId || !owner.deviceId) {
-                onError(`Paper ⇄ Lean could not show ${label} at ${new Date().toISOString()}: this viewer's identity is not ready.`)
-                return
-              }
-              const local = link.getBoundingClientRect()
-              const frameScale = link.ownerDocument === window.document || !iframe.offsetWidth ? 1 : iframe.getBoundingClientRect().width / iframe.offsetWidth
-              const origin = link.ownerDocument === window.document ? { left: 0, top: 0 } : iframe.getBoundingClientRect()
-              const chipRect = {
-                left: origin.left + local.left * frameScale, top: origin.top + local.top * frameScale,
-                right: origin.left + local.right * frameScale, bottom: origin.top + local.bottom * frameScale,
-                width: local.width * frameScale, height: local.height * frameScale,
-              }
-              const entry = await paperLeanEntryBounds(mainEditor, target, label, onError)
-              if (!entry) return
-              const leanNotation = link.dataset.leanNotation
-              const request = {
-                surfaceKey: `${shape.id}:paper-lean:${target}:${label}`,
-                bounds: entry.bounds,
-                shapeIds: [entry.shapeId],
-                label: entry.title,
-                leanNotation,
-                leanDeclaration: true,
-                // A name inside an opened viewer replaces what it shows; its
-                // Back steps back over the hop.
-                hop: !!iframe.closest('.annotation-viewer'),
-                // A click opens it to read; only resting on a name previews it.
-                // Opened unpinned, a clicked name closed itself 0.3 s later.
-                pinned: clicked,
-                chipRect,
-                owner,
-                source: `${shape.id}:paper-lean`,
-                viewport: { w: window.innerWidth, h: window.innerHeight },
-              }
-              dispatchManagedAnnotationViewerRequest(request)
-        }
+        const source = isPaperLean ? () => {} : pageHost.attachDocument(doc, shape)
         const paperLean = project?.projectName && isPaperLean
-          ? (root: Document | HTMLElement) => attachPaperLeanSourceClick(root, async (target, _page, label, _fromLabel, link) => {
-              const panel = !isFleetHudHidden() && mainEditor.getCurrentPageShapes().find(s => isLeanVerificationDocView(s) && isMyFleetShape(s))
-              // A notation symbol opens its meaning's declaration like any
-              // name: a click is never a card (Skip, 2026-12-11). Its
-              // elaborated term stays on the eye's preview.
-              if (panel) {
-                await showPaperLeanDependency(mainEditor, panel, target, label, message => showNavigateToast(mainEditor, shape.id, message))
-                return
-              }
-              await showLeanPlace(target, label, link, true)
-            }, (target, label) => hintPaperLeanEntry(mainEditor, target, label), message => showNavigateToast(mainEditor, shape.id, message),
-            link => void alignPaperLeanEntryWithPrinted(mainEditor, {
-              label: link.dataset.printedAt || '', target: link.dataset.printedTarget || '',
-              page: Number(link.dataset.printedPage), y: Number(link.dataset.printedY),
-              onError: message => showNavigateToast(mainEditor, shape.id, message),
-            }))
+          ? (root: Document | HTMLElement) => attachPaperLeanSourceClick(root,
+              (target, _page, label, _fromLabel, link) => { void pageHost.openLeanName({ target, label, link, frame: iframe }) },
+              (target, label) => pageHost.hintLeanName(target, label),
+              message => pageHost.reportLeanError(message),
+              link => pageHost.alignLeanWithPrinted(link))
           : null
         const leanSource = paperLean ? paperLean(doc) : () => {}
         // Resting on Lean code shows the type Lean elaborated for the term
@@ -2317,14 +1139,14 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
               leanEyeTimer = setTimeout(() => {
                 leanEyeTimer = null
                 const label = link.dataset.leanJumpLabel
-                if (label) void showLeanPlace(link.dataset.leanJumpTarget || '', label, link, trigger === 'click')
+                if (label) void pageHost.previewLeanName({ target: link.dataset.leanJumpTarget || '', label, link, frame: iframe }, trigger === 'click')
               }, eyeOpenDelayMs(trigger, 300))
             },
             close(_link, _eye, _related, dismiss) {
               if (leanEyeTimer) { clearTimeout(leanEyeTimer); leanEyeTimer = null }
               if (dismiss) return
               setTimeout(() => {
-                if (!document.querySelector('.annotation-viewer:hover')) hideSlide()
+                if (!pageHost.previewHovered()) pageHost.dismissPreview()
               }, 120)
             },
           })
@@ -2375,26 +1197,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         ? { onPointerDown: onInertPointerDown, onPointerUp: onInertPointerUp }
         : {})}
       >
-        {(shape.meta?.markdownPartState === 'filing' || shape.meta?.markdownPartState === 'unconfirmed') && (() => {
-          const reason = typeof shape.meta?.markdownPartError === 'string' ? shape.meta.markdownPartError.trim() : ''
-          const text = shape.meta.markdownPartState === 'filing'
-            ? 'Read-only copy · Saving to project…'
-            : `Read-only copy of clicked file · not saved to project${reason ? ` (${reason})` : ''}`
-          return (
-            <span role="status" className="markdown-part-status" title={text}>
-              {text}
-            </span>
-          )
-        })()}
-        {(shape.meta?.temporaryMarkdownColumn === true || shape.meta?.spatialWorldDocument === true) && (
-          <DocumentDownloadButton
-            url={urlWithParams || shape.props.url}
-            source={shape.meta?.materializedDoc ? '' : shape.props.source}
-            markdownColumn={shape.meta}
-            visibleFrame={() => iframeRef.current}
-            project={project?.projectName}
-          />
-        )}
+        {pageHost.pageHeader(shape, urlWithParams)}
         {/* =====================================================================
             DO NOT CHANGE — SLIDE UNCLIPPING INVARIANT (Skip, 2026-11-05):
             "slide rects shouldn't clip / like if content overflows fking let it.
@@ -2459,10 +1262,8 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
                   layoutReadyCleanupRef.current = null
                 }
                 if (htmlIframeElements.get(shape.id) === frame) htmlIframeElements.delete(shape.id)
-                detachRglSyncRef.current?.()
-                detachRglSyncRef.current = null
-                detachCanvasMarksRef.current?.()
-                detachCanvasMarksRef.current = null
+                detachHostFrameRef.current?.()
+                detachHostFrameRef.current = null
               }}
             />
             </div>
@@ -2544,17 +1345,8 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
               }}
             />
           ))}
-          {/* The reviewer's lint flag on the active slide, outside its frame's
-              top-right rim (docs/deck-lint-flags.md §3). Authoring only: never
-              the classroom, a ?preview=1 view, an export, or a file-served copy. */}
-          {isNearViewport && urlWithParams && isDeckShape && !!deckFrameRects?.length && project?.projectName
-            && PAGES_FROM !== 'files'
-            && lintFlagsSurfaceAllowed({
-              search: window.location.search,
-              classroom: isClassroomSurface() || isClassroomDocumentWorkspace(),
-              exporting: !!exporting,
-            })
-            ? <DeckLintFlagPills shapeId={shape.id} project={project.projectName} rects={deckFrameRects} />
+          {isNearViewport && urlWithParams && isDeckShape && !!deckFrameRects?.length
+            ? pageHost.deckOverlay(shape, deckFrameRects)
             : null}
         </div>
         {/* Shown only when something is broken or unmeasurable — a badge on every
