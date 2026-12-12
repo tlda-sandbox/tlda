@@ -11,13 +11,21 @@ import { createHtmlBridgeDispatcher } from '../src/document-pages/htmlBridgeDisp
 
 const source = readFileSync(new URL('../src/shapes/HtmlPageShape.tsx', import.meta.url), 'utf8')
 const sourceAst = ts.createSourceFile('HtmlPageShape.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+// Where a click goes is the app host's; where a link's place is, the page record's.
+const hostSource = readFileSync(new URL('../src/shapes/appReaderHost.tsx', import.meta.url), 'utf8')
+const hostAst = ts.createSourceFile('appReaderHost.tsx', hostSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+const recordSource = readFileSync(new URL('../src/document-pages/htmlPageRecord.ts', import.meta.url), 'utf8')
+const recordAst = ts.createSourceFile('htmlPageRecord.ts', recordSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+const declarationIn = (ast, name) => {
+  const declaration = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)
+  assert.ok(declaration, `production function ${name} exists`)
+  return declaration.getText(ast).replace(/^export /, '')
+}
 const compile = text => ts.transpileModule(text, { compilerOptions: {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
 } }).outputText
 function productionFunction(name) {
-  const declaration = sourceAst.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)
-  assert.ok(declaration, `production function ${name} exists`)
-  return new Function(compile(declaration.getText(sourceAst)) + `\nreturn ${name}`)()
+  return new Function(compile(declarationIn(hostAst, name)) + `\nreturn ${name}`)()
 }
 function moduleAt(path, dependencies = {}) {
   const exports = {}
@@ -115,9 +123,20 @@ function harness({ body = '', anchorY = 99, layoutDocview = false, targetPath = 
     },
     renavigate: data => calls.renavigated.push(data),
   }
-  const positionStart = source.indexOf('function htmlLinkPosition(')
-  const positionEnd = source.indexOf('\n/** Clean up', positionStart)
-  deps.htmlLinkPosition = new Function(...Object.keys(deps), compile(source.slice(positionStart, positionEnd)) + '\nreturn htmlLinkPosition')(...Object.values(deps))
+  deps.htmlLinkPosition = new Function(...Object.keys(deps), compile(declarationIn(recordAst, 'htmlLinkPosition')) + '\nreturn htmlLinkPosition')(...Object.values(deps))
+  // The app host's answers, as its page host wires them: the production
+  // functions over this harness's stand-ins.
+  const page = { editor, shapeId: target.id, frame: () => frame }
+  const hostFunctions = ['appFollowLink', 'appPreviewLink', 'appPreviewDocLink', 'appOpenDocLink']
+  const app = new Function(...Object.keys(deps), compile(hostFunctions.map(name => declarationIn(hostAst, name)).join('\n')) + `\nreturn { ${hostFunctions.join(', ')} }`)(...Object.values(deps))
+  deps.pageHost = {
+    followLink: (message, again) => app.appFollowLink(page, message, again),
+    previewLink: (link, chipRect, wanted) => app.appPreviewLink(page, link, chipRect, wanted),
+    previewDocLink: link => app.appPreviewDocLink(page, link),
+    openDocLink: link => app.appOpenDocLink(page, link),
+    dismissPreview: () => deps.hideSlide(),
+    previewHovered: () => false,
+  }
   // The production rows and the helpers they call, run through the real
   // dispatcher. Helpers named here are the production ones; any other name a
   // row uses is this harness's stand-in from deps.
@@ -138,7 +157,7 @@ function harness({ body = '', anchorY = 99, layoutDocview = false, targetPath = 
   const navigate = messageHandler(['tlda-navigate'])
   const hover = messageHandler(['tlda-page-link-hover'])
   const docLinkMessage = messageHandler(['tlda-doc-link-hover', 'tlda-doc-link-out', 'tlda-doc-link-click'],
-    ['htmlDocLinkBounds', 'htmlDocLinkLabel', 'clearPageLinkHover', 'topLevelChipRect', 'clearDocLinkTimers', 'showHtmlDocLinkViewer'])
+    ['htmlDocLinkBounds', 'htmlDocLinkLabel', 'clearPageLinkHover', 'topLevelChipRect', 'clearDocLinkTimers', 'docLinkOf'])
   return { calls, polls, timers, target, editor, frame, doc: dom.window.document,
     position: anchor => deps.htmlLinkPosition(editor, target, anchor),
     navigate: data => navigate({ data: { type: 'tlda-navigate', shapeId: target.id, ...data } }),

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { Editor, TLShapeId } from 'tldraw'
 import type { DeckSlideRect } from '../loaders/deckLayout'
+import type { ProjectContextValue } from '../PanelContext'
 
 /**
  * What a page view asks of the front end around it.
@@ -11,23 +12,26 @@ import type { DeckSlideRect } from '../loaders/deckLayout'
  * measured size, and what the page is annotated or edited with are the front
  * end's answers, and they differ: the app answers with its canvas, docview and
  * annotation viewer; the classroom and the published reader answer with their
- * own. A front end is one `ReaderHost`. Each mounted copy of a page gets one
- * `PageHost` from it, which holds whatever that front end keeps per copy.
+ * own. A front end is one `ReaderHost`, handed to the view by that front end's
+ * own shape util. Each mounted copy of a page gets one `PageHost` from it.
  *
  * Every member is lifted from one call site in the app's page view; none
  * describes behaviour the app does not already have.
  */
 export interface ReaderHost {
   /**
-   * The services for one mounted copy of a page. Making one has no effect on
-   * anything; `connect` is where it starts listening.
+   * A React hook, called unconditionally by each mounted copy of a page: the
+   * services for that copy. The front end keeps whatever it needs per copy
+   * (subscriptions, timers, its own contexts) behind it.
    */
-  mountPage(page: ReaderPage): PageHost
+  usePage(page: ReaderPage): PageHost
+  /** A React hook: true while the canvas is being replayed for an export. */
+  useExporting(): boolean
   /** False where pages are not drawn at all (the app: a linearize capture walks its own clone). */
   drawsPages(): boolean
   /** A page drawn as a map placeholder was pressed. */
-  openFromMap(page: ReaderMapPage): void
-  /** What stands beside the page in canvas space: the app's deck walkthrough and mid-zoom cells. */
+  openFromMap(shape: ReaderPageShape, document: ProjectContextValue): void
+  /** What stands beside a page in canvas space: the app's deck walkthrough and mid-zoom cells. */
   pageCompanions(shape: ReaderPageShape, level: 'full' | 'mid'): ReactNode
 }
 
@@ -40,58 +44,42 @@ export type ReaderPageShape = {
   meta?: Record<string, unknown>
 }
 
-export interface ReaderMapPage {
-  shape: ReaderPageShape
-  projectName: string
-  format: string
-  pageIndex: number
-  presentationLocation?: string
-  /** How many earlier pages share this page's document. */
-  indexInDocument: number
-}
-
 /** One mounted copy of a page, as its host sees it. */
 export interface ReaderPage {
   editor: Editor
   shapeId: TLShapeId
-  /** The clip viewport this copy is drawn in (doc view, annotation viewer, card); null on the canvas. */
-  viewportId: string | null
   /** This copy's frame; null until one commits. */
   frame(): HTMLIFrameElement | null
-  /** The project this page belongs to, when the front end knows one. */
-  projectName: string | null
-  /** Say something went wrong, on the page. */
-  toast(message: string): void
 }
 
 /** A link followed inside a page: the bridge's `tlda-navigate`, as sent. */
-export type ReaderLinkMessage = Record<string, unknown> & {
-  shapeId?: string
-  targetFile?: string | null
-  targetPath?: string | null
-  targetTitle?: string
-  anchor?: string | null
-}
+export type ReaderLinkMessage = Record<string, unknown>
 
 /** A rectangle in top-window screen pixels. */
 export type ReaderScreenRect = { left: number; top: number; right: number; bottom: number; width: number; height: number }
 
-/** A passage of a page in canvas coordinates, with the reference that names it. */
+/** A passage of a page a document reference names, in canvas coordinates. */
 export interface ReaderDocLink {
   bounds: { x: number; y: number; w: number; h: number }
+  /** The page the passage is on: its top and height on the canvas. */
   page: { y: number; h: number }
+  /** What to call the passage. */
   label: string
+  /** The reference's own label, when it has one. */
   refLabel: string
   refKey: string
   lineKey: string
+  /** Where the reference sits on screen; undefined when the frame cannot say. */
   chipRect: ReaderScreenRect | undefined
 }
 
 export interface ReaderLeanName {
   target: string
   label: string
-  /** The name's element, in the page's frame or in an opened viewer. */
+  /** The name's element, in the page's frame or in an opened preview of it. */
   link: HTMLElement
+  /** The frame of the copy the name was read in. */
+  frame: HTMLIFrameElement
 }
 
 export interface PageHost {
@@ -104,8 +92,11 @@ export interface PageHost {
   showElement(at: { offsetTop: number; docWidth: number }): void
 
   // ── Previews ────────────────────────────────────────────────────────────
-  /** Preview where a page link leads, at the link. `wanted` turns false when the reader has moved on. */
-  previewLink(link: { targetPath: string | null; anchor: string | null }, chipRect: ReaderScreenRect, wanted: () => boolean): Promise<void>
+  /**
+   * Preview where a page link leads, at the link. `pageUrl` is the URL this
+   * copy is showing; `wanted` turns false when the reader has moved on.
+   */
+  previewLink(link: { targetPath: string | null; anchor: string | null; pageUrl: string | null }, chipRect: ReaderScreenRect, wanted: () => boolean): Promise<void>
   /** Preview the passage a document reference names. */
   previewDocLink(link: ReaderDocLink): void
   /** The reference was clicked: open its passage to read, and preview it. */
@@ -115,35 +106,35 @@ export interface PageHost {
   previewHovered(at?: { x: number; y: number }): boolean
 
   // ── Paper ⇄ Lean ────────────────────────────────────────────────────────
-  /** A Lean name was clicked, or its eye opened (`clicked` false when the reader only rested on the eye). */
-  openLeanName(name: ReaderLeanName, clicked: boolean): Promise<void>
+  /** A Lean name was clicked: open its declaration to read. */
+  openLeanName(name: ReaderLeanName): Promise<void>
+  /** A Lean name's eye was opened: preview its declaration, kept open if the eye was `clicked`. */
+  previewLeanName(name: ReaderLeanName, clicked: boolean): Promise<void>
   /** A Lean name is under the pointer; returns how to withdraw the hint. */
   hintLeanName(target: string, label: string): (() => void) | undefined
   /** An author's "printed at p. N": bring the declaration level with that place. */
   alignLeanWithPrinted(link: HTMLElement): void
-  /** Whether a Lean name's frame is inside an open preview. */
-  insidePreview(frame: HTMLIFrameElement): boolean
+  /** A Lean name could not be followed: say so where this front end says such things. */
+  reportLeanError(message: string): void
 
   // ── What the page is ────────────────────────────────────────────────────
-  /** The URL to draw for the page's stored one: a held or pending build, re-rooted and authorized. */
-  frameUrl(storedUrl: string): string
-  /** The stored URL as currently shown, before re-rooting: what a Retry re-requests. */
-  shownUrl(storedUrl: string): string
-  /** True when this front end has opened on another page of the document and draws only that one. */
+  /** The URL this front end is showing for the page's stored one: a held or pending build. */
+  shownUrl(storedUrl: string | undefined): string | undefined
+  /** The frame's URL with this reader's credential. */
+  authorizeUrl(url: string): string
+  /** True when this front end opened on another page of the document and draws only that one. */
   hidesPage(shape: ReaderPageShape): boolean
   /** True while the canvas is being replayed for an export. */
   exporting: boolean
 
   // ── The page's measured size ────────────────────────────────────────────
   /**
-   * The page measured itself at `size`. The host decides who may write that:
-   * the shared record, this reader's own view, or nobody yet. `recheck` writes
-   * the shared record only if it still differs when the write is allowed;
-   * `settled` runs once the size is in the store, by whichever route.
+   * The page measured itself at `size`: a deck's strip, one slide, or a page
+   * of prose. The host decides who may write that (the shared record, this
+   * reader's own view, or nobody until permission is known) and what the
+   * camera may then reach.
    */
-  setMeasuredSize(size: { w: number; h: number }, options: { kind: 'deck' | 'page'; recheck: boolean; settled?: () => void }): void
-  /** The page's size changed: what the camera may reach. */
-  constrainCamera(size: { w: number; h: number }, slide: boolean): void
+  setMeasuredSize(size: { w: number; h: number }, kind: 'deck' | 'slide' | 'page'): void
 
   // ── Writing ─────────────────────────────────────────────────────────────
   /** The page's figures, as its bridge reported them. */
@@ -156,15 +147,8 @@ export interface PageHost {
   attachDocument(doc: Document, shape: ReaderPageShape): () => void
 
   // ── Chrome on the page ──────────────────────────────────────────────────
-  /** Above the page's content: status and document controls. */
+  /** Above the page's content: status and document controls. `frameUrl` is the URL being drawn. */
   pageHeader(shape: ReaderPageShape, frameUrl: string): ReactNode
   /** Over a deck's slide frames. */
   deckOverlay(shape: ReaderPageShape, rects: DeckSlideRect[]): ReactNode
-
-  /**
-   * Start whatever this copy listens to (permission changes, reader input,
-   * navigation history) and return how to stop. Called from an effect, so it
-   * can run, stop and run again on one PageHost.
-   */
-  connect(): () => void
 }

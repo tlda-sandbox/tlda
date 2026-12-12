@@ -25,7 +25,7 @@ function named(ast, name) {
   return found.getText(ast)
 }
 const panelSource = sourceFile('../src/shapes/FleetDocViewShape.tsx')
-const producerSource = sourceFile('../src/shapes/HtmlPageShape.tsx')
+const producerSource = sourceFile('../src/shapes/appReaderHost.tsx')
 const panelCode = [
   `const ${named(panelSource, 'ALL_SOURCES')}`,
   named(panelSource, 'parseSources'),

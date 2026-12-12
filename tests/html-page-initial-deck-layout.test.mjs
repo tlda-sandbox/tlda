@@ -8,16 +8,18 @@ import { createHtmlBridgeDispatcher } from '../src/document-pages/htmlBridgeDisp
 
 const source = readFileSync(new URL('../src/shapes/HtmlPageShape.tsx', import.meta.url), 'utf8')
 const ast = ts.createSourceFile('HtmlPageShape.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+const recordSource = readFileSync(new URL('../src/document-pages/htmlPageRecord.ts', import.meta.url), 'utf8')
+const recordAst = ts.createSourceFile('htmlPageRecord.ts', recordSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
 // The production extent row behind the production dispatcher call: the own-frame
 // gate is the dispatcher's, the reply-to-its-own-frame check is the row's.
 let recordGuard, extentRow, dispatcherCall
 function visit(node) {
-  if (ts.isFunctionDeclaration(node) && node.name?.text === 'isHtmlPageShapeRecord') recordGuard = node.getText(ast)
   if (ts.isPropertyAssignment(node) && ts.isStringLiteral(node.name) && node.name.text === 'tlda-deck-extent') extentRow = node.getText(ast)
   if (ts.isCallExpression(node) && node.expression.getText(ast) === 'createHtmlBridgeDispatcher') dispatcherCall = node.getText(ast)
   ts.forEachChild(node, visit)
 }
 visit(ast)
+recordGuard = recordAst.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'isHtmlPageShapeRecord')?.getText(recordAst).replace(/^export /, '')
 assert.ok(recordGuard && extentRow && dispatcherCall, 'extract the actual production extent path')
 const production = ts.transpileModule(`${recordGuard}\nconst messages = { ${extentRow} }\nglobalThis.handleExtent = ${dispatcherCall}`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -37,10 +39,9 @@ function scenario({ committed = false, viewportId = null, mainExists = true } = 
     deckLayout, deckArrangementOptions, withMeasuredHeights,
     setDeckFrameRects: () => effects.frameRects++,
     recordLiveDeckLayout() {}, holdDeckStill() {},
-    isClassroomDocumentWorkspace: () => false, PAGES_FROM: 'docs',
-    isPresentPermissionKnown: () => true, canPresent: () => true,
-    measuredGeometryWriterRef: { current: { report: (_permission, write) => write() } },
-    editor: { store: { get: () => shape, update: (_id, update) => { effects.geometryWrites++; shape = update(shape) } } },
+    // The strip's size goes to the host, which decides who may write it.
+    pageHost: { setMeasuredSize: () => { effects.geometryWrites++ } },
+    editor: { store: { get: () => shape } },
   }
   runInNewContext(production, context)
   return {

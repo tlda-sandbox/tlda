@@ -41,8 +41,8 @@ test('KaTeX fraction bar floor uses !important to override KaTeX inline border-b
   assert.match(buildMd, /\.katex\s+\.frac-line[\s\S]*?border-bottom-width:\s*max\(0\.04em,\s*1px\)\s*!important;/)
 })
 
-test('HtmlPageShape reports plain-English read-only status with the failure reason instead of opaque filing jargon', () => {
-  const htmlPage = fs.readFileSync(path.join(repoRoot, 'src/shapes/HtmlPageShape.tsx'), 'utf8')
+test('The page header reports plain-English read-only status with the failure reason instead of opaque filing jargon', () => {
+  const htmlPage = fs.readFileSync(path.join(repoRoot, 'src/shapes/appReaderHost.tsx'), 'utf8')
   assert.doesNotMatch(htmlPage, /Preview · Filing unconfirmed/)
   assert.match(htmlPage, /markdownPartError/)
   assert.match(htmlPage, /Read-only copy of clicked file/)
