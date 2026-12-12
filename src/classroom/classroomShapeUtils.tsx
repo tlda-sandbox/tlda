@@ -7,14 +7,14 @@ import { HtmlSnapshotShapeUtil } from '../shapes/HtmlSnapshotShape'
 import { ZoomableImageShapeUtil } from '../shapes/ZoomableImageShape'
 import { SvgFigureShapeUtil } from '../shapes/SvgFigureShape'
 import { ClassroomMathNoteShapeUtil } from './ClassroomMathNoteShape'
-import { ClassroomSvgPageShapeUtil } from './ClassroomSvgPageShape'
+import { RecordedSvgPageShapeUtil } from './RecordedSvgPageShape'
 
 /** The Classroom's HTML page: the shared page view (src/document-pages), with the Classroom reader as its host. */
 class ClassroomPageShapeUtil extends HtmlPageShapeUtilBase {
   readonly host = classroomReaderHost
 }
 
-const visible = [ClassroomPageShapeUtil, ClassroomSvgPageShapeUtil, AvStickyShapeUtil, HtmlSnapshotShapeUtil, ZoomableImageShapeUtil, SvgFigureShapeUtil, ClassroomMathNoteShapeUtil]
+const visible = [ClassroomPageShapeUtil, RecordedSvgPageShapeUtil, AvStickyShapeUtil, HtmlSnapshotShapeUtil, ZoomableImageShapeUtil, SvgFigureShapeUtil, ClassroomMathNoteShapeUtil]
 const rendered = new Set<string>(visible.map(Util => Util.type))
 // tldraw's own shapes are part of the room schema, not writing or fleet UI.
 // A room's marks ARE default shapes -- ink is `draw`, and the toolbar here

@@ -8,11 +8,22 @@ import { RecordingDocumentContext } from '../recording/RecordingDocumentContext'
 import { recordedSvgPageHtml } from '../svgPageSurface'
 import { HtmlSnapshotBody } from '../shapes/HtmlSnapshotBody'
 
+// A recorded SVG page: the page as it stood when a recording was made, played
+// back read-only.
+//
+// This is not a second way to draw a paper page, and it does not use the shared
+// SVG page view (src/document-pages/SvgPageView.tsx) on purpose. That view
+// writes typeset SVG into the app's own document, which is right for SVG the
+// build made. A recorded page's SVG is room data: bytes carried in a recording
+// or as an asset of the room, written by whoever made the recording. It is
+// drawn inside the snapshot body's `sandbox=""` frame, and that frame is the
+// execution boundary. Moving it onto the shared view would remove the boundary.
+
 type RecordedSvgPage = TLBaseShape<'svg-page', { w: number; h: number; pageIndex: number; version?: number; compareRef?: string; compareHash7?: string }>
 
 /** Existing SVG records retain a real read-only renderer in both player kinds. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export class ClassroomSvgPageShapeUtil extends BaseBoxShapeUtil<any> {
+export class RecordedSvgPageShapeUtil extends BaseBoxShapeUtil<any> {
   static override type = 'svg-page' as const
   static override props = customShapeSchemas['svg-page'].props
   getDefaultProps() { return { w: 800, h: 1035, pageIndex: 0 } }
