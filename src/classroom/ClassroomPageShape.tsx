@@ -1,3 +1,4 @@
+import { showLeanLocal } from '../leanLocal'
 import { useContext, useEffect, useRef, useState } from 'react'
 /* eslint-disable react-refresh/only-export-components -- tldraw instantiates this exported shape utility, whose render component stays private. It is not a React-refresh component entry; remove this exception if the utility is split from its renderer. */
 import { BaseBoxShapeUtil, HTMLContainer, Vec, useEditor, useValue, type TLBaseShape, type TLRecord } from 'tldraw'
@@ -14,6 +15,9 @@ import { PublishedBookContext } from './usePublicationPageInfo'
 import { updateBookFooter } from './publishedBookOrder'
 import { FILES_BASE } from '../pageSource'
 import { attachBrowsePencilGestures } from '../tools/browsePencilGestures'
+
+/** A name clicked in a published paper's Lean column: the reader shows its definition. */
+export const PAPER_LEAN_OPEN = 'tlda-paper-lean-open'
 
 /** The shared HTML frame and bridge, without the writing workspace composition. */
 type ClassroomPageShape = TLBaseShape<'html-page', { w: number; h: number; url: string }>
@@ -249,6 +253,19 @@ function ClassroomPage({ shape }: { shape: ClassroomPageShape }) {
           }
           const onClick = (e: MouseEvent) => {
             if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+            // A published paper's Lean column: a local lights where it is
+            // bound; a name asks the reader to show its definition.
+            const local = (e.target as Element | null)?.closest?.<HTMLElement>('[data-lean-bound]')
+            if (local) { e.preventDefault(); showLeanLocal(local); return }
+            const name = (e.target as Element | null)?.closest?.<HTMLElement>('[data-lean-jump-label]')
+            if (name?.dataset.leanJumpLabel) {
+              e.preventDefault()
+              window.dispatchEvent(new CustomEvent(PAPER_LEAN_OPEN, { detail: {
+                label: name.dataset.leanJumpLabel, target: name.dataset.leanJumpTarget || '', shapeId: shape.id,
+                offsetY: name.getBoundingClientRect().top + (doc.defaultView?.scrollY || 0),
+              } }))
+              return
+            }
             const anchor = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
             if (!anchor) return
             const rawHref = anchor.getAttribute('href') || ''

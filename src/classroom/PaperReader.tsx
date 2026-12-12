@@ -9,6 +9,8 @@ import { CLASSROOM_SHAPE_UTILS } from './classroomShapeUtils'
 import { LEAN_LINE, LEAN_TEXT_LEFT, leanQuoteWarning, leanCheckEvidence, leanInterfacePage, leanPage, upstreamPassagePage, type LeanReference, type UpstreamPassage } from './paperLeanSource'
 import { CitationGroup, CitationLink, CitationMember, CompactCitationGroup, MarginCitationGroup, citationText, shortName } from './paperLeanCitation'
 import { besideOpenCards, cardId, textWidth, type CardKey } from './paperLeanCard'
+import { PAPER_LEAN_OPEN } from './ClassroomPageShape'
+import { paperLeanAnchor } from '../../shared/paper-lean-anchor.mjs'
 
 // A published paper: one immutable snapshot of one paged document, read by a
 // signed-out visitor. It makes no Classroom, course, sync or workspace request;
@@ -152,6 +154,7 @@ function PaperPages({ paper, recenter }: { paper: Paper; recenter: boolean }) {
         setProgress(`Loaded page ${index + 1} of ${paper.pages.length}`)
       }
       setPages(loaded)
+      await placeLeanColumn(editor, loaded, abort.signal)
       if (kept.camera) editor.setCamera(kept.camera)
       // The cards this browser had open.
       for (const { returnCamera, ...card } of kept.cards || []) await (card.view === 'interface' ? openInterface : card.view === 'upstream' ? openUpstream : openCard)(editor, paper, loaded, card, { recenter: false, signal: abort.signal, returnCamera }).catch(() => {})
@@ -163,6 +166,12 @@ function PaperPages({ paper, recenter }: { paper: Paper; recenter: boolean }) {
     // The camera is kept as the reader moves, a moment after it settles, and
     // at once when the page is left or hidden: a reload or Back within that
     // moment must not restore the camera from before the last move.
+    // A section grows to its content once drawn; the ones below it move down.
+    const stopRestack = editor.store.listen(({ changes }) => {
+      if (Object.values(changes.updated).some(([from, to]) => String(to.id).startsWith(COLUMN_PREFIX) && (from as { props?: { h?: number } }).props?.h !== (to as { props?: { h?: number } }).props?.h)) restackLeanColumn(editor)
+    }, { source: 'all', scope: 'document' })
+    const onLeanOpen = (event: Event) => { void openLeanDefinition(editor, (event as CustomEvent).detail).catch(failure => console.warn('[paper] Lean definition:', (failure as Error).message)) }
+    window.addEventListener(PAPER_LEAN_OPEN, onLeanOpen)
     let pending = 0
     const stopCamera = react('keep paper camera', () => {
       editor.getCamera()
@@ -174,7 +183,7 @@ function PaperPages({ paper, recenter }: { paper: Paper; recenter: boolean }) {
     window.addEventListener('pagehide', flush)
     document.addEventListener('visibilitychange', flushIfHidden)
     return () => {
-      abort.abort(); frames.stop(); stopCamera(); clearTimeout(pending)
+      abort.abort(); frames.stop(); stopCamera(); clearTimeout(pending); stopRestack(); window.removeEventListener(PAPER_LEAN_OPEN, onLeanOpen)
       window.removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', flushIfHidden)
       delete document.documentElement.dataset.paperReady
     }
@@ -241,6 +250,79 @@ function PaperPages({ paper, recenter }: { paper: Paper; recenter: boolean }) {
 const CARD_CLOSE = 'paper-lean-card-close'
 // Centre the view on a canvas point at the current zoom, from the screen's own
 // size: tldraw's page-space viewport size can lag the container it measures.
+// The paper's Lean column (paper-lean-sections.json), as the writing app
+// draws it beside the paper: each section level with its page, pushed down
+// only where the one above runs into it, and the Preamble after the last page.
+interface ColumnSection { file: string; target: string; page: number | null; height?: number }
+const COLUMN_PREFIX = 'shape:lean-column-'
+const COLUMN_W = 800
+const COLUMN_GAP = 160
+let columnSections: ColumnSection[] = []
+let columnPageTops: number[] = []
+let columnEnd = 0
+const columnShapes = (editor: Editor) => editor.getCurrentPageShapes().filter(shape => String(shape.id).startsWith(COLUMN_PREFIX))
+  .sort((a, b) => Number(String(a.id).slice(COLUMN_PREFIX.length)) - Number(String(b.id).slice(COLUMN_PREFIX.length)))
+
+async function placeLeanColumn(editor: Editor, pages: LoadedPage[], signal: AbortSignal) {
+  let sections: ColumnSection[]
+  try { sections = JSON.parse(await fetchText('paper-lean-sections.json', signal)) } catch { return }
+  if (!Array.isArray(sections) || !sections.length) return
+  columnSections = [...sections].sort((a, b) => (a.page ?? Infinity) - (b.page ?? Infinity))
+  columnPageTops = pages.map(page => page.y)
+  columnEnd = Math.max(...pages.map(page => page.y + page.h)) + PAGE_GAP
+  const x = Math.max(...pages.map(page => page.x + page.w)) + COLUMN_GAP
+  installPage(editor, () => columnSections.forEach((section, index) => {
+    const id = createShapeId(`lean-column-${index}`)
+    if (editor.getShape(id)) return
+    editor.createShape({ id, type: 'html-page', x, y: 16, isLocked: true,
+      props: { w: COLUMN_W, h: section.height || 1000, url: fileUrl(section.file) } } as unknown as TLShapePartial)
+  }))
+  restackLeanColumn(editor)
+}
+
+function restackLeanColumn(editor: Editor) {
+  let bottom = -Infinity
+  const moves: TLShapePartial[] = []
+  columnShapes(editor).forEach((shape, index) => {
+    const page = columnSections[index]?.page
+    const top = page && columnPageTops[page - 1] !== undefined ? columnPageTops[page - 1] : columnEnd
+    const y = Math.max(top, bottom + 16)
+    if (Math.abs(shape.y - y) > 1) moves.push({ id: shape.id, type: shape.type, y })
+    bottom = y + ((shape.props as { h?: number }).h ?? 0)
+  })
+  if (moves.length) installPage(editor, () => editor.updateShapes(moves))
+}
+
+// A name clicked in the column: its definition, from whichever section draws
+// it, in one panel beside the column, level with the click. A visitor has no
+// DocView; this panel is its place.
+const sectionText = new Map<string, Promise<string>>()
+const DEFINITION_ID = createShapeId('lean-definition')
+async function openLeanDefinition(editor: Editor, detail: { label: string; shapeId: TLShapeId; offsetY: number }) {
+  const id = paperLeanAnchor(detail.label)
+  let found: { doc: Document; el: Element } | null = null
+  // A declaration in a page's own Lean comes first, as in the writing app.
+  for (const section of columnSections) {
+    if (!sectionText.has(section.file)) sectionText.set(section.file, fetchText(section.file))
+    const doc = new DOMParser().parseFromString(await sectionText.get(section.file)!, 'text/html')
+    const el = doc.getElementById(id)
+    if (el) { found = { doc, el }; break }
+  }
+  if (!found) throw new Error(`no section of this paper's Lean column draws ${detail.label}`)
+  const item = found.el.closest('.lean-item, .lean-decl') ?? found.el.parentElement!
+  const styles = Array.from(found.doc.querySelectorAll('style')).map(style => style.outerHTML).join('')
+  const html = `<!doctype html><html><head><meta charset="utf-8">${styles}</head><body><main>${item.outerHTML}</main></body></html>`
+  const lines = item.querySelectorAll('.line').length
+  const cssW = 760, cssH = Math.min(1600, Math.max(160, 120 + lines * 20 + (item.querySelectorAll('p').length * 36)))
+  const source = editor.getShapePageBounds(detail.shapeId)
+  if (!source) return
+  installPage(editor, () => {
+    if (editor.getShape(DEFINITION_ID)) editor.deleteShape(DEFINITION_ID)
+    editor.createShape({ id: DEFINITION_ID, type: 'html-snapshot', x: source.maxX + 24, y: source.y + detail.offsetY - 24,
+      props: { w: cssW, h: cssH, cssW, cssH, html, label: found!.el.closest('h3')?.textContent?.trim() || detail.label } } as unknown as TLShapePartial)
+  })
+}
+
 function centreOn(editor: Editor, point: { x: number; y: number }) {
   const zoom = editor.getZoomLevel()
   const screen = editor.getViewportScreenBounds()
@@ -423,6 +505,8 @@ function fullLinkWidth(name: string | null, warned: boolean) {
 // under them. Each group is measured as the links draw it, each link with a
 // warning mark, the widest it can draw.
 function besidePaper(editor: Editor, paper: Paper, pages: LoadedPage[]) {
+  const column = columnShapes(editor).map(shape => editor.getShapePageBounds(shape.id)?.maxX ?? 0)
+  if (column.length) return Math.max(...column) + 24
   const edge = Math.max(...pages.map(page => page.x + page.w))
   const layer = document.querySelector('.paper-reader .paper-lean-citations')
   let widest = 0
