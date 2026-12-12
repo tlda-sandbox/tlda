@@ -924,8 +924,11 @@ const SECTION_STYLE = `<style>
 .lean-unfolded { margin: 6px 0 10px; padding-left: 10px; border-left: 2px solid rgba(100,116,139,0.22); }
 .lean-unfolded-label { color: #374151; font-size: 0.9em; padding: 2px 0; margin: 0 0 4px; }
 .lean-link { border-bottom: 1px dotted rgba(37,99,235,0.22); }
-.lean-def { cursor: pointer; text-decoration: underline dotted rgba(37,99,235,0.4); text-underline-offset: 2px; }
-.lean-def:hover { text-decoration-color: rgba(37,99,235,0.9); background: rgba(37,99,235,0.08); border-radius: 2px; }
+/* A name that opens is drawn in the paper's link color, so what clicks is
+   seen before it is hovered (Skip, 2026-12-12: "what can I click on and what
+   can't I"). The dark theme inverts the frame, keeping the hue. */
+.lean-def { cursor: pointer; color: #0891b2 !important; }
+.lean-def:hover { text-decoration: underline; text-underline-offset: 2px; background: rgba(8,145,178,0.08); border-radius: 2px; }
 .lean-item:hover .lean-link { border-bottom-color: rgba(37,99,235,0.6); }
 .lean-map { margin: 6px 0 12px; font-size: 0.84em; color: #374151; }
 .lean-map-head { color: #57606a; margin-bottom: 3px; }
