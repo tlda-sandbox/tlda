@@ -56,6 +56,11 @@ export function updateBookFooter(doc: Document, current: string, book: readonly 
   }
   const footer = existing || ensureBookFooter(doc)
   if (!footer) return
+  // The footer goes inside the page's text. A page is sized to the bottom of
+  // its main text, in the reader as in the writing app, and Quarto puts its
+  // footer after that text, where it would be cut off.
+  const text = doc.querySelector<HTMLElement>('main, article')
+  if (text && !text.contains(footer)) text.appendChild(footer)
   for (const [direction, offset] of [['previous', -1], ['next', 1]] as const) {
     const slot = footer.querySelector(`.nav-page-${direction}`)
     if (!slot) continue

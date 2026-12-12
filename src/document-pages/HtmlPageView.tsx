@@ -1,7 +1,7 @@
 import { attachBrowsePencilGestures } from '../tools/browsePencilGestures'
 import { showNavigateToast } from './navigateToast'
 import { isHtmlPageShapeRecord, type HtmlPageShapeRecord } from './htmlPageRecord'
-import type { ReaderDocLink, ReaderHost, ReaderPage } from './readerHost'
+import type { ReaderDocLink, PageReaderHost, ReaderPage } from './readerHost'
 import { createHtmlBridgeDispatcher, type HtmlBridgeMessage } from './htmlBridgeDispatcher'
 import { htmlDocHealth, htmlHeadingPositions, htmlScrollyRegions, retryPendingPaneActivation, type DocHealthReport } from './htmlPageRegistries'
 import { attachPaperLeanSourceClick, PAPER_LEAN_URL_RE } from '../paperLeanJump'
@@ -109,6 +109,20 @@ function quartoColumnLayoutWidth(doc: Document): number | null {
   }
 }
 
+/**
+ * A shape id as the frame's address carries it. The bridge reads it back out
+ * of the address and reports under it, and every report under another id is
+ * dropped, so it has to come back out the same. An ordinary id goes in as it
+ * is, which is the text other readers of the address look for
+ * (`iframeServesShapeId`). An id that would not survive that (the Classroom
+ * reader's holds an encoded path, `%2F` and all) is encoded.
+ */
+export function shapeIdForAddress(shapeId: string): string {
+  let plain = !/[&#+\s]/.test(shapeId)
+  try { plain = plain && decodeURIComponent(shapeId) === shapeId } catch { plain = false }
+  return plain ? shapeId : encodeURIComponent(shapeId)
+}
+
 function htmlPageDocumentWidth(iframe: HTMLIFrameElement | null): number | null {
   const doc = iframe?.contentDocument
   if (!doc) return null
@@ -129,7 +143,7 @@ function htmlPageDocumentWidth(iframe: HTMLIFrameElement | null): number | null 
 export abstract class HtmlPageShapeUtilBase extends BaseBoxShapeUtil<any> {
   static override type = 'html-page' as const
   /** The front end these pages are drawn for. */
-  abstract readonly host: ReaderHost
+  abstract readonly host: PageReaderHost
   static override props = {
     w: T.number,
     h: T.number,
@@ -187,7 +201,7 @@ export abstract class HtmlPageShapeUtilBase extends BaseBoxShapeUtil<any> {
   }
 }
 
-function SpatialLodHtmlPage({ shape, host }: { shape: any; host: ReaderHost }) {
+function SpatialLodHtmlPage({ shape, host }: { shape: any; host: PageReaderHost }) {
   const exporting = host.useExporting()
   const editor = useEditor()
   const viewportId = useVisibilityViewportId()
@@ -224,7 +238,7 @@ function SpatialLodHtmlPage({ shape, host }: { shape: any; host: ReaderHost }) {
   )
 }
 
-function MapPagePlaceholder({ shape, host }: { shape: any; host: ReaderHost }) {
+function MapPagePlaceholder({ shape, host }: { shape: any; host: PageReaderHost }) {
   const doc = useContext(ProjectContext)
   const activate = (event: React.PointerEvent) => {
     if (!shape.meta?.spatialWorldDocument || !doc) return
@@ -259,7 +273,7 @@ function applyIframeGestalt(iframe: HTMLIFrameElement, on: boolean) {
   iframe.contentWindow?.postMessage({ type: 'tlda-gestalt', on }, '*')
 }
 
-function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shape: any; gestalt?: boolean; host: ReaderHost }) {
+function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shape: any; gestalt?: boolean; host: PageReaderHost }) {
   const editor = useEditor()
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const page = useMemo<ReaderPage>(() => ({ editor, shapeId: storedShape.id, frame: () => iframeRef.current }), [editor, storedShape.id])
@@ -290,13 +304,19 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shap
   // copy has no layout to report and the page would never get its height.
   // At map zoom the canvas renders a placeholder, not an HTML frame, even
   // when the shape is not culled. Panels speak while no live canvas copy can.
+  //
+  // A front end whose canvas draws its page in full at any zoom (the Classroom
+  // reader: one document, always shown) has no map placeholder, so its canvas
+  // copy is live however far out it is. Without this a page opened on a phone,
+  // further out than the map threshold, would never be given its height.
   const viewportId = useVisibilityViewportId()
+  const canvasDrawsInFull = useViewportFullDetail() && !viewportId
   const canvasHasLivePage = useValue(
     `html-page-canvas-layout-${shape.id}`,
     () => !editor.getCulledShapes().has(shape.id) && (
-      deckArrangementPresented(editor, shape) || spatialLodLevelForZoom(editor.getZoomLevel()) !== 'map'
+      canvasDrawsInFull || deckArrangementPresented(editor, shape) || spatialLodLevelForZoom(editor.getZoomLevel()) !== 'map'
     ),
-    [editor, shape.id],
+    [editor, shape.id, canvasDrawsInFull],
   )
   const ownsPageLayout = viewportId ? !canvasHasLivePage : canvasHasLivePage
   const ownsPageLayoutRef = useRef(ownsPageLayout)
@@ -1035,7 +1055,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shap
         )
   // Pass shape ID and auth token to iframe
   const urlWithParams = shapeSrcUrl
-    ? pageHost.authorizeUrl(shapeSrcUrl + (shapeSrcUrl.includes('?') ? '&' : '?') + `_tldaShape=${shape.id}`)
+    ? pageHost.authorizeUrl(shapeSrcUrl + (shapeSrcUrl.includes('?') ? '&' : '?') + `_tldaShape=${shapeIdForAddress(shape.id)}`)
     : ''
   const iframeTitle = htmlPageIframeTitle(shape)
 

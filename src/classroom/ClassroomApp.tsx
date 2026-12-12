@@ -12,6 +12,7 @@ import { classroomCourseId, forgetClassroomToken, readClassroomToken, rememberCl
 import { activateClassroomCredential, ClassroomAccountChip } from './ClassroomAccountMenu'
 import { CLASSROOM_SESSION_READY } from './privateTransport'
 import { ClassroomReaderConnection } from './ClassroomReaderConnection'
+import { VisibilityViewportProvider } from '../shapes/useIsInViewport'
 import { CLASSROOM_BINDING_UTILS, CLASSROOM_SHAPE_UTILS, CLASSROOM_TOOLS } from './classroomShapeUtils'
 import { AnnotationLayerCanvas } from './AnnotationLayerCanvas'
 import { pageRoomId, studentOverlayRoomId } from './studentOverlayRoom'
@@ -26,6 +27,7 @@ import { ClassroomLecture } from './ClassroomLecture'
 import { blobToDataUrl, getImageDimensions } from '../loaders/imageLoader'
 import { PAGE_GAP } from '../layoutConstants'
 import { ClassroomNavigation, classroomReaderKey } from './ClassroomNavigation'
+import { chapterCameraFor, mayFitChapter, type ChapterCamera } from './chapterCameraFit'
 import { solutionEntry } from './solutionEntry'
 import { ClassroomDeckNavigator } from './ClassroomDeck'
 import { handedInBeside, receivedPage } from './handedInBeside'
@@ -458,16 +460,18 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
     return () => { cancelled = true }
   }, [identity, roomId, layerRoomId, mineRoom])
   const freshChapterEditor = useRef<Editor | null>(null)
+  // The camera this visit's fit set (chapterCameraFit.ts): the fit is made again while the reader has not moved it.
+  const chapterFit = useRef<{ editor: Editor; camera: ChapterCamera } | null>(null)
   const chapter = !!page.sourceUrl && !page.fixedSize && !media && !beside
   const readerKey = classroomReaderKey(page.documentKey, page.file)
   const navigation = useMemo(() => ({ anchor: page.anchor, addressShape: shapeId,
     chapterKey: chapter ? readerKey : undefined,
-    initializeChapterCamera: chapter ? (reader: Editor, left: number, width: number, top: number) => {
-      if (freshChapterEditor.current !== reader) return
+    initializeChapterCamera: chapter ? (reader: Editor, left: number, width: number, top: number, placed = false) => {
+      const fitted = chapterFit.current?.editor === reader ? chapterFit.current.camera : null
+      if (!mayFitChapter({ fresh: freshChapterEditor.current === reader, fitted, seen: reader.getCamera(), placed })) return
       freshChapterEditor.current = null
-      const viewport = reader.getViewportScreenBounds()
-      const z = Math.min(1, Math.max(0.1, (viewport.w - 16) / width))
-      reader.setCamera({ x: (viewport.w / z - width) / 2 - left, y: 16 / z - top, z })
+      reader.setCamera(chapterCameraFor(reader.getViewportScreenBounds().w, left, width, top))
+      chapterFit.current = { editor: reader, camera: reader.getCamera() }
     } : undefined,
     fixedSize: page.fixedSize && page.width && page.height ? { w: page.width, h: page.height } : undefined, open: (source: string, path: string, anchor: string | null, title: string | null) => {
     void (async () => {
@@ -566,8 +570,14 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
     })
     return save
   }, [editor, mine, common, writeTarget])
+  // The reader holds one document and is always showing it, so its page is drawn
+  // in full at any zoom (VisibilityViewportProvider fullDetail), as the writing
+  // app draws its current document. Without that the page view stands a
+  // placeholder in for a page seen from far out, and a phone opens a page
+  // further out than that: the page would never load, and the camera fit that
+  // follows its load would never happen.
   return <ClassroomNavigation.Provider value={navigation}><section className="classroom-reader" aria-label={page.title || 'Homework reader'}>
-    <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={readerComponents} forceMobile
+    <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><VisibilityViewportProvider fullDetail><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={readerComponents} forceMobile
       persistenceKey={`${readerKey}:${owner || 'local'}`}
       onMount={documentEditor => {
         ensureEditorPenWheel(documentEditor, documentEditor)
@@ -590,7 +600,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
       {page.sourceUrl && <Suspense><PublishedBookPanel page={page} shapeId={shapeId}
         assignments={status?.assignments} signedIn={!!identity}
         onOpen={(file, anchor) => void openTocPage(file, anchor).catch(error => setMediaError(error.message))} /></Suspense>}
-    </Tldraw></PublishedBookContext.Provider>
+    </Tldraw></VisibilityViewportProvider></PublishedBookContext.Provider>
     {editor && !media && <ClassroomDeckNavigator editor={editor} shapeId={shapeId} anchor={page.anchor} documentKey={`${page.documentKey}/${page.file}`} />}
     {mediaError && <div className="classroom-message" role="alert">{mediaError}{media && <button type="button" onClick={() => retryMedia(value => value + 1)}>Retry document</button>}</div>}
     {media && !mediaReady && !mediaError && <div className="classroom-media-progress" role="status">{mediaProgress}</div>}

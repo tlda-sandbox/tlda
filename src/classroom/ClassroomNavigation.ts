@@ -14,6 +14,8 @@ export const ClassroomNavigation = createContext<{
   // drawn beside it (a student's hand-in beside the solution) never writes it.
   addressShape?: string
   chapterKey?: string
-  initializeChapterCamera?: (editor: Editor, left: number, width: number, top: number) => void
+  // Fit the camera to a chapter's text column (chapterCameraFit.ts). `placed`:
+  // the camera is where the page put it for the heading it was opened at.
+  initializeChapterCamera?: (editor: Editor, left: number, width: number, top: number, placed?: boolean) => void
   open: (source: string, path: string, anchor: string | null, title: string | null) => void
 } | null>(null)

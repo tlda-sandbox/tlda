@@ -1,12 +1,18 @@
 import { BaseBoxShapeUtil, defaultBindingUtils, defaultShapeUtils, type TLAnyBindingUtilConstructor, type TLAnyShapeUtilConstructor, type TLBaseShape } from 'tldraw'
 import { customShapeSchemas } from '../../shared/document-shape-schemas.mjs'
-import { ClassroomPageShapeUtil } from './ClassroomPageShape'
+import { HtmlPageShapeUtilBase } from '../document-pages/HtmlPageView'
+import { classroomReaderHost } from './classroomReaderHost'
 import { AvStickyShapeUtil } from '../shapes/AvStickyShape'
 import { HtmlSnapshotShapeUtil } from '../shapes/HtmlSnapshotShape'
 import { ZoomableImageShapeUtil } from '../shapes/ZoomableImageShape'
 import { SvgFigureShapeUtil } from '../shapes/SvgFigureShape'
 import { ClassroomMathNoteShapeUtil } from './ClassroomMathNoteShape'
 import { ClassroomSvgPageShapeUtil } from './ClassroomSvgPageShape'
+
+/** The Classroom's HTML page: the shared page view (src/document-pages), with the Classroom reader as its host. */
+class ClassroomPageShapeUtil extends HtmlPageShapeUtilBase {
+  readonly host = classroomReaderHost
+}
 
 const visible = [ClassroomPageShapeUtil, ClassroomSvgPageShapeUtil, AvStickyShapeUtil, HtmlSnapshotShapeUtil, ZoomableImageShapeUtil, SvgFigureShapeUtil, ClassroomMathNoteShapeUtil]
 const rendered = new Set<string>(visible.map(Util => Util.type))

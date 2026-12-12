@@ -40,7 +40,9 @@ test('only the address page shape writes the chapter hash; a page beside it neve
   const { createRoot } = await import('react-dom/client')
   const { EditorContext, createShapeId } = await import('tldraw')
   const { ClassroomNavigation } = await import('../src/classroom/ClassroomNavigation')
-  const { ClassroomPageShapeUtil } = await import('../src/classroom/ClassroomPageShape')
+  const { classroomReaderHost } = await import('../src/classroom/classroomReaderHost')
+  const { htmlHeadingPositions } = await import('../src/document-pages/htmlPageRegistries')
+  const { setHtmlHeadingOutline } = await import('../src/htmlHeadingOutline')
 
   const mainId = createShapeId('classroom-homework%2Fhw-solutions.html')
   const besideId = createShapeId('classroom-beside-homework%2Fhw-solutions.html')
@@ -58,7 +60,12 @@ test('only the address page shape writes the chapter hash; a page beside it neve
     getViewportPageBounds: () => ({ x: 0, y: 3000, w: 1180, h: 820 }),
     setCamera: () => {}, centerOnPoint: () => {},
   }
-  const util = new ClassroomPageShapeUtil(editor as unknown as import('tldraw').Editor)
+  // Each page is one copy of the page view, which asks the reader's host for its services.
+  function ReaderPage({ id }: { id: string }) {
+    classroomReaderHost.usePage({ editor: editor as unknown as import('tldraw').Editor, shapeId: id as import('tldraw').TLShapeId,
+      frame: () => document.querySelector<HTMLIFrameElement>(`[data-shape-id="${id}"] iframe`) })
+    return createElement('iframe', { src: records[id].props.url })
+  }
   const root = createRoot(document.getElementById('root')!)
   t.after(async () => {
     await act(async () => root.unmount())
@@ -70,15 +77,14 @@ test('only the address page shape writes the chapter hash; a page beside it neve
   const render = async () => act(async () => {
     root.render(createElement(EditorContext.Provider, { value: editor as unknown as import('tldraw').Editor },
       createElement(ClassroomNavigation.Provider, { value: { addressShape: mainId, open: () => {} } },
-        createElement('div', { 'data-shape-id': mainId }, util.component(records[mainId] as never)),
-        createElement('div', { 'data-shape-id': besideId }, util.component(records[besideId] as never)))))
+        createElement('div', { 'data-shape-id': mainId }, createElement(ReaderPage, { id: mainId })),
+        createElement('div', { 'data-shape-id': besideId }, createElement(ReaderPage, { id: besideId })))))
   })
   await render(); await render()
-  const frameOf = (id: string) => document.querySelector<HTMLIFrameElement>(`[data-shape-id="${id}"] iframe`)!
-  for (const id of [mainId, besideId]) await act(async () => { frameOf(id).dispatchEvent(new dom.window.Event('load')) })
-  const headings = async (id: string, origin: string, sections: Record<string, number>) => act(async () => {
-    dom.window.dispatchEvent(new dom.window.MessageEvent('message', { origin, source: frameOf(id).contentWindow, data: {
-      type: 'tlda-headings', shapeId: id, positions: sections, outline: Object.keys(sections).map(section => ({ id: section })) } }))
+  // A page's headings, as the page view files them when its bridge reports them.
+  const headings = async (id: string, _origin: string, sections: Record<string, number>) => act(async () => {
+    htmlHeadingPositions.set(id, sections)
+    setHtmlHeadingOutline(id, Object.keys(sections).map(section => ({ id: section })) as Parameters<typeof setHtmlHeadingOutline>[1])
   })
 
   // The handed-in page reports its own sections first: the address is untouched.

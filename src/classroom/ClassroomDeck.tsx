@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Editor, TLRecord, TLShapeId } from 'tldraw'
+import type { Editor, TLShapeId } from 'tldraw'
 import { DeckNavControls } from '../DeckNavControls'
 import { deckNavContainerStyle } from '../deckNavStyle'
-import { postDeckNavActive, setDeckNavActive, slideIframe } from '../deckNavHandshake'
+import { keepDeckPresentation, postDeckNavActive, releaseDeckPresentation, setDeckNavActive, slideIframe } from '../deckNavHandshake'
 import { DECK_FRAME_OUTSET, deckLayout, slideCamera, withMeasuredHeights, type DeckSlideRect } from '../loaders/deckLayout'
 import { buildDeckOutlineSlides, postFragmentGoto, postFragmentStep, postSlideGoto, readStoredSlide, storeSlide, useDeckKeys } from '../deckProtocol'
 import { deckPositionKey, fragmentKeyForSlide, nextSlideAction, prevSlideAction, resolveInitialSlide, type FragmentCounts } from '../slidesFragmentState'
@@ -11,11 +11,17 @@ import { deckPositionKey, fragmentKeyForSlide, nextSlideAction, prevSlideAction,
  * Presenting a reveal deck in the Classroom front end.
  *
  * The posted deck carries the same bridge testing frames, so this speaks the
- * same protocol: the deck reports its address space (`tlda-deck-extent`), this
- * answers with the shared `deckLayout` (`tlda-deck-layout`) and sizes the page
- * shape to the strip, and the clicker steps fragments and slides with the
- * bridge's own `tlda-fragment-*` / `tlda-slide-goto` messages. Nothing here is
- * a second layout: a tall slide grows its own rect exactly as on testing.
+ * same protocol. The deck reports its address space (`tlda-deck-extent`); the
+ * page view answers it with the shared `deckLayout` and sizes the page to the
+ * strip, as it does on testing. This reads the same report for the same
+ * layout, to know where each slide is, and the clicker steps fragments and
+ * slides with the bridge's own `tlda-fragment-*` / `tlda-slide-goto` messages.
+ * Nothing here is a second layout: a tall slide grows its own rect exactly as
+ * on testing.
+ *
+ * While it presents, it holds the deck's presentation claim, as testing's
+ * navigator does: the page view keeps a claimed deck live at any zoom, and
+ * draws an unclaimed one as its mid-zoom sketch on a small screen.
  *
  * The camera is testing's (slideCamera), by Skip's rule that slides never clip
  * and never rescale (2026-11-11): the zoom comes from the deck's AUTHORED slide
@@ -68,12 +74,9 @@ export function ClassroomDeckNavigator({ editor, shapeId, anchor, documentKey }:
       if (data.type === 'tlda-deck-extent' && Array.isArray(data.slides) && data.slides.length) {
         const authored = { width: data.width, height: data.height }
         const layout = deckLayout(withMeasuredHeights(data.slides), authored)
-        ;(event.source as Window).postMessage({ type: 'tlda-deck-layout', layout }, '*')
         setDeckNavActive(shapeId, true)
+        keepDeckPresentation(editor, shapeId)
         postDeckNavActive(shapeId, true)
-        const shape = editor.getShape(shapeId) as (TLRecord & { props: { w: number; h: number } }) | undefined
-        if (shape && (Math.abs(shape.props.w - layout.stripWidth) > 5 || Math.abs(shape.props.h - layout.stripHeight) > 5))
-          editor.store.put([{ ...shape, props: { ...shape.props, w: layout.stripWidth, h: layout.stripHeight } } as TLRecord])
         const ids: string[] = data.slides.map((slide: { id?: string }) => slide.id || '')
         setDeck({ rects: layout.rects, ids, ...authored })
         if (!placed.current) {
@@ -94,6 +97,7 @@ export function ClassroomDeckNavigator({ editor, shapeId, anchor, documentKey }:
     return () => {
       window.removeEventListener('message', receive)
       setDeckNavActive(shapeId, false)
+      releaseDeckPresentation(editor, shapeId)
       postDeckNavActive(shapeId, false)
     }
   }, [editor, shapeId, anchor, positionKey, frameWindow, show])
