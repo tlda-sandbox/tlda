@@ -35,6 +35,8 @@ function scenario({ committed = false, viewportId = null, mainExists = true } = 
     slideIframe: id => { assert.equal(id, shape.id); effects.mainLookups++; return mainExists ? main : null },
     deckLayout, deckArrangementOptions, withMeasuredHeights,
     setDeckFrameRects: () => effects.frameRects++,
+    recordLiveDeckLayout() {}, holdDeckStill() {},
+    isClassroomDocumentWorkspace: () => false, PAGES_FROM: 'docs',
     isPresentPermissionKnown: () => true, canPresent: () => true,
     measuredGeometryWriterRef: { current: { report: (_permission, write) => write() } },
     editor: { store: { get: () => shape, update: (_id, update) => { effects.geometryWrites++; shape = update(shape) } } },

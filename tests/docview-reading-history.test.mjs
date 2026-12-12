@@ -7,7 +7,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import { Store, StoreSchema, createRecordType } from '@tldraw/store'
-import { resolveDocViewTargetShapeId } from '../src/shapes/docViewTarget.ts'
+import { isLeanVerificationDocView, resolveDocViewTargetShapeId } from '../src/shapes/docViewTarget.ts'
 import { isFleetDocviewContentShape } from '../src/shapes/fleet-docview-shape-predicate.ts'
 
 function sourceFile(path) {
@@ -117,7 +117,7 @@ async function panel(t, { format = 'html', strict = false, props = {} } = {}) {
   // Rendering/WM, playback and SVG I/O are leaves, not the history under test.
   const Component = runInNewContext(`${compile(panelCode)}\nFleetDocViewComponent`, {
     React, ...React, window: dom.window, document: dom.window.document,
-    ProjectContext, PDF_HEIGHT, resolveDocViewTargetShapeId, isFleetDocviewContentShape,
+    ProjectContext, PDF_HEIGHT, resolveDocViewTargetShapeId, isLeanVerificationDocView, isFleetDocviewContentShape,
     useEditor: () => editor, useValue: (_name, read) => read(),
     useBook: () => null, timeControlsMode: () => 'off', useDocViewPlayback: () => ({}),
     hasSourceMapping: () => false, getSvgText: () => '<svg/>',
