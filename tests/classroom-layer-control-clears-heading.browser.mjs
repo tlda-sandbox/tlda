@@ -10,6 +10,18 @@
 // a "Homework 1" heading. The overlap is measured on screen: the
 // control's box against the heading text's box, mapped out of the page iframe
 // through its rendered scale. Desktop 1440x900 and phone 390x844.
+//
+// Two things a run of this recipe depends on:
+// - The built classroom page carries the configuration of whichever environment
+//   built it, in an inline script, and the server sends that page as built. A
+//   build made for testing therefore points the page at testing: opened here,
+//   it would ask that server about this run's made-up tokens. The browser below
+//   pins the page's configuration to this run's own server before any script
+//   runs, and resolves no host but this machine.
+// - Pin it with an init script, not by intercepting the page request. Request
+//   interception in Playwright breaks the layer's sync WebSocket: the socket
+//   opens and closes with no frames, the layer never gets a store, and the
+//   symptom is that marks do not draw.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -62,17 +74,18 @@ let project, file
     project = 'heading-check-page'; file = pageFile
     const paths = filesOf(pageDir)
     if (!paths.includes(file)) { console.error(`${file} is not in ${pageDir}`); finish(2) }
-    created = await api('POST', '/api/projects', { name: project, title: project, mainFile: file, format: 'html', documentRoots: [file] })
+    created = await api('POST', '/api/projects', { name: project, title: project, documentRoots: [{ path: file, format: 'html' }] })
     pushed = await api('POST', `/api/projects/${project}/source-room/files`, { sourceManifest: paths, expectedRevision: null, editedBy: 'heading-check',
       files: paths.map(rel => ({ path: rel, encoding: 'base64', content: fs.readFileSync(path.join(pageDir, rel)).toString('base64') })) })
   } else {
     project = 'heading-check-md'; file = 'main.html'
-    created = await api('POST', '/api/projects', { name: project, title: 'Homework 1', mainFile: 'main.md', format: 'markdown', documentRoots: ['main.md'] })
+    created = await api('POST', '/api/projects', { name: project, title: 'Homework 1', documentRoots: [{ path: 'main.md', format: 'markdown' }] })
     const content = '# Homework 1\n\nAnswer both exercises. Show your work.\n\n**Exercise 1** Add the first ten positive integers.\n'
     pushed = await api('POST', `/api/projects/${project}/source-room/files`, { sourceManifest: ['main.md'], expectedRevision: null, editedBy: 'heading-check',
       files: [{ path: 'main.md', encoding: 'base64', content: Buffer.from(content).toString('base64') }] })
   }
   console.log('# project', project, created.status, pushed.status, pushed.text.slice(0, 160))
+  if (created.status >= 400 || pushed.status >= 400) { console.error(`the project was not made: create ${created.status} ${created.text.slice(0, 300)}; files ${pushed.status} ${pushed.text.slice(0, 300)}`); finish(3) }
   let built = null
   for (const deadline = Date.now() + 300_000; Date.now() < deadline;) {
     const p = JSON.parse((await api('GET', `/api/projects/${project}`)).text)
@@ -87,10 +100,15 @@ let project, file
   if (built?.buildStatus !== 'success') { console.error(serverLog.slice(-3000)); finish(3) }
 }
 
-const browser = await chromium.launch()
+const wsOrigin = origin.replace(/^http/, 'ws')
+const localConfig = { name: 'rt', database: { http: origin, ws: wsOrigin }, store: { http: origin, ws: wsOrigin }, licenseKey: '', pages: 'store', basePath: '/' }
+const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] })
 const results = []
 for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
   const context = await browser.newContext({ viewport, serviceWorkers: 'block' })
+  await context.addInitScript(config => {
+    Object.defineProperty(window, '__TLDA_CONFIG__', { configurable: false, get: () => config, set: () => {} })
+  }, localConfig)
   const page = await context.newPage()
   await page.goto(`${origin}/classroom.html?course=${COURSE}&classroomToken=${TOKEN}`)
   await page.waitForSelector('table', { timeout: 30000 }).catch(() => {})
