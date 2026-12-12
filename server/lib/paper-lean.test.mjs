@@ -1246,3 +1246,63 @@ test('a library name Lean resolved links to its library entry after the preamble
   assert.doesNotMatch(without, /data-lean-def="MeasureTheory\.ProbabilityMeasure"/)
   assert.ok(!without.includes('## Mathlib and Lean'))
 })
+
+test("an excerpt carries the type of each term Lean elaborated on its lines, placed where the excerpt draws them", async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const model = [
+    'namespace P',
+    'structure Row where',
+    '  μ : ℕ',
+    '-- ---- \\ref{as:x} ----',
+    'theorem bound (row : ℕ → P.Row) (n : ℕ) :',
+    '    (row n).μ ≤ 1 := by',
+    '  sorry',
+    'end P',
+    '',
+  ].join('\n')
+  const lines = model.split('\n')
+  const at = text => lines.findIndex(line => line.includes(text)) + 1
+  const span = (lineText, text, shown) => { const line = at(lineText); const col = lines[line - 1].indexOf(text); return [line, col, line, col + text.length, shown] }
+  const texts = ['row : ℕ → P.Row', 'P.Row : Type', '⋯ : P.Row', 'n : ℕ', '⋯ : Prop', '⋯ : (row n).μ ≤ 1']
+  const terms = { texts, at: [
+    span('theorem bound', 'row', 0), span('theorem bound', 'P.Row', 1),
+    span('(row n).μ', '(row n).μ ≤ 1', 4), span('(row n).μ', 'row n', 2), span('(row n).μ', 'row', 0), span('(row n).μ', 'n', 3),
+    // The proof, which the excerpt does not show, and a term running into it.
+    [at('(row n).μ'), lines[at('(row n).μ') - 1].indexOf('by'), at('sorry'), 7, 5], span('sorry', 'sorry', 5),
+  ] }
+  const leanIndex = leanDeclarationIndex([{ file: 'checks/Model.lean', content: model }])
+  const block = { kind: 'theorem', name: 'bound', qualified: 'P.bound', path: 'checks/Model.lean', startLine: at('-- ----'), endLine: at('sorry'), part: null, declarations: ['bound'],
+    source: lines.slice(at('-- ----') - 1, at('sorry')).join('\n'), declaration: { line: at('theorem bound'), text: lines.slice(at('theorem bound') - 1, at('sorry')).join('\n') },
+    // Checked, so the item shows the authored statement and, apart, Lean's printing of it.
+    check: { status: 'checked', name: 'P.bound', statement: '∀ (row : ℕ → P.Row) (n : ℕ),\n    (row n).μ ≤ 1', assumes: [] } }
+  const record = { revision: 'f'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], reached: 1,
+    rows: [row('as:x', { via: 'body', depth: 0, parent: null, lean: { pairing: 'paired', fields: [], leanOnly: [], hiddenFields: [], blocks: [block] } })] }
+  const read = refs => paperLeanSections(record, { leanIndex, leanRefs: new Map([['checks/Model.lean', refs]]) }).map(s => s.markdown).join('\n')
+  // The block names its terms by key; the section holds them once, as an HTML block of their own.
+  const placed = html => {
+    const pre = [...html.matchAll(/<pre[^>]*>[^]*?<\/pre>/g)].map(m => m[0]).find(block => block.includes('theorem') && block.includes('data-lean-terms'))
+    const key = /data-lean-terms="([^"]*)"/.exec(pre || '')?.[1]
+    const table = key && new RegExp(`\\n\\n<template data-lean-terms-of="${key}">\\n(.*)\\n</template>\\n`).exec(html)?.[1]
+    return table ? { terms: JSON.parse(table.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')), pre } : null
+  }
+  const { terms: shown, pre } = placed(read({ names: [], at: [], terms }))
+  // The excerpt as drawn: its lines' text, with the root namespace shortened.
+  const drawn = pre.replace(/<[^>]*>/g, '').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&').split('\n')
+  const text = ([line, start, endLine, end]) => line === endLine ? drawn[line].slice(start, end) : null
+  const byText = Object.fromEntries(shown.at.map(row => [text(row), shown.texts[row[4]]]))
+  // `P.Row` is drawn as `Row`, so the terms after it on the line sit two columns left; its own type names it as drawn.
+  assert.ok(drawn[0].includes('(row : ℕ → Row)'))
+  assert.deepEqual(byText, { row: 'row : ℕ → Row', Row: 'Row : Type', '(row n).μ ≤ 1': '⋯ : Prop', 'row n': '⋯ : Row', n: 'n : ℕ' })
+  // The statement's last line is cut at its `:=`: its terms are placed, the proof's are not.
+  assert.equal(drawn[1].trim(), '(row n).μ ≤ 1')
+  assert.equal(shown.at.length, 6)
+  // Lean's printing of the statement is not the file: it carries no terms, though a line of it reads as the file's.
+  const html = read({ names: [], at: [], terms })
+  assert.equal([...html.matchAll(/data-lean-terms=/g)].length, 1)
+  assert.equal([...html.matchAll(/data-lean-terms-of=/g)].length, 1)
+  assert.ok(html.replace(/<[^>]*>/g, '').includes('∀ (row : ℕ → Row) (n : ℕ),'))
+  // No terms, no attribute: a record without them draws as before.
+  assert.equal(placed(read({ names: [], at: [] })), null)
+  assert.ok(!read({ names: [], at: [] }).includes('data-lean-terms'))
+})

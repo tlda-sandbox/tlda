@@ -10,7 +10,7 @@ import { paperLeanCorrespondence } from '../../shared/paper-lean-correspondence.
 import { paperLeanAnchor } from '../../shared/paper-lean-anchor.mjs'
 import { maskLeanNonCode } from '../../shared/symbolic-reading.mjs'
 import { isCompanionPath } from '../../shared/tex-deps.mjs'
-import { leanCheckRecordPath, parseLeanCheckRecord } from '../../shared/lean-check-record.mjs'
+import { leanCheckRecordPath, leanTermsOf, parseLeanCheckRecord } from '../../shared/lean-check-record.mjs'
 import { LEAN_IDENT, LEAN_NAME, leanBoundNames, leanDeclarationCard, leanDeclarationIndex, leanNotationsUsedBy, leanRestatement, leanScopeAt, leanVariablesAt, resolveLeanIdentifier } from '../../shared/lean-identifiers.mjs'
 import { leanCodeBlockHtml } from './lean-source-page.mjs'
 
@@ -43,7 +43,7 @@ function clips(outDir, targets) {
   return out
 }
 
-export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRevision, readingInput, readAcceptedReadings, log = () => {} }) {
+export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRevision, readingInput, readAcceptedReadings, readLeanTerms = null, log = () => {} }) {
   const file = join(outDir, paperLeanFile(mainFiles[0]))
   const paths = companionPaths(srcDir)
   if (!paths.length || !readAcceptedReadings || !/^[a-f0-9]{40}$/.test(sourceRevision || '') || !/^[a-f0-9]{40}$/.test(readingInput || '')) {
@@ -65,13 +65,18 @@ export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRe
     return { target, root, read, body: index === 0, theoremMap: readJson(join(outDir, `${target}-theorem-map.json`)) || {} }
   })
   const { rows, reached, skipped } = paperLeanCorrespondence({ targets, companions, records })
-  // What Lean resolved each name to, from records that checked these bytes.
+  // What Lean resolved each name to, from records that checked these bytes,
+  // and the type of each term it elaborated in them (a hover shows it), from
+  // the record or from where `readLeanTerms` keeps terms apart from it.
   const leanRefs = new Map()
   for (const companion of companions) {
-    const recorded = records.has(companion.file) ? parseLeanCheckRecord(records.get(companion.file)).record : null
-    if ((recorded?.references || recorded?.notations || recorded?.aliasBodies) && recorded.sha256 === createHash('sha256').update(companion.content).digest('hex')) {
-      leanRefs.set(companion.file, { ...recorded.references, notations: recorded.notations, aliasBodies: recorded.aliasBodies,
-        libraryReferences: recorded.libraryReferences, library: recorded.library })
+    const sha256 = createHash('sha256').update(companion.content).digest('hex')
+    const parsed = records.has(companion.file) ? parseLeanCheckRecord(records.get(companion.file)).record : null
+    const recorded = parsed?.sha256 === sha256 ? parsed : null
+    const terms = leanTermsOf({ record: recorded, sha256, read: readLeanTerms })
+    if (recorded?.references || recorded?.notations || recorded?.aliasBodies || terms) {
+      leanRefs.set(companion.file, { ...recorded?.references, notations: recorded?.notations, aliasBodies: recorded?.aliasBodies,
+        libraryReferences: recorded?.libraryReferences, library: recorded?.library, terms })
     }
   }
   const where = clips(outDir, targets)
@@ -372,13 +377,15 @@ function isRedundantDocstring(doc, row) {
 // Lean is drawn as the app draws a Lean document (lean-source-page.mjs), as
 // one HTML block: markdown-it ends an HTML block at a blank line, and an
 // empty Lean line is a span, never a blank line. Wrapped for the 800 px column.
-function renderLeanExcerpt(raw, { rootNamespace = null, isStructure = false, links = null, identify = null, sourceNotation = true } = {}) {
+// `source: false` says no term of the file is placed on the excerpt: its text
+// is Lean's printing (an elaborated statement), not lines of the file.
+function renderLeanExcerpt(raw, { rootNamespace = null, isStructure = false, links = null, identify = null, sourceNotation = true, source = true } = {}) {
   const cleaned = isStructure ? leanCode(raw) : String(raw).replace(/\s+$/, '')
   const edits = []
   const { text: shortened, tooltips } = shortenLeanNamespacesWithMap(cleaned, rootNamespace,
     (offset, length, shown) => edits.push({ offset, length, shown }))
   const dimLines = boilerplateLines(shortened, { isStructure })
-  return leanCodeBlockHtml(shortened, { wrap: true, dimLines, tooltips, links, identify: identify?.(cleaned, sourceNotation ? edits : null) })
+  return leanCodeBlockHtml(shortened, { wrap: true, dimLines, tooltips, links, identify: identify?.(cleaned, sourceNotation ? edits : null, source ? edits : null) })
 }
 
 // ------------------------------------------------- identifiers in an excerpt
@@ -445,7 +452,16 @@ function definitionsOnCanvas(index, target, leanRefs = null) {
             if (!notations.has(use.line)) notations.set(use.line, [])
             notations.get(use.line).push(use)
           }
-          references.set(path, { lines, byLine, notations, hasReferences: Boolean(recorded.at) })
+          // The terms Lean elaborated, by the line each starts on.
+          let terms = null
+          if (recorded.terms) {
+            terms = { texts: recorded.terms.texts, starting: new Map() }
+            for (const row of recorded.terms.at) {
+              if (!terms.starting.has(row[0])) terms.starting.set(row[0], [])
+              terms.starting.get(row[0]).push(row)
+            }
+          }
+          references.set(path, { lines, byLine, notations, terms, hasReferences: Boolean(recorded.at) })
         }
       }
       return references.get(path)
@@ -610,7 +626,7 @@ function excerptIdentifiers(defs, block, from) {
   // else the excerpt uses it (src/paperLeanJump.ts), as VS Code's
   // go-to-definition does for a local.
   const local = name => ` data-lean-bound="${escapeHtml(name)}"`
-  return (text, edits) => {
+  return (text, edits, shortenings = null) => {
     const bound = leanBoundNames(text)
     // A field path after an application (`(row n).u.law`) is read from the
     // function's result type: `row : ∀ n, Row n …` gives `Row.u.law`. Each
@@ -656,6 +672,20 @@ function excerptIdentifiers(defs, block, from) {
     // file is linked by what Lean resolved its names to. A line not in the
     // file (an elaborated statement, which prints full names) is read as text.
     const at = sourceLines(refs.lines, String(text).split('\n'), declarationLine)
+    // The type of each term Lean elaborated on those lines, for the hover.
+    // The excerpt names its terms by a key; the section writes each distinct
+    // set once (termTables): the `variable` lines above every declaration of
+    // a file are the same excerpt with the same terms.
+    if (refs.terms && shortenings) {
+      const placed = excerptTerms(refs, text, shortenings, at, declarationLine, block.endLine || declarationLine,
+        shown => shortenLeanNamespaces(shown, defs.rootNamespace))
+      if (placed) {
+        const json = JSON.stringify(placed)
+        const tables = (defs.termTables ||= new Map())
+        if (!tables.has(json)) tables.set(json, `t${tables.size}`)
+        textual.terms = tables.get(json)
+      }
+    }
     const seen = new Map()
     const identify = refs.hasReferences ? (shown, full, line) => {
       const source = line === undefined ? null : at[line]
@@ -678,6 +708,7 @@ function excerptIdentifiers(defs, block, from) {
     identify.components = true
     identify.symbols = textual.symbols
     identify.refs = textual.refs
+    identify.terms = textual.terms
     if (edits && refs.notations.size) {
       // A use's card sits on the notation's own symbol (`P̂[`, not its `]`),
       // or, for a bracketed application, on the name applied.
@@ -850,6 +881,69 @@ function notationExcerptRanges(refs, text, edits, firstLine, lastLine, anchor, l
   return ranges
 }
 
+/**
+ * The terms Lean elaborated in an excerpt, placed in the excerpt as it is
+ * drawn: `{ texts, at: [[line, start, endLine, end, textIndex], ...] }`, lines
+ * 0-based and columns in the drawn line's UTF-16 units, or null when it holds
+ * none. `at` gives each excerpt line's line in the file; a line the excerpt
+ * cut at its `:=` is found in the declaration by what is left of it.
+ * `edits` are the excerpt's namespace shortenings, which move columns. A
+ * term that starts or ends outside the excerpt, or inside a shortened name,
+ * is left out. `shown` is how the excerpt writes a hover text.
+ */
+function excerptTerms(refs, text, edits, at, firstLine, lastLine, shown) {
+  const limit = Math.min(lastLine, refs.lines.length)
+  let cursor = firstLine - 1
+  let offset = 0
+  const placed = String(text).split('\n').map((line, index) => {
+    const startOfLine = offset
+    offset += line.length + 1
+    let source = at[index] || 0, indent = 0
+    const wanted = line.trim()
+    if (!source && wanted) {
+      for (let i = cursor; i < limit; i++) {
+        const raw = refs.lines[i].trim()
+        if (!raw.startsWith(wanted) || !/^\s*:=/.test(raw.slice(wanted.length))) continue
+        source = i + 1
+        indent = line.search(/\S/) - refs.lines[i].search(/\S/)
+        break
+      }
+    }
+    if (!source) return null
+    if (source > cursor && source <= limit) cursor = source
+    // A file column as the drawn line's, or null where it is not drawn.
+    const column = col => {
+      let result = col + indent
+      if (result < 0 || result > line.length) return null
+      const position = startOfLine + result
+      for (const edit of edits) {
+        if (edit.offset < startOfLine) continue
+        if (edit.offset >= position) break
+        if (edit.offset + edit.length > position) return null
+        result += edit.shown - edit.length
+      }
+      return result
+    }
+    return { source, column }
+  })
+  const lineOf = new Map()
+  placed.forEach((place, index) => { if (place && !lineOf.has(place.source)) lineOf.set(place.source, index) })
+  const texts = [], indexOf = new Map(), rows = []
+  placed.forEach((place, index) => {
+    if (!place) return
+    for (const [, start, endLine, end, text] of refs.terms.starting.get(place.source) || []) {
+      const last = endLine === place.source ? index : lineOf.get(endLine)
+      if (last === undefined || last < index) continue
+      const from = place.column(start), to = placed[last].column(end)
+      if (from === null || to === null || (last === index && to <= from)) continue
+      const written = refs.terms.texts[text]
+      if (!indexOf.has(written)) { indexOf.set(written, texts.length); texts.push(shown(written)) }
+      rows.push([index, from, last, to, indexOf.get(written)])
+    }
+  })
+  return rows.length ? { texts, at: rows } : null
+}
+
 /** For each excerpt line, the 1-based line of the file it is a copy of, or
  *  null: searched forward from the block's line, then in the whole file. */
 function sourceLines(fileLines, excerptLines, from) {
@@ -871,6 +965,16 @@ function aliasBodyHtml(defs, qualified) {
   const body = defs?.canvas.aliasBody(qualified)
   return body ? [`<div class="lean-alias-body"><span class="lean-doc">Unfolds to</span>`,
     leanCodeBlockHtml(body, { wrap: true }), '</div>', ''] : []
+}
+
+/** The terms a section's excerpts name by key (`data-lean-terms="t3"`), each
+ * distinct set once: `<template data-lean-terms-of="t3">` holding its JSON.
+ * The open tag stands alone on its line, so the JSON after it is an HTML
+ * block's text and not Markdown. */
+function termTables(defs) {
+  if (!defs?.termTables?.size) return []
+  const text = json => json.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  return [[...defs.termTables].map(([json, key]) => `<template data-lean-terms-of="${key}">\n${text(json)}\n</template>`).join('\n'), '']
 }
 
 /** One `<template>` per declaration a section's identifiers name: the card a
@@ -913,7 +1017,8 @@ function definitionCard(defs, nameOf, { primary, original, checkedAt }) {
   const ns = primary.includes('.') ? primary.split('.')[0] : defs.rootNamespace
   const shown = card.kind === 'field' ? `${shortenLeanNamespaces(card.structure, ns)}.${card.name}` : shortenLeanNamespaces(primary, ns)
   const block = { path: card.path, startLine: card.line, endLine: card.endLine, declaration: { line: card.line, text: card.signature } }
-  out.push(renderLeanExcerpt(card.signature, { rootNamespace: ns, identify: excerptIdentifiers(defs, block, shown) }))
+  // Nothing hovers in a card's template: it carries no terms.
+  out.push(renderLeanExcerpt(card.signature, { rootNamespace: ns, identify: excerptIdentifiers(defs, block, shown), source: false }))
   out.push(...aliasBodyHtml(defs, primary).filter(Boolean))
   if (card.more > 0) out.push(`<div style="${quiet} font-size: 0.85em; margin-top: 4px;">${card.more} more line${card.more === 1 ? '' : 's'} at ${at(card.path, card.line)}</div>`)
   out.push('</template>')
@@ -1204,14 +1309,14 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
       out.push(...aliasBodyHtml(defs, block.qualified))
       if (recordStatement) {
         out.push(...unfolded('Kernel-elaborated type'))
-        out.push(renderLeanExcerpt(recordStatement, { rootNamespace: blockNs, isStructure: false, identify, sourceNotation: false }), '')
+        out.push(renderLeanExcerpt(recordStatement, { rootNamespace: blockNs, isStructure: false, identify, sourceNotation: false, source: false }), '')
         out.push(close, '')
       }
     } else {
       // A block of several declarations (a part (a) stated beside the
       // structure holding (b) and (c)) is shown whole: every one is the item.
       const text = recordStatement || (block.declarations?.length > 1 ? leanCode(block.source) : null) || block.declaration?.text || leanCode(block.source)
-      if (text) out.push(anchorDeclarations(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null, identify, sourceNotation: !recordStatement }), block, row.target, declared), '',
+      if (text) out.push(anchorDeclarations(renderLeanExcerpt(text, { rootNamespace: blockNs, isStructure: block.kind === 'structure', links: block.kind === 'theorem' ? story?.links : null, identify, sourceNotation: !recordStatement, source: !recordStatement }), block, row.target, declared), '',
         ...aliasBodyHtml(defs, block.qualified))
     }
     out.push(...printedAtLines(block, row.target, printedAt))
@@ -1426,6 +1531,7 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
     if (canvas) canvas.referrer = null
     flushEqStubs()
     out.push(...definitionCards(defs, nameOf))
+    out.push(...termTables(defs))
     // In <main>, so the page reports its content's height (html-injector
     // contentHeight), not the frame's: a section is stacked by that height.
     return { target, page, markdown: anchorLeanLines(['<main>', '', ...out, '', '</main>'].join('\n')) }
@@ -1516,6 +1622,7 @@ function preambleSection(canvas, rowByDeclaration, rootNamespace, nameOf, main, 
     for (const name of names) out.push(...libraryEntry(canvas, name))
   }
   out.push(...definitionCards(defs, nameOf))
+  out.push(...termTables(defs))
   return { target: canvas.target, page: null, name: `${canvas.target}-preamble`, markdown: anchorLeanLines(['<main>', '', ...out, '', '</main>'].join('\n')) }
 }
 
