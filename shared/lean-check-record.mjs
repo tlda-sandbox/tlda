@@ -17,8 +17,18 @@
 //     "assumed": true?, "truncated": false }?
 //   "notations": [ { "line": 1, "start": 0, "end": 1, "expansion": "<term>", "type": "<unfolded type>", "elaboratedType": "<type before unfolding>"?, "head": "<constant>"? } ]?
 //   "aliasBodies": { "<fully qualified declaration>": "<Lean's pretty-printed unfolded body>" }?
+//   "terms": { "texts": ["<term : type>", ...], "at": [[line, start, endLine, end, textIndex], ...] }?
 // }
 // Notation ranges use 1-based lines and 0-based UTF-16 columns, end exclusive.
+//
+// `terms` is the type of every term Lean elaborated in the companion, by
+// source range, in the same positions: what a reader's hover shows. Each text
+// is Lean's own hover line for the term (`row : (n : ℕ) → Row n Ω`, a
+// constant's signature), with `⋯` for a term Lean's hover does not print or
+// that is long. Ranges nest; the smallest one holding a position is its term.
+// The same `{ texts, at }` may instead be kept apart from the record, as a
+// terms document naming the bytes it read (`leanTermsText`); a reader takes
+// either through `leanTermsOf`.
 //
 // `uses` is what Lean reported each endpoint's statement rests on among the
 // project's own declarations (outside Lean, Std and Mathlib): a definition's
@@ -109,6 +119,7 @@ export function parseLeanCheckRecord(text) {
       && (card.doc === null || isString(card.doc))))) {
     return { error: 'malformed library' }
   }
+  if (record.terms !== undefined && !validTerms(record.terms)) return { error: 'malformed terms' }
   if (record.aliasBodies !== undefined && (!record.aliasBodies || typeof record.aliasBodies !== 'object'
     || Array.isArray(record.aliasBodies) || !Object.entries(record.aliasBodies).every(([name, body]) => name && isString(body) && body))) {
     return { error: 'malformed alias bodies' }
@@ -221,6 +232,63 @@ export function leanCheckStatus({ record = null, label, part = '', currentSha256
     return { ...base, status: 'partial', assumes, part: part || null, admitted }
   }
   return { ...base, status: 'checked', assumes }
+}
+
+// Term places: `[line, start, endLine, end, textIndex]`, each naming a text.
+const validTerms = terms => Boolean(terms) && Array.isArray(terms.texts) && terms.texts.every(isString) && Array.isArray(terms.at)
+  && terms.at.every(row => Array.isArray(row) && row.length === 5 && row.every(Number.isSafeInteger)
+    && row[0] >= 1 && row[1] >= 0 && row[2] >= row[0] && row[3] >= 0 && (row[2] > row[0] || row[3] > row[1])
+    && row[4] >= 0 && row[4] < terms.texts.length)
+
+// Indented JSON with the term places at `indent` one source line to a text
+// line. They are most of the rows, and one number to a line would make the
+// file several times larger.
+function textWithTermPlaces(value, at, withPlaces, indent) {
+  const byLine = new Map()
+  for (const row of at) {
+    if (!byLine.has(row[0])) byLine.set(row[0], [])
+    byLine.get(row[0]).push(JSON.stringify(row))
+  }
+  const pad = ' '.repeat(indent)
+  const rows = byLine.size ? `[\n${[...byLine.values()].map(line => `${pad}  ${line.join(',')}`).join(',\n')}\n${pad}]` : '[]'
+  // A stand-in no text of the value can hold, replaced once the rest is laid out.
+  let standIn = '\u0000terms-at'
+  const rest = JSON.stringify(withPlaces([]))
+  while (rest.includes(JSON.stringify(standIn).slice(1, -1))) standIn += '\u0000'
+  return JSON.stringify(withPlaces(standIn), null, 2).replace(JSON.stringify(standIn), () => rows) + '\n'
+}
+
+/** The record as the text of its file. */
+export function leanCheckRecordText(record) {
+  if (!Array.isArray(record?.terms?.at)) return JSON.stringify(record, null, 2) + '\n'
+  return textWithTermPlaces(record, record.terms.at, at => ({ ...record, terms: { ...record.terms, at } }), 4)
+}
+
+/**
+ * A companion's terms kept apart from its record, as the text of their own
+ * document: `{ version: 1, file, sha256, toolchain, texts, at }`, where
+ * `sha256` is of the companion bytes Lean read.
+ */
+export function leanTermsText({ file, sha256, toolchain, terms }) {
+  const document = { version: 1, file, sha256, toolchain, texts: terms.texts }
+  return textWithTermPlaces(document, terms.at, at => ({ ...document, at }), 2)
+}
+
+/**
+ * The terms Lean elaborated for the companion bytes with this `sha256`, as
+ * `{ texts, at }`, or null: from the companion's check record where it
+ * carries them for these bytes, else from a terms document, whose text
+ * `read(sha256)` returns (or null). Where the terms are kept is the caller's;
+ * terms about other bytes are never returned.
+ */
+export function leanTermsOf({ record = null, sha256, read = null }) {
+  if (record?.terms && record.sha256 === sha256 && validTerms(record.terms)) return record.terms
+  const text = read?.(sha256)
+  if (!isString(text)) return null
+  let document
+  try { document = JSON.parse(text) } catch { return null }
+  if (document?.version !== 1 || document.sha256 !== sha256 || !validTerms(document)) return null
+  return { texts: document.texts, at: document.at }
 }
 
 /** The record's sibling path for a companion file. */

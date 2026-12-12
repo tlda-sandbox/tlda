@@ -32,7 +32,11 @@
 // resolved every project name in the companion to (from its `.ilean`), which
 // the reader links names by. `--library` names the build's `.lake/packages`;
 // the record then also carries the Mathlib and Lean names the companion uses,
-// each with its declaration from the library's source (`library`).
+// each with its declaration from the library's source (`library`). The pass
+// that reads the companion's notation uses (scripts/lean-notation.lean) also
+// reports the type of every term Lean elaborated in it, which the reader's
+// hover shows; `--terms record` keeps them in the record (`terms`), and
+// `--terms DIR` as their own document in DIR, named by the companion's bytes.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -41,7 +45,7 @@ import { basename, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { parseSymbolicBlocks, readingsInHeader } from '../shared/symbolic-reading.mjs'
-import { leanBlockProvedBy, leanCheckRecordPath, leanLibraryReferencesFromIlean, leanReferencesFromIlean, parseLeanCheckRecord, PROPOSITION_DEF } from '../shared/lean-check-record.mjs'
+import { leanBlockProvedBy, leanCheckRecordPath, leanCheckRecordText, leanLibraryReferencesFromIlean, leanReferencesFromIlean, leanTermsText, parseLeanCheckRecord, PROPOSITION_DEF } from '../shared/lean-check-record.mjs'
 import { leanDeclarationCard, leanDeclarationIndex } from '../shared/lean-identifiers.mjs'
 import { lakePackage } from '../shared/tex-deps.mjs'
 
@@ -507,6 +511,7 @@ function withReferences(record, file, ileanDir, libraryDir = null) {
 const notationRunner = new URL('./lean-notation.lean', import.meta.url)
 const notationPrefix = 'tlda-notations '
 const aliasPrefix = 'tlda-alias-bodies '
+const termsPrefix = 'tlda-terms '
 const notationSource = file => `source-${probeName(file)}`
 
 function notationModule(file) {
@@ -531,7 +536,7 @@ run_cmd do
   if result.exitCode != 0 then
     throwError (result.stdout ++ result.stderr)
   for line in result.stdout.splitOn "\\n" do
-    if line.startsWith ${JSON.stringify(notationPrefix)} || line.startsWith ${JSON.stringify(aliasPrefix)} then
+    if line.startsWith ${JSON.stringify(notationPrefix)} || line.startsWith ${JSON.stringify(aliasPrefix)} || line.startsWith ${JSON.stringify(termsPrefix)} then
       logInfo line
 `
 }
@@ -561,6 +566,32 @@ function withNotations(record, file, notations, detail, aliasBodies) {
   const checked = parseLeanCheckRecord(JSON.stringify(result))
   if (checked.error) throw new Error(`lean-check produced an invalid record: ${checked.error}`)
   return result
+}
+
+/**
+ * The type of every term Lean elaborated in the companion (the notation
+ * pass's `tlda-terms` reply), kept where `--terms` says: `record` puts them
+ * in the check record; a directory gets them as their own document, named by
+ * the bytes Lean read (`<sha256>.lean-terms.json`). Without `--terms` they
+ * are not kept. Returns the record to write.
+ */
+function withTerms(record, file, terms, where) {
+  if (!where) return record
+  if (!Array.isArray(terms?.texts) || !Array.isArray(terms?.at)) {
+    console.warn(`${file}: Lean term types were not recorded: the notation pass sent no ${termsPrefix.trim()} reply`)
+    return record
+  }
+  // Each term's place, outermost first where they start together.
+  const placed = { texts: terms.texts, at: [...terms.at].sort((a, b) => a[0] - b[0] || a[1] - b[1] || b[2] - a[2] || b[3] - a[3]) }
+  const result = { ...record, terms: placed }
+  const checked = parseLeanCheckRecord(JSON.stringify(result))
+  if (checked.error) throw new Error(`lean-check produced invalid terms for ${file}: ${checked.error}`)
+  if (where === 'record') return result
+  mkdirSync(where, { recursive: true })
+  const path = join(where, `${record.sha256}.lean-terms.json`)
+  writeFileSync(path, leanTermsText({ file, sha256: record.sha256, toolchain: record.toolchain, terms: placed }))
+  console.log(`terms: ${placed.at.length} elaborated terms, ${placed.texts.length} distinct types, written to ${path}`)
+  return record
 }
 
 /** Lean's own version line, as an elan toolchain name. */
@@ -601,15 +632,16 @@ function report(file, record, skipped) {
   if (record.notations) console.log(`notations: ${record.notations.length} elaborated uses`)
   if (record.library) console.log(`library: ${Object.keys(record.library).length} of ${record.libraryReferences.names.length} Mathlib and Lean names have a declaration to open`)
   if (record.aliasBodies) console.log(`alias bodies: ${Object.keys(record.aliasBodies).length} unfolded declarations`)
+  if (record.terms) console.log(`terms: ${record.terms.at.length} elaborated terms, ${record.terms.texts.length} distinct types, in the record`)
   console.log(`uses: ${record.uses ? `${Object.keys(record.uses.edges).length} declarations${record.uses.truncated ? ' (truncated)' : ''}` : 'not recorded (the companion does not import Lean, or the probe did not reply)'}`)
   console.log(`wrote ${leanCheckRecordPath(file)} (${record.toolchain}, ok: ${record.ok})`)
 }
 
 async function main(argv) {
-  const valued = ['--lean', '--revision', '--emit-probe', '--from-probe', '--toolchain', '--ilean', '--library']
+  const valued = ['--lean', '--revision', '--emit-probe', '--from-probe', '--toolchain', '--ilean', '--library', '--terms']
   const option = name => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null }
   const files = argv.filter((arg, i) => !arg.startsWith('--') && !valued.includes(argv[i - 1]))
-  if (!files.length) throw new Error('usage: lean-check.mjs <companion.lean>... [--lean PATH] [--revision SHA] [--emit-probe DIR | --from-probe DIR --toolchain VERSION] [--ilean BUILD_LIB_LEAN [--library LAKE_PACKAGES]]')
+  if (!files.length) throw new Error('usage: lean-check.mjs <companion.lean>... [--lean PATH] [--revision SHA] [--emit-probe DIR | --from-probe DIR --toolchain VERSION] [--ilean BUILD_LIB_LEAN [--library LAKE_PACKAGES]] [--terms record|DIR]')
   // References only: a record that checked these exact bytes keeps its
   // verdicts; what Lean resolved each name to (and, with --library, the
   // library declarations) is read again from the build's `.ilean`.
@@ -634,7 +666,7 @@ async function main(argv) {
       // In the record's own key order, so the file changes only where its reading did.
       const { references, libraryReferences, library } = record
       const refreshed = { ...parsed.record, references, ...(libraryReferences ? { libraryReferences, library } : {}) }
-      writeFileSync(leanCheckRecordPath(file), JSON.stringify(refreshed, null, 2) + '\n')
+      writeFileSync(leanCheckRecordPath(file), leanCheckRecordText(refreshed))
       report(file, refreshed, [])
     }
     return
@@ -667,15 +699,16 @@ async function main(argv) {
       const notationMessages = readNotationProbe(from, file, content)
       const notations = notationMessages && replyFrom(notationMessages, notationPrefix)
       const aliasBodies = notationMessages && replyFrom(notationMessages, aliasPrefix)
-      const addNotations = record => notationMessages ? withNotations(record, file, notations, notations ? null :
+      const terms = notationMessages && replyFrom(notationMessages, termsPrefix)
+      const addNotations = record => notationMessages ? withTerms(withNotations(record, file, notations, notations ? null :
         firstLine(notationMessages.find(message => message.severity === 'error')?.data
-          || (existsSync(`${base}.notation.stderr`) && readFileSync(`${base}.notation.stderr`, 'utf8'))), aliasBodies) : record
+          || (existsSync(`${base}.notation.stderr`) && readFileSync(`${base}.notation.stderr`, 'utf8'))), aliasBodies), file, terms, option('--terms')) : record
       if (!endpoints.length && (option('--ilean') || notations)) {
         // No claim, so no probe: what Lean resolved its names to, from the
         // build that compiled these bytes.
         const record = addNotations(withReferences({ version: 1, toolchain, file, sha256: createHash('sha256').update(content).digest('hex'),
           ...(option('--revision') ? { revision: option('--revision') } : {}), checkedAt: new Date().toISOString(), ok: true, endpoints: [] }, file, option('--ilean'), option('--library')))
-        writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
+        writeFileSync(leanCheckRecordPath(file), leanCheckRecordText(record))
         report(file, record, skipped)
         continue
       }
@@ -685,7 +718,7 @@ async function main(argv) {
       if (!messages.length && !endpoints.length) throw new Error(`${file}: nothing to check: no reading block declares one theorem or lemma, or one def with a \`-- proved by:\` line${skipped.length ? `; ${skipped.map(block => `${block.label} (line ${block.startLine}): ${block.reason || `declares ${block.names.join(', ')}`}`).join('; ')}` : ''}`)
       if (!messages.length) throw new Error(`${file}: Lean printed no messages for its probe: ${firstLine(readFileSync(`${base}.stderr`, 'utf8'))}`)
       const record = addNotations(withReferences(checkRecord({ content, file, endpoints, messages, toolchain, revision: option('--revision') }), file, option('--ilean'), option('--library')))
-      writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
+      writeFileSync(leanCheckRecordPath(file), leanCheckRecordText(record))
       report(file, record, skipped)
     }
     return
@@ -715,9 +748,9 @@ async function main(argv) {
         const replies = notation instanceof Error ? [] : notation.stdout.split('\n').map(data => ({ severity: 'information', data }))
         const reply = replyFrom(replies, notationPrefix)
         const detail = reply ? null : firstLine(notation.stderr || notation.stdout || notation.message)
-        record = withNotations(record, file, reply, detail, replyFrom(replies, aliasPrefix))
+        record = withTerms(withNotations(record, file, reply, detail, replyFrom(replies, aliasPrefix)), file, replyFrom(replies, termsPrefix), option('--terms'))
       }
-      writeFileSync(leanCheckRecordPath(file), JSON.stringify(record, null, 2) + '\n')
+      writeFileSync(leanCheckRecordPath(file), leanCheckRecordText(record))
       report(file, record, skipped)
     } finally {
       rmSync(dir, { recursive: true, force: true })
