@@ -27,6 +27,7 @@ import { createMeasuredGeometryWriter } from '../measuredGeometryWrite'
 import { ANCHOR_RESOLVE_TIMEOUT_MS, bookMemberLinkPath, createLinkPeekTracker, linkPlaceMissing, linkTargetNotFoundMessage, createNavigateDedupe, docviewInLayoutExtent, findNavigateTargetShape, iframeServesShapeId, isFailedDocumentLoad, htmlPageReloadUrl, resolvePageLinkPreviewHref, workspaceLinkHref } from '../html-page-navigation-helpers'
 import { goToDeckPlace, hideSlide, showAnySlidePreview } from '../sourceSlideHover'
 import { bindPreviewEyes, eyeOpenDelayMs, eyeTriggerOpens, insertPreviewEyes, linkPreviewMode } from '../previewEye'
+import { attachLeanTypeHover } from '../leanTypeHover'
 import { PREVIEW_EYE_CSS } from '../../shared/preview-eye-css.mjs'
 import { getDeviceId, getHumanId, isDeviceReady } from '../fleet/fleet-data.mjs'
 import { dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
@@ -2384,6 +2385,9 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
             }))
           : null
         const leanSource = paperLean ? paperLean(doc) : () => {}
+        // Resting on Lean code shows the type Lean elaborated for the term
+        // under the pointer (src/leanTypeHover.ts): a line of text, never a card.
+        const leanTypes = paperLean ? attachLeanTypeHover(doc) : () => {}
         // A Lean name's preview opens from the eye before it (src/previewEye.ts),
         // as a paper link's does: resting on or clicking the eye, per Link
         // previews. Clicking the name itself is the column's own click above.
@@ -2430,7 +2434,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
           })
         }
         const leanHover = () => { if (leanEyeTimer) clearTimeout(leanEyeTimer); leanEyes() }
-        detach = () => { pencil(); source(); leanSource(); leanHover() }
+        detach = () => { pencil(); source(); leanSource(); leanTypes(); leanHover() }
       }
     }
     iframe.addEventListener('load', attach)
