@@ -208,6 +208,25 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
   const pdf = `${target}.pdf`
   put(pdf, await get(docs(pdf), 'the PDF'))
 
+  // The paper's Lean column (server/lib/paper-lean.mjs): one page of Lean per
+  // paper page that has items, plus the Preamble of the definitions they
+  // name, each as the app serves it. The build writes it beside the first
+  // target's outputs; only this document's sections are staged. A paper whose
+  // build wrote none has no column, and the reader shows its citations alone.
+  const columnIndex = `${before.targets[0].texBase}-paper-lean-sections.json`
+  const indexResponse = await fetchImpl(at(docs(columnIndex)), { headers, redirect: 'error', cache: 'no-store' })
+  if (!indexResponse.ok && indexResponse.status !== 404) throw new Error(`Paper snapshot: the Lean column index returned HTTP ${indexResponse.status} at ${at(docs(columnIndex))}; nothing staged`)
+  const column = []
+  if (indexResponse.ok) {
+    for (const section of JSON.parse(Buffer.from(await indexResponse.arrayBuffer()).toString('utf8'))) {
+      if (section?.target !== target || typeof section.file !== 'string' || !section.file.endsWith('.md')) continue
+      const file = section.file.replace(/\.md$/, '.html')
+      put(file, await get(docs(file), `the Lean column section ${file}`))
+      column.push({ file, target, page: Number.isSafeInteger(section.page) ? section.page : null, ...(Number.isFinite(section.height) ? { height: section.height } : {}) })
+    }
+  }
+  if (column.length) put('paper-lean-sections.json', Buffer.from(`${JSON.stringify(column, null, 2)}\n`))
+
   // Every label a cited passage or a published Lean file refers to: the page
   // it is on, and what \Cref prints for it where the paper's cleveref names
   // it, from the build's theorem map. Nothing else the map holds.
