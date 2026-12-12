@@ -187,6 +187,8 @@ export interface ReaderSvgPage {
 export type ReaderTintRegion = { y: number; height: number; tint?: string }
 
 export interface SvgPageHost {
+  readCrefNames(project: string, target: string): Promise<Record<string, string>>
+  openCitation(target: string, label: string, point: { x: number; y: number }, button: HTMLElement): void
   /** The page's SVG, once the front end has it. */
   text: string | undefined
   /** Bands of the page to tint (the app: what the last rebuild changed). */

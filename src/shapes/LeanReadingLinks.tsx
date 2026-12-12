@@ -2,15 +2,15 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObj
 import type { Editor, TLShapeId } from 'tldraw'
 import { readingFraction, readingPage, type ReadingPage } from '../leanReading'
 import { getPaperLeanSections, subscribePaperLeanVisibility } from '../paperLeanVisibility'
-import { showNavigateToast } from '../document-pages/navigateToast'
+import type { SvgPageHost } from '../document-pages/readerHost'
 import { CitationGroup, CitationLink } from '../classroom/paperLeanCitation'
-import { fetchCrefNames } from '../docInfoCache'
-import { CHECK_BADGE, collapsePaperLeanLinks, hintPaperLeanEntry, jumpToPaperLeanEntry, paperLeanSection } from '../paperLeanJump'
+import { CHECK_BADGE, collapsePaperLeanLinks, hintPaperLeanEntry, paperLeanSection } from '../paperLeanJump'
 import { setPaperLeanPoints } from '../leanCircuitPoints'
 
-export function LeanReadingLinks({ project, shapeId, svgText, columnVersion, width, height, editor, content }: {
+export function LeanReadingLinks({ project, shapeId, svgText, columnVersion, width, height, editor, content, host }: {
   project: string; shapeId: TLShapeId; svgText: string; columnVersion?: string; width: number; height: number; editor: Editor
   content: RefObject<HTMLDivElement | null>
+  host: SvgPageHost
 }) {
   const page = useMemo(() => columnVersion ? null : readingPage(project, svgText), [project, svgText, columnVersion])
   const sections = useSyncExternalStore(subscribePaperLeanVisibility, () => getPaperLeanSections(editor))
@@ -19,12 +19,13 @@ export function LeanReadingLinks({ project, shapeId, svgText, columnVersion, wid
   const [layout, setLayout] = useState<{ page: ReadingPage; points: ({ x: number; y: number } | null)[] } | null>(null)
   // What \Cref prints for each label, from the current build's theorem map.
   const [named, setNamed] = useState<{ page: ReadingPage; names: Record<string, string> } | null>(null)
+  const { readCrefNames } = host
   useEffect(() => {
     if (!page || !sections.length) return
     let active = true
-    void fetchCrefNames(page.project, page.target).then(names => { if (active) setNamed({ page, names }) })
+    void readCrefNames(page.project, page.target).then(names => { if (active) setNamed({ page, names }) })
     return () => { active = false }
-  }, [page, sections])
+  }, [page, sections, readCrefNames])
   const names = named && named.page === page ? named.names : {}
   useEffect(() => {
     if (!page || !sections.length) return
@@ -72,16 +73,7 @@ export function LeanReadingLinks({ project, shapeId, svgText, columnVersion, wid
         onPointerEnter={hint} onPointerLeave={clear} onFocus={hint} onBlur={clear}>
         <CitationGroup left={item.point.x} top={item.point.y - 10} viewportWidth={Infinity}>
           <CitationLink entry={item.entry} name={labelText} refusal={null} tabbable
-            onOpen={() => {
-              void jumpToPaperLeanEntry(editor, {
-                target: page.target,
-                label: item.label,
-                paperShapeId: shapeId,
-                paperOffsetX: item.point.x,
-                paperOffsetY: item.point.y,
-                onError: message => showNavigateToast(editor, shapeId, message),
-              })
-            }} />
+            onOpen={event => host.openCitation(page.target, item.label, item.point, event.currentTarget)} />
         </CitationGroup>
       </div>
     })}

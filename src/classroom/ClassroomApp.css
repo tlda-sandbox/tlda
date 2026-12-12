@@ -82,15 +82,6 @@ html[data-theme="dark"] .classroom-media-progress,html[data-theme="dark"] .class
 /* clip, not hidden: a hidden box can still be scrolled, and focusing a link
    that runs past the edge scrolled the whole reader off the camera. */
 .paper-reader .classroom-reader{overflow:clip}
-.paper-lean-citations{position:absolute;inset:0;overflow:clip;pointer-events:none;z-index:400}
-.paper-lean-close{position:absolute;pointer-events:auto;width:26px;height:26px;border:0;background:transparent;color:var(--tl-color-text,#222);opacity:.55;font-size:16px;line-height:26px;cursor:pointer}
-.paper-recenter{display:inline-flex;gap:4px;align-items:center;font-size:12px;margin-left:auto}
-.paper-lean-close:hover{opacity:1}
-.paper-lean-zoom{position:absolute;pointer-events:auto;border:0;background:transparent;padding:0;cursor:zoom-in}
-.paper-lean-zoom:focus-visible{outline:2px solid #5fa8a0;outline-offset:1px}
-.paper-lean-reference{position:absolute;pointer-events:auto;border:0;background:transparent;cursor:pointer;padding:0}
-.paper-lean-reference:disabled{cursor:default}
-.paper-lean-reference:focus-visible,.paper-lean-close:focus-visible{outline:2px solid #5fa8a0;outline-offset:1px;opacity:1}
 .paper-reader .classroom-reader:focus{outline:none}
 .paper-reader .classroom-reader:focus-visible{outline:2px solid #5fa8a0;outline-offset:-2px}
 /* A connection failure is a notice over the page in the page's theme, not a

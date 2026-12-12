@@ -19,7 +19,9 @@ import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
+import { parseFragment } from 'parse5'
 import { renderPublishedShell } from '../../server/lib/publish-copy.mjs'
+import { buildInlineKatexCss } from '../../server/lib/katex-inline-css.mjs'
 import { crefDisplay } from '../../shared/cref-display.mjs'
 import { readOriginManifest } from '../../shared/origin-document.mjs'
 
@@ -85,6 +87,47 @@ const safePath = path => typeof path === 'string' && !!path && !/[\\\0]/.test(pa
 
 function unescapeXml(text) {
   return text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&apos;', "'").replaceAll('&amp;', '&')
+}
+
+// The reader inserts the built page into an HTML element. Inspect that same
+// parse tree before staging any bytes for inline display.
+function checkInlinePage(file, source) {
+  const refuse = what => { throw new Error(`Paper snapshot: ${file} contains ${what}; nothing staged`) }
+  const roots = parseFragment(source).childNodes.filter(node => node.nodeName !== '#comment' && !(node.nodeName === '#text' && !node.value.trim()))
+  if (roots.length !== 1 || roots[0].tagName !== 'svg') refuse('content outside a single SVG page')
+  const pending = [...roots]
+  while (pending.length) {
+    const node = pending.pop()
+    if (!node.tagName) continue
+    const tag = node.tagName.toLowerCase()
+    if (node.namespaceURI !== 'http://www.w3.org/2000/svg' || ['script', 'foreignobject', 'set', 'animate', 'animatetransform', 'animatemotion'].includes(tag)) refuse(`<${node.tagName}>`)
+    for (const { name, value } of node.attrs) {
+      if (/^on/i.test(name)) refuse(`<${node.tagName}> with attribute ${name}`)
+      if (name !== 'href') continue
+      const url = value.trim().replace(/[\t\r\n]/g, '')
+      if (/^(?:javascript:|data:text\/html)/i.test(url)) refuse(`<${node.tagName}> with unsafe ${name}`)
+      if ((tag === 'use' || tag === 'image') && !url.startsWith('#') &&
+          !(tag === 'image' && /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(url))) refuse(`<${node.tagName}> referencing an external resource`)
+    }
+    for (const child of node.childNodes) pending.push(child)
+  }
+}
+
+// Older page-info records predate the declaration list. The headings in
+// their published section still carry the same anchors as current builds.
+function publishedLeanEntries(html, target) {
+  const entries = []
+  const visit = node => {
+    if (node.tagName === 'span') {
+      const attrs = Object.fromEntries(node.attrs.map(a => [a.name, a.value]))
+      if (attrs.id?.startsWith('lean-label-') && attrs['data-lean-label']) {
+        entries.push({ target: attrs['data-lean-target'] || target, label: attrs['data-lean-label'] })
+      }
+    }
+    for (const child of node.childNodes || []) visit(child)
+  }
+  visit(parseFragment(html))
+  return entries
 }
 
 /** The Lean reading record a rendered page carries, or null. */
@@ -154,7 +197,9 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
   const citations = []
   for (const [index, page] of documentManifest.pages.entries()) {
     const svg = await get(docs(page.file), `page ${index + 1} (${page.file})`)
-    const reading = pageReading(svg.toString('utf8'))
+    const source = svg.toString('utf8')
+    checkInlinePage(page.file, source)
+    const reading = pageReading(source)
     if (reading) {
       if (reading.project !== project || reading.revision !== revision || reading.sourceRevision !== revision) {
         throw new Error(`Paper snapshot: page ${page.file} records reading for ${reading.project}@${reading.revision}, not ${project}@${revision}; nothing staged`)
@@ -208,6 +253,42 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
   const pdf = `${target}.pdf`
   put(pdf, await get(docs(pdf), 'the PDF'))
 
+  // The build keeps the column index beside the primary target, including
+  // when the document being published is a supplement. Publish only the
+  // selected target's sections and the declaration locations they contain.
+  const primary = before.targets[0].texBase
+  const columnDir = `${primary}-paper-lean/`
+  const indexUrl = at(docs(`${primary}-paper-lean-sections.json`))
+  const index = await fetchImpl(indexUrl, { headers, redirect: 'error', cache: 'no-store' })
+  const column = []
+  if (index.status !== 404) {
+    if (!index.ok) throw new Error(`Paper snapshot: the Lean column index returned HTTP ${index.status} at ${indexUrl}; nothing staged`)
+    const sections = (await index.json()).filter(section => section.target === target)
+    if (sections.length) {
+      const info = JSON.parse((await get(docs('page-info.json'), 'the column page information')).toString('utf8'))
+      for (const section of sections) {
+        if (!safePath(section.file) || dirname(section.file) + '/' !== columnDir || !section.file.endsWith('.md')) {
+          throw new Error(`Paper snapshot: ${target}'s Lean section names an invalid file ${JSON.stringify(section.file)}; nothing staged`)
+        }
+        const file = section.file.replace(/\.md$/, '.html')
+        const page = info.find(row => row.file === file && row.tldaRole === 'paper-lean')
+        if (!page || !Number.isFinite(page.width) || !Number.isFinite(page.height) || !(page.width > 0 && page.height > 0)) {
+          throw new Error(`Paper snapshot: ${file} has no published column geometry; nothing staged`)
+        }
+        const html = (await get(docs(file), `the Lean section ${file}`)).toString('utf8')
+        // build-markdown's stylesheet is normally on a CDN. The snapshot
+        // carries that renderer's KaTeX stylesheet and fonts together.
+        const local = html.replace(/<link rel="stylesheet" href="https:\/\/cdn\.jsdelivr\.net\/npm\/katex@[^"/]+\/dist\/katex\.min\.css">/,
+          '<link rel="stylesheet" href="../paper-lean-katex.css">')
+        if (local !== html && !files.has('paper-lean-katex.css')) put('paper-lean-katex.css', Buffer.from(buildInlineKatexCss()))
+        put(file, Buffer.from(local))
+        column.push({ file, width: page.width, height: page.height, page: section.page, target,
+          entries: page.paperLeanEntries?.map(({ target, label }) => ({ target, label })) ?? publishedLeanEntries(html, target) })
+      }
+    }
+  }
+  if (column.length) put('paper-lean-sections.json', Buffer.from(`${JSON.stringify(column, null, 2)}\n`))
+
   // Every label a cited passage or a published Lean file refers to: the page
   // it is on, and what \Cref prints for it where the paper's cleveref names
   // it, from the build's theorem map. Nothing else the map holds.
@@ -222,7 +303,9 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
     throw new Error(`Paper snapshot: ${project} was rebuilt while staging (build ${before.lastBuild} → ${after.lastBuild}, status ${after.buildStatus}); nothing staged`)
   }
 
-  put('manifest.json', Buffer.from(`${JSON.stringify({ documents: { [project]: publishedRecord(before, revision, target) } }, null, 2)}\n`))
+  const published = publishedRecord(before, revision, target)
+  if (column.length) published.leanSections = 'paper-lean-sections.json'
+  put('manifest.json', Buffer.from(`${JSON.stringify({ documents: { [project]: published } }, null, 2)}\n`))
   const referred = new Set(citations.map(citation => citation.label))
   for (const [path, bytes] of files) {
     if (!path.startsWith('source/')) continue
@@ -339,7 +422,7 @@ async function stageReaderShell({ staging, distDir, basePath, project, revision 
   // worker, fonts and wasm) is reachable from the shared bundle but a paper
   // never runs it: the paper's PDF is a download link. It is not followed.
   const pdfRenderer = path => path.startsWith('assets/pdfjs/') || /^assets\/(?:pdfPages|pdf\.worker\.min)-[^/]+$/.test(path)
-  for (const path of await readerClosure(distDir, shellSource, pdfRenderer)) {
+  for (const path of await readerClosure(distDir, shellSource, pdfRenderer, basePath)) {
     await mkdir(dirname(join(staging, path)), { recursive: true })
     await cp(join(distDir, path), join(staging, path))
   }
@@ -377,7 +460,7 @@ function resolveReference(reference, from, built) {
   return null
 }
 
-async function readerClosure(distDir, shellSource, excluded) {
+async function readerClosure(distDir, shellSource, excluded, basePath) {
   const built = new Set()
   async function walk(dir) {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -392,7 +475,10 @@ async function readerClosure(distDir, shellSource, excluded) {
   while (pending.length) {
     const { from, text } = pending.pop()
     for (const match of text.matchAll(REFERENCE)) {
-      const path = resolveReference(match[1], from, built)
+      // A build for this publication already spells its root assets with
+      // the destination prefix. They still live at assets/ in dist.
+      const reference = match[1].startsWith(basePath + 'assets/') ? match[1].slice(basePath.length) : match[1]
+      const path = resolveReference(reference, from, built)
       if (!path || reached.has(path) || excluded(path)) continue
       reached.add(path)
       if (/\.(?:js|mjs|css)$/.test(path)) pending.push({ from: path, text: await readFile(join(distDir, path), 'utf8') })

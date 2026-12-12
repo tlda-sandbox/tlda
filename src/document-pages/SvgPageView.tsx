@@ -338,7 +338,7 @@ function SvgPageComponent({ shape, host }: { shape: any; host: SvgReaderHost }) 
           />
         </div>
         {projectName && isNearViewport && svgText?.includes('<metadata id="tlda-lean-reading">') && (
-          <LeanReadingLinks editor={editor} content={containerRef} project={projectName} shapeId={shape.id}
+          <LeanReadingLinks editor={editor} content={containerRef} project={projectName} shapeId={shape.id} host={pageHost}
             width={shape.props.w} height={shape.props.h} svgText={svgText} columnVersion={shape.props.compareRef || shape.props.compareHash7} />
         )}
         {isNearViewport && pageHost.overlay}

@@ -123,7 +123,7 @@ export function createSvgDocumentLayout(name: string, basePath: string, targets?
 
   // Kick off macros fetch via API (primary target's preamble macros)
   const macrosUrl = basePath.replace(/\/docs\/([^/]+)\/$/, '/api/projects/$1/macros')
-  fetch(macrosUrl + `?t=${Date.now()}`)
+  if (macrosUrl !== basePath) fetch(macrosUrl + `?t=${Date.now()}`)
     .then(r => r.ok ? r.json() : null)
     .then(data => {
       if (data?.macros) {

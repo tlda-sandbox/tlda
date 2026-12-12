@@ -120,6 +120,67 @@ test('stages exactly the pages, PDF, cited Lean source, manifests and reader she
   assert.deepEqual(requested.filter(path => !path.startsWith('/docs/') && path !== '/api/projects/paper' && !path.includes('/history/shadow/source')), [])
 })
 
+test('refuses active or externally loaded SVG content before writing the snapshot', async t => {
+  const distDir = dist()
+  const parent = mkdtempSync(join(tmpdir(), 'paper-page-refusal-'))
+  t.after(() => { rmSync(parent, { recursive: true, force: true }); rmSync(distDir, { recursive: true, force: true }) })
+  for (const [node, reason] of [
+    ['<script/>', '<script>'],
+    ['<g onclick=""/>', '<g> with attribute onclick'],
+    ['<foreignObject/>', '<foreignObject>'],
+    ['<a href="javascript:"/>', '<a> with unsafe href'],
+    ['<a xlink:href="data:text/html,"/>', '<a> with unsafe href'],
+    ['<use href="elsewhere.svg#label"/>', '<use> referencing an external resource'],
+    ['<image href="elsewhere.png"/>', '<image> referencing an external resource'],
+  ]) {
+    const extra = { '/docs/paper/main-page-1.svg': `<svg xmlns:xlink="http://www.w3.org/1999/xlink">${node}</svg>` }
+    await assert.rejects(stagePaperSnapshot({ serverUrl: 'http://server', project: 'paper', revision, basePath: '/p/', distDir,
+      into: join(parent, 'paper'), fetchImpl: server({ extra }).fetchImpl }), error =>
+      error.message.includes(`main-page-1.svg contains ${reason}`), node)
+    assert.deepEqual(readdirSync(parent), [])
+  }
+})
+
+test('stages only the selected document’s indexed Lean sections', async t => {
+  const file = 'main-paper-lean/main-p1.html'
+  const preamble = 'main-paper-lean/preamble.html'
+  const extra = {
+    '/docs/paper/main-paper-lean-sections.json': JSON.stringify([
+      { target: 'main', page: 1, file: 'main-paper-lean/main-p1.md' },
+      { target: 'main', page: null, file: 'main-paper-lean/preamble.md' },
+      { target: 'supp', page: 1, file: 'main-paper-lean/supp-p1.md' },
+    ]),
+    '/docs/paper/page-info.json': JSON.stringify([{ file, tldaRole: 'paper-lean', width: 800, height: 900, paperLeanEntries: [{ target: 'main', label: 'lem:1' }] },
+      { file: preamble, tldaRole: 'paper-lean', width: 800, height: 600 }]),
+    [`/docs/paper/${file}`]: '<html><body>Lean section</body></html>',
+    [`/docs/paper/${preamble}`]: '<h3><span id="lean-label-definition" data-lean-label="def:A&amp;B"></span>A definition</h3>',
+  }
+  const distDir = dist()
+  t.after(() => rmSync(distDir, { recursive: true, force: true }))
+  const { fetchImpl, requested } = server({ extra, supplement: true })
+  const { staging } = await stagePaperSnapshot({ serverUrl: 'http://server', project: 'paper', revision, target: 'main', basePath: '/p/', distDir, fetchImpl })
+  t.after(() => rmSync(staging, { recursive: true, force: true }))
+  const record = JSON.parse(readFileSync(join(staging, 'manifest.json'))).documents.paper
+  assert.deepEqual(JSON.parse(readFileSync(join(staging, record.leanSections))), [
+    { file, width: 800, height: 900, page: 1, target: 'main', entries: [{ target: 'main', label: 'lem:1' }] },
+    { file: preamble, width: 800, height: 600, page: null, target: 'main', entries: [{ target: 'main', label: 'def:A&B' }] },
+  ])
+  assert.equal(readFileSync(join(staging, file), 'utf8'), extra[`/docs/paper/${file}`])
+  assert.ok(!requested.some(path => path.includes('supp-p1')))
+})
+
+test('includes the reader assets when the client was built for the publication subpath', async t => {
+  const distDir = dist()
+  t.after(() => rmSync(distDir, { recursive: true, force: true }))
+  const shell = join(distDir, 'classroom.html')
+  writeFileSync(shell, readFileSync(shell, 'utf8').replaceAll('"/assets/', '"/p/assets/'))
+  const { staging } = await stagePaperSnapshot({ serverUrl: 'http://server', project: 'paper', revision, basePath: '/p/', distDir, fetchImpl: server().fetchImpl })
+  t.after(() => rmSync(staging, { recursive: true, force: true }))
+  const html = readFileSync(join(staging, 'app.html'), 'utf8')
+  assert.ok(html.includes('"/p/assets/classroom-a1.js"'))
+  assert.ok(files(staging).includes('assets/classroom-a1.js'))
+})
+
 test('refuses a revision the server is not serving, a moved revision and a Lean file that differs from the citation', async () => {
   const distDir = dist()
   try {

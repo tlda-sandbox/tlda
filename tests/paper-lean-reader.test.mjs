@@ -103,11 +103,15 @@ test('paper citations use the column and existing pinned cards still read and re
     './htmlIframeRegistry': { htmlIframeElements: new Map() },
     './html-page-navigation-helpers': { ANCHOR_RESOLVE_TIMEOUT_MS: 60_000 },
     './paperLeanVisibility': visibility,
+    './shapes/docViewTarget': load('../src/shapes/docViewTarget.ts', {}),
+    './stores/anchorIndex': load('../src/stores/anchorIndex.ts', {}),
+    './layoutConstants': require('../shared/layout-constants.json'),
   })
   const jumps = []
+  const host = { readCrefNames: docInfo.fetchCrefNames, openCitation: (_target, label) => jumps.push(label) }
   const { LeanReadingLinks } = load('../src/shapes/LeanReadingLinks.tsx', {
-    ...common, '../paperLeanVisibility': visibility, './HtmlPageShape': { showNavigateToast: assert.fail },
-    '../paperLeanJump': { ...paperLeanJump, jumpToPaperLeanEntry: (_editor, place) => jumps.push(place.label) },
+    ...common, '../paperLeanVisibility': visibility, '../paperLeanJump': paperLeanJump,
+    '../leanCircuitPoints': load('../src/leanCircuitPoints.ts', {}),
   })
   const paperEl = document.querySelector('#paper'), content = { current: paperEl }
   const overlay = createRoot(document.querySelector('#overlay')), card = createRoot(document.querySelector('#card'))
@@ -126,7 +130,7 @@ test('paper citations use the column and existing pinned cards still read and re
     await act(async () => {
       selection.set({ ...original, props: { compareRef: version } })
       store.setSvgText(original.id, bytes)
-      overlay.render(React.createElement(LeanReadingLinks, { project: 'example', shapeId: original.id, svgText: bytes, columnVersion: version, content, editor, width: 612, height: 792 }))
+      overlay.render(React.createElement(LeanReadingLinks, { project: 'example', shapeId: original.id, svgText: bytes, columnVersion: version, content, editor, host, width: 612, height: 792 }))
     })
     await act(settle)
   }
