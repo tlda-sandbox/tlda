@@ -4930,6 +4930,11 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     itemKey,
     htmlLength: html.length,
   }), [html, postProcess, itemKey])
+  // One object per string. React rewrites the row's HTML whenever this
+  // object changes, even to the same string, and the effect below that wires
+  // the row's folds re-runs only when the string does: a fresh object per
+  // render left the rewritten folds unwired, so they would not open.
+  const innerHtml = useMemo(() => ({ __html: processed }), [processed])
   const divRef = useRef<HTMLDivElement>(null)
   const reportedActivityIdsRef = useRef<Set<string>>(new Set())
   // Replacing a row's HTML must not briefly empty an unchanged nested card.
@@ -5112,7 +5117,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     else expandedRowsRef.current.delete(key)
   }
   return (
-    <div ref={divRef} data-item-key={itemKey} onClick={toggleThreadMiddle} dangerouslySetInnerHTML={{ __html: processed }} />
+    <div ref={divRef} data-item-key={itemKey} onClick={toggleThreadMiddle} dangerouslySetInnerHTML={innerHtml} />
   )
 }, (prev, next) => prev.html === next.html && prev.postProcess === next.postProcess && prev.itemKey === next.itemKey && prev.expandedRowsRef === next.expandedRowsRef && prev.currentProject === next.currentProject && prev.semanticRenderCtx === next.semanticRenderCtx && prev.hostShapeId === next.hostShapeId && prev.semanticOperationPageSize === next.semanticOperationPageSize && prev.activityAutoFoldSeconds === next.activityAutoFoldSeconds && prev.editor === next.editor)
 
