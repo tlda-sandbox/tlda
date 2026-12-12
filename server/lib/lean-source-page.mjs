@@ -63,7 +63,9 @@ export const LEAN_CODE_STYLE = "margin: 0; font: 0.8rem/1.55 'SF Mono', 'Fira Mo
 // (`full` is the name before namespace shortening), or null; a comment's
 // words are never identifiers. With `identify.components`, a dotted name that
 // names nothing as a whole (`μ.ε` in `(row n).μ.ε`) is read one component at
-// a time, as Lean resolves a field access.
+// a time, as Lean resolves a field access. With `identify.terms`, the key of
+// the terms Lean elaborated in the excerpt, the code block names them as
+// `data-lean-terms` for the reader's hover (src/leanTypeHover.ts).
 function renderTokenContent(text, tooltips, links, identify, line) {
   if (!tooltips?.size && !links?.size && !identify || !text) return escapeText(text)
   // A notation symbol that is not a name (a postfix `(X)`, a mark-bearing
@@ -165,7 +167,8 @@ export function leanCodeBlockHtml(source, { wrap = false, dimLines = null, toolt
   const style = wrap
     ? LEAN_CODE_STYLE.replace('white-space: pre; overflow-x: auto;', 'white-space: pre-wrap; overflow-wrap: anywhere;')
     : LEAN_CODE_STYLE
-  return `<pre style="${style} background: transparent; padding: 0;"><code class="language-lean">${leanLinesHtml(source, { anchors: false, dimLines, tooltips, links, identify })}</code></pre>`
+  const terms = identify?.terms ? ` data-lean-terms="${escapeAttribute(identify.terms)}"` : ''
+  return `<pre style="${style} background: transparent; padding: 0;"${terms}><code class="language-lean">${leanLinesHtml(source, { anchors: false, dimLines, tooltips, links, identify })}</code></pre>`
 }
 
 export function renderLeanDocumentHtml({ source, title }) {
