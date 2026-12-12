@@ -134,6 +134,7 @@ import { initRole, getRole, toggleRole, subscribeRole } from './viewerRole'
 import { AnnotationViewer } from './overlays/AnnotationViewer'
 import { initSnapshots } from './snapshotStore'
 import { PDF_HEIGHT } from './layoutConstants'
+import { SYNCTEX_VIEWBOX_OFFSET } from './synctexAnchor'
 import { openSource } from './sourceEditorJump'
 import { showSourceJumpNotice } from './texsync'
 import { updateReferenceDocviews } from './docviewReference'
@@ -1597,30 +1598,59 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             let yTop = 0, yBottom = PDF_HEIGHT
             let labelForRegion = anchorId
 
-            // 1. Resolve page from source map (works for all labels, even unloaded pages)
+            // 1. Resolve page from source map (works for all labels, even unloaded pages).
+            // Source-map label bounds come from SyncTeX (TeX origin = viewBoxOffset from
+            // page top), while fleet-docview yTop/yBottom are page-top coordinates in 0..PDF_HEIGHT.
             const smMatch = sourceMap.resolveReference(anchorId, title, targetName)
+            let hasSourceRegion = false
             if (smMatch && smMatch.page >= 1 && smMatch.page <= document.pages.length) {
               page = smMatch.page
               labelForRegion = smMatch.label
-              yTop = smMatch.yTop ?? 0
-              yBottom = smMatch.yBottom ?? PDF_HEIGHT
+              const targetPage = document.pages[page - 1]
+              const pageHeight = targetPage?.pdfHeight ?? PDF_HEIGHT
+              const offset = targetPage?.viewBoxOffset ?? SYNCTEX_VIEWBOX_OFFSET
+              if (smMatch.yTop != null) {
+                yTop = Math.max(0, Math.min(PDF_HEIGHT, ((smMatch.yTop + offset) / pageHeight) * PDF_HEIGHT))
+                hasSourceRegion = true
+              }
+              if (smMatch.yBottom != null) {
+                yBottom = Math.max(yTop, Math.min(PDF_HEIGHT, ((smMatch.yBottom + offset) / pageHeight) * PDF_HEIGHT))
+              }
             }
 
-            // A dvisvgm <view> is a navigation viewport, not the labelled
-            // passage's bounds. Use it only when no source-map page resolved;
-            // otherwise it replaces the passage with a page-sized crop.
+            // A dvisvgm <view> is a navigation viewport (nearly a full page tall),
+            // not the labelled passage's bounds. Use its full box only when no
+            // source-map page resolved; when the anchor sits on the resolved page,
+            // its top is hyperref's rendered destination, which trims preceding-
+            // paragraph bleed that SyncTeX attaches to \begin{equation}/\begin{...}
+            // without adopting the page-sized height.
             const candidateEntry = anchorIndex.get(anchorId)
             const entry = candidateEntry && (!targetName || document.pages.some(p => p.shapeId === candidateEntry.pageShapeId && p.targetName === targetName)) ? candidateEntry : undefined
-            if (page < 1 && entry) {
+            if (entry) {
               const svgPageIdx = document.pages.findIndex(p => p.shapeId === entry.pageShapeId)
-              if (svgPageIdx >= 0) page = svgPageIdx + 1
               const svgVB = getSvgViewBox(entry.pageShapeId)
+              let viewTop: number | null = null
+              let viewHeight: number | null = null
               if (svgVB && entry.viewBox) {
                 const parts = entry.viewBox.split(/\s+/).map(Number)
-                if (parts.length === 4) {
+                if (parts.length === 4 && parts.every(Number.isFinite)) {
                   const [, svgY, , svgH] = parts
-                  yTop = (svgY - svgVB.minY) / svgVB.height * PDF_HEIGHT
-                  yBottom = yTop + svgH / svgVB.height * PDF_HEIGHT
+                  viewTop = Math.max(0, Math.min(PDF_HEIGHT, (svgY - svgVB.minY) / svgVB.height * PDF_HEIGHT))
+                  viewHeight = svgH / svgVB.height * PDF_HEIGHT
+                }
+              }
+              if (page < 1) {
+                if (svgPageIdx >= 0) page = svgPageIdx + 1
+                if (viewTop != null && viewHeight != null) {
+                  yTop = viewTop
+                  yBottom = Math.min(PDF_HEIGHT, viewTop + viewHeight)
+                }
+              } else if (svgPageIdx + 1 === page && viewTop != null) {
+                if (hasSourceRegion && smMatch?.yBottom != null && viewTop > yTop && viewTop < yBottom) {
+                  yTop = viewTop
+                } else if (!hasSourceRegion || smMatch?.yBottom == null || viewTop >= yBottom) {
+                  yTop = viewTop
+                  yBottom = Math.min(PDF_HEIGHT, viewTop + 80)
                 }
               }
             }

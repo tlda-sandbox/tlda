@@ -22,31 +22,50 @@ const compiled = ts.transpileModule(`const navigate = ${callback}`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText
 
-function navigateWith(match) {
+function navigateWith(match, opts = {}) {
   const updates = []
   const document = {
     targets: [{ name: 'appendix' }],
-    pages: [{ shapeId: 'page:one', targetName: 'appendix' }, { shapeId: 'page:two', targetName: 'appendix' }],
+    pages: opts.pages || [{ shapeId: 'page:one', targetName: 'appendix' }, { shapeId: 'page:two', targetName: 'appendix' }],
   }
   const dependencies = {
     document,
     sourceMap: { resolveReference: () => match },
-    anchorIndex: new Map([['loc426', { pageShapeId: 'page:one', viewBox: '-9 482.812 486 663.862' }]]),
+    anchorIndex: opts.anchorIndex || new Map([['loc426', { pageShapeId: 'page:one', viewBox: '-9 482.812 486 663.862' }]]),
     getSvgViewBox: () => ({ minY: -72, height: 792 }),
     PDF_HEIGHT: 792,
+    SYNCTEX_VIEWBOX_OFFSET: 72,
     anchorIdToLabel: title => ({ displayLabel: title }),
     updateReferenceDocviews: (_editor, reference) => updates.push(reference),
     editor: {},
   }
   const navigate = new Function(...Object.keys(dependencies), `${compiled}\nreturn navigate`)(...Object.values(dependencies))
-  assert.equal(navigate('loc426', 'equation.7.1', 'appendix'), true)
+  assert.equal(navigate(opts.anchorId || 'loc426', opts.title || 'equation.7.1', 'appendix'), true)
   return updates[0]
 }
 
-test('a paper reference retains its resolved passage instead of an SVG navigation viewport', () => {
+test('a paper reference shifts SyncTeX passage bounds by the TeX viewBox offset and ignores off-page SVG views', () => {
   assert.deepEqual(navigateWith({ label: 'eq:restriction', type: 'eq', number: 'S7.1', page: 2, yTop: 462.2, yBottom: 519.5 }), {
-    label: 'eq:restriction', page: 2, yTop: 462.2, yBottom: 519.5, title: 'eq.S7.1',
+    label: 'eq:restriction', page: 2, yTop: 534.2, yBottom: 591.5, title: 'eq.S7.1',
   })
+})
+
+test('a same-page hyperref <view> trims preceding-paragraph bleed from SyncTeX without adopting the page-sized view height', () => {
+  // Mirrors eq:assign_model (3.15) on p. 23 of idio-lean-test:
+  // SyncTeX region is yTop=145.9, yBottom=253.2 (+72 => 217.9..325.2);
+  // loc135 <view> starts at svgY=214.399 (- (-72) => 286.399) with height 664.173.
+  const reference = navigateWith(
+    { label: 'eq:assign_model', type: 'eq', number: '3.15', page: 1, yTop: 145.9, yBottom: 253.2 },
+    {
+      anchorId: 'loc135',
+      title: 'equation.3.15',
+      anchorIndex: new Map([['loc135', { pageShapeId: 'page:one', viewBox: '-8.99999 214.399 487.309 664.173' }]]),
+    },
+  )
+  assert.equal(reference.label, 'eq:assign_model')
+  assert.equal(reference.page, 1)
+  assert.ok(Math.abs(reference.yTop - 286.399) < 0.001, `expected tightened yTop ~286.4, got ${reference.yTop}`)
+  assert.ok(Math.abs(reference.yBottom - 325.2) < 0.001, `expected preserved passage yBottom 325.2, got ${reference.yBottom}`)
 })
 
 test('an unmapped SVG anchor still navigates through its rendered destination', () => {

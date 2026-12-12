@@ -13,6 +13,65 @@ function parsePositiveInteger(name, fallback) {
   return Number.isInteger(value) && value > 0 ? value : fallback
 }
 
+// Every test process this runner currently has alive. It exists so that the
+// runner dying does not leave them behind.
+//
+// WHEN THE RUNNER DIES, ITS TESTS DO NOT. Nothing reaps them: they reparent to
+// PID 1 and keep running, and a hanging test file then burns a core forever.
+// Measured 2026-10-31: five orphans from one suite run were still going
+// **1h42m-1h45m later**, holding this machine at load average 26.5, and they
+// were exactly the five files that had hung -- `test/index-chat-filter-commit`,
+// `tests/build-error-pill-dismissal`, `tests/chat-anchored-flow-layout`,
+// `tests/chat-arrival-settle`, `tests/chat-offscreen-growth-keeps-reading-position`.
+// Reaping them dropped the load to 13.6 within seconds. The leak compounds:
+// each orphan makes the NEXT run likelier to blow the budget, which leaks
+// another, so a suite's timings degrade until somebody notices by hand.
+//
+// IT IS THE RUNNER'S DEATH, NOT THE TIMEOUT. The timeout path below is fine --
+// measured, a SIGTERM to the spawned process takes its `--test-isolation=process`
+// worker down with it and leaves nothing behind. What leaks is an unhandled
+// signal to the runner itself: Ctrl-C, a `pkill`, a session ending. Measured
+// both ways on a file known to hang: SIGTERM to an unhandled runner left 2
+// processes at ppid 1, and so did SIGKILL. Spawning the children `detached`
+// into their own process group does NOT help -- also measured, also 2 -- and it
+// costs signal reach, because a detached child stops receiving the group's
+// Ctrl-C. So the fix is to handle the signals that CAN be handled.
+//
+// SIGKILL remains unfixable here, as it must: the runner gets no chance to run
+// anything. That case needs a sweep at startup, which is a bigger decision than
+// this file should take on its own.
+const live = new Set()
+
+// SIGTERM FIRST, AND THAT ORDER IS THE WHOLE TRICK. The process this runner
+// spawns is a supervisor; the test itself runs under it as a worker, because
+// `node --test` isolates per file. On SIGTERM the supervisor takes its worker
+// down with it and leaves nothing -- that is why the per-file timeout below has
+// never leaked. SIGKILL gives it no such chance, so the worker is orphaned.
+//
+// Measured 2026-10-31 while writing this: killing the children with SIGKILL
+// straight away left exactly one process at ppid 1 per hanging file, which is
+// the worker. SIGTERM, a grace period, then SIGKILL for anything still there
+// leaves none.
+const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }
+
+for (const signal of Object.keys(SIGNAL_EXIT)) {
+  process.on(signal, () => {
+    for (const child of live) {
+      try { child.kill('SIGTERM') } catch { /* already gone */ }
+    }
+    // Let each supervisor reap its own worker, then take out whatever ignored
+    // the polite request. The handler cannot await, so this is a timer and the
+    // exit rides on the end of it.
+    setTimeout(() => {
+      for (const child of live) {
+        try { child.kill('SIGKILL') } catch { /* already gone */ }
+      }
+      live.clear()
+      process.exit(SIGNAL_EXIT[signal])
+    }, 2_000)
+  })
+}
+
 function runOne(file, timeoutMs) {
   return new Promise((resolve) => {
     const started = Date.now()
@@ -21,6 +80,7 @@ function runOne(file, timeoutMs) {
       env: { ...process.env, NODE_ENV: process.env.NODE_ENV || 'test' },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
+    live.add(child)
     let output = ''
     let timedOut = false
     const timer = setTimeout(() => {
@@ -33,6 +93,7 @@ function runOne(file, timeoutMs) {
     child.stderr.on('data', (chunk) => { output += chunk })
     child.on('close', (code, signal) => {
       clearTimeout(timer)
+      live.delete(child)
       resolve({
         file,
         code,

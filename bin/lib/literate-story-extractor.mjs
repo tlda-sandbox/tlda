@@ -1,6 +1,8 @@
-import { existsSync, readFileSync, readdirSync } from 'fs'
+import { readFileSync } from 'fs'
 import { join, relative } from 'path'
 import ts from 'typescript'
+
+import { discoverTests } from './discover-tests.mjs'
 
 // An assertion message carries two halves: the state, and what it costs a
 // person that the state is wrong.
@@ -38,25 +40,33 @@ export function catalogueLine(message) {
   return (cut === -1 ? message : message.slice(0, cut)).trim()
 }
 
-const TEST_DIRS = ['bin', 'tests', 'test', 'scripts', 'server', 'shared', 'daemon', 'packages', 'mcp-server']
-const TEST_FILE = /(?:^|[-.])test\.(?:mjs|js|ts)$/
 const HEADING_COMMENT_RE = /^\s*\/\/\s*(#{2,3})\s+(.+?)\s*$/
 
+// Which files this catalogue reads. `bin/lib/discover-tests.mjs` is the one
+// answer to "what is a test here", shared with the suite runner and the import
+// guard, so the three cannot disagree.
+//
+// This file used to carry a THIRD copy of the old allowlist -- the same nine
+// top-level directories and the same three extensions. When that allowlist was
+// replaced on 2026-10-31 for hiding 125 tracked test files, this copy was left
+// behind, so the catalogue kept the old blind spots: no `agent-launch`, `cli`,
+// `agent-runtime` or `extensions` at all, and no `.mts` or `.tsx` anywhere.
+// Every literate story in those files was missing from the catalogue, and
+// nothing said so, because a copied list cannot report what the original
+// stopped excluding.
+//
+// It also drops a filesystem walk that descended into `server/projects/` --
+// 8.1 GB of gitignored document data -- so what this catalogue contained could
+// depend on which documents happened to be linked.
+//
+// Narrowing stays here and only here: a test is a story source when it actually
+// carries `// ##` headings. That is a property of the file, not of its
+// directory, which is why it is a filter and not a list.
 export function discoverStoryTestFiles(rootDir) {
-  const files = []
-  const visit = dir => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'scratch' || entry.name === '.git') continue
-      const full = join(dir, entry.name)
-      if (entry.isDirectory()) visit(full)
-      else if (entry.isFile() && TEST_FILE.test(entry.name) && fileHasStoryHeadings(full)) files.push(full)
-    }
-  }
-  for (const dir of TEST_DIRS) {
-    const full = join(rootDir, dir)
-    if (existsSync(full)) visit(full)
-  }
-  return files.sort()
+  return discoverTests(rootDir)
+    .map(file => join(rootDir, file))
+    .filter(file => fileHasStoryHeadings(file))
+    .sort()
 }
 
 function fileHasStoryHeadings(file) {
