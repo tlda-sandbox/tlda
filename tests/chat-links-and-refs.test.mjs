@@ -1365,7 +1365,7 @@ test('a paper link outside tlda documents still opens a browser tab, and the pap
   h.dom.window.open = (...args) => tabs.push(args)
   h.api.openPaperDocumentLink(h.editor, { x: 0, y: 0 }, 'https://example.org/paper.pdf')
   assert.equal(tabs.length, 1)
-  assert.match(read('SvgPageShape.tsx'), /href => openPaperDocumentLink\(editor,/)
+  assert.match(read('appReaderHost.tsx'), /href => openPaperDocumentLink\(editor,/)
 })
 
 for (const file of ['chapter.qmd', 'paper.tex', 'handout.pdf']) {

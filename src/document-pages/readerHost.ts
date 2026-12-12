@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import type { Editor, TLShapeId } from 'tldraw'
 import type { DeckSlideRect } from '../loaders/deckLayout'
 import type { ProjectContextValue } from '../PanelContext'
@@ -25,6 +25,13 @@ export interface ReaderHost {
    * (subscriptions, timers, its own contexts) behind it.
    */
   usePage(page: ReaderPage): PageHost
+  /**
+   * A React hook, called unconditionally by each mounted copy of a typeset
+   * (SVG) page. `near` is whether the page is close enough to the reader to
+   * be drawn; a front end that fetches the page does so while it is.
+   * `content` is the element the page's SVG is drawn into.
+   */
+  useSvgPage(page: ReaderSvgPage, near: boolean, content: RefObject<HTMLDivElement | null>): SvgPageHost
   /** A React hook: true while the canvas is being replayed for an export. */
   useExporting(): boolean
   /** False where pages are not drawn at all (the app: a linearize capture walks its own clone). */
@@ -151,4 +158,31 @@ export interface PageHost {
   pageHeader(shape: ReaderPageShape, frameUrl: string): ReactNode
   /** Over a deck's slide frames. */
   deckOverlay(shape: ReaderPageShape, rects: DeckSlideRect[]): ReactNode
+}
+
+/** One mounted copy of a typeset (SVG) page, as its host sees it. */
+export interface ReaderSvgPage {
+  editor: Editor
+  shapeId: TLShapeId
+  /** The page's place in its document, from 0. */
+  pageIndex: number
+  w: number
+  h: number
+  /** Set on a page drawn from an earlier build, for comparison. */
+  compareRef?: string
+  compareHash7?: string
+}
+
+/** A horizontal band of a typeset page, in the page's own coordinates. */
+export type ReaderTintRegion = { y: number; height: number; tint?: string }
+
+export interface SvgPageHost {
+  /** The page's SVG, once the front end has it. */
+  text: string | undefined
+  /** Bands of the page to tint (the app: what the last rebuild changed). */
+  tints: ReaderTintRegion[]
+  /** A click inside the page: follow the link it landed on, if it landed on one. */
+  followClick(event: MouseEvent): void
+  /** Layers over the page's content (the app: source line numbers). */
+  overlay: ReactNode
 }

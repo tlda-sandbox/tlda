@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { Box, createShapeId } from 'tldraw'
 import type { Editor, TLPageId, TLShape, TLShapeId } from 'tldraw'
 import { PAGES_FROM } from '../activeConfig'
@@ -12,7 +12,7 @@ import { DeckWalkthrough } from '../DeckWorkflow'
 import { isHtmlPageShapeRecord, htmlLinkPosition, type HtmlPageShapeRecord } from '../document-pages/htmlPageRecord'
 import { PANE_ACTIVATION_RETRY_MS, pendingPaneActivations, postPaneActivationToShapeIframes } from '../document-pages/htmlPageRegistries'
 import { showNavigateToast } from '../document-pages/navigateToast'
-import type { PageHost, ReaderDocLink, ReaderHost, ReaderLeanName, ReaderLinkMessage, ReaderPage, ReaderPageShape, ReaderScreenRect } from '../document-pages/readerHost'
+import type { PageHost, ReaderDocLink, ReaderHost, ReaderLeanName, ReaderLinkMessage, ReaderPage, ReaderPageShape, ReaderScreenRect, ReaderSvgPage, SvgPageHost } from '../document-pages/readerHost'
 import { getDeviceId, getHumanId, isDeviceReady } from '../fleet/fleet-data.mjs'
 import { previewShapeUrl } from '../hooks/docVersionReload'
 import { ANCHOR_RESOLVE_TIMEOUT_MS, bookMemberLinkPath, createLinkPeekTracker, createNavigateDedupe, docviewInLayoutExtent, findNavigateTargetShape, linkPlaceMissing, linkTargetNotFoundMessage, resolvePageLinkPreviewHref, workspaceLinkHref } from '../html-page-navigation-helpers'
@@ -21,9 +21,11 @@ import { htmlIframeElements } from '../htmlIframeRegistry'
 import { recordHtmlTextSelection } from '../htmlSelection'
 import { attachHtmlSourceClick } from '../htmlSourceClick'
 import { PDF_HEIGHT } from '../layoutConstants'
+import { LineNumberOverlay } from '../LineNumberOverlay'
 import { isLinearizeCaptureRequested } from '../linearizeDeckExport'
 import { createMeasuredGeometryWriter } from '../measuredGeometryWrite'
 import { documentBase, fetchBookCollections, type BookCollection } from '../pageSource'
+import { fetchCachedSvgPage } from '../pageSvgCache'
 import { PanelContext, ProjectContext, type ProjectContextValue } from '../PanelContext'
 import { alignPaperLeanEntryWithPrinted, hintPaperLeanEntry, paperLeanEntryBounds, showPaperLeanDependency } from '../paperLeanJump'
 import { recordPlaceDeparture } from '../placeStack'
@@ -32,6 +34,12 @@ import { ExportPlayback } from '../recording/exportPlayback'
 import { attachRglFigureSync } from '../rglFigureSync'
 import { resolveSlideFrame } from '../slideFramePlace'
 import { goToDeckPlace, hideSlide, showAnySlidePreview } from '../sourceSlideHover'
+import { anchorIndex, getIndexDeferredAnchors, getNavigateToAnchor } from '../stores/anchorIndex'
+import { changeStore, onShapeChangeUpdate, type ChangeRegion } from '../stores/changeStore'
+import { getPageUrl, getPageFilename } from '../stores/pageUrlStore'
+import { setPageRenderHash } from '../stores/renderHashStore'
+import { subscribeSvgText, getSvgText, setSvgText } from '../stores/svgTextStore'
+import { svgViewBoxStore } from '../stores/svgViewBoxStore'
 import { dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
 import { getMainEditor } from '../wm/editor-host-bridge'
 import { isFleetHudHidden } from '../wm/fleet-hud-state'
@@ -41,7 +49,9 @@ import { DocumentDownloadButton } from './DocumentDownloadButton'
 import { isDocumentPageShape } from './document-pages'
 import { isLeanVerificationDocView } from './docViewTarget'
 import { htmlFigureKeys, staleFigureShapeIds } from './figureReportInvalidation'
+import { openPaperDocumentLink } from './fleet-chat-markdown-open'
 import { isMyFleetShape } from './fleet-ownership'
+import { handleSvgPageLinkClick } from './svgPageLinks'
 
 // The app's answers to a page view (src/document-pages/readerHost.ts): its
 // canvas, docview and annotation viewer for where things go, the room's
@@ -1262,12 +1272,177 @@ function useAppPage(page: ReaderPage): PageHost {
   }), [events, exporting, page, panel, project])
 }
 
+function compareErrorSvg(width: number, height: number, message: string) {
+  const escaped = message
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#fff5f5"/><text x="24" y="42" fill="#991b1b" font-family="system-ui, sans-serif" font-size="16">Compare page failed to load</text><text x="24" y="70" fill="#7f1d1d" font-family="system-ui, sans-serif" font-size="12">${escaped}</text></svg>`
+}
+
+/**
+ * A typeset (SVG) page in the app: its text comes from the app's loaders and
+ * is kept at the document's current build while the page is near the reader;
+ * its links go where the document's anchor navigation sends them; and it
+ * carries the authoring layers (what a rebuild changed, source line numbers,
+ * a history comparison).
+ */
+function useAppSvgPage(page: ReaderSvgPage, isNearViewport: boolean, content: RefObject<HTMLDivElement | null>): SvgPageHost {
+  const { editor } = page
+  // The page's shape, as the bodies below have always read it.
+  const shape = { id: page.shapeId, props: { pageIndex: page.pageIndex, w: page.w, h: page.h, compareRef: page.compareRef, compareHash7: page.compareHash7 } }
+  const doc = useContext(ProjectContext)
+  const projectName = doc?.projectName || ''
+
+  // Subscribe to reactive SVG text store
+  const svgText = useSyncExternalStore(
+    (cb) => subscribeSvgText(shape.id, cb),
+    () => getSvgText(shape.id),
+  )
+
+  // Auto-fetch SVG for compare pages: compare shapes sync via Yjs but
+  // the SVG text lives in a local JS Map that doesn't sync. Each browser
+  // must independently fetch the SVGs. The compare ref is persisted on the
+  // shape; the old signal-cache lookup is only for pre-migration shapes.
+  useEffect(() => {
+    if (svgText) return  // already have it
+    const idStr = shape.id as string
+    const propHash7 = shape.props.compareHash7 || shape.props.compareRef?.slice(0, 7)
+    if (!propHash7 && !idStr.includes('compare-page-')) return  // not a compare page
+    // The shape's pageIndex tells us which page to fetch (0-based → page-N.svg is 1-based)
+    const pageIdx = shape.props.pageIndex
+    const fetchCompare = async () => {
+      try {
+        if (!projectName) return
+        let hash7 = propHash7
+        if (!hash7) {
+          const sigRes = await fetch(`/api/projects/${projectName}/signal/signal:compare`)
+          if (!sigRes.ok) throw new Error(`compare signal failed: ${sigRes.status}`)
+          const sig = await sigRes.json()
+          const ref = sig?.data?.ref
+          if (!ref) throw new Error('compare signal has no ref')
+          hash7 = ref.slice(0, 7)
+        }
+        const filename = getPageFilename(pageIdx) ?? `page-${pageIdx + 1}.svg`
+        const url = `/docs/${projectName}/history/shadow-${hash7}/${filename}`
+        const res = await fetch(url)
+        if (!res.ok) throw new Error(`compare SVG failed: ${res.status}`)
+        const text = await res.text()
+        setSvgText(shape.id as string, text)
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e)
+        setSvgText(shape.id as string, compareErrorSvg(shape.props.w, shape.props.h, message))
+      }
+    }
+    fetchCompare()
+  }, [projectName, shape.id, shape.props.compareHash7, shape.props.compareRef, shape.props.pageIndex, svgText])
+
+  // Fetch SVG when page enters the viewport — handles both initial load and re-entry.
+  // On first entry (no svgText): fetch the SVG.
+  // On re-entry (svgText exists): re-fetch to pick up any builds that happened while off-screen.
+  // Abort in-flight fetches when the page leaves the viewport (prevents backlog on fast scroll).
+  // Skip compare pages — they have their own fetch logic above.
+  const prevIsNearViewportRef = useRef(false)
+  const abortRef = useRef<AbortController | null>(null)
+  useEffect(() => {
+    const wasNear = prevIsNearViewportRef.current
+    prevIsNearViewportRef.current = isNearViewport
+
+    // Page left viewport — cancel any in-flight fetch
+    if (!isNearViewport) {
+      if (abortRef.current) { abortRef.current.abort(); abortRef.current = null }
+      return
+    }
+
+    // Only act on false→true transitions
+    if (wasNear) return
+
+    const idStr = shape.id as string
+    if (idStr.includes('col-') || idStr.includes('compare-page-')) return
+
+    if (!projectName) return
+
+    // Abort previous fetch if still in flight
+    if (abortRef.current) abortRef.current.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
+    const url = getPageUrl(shape.props.pageIndex)
+    if (!url) return
+    const sentinel = editor.store.get('shape:doc-version--sentinel' as TLShapeId) as unknown as
+      | { type?: string; props?: { commitHash?: unknown; buildReadyAt?: number } }
+      | undefined
+    const builtHash = sentinel?.type === 'doc-version' && typeof sentinel.props?.commitHash === 'string'
+      ? sentinel.props.commitHash.slice(0, 7)
+      : undefined
+    fetchCachedSvgPage(url, builtHash, { signal: controller.signal, buildReadyAt: sentinel?.props?.buildReadyAt }).then(newText => {
+      if (newText === null) return
+      if (newText !== svgText) setSvgText(shape.id as string, newText)
+      if (builtHash && builtHash !== 'unknown') {
+        setPageRenderHash(shape.id as string, String(builtHash).slice(0, 7))
+      }
+      // Populate anchorIndex and viewBox store from <view> elements.
+      // Enables ref-click navigation for pages that haven't been through a reload cycle.
+      const parser = new DOMParser()
+      const svgDoc = parser.parseFromString(newText, 'image/svg+xml')
+      const svgEl = svgDoc.querySelector('svg')
+      if (svgEl) {
+        const vb = svgEl.getAttribute('viewBox')
+        if (vb) {
+          const parts = vb.split(/\s+/).map(Number)
+          if (parts.length === 4) {
+            svgViewBoxStore.set(shape.id as string, { minX: parts[0], minY: parts[1], width: parts[2], height: parts[3] })
+          }
+        }
+      }
+      for (const view of svgDoc.querySelectorAll('view')) {
+        const id = view.getAttribute('id')
+        if (id) {
+          anchorIndex.set(id, { pageShapeId: shape.id as string, viewBox: view.getAttribute('viewBox') || undefined })
+        }
+      }
+    }).catch(e => { if (e.name !== 'AbortError') console.warn('[svg-page] anchor index build failed:', e.message) })
+  }, [editor, isNearViewport, svgText, shape.id, shape.props.pageIndex])
+
+  // Subscribe to change store for THIS shape's highlights only (not all shapes)
+  const [highlights, setHighlights] = useState<ChangeRegion[]>(() => changeStore.get(shape.id) || [])
+  useEffect(() => {
+    return onShapeChangeUpdate(shape.id, () => {
+      setHighlights(changeStore.get(shape.id) || [])
+    })
+  }, [shape.id])
+
+  return {
+    text: svgText,
+    tints: highlights,
+    followClick: (e: MouseEvent) => {
+      const navigate = getNavigateToAnchor()
+      const targetName = getPageFilename(shape.props.pageIndex)?.replace(/-page-\d+\.svg(?:\?.*)?$/, '')
+      handleSvgPageLinkClick(e, navigate ? (anchor, title, target) => navigate(anchor, title, target || targetName) : null,
+        href => openPaperDocumentLink(editor, { x: e.clientX + 16, y: e.clientY }, href, message => showNavigateToast(editor, shape.id, message)), getIndexDeferredAnchors())
+    },
+    overlay: projectName
+      ? (
+        <LineNumberOverlay
+          projectName={projectName}
+          pageNum={page.pageIndex + 1}
+          shapeH={page.h}
+          containerRef={content}
+          svgText={svgText}
+        />
+      )
+      : null,
+  }
+}
+
 function useAppExporting() {
   return !!useContext(ExportPlayback)
 }
 
 export const appReaderHost: ReaderHost = {
   usePage: useAppPage,
+  useSvgPage: useAppSvgPage,
   useExporting: useAppExporting,
   // The capture walks its own clone. Loading the canvas and writing decks
   // as well repeats Reveal layout and can starve the clone's navigation reply.
