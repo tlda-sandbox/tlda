@@ -602,6 +602,14 @@ function excerptIdentifiers(defs, block, from) {
     const name = new RegExp(`^${LEAN_NAME}$`, 'u')
     return (unnamedSymbols = [...symbols.keys()].filter(s => !name.test(s)).sort((a, b) => b.length - a.length))
   }
+  // The names the `variable` lines in force bind (`row`, `n`): in the
+  // excerpt each is a local, whatever the project declares by that name.
+  let variableBound = null
+  const isVariable = name => (variableBound ||= leanBoundNames(leanVariablesAt(defs.index, block.path, declarationLine).join('\n'))).has(name)
+  // A local's every use is a click that shows where it is bound and where
+  // else the excerpt uses it (src/paperLeanJump.ts), as VS Code's
+  // go-to-definition does for a local.
+  const local = name => ` data-lean-bound="${escapeHtml(name)}"`
   return (text, edits) => {
     const bound = leanBoundNames(text)
     // A field path after an application (`(row n).u.law`) is read from the
@@ -637,7 +645,8 @@ function excerptIdentifiers(defs, block, from) {
       return mark(projection(full, typed))
     }
     const textual = (_shown, full) => {
-      if (bound.has(full.split('.')[0])) return boundPath(full) || mark(appliedPath(full))
+      if (bound.has(full.split('.')[0])) return boundPath(full) || mark(appliedPath(full)) || (full.includes('.') ? null : local(full))
+      if (!full.includes('.') && isVariable(full)) return local(full)
       return mark(resolveLeanIdentifier(defs.index, full, scope) || projection(full) || symbol(full) || appliedPath(full))
     }
     textual.symbols = unnamed()
@@ -657,7 +666,9 @@ function excerptIdentifiers(defs, block, from) {
         // is read one component at a time.
         const parts = full.split('.')
         if (parts.length > 1 && (refs.byLine.get(source) || []).some(ref => parts.includes(ref.text))) return null
-        return bound.has(parts[0]) ? boundPath(full) || mark(appliedPath(full)) : mark(projection(full) || symbol(full) || appliedPath(full))
+        if (bound.has(parts[0])) return boundPath(full) || mark(appliedPath(full)) || (parts.length > 1 ? null : local(full))
+        if (parts.length === 1 && isVariable(full)) return local(full)
+        return mark(projection(full) || symbol(full) || appliedPath(full))
       }
       const key = `${line}\u0000${here[0].text}`
       const nth = seen.get(key) || 0

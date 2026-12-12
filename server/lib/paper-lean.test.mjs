@@ -383,7 +383,12 @@ test('every name the column links has its definition drawn on the canvas, with t
   // The item shows the variables in force above its Lean.
   const item = page.markdown.slice(page.markdown.indexOf('data-lean-label="as:x"'), page.markdown.indexOf('</main>'))
   assert.ok(item.indexOf('class="lean-vars"') < item.indexOf('>Spec<'))
-  assert.match(item, /class="lean-vars"[^]*variable[^]*\{n : ℕ\}[^]*\(X : Fin n → ℝ\)/)
+  assert.match(item.replace(/<span[^>]*data-lean-bound[^>]*>([^<]*)<\/span>/g, '$1'), /class="lean-vars"[^]*variable[^]*\{n : ℕ\}[^]*\(X : Fin n → ℝ\)/)
+  // A local is a click that shows where it is bound (Skip, 2026-12-12: VS Code
+  // goes to a variable's binder): the variables' own names and their uses.
+  assert.match(item, /<span class="lean-def" data-lean-bound="n">n<\/span>/)
+  assert.match(item, /<span class="lean-def" data-lean-bound="X">X<\/span>/)
+  assert.ok(!/data-lean-bound="[^"]*" data-lean-jump-label/.test(item), 'a local opens nothing in the DocView')
   assert.match(item, /data-lean-def="P\.Body\.helperA" data-lean-jump-label="lean:P\.Body\.helperA" data-lean-jump-target="main"/)
   // The preamble follows the paper's pages, so each page's Lean stays level
   // with its page; each definition is anchored as a column item is, and it
