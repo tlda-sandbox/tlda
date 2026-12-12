@@ -9,7 +9,7 @@ import { useContext, useEffect, useMemo, useRef } from 'react'
 import { probe } from '../perf-probe'
 import { injectSvgFonts } from '../svgFonts'
 import { injectWordSpaces } from '../svgWordSpaces'
-import type { ReaderHost, ReaderSvgPage, ReaderTintRegion } from './readerHost'
+import type { SvgReaderHost, ReaderSvgPage, ReaderTintRegion } from './readerHost'
 import { isPhoneViewport } from '../phoneViewport'
 import { ProjectContext } from '../PanelContext'
 import { SPATIAL_MAP_ZOOM } from '../spatialDocumentWorld'
@@ -26,7 +26,7 @@ import { LeanReadingLinks } from '../shapes/LeanReadingLinks'
 export abstract class SvgPageShapeUtilBase extends BaseBoxShapeUtil<any> {
   static override type = 'svg-page' as const
   /** The front end these pages are drawn for. */
-  abstract readonly host: ReaderHost
+  abstract readonly host: SvgReaderHost
   static override props = {
     w: T.number,
     h: T.number,
@@ -66,7 +66,7 @@ export abstract class SvgPageShapeUtilBase extends BaseBoxShapeUtil<any> {
   }
 }
 
-function SpatialLodSvgPage({ shape, host }: { shape: any; host: ReaderHost }) {
+function SpatialLodSvgPage({ shape, host }: { shape: any; host: SvgReaderHost }) {
   const editor = useEditor()
   const viewportId = useVisibilityViewportId()
   const mapLevel = useValue(
@@ -162,7 +162,7 @@ function drainWordSpaceQueue() {
   }
 }
 
-function SvgPageComponent({ shape, host }: { shape: any; host: ReaderHost }) {
+function SvgPageComponent({ shape, host }: { shape: any; host: SvgReaderHost }) {
   const editor = useEditor()
   const viewportId = useVisibilityViewportId()
   const containerRef = useRef<HTMLDivElement>(null)

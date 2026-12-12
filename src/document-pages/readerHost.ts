@@ -12,26 +12,22 @@ import type { ProjectContextValue } from '../PanelContext'
  * measured size, and what the page is annotated or edited with are the front
  * end's answers, and they differ: the app answers with its canvas, docview and
  * annotation viewer; the classroom and the published reader answer with their
- * own. A front end is one `ReaderHost`, handed to the view by that front end's
- * own shape util. Each mounted copy of a page gets one `PageHost` from it.
+ * own. A front end is one host, handed to each view by that front end's own
+ * shape util: a `PageReaderHost` for HTML pages, an `SvgReaderHost` for
+ * typeset ones, or a `ReaderHost` that is both. Each mounted copy of a page
+ * gets one `PageHost` (or `SvgPageHost`) from it.
  *
  * Every member is lifted from one call site in the app's page view; none
  * describes behaviour the app does not already have.
  */
-export interface ReaderHost {
+/** What the HTML page view needs of a front end. */
+export interface PageReaderHost {
   /**
    * A React hook, called unconditionally by each mounted copy of a page: the
    * services for that copy. The front end keeps whatever it needs per copy
    * (subscriptions, timers, its own contexts) behind it.
    */
   usePage(page: ReaderPage): PageHost
-  /**
-   * A React hook, called unconditionally by each mounted copy of a typeset
-   * (SVG) page. `near` is whether the page is close enough to the reader to
-   * be drawn; a front end that fetches the page does so while it is.
-   * `content` is the element the page's SVG is drawn into.
-   */
-  useSvgPage(page: ReaderSvgPage, near: boolean, content: RefObject<HTMLDivElement | null>): SvgPageHost
   /** A React hook: true while the canvas is being replayed for an export. */
   useExporting(): boolean
   /** False where pages are not drawn at all (the app: a linearize capture walks its own clone). */
@@ -41,6 +37,20 @@ export interface ReaderHost {
   /** What stands beside a page in canvas space: the app's deck walkthrough and mid-zoom cells. */
   pageCompanions(shape: ReaderPageShape, level: 'full' | 'mid'): ReactNode
 }
+
+/** What the typeset (SVG) page view needs of a front end. */
+export interface SvgReaderHost {
+  /**
+   * A React hook, called unconditionally by each mounted copy of a typeset
+   * (SVG) page. `near` is whether the page is close enough to the reader to
+   * be drawn; a front end that fetches the page does so while it is.
+   * `content` is the element the page's SVG is drawn into.
+   */
+  useSvgPage(page: ReaderSvgPage, near: boolean, content: RefObject<HTMLDivElement | null>): SvgPageHost
+}
+
+/** A front end that draws both kinds of page. */
+export type ReaderHost = PageReaderHost & SvgReaderHost
 
 /** A page's shape record, as far as a page view reads it. */
 export type ReaderPageShape = {

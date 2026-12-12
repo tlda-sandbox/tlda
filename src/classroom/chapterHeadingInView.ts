@@ -1,7 +1,7 @@
 /**
  * The heading a chapter reader is at: the last heading whose top has passed a
  * line a fifth of the way down the viewport. A heading the reader is sent to
- * (`ClassroomPageShape`'s move) lands at 15% from the top, so it reads as the
+ * (the Classroom host's move, in `classroomReaderHost`) lands at 15% from the top, so it reads as the
  * current one immediately. Above the first heading there is none: ''.
  *
  * `positions` are the bridge's `tlda-headings` offsets, in frame CSS pixels,

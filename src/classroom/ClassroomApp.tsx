@@ -12,6 +12,7 @@ import { classroomCourseId, forgetClassroomToken, readClassroomToken, rememberCl
 import { activateClassroomCredential, ClassroomAccountChip } from './ClassroomAccountMenu'
 import { CLASSROOM_SESSION_READY } from './privateTransport'
 import { ClassroomReaderConnection } from './ClassroomReaderConnection'
+import { VisibilityViewportProvider } from '../shapes/useIsInViewport'
 import { CLASSROOM_BINDING_UTILS, CLASSROOM_SHAPE_UTILS, CLASSROOM_TOOLS } from './classroomShapeUtils'
 import { AnnotationLayerCanvas } from './AnnotationLayerCanvas'
 import { pageRoomId, studentOverlayRoomId } from './studentOverlayRoom'
@@ -566,8 +567,14 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
     })
     return save
   }, [editor, mine, common, writeTarget])
+  // The reader holds one document and is always showing it, so its page is drawn
+  // in full at any zoom (VisibilityViewportProvider fullDetail), as the writing
+  // app draws its current document. Without that the page view stands a
+  // placeholder in for a page seen from far out, and a phone opens a page
+  // further out than that: the page would never load, and the camera fit that
+  // follows its load would never happen.
   return <ClassroomNavigation.Provider value={navigation}><section className="classroom-reader" aria-label={page.title || 'Homework reader'}>
-    <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={readerComponents} forceMobile
+    <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><VisibilityViewportProvider fullDetail><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={readerComponents} forceMobile
       persistenceKey={`${readerKey}:${owner || 'local'}`}
       onMount={documentEditor => {
         ensureEditorPenWheel(documentEditor, documentEditor)
@@ -590,7 +597,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
       {page.sourceUrl && <Suspense><PublishedBookPanel page={page} shapeId={shapeId}
         assignments={status?.assignments} signedIn={!!identity}
         onOpen={(file, anchor) => void openTocPage(file, anchor).catch(error => setMediaError(error.message))} /></Suspense>}
-    </Tldraw></PublishedBookContext.Provider>
+    </Tldraw></VisibilityViewportProvider></PublishedBookContext.Provider>
     {editor && !media && <ClassroomDeckNavigator editor={editor} shapeId={shapeId} anchor={page.anchor} documentKey={`${page.documentKey}/${page.file}`} />}
     {mediaError && <div className="classroom-message" role="alert">{mediaError}{media && <button type="button" onClick={() => retryMedia(value => value + 1)}>Retry document</button>}</div>}
     {media && !mediaReady && !mediaError && <div className="classroom-media-progress" role="status">{mediaProgress}</div>}

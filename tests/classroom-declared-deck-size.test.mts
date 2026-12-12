@@ -14,7 +14,7 @@ registerHooks({
   },
 })
 
-test('published slides deck takes declared page-info size, restores a shrunk persisted shape, ignores tlda-resize, and yields to ClassroomDeckNavigator strip sizing', async t => {
+test('published slides deck takes declared page-info size, restores a shrunk persisted shape, ignores a slide\'s own height, and takes its strip once the deck is presented', async t => {
   const getActiveHandles = () => (process as unknown as { _getActiveHandles: () => object[] })._getActiveHandles()
   const handlesBefore = new Set(getActiveHandles())
   const { JSDOM } = await import('jsdom')
@@ -71,9 +71,9 @@ test('published slides deck takes declared page-info size, restores a shrunk per
   const { EditorContext, createShapeId } = await import('tldraw')
   const { openClassroomPage } = await import('../src/classroom/ClassroomApp')
   const { ClassroomNavigation } = await import('../src/classroom/ClassroomNavigation')
-  const { ClassroomPageShapeUtil } = await import('../src/classroom/ClassroomPageShape')
+  const { classroomReaderHost } = await import('../src/classroom/classroomReaderHost')
   const { ClassroomDeckNavigator } = await import('../src/classroom/ClassroomDeck')
-  const { isDeckNavActive, setDeckNavActive } = await import('../src/deckNavHandshake')
+  const { deckPresentation, isDeckNavActive, setDeckNavActive } = await import('../src/deckNavHandshake')
 
   // (a) Opening a slides location reads declared width/height and sets fixedSize: true;
   // opening a non-slides location keeps default width 1041 without fixedSize.
@@ -112,8 +112,12 @@ test('published slides deck takes declared page-info size, restores a shrunk per
     source: { file: 'homework/hw.qmd' },
   })
 
-  // (b) & (c) Persisted shape restoration, tlda-resize suppression on fixedSize decks,
-  // and ClassroomDeckNavigator multi-slide strip sizing without being clobbered back to 1000.
+  // (b) & (c) Persisted shape restoration, a slide's own height ignored on a fixedSize deck,
+  // and the multi-slide strip kept once the navigator presents, not clobbered back to 1000.
+  //
+  // The page view hears the page's bridge and tells the reader's host what the
+  // page measured (PageHost.setMeasuredSize); the host decides what is written.
+  // This drives the host as the view does.
   const shapeId = createShapeId('classroom-slides%2Flecture-01.html')
   let record = {
     id: shapeId,
@@ -150,7 +154,12 @@ test('published slides deck takes declared page-info size, restores a shrunk per
     },
   }
 
-  const util = new ClassroomPageShapeUtil(editor as unknown as import('tldraw').Editor)
+  const page = { editor: editor as unknown as import('tldraw').Editor, shapeId, frame: () => document.querySelector<HTMLIFrameElement>('iframe') }
+  let host!: import('../src/document-pages/readerHost').PageHost
+  function ReaderPage() {
+    host = classroomReaderHost.usePage(page)
+    return null
+  }
   const root = createRoot(document.getElementById('root')!)
   t.after(async () => {
     setDeckNavActive(shapeId, false)
@@ -177,7 +186,8 @@ test('published slides deck takes declared page-info size, restores a shrunk per
             createElement(
               'div',
               { 'data-shape-id': shapeId },
-              util.component(record as never),
+              createElement(ReaderPage),
+              createElement('iframe', { src: record.props.url }),
               createElement(ClassroomDeckNavigator, {
                 editor: editor as unknown as import('tldraw').Editor,
                 shapeId,
@@ -202,34 +212,19 @@ test('published slides deck takes declared page-info size, restores a shrunk per
     'persisted 200px deck shape is restored to declared 1290x1000 on mount',
   )
 
-  // Commit the iframe so frame.current is active and listening for postMessage.
-  await renderShape(fixedSize)
   const frame = document.querySelector<HTMLIFrameElement>('iframe')!
   assert.ok(frame)
-  await act(async () => {
-    frame.dispatchEvent(new dom.window.Event('load'))
-  })
 
-  // (c) Dispatch a shrinking tlda-resize message (height: 200) from the deck iframe:
-  // fixedSize prevents the deck shape from shrinking back to 200px.
-  await act(async () => {
-    dom.window.dispatchEvent(
-      new dom.window.MessageEvent('message', {
-        origin: 'https://reader.example.test',
-        source: frame.contentWindow,
-        data: { type: 'tlda-resize', shapeId, height: 200 },
-      }),
-    )
-  })
+  // (c) One slide reports its own height (200): a deck with a declared size keeps it.
+  await act(async () => { host.setMeasuredSize({ w: 1290, h: 200 }, 'slide') })
   assert.deepEqual(
     { w: record.props.w, h: record.props.h },
     { w: 1290, h: 1000 },
-    'tlda-resize does not shrink a fixedSize deck shape',
+    'a slide\'s own height does not shrink a fixedSize deck shape',
   )
 
-  // Verify that when ClassroomDeckNavigator receives tlda-deck-extent for a 3-slide deck,
-  // it activates deck nav and sizes the shape to the full slide strip without ClassroomPageShape
-  // overwriting the strip dimensions back to 1290x1000 on re-render.
+  // The deck reports a 3-slide extent. The navigator starts presenting and
+  // claims the deck; the page view lays the strip out and reports its size.
   await act(async () => {
     dom.window.dispatchEvent(
       new dom.window.MessageEvent('message', {
@@ -249,6 +244,8 @@ test('published slides deck takes declared page-info size, restores a shrunk per
       }),
     )
   })
+  assert.equal(deckPresentation(page.editor)?.shapeId, shapeId, 'the navigator claims the deck it presents, so the page view keeps it live at any zoom')
+  await act(async () => { host.setMeasuredSize({ w: 5160, h: 1600 }, 'deck') })
   assert.equal(isDeckNavActive(shapeId), true)
   const stripSize = { w: record.props.w, h: record.props.h }
   assert.deepEqual(stripSize, { w: 5160, h: 1600 })
@@ -256,21 +253,14 @@ test('published slides deck takes declared page-info size, restores a shrunk per
   assert.deepEqual(
     { w: record.props.w, h: record.props.h },
     stripSize,
-    'ClassroomPageShape does not clobber ClassroomDeckNavigator strip size back to declared single-slide size',
+    'a presented deck keeps its strip: the declared single-slide size is not written back over it',
   )
 
   // Finally, verify an ordinary non-fixedSize page still follows tlda-resize height reports.
   setDeckNavActive(shapeId, false)
   record = { ...record, props: { ...record.props, w: 1041, h: 1100 } }
   await renderShape(undefined)
-  await act(async () => {
-    dom.window.dispatchEvent(
-      new dom.window.MessageEvent('message', {
-        origin: 'https://reader.example.test',
-        source: frame.contentWindow,
-        data: { type: 'tlda-resize', shapeId, height: 640 },
-      }),
-    )
-  })
-  assert.equal(record.props.h, 640, 'ordinary HTML page without fixedSize still follows tlda-resize')
+  await act(async () => { host.setMeasuredSize({ w: 1300, h: 640 }, 'page') })
+  assert.equal(record.props.h, 640, 'an ordinary page without a declared size follows its measured height')
+  assert.equal(record.props.w, 1041, 'and keeps its published width: the marks on it were drawn against that column')
 })
