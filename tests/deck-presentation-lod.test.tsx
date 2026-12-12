@@ -34,16 +34,8 @@ test('presentation keeps its iframe across map zoom; leaving presentation restor
   function MapPagePlaceholder() { return <div data-map-placeholder /> }
   function HTMLContainer({ children }: React.PropsWithChildren) { return <div>{children}</div> }
   function DeckMidLevel() { return <div data-mid-level /> }
-  // SpatialLodHtmlPage renders DeckWalkthrough for a `_tldaDeck=1` url, which
-  // is the url this test renders. The branch arrived on 2026-10-28 in 876112efc
-  // ("Add source walkthroughs and human slide display depth controls"); this
-  // context is hand-supplied, so the component then referenced a name the
-  // sandbox did not define and every run died with `DeckWalkthrough is not
-  // defined`. Nothing reported it, because `tests/*.tsx` was outside the test
-  // runner's extension pattern and this file never ran.
-  function DeckWalkthrough() { return <div data-deck-walkthrough /> }
   const Render = vm.runInNewContext(`${compiled}; SpatialLodHtmlPage`, {
-    React, HtmlPageComponent, MapPagePlaceholder, HTMLContainer, DeckMidLevel, DeckWalkthrough,
+    React, HtmlPageComponent, MapPagePlaceholder, HTMLContainer, DeckMidLevel,
     ExportPlayback: {}, useContext: () => false, useEditor: () => editor,
     useVisibilityViewportId: () => viewportId, useValue: (_name: string, read: () => unknown) => read(),
     getOptionalVisibilityViewport: () => ({ camera: { z: zoom } }),

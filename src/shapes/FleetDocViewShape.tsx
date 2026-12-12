@@ -34,7 +34,7 @@ import { useBook } from '../BookContext'
 import { PDF_HEIGHT } from '../layoutConstants'
 import { onBuildStatusSignal, type BuildError } from '../useYjsSync'
 import { loadLookup } from '../synctexLookup'
-import { pdfToCanvas, SYNCTEX_VIEWBOX_OFFSET } from '../synctexAnchor'
+import { pdfToCanvas } from '../synctexAnchor'
 import { getSvgText, setSvgText } from '../stores/svgTextStore'
 import { getPageUrl } from '../stores/pageUrlStore'
 import { createOwnedFleetPanelShape, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
@@ -343,13 +343,10 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
       if (region && region.page === page && yTop === 0 && yBottom === PDF_HEIGHT) {
         const pageIdx = region.page - 1
         if (pageIdx >= 0 && pageIdx < doc.pages.length) {
-          const pageInfo = doc.pages[pageIdx]
-          const pageBounds = pageInfo.bounds
-          const pageHeight = pageInfo.pdfHeight ?? PDF_HEIGHT
-          const offset = pageInfo.viewBoxOffset ?? SYNCTEX_VIEWBOX_OFFSET
-          const scale = pageBounds.height / pageHeight
-          const canvasYTop = pageBounds.y + (region.yTop != null ? (region.yTop + offset) * scale : 0)
-          const canvasYBottom = pageBounds.y + (region.yBottom != null ? (region.yBottom + offset) * scale : pageBounds.height)
+          const pageBounds = doc.pages[pageIdx].bounds
+          const scale = pageBounds.height / PDF_HEIGHT
+          const canvasYTop = pageBounds.y + (region.yTop || 0) * scale
+          const canvasYBottom = pageBounds.y + (region.yBottom || pageBounds.height / scale) * scale
           const regionH = Math.max(canvasYBottom - canvasYTop, pageBounds.height * 0.15)
           refBounds = { x: pageBounds.x, y: canvasYTop - 20, w: pageBounds.width, h: regionH + 40 }
         }
@@ -385,25 +382,19 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
         for (const proofRegion of proofRegions) {
           const proofPageIdx = proofRegion.page - 1
           if (proofPageIdx < 0 || proofPageIdx >= doc.pages.length) continue
-          const proofPageInfo = doc.pages[proofPageIdx]
-          const proofPageBounds = proofPageInfo.bounds
-          const proofHeight = proofPageInfo.pdfHeight ?? PDF_HEIGHT
-          const proofOffset = proofPageInfo.viewBoxOffset ?? SYNCTEX_VIEWBOX_OFFSET
-          const scale = proofPageBounds.height / proofHeight
-          const proofTop = proofPageBounds.y + (proofRegion.yTop != null ? (proofRegion.yTop + proofOffset) * scale : 0)
-          const proofBottom = proofPageBounds.y + (proofRegion.yBottom != null ? (proofRegion.yBottom + proofOffset) * scale : proofPageBounds.height)
+          const proofPageBounds = doc.pages[proofPageIdx].bounds
+          const scale = proofPageBounds.height / PDF_HEIGHT
+          const proofTop = proofPageBounds.y + (proofRegion.yTop || 0) * scale
+          const proofBottom = proofPageBounds.y + (proofRegion.yBottom || PDF_HEIGHT) * scale
           if (mainViewportY >= proofTop && mainViewportY <= proofBottom) { inProof = true; break }
         }
         if (inProof) {
           const stmtPageIdx = statementRegion.page - 1
           if (stmtPageIdx < 0 || stmtPageIdx >= doc.pages.length) continue
-          const stmtPageInfo = doc.pages[stmtPageIdx]
-          const stmtPageBounds = stmtPageInfo.bounds
-          const stmtHeight = stmtPageInfo.pdfHeight ?? PDF_HEIGHT
-          const stmtOffset = stmtPageInfo.viewBoxOffset ?? SYNCTEX_VIEWBOX_OFFSET
-          const stmtScale = stmtPageBounds.height / stmtHeight
-          const stmtTop = stmtPageBounds.y + (statementRegion.yTop != null ? (statementRegion.yTop + stmtOffset) * stmtScale : 0)
-          const stmtBottom = stmtPageBounds.y + (statementRegion.yBottom != null ? (statementRegion.yBottom + stmtOffset) * stmtScale : stmtPageBounds.height)
+          const stmtPageBounds = doc.pages[stmtPageIdx].bounds
+          const stmtScale = stmtPageBounds.height / PDF_HEIGHT
+          const stmtTop = stmtPageBounds.y + (statementRegion.yTop || 0) * stmtScale
+          const stmtBottom = stmtPageBounds.y + (statementRegion.yBottom || PDF_HEIGHT) * stmtScale
           return {
             x: stmtPageBounds.x,
             y: stmtTop - 10,

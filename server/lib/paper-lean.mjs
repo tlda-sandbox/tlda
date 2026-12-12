@@ -927,7 +927,7 @@ const SECTION_STYLE = `<style>
 /* A name that opens is drawn in the paper's link color, so what clicks is
    seen before it is hovered (Skip, 2026-12-12: "what can I click on and what
    can't I"). The dark theme inverts the frame, keeping the hue. */
-.lean-def { cursor: pointer; color: #2f7d8f !important; }
+.lean-def { cursor: pointer; color: #0891b2 !important; }
 .lean-def:hover { text-decoration: underline; text-underline-offset: 2px; background: rgba(8,145,178,0.08); border-radius: 2px; }
 .lean-item:hover .lean-link { border-bottom-color: rgba(37,99,235,0.6); }
 .lean-map { margin: 6px 0 12px; font-size: 0.84em; color: #374151; }

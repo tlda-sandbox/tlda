@@ -27,8 +27,6 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as espree from 'espree'
 
-import { trackedSourceFiles } from './lib/tracked-source.mjs'
-
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 // Functions made async by the store-to-worker cutover. Append as you convert;
@@ -116,17 +114,25 @@ export const ASYNC_CASCADE = Object.freeze([
 ])
 
 const SEARCH_DIRS = ['server', 'bin', 'cli', 'mcp-server', 'shared', 'daemon']
-const SOURCE_FILE = /\.(mjs|js)$/
 const PROMISE_COMBINATORS = new Set(['all', 'allSettled', 'race', 'any'])
 const PROMISE_HANDLERS = new Set(['then', 'catch', 'finally'])
 
-// Which files are source: `bin/lib/tracked-source.mjs`, which asks Git rather
-// than walking the tree. This walk descended into `server/projects/` -- 8.1 GB
-// of gitignored document data -- and this guard does not merely read each file
-// it finds, it parses it and walks the AST. On 2026-10-31 that made a single
-// `pnpm run lint` grind for over five minutes on other people's documents.
 function sourceFiles() {
-  return trackedSourceFiles({ roots: SEARCH_DIRS, match: SOURCE_FILE }).map((rel) => path.join(ROOT, rel))
+  const out = []
+  const walk = (dir) => {
+    let entries
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+    for (const e of entries) {
+      const p = path.join(dir, e.name)
+      if (e.isDirectory()) {
+        if (path.relative(ROOT, p) === 'server/public') continue
+        if (e.name === 'node_modules' || e.name.startsWith('.')) continue
+        walk(p)
+      } else if (e.name.endsWith('.mjs') || e.name.endsWith('.js')) out.push(p)
+    }
+  }
+  for (const d of SEARCH_DIRS) walk(path.join(ROOT, d))
+  return out
 }
 
 // Walk with parent links so a call's context is answerable.

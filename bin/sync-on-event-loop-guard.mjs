@@ -40,10 +40,9 @@ import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 
-import { ROOT, trackedSourceFiles } from './lib/tracked-source.mjs'
-
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const CHECK_ROOTS = ['server', 'daemon']
-const SOURCE_FILE = /\.(mjs|js|ts|tsx)$/
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'server/public'])
 const PROHIBITED = ['execSync(', 'execFileSync(', 'spawnSync(']
 // A test file has no event loop to starve -- it IS the process, and spawning
 // `git` to build a fixture repo is the correct way to test code that shells out.
@@ -78,7 +77,7 @@ const BUDGET = {
   // some point, but for now, I don't know." Undecided, not on a hot path.
   // Excluded rather than forced into a decision nobody asked for.
   'server/lib/outline/outline.mjs': 1,
-  // `git` in the source room's Yjs participant, added 2026-08-12 in d628f27a6.
+  // `git` in the source room's Yjs participant, added 2026-08-12 in 606d64ae5.
   // It went in after this guard landed and was never budgeted, so `npm run lint`
   // has been RED since that day -- and nothing noticed, because the deploy gate
   // ran `npm run build` and never `npm run lint`. That is how 2026-08-17's
@@ -87,26 +86,38 @@ const BUDGET = {
   'server/lib/source-room-daemon.mjs': 1,
 }
 
-// Which files are this server's source: `bin/lib/tracked-source.mjs`, which
-// asks Git instead of walking the tree, and records why. The walk this replaced
-// read 848 files of gitignored document data under `server/projects/` out of the
-// 1,530 it reached, which is how this guard came to fail locally on a chapter
-// project's `provenance/verify.mjs` while passing in the deploy.
+function* walk(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    const rel = path.relative(ROOT, full)
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(rel) && !SKIP_DIRS.has(entry.name)) yield* walk(full)
+    } else if (/\.(mjs|js|ts|tsx)$/.test(entry.name)) {
+      yield full
+    }
+  }
+}
+
 const counts = new Map()
 const sites = new Map()
-for (const rel of trackedSourceFiles({ roots: CHECK_ROOTS, match: SOURCE_FILE })) {
-  if (IS_TEST.test(rel)) continue
-  const lines = fs.readFileSync(path.join(ROOT, rel), 'utf8').split(/\r?\n/)
-  lines.forEach((line, index) => {
-    const trimmed = line.trimStart()
-    if (trimmed.startsWith('//') || trimmed.startsWith('*')) return
-    for (const needle of PROHIBITED) {
-      if (!line.includes(needle)) continue
-      counts.set(rel, (counts.get(rel) || 0) + 1)
-      if (!sites.has(rel)) sites.set(rel, [])
-      sites.get(rel).push(`${rel}:${index + 1}: ${needle}`)
-    }
-  })
+for (const root of CHECK_ROOTS) {
+  const dir = path.join(ROOT, root)
+  if (!fs.existsSync(dir)) continue
+  for (const file of walk(dir)) {
+    const rel = path.relative(ROOT, file)
+    if (IS_TEST.test(rel)) continue
+    const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/)
+    lines.forEach((line, index) => {
+      const trimmed = line.trimStart()
+      if (trimmed.startsWith('//') || trimmed.startsWith('*')) return
+      for (const needle of PROHIBITED) {
+        if (!line.includes(needle)) continue
+        counts.set(rel, (counts.get(rel) || 0) + 1)
+        if (!sites.has(rel)) sites.set(rel, [])
+        sites.get(rel).push(`${rel}:${index + 1}: ${needle}`)
+      }
+    })
+  }
 }
 
 const over = []
