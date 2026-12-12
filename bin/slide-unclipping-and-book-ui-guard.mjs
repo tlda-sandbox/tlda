@@ -3,7 +3,7 @@
 // 1. Slide Unclipping Invariant (Skip, 2026-11-05):
 //    - server/lib/html-injector.mjs must keep .scroll-page and .scroll-page-content
 //      overflow:visible!important;max-height:none!important;contain:none!important
-//    - src/shapes/HtmlPageShape.tsx must keep the + 4000 transparent bleed on
+//    - src/document-pages/HtmlPageView.tsx must keep the + 4000 transparent bleed on
 //      deck iframe containers so overflowing slides never clip at the slide rect.
 // 2. CLI-only Book Item Lifecycle (Skip, 2026-11-05):
 //    - src/App.tsx must not expose Complete / Edit
@@ -30,14 +30,14 @@ export function checkSlideUnclippingAndBookUi(root = ROOT) {
     errors.push('server/lib/html-injector.mjs: .scroll-page must keep overflow:visible!important;max-height:none!important;contain:none!important')
   }
 
-  const shapePath = path.join(root, 'src/shapes/HtmlPageShape.tsx')
+  const shapePath = path.join(root, 'src/document-pages/HtmlPageView.tsx')
   const shapeSrc = fs.readFileSync(shapePath, 'utf8')
   if (!shapeSrc.includes('DO NOT CHANGE — SLIDE UNCLIPPING INVARIANT')) {
-    errors.push('src/shapes/HtmlPageShape.tsx: missing SLIDE UNCLIPPING INVARIANT comment')
+    errors.push('src/document-pages/HtmlPageView.tsx: missing SLIDE UNCLIPPING INVARIANT comment')
   }
   if (!shapeSrc.includes("width: isDeckShape ? shape.props.w + 4000 : '100%'") ||
       !shapeSrc.includes("height: isDeckShape ? shape.props.h + 4000 : '100%'")) {
-    errors.push('src/shapes/HtmlPageShape.tsx: deck iframe wrapper must preserve + 4000 bleed on width and height')
+    errors.push('src/document-pages/HtmlPageView.tsx: deck iframe wrapper must preserve + 4000 bleed on width and height')
   }
 
   for (const rel of ['src/App.tsx']) {

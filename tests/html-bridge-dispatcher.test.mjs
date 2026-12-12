@@ -8,8 +8,8 @@ import { createHtmlBridgeDispatcher } from '../src/document-pages/htmlBridgeDisp
 // handlers are closures over a mounted page; the declarations are what decide
 // whether a handler is reached, so they are run here through the real
 // dispatcher with a recording handler in each row.
-const source = readFileSync(new URL('../src/shapes/HtmlPageShape.tsx', import.meta.url), 'utf8')
-const ast = ts.createSourceFile('HtmlPageShape.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+const source = readFileSync(new URL('../src/document-pages/HtmlPageView.tsx', import.meta.url), 'utf8')
+const ast = ts.createSourceFile('HtmlPageView.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
 function find(match) {
   const found = []
   const visit = node => { if (match(node)) found.push(node); ts.forEachChild(node, visit) }
@@ -18,7 +18,7 @@ function find(match) {
 }
 const [table, ...otherTables] = find(node => ts.isVariableDeclaration(node) && node.name.getText(ast) === 'messages'
   && !!node.initializer && ts.isObjectLiteralExpression(node.initializer))
-assert.ok(table && otherTables.length === 0, 'HtmlPageShape declares one bridge message table')
+assert.ok(table && otherTables.length === 0, 'the HTML page view declares one bridge message table')
 const rows = table.initializer.properties.map(row => {
   assert.ok(ts.isPropertyAssignment(row) && ts.isStringLiteral(row.name) && ts.isObjectLiteralExpression(row.initializer),
     `a row is a message type and its declaration: ${row.getText(ast).slice(0, 60)}`)

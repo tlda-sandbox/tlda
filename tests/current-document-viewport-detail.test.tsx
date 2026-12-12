@@ -7,8 +7,8 @@ import React from 'react'
 import { JSDOM } from 'jsdom'
 
 test('Current-document detail renders the document below map zoom while ordinary panels retain map LOD', async () => {
-  const source = readFileSync(new URL('../src/shapes/HtmlPageShape.tsx', import.meta.url), 'utf8')
-  const parsed = ts.createSourceFile('HtmlPageShape.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const source = readFileSync(new URL('../src/document-pages/HtmlPageView.tsx', import.meta.url), 'utf8')
+  const parsed = ts.createSourceFile('HtmlPageView.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   const component = parsed.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'SpatialLodHtmlPage')
   assert.ok(component)
   const compiled = ts.transpileModule(component.getText(parsed), {

@@ -6,8 +6,8 @@ import ts from 'typescript'
 import { deckLayout, deckArrangementOptions, withMeasuredHeights } from '../src/loaders/deckLayout.ts'
 import { createHtmlBridgeDispatcher } from '../src/document-pages/htmlBridgeDispatcher.ts'
 
-const source = readFileSync(new URL('../src/shapes/HtmlPageShape.tsx', import.meta.url), 'utf8')
-const ast = ts.createSourceFile('HtmlPageShape.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+const source = readFileSync(new URL('../src/document-pages/HtmlPageView.tsx', import.meta.url), 'utf8')
+const ast = ts.createSourceFile('HtmlPageView.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
 const recordSource = readFileSync(new URL('../src/document-pages/htmlPageRecord.ts', import.meta.url), 'utf8')
 const recordAst = ts.createSourceFile('htmlPageRecord.ts', recordSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
 // The production extent row behind the production dispatcher call: the own-frame

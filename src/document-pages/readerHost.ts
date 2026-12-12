@@ -6,7 +6,7 @@ import type { ProjectContextValue } from '../PanelContext'
 /**
  * What a page view asks of the front end around it.
  *
- * A page view (HtmlPageShape today) draws a served page and reads it: load and
+ * A page view (HtmlPageView, SvgPageView) draws a served page and reads it: load and
  * height, wheel and pinch, links, eyes, the Paper ⇄ Lean column. Where a
  * followed link goes, what a preview opens in, who may write the page's
  * measured size, and what the page is annotated or edited with are the front

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import test from 'node:test'
 
-const htmlPageSource = fs.readFileSync(new URL('../src/shapes/HtmlPageShape.tsx', import.meta.url), 'utf8')
+const htmlPageSource = fs.readFileSync(new URL('../src/document-pages/HtmlPageView.tsx', import.meta.url), 'utf8')
 const injectorSource = fs.readFileSync(new URL('../server/lib/html-injector.mjs', import.meta.url), 'utf8')
 
 test('iframe touch gestures stay on the parent performance timeline', () => {

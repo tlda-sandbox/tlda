@@ -9,8 +9,8 @@ import { parseDocPlaceFragment } from '../shared/doc-place.mjs'
 import { documentPreviewTarget } from '../src/fleet/reference-preview.mjs'
 import { createHtmlBridgeDispatcher } from '../src/document-pages/htmlBridgeDispatcher.ts'
 
-const source = readFileSync(new URL('../src/shapes/HtmlPageShape.tsx', import.meta.url), 'utf8')
-const sourceAst = ts.createSourceFile('HtmlPageShape.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+const source = readFileSync(new URL('../src/document-pages/HtmlPageView.tsx', import.meta.url), 'utf8')
+const sourceAst = ts.createSourceFile('HtmlPageView.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
 // Where a click goes is the app host's; where a link's place is, the page record's.
 const hostSource = readFileSync(new URL('../src/shapes/appReaderHost.tsx', import.meta.url), 'utf8')
 const hostAst = ts.createSourceFile('appReaderHost.tsx', hostSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)

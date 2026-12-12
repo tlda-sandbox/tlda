@@ -237,7 +237,7 @@ test('deck wrappers and iframe host never clip overflowing slide content, and r-
   assert.match(css, /\.slides section,\.reveal-viewport\.reveal-scroll \.slides section\.scrollable\{overflow:visible!important;max-height:none!important\}/)
   assert.match(css, /\.reveal \.r-stack>\*\{margin-top:0!important\}/)
 
-  const shapeSrc = readFileSync(join(here, '../../src/shapes/HtmlPageShape.tsx'), 'utf8')
+  const shapeSrc = readFileSync(join(here, '../../src/document-pages/HtmlPageView.tsx'), 'utf8')
   assert.match(shapeSrc, /width:\s*isDeckShape\s*\?\s*shape\.props\.w\s*\+\s*4000\s*:\s*'100%'/)
   assert.match(shapeSrc, /height:\s*isDeckShape\s*\?\s*shape\.props\.h\s*\+\s*4000\s*:\s*'100%'/)
 })
