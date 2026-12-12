@@ -214,7 +214,7 @@ async function followLeanPair(
   label: string,
 ) {
   const [{ alignPaperLeanEntryWithPassage }, { showNavigateToast }, { resolveAnnotationSourceAnchor }] = await Promise.all([
-    import('../paperLeanJump'), import('./HtmlPageShape'), import('../annotationSourceAnchor'),
+    import('../paperLeanJump'), import('../document-pages/navigateToast'), import('../annotationSourceAnchor'),
   ])
   const toast = (message: string) => showNavigateToast(editor, shape.id, message)
   const anchor = shape.meta?.sourceAnchor as Parameters<typeof resolveAnnotationSourceAnchor>[2] | undefined

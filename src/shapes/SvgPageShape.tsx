@@ -25,7 +25,7 @@ import { fetchCachedSvgPage } from '../pageSvgCache'
 import { scaleSvgPage } from '../svgPageSurface'
 import { handleSvgPageLinkClick, rewriteSvgPageLinks } from './svgPageLinks'
 import { openPaperDocumentLink } from './fleet-chat-markdown-open'
-import { showNavigateToast } from './HtmlPageShape'
+import { showNavigateToast } from '../document-pages/navigateToast'
 
 import { LeanReadingLinks } from './LeanReadingLinks'
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObj
 import type { Editor, TLShapeId } from 'tldraw'
 import { readingFraction, readingPage, type ReadingPage } from '../leanReading'
 import { getPaperLeanSections, subscribePaperLeanVisibility } from '../paperLeanVisibility'
-import { showNavigateToast } from './HtmlPageShape'
+import { showNavigateToast } from '../document-pages/navigateToast'
 import { CitationGroup, CitationLink } from '../classroom/paperLeanCitation'
 import { fetchCrefNames } from '../docInfoCache'
 import { CHECK_BADGE, collapsePaperLeanLinks, hintPaperLeanEntry, jumpToPaperLeanEntry, paperLeanSection } from '../paperLeanJump'

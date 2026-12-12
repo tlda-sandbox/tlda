@@ -301,7 +301,7 @@ export function openInitialPaperItem(editor: Editor, projectName: string) {
     try { window.history.replaceState(window.history.state, '', address.toString()) } catch { /* restricted history */ }
     openPaperItem(editor, { projectName }, item, texTarget, message => {
       log.error('paper-item', message)
-      void import('./HtmlPageShape').then(({ showNavigateToast }) => showNavigateToast(editor, 'shape:none' as TLShapeId, message))
+      void import('../document-pages/navigateToast').then(({ showNavigateToast }) => showNavigateToast(editor, 'shape:none' as TLShapeId, message))
     }, { recordDeparture: false })
   }
   attempt()
