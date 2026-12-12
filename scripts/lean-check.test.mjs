@@ -311,3 +311,42 @@ test('--ilean records what Lean resolved each project name to, for a file with n
   assert.throws(() => execFileSync(process.execPath, [new URL('./lean-check.mjs', import.meta.url).pathname, 'Model.lean', '--from-probe', 'probe',
     '--toolchain', 'Lean (version 4.36.0, release)'], { cwd: dir, encoding: 'utf8', stdio: 'pipe' }))
 })
+
+test('--terms keeps the notation pass\'s term types in the record or as their own document; without it they are not kept', async t => {
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { execFileSync } = await import('node:child_process')
+  const { leanTermsOf } = await import('../shared/lean-check-record.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'lean-check-terms-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const model = 'def Bound (n : Nat) : Prop :=\n  n ≤ 1\n'
+  const sha256 = createHash('sha256').update(model).digest('hex')
+  writeFileSync(join(dir, 'Model.lean'), model)
+  // The notation pass as --emit-probe lays it out, and Lean's replies to it:
+  // the terms arrive unordered, as the info trees gave them.
+  mkdirSync(join(dir, 'probe', 'notation'), { recursive: true })
+  writeFileSync(join(dir, 'probe', 'Model.lean.notation.lean'), '')
+  writeFileSync(join(dir, 'probe', 'notation', 'source-Model.lean'), model)
+  const terms = { texts: ['n : Nat', '⋯ : Prop'], at: [[2, 2, 2, 3, 0], [2, 2, 2, 7, 1], [1, 11, 1, 12, 0]] }
+  const info = data => JSON.stringify({ severity: 'information', data })
+  writeFileSync(join(dir, 'probe', 'Model.lean.notation.messages'), [info('tlda-notations []'), info(`tlda-terms ${JSON.stringify(terms)}`)].join('\n') + '\n')
+  const run = (...extra) => execFileSync(process.execPath, [new URL('./lean-check.mjs', import.meta.url).pathname, 'Model.lean', '--from-probe', 'probe',
+    '--toolchain', 'Lean (version 4.36.0, release)', ...extra], { cwd: dir, encoding: 'utf8' })
+  const record = () => JSON.parse(readFileSync(join(dir, 'Model.lean.lean-check.json'), 'utf8'))
+  const ordered = { texts: terms.texts, at: [[1, 11, 1, 12, 0], [2, 2, 2, 7, 1], [2, 2, 2, 3, 0]] }
+
+  run()
+  assert.equal(record().terms, undefined)
+
+  run('--terms', 'record')
+  assert.deepEqual(record().terms, ordered, 'by place, the outer term first where two start together')
+  assert.ok(readFileSync(join(dir, 'Model.lean.lean-check.json'), 'utf8').includes('\n      [2,2,2,7,1],[2,2,2,3,0]\n'))
+
+  const out = run('--terms', 'kept')
+  assert.equal(record().terms, undefined, 'kept apart, the record does not carry them')
+  const path = join(dir, 'kept', `${sha256}.lean-terms.json`)
+  assert.ok(existsSync(path) && out.includes(join('kept', `${sha256}.lean-terms.json`)), 'the run says where it wrote them')
+  assert.deepEqual(leanTermsOf({ sha256, read: () => readFileSync(path, 'utf8') }), ordered)
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).toolchain, 'leanprover/lean4:v4.36.0')
+})
