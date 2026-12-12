@@ -1,5 +1,7 @@
 import { attachBrowsePencilGestures } from '../tools/browsePencilGestures'
 import { showNavigateToast } from '../document-pages/navigateToast'
+import { createHtmlBridgeDispatcher, type HtmlBridgeMessage } from '../document-pages/htmlBridgeDispatcher'
+import { htmlDocHealth, htmlHeadingPositions, htmlScrollyRegions, PANE_ACTIVATION_RETRY_MS, pendingPaneActivations, postPaneActivationToShapeIframes, retryPendingPaneActivation, type DocHealthReport } from '../document-pages/htmlPageRegistries'
 import { attachHtmlSourceClick } from '../htmlSourceClick'
 import { alignPaperLeanEntryWithPrinted, attachPaperLeanSourceClick, hintPaperLeanEntry, PAPER_LEAN_URL_RE, paperLeanEntryBounds, showPaperLeanDependency } from '../paperLeanJump'
 import { isLeanVerificationDocView } from './docViewTarget'
@@ -24,7 +26,7 @@ import { DeckLintFlagPills } from '../DeckLintFlags'
 import { lintFlagsSurfaceAllowed } from '../deck-lint-flags.mjs'
 import { presentationLocationMatchesPage, presentationRoute } from '../presentationRoute'
 import { createMeasuredGeometryWriter } from '../measuredGeometryWrite'
-import { ANCHOR_RESOLVE_TIMEOUT_MS, bookMemberLinkPath, createLinkPeekTracker, linkPlaceMissing, linkTargetNotFoundMessage, createNavigateDedupe, docviewInLayoutExtent, findNavigateTargetShape, iframeServesShapeId, isFailedDocumentLoad, htmlPageReloadUrl, resolvePageLinkPreviewHref, workspaceLinkHref } from '../html-page-navigation-helpers'
+import { ANCHOR_RESOLVE_TIMEOUT_MS, bookMemberLinkPath, createLinkPeekTracker, linkPlaceMissing, linkTargetNotFoundMessage, createNavigateDedupe, docviewInLayoutExtent, findNavigateTargetShape, isFailedDocumentLoad, htmlPageReloadUrl, resolvePageLinkPreviewHref, workspaceLinkHref } from '../html-page-navigation-helpers'
 import { goToDeckPlace, hideSlide, showAnySlidePreview } from '../sourceSlideHover'
 import { bindPreviewEyes, eyeOpenDelayMs, eyeTriggerOpens, insertPreviewEyes, linkPreviewMode } from '../previewEye'
 import { PREVIEW_EYE_CSS } from '../../shared/preview-eye-css.mjs'
@@ -83,9 +85,6 @@ const APP_ROUTE = (() => { const route = presentationRoute(window.location.pathn
  *  thing however far apart a document sets them. */
 const PREFETCH_PAGES = 3
 
-// Heading Y positions reported by bridge scripts, keyed by shape ID
-export const htmlHeadingPositions = new Map<string, Record<string, number>>()
-
 // Last link peek, for the second-click-commits rule: a repeated click on the
 // same link, with no docview interaction in between, navigates the main view.
 const linkPeekTracker = createLinkPeekTracker()
@@ -119,42 +118,6 @@ function bookMembershipForLinks(): Promise<BookCollection[]> {
     }
   }
   return bookMembershipRead.collections
-}
-
-// Anchors awaiting tab-pane activation in late-mounting iframes, keyed by
-// shape ID. A peek's click-path broadcast only reaches live instances; a
-// docview iframe mounting after the click converges when its own load
-// signals (headings, resize) arrive and re-fire the activation post.
-const pendingPaneActivations = new Map<string, { anchor: string; until: number }>()
-
-/** How long after a peek a load signal still re-fires pane activation. */
-const PANE_ACTIVATION_RETRY_MS = 10000
-
-function postPaneActivationToShapeIframes(shapeId: string, anchor: string) {
-  if (typeof document === 'undefined' || !anchor) return
-  document.querySelectorAll('iframe').forEach((iframe) => {
-    if (!iframeServesShapeId(iframe.getAttribute('src'), shapeId)) return
-    try {
-      iframe.contentWindow?.postMessage({ type: 'tlda-activate-pane', anchor }, '*')
-    } catch {
-      // A detached or cross-origin frame: the live instances still converge.
-    }
-  })
-}
-
-function retryPendingPaneActivation(shapeId: string) {
-  const pending = pendingPaneActivations.get(shapeId)
-  if (!pending) return
-  if (Date.now() > pending.until) {
-    pendingPaneActivations.delete(shapeId)
-    return
-  }
-  postPaneActivationToShapeIframes(shapeId, pending.anchor)
-}
-
-/** Get the Y offset of a heading anchor within an HTML page shape, or undefined if not found. */
-export function getHtmlHeadingY(shapeId: string, anchor: string): number | undefined {
-  return htmlHeadingPositions.get(shapeId)?.[anchor]
 }
 
 /** Resolve link places from the target's own live document, including deck beats. */
@@ -208,23 +171,6 @@ export function cleanupHtmlShapeData(shapeId: string) {
   clearHtmlTextSelection(shapeId)
 }
 
-// Scrollytelling region metadata reported by bridge scripts, keyed by shape ID
-export interface ScrollyStep {
-  y: number           // document offset (px from top of iframe content)
-  label: string       // step label from data-labels
-  imageUrl: string    // absolute URL to the step's SVG image
-  text: string        // step narrative text content
-}
-
-export interface ScrollyRegion {
-  id: string          // container ID or generated
-  startY: number      // top of the image-toggle container
-  endY: number        // bottom of the last step element
-  steps: ScrollyStep[]
-}
-
-export const htmlScrollyRegions = new Map<string, ScrollyRegion[]>()
-
 // Last figure-membership key reported per page, keyed by shape ID. Figure
 // records are addressed by doc-order index, which a rebuild can reassign,
 // so a new or changed key retires every record from the old document (see the
@@ -259,25 +205,6 @@ export function reconcileFigureReportsAfterHydration(shapeIds: TLShapeId[]) {
     win.postMessage({ type: 'tlda-request-figures' }, '*')
   }
 }
-
-// What the served page said about its own health, keyed by shape. Reported even
-// when healthy, so "checked and fine" is distinguishable from "never checked".
-export type DocHealthProbe = {
-  state: 'ok' | 'broken' | 'absent' | 'pending' | 'unknown'
-  why?: string
-  [key: string]: unknown
-}
-export type DocHealthReport = {
-  math: DocHealthProbe
-  webr: DocHealthProbe
-  reveal: DocHealthProbe
-  images?: DocHealthProbe
-  broken: string[]
-  // A probe that threw. Kept apart from `broken`: "it is wrong" and "I could
-  // not tell" are different answers, and neither one is healthy.
-  unknown?: string[]
-}
-export const htmlDocHealth = new Map<string, DocHealthReport>()
 
 type HtmlPageShapeRecord = {
   id: TLShapeId
@@ -1170,94 +1097,113 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
     // opened cross-project document unscrolled to its anchor.
     const renavigate = (data: Record<string, unknown>) =>
       handler(new MessageEvent('message', { data, source: iframeRef.current?.contentWindow ?? null }))
-    const handler = (e: MessageEvent) => {
-      // A DocView is another viewport of this deck. Mirror the canonical
-      // frame's confirmed fragment state, so the clicker advances the copy
-      // the writer can actually see as well as the canvas behind the HUD.
+    // A DocView is another viewport of this deck. Mirror the canonical
+    // frame's confirmed fragment state, so the clicker advances the copy
+    // the writer can actually see as well as the canvas behind the HUD.
+    const mirrorDocviewFragmentState = (e: MessageEvent) => {
       if (viewportId && iframeRef.current?.closest('.fleet-docview[data-document-view="true"]') &&
           e.data?.type === 'tlda-fragment-state' && e.data.shapeId === shape.id &&
           e.source === slideIframe(shape.id)?.contentWindow && e.source !== iframeRef.current?.contentWindow) {
         iframeRef.current?.contentWindow?.postMessage({
           type: 'tlda-fragment-goto', indexh: e.data.indexh, indexv: e.data.indexv, current: e.data.current,
         }, '*')
-        return
+        return true
       }
-      // Only this copy's own frame speaks to it. Every frame showing this page
-      // posts under the same shape id, so the id alone let each copy act on
-      // the other's reports.
-      if (e.source && iframeRef.current?.contentWindow && e.source !== iframeRef.current.contentWindow) return
-      if (!ownsPageLayout && (
-        e.data?.type === 'tlda-resize'
-        || e.data?.type === 'tlda-headings'
-        || e.data?.type === 'tlda-scrolly-regions'
-        || e.data?.type === 'tlda-figures'
-        || e.data?.type === 'tlda-mermaid-diagrams'
-      )) return
-      const htmlDocLinkBounds = () => {
-        if (e.data?.shapeId !== shape.id) return null
-        const current = editor.store.get(shape.id)
-        if (!isHtmlPageShapeRecord(current)) return null
-        const rect = e.data?.rect
-        const docSize = e.data?.docSize
-        if (!rect || typeof rect.offsetTop !== 'number') return null
-        const docWidth = typeof docSize?.width === 'number' && docSize.width > 0 ? docSize.width : 800
-        const scale = current.props.w / docWidth
-        const linkH = Math.max(16, (typeof rect.height === 'number' ? rect.height : 16) * scale)
-        const y = current.y + rect.offsetTop * scale
-        const x = current.x + (typeof rect.offsetLeft === 'number' ? rect.offsetLeft : 0) * scale
-        const w = Math.max(80, (typeof rect.width === 'number' ? rect.width : 80) * scale)
-        const minH = current.props.h * 0.18
-        const h = Math.max(minH, linkH * 8)
-        return {
-          current,
-          scale,
-          bounds: {
-            x: current.x,
-            y: Math.max(current.y, y - h / 2),
-            w: current.props.w,
-            h: Math.min(h, current.y + current.props.h - Math.max(current.y, y - h / 2)),
-          },
-          linkCenter: { x: x + w / 2, y: y + linkH / 2 },
-        }
+      return false
+    }
+    const htmlDocLinkBounds = (e: MessageEvent) => {
+      if (e.data?.shapeId !== shape.id) return null
+      const current = editor.store.get(shape.id)
+      if (!isHtmlPageShapeRecord(current)) return null
+      const rect = e.data?.rect
+      const docSize = e.data?.docSize
+      if (!rect || typeof rect.offsetTop !== 'number') return null
+      const docWidth = typeof docSize?.width === 'number' && docSize.width > 0 ? docSize.width : 800
+      const scale = current.props.w / docWidth
+      const linkH = Math.max(16, (typeof rect.height === 'number' ? rect.height : 16) * scale)
+      const y = current.y + rect.offsetTop * scale
+      const x = current.x + (typeof rect.offsetLeft === 'number' ? rect.offsetLeft : 0) * scale
+      const w = Math.max(80, (typeof rect.width === 'number' ? rect.width : 80) * scale)
+      const minH = current.props.h * 0.18
+      const h = Math.max(minH, linkH * 8)
+      return {
+        current,
+        scale,
+        bounds: {
+          x: current.x,
+          y: Math.max(current.y, y - h / 2),
+          w: current.props.w,
+          h: Math.min(h, current.y + current.props.h - Math.max(current.y, y - h / 2)),
+        },
+        linkCenter: { x: x + w / 2, y: y + linkH / 2 },
       }
-      const htmlDocLinkLabel = () => {
-        const text = String(e.data?.text || '').trim()
-        const line = e.data?.refLine ? `:${e.data.refLine}` : ''
-        return text || e.data?.refLabel || (e.data?.refFile ? `${String(e.data.refFile).split('/').pop()}${line}` : 'reference')
+    }
+    const htmlDocLinkLabel = (e: MessageEvent) => {
+      const text = String(e.data?.text || '').trim()
+      const line = e.data?.refLine ? `:${e.data.refLine}` : ''
+      return text || e.data?.refLabel || (e.data?.refFile ? `${String(e.data.refFile).split('/').pop()}${line}` : 'reference')
+    }
+    const clearPageLinkHover = (hideViewer = false) => {
+      pageLinkHoverSeqRef.current += 1
+      if (pageLinkHoverTimerRef.current) {
+        clearTimeout(pageLinkHoverTimerRef.current)
+        pageLinkHoverTimerRef.current = null
       }
-      const clearPageLinkHover = (hideViewer = false) => {
-        pageLinkHoverSeqRef.current += 1
-        if (pageLinkHoverTimerRef.current) {
-          clearTimeout(pageLinkHoverTimerRef.current)
-          pageLinkHoverTimerRef.current = null
-        }
-        if (pageLinkOutTimerRef.current) {
-          clearTimeout(pageLinkOutTimerRef.current)
-          pageLinkOutTimerRef.current = null
-        }
-        if (hideViewer) hideSlide()
+      if (pageLinkOutTimerRef.current) {
+        clearTimeout(pageLinkOutTimerRef.current)
+        pageLinkOutTimerRef.current = null
       }
-      const topLevelChipRect = () => {
-        const iframe = iframeRef.current
-        const rect = e.data?.rect
-        if (!iframe || !rect) return undefined
-        const iframeRect = iframe.getBoundingClientRect()
-        const scale = iframe.offsetWidth ? iframeRect.width / iframe.offsetWidth : 1
-        return {
-          left: iframeRect.left + rect.left * scale,
-          top: iframeRect.top + rect.top * scale,
-          right: iframeRect.left + rect.right * scale,
-          bottom: iframeRect.top + rect.bottom * scale,
-          width: rect.width * scale,
-          height: rect.height * scale,
-        }
+      if (hideViewer) hideSlide()
+    }
+    const topLevelChipRect = (e: MessageEvent) => {
+      const iframe = iframeRef.current
+      const rect = e.data?.rect
+      if (!iframe || !rect) return undefined
+      const iframeRect = iframe.getBoundingClientRect()
+      const scale = iframe.offsetWidth ? iframeRect.width / iframe.offsetWidth : 1
+      return {
+        left: iframeRect.left + rect.left * scale,
+        top: iframeRect.top + rect.top * scale,
+        right: iframeRect.left + rect.right * scale,
+        bottom: iframeRect.top + rect.bottom * scale,
+        width: rect.width * scale,
+        height: rect.height * scale,
       }
-      if (e.data?.type === 'tlda-page-link-hover') {
-        if (e.data.shapeId && e.data.shapeId !== shape.id) return
+    }
+    const clearDocLinkTimers = () => {
+      if (docLinkHoverTimerRef.current) {
+        clearTimeout(docLinkHoverTimerRef.current)
+        docLinkHoverTimerRef.current = null
+      }
+      if (docLinkOutTimerRef.current) {
+        clearTimeout(docLinkOutTimerRef.current)
+        docLinkOutTimerRef.current = null
+      }
+    }
+    const showHtmlDocLinkViewer = (e: MessageEvent, mapped: NonNullable<ReturnType<typeof htmlDocLinkBounds>>) => {
+      const owner = isDeviceReady() ? { userId: getHumanId() || '', deviceId: getDeviceId() || '' } : null
+      const chipRect = topLevelChipRect(e)
+      if (!owner?.userId || !owner.deviceId || !chipRect) return
+      const label = htmlDocLinkLabel(e)
+      const refKey = String(e.data?.refLabel || e.data?.refFile || label)
+      const lineKey = String(e.data?.refLine ?? Math.round(mapped.bounds.y))
+      dispatchManagedAnnotationViewerRequest({
+        surfaceKey: `${shape.id}:html-doc-link:${refKey}:${lineKey}`,
+        bounds: mapped.bounds,
+        shapeIds: [shape.id],
+        label,
+        chipRect,
+        owner,
+        source: `${shape.id}:html-doc-link`,
+        viewport: { w: window.innerWidth, h: window.innerHeight },
+      })
+    }
+    const messages: Record<string, HtmlBridgeMessage> = {
+      'tlda-page-link-hover': { shape: 'optional', handle: e => {
         if (!eyeTriggerOpens(e.data.eyeTrigger, linkPreviewMode())) return
         clearPageLinkHover(false)
         const seq = pageLinkHoverSeqRef.current
-        const chipRect = topLevelChipRect()
+        const chipRect = topLevelChipRect(e)
         if (!chipRect) return
         const targetPath = typeof e.data.targetPath === 'string' ? e.data.targetPath : null
         const anchor = typeof e.data.anchor === 'string' ? e.data.anchor : null
@@ -1275,10 +1221,8 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
             await showAnySlidePreview(href, chipRect, 'html-page-link', () => pageLinkHoverSeqRef.current === seq)
           })()
         }, eyeOpenDelayMs(e.data.eyeTrigger, 300))
-        return
-      }
-      if (e.data?.type === 'tlda-page-link-out') {
-        if (e.data?.shapeId && e.data.shapeId !== shape.id) return
+      } },
+      'tlda-page-link-out': { shape: 'optional', handle: e => {
         pageLinkHoverSeqRef.current += 1
         if (pageLinkHoverTimerRef.current) {
           clearTimeout(pageLinkHoverTimerRef.current)
@@ -1308,66 +1252,31 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
           if (document.querySelector('.annotation-viewer:hover')) return
           hideSlide()
         }, 120)
-        return
-      }
-      if (e.data?.type === 'tlda-pointerdown') {
-        if (e.data?.shapeId && e.data.shapeId !== shape.id) return
+      } },
+      'tlda-pointerdown': { shape: 'optional', handle: () => {
         clearPageLinkHover(true)
-        return
-      }
-      const clearDocLinkTimers = () => {
-        if (docLinkHoverTimerRef.current) {
-          clearTimeout(docLinkHoverTimerRef.current)
-          docLinkHoverTimerRef.current = null
-        }
-        if (docLinkOutTimerRef.current) {
-          clearTimeout(docLinkOutTimerRef.current)
-          docLinkOutTimerRef.current = null
-        }
-      }
-      const showHtmlDocLinkViewer = (mapped: NonNullable<ReturnType<typeof htmlDocLinkBounds>>) => {
-        const owner = isDeviceReady() ? { userId: getHumanId() || '', deviceId: getDeviceId() || '' } : null
-        const chipRect = topLevelChipRect()
-        if (!owner?.userId || !owner.deviceId || !chipRect) return
-        const label = htmlDocLinkLabel()
-        const refKey = String(e.data?.refLabel || e.data?.refFile || label)
-        const lineKey = String(e.data?.refLine ?? Math.round(mapped.bounds.y))
-        dispatchManagedAnnotationViewerRequest({
-          surfaceKey: `${shape.id}:html-doc-link:${refKey}:${lineKey}`,
-          bounds: mapped.bounds,
-          shapeIds: [shape.id],
-          label,
-          chipRect,
-          owner,
-          source: `${shape.id}:html-doc-link`,
-          viewport: { w: window.innerWidth, h: window.innerHeight },
-        })
-      }
-      if (e.data?.type === 'tlda-doc-link-hover') {
-        if (e.data?.shapeId && e.data.shapeId !== shape.id) return
+      } },
+      'tlda-doc-link-hover': { shape: 'optional', handle: e => {
         if (!eyeTriggerOpens(e.data.eyeTrigger, linkPreviewMode())) return
         clearDocLinkTimers()
         docLinkHoverTimerRef.current = setTimeout(() => {
           docLinkHoverTimerRef.current = null
-          const mapped = htmlDocLinkBounds()
+          const mapped = htmlDocLinkBounds(e)
           if (!mapped) return
-          showHtmlDocLinkViewer(mapped)
+          showHtmlDocLinkViewer(e, mapped)
         }, 300)
-        return
-      }
-      if (e.data?.type === 'tlda-doc-link-out') {
-        if (e.data?.shapeId !== shape.id) return
+      } },
+      'tlda-doc-link-out': { shape: 'required', handle: () => {
         clearDocLinkTimers()
         docLinkOutTimerRef.current = setTimeout(() => {
           docLinkOutTimerRef.current = null
           if (document.querySelector('.annotation-viewer:hover')) return
           hideSlide()
         }, 120)
-        return
-      }
-      if (e.data?.type === 'tlda-doc-link-click') {
+      } },
+      'tlda-doc-link-click': { shape: 'handler', handle: e => {
         clearDocLinkTimers()
-        const mapped = htmlDocLinkBounds()
+        const mapped = htmlDocLinkBounds(e)
         if (!mapped) return
         const dvShape = activeFleetDocview(editor)
         if (dvShape) {
@@ -1381,14 +1290,12 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
             page: 1,
             yTop,
             yBottom,
-            title: htmlDocLinkLabel(),
+            title: htmlDocLinkLabel(e),
           })
         }
-        showHtmlDocLinkViewer(mapped)
-        return
-      }
-      if (e.data?.type === 'tlda-touches') {
-        if (e.data.shapeId !== shape.id) return
+        showHtmlDocLinkViewer(e, mapped)
+      } },
+      'tlda-touches': { shape: 'required', handle: e => {
         const iframe = iframeRef.current
         const rect = iframe?.getBoundingClientRect()
         if (!iframe || !rect || !iframe.offsetWidth) return
@@ -1461,10 +1368,8 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
           delta: { x: frame.pan.x, y: frame.pan.y },
           shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, accelKey: false,
         })
-        return
-      }
-      if (e.data?.type === 'tlda-wheel') {
-        if (e.data.shapeId !== shape.id) return
+      } },
+      'tlda-wheel': { shape: 'required', handle: e => {
         // Forward wheel events from this iframe bridge directly to TLDraw's editor.dispatch
         // (synthetic DOM WheelEvents don't reach @use-gesture's internal handler).
         const { deltaX, deltaY, ctrlKey, metaKey } = e.data
@@ -1497,14 +1402,11 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
           metaKey: !!metaKey,
           accelKey: !!(ctrlKey || metaKey),
         })
-        return
-      }
-      if (e.data?.type === 'tlda-text-selection' && e.data.shapeId === shape.id) {
+      } },
+      'tlda-text-selection': { shape: 'required', handle: e => {
         recordHtmlTextSelection(e.data)
-        return
-      }
-      if (e.data?.type === 'tlda-navigate') {
-        if (e.data.shapeId && e.data.shapeId !== shape.id) return
+      } },
+      'tlda-navigate': { shape: 'optional', handle: e => {
         clearPageLinkHover(true)
         const navMsgKey = `navigate::${e.data.shapeId ?? ''}::${e.data.targetFile ?? ''}::${e.data.targetPath ?? ''}::${e.data.anchor ?? ''}::${e.data.__tldaOpened ? 1 : 0}::${e.data.__tldaBookResolved ? 1 : 0}`
         if (!navigateDedupe.shouldHandle(navMsgKey)) return
@@ -1842,10 +1744,8 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         // that finish before applying the navigation target.
         if (pageChanged) setTimeout(centerTarget, 100)
         else centerTarget()
-        return
-      }
-      if (e.data?.type === 'tlda-navigate-rel') {
-        if (e.data.shapeId && e.data.shapeId !== shape.id) return
+      } },
+      'tlda-navigate-rel': { shape: 'optional', handle: e => {
         // Prev/next chapter navigation from footer links
         const sourceShape = editor.store.get(shape.id) as any
         const isTemporaryMarkdownNavigation = !!sourceShape?.meta?.temporaryMarkdownColumn
@@ -1892,25 +1792,21 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
           if (pageChanged) setTimeout(centerTarget, 100)
           else centerTarget()
         }
-        return
-      }
-      if (e.data?.type === 'tlda-doc-health' && e.data.shapeId === shape.id) {
+      } },
+      'tlda-doc-health': { shape: 'required', handle: e => {
         const report = e.data.report as DocHealthReport
         htmlDocHealth.set(shape.id, report)
         setDocHealth(report)
-        return
-      }
-      if (e.data?.type === 'tlda-headings' && e.data.shapeId === shape.id) {
+      } },
+      'tlda-headings': { shape: 'required', layout: true, handle: e => {
         htmlHeadingPositions.set(shape.id, e.data.positions)
         if (Array.isArray(e.data.outline)) setHtmlHeadingOutline(shape.id, e.data.outline)
         retryPendingPaneActivation(shape.id)
-        return
-      }
-      if (e.data?.type === 'tlda-scrolly-regions' && e.data.shapeId === shape.id) {
+      } },
+      'tlda-scrolly-regions': { shape: 'required', layout: true, handle: e => {
         htmlScrollyRegions.set(shape.id, e.data.regions)
-        return
-      }
-      if (e.data?.type === 'tlda-fragment-state' && e.data.shapeId === shape.id) {
+      } },
+      'tlda-fragment-state': { shape: 'required', handle: e => {
         const indexh = Number(e.data.indexh) || 0
         const indexv = Number(e.data.indexv) || 0
         // A remounted frame of the shape's own is sent back to the reader's
@@ -1919,9 +1815,8 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
         const back = noteDeckFragmentReport(shape.id, (e.source as Window | null) ?? null, { indexh, indexv, current: Number(e.data.current) || 0 }, ownsPageLayout, cause)
         // Tagged as the app's own, so a slide hover does not take it for the reader stepping.
         if (back) iframeRef.current?.contentWindow?.postMessage({ type: 'tlda-fragment-goto', ...back, requestId: `fragment-restore:${shape.id}` }, '*')
-        return
-      }
-      if (e.data?.type === 'tlda-figures' && e.data.shapeId === shape.id) {
+      } },
+      'tlda-figures': { shape: 'required', layout: true, handle: e => {
         // Defer figure shape creation so it doesn't block initial render
         requestAnimationFrame(() => {
           const current = editor.store.get(shape.id) as any
@@ -2031,16 +1926,14 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
             editor.createShapes(toCreate)
           }
         })
-        return
-      }
-      if (e.data?.type === 'tlda-mermaid-diagrams' && e.data.shapeId === shape.id) {
+      } },
+      'tlda-mermaid-diagrams': { shape: 'required', layout: true, handle: e => {
         const current = editor.store.get(shape.id)
         if (!isHtmlPageShapeRecord(current)) return
         const diagrams = Array.isArray(e.data.diagrams) ? e.data.diagrams : []
         void syncMermaidDiagrams(editor, current, diagrams)
-        return
-      }
-      if (e.data?.type === 'tlda-element-position' && e.data.shapeId === shape.id) {
+      } },
+      'tlda-element-position': { shape: 'required', handle: e => {
         // Convert iframe element position to canvas coordinates and scroll camera
         const current = editor.store.get(shape.id) as any
         if (current) {
@@ -2050,9 +1943,8 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
           const canvasX = current.x + current.props.w / 2
           editor.centerOnPoint({ x: canvasX, y: canvasY }, { animation: { duration: 300 } })
         }
-        return
-      }
-      if (e.data?.type === 'tlda-slide-ready' && e.data.shapeId === shape.id) {
+      } },
+      'tlda-slide-ready': { shape: 'required', handle: () => {
         // A (re)loaded deck starts with native controls visible; re-assert the
         // handshake state so a navigator that is already up hides them again.
         // This is what keeps a rebuild from stranding the deck bare or native.
@@ -2061,15 +1953,13 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
           // arrows describe presentation state, not this vertical scroll view.
           postDeckNavActive(shape.id, deckArrangementOptions(shape.props.url).mode === 'vertical' || isDeckNavActive(shape.id))
         }
-        return
-      }
-      if (e.data?.type === 'tlda-slide-background' && e.data.shapeId === shape.id) {
+      } },
+      'tlda-slide-background': { shape: 'required', handle: e => {
         if (typeof e.data.color === 'string') {
           window.document.documentElement.style.setProperty('--tlda-slide-background', e.data.color)
         }
-        return
-      }
-      if (e.data?.type === 'tlda-deck-extent' && e.data.shapeId === shape.id) {
+      } },
+      'tlda-deck-extent': { shape: 'required', handle: e => {
         // The initial main frame is visible before load/fonts publish its ref.
         // Reply to its own DOM frame; replacements still use the committed ref.
         const frame = iframeRef.current ?? (!viewportId ? slideIframe(shape.id) : null)
@@ -2138,9 +2028,8 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
             applyLocalDeckMeasurement()
           }
         }
-        return
-      }
-      if (e.data?.type === 'tlda-resize' && e.data.shapeId === shape.id) {
+      } },
+      'tlda-resize': { shape: 'required', layout: true, handle: e => {
         const current = editor.store.get(shape.id) as any
         if (!current) return
         retryPendingPaneActivation(shape.id)
@@ -2252,8 +2141,15 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false }: { shape: any
           }
           if (!appliedLocally) updateCameraBounds()
         }
-      }
+      } },
     }
+    const handler = createHtmlBridgeDispatcher({
+      shapeId: shape.id,
+      ownWindow: () => iframeRef.current?.contentWindow,
+      ownsPageLayout,
+      foreign: mirrorDocviewFragmentState,
+      messages,
+    })
     // Second-click-commits needs to know whether the reader did anything in the
     // docview since the peek: any pointer press or wheel gesture inside it.
     const noteDocviewTouch = (e: Event) => {

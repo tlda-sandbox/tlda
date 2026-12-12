@@ -19,8 +19,8 @@ import { suppressFleetHudCameraTracking } from '../wm/fleet-hud-state'
 import { readingPositionStore } from '../readingPositionStore'
 import { keepDeckPresentation } from '../deckNavHandshake'
 import { htmlIframeElements } from '../htmlIframeRegistry'
-import { htmlDocHealth } from '../shapes/HtmlPageShape'
-import type { DocHealthReport } from '../shapes/HtmlPageShape'
+import { htmlDocHealth } from '../document-pages/htmlPageRegistries'
+import type { DocHealthReport } from '../document-pages/htmlPageRegistries'
 import { placeProjectDocument, placedProjectPaths, unplacedProjectDocuments, type ProjectDocument } from '../projectDocumentPlacement'
 
 export function ProjectTab({ query = '' }: { query?: string }) {

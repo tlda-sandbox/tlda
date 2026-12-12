@@ -4,22 +4,22 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { deckLayout, deckArrangementOptions, withMeasuredHeights } from '../src/loaders/deckLayout.ts'
+import { createHtmlBridgeDispatcher } from '../src/document-pages/htmlBridgeDispatcher.ts'
 
 const source = readFileSync(new URL('../src/shapes/HtmlPageShape.tsx', import.meta.url), 'utf8')
 const ast = ts.createSourceFile('HtmlPageShape.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-let recordGuard, sourceGuard, extentBranch
+// The production extent row behind the production dispatcher call: the own-frame
+// gate is the dispatcher's, the reply-to-its-own-frame check is the row's.
+let recordGuard, extentRow, dispatcherCall
 function visit(node) {
   if (ts.isFunctionDeclaration(node) && node.name?.text === 'isHtmlPageShapeRecord') recordGuard = node.getText(ast)
-  if (ts.isIfStatement(node)) {
-    const condition = node.expression.getText(ast)
-    if (condition.includes('e.source !== iframeRef.current.contentWindow')) sourceGuard = node.getText(ast)
-    if (condition.includes("e.data?.type === 'tlda-deck-extent'") && condition.includes('e.data.shapeId === shape.id')) extentBranch = node.getText(ast)
-  }
+  if (ts.isPropertyAssignment(node) && ts.isStringLiteral(node.name) && node.name.text === 'tlda-deck-extent') extentRow = node.getText(ast)
+  if (ts.isCallExpression(node) && node.expression.getText(ast) === 'createHtmlBridgeDispatcher') dispatcherCall = node.getText(ast)
   ts.forEachChild(node, visit)
 }
 visit(ast)
-assert.ok(recordGuard && sourceGuard && extentBranch, 'extract the actual production extent path')
-const production = ts.transpileModule(`${recordGuard}\nfunction handleExtent(e) { ${sourceGuard}\n${extentBranch} }\nglobalThis.handleExtent = handleExtent`, {
+assert.ok(recordGuard && extentRow && dispatcherCall, 'extract the actual production extent path')
+const production = ts.transpileModule(`${recordGuard}\nconst messages = { ${extentRow} }\nglobalThis.handleExtent = ${dispatcherCall}`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText
 
@@ -32,6 +32,7 @@ function scenario({ committed = false, viewportId = null, mainExists = true } = 
   let shape = { id: 'shape:deck', type: 'html-page', x: 0, y: 0, props: { w: 1290, h: 1000, url: '/deck.html?_tldaDeck=1' } }
   const context = {
     shape, viewportId, iframeRef: { current: committed ? frame : null },
+    createHtmlBridgeDispatcher, ownsPageLayout: true, mirrorDocviewFragmentState: () => false,
     slideIframe: id => { assert.equal(id, shape.id); effects.mainLookups++; return mainExists ? main : null },
     deckLayout, deckArrangementOptions, withMeasuredHeights,
     setDeckFrameRects: () => effects.frameRects++,

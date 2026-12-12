@@ -7,6 +7,7 @@ import { Store, StoreSchema, createRecordType } from '@tldraw/store'
 import * as helpers from '../src/html-page-navigation-helpers.ts'
 import { parseDocPlaceFragment } from '../shared/doc-place.mjs'
 import { documentPreviewTarget } from '../src/fleet/reference-preview.mjs'
+import { createHtmlBridgeDispatcher } from '../src/document-pages/htmlBridgeDispatcher.ts'
 
 const source = readFileSync(new URL('../src/shapes/HtmlPageShape.tsx', import.meta.url), 'utf8')
 const sourceAst = ts.createSourceFile('HtmlPageShape.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
@@ -117,18 +118,27 @@ function harness({ body = '', anchorY = 99, layoutDocview = false, targetPath = 
   const positionStart = source.indexOf('function htmlLinkPosition(')
   const positionEnd = source.indexOf('\n/** Clean up', positionStart)
   deps.htmlLinkPosition = new Function(...Object.keys(deps), compile(source.slice(positionStart, positionEnd)) + '\nreturn htmlLinkPosition')(...Object.values(deps))
-  const branch = (type, next) => {
-    const start = source.indexOf(`      if (e.data?.type === '${type}') {`)
-    const end = source.indexOf(`      if (e.data?.type === '${next}') {`, start)
-    assert.ok(start >= 0 && end > start)
-    return new Function(...Object.keys(deps), compile(`return (e) => { ${source.slice(start, end)} }`))(...Object.values(deps))
+  // The production rows and the helpers they call, run through the real
+  // dispatcher. Helpers named here are the production ones; any other name a
+  // row uses is this harness's stand-in from deps.
+  const within = (match, what) => {
+    let found
+    const visit = node => { if (!found && match(node)) found = node; if (!found) ts.forEachChild(node, visit) }
+    visit(sourceAst)
+    assert.ok(found, `production ${what} exists`)
+    return found.getText(sourceAst)
   }
-  const navigate = branch('tlda-navigate', 'tlda-navigate-rel')
-  const hover = branch('tlda-page-link-hover', 'tlda-page-link-out')
-  const docLinkStart = source.indexOf('      const htmlDocLinkBounds = () => {')
-  const docLinkEnd = source.indexOf("      if (e.data?.type === 'tlda-touches') {", docLinkStart)
-  assert.ok(docLinkStart >= 0 && docLinkEnd > docLinkStart)
-  const docLinkMessage = new Function(...Object.keys(deps), compile(`return (e) => { ${source.slice(docLinkStart, docLinkEnd)} }`))(...Object.values(deps))
+  const row = type => within(node => ts.isPropertyAssignment(node) && ts.isStringLiteral(node.name) && node.name.text === type, `row ${type}`)
+  const helper = name => `const ${within(node => ts.isVariableDeclaration(node) && node.name.getText(sourceAst) === name, `helper ${name}`)}`
+  const messageHandler = (types, helpers = []) => new Function('createHtmlBridgeDispatcher', ...Object.keys(deps), compile(`{
+    ${helpers.map(helper).join('\n')}
+    const messages = { ${types.map(row).join(',\n')} }
+    return createHtmlBridgeDispatcher({ shapeId: shape.id, ownWindow: () => iframeRef.current?.contentWindow, ownsPageLayout: true, messages })
+  }`))(createHtmlBridgeDispatcher, ...Object.values(deps))
+  const navigate = messageHandler(['tlda-navigate'])
+  const hover = messageHandler(['tlda-page-link-hover'])
+  const docLinkMessage = messageHandler(['tlda-doc-link-hover', 'tlda-doc-link-out', 'tlda-doc-link-click'],
+    ['htmlDocLinkBounds', 'htmlDocLinkLabel', 'clearPageLinkHover', 'topLevelChipRect', 'clearDocLinkTimers', 'showHtmlDocLinkViewer'])
   return { calls, polls, timers, target, editor, frame, doc: dom.window.document,
     position: anchor => deps.htmlLinkPosition(editor, target, anchor),
     navigate: data => navigate({ data: { type: 'tlda-navigate', shapeId: target.id, ...data } }),
