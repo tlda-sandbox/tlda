@@ -25,16 +25,18 @@ import { getComposerDraft, saveComposerDraft, flushAllComposerDrafts, clearCompo
 
 type DispatchedComposerSend = {
   accepted: true
-  settlement: Promise<boolean | void>
+  settlement: Promise<boolean | 'queued' | void>
 }
-export type ComposerFieldSend = (text: string, targets: string[]) => boolean | void | Promise<boolean | void | DispatchedComposerSend> | DispatchedComposerSend
+type ComposerSendResult = boolean | void | DispatchedComposerSend | { refused: string }
+export type ComposerFieldSend = (text: string, targets: string[]) => ComposerSendResult | Promise<ComposerSendResult>
+export type ComposerSendOutcome = (outcome: 'sent' | 'queued' | 'refused' | 'command', reason?: string) => void
 export type ComposerFieldVoiceHandle = {
   sendTargets: string[]
   agentNames: Record<string, string>
   getSendTargets: () => string[]
   getAgentNames: () => Record<string, string>
   getTargetKind?: () => string
-  submitCurrent: (submittedText?: string) => boolean
+  submitCurrent: (submittedText?: string, onOutcome?: ComposerSendOutcome) => boolean
   submitAlternate?: (submittedText?: string) => boolean
 }
 /** Pre-send command hook (chat only, e.g. /terminal). Return true if consumed. */
@@ -229,7 +231,7 @@ export function ComposerField({
   // Sent-message history (ArrowUp/Down) — composer-owned.
   const sentHistoryRef = useRef<string[]>([])
   const historyIndexRef = useRef<number>(-1)
-  const submitCurrentRef = useRef<(submittedText?: string) => boolean>(() => false)
+  const submitCurrentRef = useRef<ComposerFieldVoiceHandle['submitCurrent']>(() => false)
   const submitAlternateRef = useRef<(submittedText?: string) => boolean>(() => false)
   const sendPendingRef = useRef(false)
   const draftGeneration = useRef(0)
@@ -240,7 +242,7 @@ export function ComposerField({
     agentNames: {},
     getSendTargets() { return this.sendTargets },
     getAgentNames() { return this.agentNames },
-    submitCurrent(submittedText) { return submitCurrentRef.current(submittedText) },
+    submitCurrent(submittedText, onOutcome) { return submitCurrentRef.current(submittedText, onOutcome) },
   })
   voiceTargetRef.current.sendTargets = sendTargets
   voiceTargetRef.current.agentNames = agentNames
@@ -284,15 +286,21 @@ export function ComposerField({
     if (!skipOverflowSync) syncComposerOverflow(ta, style?.maxHeight)
   }
 
-  const submitCurrent = (submittedText?: string) => {
+  const submitCurrent = (submittedText?: string, onOutcome?: ComposerSendOutcome) => {
     const ta = inputRef.current
     // What the field holds, and what a send may carry: never the pending-speech mark.
     const fieldValue = ta?.value || ''
     const rawText = stripPendingSpeechMark(fieldValue)
     const text = keyPolicy === 'terminal' ? rawText : rawText.trim()
-    if (!ta || !text.trim() || sendTargets.length === 0 || sendPendingRef.current) return false
+    const refusal = !ta ? 'composer unavailable'
+      : !text.trim() ? 'empty draft'
+      : sendTargets.length === 0 ? 'no recipients'
+      : sendPendingRef.current ? 'send already in progress' : null
+    if (refusal) onOutcome?.('refused', refusal)
+    if (!ta || refusal) return false
     if (keyPolicy === 'chat' && onCommand?.(text, sendTargets, ta)) {
       syncComposerOverflow(ta, style?.maxHeight)
+      onOutcome?.('command')
       return true
     }
     const sendOwner = sendOwnerRef.current
@@ -335,23 +343,36 @@ export function ComposerField({
     }
     const acceptDispatched = (dispatched: DispatchedComposerSend) => {
       finish(true)
-      void dispatched.settlement.then(value => { if (value === false) restore() }, restore)
+      const failed = () => {
+        restore()
+        onOutcome?.('refused', 'transport failed')
+      }
+      void dispatched.settlement.then(value => {
+        if (value === false) failed()
+        else onOutcome?.(value === 'queued' ? 'queued' : 'sent')
+      }, failed)
+    }
+    const settle = (result: ComposerSendResult) => {
+      if (result && typeof result === 'object' && 'accepted' in result) {
+        acceptDispatched(result)
+      } else {
+        const refusal = result === false ? 'send handler declined'
+          : result && typeof result === 'object' ? result.refused : null
+        finish(refusal == null)
+        if (refusal == null) onOutcome?.('sent')
+        else onOutcome?.('refused', refusal)
+      }
     }
     const result = onSend(text, sendTargets)
-    if (result && typeof result === 'object' && 'accepted' in result && result.accepted === true) {
-      acceptDispatched(result)
-    } else if (result && typeof (result as Promise<boolean | void>).then === 'function') {
+    if (result && typeof result === 'object' && 'then' in result) {
       sendPendingRef.current = true
       // A promise may resolve to the same dispatched-send shape a sync send
       // returns (the chat gate resolves dead targets via the server before it
       // can dispatch): wire its settlement exactly like the sync shape, so a
       // later transport failure still restores the text.
-      void Promise.resolve(result).then(value => {
-        if (value && typeof value === 'object' && 'accepted' in value && (value as DispatchedComposerSend).accepted === true) acceptDispatched(value as DispatchedComposerSend)
-        else finish(value !== false)
-      }, () => finish(false))
+      void Promise.resolve(result).then(settle, () => settle({ refused: 'send handler failed' }))
     } else {
-      finish(result !== false)
+      settle(result)
     }
     return true
   }

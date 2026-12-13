@@ -3739,8 +3739,11 @@ function resolvePendingVoiceSend(reason) {
 
 /** Enter's entry point. Returns true when the send has been DEFERRED — the caller must
  *  not submit and must not clear the field; this owns the submit from here. Returns false
- *  when there is nothing to wait for and the caller should submit normally. */
-export function submitWhenVoiceFinal(submit) {
+ *  when there is nothing to wait for and the caller should submit normally.
+ *  @param {() => void} submit
+ *  @param {() => void} [onWait] Called when this request starts waiting.
+ */
+export function submitWhenVoiceFinal(submit, onWait) {
   // A second Enter while one is pending is the same send, not another one. Swallow it —
   // returning false would submit the provisional text this exists to avoid.
   if (_pendingVoiceSend) return true
@@ -3767,6 +3770,7 @@ export function submitWhenVoiceFinal(submit) {
     armedAt: Date.now(),
     timer: setTimeout(() => resolvePendingVoiceSend('backstop elapsed'), waitMs),
   }
+  onWait?.()
   return true
 }
 
