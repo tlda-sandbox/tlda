@@ -3752,12 +3752,12 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
 
   // Place the slice at the current sensor and model positions now, rather than
   // on the render a frame later.
-  const syncSlice = useCallback(() => {
+  const syncSlice = useCallback((nextViewportHeight = viewportHeight) => {
     const slice = sliceRef.current
     if (!slice) return
     let total = 0
     for (const key of itemKeys) total += heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
-    slice.style.transform = `translateY(${sensorTopRef.current - modelTopRef.current + Math.max(0, viewportHeight - total)}px)`
+    slice.style.transform = `translateY(${sensorTopRef.current - modelTopRef.current + Math.max(0, nextViewportHeight - total)}px)`
     scheduleFloatingCollapseForScroller(scrollerRef.current)
   }, [itemKeys, viewportHeight])
 
@@ -3974,7 +3974,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     }
     if (viewportResized || Math.abs(modelTopRef.current - previousTop) > 0.5) {
       if (!inCommitPhaseRef.current) {
-        syncSlice()
+        syncSlice(nextHeight)
         syncSensorExtent(nextHeight)
       }
       setScrollVersion(version => version + 1)
