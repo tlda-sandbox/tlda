@@ -21,7 +21,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EditorContext, TldrawUiToastsProvider, useValue } from 'tldraw'
-import { FleetChatMounted, SEND_HINT_OUTCOME_EVENT, type FleetChatDragCanvas, type SendHintOutcome } from '../shapes/FleetChatShape'
+import { FleetChatMounted, type FleetChatDragCanvas } from '../shapes/FleetChatShape'
 import type { PanelMaximizeControl } from '../shapes/FleetPanelChrome'
 import { asEditorContextValue, createIndexEditor, type IndexEditorShape } from './index-editor'
 import { useFleetIdentity } from '../fleet-data-adapter'
@@ -86,13 +86,9 @@ type IndexViewportReading = {
   panelTop: number | null
   touchY?: number
   touchTarget?: string
-  pointerId?: number
-  send?: SendHintOutcome
 }
 const INDEX_VIEWPORT_READINGS_MAX = 40
 const INDEX_VIEWPORT_FLUSH_MS = 10_000
-const SEND_POINTER_EVENTS = ['pointerdown', 'pointerup', 'pointercancel'] as const
-const SEND_TOUCH_END_EVENTS = ['touchend', 'touchcancel'] as const
 
 function safeAreaInsetTop(): number | null {
   const probe = document.createElement('div')
@@ -145,7 +141,7 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
     }
     const readings: IndexViewportReading[] = []
     const safeTop = safeAreaInsetTop()
-    const read = (cause: string, input?: Pick<IndexViewportReading, 'touchY' | 'touchTarget' | 'pointerId' | 'send'>) => {
+    const read = (cause: string, touch?: { y: number, target: EventTarget | null }) => {
       const panel = slot.current?.querySelector('.standalone-chat-panel')
       readings.push({
         t: Math.round(performance.now()),
@@ -155,7 +151,7 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
         innerHeight: window.innerHeight,
         scrollY: Math.round(window.scrollY * 10) / 10,
         panelTop: panel ? Math.round(panel.getBoundingClientRect().top * 10) / 10 : null,
-        ...input,
+        ...(touch ? { touchY: Math.round(touch.y), touchTarget: describeTarget(touch.target) } : {}),
       })
       if (readings.length > INDEX_VIEWPORT_READINGS_MAX) readings.splice(0, readings.length - INDEX_VIEWPORT_READINGS_MAX)
     }
@@ -167,29 +163,9 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
       measure()
       read(`vv-${event.type}`)
     }
-    const sendButton = (target: EventTarget | null) => {
-      const button = target instanceof Element ? target.closest('.fleet-chat-send-hint') : null
-      return button && slot.current?.contains(button) ? button : null
-    }
     const onTouch = (event: TouchEvent) => {
-      const button = sendButton(event.target)
-      if (event.type !== 'touchstart' && !button) return
-      const touch = event.changedTouches[0]
-      if (touch) read(event.type, {
-        touchY: Math.round(touch.clientY),
-        touchTarget: describeTarget(button || event.target),
-      })
-    }
-    const onSendPointer = (event: PointerEvent) => {
-      const button = sendButton(event.target)
-      if (button) read(event.type, {
-        touchY: Math.round(event.clientY),
-        touchTarget: describeTarget(button),
-        pointerId: event.pointerId,
-      })
-    }
-    const onSendOutcome = (event: Event) => {
-      if (sendButton(event.target)) read(event.type, { send: (event as CustomEvent<SendHintOutcome>).detail })
+      const touch = event.touches[0]
+      if (touch) read('touchstart', { y: touch.clientY, target: event.target })
     }
     measure()
     read('maximize')
@@ -197,22 +173,11 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
     viewport?.addEventListener('resize', onViewport)
     viewport?.addEventListener('scroll', onViewport)
     document.addEventListener('touchstart', onTouch, { capture: true, passive: true })
-    if (phone) {
-      for (const event of SEND_TOUCH_END_EVENTS) document.addEventListener(event, onTouch, { capture: true, passive: true })
-      for (const event of SEND_POINTER_EVENTS) document.addEventListener(event, onSendPointer, { capture: true, passive: true })
-      slot.current?.addEventListener(SEND_HINT_OUTCOME_EVENT, onSendOutcome)
-    }
-    const chatSlot = slot.current
     window.addEventListener('keydown', escape)
     return () => {
       viewport?.removeEventListener('resize', onViewport)
       viewport?.removeEventListener('scroll', onViewport)
       document.removeEventListener('touchstart', onTouch, { capture: true })
-      if (phone) {
-        for (const event of SEND_TOUCH_END_EVENTS) document.removeEventListener(event, onTouch, { capture: true })
-        for (const event of SEND_POINTER_EVENTS) document.removeEventListener(event, onSendPointer, { capture: true })
-        chatSlot?.removeEventListener(SEND_HINT_OUTCOME_EVENT, onSendOutcome)
-      }
       window.removeEventListener('keydown', escape)
       window.clearInterval(flushTimer)
       flush()

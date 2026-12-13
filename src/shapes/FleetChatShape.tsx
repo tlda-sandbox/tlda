@@ -144,7 +144,7 @@ const filterRowId = (row: { id: string }) => row.id
 import { FleetPanelButtonGroup, type PanelMaximizeControl } from './FleetPanelChrome'
 import { ChatToFile } from './ChatToFile'
 import { ChatComposer, type VoiceTargetHandle } from './ChatComposer'
-import { ComposerField, type ComposerSendOutcome } from './ComposerField'
+import { ComposerField } from './ComposerField'
 import { PersistentCornerButtonSlider } from '../CornerButtonSlider'
 import { PrettyName } from './PrettyName'
 import { dragCoordinator } from './dragCoordinator'
@@ -7638,12 +7638,12 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
 	    return installChatImageRetry(chatLogEl)
 	  }, [chatLogEl])
 
-	  const sendWithFailedRetry = useCallback(async (to: string, text: string, tempId: string, opts: any = {}, attempt = 1): Promise<boolean | 'queued'> => {
+	  const sendWithFailedRetry = useCallback(async (to: string, text: string, tempId: string, opts: any = {}, attempt = 1): Promise<boolean> => {
 	    try {
 	      const result: any = await sendMessage(to, text, { ...opts, _tempId: tempId })
 	      if (result?.queued) {
 	        updateOptimisticEvent(tempId, { _failed: false, _queued: true }, chatEventBufferKey)
-	        return 'queued'
+	        return true
 	      }
 	      if (result?.ok) {
 	        updateOptimisticEvent(tempId, { _failed: false, _queued: false }, chatEventBufferKey)
@@ -8472,7 +8472,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     // here. A label with no live match is asked of the server, which sees dead
     // rows: a name the server resolves proceeds — the server accepts addressing
     // a dead agent and receipts it undelivered — while a name nothing resolves
-    // is refused here instead (declining keeps the field and its draft,
+    // is refused here instead (returning false keeps the field and its draft,
     // honestly unsent, where a server rejection would resurrect the text via
     // the failed-send restore). Only once the roster has loaded (non-empty):
     // before the first agents-page arrives every label is unknown, and the
@@ -8496,7 +8496,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
           // in an inbox nobody reads (2026-11-10: a "Hello?" to dead
           // prec-scribe went without a word), so it stays in the field, under
           // the chat's dead-agent notice.
-          return { refused: 'no live or resolved recipient' }
+          return false
         })()
       }
     }
@@ -10131,19 +10131,9 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
           <SendHint
             sendTargets={sendTargets}
             inputRef={inputRef}
-            onSubmit={(onWait, onOutcome) => {
+            onSubmit={() => {
               const target = composerVoiceTargetSnapshotRef.current?.()
-              if (!target) {
-                onOutcome('refused', 'composer unavailable')
-                return
-              }
-              let waiting = false
-              const submit = () => target.submitCurrent(undefined, onOutcome)
-              if (!submitWhenVoiceFinal(submit, () => {
-                waiting = true
-                onWait()
-              })) submit()
-              else if (!waiting) onOutcome('refused', 'already waiting on final')
+              if (target && !submitWhenVoiceFinal(() => target.submitCurrent())) target.submitCurrent()
             }}
             onInterruptTier={(tier) => runInterruptTierRef.current(tier, 'rail')}
             onActivateVoice={() => {
@@ -10768,14 +10758,6 @@ function VoiceMicGlyph({ glyph, label }: { glyph: VoiceComposerGlyph; label: str
   )
 }
 
-export const SEND_HINT_OUTCOME_EVENT = 'composer-send-outcome'
-export type SendHintOutcome = {
-  attempt: number
-  pointerId?: number
-  outcome: Parameters<ComposerSendOutcome>[0] | 'waiting on final'
-  reason?: string
-}
-
 function SendHint({
   sendTargets,
   inputRef,
@@ -10786,7 +10768,7 @@ function SendHint({
 }: {
   sendTargets: string[]
   inputRef: React.RefObject<HTMLTextAreaElement | null>
-  onSubmit: (onWait: () => void, onOutcome: ComposerSendOutcome) => void
+  onSubmit: () => void
   onInterruptTier: (tier: number) => void
   onActivateVoice?: () => void
   voiceGlyph?: { glyph: VoiceComposerGlyph; label: string | null } | null
@@ -10794,17 +10776,6 @@ function SendHint({
   // kind: '' (hidden) | 'empty' (no text, show target) | 'newline' | 'enter'
   const [kind, setKind] = useState<'' | 'empty' | 'newline' | 'enter'>('')
   const [hasText, setHasText] = useState(false)
-  const [pendingSends, setPendingSends] = useState(0)
-  const sendAttempt = useRef(0)
-  const reportAttempt = useCallback((button: HTMLButtonElement, pointerId?: number) => {
-    const attempt = ++sendAttempt.current
-    return (outcome: SendHintOutcome['outcome'], reason?: string) => {
-      button.dispatchEvent(new CustomEvent<SendHintOutcome>(SEND_HINT_OUTCOME_EVENT, {
-        bubbles: true,
-        detail: { attempt, pointerId, outcome, reason },
-      }))
-    }
-  }, [])
   // Tier under the finger while dragging up; 0 = not dragging or below the
   // first detent.
   const [dragTier, setDragTier] = useState(0)
@@ -10830,14 +10801,13 @@ function SendHint({
   // at pointer-down from the enclosing chat panel (.fleet-chat-shape or
   // .tl-shape). With no such ancestor the kill tier is unreachable rather than
   // guessed.
-  const onPointerDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
+  const onPointerDown = useCallback((e: React.PointerEvent) => {
     stopEventPropagation(e)
     if (e.button !== 0 || !e.isPrimary || dragRef.current) return
     e.preventDefault() // Keep the textarea's focus and selection during a tap or pull.
     onActivateVoice?.()
     const ta = inputRef.current as HTMLTextAreaElement | null
     if (!hasTargets) {
-      reportAttempt(e.currentTarget, e.pointerId)('refused', 'no recipients')
       if (ta && document.activeElement !== ta) ta.focus()
       return
     }
@@ -10848,7 +10818,7 @@ function SendHint({
     const chatTop = chatRect && chatRect.height > 0 ? chatRect.top : null
     dragRef.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, step, tier: 0, moved: false, chatTop }
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-  }, [hasTargets, inputRef, onActivateVoice, reportAttempt])
+  }, [hasTargets, inputRef, onActivateVoice])
 
   const onPointerMove = useCallback((e: React.PointerEvent) => {
     const d = dragRef.current
@@ -10864,27 +10834,14 @@ function SendHint({
     if (tier !== d.tier) { d.tier = tier; setDragTier(tier) }
   }, [])
 
-  const activate = (button: HTMLButtonElement, pointerId?: number) => {
+  const activate = () => {
     const ta = inputRef.current
-    const report = reportAttempt(button, pointerId)
     onActivateVoice?.()
-    if (!hasTargets || !ta?.value.trim()) {
-      report('refused', !hasTargets ? 'no recipients' : ta ? 'empty draft' : 'composer unavailable')
-      ta?.focus()
-      return
-    }
-    let pending = false
-    onSubmit(() => {
-      pending = true
-      setPendingSends(count => count + 1)
-      report('waiting on final')
-    }, (outcome, reason) => {
-      if (pending) setPendingSends(count => count - 1)
-      report(outcome, reason)
-    })
+    if (hasTargets && ta?.value.trim()) onSubmit()
+    else ta?.focus()
   }
 
-  const endDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const endDrag = (e: React.PointerEvent) => {
     const d = dragRef.current
     if (!d || d.pointerId !== e.pointerId) return
     stopEventPropagation(e)
@@ -10895,8 +10852,7 @@ function SendHint({
       onInterruptTier(d.tier)
       return
     }
-    if (!d.moved && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) <= 16) activate(e.currentTarget, e.pointerId)
-    else reportAttempt(e.currentTarget, e.pointerId)('refused', 'pointer moved beyond tap')
+    if (!d.moved && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) <= 16) activate()
   }
 
   const update = useCallback(() => {
@@ -10933,8 +10889,7 @@ function SendHint({
     }
   }, [inputRef, update])
 
-  const pending = pendingSends > 0
-  if (kind === '' && dragTier === 0 && !pending) return null
+  if (kind === '' && dragTier === 0) return null
 
   // 'empty' and 'enter' both show the target list. 'enter' prefixes the ↵ glyph; with no targets
   // it's just ↵.
@@ -10951,8 +10906,7 @@ function SendHint({
     <button
       type="button"
       className={`fleet-chat-send-hint${dragTier ? ` send-hint-arming send-hint-arming-${dragTier}` : ''}`}
-      aria-label={pending ? 'Sending message' : hasTargets && hasText ? 'Send message' : 'Focus composer'}
-      aria-busy={pending || undefined}
+      aria-label={hasTargets && hasText ? 'Send message' : 'Focus composer'}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
@@ -10960,12 +10914,12 @@ function SendHint({
       onLostPointerCapture={endDrag}
       onClick={e => {
         stopEventPropagation(e)
-        if (e.detail === 0) activate(e.currentTarget) // Keyboard and assistive activation. Pointers already acted on release.
+        if (e.detail === 0) activate() // Keyboard and assistive activation. Pointers already acted on release.
       }}
     >
       {dragTier > 0 ? INTERRUPT_TIER_LABEL[dragTier]
-        : (<><span className="send-hint-content">{voiceGlyph && <VoiceMicGlyph glyph={voiceGlyph.glyph} label={voiceGlyph.label} />}{kind === 'newline' ? '↵ newline'
-          : hasTargets ? <>{enterPrefix}→&nbsp;{targets}</> : '↵'}</span>{pending && <span className="send-hint-pending">Sending…</span>}</>)}
+        : (<>{voiceGlyph && <VoiceMicGlyph glyph={voiceGlyph.glyph} label={voiceGlyph.label} />}{kind === 'newline' ? '↵ newline'
+          : hasTargets ? <>{enterPrefix}→&nbsp;{targets}</> : '↵'}</>)}
     </button>
   )
 }

@@ -312,25 +312,6 @@
   transition: opacity 0.15s;
   font-family: inherit;
 }
-
-.send-hint-content {
-  display: contents;
-}
-
-.fleet-chat-send-hint[aria-busy="true"] {
-  opacity: 1;
-}
-
-.fleet-chat-send-hint[aria-busy="true"] .send-hint-content {
-  visibility: hidden;
-}
-
-.send-hint-pending {
-  position: absolute;
-  right: 0;
-  color: var(--text-bright);
-}
-
 /* Composer voice indicator (voice-indicator-mode 'composer' only — none of
    these elements render in hud mode). Voice status shares the footer status
    row (ThinkingStatus) instead of reserving a second row or using ghost text;
