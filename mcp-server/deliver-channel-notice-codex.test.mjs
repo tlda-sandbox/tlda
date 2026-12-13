@@ -69,6 +69,21 @@ test('Codex agent shortcuts and warning badges do not hide its composer', () => 
   assert.equal(codexComposerText(`${idle(NOTICE)}\nEnter to confirm · Esc to cancel`), null)
 })
 
+// Codex 0.177.4 (installed 2026-12-12) draws the composer between two
+// horizontal rules instead of a blank line, with the warning badge on its own
+// right-aligned row. Read as no composer at all, every typed notice was
+// retained unsubmitted and its agent never read idle (2026-12-13: eight
+// sessions holding a notice, none hibernated).
+test('a Codex composer between horizontal rules is read', () => {
+  const rule = `\x1b[38;2;128;128;128m${'─'.repeat(120)}`
+  const warnings = `${' '.repeat(94)}⚠ \x1b[38;2;196;167;103m3 warnings\x1b[39m · \x1b[1mf2\x1b[0m to view`
+  const ruled = (body, more = []) => ['  Worked for 34s • 10:51 AM', rule, `\x1b[1m\x1b[39m›\x1b[0m ${body}`, ...more, rule, IDLE_FOOTER, warnings].join('\n')
+  assert.equal(codexComposerText(ruled(NOTICE)), NOTICE)
+  assert.equal(codexComposerText(ruled('📬 Check your inbox(). a long', ['  notice that wrapped'])), '📬 Check your inbox(). a long\n  notice that wrapped')
+  assert.equal(codexComposerText(ruled('\x1b[2mAsk Codex to do anything\x1b[0m')), '')
+  assert.equal(codexComposerText([rule, `› ${NOTICE}`, rule, '  unknown control'].join('\n')), null, 'unrecognized chrome remains unknown')
+})
+
 // Codex 0.170.0 keeps the model row while a mid-turn notice shows its queue
 // hint below it, without the older percentage-of-context suffix.
 test('a busy Codex model row and queue hint preserve notice submission', async () => {

@@ -8283,8 +8283,8 @@ function tmuxClientCount(sessionName) {
   });
 }
 
-// Codex's composer is its last `›` line; empty, it holds only its dim
-// placeholder (agent-runtime/status-classifier.mjs). Null when no composer is
+// Codex's composer is its last `›` line, up to a blank line or a rule; empty,
+// it holds only its dim placeholder (agent-runtime/status-classifier.mjs). Null when no composer is
 // on the pane.
 export function codexComposerText(styledPane) {
   if (dialogAwaitingKeypress(styledPane)) return null;
@@ -8296,8 +8296,10 @@ export function codexComposerText(styledPane) {
   if (at === -1) return null;
   let end = lines.length;
   while (end > at && !lines[end - 1].trim()) end--;
+  // The composer ends at a blank line, or (Codex 0.177) at a horizontal rule.
+  const composerEnd = line => !line.trim() || /^─+$/.test(line.trim());
   let separator = end - 1;
-  while (separator > at && lines[separator].trim()) separator--;
+  while (separator > at && !composerEnd(lines[separator])) separator--;
   if (separator <= at || !codexComposerFooter(lines.slice(separator + 1, end).map(line => line.trim()))) return null;
   return [stripGhostSpans(raw[at]).replace(/^› ?/, ''), ...lines.slice(at + 1, separator)]
     .join('\n');
