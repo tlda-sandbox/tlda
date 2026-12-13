@@ -4530,11 +4530,11 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     if (evt) emitChatScrollDetector('arrival-reversal', evt)
   }, [heightVersion, scrollVersion, emitChatScrollDetector, reversalDetector, tailTop])
 
-  // What the panel is actually SHOWING, measured off the DOM and handed to the
-  // freeze probe's seam 8. Runs before the commit write phase so layout is
-  // still clean when the 5s throttle window fires.
+  // Sample the DOM after the commit's layout effects have positioned the slice.
+  // During a history trim the rows and model top can change before the slice
+  // moves, so a layout-phase read would report that intermediate geometry.
   const paintProbeAtRef = useRef(0)
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (typeof document !== 'undefined' && document.hidden) return
     const el = scrollerRef.current
     if (!el || itemKeys.length === 0) return
