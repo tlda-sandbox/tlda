@@ -304,6 +304,17 @@ type AnchoredUpScroll = {
   prevSensorTop: number
   nativeMax: number
   clampGuard: 'no-scroll-height' | 'max-not-below-sensor' | 'raw-off-max'
+  input: {
+    wheelAgeMs: number | null
+    touchAgeMs: number | null
+    keyAgeMs: number | null
+    pointerAgeMs: number | null
+    pointerMoveAgeMs: number | null
+    momentumAgeMs: number | null
+    pointerHeld: boolean
+    touchHeld: boolean
+    collapseLanding: boolean
+  }
 }
 // Both reads here force synchronous layout — `getComputedStyle` flushes style,
 // `clientHeight` flushes layout — and the caller runs this inside a
@@ -2410,16 +2421,18 @@ function landCollapsedRemnant(scroller: HTMLElement | null, remnant: HTMLElement
   const scale = measureCssScale(scroller)
   const s = scroller.getBoundingClientRect()
   const r = remnant.getBoundingClientRect()
+  const scrollTop = scroller.scrollTop
   const next = collapseLandingScrollTop({
     remnantTop: (r.top - s.top) / scale,
     remnantBottom: (r.bottom - s.top) / scale,
     viewportHeight: scroller.clientHeight,
     controlViewportY,
-    scrollTop: scroller.scrollTop,
+    scrollTop,
     maxScrollTop: Math.max(0, scroller.scrollHeight - scroller.clientHeight),
   })
   if (next != null) {
-    ;(scroller as HTMLElement & { __tldaInvalidateTailCache?: () => void }).__tldaInvalidateTailCache?.()
+    ;(scroller as HTMLElement & { __tldaNoteCollapseLanding?: (top: number | null) => void })
+      .__tldaNoteCollapseLanding?.(Math.abs(next - scrollTop) > 0.5 ? next : null)
     scroller.scrollTop = next
   }
 }
@@ -3296,10 +3309,12 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   // as long as it is held, however long it rests before moving. On iOS, native
   // touch scrolling fires pointercancel immediately, so touchHeldRef tracks the
   // finger independently and lastUserScrollAtRef keeps momentum glides attributed.
-  const lastPointerRef = useRef<{ at: number } | null>(null)
+  const lastPointerAtRef = useRef<number | null>(null)
+  const lastPointerMoveAtRef = useRef<number | null>(null)
   const pointerHeldRef = useRef(false)
   const touchHeldRef = useRef(false)
   const lastUserScrollAtRef = useRef(0)
+  const collapseLandingTopRef = useRef<number | null>(null)
   // Lazily captured visible sub-block anchor for the single row straddling
   // modelTop while off-tail. Used so bottom appends to a tall live activity
   // card shift modelTop by 0px while growth above the reader's eyes shifts
@@ -3556,6 +3571,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         nativeMax: departure.nativeMax,
         clampGuard: departure.clampGuard,
         ageMs: now - departure.at,
+        input: departure.input,
       } : null,
     }
   }, [itemKeys, tailTop, viewportHeight])
@@ -3889,12 +3905,13 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     // React ref into this instance, can call it.
     const anchoredEl = scrollerRef.current as (HTMLDivElement & {
       __tldaNoteWheelIntent?: ((deltaY: number, deltaMode: number, deltaX?: number) => void) | null
-      __tldaInvalidateTailCache?: (() => void) | null
+      __tldaNoteCollapseLanding?: ((top: number | null) => void) | null
     }) | null
     if (anchoredEl) {
       anchoredEl.__tldaNoteWheelIntent = null
-      anchoredEl.__tldaInvalidateTailCache = null
+      anchoredEl.__tldaNoteCollapseLanding = null
     }
+    collapseLandingTopRef.current = null
     scrollerRef.current = el
     setScroller?.(el)
     if (el) {
@@ -3906,13 +3923,14 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       setViewportHeight(nextHeight)
       const decorated = el as HTMLDivElement & {
         __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX?: number) => void
-        __tldaInvalidateTailCache?: () => void
+        __tldaNoteCollapseLanding?: (top: number | null) => void
       }
       decorated.__tldaNoteWheelIntent = (deltaY, deltaMode, deltaX = 0) => {
         lastWheelRef.current = { at: Date.now(), deltaY, deltaMode, deltaX }
       }
-      decorated.__tldaInvalidateTailCache = () => {
+      decorated.__tldaNoteCollapseLanding = top => {
         lastRowBoxCacheRef.current = null
+        collapseLandingTopRef.current = top
       }
     }
   }, [setScroller])
@@ -4678,6 +4696,9 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     const el = scrollerRef.current
     if (!el) return
     const rawSensorTop = el.scrollTop
+    const collapseLandingTop = collapseLandingTopRef.current
+    collapseLandingTopRef.current = null
+    const fromCollapse = collapseLandingTop !== null && Math.abs(rawSensorTop - collapseLandingTop) <= 1
     // Past the native bottom is the elastic overscroll of a touch browser,
     // which reports it and then brings it back by itself. Before treating it
     // as overscroll, verify against live last-row flow geometry so a stale
@@ -4716,6 +4737,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       const gestureDown = delta > 0.5
       const gestureUp = delta < -0.5
       const now = Date.now()
+      const lastUserScrollAt = lastUserScrollAtRef.current
       const fromInput = isScrollInputAttributed({
         now,
         pointerHeld: pointerHeldRef.current,
@@ -4723,8 +4745,8 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         lastWheelAt: lastWheelRef.current?.at ?? null,
         lastTouchAt: lastTouchRef.current?.at ?? null,
         lastKeyAt: lastKeyRef.current?.at ?? null,
-        lastPointerAt: lastPointerRef.current?.at ?? null,
-        lastUserScrollAt: lastUserScrollAtRef.current,
+        lastPointerMoveAt: lastPointerMoveAtRef.current,
+        lastUserScrollAt,
         inputWindowMs: ANCHORED_INPUT_ATTRIBUTION_MS,
         momentumWindowMs: ANCHORED_MOMENTUM_CONTINUATION_MS,
       })
@@ -4745,7 +4767,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         // The same clamp when the resize that caused it has already been
         // undone: the geometry read here no longer shows it, but nothing the
         // reader did moved the list. Hold the content the same way.
-        if (!fromInput && tailModeRef.current) {
+        if (!fromInput && !fromCollapse && tailModeRef.current) {
           syncSlice()
           if (nextSensorTop < ANCHORED_SENSOR_EDGE || nextSensorTop > ANCHORED_SENSOR_HEIGHT - ANCHORED_SENSOR_EDGE) recenterSensor(el)
           return
@@ -4765,8 +4787,9 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       // momentum glides that continue them) — the one caller besides the
       // explicit jump that may change follow intent.
       if (gestureUp) {
+        const age = (at: number | null | undefined) => at == null ? null : now - at
         lastUpScrollRef.current = {
-          at: Date.now(),
+          at: now,
           scrollTop: rawSensorTop,
           scrollHeight: upScrollHeight,
           clientHeight: upClientHeight,
@@ -4776,6 +4799,17 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
           clampGuard: upScrollHeight <= 0 ? 'no-scroll-height'
             : nativeMax >= prevSensorTop - 0.5 ? 'max-not-below-sensor'
               : 'raw-off-max',
+          input: {
+            wheelAgeMs: age(lastWheelRef.current?.at),
+            touchAgeMs: age(lastTouchRef.current?.at),
+            keyAgeMs: age(lastKeyRef.current?.at),
+            pointerAgeMs: age(lastPointerAtRef.current),
+            pointerMoveAgeMs: age(lastPointerMoveAtRef.current),
+            momentumAgeMs: lastUserScrollAt > 0 ? age(lastUserScrollAt) : null,
+            pointerHeld: pointerHeldRef.current,
+            touchHeld: touchHeldRef.current,
+            collapseLanding: fromCollapse,
+          },
         }
       }
       // A sideways trackpad pan over the list carries a small vertical drift,
@@ -4849,14 +4883,29 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       onKeyDownCapture={(event) => { lastKeyRef.current = { at: Date.now(), key: event.key } }}
       onPointerDownCapture={event => {
         noteRowAction(event.target)
-        lastPointerRef.current = { at: Date.now() }
+        if (pointerHeldRef.current) return
+        const { pointerId, clientX, clientY } = event
+        lastPointerAtRef.current = Date.now()
+        lastPointerMoveAtRef.current = null
         pointerHeldRef.current = true
-        const release = () => {
+        let moved = false
+        const move = (pointer: PointerEvent) => {
+          if (pointer.pointerId !== pointerId) return
+          if (!moved) moved = Math.hypot(pointer.clientX - clientX, pointer.clientY - clientY) >= 1
+          if (!moved) return
+          lastPointerAtRef.current = Date.now()
+          lastPointerMoveAtRef.current = lastPointerAtRef.current
+        }
+        const release = (pointer: PointerEvent) => {
+          if (pointer.pointerId !== pointerId) return
           pointerHeldRef.current = false
-          lastPointerRef.current = { at: Date.now() }
+          lastPointerAtRef.current = Date.now()
+          if (moved) lastPointerMoveAtRef.current = lastPointerAtRef.current
+          window.removeEventListener('pointermove', move, true)
           window.removeEventListener('pointerup', release, true)
           window.removeEventListener('pointercancel', release, true)
         }
+        window.addEventListener('pointermove', move, { capture: true, passive: true })
         window.addEventListener('pointerup', release, true)
         window.addEventListener('pointercancel', release, true)
       }}

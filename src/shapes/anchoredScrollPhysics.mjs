@@ -120,7 +120,7 @@ export function classifyRowHeightDelta({
  * @param {number | null} [params.lastWheelAt]
  * @param {number | null} [params.lastTouchAt]
  * @param {number | null} [params.lastKeyAt]
- * @param {number | null} [params.lastPointerAt]
+ * @param {number | null} [params.lastPointerMoveAt]
  * @param {number} [params.lastUserScrollAt]
  * @param {number} [params.inputWindowMs]
  * @param {number} [params.momentumWindowMs]
@@ -132,7 +132,7 @@ export function isScrollInputAttributed({
   lastWheelAt = null,
   lastTouchAt = null,
   lastKeyAt = null,
-  lastPointerAt = null,
+  lastPointerMoveAt = null,
   lastUserScrollAt = 0,
   inputWindowMs = DEFAULT_INPUT_ATTRIBUTION_MS,
   momentumWindowMs = DEFAULT_MOMENTUM_CONTINUATION_MS,
@@ -144,7 +144,7 @@ export function isScrollInputAttributed({
     || recent(lastWheelAt)
     || recent(lastTouchAt)
     || recent(lastKeyAt)
-    || recent(lastPointerAt)
+    || recent(lastPointerMoveAt)
     || fromMomentum
 }
 

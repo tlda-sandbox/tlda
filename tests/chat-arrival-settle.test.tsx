@@ -239,6 +239,10 @@ async function mountList({ rowCount = 50 } = {}) {
     wheelNoted = false
     await moveScroller(delta)
   }
+  const noteCollapseLanding = (delta) => {
+    const el = scroller()
+    el.__tldaNoteCollapseLanding(el.scrollTop + delta)
+  }
   const fireOnScroller = async (type, init = {}) => {
     await act(async () => {
       scroller().dispatchEvent(Object.assign(new dom.window.Event(type, { bubbles: true }), init))
@@ -328,7 +332,7 @@ async function mountList({ rowCount = 50 } = {}) {
     await act(async () => root.unmount())
     dom.window.close()
   }
-  return { listRef, transitions, readModelTop, scrollBy, layoutScrollBy, noteWheel, fireOnScroller, appendRow, setItems, resizeRowAndFlush, growViewport, quiet, unmount }
+  return { listRef, transitions, readModelTop, scrollBy, layoutScrollBy, noteWheel, noteCollapseLanding, fireOnScroller, appendRow, setItems, resizeRowAndFlush, growViewport, quiet, unmount }
 }
 
 test('an arrival inside the follow-off settle window holds position', async () => {
@@ -621,6 +625,49 @@ test('a scrollbar held longer than the attribution window before it moves is sti
     await list.fireOnScroller('pointerup')
     await list.quiet(SETTLE_MS)
     assert.deepEqual(list.transitions.map(t => t.following), [false], 'the drag carried the reader off the bottom')
+  } finally {
+    await list.unmount()
+  }
+})
+
+test('a released click does not turn a layout clamp into a departure from the tail', async () => {
+  const list = await mountList()
+  try {
+    await list.fireOnScroller('pointerdown')
+    await list.fireOnScroller('pointerup')
+    await list.layoutScrollBy(-48)
+    await list.quiet(SETTLE_MS)
+    assert.deepEqual(list.transitions.map(t => t.following), [])
+    assert.equal(list.listRef.current.isAtTail(), true)
+  } finally {
+    await list.unmount()
+  }
+})
+
+test('a released pointer drag can still move the reader off the tail', async () => {
+  const list = await mountList()
+  try {
+    await list.fireOnScroller('pointerdown', { pointerId: 1, clientX: 10, clientY: 120 })
+    await list.fireOnScroller('pointermove', { pointerId: 1, clientX: 10, clientY: 72 })
+    await list.fireOnScroller('pointerup', { pointerId: 1 })
+    await list.layoutScrollBy(-48)
+    await list.quiet(SETTLE_MS)
+    assert.deepEqual(list.transitions.map(t => t.following), [false])
+    assert.notEqual(list.transitions[0].detail.departureScroll.input.pointerMoveAgeMs, null)
+  } finally {
+    await list.unmount()
+  }
+})
+
+test('a deliberate collapse landing can still move the reader off the tail after pointer release', async () => {
+  const list = await mountList()
+  try {
+    await list.fireOnScroller('pointerdown')
+    await list.fireOnScroller('pointerup')
+    list.noteCollapseLanding(-48)
+    await list.layoutScrollBy(-48)
+    await list.quiet(SETTLE_MS)
+    assert.deepEqual(list.transitions.map(t => t.following), [false])
   } finally {
     await list.unmount()
   }
