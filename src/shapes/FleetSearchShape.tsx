@@ -30,7 +30,7 @@ import MarkdownIt from 'markdown-it'
 // @ts-ignore — vanilla JS module
 import { esc } from '../fleet/chat-render.mjs'
 // @ts-ignore — vanilla JS module
-import { highlightSyntax, langFromFilePath } from '../fleet/utils.mjs'
+import { highlightSyntax, langFromFilePath, renderMarkdown } from '../fleet/utils.mjs'
 import { buildFleetSearchFilters, groupFleetSearchResults, parseSearchQuery, rankSearchResults } from '../fleet/search-query'
 import {
   SEARCH_AUTOCOMPLETE_INITIAL_VIEW_STATE,
@@ -247,6 +247,7 @@ function makeChatCtx(agents: any[], tasks: any[], preambleMacros: Record<string,
     getTasks: () => tasks,
     tldaToken: null as string | null,
     renderMarkdown: searchRenderMarkdown,
+    renderConversationMarkdown: renderMarkdown,
     highlightSyntax,
     langFromFilePath,
     preambleMacros,

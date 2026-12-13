@@ -1161,6 +1161,16 @@ body.index-chat-phone-maximized #voice-hud {
   margin: 0.5em 0;
 }
 
+/* KaTeX's inline-block bases stop a surrounding del's text decoration. */
+del [data-md-core] .katex-html > .base::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  border-top: 1px solid currentColor;
+  pointer-events: none;
+}
+
 /* A fraction bar must never be thin enough to round away.
    KaTeX draws every horizontal rule as `border-bottom-width: 0.04em`. Measured
    on Skip's display: 0.4545 CSS px against devicePixelRatio 2.2, which is

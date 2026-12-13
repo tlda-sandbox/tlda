@@ -273,21 +273,90 @@ export function renderMarkdownLine(line) {
 // --- Full markdown renderer (marked + DOMPurify with fleet extensions) ---
 const _configuredMarkedParsers = new WeakSet()
 
+function applyChatDeletions(parser, tokens) {
+  const matched = new Set()
+  let opener
+  parser.walkTokens(tokens, token => {
+    if (token.type !== 'chatTildes') return
+    if (opener && token.canClose) {
+      matched.add(opener)
+      matched.add(token)
+      opener = undefined
+    } else if (token.canOpen) {
+      opener = token
+    }
+  })
+  if (!matched.size) return tokens
+
+  let deleting = false
+  function decorateInline(inline) {
+    const result = []
+    let run = []
+    let hasBoundary = false
+    const flush = () => {
+      if (run.length) result.push({ type: 'del', tokens: run })
+      run = []
+    }
+    for (const token of inline) {
+      if (matched.has(token)) {
+        flush()
+        deleting = !deleting
+        hasBoundary = true
+        continue
+      }
+      const children = token.tokens && decorateInline(token.tokens)
+      if (children?.hasBoundary) {
+        flush()
+        result.push({ ...token, tokens: children.result })
+        hasBoundary = true
+      } else if (deleting) {
+        run.push(token)
+      } else {
+        result.push(token)
+      }
+    }
+    flush()
+    return { result, hasBoundary }
+  }
+
+  // Carry deletion state between paragraphs, but keep each <del> within its
+  // inline context so the browser still gets valid paragraphs and lists.
+  parser.walkTokens(tokens, token => {
+    if (token.type === 'table') {
+      for (const row of [token.header, ...token.rows]) {
+        for (const cell of row) cell.tokens = decorateInline(cell.tokens).result
+      }
+    } else if (token.tokens && ['paragraph', 'heading', 'text'].includes(token.type)) {
+      token.tokens = decorateInline(token.tokens).result
+    }
+  })
+  return tokens
+}
+
 function configureChatMarked(parser) {
   if (!parser || typeof parser.use !== 'function' || _configuredMarkedParsers.has(parser)) return parser
   _configuredMarkedParsers.add(parser)
   parser.use({
-    tokenizer: {
-      del(src) {
-        const match = /^~~(?!~)(?=\S)((?:\\[\s\S]|~(?!~)|[^\\~])*?\S)~~(?!~)/.exec(src)
-        if (!match) return undefined
+    tokenizer: { del: () => undefined },
+    extensions: [{
+      name: 'chatTildes',
+      level: 'inline',
+      start: src => src.indexOf('~'),
+      tokenizer(src, tokens) {
+        const raw = /^~+/.exec(src)?.[0]
+        if (!raw) return undefined
+        const previous = tokens.at(-1)?.raw?.at(-1)
+        const delimiter = raw.length === 2 && previous !== '~'
         return {
-          type: 'del',
-          raw: match[0],
-          text: match[1],
-          tokens: this.lexer.inlineTokens(match[1]),
+          type: 'chatTildes', raw,
+          canOpen: delimiter && /^~~\S/.test(src),
+          canClose: delimiter && previous != null && /\S/.test(previous),
         }
       },
+      renderer: token => token.raw,
+    }],
+    hooks: {
+      processAllTokens: tokens => applyChatDeletions(parser, tokens),
     },
   })
   return parser
@@ -308,7 +377,7 @@ export function renderMarkdown(html, extraMacros) {
   const placeholders = []
   const ph = (content, block = false) => {
     const id = placeholders.length
-    placeholders.push(content)
+    placeholders.push({ content, block })
     // Block placeholders get newlines so marked doesn't wrap in <p>
     return block ? `\n\nFLEETPH${id}FLEET\n\n` : `FLEETPH${id}FLEET`
   }
@@ -355,12 +424,17 @@ export function renderMarkdown(html, extraMacros) {
   text = normalizeChatDisplayMathDelimiters(text)
 
   // Display math: $$...$$
-  text = text.replace(/\$\$([\s\S]*?)\$\$/g, (math, tex) => {
+  text = text.replace(/\$\$([\s\S]*?)\$\$/g, (math, tex, offset, source) => {
     let rendered
     try {
       rendered = katex.renderToString(tex.trim(), katexOpts(true))
     } catch {}
-    return ph(withMdSource(rendered || `<div class="math-display">${esc(tex)}</div>`, math, tex), true)
+    let placeholder = ph(withMdSource(rendered || `<div class="math-display">${esc(tex)}</div>`, math, tex), true)
+    // Keep attached strike delimiters next to the equation token.
+    if (/(?<![\\~])~~$/.test(source.slice(Math.max(0, offset - 3), offset))) placeholder = placeholder.trimStart()
+    const rightEdge = offset + math.length
+    if (/^~~(?!~)/.test(source.slice(rightEdge, rightEdge + 3))) placeholder = placeholder.trimEnd()
+    return placeholder
   })
 
   // Inline math: $...$
@@ -434,10 +508,11 @@ export function renderMarkdown(html, extraMacros) {
   }
 
   // --- Restore placeholders ---
-  // Block-level: marked wraps in <p>, unwrap
-  result = result.replace(/<p>FLEETPH(\d+)FLEET<\/p>/g, (_, i) => placeholders[+i])
+  // Keep an inline deletion in its paragraph. A block atom must stand outside it.
+  result = result.replace(/<p>(<del>FLEETPH(\d+)FLEET<\/del>|FLEETPH\d+FLEET)<\/p>/g,
+    (paragraph, inner, deletedId) => deletedId == null || placeholders[+deletedId]?.block ? inner : paragraph)
   // Inline or any remaining
-  result = result.replace(/FLEETPH(\d+)FLEET/g, (_, i) => placeholders[+i])
+  result = result.replace(/FLEETPH(\d+)FLEET/g, (_, i) => placeholders[+i]?.content)
 
   // --- Post-pass: fleet-specific transforms on rendered HTML ---
 

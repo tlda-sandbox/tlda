@@ -1,36 +1,105 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { registerHooks } from 'node:module'
 import path from 'node:path'
 import test from 'node:test'
 import { Marked } from 'marked'
+import { JSDOM } from 'jsdom'
 
 const repoRoot = path.resolve(import.meta.dirname, '..')
 
-function extractConfigureChatMarked() {
-  const src = fs.readFileSync(path.join(repoRoot, 'src/fleet/utils.mjs'), 'utf8')
-  const match = src.match(/const _configuredMarkedParsers = new WeakSet\(\)[\s\S]*?^function configureChatMarked\(parser\)[\s\S]*?^\}/m)
-  assert.ok(match, 'configureChatMarked must exist in src/fleet/utils.mjs')
-  return new Function(`${match[0]}; return configureChatMarked`)()
+registerHooks({
+  load(url, context, next) {
+    if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true }
+    return next(url, context)
+  },
+})
+const { window } = new JSDOM('<!doctype html>', { url: 'http://localhost/' })
+window.__TLDA_CONFIG__ = {
+  name: 'test',
+  database: { http: 'http://test.invalid', ws: 'ws://test.invalid' },
+  store: { http: 'http://test.invalid', ws: 'ws://test.invalid' },
+  licenseKey: '',
+  pages: 'store',
+}
+Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage })
+const realSetInterval = globalThis.setInterval
+globalThis.setInterval = () => ({})
+const { renderMarkdown, esc } = await import('../src/fleet/utils.mjs')
+globalThis.setInterval = realSetInterval
+window.marked = new Marked()
+
+function render(source) {
+  const body = document.createElement('div')
+  body.innerHTML = renderMarkdown(esc(source), {})
+  return body
 }
 
-test('chat markdown restricts strikethrough to double-tilde ~~...~~ and ignores single-tilde ~...~', () => {
-  const configureChatMarked = extractConfigureChatMarked()
-  const parser = configureChatMarked(new Marked())
-
+test('chat markdown renders deliberate deletions and keeps other tildes literal', () => {
   for (const input of [
-    'see ~/work/a and (~/work/b)',
+    'see ~/a and (~/b)',
     'foo ~bar~ baz',
     'a~b~c',
     'takes ~5 minutes (~10 seconds)',
     '~50~',
+    'in prose ~~~leave this~~~ alone',
+    String.raw`Keep \~~escaped\~~ and ~~unpaired`,
+    '`~~sample~~` and $a~~b$',
   ]) {
-    const html = parser.parse(input, { breaks: true })
-    assert.doesNotMatch(html, /<del>/, `single tilde must not strike out: ${input}`)
+    assert.equal(render(input).querySelector('del'), null, input)
   }
 
-  const struck = parser.parse('~~actual strike~~ and see ~/a and (~/b)', { breaks: true })
-  assert.match(struck, /<del>actual strike<\/del>/)
-  assert.match(struck, /see ~\/a and \(~\/b\)/)
+  const struck = render('~~actual strike~~ and see ~/a and (~/b)')
+  assert.equal(struck.querySelector('del').textContent, 'actual strike')
+  assert.match(struck.textContent, /see ~\/a and \(~\/b\)/)
+})
+
+test('an edit can delete just an equation or put a bold replacement beside a deletion', () => {
+  const footnote = render(String.raw`$\mu_i=Y_i(0)$ and ~~$\varepsilon_i=0$~~ **the residual $\varepsilon_i$ is zero**.`)
+  assert.equal(footnote.querySelector('del .katex').dataset.mdCore, String.raw`\varepsilon_i=0`)
+  assert.equal(footnote.querySelector('strong .katex').dataset.mdCore, String.raw`\varepsilon_i`)
+  const mathStrike = 'del [data-md-core] .katex-html > .base'
+  const appCss = fs.readFileSync(path.join(repoRoot, 'src/App.css'), 'utf8')
+  assert.match(appCss.split(`${mathStrike}::after`)[1]?.split('}')[0] ?? '', /border-top: 1px solid currentColor/)
+  const bases = [...footnote.querySelectorAll(mathStrike)]
+  const struckEquations = new Set(bases.map(base => base.closest('[data-md-core]').dataset.mdCore))
+  assert.deepEqual(struckEquations, new Set([String.raw`\varepsilon_i=0`]))
+
+  const punctuation = render('~~is~~**,**')
+  assert.equal(punctuation.querySelector('del + strong').textContent, ',')
+})
+
+test('a long deletion keeps every equation inside the struck passage', () => {
+  const passage = render(String.raw`~~The theorem states bias negligibility directly. The bound $|\overline{\mathrm{bias}}|=O\{1/T_e(\mathcal{F}_{T_0})\}$ gives the sufficient condition $T_e(\mathcal{F}_{T_0})^2 \gg n\bar\pi$: the effective number of periods must grow faster than the square root of the expected number of treated units. The requirement is weakest where the treated group is small, and tightens as that group grows.~~ In practice, the percentiles of the bootstrap distribution $\{\hat\tau^*\}$ give confidence intervals for $\tau$ in the standard way.`)
+  assert.equal(passage.querySelectorAll('del .katex').length, 2)
+  assert.equal(passage.querySelectorAll('.katex').length, 4)
+  assert.match(passage.querySelector('del').textContent, /^The theorem states.*that group grows\.$/s)
+})
+
+test('deletions cross soft breaks, paragraphs and display math while preserving Markdown', () => {
+  const passage = render([
+    'Keep ~~delete `~~literal~~` and *emphasis*',
+    'on a second line.',
+    '',
+    '$$',
+    String.raw`a~+~b`,
+    '$$',
+    '',
+    'Finish with **bold text**.~~ **Then add this.**',
+  ].join('\n'))
+  assert.equal(passage.querySelector('p del code').textContent, '~~literal~~')
+  assert.equal(passage.querySelector('p del em').textContent, 'emphasis')
+  assert.ok(passage.querySelector('p del br'))
+  assert.ok(passage.querySelector(':scope > del > .katex-display'))
+  assert.equal(passage.querySelector('p del strong').textContent, 'bold text')
+  assert.equal(passage.querySelector('p > strong').textContent, 'Then add this.')
+
+  const fallback = render('~~First paragraph.\n\nSecond paragraph has no closing delimiter.')
+  assert.equal(fallback.querySelector('del'), null)
+  assert.equal(fallback.querySelector('p').textContent, '~~First paragraph.')
+
+  assert.ok(render('~~$$x^2$$~~').querySelector(':scope > del > .katex-display'))
+  assert.ok(render('Before\n\n~~$x^2$~~\n\nAfter').querySelector('p > del > .katex'))
 })
 
 test('KaTeX fraction bar floor uses !important to override KaTeX inline border-bottom-width', () => {

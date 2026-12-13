@@ -213,7 +213,7 @@ export function FleetSearchResultsView({
       : r.type === 'document_content'
         ? renderDocumentContentSearchLine(r, ctx)
         : renderChatLine(convertChatEvent(rawEvent), groupId === 'conversation'
-          ? { ...ctx, renderMarkdown: (text: string) => docPlaceChips(ctx.renderMarkdown(text)) }
+          ? { ...ctx, renderMarkdown: ctx.renderConversationMarkdown ?? ((text: string) => docPlaceChips(ctx.renderMarkdown(text))) }
           : ctx)
     if (!lineHtml) return null
     // A document hit is a place: tap puts a card of it beside the panel, drag
