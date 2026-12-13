@@ -10133,7 +10133,9 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
             inputRef={inputRef}
             onSubmit={() => {
               const target = composerVoiceTargetSnapshotRef.current?.()
-              if (target && !submitWhenVoiceFinal(() => target.submitCurrent())) target.submitCurrent()
+              if (!target) { sendTapLog('submit without composer handle'); return }
+              if (submitWhenVoiceFinal(() => target.submitCurrent())) { sendTapLog('submit waiting on dictation'); return }
+              sendTapLog('submit', { accepted: target.submitCurrent() })
             }}
             onInterruptTier={(tier) => runInterruptTierRef.current(tier, 'rail')}
             onActivateVoice={() => {
@@ -10758,6 +10760,12 @@ function VoiceMicGlyph({ glyph, label }: { glyph: VoiceComposerGlyph; label: str
   )
 }
 
+// What a tap on the send hint did, step by step, so a tap that sends nothing
+// names the check that stopped it. Never carries draft text.
+function sendTapLog(msg: string, data?: Record<string, unknown>) {
+  log.metric('send-tap', msg, data)
+}
+
 function SendHint({
   sendTargets,
   inputRef,
@@ -10781,7 +10789,7 @@ function SendHint({
   const [dragTier, setDragTier] = useState(0)
   const dragRef = useRef<{
     pointerId: number; startX: number; startY: number; step: number
-    tier: number; moved: boolean; chatTop: number | null
+    tier: number; moved: boolean; chatTop: number | null; armedAt: number
   } | null>(null)
 
   const hasTargets = sendTargets.length > 0
@@ -10803,11 +10811,19 @@ function SendHint({
   // guessed.
   const onPointerDown = useCallback((e: React.PointerEvent) => {
     stopEventPropagation(e)
-    if (e.button !== 0 || !e.isPrimary || dragRef.current) return
+    if (e.button !== 0 || !e.isPrimary || dragRef.current) {
+      const held = dragRef.current
+      sendTapLog('down ignored', {
+        pointerId: e.pointerId, pointerType: e.pointerType, button: e.button, isPrimary: e.isPrimary,
+        heldPointerId: held?.pointerId ?? null, heldForMs: held ? Math.round(performance.now() - held.armedAt) : null,
+      })
+      return
+    }
     e.preventDefault() // Keep the textarea's focus and selection during a tap or pull.
     onActivateVoice?.()
     const ta = inputRef.current as HTMLTextAreaElement | null
     if (!hasTargets) {
+      sendTapLog('down without targets', { pointerId: e.pointerId, pointerType: e.pointerType })
       if (ta && document.activeElement !== ta) ta.focus()
       return
     }
@@ -10816,8 +10832,15 @@ function SendHint({
     const chatEl = (e.currentTarget as HTMLElement).closest('.fleet-chat-shape, .tl-shape') as HTMLElement | null
     const chatRect = chatEl ? chatEl.getBoundingClientRect() : null
     const chatTop = chatRect && chatRect.height > 0 ? chatRect.top : null
-    dragRef.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, step, tier: 0, moved: false, chatTop }
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    dragRef.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, step, tier: 0, moved: false, chatTop, armedAt: performance.now() }
+    let captured = true
+    try {
+      ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    } catch (error) {
+      captured = false
+      sendTapLog('capture failed', { pointerId: e.pointerId, error: (error as Error)?.name ?? String(error) })
+    }
+    sendTapLog('down armed', { pointerId: e.pointerId, pointerType: e.pointerType, captured, hasText: Boolean(ta?.value.trim()) })
   }, [hasTargets, inputRef, onActivateVoice])
 
   const onPointerMove = useCallback((e: React.PointerEvent) => {
@@ -10837,22 +10860,29 @@ function SendHint({
   const activate = () => {
     const ta = inputRef.current
     onActivateVoice?.()
-    if (hasTargets && ta?.value.trim()) onSubmit()
+    const hasDraft = Boolean(ta?.value.trim())
+    sendTapLog('activate', { hasTargets, hasDraft, hasField: Boolean(ta) })
+    if (hasTargets && hasDraft) onSubmit()
     else ta?.focus()
   }
 
   const endDrag = (e: React.PointerEvent) => {
     const d = dragRef.current
-    if (!d || d.pointerId !== e.pointerId) return
+    if (!d || d.pointerId !== e.pointerId) {
+      sendTapLog('end unmatched', { type: e.type, pointerId: e.pointerId, heldPointerId: d?.pointerId ?? null })
+      return
+    }
     stopEventPropagation(e)
     dragRef.current = null
     setDragTier(0)
+    const distance = Math.round(Math.hypot(e.clientX - d.startX, e.clientY - d.startY))
+    sendTapLog('end', { type: e.type, pointerId: e.pointerId, moved: d.moved, distance, tier: d.tier, heldForMs: Math.round(performance.now() - d.armedAt) })
     if (e.type !== 'pointerup') return
     if (d.tier >= 1) {
       onInterruptTier(d.tier)
       return
     }
-    if (!d.moved && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) <= 16) activate()
+    if (!d.moved && distance <= 16) activate()
   }
 
   const update = useCallback(() => {
@@ -10914,6 +10944,7 @@ function SendHint({
       onLostPointerCapture={endDrag}
       onClick={e => {
         stopEventPropagation(e)
+        sendTapLog('click', { detail: e.detail })
         if (e.detail === 0) activate() // Keyboard and assistive activation. Pointers already acted on release.
       }}
     >
