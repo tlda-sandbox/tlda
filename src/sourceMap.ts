@@ -34,6 +34,15 @@ interface PageEntry {
   line: number        // source line number
 }
 
+export async function fetchSourceMap(url: string, signal?: AbortSignal): Promise<{
+  labels?: Label[]
+  pages?: Record<string, PageEntry[]>
+}> {
+  const response = await fetch(appendToken(url), { signal })
+  if (!response.ok) throw new Error(`${response.status}`)
+  return response.json()
+}
+
 let _labels: Label[] = []
 let _labelsByName = new Map<string, Label>()
 let _labelsByNumber = new Map<string, Label>()
@@ -62,10 +71,8 @@ export function load(projectName: string, targets?: Array<{ name: string; pages:
         let pageOffset = 0
         for (const target of targets) {
           try {
-            const r = await fetch(appendToken(`/docs/${projectName}/${target.name}-source-map.json`))
-            if (!r.ok) { pageOffset += target.pages; continue }
-            const data = await r.json()
-            for (const l of (data.labels || []) as Label[]) {
+            const data = await fetchSourceMap(`/docs/${projectName}/${target.name}-source-map.json`)
+            for (const l of data.labels || []) {
               allLabels.push({ ...l, page: l.page + pageOffset, targetName: target.name })
             }
             for (const [pageStr, entries] of Object.entries(data.pages || {})) {
@@ -80,9 +87,7 @@ export function load(projectName: string, targets?: Array<{ name: string; pages:
         _pages = allPages
       } else {
         // Single-target or fallback: bare alias resolves to primary target's file
-        const r = await fetch(appendToken(`/docs/${projectName}/source-map.json`))
-        if (!r.ok) throw new Error(`${r.status}`)
-        const data = await r.json()
+        const data = await fetchSourceMap(`/docs/${projectName}/source-map.json`)
         if (generation !== _generation) return
         _labels = (data.labels || []).map((l: Label) => ({ ...l, targetName: targets?.[0]?.name }))
         _pages = data.pages || {}

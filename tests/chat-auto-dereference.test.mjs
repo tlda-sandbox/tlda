@@ -167,11 +167,10 @@ test('task, range, file, version and project previews read their record and repo
   assert.match(commit, /src\/x\.ts/)
   assert.match(await preview.loadCommitReferencePreview('ffffff1', fetcher({})), /Version ffffff1 unavailable \(HTTP 404: no such record\)/)
 
-  const project = await preview.loadProjectLinkPreview({ project: 'homework-07', page: 2 }, fetcher({
+  const project = await preview.loadProjectLinkPreview({ project: 'homework-07' }, fetcher({
     '/api/projects/homework-07': { name: 'homework-07', title: 'Homework 7', format: 'quarto', documentRoots: [{ path: 'hw.qmd', format: 'qmd' }], buildStatus: 'success' },
   }))
-  assert.match(project, /qmd · hw\.qmd · build success · page 2/)
-  assert.match(project, /<strong>Homework 7<\/strong>/)
+  assert.equal(project, '<div class="chat-line"><strong>Homework 7</strong></div>')
   assert.ok(seen.length >= 5)
 })
 

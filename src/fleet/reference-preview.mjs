@@ -371,23 +371,14 @@ export function projectLinkTarget(value, baseUrl) {
   } catch { return null }
 }
 
-/** The project a viewer link opens, as the server records it. */
-/** @param {{ project: string, page: number | null, item?: string | null }} link */
-export async function loadProjectLinkPreview({ project, page, item = null }, fetcher = fetch) {
+/** The title of the project a viewer link opens. */
+/** @param {{ project: string }} link */
+export async function loadProjectLinkPreview({ project }, fetcher = fetch) {
   try {
     const data = await (await fetchOk(fetcher, `/api/projects/${encodeURIComponent(project)}`)).json()
-    // The project's documents, not a main file: the count, or the one there is.
-    const roots = Array.isArray(data.documentRoots) ? data.documentRoots.map(root => typeof root === 'string' ? root : root?.path).filter(Boolean) : []
-    const documents = roots.length === 1 ? roots[0] : roots.length > 1 ? `${roots.length} documents` : ''
-    const formats = [...new Set((Array.isArray(data.documentRoots) ? data.documentRoots : []).map(root => typeof root === 'string' ? '' : root?.format).filter(Boolean))].join('+')
-    const facts = [formats || data.type, documents, data.buildStatus ? `build ${data.buildStatus}` : '', page ? `page ${page}` : '', item ? `item ${item}` : '']
-      .filter(Boolean).map(fact => esc(String(fact))).join(' · ')
-    return `<div class="reference-preview-project">`
-      + `<div class="reference-preview-time">${facts}</div>`
-      + `<div class="chat-line"><strong>${esc(data.title || data.name || project)}</strong></div>`
-      + `</div>`
-  } catch (error) {
-    return unavailableHtml(`Project ${project}`, error)
+    return `<div class="chat-line"><strong>${esc(data.title || data.name || project)}</strong></div>`
+  } catch {
+    return ''
   }
 }
 

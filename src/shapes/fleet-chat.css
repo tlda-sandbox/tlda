@@ -4673,6 +4673,18 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   max-height: 200px;
   overflow-y: auto;
 }
+.chip-hover-popover.paper-item-preview {
+  width: 760px;
+  max-height: 48vh;
+  padding: 0;
+  background: white;
+}
+.paper-item-preview img {
+  display: block;
+  width: 100%;
+  min-width: 640px;
+  height: auto;
+}
 .document-link-destination {
   overflow-wrap: anywhere;
 }

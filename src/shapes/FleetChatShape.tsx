@@ -118,6 +118,7 @@ import { semanticSearchRequest, threadSearchRequests } from '../fleet/thread-sea
 // @ts-ignore — vanilla JS module
 import { CANONICAL_REFERENCE_SOURCE, canonicalEventReference, parseCanonicalEventRangeReference, parseCanonicalEventReference, parseCanonicalSearchReference } from '../../shared/canonical-references.mjs'
 import { autoDereferenceChatHtml, findReferencedAgent, loadCommitReferencePreview, loadDocumentLinkPreview, loadFileReferencePreview, loadGuidanceSkillNames, loadProjectLinkPreview, loadRangeReferencePreview, loadReferencePreview, loadTaskReferencePreview, parseFileReference, projectLinkTarget, referenceTimeHtml, renderLinkDestinationPreview, renderReferencePreview, slidePreviewTarget } from '../fleet/reference-preview.mjs'
+import { loadPaperItemPreview } from '../fleet/paper-item-preview'
 import { isTerminalAvailableForAgent, visibleChatEvents } from '../fleet/fleet-chat-visibility.mjs'
 import type { Suggestion } from '../fleet-data-adapter'
 import { FleetUsageLimitNotice } from './FleetUsageLimitNotice'
@@ -6663,12 +6664,23 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     // Chip hover — show popover for msg/activity/tool reference chips. The
     // apply-line's proposal ref (.apply-ref) opts into this same machinery via a
     // data-token, so we don't maintain a second hover handler.
-    function mountChipPreview(popover: HTMLDivElement) {
+    function mountChipPreview(popover: HTMLDivElement, paperAnchor?: DOMRect) {
       popover.addEventListener('mouseleave', () => popover.remove())
       popover.style.boxSizing = 'border-box'
-      popover.style.maxWidth = `${Math.max(0, Math.min(w, window.innerWidth - 16))}px`
+      const viewportWidth = window.innerWidth - 16
+      popover.style.maxWidth = `${Math.max(0, paperAnchor ? viewportWidth : Math.min(w, viewportWidth))}px`
       document.body.appendChild(popover)
-      const bounds = popover.getBoundingClientRect()
+      let bounds = popover.getBoundingClientRect()
+      if (paperAnchor && bounds.top < 8) {
+        const above = paperAnchor.top - 12
+        const below = window.innerHeight - paperAnchor.bottom - 12
+        if (below > above) {
+          popover.style.bottom = 'auto'
+          popover.style.top = `${paperAnchor.bottom + 4}px`
+        }
+        popover.style.maxHeight = `${Math.max(0, Math.min(bounds.height, Math.max(above, below)))}px`
+        bounds = popover.getBoundingClientRect()
+      }
       if (bounds.right > window.innerWidth - 8 || bounds.left < 8) {
         popover.style.left = `${Math.max(8, window.innerWidth - bounds.width - 8)}px`
       }
@@ -6718,18 +6730,24 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       // the sequence on. Not `:hover`: a tap on the eye sets no hover on a
       // touch screen, since the eye cancels the press the mouse events come from.
       const stillHovered = () => hoverSeq === chipHoverSeq && !!liveChip()
-      const showPopover = (html: string) => {
+      const showPopover = (content: string | HTMLImageElement) => {
         const popover = document.createElement('div')
         popover.className = 'chip-hover-popover fleet-chat-shape'
-        popover.innerHTML = html
+        const paper = typeof content !== 'string'
+        if (paper) {
+          popover.classList.add('paper-item-preview')
+          popover.appendChild(content)
+        } else {
+          popover.innerHTML = content
+        }
         const chipRect = chipBox()
         Object.assign(popover.style, { position: 'fixed', left: `${chipRect.left}px`,
           bottom: `${window.innerHeight - chipRect.top + 4}px`, zIndex: '10000' })
-        mountChipPreview(popover)
+        mountChipPreview(popover, paper ? chipRect : undefined)
       }
       const showLoaded = async (load: Promise<string>) => {
         const html = await load
-        if (stillHovered()) showPopover(html)
+        if (html && stillHovered()) showPopover(html)
       }
       const ref = chip.dataset
       const markdown = notePreviewChipSource(chip)
@@ -6795,6 +6813,11 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
         if (!stillHovered()) return
       }
       const projectLink = chip.tagName === 'A' && !chip.hasAttribute('data-token') ? projectLinkTarget(linkHref, window.location.href) : null
+      if (projectLink?.item) {
+        const { name, image } = await loadPaperItemPreview({ ...projectLink, item: projectLink.item }, chip.textContent?.trim() || '', controller.signal)
+        if (stillHovered()) showPopover(image || `<div class="chat-line">${esc(name)}</div>`)
+        return
+      }
       if (projectLink) return showLoaded(loadProjectLinkPreview(projectLink))
       if (chip.dataset.docUrl) {
         const href = chip.getAttribute('href') || chip.dataset.docUrl
