@@ -39,6 +39,7 @@ import { goToDeckPlace, hideSlide, showAnySlidePreview } from '../sourceSlideHov
 import { anchorIndex, getIndexDeferredAnchors, getNavigateToAnchor } from '../stores/anchorIndex'
 import { changeStore, onShapeChangeUpdate, type ChangeRegion } from '../stores/changeStore'
 import { getPageUrl, getPageFilename } from '../stores/pageUrlStore'
+import { log } from '../logger'
 import { setPageRenderHash } from '../stores/renderHashStore'
 import { subscribeSvgText, getSvgText, setSvgText } from '../stores/svgTextStore'
 import { svgViewBoxStore } from '../stores/svgViewBoxStore'
@@ -1394,6 +1395,18 @@ function useAppSvgPage(page: ReaderSvgPage, isNearViewport: boolean, content: Re
     followClick: (e: MouseEvent) => {
       const navigate = getNavigateToAnchor()
       const targetName = getPageFilename(shape.props.pageIndex)?.replace(/-page-\d+\.svg(?:\?.*)?$/, '')
+      const link = e.target instanceof Element ? e.target.closest('[data-anchor],[data-href]') : null
+      if (link) {
+        log.metric('paper-link', 'click', {
+          pageTarget: targetName ?? null,
+          pageFilename: getPageFilename(shape.props.pageIndex) ?? null,
+          pageIndex: shape.props.pageIndex,
+          anchor: link.getAttribute('data-anchor'),
+          href: link.getAttribute('data-href'),
+          title: link.getAttribute('data-title'),
+          navigatorSet: !!navigate,
+        })
+      }
       handleSvgPageLinkClick(e, navigate ? (anchor, title, target) => navigate(anchor, title, target || targetName) : null,
         href => openPaperDocumentLink(editor, { x: e.clientX + 16, y: e.clientY }, href, message => showNavigateToast(editor, shape.id, message)), getIndexDeferredAnchors())
     },

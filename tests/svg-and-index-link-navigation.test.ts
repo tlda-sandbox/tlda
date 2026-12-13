@@ -414,3 +414,38 @@ test('an item link levels the reader with the margin marker\'s point, as a marke
     sourceMap.clear()
   }
 })
+
+test('a page-file link reaches the resolver with its own target, and a printed-number retry is reported', async () => {
+  const { handleSvgPageLinkClick, rewriteSvgPageLinks } = await import('../src/shapes/svgPageLinks.ts')
+  const { log } = await import('../src/logger.ts')
+  const dom = new JSDOM(`<!doctype html><div id="wrap"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <a id="s422" xlink:href="supplementary_appendix-page-74.svg.tmp#loc257" xlink:title="equation.4.22"><text>S4.22</text></a>
+  </svg></div>`, { url: 'https://app.example.test/' })
+  const previousElement = globalThis.Element
+  const originalMetric = log.metric
+  const metrics: Array<{ ns: string; msg: string; data: unknown }> = []
+  log.metric = (ns: string, msg: string, data?: unknown) => { metrics.push({ ns, msg, data }) }
+  Object.defineProperty(globalThis, 'Element', { configurable: true, value: dom.window.Element })
+  try {
+    rewriteSvgPageLinks(dom.window.document.getElementById('wrap')!, dom.window.document)
+    const link = dom.window.document.getElementById('s422')!
+    const click = () => {
+      const evt = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true })
+      Object.defineProperty(evt, 'target', { value: link.querySelector('text') })
+      return evt
+    }
+    const calls: Array<[string, string, string | undefined]> = []
+    assert.equal(handleSvgPageLinkClick(click(), (id, title, target) => { calls.push([id, title, target]); return true }, () => {}), true)
+    assert.deepEqual(calls, [['loc257', 'equation.4.22', 'supplementary_appendix']])
+    assert.deepEqual(metrics, [], 'a first-try resolution adds no retry record')
+
+    calls.length = 0
+    assert.equal(handleSvgPageLinkClick(click(), (id, title, target) => { calls.push([id, title, target]); return id === 'S4.22' }, () => {}), true)
+    assert.deepEqual(calls, [['loc257', 'equation.4.22', 'supplementary_appendix'], ['S4.22', 'S4.22', 'supplementary_appendix']])
+    assert.deepEqual(metrics, [{ ns: 'paper-link', msg: 'printed-number fallback', data: { printed: 'S4.22', targetName: 'supplementary_appendix', resolved: true } }])
+  } finally {
+    log.metric = originalMetric
+    Object.defineProperty(globalThis, 'Element', { configurable: true, value: previousElement })
+    dom.window.close()
+  }
+})

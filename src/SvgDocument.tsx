@@ -1592,13 +1592,30 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
 
           setIndexDeferredAnchors(() => indexUnloadedPageAnchors(editor, document))
           setNavigateToAnchor((anchorId: string, title: string, targetName?: string) => {
-            if (targetName && !document.targets?.some(t => t.name === targetName)) return false
+            // Every paper-link resolution reports which lookup answered and
+            // where it sent the reader, so a report of "it took me somewhere
+            // else" can be read from the client log.
+            const cameraBefore = editor.getCamera()
+            const trace = (via: 'source-map' | 'anchor-index' | 'none', result: { page?: number; label?: string; docviews?: number } = {}) => {
+              const cameraAfter = editor.getCamera()
+              log.metric('paper-link', 'resolve', {
+                anchor: anchorId, title, targetName: targetName ?? null, via,
+                page: result.page ?? null,
+                resolvedTarget: result.page ? document.pages[result.page - 1]?.targetName ?? null : null,
+                label: result.label ?? null,
+                docviewsUpdated: result.docviews ?? 0,
+                cameraBefore: { x: cameraBefore.x, y: cameraBefore.y, z: cameraBefore.z },
+                cameraAfter: { x: cameraAfter.x, y: cameraAfter.y, z: cameraAfter.z },
+              })
+            }
+            if (targetName && !document.targets?.some(t => t.name === targetName)) { trace('none'); return false }
             let page = -1
             let yTop = 0, yBottom = PDF_HEIGHT
             let labelForRegion = anchorId
 
             // 1. Resolve page from source map (works for all labels, even unloaded pages)
             const smMatch = sourceMap.resolveReference(anchorId, title, targetName)
+            let via: 'source-map' | 'anchor-index' = 'source-map'
             if (smMatch && smMatch.page >= 1 && smMatch.page <= document.pages.length) {
               page = smMatch.page
               labelForRegion = smMatch.label
@@ -1612,6 +1629,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             const candidateEntry = anchorIndex.get(anchorId)
             const entry = candidateEntry && (!targetName || document.pages.some(p => p.shapeId === candidateEntry.pageShapeId && p.targetName === targetName)) ? candidateEntry : undefined
             if (page < 1 && entry) {
+              via = 'anchor-index'
               const svgPageIdx = document.pages.findIndex(p => p.shapeId === entry.pageShapeId)
               if (svgPageIdx >= 0) page = svgPageIdx + 1
               const svgVB = getSvgViewBox(entry.pageShapeId)
@@ -1625,19 +1643,20 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
               }
             }
 
-            if (page < 1) return false
+            if (page < 1) { trace('none'); return false }
 
             const labelTitle = smMatch ? `${smMatch.type}.${smMatch.number}` : (title || anchorId)
             const { displayLabel } = anchorIdToLabel(labelTitle)
 
             const dvTitle = (displayLabel || anchorId).replace(/^equation\./, 'eq ').replace(/^theorem\./, 'thm ')
-            updateReferenceDocviews(editor, {
+            const docviews = updateReferenceDocviews(editor, {
               label: labelForRegion,
               page,
               yTop,
               yBottom,
               title: dvTitle,
             })
+            trace(via, { page, label: labelForRegion, docviews })
             return true
           })
 

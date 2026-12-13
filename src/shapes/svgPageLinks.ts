@@ -1,3 +1,5 @@
+import { log } from '../logger.ts'
+
 const DISALLOWED_SVG_HREF_SCHEME = /^(?:javascript|data|vbscript):/i
 
 export function classifySvgLinkHref(rawHref: string): { anchor: string | null; externalHref: string | null } {
@@ -72,8 +74,10 @@ export function handleSvgPageLinkClick(
     // Already-built pages may predate retained compiled destinations. Their
     // printed number is usable only when the document resolver finds it unique.
     const printed = (link.textContent || '').replace(/\s+/g, '')
-    return /^(?:\d+(?:\.\d+)*|[A-Z](?:\.?\d+)*)$/.test(printed)
-      && navigateToAnchor(printed, printed, targetName) === true
+    if (!/^(?:\d+(?:\.\d+)*|[A-Z](?:\.?\d+)*)$/.test(printed)) return false
+    const resolved = navigateToAnchor(printed, printed, targetName) === true
+    log.metric('paper-link', 'printed-number fallback', { printed, targetName: targetName ?? null, resolved })
+    return resolved
   }
   const anchorTarget = eventTarget.closest('[data-anchor]')
   if (anchorTarget) {
