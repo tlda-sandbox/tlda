@@ -1,4 +1,4 @@
-import { createShapeId, type Editor, type TLShape, type TLShapeId } from 'tldraw'
+import { createShapeId, react, type Editor, type TLShape, type TLShapeId } from 'tldraw'
 import type { SvgPage } from './loaders/types'
 import { BESIDE_PAPER_ROLE, besidePaperX, paperPageTop, stackBesidePaper } from './loaders/besidePaper'
 import { ColumnHandle, COLUMN_HANDLE_HEIGHT } from './hooks/columnHandle'
@@ -99,11 +99,23 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
   const unsubVisibility = subscribePaperLeanVisibility(applyLocalVisibility)
   applyLocalVisibility()
 
+  // The bar is a fixed length, and a paper can run longer than it: a bar
+  // centred on the paper's top ends partway down, and past that end there is
+  // nothing to drag. So its middle stays level with where this viewer is
+  // looking, and it is moved only once the view has gone a quarter of its
+  // length away. It is this tab's alone (local), so following the view moves
+  // nothing for anyone else.
+  const handleMiddle = () => {
+    const view = editor.getViewportPageBounds()
+    return view.y + view.h / 2
+  }
   const syncHandle = (x: number) => {
     const shape = editor.getShape(handleId)
     const targetX = x - 10
-    const targetY = currentY() - COLUMN_HANDLE_HEIGHT / 2
-    if (!shape || (Math.abs(shape.x - targetX) <= 0.5 && Math.abs(shape.y - targetY) <= 0.5)) return
+    const targetY = handleMiddle() - COLUMN_HANDLE_HEIGHT / 2
+    if (!shape || (Math.abs(shape.x - targetX) <= 0.5 && Math.abs(shape.y - targetY) <= COLUMN_HANDLE_HEIGHT / 4)) return
+    // Never under a drag in progress: the drag is the pointer's, not the bar's place.
+    if (editor.isIn('select.translating') && editor.getSelectedShapeIds().includes(handleId)) return
     // Until this viewer's identity is known there is no handle to follow
     // drags, but the bar the canvas already holds (where another viewer last
     // put it) is still put beside this viewer's column, in this tab only.
@@ -190,17 +202,30 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
         restack()
       },
     })
-    handle.create(currentX() - 10, currentY())
+    handle.create(currentX() - 10, handleMiddle())
   }
   if (isDeviceReady()) createHandle()
   else void whenDeviceReady().then(createHandle)
   // Identity can resolve after the column is laid out; the handle then comes
   // with it rather than with the next rebuild.
   const unsubIdentity = subscribe('identity', null, createHandle)
+  // Keep the bar level with the view as the reader moves down the paper.
+  let followScheduled = false
+  const stopFollow = react('paper-lean handle follows the view', () => {
+    editor.getViewportPageBounds()
+    if (followScheduled) return
+    followScheduled = true
+    queueMicrotask(() => {
+      followScheduled = false
+      if (disposed) return
+      editor.store.mergeRemoteChanges(() => syncHandle(currentX()))
+    })
+  })
 
   watched.set(editor, { project, readingOffset, stop: (successor = false) => {
     disposed = true
     unsubIdentity()
+    stopFollow()
     stops.forEach(s => s())
     unsubVisibility()
     unregisterEditor()
