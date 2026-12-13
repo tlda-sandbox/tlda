@@ -306,6 +306,8 @@ type AnchoredUpScroll = {
   clampGuard: 'no-scroll-height' | 'max-not-below-sensor' | 'raw-off-max'
   input: {
     wheelAgeMs: number | null
+    wheelDeltaX: number | null
+    wheelGestureOwner: 'chat' | null
     touchAgeMs: number | null
     keyAgeMs: number | null
     pointerAgeMs: number | null
@@ -3300,7 +3302,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   const departEpsRef = useRef(ANCHORED_FOLLOW_OFF_TOLERANCE_PX)
   const sensorTopRef = useRef(ANCHORED_SENSOR_MID)
   const tailModeRef = useRef(true)
-  const lastWheelRef = useRef<{ at: number, deltaY: number, deltaMode: number, deltaX: number } | null>(null)
+  const lastWheelRef = useRef<{ at: number, deltaY: number, deltaMode: number, deltaX: number, owner?: 'chat' } | null>(null)
   // Touch and keys move the scroller without a wheel. Recorded like the wheel
   // so a follow-off snapshot shows whether any input preceded it.
   const lastTouchRef = useRef<{ at: number } | null>(null)
@@ -3557,9 +3559,11 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       sliceTransform: slice ? getComputedStyle(slice).transform : null,
       lastRowTop: lastRow?.offsetTop ?? null,
       lastRowHeight: lastRow?.offsetHeight ?? null,
+      wheelDeltaX: wheel?.deltaX ?? null,
       wheelDeltaY: wheel?.deltaY ?? null,
       wheelDeltaMode: wheel?.deltaMode ?? null,
       wheelAgeMs: wheel ? now - wheel.at : null,
+      wheelGestureOwner: wheel?.owner ?? null,
       touchAgeMs: touch ? now - touch.at : null,
       key: key?.key ?? null,
       keyAgeMs: key ? now - key.at : null,
@@ -3904,7 +3908,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     // callback is the real one — anyone holding this exact node, without a
     // React ref into this instance, can call it.
     const anchoredEl = scrollerRef.current as (HTMLDivElement & {
-      __tldaNoteWheelIntent?: ((deltaY: number, deltaMode: number, deltaX?: number) => void) | null
+      __tldaNoteWheelIntent?: ((deltaY: number, deltaMode: number, deltaX: number, owner?: 'chat') => void) | null
       __tldaNoteCollapseLanding?: ((top: number | null) => void) | null
     }) | null
     if (anchoredEl) {
@@ -3922,11 +3926,11 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       departEpsRef.current = ANCHORED_FOLLOW_OFF_TOLERANCE_PX + paddingBottom
       setViewportHeight(nextHeight)
       const decorated = el as HTMLDivElement & {
-        __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX?: number) => void
+        __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX: number, owner?: 'chat') => void
         __tldaNoteCollapseLanding?: (top: number | null) => void
       }
-      decorated.__tldaNoteWheelIntent = (deltaY, deltaMode, deltaX = 0) => {
-        lastWheelRef.current = { at: Date.now(), deltaY, deltaMode, deltaX }
+      decorated.__tldaNoteWheelIntent = (deltaY, deltaMode, deltaX, owner) => {
+        lastWheelRef.current = { at: Date.now(), deltaY, deltaMode, deltaX, owner }
       }
       decorated.__tldaNoteCollapseLanding = top => {
         lastRowBoxCacheRef.current = null
@@ -4801,6 +4805,8 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
               : 'raw-off-max',
           input: {
             wheelAgeMs: age(lastWheelRef.current?.at),
+            wheelDeltaX: lastWheelRef.current?.deltaX ?? null,
+            wheelGestureOwner: lastWheelRef.current?.owner ?? null,
             touchAgeMs: age(lastTouchRef.current?.at),
             keyAgeMs: age(lastKeyRef.current?.at),
             pointerAgeMs: age(lastPointerAtRef.current),

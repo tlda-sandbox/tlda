@@ -1,0 +1,108 @@
+import { tlenv, Vec, type Editor } from 'tldraw'
+import { markdownFenceWheelX, overflowingCodeFence } from '../../shared/markdown-fence-wheel.mjs'
+
+const WHEEL_GESTURE_GAP_MS = 250
+
+type WheelSurface = 'canvas' | HTMLElement
+type RouteWheel = (e: WheelEvent, surface: WheelSurface, timeOrigin: number) => void
+const hudWheelRoutes = new WeakMap<Editor, RouteWheel>()
+
+export function dispatchMainCanvasWheel(mainEditor: Editor, e: Pick<WheelEvent,
+  'deltaX' | 'deltaY' | 'clientX' | 'clientY' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>,
+  delta = new Vec(-e.deltaX, -e.deltaY, 0)) {
+  mainEditor.focus({ focusContainer: false })
+  mainEditor.dispatch({
+    type: 'wheel',
+    name: 'wheel',
+    delta,
+    point: new Vec(e.clientX, e.clientY),
+    shiftKey: e.shiftKey,
+    altKey: e.altKey,
+    ctrlKey: e.metaKey || e.ctrlKey,
+    metaKey: e.metaKey,
+    accelKey: e.metaKey || e.ctrlKey,
+  })
+}
+
+export function scrollFleetChatWheel(log: HTMLElement, e: WheelEvent, owner?: 'chat') {
+  log.scrollTop += e.deltaY
+  const scroller = log as HTMLElement & {
+    __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX: number, owner?: 'chat') => void
+  }
+  scroller.__tldaNoteWheelIntent?.(e.deltaY, e.deltaMode, e.deltaX, owner)
+}
+
+export function attachFleetHudWheel(editor: Editor, getHud: () => HTMLElement | null) {
+  const container = editor.getContainer()
+  const view = container.ownerDocument.defaultView!
+  let gesture: { owner: WheelSurface, lastAt: number } | undefined
+
+  const route: RouteWheel = (e, surface, timeOrigin) => {
+    if (!getHud()) return
+    if (e.ctrlKey || e.metaKey) {
+      gesture = undefined
+      return
+    }
+    if (!e.deltaX && !e.deltaY) return
+
+    const at = timeOrigin + e.timeStamp
+    if (!gesture || at - gesture.lastAt >= WHEEL_GESTURE_GAP_MS
+      || (gesture.owner !== 'canvas' && !gesture.owner.isConnected)) {
+      gesture = { owner: surface, lastAt: at }
+    }
+    gesture.lastAt = Math.max(at, gesture.lastAt)
+    const { owner } = gesture
+    if (owner === 'canvas' && surface === 'canvas') return
+
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    if (owner === 'canvas') {
+      // Match TLDraw's native Shift-wheel direction. macOS already reports X.
+      const shiftToX = e.shiftKey && !e.altKey && !tlenv.isDarwin && !tlenv.isIos
+      dispatchMainCanvasWheel(editor, e, shiftToX ? new Vec(-e.deltaY, 0, 0) : undefined)
+    } else {
+      scrollFleetChatWheel(owner, e, 'chat')
+    }
+  }
+
+  const onWheel = (e: WheelEvent) => {
+    const target = e.target
+    if (!(target instanceof Element)) return
+    const hud = getHud()
+    if (hud?.contains(target)) {
+      const log = target.closest<HTMLElement>('.fleet-chat-log')
+      if (log && log.scrollHeight > log.clientHeight) route(e, log, view.performance.timeOrigin)
+      return
+    }
+    const canvas = target.closest('.tl-canvas')
+    if (canvas?.closest('.tl-container') === container
+      && !target.closest('[data-viewport-id], .fleet-chat-shape')) {
+      route(e, 'canvas', view.performance.timeOrigin)
+    }
+  }
+
+  hudWheelRoutes.set(editor, route)
+  view.addEventListener('wheel', onWheel, { capture: true, passive: false })
+  return () => {
+    view.removeEventListener('wheel', onWheel, true)
+    hudWheelRoutes.delete(editor)
+  }
+}
+
+// Observe the original wheel in the page. Its normal postMessage may be
+// handled after a later wheel over the HUD has already reached this window.
+export function attachFleetHudDocumentWheel(editor: Editor, doc: Document) {
+  const view = doc.defaultView
+  if (!view) return () => {}
+  const onWheel = (e: WheelEvent) => {
+    const route = hudWheelRoutes.get(editor)
+    if (!route) return
+    const target = e.target as Element | null
+    if (target?.closest?.('.tlda-scroll')) return
+    if ((e.shiftKey || !e.deltaY) && doc.body?.hasAttribute('data-tlda-markdown')
+      && markdownFenceWheelX(e) && overflowingCodeFence(target)) return
+    route(e, 'canvas', view.performance.timeOrigin)
+  }
+  view.addEventListener('wheel', onWheel, { capture: true, passive: false })
+  return () => view.removeEventListener('wheel', onWheel, true)
+}

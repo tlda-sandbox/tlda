@@ -37,6 +37,7 @@ import { ProjectContext } from '../PanelContext'
 import { retriedPreviewUrl } from '../hooks/docVersionReload'
 import type { PreviewUrl } from '../hooks/docVersionReload'
 import { setHtmlHeadingOutline } from '../htmlHeadingOutline'
+import { attachFleetHudDocumentWheel } from '../overlays/fleet-hud-wheel'
 
 // A Paper ⇄ Lean name: its preview eye and its click.
 const LEAN_LINK_SELECTOR = '[data-lean-jump-label]'
@@ -1071,6 +1072,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shap
       const doc = iframe.contentDocument
       if (doc) {
         const pencil = attachBrowsePencilGestures(editor, doc, iframe)
+        const wheel = viewportId ? () => {} : attachFleetHudDocumentWheel(editor, doc)
         const isPaperLean = Boolean(project?.projectName && PAPER_LEAN_URL_RE.test(shape.props.url || ''))
         // A Paper ⇄ Lean section is generated from the Lean, which is read on
         // the canvas and never edited from it: it has no source to open.
@@ -1132,13 +1134,13 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shap
           })
         }
         const leanHover = () => { if (leanEyeTimer) clearTimeout(leanEyeTimer); leanEyes() }
-        detach = () => { pencil(); source(); leanSource(); leanTypes(); leanHover() }
+        detach = () => { pencil(); wheel(); source(); leanSource(); leanTypes(); leanHover() }
       }
     }
     iframe.addEventListener('load', attach)
     attach()
     return () => { iframe.removeEventListener('load', attach); detach?.() }
-  }, [editor, isNearViewport, routedElsewhere, urlWithParams, loadFailed, frameEpoch, project?.projectName, shape.props.source, shape.id])
+  }, [editor, isNearViewport, routedElsewhere, urlWithParams, loadFailed, frameEpoch, project?.projectName, shape.props.source, shape.id, viewportId])
 
   // Re-request a placeholder's document. A failure can be transient — a reload
   // that landed mid-publish — so the placeholder offers the retry rather than

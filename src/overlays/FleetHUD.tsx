@@ -12,6 +12,7 @@ import { computed, react, useValue } from 'tldraw'
 import type { Editor, TLShape, TLShapeId, TLViewportId } from 'tldraw'
 import { installSourceEditorClickThrough } from './source-editor-click-through'
 import { CanvasClipPanel, syncCanvasClipPanelViewportCamera, type ClipBounds } from '../CanvasClipPanel'
+import { attachFleetHudWheel } from './fleet-hud-wheel'
 import { maximizedFleetPanel } from '../shapes/fleet-maximize'
 import { useFleetIdentity } from '../fleet-data-adapter'
 import { FleetBasestarGlyph } from '../pills/FleetIconPill'
@@ -1416,6 +1417,10 @@ export function FleetHUD({
       }, { history: 'ignore' })
     }
   }, [expanded, fleetBounds, mainEditor])
+
+  useEffect(() => {
+    if (expanded) return attachFleetHudWheel(mainEditor, () => hudRef.current)
+  }, [expanded, mainEditor])
 
   // Track main camera through the WM parent layer. Same-zoom main camera pans
   // enter the core as page-unit deltas; the main-camera layer converts them to

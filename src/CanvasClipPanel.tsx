@@ -15,7 +15,7 @@ import { beginMarkdownFenceDrag, markdownFenceWheelX, scrollMarkdownFenceInFrame
 import { ProjectContext } from './PanelContext'
 import { installCoverClickThrough } from './clipCoverClick'
 import { filedSourcePath, htmlSourceClick } from './htmlSourceClick'
-import { TldrawViewport, Vec, stopEventPropagation, useValue } from 'tldraw'
+import { TldrawViewport, stopEventPropagation, useValue } from 'tldraw'
 import type { Editor, TLShape, TLViewportId } from 'tldraw'
 import {
   canvasClipSurfaceCamera,
@@ -37,6 +37,7 @@ import {
 import { VisibilityViewportProvider } from './shapes/useIsInViewport'
 import { createSoftAxisGains } from './softAxisGains'
 import { canvasClipPanCamera, canvasClipWheelCamera, canvasClipWheelViewportHost, isCanvasClipWheelMessage } from './canvas-clip-wheel'
+import { dispatchMainCanvasWheel, scrollFleetChatWheel } from './overlays/fleet-hud-wheel'
 import { createCanvasClipShapePredicate } from './canvas-clip-shape-predicate'
 import { attachCanvasClipInput } from './canvas-clip-input'
 import './CanvasClipPanel.css'
@@ -61,22 +62,6 @@ function applyViewportCameraToDom(canvas: HTMLDivElement | null, camera: { x: nu
 
 function isEditableWheelTarget(target: Element) {
   return !!target.closest('input, textarea, select, button, a, [contenteditable="true"], [role="button"]')
-}
-
-function dispatchMainCanvasWheel(mainEditor: Editor, e: Pick<WheelEvent,
-  'deltaX' | 'deltaY' | 'clientX' | 'clientY' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>) {
-  mainEditor.focus({ focusContainer: false })
-  mainEditor.dispatch({
-    type: 'wheel',
-    name: 'wheel',
-    delta: new Vec(-e.deltaX, -e.deltaY, 0),
-    point: new Vec(e.clientX, e.clientY),
-    shiftKey: e.shiftKey,
-    altKey: e.altKey,
-    ctrlKey: e.metaKey || e.ctrlKey,
-    metaKey: e.metaKey,
-    accelKey: e.metaKey || e.ctrlKey,
-  })
 }
 
 export function syncCanvasClipPanelViewportCamera(
@@ -260,14 +245,13 @@ export function CanvasClipPanel({
         e.preventDefault()
         e.stopPropagation()
         e.stopImmediatePropagation()
-        log.scrollTop += e.deltaY
         // AnchoredChatList's own onWheel never sees this: we're an ancestor
         // capture listener and stopImmediatePropagation keeps the same wheel
         // from also panning/zooming the HUD camera. Tell it directly so this
         // still counts as real wheel input instead of an untraceable scrollTop
         // write — `fleet-user-scroll` used to be that signal and nothing has
         // ever listened for it.
-        ;(log as HTMLElement & { __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX?: number) => void }).__tldaNoteWheelIntent?.(e.deltaY, e.deltaMode, e.deltaX)
+        scrollFleetChatWheel(log, e)
         return
       }
 
