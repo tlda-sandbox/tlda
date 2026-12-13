@@ -282,13 +282,11 @@ html[data-theme="dark"] .LoadingScreen {
   position: relative;
 }
 
-/* Double-tap zoom off on the index page and its chat; pinch stays. Skip's phone
-   got stuck zoomed on the index (2026-12-02) after dragging pills. Stricter
-   values below these (rows' pan-y, the chat log's pan-y, drag handles' none)
-   still win, since a touch's action is the intersection along its ancestors. */
+/* Keep scrolling available while a thumb gesture on the index or its maximized
+   chat leaves the page at its current scale. */
 .PickerScreen,
 .index-top-chat {
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 
 /* The box the chat sits in: a size and a centre, and nothing else. The panel
