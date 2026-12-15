@@ -108,12 +108,9 @@ export function hasActivePaperLean(project: string): boolean {
   return (activeCounts.get(project) ?? 0) > 0
 }
 
-/** If the Paper ⇄ Lean column on `editor` is locally hidden, reveal it. */
-export function revealPaperLeanForEditor(editor: Editor): void {
-  const project = editorColumn.get(editor)?.project
-  if (project && !isPaperLeanVisible(project)) {
-    setPaperLeanVisible(project, true)
-  }
+export function isPaperLeanHidden(editor: Editor): boolean {
+  const column = editorColumn.get(editor)
+  return !!column && !isPaperLeanVisible(column.project)
 }
 
 export function getPaperLeanReturn(project: string): PaperLeanReturnTarget | null {

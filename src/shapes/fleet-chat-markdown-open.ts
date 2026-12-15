@@ -23,7 +23,7 @@ import { documentPreviewTarget, loadDocumentLinkPreview, projectLinkTarget, slid
 import { resolveSlideFrame } from '../slideFramePlace'
 import { allLabels, firstTypesetLine, resolveSourcePlace } from '../sourceMap'
 import { jumpToPaperLeanEntry } from '../paperLeanJump'
-import { getPaperLeanSections } from '../paperLeanVisibility'
+import { getPaperLeanSections, isPaperLeanVisible, subscribePaperLeanVisibility } from '../paperLeanVisibility'
 import { keyOf, paperPoints, subscribe as subscribePaperPoints } from '../leanCircuitPoints'
 import { htmlIframeElements } from '../htmlIframeRegistry'
 import { navigateToAnchor, navigateToPage, navigateToSourcePage } from '../panels/helpers'
@@ -181,7 +181,7 @@ export function openProjectPageLink(editor: Editor, target: HTMLElement, doc: Pi
 /**
  * A paper item by its \label, `/?project=<p>&item=<label>[&target=<texBase>]`
  * (shared/paper-item-link.mjs): the reader moves to where the item is printed,
- * a third of the way down the view, and when the Paper ⇄ Lean column carries
+ * a third of the way down the view, and when the visible Paper ⇄ Lean column carries
  * the item its declaration is brought level with it, as a margin marker's
  * click does (jumpToPaperLeanEntry, the paper kept in place). Level with the
  * point the marker is drawn at (where the item is printed, measured on the
@@ -216,22 +216,32 @@ function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectNa
   const view = editor.getViewportPageBounds()
   const known = printedAt()
   editor.centerOnPoint({ x: place.pageBounds.x + place.pageBounds.width / 2, y: (known ? place.pageBounds.y + known.y : place.canvasY) + view.h / 6 })
-  if (!section) return
+  if (!section || !isPaperLeanVisible(doc.projectName)) return
+  // Hiding ends this alignment, even if the reader shows Lean again before
+  // a delayed page measurement or the next layout pass.
+  let cancelled = false
+  const stopWatching = subscribePaperLeanVisibility(() => {
+    if (!isPaperLeanVisible(doc.projectName)) cancelled = true
+  })
   const levelWith = (point: { x: number; y: number } | null) =>
     point ? { paperOffsetX: point.x, paperOffsetY: point.y } : { paperOffsetY: place.canvasY - place.pageBounds.y }
-  const jump = (point: { x: number; y: number } | null) => void jumpToPaperLeanEntry(editor, {
-    target: section.target, label: label.label, paperShapeId: pageShape.id, ...levelWith(point), onError: showError,
-  }).then(() => relevel())
+  const jump = (point: { x: number; y: number } | null) => {
+    if (cancelled || editor.isDisposed) return stopWatching()
+    void jumpToPaperLeanEntry(editor, {
+      target: section.target, label: label.label, paperShapeId: pageShape.id, ...levelWith(point), onError: showError,
+    }).then(() => relevel()).finally(stopWatching)
+  }
   // The column restacks while the layout settles after the move, which can
   // take it off the item's level. While the view is where the move left it,
   // the column alone is brought level again (keepCamera: the paper and the
   // view never move); the reader moving the view ends this.
   const relevel = async () => {
+    if (cancelled || editor.isDisposed) return
     const camera = editor.getCamera()
     const started = Date.now()
     while (Date.now() - started < RELEVEL_MS) {
       await new Promise(resolve => setTimeout(resolve, 300))
-      if (editor.isDisposed) return
+      if (cancelled || editor.isDisposed) return
       const now = editor.getCamera()
       if (now.x !== camera.x || now.y !== camera.y || now.z !== camera.z) return
       await jumpToPaperLeanEntry(editor, { target: section.target, label: label.label, paperShapeId: pageShape.id, ...levelWith(printedAt()), keepCamera: true, pulse: false })
@@ -283,14 +293,15 @@ export function openInitialPaperItem(editor: Editor, projectName: string) {
     const restored = Boolean((window as Window & { __tldaCameraRestoredAt?: number }).__tldaCameraRestoredAt) || elapsed > 1500
     // The column is listed once its sections are placed; a paper without one
     // waits a few seconds for it and then goes without.
-    const sections = getPaperLeanSections(editor)
+    const visible = isPaperLeanVisible(projectName)
+    const sections = visible ? getPaperLeanSections(editor) : []
     const section = label && sections.find(page => page.paperLeanEntries?.some(entry => entry.label === label.label
       && (!label.targetName || entry.target === label.targetName)))
     // The section's frame reports loaded before its entries are in on a
     // first load; the jump then finds no entry. Wait for the entry itself.
     const entryLoaded = !section || Boolean(htmlIframeElements.get(section.shapeId)?.contentDocument
       ?.querySelector(`[data-lean-label="${CSS.escape(label.label)}"]`)) || elapsed > 8000
-    const columnReady = !label || (sections.length > 0 && entryLoaded) || elapsed > 5000 && !section
+    const columnReady = !visible || !label || (sections.length > 0 && entryLoaded) || elapsed > 5000 && !section
     if (elapsed < 20_000 && (!labels.length || !pageReady || !restored || !columnReady)) {
       window.setTimeout(attempt, 150)
       return

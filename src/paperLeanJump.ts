@@ -2,7 +2,7 @@ import type { Editor, TLShape, TLShapeId } from 'tldraw'
 import { paperLeanAnchor } from '../shared/paper-lean-anchor.mjs'
 import { describeHtmlIframeLayout, htmlIframeElements, whenHtmlIframeLoaded } from './htmlIframeRegistry'
 import { ANCHOR_RESOLVE_TIMEOUT_MS } from './html-page-navigation-helpers'
-import { getPaperLeanPlacement, getPaperLeanSections, revealPaperLeanForEditor } from './paperLeanVisibility'
+import { getPaperLeanPlacement, getPaperLeanSections, isPaperLeanHidden, subscribePaperLeanVisibility } from './paperLeanVisibility'
 import type { SvgPage } from './loaders/types'
 import type { LeanCheck, ReadingEntry } from './leanReading'
 import { isLeanVerificationDocView } from './shapes/docViewTarget'
@@ -278,6 +278,12 @@ export async function paperLeanEntryBounds(
   }
 }
 
+function canJumpToLean(editor: Editor, onError?: (message: string) => void) {
+  if (!isPaperLeanHidden(editor)) return true
+  onError?.('The Paper ⇄ Lean column is hidden.')
+  return false
+}
+
 /**
  * Link from a position in the paper into the corresponding item in the
  * readable Paper ⇄ Lean column, bringing paper and Lean cleanly into
@@ -309,6 +315,7 @@ export async function jumpToPaperLeanEntry(
     onError?: (message: string) => void
   },
 ): Promise<boolean> {
+  if (!canJumpToLean(editor, onError)) return false
   const previousJump = pendingJumps.get(editor)
   pendingJumps.delete(editor)
   previousJump?.()
@@ -318,7 +325,15 @@ export async function jumpToPaperLeanEntry(
     onError?.(`Paper ⇄ Lean could not locate ${label} for ${target} on the canvas at ${new Date().toISOString()}.`)
     return false
   }
-  revealPaperLeanForEditor(editor)
+  const centerOnLean = (point: { x: number; y: number }) => {
+    editor.centerOnPoint(point, { animation: { duration: 220 } })
+    // A subsequent camera action owns its own animation.
+    const stop = subscribePaperLeanVisibility(() => {
+      if (editor.isDisposed || !getPaperLeanSections(editor).includes(section)) stop()
+      else if (isPaperLeanHidden(editor)) editor.stopCameraAnimation()
+    })
+    editor.once('stop-camera-animation', stop)
+  }
 
   const paperBounds = paperShapeId ? editor.getShapePageBounds(paperShapeId) : null
   const paperY = paperBounds ? paperBounds.y + (paperOffsetY ?? 0) : null
@@ -380,6 +395,11 @@ export async function jumpToPaperLeanEntry(
     const waiting = whenHtmlIframeLoaded(section.shapeId, '')
     const timeout = setTimeout(waiting.dispose, ANCHOR_RESOLVE_TIMEOUT_MS)
     pendingJumps.set(editor, waiting.dispose)
+    const stop = subscribePaperLeanVisibility(() => {
+      if (pendingJumps.get(editor) !== waiting.dispose || !isPaperLeanHidden(editor)) return
+      pendingJumps.delete(editor)
+      waiting.dispose()
+    })
     try {
       // Bring the section into the viewport so its iframe mounts. Only the
       // loaded frame can locate a declaration inside a folded proof.
@@ -388,7 +408,7 @@ export async function jumpToPaperLeanEntry(
       const y = initialBounds.y + Math.min(120, initialBounds.h) / 2
       if ((x < viewport.minX || x > viewport.maxX || y < viewport.minY || y > viewport.maxY) &&
         !keepPaperInPlace(initialBounds.x, initialBounds.w, initialBounds.y, Math.min(120, initialBounds.h)) && !keepCamera) {
-        editor.centerOnPoint({ x, y }, { animation: { duration: 220 } })
+        centerOnLean({ x, y })
       }
       const loaded = await waiting.loaded
       if (pendingJumps.get(editor) !== waiting.dispose || editor.isDisposed || !getPaperLeanSections(editor).includes(section)) return false
@@ -398,6 +418,7 @@ export async function jumpToPaperLeanEntry(
       }
       element = findEntry(section, target, label)
     } finally {
+      stop()
       clearTimeout(timeout)
       waiting.dispose()
       if (pendingJumps.get(editor) === waiting.dispose) pendingJumps.delete(editor)
@@ -453,7 +474,7 @@ export async function jumpToPaperLeanEntry(
     const focusY = paperBounds && Math.abs(leanY - (paperBounds.y + offset)) < 240
       ? (leanY + paperBounds.y + offset) / 2 + 80
       : leanY + 120
-    editor.centerOnPoint({ x: focusX, y: focusY }, { animation: { duration: 220 } })
+    centerOnLean({ x: focusX, y: focusY })
   }
 
   pulseHeadingElement(element)
@@ -475,6 +496,7 @@ export async function alignPaperLeanEntryWithPassage(
   editor: Editor,
   { label, passage, onError }: { label: string; passage: { x?: number; y: number }; onError: (message: string) => void },
 ): Promise<boolean> {
+  if (!canJumpToLean(editor, onError)) return false
   const sections = getPaperLeanSections(editor)
   const owners = sections.flatMap(section => (section.paperLeanEntries ?? []).filter(entry => entry.label === label))
   if (!owners.length) {
@@ -517,6 +539,7 @@ export async function alignPaperLeanEntryWithPrinted(
   editor: Editor,
   { label, target, page, y, onError }: { label: string; target: string; page: number; y: number; onError: (message: string) => void },
 ): Promise<boolean> {
+  if (!canJumpToLean(editor, onError)) return false
   const sheet = getPaperLeanPlacement(editor)?.paperPage?.(target, page)
   const bounds = sheet && editor.getShapePageBounds(sheet.shapeId)
   if (!bounds) {

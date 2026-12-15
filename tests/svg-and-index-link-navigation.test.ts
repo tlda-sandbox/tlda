@@ -323,6 +323,7 @@ test('a chat link to a paper item by its label moves this reader to the printed 
 // `item` and `target` so a reload does not jump again.
 test('a page opened at ?item=<label> goes to the item once and drops it from the address', async () => {
   const { openInitialPaperItem } = await import('../src/shapes/fleet-chat-markdown-open.ts')
+  const { registerPaperLeanEditor, togglePaperLeanVisible } = await import('../src/paperLeanVisibility.ts')
   const sourceMap = await import('../src/sourceMap.ts')
   const win = globalThis.window as unknown as Window & { __tldaCameraRestoredAt?: number }
   const priorFetch = globalThis.fetch
@@ -360,6 +361,20 @@ test('a page opened at ?item=<label> goes to the item once and drops it from the
     openInitialPaperItem(editor as never, 'paper')
     await new Promise(resolve => setTimeout(resolve, 300))
     assert.equal(centered.length, 1, 'a page without ?item= does not jump')
+
+    const unregister = registerPaperLeanEditor(editor as never, 'paper', [{
+      shapeId: 'shape:unloaded-lean', paperLeanEntries: [{ label: 'thm:exact', target: 'main' }],
+    } as never])
+    togglePaperLeanVisible('paper')
+    try {
+      win.history.replaceState(null, '', '/?project=paper&item=thm:exact&target=main')
+      openInitialPaperItem(editor as never, 'paper')
+      assert.equal(win.location.search, '?project=paper', 'a hidden column never delays paper navigation')
+      assert.deepEqual(centered[1], { x: 400, y: 1035 + (300 + 72) * (1035 / 792) + 900 / 6 })
+    } finally {
+      togglePaperLeanVisible('paper')
+      unregister()
+    }
   } finally {
     globalThis.fetch = priorFetch
     Object.defineProperty(globalThis, 'CustomEvent', { configurable: true, writable: true, value: priorCustomEvent })
@@ -372,10 +387,10 @@ test('a page opened at ?item=<label> goes to the item once and drops it from the
 // after an item link, because the link levelled it with the label's top and a
 // margin marker click levels it with the marker's point. The link uses the
 // marker's point once the page has drawn it.
-test('an item link levels the reader with the margin marker\'s point, as a marker click does', async () => {
+test('an item link uses the printed marker and only levels Lean while visible', async t => {
   const { openProjectPageLink } = await import('../src/shapes/fleet-chat-markdown-open.ts')
   const sourceMap = await import('../src/sourceMap.ts')
-  const { registerPaperLeanEditor } = await import('../src/paperLeanVisibility.ts')
+  const { registerPaperLeanEditor, setPaperLeanVisible } = await import('../src/paperLeanVisibility.ts')
   const { setPaperLeanPoints } = await import('../src/leanCircuitPoints.ts')
   const win = globalThis.window as unknown as Window
   const priorFetch = globalThis.fetch
@@ -386,9 +401,13 @@ test('an item link levels the reader with the margin marker\'s point, as a marke
   Object.defineProperty(globalThis, 'CustomEvent', { configurable: true, writable: true, value: (win as unknown as { CustomEvent: typeof CustomEvent }).CustomEvent })
   const shapes = [0, 1, 2].map(i => ({ id: `shape:page-${i}`, type: 'svg-page', props: { pageIndex: i } }))
   const centered: Array<{ x: number; y: number }> = []
+  let columnLookups = 0
   const editor = {
     isDisposed: false, getShape: () => undefined, getPages: () => [], getCurrentPageShapes: () => shapes, getCurrentPageId: () => 'page:page',
-    getShapePageBounds: (id: string) => /^shape:page-\d$/.test(id) ? { x: 0, y: Number(id.slice(-1)) * 1035, w: 800, h: 1035 } : undefined,
+    getShapePageBounds: (id: string) => {
+      if (id === 'shape:column-p2') columnLookups++
+      return /^shape:page-\d$/.test(id) ? { x: 0, y: Number(id.slice(-1)) * 1035, w: 800, h: 1035 } : undefined
+    },
     getCamera: () => ({ x: 0, y: 0, z: 1 }), getViewportPageBounds: () => ({ x: 0, y: 0, w: 800, h: 900, minX: 0, minY: 0, maxX: 800, maxY: 900, center: { x: 400, y: 450 } }),
     getViewportScreenBounds: () => ({ x: 0, y: 0, w: 800, h: 900 }), getInstanceState: () => ({}),
     centerOnPoint: (point: { x: number; y: number }) => { centered.push(point) },
@@ -404,9 +423,36 @@ test('an item link levels the reader with the margin marker\'s point, as a marke
     const a = win.document.createElement('a')
     a.setAttribute('href', '/?project=paper&item=cor:two-way')
     win.document.body.append(a)
-    assert.equal(openProjectPageLink(editor as never, a, { projectName: 'paper', pages: [] }, () => {}), true)
+    const errors: string[] = []
+    const click = () => openProjectPageLink(editor as never, a, { projectName: 'paper', pages: [] }, message => errors.push(message))
+    setPaperLeanVisible('paper', false)
+    assert.equal(click(), true)
     assert.deepEqual(centered[0], { x: 400, y: 1035 + labelOffset + 157 + 900 / 6 })
+    assert.deepEqual(errors, [], 'an item link uses its measured paper point without attempting a hidden Lean jump')
+    setPaperLeanVisible('paper', true)
+    setPaperLeanPoints('shape:page-1' as never, 'main', [])
+    assert.equal(click(), true)
+    setPaperLeanVisible('paper', false)
+    setPaperLeanVisible('paper', true)
+    setPaperLeanPoints('shape:page-1' as never, 'main', [{ label: 'cor:two-way', x: 700, y: labelOffset + 157 }])
+    assert.deepEqual(errors, [], 'a late measurement cannot revive the jump after hide')
+    assert.equal(columnLookups, 0)
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    assert.equal(click(), true)
+    assert.deepEqual(centered[2], centered[0])
+    assert.equal(columnLookups, 1, 'the visible column still attempts alignment')
+    await Promise.resolve()
+    t.mock.timers.tick(300)
+    await Promise.resolve()
+    assert.equal(columnLookups, 2, 'the visible column realigns as the layout settles')
+    await Promise.resolve()
+    setPaperLeanVisible('paper', false)
+    setPaperLeanVisible('paper', true)
+    t.mock.timers.tick(300)
+    await Promise.resolve()
+    assert.equal(columnLookups, 2, 'hiding cancels the next retry even if shown again')
   } finally {
+    setPaperLeanVisible('paper', true)
     unregister()
     setPaperLeanPoints('shape:page-1' as never, 'main', [])
     globalThis.fetch = priorFetch

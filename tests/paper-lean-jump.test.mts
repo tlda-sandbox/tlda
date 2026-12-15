@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { attachPaperLeanSourceClick, collapsePaperLeanLinks, jumpToPaperLeanEntry, showPaperLeanDependency } from '../src/paperLeanJump.ts'
+import { EventEmitter } from 'node:events'
+import { alignPaperLeanEntryWithPassage, alignPaperLeanEntryWithPrinted, attachPaperLeanSourceClick, collapsePaperLeanLinks, jumpToPaperLeanEntry, showPaperLeanDependency } from '../src/paperLeanJump.ts'
 import { getPaperLeanReturn, hasActivePaperLean, isPaperLeanVisible, registerPaperLeanEditor, returnPaperLeanBack, setPaperLeanReturn, setPaperLeanVisible, togglePaperLeanVisible } from '../src/paperLeanVisibility.ts'
 import { htmlIframeElements, noteHtmlIframeLoaded } from '../src/htmlIframeRegistry.ts'
 import type { ReadingEntry } from '../src/leanReading.ts'
@@ -43,7 +44,7 @@ test('collapsePaperLeanLinks collapses repeated per-block entries for the same l
   assert.deepEqual(collapsed[1].point, { x: 720, y: 385 })
 })
 
-test('jumpToPaperLeanEntry pans to an unloaded proof section, then locates the exact entry', async () => {
+test('only a visible Lean column can be framed, including when its entry loads later', async () => {
   const centered: Array<{ x: number; y: number }> = []
   const shapes = new Map<string, any>([
     ['shape:paper-p23', { id: 'shape:paper-p23', type: 'svg-page', x: 0, y: 23480, props: { w: 800, h: 1035 } }],
@@ -60,7 +61,11 @@ test('jumpToPaperLeanEntry pans to an unloaded proof section, then locates the e
     parentElement: block,
     closest: () => heading,
   }
+  const camera = new EventEmitter()
+  let stopped = 0
   const editor: any = {
+    once: camera.once.bind(camera),
+    stopCameraAnimation() { stopped++; camera.emit('stop-camera-animation') },
     getCurrentPageShapes: () => [...shapes.values()],
     getShapePageBounds: (id: string) => {
       const s = shapes.get(id)
@@ -77,26 +82,46 @@ test('jumpToPaperLeanEntry pans to an unloaded proof section, then locates the e
     paperLeanEntries: [{ target: 'companion', label: 'cor:two-way' }],
   }] as SvgPage[])
   try {
-    setPaperLeanVisible('idio', false)
     const missing = await jumpToPaperLeanEntry(editor, { target: 'manuscript', label: 'cor:two-way' })
     assert.equal(missing, false, 'equal labels in different targets do not share a destination')
     assert.equal(centered.length, 0)
-    const moved = jumpToPaperLeanEntry(editor, {
+    const citation = {
       target: 'companion',
       label: 'cor:two-way',
       paperShapeId: 'shape:paper-p23' as any,
       paperOffsetY: 385,
-    })
+    }
+    const errors: string[] = []
+    const onError = (message: string) => errors.push(message)
+    assert.equal(togglePaperLeanVisible('idio'), false)
+    const hidden = jumpToPaperLeanEntry(editor, { ...citation, onError })
+    assert.equal(centered.length, 0)
+    assert.equal(await hidden, false)
+    assert.equal(await alignPaperLeanEntryWithPassage(editor, { ...citation, passage: { y: 23865 }, onError }), false)
+    assert.equal(await alignPaperLeanEntryWithPrinted(editor, { ...citation, page: 23, y: 385, onError }), false)
+    assert.deepEqual(errors, Array(3).fill('The Paper ⇄ Lean column is hidden.'))
+    assert.equal(isPaperLeanVisible('idio'), false)
+    togglePaperLeanVisible('idio')
+    const moved = jumpToPaperLeanEntry(editor, citation)
     assert.equal(centered.length, 1, 'the unloaded section is brought into view')
-    assert.equal(isPaperLeanVisible('idio'), true, 'jumping reveals the same column')
+    togglePaperLeanVisible('idio')
+    assert.equal(stopped, 1, 'hiding stops the unfinished pan')
     noteHtmlIframeLoaded('shape:lean-p23', {
       src: '/docs/idio/manuscript-paper-lean/manuscript-p23.html',
       contentDocument: { querySelectorAll: () => [anchorEl] },
     } as unknown as HTMLIFrameElement)
-    assert.equal(await moved, true)
+    assert.equal(await moved, false)
+    assert.equal(isPaperLeanVisible('idio'), false)
+    assert.equal(centered.length, 1, 'hiding before load cancels the second camera move')
+    assert.equal(heading.style.backgroundColor, '')
+    togglePaperLeanVisible('idio')
+    assert.equal(await jumpToPaperLeanEntry(editor, citation), true)
     assert.equal(centered.length, 2, 'camera then frames the measured anchor')
     assert.equal(centered[1].y, 23962.5)
     assert.equal(heading.style.backgroundColor, 'rgba(255, 201, 64, 0.45)')
+    camera.emit('stop-camera-animation')
+    togglePaperLeanVisible('idio')
+    assert.equal(stopped, 1, 'a later camera action is left alone')
   } finally {
     htmlIframeElements.delete('shape:lean-p23')
     setPaperLeanVisible('idio', true)
