@@ -38,10 +38,11 @@ stays settled.
 
 ## Before you deploy
 
-- A request to deploy to `testing` authorizes the push and the restarts it
-  entails. Proceed even if the requester is editing a document. Give a brief
-  warning about the disconnect and continue without asking for a pause or a
-  second confirmation. Honor quiet windows and any timing the requester specifies.
+- A request to deploy to `testing` or the app owner's request to fix the app
+  authorizes the guarded push to `testing` and the necessary restarts. Proceed
+  even if the requester is editing a document. Warn briefly about the reconnect,
+  deploy, and verify the fix in the app without asking for a pause or a second
+  confirmation. Honor quiet windows and any limits the requester sets.
 - **Deploy through one deployer.** Two agents pushing independently cannot
   check each other's timing or each other's restarts.
 - Read `/api/build-info` and `/api/health` after the push, and confirm the

@@ -12,7 +12,7 @@ import { writePaperLean } from '../server/lib/paper-lean.mjs'
 import { getProjectsDir, initProjectStore, readProject, projectDir, sourceLifecycleStore, setProjectPathOverride } from '../server/lib/project-store.mjs'
 import { reasonWithStack } from '../server/lib/child-output.mjs'
 import { ordinaryRootsToCompile } from '../server/lib/build-quarto-project.mjs'
-import { buildFormatOf, quartoDocumentRootPaths } from '../shared/document-roots.mjs'
+import { buildFormatOf, normalizeDocumentRoots, quartoDocumentRootPaths } from '../shared/document-roots.mjs'
 import { describeArtifactMiss, retainedArtifact } from '../server/lib/build-artifacts.mjs'
 import { buildDocument } from '../server/lib/build-document.mjs'
 import { buildProjectPartsView } from '../server/lib/project-parts-build.mjs'
@@ -316,7 +316,8 @@ export async function renderRelevance(msg, lifecycle) {
     // would silently adopt any suppression the function grows later, and two of
     // the verdicts it already returns must not suppress a render.
     const outsideTree = decision.build === false && decision.reason === 'outside-tree'
-    const inspectReading = outsideTree && !forceRebuild && buildFormatOf(project) === 'svg' && scopeChangedFiles.some(candidateReadingChange)
+    const outsidePaper = outsideTree && !forceRebuild && buildFormatOf(project) === 'svg'
+    const inspectReading = outsidePaper && scopeChangedFiles.some(candidateReadingChange)
     const ordinaryRoots = declaredRootOf(project)
     // Item-local config, extensions and shared inputs may occur only in the
     // named build tree. Equal source closures alone cannot suppress a render.
@@ -347,7 +348,16 @@ export async function renderRelevance(msg, lifecycle) {
         const current = parseDocumentRootsTrailer((await git.readCommitMeta(msg.sourceRevision)).message)
         if (current) {
           const previous = parseDocumentRootsTrailer((await git.readCommitMeta(successfulBuildHead)).message)
-          if (!previous || !sameDocumentRoots(previous, current)) {
+          // New standalone Markdown roots are served from source. Ignore only
+          // those additions here, so a dropped root still forces a render.
+          let compared = current
+          if (outsidePaper && previous?.length) {
+            const markdown = new Set(normalizeDocumentRoots(project.documentRoots)
+              .filter(root => root.format === 'markdown').map(root => root.path))
+            const existing = new Set(previous)
+            compared = current.filter(path => existing.has(path) || !markdown.has(path))
+          }
+          if (!previous || !sameDocumentRoots(previous, compared)) {
             rootsChanged = `declared document roots ${previous ? `changed from ${previous.join(', ')}` : 'not recorded on the last successful render'} to ${current.join(', ')}`
           }
         }

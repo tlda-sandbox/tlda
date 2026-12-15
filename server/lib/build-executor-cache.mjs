@@ -2,6 +2,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmS
 import { dirname, join } from 'node:path'
 
 import { CACHED_ITEMS, chunkCacheDirectories, levelsFor } from '../../shared/compiler-cache-items.mjs'
+import { buildFormatOf } from '../../shared/document-roots.mjs'
 import { normalizeKnitrCacheKept } from './build-timings.mjs'
 import { cloneTree } from './tree-clone.mjs'
 
@@ -89,6 +90,12 @@ function replaceTreeSync(path, fill) {
 
 function companionFigureRelative(cacheRelative) {
   return cacheRelative.replace(/_cache$/, '_files')
+}
+
+export function reconcileJobCache(projectWorkspace, job) {
+  const retainedRenderHead = buildFormatOf(job.project) === 'svg' ? job.scopeHeads?.successfulBuildHead : null
+  return reconcileCache(projectWorkspace, job.publishedHead, retainedRenderHead,
+    { clearedAt: job.project?.compilerCacheClearedAt || null })
 }
 
 /**

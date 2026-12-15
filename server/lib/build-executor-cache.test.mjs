@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { SEED_MARKER, cacheFromInstance, cacheFromInstanceAsync, readSeedMarker, reconcileCache } from './build-executor-cache.mjs'
+import { SEED_MARKER, cacheFromInstance, cacheFromInstanceAsync, readSeedMarker, reconcileCache, reconcileJobCache } from './build-executor-cache.mjs'
 import { materializeBuildInstance } from './build-instance.mjs'
 
 const CHUNK_HASH = 'opener-randomized-plot-2_0123456789abcdef0123456789abcdef'
@@ -208,11 +208,23 @@ test('cacheFromInstanceAsync clones cached trees, cleans salvaged companions and
 test('source-only admissions retain an exactly identified paper render', t => {
   const root = mkdtempSync(join(tmpdir(), 'paper-cache-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  mkdirSync(join(root, 'output'))
-  writeFileSync(join(root, 'output/main.dvi'), 'paper')
-  writeFileSync(join(root, SEED_MARKER), JSON.stringify({ version: 1, revision: 'built' }))
-  assert.equal(reconcileCache(root, 'notes', 'built').warm, true)
-  assert.equal(readFileSync(join(root, 'output/main.dvi'), 'utf8'), 'paper')
-  assert.equal(reconcileCache(root, 'notes', 'other-build').warm, false)
-  assert.equal(existsSync(join(root, 'output/main.dvi')), false)
+  const note = { path: 'notes.md', format: 'markdown' }
+  const paper = { documentRoots: [note, { path: 'main.tex', format: 'svg' }] }
+  const built = 'a'.repeat(40)
+  const output = join(root, 'output/main.dvi')
+  function check(project, successfulBuildHead, warm) {
+    mkdirSync(join(root, 'output'), { recursive: true })
+    writeFileSync(output, 'paper')
+    writeFileSync(join(root, SEED_MARKER), JSON.stringify({ version: 1, revision: built }))
+    const job = { project, publishedHead: 'notes', scopeHeads: { publishedHead: 'notes', scopeHead: 'notes', successfulBuildHead } }
+    const result = reconcileJobCache(root, job)
+    assert.equal(result.warm, warm, result.reason)
+    assert.equal(existsSync(output), warm)
+    assert.equal(readSeedMarker(root)?.revision, warm ? built : undefined)
+  }
+  check(paper, built, true)
+  assert.equal(readFileSync(output, 'utf8'), 'paper')
+  check(paper, 'a'.repeat(39) + 'b', false)
+  check({ documentRoots: [note] }, built, false)
+  check({ ...paper, compilerCacheClearedAt: '2026-01-01T00:00:00Z' }, built, false)
 })

@@ -65,7 +65,7 @@ import { WebSocketServer } from 'ws'
 import { createForkTransport } from '../server/lib/build-transport.mjs'
 import { UTILITY_BUILD_OS_PRIORITY, isSmallFileChange, priorityMode, smallUtilityHold } from '../server/lib/build-priority.mjs'
 import { EXECUTOR_PROTOCOL_VERSION } from '../server/lib/build-executor-protocol.mjs'
-import { cacheFromInstanceAsync, reconcileCache } from '../server/lib/build-executor-cache.mjs'
+import { cacheFromInstanceAsync, reconcileJobCache } from '../server/lib/build-executor-cache.mjs'
 import { createHandoff, rsyncDaemonModuleConfig } from '../server/lib/build-executor-handoff.mjs'
 import { readBuildInfo } from '../server/lib/build-info.mjs'
 import { run } from '../server/lib/build-executor-run.mjs'
@@ -423,9 +423,7 @@ function handleJob(socket, frame) {
         // than being read out of a store this machine does not have.
         writeFileSync(join(projectWorkspace, 'project.json'), JSON.stringify(job.project, null, 2))
         mark('cacheReconcileStart')
-        cache = reconcileCache(projectWorkspace, job.publishedHead,
-          job.project?.format === 'svg' ? job.scopeHeads?.successfulBuildHead : null,
-          { clearedAt: job.project?.compilerCacheClearedAt || null })
+        cache = reconcileJobCache(projectWorkspace, job)
         mark('cacheReconcileEnd')
         await materializeRevision(projectWorkspace, job, mark)
       })
