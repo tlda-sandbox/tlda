@@ -21,6 +21,7 @@ const compiled = ts.transpileModule(names.map(name => `const ${name} = ${callbac
 // Run the actual wired callbacks with only editor/transport boundaries replaced.
 // These are unit controls; no rendered application acceptance is claimed here.
 function harness({ frame = { href: '/docs/other/deck.html#claim:frame-2' }, hud = false, open } = {}) {
+  let currentDocument = { id: 'shape:source' }
   let camera = { x: 10, y: 20, z: 1.5 }, selection = ['shape:before'], page = 'page:current'
   const shapes = new Map([['shape:opened', { id: 'shape:opened', type: hud ? 'fleet-docview' : 'inline-doc' }], ['shape:before', { id: 'shape:before' }]])
   const calls = { tabs: [], departures: 0, opens: 0, activated: [], deck: [], hides: 0 }
@@ -49,6 +50,7 @@ function harness({ frame = { href: '/docs/other/deck.html#claim:frame-2' }, hud 
   runInNewContext(compiled, {
     exports, data, mainEditor: editor, targetBounds: data.bounds, size: { w: 650, h: 450 },
     openingRef, openSequenceRef: sequence, prevViewStackRef: back, forwardViewStackRef: forward,
+    hopsRef: { current: [] }, setHopDepth() {}, setRestoredCamera() {},
     useCallback: fn => fn, stopEventPropagation() {},
     setOpening: value => { state.opening = value }, setOpenError: value => { state.error = value },
     setState: value => { state.viewer = value }, setData() {},
@@ -56,9 +58,12 @@ function harness({ frame = { href: '/docs/other/deck.html#claim:frame-2' }, hud 
     syncNavDepth: () => { state.depth = { back: back.current.length, forward: forward.current.length } },
     openAnnotationFrame: async (...args) => { calls.opens++; return open ? open(...args) : { shapeId: 'shape:opened' } },
     recordPlaceDeparture: () => calls.departures++,
-    currentSpatialDocument: () => ({ id: 'shape:source' }),
-    spatialWorldDocuments: () => [{ id: 'shape:source' }, { id: 'shape:opened' }],
-    activateSpatialDocument: (_editor, from, to) => calls.activated.push([from.id, to.id]),
+    currentSpatialDocument: () => currentDocument,
+    spatialNavigationDocuments: () => [{ id: 'shape:source' }, { id: 'shape:opened' }],
+    activateSpatialDocument: (_editor, from, to) => {
+      calls.activated.push([from.id, to.id])
+      currentDocument = to
+    },
     recordSpatialTraversalToShape() {}, sendCanvasPageShapesToBack() {}, suppressFleetHudCameraTracking() {},
     goToDeckPlace: place => calls.deck.push(place), getHudEditor: () => hud ? editor : null,
     window: { innerWidth: 1200, innerHeight: 900, setTimeout() {}, open: (...args) => calls.tabs.push(args) },
@@ -92,6 +97,11 @@ test('frame Go opens in the workspace, then Back/Forward restore previous and de
   assert.deepEqual(h.editor.getCamera(), destination)
   assert.deepEqual(h.editor.getSelectedShapeIds(), ['shape:opened'])
   assert.equal(h.editor.getCurrentPageId(), 'page:current')
+  assert.deepEqual(h.calls.activated, [
+    ['shape:source', 'shape:opened'],
+    ['shape:opened', 'shape:source'],
+    ['shape:source', 'shape:opened'],
+  ])
 })
 
 test('a native Markdown HUD panel uses its established placement and restores selection on Back', async () => {

@@ -466,6 +466,22 @@ export function spatialWorldDocuments(
   projectName = currentProjectName(),
   primaryTitle = projectName,
 ): SpatialDocumentNode[] {
+  return collectSpatialDocuments(editor, projectName, primaryTitle, false)
+}
+
+// Go and history carry the HUD to a preview as soon as it has a canvas
+// position. The map still needs a file before it can list that document.
+export function spatialNavigationDocuments(editor: Editor): SpatialDocumentNode[] {
+  const projectName = currentProjectName()
+  return collectSpatialDocuments(editor, projectName, projectName, true)
+}
+
+function collectSpatialDocuments(
+  editor: Editor,
+  projectName: string,
+  primaryTitle: string,
+  includePreviews: boolean,
+): SpatialDocumentNode[] {
   const pages = editor.getCurrentPageShapes().filter(rawDocumentPage)
   const primaryPages = pages.filter(shape =>
     !shape.meta?.temporaryMarkdownColumn && !shape.meta?.spatialWorldDocument
@@ -488,7 +504,7 @@ export function spatialWorldDocuments(
     if (!shape.meta?.spatialWorldDocument) continue
     const materializedFile = typeof shape.meta.materializedFile === 'string' ? shape.meta.materializedFile : null
     const sharedDocPath = typeof shape.meta.sharedDocPath === 'string' ? shape.meta.sharedDocPath : null
-    if (!materializedFile && !sharedDocPath) continue
+    if (!materializedFile && !sharedDocPath && !(includePreviews && shape.meta.markdownPartState)) continue
     nodes.push({
       id: shape.id,
       bounds: shapeBounds(shape),

@@ -23,9 +23,32 @@ function load(path, real) {
 }
 
 const page = (id, x, meta = {}) => ({ id, type: 'html-page', parentId: 'page:page', x, y: 0, props: { w: 800, h: 1400 }, meta })
+const world = load('../src/spatialDocumentWorld.ts', { './spatial-document-layout.mjs': layout, tldraw: { createShapeId: id => `shape:${id}` } })
+
+test('a Markdown preview is the same navigation target before and after filing, and only then joins the map', () => {
+  const preview = page('shape:spatial-document-preview', 90800, {
+    temporaryMarkdownColumn: true, spatialWorldDocument: true, markdownPartState: 'filing', materializedFile: null,
+  })
+  const other = page('shape:unfiled', 181600, { spatialWorldDocument: true })
+  const editor = { getCurrentPageShapes: () => [preview, other] }
+  for (const state of ['filing', 'unconfirmed']) {
+    preview.meta.markdownPartState = state
+    assert.deepEqual(world.spatialWorldDocuments(editor), [])
+    const destinations = world.spatialNavigationDocuments(editor)
+    assert.deepEqual(destinations.map(node => node.id), [preview.id])
+    assert.deepEqual(destinations[0].bounds, { x: preview.x, y: preview.y, ...preview.props })
+    assert.equal(destinations[0].documentRef.path, undefined)
+  }
+  preview.meta.markdownPartState = null
+  preview.meta.materializedFile = 'notes.html'
+  const destinations = world.spatialNavigationDocuments(editor)
+  assert.deepEqual(destinations.map(node => node.id), [preview.id])
+  assert.deepEqual(destinations[0].bounds, { x: preview.x, y: preview.y, ...preview.props })
+  assert.equal(destinations[0].documentRef.path, 'notes.html')
+  assert.deepEqual(world.spatialWorldDocuments(editor), destinations)
+})
 
 test('a new document is not placed on a preview whose filing is unconfirmed', () => {
-  const world = load('../src/spatialDocumentWorld.ts', { './spatial-document-layout.mjs': layout, tldraw: { createShapeId: id => `shape:${id}` } })
   const preview = page('shape:spatial-document-preview', 181600, {
     temporaryMarkdownColumn: true, spatialWorldDocument: true, markdownPartState: 'unconfirmed', materializedFile: null,
     spatialWorldIdentity: JSON.stringify(['message', 'notes', 10937534, '/tmp/agent-scratch/jensen-part2.md']),

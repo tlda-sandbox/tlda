@@ -4503,18 +4503,23 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [])
 
-  // Follow-pin reconciliation after a spacer/geometry update changed tailTop()
-  // without a viewport resize (uses cached tailTop(), zero extra layout reads).
+  // After measurement, preserve an off-tail reader's position as long as any
+  // content remains visible. Only a rendered last row can prove that a collapse
+  // or removal left the entire list above the viewport.
   useLayoutEffect(() => {
-    if (!tailModeRef.current || pendingDepartureRef.current || actedGrowthInCommitRef.current) return
+    if (actedGrowthInCommitRef.current) return
+    const following = tailModeRef.current && !pendingDepartureRef.current
+    if (!following && (viewportHeight <= 0 || !lastItemKey || !rowElsRef.current.has(lastItemKey))) return
     const previousTop = modelTopRef.current
-    const nextTop = anchoredFollowPin(previousTop, tailTop(), viewportHeight)
+    const tail = tailTop()
+    if (!following && previousTop < tail + viewportHeight) return
+    const nextTop = following ? anchoredFollowPin(previousTop, tail, viewportHeight) : tail
     if (Math.abs(nextTop - previousTop) > 0.5) {
       modelTopRef.current = nextTop
       pendingSliceSyncRef.current = true
       setScrollVersion(version => version + 1)
     }
-  }, [tailTop, viewportHeight])
+  }, [tailTop, viewportHeight, heightVersion, itemKeySignature, lastItemKey])
 
   // Reversal-detector sampling. heightVersion and scrollVersion move on every
   // setModelTop, viewport apply, and reconcile, so this sees the settled

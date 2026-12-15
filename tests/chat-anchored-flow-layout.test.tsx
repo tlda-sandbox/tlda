@@ -60,6 +60,8 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
     store: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
     licenseKey: '',
   }
+  type RowResize = (entries: { target: Element }[]) => void
+  let onRowResize: RowResize
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
@@ -68,7 +70,15 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
     Blob: dom.window.Blob,
     MutationObserver: dom.window.MutationObserver,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
-    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+    ResizeObserver: class {
+      callback: RowResize
+      constructor(callback: RowResize) { this.callback = callback }
+      observe(el: Element) {
+        if (el.hasAttribute('data-chat-item-key')) onRowResize = this.callback
+      }
+      unobserve() {}
+      disconnect() {}
+    },
     requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(Date.now()), 0),
     cancelAnimationFrame: (id: number) => clearTimeout(id),
     IS_REACT_ACT_ENVIRONMENT: true,
@@ -212,6 +222,13 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
   // Off the tail, where the reader lives: scroll up and the contract holds in
   // the new window too.
   const scroller = document.querySelector('.fleet-chat-log-anchored') as HTMLElement
+  // A collapse changes the rendered row without changing its item or key.
+  const resizeRow = async (key: string, height: number) => {
+    const target = scroller.querySelector(`[data-chat-item-key="${key}"]`)
+    assert.ok(target, `expected ${key} to be mounted before its resize`)
+    realHeights.set(key, height)
+    await act(async () => { onRowResize([{ target }]) })
+  }
   await act(async () => {
     noteReaderWheel(scroller)
     scroller.scrollTop = 10_000_000 - 2000
@@ -275,10 +292,7 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
 
   // 1. Shrink row 'e4' below the reader (400px -> 26px) so tailTop drops below modelTop
   // without any viewport resize.
-  realHeights.set('e4', 26)
-  await act(async () => {
-    root.render(renderList([...items]))
-  })
+  await resizeRow('e4', 26)
   assert.equal(
     Math.round(screenYOf('e0') * 10) / 10,
     Math.round(baselineE0Y * 10) / 10,
@@ -312,6 +326,33 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
     Math.round(baselineE0Y * 10) / 10,
     're-keying the straddling anchor row while off-tail must not double-add anchorOffset',
   )
+
+  // Leave the tall thread as the final row. Its bottom is still visible.
+  items.splice(-5)
+  await act(async () => { root.render(renderList([...items])) })
+  const threadY = screenYOf('thread-db')
+  assert.ok(threadY < -VIEWPORT_H && threadY + 1500 > 0, 'the thread must straddle the top before collapse')
+  const beforeCollapse = scroller.scrollTop
+  await resizeRow('thread-db', 26)
+  assert.equal(screenYOf('s29'), VIEWPORT_H - 52, 'the preceding message is visible above the collapsed thread')
+  assert.equal(screenYOf('thread-db'), VIEWPORT_H - 26, 'the measured last row lands at the bottom')
+  assert.equal(scroller.scrollTop, beforeCollapse)
+  assert.equal(followingTail, false, 'recovering a blank viewport must not re-enable following')
+
+  // Scroll into the expanded thread again, then remove it entirely.
+  await resizeRow('thread-db', 1500)
+  await act(async () => {
+    noteReaderWheel(scroller)
+    scroller.scrollTop += 1000
+    scroller.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }))
+  })
+  assert.ok(screenYOf('thread-db') < 0 && !followingTail)
+  const beforeRemoval = scroller.scrollTop
+  items.pop()
+  await act(async () => { root.render(renderList([...items])) })
+  assert.equal(screenYOf('s29'), VIEWPORT_H - 26, 'removing the thread brings the last surviving message into view')
+  assert.equal(scroller.scrollTop, beforeRemoval)
+  assert.equal(followingTail, false)
 
   await act(async () => root.unmount())
   dom.window.close()

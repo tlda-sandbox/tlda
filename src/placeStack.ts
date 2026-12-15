@@ -42,7 +42,7 @@ import {
 import {
   activateSpatialDocument,
   currentSpatialDocument,
-  spatialWorldDocuments,
+  spatialNavigationDocuments,
   type SpatialDocumentNode,
 } from './spatialDocumentWorld'
 
@@ -96,7 +96,7 @@ export function getPlaceStackDepth(): PlaceStackDepth {
 }
 
 function placeHere(editor: Editor): Place | null {
-  const document = currentSpatialDocument(editor, spatialWorldDocuments(editor))
+  const document = currentSpatialDocument(editor, spatialNavigationDocuments(editor))
   if (!document) return null
   const camera = editor.getCamera()
   const memberKey = memberKeyResolver?.()
@@ -139,7 +139,7 @@ function enter(editor: Editor, place: Place): { departing: Place | null; moved: 
     }
     return { departing, moved: false }
   }
-  const documents = spatialWorldDocuments(editor)
+  const documents = spatialNavigationDocuments(editor)
   const target = documents.find((node: SpatialDocumentNode) => node.id === place.documentId)
   const camera = editor.getCamera()
   restoring = true

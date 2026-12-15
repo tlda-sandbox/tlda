@@ -35,7 +35,7 @@ import {
   activateSpatialDocument,
   currentSpatialDocument,
   recordSpatialTraversalToShape,
-  spatialWorldDocuments,
+  spatialNavigationDocuments,
 } from '../spatialDocumentWorld'
 import { annotationViewerCanvasOwnsEvent } from './annotation-viewer-event-ownership'
 import { goToDeckPlace } from '../sourceSlideHover'
@@ -253,7 +253,7 @@ export function AnnotationViewer({
       const shapeId = (e as CustomEvent).detail?.shapeId
       if (shapeId && !data.shapeIds?.includes(shapeId)) return
       const cam = mainEditor.getCamera()
-      const currentDocument = currentSpatialDocument(mainEditor, spatialWorldDocuments(mainEditor))
+      const currentDocument = currentSpatialDocument(mainEditor, spatialNavigationDocuments(mainEditor))
       prevViewStackRef.current = [
         ...prevViewStackRef.current,
         {
@@ -385,7 +385,7 @@ export function AnnotationViewer({
           return
         }
         const cam = mainEditor.getCamera()
-        const documents = spatialWorldDocuments(mainEditor)
+        const documents = spatialNavigationDocuments(mainEditor)
         const sourceDocument = currentSpatialDocument(mainEditor, documents)
         const targetDocument = documents.find(document => document.id === shapeId)
         recordPlaceDeparture(mainEditor)
@@ -426,7 +426,7 @@ export function AnnotationViewer({
     const cam = mainEditor.getCamera()
     const targetShapeId = data.shapeIds?.[0] as TLShapeId | undefined
     if (targetShapeId) recordSpatialTraversalToShape(mainEditor, targetShapeId)
-    const spatialDocuments = spatialWorldDocuments(mainEditor)
+    const spatialDocuments = spatialNavigationDocuments(mainEditor)
     const sourceDocument = currentSpatialDocument(mainEditor, spatialDocuments)
     const targetDocument = targetShapeId
       ? spatialDocuments.find(document => document.id === targetShapeId)
@@ -480,7 +480,7 @@ export function AnnotationViewer({
   // opposite stack can bring the reader back to it.
   const enterView = useCallback((view: ViewSnapshot): ViewSnapshot => {
     const cam = mainEditor.getCamera()
-    const spatialDocuments = spatialWorldDocuments(mainEditor)
+    const spatialDocuments = spatialNavigationDocuments(mainEditor)
     const sourceDocument = currentSpatialDocument(mainEditor, spatialDocuments)
     const departing: ViewSnapshot = {
       pageId: mainEditor.getCurrentPageId(),
