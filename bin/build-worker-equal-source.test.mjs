@@ -14,7 +14,7 @@ test('equal build inputs skip rendering; an included-file edit still renders', a
   const dir = mkdtempSync(join(tmpdir(), 'tlda-equal-built-source-'))
   t.after(async () => { await closeProjectStore(); rmSync(dir, { recursive: true, force: true }) })
   await initProjectStore(dir)
-  createProject({ name: 'paper', mainFile: 'main.qmd', format: 'qmd' })
+  createProject({ name: 'paper', documentRoots: ['main.qmd'] })
   const lifecycle = await sourceLifecycleStore('paper')
   const git = await lifecycle.gitRepository()
   const files = [
@@ -98,7 +98,7 @@ test('item-worktree build-tree-only edits must render despite an identical sourc
   const dir = mkdtempSync(join(tmpdir(), 'tlda-item-build-inputs-'))
   t.after(async () => { await closeProjectStore(); rmSync(dir, { recursive: true, force: true }) })
   await initProjectStore(dir)
-  createProject({ name: 'paper', mainFile: 'main.qmd', format: 'qmd' })
+  createProject({ name: 'paper', documentRoots: ['main.qmd'] })
   const lifecycle = await sourceLifecycleStore('paper')
   const git = await lifecycle.gitRepository()
   const files = [{ path: 'main.qmd', content: 'A document.\n' }]
