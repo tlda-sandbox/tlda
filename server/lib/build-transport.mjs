@@ -543,6 +543,7 @@ export function createRemoteTransport({
     start(job, { onMessage, onError, onExit }, checkedHealth) {
       let socket = null
       let cancelled = false
+      let publishing = false
       let finished = false
       let cancelTimer = null
       let nextPriorityRequestId = 1
@@ -760,7 +761,7 @@ export function createRemoteTransport({
         // away mid-build -- in practice a deploy stopping it -- not that the
         // build failed. The queue runs such a build again.
         socket.on('close', () => lost(`remote build executor closed the connection for ${job.name} before the build finished`))
-        socket.on('open', () => send({
+        socket.on('open', () => finished ? socket.close() : send({
           t: 'job',
           version: EXECUTOR_PROTOCOL_VERSION,
           job: {
@@ -815,6 +816,9 @@ export function createRemoteTransport({
             return
           }
           try {
+            // The queue sees the RPC only after staging. Protect the transfer
+            // from automatic supersession as soon as the request arrives.
+            if (message.t === 'rpc' && EXECUTOR_PATH_ARGUMENTS[message.m]) publishing = true
             const localized = await localizePaths(message)
             delete localized.instance
             delete localized.staged
@@ -875,6 +879,7 @@ export function createRemoteTransport({
           })
         },
         get cancelled() { return cancelled },
+        get publishing() { return publishing },
       }
     },
   }

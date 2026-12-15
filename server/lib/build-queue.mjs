@@ -24,9 +24,9 @@ import { normalizeIsoTimestamp } from './build-timings.mjs'
  *   - `requestAggregate`, feeding a revision aggregator that gated the
  *     project's head on *every* document row completing.
  *
- * With one row per revision none of those questions arise. A newer revision
- * supersedes an older one through the single ancestry thin that was always
- * here, and the drain is the store's order.
+ * Pending ancestors are thinned at admission. With two busy slots on one
+ * line of edits, the drain keeps the longer-running build and lets the
+ * other slot follow the newest revision.
  *
  * The two bounds below are kept because each was earned by an outage, and
  * neither is about document plurality.
@@ -214,11 +214,17 @@ export function createBuildQueue({
   }
 
   async function drain() {
-    while (!shuttingDown && activeCount < maxConcurrency) {
+    while (!shuttingDown) {
+      // Map insertion order is start order, even after recovery or reprioritization.
+      const full = activeCount >= maxConcurrency
+      const [older, younger] = running.values()
+      if (full && (maxConcurrency !== 2 || older.name !== younger.name ||
+          older.branch !== younger.branch || !older.active || !younger.replaceable)) break
       const pending = store.list('pending')
       const candidate = await nextPending(pending)
       if (shuttingDown) break
       if (!candidate) break
+      if (full && (candidate.project !== younger.name || candidate.branch !== younger.branch)) break
       // Re-validated at START, not just at admission. The head may have moved
       // while this row waited — or across a restart, which re-queues running
       // rows as pending — and starting a build the publication must refuse
@@ -231,6 +237,19 @@ export function createBuildQueue({
         await settle(candidate, 'killed', { reason: 'needs-rebase', stage: 'before-start', head })
         continue
       }
+      if (full) {
+        // A merge can descend from both builds without the builds being on
+        // one line. Prove that line first, then check its tip against the edit.
+        const a = older.sourceRevision
+        const b = younger.sourceRevision
+        const tip = await isAncestor(a, b, candidate.project) ? b
+          : await isAncestor(b, a, candidate.project) ? a : null
+        if (tip && await isAncestor(tip, candidate.revision, candidate.project) &&
+            !shuttingDown && older.active && younger.replaceable) {
+          younger.cancel('superseded', candidate.revision)
+        }
+        break // Only onExit releases the slot and drains again.
+      }
       const row = store.start(candidate.id)
       if (!row) continue
       await start(row)
@@ -242,6 +261,8 @@ export function createBuildQueue({
     if (requeuedAfterExecutorLoss.get(row.id)) job.retryOnDefaultExecutor = true
     let workerFailure = null
     let publicationOutcome = null
+    let publicationStarted = false
+    let supersededBy = null
     let cancelled = false
     let budgetExceeded = false
     let budgetTimer = null
@@ -284,7 +305,7 @@ export function createBuildQueue({
       // A transport can finish while an async delivery (for example staging a
       // diagnostic RPC) is still pending. Its callback belongs to this exact
       // submission, never a later retry of the same revision.
-      if (!acceptingMessages || !running.has(row.id) || store.get(job.name, job.sourceRevision)?.id !== row.id) {
+      if (!acceptingMessages || supersededBy || !running.has(row.id) || store.get(job.name, job.sourceRevision)?.id !== row.id) {
         if (message?.t === 'rpc') channel?.send?.(failedBuildRpcResult(message.id,
           new Error(`build submission ${row.id} for ${job.name} is no longer accepting messages`)))
         return
@@ -293,6 +314,11 @@ export function createBuildQueue({
       // heartbeats do not depend on a renderer producing stdout.
       lastHeard = now()
       if (message?.t === 'heartbeat') return
+      // Protect the staged tree from receipt, even while an earlier relay
+      // is outstanding, and keep the worker for its final result.
+      if (message?.t === 'rpc' && (message.m === 'publishBuildInstance' || message.m === 'publishBuildDiagnostics')) {
+        publicationStarted = true
+      }
       if (message?.t === 'done' && message.ok === false) {
         workerFailure = new Error(message.error || `build worker for ${job.name} failed`)
         workerFailure.remoteStack = message.errorStack || null
@@ -379,7 +405,7 @@ export function createBuildQueue({
           row,
           cancelled ? 'killed' : workerFailure ? 'failed' : 'complete',
           cancelled
-            ? { reason: job.cancelReason || 'cancelled', exitCode: code }
+            ? { reason: job.cancelReason || 'cancelled', exitCode: code, ...(supersededBy ? { by: supersededBy } : {}) }
             : workerFailure
             ? {
                 error: workerFailure.message,
@@ -404,7 +430,11 @@ export function createBuildQueue({
       viewed: false,
       osPriority: buildPriority,
       handle: null,
-      cancel(reason = 'cancelled') {
+      get active() { return acceptingMessages && !cancelled && !workerFailure },
+      get replaceable() { return this.active && !publicationStarted && !handle?.publishing },
+      cancel(reason = 'cancelled', by = null) {
+        if (supersededBy) return
+        supersededBy = by
         cancelled = true
         job.cancelReason = reason
         handle?.cancel(reason)

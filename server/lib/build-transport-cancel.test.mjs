@@ -38,7 +38,7 @@ class WedgedSocket extends EventEmitter {
   }
 }
 
-function startAgainstWedged({ cancelTimeoutMs, onExit }) {
+function startAgainstWedged({ cancelTimeoutMs, onExit, connecting = false }) {
   const sockets = []
   const transport = createRemoteTransport({
     executorUrl: 'ws://executor.example:7711',
@@ -55,7 +55,8 @@ function startAgainstWedged({ cancelTimeoutMs, onExit }) {
       const socket = new WedgedSocket()
       sockets.push(socket)
       // Open on next tick, like a real connection establishment.
-      setImmediate(() => socket.emit('open'))
+      if (connecting) socket.readyState = 0
+      else setImmediate(() => socket.emit('open'))
       return socket
     },
     cancelTimeoutMs,
@@ -66,6 +67,33 @@ function startAgainstWedged({ cancelTimeoutMs, onExit }) {
   )
   return { handle, sockets }
 }
+
+test('a superseded connection cannot dispatch a job when it opens late', async () => {
+  const exits = []
+  const { handle, sockets } = startAgainstWedged({ connecting: true, onExit: (...args) => exits.push(args) })
+  await new Promise(resolve => setImmediate(resolve))
+  const [socket] = sockets
+  assert.equal(socket.readyState, 0)
+  let closed = false
+  socket.close = () => { closed = true }
+  handle.cancel('superseded')
+  socket.readyState = 1
+  socket.emit('open')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(socket.sent, [])
+  assert.ok(closed)
+  assert.equal(exits.length, 1)
+})
+
+test('a remote publication is protected before it reaches the queue relay', async () => {
+  const { handle, sockets } = startAgainstWedged({ onExit() {} })
+  await new Promise(resolve => setImmediate(resolve))
+  const [socket] = sockets
+  assert.equal(handle.publishing, false)
+  socket.emit('message', Buffer.from(JSON.stringify({ t: 'rpc', id: 1, m: 'publishBuildInstance', a: [] })))
+  assert.equal(handle.publishing, true)
+  socket.emit('message', Buffer.from(JSON.stringify({ t: 'exit', code: 0 })))
+})
 
 test('an unanswered cancel settles locally instead of holding the slot', { timeout: 5000 }, async () => {
   const exited = new Promise(resolve => {

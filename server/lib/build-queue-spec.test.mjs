@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import { createBuildQueue } from './build-queue.mjs'
 
-function harness({ slots = 1, draws = [0.5], heads = {}, ancestors = {}, relayMessage = () => {} } = {}) {
+function harness({ slots = 1, draws = [0.5], heads = {}, ancestors = {}, relayMessage = () => {}, exitOnCancel = true, getIsViewed } = {}) {
   const started = []
   const dispositions = []
   const signals = []
@@ -13,10 +13,16 @@ function harness({ slots = 1, draws = [0.5], heads = {}, ancestors = {}, relayMe
       start(job, handlers) {
         const run = { job, handlers, cancelled: false }
         started.push(run)
-        return { cancel() { run.cancelled = true; signals.push(job.sourceRevision); void handlers.onExit(null) } }
+        return { cancel(reason) {
+          run.cancelled = true
+          run.reason = reason
+          signals.push(job.sourceRevision)
+          if (exitOnCancel) void handlers.onExit(null)
+        } }
       },
     },
     getProjectsDir: () => '/projects',
+    getIsViewed,
     relayMessage,
     recordDisposition(job, state, result) { dispositions.push({ revision: job.sourceRevision, state, result }) },
     getCurrentHead: async name => heads[name] ?? null,
@@ -186,7 +192,7 @@ test('pending descendant thins ancestor without starting or signalling it', asyn
   await h.finishAll()
 })
 
-test('running ancestor is not killed by descendant and valid work is not priority-preempted', async () => {
+test('a single slot keeps building through later edits', async () => {
   const h = harness({ slots: 1, draws: [0.1, 0.9], heads: { paper: 'head' }, ancestors: { 'old>new': true } })
   await h.submit('old', 'a')
   await h.flush()
@@ -194,6 +200,86 @@ test('running ancestor is not killed by descendant and valid work is not priorit
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(h.started[0].cancelled, false)
   assert.deepEqual(h.signals, [])
+  await h.finishAll()
+})
+
+function twoSlots(options = {}) {
+  const line = ['a', 'b', 'c', 'd', 'e']
+  const ancestors = {}
+  for (const [i, revision] of line.entries()) {
+    for (const later of line.slice(i + 1)) ancestors[`${revision}>${later}`] = true
+  }
+  return harness({ slots: 2, exitOnCancel: false, draws: line.map(() => 0.5), ancestors, ...options })
+}
+
+test('one slot makes progress while repeated edits replace only the younger build on exit', async () => {
+  const h = twoSlots()
+  for (const revision of ['a', 'b', 'c', 'd']) await h.submit(revision, 'writer')
+  assert.deepEqual(h.signals, ['b'])
+  assert.equal(h.started[1].reason, 'superseded')
+  assert.equal(h.queue.store.get('paper', 'b').state, 'running')
+  assert.deepEqual(h.started.map(run => run.job.sourceRevision), ['a', 'b'])
+  assert.deepEqual(h.queue.inspect().pending.map(job => job.sourceRevision), ['d'])
+  await h.started[1].handlers.onExit(null, 'SIGTERM')
+  assert.equal(h.queue.store.get('paper', 'b').terminal_reason, 'superseded')
+  assert.equal(h.dispositions.find(item => item.revision === 'b').result.by, 'c')
+  assert.equal(h.started[2].job.sourceRevision, 'd')
+  await h.submit('e', 'writer')
+  assert.deepEqual(h.signals, ['b', 'd'])
+  await h.started[2].handlers.onExit(null, 'SIGTERM')
+  assert.equal(h.started[3].job.sourceRevision, 'e')
+  await h.finishAll()
+  assert.equal(h.queue.store.get('paper', 'a').state, 'complete')
+})
+
+test('a merge of divergent builds or another branch cannot displace a build', async () => {
+  for (const [options, branch] of [
+    [{ ancestors: { 'a>c': true, 'b>c': true } }, 'main'],
+    [{ ancestors: { 'a>b': true, 'a>c': true } }, 'main'],
+    [{}, 'other'],
+  ]) {
+    const h = twoSlots(options)
+    await h.submit('a', 'writer')
+    await h.submit('b', 'writer')
+    await h.submit('c', 'writer', branch)
+    assert.deepEqual(h.signals, [])
+    await h.finishAll()
+  }
+})
+
+test('a descendant cannot displace a build when a viewed project is next', async () => {
+  const h = twoSlots({ getIsViewed: name => name === 'book' })
+  await h.submit('a', 'writer')
+  await h.submit('b', 'writer')
+  await h.queue.admitBuild('book', { revision: 'x', daemonId: 'other' })
+  await h.submit('c', 'writer')
+  assert.deepEqual(h.signals, [])
+  await h.started[0].handlers.onExit(0)
+  assert.equal(h.started[2].job.name, 'book')
+  await h.finishAll()
+})
+
+test('a publish already received protects its staging through the worker exit', async () => {
+  const h = twoSlots({ relayMessage: () => ({ published: true }) })
+  await h.submit('a', 'writer')
+  await h.submit('b', 'writer')
+  h.started[1].handlers.onMessage({ t: 'rpc', m: 'publishBuildInstance', id: 1 })
+  await h.submit('c', 'writer')
+  assert.deepEqual(h.signals, [])
+  await h.finishAll()
+})
+
+test('a superseded build cannot publish between the cancel request and exit', async () => {
+  const relayed = []
+  const h = twoSlots({ relayMessage: (_, message) => relayed.push(message.m) })
+  for (const revision of ['a', 'b', 'c']) await h.submit(revision, 'writer')
+  const replies = []
+  for (const m of ['publishBuildInstance', 'publishBuildDiagnostics', 'recordBuildResult']) {
+    h.started[1].handlers.onMessage({ t: 'rpc', m, id: replies.length }, { send: reply => replies.push(reply) })
+  }
+  await h.flush()
+  assert.deepEqual(relayed, [])
+  assert.deepEqual(replies.map(reply => reply.ok), [false, false, false])
   await h.finishAll()
 })
 
