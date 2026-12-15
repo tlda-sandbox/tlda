@@ -1961,7 +1961,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
           // suggestion groups: own line(s) below the status line, one line per group
           ...[...groupChips(chips)].map(([gkey, items]) => (
             <div key={`${agentId}::sug::${gkey}`} className="chat-line chat-thinking" style={{ padding: '2px 0', display: 'flex', alignItems: 'baseline' }}>
-              <SuggestionGroup chips={items} agentName={ctx.agentLabel(suggestionOwnerId(items[0]))} />
+              <SuggestionGroup chips={items} agentName={ctx.agentLabel(suggestionTargetId(items[0]))} />
             </div>
           )),
         ]
@@ -1988,10 +1988,19 @@ const TIP_VARS = ['--surface', '--border', '--shadow-lg', '--text', '--text-brig
 // untagged suggestion is its own singleton group (keyed by its id).
 function groupKeyOf(s: Suggestion): string { return `${s.messageId || ''}::${s.group || String(s.id)}` }
 function suggestionOwnerId(s?: Suggestion): string { return s?.from || s?.targetId || '' }
+function suggestionTargetId(s: Suggestion): string {
+  // Only standalone actions can address someone other than the author.
+  if (s.taskId || s.messageId != null) return suggestionOwnerId(s)
+  return s.targetId || suggestionOwnerId(s)
+}
+function suggestionDisplayGroup(s: Suggestion): string {
+  // Each tooltip names one destination. Clearing still uses the author's original group.
+  return `${groupKeyOf(s)}::${suggestionTargetId(s)}`
+}
 function groupChips(chips: Suggestion[]): Map<string, Suggestion[]> {
   const m = new Map<string, Suggestion[]>()
   for (const c of chips) {
-    const k = groupKeyOf(c)
+    const k = suggestionDisplayGroup(c)
     if (!m.has(k)) m.set(k, [])
     m.get(k)!.push(c)
   }
@@ -2063,7 +2072,7 @@ function SuggestionGroup({ chips, agentName }: { chips: Suggestion[], agentName:
         .catch((err: Error) => addToast({ title: err.message, severity: 'error' }))
       return
     }
-    if (c.command) sendMessage(c.targetId || c.from || '', c.command)
+    if (c.command) sendMessage(suggestionTargetId(c), c.command)
     clearGroup(fromAgent, key)
   }
   const dismiss = (e: React.SyntheticEvent) => {
@@ -5484,9 +5493,9 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     let filtered = suggestionsAll
     if (dnfFilter && dnfFilter.length > 0) {
       filtered = filtered.filter(n => {
-        const ownerId = suggestionOwnerId(n)
-        if (!ownerId) return false
-        return matchesFleetFilter(dnfFilter, { agent: ownerId, from: ownerId, to: ownerId }, {
+        const targetId = suggestionTargetId(n)
+        if (!targetId) return false
+        return matchesFleetFilter(dnfFilter, { agent: targetId, from: targetId, to: targetId }, {
           agents,
           humanId: getHumanId(),
           humanName: getHumanName(),
@@ -5498,7 +5507,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     const deduped = filtered.filter(n => {
       // Key on target too: the same label (e.g. "hand off") can be pending for
       // multiple agents at once, and each must stay clickable against its own target.
-      const key = n.taskId ? n.id : `${groupKeyOf(n)}::${suggestionOwnerId(n)}::${n.label}`
+      const key = n.taskId ? n.id : `${suggestionDisplayGroup(n)}::${suggestionOwnerId(n)}::${n.label}`
       if (seen.has(key)) return false
       seen.add(key)
       return true
@@ -5571,6 +5580,8 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     for (const suggestion of suggestionsPending) {
       const ownerId = suggestionOwnerId(suggestion)
       if (ownerId) ids.add(ownerId)
+      const targetId = suggestionTargetId(suggestion)
+      if (targetId) ids.add(targetId)
     }
     return ids
   }, [filterKey, events, statusTargetIds, hibernatingAgents, thinkingAgents, compactingAgents, contextPercent, suggestionsPending])

@@ -3,21 +3,85 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import test from 'node:test'
 import ts from 'typescript'
+import { buildFleetAgentFilter, buildFleetDmFilter, matchesFleetFilter } from '../shared/filter-semantics.mjs'
 import { filterPreviewForDropRole, resolveDropCommit, resolveReleaseRole } from '../src/shapes/fleet-filter-drop-preview.ts'
+import { choiceTaskChips } from '../src/shapes/fleet-task-inbox.mjs'
 
-function extract(file, name) {
+function extract(file, ...names) {
   const source = readFileSync(new URL(file, import.meta.url), 'utf8')
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-  let result
+  const declarations = new Map()
   function visit(node) {
-    if (ts.isFunctionDeclaration(node) && node.name?.text === name) result = node.getText(ast)
-    if (ts.isVariableDeclaration(node) && node.name.getText(ast) === name) result = `export const ${name} = ${node.initializer.getText(ast)}`
+    if (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) declarations.set(node.name.text, node.getText(ast))
+    if (ts.isVariableDeclaration(node) && names.includes(node.name.getText(ast))) {
+      const name = node.name.getText(ast)
+      declarations.set(name, `export const ${name} = ${node.initializer.getText(ast)}`)
+    }
     ts.forEachChild(node, visit)
   }
   visit(ast)
-  assert.ok(result)
-  return ts.transpileModule(result, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
+  for (const name of names) assert.ok(declarations.has(name), name)
+  return ts.transpileModule([...declarations.values()].join('\n'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+  }).outputText
 }
+
+test('standalone chips follow the command target while replies and task choices stay with their author', () => {
+  const code = extract('../src/shapes/FleetChatShape.tsx',
+    'suggestionOwnerId', 'suggestionTargetId', 'groupKeyOf', 'suggestionDisplayGroup', 'groupChips',
+    'suggestionsPending', 'ctxRelevantAgentIds',
+    'ThinkingStatus', 'SuggestionGroup')
+  const action = { id: 'a', from: 'todd', targetId: 'alpha', group: 'actions', label: 'hand off', command: 'handoff' }
+  const other = { ...action, id: 'b', targetId: 'beta' }
+  const reply = { ...action, id: 'reply', from: 'author', messageId: 0 }
+  const own = { id: 'own', from: 'author', label: 'continue' }
+  const [choice] = choiceTaskChips([{ id: 'task', agent: 'reader', delegated_by: 'author',
+    metadata: { choice: { options: [{ label: 'yes', targetId: 'alpha' }] } } }], 'reader')
+  const suggestionsAll = [action, { ...action, id: 'duplicate' }, other, reply, own, choice]
+  const agents = ['reader', 'todd', 'alpha', 'beta', 'author'].map(id => ({ id }))
+  const sent = [], cleared = [], answered = []
+  function chat(dnfFilter) {
+    const rows = [], targets = [], picks = []
+    const status = { thinkingAgents: new Map(), compactingAgents: new Map(), contextPercent: new Map(),
+      hibernatingAgents: new Set(), statusTargetIds: null }
+    const scope = {
+      ...status, exports: {}, dnfFilter, suggestionsAll, agents, matchesFleetFilter, EMPTY_SUGGESTIONS: [],
+      events: [], filterKey: '', getHumanId: () => 'reader', getHumanName: () => 'reader',
+      useMemo: fn => fn(), useEffect() {}, useRef: () => ({}), useToasts: () => ({}),
+      PrettyName: 'name', ContextBadge: 'badge', stopEventPropagation() {}, setSuggestionTip() {},
+      React: { createElement(type, props) {
+        if (type === 'name') rows.push(props.prettyName)
+        if (type === scope.SuggestionGroup) { targets.push(props.agentName); type(props) }
+        if (props?.className === 'suggestion-chip-label') picks.push(props.onPointerUp)
+      } },
+      sendMessage: (...args) => sent.push(args), clearGroup: (...args) => cleared.push(args),
+      answerChoiceTask: async (id, { optionIndex }) => answered.push([id, optionIndex]),
+    }
+    runInNewContext(code, scope)
+    const { suggestionsPending, ctxRelevantAgentIds } = scope.exports
+    scope.ThinkingStatus({ ...status, suggestions: suggestionsPending, ctx: { agentLabel: id => id, agentPrettyName: id => id } })
+    return { ids: Array.from(suggestionsPending, s => s.id), rows, targets, picks, ctxRelevantAgentIds }
+  }
+  const dm = id => chat(buildFleetDmFilter('reader', id))
+  const alpha = dm('alpha')
+  assert.deepEqual(alpha.ids, ['a'])
+  assert.deepEqual(alpha.rows, ['todd'])
+  assert.deepEqual([...alpha.ctxRelevantAgentIds].sort(), ['alpha', 'todd'])
+  assert.deepEqual(chat(buildFleetAgentFilter('alpha')).ids, ['a'])
+  assert.deepEqual(dm('beta').ids, ['b'])
+  assert.deepEqual(dm('todd').ids, [])
+  const all = chat([])
+  assert.deepEqual(all.ids, ['a', 'b', 'reply', 'own', choice.id])
+  assert.deepEqual(all.targets, ['alpha', 'beta', 'author', 'author', 'author'])
+  all.picks[1]({})
+  const author = dm('author')
+  assert.deepEqual(author.ids, ['reply', 'own', choice.id])
+  author.picks[0]({})
+  author.picks[2]({})
+  assert.deepEqual(sent, [['beta', 'handoff'], ['author', 'handoff']])
+  assert.deepEqual(cleared, [['todd', '::actions'], ['author', '::actions']])
+  assert.deepEqual(answered, [['task', 0]])
+})
 
 // Five zones tile the x500 y600 w300 h400 frame (same frame as
 // tests/r6-drop-roles.test.mjs).
