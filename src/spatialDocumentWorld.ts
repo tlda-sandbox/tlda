@@ -471,9 +471,9 @@ export function spatialWorldDocuments(
 
 // Go and history carry the HUD to a preview as soon as it has a canvas
 // position. The map still needs a file before it can list that document.
-export function spatialNavigationDocuments(editor: Editor): SpatialDocumentNode[] {
+export function spatialNavigationDocuments(editor: Editor, primaryPageIds?: ReadonlySet<TLShapeId>): SpatialDocumentNode[] {
   const projectName = currentProjectName()
-  return collectSpatialDocuments(editor, projectName, projectName, true)
+  return collectSpatialDocuments(editor, projectName, projectName, true, primaryPageIds)
 }
 
 function collectSpatialDocuments(
@@ -481,10 +481,12 @@ function collectSpatialDocuments(
   projectName: string,
   primaryTitle: string,
   includePreviews: boolean,
+  primaryPageIds?: ReadonlySet<TLShapeId>,
 ): SpatialDocumentNode[] {
   const pages = editor.getCurrentPageShapes().filter(rawDocumentPage)
   const primaryPages = pages.filter(shape =>
-    !shape.meta?.temporaryMarkdownColumn && !shape.meta?.spatialWorldDocument
+    !shape.meta?.temporaryMarkdownColumn && !shape.meta?.spatialWorldDocument &&
+    (!primaryPageIds || primaryPageIds.has(shape.id))
   )
   const nodes: SpatialDocumentNode[] = []
   if (primaryPages.length > 0) {

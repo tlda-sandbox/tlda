@@ -25,6 +25,20 @@ function load(path, real) {
 const page = (id, x, meta = {}) => ({ id, type: 'html-page', parentId: 'page:page', x, y: 0, props: { w: 800, h: 1400 }, meta })
 const world = load('../src/spatialDocumentWorld.ts', { './spatial-document-layout.mjs': layout, tldraw: { createShapeId: id => `shape:${id}` } })
 
+test('the return button measures the main pages without the longer side column or history', () => {
+  const first = { ...page('shape:first', 0), type: 'svg-page' }
+  const last = { ...page('shape:last', 0), type: 'svg-page', y: 329429 }
+  const side = { ...page('shape:part', 858), props: { w: 800, h: 339117 } }
+  const history = page('shape:history', 1750, { managedKind: 'page-column' })
+  const preview = page('shape:preview', 90800, { spatialWorldDocument: true, markdownPartState: 'filing' })
+  const editor = { getCurrentPageShapes: () => [first, last, side, history, preview] }
+  const [paper, note] = world.spatialNavigationDocuments(editor, new Set([first.id, last.id]))
+  assert.deepEqual(paper.bounds, { x: 0, y: 0, w: 800, h: 330829 })
+  assert.deepEqual(note.bounds, { x: 90800, y: 0, w: 800, h: 1400 })
+  assert.deepEqual(world.spatialNavigationDocuments(editor)[0].bounds, world.spatialWorldDocuments(editor)[0].bounds)
+  assert.equal(world.spatialWorldDocuments(editor)[0].bounds.h, 339117)
+})
+
 test('a Markdown preview is the same navigation target before and after filing, and only then joins the map', () => {
   const preview = page('shape:spatial-document-preview', 90800, {
     temporaryMarkdownColumn: true, spatialWorldDocument: true, markdownPartState: 'filing', materializedFile: null,
