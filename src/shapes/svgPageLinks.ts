@@ -20,12 +20,15 @@ export function classifySvgLinkHref(rawHref: string): { anchor: string | null; e
  * navigates the top-level frame, while preserving intra-document `#anchor`
  * targets in `data-anchor` and external / cross-document URLs in `data-href`.
  */
-export function rewriteSvgPageLinks(container: ParentNode, doc: Document = document) {
+export function rewriteSvgPageLinks(container: ParentNode, doc: Document = document, frameTargets?: ReadonlySet<string>) {
   const links = container.querySelectorAll('a')
   for (const link of links) {
     const href = link.getAttribute('xlink:href') || link.getAttribute('href') || ''
     const title = link.getAttribute('xlink:title') || ''
-    const classified = classifySvgLinkHref(href)
+    // dvisvgm can spell the page relative to its compilation directory.
+    // Only a page of a declared target is a local destination in the frame.
+    const generated = frameTargets && /^\.\.\/(?:[^:/?#]+\/)*(([^:/?#]+)-page-\d+\.svg(?:\.tmp)?#.+)$/.exec(href)
+    const classified = classifySvgLinkHref(generated && frameTargets.has(generated[2]) ? generated[1] : href)
     if (classified.anchor) {
       link.setAttribute('data-anchor', classified.anchor)
     } else if (classified.externalHref) {
@@ -60,14 +63,24 @@ export function rewriteSvgPageLinks(container: ParentNode, doc: Document = docum
   }
 }
 
+/** Frame content can open a web reference, never an output path or another scheme. */
+export function openPaperWebLink(href: string) {
+  if (!/^https?:\/\//i.test(href)) return
+  let url: URL
+  try { url = new URL(href) } catch { return }
+  if (url.username || url.password || /\.tmp$/i.test(url.pathname)) return
+  window.open(url.href, '_blank', 'noopener,noreferrer')
+}
+
 export function handleSvgPageLinkClick(
   e: MouseEvent,
   navigateToAnchor: ((anchorId: string, title: string, targetName?: string) => unknown) | null,
   openExternal: (href: string) => void = (href) => { window.open(href, '_blank', 'noopener,noreferrer') },
   indexDeferredAnchors: (() => Promise<void>) | null = null,
 ): boolean {
-  const eventTarget = e.target instanceof Element ? e.target : null
-  if (!eventTarget) return false
+  // A same-origin paper frame has its own Element constructor.
+  const eventTarget = e.target as Element | null
+  if (!eventTarget?.closest) return false
   const navigate = (link: Element, anchor: string, title: string, targetName?: string) => {
     if (!navigateToAnchor) return false
     if (navigateToAnchor(anchor, title, targetName) !== false) return true

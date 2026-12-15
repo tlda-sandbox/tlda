@@ -10,6 +10,7 @@ import { REF_TYPES } from './doc-refs.mjs'
 // link is read by people before it is clicked.
 const query = value => encodeURIComponent(value).replace(/%3A/gi, ':')
 
+/** @param {{ project: string, label: string, target?: string | null }} item */
 export function paperItemHref({ project, label, target = null }) {
   return `/?project=${query(project)}&item=${query(label)}${target ? `&target=${query(target)}` : ''}`
 }

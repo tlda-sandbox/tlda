@@ -122,6 +122,11 @@ export function resolveLabel(query: string): Label | null {
  * of several results sharing a printed number. */
 export function resolveReference(anchor: string, title: string, targetName?: string): Label | null {
   const labels = _labels.filter(l => !targetName || l.targetName === targetName)
+  return resolveMapReference(labels, anchor, title)
+}
+
+/** A read-only frame has its own labels and never replaces the open paper's map. */
+export function resolveMapReference(labels: Label[], anchor: string, title: string): Label | null {
   const destination = (title || anchor).split('#').pop()!
   const exact = labels.filter(l => l.anchor === anchor || l.anchor === destination || l.label === anchor)
   if (exact.length) return exact[0]

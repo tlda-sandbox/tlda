@@ -12,13 +12,13 @@ import { INDEX_EDITOR_PAGE_ID } from '../fleet/index-editor'
 import { sourceChipFallbackTitle } from '../../shared/markdown-title.mjs'
 import { parseDocPlace } from '../../shared/doc-place.mjs'
 import { paperItemName } from '../../shared/paper-item-link.mjs'
-import { createReadingCard, docPlaceCard } from './InlineDocShape'
+import { createDocCard, createReadingCard, docPlaceCard, paperCardPoint } from './InlineDocShape'
 import { documentSourceFile } from './document-download.mjs'
 import { createMiniChat } from './MiniChatShape'
 import { parseCanonicalEventReference } from '../../shared/canonical-references.mjs'
 import { fleetSearchResultAgentChatFilter } from '../../shared/filter-semantics.mjs'
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter'
-import type { AnnotationViewerSlideFrame } from '../wm/annotation-viewer-surface'
+import type { AnnotationViewerFrame } from '../wm/annotation-viewer-surface'
 import { dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
 import { documentPreviewTarget, loadDocumentLinkPreview, projectLinkTarget, slidePreviewTarget } from '../fleet/reference-preview.mjs'
 import { resolveSlideFrame } from '../slideFramePlace'
@@ -489,8 +489,15 @@ export async function openChatDocument(editor: Editor, clientPoint: { x: number;
 }
 
 /** Go uses the same document/card and live Markdown actions as primary clicks. */
-export async function openAnnotationFrame(editor: Editor, point: { x: number; y: number }, frame: AnnotationViewerSlideFrame, title: string, beforeCreate?: () => void): Promise<OpenedDocument> {
+export async function openAnnotationFrame(editor: Editor, point: { x: number; y: number }, frame: AnnotationViewerFrame, title: string, beforeCreate?: () => void): Promise<OpenedDocument> {
   let opened: OpenedDocument | null
+  if (frame.mode === 'paper') {
+    if (frame.offset == null || !Number.isFinite(frame.offset)) throw new Error('The paper has no visible passage to embed.')
+    beforeCreate?.()
+    return { shapeId: createDocCard(editor, paperCardPoint(editor), {
+      url: frame.href, title, paperOffset: frame.offset,
+    }) }
+  }
   if (frame.reading) {
     beforeCreate?.()
     return { shapeId: createReadingCard(editor, frame.reading.link, frame.reading.paperOffsetY) }

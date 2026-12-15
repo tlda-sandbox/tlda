@@ -56,6 +56,7 @@ export interface DocConfig {
   builtSaves?: Array<{ sourceRevision: string; acceptSeq: number | null; acceptedAt: string; shadowVersion: string }>
   starred?: boolean
   lastBuild?: string
+  lastBuildSuccess?: string | null
   createdAt?: string
   targets?: { texBase: string; mainFile: string; pages: number }[]
   pageInfo?: HtmlPageEntry[]

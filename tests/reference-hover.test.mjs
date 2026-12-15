@@ -6,6 +6,7 @@ import { JSDOM } from 'jsdom'
 import { convertChatEvent } from '../src/fleet/convert-chat-event.mjs'
 import { esc, renderChatLine, chatMessageVersion } from '../src/fleet/chat-render.mjs'
 import * as preview from '../src/fleet/reference-preview.mjs'
+import { paperItemHref } from '../shared/paper-item-link.mjs'
 import * as markdownHover from '../src/shapes/markdown-chip-hover.mjs'
 import { parseCanonicalEventRangeReference, parseCanonicalEventReference, parseCanonicalSearchReference } from '../shared/canonical-references.mjs'
 
@@ -146,7 +147,7 @@ function mountHover(fetcher, events = [], previewBounds = null, slidePreview = a
     loadFileReferencePreview: (...args) => preview.loadFileReferencePreview(...args, fetcher),
     loadCommitReferencePreview: (...args) => preview.loadCommitReferencePreview(...args, fetcher),
     loadProjectLinkPreview: (...args) => preview.loadProjectLinkPreview(...args, fetcher),
-    paperItemViewerContent, loadPaperItemPreview,
+    paperItemViewerContent, loadPaperItemPreview, paperItemHref,
     parseCanonicalEventRangeReference, esc, renderMarkdownUtil: md => md,
     getAgents: () => roster, getTasks: () => tasks,
     resolveCanvasPlaceHref: () => null,
@@ -469,12 +470,12 @@ test('reference and annotation wrappers retain precedence over links inside thei
   }
 })
 
-test('the eye on an open paper item asks the annotation viewer for its passage, without a cropped image', async () => {
+test('the paper eye shows the local passage or a live frame for another project, without a cropped image', async () => {
   for (const project of ['course', 'another']) {
     const viewerRequests = [], lookups = [], images = []
     const content = { surfaceKey: 'paper-item:page-5:lem:estimate', shapeIds: ['shape:page-5'], bounds: { x: 0, y: 4400, w: 800, h: 25 } }
     const ui = mountHover(undefined, [], null, undefined, {
-      html: '<a class="chat-link" href="/?project=course&item=lem:estimate&target=supplement">Lemma S1</a>',
+      html: '<a class="chat-link" href="/?project=course&item=lem:estimate&target=supplement&name=other&token=secret">Lemma S1</a>',
       project, viewerRequests, mode: 'click',
       paperItemViewerContent(_editor, item, target) { lookups.push([item, target]); return content },
       async loadPaperItemPreview(link) { images.push(link.project); return { name: 'Lemma S1', image: null } },
@@ -482,19 +483,19 @@ test('the eye on an open paper item asks the annotation viewer for its passage, 
     try {
       ui.fire('click')
       await ui.tick()
+      assert.deepEqual(images, [])
+      assert.equal(viewerRequests.length, 1)
+      assert.equal(ui.document.querySelector('.chip-hover-popover'), null)
       if (project === 'course') {
         assert.deepEqual(lookups, [['lem:estimate', 'supplement']])
-        assert.deepEqual(images, [])
-        assert.equal(viewerRequests.length, 1)
         assert.deepEqual(viewerRequests[0].shapeIds, content.shapeIds)
         assert.deepEqual(viewerRequests[0].bounds, content.bounds)
         assert.equal(viewerRequests[0].frame, undefined)
-        assert.equal(ui.document.querySelector('.chip-hover-popover'), null)
       } else {
         assert.deepEqual(lookups, [])
-        assert.deepEqual(images, ['course'])
-        assert.deepEqual(viewerRequests, [])
-        assert.equal(ui.document.querySelector('.chip-hover-popover').textContent, 'Lemma S1')
+        assert.deepEqual(viewerRequests[0].frame, {
+          mode: 'paper', href: '/?project=course&item=lem:estimate&target=supplement',
+        })
       }
     } finally { ui.cleanup() }
   }

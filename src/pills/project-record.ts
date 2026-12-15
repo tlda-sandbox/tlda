@@ -11,10 +11,11 @@ import { onBuildProgressSignal, onBuildQueueSignal } from '../useYjsSync'
  */
 const POLL_MS = 5000
 
-type Reader = { value: DocConfig | null; listeners: Set<(value: DocConfig) => void>; stop: () => void }
+type Listener = (value: DocConfig | null, problem?: string) => void
+type Reader = { value: DocConfig | null; listeners: Set<Listener>; stop: () => void }
 const readers = new Map<string, Reader>()
 
-function subscribe(projectName: string, listener: (value: DocConfig) => void) {
+function subscribe(projectName: string, listener: Listener) {
   let reader = readers.get(projectName)
   if (!reader) {
     let stopped = false
@@ -22,13 +23,16 @@ function subscribe(projectName: string, listener: (value: DocConfig) => void) {
     const read = () => {
       fetchDocConfig(projectName)
         .then(config => {
-          if (stopped || !config) return
+          if (stopped) return
+          if (!config) throw new Error(`Project ${projectName} is unavailable.`)
           created.value = config
           for (const each of created.listeners) each(config)
         })
         // A failed read leaves the last reading rather than blanking it: no
         // reading is not "current".
-        .catch(() => {})
+        .catch(error => {
+          if (!stopped) for (const each of created.listeners) each(null, error.message)
+        })
     }
     const offProgress = onBuildProgressSignal(read)
     const offQueue = onBuildQueueSignal(read)
@@ -51,11 +55,14 @@ function subscribe(projectName: string, listener: (value: DocConfig) => void) {
   }
 }
 
-export function useProjectRecord(projectName: string): DocConfig | null {
+export function useProjectRecord(projectName: string, onProblem?: (problem: string | null) => void): DocConfig | null {
   const [record, setRecord] = useState<DocConfig | null>(() => readers.get(projectName)?.value ?? null)
   useEffect(() => {
     setRecord(readers.get(projectName)?.value ?? null)
-    return subscribe(projectName, setRecord)
-  }, [projectName])
+    return subscribe(projectName, (value, problem) => {
+      if (value) setRecord(value)
+      onProblem?.(problem ?? null)
+    })
+  }, [projectName, onProblem])
   return record
 }

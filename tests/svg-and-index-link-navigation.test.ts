@@ -105,6 +105,37 @@ test('SVG page link rewriting separates intra-document #anchors from external UR
   assert.match(browseIdleSource, /closest\('\[data-anchor\], \[data-href\]'\)/)
 })
 
+test('a paper frame resolves generated page paths only for its targets and opens only web links externally', async () => {
+  const { handleSvgPageLinkClick, openPaperWebLink, rewriteSvgPageLinks } = await import('../src/shapes/svgPageLinks.ts')
+  const dom = new JSDOM('<iframe></iframe>', { url: 'https://app.example.test/' })
+  const doc = dom.window.document.querySelector('iframe')!.contentDocument!
+  const previous = globalThis.window
+  Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: dom.window })
+  const tabs: unknown[][] = [], destinations: unknown[][] = []
+  dom.window.open = (...args) => { tabs.push(args); return null }
+  try {
+    const click = (href: string) => {
+      const link = doc.createElementNS('http://www.w3.org/2000/svg', 'a')
+      link.setAttribute('xlink:href', href)
+      link.setAttribute('xlink:title', 'theorem.7.2')
+      doc.body.replaceChildren(link)
+      rewriteSvgPageLinks(doc.body, doc, new Set(['supplement']))
+      const event = new dom.window.MouseEvent('click', { cancelable: true })
+      Object.defineProperty(event, 'target', { value: link })
+      handleSvgPageLinkClick(event, (...args) => { destinations.push(args); return true }, openPaperWebLink)
+    }
+    click('../../../../tmp/build/main/projects/example/output/supplement-page-91.svg.tmp#loc93')
+    click('../../../../tmp/build/main/projects/example/output/other-page-91.svg.tmp#loc93')
+    click('https://papers.example.org/article#result')
+    for (const url of ['https://example.org/page.svg.tmp#loc1', 'javascript:alert(1)', 'file:///tmp/output', 'data:text/plain,x', 'custom://open', '//example.org', 'https://me@example.org/']) click(url)
+    assert.deepEqual(destinations, [['loc93', 'theorem.7.2', 'supplement']])
+    assert.deepEqual(tabs, [['https://papers.example.org/article#result', '_blank', 'noopener,noreferrer']])
+  } finally {
+    Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: previous })
+    dom.window.close()
+  }
+})
+
 test('index editor implements markHistoryStoppingPoint and opens standalone chat document/file links in a tab', async () => {
   const dom = new JSDOM(`<!doctype html><div>
     <a id="doc-link" class="chat-link" data-doc-url="/docs/course/notes.html" href="/app/course/notes.html#intro">Intro notes</a>

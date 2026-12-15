@@ -48,6 +48,13 @@ export interface AnnotationViewerSlideFrame {
 	place: { kind: 'slide'; slideId: string; frame?: number } | { kind: 'line'; line: number; endLine?: number; file?: string }
 }
 
+/** Go carries the distance from the cited passage in page widths. */
+export type AnnotationViewerFrame = AnnotationViewerSlideFrame | {
+	mode: 'paper'
+	href: string
+	offset?: number | null
+}
+
 export interface AnnotationViewerSurfaceInput {
 	surfaceKey: string
 	bounds: ManagedSurfaceRect
@@ -69,7 +76,7 @@ export interface AnnotationViewerSurfaceInput {
 	viewport?: { w: number; h: number }
 	size?: { w: number; h: number }
 	centerOnAnchor?: boolean
-	frame?: AnnotationViewerSlideFrame
+	frame?: AnnotationViewerFrame
 }
 
 /** A deck slide the viewer shows, and the fragment step its Go takes the deck to. */
@@ -93,7 +100,7 @@ export interface AnnotationViewerSurfacePayload {
 	pinned: boolean
 	bulletIdx?: number
 	deckPlace?: AnnotationViewerDeckPlace
-	frame?: AnnotationViewerSlideFrame
+	frame?: AnnotationViewerFrame
 }
 
 export function createAnnotationViewerSurfaceRequest({

@@ -21,12 +21,14 @@ import {
   spatialDocumentIdentity,
   spatialDocumentShapeId,
 } from '../spatialDocumentWorld'
-import { sendCanvasPageShapesToBack } from './document-pages'
+import { isCanvasPageShape, sendCanvasPageShapesToBack } from './document-pages'
+import { documentPageFlowAxis, getDocumentPageBounds } from './fleet-layout-context'
 import { clientPointToPage } from '../wm/viewport-coordinates'
 import { isAssetDocPath, parseDocPlace } from '../../shared/doc-place.mjs'
 import { resolveSlideFrame } from '../slideFramePlace'
 import { log } from '../logger'
 import { SlideIframePreview } from '../overlays/SlideIframePreview'
+import { PaperItemFrame } from '../overlays/PaperItemFrame'
 import { pinnedSourceUrl, type PaperLink } from '../leanReading'
 import { besideOpenCards, cardId } from '../classroom/paperLeanCard'
 import { LEAN_WIDTH } from '../classroom/paperLeanSource'
@@ -129,6 +131,27 @@ function CardDot({ shape }: { shape: any }) {
 const CARD_W = 520
 const CARD_H = 420
 
+/** Go pans the canvas at its current zoom. The HUD rides that pan across
+ * the document (right on a paper, down on a deck). Its panels can be in
+ * different viewports, so use their painted edges in the main page frame. */
+export function paperCardPoint(editor: Editor) {
+  const { center } = editor.getViewportPageBounds()
+  const bounds = getDocumentPageBounds(editor)
+  const vertical = documentPageFlowAxis(editor) === 'y'
+  let x = vertical && bounds ? bounds.maxRight + 16 : center.x - CARD_W / 2
+  let y = !vertical && bounds ? bounds.maxBottom + 16 : center.y - CARD_H / 2
+  for (const panel of document.querySelectorAll('.fleet-hud-wrap .tl-shape[data-shape-type^="fleet-"]')) {
+    const rect = panel.getBoundingClientRect()
+    if (!rect.width || !rect.height) continue
+    const edge = clientPointToPage(editor, { x: rect.right, y: rect.bottom })
+    if (vertical) x = Math.max(x, edge.x + 16)
+    else y = Math.max(y, edge.y + 16)
+  }
+  const open = editor.getCurrentPageShapes().filter(s => String(s.type) === 'inline-doc' || isCanvasPageShape(s))
+    .map(s => editor.getShapePageBounds(s.id)).filter((b): b is NonNullable<typeof b> => !!b)
+  return { x: besideOpenCards(x, y, { w: CARD_W, h: CARD_H }, open), y }
+}
+
 /**
  * Put a card on the canvas at `pagePoint`: what a chip's hover viewer shows,
  * set down where it was dropped. Every drop of a reference that has a viewer
@@ -138,7 +161,7 @@ const CARD_H = 420
 export function createDocCard(
   editor: Editor,
   pagePoint: { x: number; y: number },
-  card: { url: string; title: string; line?: number; file?: string; reading?: PaperLink },
+  card: { url: string; title: string; line?: number; file?: string; reading?: PaperLink; paperOffset?: number },
   shape: { id?: TLShapeId; w?: number } = {},
 ) {
   const id = shape.id ?? createShapeId()
@@ -156,7 +179,11 @@ export function createDocCard(
       ...(card.line ? { line: card.line } : {}),
       ...(card.file ? { file: card.file } : {}),
     },
-    meta: { createdAt: Date.now(), ...(card.reading && { leanReading: card.reading }) },
+    meta: {
+      createdAt: Date.now(),
+      ...(card.reading && { leanReading: card.reading }),
+      ...(card.paperOffset != null && { paperOffset: card.paperOffset }),
+    },
   } as unknown as Parameters<Editor['createShape']>[0])
   return id
 }
@@ -231,6 +258,7 @@ function InlineDocComponent({ shape }: { shape: any }) {
     return () => { cancelled = true }
   }, [route, shape.props.url])
   if (shape.props.collapsed) return <CardDot shape={shape} />
+  if (typeof shape.meta?.paperOffset === 'number') return <PaperCard shape={shape} />
   if (route === 'deck') return <InlineDocFrame shape={shape} deck />
   if (route === 'page') return <DocCard shape={shape} />
   if (route === 'resolve') return <InlineDocFrame shape={shape} resolving />
@@ -297,6 +325,24 @@ const PAGE_H = 1200
 // The card's rim. Content inside it belongs to the card (scroll, draw); the
 // rim is where the card itself is picked up, moved and resized.
 const RIM = 6
+
+function PaperCard({ shape }: { shape: any }) {
+  const editor = useEditor()
+  const { url, w, h } = shape.props
+  const drawing = useValue('paper-card-drawing', () => {
+    const tool = editor.getCurrentToolId()
+    return tool === 'draw' || tool === 'highlight' || tool === 'eraser'
+  }, [editor])
+  return (
+    <HTMLContainer style={{ pointerEvents: 'all' }}>
+      <div className="doc-card" style={{ position: 'relative', width: w, height: h, padding: RIM, boxSizing: 'border-box' }}>
+        <CloseDocCard shapeId={shape.id} />
+        <PaperItemFrame key={url} href={url} width={Math.max(1, w - 2 * RIM)} height={Math.max(1, h - 2 * RIM)}
+          initialOffset={shape.meta.paperOffset} drawing={drawing} />
+      </div>
+    </HTMLContainer>
+  )
+}
 
 /**
  * The page the card looks at, placed on this canvas out of the way, the way a

@@ -14,9 +14,10 @@ import { stopEventPropagation, useValue, type Editor, type TLShapeId } from 'tld
 import { CanvasClipPanel, type ClipBounds } from '../CanvasClipPanel'
 import { isDocumentClipContentShape } from '../canvas-clip-shape-predicate'
 import { SlideIframePreview } from './SlideIframePreview'
+import { PaperItemFrame } from './PaperItemFrame'
 import type {
   AnnotationViewerDeckPlace,
-  AnnotationViewerSlideFrame,
+  AnnotationViewerFrame,
   AnnotationViewerSurfaceKind,
   AnnotationViewerSurfacePayload,
 } from '../wm/annotation-viewer-surface'
@@ -77,7 +78,7 @@ interface ViewerData {
   pinned?: boolean
   bulletIdx?: number
   deckPlace?: AnnotationViewerDeckPlace
-  frame?: AnnotationViewerSlideFrame
+  frame?: AnnotationViewerFrame
 }
 
 export function AnnotationViewer({
@@ -104,6 +105,7 @@ export function AnnotationViewer({
   const [opening, setOpening] = useState(false)
   const [openError, setOpenError] = useState<string | null>(null)
   const openingRef = useRef(false)
+  const paperOffset = useRef<number | null>(null)
   const openSequenceRef = useRef(0)
   // Back/forward over visited views. `back` holds where you came from, `forward`
   // holds where Back took you away from — the same pair a browser keeps. Back
@@ -361,7 +363,7 @@ export function AnnotationViewer({
         const opened = await openAnnotationFrame(mainEditor, {
           x: Math.max(8, (window.innerWidth - size.w) / 2),
           y: Math.max(8, (window.innerHeight - size.h) / 2),
-        }, data.frame, data.label || 'Document', () => {
+        }, data.frame.mode === 'paper' ? { ...data.frame, offset: paperOffset.current } : data.frame, data.label || 'Document', () => {
           if (sequence !== openSequenceRef.current) throw new Error('The preview was closed or replaced before the document opened.')
         })
         // Closing or replacing a preview must not let an old completion move
@@ -377,7 +379,7 @@ export function AnnotationViewer({
         const shape = shapeId ? mainEditor.getShape(shapeId) : undefined
         const bounds = shape && shapeId ? mainEditor.getShapePageBounds(shapeId) : undefined
         if (!shape || !bounds || !shapeId) throw new Error('The opened document has no visible canvas destination.')
-        if (data.frame.reading) {
+        if (data.frame.mode !== 'paper' && data.frame.reading) {
           mainEditor.select(shapeId)
           dispatchManagedAnnotationViewerHide()
           setData(null)
@@ -672,7 +674,7 @@ export function AnnotationViewer({
   const leanNotation = data.managedRequest.payload.leanNotation
   const leanDeclaration = !!(leanNotation || data.managedRequest.payload.leanDeclaration)
   // A frame naming no document (a file shown as text) has nowhere for Go to go.
-  const hasDestination = !data?.frame || Boolean(data.frame.reading || data.frame.markdownSource || data.frame.href)
+  const hasDestination = !data?.frame || data.frame.mode === 'paper' || Boolean(data.frame.reading || data.frame.markdownSource || data.frame.href)
   const shouldLetCanvasOwnEvent = (event: { target: EventTarget | null }) =>
     annotationViewerCanvasOwnsEvent(data.managedHitPolicy, event.target)
   const shouldLetPreviewCanvasPan = (event: React.PointerEvent<HTMLDivElement>) =>
@@ -836,7 +838,10 @@ export function AnnotationViewer({
       {leanNotation && <code className="annotation-viewer-lean-notation">{leanNotation}</code>}
       {/* Canvas — read-only, full page width, click anywhere to pin */}
       <div ref={canvasWrapRef} className="annotation-viewer-canvas" style={leanNotation ? { flex: 1, minHeight: 0 } : { height: size.h }}>
-        {data.frame ? (
+        {data.frame?.mode === 'paper' ? (
+          <PaperItemFrame key={data.frame.href} href={data.frame.href} width={size.w} height={size.h}
+            offsetRef={paperOffset} onPin={hovering ? pinPreview : undefined} />
+        ) : data.frame ? (
           <SlideIframePreview key={data.managedSurfaceId} frame={data.frame} width={size.w} height={size.h} />
         ) : (
         <CanvasClipPanel

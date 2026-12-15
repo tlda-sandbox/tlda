@@ -18,6 +18,7 @@ import { renderActivityGroup } from '../src/fleet/activity-render.mjs'
 import * as markdownChipHover from '../src/shapes/markdown-chip-hover.mjs'
 import { convertChatEvent } from '../src/fleet/convert-chat-event.mjs'
 import { parseDocPlace } from '../shared/doc-place.mjs'
+import * as paperItemLink from '../shared/paper-item-link.mjs'
 import * as canonical from '../shared/canonical-references.mjs'
 import { fleetSearchResultAgentChatFilter, fleetSearchResultParticipantLabel } from '../shared/filter-semantics.mjs'
 import { fleetFilterForPillDrop } from '../src/shapes/fleet-pill-drop-filter.ts'
@@ -107,6 +108,7 @@ function setup(html = '', overrides = {}, fetchImpl = null) {
     '../openProjectName': { openProjectName: project => project },
     '../../shared/markdown-title.mjs': {},
     '../../shared/doc-place.mjs': { parseDocPlace },
+    '../../shared/paper-item-link.mjs': paperItemLink,
     './InlineDocShape': { docPlaceCard, createDocCardBeside: (...args) => opened.push(args), createDocCard: (editor, point, card) => { opened.push([editor, point, null, card]); return 'shape:card' } },
     './MiniChatShape': { createMiniChat: async (...args) => { opened.push(args); return 'shape:card' } },
     '../../shared/canonical-references.mjs': canonical,
@@ -130,6 +132,43 @@ function setup(html = '', overrides = {}, fetchImpl = null) {
 }
 
 const settled = () => new Promise(resolve => setImmediate(resolve))
+
+test('paper Go embeds the reference at the viewed offset on this canvas without submitting source', async () => {
+  const h = setup()
+  const cards = []
+  const editor = {
+    getViewportPageBounds: () => ({ center: { x: 600, y: 418 } }),
+    getCurrentPageShapes: () => cards,
+    getShapePageBounds: id => cards[id],
+  }
+  // The painted chat panel reaches past the host paper. At half zoom its
+  // right edge is twice as far across the canvas as on the screen.
+  const panel = { getBoundingClientRect: () => ({ width: 360, height: 580, right: 1136, bottom: 685 }) }
+  h.imports['./InlineDocShape'].paperCardPoint = evaluateFunction('InlineDocShape.tsx', 'paperCardPoint', {
+    CARD_W: 520, CARD_H: 420,
+    document: { querySelectorAll: () => [panel] },
+    getDocumentPageBounds: () => ({ maxRight: 1600 }), documentPageFlowAxis: () => 'y',
+    clientPointToPage: (_, p) => ({ x: p.x * 2, y: p.y * 2 }),
+    besideOpenCards: evaluateFunction('../classroom/paperLeanCard.ts', 'besideOpenCards', {}),
+  })
+  const point = { x: 50, y: 60 }
+  const href = '/?project=other&item=lem:estimate&target=appendix'
+  const open = (offset, before) => h.api.openAnnotationFrame(editor, point, { mode: 'paper', href, offset }, 'Lemma S1', before)
+  await assert.rejects(open(null), /no visible passage/)
+  await assert.rejects(open(1, () => { throw Error('preview closed') }), /preview closed/)
+  assert.equal(h.opened.length, 0)
+  for (const offset of [0, 1.25]) {
+    assert.equal((await open(offset)).shapeId, 'shape:card')
+    assert.deepEqual({ ...h.opened.at(-1)[3] }, { url: href, title: 'Lemma S1', paperOffset: offset })
+    const { x, y } = h.opened.at(-1)[1]
+    assert.equal(x, cards.length ? cards[0].maxX + 24 : 1136 * 2 + 16)
+    assert.equal(y, 418 - 420 / 2)
+    cards.push({ id: cards.length, type: 'inline-doc', x, y, maxX: x + 520, maxY: y + 420 })
+  }
+  assert.deepEqual(h.requests, [])
+  assert.deepEqual(h.tabs, [])
+  h.dom.window.close()
+})
 
 test('preview Go opens nonlocal, historical slide/frame and section addresses in a browser tab instead of an inline card', async () => {
   const h = setup()

@@ -119,6 +119,7 @@ import { semanticSearchRequest, threadSearchRequests } from '../fleet/thread-sea
 import { CANONICAL_REFERENCE_SOURCE, canonicalEventReference, parseCanonicalEventRangeReference, parseCanonicalEventReference, parseCanonicalSearchReference } from '../../shared/canonical-references.mjs'
 import { autoDereferenceChatHtml, findReferencedAgent, loadCommitReferencePreview, loadDocumentLinkPreview, loadFileReferencePreview, loadGuidanceSkillNames, loadProjectLinkPreview, loadRangeReferencePreview, loadReferencePreview, loadTaskReferencePreview, parseFileReference, projectLinkTarget, referenceTimeHtml, renderLinkDestinationPreview, renderReferencePreview, slidePreviewTarget } from '../fleet/reference-preview.mjs'
 import { loadPaperItemPreview } from '../fleet/paper-item-preview'
+import { paperItemHref } from '../../shared/paper-item-link.mjs'
 import { isTerminalAvailableForAgent, visibleChatEvents } from '../fleet/fleet-chat-visibility.mjs'
 import type { Suggestion } from '../fleet-data-adapter'
 import { FleetUsageLimitNotice } from './FleetUsageLimitNotice'
@@ -6819,18 +6820,22 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       }
       const projectLink = chip.tagName === 'A' && !chip.hasAttribute('data-token') ? projectLinkTarget(linkHref, window.location.href) : null
       if (projectLink?.item) {
-        if (projectLink.project === doc?.projectName) {
-          const mainEditor = (window as TldrawEditorWindow).__tldraw_editor__ || editor
-          const content = paperItemViewerContent(mainEditor, projectLink.item, projectLink.target)
-          if (content) {
-            if (!stillHovered()) return
-            dispatchManagedAnnotationViewerRequest({
-              ...content, chipRect: chipBox(), owner: currentManagedSurfaceOwner(),
-              source: `${shape.id}:paper-item`, viewport: managedViewportSize(),
-            })
-            liveEye().addEventListener('mouseleave', hideSlideUnlessIntoViewer, { once: true })
-            return
-          }
+        const { project, item, target } = projectLink
+        const href = paperItemHref({ project, label: item, target })
+        const content = project === doc?.projectName
+          ? paperItemViewerContent((window as TldrawEditorWindow).__tldraw_editor__ || editor, item, target)
+          : {
+              surfaceKey: `paper-item:${href}`, label: chip.textContent?.trim() || item,
+              bounds: { x: 0, y: 0, w: 650, h: 450 }, frame: { mode: 'paper' as const, href },
+            }
+        if (content) {
+          if (!stillHovered()) return
+          dispatchManagedAnnotationViewerRequest({
+            ...content, chipRect: chipBox(), owner: currentManagedSurfaceOwner(),
+            source: `${shape.id}:paper-item`, viewport: managedViewportSize(),
+          })
+          liveEye().addEventListener('mouseleave', hideSlideUnlessIntoViewer, { once: true })
+          return
         }
         const { name, image } = await loadPaperItemPreview({ ...projectLink, item: projectLink.item }, chip.textContent?.trim() || '', controller.signal)
         if (stillHovered()) showPopover(image || `<div class="chat-line">${esc(name)}</div>`)
