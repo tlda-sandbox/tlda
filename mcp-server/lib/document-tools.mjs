@@ -1,4 +1,5 @@
 // Tool contracts shared by the local and hosted document readers.
+const passagePreview = !!process.env.VITE_TLDA_PROVENANCE_PROJECT
 export const SOURCE_TOOL = {
       name: 'ref',
       mutates: 'no',
@@ -13,9 +14,13 @@ export const SOURCE_TOOL = {
           lines: { type: 'number', description: 'Window height: how many lines to read (default 400 for a plain read, 80 for a ref).' },
           version: { type: 'string', description: 'Project snapshot-history Git hash, such as the version recorded by a build (optional; excludes sourceRevision).' },
           sourceRevision: { type: 'string', description: 'Source Git commit in the owning checkout, distinct from a build/history version (optional; excludes version).' },
-          target: { type: 'string', description: 'With ref, select an exact compiled target by its texBase, for labels defined in multiple targets.' },
+          target: { type: 'string', description: passagePreview
+            ? 'Select an exact compiled target by its texBase for a label lookup or a passage history read.'
+            : 'With ref, select an exact compiled target by its texBase, for labels defined in multiple targets.' },
           ref: { type: 'string', description: 'Label or theorem number to jump to, e.g. "thm:main" or "2.1" (optional).' },
-          include: { type: 'string', enum: ['location', 'source'], description: 'For a ref lookup, return its location or surrounding source. In a location, page and localPage use target-local numbering. viewerPage requires verified target counts from the same build. A pinned label can have a source line with compiledPageStatus unavailable. Defaults to source.' },
+          include: { type: 'string', enum: passagePreview ? ['location', 'source', 'provenance'] : ['location', 'source'],
+            description: 'For a ref lookup, return its location or surrounding source. In a location, page and localPage use target-local numbering. viewerPage requires verified target counts from the same build. A pinned label can have a source line with compiledPageStatus unavailable. Defaults to source.' +
+              (passagePreview ? ' In the selected preview only, provenance reads the published passage history and unverified marks by ref, or by target, file and startLine.' : '') },
           before: { type: 'number', description: 'With `ref`: how many lines above the anchor to start (default 3).' },
         },
         required: ['project'],

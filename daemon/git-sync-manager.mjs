@@ -7,6 +7,7 @@ import { createGitProjectSync, safeRefPart } from './git-project-sync.mjs'
 import { createRemoteGitBridge } from './remote-git-bridge.mjs'
 import { historySeedRef } from '../shared/history-seed-ref.mjs'
 import { createGitRemotes } from '../shared/git-remotes.mjs'
+import { readPassageHistory } from './passage-history.mjs'
 import { nearestEnclosingProjects } from '../shared/project-picker.mjs'
 import { documentRootsToDeclare, normalizeDocumentRoots } from '../shared/document-roots.mjs'
 import { redactProcessError, redactUrlCredentials } from '../shared/redact-url-credentials.mjs'
@@ -1808,6 +1809,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       return listed
     }
     if (operation === 'read-file') return remotes.readFile(params.revision, params.file)
+    if (operation === 'passage-history') return readPassageHistory(item.sourceDir, params)
     if (operation === 'read-checkout-markdown') {
       const file = String(params.file || '')
       if (!file || path.isAbsolute(file) || file.split(/[\\/]/).includes('..') || !/\.(md|markdown|qmd)$/i.test(file)) {

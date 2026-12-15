@@ -7,6 +7,8 @@
  */
 
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
+import { parseSourceCommitTrailer } from '../../shared/build-tree-trailers.mjs'
+import { parseActorTrailers } from '../../shared/revision-actor-trailers.mjs'
 import { Router } from 'express'
 import { join, basename, dirname } from 'path'
 import { access, cp, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'fs/promises'
@@ -1259,6 +1261,89 @@ async function publishedTexInput(name, occurrence) {
   }
   return historicalRenderInput(name, props.sourceRevision)
 }
+
+// The ribbon names a position on a target-local page. ref names a declaration
+// in that target's source. Both must agree with the same published map.
+router.get('/passage', requireRead, async (req, res) => {
+  const { name } = req.params
+  if (process.env.TLDA_DEV_SERVER !== '1' || process.env.VITE_TLDA_PROVENANCE_PROJECT !== name) {
+    return res.status(404).json({ error: 'Passage history is limited to the selected preview project' })
+  }
+  res.set('Cache-Control', 'no-store')
+  const q = req.query
+  const project = await readProject(name)
+  const target = project?.targets?.find(t => t.texBase === q.target)
+  if (!target?.mainFile || !/^[^/\\]+$/.test(target.texBase)) return res.status(400).json({ error: 'Unknown TeX target' })
+  const { texBase, mainFile } = target
+  const dir = outputDir(name)
+  const fromPage = q.page !== undefined
+  try {
+    const map = await readJsonOr(join(dir, `${texBase}-source-map.json`), null)
+    const p = map?.publication
+    if (!p || p.project !== name || p.root !== mainFile || p.target !== texBase ||
+        p.sourceRevision !== q.sourceRevision || p.acceptSeq !== Number(q.acceptSeq) ||
+        p.acceptSeq !== readPublishedAcceptSeq(dir) || (!fromPage && p.input !== q.input)) {
+      return res.status(409).json({ error: `The published ${texBase} source map does not match revision ${q.sourceRevision} and build ${q.acceptSeq}` })
+    }
+    const occurrence = fromPage
+      ? { sourceRevision: q.sourceRevision, commitHash: q.commitHash, acceptSeq: p.acceptSeq, buildReadyAt: Number(q.buildReadyAt) }
+      : (await getRecord(`doc-${name}`, 'shape:doc-version--sentinel'))?.props
+    const produced = await publishedTexInput(name, occurrence)
+    if (produced.input !== p.input || produced.sourceRevision !== p.sourceRevision) {
+      return res.status(409).json({ error: 'The published map and rendered input differ' })
+    }
+    let file = q.file, line = Number(q.line), pageHash, tiedLines = []
+    if (fromPage) {
+      const page = Number(q.page), y = Number(q.y)
+      if (!Number.isSafeInteger(page) || page < 1 || !Number.isFinite(y)) return res.status(400).json({ error: 'Invalid paper position' })
+      // The running head above the text block can inherit a source line
+      // from the next page when TeX ships this page out.
+      const rows = (map.pages[page] || []).filter(row => row.y >= 0)
+      const distance = Math.min(...rows.map(row => Math.abs(row.y - y)))
+      // SyncTeX records baselines. Do not attribute blank margins or large
+      // gaps to whichever passage happens to be the nearest on the page.
+      if (distance > 10) return res.status(422).json({ error: `No nearby source line on ${texBase} page ${page}` })
+      const hits = rows.filter(row => Math.abs(row.y - y) <= distance + 0.001)
+      if (hits.some(row => row.file !== hits[0].file)) return res.status(422).json({ error: `Ambiguous source files on ${texBase} page ${page}` })
+      ;({ file, line } = hits[0])
+      tiedLines = hits.slice(1).map(row => row.line)
+      const bytes = await readFile(join(dir, `${texBase}-page-${page}.svg`))
+      pageHash = createHash('sha256').update(bytes).digest('hex')
+    } else if (file !== mainFile && !Object.values(map.pages).some(rows => rows.some(row => row.file === file))) {
+      return res.status(422).json({ error: `Source file is absent from the ${texBase} map` })
+    }
+    if (typeof file !== 'string' || !file.endsWith('.tex') || !Number.isSafeInteger(line) || line < 1) {
+      return res.status(422).json({ error: 'No TeX line at this position' })
+    }
+    validateSourceFilePath(name, file)
+    const git = await (await sourceLifecycleStore(name)).gitRepository()
+    const { message } = await git.readCommitMeta(p.sourceRevision)
+    const revision = parseSourceCommitTrailer(message)
+    if (!revision) return res.status(422).json({ error: `Revision ${p.sourceRevision} names no checkout commit` })
+    const bytes = (await git.readRevisionFiles(p.input, [file])).get(file)
+    if (!bytes) return res.status(422).json({ error: `${file} is absent from build input ${p.input}` })
+    const fileHash = createHash('sha256').update(bytes).digest('hex')
+    const result = await req.app.locals.sendProjectSourceDaemon(name, 'project-git-remote', {
+      operation: 'passage-history', revision, file, line, fileHash, tiedLines,
+    })
+    if (result?.fileHash !== fileHash || result.revision !== revision || result.file !== file || result.line !== line ||
+        readPublishedAcceptSeq(dir) !== p.acceptSeq) {
+      return res.status(409).json({ error: `Passage history no longer matches ${file} at build ${p.acceptSeq}` })
+    }
+    // Old marks have no authenticated reviewer or target. Even an exact
+    // path and commit match can only be reported as an unverified mark.
+    const ribbon = await getRecord(`doc-${name}`, 'shape:understanding-ribbon')
+    const segments = JSON.parse(ribbon?.props?.segments || '[]')
+    const marks = segments.filter(s => s.startFile === file && s.endFile === file &&
+      s.approvedAtCommit === occurrence.commitHash && s.startLine <= line && line <= s.endLine)
+      .map(s => ({ status: s.status, stale: !!s.stale, reportedBy: s.checkedByName || s.checkedById || null }))
+    res.json({ project: name, target: texBase, root: mainFile, sourceRevision: p.sourceRevision,
+      input: p.input, acceptSeq: p.acceptSeq, pageHash, ...result,
+      revisionActor: parseActorTrailers(message), review: { state: 'unknown', unverifiedMarks: marks } })
+  } catch (error) {
+    res.status(422).json({ error: `Passage unavailable for ${texBase} at build ${q.acceptSeq}: ${error.message}` })
+  }
+})
 
 router.post('/diff-region', requireRead, async (req, res) => {
   const { name } = req.params

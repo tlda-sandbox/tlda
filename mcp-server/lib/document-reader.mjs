@@ -402,7 +402,11 @@ function viewUploadCache(recordPath, artifactId) {
     // source revisions belong to the owning checkout. Neither reads local files.
     const doc = args?.project;
     if (!doc) return { content: [{ type: 'text', text: 'ref: `project` is required.' }], isError: true };
-    if (args.target !== undefined && (!args.ref || args.startLine > 0)) {
+    const provenance = args.include === 'provenance';
+    if (provenance && doc !== process.env.VITE_TLDA_PROVENANCE_PROJECT) {
+      return { isError: true, content: [{ type: 'text', text: 'ref: passage history is limited to the selected preview project.' }] };
+    }
+    if (!provenance && args.target !== undefined && (!args.ref || args.startLine > 0)) {
       return { isError: true, content: [{ type: 'text', text: 'ref: target requires a label lookup.' }] };
     }
     if (args.version !== undefined && args.sourceRevision !== undefined) {
@@ -431,6 +435,32 @@ function viewUploadCache(recordPath, artifactId) {
     let producerAcceptSeq = null;
     let matchedSource;
     let stampedMap = false;
+    async function passage(target, file, line, producer) {
+      if (!producer || !target || !producer.input || !producer.sourceRevision || !producer.acceptSeq) {
+        return { isError: true, content: [{ type: 'text', text: 'ref: this passage has no verified published build.' }] };
+      }
+      const { sourceRevision, input, acceptSeq } = producer;
+      const params = new URLSearchParams({ target, file, line, sourceRevision, input, acceptSeq });
+      try {
+        const history = await serverFetch(`/api/projects/${encodeURIComponent(doc)}/history/passage?${params}`);
+        return { content: [{ type: 'text', text: JSON.stringify(history, null, 2) }], structuredContent: history };
+      } catch (error) {
+        return { isError: true, content: [{ type: 'text', text: `ref: ${file} line ${line} at ${sourceRevision}: ${error.message}` }] };
+      }
+    }
+    if (provenance && (!args.ref || args.startLine > 0)) {
+      const target = projectTargets(cfg)?.find(t => t.texBase === args.target);
+      if (!target || !args.file || args.ref || !Number.isSafeInteger(args.startLine) || args.startLine < 1 || args.version || args.sourceRevision) {
+        return { isError: true, content: [{ type: 'text', text: 'ref: provenance needs a compiled label or a current target, file and startLine.' }] };
+      }
+      try {
+        const map = await serverFetch(`/docs/${encodeURIComponent(doc)}/${encodeURIComponent(target.texBase)}-source-map.json`);
+        return passage(target.texBase, relFile, args.startLine,
+          map.publication?.sourceRevision === cfg.sourceRevision ? map.publication : null);
+      } catch (error) {
+        return { isError: true, content: [{ type: 'text', text: `ref: ${target.texBase} source map unavailable: ${error.message}` }] };
+      }
+    }
     const fetchSource = async (sourceFile) => {
       if (args.version) {
         const result = await serverFetch(`/api/projects/${encodeURIComponent(doc)}/history/shadow/source?version=${encodeURIComponent(args.version)}&file=${encodeURIComponent(sourceFile)}`);
@@ -605,6 +635,7 @@ function viewUploadCache(recordPath, artifactId) {
         linkNote = `\nLink it in chat: ${resolvedRef.link}`;
       }
     }
+    if (provenance && resolvedRef) return passage(resolvedRef.target, relFile, anchorLine, resolvedRef.producer);
     if (args.include === 'location' && resolvedRef) {
       return { content: [{ type: 'text', text: JSON.stringify({ project: doc, version: args.version || null, ...(sourceRevision && { sourceRevision }), ...resolvedRef }, null, 2) }] };
     }

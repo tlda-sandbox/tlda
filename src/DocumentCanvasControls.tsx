@@ -31,7 +31,7 @@ export function DocumentCanvasControls({ document, panel, attention, version, fl
   // the recordings entry point. Everything else is the same list.
   return <>
     <SpatialWorldMap projectName={document.name} projectTitle={document.title || document.name} />
-    <RibbonLane /><ProvenancePanel /><ProvenanceInline />{panel}<PhoneOverlay />
+    <RibbonLane document={document} /><ProvenancePanel /><ProvenanceInline />{panel}<PhoneOverlay />
     <HighlighterButton /><VoiceNoteButton /><MicToggleButton /><VoiceTargetFollower />
     <SemanticHighlightPill />
     {attention}

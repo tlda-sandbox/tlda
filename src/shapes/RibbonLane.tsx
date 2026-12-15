@@ -1,5 +1,8 @@
 import { useEditor, useValue } from 'tldraw'
 import { useState, useCallback } from 'react'
+import type { SvgDocument } from '../loaders/types'
+import { useProvenanceMode } from '../useProvenanceMode'
+import { RibbonHistory } from './RibbonHistory'
 import { STATUS_COLORS, HIGHLIGHT_TO_STATUS } from './UnderstandingLineShape'
 import type { LineStatus } from './UnderstandingLineShape'
 import {
@@ -8,8 +11,9 @@ import {
   ribbonHitWidthScreen,
 } from './ribbon-geometry'
 
-export function RibbonLane() {
+export function RibbonLane({ document }: { document: SvgDocument }) {
   const editor = useEditor()
+  const mode = useProvenanceMode()
   const [tooltipY, setTooltipY] = useState<number | null>(null)
 
   const style = useValue('ribbon-lane-style', () => {
@@ -96,7 +100,9 @@ export function RibbonLane() {
         }}
       />
       {/* Wider invisible hit area for hover detection — disabled while drawing */}
-      {!isDrawingTool && (
+      {!isDrawingTool && (mode === 'hover' && document.name === import.meta.env.VITE_TLDA_PROVENANCE_PROJECT
+        ? <RibbonHistory paper={document} lane={style} hitWidth={hitWidth} />
+        : (
         <div
           style={{
             position: 'fixed',
@@ -111,7 +117,7 @@ export function RibbonLane() {
           onMouseMove={onMouseMove}
           onMouseLeave={onMouseLeave}
         />
-      )}
+      ))}
       {showTooltip && (
         <div
           style={{
