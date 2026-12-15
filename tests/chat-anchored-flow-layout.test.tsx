@@ -120,8 +120,8 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
   // component's height map — including rows from transient windows the settled
   // DOM no longer shows.
   const seen = new Set<string>()
-  // jsdom does no layout: report the scripted truth per row. offsetTop answers
-  // the cumulative real heights above, which is what flow layout produces.
+  // jsdom does no layout. The flow above a row is the estimated top spacer
+  // followed by the real heights of the rows mounted above it.
   Object.defineProperty(dom.window.Element.prototype, 'getBoundingClientRect', {
     configurable: true,
     value(this: Element) {
@@ -155,14 +155,19 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
     configurable: true,
     get(this: HTMLElement) { return realHeights.get(this.getAttribute?.('data-chat-item-key') ?? '') ?? 0 },
   })
+  let hiddenRowReads = 0
   Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetTop', {
     configurable: true,
     get(this: HTMLElement) {
-      const key = this.getAttribute?.('data-chat-item-key') ?? ''
-      const at = items.findIndex(item => item.key === key)
-      if (at < 0) return 0
+      if (!this.hasAttribute('data-chat-item-key')) return 0
+      if (document.hidden) hiddenRowReads++
+      if (!this.offsetHeight) return 0
       let top = 0
-      for (let i = 0; i < at; i++) top += realHeights.get(items[i].key) ?? 0
+      for (let el = this.previousElementSibling; el; el = el.previousElementSibling) {
+        top += el.hasAttribute('data-anchor-spacer')
+          ? parseFloat((el as HTMLElement).style.height)
+          : (el as HTMLElement).offsetHeight
+      }
       return top
     },
   })
@@ -353,6 +358,61 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
   assert.equal(screenYOf('s29'), VIEWPORT_H - 26, 'removing the thread brings the last surviving message into view')
   assert.equal(scroller.scrollTop, beforeRemoval)
   assert.equal(followingTail, false)
+
+  const setHidden = async (hidden: boolean) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+    await act(async () => { document.dispatchEvent(new dom.window.Event('visibilitychange')) })
+  }
+  // An arrival below a reader while the tab is hidden must leave the same
+  // message under their eyes when the tab returns.
+  await setHidden(true)
+  items.push({ key: 'thread-db' }, { key: 'e0' }, { key: 'e1' })
+  await act(async () => { root.render(renderList([...items])) })
+  await setHidden(false)
+  assert.equal(screenYOf('s29'), VIEWPORT_H - 26)
+  assert.equal(followingTail, false)
+  await act(async () => {
+    noteReaderWheel(scroller)
+    scroller.scrollTop += 5000
+    scroller.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }))
+  })
+  assert.equal(followingTail, true)
+  assert.equal(screenYOf('e1'), VIEWPORT_H - 26)
+
+  // A fold and an arrival precede ResizeObserver. The old 1500px height
+  // would put the new last row outside the window pinned to its DOM bottom.
+  await setHidden(true)
+  realHeights.set('thread-db', 26)
+  realHeights.set('arrival', 26)
+  items.push({ key: 'arrival' })
+  await act(async () => { root.render(renderList([...items])) })
+  assert.equal(hiddenRowReads, 0, 'a hidden tab must use the model throughout')
+  await setHidden(false)
+  assert.equal(screenYOf('arrival'), VIEWPORT_H - 26, 'the folded thread leaves the newest message pinned')
+  assert.equal(followingTail, true)
+
+  // No item changed and no observer fired. Returning still replaces the old
+  // bottom, and a panel with no measurable height cannot replace it with zero.
+  await setHidden(true)
+  realHeights.set('arrival', 50)
+  await setHidden(false)
+  assert.equal(screenYOf('arrival'), VIEWPORT_H - 50)
+  await setHidden(true)
+  realHeights.set('arrival', 0)
+  await setHidden(false)
+  assert.equal(screenYOf('arrival'), VIEWPORT_H - 50)
+
+  // A fresh history of short rows overshoots the 800px overscan even
+  // without a fold. Only the mounted window can be measured on return.
+  const history = Array.from({ length: 101 }, (_, i) => ({ key: `short-${i}` }))
+  for (const { key } of history) realHeights.set(key, 26)
+  await setHidden(true)
+  await act(async () => { root.render(renderList(history)) })
+  assert.equal(hiddenRowReads, 0)
+  assert.equal(seen.has('short-100'), false)
+  await setHidden(false)
+  assert.ok(seen.has('short-100'))
+  assert.equal(screenYOf('short-100'), VIEWPORT_H - 26)
 
   await act(async () => root.unmount())
   dom.window.close()

@@ -3476,7 +3476,10 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     height: number
   } | null>(null)
   const tailTop = useCallback((nextViewportHeight = viewportHeight) => {
-    const lastRow = lastItemKey ? rowElsRef.current.get(lastItemKey) : null
+    // While measurements are suspended, the window and its bottom must
+    // both use geometry.total. A folded row can otherwise move the last
+    // row out of the window, then the estimate brings it straight back.
+    const lastRow = !document.hidden && lastItemKey ? rowElsRef.current.get(lastItemKey) : null
     let renderedLastRowTop = Number.NaN
     let renderedLastRowHeight = Number.NaN
     if (lastRow) {
@@ -3495,7 +3498,8 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         // its slice coordinate — honest by construction, no estimate in it. The
         // slice is the offsetParent (position: absolute), so no chain to walk.
         renderedLastRowTop = lastRow.offsetTop
-        renderedLastRowHeight = lastRow.offsetHeight
+        // A mounted row in a hidden panel has no measurable bottom.
+        renderedLastRowHeight = lastRow.offsetHeight || Number.NaN
         if (Number.isFinite(renderedLastRowTop) && Number.isFinite(renderedLastRowHeight)) {
           lastRowBoxCacheRef.current = {
             row: lastRow,
@@ -3634,7 +3638,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     // still the bottom — the tests treat it as arrived, never departed.
     const prevBottom = tail - prevTop
     const newBottom = tail - top
-    const getDetail = () => scrollSnapshot(nextTop, top)
+    const getDetail = () => scrollSnapshot(nextTop, modelTopRef.current)
     if (opts?.forceTail) {
       if (followOffSettleTimerRef.current) {
         window.clearTimeout(followOffSettleTimerRef.current)
@@ -3684,6 +3688,9 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
           followOffSettleTimerRef.current = 0
         }
         pendingDepartureRef.current = false
+        // The gesture may stop partway through the footer. Pin the slice
+        // now, even if the rendered window stays the same until an arrival.
+        modelTopRef.current = anchoredFollowPin(top, tail, viewportHeight)
         setTailMode(true, getDetail)
       } else if (gestureIntent === 'arm-departure') {
         // Moving up past the tight radius while following: arm a departure.
@@ -3712,7 +3719,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       if (engageEvt) emitChatScrollDetector('tail-engage-failure', { ...engageEvt, tailEpsPx: tailEpsRef.current })
     }
     syncAtBottom(tail)
-    prefetchEarlierHistory(top)
+    prefetchEarlierHistory(modelTopRef.current)
     setScrollVersion(version => version + 1)
   }, [clampTop, emitChatScrollDetector, engageWatcher, prefetchEarlierHistory, reversalDetector, scrollSnapshot, setTailMode, syncAtBottom, tailTop, viewportHeight])
 
@@ -4498,7 +4505,11 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         const rowEl = rowElsRef.current.get(key)
         if (rowEl) fitKatexDisplayEquations(rowEl)
       }
-      reconcileRowHeightsRef.current()
+      // A fold can precede its ResizeObserver report without changing an
+      // item. Refresh the mounted window once before pinning to the DOM.
+      // forceTailSync also drops the cached bottom if no height changed.
+      measureAllRowsRef.current = true
+      reconcileRowHeightsRef.current(undefined, false, true)
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
@@ -4510,7 +4521,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   useLayoutEffect(() => {
     if (actedGrowthInCommitRef.current) return
     const following = tailModeRef.current && !pendingDepartureRef.current
-    if (!following && (viewportHeight <= 0 || !lastItemKey || !rowElsRef.current.has(lastItemKey))) return
+    if (!following && (document.hidden || viewportHeight <= 0 || !lastItemKey || !rowElsRef.current.has(lastItemKey))) return
     const previousTop = modelTopRef.current
     const tail = tailTop()
     if (!following && previousTop < tail + viewportHeight) return
@@ -4832,6 +4843,12 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         && Math.abs(wheel.deltaX) > Math.abs(wheel.deltaY)
       if (Math.abs(nextTop - previousTop) > 0.5) {
         setModelTop(nextTop, { fromGesture: true, gestureDown, gestureUp, horizontalPan, clampToTail: !gestureUp })
+        // The native scroll only moved by delta. Apply the remaining
+        // distance to the footer before the browser can paint that gap.
+        if (gestureDown && modelTopRef.current > nextTop + 0.5) {
+          syncSlice()
+          syncSensorExtent()
+        }
       } else if (gestureDown) {
         // Fully clamped at the tail, which the native bottom now prevents
         // except when the tail moved up since the extent was written. Hold the

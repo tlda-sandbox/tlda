@@ -219,19 +219,20 @@ async function mountList({ rowCount = 50 } = {}) {
     wheelNoted = true
     scroller().__tldaNoteWheelIntent?.(deltaY, 0, deltaX)
   }
-  const moveScroller = async (delta) => {
+  const moveScroller = async (delta, afterDispatch?: () => void) => {
     await act(async () => {
       const el = scroller()
       el.scrollTop = el.scrollTop + delta
       el.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }))
+      afterDispatch?.()
     })
   }
   // The reader's scroll: a wheel moves the list (one the test noted itself, or
   // a plain vertical one).
-  const scrollBy = async (delta) => {
+  const scrollBy = async (delta, afterDispatch?: () => void) => {
     if (!wheelNoted) scroller().__tldaNoteWheelIntent?.(delta, 0, 0)
     wheelNoted = false
-    await moveScroller(delta)
+    await moveScroller(delta, afterDispatch)
   }
   // The list moving with no input: layout, such as a clamp to a maximum that
   // a one-frame resize made smaller.
@@ -454,6 +455,31 @@ test('a downward glide that reaches the bottom region re-engages follow', async 
     await list.appendRow('m50-following-again')
     assert.ok(list.readModelTop() > beforeFollow, 'arrivals follow again once re-engaged')
     assert.equal(list.listRef.current.isAtTail(), true, 're-engaged at the tail')
+  } finally {
+    await list.unmount()
+  }
+})
+
+test('resuming follow reveals the whole footer before the next arrival', async () => {
+  // Keep the same rows mounted throughout, so no change of rendered window
+  // can pin the bottom on behalf of the gesture.
+  const list = await mountList({ rowCount: 10 })
+  try {
+    await list.appendRow('__status__', 26)
+    const footer = document.querySelector<HTMLElement>('[data-chat-item-key="__status__"]')!
+    const scroller = document.querySelector<HTMLElement>('.fleet-chat-log-anchored')!
+    await list.scrollBy(-100)
+    await list.quiet(SETTLE_MS + 100)
+    const before = scroller.scrollTop
+    const assertPinned = () => {
+      assert.equal(footer.offsetTop + footer.offsetHeight - list.readModelTop(), VIEWPORT_H)
+      assert.equal(scroller.scrollTop, before + 87, 'only the gesture moves the native scroller')
+    }
+    // The gesture stops halfway through the footer. It must already be
+    // fully visible at the end of the scroll handler, before React commits.
+    await list.scrollBy(87, assertPinned)
+    assert.deepEqual(list.transitions.map(t => t.following), [false, true])
+    assertPinned()
   } finally {
     await list.unmount()
   }
