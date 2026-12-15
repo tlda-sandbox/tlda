@@ -122,6 +122,29 @@ function makeEditor(initial: Rec[], { readOnly = false } = {}) {
   return { editor: editor as unknown as Editor, byId, getRemoteRemovals: () => remoteRemovals }
 }
 
+test('an empty or newly populated parts list reconciles only its numbered pages', () => {
+  const column: Rec = {
+    id: 'shape:spatial-document-notes', typeName: 'shape', type: 'html-page', parentId: 'page:page',
+    x: 90000, y: 0, isLocked: true, props: { w: 800, h: 1447, url: '/docs/paper/notes.html' },
+    meta: { spatialWorldDocument: true, materializedDoc: 'paper', materializedFile: 'notes.html' },
+  }
+  const keep: Rec[] = [
+    column,
+    { ...column, id: 'shape:paper--parts-page-col-1', meta: { managedKind: 'page-column' } },
+    { ...column, id: 'shape:figure', type: 'svg-figure', props: { parentShapeId: column.id } },
+    { ...column, id: 'shape:annotation', type: 'math-note', props: { text: 'keep me' } },
+  ]
+  const { editor, byId } = makeEditor([...keep, { ...column, id: 'shape:paper--parts-page-1', meta: {} }])
+  const part = { shapeId: 'shape:paper--parts-page-0', tldrawPageId: 'page:paper--parts-ch-0',
+    src: '/docs/paper/section.html', bounds: { x: 0, y: 0, w: 800, h: 1000 } }
+  for (const pages of [[], [part], []]) {
+    createHtmlShapes(editor, { name: 'paper--parts', pages } as unknown as SvgDocument, { reuseDefaultPage: false })
+    assert.equal(byId.has('shape:paper--parts-page-1'), false)
+    assert.equal(byId.has(part.shapeId), !!pages.length)
+    for (const shape of keep) assert.deepEqual(byId.get(shape.id), shape)
+  }
+})
+
 test('createHtmlShapes replaces leftover locked svg-page shapes without crashing schema validation', () => {
   const { editor, byId } = makeEditor([
     { id: 'shape:notes-page-0', typeName: 'shape', type: 'svg-page', parentId: 'page:page', x: 0, y: 0, isLocked: true, props: { w: 800, h: 1035, pageIndex: 0 } },

@@ -69,7 +69,7 @@ async function refreshPublishedMarkdownColumns(name, git, previousHead, sourceRe
     for (const id of txn.keys()) {
       const shape = txn.get(id)
       if (shape.typeName !== 'shape' || shape.type !== 'html-page'
-        || shape.meta?.temporaryMarkdownColumn !== true
+        || (shape.meta?.temporaryMarkdownColumn !== true && shape.meta?.spatialWorldDocument !== true)
         || shape.meta.materializedDoc !== name) continue
       const source = shape.meta.materializedProjectPath || shape.meta.sharedDocPath
       if (source ? !sources.has(source) : !files.has(shape.meta.materializedFile)) continue

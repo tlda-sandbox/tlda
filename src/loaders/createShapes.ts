@@ -282,42 +282,16 @@ export function orphanedDocumentPageIds({ documentName, pageIds, livePageIds, is
 
 /**
  * Create HTML page shapes with multipage TLDraw layout.
- * Each chapter gets its own TLDraw page. Handles migration from
- * old single-page format (reparents annotations to correct pages).
+ * Each chapter gets its own TLDraw page. A parts list can be empty even
+ * while a reader has other documents open on this canvas.
  */
 export function createHtmlShapes(
   editor: Editor,
   document: SvgDocument,
   { reuseDefaultPage = true }: { reuseDefaultPage?: boolean } = {},
 ): boolean {
-  const existingShapes = editor.getCurrentPageShapes()
-  const allHtmlShapes = getAllHtmlPageShapes(editor)
   const expectedIds = new Set(document.pages.map(page => page.shapeId))
   let changed = false
-
-  // Old format: shapes on single page — delete and recreate as multipage
-  let annotationMigration: Array<{ noteId: TLShapeId; chapterIdx: number; relY: number }> | undefined
-  const hasCurrentPageHtmlShapes = existingShapes.some(s => (s.type as string) === 'html-page')
-  const hasOwnedHtmlShapes = allHtmlShapes.some(s => expectedIds.has(s.id))
-  if (hasCurrentPageHtmlShapes && !hasOwnedHtmlShapes) {
-    const oldHtmlShapes = existingShapes.filter(s => (s.type as string) === 'html-page')
-    const oldFigShapes = existingShapes.filter(s => (s.type as string) === 'svg-figure')
-    const annotations = existingShapes.filter(s =>
-      (s.type as string) === 'math-note' || s.type === 'note'
-    )
-    annotationMigration = annotations.map(note => {
-      let bestIdx = 0
-      let bestDist = Infinity
-      const sortedOld = [...oldHtmlShapes].sort((a, b) => a.y - b.y)
-      for (let ci = 0; ci < sortedOld.length; ci++) {
-        const dist = Math.abs(note.y - sortedOld[ci].y)
-        if (dist < bestDist) { bestDist = dist; bestIdx = ci }
-      }
-      return { noteId: note.id, chapterIdx: bestIdx, relY: note.y - sortedOld[bestIdx].y }
-    })
-    editor.run(() => editor.deleteShapes([...oldHtmlShapes.map(s => s.id), ...oldFigShapes.map(s => s.id)]), { ignoreShapeLock: true })
-    changed = true
-  }
 
   // Collect unique tldrawPageIds in order
   const seenPages = new Set<string>()
@@ -353,15 +327,18 @@ export function createHtmlShapes(
     }
   }
 
+  // Both the old single-page layout and the current loader number this
+  // document's pages. Other columns, figures and notes have their own IDs.
   const ownedPrefix = `shape:${document.name}-page-`
+  const numberedPage = (id: TLShapeId) => id.startsWith(ownedPrefix) && /^\d+$/.test(id.slice(ownedPrefix.length))
   const staleHtmlShapes = getAllHtmlPageShapes(editor)
-    .filter(shape => String(shape.id).startsWith(ownedPrefix) && !expectedIds.has(shape.id))
+    .filter(shape => numberedPage(shape.id) && !expectedIds.has(shape.id))
   // If this project previously rendered as LaTeX/PDF (`svg-page`), remove those
   // owned `svg-page` shapes before reconciling `html-page` shapes — otherwise
   // colliding IDs like `shape:<doc>-page-0` get updated with `props.url` on an
   // `svg-page` record and crash tldraw's schema validator.
   const staleSvgShapes = getAllPageShapesByType(editor, 'svg-page')
-    .filter(shape => String(shape.id).startsWith(ownedPrefix) || expectedIds.has(shape.id))
+    .filter(shape => numberedPage(shape.id) || expectedIds.has(shape.id))
   const stalePageShapeIds = [...new Set([
     ...staleHtmlShapes.map(shape => shape.id),
     ...staleSvgShapes.map(shape => shape.id),
@@ -470,17 +447,6 @@ export function createHtmlShapes(
   }
 
   sendDocumentPagesToBack(editor)
-
-  // Migrate annotations from old single-page format
-  if (annotationMigration?.length) {
-    for (const { noteId, chapterIdx } of annotationMigration) {
-      const targetPage = document.pages[chapterIdx]
-      const targetTlPageId = targetPage?.tldrawPageId ? pageIdMap.get(targetPage.tldrawPageId) : defaultPageId
-      if (targetTlPageId) {
-        editor.reparentShapes([noteId], targetTlPageId)
-      }
-    }
-  }
 
   return !changed
 }

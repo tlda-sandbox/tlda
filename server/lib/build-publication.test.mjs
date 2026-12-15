@@ -140,14 +140,19 @@ test('a source-only publication advances the head without touching the published
       ...live, id: 'shape:live-alias', props: { ...live.props, url: '/docs/paper/index.html' },
       meta: { ...live.meta, materializedFile: 'index.html', sharedDocPath: 'notes.md' },
     }
+    const placed = {
+      ...live, id: 'shape:spatial-document-notes',
+      meta: { spatialWorldDocument: true, materializedDoc: name, materializedFile: 'notes.html' },
+    }
     const untouched = [
       { ...live, id: 'shape:pinned', props: { ...live.props, url: '/docs/paper/history/shadow-1234567/quarto/notes.html#section' } },
       { ...live, id: 'shape:unchanged', props: { ...live.props, source: 'main.md', url: '/docs/paper/main.html' }, meta: { ...live.meta, materializedFile: 'main.html' } },
       { ...live, id: 'shape:other-project', props: { ...live.props, url: '/docs/other/notes.html' }, meta: { ...live.meta, materializedDoc: 'other' } },
       { ...live, id: 'shape:deck', meta: { ...live.meta, temporaryMarkdownColumn: false } },
+      { ...placed, id: 'shape:spatial-document-other', props: { ...placed.props, source: 'other.md', url: '/docs/paper/other.html' }, meta: { ...placed.meta, materializedFile: 'other.html' } },
       { ...live, id: 'shape:external', props: { ...live.props, url: 'https://example.com/docs/paper/notes.html' } },
     ]
-    for (const shape of [live, alias, ...untouched]) await putShape(roomName, shape)
+    for (const shape of [live, alias, placed, ...untouched]) await putShape(roomName, shape)
     await writeSentinel(roomName, { commitHash: 'rendered', sourceRevision: rendered, acceptSeq: 1 })
     const sentinel = await getRecord(roomName, DOC_VERSION_SENTINEL_ID)
 
@@ -178,6 +183,8 @@ test('a source-only publication advances the head without touching the published
     assert.notEqual((await getRecord(roomName, alias.id)).props.url, alias.props.url,
       'a linked index.html follows its identified source even if their basenames differ')
     const refreshed = await getRecord(roomName, live.id)
+    assert.deepEqual(await getRecord(roomName, placed.id), { ...placed, props: refreshed.props },
+      'a placed page of the same file receives the same refresh and keeps its own identity')
     const refreshUrl = new URL(refreshed.props.url, 'https://example.invalid')
     assert.match(refreshUrl.searchParams.get('_tldaReload'), /^\d+$/,
       'the existing column must receive the reload token after its source publishes')
@@ -232,6 +239,7 @@ test('a source-only publication advances the head without touching the published
     assert.equal(full.published, true)
     const latest = await getRecord(roomName, live.id)
     assert.notEqual(latest.props.url, deletedPage.props.url, 'the open linked column must follow a render-producing publication')
+    assert.deepEqual(await getRecord(roomName, placed.id), { ...placed, props: latest.props })
     for (const shape of untouched) assert.deepEqual(await getRecord(roomName, shape.id), shape)
   } finally {
     closeAllRooms()
@@ -616,7 +624,7 @@ test('a full publish after a change to LaTeX publishes without the marker', asyn
     const asMarkdown = await publishBuildInstance(name, texRev, 2, tex, [])
     assert.equal(asMarkdown.refused, true, 'the control: under a marker-writing format the same tree refuses')
 
-    await updateProject(name, { mainFile: 'main.tex', format: 'svg' })
+    await updateProject(name, { documentRoots: [{ path: 'main.tex', format: 'svg' }] })
     const published = await publishBuildInstance(name, texRev, 2, tex, [])
     assert.equal(published.published, true)
     assert.equal(await git.head(name), texRev)
