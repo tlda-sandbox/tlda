@@ -260,13 +260,16 @@ test('a chat link to a page of the open project moves this reader there and open
 // printed; a later target's label is found among that target's labels; an
 // unknown label is reported, never a dead click.
 test('a chat link to a paper item by its label moves this reader to the printed item', async () => {
-  const { openProjectPageLink } = await import('../src/shapes/fleet-chat-markdown-open.ts')
+  const { openProjectPageLink, paperItemViewerContent } = await import('../src/shapes/fleet-chat-markdown-open.ts')
   const sourceMap = await import('../src/sourceMap.ts')
   const win = globalThis.window as unknown as Window
   const priorFetch = globalThis.fetch
   const maps: Record<string, unknown> = {
     main: { labels: [{ label: 'thm:exact', type: 'thm', number: '1', page: 2, title: '', yTop: 300, yBottom: 330 }], pages: {} },
-    supplement: { labels: [{ label: 'prop:permutation', type: 'prop', number: 'S1', page: 2, title: '', yTop: 100, yBottom: 130 }], pages: {} },
+    supplement: { labels: [
+      { label: 'prop:permutation', type: 'prop', number: 'S1', page: 2, title: '', yTop: 100, yBottom: 130 },
+      { label: 'thm:exact', type: 'thm', number: 'S2', page: 2, title: '', yTop: 180 },
+    ], pages: {} },
   }
   globalThis.fetch = (async (url: string) => {
     const name = /\/docs\/paper\/(\w+)-source-map\.json/.exec(String(url))?.[1]
@@ -298,6 +301,15 @@ test('a chat link to a paper item by its label moves this reader to the printed 
     }
     const errors: string[] = []
     const scale = 1035 / 792
+    const preview = (target: string | null) => paperItemViewerContent(editor as never, 'thm:exact', target)
+    assert.deepEqual(preview(null)?.shapeIds, ['shape:page-1'])
+    assert.equal(preview(null)?.bounds.y, 1035 + (300 + 72) * scale)
+    const later = preview('supplement')
+    assert.deepEqual(later?.shapeIds, ['shape:page-4'])
+    assert.equal(later?.bounds.y, 4 * 1035 + (180 + 72) * scale)
+    assert.equal(later?.label, 'Theorem S2')
+    assert.equal(preview('unknown'), null)
+    assert.deepEqual(centered, [], 'previewing leaves the reader in place')
     assert.equal(openProjectPageLink(editor as never, link('/?project=paper&item=thm:exact'), doc, m => errors.push(m)), true)
     // Page 2 (index 1), the label's top a sixth of the view above centre.
     assert.deepEqual(centered.at(-1), { x: 400, y: 1035 + (300 + 72) * scale + 900 / 6 })
@@ -307,8 +319,8 @@ test('a chat link to a paper item by its label moves this reader to the printed 
     assert.deepEqual(errors, [])
     assert.equal(openProjectPageLink(editor as never, link('/?project=paper&item=prop:permutation&target=main'), doc, m => errors.push(m)), true)
     assert.equal(openProjectPageLink(editor as never, link('/?project=paper&item=def:missing'), doc, m => errors.push(m)), true)
-    assert.match(errors[0], /^paper has no item "prop:permutation" in main: none of the 2 labels/)
-    assert.match(errors[1], /^paper has no item "def:missing": none of the 2 labels in this reader's source map is "def:missing"\.$/)
+    assert.match(errors[0], /^paper has no item "prop:permutation" in main: none of the 3 labels/)
+    assert.match(errors[1], /^paper has no item "def:missing": none of the 3 labels in this reader's source map is "def:missing"\.$/)
     assert.equal(centered.length, 2, 'an unknown item moves nothing')
     assert.equal(openProjectPageLink(editor as never, link('/?project=other&item=thm:exact'), doc), false, 'another project is not claimed')
   } finally {
@@ -388,7 +400,7 @@ test('a page opened at ?item=<label> goes to the item once and drops it from the
 // margin marker click levels it with the marker's point. The link uses the
 // marker's point once the page has drawn it.
 test('an item link uses the printed marker and only levels Lean while visible', async t => {
-  const { openProjectPageLink } = await import('../src/shapes/fleet-chat-markdown-open.ts')
+  const { openProjectPageLink, paperItemViewerContent } = await import('../src/shapes/fleet-chat-markdown-open.ts')
   const sourceMap = await import('../src/sourceMap.ts')
   const { registerPaperLeanEditor, setPaperLeanVisible } = await import('../src/paperLeanVisibility.ts')
   const { setPaperLeanPoints } = await import('../src/leanCircuitPoints.ts')
@@ -426,6 +438,9 @@ test('an item link uses the printed marker and only levels Lean while visible', 
     const errors: string[] = []
     const click = () => openProjectPageLink(editor as never, a, { projectName: 'paper', pages: [] }, message => errors.push(message))
     setPaperLeanVisible('paper', false)
+    const preview = () => paperItemViewerContent(editor as never, 'cor:two-way', null)
+    assert.equal(preview()?.bounds.y, 1035 + labelOffset + 157)
+    assert.deepEqual(centered, [])
     assert.equal(click(), true)
     assert.deepEqual(centered[0], { x: 400, y: 1035 + labelOffset + 157 + 900 / 6 })
     assert.deepEqual(errors, [], 'an item link uses its measured paper point without attempting a hidden Lean jump')
@@ -437,6 +452,8 @@ test('an item link uses the printed marker and only levels Lean while visible', 
     setPaperLeanPoints('shape:page-1' as never, 'main', [{ label: 'cor:two-way', x: 700, y: labelOffset + 157 }])
     assert.deepEqual(errors, [], 'a late measurement cannot revive the jump after hide')
     assert.equal(columnLookups, 0)
+    assert.equal(preview()?.bounds.y, 1035 + labelOffset + 157)
+    assert.equal(columnLookups, 0, 'previewing with Lean visible leaves the column alone')
     t.mock.timers.enable({ apis: ['setTimeout'] })
     assert.equal(click(), true)
     assert.deepEqual(centered[2], centered[0])

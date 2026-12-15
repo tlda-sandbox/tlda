@@ -11,6 +11,7 @@ import { appendToken } from '../authToken'
 import { INDEX_EDITOR_PAGE_ID } from '../fleet/index-editor'
 import { sourceChipFallbackTitle } from '../../shared/markdown-title.mjs'
 import { parseDocPlace } from '../../shared/doc-place.mjs'
+import { paperItemName } from '../../shared/paper-item-link.mjs'
 import { createReadingCard, docPlaceCard } from './InlineDocShape'
 import { documentSourceFile } from './document-download.mjs'
 import { createMiniChat } from './MiniChatShape'
@@ -21,7 +22,7 @@ import type { AnnotationViewerSlideFrame } from '../wm/annotation-viewer-surface
 import { dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
 import { documentPreviewTarget, loadDocumentLinkPreview, projectLinkTarget, slidePreviewTarget } from '../fleet/reference-preview.mjs'
 import { resolveSlideFrame } from '../slideFramePlace'
-import { allLabels, firstTypesetLine, resolveSourcePlace } from '../sourceMap'
+import { allLabels, firstTypesetLine, resolveSourcePlace, type Label } from '../sourceMap'
 import { jumpToPaperLeanEntry } from '../paperLeanJump'
 import { getPaperLeanSections, isPaperLeanVisible, subscribePaperLeanVisibility } from '../paperLeanVisibility'
 import { keyOf, paperPoints, subscribe as subscribePaperPoints } from '../leanCircuitPoints'
@@ -178,20 +179,49 @@ export function openProjectPageLink(editor: Editor, target: HTMLElement, doc: Pi
   return true
 }
 
-/**
- * A paper item by its \label, `/?project=<p>&item=<label>[&target=<texBase>]`
- * (shared/paper-item-link.mjs): the reader moves to where the item is printed,
- * a third of the way down the view, and when the visible Paper ⇄ Lean column carries
- * the item its declaration is brought level with it, as a margin marker's
- * click does (jumpToPaperLeanEntry, the paper kept in place). Level with the
- * point the marker is drawn at (where the item is printed, measured on the
- * page once it renders), not the source map's top of the item, which sits
- * lower (measured 81 px at zoom 1).
- */
+// The open source map already counts pages across targets in document order.
+// Without a target, use the first matching label, as a \ref in the paper does.
+function paperItemLabel(item: string, texTarget: string | null) {
+  return allLabels().find(label => label.label === item && (!texTarget || label.targetName === texTarget))
+}
+
+function paperItemPosition(editor: Editor, label: Label) {
+  const place = pdfToEditorCanvas(editor, label.page, 0, label.yTop ?? 0)
+  const pageShape = editor.getCurrentPageShapes().find(shape => (shape as { type: string }).type === 'svg-page'
+    && (shape.props as { pageIndex?: number }).pageIndex === label.page - 1)
+  if (!place || !pageShape) return null
+  const section = getPaperLeanSections(editor).flatMap(page => page.paperLeanEntries || [])
+    .find(entry => entry.label === label.label && (!label.targetName || entry.target === label.targetName))
+  const printedAt = () => {
+    const point = section && paperPoints.get(keyOf(section.target, label.label))
+    return point && point.shapeId === pageShape.id ? point : null
+  }
+  // Once measured, the marker is where the item is printed. The source map
+  // can put its top lower on the page (measured 81 px at zoom 1).
+  const known = printedAt()
+  const y = known ? place.pageBounds.y + known.y : place.canvasY
+  return { place, pageShape, section, printedAt, known, y }
+}
+
+/** The eye opens the viewer on this point in the live paper. Only a link click navigates. */
+export function paperItemViewerContent(editor: Editor, item: string, texTarget: string | null) {
+  const label = paperItemLabel(item, texTarget)
+  if (!label) return null
+  const position = paperItemPosition(editor, label)
+  if (!position) return null
+  const { place, pageShape, y } = position
+  return {
+    surfaceKey: `paper-item:${pageShape.id}:${label.label}`,
+    label: paperItemName(label),
+    shapeIds: [pageShape.id],
+    bounds: { x: place.pageBounds.x, y, w: place.pageBounds.width, h: 1 },
+  }
+}
+
+/** A normal item click puts the passage a third of the way down the view
+ * and brings its Lean declaration level with it when the column is visible. */
 function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectName'>, item: string, texTarget: string | null, showError: (message: string) => void, { recordDeparture = true } = {}) {
-  const matches = allLabels().filter(label => label.label === item && (!texTarget || label.targetName === texTarget))
-  // Without a target, the first target's label: what `\ref` in it prints.
-  const label = matches[0]
+  const label = paperItemLabel(item, texTarget)
   if (!label) {
     const loaded = allLabels().length
     showError(`${doc.projectName} has no item "${item}"${texTarget ? ` in ${texTarget}` : ''}: ${loaded
@@ -199,23 +229,15 @@ function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectNa
       : 'this reader has no source map loaded (the project is not a built TeX paper).'}`)
     return
   }
-  const place = pdfToEditorCanvas(editor, label.page, 0, label.yTop ?? 0)
-  const pageShape = editor.getCurrentPageShapes().find(shape => (shape as { type: string }).type === 'svg-page'
-    && (shape.props as { pageIndex?: number }).pageIndex === label.page - 1)
-  if (!place || !pageShape) {
+  const position = paperItemPosition(editor, label)
+  if (!position) {
     showError(`${doc.projectName}: ${item} is printed on page ${label.page}, which is not on this canvas.`)
     return
   }
   if (recordDeparture) recordPlaceDeparture(editor)
-  const section = getPaperLeanSections(editor).flatMap(page => page.paperLeanEntries || [])
-    .find(entry => entry.label === label.label && (!label.targetName || entry.target === label.targetName))
-  const printedAt = () => {
-    const point = section && paperPoints.get(keyOf(section.target, label.label))
-    return point && point.shapeId === pageShape.id ? point : null
-  }
+  const { place, pageShape, section, printedAt, known, y } = position
   const view = editor.getViewportPageBounds()
-  const known = printedAt()
-  editor.centerOnPoint({ x: place.pageBounds.x + place.pageBounds.width / 2, y: (known ? place.pageBounds.y + known.y : place.canvasY) + view.h / 6 })
+  editor.centerOnPoint({ x: place.pageBounds.x + place.pageBounds.width / 2, y: y + view.h / 6 })
   if (!section || !isPaperLeanVisible(doc.projectName)) return
   // Hiding ends this alignment, even if the reader shows Lean again before
   // a delayed page measurement or the next layout pass.
@@ -287,7 +309,7 @@ export function openInitialPaperItem(editor: Editor, projectName: string) {
     if (editor.isDisposed) return
     const elapsed = Date.now() - started
     const labels = allLabels()
-    const label = labels.find(entry => entry.label === item && (!texTarget || entry.targetName === texTarget))
+    const label = paperItemLabel(item, texTarget)
     const pageReady = !label || editor.getCurrentPageShapes().some(shape => (shape as { type: string }).type === 'svg-page'
       && (shape.props as { pageIndex?: number }).pageIndex === label.page - 1)
     const restored = Boolean((window as Window & { __tldaCameraRestoredAt?: number }).__tldaCameraRestoredAt) || elapsed > 1500

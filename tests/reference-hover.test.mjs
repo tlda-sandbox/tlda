@@ -107,7 +107,7 @@ function loadPreviewEye(window, mode) {
 // converter. This is a DOM regression test, not native-app acceptance.
 // Previews open from the eye the effect puts before each link; `mode` is the
 // reader's Link previews setting.
-function mountHover(fetcher, events = [], previewBounds = null, slidePreview = async () => false, { html = '<a class="ref-chip" data-token="chat#101"><span>chat#101</span></a>', roster = [], tasks = [], openedChats = [], mode = 'hover', project = null, viewerRequests = [], shapes = [] } = {}) {
+function mountHover(fetcher, events = [], previewBounds = null, slidePreview = async () => false, { html = '<a class="ref-chip" data-token="chat#101"><span>chat#101</span></a>', roster = [], tasks = [], openedChats = [], mode = 'hover', project = null, viewerRequests = [], shapes = [], paperItemViewerContent, loadPaperItemPreview } = {}) {
   const source = readFileSync(new URL('../src/shapes/FleetChatShape.tsx', import.meta.url), 'utf8')
   const start = source.indexOf('    const logEl = chatLogEl', source.indexOf('const hoverTimerRef'))
   const end = source.indexOf('\n  }, [chatLogEl', start)
@@ -146,6 +146,7 @@ function mountHover(fetcher, events = [], previewBounds = null, slidePreview = a
     loadFileReferencePreview: (...args) => preview.loadFileReferencePreview(...args, fetcher),
     loadCommitReferencePreview: (...args) => preview.loadCommitReferencePreview(...args, fetcher),
     loadProjectLinkPreview: (...args) => preview.loadProjectLinkPreview(...args, fetcher),
+    paperItemViewerContent, loadPaperItemPreview,
     parseCanonicalEventRangeReference, esc, renderMarkdownUtil: md => md,
     getAgents: () => roster, getTasks: () => tasks,
     resolveCanvasPlaceHref: () => null,
@@ -465,6 +466,37 @@ test('reference and annotation wrappers retain precedence over links inside thei
     if (kind === 'reference') assert.equal(popover?.querySelector('time')?.dateTime, original.timestamp)
     else assert.equal(popover, null)
     ui.cleanup()
+  }
+})
+
+test('the eye on an open paper item asks the annotation viewer for its passage, without a cropped image', async () => {
+  for (const project of ['course', 'another']) {
+    const viewerRequests = [], lookups = [], images = []
+    const content = { surfaceKey: 'paper-item:page-5:lem:estimate', shapeIds: ['shape:page-5'], bounds: { x: 0, y: 4400, w: 800, h: 25 } }
+    const ui = mountHover(undefined, [], null, undefined, {
+      html: '<a class="chat-link" href="/?project=course&item=lem:estimate&target=supplement">Lemma S1</a>',
+      project, viewerRequests, mode: 'click',
+      paperItemViewerContent(_editor, item, target) { lookups.push([item, target]); return content },
+      async loadPaperItemPreview(link) { images.push(link.project); return { name: 'Lemma S1', image: null } },
+    })
+    try {
+      ui.fire('click')
+      await ui.tick()
+      if (project === 'course') {
+        assert.deepEqual(lookups, [['lem:estimate', 'supplement']])
+        assert.deepEqual(images, [])
+        assert.equal(viewerRequests.length, 1)
+        assert.deepEqual(viewerRequests[0].shapeIds, content.shapeIds)
+        assert.deepEqual(viewerRequests[0].bounds, content.bounds)
+        assert.equal(viewerRequests[0].frame, undefined)
+        assert.equal(ui.document.querySelector('.chip-hover-popover'), null)
+      } else {
+        assert.deepEqual(lookups, [])
+        assert.deepEqual(images, ['course'])
+        assert.deepEqual(viewerRequests, [])
+        assert.equal(ui.document.querySelector('.chip-hover-popover').textContent, 'Lemma S1')
+      }
+    } finally { ui.cleanup() }
   }
 })
 

@@ -193,7 +193,7 @@ import { clientPointToPage } from '../wm/viewport-coordinates'
 import { fleetInteractionFrame, fleetPointerEventPagePoint, type FleetInteractionFrame } from '../wm/fleet-interaction-frame'
 import { useFleetInteractionFrame } from '../wm/useFleetInteractionFrame'
 import { cancelWMDrop, finishWMDrop, registerWMDropTarget, updateWMDrop, type WMDropPayload } from '../wm/drop-targets'
-import { CHAT_DOC_LINK_SELECTOR, chatPlaceLink, chatRecordReference, openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchChatDocument, forgetPrefetchedChatDocument, noteSharedChatMessages, preopenSharedChatDocuments, openChatMarkdownColumn, openMarkdownChipFromTarget as openMarkdownChipFromTargetElement, openProjectPageLink, openSourceLineChip, openSourcePlaceChip } from './fleet-chat-markdown-open'
+import { CHAT_DOC_LINK_SELECTOR, chatPlaceLink, chatRecordReference, openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchChatDocument, forgetPrefetchedChatDocument, noteSharedChatMessages, preopenSharedChatDocuments, openChatMarkdownColumn, openMarkdownChipFromTarget as openMarkdownChipFromTargetElement, openProjectPageLink, paperItemViewerContent, openSourceLineChip, openSourcePlaceChip } from './fleet-chat-markdown-open'
 import { MINI_CHAT_TYPE, miniChatClassName } from './miniChatType'
 import { consumeBulletContexts, subscribeBulletContext, getBulletContexts } from '../stores/bulletContextStore'
 import { clearComposerDraft, peekClearedComposerDraft, stashClearedComposerDraft, takeClearedComposerDraft, dropClearedComposerDraft } from '../stores/composerDraftStore'
@@ -6819,6 +6819,19 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       }
       const projectLink = chip.tagName === 'A' && !chip.hasAttribute('data-token') ? projectLinkTarget(linkHref, window.location.href) : null
       if (projectLink?.item) {
+        if (projectLink.project === doc?.projectName) {
+          const mainEditor = (window as TldrawEditorWindow).__tldraw_editor__ || editor
+          const content = paperItemViewerContent(mainEditor, projectLink.item, projectLink.target)
+          if (content) {
+            if (!stillHovered()) return
+            dispatchManagedAnnotationViewerRequest({
+              ...content, chipRect: chipBox(), owner: currentManagedSurfaceOwner(),
+              source: `${shape.id}:paper-item`, viewport: managedViewportSize(),
+            })
+            liveEye().addEventListener('mouseleave', hideSlideUnlessIntoViewer, { once: true })
+            return
+          }
+        }
         const { name, image } = await loadPaperItemPreview({ ...projectLink, item: projectLink.item }, chip.textContent?.trim() || '', controller.signal)
         if (stillHovered()) showPopover(image || `<div class="chat-line">${esc(name)}</div>`)
         return
