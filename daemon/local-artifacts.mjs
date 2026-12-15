@@ -6,13 +6,13 @@ import { checkChatRender } from '../shared/chat-render-check.mjs'
 import { MATERIALIZATION_MAX_BYTES, materializeAttachmentBytes } from '../shared/inbox-reference-materialization.mjs'
 import { processMessageText } from '../shared/message-processing.mjs'
 
-export function createLocalArtifacts({ getServerUrl, getFleetServerUrl, resolveAgentCwd }) {
+export function createLocalArtifacts({ getServerUrl, getFleetServerUrl, resolveAgentCwd, resolveCheckout }) {
   // With agent_id, the path is the agent's, relative to its working directory.
   // Without one it is a person's, from a message they sent: a person has no
   // working directory here, so only an absolute or home path names a file.
-  async function readDocumentText({ path: filePath, agent_id }) {
+  async function readDocumentText({ path: filePath, agent_id, checkout: mode }) {
     const cwd = agent_id ? resolveAgentCwd?.(agent_id) : null
-    if (agent_id && !cwd) throw new Error(`agent cwd unavailable for ${agent_id}`)
+    if (agent_id && !cwd && !(mode === 'only' && path.isAbsolute(filePath))) throw new Error(`agent cwd unavailable for ${agent_id}`)
     if (!agent_id && !path.isAbsolute(filePath) && !filePath.startsWith('~/')) {
       throw new Error(`${filePath} is not an absolute path, and a person's path has no working directory to resolve it against`)
     }
@@ -20,11 +20,15 @@ export function createLocalArtifacts({ getServerUrl, getFleetServerUrl, resolveA
     // A path named in chat is read for whoever opens the message, so the
     // credential stores a chat attachment may not carry are refused here too.
     assertChatAttachmentPathAllowed(abs)
+    // Uploaded attachments already have bytes. Even a temporary file that
+    // has since disappeared can be identified as outside the bound checkouts.
+    const checkout = mode && resolveCheckout ? { checkout: resolveCheckout(abs) } : {}
+    if (mode === 'only') return { path: abs, ...checkout }
     const stat = await fs.promises.stat(abs)
     if (!stat.isFile()) throw new Error(`Document is not a file: ${abs}`)
     // `path` is where the file was found, so a server can tell a file of a
     // bound checkout from the sender's own.
-    return { text: await fs.promises.readFile(abs, 'utf8'), path: abs }
+    return { text: await fs.promises.readFile(abs, 'utf8'), path: abs, ...checkout }
   }
 
   async function resolveFile({ path: filePath, cwd, server_url }) {

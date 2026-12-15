@@ -9376,7 +9376,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
           drag = {
             pillId: null, pillType: 'doc' as any, value,
             displayName: name, color: '#63a0db', content: markdown,
-            filePath, fileUrl, sourceAgent: chatLine?.dataset.msgFrom || undefined,
+            filePath, fileUrl, sourceAgent: chatLine?.dataset.msgFrom || undefined, sourceMessage: chatLine?.dataset.msgId,
             markdownChip: true,
             startX: e.clientX, startY: e.clientY,
             started: false, captureEl: logEl, pointerId: e.pointerId,
@@ -9471,7 +9471,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
           drag = {
             pillId: null, pillType: filePath ? 'doc' : 'file', value: token,
             displayName: label, color: '#9370db',
-            content: fileContent, sourceAgent: chatLine?.dataset.msgFrom || undefined,
+            content: fileContent, sourceAgent: chatLine?.dataset.msgFrom || undefined, sourceMessage: chatLine?.dataset.msgId,
             filePath, fileUrl,
             markdownChip: /\.(?:md|markdown)(?:$|[?#])/i.test(fileUrl || filePath),
             startX: e.clientX, startY: e.clientY,

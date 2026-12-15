@@ -30,11 +30,12 @@ export async function clickedSourceOwner({ project, path, bindings, isConnected,
   return owners[0] || null
 }
 
-export async function adoptClickedSourceDocument({ project, path, bindings, isConnected, send }) {
+export async function adoptClickedSourceDocument({ project, path, senderKey, bindings, isConnected, send }) {
   // A sender's absolute attachment path need not belong to any checkout.
   // Only a completed negative lookup permits the caller to file the upload;
   // an unavailable or ambiguous owner still refuses the operation.
-  const owner = await clickedSourceOwner({ project, path, bindings, isConnected, send })
+  const candidates = senderKey ? bindings.filter(binding => binding.daemonKey === senderKey) : bindings
+  const owner = await clickedSourceOwner({ project, path, bindings: candidates, isConnected, send })
   if (!owner) return null
   try {
     if (!isConnected(owner.key)) throw new Error('daemon disconnected after ownership lookup')

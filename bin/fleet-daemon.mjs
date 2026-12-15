@@ -1265,6 +1265,7 @@ const localArtifacts = createLocalArtifacts({
   getServerUrl: () => getDaemonStoreUrl(),
   getFleetServerUrl: () => getDaemonFleetServerUrl(),
   resolveAgentCwd: agentId => permissionLedger.get(agentId)?.cwd || jsonlIngestor.nativeSubagentCwd(agentId),
+  resolveCheckout: file => sourceSync.sourceFileForAbsolutePath(file, { forClick: true }),
 })
 
 const shadowMirror = createShadowMirror({

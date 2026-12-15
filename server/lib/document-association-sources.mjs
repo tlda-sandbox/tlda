@@ -17,16 +17,22 @@ export async function readSharedDocumentThroughOwner({ fleetStore, sendDaemonEph
 // on the machine the message was sent from (the `machine` the server stamped on
 // its context from the sender's tailnet address), and failing that on the
 // machine that person's agents are minted on. Each machine tried is reported.
-export async function readHumanMessagePath({ fleetStore, sendDaemonEphemeral, daemonConnections, resolveSpawnMachine, sender, machine, path: filePath }) {
+export async function readHumanMessagePath({ fleetStore, sendDaemonEphemeral, daemonConnections, resolveSpawnMachine, sender, machine, path: filePath, senderOnly = false }) {
   const tried = []
   const fromHeader = machine ? daemonKeysForMachine(daemonConnections, machine) : []
   if (machine && !fromHeader.length) tried.push(`${machine} (sent from): no connected daemon`)
   let fallback = null
-  try {
-    const route = await resolveSpawnMachine({ caller: sender, fresh: true, fleetStore, daemonConnections })
-    fallback = `${route.machine_id}:${route.env_name}`
-  } catch (error) {
-    tried.push(`${sender.id}'s mint machine: ${error.message}`)
+  // An upload came from a specific machine. A bare path can have been sent
+  // from a phone, with the person's mint machine holding the named file.
+  if (senderOnly) {
+    if (!machine) tried.push('message has no sending machine')
+  } else {
+    try {
+      const route = await resolveSpawnMachine({ caller: sender, fresh: true, fleetStore, daemonConnections })
+      fallback = `${route.machine_id}:${route.env_name}`
+    } catch (error) {
+      tried.push(`${sender.id}'s mint machine: ${error.message}`)
+    }
   }
   const keys = [...fromHeader.map(key => ({ key, role: 'sent from' })), ...(fallback ? [{ key: fallback, role: `${sender.id}'s mint machine` }] : [])]
   const seen = new Set()

@@ -11,6 +11,7 @@ mkdirSync(process.env.TLDA_CONFIG_DIR)
 writeFileSync(join(process.env.TLDA_CONFIG_DIR, 'server.yaml'), `uploadDir: ${JSON.stringify(join(root, 'uploads'))}\n`)
 const express = (await import('express')).default
 const { createGitSyncManager } = await import('../daemon/git-sync-manager.mjs')
+const { createLocalArtifacts } = await import('../daemon/local-artifacts.mjs')
 const { adoptClickedSourceDocument } = await import('../server/lib/clicked-source-owner.mjs')
 const { initProjectStore, closeProjectStore, createProject, sourceLifecycleStore, readProject } = await import('../server/lib/project-store.mjs')
 const { publishBuildInstance } = await import('../server/lib/build-dispatch.mjs')
@@ -41,6 +42,9 @@ test('nonowner-first click adopts the original file and native edits refresh its
     git(checkout, 'add', '.')
     git(checkout, 'commit', '-m', 'base')
     git(checkout, 'push', repository.gitDir, 'HEAD:refs/tlda/source/paper')
+    // The single-file base is also the accepted project revision. A settle
+    // parents its proposal on the revision chain, separate from the work branch.
+    git(checkout, 'update-ref', 'refs/tlda/project/paper', 'HEAD')
     mkdirSync(join(projects, 'paper', 'source'), { recursive: true })
     writeFileSync(join(projects, 'paper', 'source', 'main.md'), '# Main\n')
     let seq = 0
@@ -69,7 +73,7 @@ test('nonowner-first click adopts the original file and native edits refresh its
           writeFileSync(target, bytes)
         }
         const result = await publishBuildInstance('paper', revision, seq, instance, [], ['source'])
-        assert.equal(result.published, true)
+        assert.equal(result.published, true, JSON.stringify(result))
         published.push(revision)
       },
     })
@@ -80,8 +84,8 @@ test('nonowner-first click adopts the original file and native edits refresh its
     const calls = []
     const app = express()
     app.use(express.json())
-    app.locals.adoptClickedSourceDocument = (project, path) => adoptClickedSourceDocument({
-      project, path, bindings: [{ daemonKey: 'nonowner' }, { daemonKey: 'owner' }],
+    app.locals.adoptClickedSourceDocument = (project, path, senderKey) => adoptClickedSourceDocument({
+      project, path, senderKey, bindings: [{ daemonKey: 'nonowner' }, { daemonKey: 'owner' }],
       isConnected: () => true,
       send: async (key, params) => {
         calls.push([key, params.operation])
@@ -127,6 +131,65 @@ test('nonowner-first click adopts the original file and native edits refresh its
     const html = renderMarkdownColumnHtml({ source: readFileSync(source, 'utf8'), title: 'outline', projectName: 'paper', sourceFile: 'outline.md' })
     assert.match(html, /Second original text/)
     assert.doesNotMatch(html, /First original text/)
+
+    // Two messages carry different snapshots of one untracked file. A reader
+    // in another project should get one Part backed by the author's checkout.
+    createProject({ name: 'reader', documentRoots: [{ path: 'main.md', format: 'markdown' }] })
+    const shared = join(checkout, 'notes.md')
+    writeFileSync(shared, '# Current notes\n')
+    mkdirSync(join(root, 'uploads'))
+    const shares = [1, 2].map(event => {
+      const upload = join(root, 'uploads', `${event}-notes.md`)
+      writeFileSync(upload, `# Snapshot ${event}\n`)
+      return { event, sourcePath: shared, sourceUrl: `/api/file?path=${encodeURIComponent(upload)}` }
+    })
+    app.locals.fleetStore = {
+      getEventById: async id => ({ from: 'author', metadata: id === 1
+        ? { inline_attachments: [{ path: shared, url: shares[0].sourceUrl }] }
+        : { source: { file: shared, url: shares[1].sourceUrl } } }),
+      getAgent: async () => ({ id: 'author' }),
+      getAgentDaemonRoute: async () => ({ daemon_key: 'owner' }),
+    }
+    const { handlers } = createLocalArtifacts({
+      resolveAgentCwd: () => checkout,
+      resolveCheckout: path => manager.sourceFileForAbsolutePath(path, { forClick: true }),
+    })
+    app.locals.sendDaemonEphemeral = (key, op, params) => {
+      assert.equal(key, 'owner')
+      return handlers[op](params)
+    }
+    const open = async (share, suffix = '', status = 200) => {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/api/projects/reader/parts${suffix}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(share),
+      })
+      const result = await response.json()
+      assert.equal(response.status, status, JSON.stringify(result))
+      return result
+    }
+    calls.length = 0
+    await open({ ...shares[0], sourcePath: original }, '', 400)
+    await open({ ...shares[0], sourceUrl: shares[1].sourceUrl }, '', 400)
+    const preview = await open({ ...shares[0], clicked: true }, '/transient')
+    assert.deepEqual(preview.checkout, { project: 'paper', file: 'notes.md' })
+    assert.deepEqual(calls, [])
+    assert.equal(git(checkout, 'ls-files', 'notes.md'), '')
+    const first = await open(shares[0])
+    assert.equal(first.kind, 'source-part')
+    assert.equal(first.sourceProject, 'paper')
+    assert.equal(first.sourcePath, 'notes.md')
+    assert.deepEqual(calls, [['owner', 'repo-path'], ['owner', 'adopt-document']])
+    assert.equal(git(checkout, 'ls-files', 'notes.md'), 'notes.md')
+    assert.equal(readFileSync(join(projects, 'paper', 'source', 'notes.md'), 'utf8'), '# Current notes\n')
+    const second = await open(shares[1])
+    assert.equal(second.partId, first.partId)
+    assert.equal(second.created, false)
+    app.locals.fleetStore.getEventById = async () => ({ from: 'author', text: 'See `' + shared + '`.' })
+    const bare = await open({ event: 3, sourcePath: shared })
+    assert.equal(bare.partId, first.partId)
+    app.locals.adoptClickedSourceDocument = async () => null
+    await open({ event: 3, sourcePath: shared }, '', 409)
+    assert.deepEqual((await readProject('reader')).documentRoots.map(root => root.path), ['main.md'])
+    assert.deepEqual((await readProject('paper')).documentRoots.map(root => root.path), ['main.md', 'outline.md', 'notes.md'])
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)) }
     await manager?.closeAll()

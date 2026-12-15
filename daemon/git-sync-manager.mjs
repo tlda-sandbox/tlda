@@ -1912,11 +1912,18 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     throw new Error(`unsupported Git remote operation: ${operation || '(missing)'}`)
   }
 
-  function sourceFileForAbsolutePath(filePath) {
+  function sourceFileForAbsolutePath(filePath, { forClick = false } = {}) {
+    // An edit hint can be omitted. A click can stage a file, so compare
+    // physical paths and refuse an ambiguous binding before any adoption.
+    const normalize = forClick ? checkoutIdentity : path.resolve
+    const absolute = normalize(filePath)
     const matches = records().filter(item => !item.sourceOwner).flatMap(item => {
-      const rel = path.relative(path.resolve(item.sourceDir), path.resolve(filePath))
+      const rel = path.relative(normalize(item.sourceDir), absolute)
       return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? [{ project: item.project, file: rel.split(path.sep).join('/') }] : []
     })
+    if (forClick && matches.length > 1) {
+      throw new Error(`Ambiguous checkout ownership for ${absolute}: ${matches.map(item => item.project).join(', ')}`)
+    }
     return matches.length === 1 ? matches[0] : null
   }
 

@@ -811,7 +811,7 @@ router.get('/:name', async (req, res) => {
 
 // Resolve checkout files through their owning daemon; never infer identity from
 // a filename suffix or replace current checkout bytes with an older upload.
-async function submitClickedProjectFile(req, name, sourcePath) {
+async function submitClickedProjectFile(req, name, sourcePath, senderKey) {
   const absolute = String(sourcePath || '')
   if (!absolute.startsWith('/') || !/\.(md|markdown)$/i.test(absolute)) return null
   // A sender's absolute path is live only when a bound checkout owns it.
@@ -819,7 +819,7 @@ async function submitClickedProjectFile(req, name, sourcePath) {
   if (resolve(absolute).startsWith(`${RESOLVED_UPLOAD_DIR}${sep}`)) return null
   const adopt = req.app?.locals?.adoptClickedSourceDocument
   if (!adopt) throw new Error(`${name}: live source ownership lookup is unavailable; uploaded bytes were not substituted`)
-  const adopted = await adopt(name, absolute)
+  const adopted = await adopt(name, absolute, senderKey)
   if (!adopted) return null
   const submission = adopted?.submission
   if (!adopted?.tracked || !adopted.path || !submission?.ok || !submission.revision) {
@@ -903,32 +903,67 @@ async function addClickedAttachment(req, name, body) {
 // machine for a person behind the message-names-path gate — so a file that
 // previews opens the same copy. No new resolver: the two reader functions and
 // the gate are shared. Null when the body carries no message identity.
-async function readMessageDocument(req, body) {
+async function readMessageDocument(req, body, { click = false } = {}) {
   const eventId = Number(body?.event)
   const filePath = String(body?.sourcePath || '').trim()
   if (!Number.isSafeInteger(eventId) || eventId <= 0 || !filePath) return null
   const fleetStore = req.app?.locals?.fleetStore
-  const sendDaemonEphemeral = req.app?.locals?.sendDaemonEphemeral
   const event = await fleetStore?.getEventById?.(eventId)
   if (!event) throw Object.assign(new Error(`message #${eventId} not found`), { status: 404 })
   const sender = await fleetStore?.getAgent?.(event.from)
-  if (sender?.human === true && !messageNamesPath(event, filePath)) {
+  const source = event.metadata?.source
+  const upload = body.sourceUrl
+  const named = upload
+    ? (source?.file === filePath && source.url === upload)
+      || event.metadata?.inline_attachments?.some(att => att?.path === filePath && att.url === upload)
+    : source?.file === filePath || messageNamesPath(event, filePath)
+  if ((click || sender?.human === true) && !named) {
     throw Object.assign(new Error(`${filePath} as sent by ${event.from} in #${eventId}: message #${eventId} does not name this path, so it is not read`), { status: 400 })
   }
   try {
+    // The binding and the absolute path are meaningful only on the machine
+    // that answered the message read. Never try that path on a different host.
+    const sendDaemonEphemeral = async (key, op, params) => {
+      const read = await req.app.locals.sendDaemonEphemeral(key, op, {
+        ...params, ...(click ? { checkout: upload ? 'only' : 'include' } : {}),
+      })
+      return { ...read, daemonKey: key }
+    }
     const read = sender?.human === true
-      ? await readHumanMessagePath({ fleetStore, sendDaemonEphemeral, daemonConnections: req.app?.locals?.daemonConnections, resolveSpawnMachine, sender, machine: event.metadata?.context?.machine, path: filePath })
+      ? await readHumanMessagePath({
+        fleetStore, sendDaemonEphemeral, daemonConnections: req.app?.locals?.daemonConnections,
+        resolveSpawnMachine, sender, machine: event.metadata?.context?.machine, path: filePath,
+        senderOnly: click && !!upload,
+      })
       : await readSharedDocumentThroughOwner({ fleetStore, sendDaemonEphemeral, document: { authorId: event.from, path: filePath } })
-    if (typeof read?.text !== 'string') throw new Error('the sender did not return readable text')
+    if (click && upload && read.checkout === undefined) throw new Error(`${read.daemonKey} did not report checkout ownership for ${filePath}`)
+    if (!upload && typeof read?.text !== 'string') throw new Error('the sender did not return readable text')
     // Where the sender's daemon found the file. Absent from a daemon that
     // predates reporting it.
     const resolvedPath = typeof read.path === 'string' && read.path.startsWith('/') ? read.path : null
-    return { eventId, filePath, text: read.text, resolvedPath }
+    return { eventId, filePath, text: read.text, resolvedPath, checkout: read.checkout, daemonKey: read.daemonKey }
   } catch (error) {
     if (error.status) throw error
     const status = error.code === 'NO_ROUTE' ? 404 : 502
     throw Object.assign(new Error(`${filePath} as sent by ${event.from} in #${eventId}: ${error.message}`), { status })
   }
+}
+
+// Only a recorded Markdown chip can establish a checkout in another project.
+// Standalone uploads have no such identity, even with the same display name.
+async function clickedMarkdownMessage(req, body) {
+  const path = body?.sourcePath
+  if (typeof path !== 'string' || !/\.(md|markdown)$/i.test(path) || body.sourceProject || body.checkoutPath) return null
+  if (body.sourceUrl && (!isAbsolute(path) || resolve(path).startsWith(`${RESOLVED_UPLOAD_DIR}${sep}`))) return null
+  const message = await readMessageDocument(req, body, { click: true })
+  if (message?.checkout) {
+    const { project, file } = message.checkout
+    if (!project || !message.resolvedPath || !file || !/\.(md|markdown)$/i.test(file)
+      || file.split(/[\\/]/).some(part => !part || part.startsWith('.'))) {
+      throw Object.assign(new Error(`Invalid Markdown checkout for ${path} on ${message.daemonKey}`), { status: 409 })
+    }
+  }
+  return message
 }
 
 // A path named in a chat message, opened from another project: the sender's
@@ -1053,6 +1088,9 @@ export async function waitForServedDocument(name, projectPath, outputFile, revis
     const head = await git.head(name)
     const contains = head && (!revision || head === revision || await git.isAncestor(revision, head))
     if (contains) {
+      // A source Part reads the accepted Git tree directly. Its own reader
+      // checks membership there, without needing a column in the source UI.
+      if (outputFile === null) return
       const project = await readProject(name)
       if (project) {
         const declared = normalizeDocumentRoots(project.documentRoots, project)
@@ -1108,7 +1146,23 @@ router.post('/:name/parts', requireOperatorWrite, async (req, res) => {
   try {
     const name = req.params.name
     if (!await readProject(name)) return res.status(404).json({ ok: false, error: `No project "${name}"` })
-    const source = await sourcePartFor(name, req.body)
+    let source = await sourcePartFor(name, req.body)
+    let local, message
+    if (!source) {
+      message = await clickedMarkdownMessage(req, req.body)
+      const owner = message?.checkout?.project || name
+      local = await adoptCheckoutProjectFile(req, name, req.body?.checkoutPath)
+      if (!local && message?.checkout !== null) {
+        local = await submitClickedProjectFile(req, owner, message ? message.resolvedPath : req.body?.sourcePath, message?.daemonKey)
+      }
+      if (message?.checkout && local?.path !== message.checkout.file) {
+        throw Object.assign(new Error(`${owner}: ${message.daemonKey} did not confirm ${message.checkout.file} for ${message.resolvedPath}`), { status: 409 })
+      }
+      if (owner !== name) {
+        await waitForServedDocument(owner, local.path, null, local.revision)
+        source = await sourcePartFor(name, { sourceProject: owner, sourcePath: local.path })
+      }
+    }
     if (source) {
       if (source.created) emitGlobalEvent('project-changed', { name })
       return res.json({
@@ -1117,17 +1171,6 @@ router.post('/:name/parts', requireOperatorWrite, async (req, res) => {
         outputFile: sourcePartOutputFile(source.part.id),
       })
     }
-    // Once the checkout identifies the file, a failed submission is an error;
-    // falling back to the upload would silently replace the reader's source.
-    let local = await adoptCheckoutProjectFile(req, name, req.body?.checkoutPath)
-      || await submitClickedProjectFile(req, name, req.body?.sourcePath)
-    const message = local || req.body?.sourceUrl ? null : await readMessageDocument(req, req.body)
-    // A path the sender wrote relative to its own directory can name a file of
-    // this project's own checkout. Then that file is the document, opened live,
-    // not the sender's bytes filed again under the path as written: 2026-12-01,
-    // a wireframe named from the course root was filed into its own project as
-    // `_projects/<project>/notes/wireframe.md`, a second, frozen copy.
-    if (message?.resolvedPath) local = await submitClickedProjectFile(req, name, message.resolvedPath)
     const filed = (local
       ? null
       : req.body?.sourceUrl
@@ -1295,6 +1338,8 @@ router.post('/:name/parts/transient', requireOperatorWrite, async (req, res) => 
   try {
     const name = req.params.name
     if (!await readProject(name)) return res.status(404).json({ ok: false, error: `No project "${name}"` })
+    const message = req.body?.clicked ? await clickedMarkdownMessage(req, req.body) : null
+    const identity = message?.checkout ? { checkout: message.checkout } : {}
     let key, readMarkdown
     let extension = '.md'
     if (req.body?.sourceProject) {
@@ -1314,9 +1359,9 @@ router.post('/:name/parts/transient', requireOperatorWrite, async (req, res) => 
         if (text === null) throw Object.assign(new Error(`${name}: no Markdown source at ${file}`), { status: 404 })
         return text
       }
-    } else if (Number.isSafeInteger(Number(req.body?.event)) && Number(req.body.event) > 0 && req.body?.sourcePath) {
+    } else if (!req.body?.sourceUrl && Number.isSafeInteger(Number(req.body?.event)) && Number(req.body.event) > 0 && req.body?.sourcePath) {
       key = `message:${Number(req.body.event)}:${req.body.sourcePath}`
-      readMarkdown = async () => (await readMessageDocument(req, req.body)).text
+      readMarkdown = async () => (message || await readMessageDocument(req, req.body)).text
     } else {
       const parsed = new URL(String(req.body?.sourceUrl || ''), 'https://tlda.invalid')
       const uploadPath = parsed.pathname === '/api/file' && parsed.searchParams.get('path')
@@ -1328,17 +1373,37 @@ router.post('/:name/parts/transient', requireOperatorWrite, async (req, res) => 
       key = `upload:${basename(upload)}`
       readMarkdown = () => readFile(upload, 'utf8')
     }
-    const root = projectPartsRoot(name)
-    let manifest = await readProjectPartsManifest(name)
-    const held = manifest.parts.find(part => part.metadata?.transientSource === key)
+    // A preview and the live source Part can arrive together. Both mutate
+    // the same manifest, so neither may overwrite the other's addition.
+    const part = await storeTransientPreview(name, key, extension, req.body, readMarkdown)
+    res.json({ ok: true, ...identity, ...part })
+  } catch (error) {
+    res.status(error.status || 500).json({ ok: false, error: error?.message || String(error) })
+  }
+})
+
+async function storeTransientPreview(name, key, extension, body, readMarkdown) {
+  const root = projectPartsRoot(name)
+  const matches = part => part.metadata?.transientSource === key
+  const cached = async held => {
     if (held && await access(join(root, held.path)).then(() => true, () => false)) {
-      if (req.body?.clicked === true) {
+      if (body?.clicked === true) {
         const now = new Date()
         await utimes(join(root, held.path), now, now)
       }
-      return res.json({ ok: true, partId: held.id, outputFile: markdownColumnFileForSource(held.path) })
+      return { partId: held.id, outputFile: markdownColumnFileForSource(held.path) }
     }
-    const markdown = await readMarkdown()
+  }
+  // Never hold the project lock across a daemon read. Recheck the manifest
+  // when writing in case another reader opened the same preview meanwhile.
+  const hit = await cached((await readProjectPartsManifest(name)).parts.find(matches))
+  if (hit) return hit
+  const markdown = await readMarkdown()
+  return serializeProjectStoreOperation(name, async () => {
+    let manifest = await readProjectPartsManifest(name)
+    const held = manifest.parts.find(matches)
+    const opened = await cached(held)
+    if (opened) return opened
     // Prune and evict, here and nowhere else: a write first deletes this
     // project's transient parts older than a day, then the least recently used
     // while over either bound, never the one for this source. Committed
@@ -1369,17 +1434,15 @@ router.post('/:name/parts/transient', requireOperatorWrite, async (req, res) => 
     const path = `parts/${id}${extension}`
     await mkdir(join(root, 'parts'), { recursive: true })
     await writeFile(join(root, path), markdown)
-    const title = typeof req.body?.title === 'string' && req.body.title ? req.body.title : basename(path)
+    const title = typeof body?.title === 'string' && body.title ? body.title : basename(path)
     await writeProjectPartsManifest(name, {
       ...manifest,
       parts: [...manifest.parts.filter(part => part !== held),
         createProjectPartRecord({ id, kind: 'text', path, title, metadata: { transient: true, transientSource: key } })],
     })
-    res.json({ ok: true, partId: id, outputFile: markdownColumnFileForSource(path) })
-  } catch (error) {
-    res.status(error.status || 500).json({ ok: false, error: error?.message || String(error) })
-  }
-})
+    return { partId: id, outputFile: markdownColumnFileForSource(path) }
+  })
+}
 
 // Parts available to open, independently of the project's primary document.
 router.get('/:name/parts', requireRead, async (req, res) => {
@@ -1494,7 +1557,7 @@ router.delete('/:name/parts', requireOperatorWrite, async (req, res) => {
   res.json({ ok: true, deleted: ids })
 })
 
-router.delete('/:name/parts/:id', requireOperatorWrite, async (req, res) => {
+router.delete('/:name/parts/:id', requireOperatorWrite, (req, res) => serializeProjectStoreOperation(req.params.name, async () => {
   const project = await readProject(req.params.name)
   if (!project) return res.status(404).json({ error: 'Project not found' })
   const root = projectPartsRoot(req.params.name)
@@ -1512,7 +1575,7 @@ router.delete('/:name/parts/:id', requireOperatorWrite, async (req, res) => {
   })
   sourcePartsIndex.remove(req.params.name, req.params.id)
   res.json({ ok: true, deleted: req.params.id })
-})
+}))
 
 // Read a project-owned markdown artifact part. With ?version=<git hash>, reads
 // the immutable bytes from that project source repo version instead of the

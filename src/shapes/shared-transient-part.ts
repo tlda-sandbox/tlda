@@ -25,7 +25,8 @@ export async function writeTransientPart(projectName: string, body: TransientSou
   if (!response.ok || !result?.ok || !result.partId || !result.outputFile) {
     throw new Error(result?.error || `transient part: HTTP ${response.status}`)
   }
-  return { partId: String(result.partId), outputFile: String(result.outputFile) }
+  const checkout = result.checkout as { project: string; file: string } | undefined
+  return { partId: String(result.partId), outputFile: String(result.outputFile), checkout }
 }
 
 function deleteTransientPart(projectName: string, partId: string) {
@@ -46,9 +47,10 @@ export function followCommit(
   partId: string,
   committing: Committed,
   fail: (error: string) => void,
+  openedUrl?: string,
 ) {
   const id = columnId as TLShapeId
-  const previewUrl = (editor.getShape(id)?.props as { url?: string } | undefined)?.url
+  const previewUrl = openedUrl ?? (editor.getShape(id)?.props as { url?: string } | undefined)?.url
   void committing.then(async resolved => {
     const shape = editor.getShape(id)
     if (!shape) {
@@ -59,6 +61,13 @@ export function followCommit(
     // A later open can reuse this shape before the older request finishes.
     // Its result and reader position belong to that later open.
     if ((shape.props as { url?: string }).url !== previewUrl) return
+    // A repeat click kept the live frame mounted while adoption ran.
+    if (!shape.meta.markdownPartState && shape.meta.materializedFile &&
+      (!resolved.ok || shape.meta.materializedFile === resolved.outputFile)) {
+      if (!resolved.ok) fail(resolved.error)
+      await deleteTransientPart(projectName, partId)
+      return
+    }
     if (!resolved.ok) {
       editor.run(() => editor.updateShape({
         id, type: shape.type, meta: { ...shape.meta, markdownPartState: 'unconfirmed', markdownPartError: resolved.error || '' },

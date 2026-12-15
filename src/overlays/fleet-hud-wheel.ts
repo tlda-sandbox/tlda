@@ -4,7 +4,7 @@ import { markdownFenceWheelX, overflowingCodeFence } from '../../shared/markdown
 const WHEEL_GESTURE_GAP_MS = 250
 
 type WheelSurface = 'canvas' | HTMLElement
-type RouteWheel = (e: WheelEvent, surface: WheelSurface, timeOrigin: number) => void
+type RouteWheel = (e: WheelEvent, surface: WheelSurface, source: Window) => void
 const hudWheelRoutes = new WeakMap<Editor, RouteWheel>()
 
 export function dispatchMainCanvasWheel(mainEditor: Editor, e: Pick<WheelEvent,
@@ -37,7 +37,7 @@ export function attachFleetHudWheel(editor: Editor, getHud: () => HTMLElement | 
   const view = container.ownerDocument.defaultView!
   let gesture: { owner: WheelSurface, lastAt: number } | undefined
 
-  const route: RouteWheel = (e, surface, timeOrigin) => {
+  const route: RouteWheel = (e, surface, source) => {
     if (!getHud()) return
     if (e.ctrlKey || e.metaKey) {
       gesture = undefined
@@ -45,7 +45,10 @@ export function attachFleetHudWheel(editor: Editor, getHud: () => HTMLElement | 
     }
     if (!e.deltaX && !e.deltaY) return
 
-    const at = timeOrigin + e.timeStamp
+    // Translate the event's age to the main clock even if window time origins disagree.
+    const at = source === view
+      ? e.timeStamp
+      : view.performance.now() - (source.performance.now() - e.timeStamp)
     if (!gesture || at - gesture.lastAt >= WHEEL_GESTURE_GAP_MS
       || (gesture.owner !== 'canvas' && !gesture.owner.isConnected)) {
       gesture = { owner: surface, lastAt: at }
@@ -71,13 +74,13 @@ export function attachFleetHudWheel(editor: Editor, getHud: () => HTMLElement | 
     const hud = getHud()
     if (hud?.contains(target)) {
       const log = target.closest<HTMLElement>('.fleet-chat-log')
-      if (log && log.scrollHeight > log.clientHeight) route(e, log, view.performance.timeOrigin)
+      if (log && log.scrollHeight > log.clientHeight) route(e, log, view)
       return
     }
     const canvas = target.closest('.tl-canvas')
     if (canvas?.closest('.tl-container') === container
       && !target.closest('[data-viewport-id], .fleet-chat-shape')) {
-      route(e, 'canvas', view.performance.timeOrigin)
+      route(e, 'canvas', view)
     }
   }
 
@@ -101,7 +104,7 @@ export function attachFleetHudDocumentWheel(editor: Editor, doc: Document) {
     if (target?.closest?.('.tlda-scroll')) return
     if ((e.shiftKey || !e.deltaY) && doc.body?.hasAttribute('data-tlda-markdown')
       && markdownFenceWheelX(e) && overflowingCodeFence(target)) return
-    route(e, 'canvas', view.performance.timeOrigin)
+    route(e, 'canvas', view)
   }
   view.addEventListener('wheel', onWheel, { capture: true, passive: false })
   return () => view.removeEventListener('wheel', onWheel, true)

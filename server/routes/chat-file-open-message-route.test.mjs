@@ -78,7 +78,7 @@ async function withPartsServer({ sender, machine = null, namedPath = 'notes/shar
     const base = `http://127.0.0.1:${server.address().port}/api/projects`
     const created = await fetch(base, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'recovered', mainFile: 'main.md', format: 'markdown' }),
+      body: JSON.stringify({ name: 'recovered', documentRoots: [{ path: 'main.md', format: 'markdown' }] }),
     })
     assert.equal(created.status, 201)
     await fn(base, { submissions, reads, adoptions })
@@ -103,7 +103,7 @@ test('a message-relative path opens the sender bytes although the open project l
     assert.equal(result.ok, true)
     assert.match(result.outputFile, /\.html$/)
     assert.equal(reads.length, 1, 'the bytes come from the sender daemon read')
-    assert.deepEqual(reads[0].params, { agent_id: 'fleet:author', path: 'notes/shared.md' })
+    assert.deepEqual(reads[0].params, { agent_id: 'fleet:author', path: 'notes/shared.md', checkout: 'include' })
     assert.equal(submissions.length, 1)
     assert.equal(submissions[0].payload.files[0].content, SENDER_BYTES, 'the filed copy is the previewed copy')
   })
@@ -167,7 +167,7 @@ test('an absolute human-message preview uses the named path and the sending mach
     assert.deepEqual(reads, [])
     const response = await preview({ sourcePath: path, event: EVENT_ID, clicked: true })
     assert.equal(response.status, 200)
-    assert.deepEqual(reads, [{ key: 'fixture-host:test', op: 'read-document-text', params: { path } }])
+    assert.deepEqual(reads, [{ key: 'fixture-host:test', op: 'read-document-text', params: { path, checkout: 'include' } }])
     const result = await response.json()
     const part = (await readProjectPartsManifest('recovered')).parts.find(row => row.id === result.partId)
     assert.equal(readFileSync(join(projectPartsRoot('recovered'), part.path), 'utf8'), SENDER_BYTES)

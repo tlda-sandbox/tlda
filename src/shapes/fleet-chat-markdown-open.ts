@@ -428,7 +428,7 @@ export async function openChatDocument(editor: Editor, clientPoint: { x: number;
       materializedDoc: openProject,
       materializedFile: resolved.outputFile,
       sourceFileName: file.split('/').pop() || file,
-      spatialWorldIdentity: JSON.stringify(['source', owner, file]),
+      spatialWorldIdentity: sourcePartIdentity(owner, file),
     }, `/docs/${openProject}/${resolved.outputFile}?t=${Date.now()}`, parsed.place)
   }
   if (!/\.(md|markdown)$/i.test(file)) {
@@ -751,13 +751,14 @@ type LiveMarkdownViewerOptions = {
   projectName?: string | null
 }
 
-/**
- * Resolve a chip's file as a live document of the open project: the rendered
- * page it is served as. Click, drop and card all start here.
- */
-type FilingResult = { ok: true; outputFile: string; projectPath?: string; title?: string } | { ok: false; error: string }
+function sourcePartIdentity(project: string, file: string) {
+  return JSON.stringify(['source', project, file])
+}
+
+type FilingResult = { ok: true; outputFile: string; projectPath?: string; title?: string; spatialWorldIdentity?: string } | { ok: false; error: string }
 const pendingFilings = new Map<string, Promise<FilingResult>>()
 
+/** Resolve the live page used by a click, drop or card. */
 export function resolveLiveMarkdown(
   projectName: string | null,
   sourcePath: string | undefined,
@@ -783,6 +784,8 @@ export function resolveLiveMarkdown(
     return {
       ok: true as const,
       outputFile: result.outputFile as string,
+      ...(result.kind === 'source-part' ? { spatialWorldIdentity: sourcePartIdentity(result.sourceProject, result.sourcePath) } : {}),
+      ...(result.adoption ? { spatialWorldIdentity: result.outputFile as string } : {}),
       ...(typeof result.projectPath === 'string' ? { projectPath: result.projectPath } : {}),
       ...(resolvedTitle ? { title: resolvedTitle } : {}),
     }
@@ -846,16 +849,17 @@ async function openLiveMarkdownDocument(options: LiveMarkdownViewerOptions, befo
   if (!projectName) throw new Error('No open project for this Markdown file.')
   const committing = resolveLiveMarkdown(projectName, sourcePath, title, sourceUrl, options.sourceProject, sourceEvent)
   const eventId = Number(sourceEvent)
-  const recordedMarkdown = !sourceUrl && Number.isSafeInteger(eventId) && eventId > 0
+  const messageMarkdown = Number.isSafeInteger(eventId) && eventId > 0
     && sourcePath && /\.(md|markdown)$/i.test(sourcePath)
+  const recordedMarkdown = !sourceUrl && messageMarkdown
   const absoluteMessage = recordedMarkdown && sourcePath.startsWith('/')
   const relative = recordedMarkdown && !absoluteMessage ? sourcePath.replace(/^(?:\.\/)+/, '') : ''
   const isRelativeFile = relative.split('/').every(part => part && !part.startsWith('.') && !part.includes('\\'))
   const previewName = upload || (isRelativeFile ? relative : null)
   const meta = {
     ...(sourceShapeId ? { sourceChatShapeId: sourceShapeId } : {}),
-    ...(options.sourceProject && options.sourceProject !== projectName
-      ? { spatialWorldIdentity: JSON.stringify(['source', options.sourceProject, sourcePath]) }
+    ...(options.sourceProject && options.sourceProject !== projectName && sourcePath
+      ? { spatialWorldIdentity: sourcePartIdentity(options.sourceProject, sourcePath) }
       : sourcePath ? { materializedSourcePath: sourcePath } : {}),
     // Only the checkout owner can name an absolute path's destination. Until
     // it does, the same recorded share should reopen the same reader.
@@ -866,7 +870,7 @@ async function openLiveMarkdownDocument(options: LiveMarkdownViewerOptions, befo
     materializedDoc: projectName,
   }
   if (previewName || absoluteMessage) {
-    const source = upload ? { sourceUrl } : { sourcePath }
+    const source = upload ? { sourceUrl, ...(messageMarkdown ? { sourcePath } : {}) } : { sourcePath }
     // A failed preview preparation must not discard a successful filing or
     // send a second submission. The original request still owns the result.
     const transient = await writeTransientPart(projectName, {
@@ -877,16 +881,21 @@ async function openLiveMarkdownDocument(options: LiveMarkdownViewerOptions, befo
     })
     if (transient) {
       beforeCreate?.()
+      const checkout = transient.checkout
+      const identity = checkout && (checkout.project === projectName
+        ? servedPageName(checkout.file)
+        : sourcePartIdentity(checkout.project, checkout.file))
       const column = await createTemporaryMarkdownColumn(mainEditor, clientPointToPage(mainEditor, clientPoint), title, '', {
         ...meta, markdownPartState: 'filing',
-        materializedFile: previewName ? servedPageName(previewName) : null,
+        ...(identity ? { spatialWorldIdentity: identity } : {}),
+        materializedFile: checkout ? null : previewName ? servedPageName(previewName) : null,
         sourceFileName: sourcePath?.split('/').pop() || previewName,
       }, `/docs/${projectName}/${transient.outputFile}?t=${Date.now()}`)
       followCommit(mainEditor, String(column.shapeId), projectName, transient.partId, committing, error => {
         log.error(options.logPrefix, 'Markdown filing was not confirmed', { title, sourcePath, error })
         const message = `Filing ${title} in ${projectName} was not confirmed. ${error}`
         options.showError?.(message)
-      })
+      }, column.url)
       return column
     }
   }
@@ -895,6 +904,7 @@ async function openLiveMarkdownDocument(options: LiveMarkdownViewerOptions, befo
   beforeCreate?.()
   return createTemporaryMarkdownColumn(mainEditor, clientPointToPage(mainEditor, clientPoint), resolved.title || title, '', {
     ...meta, markdownPartState: null,
+    ...(resolved.spatialWorldIdentity ? { spatialWorldIdentity: resolved.spatialWorldIdentity } : {}),
     materializedFile: resolved.outputFile,
     materializedProjectPath: resolved.projectPath || null,
   }, `/docs/${projectName}/${resolved.outputFile}?t=${Date.now()}`)
@@ -926,7 +936,7 @@ export async function openChatMarkdownColumn(options: MarkdownColumnOptions): Pr
   }
   // The chip's message, when it is in one: chips in search results or Go have
   // no enclosing message and keep resolving without it.
-  const sourceEvent = sourceEl.closest('[data-msg-id]')?.getAttribute('data-msg-id') || null
+  const sourceEvent = sourceEl.dataset.fileEvent || sourceEl.closest('[data-msg-id]')?.getAttribute('data-msg-id') || null
   return openLiveMarkdownViewer({
     mainEditor,
     clientPoint: { x: left, y: top },

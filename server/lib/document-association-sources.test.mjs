@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { messageNamesPath, readSharedDocumentThroughOwner } from './document-association-sources.mjs'
+import { messageNamesPath, readHumanMessagePath, readSharedDocumentThroughOwner } from './document-association-sources.mjs'
 import { createLocalArtifacts } from '../../daemon/local-artifacts.mjs'
 
 test('shared document route absence fails without reading a server-local lookalike', async () => {
@@ -93,4 +93,16 @@ test('a message names a path the way its file chip reads it', () => {
   const event = { text: 'See `~/a/todo.md:12`, then /x/b.md. Not c.md.bak.', metadata: { inline_attachments: [{ path: '/Users/p/att.md' }] } }
   for (const path of ['~/a/todo.md', '/x/b.md', '/Users/p/att.md']) assert.equal(messageNamesPath(event, path), true, path)
   for (const path of ['/Users/p/a/todo.md', 'a/todo.md', 'c.md', '/x/b', 'todo.md']) assert.equal(messageNamesPath(event, path), false, path)
+})
+
+test('a phone can name a file on the mint machine, but an upload cannot acquire a different host', async () => {
+  const calls = []
+  const request = {
+    sender: { id: 'author' }, machine: 'phone', path: '/author/note.md',
+    resolveSpawnMachine: async () => ({ machine_id: 'desktop', env_name: 'testing' }),
+    sendDaemonEphemeral: async key => { calls.push(key); return { text: 'from desktop' } },
+  }
+  assert.deepEqual(await readHumanMessagePath(request), { text: 'from desktop' })
+  await assert.rejects(readHumanMessagePath({ ...request, senderOnly: true }), /phone .*no connected daemon/)
+  assert.deepEqual(calls, ['desktop:testing'])
 })

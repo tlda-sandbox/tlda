@@ -96,6 +96,7 @@ function setup(html = '', overrides = {}, fetchImpl = null) {
     // TeX source places are exercised in source-map-references.test.ts; these
     // addresses are not source places.
     '../sourceMap': { resolveSourcePlace: () => null, firstTypesetLine: () => null },
+    '../paperLeanJump': {}, '../paperLeanVisibility': {}, '../leanCircuitPoints': {}, '../placeStack': {},
     // A .qmd page in the open workspace; these tests open no such page.
     '../panels/helpers': { navigateToSourcePage: () => false },
     '../docviewReference': { updateReferenceDocviews: () => 0 },
@@ -253,12 +254,13 @@ test('a closed preview cannot create a destination after its source lookup, and 
   h.dom.window.close()
 })
 
-function markdownIdentityHarness() {
-  const h = setup()
+function markdownIdentityHarness(fetchImpl) {
+  const h = setup('', {}, fetchImpl)
   const records = new Map()
   let serial = 0
   const editor = {
     getShape: id => records.get(id),
+    run: fn => fn(),
     getViewportPageBounds: () => ({ center: { x: 0, y: 0 } }),
     createShape: shape => records.set(shape.id, shape),
     updateShape: update => {
@@ -281,7 +283,7 @@ function markdownIdentityHarness() {
     TEMP_MARKDOWN_W: 800, TEMP_MARKDOWN_H: 1200,
     lockPageShapeAndSendPagesToBack() {}, recordSpatialTraversal() {}, getShapeClipBounds: () => null,
     whenDeviceReady: async () => {}, getHumanId: () => 'reader', getDeviceId: () => 'device',
-    createTemporaryMarkdownSurfaceRequest: input => input,
+    createTemporaryMarkdownSurfaceRequest: input => ({ ...input, surfaceId: input.shapeId, payload: { title: input.title } }),
     requestManagedSurface: (_window, request) => request,
     temporaryMarkdownShapeMeta: () => ({}),
   })
@@ -299,6 +301,52 @@ function markdownIdentityHarness() {
   h.imports['./document-download.mjs'].documentSourceFile = async ({ url }) => ({ owner: parseDocPlace(new URL(url, h.dom.window.location.href).pathname).project, file: 'notes/proposal.md' })
   return { ...h, editor, records, panel }
 }
+
+test('two messages sharing one checkout file keep one live page at its measured size and scroll position', async t => {
+  const checkout = { project: 'author', file: 'notes/proposal.md' }
+  const sourcePath = '/author/notes/proposal.md'
+  const outputFile = 'parts/live.html'
+  const posts = []
+  const h = markdownIdentityHarness(async (url, init) => {
+    if (init.method === 'DELETE') return { ok: true }
+    const body = JSON.parse(init.body)
+    posts.push(body)
+    const result = url.endsWith('/transient')
+      ? { checkout, partId: body.event, outputFile: `parts/${body.event}.html` }
+      : { kind: 'source-part', outputFile, sourceProject: checkout.project, sourcePath: checkout.file }
+    return { ok: true, json: async () => ({ ok: true, ...result }) }
+  })
+  t.after(() => h.dom.window.close())
+  const open = async event => {
+    const sourceUrl = `/api/file?path=%2Fuploads%2F${event}-proposal.md`
+    await h.api.openLiveMarkdownViewer({ mainEditor: h.editor, clientPoint: { x: 0, y: 0 }, title: 'proposal',
+      sourcePath, sourceUrl, sourceEvent: event, projectName: 'course', logPrefix: 'test' })
+    await settled()
+    assert.equal(posts.length, 2)
+    for (const post of posts.splice(0)) {
+      assert.equal(post.event, event)
+      assert.equal(post.sourceUrl, sourceUrl)
+      assert.equal(post.sourcePath, sourcePath)
+    }
+  }
+  await open('101')
+  const [first] = h.records.values()
+  assert.equal(first.meta.spatialWorldIdentity, JSON.stringify(['source', checkout.project, checkout.file]))
+  assert.equal(first.meta.materializedFile, outputFile)
+  assert.match(first.props.url, /^\/docs\/course\/parts\/live\.html/)
+  const size = { w: 1030, h: 2975 }
+  h.editor.updateShape({ id: first.id, props: size })
+  const before = h.records.get(first.id).props
+  const scrolls = []
+  h.imports['../htmlIframeRegistry'].htmlIframeElements.set(first.id, {
+    contentWindow: { scrollY: 650, scrollTo: (...args) => scrolls.push(args) },
+  })
+  await open('102')
+  assert.equal(h.records.size, 1)
+  assert.deepEqual(h.records.get(first.id).props, before)
+  assert.deepEqual(scrolls, [])
+  assert.deepEqual(h.opened.map(view => view.shapeIds[0]), [first.id, first.id])
+})
 
 test('rendered Markdown opens retain cross-project/history targets, reuse the same address regardless of label, and preserve existing panels', async () => {
   const h = markdownIdentityHarness()
@@ -764,22 +812,36 @@ test('clicked Markdown links and uploaded files fit the screen in the panel view
   assert.equal(h.tabs.at(-1)[0], 'https://app.example.test/docs/course/proposal.html#whole-proposal')
 })
 
-test('dropping a Markdown chip opens the same native panel, carrying its uploaded source through resolution', async () => {
-  const panels = [], resolutions = []
+test('dropping a Markdown chip opens the same native panel, carrying its uploaded source through resolution', async t => {
+  const resolutions = []
+  const h = markdownIdentityHarness(async (_url, init) => {
+    const result = JSON.parse(init.body).event
+      ? { kind: 'source-part', sourceProject: 'paper', sourcePath: 'notes/proposal.md', outputFile: 'sources/link.html' }
+      : { outputFile: 'notes/proposal.html' }
+    return { ok: true, json: async () => ({ ok: true, ...result }) }
+  })
+  t.after(() => h.dom.window.close())
   const open = evaluateFunction('FleetPillShape.tsx', 'createMarkdownDocviewShapeFromPill', {
     reportArtifactNameCandidate: (_url, path) => path,
     openProjectName: () => 'course',
-    resolveLiveMarkdown: async (...args) => { resolutions.push(args); return { ok: true, outputFile: 'notes/proposal.html' } },
-    createMarkdownDocviewFromContent: async (...args) => panels.push(args),
+    resolveLiveMarkdown: (...args) => { resolutions.push(args); return h.api.resolveLiveMarkdown(...args) },
+    createMarkdownDocviewFromContent: h.panel,
     markdownBasenameFallback: () => 'proposal',
     CHIP_OPEN_FAILED: 'failed',
     createDocCard: () => assert.fail('Markdown drops must not open an inline card'),
   })
   const pill = { props: { value: 'file:/author/proposal.md' }, meta: { fileUrl: '/api/file?path=uploads/proposal.md' } }
-  assert.equal(await open('editor', { x: 10, y: 20 }, pill), true)
-  assert.deepEqual([...resolutions[0]], ['course', '/author/proposal.md', 'proposal.md', '/api/file?path=uploads/proposal.md'])
-  assert.equal(panels.length, 1)
-  assert.equal(panels[0][5], '/docs/course/notes/proposal.html')
+  const point = { x: 10, y: 20 }
+  assert.equal(await open(h.editor, point, pill), true)
+  assert.equal(await open(h.editor, point, { ...pill, meta: { ...pill.meta, sourceMessage: '35' } }), true)
+  const args = ['course', '/author/proposal.md', 'proposal.md', pill.meta.fileUrl, undefined]
+  assert.deepEqual(resolutions, [[...args, undefined], [...args, '35']])
+  const panels = [...h.records.values()].filter(shape => shape.type === 'fleet-docview')
+  assert.equal(panels.length, 2)
+  const [local, linked] = panels.map(panel => h.records.get(panel.props.targetShapeId))
+  assert.equal(local.props.url, '/docs/course/notes/proposal.html')
+  assert.equal(linked.props.url, '/docs/course/sources/link.html')
+  assert.equal(linked.meta.spatialWorldIdentity, JSON.stringify(['source', 'paper', 'notes/proposal.md']))
 })
 
 test('hover starts the existing source lookup; clicking consumes it and leaving discards it', async () => {
@@ -1145,6 +1207,16 @@ test('a missing transient preview still opens the original successful filing', a
   assert.equal(h.markdownPanels.length, 1)
   assert.equal(h.markdownPanels[0][4].materializedProjectPath, '991-note.markdown')
   assert.equal(h.markdownPanels[0][4].markdownPartState, null)
+})
+
+test('a confirmed local checkout supplies the page identity even when its preview fails', async t => {
+  const h = setup('', {}, async route => route.endsWith('/transient')
+    ? { ok: false, status: 503, json: async () => ({ error: 'preview unavailable' }) }
+    : { ok: true, json: async () => ({ ok: true, outputFile: 'notes.html', projectPath: 'notes.md', adoption: { path: 'notes.md' } }) })
+  t.after(() => h.dom.window.close())
+  await h.api.openLiveMarkdownViewer({ mainEditor: {}, clientPoint: { x: 50, y: 50 }, title: 'notes',
+    sourcePath: '/author/notes.md', sourceEvent: 35, projectName: 'course', logPrefix: 'test' })
+  assert.equal(h.markdownPanels[0][4].spatialWorldIdentity, 'notes.html')
 })
 
 test('a click without an open project reads the stored Markdown and creates no part; Go reports the absent destination', async () => {

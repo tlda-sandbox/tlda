@@ -310,7 +310,8 @@ async function createMarkdownDocviewShapeFromPill(
       return true
     }
     // The source chip and its rendered link open the same Markdown panel.
-    const resolved = await resolveLiveMarkdown(projectName, filePath, title, fileUrl)
+    const event = typeof pill.meta.sourceMessage === 'string' ? pill.meta.sourceMessage : undefined
+    const resolved = await resolveLiveMarkdown(projectName, filePath, title, fileUrl, undefined, event)
     if (!resolved.ok) {
       console.error('[fleet-pill] markdown chip drop: live resolve failed; no card', { title, filePath, project: projectName, error: resolved.error })
       showError?.(CHIP_OPEN_FAILED)
@@ -320,6 +321,7 @@ async function createMarkdownDocviewShapeFromPill(
       materializedDoc: projectName,
       materializedFile: resolved.outputFile,
       materializedProjectPath: resolved.projectPath || null,
+      ...(resolved.spatialWorldIdentity ? { spatialWorldIdentity: resolved.spatialWorldIdentity } : {}),
     }, `/docs/${projectName}/${resolved.outputFile}`)
     return true
   } catch (e) {
@@ -433,7 +435,14 @@ export async function createTemporaryMarkdownColumn(
   const parkedPoint = existing
     ? { x: existing.x, y: existing.y }
     : placeSpatialDocument(editor, identity, sourceShape, { w: TEMP_MARKDOWN_W, h: TEMP_MARKDOWN_H }, sourceAnchor)
-  if (existing) {
+  const existingUrl = (existing?.props as { url?: string } | undefined)?.url
+  const live = existing?.meta.temporaryMarkdownColumn && !existing.meta.markdownPartState
+    && existing.meta.materializedDoc === meta.materializedDoc && existing.meta.materializedFile
+  if (live && existingUrl && (meta.markdownPartState === 'filing' || live === materializedFile)) {
+    // A new upload of the same checkout file must not replace the mounted
+    // page with a snapshot or reset its measured size and scroll position.
+    url = existingUrl
+  } else if (existing) {
     if (existing.isLocked) {
       editor.updateShape({ id: shapeId, type: existing.type, isLocked: false })
     }
