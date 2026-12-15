@@ -12,3 +12,23 @@ export function horizontalSpatialDocumentPoint(source, occupied, size, worldGap)
   }
   return { x, y }
 }
+
+// Measure from the nearest edge on a visible centerline. A tall paper's
+// center can be farther away than the center of a different column.
+export function documentEdgeArrow(documents, viewport, zoom) {
+  let arrow = null
+  let nearest = Infinity
+  for (const { bounds } of documents) {
+    const x = bounds.x + bounds.w / 2 - viewport.x
+    if (x <= 0 || x >= viewport.w) continue
+    const above = viewport.y - (bounds.y + bounds.h)
+    const below = bounds.y - (viewport.y + viewport.h)
+    const gap = Math.max(above, below)
+    if (gap < 0) return null
+    if (gap < nearest) {
+      nearest = gap
+      arrow = { x: x * zoom, direction: above >= 0 ? 'up' : 'down' }
+    }
+  }
+  return arrow
+}

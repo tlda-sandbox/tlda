@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react'
 import { useEditor, type TLShapeId } from 'tldraw'
 import type { SvgDocument } from '../svgDocumentLoader'
 import { DocumentCanvasControls } from '../DocumentCanvasControls'
+import { DocumentEdgeArrow } from '../overlays/DocumentEdgeArrow'
 import { AgentAttentionOverlay } from '../overlays/AgentAttentionOverlay'
 import { FleetToolGhost } from '../overlays/FleetToolGhost'
 import { FleetNudgeGuides } from '../overlays/FleetNudgeGuides'
@@ -210,11 +211,14 @@ function SourceEditorLauncher({ projectName }: { projectName: string }) {
 }
 
 export function WorkspaceDocumentControls({ document, panel }: { document: SvgDocument; panel: ReactNode }) {
-  return <DocumentCanvasControls document={document} panel={panel}
-    attention={<AgentAttentionCanvas />}
-    version={<VersionStamp document={document} />}
-    fleetGuides={<><SourceEditorLauncher projectName={document.name} /><FleetToolGhost /><FleetNudgeGuides /></>}
-  />
+  return <>
+    <DocumentCanvasControls document={document} panel={panel}
+      attention={<AgentAttentionCanvas />}
+      version={<VersionStamp document={document} />}
+      fleetGuides={<><SourceEditorLauncher projectName={document.name} /><FleetToolGhost /><FleetNudgeGuides /></>}
+    />
+    <DocumentEdgeArrow />
+  </>
 }
 
 export function WorkspaceDocumentPills({ editor }: DocumentControlState) {
