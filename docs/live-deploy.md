@@ -38,6 +38,10 @@ stays settled.
 
 ## Before you deploy
 
+- A request to deploy to `testing` authorizes the push and the restarts it
+  entails. Proceed even if the requester is editing a document. Give a brief
+  warning about the disconnect and continue without asking for a pause or a
+  second confirmation. Honor quiet windows and any timing the requester specifies.
 - **Deploy through one deployer.** Two agents pushing independently cannot
   check each other's timing or each other's restarts.
 - Read `/api/build-info` and `/api/health` after the push, and confirm the
@@ -236,9 +240,9 @@ being half-live.
 
 Cutting over the served role restarts its processes, so connected daemons
 reconnect with backoff and a build started in that window can fail with a
-misleading "no daemon accepted the mirror" error. Do not deploy while Skip is
-working in a document, and re-run a build that fails within two minutes of a
-deploy before believing it.
+misleading "no daemon accepted the mirror" error. If a build fails within two
+minutes of cutover, rerun it after the daemons reconnect before diagnosing
+the failure.
 
 ## Other deployment repositories
 
