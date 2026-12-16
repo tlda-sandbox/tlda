@@ -70,6 +70,7 @@ export function LeanReadingLinks({ project, shapeId, svgText, columnVersion, wid
       }
       const clear = () => { clearHint.current?.(); clearHint.current = undefined }
       return <div key={item.label} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}
+        onTouchStart={e => e.stopPropagation()} onTouchEnd={e => e.stopPropagation()}
         onPointerEnter={hint} onPointerLeave={clear} onFocus={hint} onBlur={clear}>
         <CitationGroup left={item.point.x} top={item.point.y - 10} viewportWidth={Infinity}>
           <CitationLink entry={item.entry} name={labelText} refusal={null} tabbable

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Tldraw, react, type Editor, type TLCamera, type TLRecord } from 'tldraw'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { Tldraw, react, useEditor, type Editor, type TLCamera, type TLRecord } from 'tldraw'
 import katex from 'katex'
 import { LICENSE_KEY, STORE_HTTP } from '../activeConfig'
 import { PaperFeedback } from './PaperFeedback'
@@ -18,7 +18,9 @@ import { createSvgDocumentLayout } from '../loaders/svgLoader'
 import { createHtmlDocumentFromPageInfo } from '../loaders/htmlLoader'
 import { createSvgShapes, createHtmlShapes } from '../loaders/createShapes'
 import { BESIDE_PAPER_ROLE, besidePaperX, placeBesidePaper, stackBesidePaper, paperPageTop } from '../loaders/besidePaper'
-import { registerPaperLeanEditor } from '../paperLeanVisibility'
+import { getPaperLeanSections, isPaperLeanHidden, registerPaperLeanEditor, subscribePaperLeanVisibility } from '../paperLeanVisibility'
+import { LeanCircuit } from '../LeanCircuit'
+import { PaperLeanTogglePill } from '../pills/PaperLeanTogglePill'
 import { SPATIAL_MAP_ZOOM } from '../spatialDocumentWorld'
 import { setNavigateToAnchor } from '../stores/anchorIndex'
 import { FILES_BASE } from '../pageSource'
@@ -26,7 +28,20 @@ import { fetchText, fileUrl, openPaper, type Paper, type PaperHeading, type Pape
 import { openPaperReference, PublishedPaperContext, PUBLISHED_PAPER_SHAPES, type PublishedPaperContent } from './publishedPaperHost'
 
 const tools = classroomToolIds('svg')
+
+function PaperLeanLayer() {
+  const editor = useEditor()
+  const sections = useSyncExternalStore(subscribePaperLeanVisibility, () => getPaperLeanSections(editor))
+  const hidden = useSyncExternalStore(subscribePaperLeanVisibility, () => isPaperLeanHidden(editor))
+  if (!sections.length) return null
+  if (!hidden) return <LeanCircuit />
+  // Keep the measured frames mounted so showing Lean preserves its position.
+  const selectors = sections.map(s => `.paper-reader [data-shape-id="${CSS.escape(s.shapeId)}"]:not(.annotation-viewer *)`)
+  return <style>{selectors.join(',') + ' {visibility:hidden!important;opacity:0!important;pointer-events:none!important}'}</style>
+}
+
 const readerComponents = {
+  OnTheCanvas: PaperLeanLayer,
   PageMenu: null, MainMenu: null, SharePanel: null, CursorChatBubble: null, NavigationPanel: null, HelpMenu: null,
   Toolbar: () => <FormatToolbar toolIds={tools} />, HelperButtons: () => <PenHelperButtons />,
 }
@@ -242,6 +257,7 @@ export function PaperReader() {
     <header className="classroom-toolbar">
       <strong>{paper?.title || 'Paper'}</strong>
       {paper && <a href={fileUrl(`${paper.targets[0].texBase}.pdf`)} download>PDF</a>}
+      {paper && paper.sections.length > 0 && <PaperLeanTogglePill projectName={paper.project} />}
       {paper?.revision && <span title={`Published snapshot of revision ${paper.revision}`}>Snapshot {paper.revision.slice(0, 12)}</span>}
       {paper && <span>{STORE_HTTP ? 'Personal notes stay in this browser' : 'Notes stay in this browser'}</span>}
     </header>

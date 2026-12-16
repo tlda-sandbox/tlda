@@ -5,7 +5,9 @@ import { SvgPageShapeUtilBase } from '../document-pages/SvgPageView'
 import type { ReaderHost } from '../document-pages/readerHost'
 import { previewLeanDeclaration } from '../document-pages/previewLeanDeclaration'
 import { showNavigateToast } from '../document-pages/navigateToast'
-import { hintPaperLeanEntry, alignPaperLeanEntryWithPrinted } from '../paperLeanJump'
+import { hintPaperLeanEntry, alignPaperLeanEntryWithPrinted, jumpToPaperLeanEntry } from '../paperLeanJump'
+import { getPaperLeanPlacement, isPaperLeanHidden } from '../paperLeanVisibility'
+import { PAPER_LEAN_READ_WIDTH } from '../paperReadingWidth'
 import { handleSvgPageLinkClick } from '../shapes/svgPageLinks'
 import { paperTargetLink } from '../../shared/paper-target-link.mjs'
 import { dispatchManagedAnnotationViewerHide, dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
@@ -73,8 +75,18 @@ const paperHost: ReaderHost = {
     }, [content, index, near])
     return {
       text: loaded?.index === index ? loaded.text : undefined, readCrefNames: content.readCrefNames, tints: [], overlay: null,
-      openCitation: (target, label, _point, link) => {
-        void previewLeanDeclaration(page.editor, page.shapeId, { target, label, link }, true, content.owner)
+      openCitation: (target, label, point, link) => {
+        const { editor, shapeId } = page
+        const placement = getPaperLeanPlacement(editor)
+        // A narrow view still needs a readable declaration when the column is offscreen.
+        if (!placement || isPaperLeanHidden(editor) || editor.getViewportPageBounds().maxX < placement.minimumX() + PAPER_LEAN_READ_WIDTH) {
+          void previewLeanDeclaration(editor, shapeId, { target, label, link }, true, content.owner)
+          return
+        }
+        void jumpToPaperLeanEntry(editor, {
+          target, label, paperShapeId: shapeId, paperOffsetX: point.x, paperOffsetY: point.y,
+          onError: message => showNavigateToast(editor, shapeId, message),
+        })
       },
       followClick: event => {
         const from = event.target instanceof Element ? event.target : null

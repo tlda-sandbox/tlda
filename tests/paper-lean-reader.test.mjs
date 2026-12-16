@@ -103,6 +103,9 @@ test('paper citations use the column and existing pinned cards still read and re
     './htmlIframeRegistry': { htmlIframeElements: new Map() },
     './html-page-navigation-helpers': { ANCHOR_RESOLVE_TIMEOUT_MS: 60_000 },
     './paperLeanVisibility': visibility,
+    './paperReadingWidth': load('../src/paperReadingWidth.ts', {
+      './appCameraMoves': load('../src/appCameraMoves.ts', {}),
+    }),
     './shapes/docViewTarget': load('../src/shapes/docViewTarget.ts', {}),
     './stores/anchorIndex': load('../src/stores/anchorIndex.ts', {}),
     './layoutConstants': require('../shared/layout-constants.json'),
