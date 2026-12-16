@@ -1,4 +1,4 @@
-import type { Editor } from 'tldraw'
+import type { Editor, TLShape } from 'tldraw'
 import { getPref } from '../preferences'
 import { getLayoutReadabilityTokens } from '../readabilityProfile'
 import { fleetChatTargetForMode } from './fleet-agent-filter-choices'
@@ -303,12 +303,15 @@ function boundsForPageShapes(editor: Editor, pageShapes: any[]): DocumentPageBou
   return { pageShapes: pagesWithBounds, minLeft, minTop, maxRight, maxBottom }
 }
 
+function isDocumentColumn(shape: TLShape): boolean {
+  // Declared columns carry the project name. Deck previews also have
+  // spatialWorldDocument and materializedFile, but lack materializedDoc.
+  const meta = shape.meta
+  return !!(meta?.temporaryMarkdownColumn || (meta?.spatialWorldDocument && meta?.materializedDoc))
+}
+
 function getCurrentVisibleDocumentPlaceBounds(editor: Editor): DocumentPageBounds | null {
-  // A deck strip in view is the viewed document: flow, anchor and placement
-  // follow it the way they already follow a markdown column below. The
-  // markdown rule is overlap-based because columns sit beside the paper; the
-  // strip sits ~90k away, so center containment (inside the picker) is the
-  // stable signal. Chapters keep the classic path underneath, untouched.
+  // A deck strip in view takes precedence over the page overlap calculation.
   const strip = spatialDeckStripInView(editor)
   if (strip) {
     return {
@@ -320,9 +323,9 @@ function getCurrentVisibleDocumentPlaceBounds(editor: Editor): DocumentPageBound
     }
   }
   const shapes = editor.getCurrentPageShapes()
-  if (!shapes.some(shape => shape.meta?.temporaryMarkdownColumn)) return null
+  if (!shapes.some(isDocumentColumn)) return null
   const viewport = editor.getViewportPageBounds()
-  let best: { shape: any; area: number } | null = null
+  let best: { shape: TLShape; area: number } | null = null
   for (const shape of shapes.filter(isCanvasPageShape)) {
     const bounds = editor.getShapePageBounds(shape.id)
     if (!bounds) continue
@@ -332,7 +335,7 @@ function getCurrentVisibleDocumentPlaceBounds(editor: Editor): DocumentPageBound
     if (area <= 0) continue
     if (!best || area > best.area) best = { shape, area }
   }
-  if (!best?.shape?.meta?.temporaryMarkdownColumn) return null
+  if (!best || !isDocumentColumn(best.shape)) return null
   const bounds = editor.getShapePageBounds(best.shape.id)
   if (!bounds) return null
   return {
