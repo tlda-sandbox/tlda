@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { readFile, realpath } from 'node:fs/promises'
+import { join, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { splitUnits } from '../shared/paper-rater.mjs'
 import { parseActorTrailers } from '../shared/revision-actor-trailers.mjs'
@@ -55,8 +57,9 @@ async function matchingRevisions(git, file, text, refs) {
   return [...matches.values()]
 }
 
-export async function readPassageHistory(sourceDir, { revision, file, fileHash, line, tiedLines = [] }) {
-  if (!/^[0-9a-f]{40}$/.test(revision) || !Number.isSafeInteger(line) || line < 1 ||
+export async function readPassageHistory(sourceDir, { revision, adoptedRevision, file, fileHash, line, tiedLines = [] }) {
+  const adopted = revision === null && /^[0-9a-f]{40}$/.test(adoptedRevision)
+  if ((!adopted && !/^[0-9a-f]{40}$/.test(revision)) || !Number.isSafeInteger(line) || line < 1 ||
       typeof file !== 'string' || !file.endsWith('.tex') || /[\0\r\n\\:]/.test(file) ||
       file.split('/').some(p => !p || p === '..' || p === '.')) throw new Error('Invalid passage address')
   async function git(command, ...args) {
@@ -68,6 +71,13 @@ export async function readPassageHistory(sourceDir, { revision, file, fileHash, 
       // execFile's message includes the complete search text.
       throw new Error(`Git ${command} failed for ${file} at ${revision} (${error.signal || error.code})`)
     }
+  }
+  // A source-room write originates on the server. The checkout names the
+  // accepted revision on its adoption commit, in the opposite direction.
+  if (adopted) {
+    revision = (await git('rev-parse', '--verify', 'HEAD^{commit}')).trim()
+    const accepted = (await git('show', '-s', '--format=%(trailers:key=Tlda-Adopted-Revision,valueonly)', revision)).trim()
+    if (accepted !== adoptedRevision) throw new Error(`Checkout ${revision} does not record adoption of ${adoptedRevision}`)
   }
   const source = await git('cat-file', 'blob', `${revision}:${file}`)
   if (digest(source) !== fileHash) throw new Error(`Checkout ${revision} and rendered ${file} differ`)
@@ -88,5 +98,13 @@ export async function readPassageHistory(sourceDir, { revision, file, fileHash, 
     }
     passages.push(passage)
   }
-  return { revision, file, fileHash, line, passages }
+  if (adopted) {
+    const root = await realpath(sourceDir)
+    const path = await realpath(join(root, file))
+    if (!path.startsWith(root + sep) || digest(await readFile(path)) !== fileHash ||
+        (await git('rev-parse', '--verify', 'HEAD^{commit}')).trim() !== revision) {
+      throw new Error(`Bound checkout does not match ${file} at adoption ${revision}`)
+    }
+  }
+  return { revision, ...(adopted && { adoptedRevision }), file, fileHash, line, passages }
 }

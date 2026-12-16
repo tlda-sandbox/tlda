@@ -20,7 +20,7 @@ export const SOURCE_TOOL = {
           ref: { type: 'string', description: 'Label or theorem number to jump to, e.g. "thm:main" or "2.1" (optional).' },
           include: { type: 'string', enum: passagePreview ? ['location', 'source', 'provenance'] : ['location', 'source'],
             description: 'For a ref lookup, return its location or surrounding source. In a location, page and localPage use target-local numbering. viewerPage requires verified target counts from the same build. A pinned label can have a source line with compiledPageStatus unavailable. Defaults to source.' +
-              (passagePreview ? ' In the selected preview only, provenance reads the published passage history and unverified marks by ref, or by target, file and startLine.' : '') },
+              (passagePreview ? ' In the selected preview only, provenance reads passage history, unverified marks and agent section locks by ref, or by target, file and startLine. Lines are inclusive and UTF-8 byte offsets are zero-based with an exclusive end.' : '') },
           before: { type: 'number', description: 'With `ref`: how many lines above the anchor to start (default 3).' },
         },
         required: ['project'],

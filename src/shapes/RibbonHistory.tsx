@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useEditor, useValue, type TLShapeId } from 'tldraw'
 import { appendToken } from '../authToken'
+import { fleetEphemeral } from '../fleet/fleet-data.mjs'
 import { verifyHistoryPage } from '../historyPageProof'
 import type { SvgDocument } from '../loaders/types'
 import { subscribeSvgText } from '../stores/svgTextStore'
@@ -13,6 +14,10 @@ type Passage = {
 }
 type History = {
   target: string; file: string; sourceRevision: string; pageHash: string; passages: Passage[]
+  section?: { title: string; label: string; startLine: number; endLine: number; sha256: string; locked: boolean }
+  sectionUnavailable?: string
+  address: Record<string, string>
+  check: () => void
   review: { unverifiedMarks: { status: string; stale: boolean; reportedBy: string | null }[] }
 }
 
@@ -41,6 +46,10 @@ export function RibbonHistory({ paper, lane, hitWidth }: {
   const editor = useEditor()
   const [at, setAt] = useState<number | null>(null)
   const [detail, setDetail] = useState<History | string | null>(null)
+  const [pinned, setPinned] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useState('')
+  const panel = useRef<HTMLDivElement>(null)
   const press = useRef<{ x: number; y: number } | null>(null)
   const build = useValue('ribbon-publication', () =>
     editor.getShape('shape:doc-version--sentinel' as TLShapeId)?.props as
@@ -49,14 +58,17 @@ export function RibbonHistory({ paper, lane, hitWidth }: {
   const left = lane.left + lane.width
   useEffect(() => {
     setAt(null)
+    setPinned(false)
   }, [paper, left, lane.top, lane.height, sourceRevision, commitHash, acceptSeq, buildReadyAt])
 
   useEffect(() => {
     setDetail(null)
+    setFailure('')
     if (at === null) return
-    const close = () => setAt(null)
+    const close = () => { setAt(null); setPinned(false) }
+    const outside = (e: PointerEvent) => { if (!panel.current?.contains(e.target as Node)) close() }
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
-    window.addEventListener('pointerdown', close, true)
+    window.addEventListener('pointerdown', outside, true)
     window.addEventListener('keydown', key)
     const abort = new AbortController()
     let unsubscribe: (() => void) | undefined
@@ -86,7 +98,7 @@ export function RibbonHistory({ paper, lane, hitWidth }: {
           pane: 'current', page: index + 1, sha256: data.pageHash,
         }, paper.pages, commitHash)
         shown.check()
-        if (!abort.signal.aborted) setDetail(data)
+        if (!abort.signal.aborted) setDetail({ ...data, address: Object.fromEntries(params), check: shown.check })
       } catch (err) {
         if (!abort.signal.aborted) setDetail(err instanceof Error ? err.message : String(err))
       }
@@ -95,18 +107,39 @@ export function RibbonHistory({ paper, lane, hitWidth }: {
       abort.abort()
       window.clearTimeout(timer)
       unsubscribe?.()
-      window.removeEventListener('pointerdown', close, true)
+      window.removeEventListener('pointerdown', outside, true)
       window.removeEventListener('keydown', key)
     }
   }, [at, paper, editor, left, sourceRevision, commitHash, acceptSeq, buildReadyAt])
+
+  async function changeLock(view: History) {
+    if (!view.section || saving) return
+    const { label, sha256, locked } = view.section
+    setSaving(true)
+    setFailure('')
+    try {
+      view.check()
+      const result = await fleetEphemeral('ribbon-section-lock', {
+        project: paper.name, address: view.address, pageHash: view.pageHash, label, sha256, locked: !locked,
+      })
+      if (!result?.section || result.section.label !== label || result.section.locked !== !locked) {
+        throw new Error(`Could not confirm the lock for ${label}`)
+      }
+      setDetail(current => current === view ? { ...view, section: result.section } : current)
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSaving(false)
+    }
+  }
 
   return <>
     <div className="ribbon-history-hit" style={{
       position: 'fixed', left: left - hitWidth, top: lane.top, width: hitWidth, height: lane.height,
       pointerEvents: 'auto', zIndex: 0, cursor: 'help',
     }}
-      onPointerMove={e => { if (e.pointerType !== 'touch' && !e.buttons) setAt(e.clientY) }}
-      onPointerLeave={e => { if (e.pointerType !== 'touch') setAt(null) }}
+      onPointerMove={e => { if (!pinned && e.pointerType !== 'touch' && !e.buttons) setAt(e.clientY) }}
+      onPointerLeave={e => { if (!pinned && e.pointerType !== 'touch') setAt(null) }}
       onPointerDown={e => {
         e.stopPropagation()
         press.current = { x: e.clientX, y: e.clientY }
@@ -116,20 +149,32 @@ export function RibbonHistory({ paper, lane, hitWidth }: {
         e.stopPropagation()
         const start = press.current
         press.current = null
-        if (start && Math.hypot(start.x - e.clientX, start.y - e.clientY) < 5) setAt(e.clientY)
+        if (start && Math.hypot(start.x - e.clientX, start.y - e.clientY) < 5) {
+          setAt(e.clientY)
+          setPinned(true)
+        }
       }}
     />
-    {at !== null && detail && <div role="tooltip" className="ribbon-history" style={{
+    {at !== null && detail && <div ref={panel} role={pinned ? 'dialog' : 'tooltip'} aria-label="Passage history"
+      onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} className="ribbon-history" style={{
       position: 'fixed', left: `clamp(8px, ${left + 8}px, 100dvw - 368px)`, top: 8,
       transform: `translateY(clamp(0px, ${at - 8}px - 50%, 100dvh - 16px - 100%))`,
       boxSizing: 'border-box', width: 'min(360px, 100dvw - 16px)', maxHeight: 'calc(100dvh - 16px)',
-      overflow: 'auto', pointerEvents: 'none', zIndex: 100,
+      overflow: 'auto', pointerEvents: pinned ? 'auto' : 'none', zIndex: 100,
       background: 'var(--surface, white)', color: 'var(--text, #20242a)', borderRadius: 6, padding: 10,
       font: '12px/1.45 var(--tl-font-ui)', boxShadow: '0 2px 14px #0003', overflowWrap: 'anywhere',
     }}>
       {typeof detail === 'string' ? detail : <>
         <strong>{detail.target}</strong> · {detail.sourceRevision.slice(0, 8)}
         <div>{detail.file}</div>
+        {detail.section ? <div style={{ marginBlock: 6 }}>
+          <strong>{detail.section.title}</strong> · lines {detail.section.startLine}–{detail.section.endLine}
+          <div>{detail.section.locked ? 'Locked for agents' : 'Open to agent edits'}</div>
+          {pinned ? <button type="button" disabled={saving} onClick={() => changeLock(detail)}>
+            {detail.section.locked ? 'Unlock section' : 'Lock section'}
+          </button> : <div>Click the ribbon for section controls.</div>}
+          {failure && <div role="alert">{failure}</div>}
+        </div> : <div>{detail.sectionUnavailable}</div>}
         {detail.passages.map(p => <PassageDetail key={p.startLine} passage={p} />)}
         <div>Personal review unknown</div>
         {detail.review.unverifiedMarks.map((s, i) => <div key={i}>

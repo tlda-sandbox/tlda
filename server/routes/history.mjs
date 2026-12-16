@@ -20,7 +20,8 @@ import { createHash } from 'crypto'
 const execAsync = promisify(execCb)
 const execFileAsync = promisify(execFileCb)
 import { requireRead, requireOperatorWrite } from '../lib/auth.mjs'
-import { readProject, outputDir, projectDir, sourceDir as getSourceDir, sourceLifecycleStore, validateSourceFilePath } from '../lib/project-store.mjs'
+import { readProject, updateProject, outputDir, projectDir, sourceDir as getSourceDir, sourceLifecycleStore, validateSourceFilePath } from '../lib/project-store.mjs'
+import { isPassagePreview, passageSection } from '../lib/tex-section-locks.mjs'
 import { listVersions, listVersionRange, versionAt, versionTimestamp, checkoutSource, getShadowRepoDir, historicalRenderInput, getTimeBounds, adjacentVersion, ensureShadowDvi } from '../lib/shadow-repo.mjs'
 import { ensure, historicalCtx } from '../lib/ensure.mjs'
 import { announcePageJson } from '../../shared/pagination-announce.mjs'
@@ -1264,16 +1265,13 @@ async function publishedTexInput(name, occurrence) {
 
 // The ribbon names a position on a target-local page. ref names a declaration
 // in that target's source. Both must agree with the same published map.
-router.get('/passage', requireRead, async (req, res) => {
-  const { name } = req.params
-  if (process.env.TLDA_DEV_SERVER !== '1' || process.env.VITE_TLDA_PROVENANCE_PROJECT !== name) {
-    return res.status(404).json({ error: 'Passage history is limited to the selected preview project' })
+async function verifiedPassage(name, q, sendDaemon) {
+  if (!isPassagePreview(name)) {
+    return { status: 404, error: 'Passage history is limited to the selected preview project' }
   }
-  res.set('Cache-Control', 'no-store')
-  const q = req.query
   const project = await readProject(name)
   const target = project?.targets?.find(t => t.texBase === q.target)
-  if (!target?.mainFile || !/^[^/\\]+$/.test(target.texBase)) return res.status(400).json({ error: 'Unknown TeX target' })
+  if (!target?.mainFile || !/^[^/\\]+$/.test(target.texBase)) return { status: 400, error: 'Unknown TeX target' }
   const { texBase, mainFile } = target
   const dir = outputDir(name)
   const fromPage = q.page !== undefined
@@ -1283,52 +1281,56 @@ router.get('/passage', requireRead, async (req, res) => {
     if (!p || p.project !== name || p.root !== mainFile || p.target !== texBase ||
         p.sourceRevision !== q.sourceRevision || p.acceptSeq !== Number(q.acceptSeq) ||
         p.acceptSeq !== readPublishedAcceptSeq(dir) || (!fromPage && p.input !== q.input)) {
-      return res.status(409).json({ error: `The published ${texBase} source map does not match revision ${q.sourceRevision} and build ${q.acceptSeq}` })
+      return { status: 409, error: `The published ${texBase} source map does not match revision ${q.sourceRevision} and build ${q.acceptSeq}` }
     }
     const occurrence = fromPage
       ? { sourceRevision: q.sourceRevision, commitHash: q.commitHash, acceptSeq: p.acceptSeq, buildReadyAt: Number(q.buildReadyAt) }
       : (await getRecord(`doc-${name}`, 'shape:doc-version--sentinel'))?.props
     const produced = await publishedTexInput(name, occurrence)
     if (produced.input !== p.input || produced.sourceRevision !== p.sourceRevision) {
-      return res.status(409).json({ error: 'The published map and rendered input differ' })
+      return { status: 409, error: 'The published map and rendered input differ' }
     }
     let file = q.file, line = Number(q.line), pageHash, tiedLines = []
     if (fromPage) {
       const page = Number(q.page), y = Number(q.y)
-      if (!Number.isSafeInteger(page) || page < 1 || !Number.isFinite(y)) return res.status(400).json({ error: 'Invalid paper position' })
+      if (!Number.isSafeInteger(page) || page < 1 || !Number.isFinite(y)) return { status: 400, error: 'Invalid paper position' }
       // The running head above the text block can inherit a source line
       // from the next page when TeX ships this page out.
       const rows = (map.pages[page] || []).filter(row => row.y >= 0)
       const distance = Math.min(...rows.map(row => Math.abs(row.y - y)))
       // SyncTeX records baselines. Do not attribute blank margins or large
       // gaps to whichever passage happens to be the nearest on the page.
-      if (distance > 10) return res.status(422).json({ error: `No nearby source line on ${texBase} page ${page}` })
+      if (distance > 10) return { status: 422, error: `No nearby source line on ${texBase} page ${page}` }
       const hits = rows.filter(row => Math.abs(row.y - y) <= distance + 0.001)
-      if (hits.some(row => row.file !== hits[0].file)) return res.status(422).json({ error: `Ambiguous source files on ${texBase} page ${page}` })
+      if (hits.some(row => row.file !== hits[0].file)) return { status: 422, error: `Ambiguous source files on ${texBase} page ${page}` }
       ;({ file, line } = hits[0])
       tiedLines = hits.slice(1).map(row => row.line)
       const bytes = await readFile(join(dir, `${texBase}-page-${page}.svg`))
       pageHash = createHash('sha256').update(bytes).digest('hex')
     } else if (file !== mainFile && !Object.values(map.pages).some(rows => rows.some(row => row.file === file))) {
-      return res.status(422).json({ error: `Source file is absent from the ${texBase} map` })
+      return { status: 422, error: `Source file is absent from the ${texBase} map` }
     }
     if (typeof file !== 'string' || !file.endsWith('.tex') || !Number.isSafeInteger(line) || line < 1) {
-      return res.status(422).json({ error: 'No TeX line at this position' })
+      return { status: 422, error: 'No TeX line at this position' }
     }
     validateSourceFilePath(name, file)
     const git = await (await sourceLifecycleStore(name)).gitRepository()
     const { message } = await git.readCommitMeta(p.sourceRevision)
     const revision = parseSourceCommitTrailer(message)
-    if (!revision) return res.status(422).json({ error: `Revision ${p.sourceRevision} names no checkout commit` })
     const bytes = (await git.readRevisionFiles(p.input, [file])).get(file)
-    if (!bytes) return res.status(422).json({ error: `${file} is absent from build input ${p.input}` })
+    if (!bytes) return { status: 422, error: `${file} is absent from build input ${p.input}` }
+    if (!revision && !(await git.readRevisionFiles(p.sourceRevision, [file])).get(file)?.equals(bytes)) {
+      return { status: 409, error: `${file} at accepted revision ${p.sourceRevision} differs from the build input ${p.input}` }
+    }
     const fileHash = createHash('sha256').update(bytes).digest('hex')
-    const result = await req.app.locals.sendProjectSourceDaemon(name, 'project-git-remote', {
-      operation: 'passage-history', revision, file, line, fileHash, tiedLines,
+    const result = await sendDaemon(name, 'project-git-remote', {
+      operation: 'passage-history', revision, ...(!revision && { adoptedRevision: p.sourceRevision }), file, line, fileHash, tiedLines,
     })
-    if (result?.fileHash !== fileHash || result.revision !== revision || result.file !== file || result.line !== line ||
+    const matches = revision ? result?.revision === revision
+      : result?.adoptedRevision === p.sourceRevision && /^[0-9a-f]{40}$/.test(result.revision)
+    if (!matches || result.fileHash !== fileHash || result.file !== file || result.line !== line ||
         readPublishedAcceptSeq(dir) !== p.acceptSeq) {
-      return res.status(409).json({ error: `Passage history no longer matches ${file} at build ${p.acceptSeq}` })
+      return { status: 409, error: `Passage history no longer matches ${file} at build ${p.acceptSeq}` }
     }
     // Old marks have no authenticated reviewer or target. Even an exact
     // path and commit match can only be reported as an unverified mark.
@@ -1337,13 +1339,48 @@ router.get('/passage', requireRead, async (req, res) => {
     const marks = segments.filter(s => s.startFile === file && s.endFile === file &&
       s.approvedAtCommit === occurrence.commitHash && s.startLine <= line && line <= s.endLine)
       .map(s => ({ status: s.status, stale: !!s.stale, reportedBy: s.checkedByName || s.checkedById || null }))
-    res.json({ project: name, target: texBase, root: mainFile, sourceRevision: p.sourceRevision,
+    const locks = (project.texSectionLocks ?? []).filter(lock => lock.file === file)
+    return { project: name, target: texBase, root: mainFile, sourceRevision: p.sourceRevision,
       input: p.input, acceptSeq: p.acceptSeq, pageHash, ...result,
-      revisionActor: parseActorTrailers(message), review: { state: 'unknown', unverifiedMarks: marks } })
+      ...passageSection(bytes.toString('utf8'), line, tiedLines, locks),
+      revisionActor: parseActorTrailers(message), review: { state: 'unknown', unverifiedMarks: marks } }
   } catch (error) {
-    res.status(422).json({ error: `Passage unavailable for ${texBase} at build ${q.acceptSeq}: ${error.message}` })
+    return { status: 422, error: `Passage unavailable for ${texBase} at build ${q.acceptSeq}: ${error.message}` }
   }
+}
+
+router.get('/passage', requireRead, async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  const result = await verifiedPassage(req.params.name, req.query, req.app.locals.sendProjectSourceDaemon)
+  if (result.error) return res.status(result.status).json({ error: result.error })
+  res.json(result)
 })
+
+// Called only on the human fleet socket, inside the same publication queue
+// as a checked edit. The browser supplies a page position, never a range.
+export async function setPassageLock({ project: name, address, pageHash, label, sha256, locked }, sendDaemon) {
+  if (!isPassagePreview(name) || !address?.page || typeof locked !== 'boolean') {
+    throw new Error('A section lock requires a displayed page of the selected preview')
+  }
+  const view = await verifiedPassage(name, address, sendDaemon)
+  if (view.error || !view.section) throw new Error(view.error || view.sectionUnavailable)
+  const { file, section } = view
+  if (view.pageHash !== pageHash || section.label !== label || section.sha256 !== sha256 ||
+      section.locked === locked) throw new Error(`The displayed section or its lock changed at build ${view.acceptSeq}`)
+  const git = await (await sourceLifecycleStore(name)).gitRepository()
+  const head = await git.head(name)
+  const current = head && (await git.readRevisionFiles(head, [file])).get(file)
+  if (!current || createHash('sha256').update(current).digest('hex') !== view.fileHash) {
+    throw new Error(`${file} at accepted revision ${head} differs from displayed build ${view.acceptSeq}`)
+  }
+  const project = await readProject(name)
+  const locks = (project.texSectionLocks ?? []).filter(lock => lock.file !== file || lock.label !== label)
+  if (locked) locks.push({ file, label, rank: section.rank, sha256, input: view.input })
+  const saved = await updateProject(name, { texSectionLocks: locks })
+  const active = saved?.texSectionLocks?.filter(lock => lock.file === file)
+  if (!active || active.some(lock => lock.label === label) !== locked) throw new Error(`Could not confirm the section lock for ${file} at ${label}`)
+  return passageSection(current.toString('utf8'), view.line, [], active)
+}
 
 router.post('/diff-region', requireRead, async (req, res) => {
   const { name } = req.params

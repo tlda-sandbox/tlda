@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { readPassageHistory } from '../daemon/passage-history.mjs'
+import { checkSectionEdit, checkSectionFiles, passageSection } from '../server/lib/tex-section-locks.mjs'
 import { parseSourceCommitTrailer } from '../shared/build-tree-trailers.mjs'
 import { createDocumentReader } from '../mcp-server/lib/document-reader.mjs'
 import { SOURCE_TOOL } from '../mcp-server/lib/document-tools.mjs'
@@ -12,7 +13,7 @@ import { tldaFetch } from '../shared/http-client.mjs'
 
 // Run on an isolated copy with its original publication and tags. The case
 // names a statement with a following proof and a recorded saved revision.
-// TLDA_PASSAGE_CASE is JSON { dir, target, file, ref, preservedCommit }.
+// TLDA_PASSAGE_CASE is JSON { dir, checkout?, target, file, ref, preservedCommit }.
 const project = process.env.VITE_TLDA_PROVENANCE_PROJECT
 const sample = process.env.TLDA_PASSAGE_CASE && JSON.parse(process.env.TLDA_PASSAGE_CASE)
 const manifest = sample && join(sample.dir, 'manifest.json')
@@ -44,14 +45,20 @@ test('the rendered statement and its proof keep separate exact history across a 
   const text = git('show', `${input}:${file}`)
   const fileHash = createHash('sha256').update(text).digest('hex')
   const read = (line, tiedLines = [], overrides = {}) =>
-    readPassageHistory(join(dir, 'checkout'), { file, fileHash, revision, line, tiedLines, ...overrides })
+    readPassageHistory(sample.checkout ?? join(dir, 'checkout'), {
+      file, fileHash, revision, ...(!revision && { adoptedRevision: sourceRevision }), line, tiedLines, ...overrides,
+    })
   const lines = text.split('\n')
   const line = lines.findIndex(s => s.includes(`\\label{${ref}}`)) + 1
   const page = map.labels.find(l => l.label === ref).page
   const rows = map.pages[page].filter(r => r.file === file)
   const tied = rows.filter(r => r.y === rows.find(other => other.line === line)?.y).map(r => r.line)
   assert.ok(tied.length > 1)
-  const { passages } = await read(tied[0], tied.slice(1))
+  const { passages, adoptedRevision } = await read(tied[0], tied.slice(1))
+  if (!revision) {
+    assert.equal(adoptedRevision, sourceRevision)
+    await assert.rejects(read(line, [], { adoptedRevision: '0'.repeat(40) }), /does not record adoption/)
+  }
   assert.deepEqual(passages.map(p => p.type), ['statement', 'proof'])
   for (const p of passages) {
     const bytes = lines.slice(p.startLine - 1, p.endLine).join('\n')
@@ -66,6 +73,46 @@ test('the rendered statement and its proof keep separate exact history across a 
   assert.match((await read(repeated)).passages[0].unavailable, /more than once/)
   const blank = lines.findIndex(s => !s.trim()) + 1
   assert.match((await read(blank)).passages[0].unavailable, /No bounded source passage/)
+})
+
+test('a lock follows the complete labelled section in the displayed source', { skip: !sample }, async () => {
+  const { dir, target, file, ref } = sample
+  const root = join(dir, 'projects', project)
+  const map = JSON.parse(readFileSync(join(root, 'output', `${target}-source-map.json`), 'utf8'))
+  const { input, sourceRevision } = map.publication
+  const bytes = execFileSync('git', ['show', `${input}:${file}`], { cwd: join(root, '.source-lifecycle/git') })
+  const text = bytes.toString()
+  const line = text.split('\n').findIndex(s => s.includes(`\\label{${ref}}`)) + 1
+  const { section } = passageSection(text, line, [], [])
+  assert.ok(section && section.startLine < line && line < section.endLine)
+  const { label, rank, startByte, endByteExclusive } = section
+  const locks = [{ file, label, rank }]
+  const block = bytes.subarray(startByte, endByteExclusive).toString()
+  assert.match(block, /^\\(?:sub)*section/)
+  assert.equal(createHash('sha256').update(block).digest('hex'), section.sha256)
+  const next = bytes.subarray(endByteExclusive).toString()
+  assert.match(next, /^\\(?:sub)*section/)
+  const locked = passageSection(text, line, [], locks)
+  assert.equal(locked.section.locked, true)
+  assert.equal(locked.sectionLocks[0].label, label)
+  assert.equal(passageSection(text, section.endLine + 1, [], locks).section.locked, false)
+  const submit = (content, revision = sourceRevision) =>
+    checkSectionFiles(locks, [{ path: file, content }], [], revision, async () => text)
+  await assert.rejects(submit(text, null), /expectedRevision/)
+  await assert.rejects(submit(undefined), /whole-file edit/)
+  await assert.rejects(checkSectionFiles(locks, [], [file], sourceRevision), /delete/)
+  await assert.rejects(submit(text.replace(block, '')), /matching labels/)
+  await assert.rejects(submit(text.replace(block, () => block + block)), /matching labels/)
+  const edited = text.replace(`\\label{${ref}}`, `\\label{${ref}} % edit`)
+  await assert.rejects(submit(edited), /changes locked section/)
+  await submit(text.replace(next, () => next + '\n% edit\n'))
+  const previous = bytes.subarray(0, startByte).toString()
+  const moveTo = previous.lastIndexOf(block.slice(0, block.indexOf('{') + 1))
+  assert.ok(moveTo >= 0)
+  await submit(previous.slice(0, moveTo) + block + previous.slice(moveTo) + next)
+  // A human's edit becomes the baseline for the next agent write.
+  checkSectionEdit(edited, edited + '\n% edit\n', locks)
+  assert.throws(() => checkSectionEdit(edited, text, locks), /changes locked section/)
 })
 
 test('only the preview project serves history and ref must explicitly request it', { skip: !manifest || !existsSync(manifest) }, async () => {
@@ -83,6 +130,9 @@ test('only the preview project serves history and ref must explicitly request it
   const result = await reader.readSource({ ...args, include: 'provenance' })
   assert.ok(!result.isError, result.content[0].text)
   assert.equal(result.structuredContent.review.state, 'unknown')
+  assert.ok(result.structuredContent.section.startLine <= address.line)
+  assert.ok(result.structuredContent.section.endLine >= address.line)
+  assert.ok(Array.isArray(result.structuredContent.sectionLocks))
   assert.deepEqual(result.structuredContent.passages.map(p => p.type), ['statement', 'proof'])
   assert.ok(result.structuredContent.passages.every(p => p.preserved.some(m => m.commit === preservedCommit)))
   const point = await reader.readSource({ project, file, target, startLine: address.line, include: 'provenance' })

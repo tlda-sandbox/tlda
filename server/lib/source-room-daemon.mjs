@@ -10,6 +10,7 @@ import { diff } from '@codemirror/merge'
 import { sourceTextDiff } from './source-text-diff.mjs'
 import { parseGuardedSourcePinTrailer } from '../../shared/guarded-source-pin-trailers.mjs'
 import { buildAsQueued } from './project-revision-status.mjs'
+import { checkSectionFiles, isPassagePreview } from './tex-section-locks.mjs'
 
 const execFileAsync = promisify(execFileCb)
 
@@ -1520,7 +1521,11 @@ export function createSourceRoomDaemon({
       }
     }
     const filePaths = new Set(files.map(file => file.path))
-    for (const filePath of [...filePaths, ...deletedFiles]) noteEditor(project, filePath, payload.editedBy)
+    const preview = isPassagePreview(project)
+    const noteSubmissionEditor = () => {
+      for (const filePath of [...filePaths, ...deletedFiles]) noteEditor(project, filePath, payload.editedBy)
+    }
+    if (!preview) noteSubmissionEditor()
     for (const filePath of deletedFiles) {
       if (filePaths.has(filePath)) throw new Error(`source-room path is both written and deleted: ${filePath}`)
     }
@@ -1554,7 +1559,8 @@ export function createSourceRoomDaemon({
       // Check the caller pin first, under the publication serialization and
       // before room initialization or mutation. A rejection changes no room
       // file, branch, proposal or accepted source.
-      if (!await readProject(project)) return { status: 404, body: { ok: false, error: 'Project not found' } }
+      const current = await readProject(project)
+      if (!current) return { status: 404, body: { ok: false, error: 'Project not found' } }
       if (hasExpectedRevision) {
         const lifecycle = await sourceLifecycleStore(project)
         const head = await (await lifecycle.gitRepository()).head(project)
@@ -1562,6 +1568,18 @@ export function createSourceRoomDaemon({
         const mismatched = normalizedPin === null ? observed !== null : observed !== normalizedPin
         if (mismatched) {
           return { status: 409, body: staleBaseBody({ expectedRevision: normalizedPin, sourceRevision: observed }) }
+        }
+      }
+      // Whole-file submissions include agent tools and outline commits.
+      // editedBy is attribution only. Live human rooms flush independently.
+      if (preview && current.texSectionLocks?.length) {
+        try {
+          await checkSectionFiles(current.texSectionLocks, files, deletedFiles, normalizedPin, async path => {
+            const git = await (await sourceLifecycleStore(project)).gitRepository()
+            return (await revisionValue(git, normalizedPin, path)).text
+          })
+        } catch (error) {
+          return { status: 409, body: { ok: false, error: `${project} at ${normalizedPin ?? 'unpinned revision'}: ${error.message}` } }
         }
       }
       if (checkAgentEdits) {
@@ -1581,6 +1599,7 @@ export function createSourceRoomDaemon({
           return { status: error.status || 400, body: { ok: false, error: error.message } }
         }
       }
+      if (preview) noteSubmissionEditor()
       const gitSync = gitSyncManagerForProject(project)
       // Same tree, same rule as createRoom: a normal checkout on the project
       // branch. This path writes whole files rather than editing one through a

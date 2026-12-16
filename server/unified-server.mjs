@@ -9206,6 +9206,10 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   if (!fleetStore) { error('fleet store unavailable'); return }
+  if (type === 'ribbon-section-lock' && (!ws._tldaHumanId || ws._tldaAgentId)) {
+    if (id) sendFleetResponseFrame(ws, { id, error: 'Only a human browser session can change section locks' })
+    return
+  }
   if (type === 'report-close' && msg.choiceAnswer !== undefined &&
       (!msg.task_id || !msg.close || !ws._tldaHumanId || ws._tldaAgentId || ws._tldaHumanId !== msg.agent)) {
     // Check before returning a durable reply cached on another connection.
@@ -9277,6 +9281,16 @@ async function dispatchFleetWsMessage(ws, msg) {
       error(e)
       return
     }
+  }
+
+  if (type === 'ribbon-section-lock') {
+    try {
+      const { setPassageLock } = await import('./routes/history.mjs')
+      reply(await serializedPublication(msg.project, () => setPassageLock(msg, sendProjectSourceDaemon)))
+    } catch (e) {
+      error(e)
+    }
+    return
   }
 
   if (type === 'lecture-recording-proposal') {
