@@ -1,9 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import type { Editor } from 'tldraw'
-import { createHudPanel } from './fleet-utils'
-import { FLEET_TOOL_DIMS, type FleetPanelType } from './fleet-panel-registry'
-import { panelPreview, type PanelRect } from './fleet-placement'
+import { TldrawUiButton, useEditor, useValue } from 'tldraw'
+import { readabilityStyleVars } from '../readabilityProfile'
+import { createHudPanel } from '../shapes/fleet-utils'
+import { FLEET_TOOL_DIMS, type FleetPanelType } from '../shapes/fleet-panel-registry'
+import { panelPreview, type PanelRect } from '../shapes/fleet-placement'
+import { dispatchFleetHudToggle } from '../wm/editor-host-bridge'
+import { isFleetHudHidden } from '../wm/fleet-hud-state'
 
 const choices: [FleetPanelType, string][] = [
   ['fleet-chat', 'Chat'], ['fleet-source-editor', 'Editor'],
@@ -12,19 +15,27 @@ const choices: [FleetPanelType, string][] = [
   ['fleet-deck-library', 'Library'], ['fleet-notifications', 'Notifications'],
 ]
 
-export function FleetShapesTab({ editor }: { editor: Editor }) {
+export function FleetShapesPicker() {
+  const editor = useEditor()
+  const readonly = useValue('read-only toolbar', () => editor.getIsReadonly(), [editor])
+  const [toolbar, setToolbar] = useState<HTMLElement | null>(null)
   const button = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const [anchor, setAnchor] = useState<DOMRect | null>(null)
   const [ghost, setGhost] = useState<PanelRect | null>(null)
   const cancel = useRef<() => void>(() => {})
 
+  // DefaultToolbar puts its children in overflow. Append a sibling of its
+  // color button instead, in the same vertical stack and at the same zoom.
+  useLayoutEffect(() => {
+    setToolbar(editor.getContainer().querySelector<HTMLElement>('.tlui-main-toolbar--vertical > .tlui-main-toolbar__inner'))
+  }, [editor])
+
   useLayoutEffect(() => {
     const el = menu.current
     if (!anchor || !el || !button.current) return
-    el.style.setProperty('--fleet-base-font', getComputedStyle(button.current).getPropertyValue('--fleet-base-font'))
     const { width, height } = el.getBoundingClientRect()
-    el.style.left = Math.max(6, Math.min(window.innerWidth - 6, anchor.right) - width) + 'px'
+    el.style.left = Math.max(6, Math.min(window.innerWidth - 6 - width, anchor.right + 6)) + 'px'
     el.style.top = Math.max(6, Math.min(window.innerHeight - 6 - height, anchor.y - height / 2)) + 'px'
   }, [anchor])
 
@@ -60,6 +71,7 @@ export function FleetShapesTab({ editor }: { editor: Editor }) {
       e.stopPropagation()
       const x = e.clientX, y = e.clientY
       if (!preview && Math.hypot(x - clientX, y - clientY) < 5) return
+      if (!preview && isFleetHudHidden()) dispatchFleetHudToggle({ expanded: true })
       preview = panelPreview(editor, { x, y }, { x: x - w / 2, y: y - h / 2, w, h })
       setGhost(preview)
     }
@@ -91,18 +103,21 @@ export function FleetShapesTab({ editor }: { editor: Editor }) {
     currentTarget.addEventListener('lostpointercapture', stop)
   }
 
-  return <>
-    <button ref={button} className="fleet-shapes-btn" title="Shapes" aria-label="Shapes" aria-expanded={!!anchor}
-      onClick={e => { e.stopPropagation(); setAnchor(anchor ? null : e.currentTarget.getBoundingClientRect()) }}>
-      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-        <rect x="1" y="1" width="5" height="5" rx="1"/><circle cx="12" cy="3.5" r="2.5"/>
-        <rect x="1" y="10" width="5" height="5" rx="1"/><path d="M9 12.5h6M12 9.5v6"/>
-      </svg>
-    </button>
+  if (!toolbar || readonly) return null
+  return createPortal(<>
+    <div className="tlui-main-toolbar__tools">
+      <TldrawUiButton ref={button} type="tool" className="fleet-shapes-btn" title="Shapes" aria-haspopup="dialog" aria-expanded={!!anchor}
+        onClick={e => { e.stopPropagation(); setAnchor(anchor ? null : e.currentTarget.getBoundingClientRect()) }}>
+        <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+          <rect x="1" y="1" width="5" height="5" rx="1"/><circle cx="12" cy="3.5" r="2.5"/>
+          <rect x="1" y="10" width="5" height="5" rx="1"/><path d="M9 12.5h6M12 9.5v6"/>
+        </svg>
+      </TldrawUiButton>
+    </div>
     {anchor && createPortal(<>
       {/* Keep the pressed button mounted so it retains pointer capture. */}
       <div className="fleet-shapes-palette" role="dialog" aria-label="Shapes" ref={menu}
-        style={{ visibility: ghost ? 'hidden' : undefined }}
+        style={{ ...readabilityStyleVars(), visibility: ghost ? 'hidden' : undefined }}
         onPointerDown={e => e.stopPropagation()}>
         <strong>Drag a shape into place</strong>
         {choices.map(([type, label]) => <button key={type} onPointerDown={e => drag(e, type)}>{label}</button>)}
@@ -110,5 +125,5 @@ export function FleetShapesTab({ editor }: { editor: Editor }) {
       {ghost && <div className="fleet-tool-ghost fleet-shapes-ghost"
         style={{ left: ghost.x, top: ghost.y, width: ghost.w, height: ghost.h }}/>}
     </>, document.body)}
-  </>
+  </>, toolbar)
 }

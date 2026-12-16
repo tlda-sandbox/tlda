@@ -6,8 +6,7 @@ import { JSDOM } from 'jsdom'
 registerHooks({ load(url, context, next) {
   if (url.includes('/node_modules/tldraw/')) return { format: 'module', shortCircuit: true, source: 'export const useValue = (_, fn) => fn()' }
   if (url.endsWith('/src/shapes/fleet-maximize.ts')) return { format: 'module', shortCircuit: true, source: 'export const maximizedFleetPanel={get:()=>null}; export const maximizeFleetPanel=()=>{}; export const restoreFleetPanel=()=>{}; export const lockMaximizedFleetSize=()=>{}' }
-  if (url.endsWith('/src/shapes/fleet-utils.ts')) return { format: 'module', shortCircuit: true, source: 'export const selectFleetShapeForLayout=()=>{}; export const createHudPanel=()=>{throw Error("Unexpected drop")}' }
-  if (url.endsWith('/src/shapes/fleet-placement.ts')) return { format: 'module', shortCircuit: true, source: 'export const panelPreview=()=>{throw Error("Unexpected drag")}' }
+  if (url.endsWith('/src/shapes/fleet-utils.ts')) return { format: 'module', shortCircuit: true, source: 'export const selectFleetShapeForLayout=()=>{}' }
   return next(url, context)
 } })
 
@@ -83,7 +82,7 @@ test('HUD chrome keeps one interactive tree, preserves child state, and cleans u
     assert.equal(strip.parentElement!.parentElement, document.querySelector('.slides-navigator')!.parentElement, 'chrome escapes HUD/bottom-panels into the navigator context')
     assert.equal(strip.parentElement!.parentElement, document.querySelector('.managed-surface-overlay-owner')!.parentElement, 'chrome must share the annotation popover context; a direct outer-container portal outranks it')
     assert.equal(strip.closest('.fleet-hud-wrap'), null)
-    assert.equal(strip.querySelectorAll('button[title="Shapes"]').length, 1)
+    assert.equal(strip.querySelectorAll('button[title="Shapes"]').length, 0)
     assert.equal(strip.closest('#editor'), null)
     assert.notEqual(strip.closest('.tl-container'), editor.getContainer(), 'rendered ancestry wins over a different action editor')
     assert.equal(strip.style.opacity, '0.1', 'source alpha includes every escaped ancestor, but not the retained overlay context')

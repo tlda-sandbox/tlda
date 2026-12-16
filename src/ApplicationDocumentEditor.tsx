@@ -17,6 +17,7 @@ import { useMarkedExerciseHtmlAlignment } from './classroom/useMarkedExerciseHtm
 import { useSolutionChapterMarking } from './classroom/useSolutionChapterMarking'
 import { MarkingSticky } from './classroom/MarkingSticky'
 import type { DocumentControls } from './documentControls'
+import { FleetShapesPicker } from './toolbar/FleetShapesPicker'
 
 export interface ApplicationDocumentEditorProps extends Omit<SvgDocumentEditorProps, 'controls' | 'appDocumentRoute'> {
   studentWorkAssignment?: Assignment
@@ -53,6 +54,7 @@ export function ApplicationDocumentEditor({ onEditorMount, studentWorkAssignment
     />}
   />
   const controls: DocumentControls = {
+    ToolbarAccessory: classroomControls ? undefined : FleetShapesPicker,
     canvas: classroomControls
       ? <ClassroomDocumentControls document={document} panel={panel} />
       : <WorkspaceDocumentControls document={document} panel={panel} />,

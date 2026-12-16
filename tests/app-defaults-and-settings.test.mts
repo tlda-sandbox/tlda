@@ -67,6 +67,15 @@ test('dead and inert pref keys are removed and collaborator defaults are set', (
   assert.deepEqual(DEFAULTS['prefs-open-sections'], ['appearance'])
 })
 
+test('the drawing toolbar leaves panel creation to Shapes and preserves the pen shortcuts', async () => {
+  const { getFormatConfig, doubleTapTools } = await import('../src/formatConfig.ts')
+  for (const format of ['svg', 'html', 'slides', 'diff']) {
+    const config = getFormatConfig(format)
+    assert.deepEqual(config.tools.filter(id => id.startsWith('fleet-')), [])
+    assert.deepEqual(doubleTapTools(config), ['draw', 'highlight', 'eraser'])
+  }
+})
+
 test('global readability profile applies across devices and per-device overrides layer on top', () => {
   let profiles: Record<string, Record<string, unknown>> = {}
   // Global font size applies to every device without an override.

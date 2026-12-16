@@ -84,12 +84,8 @@ import { SoftAxisHandTool } from './tools/SoftAxisHandTool'
 import { MathNoteTool } from './tools/MathNoteTool'
 import { VoiceNoteTool } from './tools/VoiceNoteTool'
 import { TextSelectTool } from './tools/TextSelectTool'
-import { FleetChatTool } from './tools/FleetChatTool'
-import { FleetAgentsTool } from './tools/FleetAgentsTool'
 import { hasSourceMapping } from '../shared/document-formats.mjs'
 import { fetchDocumentSvgPages } from './svgPageFetchPolicy'
-import { FleetSearchTool } from './tools/FleetSearchTool'
-import { FleetInboxTool } from './tools/FleetInboxTool'
 import { FleetSourceEditorTool } from './tools/FleetSourceEditorTool'
 import { ClusterTool } from './tools/ClusterTool'
 import { TerminalTool } from './tools/TerminalTool'
@@ -294,7 +290,7 @@ export function createDocumentShapeUtils() {
 // which layer a mark lands on. A canvas that had not registered `math-note`
 // would be asked to enter a tool it has never heard of.
 export const DOCUMENT_TOOLS = [
-  BrowseTool, PenTool, SoftAxisHandTool, MathNoteTool, VoiceNoteTool, TextSelectTool, FleetChatTool, FleetAgentsTool, FleetSearchTool, FleetInboxTool, FleetSourceEditorTool, ClusterTool, PlaybackTool, TerminalTool, RibbonEraserTool, RibbonHighlightTool,
+  BrowseTool, PenTool, SoftAxisHandTool, MathNoteTool, VoiceNoteTool, TextSelectTool, FleetSourceEditorTool, ClusterTool, PlaybackTool, TerminalTool, RibbonEraserTool, RibbonHighlightTool,
 ]
 
 // The rendered document — what the pages and figures are made of. Everything
@@ -922,6 +918,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   }, [document])
 
 
+  const { ToolbarAccessory } = controls
   const components = useMemo<TLComponents>(
     () => {
       // One chrome, every format. Presenting a document is a way of looking at
@@ -948,7 +945,10 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
         // Phone: drop the TLDraw/Format toolbar entirely — most tools aren't usable
         // on a phone (Skip's call). The phone control scheme is the bottom-right
         // button cluster instead. iPad/tablet presentation keeps normal chrome.
-        Toolbar: () => IS_PHONE ? null : <FormatToolbar format={document.format} />,
+        Toolbar: () => IS_PHONE ? null : <>
+          <FormatToolbar format={document.format} />
+          {ToolbarAccessory && <ToolbarAccessory />}
+        </>,
         // Same buttons while presenting. Exiting pen mode is not something a
         // presenter needs less than a reader does, and the comment above already
         // said presentation keeps normal chrome while the code removed it.
@@ -959,7 +959,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
         OnTheCanvas: () => <><LeanLinkNumbers /><LeanCircuit /></>,
       }
     },
-    [document, projectName]
+    [document, projectName, ToolbarAccessory]
   )
 
   // Stable doc info — only changes when a different document loads
@@ -1148,44 +1148,6 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
         label: 'Select Text',
         kbd: 't',
         onSelect: () => _editor.setCurrentTool('text-select'),
-      }
-      // Register fleet shape placement tools (toolbar overflow only, no kbd shortcut)
-      tools['fleet-chat'] = {
-        id: 'fleet-chat',
-        icon: (<svg className="tlui-icon" style={{ backgroundColor: 'transparent' }} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-        </svg>) as any,
-        label: 'Fleet Chat',
-        onSelect: () => _editor.setCurrentTool('fleet-chat'),
-      }
-      tools['fleet-agents'] = {
-        id: 'fleet-agents',
-        icon: (<svg className="tlui-icon" style={{ backgroundColor: 'transparent' }} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="9" cy="7" r="4" />
-          <path d="M3 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2" />
-          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-          <path d="M21 21v-2a4 4 0 0 0-3-3.85" />
-        </svg>) as any,
-        label: 'Fleet Agents',
-        onSelect: () => _editor.setCurrentTool('fleet-agents'),
-      }
-      tools['fleet-search'] = {
-        id: 'fleet-search',
-        icon: (<svg className="tlui-icon" style={{ backgroundColor: 'transparent' }} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="11" cy="11" r="8" />
-          <line x1="21" y1="21" x2="16.65" y2="16.65" />
-        </svg>) as any,
-        label: 'Fleet Search',
-        onSelect: () => _editor.setCurrentTool('fleet-search'),
-      }
-      tools['fleet-inbox'] = {
-        id: 'fleet-inbox',
-        icon: (<svg className="tlui-icon" style={{ backgroundColor: 'transparent' }} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-          <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
-          <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
-        </svg>) as any,
-        label: 'Fleet Inbox',
-        onSelect: () => _editor.setCurrentTool('fleet-inbox'),
       }
       // Register browse tool — pointer with starburst sparkle (interactive pages)
       tools['select'] = {

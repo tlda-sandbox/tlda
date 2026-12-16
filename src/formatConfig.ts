@@ -52,10 +52,6 @@ const SVG_TOOLS = [
   'ellipse',
   'line',
   'asset',
-  'fleet-chat',
-  'fleet-agents',
-  'fleet-search',
-  'fleet-inbox',
   'playback-frame',
   'terminal',
 ]
@@ -77,10 +73,6 @@ const HTML_TOOLS = [
   'ellipse',
   'line',
   'asset',
-  'fleet-chat',
-  'fleet-agents',
-  'fleet-search',
-  'fleet-inbox',
   'playback-frame',
 ]
 
