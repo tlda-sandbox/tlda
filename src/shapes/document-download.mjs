@@ -33,6 +33,11 @@ export function displayedMarkdownSource(doc) {
 export async function documentDownloadTarget({ url = '', source = '', project = '', outputFile = '', markdownColumn = null, displayed }, base, fetcher = fetch) {
   const address = url ? new URL(url, base) : null
   if (address && address.origin !== new URL(base).origin) throw new Error('This document has no local source download.')
+  if (address && /^\/api\/projects\/[^/]+\/voice-transcript\.md$/.test(address.pathname)) {
+    address.searchParams.delete('render')
+    address.searchParams.set('download', '1')
+    return { href: address.href, filename: 'voice-transcript.md' }
+  }
   if (address?.pathname === '/api/file' && address.searchParams.get('path')) {
     address.searchParams.delete('render')
     address.searchParams.set('download', '1')

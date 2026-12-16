@@ -1,4 +1,6 @@
 import type { Editor, TLShapeId } from 'tldraw'
+import { VOICE_TRANSCRIPT, voiceTranscriptUrl } from '../shared/voice-transcript.mjs'
+import { createHtmlPageShape } from './loaders/createShapes'
 import {
   placeSpatialDocument,
   spatialDocumentIdentity,
@@ -62,8 +64,10 @@ export function placedProjectPaths(editor: Editor, projectName: string, nodes: S
 }
 
 /** Put one document on the canvas as a column beside `source`, unless it is already there. */
-export function placeProjectDocument(editor: Editor, projectName: string, document: ProjectDocument, source: SpatialDocumentNode): TLShapeId {
-  const url = `/docs/${encodeURIComponent(projectName)}/${document.outputFile}`
+export function placeProjectDocument(editor: Editor, projectName: string, document: ProjectDocument, source: SpatialDocumentNode | null): TLShapeId {
+  const url = document.outputFile === VOICE_TRANSCRIPT
+    ? voiceTranscriptUrl(projectName) + '?render=1'
+    : `/docs/${encodeURIComponent(projectName)}/${document.outputFile}`
   const identity = spatialDocumentIdentity(document.title, url, { materializedFile: document.outputFile })
   const shapeId = spatialDocumentShapeId(identity)
   // The page names its source file, as every other document page does: notes
@@ -75,9 +79,9 @@ export function placeProjectDocument(editor: Editor, projectName: string, docume
   }
   if (!existing) {
     const bounds = placeSpatialDocument(editor, identity, source, { w: 800, h: 1200 }, editor.getViewportPageBounds().center)
-    editor.createShape({
+    const column = {
       id: shapeId,
-      type: 'html-page',
+      type: 'html-page' as const,
       x: bounds.x,
       y: bounds.y,
       isLocked: true,
@@ -89,7 +93,11 @@ export function placeProjectDocument(editor: Editor, projectName: string, docume
         materializedDoc: projectName,
         materializedFile: document.outputFile,
       },
-    } as never)
+    }
+    // A reader can open this generated page even before an editor places it.
+    // The standard page loader draws it locally in a read-only room.
+    if (document.outputFile === VOICE_TRANSCRIPT) createHtmlPageShape(editor, column)
+    else editor.createShape(column as never)
   }
   return shapeId
 }

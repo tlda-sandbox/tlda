@@ -76,6 +76,7 @@ export const onSourceChangedSignal = sourceChangedHandle.on
 export type ProjectPartsChangedSignal = { files: string[], timestamp: number }
 const projectPartsChangedHandle = bus.register<ProjectPartsChangedSignal>({ key: 'signal:project-parts-changed' })
 export const onProjectPartsChangedSignal = projectPartsChangedHandle.on
+export const onVoiceTranscriptSignal = bus.register<{ project: string, timestamp: number }>({ key: 'signal:voice-transcript' }).on
 
 export type ForwardSyncSignal =
   | { type: 'scroll', x: number, y: number, timestamp: number }

@@ -22,6 +22,9 @@ import { htmlIframeElements } from '../htmlIframeRegistry'
 import { htmlDocHealth } from '../document-pages/htmlPageRegistries'
 import type { DocHealthReport } from '../document-pages/htmlPageRegistries'
 import { placeProjectDocument, placedProjectPaths, unplacedProjectDocuments, type ProjectDocument } from '../projectDocumentPlacement'
+import { VOICE_TITLE, VOICE_TRANSCRIPT } from '../../shared/voice-transcript.mjs'
+
+const transcript = { title: VOICE_TITLE, format: 'markdown', sourceFile: VOICE_TRANSCRIPT, outputFile: VOICE_TRANSCRIPT }
 
 export function ProjectTab({ query = '' }: { query?: string }) {
   const editor = useEditor()
@@ -67,7 +70,10 @@ export function ProjectTab({ query = '' }: { query?: string }) {
   }
   type ProjectRow = { key: string; title: string; nodeId: string }
   const mapRows: ProjectRow[] = []
+  const voice = nodes.find(node => node.documentRef.path === VOICE_TRANSCRIPT)
+  const showVoice = project?.projectName && (!normalizedQuery || VOICE_TITLE.toLowerCase().includes(normalizedQuery))
   for (const node of nodes) {
+    if (node === voice) continue
     if (node.documentRef.kind !== 'primary' && node.documentRef.kind !== 'materialized' && node.documentRef.kind !== 'shared') continue
     if (node.documentRef.kind !== 'primary' && !node.documentRef.path) continue
     mapRows.push({ key: node.id, title: node.title, nodeId: node.id })
@@ -130,7 +136,7 @@ export function ProjectTab({ query = '' }: { query?: string }) {
   const openUnplaced = useCallback((document: ProjectDocument) => {
     if (!project?.projectName) return
     const source = spatialMapActivationSource(editor, nodes)
-    if (!source) return
+    if (!source && document !== transcript) return
     const shapeId = placeProjectDocument(editor, project.projectName, document, source)
     const target = spatialWorldDocuments(editor, project.projectName, project.title).find(node => node.id === shapeId)
     if (!target) return
@@ -138,7 +144,8 @@ export function ProjectTab({ query = '' }: { query?: string }) {
     selectSpatialWorldNode(target.id)
     clearSavedSpatialMapView(editor)
     suppressFleetHudCameraTracking()
-    openSpatialDocument(editor, source, target, editor.getCamera(), readingPositionStore(project.projectName))
+    if (source) openSpatialDocument(editor, source, target, editor.getCamera(), readingPositionStore(project.projectName))
+    else editor.centerOnPoint({ x: target.bounds.x + target.bounds.w / 2, y: target.bounds.y + editor.getViewportPageBounds().h / 2 })
   }, [editor, nodes, project?.projectName, project?.title])
 
   return (
@@ -167,7 +174,16 @@ export function ProjectTab({ query = '' }: { query?: string }) {
           onNavigate={toggleMap}
         />
       )}
-      {visibleProjectRows.length === 0 && unplacedDocuments.length === 0 && <div className="panel-empty">No documents found</div>}
+      {showVoice && (
+        <button
+          type="button"
+          className={`project-document-row${selectedNodeId === voice?.id ? ' active' : ''}`}
+          onClick={() => voice ? activate(voice.id) : openUnplaced(transcript)}
+        >
+          {VOICE_TITLE}
+        </button>
+      )}
+      {!showVoice && visibleProjectRows.length === 0 && unplacedDocuments.length === 0 && <div className="panel-empty">No documents found</div>}
       {visibleProjectRows.map(row => (
         <button
           type="button"

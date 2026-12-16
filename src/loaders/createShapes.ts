@@ -47,7 +47,7 @@ type HtmlPageShapePartial = {
   meta?: Record<string, unknown>
 }
 
-function createHtmlPageShape(editor: Editor, shape: HtmlPageShapePartial) {
+export function createHtmlPageShape(editor: Editor, shape: HtmlPageShapePartial) {
   // tldraw's Editor type is compiled against its built-in shape union, while
   // this app registers html-page via HtmlPageShapeUtil at runtime. Remove this
   // boundary cast if Editor becomes parameterized by app-registered shapes.

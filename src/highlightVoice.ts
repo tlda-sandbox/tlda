@@ -155,7 +155,7 @@ export function beginHighlightVoice(editor: Editor, id: TLShapeId, existing = fa
     const shape = editor.isDisposed ? undefined : editor.getShape(draft.id)
     const keep = save && !draft.replacing && !!text.trim() && getHumanId() === authorId &&
       shape?.type === 'highlight' && !editor.getIsReadonly()
-    transcript.finish(authorId, String(shape?.meta.highlightedText || shape?.meta.highlightText || ''), keep)
+    transcript.finish(String(shape?.meta.highlightedText || shape?.meta.highlightText || ''), keep, draft.id)
     if (!keep || !shape) return
     const comment = { author, authorId, createdAt, text: text.trim(), rawTranscript: text }
     editor.markHistoryStoppingPoint('highlight comment')

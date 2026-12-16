@@ -1,91 +1,38 @@
-// A private Markdown document for the current tab. An explicit "Record to
-// file" is a separate operation that writes to the project's source.
-const readers = new Set<() => void>()
-let owner = ''
-let markdown = ''
-let lastTurn = ''
-let storageError = ''
+import { voiceTranscriptUrl } from '../shared/voice-transcript.mjs'
 
-// A stroke's passage usually resolves after the first words arrive. Remember
-// just this draft's headings, including turns separated by a call participant.
+type Destination = { destination: string, highlightId?: string }
+
+// Wait for the passage the speaker actually kept, including a redraw. The
+// paragraph is immutable once readers can select and highlight it.
 export function highlightTranscript(id: string) {
   const label = 'Highlight ' + id.replace(/^shape:/, '')
-  const positions: number[] = []
+  let resolve!: (value: Destination) => void
+  const destination = new Promise<Destination>(done => { resolve = done })
   return {
-    label, positions,
-    finish(identity: string, passage: string, saved: boolean) {
-      if (owner !== identity || !positions.length) return
-      const old = heading(label)
+    destination,
+    finish(passage: string, saved: boolean, highlightId: string) {
       const excerpt = passage.replace(/\s+/g, ' ').trim()
       const name = excerpt ? 'Highlight “' + excerpt.slice(0, 80) + (excerpt.length > 80 ? '…' : '') + '”' : label
-      const next = heading(saved ? name : name + ' (discarded)')
-      for (const at of positions.reverse()) {
-        if (markdown.startsWith(old + '** · ', at)) markdown = markdown.slice(0, at) + next + markdown.slice(at + old.length)
-      }
-      lastTurn = ''
-      save()
+      resolve(saved ? { destination: name, highlightId } : { destination: name + ' (discarded)' })
     },
   }
 }
 
-export function subscribeTranscript(notify: () => void) {
-  readers.add(notify)
-  return () => { readers.delete(notify) }
-}
+// Preserve the order of finals from the microphone and LiveKit, including
+// those heard while the destination of a highlight was still being chosen.
+let pending = Promise.resolve()
 
-export function readTranscript(identity: string) {
-  if (owner !== identity) {
-    owner = identity
-    lastTurn = markdown = storageError = ''
-    if (identity) {
-      try { markdown = sessionStorage.getItem('tlda.voice.transcript.' + identity) || '' }
-      catch { storageError = 'Tab storage is unavailable. A reload will lose the transcript.' }
-    }
-  }
-  return markdown
-}
-
-export function transcriptStorageError() { return storageError }
-
-function save() {
-  try {
-    const key = 'tlda.voice.transcript.' + owner
-    if (markdown) sessionStorage.setItem(key, markdown)
-    else sessionStorage.removeItem(key)
-    storageError = ''
-  } catch {
-    storageError = markdown
-      ? 'Tab storage failed. New speech is available here until reload.'
-      : 'Tab storage failed. The saved transcript may reappear after reload.'
-  }
-  for (const notify of readers) notify()
-}
-
-export function clearTranscript(identity: string) {
-  if (!identity) return
-  readTranscript(identity)
-  lastTurn = markdown = ''
-  save()
-}
-
-function heading(s: string) {
-  return s.replace(/[\n\r]+/g, ' ').replace(/([\\*_[\]<>])/g, '\\$1')
-}
-
-export function appendTranscript(identity: string, speaker: string, destination: string, text: string,
-  draft?: ReturnType<typeof highlightTranscript>) {
-  if (!identity || !text.trim()) return
-  readTranscript(identity)
-  const title = [speaker, destination].map(heading).join(' → ')
-  if (title !== lastTurn) {
-    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    markdown += (markdown ? '\n\n' : '# Voice transcript\n\n') + '**' + title
-    if (draft) draft.positions.push(markdown.length - heading(draft.label).length)
-    markdown += '** · ' + time + '\n\n'
-    lastTurn = title
-  } else {
-    markdown += ' '
-  }
-  markdown += text.trim()
-  save()
+export function appendTranscript(project: string, speaker: string, destination: string | Promise<Destination>, text: string) {
+  const at = Date.now()
+  const write = pending.then(async () => {
+    const target = typeof destination === 'string' ? { destination } : await destination
+    const turn = { speaker, ...target, text, at }
+    const response = await fetch(voiceTranscriptUrl(project), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ turns: [turn] }), keepalive: true,
+    })
+    if (!response.ok) throw new Error('HTTP ' + response.status + ' · ' + (await response.json()).error)
+  })
+  pending = write.catch(() => {}) // The caller reports the error. Later speech can still be saved.
+  return write
 }

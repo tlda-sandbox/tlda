@@ -2,6 +2,7 @@
 // capture drivers and artifact identity; transports own admission and delivery.
 import { captureFailureMessage } from './capture-failure.mjs';
 import { paperItemMarkdownLink } from '../../shared/paper-item-link.mjs';
+import { VOICE_TRANSCRIPT, voiceTranscriptUrl } from '../../shared/voice-transcript.mjs';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -461,7 +462,12 @@ function viewUploadCache(recordPath, artifactId) {
         return { isError: true, content: [{ type: 'text', text: `ref: ${target.texBase} source map unavailable: ${error.message}` }] };
       }
     }
+    const transcript = relFile === VOICE_TRANSCRIPT;
+    if (transcript && (withIdentity || args.version || args.sourceRevision || args.ref || args.include)) {
+      return { isError: true, content: [{ type: 'text', text: 'ref: the Voice transcript has live lines only, without source revisions or labels.' }] };
+    }
     const fetchSource = async (sourceFile) => {
+      if (transcript) return serverFetch(voiceTranscriptUrl(doc));
       if (args.version) {
         const result = await serverFetch(`/api/projects/${encodeURIComponent(doc)}/history/shadow/source?version=${encodeURIComponent(args.version)}&file=${encodeURIComponent(sourceFile)}`);
         historyVersion = result.version;
@@ -650,6 +656,7 @@ function viewUploadCache(recordPath, artifactId) {
     }
 
     const allLines = data.split('\n');
+    if (transcript && allLines.at(-1) === '') allLines.pop();
     const total = allLines.length;
     // Window: a ref anchors a focused window (a few lines above + ~80 tall); a
     // plain read uses startLine + a 400-line page. `before`/`lines` override.
@@ -661,6 +668,7 @@ function viewUploadCache(recordPath, artifactId) {
     } else {
       off = args.startLine > 0 ? args.startLine - 1 : 0;
       count = args.lines > 0 ? args.lines : 400;
+      if (transcript && !args.startLine && !args.endLine) off = Math.max(0, total - count);
     }
     if (withIdentity && off >= total) return { isError: true, content: [{ type: 'text', text: `Requested line ${off + 1} is beyond the source's ${total} lines.` }] };
     let end = args.endLine > 0 ? Math.min(args.endLine, total) : Math.min(off + count, total);

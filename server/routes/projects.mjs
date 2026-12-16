@@ -29,6 +29,8 @@ import { configuredReadToken, requireRead, requireOperatorWrite } from '../lib/a
 import { requireTeachingOperation, teachingOverrideFromRequest } from '../../shared/teaching-guard.mjs'
 import { RESOLVED_UPLOAD_DIR, bareUploadLinks, resolveUploadPath } from './fleet.mjs'
 import { roomAccessFor } from '../lib/room-access.mjs'
+import { VOICE_TITLE } from '../../shared/voice-transcript.mjs'
+import { appendVoiceTurns, readVoiceTranscript, validVoiceTurns } from '../lib/voice-transcript.mjs'
 import {
   createProject, readProject, updateProject, listProjects, addProjectDocumentRoot,
   readProjectMeta,
@@ -757,6 +759,48 @@ router.use('/:name', async (req, res, next) => {
       requireClassroomDocumentReader(req, res, admitted, req.params.name, { solutionPages, metadata: true }))
   }
   return requireRead(req, res, admitted)
+})
+
+// This document belongs to the project, outside its synchronized source.
+// The only mutation accepts new speech, never a path or a replacement body.
+router.get('/:name/voice-transcript.md', requireRead, async (req, res) => {
+  const { name } = req.params
+  if (!await readProject(name)) return res.status(404).json({ error: 'Project not found' })
+  const source = await readVoiceTranscript(join(liveProjectDir(name), 'voice-transcript.md'))
+  res.set('Cache-Control', 'private, no-store')
+  if (req.query.render === '1') {
+    const { renderMarkdownColumnHtml } = await import('../lib/build-markdown.mjs')
+    if (req.query.after !== undefined) {
+      // Render only appended paragraphs. Leading blanks keep their ordinary
+      // Markdown line numbers without rendering the previous text again.
+      const after = Number(req.query.after)
+      if (!Number.isSafeInteger(after) || after < 0) return res.status(400).json({ error: 'Invalid transcript line' })
+      const tail = source.split('\n').slice(after).join('\n')
+      if (!tail.trim()) return res.sendStatus(204)
+      return res.type('html').send(renderMarkdownColumnHtml({
+        source: '\n'.repeat(after) + tail, title: VOICE_TITLE, isTaskDoc: false,
+      }))
+    }
+    const { injectBridge } = await import('../lib/html-injector.mjs')
+    const html = renderMarkdownColumnHtml({ source, title: VOICE_TITLE, isTaskDoc: false })
+    return res.type('html').send(injectBridge(html, '/docs/' + name + '/'))
+  }
+  if (req.query.download === '1') res.attachment('voice-transcript.md')
+  res.type('text/markdown').send(source)
+})
+
+router.post('/:name/voice-transcript.md', requireOperatorWrite, async (req, res) => {
+  const { name } = req.params
+  const turns = req.body?.turns
+  if (!validVoiceTurns(turns)) return res.status(400).json({ error: 'Expected speech with speaker, destination, time and text' })
+  const written = await serializeProjectStoreOperation(name, async () => {
+    if (!await readProject(name)) return false
+    await appendVoiceTurns(join(liveProjectDir(name), 'voice-transcript.md'), turns)
+    return true
+  })
+  if (!written) return res.status(404).json({ error: 'Project not found' })
+  broadcastSignal(syncRoomName(name), 'signal:voice-transcript', { project: name, timestamp: Date.now() })
+  res.json({ ok: true })
 })
 
 // Get project

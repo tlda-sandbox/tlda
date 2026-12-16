@@ -1,5 +1,5 @@
-import { createShapeId } from 'tldraw'
-import type { Editor, TLShapeId } from 'tldraw'
+import { createShapeId, getPointsFromDrawSegments } from 'tldraw'
+import type { Editor, TLHighlightShape, TLShapeId } from 'tldraw'
 import { htmlIframeElements } from './htmlIframeRegistry'
 import { htmlSourceLineElement, iframeCanvasPlacement, iframeViewportId } from './htmlSourceAnchors'
 import { anchoredSourceLocation, normalizeSourceFile, unanchoredSourceLocation } from './sourceLocation'
@@ -243,7 +243,10 @@ function elementSpanInHighlight(
       range.setEnd(node, i + 1)
       const r = range.getBoundingClientRect()
       if (r.width <= 0 || r.height <= 0) continue
-      if (expandedIntersects(hlDocRect, toDoc(r), 2)) hitFlags[offset + i] = true
+      const glyph = toDoc(r)
+      const overlap = Math.min(hlDocRect.maxX, glyph.maxX) - Math.max(hlDocRect.minX, glyph.minX)
+      if (overlap >= Math.min(2, r.width / 2) &&
+        hlDocRect.minY <= glyph.maxY + 2 && hlDocRect.maxY >= glyph.minY - 2) hitFlags[offset + i] = true
     }
     offset += len
   }
@@ -438,6 +441,23 @@ function htmlPageFallbackSelection(
 
 type BestHtmlSelection = { selection: HtmlTextSelection; htmlShape: HtmlPageShapeLike; distance: number }
 
+// Painted bounds include both round end caps. In ordinary body text a cap
+// can cover a space and the first letter of the next word.
+function penBounds(editor: Editor, highlight: TLHighlightShape) {
+  const { segments, scaleX, scaleY } = highlight.props
+  if (!segments?.length) return editor.getShapePageBounds(highlight.id)
+  const transform = editor.getShapePageTransform(highlight)
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const point of getPointsFromDrawSegments(segments, scaleX, scaleY)) {
+    const { x, y } = transform.applyToPoint(point)
+    minX = Math.min(x, minX)
+    minY = Math.min(y, minY)
+    maxX = Math.max(x, maxX)
+    maxY = Math.max(y, maxY)
+  }
+  return maxX - minX >= 2 ? { minX, minY, maxX, maxY } : editor.getShapePageBounds(highlight.id)
+}
+
 function findBestHtmlSelection(
   editor: Editor,
   highlightBounds: { minX: number; minY: number; maxX: number; maxY: number },
@@ -547,8 +567,8 @@ function buildHtmlHighlightMeta(htmlShape: HtmlPageShapeLike, selection: HtmlTex
 
 export function applyHtmlSelectionToHighlight(editor: Editor, highlightId: TLShapeId): boolean {
   const highlight = editor.getShape(highlightId)
-  if (!highlight || (highlight.type as string) !== 'highlight') return false
-  const highlightBounds = editor.getShapePageBounds(highlightId)
+  if (highlight?.type !== 'highlight') return false
+  const highlightBounds = penBounds(editor, highlight)
   if (!highlightBounds) return false
 
   const best = findBestHtmlSelection(editor, highlightBounds, highlight.parentId)
@@ -619,8 +639,8 @@ export function applyHtmlSelectionToHighlight(editor: Editor, highlightId: TLSha
  */
 export function snapHtmlHighlightToText(editor: Editor, highlightId: TLShapeId): boolean {
   const highlight = editor.getShape(highlightId)
-  if (!highlight || (highlight.type as string) !== 'highlight') return false
-  const highlightBounds = editor.getShapePageBounds(highlightId)
+  if (highlight?.type !== 'highlight') return false
+  const highlightBounds = penBounds(editor, highlight)
   if (!highlightBounds) return false
 
   const best = findBestHtmlSelection(editor, highlightBounds, highlight.parentId)

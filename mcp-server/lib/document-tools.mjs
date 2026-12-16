@@ -8,7 +8,7 @@ export const SOURCE_TOOL = {
         type: 'object',
         properties: {
           project: { type: 'string', description: 'Project name (e.g. "bregman").' },
-          file: { type: 'string', description: 'Project-relative source file. With ref, restrict the declaration to this file.' },
+          file: { type: 'string', description: 'Project-relative source file. With ref, restrict the declaration to this file. Use .tlda/voice-transcript.md for the shared live Voice transcript (defaults to the latest lines, no Git history).' },
           startLine: { type: 'number', description: '1-based start line for a plain read (optional).' },
           endLine: { type: 'number', description: 'Explicit end line (optional; otherwise a window of `lines` is read).' },
           lines: { type: 'number', description: 'Window height: how many lines to read (default 400 for a plain read, 80 for a ref).' },

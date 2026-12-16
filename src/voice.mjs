@@ -116,20 +116,23 @@ function localSpeakerIdentity() {
   return { participantId: id, participantName: name }
 }
 
-// The tab document observes dictation, never opens a microphone. Keep explicit
-// discard, sticky-only capture, and classroom recordings out of this document.
+// The project transcript observes dictation. It never opens the microphone
+// or takes speech from a sticky-only capture or a classroom recording.
 const workshop = !isClassroomSurface() && !isClassroomDocumentWorkspace(window.location.search)
 function transcribing() {
-  return workshop && _recording && !_transcriptOnly && !_voiceDumping && !!getHumanId()
+  return workshop && _recording && !_transcriptOnly && !!getHumanId()
 }
 
 function transcribe(text, collaborator = '') {
-  if (!transcribing() || !text) return
+  if (!transcribing() || !text?.trim()) return
   const project = new URLSearchParams(window.location.search).get('project')
-  const draft = collaborator ? null : _accumulator?.highlight
-  const recipient = collaborator ? 'LiveKit' : draft?.label || targetLabel() || 'Transcript'
-  appendTranscript(getHumanId(), collaborator || localSpeakerIdentity().participantName,
-    project ? project + ' / ' + recipient : recipient, text, draft)
+  if (!project) return
+  const recipient = collaborator ? 'LiveKit' : _voiceDumping ? 'nowhere'
+    : _accumulator?.highlight?.destination || targetLabel() || 'Transcript'
+  appendTranscript(project, collaborator || localSpeakerIdentity().participantName, recipient, text).catch(error => {
+    showHud('Voice transcript · ' + project + ' could not save speech at ' + new Date().toLocaleTimeString() + ' · ' + error.message, '#c87070')
+    fadeHud(8000)
+  })
 }
 
 // A target switch retires the recognizer's epoch. If the visible tail is
@@ -2779,6 +2782,7 @@ export function notifyAccumulatorCursorMoved() {
 export function setRecordingDocumentTarget({ append, label }) {
   if (typeof append !== 'function') throw new Error('recording document target requires append(text)')
   if (!_documentRecording) showPendingTrickleWords()
+  keepTranscriptTail()
   if (_inputListeners && _activeTextarea) {
     _activeTextarea.removeEventListener('input', _inputListeners.input)
     _activeTextarea.removeEventListener('click', _inputListeners.click)
@@ -2805,6 +2809,7 @@ export function setRecordingDocumentTarget({ append, label }) {
       const pending = (_interim || postProcessTranscript(_dgTrickleWords.join(' '))).trim()
       _dgTrickleFlush()
       const attributeLocal = shouldAttributeRecordingSpeakers()
+      if (pending) transcribe(pending + ' [interim]')
       _documentRecording = null
       _state = 'edit'
       _left = _interim = _right = ''
@@ -2828,8 +2833,7 @@ export function dumpVoiceTarget() {
   enterVoiceSink()
 }
 
-// With voice on, the private transcript is itself a destination. Explicit
-// "nowhere" still pauses the upstream unless another recording owns it.
+// “Nowhere” detaches delivery to fields. The shared transcript keeps listening.
 function voiceHasRoute() {
   return transcribing() || _recordingTranscripts.size > 0 || Boolean(_documentRecording) || (!_voiceDumping && (_activeTextarea?.isConnected === true || !!_accumulator))
 }
@@ -2982,6 +2986,8 @@ export function clearLastInterim() {
 }
 
 export function enterVoiceSink() {
+  showPendingTrickleWords()
+  keepTranscriptTail()
   if (_voiceDumping) {
     clearCurrentSinkInterim()
     return
@@ -3005,11 +3011,7 @@ export function enterVoiceSink() {
   _activeTargetHasTargetsKey = false
   _accumulator = null
   _voiceDumping = true
-  _state = 'edit'
-  _left = _interim = _right = ''
-  _span = null
-  if (_backend === 'deepgram') resetDeepgramTextState()
-  if (_backend === 'whisper-stream') flushWhisperBridge()
+  resetTranscript()
   if (_recording) showRecordingHud()
   else {
     showHud('voice → <nowhere>', '#9370db')
@@ -3290,6 +3292,7 @@ function _setupRecognition() {
       if (e.results[i].isFinal) {
         const final = postProcessTranscript(e.results[i][0].transcript)
         transcribe(final)
+        if (_accumulator?.highlight && /\S$/.test(_left) && /^[\p{L}\p{N}]/u.test(final)) _left += ' '
         _left += final
       } else {
         interim += e.results[i][0].transcript

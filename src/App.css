@@ -1533,25 +1533,6 @@ html[data-theme="dark"] .identity-auto-notice {
 }
 
 /* Highlight source context card */
-.voice-transcript {
-  min-width: 0;
-  color: inherit;
-  font: inherit;
-}
-.voice-transcript summary { cursor: pointer; padding: 5px 0; }
-.voice-transcript textarea {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 8em;
-  margin: 6px 0;
-  padding: 6px;
-  background: transparent;
-  color: inherit;
-  font: 12px/1.5 monospace;
-  resize: vertical;
-}
-.voice-transcript button { margin-inline-end: 6px; }
-
 .highlight-voice-card, .hl-source-card {
   position: fixed;
   top: max(12px, env(safe-area-inset-top));

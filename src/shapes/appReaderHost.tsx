@@ -20,6 +20,8 @@ import { installHtmlNavigationHistory, recordHtmlNavigationEnd, recordHtmlNaviga
 import { htmlIframeElements } from '../htmlIframeRegistry'
 import { recordHtmlTextSelection } from '../htmlSelection'
 import { attachHtmlSourceClick } from '../htmlSourceClick'
+import { VOICE_TRANSCRIPT } from '../../shared/voice-transcript.mjs'
+import { attachVoiceTranscript } from './voiceTranscriptPage'
 import { PDF_HEIGHT } from '../layoutConstants'
 import { LineNumberOverlay } from '../LineNumberOverlay'
 import { isLinearizeCaptureRequested } from '../linearizeDeckExport'
@@ -392,6 +394,16 @@ function appFollowLink(page: ReaderPage, message: ReaderLinkMessage, renavigate:
   }
   // Route navigation from iframe links to camera movement + anchor scroll.
   const sourceShape = editor.store.get(shape.id) as any
+  if (sourceShape?.props?.source === VOICE_TRANSCRIPT && !e.data.targetFile && e.data.anchor?.startsWith('shape:')) {
+    const id = e.data.anchor as TLShapeId
+    const mark = editor.getShape(id)
+    const bounds = mark?.type === 'highlight' && editor.getShapePageBounds(id)
+    if (!bounds) return showNavigateToast(editor, page.shapeId, 'This highlight is no longer on the canvas.')
+    recordPlaceDeparture(editor)
+    editor.centerOnPoint(bounds.center)
+    editor.select(id)
+    return
+  }
   const isTemporaryMarkdownNavigation = !!sourceShape?.meta?.temporaryMarkdownColumn
   const allHtmlShapes = Object.values(editor.store.allRecords())
     .filter((r: any) => r.typeName === 'shape' && r.type === 'html-page') as any[]
@@ -1198,6 +1210,7 @@ function useAppPage(page: ReaderPage): PageHost {
       : false,
     attachDocument: (doc, shape) => {
       if (!project?.projectName) return () => {}
+      if (shape.props.source === VOICE_TRANSCRIPT) return attachVoiceTranscript(page, doc, project.projectName)
       const pageSource =
         shape.props.source ||
         (project?.pages as Array<{ shapeId: string; source?: string }> | undefined)?.find(p => p.shapeId === shape.id)?.source ||
