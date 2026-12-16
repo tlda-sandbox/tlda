@@ -5,8 +5,9 @@
  * The bytes come from the addresses that already serve them, as in
  * publish-class-site.mjs: the server's project record, its document manifest,
  * its rendered pages and PDF, and the pinned history source for each Lean file
- * a page cites. Nothing else is fetched, so nothing else can be in the output:
- * no drafts, chat, annotations, source maps, word maps or other project files.
+ * a page cites. The contents use just the section titles and positions from
+ * SyncTeX, completing clipped headings against the same pinned TeX revision.
+ * Neither the TeX nor the source mappings are copied into the publication.
  * The staged tree is the explicit list below plus the reader application.
  *
  * Staging is not publication. This writes a fresh local directory and returns
@@ -19,18 +20,21 @@ import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
+import { DOMParser } from '@xmldom/xmldom'
 import { parseFragment } from 'parse5'
 import { renderPublishedShell } from '../../server/lib/publish-copy.mjs'
 import { buildInlineKatexCss } from '../../server/lib/katex-inline-css.mjs'
 import { crefDisplay } from '../../shared/cref-display.mjs'
+import { leadingTexHeading } from '../../shared/tex-outline-parser.mjs'
 import { readOriginManifest } from '../../shared/origin-document.mjs'
+import { paperTargetLink } from '../../shared/paper-target-link.mjs'
 
 const COMMIT = /^[0-9a-f]{40}$/
 const DIGEST = /^[0-9a-f]{64}$/
 const READING = /<metadata id="tlda-lean-reading">([^<]*)<\/metadata>/
 // The published manifest is built field by field, nested records included, so
 // nothing else the server says about the project can ride along.
-function publishedRecord(record, revision, texBase) {
+function publishedRecord(record, revision, selected) {
   const text = (value, name) => {
     if (typeof value !== 'string' || !value) throw new Error(`Paper snapshot: the project record has no ${name}; nothing staged`)
     return value
@@ -39,25 +43,26 @@ function publishedRecord(record, revision, texBase) {
     if (!Number.isSafeInteger(value) || value < 1) throw new Error(`Paper snapshot: the project record's ${name} is ${JSON.stringify(value)}; nothing staged`)
     return value
   }
-  const staged = record.targets.find(target => target.texBase === texBase)
+  const targets = selected.map(target => ({
+    texBase: text(target.texBase, 'target name'), pages: count(target.pages, 'target page count'),
+  }))
   return {
-    pages: count(staged?.pages, 'page count'),
+    pages: targets.reduce((total, target) => total + target.pages, 0),
     name: text(record.name, 'name'),
     title: text(record.title || record.name, 'title'),
-    // A paper snapshot is one TeX target's pages, so these are what it is --
-    // not the project's, which has no format of its own.
+    // The project may also contain documents in other formats.
     format: 'svg',
     sourceFormat: 'tex',
     renderer: 'latex',
     documentFormat: 'paged',
-    targets: record.targets.filter(target => target.texBase === texBase).map(target => ({ texBase: text(target.texBase, 'target name'), pages: count(target.pages, 'target page count') })),
+    targets,
     sourceRevision: revision,
   }
 }
 // The separate page list, likewise built field by field: pages and the view
 // kind the reader needs. Source mapping, renderer details and anything else
 // the build records stay out.
-function publishedDocumentManifest(manifest, project, target) {
+function publishedDocumentManifest(manifest, project, targets) {
   if (manifest?.view?.kind !== 'svg-pages' || !Array.isArray(manifest.pages) || !manifest.pages.length) {
     throw new Error(`Paper snapshot: ${project}'s document manifest describes ${manifest?.view?.kind || 'no'} view with ${manifest?.pages?.length ?? 0} pages, not SVG pages; nothing staged`)
   }
@@ -68,9 +73,13 @@ function publishedDocumentManifest(manifest, project, target) {
   return {
     version: 1,
     kind: 'tlda-document',
-    pages: manifest.pages.filter(page => page?.file?.startsWith?.(`${target.texBase}-page-`)).map((page, index) => {
-      if (!safePath(page?.file) || !/\.svg$/.test(page.file) || page.file.includes('/')) throw new Error(`Paper snapshot: ${project}'s document manifest names page ${index + 1} as ${JSON.stringify(page?.file)}; nothing staged`)
-      return { file: page.file, width: size(page.width, `page ${index + 1} width`), height: size(page.height, `page ${index + 1} height`) }
+    pages: targets.flatMap(({ texBase, pages }) => {
+      const listed = manifest.pages.filter(page => page?.file?.startsWith?.(`${texBase}-page-`))
+      if (listed.length !== pages) throw new Error(`Paper snapshot: ${project}'s document manifest lists ${listed.length} pages named ${texBase}-page-N.svg, but target ${texBase} has ${pages}; nothing staged`)
+      return listed.map(({ file, width, height }, index) => {
+        if (!safePath(file) || file.includes('/') || file !== `${texBase}-page-${index + 1}.svg`) throw new Error(`Paper snapshot: ${project}'s document manifest names ${texBase} page ${index + 1} as ${JSON.stringify(file)}; nothing staged`)
+        return { file, width: size(width, `page ${index + 1} width`), height: size(height, `page ${index + 1} height`) }
+      })
     }),
     view: { kind: 'svg-pages' },
   }
@@ -91,20 +100,34 @@ function unescapeXml(text) {
 
 // The reader inserts the built page into an HTML element. Inspect that same
 // parse tree before staging any bytes for inline display.
-function checkInlinePage(file, source) {
+function checkInlinePage(file, source, page, links) {
   const refuse = what => { throw new Error(`Paper snapshot: ${file} contains ${what}; nothing staged`) }
   const roots = parseFragment(source).childNodes.filter(node => node.nodeName !== '#comment' && !(node.nodeName === '#text' && !node.value.trim()))
   if (roots.length !== 1 || roots[0].tagName !== 'svg') refuse('content outside a single SVG page')
+  const box = node => (node.attrs.find(a => a.name === 'viewBox')?.value ?? '').trim().split(/[\s,]+/).map(Number)
+  const [, minY, , height] = box(roots[0])
   const pending = [...roots]
   while (pending.length) {
     const node = pending.pop()
     if (!node.tagName) continue
     const tag = node.tagName.toLowerCase()
+    if (page && tag === 'view') {
+      const id = node.attrs.find(attr => attr.name === 'id')?.value
+      const [, y, , h] = box(node)
+      if (id && height > 0 && h > 0 && Number.isFinite(y - minY)) {
+        page.views ??= []
+        page.views.push([id, (y - minY) / height, h / height])
+      }
+    }
     if (node.namespaceURI !== 'http://www.w3.org/2000/svg' || ['script', 'foreignobject', 'set', 'animate', 'animatetransform', 'animatemotion'].includes(tag)) refuse(`<${node.tagName}>`)
     for (const { name, value } of node.attrs) {
       if (/^on/i.test(name)) refuse(`<${node.tagName}> with attribute ${name}`)
       if (name !== 'href') continue
       const url = value.trim().replace(/[\t\r\n]/g, '')
+      if (links && tag === 'a') {
+        const link = paperTargetLink(url)
+        if (link) links.push(link)
+      }
       if (/^(?:javascript:|data:text\/html)/i.test(url)) refuse(`<${node.tagName}> with unsafe ${name}`)
       if ((tag === 'use' || tag === 'image') && !url.startsWith('#') &&
           !(tag === 'image' && /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(url))) refuse(`<${node.tagName}> referencing an external resource`)
@@ -137,20 +160,88 @@ export function pageReading(svg) {
   return JSON.parse(unescapeXml(match[1]))
 }
 
-export async function stagePaperSnapshot({ serverUrl, project, revision, basePath, distDir, headers = {}, fetchImpl = fetch, into = null, includeUpstream = [], target: texBase = null }) {
+function referenceName(record) {
+  if (!record) return null
+  return crefDisplay({ type: record.cref, name: record.crefName, number: record.number })
+    || (record.envName && record.number ? `${record.envName} ${record.number}` : null)
+}
+
+// SyncTeX keeps a line's first occurrence. A running head can precede the
+// printed section by several pages of figures. Use the label's page only
+// when the numbered heading itself is unambiguous there.
+function printedHeading(title, number, svg) {
+  const compact = s => s.normalize('NFKC').replace(/\s+/gu, '')
+  const wanted = compact(`${number}${title}`)
+  const page = new DOMParser().parseFromString(svg, 'image/svg+xml')
+  const matches = Array.from(page.getElementsByTagName('text')).filter(node => compact(node.textContent) === wanted)
+  if (matches.length !== 1 || !matches[0].hasAttribute('y')) return null
+  const y = Number(matches[0].getAttribute('y'))
+  return Number.isFinite(y) ? y : null
+}
+
+async function paperContents({ lines, target, theoremMap, readMain, svgAt }) {
+  const rows = []
+  const labels = Object.values(theoremMap ?? {})
+  let main
+  for (const [key, { content, page, y }] of Object.entries(lines)) {
+    if (typeof content !== 'string' || !/^\s*\\(?:sub){0,2}section\b/.test(content) || /[\r\n]/.test(content)) continue
+    if (!Number.isSafeInteger(page) || page < 1 || page > target.pages || !Number.isFinite(y)) continue
+    let heading = leadingTexHeading(content)
+    // extract-synctex-lookup truncates at 80 characters. Only plain line
+    // numbers index this target's main file, never an input file's lines.
+    if (!heading && content.length === 80 && /^\d+$/.test(key)) {
+      main ??= (await readMain()).split(/\r?\n/)
+      const line = main[Number(key) - 1]
+      if (!line?.startsWith(content)) throw new Error(`Paper snapshot: ${target.texBase} heading on page ${page} differs from its pinned line ${key}; nothing staged`)
+      heading = leadingTexHeading(line)
+    }
+    if (!heading) continue
+    const title = heading.title
+      .replace(/\\label\s*\{[^{}]*\}/g, '')
+      .replace(/\\textcolor\{[^{}]*\}\{([^{}]*)\}/g, '$1')
+      .replace(LEAN_REFERENCE, (_, label) => referenceName(theoremMap[label]) || 'reference')
+      .replace(/~/g, ' ').trim()
+    if (!title) continue
+    const row = { title, level: heading.level, page, y }
+    const [file, lineNumber] = key.includes(':') ? key.split(':') : [target.mainFile, key]
+    const line = Number(lineNumber)
+    const label = labels.find(item => item?.file === file && (item.line === line || item.line === line + 1)
+      && item.number && Number.isSafeInteger(item.page) && item.page > 0 && item.page <= target.pages)
+    if (label && (label.page !== page || y < 0)) {
+      const printedY = printedHeading(title, label.number, svgAt(label.page))
+      if (printedY !== null) {
+        row.page = label.page
+        row.y = printedY
+      }
+    }
+    rows.push(row)
+  }
+  return rows.sort((a, b) => a.page - b.page || a.y - b.y)
+}
+
+export async function stagePaperSnapshot({ serverUrl, project, revision, basePath, distDir, headers = {}, fetchImpl = fetch, into = null, includeUpstream = [], target: texBase = null, pdf = null, licenseKey = '' }) {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(project || '')) throw new Error(`Paper snapshot: invalid project name ${JSON.stringify(project)}; nothing staged`)
   if (!COMMIT.test(revision || '')) throw new Error(`Paper snapshot: the revision must be a full 40-character commit, got ${JSON.stringify(revision)}; nothing staged`)
   if (typeof basePath !== 'string' || !basePath.startsWith('/') || !basePath.endsWith('/')) throw new Error(`Paper snapshot: basePath must be an absolute path ending in /, got ${JSON.stringify(basePath)}; nothing staged`)
   const server = serverUrl.replace(/\/$/, '')
   const at = path => `${server}${path}`
-  const get = async (path, what) => {
+  const get = async (path, what, optional = false) => {
     const url = at(path)
     const response = await fetchImpl(url, { headers, redirect: 'error', cache: 'no-store' })
+    if (optional && response.status === 404) return null
     if (!response.ok) throw new Error(`Paper snapshot: ${what} returned HTTP ${response.status} at ${url}; nothing staged`)
     return Buffer.from(await response.arrayBuffer())
   }
   const docs = path => `/docs/${encodeURIComponent(project)}/${path.split('/').map(encodeURIComponent).join('/')}`
   const record = async () => JSON.parse((await get(`/api/projects/${encodeURIComponent(project)}`, 'the project record')).toString('utf8'))
+  const readSource = async file => {
+    const query = new URLSearchParams({ version: revision, file })
+    const pinned = JSON.parse(await get(`/api/projects/${encodeURIComponent(project)}/history/shadow/source?${query}`, `the source ${file}`))
+    if (pinned.project !== project || pinned.version !== revision || pinned.sourceRevision !== revision || pinned.file !== file) {
+      throw new Error(`Paper snapshot: history returned ${pinned.project}@${pinned.version} ${pinned.file} (source ${pinned.sourceRevision}), expected ${project}@${revision} ${file}; nothing staged`)
+    }
+    return pinned
+  }
 
   const before = await record()
   if (before.sourceRevision !== revision) {
@@ -161,15 +252,27 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
   if (before.buildStatus !== 'success' || !Array.isArray(before.targets) || !before.targets.length) {
     throw new Error(`Paper snapshot: ${project} is not a successfully built TeX paper (buildStatus ${before.buildStatus}, ${before.targets?.length ?? 0} targets); nothing staged`)
   }
-  // One snapshot is one document. A project that builds several stages one
-  // of them, named by its target; with one target, that is the one.
+  // A project may build other papers. Only the explicit order determines
+  // which roots form a pair and where the appendix begins.
   const names = before.targets.map(candidate => candidate.texBase)
   if (texBase === null && names.length !== 1) {
     throw new Error(`Paper snapshot: ${project} builds ${names.length} documents (${names.join(', ')}); name one with --target; nothing staged`)
   }
-  const chosen = before.targets.find(candidate => candidate.texBase === (texBase ?? names[0]))
-  if (!chosen) throw new Error(`Paper snapshot: ${project} builds no target ${JSON.stringify(texBase)}; its targets are ${names.join(', ')}; nothing staged`)
-  const target = chosen.texBase
+  const order = Array.isArray(texBase) ? texBase : [texBase ?? names[0]]
+  if (order.length < 1 || order.length > 2 || new Set(order).size !== order.length) {
+    throw new Error(`Paper snapshot: expected one target or two distinct ordered targets, received ${JSON.stringify(order)}; nothing staged`)
+  }
+  if (pdf !== null && order.length !== 2) throw new Error('Paper snapshot: --pdf requires two ordered targets; nothing staged')
+  let offset = 0
+  const selected = order.map(name => {
+    const chosen = before.targets.find(candidate => candidate.texBase === name)
+    if (!chosen) throw new Error(`Paper snapshot: ${project} builds no target ${JSON.stringify(name)}; its targets are ${names.join(', ')}; nothing staged`)
+    const root = { ...chosen, offset }
+    offset += chosen.pages
+    return root
+  })
+  const [target] = order
+  const published = publishedRecord(before, revision, selected)
   const files = new Map()
   const put = (path, bytes) => {
     if (!safePath(path)) throw new Error(`Paper snapshot: refusing unsafe published path ${JSON.stringify(path)}; nothing staged`)
@@ -187,18 +290,14 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
     return response.json()
   })
   if (!origin) throw new Error(`Paper snapshot: ${project} serves no built document (no document index or manifest under ${at(docs(''))}); nothing staged`)
-  const documentManifest = publishedDocumentManifest(origin, project, chosen)
-  if (documentManifest.pages.length !== chosen.pages) {
-    throw new Error(`Paper snapshot: ${project}'s document manifest lists ${documentManifest.pages.length} pages named ${target}-page-N.svg, but target ${target} has ${chosen.pages}; nothing staged`)
-  }
-  put('document-manifest.json', Buffer.from(`${JSON.stringify(documentManifest, null, 2)}\n`))
-
+  const documentManifest = publishedDocumentManifest(origin, project, selected)
+  const links = []
   // Every citation, with the producing input and digest its page records.
   const citations = []
   for (const [index, page] of documentManifest.pages.entries()) {
     const svg = await get(docs(page.file), `page ${index + 1} (${page.file})`)
     const source = svg.toString('utf8')
-    checkInlinePage(page.file, source)
+    checkInlinePage(page.file, source, page, links)
     const reading = pageReading(source)
     if (reading) {
       if (reading.project !== project || reading.revision !== revision || reading.sourceRevision !== revision) {
@@ -229,9 +328,8 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
     if (!seen) cited.set(citation.path, citation)
   }
   for (const [path, { sha256: expected, input }] of cited) {
-    const query = new URLSearchParams({ version: revision, file: path })
-    const pinned = JSON.parse((await get(`/api/projects/${encodeURIComponent(project)}/history/shadow/source?${query}`, `the Lean source ${path}`)).toString('utf8'))
-    if (pinned.project !== project || pinned.version !== revision || pinned.sourceRevision !== revision || pinned.file !== path || pinned.input !== input) {
+    const pinned = await readSource(path)
+    if (pinned.input !== input) {
       throw new Error(`Paper snapshot: the history source for ${path} answered ${pinned.project}@${pinned.version} input ${pinned.input}, not ${project}@${revision} input ${input}; nothing staged`)
     }
     const bytes = Buffer.from(String(pinned.content), 'utf8')
@@ -250,12 +348,26 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
 
   const upstream = await stageUpstreamPages({ citations, includeUpstream, project, at, headers, fetchImpl, put })
 
-  const pdf = `${target}.pdf`
-  put(pdf, await get(docs(pdf), 'the PDF'))
+  const readPdf = name => get(docs(`${name}.pdf`), `the PDF for ${name}`)
+  if (order.length === 1) {
+    put(`${target}.pdf`, await readPdf(target))
+  } else {
+    const { joinPaperPdfs, paperPdfLinks } = await import('./join-paper-pdfs.mjs')
+    const joined = pdf !== null ? await readFile(pdf) : Buffer.from(await joinPaperPdfs(
+      await Promise.all(order.map(async target => ({ target, bytes: await readPdf(target) })))))
+    const wanted = new Map()
+    for (const link of links) {
+      const root = selected.find(t => t.texBase === link.target)
+      if (root) wanted.set(`${link.target}:${link.anchor}`, root)
+    }
+    const compiled = await paperPdfLinks(joined, selected, wanted)
+    if (compiled.size) documentManifest.destinations = Object.fromEntries(compiled)
+    put(`${target}.pdf`, joined)
+  }
 
   // The build keeps the column index beside the primary target, including
   // when the document being published is a supplement. Publish only the
-  // selected target's sections and the declaration locations they contain.
+  // selected targets' sections and the declaration locations they contain.
   const primary = before.targets[0].texBase
   const columnDir = `${primary}-paper-lean/`
   const indexUrl = at(docs(`${primary}-paper-lean-sections.json`))
@@ -263,10 +375,12 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
   const column = []
   if (index.status !== 404) {
     if (!index.ok) throw new Error(`Paper snapshot: the Lean column index returned HTTP ${index.status} at ${indexUrl}; nothing staged`)
-    const sections = (await index.json()).filter(section => section.target === target)
+    const available = await index.json()
+    const sections = order.flatMap(name => available.filter(section => section.target === name))
     if (sections.length) {
       const info = JSON.parse((await get(docs('page-info.json'), 'the column page information')).toString('utf8'))
       for (const section of sections) {
+        const target = section.target
         if (!safePath(section.file) || dirname(section.file) + '/' !== columnDir || !section.file.endsWith('.md')) {
           throw new Error(`Paper snapshot: ${target}'s Lean section names an invalid file ${JSON.stringify(section.file)}; nothing staged`)
         }
@@ -289,10 +403,44 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
   }
   if (column.length) put('paper-lean-sections.json', Buffer.from(`${JSON.stringify(column, null, 2)}\n`))
 
-  // Every label a cited passage or a published Lean file refers to: the page
-  // it is on, and what \Cref prints for it where the paper's cleveref names
-  // it, from the build's theorem map. Nothing else the map holds.
-  const theoremMap = JSON.parse((await get(docs(`${target}-theorem-map.json`), 'the theorem map')).toString('utf8'))
+  const referred = new Set(citations.map(citation => citation.label))
+  for (const [path, bytes] of files) {
+    if (!path.startsWith('source/')) continue
+    for (const match of bytes.toString('utf8').matchAll(LEAN_REFERENCE)) referred.add(match[1])
+  }
+  const contents = []
+  const references = Object.create(null)
+  for (const root of selected) {
+    const { texBase, offset } = root
+    // A build with no indexed theorem can omit this file. A failed read,
+    // including a permissions failure, still stops publication.
+    const map = await get(docs(`${texBase}-theorem-map.json`), 'the theorem map', true)
+    const theoremMap = map ? JSON.parse(map) : {}
+    const lookup = await get(docs(`${texBase}-lookup.json`), 'the section lookup', true)
+    if (lookup) {
+      const headings = await paperContents({
+        lines: JSON.parse(lookup).lines ?? {}, target: root, theoremMap,
+        svgAt: page => files.get(documentManifest.pages[offset + page - 1].file).toString('utf8'),
+        readMain: async () => {
+          const file = root.mainFile
+          if (!safePath(file) || !file.endsWith('.tex')) throw new Error(`Paper snapshot: ${texBase} has no valid main TeX path for completing a heading; nothing staged`)
+          return (await readSource(file)).content
+        },
+      })
+      contents.push(...headings.map(row => ({ ...row, page: offset + row.page })))
+    }
+    // Only the names and positions used by cited Lean passages leave the build.
+    const labels = Object.create(null)
+    for (const label of [...referred].sort()) {
+      const item = theoremMap[label]
+      if (!Number.isSafeInteger(item?.page) || item.page < 1 || item.page > root.pages) continue
+      const name = referenceName(item)
+      labels[label] = { page: offset + item.page, ...(name ? { name } : {}) }
+    }
+    references[texBase] = labels
+  }
+  if (contents.length) documentManifest.contents = contents
+  put('document-manifest.json', Buffer.from(`${JSON.stringify(documentManifest, null, 2)}\n`))
 
   // Last, after every read from the project: the same successful build of the
   // same revision is still the one served. Anything read above could
@@ -303,25 +451,9 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
     throw new Error(`Paper snapshot: ${project} was rebuilt while staging (build ${before.lastBuild} → ${after.lastBuild}, status ${after.buildStatus}); nothing staged`)
   }
 
-  const published = publishedRecord(before, revision, target)
   if (column.length) published.leanSections = 'paper-lean-sections.json'
   put('manifest.json', Buffer.from(`${JSON.stringify({ documents: { [project]: published } }, null, 2)}\n`))
-  const referred = new Set(citations.map(citation => citation.label))
-  for (const [path, bytes] of files) {
-    if (!path.startsWith('source/')) continue
-    for (const match of bytes.toString('utf8').matchAll(LEAN_REFERENCE)) referred.add(match[1])
-  }
-  const references = {}
-  for (const label of [...referred].sort()) {
-    const record = theoremMap?.[label]
-    if (!record || !Number.isSafeInteger(record.page)) continue
-    // What \Cref prints where the paper loads cleveref; otherwise the
-    // paper's own name for the claim's environment and its number.
-    const name = crefDisplay({ type: record.cref, name: record.crefName, number: record.number })
-      || (record.envName && record.number ? `${record.envName} ${record.number}` : null)
-    references[label] = { page: record.page, ...(name ? { name } : {}) }
-  }
-  put(REFERENCES_FILE, Buffer.from(`${JSON.stringify(references, null, 2)}\n`))
+  put(REFERENCES_FILE, Buffer.from(`${JSON.stringify(order.length === 1 ? references[target] : references, null, 2)}\n`))
   put(UPSTREAM_FILE, Buffer.from(`${JSON.stringify(upstream.rows, null, 2)}\n`))
   put('page-info.json', Buffer.from(`${JSON.stringify(documentManifest.pages.map(({ file, width, height }) => ({ file, width, height })), null, 2)}\n`))
 
@@ -340,9 +472,9 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
       await mkdir(dirname(destination), { recursive: true })
       await writeFile(destination, bytes)
     }
-    await stageReaderShell({ staging, distDir, basePath, project, revision })
+    await stageReaderShell({ staging, distDir, basePath, project, revision, licenseKey })
     const inventory = await snapshotInventory(staging)
-    const snapshot = { version: 1, kind: 'tlda-paper-snapshot', project, revision, target, files: inventory,
+    const snapshot = { version: 1, kind: 'tlda-paper-snapshot', project, revision, target, ...(order.length === 2 ? { targets: order } : {}), files: inventory,
       rootSha256: sha256(JSON.stringify(inventory)) }
     await writeFile(join(staging, PAPER_SNAPSHOT_FILE), `${JSON.stringify(snapshot, null, 2)}\n`)
     const cited = citations.map(({ mappings, ...citation }) => citation)
@@ -413,7 +545,7 @@ async function stageUpstreamPages({ citations, includeUpstream, project, at, hea
 
 // The standalone Classroom reader, as the existing course copy carries it:
 // the built application and one shell holding this destination's config.
-async function stageReaderShell({ staging, distDir, basePath, project, revision }) {
+async function stageReaderShell({ staging, distDir, basePath, project, revision, licenseKey }) {
   const shellSource = join(distDir, 'classroom.html')
   if (!existsSync(shellSource)) throw new Error(`Paper snapshot: ${distDir} holds no classroom.html; run the client build first`)
   // Only the files the reader shell reaches: its own tags, then every built
@@ -422,15 +554,25 @@ async function stageReaderShell({ staging, distDir, basePath, project, revision 
   // worker, fonts and wasm) is reachable from the shared bundle but a paper
   // never runs it: the paper's PDF is a download link. It is not followed.
   const pdfRenderer = path => path.startsWith('assets/pdfjs/') || /^assets\/(?:pdfPages|pdf\.worker\.min)-[^/]+$/.test(path)
-  for (const path of await readerClosure(distDir, shellSource, pdfRenderer, basePath)) {
-    await mkdir(dirname(join(staging, path)), { recursive: true })
-    await cp(join(distDir, path), join(staging, path))
+  const assets = await readerClosure(distDir, shellSource, pdfRenderer, basePath)
+  for (const path of assets) {
+    const source = join(distDir, path), destination = join(staging, path)
+    await mkdir(dirname(destination), { recursive: true })
+    if (path.endsWith('.css') && basePath !== '/') {
+      // The shell rebases its links, but each stylesheet also addresses its
+      // own fonts and images. Retarget only files this snapshot carries.
+      const css = await readFile(source, 'utf8')
+      const rebased = css.replace(/(\burl\(\s*["']?|@import\s*["'])(\/assets\/[^\s"')?#]+)/gi,
+        (original, start, url) => url.startsWith(basePath + 'assets/') || !assets.has(url.slice(1))
+          ? original : `${start}${basePath}${url.slice(1)}`)
+      await writeFile(destination, rebased)
+    } else await cp(source, destination)
   }
   const config = {
     name: `paper:${project}@${revision.slice(0, 12)}`,
     database: { http: '', ws: '' },
     store: { http: '', ws: '' },
-    licenseKey: '',
+    licenseKey,
     pages: 'files',
     frontend: 'classroom',
     publication: 'paper',
@@ -439,7 +581,7 @@ async function stageReaderShell({ staging, distDir, basePath, project, revision 
   await writeFile(join(staging, 'app.html'), renderPublishedShell(await readFile(shellSource, 'utf8'), config))
 }
 
-const REFERENCE = /(?:["'`(]|\bsrc=|\bhref=)\s*["']?((?:\.{1,2}\/|\/)?(?:[\w.-]+\/)*[\w.-]+\.(?:js|mjs|css|woff2?|ttf|otf|wasm|png|svg|json))(?=["'`)?#])/g
+const REFERENCE = /(?:["'`(]|\bsrc=|\bhref=)\s*["']?((?:\.{1,2}\/|\/)?(?:[\w.-]+\/)*[\w.-]+\.(?:js|mjs|css|woff2?|ttf|otf|wasm|png|svg|json))(?=["'`?#]|\s*\))/g
 
 // A reference resolved to the one exact path in the build it means:
 // root-relative ("/x", or "assets/x" as Vite's preload list writes it,
@@ -484,7 +626,7 @@ async function readerClosure(distDir, shellSource, excluded, basePath) {
       if (/\.(?:js|mjs|css)$/.test(path)) pending.push({ from: path, text: await readFile(join(distDir, path), 'utf8') })
     }
   }
-  return [...reached].sort()
+  return reached
 }
 
 async function snapshotInventory(root) {

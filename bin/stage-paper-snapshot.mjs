@@ -2,16 +2,25 @@
 // Stage one built paper at one revision into a clean local directory.
 // Usage: stage-paper-snapshot.mjs --server <url> --project <name> --revision <40-hex>
 //          --base </path/ending/in/slash/> --dist <client dist dir> --into <empty dir>
-//          [--target <texBase>] [--include-upstream <project>]...
-// --target names the one document to stage when the project builds several.
+//          [--target <texBase> [--target <appendix> [--pdf <joined PDF>]]]
+//          [--include-upstream <project>]... [--license-env <environment>]
+// Repeat --target once to read the two roots in the given order.
+// By default their PDFs are joined with target-qualified destinations.
+// The tldraw license must cover the hostname where readers open the paper.
+// Use --license-env to select a configured key, or pass the host's key
+// directly to stagePaperSnapshot as its licenseKey option. Verify the
+// reader on the destination host even if the local preview works.
 // Staging writes only that directory. It does not publish anything.
 import { parseArgs } from 'node:util'
 import { stagePaperSnapshot } from '../cli/lib/publish-paper-snapshot.mjs'
+import { resolveConfig } from '../shared/config.mjs'
 
 const { values } = parseArgs({ options: {
   server: { type: 'string' }, project: { type: 'string' }, revision: { type: 'string' },
   base: { type: 'string' }, dist: { type: 'string' }, into: { type: 'string' },
-  target: { type: 'string' }, 'include-upstream': { type: 'string', multiple: true },
+  target: { type: 'string', multiple: true }, pdf: { type: 'string' },
+  'include-upstream': { type: 'string', multiple: true },
+  'license-env': { type: 'string' },
 } })
 for (const key of ['server', 'project', 'revision', 'base', 'dist', 'into']) {
   if (!values[key]) { process.stderr.write(`stage-paper-snapshot: --${key} is required\n`); process.exit(2) }
@@ -19,7 +28,9 @@ for (const key of ['server', 'project', 'revision', 'base', 'dist', 'into']) {
 const headers = process.env.TLDA_TOKEN_READ ? { authorization: `Bearer ${process.env.TLDA_TOKEN_READ}` } : {}
 try {
   const { staging, snapshot, cited, upstream, upstreamSkipped } = await stagePaperSnapshot({ serverUrl: values.server, project: values.project, revision: values.revision,
-    basePath: values.base, distDir: values.dist, into: values.into, headers, includeUpstream: values['include-upstream'] || [], target: values.target ?? null })
+    licenseKey: values['license-env'] ? resolveConfig(values['license-env']).licenseKey : '',
+    basePath: values.base, distDir: values.dist, into: values.into, headers, includeUpstream: values['include-upstream'] || [],
+    target: values.target ?? null, pdf: values.pdf })
   // The receipt names each other project's page this snapshot carries, at its revision.
   console.log(JSON.stringify({ staging, project: snapshot.project, revision: snapshot.revision, files: snapshot.files.length, rootSha256: snapshot.rootSha256, cited,
     upstream: upstream.map(({ project, label, revision, file, sha256 }) => ({ project, label, revision, file, sha256 })) }, null, 2))

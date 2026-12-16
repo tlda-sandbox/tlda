@@ -67,10 +67,10 @@ async function inkFraction(png) {
 }
 async function visiblePages(page) {
   const { pages, top, width, height } = await page.evaluate(() => ({
-    pages: [...document.querySelectorAll('.tl-shape:not(.tl-shape-background)[data-shape-id^="shape:paper-page-"]')].map(shape => {
+    pages: [...document.querySelectorAll('.classroom-reader .tl-shape:not(.tl-shape-background)[data-shape-type="svg-page"]')].map(shape => {
       // A page has rendered when its body is the page document, not a
       // loading or error state.
-      const body = shape.querySelector('iframe')
+      const body = shape.querySelector('.svg-page-content svg')
       const box = shape.getBoundingClientRect()
       return { page: Number(shape.dataset.shapeId.split('-').at(-1)) + 1, decoded: !!body && !shape.querySelector('[role="alert"], [role="status"]'), x: box.x, y: box.y, w: box.width, h: box.height }
     }),
@@ -111,7 +111,7 @@ async function scrollUntilShown(page, kind, number) {
   return visiblePages(page)
 }
 
-// Slice 1: the website link opens the read-only paper, signed out, with nothing private.
+// Slice 1: the website link opens the paper and local tools, signed out.
 {
   const { context, page, requests } = await visitor('desktop')
   await openFromWebsite(page)
@@ -127,7 +127,9 @@ async function scrollUntilShown(page, kind, number) {
   const outside = requests.filter(url => { const u = new URL(url); return u.origin === origin && u.pathname !== '/' && !u.pathname.startsWith(snapshot.pathname) })
   check('every request stays inside the snapshot', outside.length === 0, outside.join(' '))
   check('no API, sync or Classroom request', !requests.some(url => /\/api\/|\/sync\/|\/ws\b|classroom\/me/.test(url)))
-  check('no writing tools, chat or workspace controls', await page.locator('.tlui-toolbar, [aria-label*="chat" i], [aria-label*="Classroom credential" i], button:has-text("Record")').count() === 0)
+  check('contents and local annotation tools are available', await page.getByRole('button', { name: 'Open table of contents' }).isVisible()
+    && await page.getByTestId('tools.draw').isVisible() && await page.getByTestId('tools.highlight').isVisible())
+  check('no chat or workspace controls', await page.locator('[aria-label*="chat" i], [aria-label*="Classroom credential" i], button:has-text("Record")').count() === 0)
   for (const path of ['../../../api/projects', '../../../docs/reflexivity-note/main.tex', 'main.tex', 'source/main.tex', 'main-source-map.json', 'main-word-map.json', 'relevant-files.json', 'index.html', 'main.synctex.gz']) {
     const response = await page.request.get(new URL(path, snapshot).href)
     check(`private or unlisted ${path} is not served`, response.status() === 404, String(response.status()))
@@ -301,9 +303,8 @@ for (const kind of ['desktop', 'mobile']) {
   const secondCitation = await reachable(page, 'eq:addzero')
   check(`${kind}: the second page's citation is wholly on screen and tappable`, isReachable(secondCitation), JSON.stringify(secondCitation))
   check(`${kind}: the build's finding on that quotation marks its citation quietly`, await page.locator('.paper-lean-citation[data-label="eq:addzero"] .paper-lean-warning').count() === 1)
-  // Read-only: the visitor's ordinary editing gestures change nothing.
-  // Every shape drawn, background layers aside: only the paper's pages and its Lean cards.
-  const shapeIds = () => page.evaluate(() => [...document.querySelectorAll('.tl-shape:not(.tl-shape-background)')].map(shape => shape.dataset.shapeId).sort())
+  // The reader can mark the paper, but cannot edit the paper or its Lean pages.
+  const shapeIds = () => page.evaluate(() => [...document.querySelectorAll('.classroom-reader .tl-shape:not(.tl-shape-background):is([data-shape-type="svg-page"], [data-shape-type="html-page"])')].map(shape => shape.dataset.shapeId).sort())
   const shapesBefore = await shapeIds()
   const box = second[2].box
   const centre = { x: box.x + box.w / 2, y: Math.max(box.y + 60, 120) }
@@ -327,10 +328,15 @@ for (const kind of ['desktop', 'mobile']) {
     && Math.abs(afterGestures[2].box.w - box.w) < 1 && Math.abs(afterGestures[2].box.h - box.h) < 1
     && Math.abs((afterGestures[2].box.y - afterGestures[1].box.y) - (second[2].box.y - second[1].box.y)) < 1
     && Math.abs((afterGestures[2].box.x - afterGestures[1].box.x) - (second[2].box.x - second[1].box.x)) < 1
-  check(`${kind}: delete, select-all, draw, shape and text gestures change nothing`,
-    ['shape:paper-page-0', 'shape:paper-page-1'].every(id => shapesBefore.includes(id)) && shapesBefore.every(id => id.startsWith('shape:paper-'))
+  check(`${kind}: delete, select-all, draw, shape and text gestures preserve the published pages`,
+    shapesBefore.length >= 2
       && JSON.stringify(shapesAfter) === JSON.stringify(shapesBefore) && sameLayout && shows(afterGestures, 2),
     JSON.stringify({ shapesBefore, shapesAfter, second, afterGestures }))
+  const stroke = page.locator('.tl-shape:not(.tl-shape-background)[data-shape-type="draw"]').first()
+  const strokeId = await stroke.getAttribute('data-shape-id')
+  await page.reload()
+  await page.waitForFunction(() => document.documentElement.dataset.paperReady === 'true')
+  check(`${kind}: the reader's stroke survives a reload`, !!strokeId && await stroke.getAttribute('data-shape-id') === strokeId)
   const secondCard = await openCard(page, 'eq:addzero')
   const secondRows = cardRows(secondCard?.srcdoc || '')
   check(`${kind}: the second page's citation opens its declaration`, cardShows(secondCard)

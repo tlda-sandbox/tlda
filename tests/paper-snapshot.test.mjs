@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import test from 'node:test'
 import { PAPER_SNAPSHOT_FILE, pageReading, stagePaperSnapshot } from '../cli/lib/publish-paper-snapshot.mjs'
+import { paperTargetLink } from '../shared/paper-target-link.mjs'
 
 const sha = text => createHash('sha256').update(text).digest('hex')
 const revision = 'b'.repeat(40), input = 'c'.repeat(40)
@@ -181,6 +182,30 @@ test('includes the reader assets when the client was built for the publication s
   assert.ok(files(staging).includes('assets/classroom-a1.js'))
 })
 
+test('a nested reader loads hashed CSS assets from its snapshot without double-prefixing', async t => {
+  const distDir = dist()
+  t.after(() => rmSync(distDir, { recursive: true, force: true }))
+  const shell = join(distDir, 'classroom.html')
+  const sheet = 'assets/reader-x1.css'
+  const font = 'assets/KaTeX_Math-Italic-a9_b-.woff2'
+  const fallback = 'assets/KaTeX_Math-Italic-n7.woff'
+  const basePath = '/papers/paper/'
+  writeFileSync(shell, readFileSync(shell, 'utf8').replace('</head>', `<link rel="stylesheet" href="/${sheet}"></head>`))
+  writeFileSync(join(distDir, font), 'math font')
+  writeFileSync(join(distDir, fallback), 'fallback')
+  const css = prefix => `@font-face{src:url(${prefix}${font}),url( ${prefix}${fallback} )}
+@font-face{src:url( "${prefix}${font}?v=1#math" ),url('${basePath}${font}'),url(./font-d4.woff2)}
+.icon{background:url(https://example.org/assets/icon.svg),url(//example.org/assets/icon.svg),url(data:image/png;base64,AA==),url(#local)}`
+  writeFileSync(join(distDir, sheet), css('/'))
+  const { staging, snapshot } = await stagePaperSnapshot({ serverUrl: 'http://server', project: 'paper', revision, basePath, distDir, fetchImpl: server().fetchImpl })
+  t.after(() => rmSync(staging, { recursive: true, force: true }))
+  assert.equal(readFileSync(join(staging, sheet), 'utf8'), css(basePath))
+  assert.equal(readFileSync(join(staging, font), 'utf8'), 'math font')
+  assert.equal(readFileSync(join(staging, fallback), 'utf8'), 'fallback')
+  assert.equal(snapshot.files.find(file => file.path === sheet).sha256, sha(css(basePath)))
+  assert.equal(readFileSync(join(distDir, sheet), 'utf8'), css('/'))
+})
+
 test('refuses a revision the server is not serving, a moved revision and a Lean file that differs from the citation', async () => {
   const distDir = dist()
   try {
@@ -307,6 +332,74 @@ test('--include-upstream refuses the paper itself or an invalid name', async t =
   }
 })
 
+test('the published outline keeps only the selected target’s headings and their positions', async t => {
+  const distDir = dist()
+  t.after(() => rmSync(distDir, { recursive: true, force: true }))
+  const title = 'A long heading with enough text to exceed the length of the SyncTeX excerpt and still finish'
+  const source = `\\subsection{${title}}\\label{private-label} % private-comment`
+  const pinned = { project: 'paper', version: revision, sourceRevision: revision, file: 'supp.tex', content: source }
+  const at = () => server({ supplement: true, extra: {
+    '/docs/paper/supp-lookup.json': JSON.stringify({ meta: { file: 'private-file' }, lines: {
+      1: { page: 1, y: 220, x: 52, content: source.slice(0, 80) },
+      2: { page: 1, y: 100, content: '\\section*[Short]{\\textcolor{blue}{Outline}} % private-comment' },
+      3: { page: 1, y: 25, content: '% \\section{private-title}' },
+      4: { page: 1, y: 35, content: 'Prose \\section{private-title}' },
+      5: { page: 2, y: 10, content: '\\section{wrong page}' },
+      6: { page: 1, y: -10.5, content: '\\section{Start}\\label{private-label}' },
+    } }),
+    [`/api/projects/paper/history/shadow/source?version=${revision}&file=supp.tex`]: JSON.stringify(pinned),
+  } })
+  const stage = ({ fetchImpl }) => stagePaperSnapshot({ serverUrl: 'http://server', project: 'paper', revision,
+    target: 'supp', basePath: '/p/', distDir, fetchImpl, licenseKey: 'example-license' })
+  const inputs = at()
+  const { staging } = await stage(inputs)
+  t.after(() => rmSync(staging, { recursive: true, force: true }))
+  assert.deepEqual(JSON.parse(readFileSync(join(staging, 'document-manifest.json'))).contents, [
+    { title: 'Start', level: 'section', page: 1, y: -10.5 },
+    { title: 'Outline', level: 'section', page: 1, y: 100 },
+    { title, level: 'subsection', page: 1, y: 220 },
+  ])
+  assert.equal(inputs.requested.some(path => path.endsWith('main-lookup.json')), false)
+  assert.match(readFileSync(join(staging, 'app.html'), 'utf8'), /"licenseKey":"example-license"/)
+  assert.ok(!files(staging).some(file => /lookup|\.tex$/.test(file)))
+  assert.doesNotMatch(files(staging).map(file => readFileSync(join(staging, file), 'utf8')).join(''), /private-/)
+  pinned.content = 'different text'
+  await assert.rejects(stage(at()), /differs from its pinned line/)
+  pinned.sourceRevision = 'c'.repeat(40)
+  await assert.rejects(stage(at()), /history returned/)
+})
+
+test('a numbered heading printed after a running head supplies its own page and height', async t => {
+  const distDir = dist()
+  t.after(() => rmSync(distDir, { recursive: true, force: true }))
+  const { fetchImpl } = server({ extra: {
+    '/docs/paper/main-lookup.json': JSON.stringify({ lines: {
+      20: { page: 1, y: -10.5, content: '\\section{Discussion}' },
+      40: { page: 1, y: 80, content: '\\section{Different heading}' },
+    } }),
+    '/docs/paper/main-theorem-map.json': JSON.stringify({
+      'sec:discussion': { file: 'main.tex', line: 21, number: '6', page: 2 },
+      'sec:other': { file: 'main.tex', line: 41, number: '7', page: 2 },
+    }),
+    '/docs/paper/main-page-2.svg': '<svg><text y="24.36">6<tspan>Discussion</tspan></text></svg>',
+  } })
+  const { staging } = await stagePaperSnapshot({ serverUrl: 'http://server', project: 'paper', revision, basePath: '/p/', distDir, fetchImpl })
+  t.after(() => rmSync(staging, { recursive: true, force: true }))
+  assert.deepEqual(JSON.parse(readFileSync(join(staging, 'document-manifest.json'))).contents, [
+    { title: 'Different heading', level: 'section', page: 1, y: 80 },
+    { title: 'Discussion', level: 'section', page: 2, y: 24.36 },
+  ])
+})
+
+test('cross-document links retain the target and the entire compiled anchor', () => {
+  for (const href of ['file:supp.dvi#equation.{1}.{2}', 'supp.pdf#equation.{1}.{2}', 'file:./supp.pdf#equation.{1}.{2}']) {
+    assert.deepEqual(paperTargetLink(href), { target: 'supp', anchor: 'equation.{1}.{2}' })
+  }
+  for (const href of ['https://example.org/supp.pdf#x', 'other/supp.dvi#x', '#loc1', 'supp-page-1.svg.tmp#loc1', 'supp.pdf']) {
+    assert.equal(paperTargetLink(href), null)
+  }
+})
+
 test('a project that builds several documents stages the one --target names, and only with a name', async t => {
   const distDir = dist()
   t.after(() => rmSync(distDir, { recursive: true, force: true }))
@@ -315,6 +408,12 @@ test('a project that builds several documents stages the one --target names, and
     /paper builds 2 documents \(main, supp\); name one with --target; nothing staged/)
   await assert.rejects(stagePaperSnapshot({ ...at(), target: 'appendix', fetchImpl: server({ supplement: true }).fetchImpl }),
     /paper builds no target "appendix"; its targets are main, supp; nothing staged/)
+  for (const target of [[], ['main', 'main'], ['main', 'supp', 'other']]) {
+    await assert.rejects(stagePaperSnapshot({ ...at(), target, fetchImpl: server({ supplement: true }).fetchImpl }),
+      /one target or two distinct ordered targets/)
+  }
+  await assert.rejects(stagePaperSnapshot({ ...at(), target: ['main'], pdf: 'joined.pdf', fetchImpl: server({ supplement: true }).fetchImpl }),
+    /--pdf requires two ordered targets/)
 
   const supp = server({ supplement: true })
   const { staging, snapshot } = await stagePaperSnapshot({ ...at(), target: 'supp', fetchImpl: supp.fetchImpl })

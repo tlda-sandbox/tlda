@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import type { Editor, TLShapeId } from 'tldraw'
 import { HtmlPageShapeUtilBase } from '../document-pages/HtmlPageView'
 import { SvgPageShapeUtilBase } from '../document-pages/SvgPageView'
@@ -7,12 +7,14 @@ import { previewLeanDeclaration } from '../document-pages/previewLeanDeclaration
 import { showNavigateToast } from '../document-pages/navigateToast'
 import { hintPaperLeanEntry, alignPaperLeanEntryWithPrinted } from '../paperLeanJump'
 import { handleSvgPageLinkClick } from '../shapes/svgPageLinks'
+import { paperTargetLink } from '../../shared/paper-target-link.mjs'
 import { dispatchManagedAnnotationViewerHide, dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
 import { classroomReaderHost } from './classroomReaderHost'
 
 export interface PublishedPaperContent {
-  svg: string[]
-  readCrefNames(): Promise<Record<string, string>>
+  loadPage(index: number): Promise<string | undefined>
+  targetOf(index: number): string
+  readCrefNames(project: string, target: string): Promise<Record<string, string>>
   owner: { userId: string; deviceId: string }
   destination(anchor: string, target?: string): { shapeId: TLShapeId; bounds: { x: number; y: number; w: number; h: number } } | undefined
 }
@@ -57,16 +59,29 @@ const paperHost: ReaderHost = {
       previewHovered: at => !!(at ? document.elementFromPoint(at.x, at.y)?.closest('.annotation-viewer') : document.querySelector('.annotation-viewer:hover')),
     }
   },
-  useSvgPage(page) {
+  useSvgPage(page, near) {
     const content = usePaperContent()
+    const [loaded, setLoaded] = useState<{ index: number; text: string }>()
+    const index = page.pageIndex
+    useEffect(() => {
+      if (!near) return
+      let active = true
+      void content.loadPage(index).then(text => {
+        if (active && text) setLoaded({ index, text })
+      })
+      return () => { active = false }
+    }, [content, index, near])
     return {
-      text: content.svg[page.pageIndex], readCrefNames: content.readCrefNames, tints: [], overlay: null,
+      text: loaded?.index === index ? loaded.text : undefined, readCrefNames: content.readCrefNames, tints: [], overlay: null,
       openCitation: (target, label, _point, link) => {
         void previewLeanDeclaration(page.editor, page.shapeId, { target, label, link }, true, content.owner)
       },
       followClick: event => {
-        handleSvgPageLinkClick(event, (anchor, label, target) => openPaperReference(page.editor, content, anchor, label, target, event.target instanceof Element ? event.target : null),
+        const from = event.target instanceof Element ? event.target : null
+        handleSvgPageLinkClick(event, (anchor, label, target = content.targetOf(index)) => openPaperReference(page.editor, content, anchor, label, target, from),
           href => {
+            const link = paperTargetLink(href)
+            if (link && openPaperReference(page.editor, content, link.anchor, link.anchor, link.target, from)) return
             const url = new URL(href, location.href)
             if (['https:', 'http:', 'mailto:'].includes(url.protocol)) window.open(url.href, '_blank', 'noopener,noreferrer')
           })

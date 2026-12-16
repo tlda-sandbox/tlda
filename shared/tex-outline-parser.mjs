@@ -139,6 +139,14 @@ function* tokens(source) {
   }
 }
 
+// A SyncTeX excerpt can end inside a title. The newline keeps the end of an
+// inner group at the cut from being mistaken for the end of the outer group.
+export function leadingTexHeading(line) {
+  const first = tokens(line.trimStart() + '\n').next().value
+  if (first?.kind !== 'heading' || first.rank > 3) return null
+  return { title: first.title.text, level: commands[first.rank - 1] }
+}
+
 export function footnotesIn(text, offset = 0) {
   const notes = []
   for (const t of tokens(text)) {

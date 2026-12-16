@@ -82,6 +82,10 @@ html[data-theme="dark"] .classroom-media-progress,html[data-theme="dark"] .class
 /* clip, not hidden: a hidden box can still be scrolled, and focusing a link
    that runs past the edge scrolled the whole reader off the camera. */
 .paper-reader .classroom-reader{overflow:clip}
+/* The paper header wraps. Anchor the button to the canvas below it. */
+.paper-reader .classroom-reader .phone-toc-btn{position:absolute;top:calc(8px + env(safe-area-inset-top) + var(--tlda-vv-top, 0px))}
+.paper-reader button.toc-item{width:100%;text-align:left;border:0;color:inherit;background-color:transparent;font-family:inherit;gap:6px;min-height:30px}
+.paper-reader button.toc-item:hover,.paper-reader button.toc-item:focus-visible{background:color-mix(in srgb,currentColor 10%,transparent)}
 .paper-reader .classroom-reader:focus{outline:none}
 .paper-reader .classroom-reader:focus-visible{outline:2px solid #5fa8a0;outline-offset:-2px}
 /* A connection failure is a notice over the page in the page's theme, not a
