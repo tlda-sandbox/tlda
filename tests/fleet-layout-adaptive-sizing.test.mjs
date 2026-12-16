@@ -3,6 +3,30 @@ import test from 'node:test'
 
 const { adaptiveInnerColumnWidth, fitPanelOpening, projectedDocumentSpan } = await import('../src/shapes/fleet-layout-sizing.ts')
 const { planFleetLayoutShapes } = await import('../src/shapes/fleet-layout-plan.ts')
+const { readingEdge, showBesideColumn } = await import('../src/paperReadingWidth.ts')
+
+test('a right HUD frames Lean while visible and the paper when Lean is hidden', () => {
+  const start = { x: 240, y: 40, z: 1 }
+  let camera = start
+  const editor = {
+    getCamera: () => camera,
+    setCamera: next => { camera = next },
+    getContainer: () => null,
+    getViewportScreenBounds: () => ({ minX: 62, maxX: 1280 }),
+  }
+  const view = { edges: { left: 240, right: 1888 }, paperRight: 1040, leanLeft: 1088 }
+  assert.equal(readingEdge(editor, view, 'left'), view.paperRight)
+  const right = readingEdge(editor, view, 'right')
+  assert.equal(right, view.leanLeft)
+  const outer = view.edges.right + 34 + 381
+  showBesideColumn(editor, 'right', outer, right)
+  const dx = camera.x - start.x
+  assert.equal(outer + dx, 1280)
+  assert.equal(view.leanLeft + dx, 65)
+  assert.deepEqual([camera.y, camera.z], [start.y, start.z])
+  const paper = { edges: { left: 240, right: 1040 }, paperRight: 1040, leanLeft: null }
+  assert.equal(readingEdge(editor, paper, 'right'), paper.edges.left)
+})
 
 test('a new panel fills the opening above a resized editor, leaving the column gap', () => {
   const free = { x: 531, y: 104, w: 400, h: 600 }

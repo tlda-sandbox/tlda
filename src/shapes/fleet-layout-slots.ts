@@ -2,7 +2,7 @@ import { createShapeId, type Editor, type TLShapePartial } from 'tldraw'
 import { getDeviceId, getHumanId } from '../fleet/fleet-data.mjs'
 import { getPref, setPref } from '../preferences'
 import { getLayoutReadabilityTokens } from '../readabilityProfile'
-import { PAPER_LEAN_READ_WIDTH, readingLeft, showBesidePaper, visiblePaperInk } from '../paperReadingWidth'
+import { PAPER_LEAN_READ_WIDTH, readingEdge, readingLeft, showBesideColumn, visiblePaperInk } from '../paperReadingWidth'
 import { getVisiblePaperLeanSections, setPaperLeanVisible } from '../paperLeanVisibility'
 import { currentDocumentInfo } from '../loaders/types'
 import { fleetPanelDefaultProps, type FleetPanelType } from './fleet-panel-registry'
@@ -66,16 +66,11 @@ export function recallLayout(editor: Editor, slot: number) {
   if (panels.every(p => p.side === first.side)) {
     const left = first.side === 'left'
     const outside = left ? Math.min(...panels.map(p => p.x)) : Math.max(...panels.map(p => p.x + p.w))
-    showBesidePaper(editor, first.side, view.edges[first.side] + outside, left ? view.edges.right : view.edges.left)
+    showBesideColumn(editor, first.side, view.edges[first.side] + outside, readingEdge(editor, view, first.side))
   }
 }
 
 export function readingLayout(editor: Editor, mode: 'Chat' | 'Editor' | 'Stack' | 'Lean', side: FleetMarginSide) {
-  // The right margin normally follows the far edge of Lean. A request for
-  // another column immediately beside the paper vacates that space locally.
-  if (side === 'right' && currentDocumentInfo && getVisiblePaperLeanSections(editor).length && mode !== 'Lean') {
-    setPaperLeanVisible(currentDocumentInfo.name, false)
-  }
   const view = hudPlacement(editor)
   if (!view) return
   if (mode === 'Lean') {
@@ -83,14 +78,17 @@ export function readingLayout(editor: Editor, mode: 'Chat' | 'Editor' | 'Stack' 
     setPaperLeanVisible(currentDocumentInfo.name, true)
     const section = getVisiblePaperLeanSections(editor)[0]
     const bounds = section && editor.getShapePageBounds(section.shapeId)
-    if (bounds) showBesidePaper(editor, 'right', editor.pageToScreen({ x: bounds.x + Math.min(bounds.w, PAPER_LEAN_READ_WIDTH), y: 0 }).x, view.edges.left)
+    if (bounds) {
+      const outer = editor.pageToScreen({ x: bounds.x + Math.min(bounds.w, PAPER_LEAN_READ_WIDTH), y: 0 }).x
+      showBesideColumn(editor, 'right', outer, visiblePaperInk(editor)?.left ?? view.edges.left)
+    }
     return
   }
   const vp = editor.getViewportScreenBounds()
   const { gap, marginGap, columnW, totalH } = getLayoutReadabilityTokens(vp)
   const left = side === 'left'
-  const ink = visiblePaperInk(editor)
-  const span = left ? (ink?.right ?? view.edges.right) - view.edges.left : view.edges.right - (ink?.left ?? view.edges.left)
+  const edge = readingEdge(editor, view, side)
+  const span = left ? edge - view.edges.left : view.edges.right - edge
   const w = Math.max(240, Math.min(columnW, Math.floor(vp.maxX - readingLeft(editor) - span - marginGap)))
   const x = left ? -marginGap - w : marginGap
   const h = mode === 'Stack' ? Math.floor((totalH - gap) / 2) : totalH
@@ -98,5 +96,5 @@ export function readingLayout(editor: Editor, mode: 'Chat' | 'Editor' | 'Stack' 
   const panels: SlotPanel[] = [{ type: mode === 'Editor' ? 'fleet-source-editor' : 'fleet-chat', x, y, w, h, side }]
   if (mode === 'Stack') panels.push({ type: 'fleet-source-editor', x, y: y + h + gap, w, h, side })
   arrange(editor, view, panels)
-  showBesidePaper(editor, side, view.edges[side] + x + (left ? 0 : w), left ? view.edges.right : view.edges.left)
+  showBesideColumn(editor, side, view.edges[side] + x + (left ? 0 : w), edge)
 }

@@ -44,5 +44,6 @@ export function fleetDocumentEdges(editor: Editor, document: DocumentPageBounds)
       right: Math.max(paperRight, ...leanBounds.map(bounds => bounds.maxX)),
     },
     paperRight,
+    leanLeft: leanBounds.length ? Math.min(...leanBounds.map(bounds => bounds.minX)) : null,
   }
 }

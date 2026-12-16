@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom'
 import type { Editor, TLShapePartial } from 'tldraw'
 import { subscribePref } from '../preferences'
 import { getFleetNudgeStrengthPx, getLayoutReadabilityTokens, readabilityStyleVars } from '../readabilityProfile'
-import { getVisiblePaperLeanSections } from '../paperLeanVisibility'
 import { hudPanels, hudPlacement, panelPosition, rememberHudPlacement, type HudPlacement } from '../shapes/fleet-placement'
 import { deviceLayouts, readingLayout, recallLayout, storeLayout } from '../shapes/fleet-layout-slots'
 import type { FleetMarginSide } from '../shapes/fleet-layout-wrap'
@@ -81,9 +80,10 @@ export function FleetLayoutOptions({ editor, hasLean, close }: {
     <header><strong>Move panels between margins</strong><button onClick={close}>Done</button></header>
     {view ? <>
       <Overview editor={editor} view={view}/>
-      <section><strong>Beside the paper</strong>
+      <section><strong>Reading layout</strong>
         <select aria-label="Margin" value={side} onChange={e => setSide(e.target.value as FleetMarginSide)}>
-          <option value="left">Left</option><option value="right">Right</option>
+          <option value="left">Left of paper</option>
+          <option value="right">{view.leanLeft === null ? 'Right of paper' : 'Right of Lean'}</option>
         </select>
         {(['Chat', 'Editor', 'Stack'] as const).map(mode =>
           <button key={mode} onClick={() => { readingLayout(editor, mode, side); close() }}>
@@ -91,8 +91,6 @@ export function FleetLayoutOptions({ editor, hasLean, close }: {
           </button>)}
         {hasLean && <button onClick={() => { readingLayout(editor, 'Lean', 'right'); close() }}>Lean</button>}
       </section>
-      {side === 'right' && getVisiblePaperLeanSections(editor).length > 0 &&
-        <p>Choosing Chat or Editor on the right hides Lean in your view.</p>}
       <section><strong>Saved on this device</strong>
         {[1,2,3].map(i => <span key={i}>
           {slots[i] && <button onClick={() => { recallLayout(editor, i); close() }}>Recall {i}</button>}

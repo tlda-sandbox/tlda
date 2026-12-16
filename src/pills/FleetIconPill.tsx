@@ -31,7 +31,7 @@ import { getPaperLeanSections, subscribePaperLeanVisibility } from '../paperLean
 import './FleetIconPill.css'
 import { FleetLayoutOptions } from './FleetLayoutOptions'
 import { hudPlacement } from '../shapes/fleet-placement'
-import { showBesidePaper } from '../paperReadingWidth'
+import { readingEdge, showBesideColumn } from '../paperReadingWidth'
 import { getLayoutReadabilityTokens } from '../readabilityProfile'
 
 // Basestar hull paths (drawn in a flipped coord system: translate(0,960) scale(1,-1)).
@@ -296,7 +296,7 @@ function applyFleetLayoutPreset({
           const bounds = chat && mainEditor.getShapePageBounds(chat.id)
           if (view && bounds) {
             const { marginGap } = getLayoutReadabilityTokens(mainEditor.getViewportScreenBounds())
-            showBesidePaper(mainEditor, 'left', view.edges.left - marginGap - bounds.w, view.edges.right)
+            showBesideColumn(mainEditor, 'left', view.edges.left - marginGap - bounds.w, readingEdge(mainEditor, view, 'left'))
           }
         }
       })

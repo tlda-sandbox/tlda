@@ -50,9 +50,13 @@ export function hudPlacement(editor: Editor) {
   const bounds = getDocumentPageBounds(editor)
   const scene = bounds && fleetDocumentEdges(editor, bounds)
   if (!scene) return null
-  const left = editor.pageToScreen({ x: scene.document.left, y: 0 }).x
-  const right = editor.pageToScreen({ x: scene.document.right, y: 0 }).x
-  return { origins, edges: { left, right } }
+  const screenX = (x: number) => editor.pageToScreen({ x, y: 0 }).x
+  return {
+    origins,
+    edges: { left: screenX(scene.document.left), right: screenX(scene.document.right) },
+    paperRight: screenX(scene.paperRight),
+    leanLeft: scene.leanLeft === null ? null : screenX(scene.leanLeft),
+  }
 }
 
 export type HudPlacement = NonNullable<ReturnType<typeof hudPlacement>>

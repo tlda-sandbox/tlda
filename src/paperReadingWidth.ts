@@ -1,4 +1,5 @@
 import type { Editor } from 'tldraw'
+import type { HudPlacement } from './shapes/fleet-placement'
 import { setCameraForApp } from './appCameraMoves'
 
 export const PAPER_LEAN_READ_WIDTH = 600
@@ -31,13 +32,22 @@ export function visiblePaperInk(editor: Editor, pageId?: string) {
   return left < right ? { left, right } : null
 }
 
-export function showBesidePaper(editor: Editor, side: 'left' | 'right', outer: number, edge: number) {
-  const viewport = editor.getViewportScreenBounds()
-  const left = readingLeft(editor)
+// Protect the column being read. On the right this is Lean while it is
+// visible, even when the paper itself is still in view.
+export function readingEdge(editor: Editor, view: HudPlacement, side: 'left' | 'right') {
+  if (side === 'right' && view.leanLeft !== null) return view.leanLeft
   const ink = visiblePaperInk(editor)
+  return side === 'left' ? ink?.right ?? view.paperRight : ink?.left ?? view.edges.left
+}
+
+export function showBesideColumn(editor: Editor, side: 'left' | 'right', outer: number, edge: number) {
+  const right = editor.getViewportScreenBounds().maxX
+  const left = readingLeft(editor)
+  // Move only as far as needed to show the pair. If it cannot fit, keep
+  // the reading edge clear of the toolbar and the window edge.
   const dx = side === 'left'
-    ? Math.max(0, Math.min(left - outer, viewport.maxX - (ink?.right ?? edge)))
-    : Math.min(0, Math.max(viewport.maxX - outer, left - (ink?.left ?? edge)))
+    ? Math.min(right - edge, Math.max(0, left - outer))
+    : Math.max(left - edge, Math.min(0, right - outer))
   if (dx) {
     const camera = editor.getCamera()
     setCameraForApp(editor, { ...camera, x: camera.x + dx / camera.z })
