@@ -109,7 +109,7 @@ import { ProjectContext, PanelContext, BottomPanelsContext, AgentPillContext } f
 import { NoteDropHandler } from './NoteDropHandler'
 import type { DocumentControls, DocumentControlState } from './documentControls'
 import { loadSlidesDocument, presentationDocumentForRoutedDeck, setCurrentDocumentInfo, type SvgDocument } from './svgDocumentLoader'
-import { spatialDeckStripInView } from './shapes/document-pages'
+import { isDocumentPageShape, spatialDeckStripInView } from './shapes/document-pages'
 import { isDeckWritingShape } from './loaders/deckWriting'
 import { deckFileInView, type InViewPage } from './loaders/bookDeckInView'
 import { presentationLocationMatchesPage, presentationPath, presentationPathWithCourse, presentationRoute } from './presentationRoute'
@@ -1507,6 +1507,13 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             geometryIdentityEpoch = epoch
             windowPanels.restore()
           })
+          // Context clicks include locked shapes. Keep document pages out of
+          // selection without blocking their links, text, or the ink on them.
+          const stopPageSelection = editor.sideEffects.registerBeforeChangeHandler('instance_page_state', (prev, next) => {
+            if (prev.selectedShapeIds === next.selectedShapeIds || !next.selectedShapeIds.length) return next
+            const selectedShapeIds = next.selectedShapeIds.filter(id => !isDocumentPageShape(editor.getShape(id)))
+            return selectedShapeIds.length === next.selectedShapeIds.length ? next : { ...next, selectedShapeIds }
+          })
           const cleanupFleetPillReclaimer = installFleetPillReclaimer(editor)
           const cleanupBrowsePencilGestures = attachBrowsePencilGestures(editor, editor.getContainer())
           const cleanupProjectLayerModel = installProjectLayerModel(editor)
@@ -1526,10 +1533,11 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           // from getSelectedShapeIds() with no visibility filter — so the drag
           // handles render over a shape that isn't there. isShapeHidden is a
           // reactive computed, so this re-runs whenever a verdict changes.
-          react('prune-hidden-from-selection', () => {
+          // A restored selection may also predate the page guard above.
+          const stopPruningSelection = react('prune-hidden-from-selection', () => {
             const ids = editor.getSelectedShapeIds()
             if (ids.length === 0) return
-            const visible = ids.filter(id => !editor.isShapeHidden(id))
+            const visible = ids.filter(id => !editor.isShapeHidden(id) && !isDocumentPageShape(editor.getShape(id)))
             if (visible.length === ids.length) return
             editor.run(() => editor.setSelectedShapes(visible), { history: 'ignore' })
           })
@@ -2059,6 +2067,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             // so every existing consumer is unaffected.
             onEditorRelease?.(editor)
             cleanupProjectLayerModel()
+            stopPruningSelection()
+            stopPageSelection()
             cleanupFleetPillReclaimer()
             cleanupBrowsePencilGestures()
             cleanupFrameClickOff()
