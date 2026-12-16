@@ -238,8 +238,8 @@ test('3-tier Focus salience leaves non-HUD toolbars/pills untouched while quieti
   assert.match(fleetChatCss, /body:is\(\[data-focus="discussion-thinking"\],\s*\[data-focus="discussion"\]\)\s+\.fleet-chat-shape\s+\.waiting-elapsed\s*\{[^}]*display:\s*none/)
   assert.match(fleetChatCss, /body:is\(\[data-focus="discussion-thinking"\],\s*\[data-focus="discussion"\]\)\s+\.chip-opening\s*\{[^}]*animation:\s*none/)
   assert.match(fleetChatCss, /body:is\(\[data-focus="discussion-thinking"\],\s*\[data-focus="discussion"\]\)\s+\.fleet-agents-shape\s+\.fleet-agents-spawn-spinner\s*\{[^}]*animation:\s*none/)
-  assert.match(fleetChatCss, /body\[data-focus="discussion-thinking"\]\s+\.fleet-chat-shape\s+\.chat-activity-card\s+:is\(\.tool-run-card,\s*\.edit-diff,\s*\.code-block-wrap\)\s*\{[^}]*opacity:\s*0\.62/)
-  assert.match(fleetChatCss, /body\[data-focus="discussion"\]\s+\.fleet-chat-shape\s+\.chat-activity-card\s*\{[^}]*opacity:\s*0\.54/)
+  assert.match(fleetChatCss, /body\[data-focus="discussion-thinking"\]\s+\.fleet-chat-shape\s+\.chat-activity-card\s+:is\(\.activity-badge,\s*\.tool-run-card,\s*\.edit-diff,\s*\.code-block-wrap\):not\(\.tool-run-card \*\)\s*\{[^}]*opacity:\s*0\.62/)
+  assert.match(fleetChatCss, /body\[data-focus="discussion"\]\s+\.fleet-chat-shape\s+\.chat-activity-card\s*\{[^}]*opacity:\s*calc\(0\.54 \* var\(--fleet-content-alpha, 1\)\)/)
   // Receded chat activity must not brighten on hover or focus-within.
   assert.doesNotMatch(fleetChatCss, /body\[data-focus="[^"]+"\][^{]*:hover/)
   assert.doesNotMatch(fleetChatCss, /body\[data-focus="[^"]+"\][^{]*:focus-within/)

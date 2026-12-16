@@ -81,14 +81,14 @@ const CHAT_MODE_OPTIONS: ReadonlyArray<{ value: 'dm' | 'dm-quiet' | 'dm-chat' | 
 type PrefsSectionId = 'account' | 'appearance' | 'chat-activity' | 'document-editor' | 'voice' | 'devices-system'
 const PREFS_SEARCH_TEXT: Record<PrefsSectionId, string> = {
   account: 'account user identity switch classroom device transfer',
-  appearance: 'appearance theme colour color scheme dark light system one fog warm power company text font size focus salience discussion thinking quiet',
+  appearance: 'appearance theme colour color scheme dark light system one fog warm power company text font size content opacity focus salience discussion thinking quiet',
   'chat-activity': 'chat activity workspace agents project all default dm quiet tools only unread sender rail badge single chat off activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
   'document-editor': 'document editor link previews eye hover click panel toc button table of contents compact vim follow build save cmd click local texsync',
   voice: 'voice microphone audio input system default bluetooth backend off browser deepgram suppress computer audio playback tv tts echo cancellation collaborators livekit recording toggle shortcut right shift f18 submit phrases dictation destination editor note color',
   'devices-system': 'devices system rename per device overrides global panel layout height rail column preferred minimum margin aspect snap strength nudge touch resize stickiness single axis elastic breakout relock re-lock edge zone response curve bots self check countdown tailscale vpn on demand magicdns automatic shortcut android ios iphone ipad macos server connection recovery',
 }
 const ADVANCED_SEARCH_TEXT = {
-  appearance: 'advanced typography panel tone line height opacity chrome content touch target',
+  appearance: 'advanced typography panel tone line height opacity chrome touch target',
   'chat-activity': 'advanced tool output fold bash writes markdown edit diffs agent reasoning thread search cards messages',
   'document-editor': 'advanced reading toc hover region ribbon provenance pen tool circle wheel',
   voice: 'advanced tuning meter deepgram idle cutoff pre-roll preroll resume rms offline buffer endpointing utterance',
@@ -574,6 +574,20 @@ export function PrefsTab({
           </div>
         </div>
 
+        <div className="prefs-slider-row">
+          <label className="prefs-slider-label" style={{ width: 'auto' }} htmlFor="prefs-content-opacity">Content opacity</label>
+          <input
+            id="prefs-content-opacity"
+            type="range"
+            className="prefs-slider"
+            style={{ minWidth: 0, height: 'var(--fleet-touch-target)' }}
+            min={0} max={100} step={5}
+            value={Math.round(currentReadability.contentOpacity * 100)}
+            onChange={e => setGlobalReadabilitySetting('contentOpacity', e.target.valueAsNumber / 100, currentDeviceId)}
+          />
+          <span className="prefs-slider-value">{Math.round(currentReadability.contentOpacity * 100)}%</span>
+        </div>
+
         <div className="prefs-num-row">
           <span className="prefs-num-label">Font size</span>
           <input
@@ -616,11 +630,13 @@ export function PrefsTab({
               <input type="number" min={0} max={150} step={5} value={Math.round(scopedReadability.chromeOpacity * 100)} onChange={e => setScopedReadability('chromeOpacity', Number(e.target.value) / 100)} className="prefs-num" />
               <span className="prefs-num-unit">%</span>
             </div>
-            <div className="prefs-num-row">
-              <span className="prefs-num-label">Content opacity</span>
-              <input type="number" min={0} max={100} step={5} value={Math.round(scopedReadability.contentOpacity * 100)} onChange={e => setScopedReadability('contentOpacity', Number(e.target.value) / 100)} className="prefs-num" />
-              <span className="prefs-num-unit">%</span>
-            </div>
+            {isEditingDeviceOverride && (
+              <label className="prefs-num-row">
+                <span className="prefs-num-label">Content opacity</span>
+                <input type="number" min={0} max={100} step={5} value={Math.round(scopedReadability.contentOpacity * 100)} onChange={e => setScopedReadability('contentOpacity', e.target.valueAsNumber / 100)} className="prefs-num" />
+                <span className="prefs-num-unit">%</span>
+              </label>
+            )}
           </PrefSubsection>
         </PrefsAdvanced>
       </CollapsiblePrefsSection>}

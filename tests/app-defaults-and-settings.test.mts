@@ -104,6 +104,14 @@ test('global readability profile applies across devices and per-device overrides
   assert.equal(resolveReadabilityProfile(legacy, 'phone-2').focus, 'everything')
 })
 
+test('Content opacity starts at 80% and honors explicit global and device settings including zero', () => {
+  assert.equal(resolveReadabilityProfile({}, 'a').contentOpacity, 0.8)
+  const profiles = applyGlobalReadabilitySetting({}, 'contentOpacity', 0, 'a')
+  const devices = applyDeviceReadabilityOverride(profiles, 'b', 'contentOpacity', 1)
+  assert.equal(resolveReadabilityProfile(devices, 'a').contentOpacity, 0)
+  assert.equal(resolveReadabilityProfile(devices, 'b').contentOpacity, 1)
+})
+
 test('Activity text size scales the chat font without changing the base font', () => {
   const original = getPref('readability-profiles')
   try {

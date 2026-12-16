@@ -60,7 +60,7 @@ export function cleanReadabilityProfile(
     touchTarget: clamp(Number(p.touchTarget) || base.touchTarget, 24, 64),
     focus: isFocusSalience(p.focus) ? p.focus : base.focus,
     chromeOpacity: clamp(Number(p.chromeOpacity) || base.chromeOpacity, 0, 1.5),
-    contentOpacity: clamp(Number(p.contentOpacity) || base.contentOpacity, 0, 1),
+    contentOpacity: clamp(Number.isFinite(Number(p.contentOpacity)) ? Number(p.contentOpacity) : base.contentOpacity, 0, 1),
     layoutHeightFrac: clamp(Number(p.layoutHeightFrac) || base.layoutHeightFrac, 0.1, 1),
     railAspect: clamp(Number(p.railAspect) || base.railAspect, 0.2, 2),
     columnAspect,

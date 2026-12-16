@@ -35,8 +35,23 @@ test('a new panel fills the opening above a resized editor, leaving the column g
   const preview = (panels, strength = 14) => fitPanelOpening(free, free, panels, 10, strength, 100, 730)
   assert.deepEqual(preview([editor, neighbor]), { x: 528, y: 100, w: 504, h: 370 })
   assert.deepEqual(preview([editor, neighbor], 0), free)
-  assert.deepEqual(preview([neighbor]), free)
+  assert.deepEqual(preview([neighbor]), { ...free, x: 528, y: 100 })
   assert.deepEqual(preview([neighbor, editor, { ...free, w: 300, h: 240 }]), free)
+})
+
+test('a new panel snaps along a side without resizing or pulling from a distance', () => {
+  const panel = { x: 400, y: 100, w: 424, h: 404 }
+  const preview = (x, y, strength = 14) => fitPanelOpening(
+    { x: x + 200, y: y + 300 }, { x, y, w: 400, h: 600 }, [panel], 10, strength, 100, 730)
+  assert.deepEqual(preview(840, 113), { x: 834, y: 100, w: 400, h: 600 })
+  assert.deepEqual(preview(-4, -90), { x: -10, y: -96, w: 400, h: 600 })
+  assert.deepEqual(preview(820, 236), { x: 834, y: 236, w: 400, h: 600 })
+  assert.equal(preview(849, 113).x, 849)
+  assert.equal(preview(840, 580).x, 840)
+  assert.deepEqual(preview(840, 113, 0), { x: 840, y: 113, w: 400, h: 600 })
+  // When the column has no room to fit a slot, use its top or bottom edge.
+  assert.deepEqual(preview(407, -515), { x: 400, y: -510, w: 400, h: 600 })
+  assert.deepEqual(preview(431, 524), { x: 424, y: 514, w: 400, h: 600 })
 })
 
 test('a slot between two panels keeps both gaps and respects the measured column edges', () => {

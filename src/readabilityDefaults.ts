@@ -89,7 +89,7 @@ export const DEFAULT_READABILITY_PROFILE: ReadabilityProfile = {
   touchTarget: 28,
   focus: 'everything',
   chromeOpacity: 1,
-  contentOpacity: 1,
+  contentOpacity: 0.8,
   layoutHeightFrac: 0.7,
   // Column widths are a fraction of the layout's height, which is deliberate --
   // you pan across, not up and down, so height is the fixed dimension. These

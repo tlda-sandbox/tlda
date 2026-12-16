@@ -31,7 +31,7 @@
   --fleet-agents-chrome-rest: calc(var(--ui-tone-rest) * var(--fleet-chrome-alpha, 1));
   --fleet-agents-chrome-active: calc(var(--ui-tone-active) * var(--fleet-chrome-alpha, 1));
   --fleet-agents-chrome-full: calc(var(--ui-tone-full) * var(--fleet-chrome-alpha, 1));
-  --fleet-agents-content-dormant: var(--fleet-chrome-alpha, 1);
+  --fleet-agents-content-dormant: min(var(--fleet-chrome-alpha, 1), var(--fleet-content-alpha, 1));
   --fleet-agents-content-rest: var(--fleet-content-alpha, 1);
   --fleet-agents-content-active: var(--fleet-content-alpha, 1);
   --fleet-agents-content-full: var(--fleet-content-alpha, 1);
@@ -2121,6 +2121,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 }
 .fleet-chat-shape .tool-bash-summary {
   color: var(--text);
+  opacity: var(--content-tone-dim);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2129,6 +2130,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 .fleet-chat-shape .tool-duration,
 .fleet-chat-shape .tool-waiting-badge {
   color: var(--text);
+  opacity: var(--content-tone-dim);
   font-size: var(--fleet-font-secondary);
   font-variant-numeric: tabular-nums;
   margin-left: auto;
@@ -2652,6 +2654,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   float: right;
   font-size: var(--fleet-font-body);
   color: var(--text);
+  opacity: var(--content-tone-dim);
   margin-left: 8px;
 }
 .fleet-chat-shape .chat-activity-card .activity-badge .activity-agent { font-weight: 500; }
@@ -2661,6 +2664,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 }
 .fleet-chat-shape .chat-activity-card .activity-count {
   font-size: var(--fleet-font-secondary);
+  opacity: var(--content-tone-dim);
   margin-left: 2px;
 }
 .fleet-chat-shape .chat-activity-card .activity-text-block {
@@ -3292,6 +3296,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
    coarse pointer — see the `any-pointer: coarse` block below, which now owns
    this rule; the glyph keeps its weight, so it still matches its row. */
 .fleet-agents-shape .fleet-agents-metadata-chip {
+  opacity: var(--fleet-agents-content-active);
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -3311,7 +3316,6 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   max-width: 70px;
   line-height: 14px;
   font-size: var(--fleet-font-micro);
-  opacity: var(--fleet-agents-content-active);
 }
 .fleet-agents-shape .fleet-agents-metadata-chip[data-kind="model"],
 .fleet-agents-shape .fleet-agents-metadata-chip[data-kind="option"],
@@ -3388,6 +3392,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   margin: 2px 0 3px;
 }
 .fleet-agents-shape .fleet-agents-detail-label-chip {
+  opacity: var(--fleet-agents-content-active);
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -3410,7 +3415,6 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   max-width: 96px;
   line-height: 1.3;
   font-size: var(--fleet-font-secondary);
-  opacity: var(--fleet-agents-content-active);
 }
 .fleet-agents-shape .fleet-agents-detail-label-chip.compact .fleet-agents-detail-label-content {
   display: inline-flex;
@@ -3435,6 +3439,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 
 .fleet-agents-shape .fleet-agents-col-name,
 .fleet-chat-shape .fleet-unread-agent-rail .fleet-agents-col-name {
+  opacity: var(--fleet-content-alpha, 1);
   width: 80px;
   flex-shrink: 0;
   font-size: var(--fleet-font-body);
@@ -4961,10 +4966,10 @@ body.phone-mode .fleet-chat-shape .fleet-chat-input-underlay {
    bottom-right buttons, pills, or menus. Discussion messages stay full contrast
    in every tier, and receded activity stays calm without brightening on hover. */
 body[data-focus="discussion-thinking"] .chat-thinking {
-  opacity: calc(0.9 * var(--fleet-content-alpha, 1));
+  opacity: calc(0.55 * var(--fleet-content-alpha, 1));
 }
 body[data-focus="discussion"] .chat-thinking {
-  opacity: calc(0.86 * var(--fleet-content-alpha, 1));
+  opacity: calc(0.48 * var(--fleet-content-alpha, 1));
 }
 body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .chat-thinking .thinking-elapsed {
   display: none;
@@ -4977,7 +4982,7 @@ body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card {
   border-color: color-mix(in srgb, var(--border) 55%, transparent);
 }
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.activity-badge, .tool-run-card, .edit-diff, .code-block-wrap):not(.tool-run-card *) {
-  opacity: 0.9;
+  opacity: 0.62;
 }
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card.collapsed .activity-header > :not(.activity-latest-prose) {
   opacity: 0.68;
@@ -4987,7 +4992,7 @@ body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card.col
    all activity cards (thinking, reasoning, tool runs, and collapsed headers)
    recede quietly. */
 body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card {
-  opacity: calc(0.86 * var(--fleet-content-alpha, 1));
+  opacity: calc(0.54 * var(--fleet-content-alpha, 1));
   border-color: color-mix(in srgb, var(--border) 48%, transparent);
 }
 

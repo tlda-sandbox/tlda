@@ -25,6 +25,9 @@
   box-shadow: 0 6px 22px #0003;
 }
 .fleet-shapes-palette {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   display: grid;
   grid-template-columns: 1fr 1fr;
   width: min(max(260px, 16em), 100vw - 12px);
@@ -42,7 +45,7 @@
   padding: 7px;
   cursor: pointer;
 }
-.fleet-shapes-palette button { cursor: grab; touch-action: none; user-select: none; overflow-wrap: anywhere; }
+.fleet-shapes-palette button { cursor: grab; touch-action: none; overflow-wrap: anywhere; }
 .fleet-shapes-palette button:hover, .fleet-layout-options button:hover { border-color: var(--accent); }
 .fleet-tool-ghost.fleet-shapes-ghost { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .fleet-layout-options { width: min(900px, 94vw); max-height: 94vh; overflow: auto; padding: 18px; }

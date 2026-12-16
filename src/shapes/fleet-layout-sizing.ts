@@ -1,3 +1,5 @@
+import { adjacentPanelNudge } from './fleet-nudge-grid'
+
 export const FLEET_CHAT_VIEWPORT_INSET_PX = 8
 export const FLEET_HUD_DEFAULT_TOP_PAD_PX = 80
 export const FLEET_HUD_PHONE_DEFAULT_TOP_PAD_PX = FLEET_HUD_DEFAULT_TOP_PAD_PX - 16
@@ -32,7 +34,9 @@ export function fitPanelOpening(
     if (across.some(p => p.y < end && p.y + p.h > y)) continue
     return { x: column.x, y, w: column.w, h: end - y }
   }
-  return free
+  const edges = (r: PanelRect) => ({ left: r.x, right: r.x + r.w, top: r.y, bottom: r.y + r.h })
+  const { dx, dy } = adjacentPanelNudge(edges(free), panels.map(edges), gap, strength)
+  return { ...free, x: free.x + dx, y: free.y + dy }
 }
 
 export function projectedDocumentSpan(

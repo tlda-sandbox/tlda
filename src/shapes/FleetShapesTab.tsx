@@ -26,7 +26,7 @@ export function FleetShapesTab({ editor }: { editor: Editor }) {
     const { width, height } = el.getBoundingClientRect()
     el.style.left = Math.max(6, Math.min(window.innerWidth - 6, anchor.right) - width) + 'px'
     el.style.top = Math.max(6, Math.min(window.innerHeight - 6 - height, anchor.y - height / 2)) + 'px'
-  }, [anchor, ghost])
+  }, [anchor])
 
   useEffect(() => {
     if (!anchor) return
@@ -46,11 +46,13 @@ export function FleetShapesTab({ editor }: { editor: Editor }) {
     }
   }, [anchor])
 
-  function drag(event: PointerEvent, type: FleetPanelType) {
+  function drag(event: PointerEvent<HTMLButtonElement>, type: FleetPanelType) {
     if (event.button !== 0 || !event.isPrimary) return
     event.preventDefault()
     event.stopPropagation()
-    const { clientX, clientY, pointerId } = event
+    const { clientX, clientY, pointerId, currentTarget } = event
+    currentTarget.setPointerCapture(pointerId)
+    const preventSelection = (e: Event) => e.preventDefault()
     const { w, h } = FLEET_TOOL_DIMS[type]
     let preview: PanelRect | null = null
     const move = (e: globalThis.PointerEvent) => {
@@ -61,10 +63,14 @@ export function FleetShapesTab({ editor }: { editor: Editor }) {
       preview = panelPreview(editor, { x, y }, { x: x - w / 2, y: y - h / 2, w, h })
       setGhost(preview)
     }
-    const stop = () => {
+    const stop = (e?: globalThis.PointerEvent) => {
+      if (e && e.pointerId !== pointerId) return
       window.removeEventListener('pointermove', move, true)
       window.removeEventListener('pointerup', drop, true)
       window.removeEventListener('pointercancel', stop, true)
+      window.removeEventListener('selectstart', preventSelection, true)
+      currentTarget.removeEventListener('lostpointercapture', stop)
+      if (currentTarget.hasPointerCapture(pointerId)) currentTarget.releasePointerCapture(pointerId)
       cancel.current = () => {}
       setGhost(null)
     }
@@ -81,6 +87,8 @@ export function FleetShapesTab({ editor }: { editor: Editor }) {
     window.addEventListener('pointermove', move, true)
     window.addEventListener('pointerup', drop, true)
     window.addEventListener('pointercancel', stop, true)
+    window.addEventListener('selectstart', preventSelection, true)
+    currentTarget.addEventListener('lostpointercapture', stop)
   }
 
   return <>
@@ -91,13 +99,16 @@ export function FleetShapesTab({ editor }: { editor: Editor }) {
         <rect x="1" y="10" width="5" height="5" rx="1"/><path d="M9 12.5h6M12 9.5v6"/>
       </svg>
     </button>
-    {anchor && createPortal(ghost ?
-      <div className="fleet-tool-ghost fleet-shapes-ghost"
-        style={{ left: ghost.x, top: ghost.y, width: ghost.w, height: ghost.h }}/> :
+    {anchor && createPortal(<>
+      {/* Keep the pressed button mounted so it retains pointer capture. */}
       <div className="fleet-shapes-palette" role="dialog" aria-label="Shapes" ref={menu}
+        style={{ visibility: ghost ? 'hidden' : undefined }}
         onPointerDown={e => e.stopPropagation()}>
         <strong>Drag a shape into place</strong>
         {choices.map(([type, label]) => <button key={type} onPointerDown={e => drag(e, type)}>{label}</button>)}
-      </div>, document.body)}
+      </div>
+      {ghost && <div className="fleet-tool-ghost fleet-shapes-ghost"
+        style={{ left: ghost.x, top: ghost.y, width: ghost.w, height: ghost.h }}/>}
+    </>, document.body)}
   </>
 }

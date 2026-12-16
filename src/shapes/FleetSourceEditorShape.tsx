@@ -418,6 +418,7 @@ const sourceEditorTheme = EditorView.theme({
   '.cm-scroller': {
     fontFamily: '"SF Mono", Menlo, Monaco, "Courier New", monospace',
     fontSize: 'var(--fleet-font-body)',
+    opacity: 'var(--fleet-content-alpha, 1)',
     lineHeight: '1.45',
   },
   '.cm-content': {
