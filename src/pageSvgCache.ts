@@ -1,6 +1,12 @@
 const SVG_PAGE_CACHE = 'tlda-svg-pages'
 
-const inflight = new Map<string, Promise<string | null>>()
+type SvgPageRequest = {
+  controller: AbortController
+  promise: Promise<string | null>
+  readers: number
+}
+
+const inflight = new Map<string, SvgPageRequest>()
 
 type FetchCachedSvgPageOptions = RequestInit & { cold?: boolean; buildReadyAt?: number }
 
@@ -48,35 +54,53 @@ export async function fetchCachedSvgPage(
   // is known is fetched live every time.
   const versioned = Boolean(buildHash) && buildHash !== 'unknown'
   const url = versionedSvgPageUrl(rawUrl, buildHash, init?.buildReadyAt)
+  const signal = init?.signal
+  signal?.throwIfAborted()
   const cached = versioned ? await readCachedSvgPage(url) : null
+  signal?.throwIfAborted()
   if (cached !== null) return cached
 
   const hotKey = `${init?.method || 'GET'} hot ${url}`
   const coldKey = `${init?.method || 'GET'} cold ${url}`
   const key = init?.cold ? coldKey : hotKey
-  const existingHot = inflight.get(hotKey)
-  if (existingHot) return existingHot
-  const existing = inflight.get(key)
-  if (existing && init?.cold) return existing
+  let request = inflight.get(hotKey)
+  if (!request || request.controller.signal.aborted) request = inflight.get(key)
+  if (!request || request.controller.signal.aborted) {
+    const { cold: _cold, buildReadyAt: _buildReadyAt, ...fetchInit } = init || {}
+    const fetchUrl = init?.cold ? withColdMarker(url) : url
+    const controller = new AbortController()
+    const promise = fetch(fetchUrl, { ...fetchInit, signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) return null
+        if (versioned && 'caches' in window) void writeCachedSvgPage(url, response.clone())
+        return response.text()
+      })
+      .catch((error) => {
+        if ((error as Error)?.name === 'AbortError') throw error
+        return null
+      })
+      .finally(() => {
+        if (inflight.get(key)?.controller === controller) inflight.delete(key)
+      })
+    request = { controller, promise, readers: 0 }
+    inflight.set(key, request)
+  }
 
-  const { cold: _cold, buildReadyAt: _buildReadyAt, ...fetchInit } = init || {}
-  const fetchUrl = init?.cold ? withColdMarker(url) : url
-  const promise = fetch(fetchUrl, fetchInit)
-    .then(async (response) => {
-      if (!response.ok) return null
-      if (versioned) await writeCachedSvgPage(url, response.clone())
-      return response.text()
-    })
-    .catch((error) => {
-      if ((error as Error)?.name === 'AbortError') throw error
-      return null
-    })
-    .finally(() => {
-      inflight.delete(key)
-    })
-
-  inflight.set(key, promise)
-  return promise
+  // Several views can be reading the same page. Only the last departure
+  // can cancel the shared transfer.
+  const active = request
+  active.readers++
+  const abort = () => {
+    if (--active.readers === 0) active.controller.abort()
+  }
+  signal?.addEventListener('abort', abort, { once: true })
+  try {
+    const text = await active.promise
+    signal?.throwIfAborted()
+    return text
+  } finally {
+    signal?.removeEventListener('abort', abort)
+  }
 }
 
 async function readCachedSvgPage(url: string): Promise<string | null> {
@@ -84,14 +108,13 @@ async function readCachedSvgPage(url: string): Promise<string | null> {
   try {
     const cache = await caches.open(SVG_PAGE_CACHE)
     const response = await cache.match(url)
-    return response ? response.text() : null
+    return response ? await response.text() : null
   } catch {
     return null
   }
 }
 
 async function writeCachedSvgPage(url: string, response: Response): Promise<void> {
-  if (!('caches' in window)) return
   try {
     const cache = await caches.open(SVG_PAGE_CACHE)
     await cache.put(url, response)

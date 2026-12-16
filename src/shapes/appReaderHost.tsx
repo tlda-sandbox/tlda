@@ -1250,6 +1250,18 @@ function compareErrorSvg(width: number, height: number, message: string) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#fff5f5"/><text x="24" y="42" fill="#991b1b" font-family="system-ui, sans-serif" font-size="16">Compare page failed to load</text><text x="24" y="70" fill="#7f1d1d" font-family="system-ui, sans-serif" font-size="12">${escaped}</text></svg>`
 }
 
+const DOC_VERSION_SENTINEL = 'shape:doc-version--sentinel' as TLShapeId
+
+function readSvgBuild(editor: Editor) {
+  const sentinel = editor.store.get(DOC_VERSION_SENTINEL) as unknown as
+    | { type?: string; props?: { commitHash?: unknown; buildReadyAt?: number } }
+    | undefined
+  const hash = sentinel?.type === 'doc-version' && typeof sentinel.props?.commitHash === 'string'
+    ? sentinel.props.commitHash
+    : undefined
+  return { hash, readyAt: sentinel?.props?.buildReadyAt }
+}
+
 /**
  * A typeset (SVG) page in the app: its text comes from the app's loaders and
  * is kept at the document's current build while the page is near the reader;
@@ -1312,67 +1324,51 @@ function useAppSvgPage(page: ReaderSvgPage, isNearViewport: boolean, content: Re
   // On re-entry (svgText exists): re-fetch to pick up any builds that happened while off-screen.
   // Abort in-flight fetches when the page leaves the viewport (prevents backlog on fast scroll).
   // Skip compare pages — they have their own fetch logic above.
-  const prevIsNearViewportRef = useRef(false)
-  const abortRef = useRef<AbortController | null>(null)
   useEffect(() => {
-    const wasNear = prevIsNearViewportRef.current
-    prevIsNearViewportRef.current = isNearViewport
-
-    // Page left viewport — cancel any in-flight fetch
-    if (!isNearViewport) {
-      if (abortRef.current) { abortRef.current.abort(); abortRef.current = null }
-      return
-    }
-
-    // Only act on false→true transitions
-    if (wasNear) return
-
-    const idStr = shape.id as string
-    if (idStr.includes('col-') || idStr.includes('compare-page-')) return
-
-    if (!projectName) return
-
-    // Abort previous fetch if still in flight
-    if (abortRef.current) abortRef.current.abort()
+    if (!isNearViewport || !projectName || shape.id.includes('col-') || shape.id.includes('compare-page-') ||
+        shape.props.compareHash7 || shape.props.compareRef) return
     const controller = new AbortController()
-    abortRef.current = controller
 
-    const url = getPageUrl(shape.props.pageIndex)
-    if (!url) return
-    const sentinel = editor.store.get('shape:doc-version--sentinel' as TLShapeId) as unknown as
-      | { type?: string; props?: { commitHash?: unknown; buildReadyAt?: number } }
-      | undefined
-    const builtHash = sentinel?.type === 'doc-version' && typeof sentinel.props?.commitHash === 'string'
-      ? sentinel.props.commitHash.slice(0, 7)
-      : undefined
-    fetchCachedSvgPage(url, builtHash, { signal: controller.signal, buildReadyAt: sentinel?.props?.buildReadyAt }).then(newText => {
-      if (newText === null) return
-      if (newText !== svgText) setSvgText(shape.id as string, newText)
-      if (builtHash && builtHash !== 'unknown') {
-        setPageRenderHash(shape.id as string, String(builtHash).slice(0, 7))
-      }
-      // Populate anchorIndex and viewBox store from <view> elements.
-      // Enables ref-click navigation for pages that haven't been through a reload cycle.
-      const parser = new DOMParser()
-      const svgDoc = parser.parseFromString(newText, 'image/svg+xml')
-      const svgEl = svgDoc.querySelector('svg')
-      if (svgEl) {
-        const vb = svgEl.getAttribute('viewBox')
-        if (vb) {
-          const parts = vb.split(/\s+/).map(Number)
-          if (parts.length === 4) {
-            svgViewBoxStore.set(shape.id as string, { minX: parts[0], minY: parts[1], width: parts[2], height: parts[3] })
+    const fetchNearPage = async () => {
+      while (!controller.signal.aborted) {
+        const url = getPageUrl(shape.props.pageIndex)
+        if (!url) return
+        const build = readSvgBuild(editor)
+        const builtHash = build.hash?.slice(0, 7)
+        const text = await fetchCachedSvgPage(url, builtHash, { signal: controller.signal, buildReadyAt: build.readyAt })
+        if (controller.signal.aborted) return
+        const current = readSvgBuild(editor)
+        if (current.hash !== build.hash || current.readyAt !== build.readyAt || getPageUrl(shape.props.pageIndex) !== url) continue
+        if (text === null) return
+        if (builtHash && builtHash !== 'unknown') setPageRenderHash(shape.id, builtHash)
+        setSvgText(shape.id, text)
+
+        // Populate anchorIndex and viewBox store from <view> elements.
+        // Enables ref-click navigation for pages that haven't been through a reload cycle.
+        const parser = new DOMParser()
+        const svgDoc = parser.parseFromString(text, 'image/svg+xml')
+        const svgEl = svgDoc.querySelector('svg')
+        if (svgEl) {
+          const vb = svgEl.getAttribute('viewBox')
+          if (vb) {
+            const parts = vb.split(/\s+/).map(Number)
+            if (parts.length === 4) {
+              svgViewBoxStore.set(shape.id as string, { minX: parts[0], minY: parts[1], width: parts[2], height: parts[3] })
+            }
           }
         }
-      }
-      for (const view of svgDoc.querySelectorAll('view')) {
-        const id = view.getAttribute('id')
-        if (id) {
-          anchorIndex.set(id, { pageShapeId: shape.id as string, viewBox: view.getAttribute('viewBox') || undefined })
+        for (const view of svgDoc.querySelectorAll('view')) {
+          const id = view.getAttribute('id')
+          if (id) {
+            anchorIndex.set(id, { pageShapeId: shape.id as string, viewBox: view.getAttribute('viewBox') || undefined })
+          }
         }
+        return
       }
-    }).catch(e => { if (e.name !== 'AbortError') console.warn('[svg-page] anchor index build failed:', e.message) })
-  }, [editor, isNearViewport, svgText, shape.id, shape.props.pageIndex])
+    }
+    fetchNearPage().catch(e => { if (e.name !== 'AbortError') console.warn('[svg-page] anchor index build failed:', e.message) })
+    return () => controller.abort()
+  }, [editor, isNearViewport, projectName, shape.id, shape.props.pageIndex, shape.props.compareHash7, shape.props.compareRef])
 
   // Subscribe to change store for THIS shape's highlights only (not all shapes)
   const [highlights, setHighlights] = useState<ChangeRegion[]>(() => changeStore.get(shape.id) || [])

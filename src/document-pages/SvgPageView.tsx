@@ -1,9 +1,13 @@
 import {
   BaseBoxShapeUtil,
+  getViewportPageBounds,
   HTMLContainer,
   T,
   useEditor,
   useValue,
+  type Box,
+  type TLShape,
+  type TLViewport,
 } from 'tldraw'
 import { useContext, useEffect, useMemo, useRef } from 'react'
 import { probe } from '../perf-probe'
@@ -46,6 +50,15 @@ export abstract class SvgPageShapeUtilBase extends BaseBoxShapeUtil<any> {
   override isAspectRatioLocked = () => true
   override hideRotateHandle = () => true
   override canBind = () => false
+
+  override canCull(shape: TLShape, viewport?: TLViewport) {
+    if ((viewport?.camera.z ?? this.editor.getZoomLevel()) <= SPATIAL_MAP_ZOOM) return true
+    const bounds = this.editor.getShapePageBounds(shape.id)
+    if (!bounds) return true
+    const view = viewport ? getViewportPageBounds(viewport) : this.editor.getViewportPageBounds()
+    // Look ahead along this column while keeping the regular horizontal cull.
+    return bounds.minX > view.maxX || bounds.maxX < view.minX || !isInSvgPageBuffer(bounds, view)
+  }
 
   component(shape: any) {
     return <SpatialLodSvgPage shape={shape} host={this.host} />
@@ -100,6 +113,11 @@ function MapPagePlaceholder({ shape }: { shape: any }) {
 // Number of page-heights beyond the viewport to keep SVG content injected
 const IS_PHONE = isPhoneViewport()
 const VIEWPORT_BUFFER_PAGES = IS_PHONE ? 4 : 2
+
+function isInSvgPageBuffer(bounds: Box, viewport: Box) {
+  const margin = bounds.h * VIEWPORT_BUFFER_PAGES
+  return bounds.maxY > viewport.minY - margin && bounds.minY < viewport.maxY + margin
+}
 
 // Cache processed SVG HTML (post-fonts + word spaces + link processing) keyed by shape ID.
 // Avoids re-running the expensive injectWordSpaces on scroll-back re-injection.
@@ -178,22 +196,11 @@ function SvgPageComponent({ shape, host }: { shape: any; host: SvgReaderHost }) 
   // Track whether this page is vertically near the viewport (±2 pages buffer).
   // Horizontal panning should not unload/reload page SVGs.
   const isNearViewport = useValue('near-viewport-' + shape.id, () => {
-    const viewport = viewportId
-      ? (() => {
-          const registered = getOptionalVisibilityViewport(editor, viewportId)
-          if (!registered) return null
-          const z = registered.camera.z || 1
-          return {
-            minY: registered.screenBounds.y / z - registered.camera.y,
-            maxY: (registered.screenBounds.y + registered.screenBounds.h) / z - registered.camera.y,
-          }
-        })()
-      : editor.getViewportPageBounds()
-    if (!viewport) return true
-    const b = editor.getShapePageBounds(shape.id)
-    if (!b) return false
-    const marginY = b.h * VIEWPORT_BUFFER_PAGES
-    return b.y + b.h > viewport.minY - marginY && b.y < viewport.maxY + marginY
+    const viewport = viewportId ? getOptionalVisibilityViewport(editor, viewportId) : null
+    if (viewportId && !viewport) return true
+    const view = viewport ? getViewportPageBounds(viewport) : editor.getViewportPageBounds()
+    const bounds = editor.getShapePageBounds(shape.id)
+    return !!bounds && isInSvgPageBuffer(bounds, view)
   }, [editor, shape.id, viewportId])
   const page = useMemo<ReaderSvgPage>(() => ({
     editor, shapeId: shape.id, pageIndex: shape.props.pageIndex, w: shape.props.w, h: shape.props.h,

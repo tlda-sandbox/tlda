@@ -1,0 +1,42 @@
+diff --git a/node_modules/@tldraw/editor/dist-cjs/lib/editor/derivations/notVisibleShapes.js b/node_modules/@tldraw/editor/dist-cjs/lib/editor/derivations/notVisibleShapes.js
+--- a/node_modules/@tldraw/editor/dist-cjs/lib/editor/derivations/notVisibleShapes.js
++++ b/node_modules/@tldraw/editor/dist-cjs/lib/editor/derivations/notVisibleShapes.js
+@@ -89,7 +89,7 @@
+     }
+     const shape = editor.getShape(id);
+     if (!shape) continue;
+-    if (!util.canCull(shape)) continue;
++    if (!util.canCull(shape, viewport)) continue;
+     notVisibleIds.add(id);
+   }
+   return notVisibleIds;
+diff --git a/node_modules/@tldraw/editor/dist-esm/lib/editor/derivations/notVisibleShapes.mjs b/node_modules/@tldraw/editor/dist-esm/lib/editor/derivations/notVisibleShapes.mjs
+--- a/node_modules/@tldraw/editor/dist-esm/lib/editor/derivations/notVisibleShapes.mjs
++++ b/node_modules/@tldraw/editor/dist-esm/lib/editor/derivations/notVisibleShapes.mjs
+@@ -65,7 +65,7 @@
+     }
+     const shape = editor.getShape(id);
+     if (!shape) continue;
+-    if (!util.canCull(shape)) continue;
++    if (!util.canCull(shape, viewport)) continue;
+     notVisibleIds.add(id);
+   }
+   return notVisibleIds;
+diff --git a/node_modules/@tldraw/editor/dist-cjs/index.d.ts b/node_modules/@tldraw/editor/dist-cjs/index.d.ts
+--- a/node_modules/@tldraw/editor/dist-cjs/index.d.ts
++++ b/node_modules/@tldraw/editor/dist-cjs/index.d.ts
+@@ -6613,3 +6613,4 @@
+      * @param shape - The shape.
++     * @param viewport - The secondary viewport, if any.
+      */
+-    canCull(shape: Shape): boolean;
++    canCull(shape: Shape, viewport?: TLViewport): boolean;
+diff --git a/node_modules/@tldraw/editor/dist-esm/index.d.mts b/node_modules/@tldraw/editor/dist-esm/index.d.mts
+--- a/node_modules/@tldraw/editor/dist-esm/index.d.mts
++++ b/node_modules/@tldraw/editor/dist-esm/index.d.mts
+@@ -6613,3 +6613,4 @@
+      * @param shape - The shape.
++     * @param viewport - The secondary viewport, if any.
+      */
+-    canCull(shape: Shape): boolean;
++    canCull(shape: Shape, viewport?: TLViewport): boolean;
