@@ -2244,8 +2244,9 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   background: rgba(100, 140, 200, 0.02);
   padding: 2px 0;
 }
-.fleet-chat-shape .tool-pretty-thread .chat-line {
-  /* Thread messages inherit normal chat-line styling */
+.fleet-chat-shape .chat-activity-card .chat-line {
+  /* The enclosing activity card already applied the reader's content opacity. */
+  opacity: 1;
 }
 .fleet-chat-shape .pretty-msg-body {
   font-size: var(--fleet-font-body);

@@ -574,13 +574,11 @@ export function PrefsTab({
           </div>
         </div>
 
-        <div className="prefs-slider-row">
-          <label className="prefs-slider-label" style={{ width: 'auto' }} htmlFor="prefs-content-opacity">Content opacity</label>
+        <div className="prefs-content-opacity">
+          <label htmlFor="prefs-content-opacity">Content opacity</label>
           <input
             id="prefs-content-opacity"
             type="range"
-            className="prefs-slider"
-            style={{ minWidth: 0, height: 'var(--fleet-touch-target)' }}
             min={0} max={100} step={5}
             value={Math.round(currentReadability.contentOpacity * 100)}
             onChange={e => setGlobalReadabilitySetting('contentOpacity', e.target.valueAsNumber / 100, currentDeviceId)}
