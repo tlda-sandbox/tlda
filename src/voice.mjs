@@ -79,6 +79,9 @@ import { terminalGlyphNode } from './fleet/terminal-glyph.mjs'
 import { getLiveCollaboratorAudioState } from './livekit/liveCollaboratorAudio.ts'
 import { createCollaboratorTranscriptCapture } from './recording/collaboratorTranscriptCapture.ts'
 import { formatAttributedTranscriptLine } from './recording/recordingTranscript.ts'
+import { appendTranscript } from './voiceTranscript.ts'
+import { isClassroomSurface } from './classroom/classroomSurface.ts'
+import { isClassroomDocumentWorkspace } from './classroom/classroomDocumentWorkspace.ts'
 import {
   acquireMicStreamWithPolicy,
   clearMicAudioConsumer,
@@ -113,18 +116,40 @@ function localSpeakerIdentity() {
   return { participantId: id, participantName: name }
 }
 
+// The tab document observes dictation, never opens a microphone. Keep explicit
+// discard, sticky-only capture, and classroom recordings out of this document.
+const workshop = !isClassroomSurface() && !isClassroomDocumentWorkspace(window.location.search)
+function transcribing() {
+  return workshop && _recording && !_transcriptOnly && !_voiceDumping && !!getHumanId()
+}
+
+function transcribe(text, collaborator = '') {
+  if (!transcribing() || !text) return
+  const project = new URLSearchParams(window.location.search).get('project')
+  const draft = collaborator ? null : _accumulator?.highlight
+  const recipient = collaborator ? 'LiveKit' : draft?.label || targetLabel() || 'Transcript'
+  appendTranscript(getHumanId(), collaborator || localSpeakerIdentity().participantName,
+    project ? project + ' / ' + recipient : recipient, text, draft)
+}
+
+// A target switch retires the recognizer's epoch. If the visible tail is
+// still provisional it won't get a final in that epoch. Keep it labeled.
+function keepTranscriptTail() {
+  if (_state === 'speech' && _interim?.trim() && transcribing()) transcribe(_interim.trim() + ' [interim]')
+}
+
 function canStreamCollaboratorTranscripts() {
   return Boolean(
     _backend === 'deepgram'
     && _recording
     && _deepgramRelayConnected
     && _participantTranscriptsSupported
-    && (_recordingTranscripts.size > 0 || _documentRecording),
+    && (_recordingTranscripts.size > 0 || _documentRecording || (transcribing() && !document.hidden)),
   )
 }
 
 function ensureCollaboratorTranscriptCapture() {
-  const needed = _backend === 'deepgram' && (_recordingTranscripts.size > 0 || Boolean(_documentRecording))
+  const needed = _backend === 'deepgram' && (_recordingTranscripts.size > 0 || Boolean(_documentRecording) || transcribing())
   if (!needed) {
     if (_collaboratorTranscriptCapture) {
       _collaboratorTranscriptCapture.stop()
@@ -506,7 +531,15 @@ const _recordingListeners = new Set()
 function emitRecordingChange() { for (const cb of _recordingListeners) { try { cb(_recording) } catch {} } }
 export function onRecordingChange(cb) { _recordingListeners.add(cb); return () => { _recordingListeners.delete(cb) } }
 const _targetListeners = new Set()
-function emitVoiceTargetChange() { for (const cb of _targetListeners) { try { cb() } catch {} } }
+function emitVoiceTargetChange() {
+  ensureCollaboratorTranscriptCapture()
+  for (const cb of _targetListeners) {
+    try { cb() } catch (error) {
+      if (!globalThis.reportError) throw error
+      globalThis.reportError(error)
+    }
+  }
+}
 export function onVoiceTargetChange(cb) { _targetListeners.add(cb); return () => { _targetListeners.delete(cb) } }
 const _voiceIndicatorListeners = new Set()
 function emitVoiceIndicatorChange(snapshot) { for (const cb of _voiceIndicatorListeners) { try { cb(snapshot) } catch { /* one bad subscriber must not break the rest */ } } }
@@ -2092,7 +2125,7 @@ function showRecordingHud() {
     renderVoiceIndicator()
     return
   }
-  const who = targetLabel() || 'nowhere'
+  const who = targetLabel() || (transcribing() ? 'Transcript' : 'nowhere')
   const mode = _mathMode ? ' [math]' : ''
   const word = voiceStatusLabel()
   _lastStatusWord = word
@@ -2473,7 +2506,6 @@ function targetHandleTargetsKey(targetHandle) {
 }
 
 export function setVoiceTarget(textarea, targetHandle) {
-  _voiceDumping = false
   const nextTargetsKey = targetHandleTargetsKey(targetHandle)
   const nextHasTargetsKey = typeof targetHandle?.getSendTargets === 'function'
   const sameTextareaTargetSwitch = Boolean(
@@ -2493,7 +2525,11 @@ export function setVoiceTarget(textarea, targetHandle) {
   //
   // Pending interim words go into the target they were spoken into, so this runs
   // while that target, a voice note's accumulator included, still exists.
-  if (!_documentRecording && (_accumulator || textarea !== _activeTextarea || sameTextareaTargetSwitch)) showPendingTrickleWords()
+  if (!_documentRecording && (_accumulator || textarea !== _activeTextarea || sameTextareaTargetSwitch)) {
+    showPendingTrickleWords()
+    keepTranscriptTail()
+  }
+  _voiceDumping = false
   _accumulator = null
   if (!_documentRecording && (textarea !== _activeTextarea || sameTextareaTargetSwitch || _state !== 'speech')) {
     _lastVoiceRetargetTextarea = textarea || null
@@ -2638,10 +2674,13 @@ export function setVoiceAccumulator(sink) {
   // active recording session when focus re-fires (e.g. clicking within CodeMirror).
   if (_accumulator && _accumulator.applyEdit === applyEdit) return
   showPendingTrickleWords()
+  keepTranscriptTail()
   const wasRecording = _recording
   _voiceDumping = false
-  // Sync teardown — no getUserMedia cycle needed (accumulator switch is cheap)
-  if (_recognition) {
+  // A pen-down only changes the destination. Keep the live connection and
+  // retire browser callbacks through their normal epoch change on stop.
+  const keepRecording = wasRecording && sink.highlight
+  if (_recognition && !keepRecording) {
     try {
       _recognition.onresult = null
       _recognition.onend = null
@@ -2651,7 +2690,7 @@ export function setVoiceAccumulator(sink) {
     } catch {}
     _recognition = null
   }
-  setRecordingFlag(false)
+  if (!keepRecording) setRecordingFlag(false)
   // Clear textarea target if one is set
   if (_inputListeners && _activeTextarea) {
     _activeTextarea.removeEventListener('input', _inputListeners.input)
@@ -2673,8 +2712,24 @@ export function setVoiceAccumulator(sink) {
     onSend: sink.onSend || null,
     onStop: sink.onStop || null,
     label: label || 'note',
+    highlight: sink.highlight,
   }
-  if (wasRecording) startRecording()
+  if (keepRecording) {
+    _lastUserEditAt = 0
+    _asmPrevLeft = ''
+    if (_backend === 'deepgram') resetDeepgramTextState()
+    else if (_backend === 'whisper-stream') flushWhisperBridge()
+    else if (_recognition) {
+      _editStopped = true
+      try { _recognition.stop() } catch (error) {
+        stopRecording()
+        showHud('Browser dictation could not switch to the highlight (' + error.name + ')', '#c87070')
+        fadeHud(5000)
+        return
+      }
+    }
+    showRecordingHud()
+  } else if (wasRecording) startRecording()
   emitVoiceTargetChange()
 }
 
@@ -2682,14 +2737,34 @@ export function clearVoiceAccumulator(applyEdit) {
   if (_accumulator && _accumulator.applyEdit === applyEdit) {
     _voiceDumping = false
     _accumulator = null
-    // Deselecting a note clears the target but never stops the recorder —
-    // mirrors clearVoiceTarget. The stream is simply discarded (fillTextarea
-    // returns early with no accumulator/textarea) until a new target is set.
-    // Only the mic button stops recording. Refresh the HUD so it drops the
-    // stale "→ note" label and shows the targetless "recording" state.
+    // Deselecting a note clears its target but keeps the recorder running.
     if (_recording) showRecordingHud()
     emitVoiceTargetChange()
   }
+}
+
+// A stroke may take an already live dictation destination. It must never
+// start voice, interrupt a pending send, or take over a recording document.
+export function canDictateHighlight() {
+  return transcribing() && !_micPausedForBackground && !_documentRecording &&
+    (!_pendingVoiceSend || !!_pendingVoiceSend.highlight)
+}
+
+export function ownsHighlightVoice(applyEdit) {
+  return !!_accumulator?.highlight && _accumulator.applyEdit === applyEdit
+}
+
+export function releaseHighlightVoice(applyEdit) {
+  if (_pendingVoiceSend?.highlight === applyEdit) {
+    clearTimeout(_pendingVoiceSend.timer)
+    _pendingVoiceSend = null
+  }
+  if (!ownsHighlightVoice(applyEdit)) return
+  showPendingTrickleWords()
+  keepTranscriptTail()
+  _asmPrevLeft = ''
+  clearVoiceAccumulator(applyEdit)
+  resetTranscript()
 }
 
 // Called when the cursor is moved by the user while an accumulator is active.
@@ -2753,11 +2828,10 @@ export function dumpVoiceTarget() {
   enterVoiceSink()
 }
 
-// True when voice is routed to a live textarea or accumulator and NOT dumping
-// to nowhere. Streaming to Deepgram is
-// gated on this so "recording to nowhere" / dumb mode never bills.
+// With voice on, the private transcript is itself a destination. Explicit
+// "nowhere" still pauses the upstream unless another recording owns it.
 function voiceHasRoute() {
-  return _recordingTranscripts.size > 0 || Boolean(_documentRecording) || (!_voiceDumping && (_activeTextarea?.isConnected === true || !!_accumulator))
+  return transcribing() || _recordingTranscripts.size > 0 || Boolean(_documentRecording) || (!_voiceDumping && (_activeTextarea?.isConnected === true || !!_accumulator))
 }
 
 export function getVoiceRuntimeSummary(now = Date.now()) {
@@ -3017,6 +3091,7 @@ function fillTextarea(text, { allowDisconnectedTextarea = false } = {}) {
   const sinkIsAccumulator = !!_accumulator
   const ta = _activeTextarea
   if (!sinkIsAccumulator && !ta) {
+    if (transcribing()) return
     // No accumulator and no textarea: the transcript has nowhere to land and is
     // dropped here with no trace. `_left` keeps growing but the next epoch advance
     // erases it, so these words are gone.
@@ -3213,7 +3288,9 @@ function _setupRecognition() {
     let interim = ''
     for (let i = e.resultIndex; i < e.results.length; i++) {
       if (e.results[i].isFinal) {
-        _left += postProcessTranscript(e.results[i][0].transcript)
+        const final = postProcessTranscript(e.results[i][0].transcript)
+        transcribe(final)
+        _left += final
       } else {
         interim += e.results[i][0].transcript
       }
@@ -3230,7 +3307,7 @@ function _setupRecognition() {
       }
       return
     }
-    if (lastFinal) {
+    if (lastFinal && !_accumulator?.highlight) {
       const leftTrimmed = _left.trim()
 
       // Voice-switch: "left chat"/"right chat" at end of text
@@ -3485,6 +3562,7 @@ function onWhisperMessage(event) {
 
     // Append new transcription chunk to _left — once committed, text doesn't change
     const processed = postProcessTranscript(text)
+    transcribe(processed)
     if (_documentRecording) {
       _documentRecording.append(processed)
       _left = _interim = _right = ''
@@ -3495,6 +3573,7 @@ function onWhisperMessage(event) {
 
     const leftTrimmed = _left.trim()
 
+    if (_accumulator?.highlight) return fillTextarea(_left + _interim + _right)
     // Voice-switch: "left chat"/"right chat"
     const switchMatch = leftTrimmed.match(/(right|write|great|left|next|other)\s+chat\s*[.!,]?\s*$/i)
     if (switchMatch) {
@@ -3764,6 +3843,7 @@ export function submitWhenVoiceFinal(submit) {
   vlog('send pending on final', { interimLen: (_interim || '').length, waitMs, finalizeRequested })
   _pendingVoiceSend = {
     submit,
+    highlight: _accumulator?.highlight ? _accumulator.applyEdit : null,
     armedAt: Date.now(),
     timer: setTimeout(() => resolvePendingVoiceSend('backstop elapsed'), waitMs),
   }
@@ -4035,7 +4115,7 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
   }
   try {
     const msg = JSON.parse(event.data)
-    if (msg.type === 'transcript' && msg.is_final && msg.text) recordVoiceEvidenceFinal(msg)
+    if (msg.type === 'transcript' && msg.is_final && msg.text && !transcriptOrHighlightOnly()) recordVoiceEvidenceFinal(msg)
 
     // Before composer epoch/content guards: these words belong to captured
     // audio, including a late final after Wrap, not to the current text field.
@@ -4063,6 +4143,9 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
             participantName: word.participantName || participantName,
           }))
           for (const sink of _recordingTranscripts) sink.result({ final: !!msg.is_final, words: attributedWords })
+        }
+        if (msg.is_final && msg.text && shouldAttributeRecordingSpeakers()) {
+          transcribe(postProcessTranscript(msg.text), participantName)
         }
         if (_documentRecording && msg.is_final && msg.text) {
           const line = formatAttributedTranscriptLine(postProcessTranscript(msg.text), participantName)
@@ -4574,6 +4657,7 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
         resolvePendingVoiceSend('final')
         return
       }
+      transcribe(processed)
       _left += (_left.length && !_left.endsWith(' ') ? ' ' : '') + processed
       if (_documentRecording) {
         const line = shouldAttributeRecordingSpeakers()
@@ -4677,6 +4761,11 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
 
     if (_documentRecording) return
 
+    if (_accumulator?.highlight) {
+      fillTextarea(_left + deepgramInterimSeparator(_left, _interim) + _interim)
+      if (msg.is_final && (!_interim || msg.speech_final || msg.from_finalize)) resolvePendingVoiceSend('final')
+      return
+    }
     const leftTrimmed = (_left + (_deepgramInterim ? ' ' + postProcessTranscript(_deepgramInterim) : '')).trim()
 
     // Both branches below retarget or submit, and an Enter already waiting on this final
@@ -5560,7 +5649,17 @@ export function completeVoiceLineBreak(composerText) {
 // to /api/log independently of the voice socket and timestamps every line — that closes
 // the blindness and the missing clock together. See docs/voice-path-known-defects.md.
 const _voiceLogs = []
+function transcriptOrHighlightOnly() {
+  return transcribing() && !_documentRecording && (!_activeTextarea && !_accumulator || !!_accumulator?.highlight)
+}
+
 function vlog(msg, data) {
+  // Targetless speech and unsubmitted comments do not belong in diagnostics
+  // sent to the server or bridge. Keep the counters and state transitions.
+  if (transcriptOrHighlightOnly() && data) {
+    data = Object.fromEntries(Object.entries(data).filter(([key, value]) =>
+      typeof value !== 'string' || ['state', 'backend', 'reason', 'status', 'phase', 'type'].includes(key)))
+  }
   const entry = data ? `${msg} ${JSON.stringify(data)}` : msg
   console.log('voice:', entry)
   _voiceLogs.push(`${new Date().toISOString().slice(11,19)} ${entry}`)
@@ -5688,13 +5787,10 @@ function startRecording() {
     return
   }
 
-  // No guard on having a target: recording can run targetless. With no
-  // accumulator/textarea, fillTextarea discards the stream until a target is
-  // selected. The mic stays live regardless — only the mic button stops it.
-
   _micChannel?.postMessage('mic-start')
 
   setRecordingFlag(true)
+  ensureCollaboratorTranscriptCapture()
   _dgUpstreamPaused = false   // fresh recording — upstream is active until routing/tab says otherwise
   emitRecordingChange()
   _state = 'edit'
@@ -5759,15 +5855,17 @@ function stopRecording() {
   _lostSpeech = null
   _voiceInputFallbackNote = null
   if (_recordingTranscripts.size) recordingTranscriptError('Voice transcription stopped before the sticky was wrapped.')
+  showPendingTrickleWords()
+  keepTranscriptTail()
   _transcriptVoiceOwner = null
   _transcriptOnly = false
-  showPendingTrickleWords()
   if (!_recording) {
     if (_backend === 'deepgram') disconnectDeepgramBridge()
     return
   }
   setRecordingFlag(false)
   emitRecordingChange()
+  ensureCollaboratorTranscriptCapture()
 
   stopVoiceLivenessWatchdog()
   hideHealthDot()
@@ -5887,6 +5985,7 @@ function sendCurrentText() {
 let _initialized = false
 
 function onVoiceVisibilityChange() {
+  _collaboratorTranscriptCapture?.reconcile()
   if (document.hidden && _recognition && _recording) {
     try { _recognition.abort() } catch { /* a recognizer that already stopped throws on abort; nothing to undo */ }
     _recognition = null

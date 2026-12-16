@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { DATABASE_HTTP } from '../activeConfig'
+import { VoiceTranscript } from '../panels/VoiceTranscript'
 import { searchFleet, sendMessage } from '../fleet-data-adapter'
 import { chatTranscriptMarkdown, readChatRange } from '../fleet/chat-transcript.mjs'
 import {
@@ -92,6 +93,7 @@ export function ChatToFile({ recipients, project }: { recipients: string[]; proj
   }
   return <details className="fleet-chat-to-file" onKeyDown={e => e.stopPropagation()}>
     <summary>Save chat to file</summary>
+    <VoiceTranscript />
     <input aria-label="Conversation" value={filter} onChange={e => setFilter(e.target.value)} />
     <input aria-label="From" type="datetime-local" step="1" value={since} onChange={e => setSince(e.target.value)} />
     <input aria-label="Until" type="datetime-local" step="1" value={until} onChange={e => setUntil(e.target.value)} />

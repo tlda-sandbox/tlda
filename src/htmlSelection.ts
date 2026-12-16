@@ -1,7 +1,7 @@
 import { createShapeId } from 'tldraw'
 import type { Editor, TLShapeId } from 'tldraw'
 import { htmlIframeElements } from './htmlIframeRegistry'
-import { htmlSourceLineElement, iframeCanvasPlacement } from './htmlSourceAnchors'
+import { htmlSourceLineElement, iframeCanvasPlacement, iframeViewportId } from './htmlSourceAnchors'
 import { anchoredSourceLocation, normalizeSourceFile, unanchoredSourceLocation } from './sourceLocation'
 import { locateSpanInLine, spanFromCharHits } from './htmlHighlightSpan.mjs'
 import { resolveHtmlHighlightInPage } from './highlightRemap'
@@ -22,6 +22,8 @@ type HtmlTextSelection = {
   shapeId: string
   text: string
   line?: number
+  file?: string
+  offset?: number
   // `file` is set for a line from a file the page includes; absent, the line
   // is the page's own source.
   sourceLines?: Array<{ line: number; file?: string; text: string; hlStart?: number; hlEnd?: number; ambiguous?: boolean }>
@@ -34,6 +36,8 @@ type RawHtmlTextSelection = {
   shapeId?: unknown
   text?: unknown
   line?: unknown
+  file?: unknown
+  offset?: unknown
   rect?: {
     offsetLeft?: unknown
     offsetTop?: unknown
@@ -70,7 +74,8 @@ export function recordHtmlTextSelection(data: unknown) {
   const raw = data as RawHtmlTextSelection
   const shapeId = typeof raw.shapeId === 'string' ? raw.shapeId : ''
   const text = typeof raw.text === 'string' ? raw.text.trim() : ''
-  if (!shapeId || !text) return
+  if (!shapeId) return
+  if (!text) return clearHtmlTextSelection(shapeId)
 
   const rect = raw.rect && typeof raw.rect === 'object'
     ? {
@@ -86,6 +91,8 @@ export function recordHtmlTextSelection(data: unknown) {
     shapeId,
     text,
     line,
+    file: typeof raw.file === 'string' ? raw.file : undefined,
+    offset: asNumber(raw.offset),
     rect,
     docSize: raw.docSize && typeof raw.docSize === 'object'
       ? { width: asNumber(raw.docSize.width), height: asNumber(raw.docSize.height) }
@@ -246,6 +253,21 @@ function elementSpanInHighlight(
   return { hlStart: resolved.hlStart, hlEnd: resolved.hlEnd, span: resolved.span }
 }
 
+// On first open the frame can paint selectable prose before its images
+// finish loading and the page registers it. Use only the visible frame for
+// this shape in this editor. A replacement loading behind it is hidden.
+function highlightFrame(editor: Editor, id: TLShapeId) {
+  const loaded = htmlIframeElements.get(id)
+  if (loaded || !editor.getContainer) return loaded
+  const frames = editor.getContainer().querySelectorAll<HTMLIFrameElement>(
+    `[data-shape-id="${CSS.escape(id)}"] iframe`,
+  )
+  const visible = Array.from(frames).filter(frame =>
+    frame.contentDocument?.body && frame.clientWidth && getComputedStyle(frame).visibility === 'visible')
+  // HtmlPageView gives the canvas layout priority over DocView copies.
+  return visible.find(frame => !iframeViewportId(frame)) ?? (visible.length === 1 ? visible[0] : undefined)
+}
+
 function htmlPageFallbackSelection(
   editor: Editor,
   highlightBounds: { minX: number; minY: number; maxX: number; maxY: number },
@@ -260,7 +282,7 @@ function htmlPageFallbackSelection(
     const pageBounds = editor.getShapePageBounds(shape.id)
     if (!pageBounds || !expandedIntersects(highlightBounds, pageBounds, 16)) continue
 
-    const iframe = htmlIframeElements.get(shape.id)
+    const iframe = highlightFrame(editor, shape.id)
     const doc = iframe?.contentDocument
     if (!doc) continue
 
@@ -474,15 +496,19 @@ function expandSelectionToLineContext(
   if (!lineEl) return base
   const fullText = textFromElement(lineEl)
   if (!fullText) return base
+  const span = selection.text.replace(/\s+/g, ' ').trim()
+  if (selection.offset != null && fullText.startsWith(span, selection.offset)) {
+    return { ...base, content: fullText, hlStart: selection.offset, hlEnd: selection.offset + span.length }
+  }
   const located = locateSpanInLine(fullText, selection.text)
   if (!located) return base
+  if (located.occurrences > 1) return { ...base, ambiguous: true }
   return {
     ...sourceAnchor,
     content: fullText,
     highlighted: true,
     hlStart: located.hlStart,
     hlEnd: located.hlEnd,
-    ...(located.occurrences > 1 ? { ambiguous: true } : {}),
   }
 }
 
@@ -503,7 +529,7 @@ function buildHtmlHighlightMeta(htmlShape: HtmlPageShapeLike, selection: HtmlTex
       })
       .filter((line): line is NonNullable<typeof line> => line != null)
     : []
-  const firstFile = selection.sourceLines?.[0]?.file
+  const firstFile = selection.sourceLines?.[0]?.file || selection.file
   const baseAnchor = selection.line && sourceFile
     ? anchoredSourceLocation(firstFile || sourceFile, selection.line, sourceFile) || unanchoredSourceLocation('unresolved')
     : unanchoredSourceLocation(selection.line ? 'unresolved' : 'missing-line-anchor')
@@ -529,7 +555,7 @@ export function applyHtmlSelectionToHighlight(editor: Editor, highlightId: TLSha
   if (!best) return false
 
   const { selection, htmlShape } = best
-  const iframeDoc = htmlIframeElements.get(htmlShape.id)?.contentDocument ?? null
+  const iframeDoc = highlightFrame(editor, htmlShape.id)?.contentDocument ?? null
   const { sourceLines, sourceAnchor, lines } = buildHtmlHighlightMeta(htmlShape, selection, iframeDoc)
   const shareCardId = createShapeId()
   const shareCardH = estimateShareCardHeight(selection.text)
@@ -601,7 +627,7 @@ export function snapHtmlHighlightToText(editor: Editor, highlightId: TLShapeId):
   if (!best) return false
 
   const { selection, htmlShape } = best
-  const iframeDoc = htmlIframeElements.get(htmlShape.id)?.contentDocument ?? null
+  const iframeDoc = highlightFrame(editor, htmlShape.id)?.contentDocument ?? null
   const { sourceLines, sourceAnchor, lines } = buildHtmlHighlightMeta(htmlShape, selection, iframeDoc)
   const initialResolved = resolveHtmlHighlightInPage(htmlShape, {
     highlightText: selection.text,
@@ -626,7 +652,7 @@ export function snapHtmlHighlightToText(editor: Editor, highlightId: TLShapeId):
       sourceAnchor,
       htmlPageShapeId: htmlShape.id,
       ...(anchoredRects ? { anchoredRects } : {}),
-      sourceDetached: false,
+      sourceDetached: initialResolved.status === 'detached',
     },
   } as unknown as Parameters<Editor['updateShape']>[0])
 

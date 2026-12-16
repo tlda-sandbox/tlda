@@ -818,6 +818,7 @@ async function collectDrawnShapes(projectName) {
       pushShape({ id, shapeType: tool, color, gesture, page: pos.page, position: pos.description,
         bbox, lines: nearbyLines, rendered, createdAt, highlightText, highlightedText, highlightLines,
         sourceLine, sourceFile, addressed, sourceDetached,
+        voiceComments: record.meta?.voiceComments,
         transcription, transcriptionVerified });
       continue;
     }
@@ -2824,6 +2825,7 @@ const handleToolWithOutput = withToolOutput(async (request) => {
             text: s.text || null,
             addressed: s.addressed === true,
             sourceDetached: s.sourceDetached === true,
+            voiceComments: s.voiceComments,
             sortLine: shapeLine,
             sortTime: s.createdAt || 0,
           });

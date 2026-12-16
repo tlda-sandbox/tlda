@@ -23,7 +23,8 @@ function anchoredSourceLines(sourceLines) {
 
 export function highlightFeedbackFromShape(shape) {
   const meta = shape?.meta || {}
-  if (!meta.highlightText) return null
+  const voiceComments = Array.isArray(meta.voiceComments) ? meta.voiceComments : []
+  if (!meta.highlightText && !voiceComments.length) return null
 
   const color = shape.props?.color || 'yellow'
   const theme = HIGHLIGHT_THEMES[color] || { type: 'comment', label: 'General comment' }
@@ -38,6 +39,7 @@ export function highlightFeedbackFromShape(shape) {
     color,
     shapeId: shape.id,
     text: meta.highlightText || '',
+    ...(voiceComments.length ? { voiceComments } : {}),
     highlightLines: meta.highlightLines || [],
     sourceLines,
     sourceFile: anchoredLines.find(line => line.file)?.file || null,

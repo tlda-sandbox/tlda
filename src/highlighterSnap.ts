@@ -32,6 +32,8 @@ import type { TargetInfo } from './loaders/types'
 import { log } from './logger'
 import { anchoredSourceLocation, normalizeSourceFile, sourceLineMetaFromRankerLine, type SourceLineMeta } from './sourceLocation'
 import { mergeVisualLineRects } from './highlightRemap'
+import { commentingOn, highlightComments, showHighlightComments } from './highlightVoice'
+import { canDictateHighlight } from './voice.mjs'
 
 // Word-space heuristic matching svg-text.mjs: gap > 0.1 * fontSize → space
 const SPACE_THRESHOLD = 0.1
@@ -90,6 +92,30 @@ function anchoredSourceLines(sourceLines: SourceLine[]): AnchoredSourceLine[] {
  * Call this after a highlight stroke is completed.
  */
 export { PAGE_SVG }
+
+// dvisvgm can leave the first glyph (or a whole word) directly in <text>
+// alongside positioned spans. Give each such run its own unpositioned span
+// so measurement and hover tint see the same ink. Preserve the text nodes.
+function svgHighlightRuns(svg: SVGSVGElement) {
+  const elements = svg.querySelectorAll('text')
+  for (const el of elements) {
+    if (!el.querySelector('tspan') || el.closest('defs')) continue
+    for (const n of Array.from(el.childNodes)) {
+      if (n.nodeType !== Node.TEXT_NODE || !n.textContent?.trim()) continue
+      const span = svg.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'tspan')
+      el.insertBefore(span, n)
+      span.append(n)
+    }
+  }
+  return elements
+}
+
+function runX(span: SVGTSpanElement, parent: SVGTextElement) {
+  const x = span.getAttribute('x')
+  if (x) return parseFloat(x)
+  if (span.getNumberOfChars?.()) return span.getStartPositionOfChar(0).x
+  return parseFloat(parent.getAttribute('x') || '0')
+}
 
 export function snapHighlighterToText(editor: Editor, shapeId: string, projectName?: string, targets?: TargetInfo[]) {
   try {
@@ -166,7 +192,7 @@ function _snapHighlighterToText(editor: Editor, shapeId: string, projectName?: s
 
   // Collect text fragments from the SVG, keeping references to DOM elements
   const fragments: TextFragment[] = []
-  const textEls = svgEl.querySelectorAll('text')
+  const textEls = svgHighlightRuns(svgEl)
 
   for (const textEl of textEls) {
     // Skip text inside <defs> — these are glyph templates, not rendered text
@@ -194,7 +220,7 @@ function _snapHighlighterToText(editor: Editor, shapeId: string, projectName?: s
       // where only the first tspan on each line sets y explicitly.
       let runningY = parseFloat(textEl.getAttribute('y') || '0')
       for (const tspan of tspans) {
-        const x = parseFloat(tspan.getAttribute('x') || '') || parseFloat(textEl.getAttribute('x') || '') || 0
+        const x = runX(tspan, textEl)
         const explicitY = tspan.getAttribute('y')
         if (explicitY) runningY = parseFloat(explicitY)
         const text = tspan.textContent || ''
@@ -401,7 +427,7 @@ export function showGlow(editor: Editor, shapeId: string): (() => void) | null {
   const tintColor = resolveTintColor(meta.glowColor)
 
   // Find text elements within the glow rect y-ranges
-  const textEls = svgEl.querySelectorAll('text')
+  const textEls = svgHighlightRuns(svgEl as SVGSVGElement)
   const tinted: { el: SVGElement; original: string }[] = []
 
   for (const rect of meta.glowRects as GlowRect[]) {
@@ -426,7 +452,7 @@ export function showGlow(editor: Editor, shapeId: string): (() => void) | null {
         for (const tspan of tspans) {
           const ey = tspan.getAttribute('y')
           if (ey) runY = parseFloat(ey)
-          const tx = parseFloat(tspan.getAttribute('x') || '') || parseFloat(textEl.getAttribute('x') || '') || 0
+          const tx = runX(tspan, textEl)
           const tw = (tspan as SVGTextContentElement).getComputedTextLength?.() || 100
           if (runY >= yMin && runY <= yMax && tx + tw > rect.x && tx < rect.x + rect.w) {
             const el = tspan as SVGElement
@@ -661,7 +687,8 @@ function showUnresolvedCard(
   pageShapeId: string,
   _shapeId: string,
 ) {
-  const screenPos = editor.pageToScreen({ x: bounds.maxX, y: bounds.minY })
+  if (commentingOn(_shapeId) || document.querySelector('.highlight-voice-card')) return
+  document.querySelectorAll('.hl-source-card').forEach(el => el.remove())
   const tintColor = TINT_COLORS[hlColor] || TINT_COLORS.yellow
 
   const card = document.createElement('div')
@@ -733,16 +760,6 @@ function showUnresolvedCard(
     console.warn('[highlighter-snap] screenshot fallback failed:', e)
   }
 
-  // Position
-  const left = Math.min(screenPos.x + 12, window.innerWidth - 380)
-  const top = Math.max(screenPos.y - 10, 8)
-  Object.assign(card.style, {
-    position: 'fixed',
-    left: `${left}px`,
-    top: `${top}px`,
-    zIndex: '99999',
-  })
-
   // Auto-dismiss after 8s
   document.body.appendChild(card)
   setTimeout(() => { try { card.remove() } catch {} }, 8000)
@@ -804,7 +821,7 @@ export async function extractToOutline(
 }
 
 /**
- * Show a transient source context card near a highlight.
+ * Show a transient source context card in a fixed screen corner.
  * Displays the resolved tex source lines with the matched region highlighted.
  * Also used on hover (browse tool) — call showSourceContextCardForShape for that.
  */
@@ -817,13 +834,13 @@ function showSourceContextCard(
   shapeId?: string,
   projectName = '',
 ): HTMLElement | null {
+  if (shapeId && (commentingOn(shapeId) || document.querySelector('.highlight-voice-card'))) return null
   const displayLines = anchoredSourceLines(sourceLines)
   if (displayLines.length === 0) return null
 
   // Remove any existing card before showing a new one
   document.querySelectorAll('.hl-source-card').forEach(el => el.remove())
 
-  const screenPos = editor.pageToScreen({ x: bounds.maxX, y: bounds.minY })
   const tintColor = TINT_COLORS[hlColor] || TINT_COLORS.yellow
 
   // Build the card
@@ -964,15 +981,7 @@ function showSourceContextCard(
 
   card.appendChild(body)
 
-  // Position
-  const left = Math.min(screenPos.x + 12, window.innerWidth - 380)
-  const top = Math.max(screenPos.y - 10, 8)
-  Object.assign(card.style, {
-    position: 'fixed',
-    left: `${left}px`,
-    top: `${top}px`,
-    zIndex: '99999',
-  })
+  if (shapeId) showHighlightComments(card, editor, shapeId)
 
   // Click card to insert chip into active chat input
   if (shapeId) {
@@ -1105,10 +1114,22 @@ function showSourceContextCard(
 export function showSourceContextCardForShape(editor: Editor, shapeId: string): (() => void) | null {
   const shape = editor.getShape(shapeId as any)
   if (!shape || (shape.type as string) !== 'highlight') return null
+  if (document.querySelector('.highlight-voice-card')) return null
 
   const meta = shape.meta as any
   const sourceLines: SourceLine[] = meta?.sourceLines
-  if (!sourceLines || sourceLines.length === 0) return null
+  if (!sourceLines?.length || !anchoredSourceLines(sourceLines).length) {
+    if (!highlightComments(meta).length && !canDictateHighlight()) return null
+    const card = document.createElement('div')
+    card.className = 'hl-source-card'
+    const label = document.createElement('div')
+    label.className = 'hl-source-card-body'
+    label.textContent = meta.highlightText || 'Unplaced highlight'
+    card.append(label)
+    showHighlightComments(card, editor, shape.id)
+    document.body.append(card)
+    return () => card.remove()
+  }
 
   const bounds = editor.getShapePageBounds(shapeId as any)
   if (!bounds) return null

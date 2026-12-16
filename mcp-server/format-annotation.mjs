@@ -85,6 +85,11 @@ export function formatHighlight(annotation) {
   } else if (annotation.lines?.length > 0) {
     out += `\n  covers lines ${annotation.lines[0].line}–${annotation.lines[annotation.lines.length - 1].line}`
   }
+  if (Array.isArray(annotation.voiceComments)) {
+    for (const comment of annotation.voiceComments) {
+      if (typeof comment?.text === 'string') out += `\n  ${comment.author || 'Voice'} · ${comment.text}`
+    }
+  }
   return out
 }
 

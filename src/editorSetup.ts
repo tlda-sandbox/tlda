@@ -21,6 +21,7 @@ import { anchorShape, CLUSTERABLE_MARGIN_TYPES } from './anchorCluster'
 import { remapHighlights } from './highlightRemap'
 import { snapHighlighterToText, restoreHighlightsFromShapes, showSourceContextCardForShape } from './highlighterSnap'
 import { snapHtmlHighlightToText } from './htmlSelection'
+import { beginHighlightVoice, cancelHighlightVoice } from './highlightVoice'
 import { BESIDE_PAPER_ROLE, placeBesidePaper } from './loaders/besidePaper'
 import type { HtmlPageEntry } from './loaders/htmlLoader'
 import { compareColumnRightEdge, watchBesidePaper } from './besidePaperRestack'
@@ -1238,22 +1239,26 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
       // to complete (user lifts pen), then snap. We detect completion by watching
       // for the editing shape to clear (user finishes the stroke).
       if (shape.type === 'highlight' && source === 'user') {
-        // Wait for pen lift by polling editor.inputs.isPointing.
-        // editor.on('event', pointer_up) doesn't fire during highlight.drawing state
-        // because TLDraw's state machine consumes the event first.
-        // isPointing is TLDraw's own reactive state — no event interception needed.
-        let done = false
-
+        if (editor.inputs.getIsPointing() && editor.getCurrentToolId() === 'highlight'
+          && !isInRibbonZone(editor, shape.id)) {
+          beginHighlightVoice(editor, shape.id)
+        }
         const processShape = () => {
-          if (done) return
-          done = true
+          if (editor.isDisposed) return
           const s = editor.getShape(shape.id as any)
           if (!s) { log.warn('outline-hl', 'processShape: shape gone'); return }
+          // A long stroke can outlast a timer. Only match the completed
+          // geometry, even if another stroke is already under way.
+          if (s.type === 'highlight' && !s.props.isComplete && editor.root.getPath().includes('.drawing')) {
+            setTimeout(processShape, 100)
+            return
+          }
           const bounds = editor.getShapePageBounds(shape.id as any)
           log.info('outline-hl', 'processShape', { color: (s.props as any)?.color, w: bounds?.width, h: bounds?.height })
           if (!bounds || (bounds.width < 5 && bounds.height < 10)) { log.warn('outline-hl', 'processShape: too small', { w: bounds?.width, h: bounds?.height }); return }
           // Ribbon zone: highlight drawn in left margin → update understanding lines
           if (isInRibbonZone(editor, shape.id as any)) {
+            cancelHighlightVoice(shape.id)
             processRibbonHighlight(editor, shape.id as any, document.name, document.pages)
             return
           }
@@ -1267,20 +1272,7 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
           processHighlightFeedback(editor, shape.id, document.name)
         }
 
-        const tryProcess = () => {
-          if (done) return
-          const toolPath = editor.root.getPath()
-          if (toolPath.includes('.drawing')) {
-            setTimeout(tryProcess, 100)
-            return
-          }
-          processShape()
-        }
-
-        // Wait 300ms (shape geometry settles), then poll until stroke completes
-        setTimeout(tryProcess, 300)
-        // Safety fallback: process after 5s regardless
-        setTimeout(() => { if (!done) processShape() }, 5000)
+        setTimeout(processShape, 300)
       }
     }
   })
@@ -1579,7 +1571,7 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
         const hoveredId = editor.getHoveredShapeId()
         const id = hoveredId ?? null
         if (id === glowShapeId) return
-        // Bridge zone: delay cleanup so cursor can move to the card
+        // The source card lives in a screen corner. Leave time to reach it.
         if (!id && glowCleanup) {
           glowShapeId = null // prevent subsequent fires from resetting the timer
           if (cleanupTimer) clearTimeout(cleanupTimer)
@@ -1598,7 +1590,7 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
             }
             if (glowCleanup) { glowCleanup(); glowCleanup = null }
             glowShapeId = null
-          }, 300)
+          }, 1200)
           return
         }
         if (cleanupTimer) { clearTimeout(cleanupTimer); cleanupTimer = null }

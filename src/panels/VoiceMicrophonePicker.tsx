@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import { VoiceTranscript } from './VoiceTranscript'
 // @ts-ignore — vanilla JS module
 import { chooseVoiceInput, preferredVoiceInput, subscribeVoiceInput, voiceInputObservation } from '../voice.mjs'
 import {
@@ -130,7 +131,8 @@ export function VoiceMicrophonePicker({ browserManaged }: { browserManaged: bool
           <span>Include collaborators</span>
         </label>
         <div className="prefs-hint prefs-microphone-helper">
-          Include collaborators&apos; LiveKit audio and attributed speech in recordings without muting the call.
+          With Deepgram and voice on, include each LiveKit speaker in the tab transcript.
+          This also includes their audio in recordings without muting the call.
         </div>
         <div role="status" className="prefs-section-summary prefs-microphone-substatus prefs-microphone-collaborators-status">
           {collaborators.includeCollaborators ? (
@@ -145,6 +147,7 @@ export function VoiceMicrophonePicker({ browserManaged }: { browserManaged: bool
       </div>
     )}
 
+    <VoiceTranscript />
     <div role="status" className="prefs-section-summary prefs-microphone-status">
       {browserManaged
         ? <div>Browser dictation uses System default and cannot report the active input.{selected && ' Choose System default or use Deepgram with your saved microphone.'}</div>

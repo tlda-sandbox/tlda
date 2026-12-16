@@ -2029,32 +2029,48 @@ ${PREVIEW_EYE_BRIDGE}
       if (!node) return null;
       return node.nodeType === 1 ? node : node.parentElement;
     }
-    function tldaSelectionLine(range) {
+    function tldaSelectionAnchor(range) {
       var node = tldaElementFromNode(range.commonAncestorContainer) || tldaElementFromNode(range.startContainer);
       while (node && node !== document.body && node !== document.documentElement) {
-        if (node.id) {
-          var m = String(node.id).match(/^line-(\\d+)$/);
-          if (m) return parseInt(m[1], 10);
+        var m = String(node.id).match(/^line-(\\d+)$/);
+        var line = Number(node.getAttribute('data-source-line') || node.getAttribute('data-line') || (m && m[1]));
+        if (line > 0) {
+          var before = range.cloneRange();
+          before.setStart(node, 0);
+          before.setEnd(range.startContainer, range.startOffset);
+          var leading = before.cloneContents();
+          leading.querySelectorAll('.katex').forEach(function(el) { el.remove(); });
+          var prefix = (leading.textContent || '') + range.toString().match(/^\\s*/)[0];
+          return { line: line, file: node.getAttribute('data-source-file'), offset: prefix.replace(/\\s+/g, ' ').trimStart().length };
         }
         node = node.parentElement;
       }
-      return null;
+      return { line: null };
     }
+    var tldaHadTextSelection = false;
     function tldaPostTextSelection() {
       if (window.parent === window) return;
       var sel = window.getSelection && window.getSelection();
       var text = sel ? String(sel.toString() || '').trim() : '';
-      if (!sel || sel.rangeCount === 0 || !text) return;
+      if (!sel || sel.rangeCount === 0 || !text) {
+        if (tldaHadTextSelection) window.parent.postMessage({ type: 'tlda-text-selection', shapeId: shapeId, text: '' }, '*');
+        tldaHadTextSelection = false;
+        return;
+      }
       var range = sel.getRangeAt(0);
       var rect = range.getBoundingClientRect();
       if (!rect || (rect.width <= 0 && rect.height <= 0)) return;
       var scrollY = window.scrollY || document.documentElement.scrollTop || 0;
       var scrollX = window.scrollX || document.documentElement.scrollLeft || 0;
+      var anchor = tldaSelectionAnchor(range);
+      tldaHadTextSelection = true;
       window.parent.postMessage({
         type: 'tlda-text-selection',
         shapeId: shapeId,
         text: text,
-        line: tldaSelectionLine(range),
+        line: anchor.line,
+        file: anchor.file,
+        offset: anchor.offset,
         rect: {
           left: rect.left,
           top: rect.top,

@@ -1533,8 +1533,70 @@ html[data-theme="dark"] .identity-auto-notice {
 }
 
 /* Highlight source context card */
+.voice-transcript {
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+}
+.voice-transcript summary { cursor: pointer; padding: 5px 0; }
+.voice-transcript textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 8em;
+  margin: 6px 0;
+  padding: 6px;
+  background: transparent;
+  color: inherit;
+  font: 12px/1.5 monospace;
+  resize: vertical;
+}
+.voice-transcript button { margin-inline-end: 6px; }
+
+.highlight-voice-card, .hl-source-card {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 99999;
+  box-sizing: border-box;
+  max-width: min(480px, 100vw - 24px);
+}
+.highlight-voice-card {
+  width: min(350px, 100vw - 24px);
+  background: #191d26;
+  border: 1px solid #525969;
+  border-radius: 12px;
+  box-shadow: 0 4px 16px #0004;
+  padding: 8px;
+  color: #f4f5fa;
+  font: 14px/1.4 system-ui, sans-serif;
+}
+.highlight-voice-card > div:first-child { display: flex; gap: 6px; }
+.highlight-voice-card button, .hl-comment-actions button {
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  background: #343b4b;
+  color: inherit;
+  font: inherit;
+  padding: 0 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.highlight-voice-card button:first-child { background: #c7eddb; color: #103b30; font-weight: 600; }
+.highlight-voice-card button:disabled { opacity: .55; }
+.highlight-voice-card button:last-child { margin-left: auto; font-size: 22px; }
+.highlight-voice-quote, .highlight-voice-speech {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  height: 2.8em;
+  margin: 7px 4px 2px;
+  overscroll-behavior: contain;
+}
+.highlight-voice-quote { color: #f6da9f; }
+.hl-comment-actions { margin: 0 10px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.hl-comment-actions button { min-height: 32px; margin: 4px; }
 .hl-source-card {
-  max-width: 480px;
   background: rgba(20, 20, 30, 0.92);
   color: #e0e0e0;
   border-radius: 6px;
@@ -1547,7 +1609,8 @@ html[data-theme="dark"] .identity-auto-notice {
   cursor: pointer;
   opacity: var(--ui-tone-full);
   transition: opacity 1s ease-out;
-  overflow: hidden;
+  overflow: auto;
+  max-height: 40vh;
 }
 .hl-source-card-header {
   padding: 4px 10px;
