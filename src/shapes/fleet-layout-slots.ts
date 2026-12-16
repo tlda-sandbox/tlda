@@ -2,7 +2,7 @@ import { createShapeId, type Editor, type TLShapePartial } from 'tldraw'
 import { getDeviceId, getHumanId } from '../fleet/fleet-data.mjs'
 import { getPref, setPref } from '../preferences'
 import { getLayoutReadabilityTokens } from '../readabilityProfile'
-import { visiblePaperInk, showBesidePaper } from '../paperReadingWidth'
+import { PAPER_LEAN_READ_WIDTH, readingLeft, showBesidePaper, visiblePaperInk } from '../paperReadingWidth'
 import { getVisiblePaperLeanSections, setPaperLeanVisible } from '../paperLeanVisibility'
 import { currentDocumentInfo } from '../loaders/types'
 import { fleetPanelDefaultProps, type FleetPanelType } from './fleet-panel-registry'
@@ -71,6 +71,11 @@ export function recallLayout(editor: Editor, slot: number) {
 }
 
 export function readingLayout(editor: Editor, mode: 'Chat' | 'Editor' | 'Stack' | 'Lean', side: FleetMarginSide) {
+  // The right margin normally follows the far edge of Lean. A request for
+  // another column immediately beside the paper vacates that space locally.
+  if (side === 'right' && currentDocumentInfo && getVisiblePaperLeanSections(editor).length && mode !== 'Lean') {
+    setPaperLeanVisible(currentDocumentInfo.name, false)
+  }
   const view = hudPlacement(editor)
   if (!view) return
   if (mode === 'Lean') {
@@ -78,7 +83,7 @@ export function readingLayout(editor: Editor, mode: 'Chat' | 'Editor' | 'Stack' 
     setPaperLeanVisible(currentDocumentInfo.name, true)
     const section = getVisiblePaperLeanSections(editor)[0]
     const bounds = section && editor.getShapePageBounds(section.shapeId)
-    if (bounds) showBesidePaper(editor, 'right', editor.pageToScreen({ x: bounds.x + Math.min(bounds.w, 600), y: 0 }).x, view.edges.left)
+    if (bounds) showBesidePaper(editor, 'right', editor.pageToScreen({ x: bounds.x + Math.min(bounds.w, PAPER_LEAN_READ_WIDTH), y: 0 }).x, view.edges.left)
     return
   }
   const vp = editor.getViewportScreenBounds()
@@ -86,7 +91,7 @@ export function readingLayout(editor: Editor, mode: 'Chat' | 'Editor' | 'Stack' 
   const left = side === 'left'
   const ink = visiblePaperInk(editor)
   const span = left ? (ink?.right ?? view.edges.right) - view.edges.left : view.edges.right - (ink?.left ?? view.edges.left)
-  const w = Math.max(240, Math.min(columnW, Math.floor(vp.w - span - marginGap)))
+  const w = Math.max(240, Math.min(columnW, Math.floor(vp.maxX - readingLeft(editor) - span - marginGap)))
   const x = left ? -marginGap - w : marginGap
   const h = mode === 'Stack' ? Math.floor((totalH - gap) / 2) : totalH
   const y = Math.min(100, Math.max(0, vp.h - totalH))

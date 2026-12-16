@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { Editor, TLShapePartial } from 'tldraw'
 import { subscribePref } from '../preferences'
-import { getFleetNudgeStrengthPx, getLayoutReadabilityTokens } from '../readabilityProfile'
+import { getFleetNudgeStrengthPx, getLayoutReadabilityTokens, readabilityStyleVars } from '../readabilityProfile'
+import { getVisiblePaperLeanSections } from '../paperLeanVisibility'
 import { hudPanels, hudPlacement, panelPosition, rememberHudPlacement, type HudPlacement } from '../shapes/fleet-placement'
 import { deviceLayouts, readingLayout, recallLayout, storeLayout } from '../shapes/fleet-layout-slots'
 import type { FleetMarginSide } from '../shapes/fleet-layout-wrap'
@@ -75,7 +76,7 @@ export function FleetLayoutOptions({ editor, hasLean, close }: {
     el.showModal()
     return () => el.close()
   }, [])
-  return createPortal(<dialog ref={dialog} className="fleet-layout-options" aria-label="Custom layouts"
+  return createPortal(<dialog ref={dialog} className="fleet-layout-options" aria-label="Custom layouts" style={readabilityStyleVars()}
     onCancel={close} onPointerDown={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
     <header><strong>Move panels between margins</strong><button onClick={close}>Done</button></header>
     {view ? <>
@@ -90,6 +91,8 @@ export function FleetLayoutOptions({ editor, hasLean, close }: {
           </button>)}
         {hasLean && <button onClick={() => { readingLayout(editor, 'Lean', 'right'); close() }}>Lean</button>}
       </section>
+      {side === 'right' && getVisiblePaperLeanSections(editor).length > 0 &&
+        <p>Choosing Chat or Editor on the right hides Lean in your view.</p>}
       <section><strong>Saved on this device</strong>
         {[1,2,3].map(i => <span key={i}>
           {slots[i] && <button onClick={() => { recallLayout(editor, i); close() }}>Recall {i}</button>}

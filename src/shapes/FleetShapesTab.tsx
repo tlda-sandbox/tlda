@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { Editor } from 'tldraw'
 import { createHudPanel } from './fleet-utils'
@@ -18,6 +18,15 @@ export function FleetShapesTab({ editor }: { editor: Editor }) {
   const [anchor, setAnchor] = useState<DOMRect | null>(null)
   const [ghost, setGhost] = useState<PanelRect | null>(null)
   const cancel = useRef<() => void>(() => {})
+
+  useLayoutEffect(() => {
+    const el = menu.current
+    if (!anchor || !el || !button.current) return
+    el.style.setProperty('--fleet-base-font', getComputedStyle(button.current).getPropertyValue('--fleet-base-font'))
+    const { width, height } = el.getBoundingClientRect()
+    el.style.left = Math.max(6, Math.min(window.innerWidth - 6, anchor.right) - width) + 'px'
+    el.style.top = Math.max(6, Math.min(window.innerHeight - 6 - height, anchor.y - height / 2)) + 'px'
+  }, [anchor, ghost])
 
   useEffect(() => {
     if (!anchor) return
@@ -86,8 +95,6 @@ export function FleetShapesTab({ editor }: { editor: Editor }) {
       <div className="fleet-tool-ghost fleet-shapes-ghost"
         style={{ left: ghost.x, top: ghost.y, width: ghost.w, height: ghost.h }}/> :
       <div className="fleet-shapes-palette" role="dialog" aria-label="Shapes" ref={menu}
-        style={{ left: Math.max(6, Math.min(window.innerWidth - 266, anchor.right - 260)),
-          top: Math.max(6, Math.min(window.innerHeight - 240, anchor.y - 105)) }}
         onPointerDown={e => e.stopPropagation()}>
         <strong>Drag a shape into place</strong>
         {choices.map(([type, label]) => <button key={type} onPointerDown={e => drag(e, type)}>{label}</button>)}

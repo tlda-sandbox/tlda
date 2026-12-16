@@ -2092,8 +2092,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   position: relative;
 }
 .fleet-chat-shape .tool-linenum {
-  color: var(--text-dim);
-  opacity: var(--content-tone-dim);
+  color: var(--text);
   min-width: 16px;
 }
 .fleet-chat-shape .tool-name { color: var(--text); }
@@ -2121,8 +2120,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   align-items: baseline;
 }
 .fleet-chat-shape .tool-bash-summary {
-  color: var(--text-dim);
-  opacity: var(--content-tone-dim);
+  color: var(--text);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2130,8 +2128,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 }
 .fleet-chat-shape .tool-duration,
 .fleet-chat-shape .tool-waiting-badge {
-  color: var(--text-dim);
-  opacity: var(--content-tone-dim);
+  color: var(--text);
   font-size: var(--fleet-font-secondary);
   font-variant-numeric: tabular-nums;
   margin-left: auto;
@@ -2579,6 +2576,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 }
 .fleet-chat-shape .chat-activity-card {
   position: relative;
+  opacity: var(--fleet-content-alpha, 1);
   margin: 3px 0;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -2645,8 +2643,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 .fleet-chat-shape .chat-activity-card .activity-agent { font-weight: 500; }
 .fleet-chat-shape .chat-activity-card .activity-ctx {
   font-size: var(--fleet-font-secondary);
-  color: var(--text-dim, #666);
-  opacity: var(--ui-tone-active);
 }
 .fleet-chat-shape .chat-activity-card .activity-detail {
   padding: 2px 8px 4px;
@@ -2655,8 +2651,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 .fleet-chat-shape .chat-activity-card .activity-badge {
   float: right;
   font-size: var(--fleet-font-body);
-  color: var(--text-dim, #666);
-  opacity: var(--content-tone-dim);
+  color: var(--text);
   margin-left: 8px;
 }
 .fleet-chat-shape .chat-activity-card .activity-badge .activity-agent { font-weight: 500; }
@@ -2666,13 +2661,10 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 }
 .fleet-chat-shape .chat-activity-card .activity-count {
   font-size: var(--fleet-font-secondary);
-  color: var(--text-dim, #666);
-  opacity: var(--content-tone-dim);
   margin-left: 2px;
 }
 .fleet-chat-shape .chat-activity-card .activity-text-block {
   color: var(--text, #8888a0);
-  opacity: var(--ui-tone-active);
   font-size: var(--fleet-font-activity);
   line-height: var(--fleet-line-height, 1.5);
   white-space: pre-wrap;
@@ -2685,7 +2677,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 }
 .fleet-chat-shape .chat-activity-card .activity-reasoning-block {
   color: var(--text, #8888a0);
-  opacity: var(--ui-tone-active);
   font-size: var(--fleet-font-activity);
   line-height: var(--fleet-line-height, 1.45);
   white-space: pre-wrap;
@@ -2694,16 +2685,13 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 }
 .fleet-chat-shape .chat-activity-card .activity-reasoning-block .reasoning-header {
   font-size: var(--fleet-font-secondary);
-  color: var(--text-dim, #666);
-  opacity: var(--ui-tone-active);
   margin-bottom: 1px;
 }
 .fleet-chat-shape .chat-activity-card .activity-reasoning-block .reasoning-expand {
   display: block;
   width: 100%;
   text-align: inherit;
-  color: var(--text-dim, #666);
-  opacity: var(--ui-tone-active);
+  color: inherit;
   cursor: pointer;
   font-size: var(--fleet-font-secondary);
   padding: 1px 0;
@@ -2711,7 +2699,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 .fleet-chat-shape .chat-activity-card:not(.collapsed) .activity-header { display: none; }
 .fleet-chat-shape .activity-latest-prose {
   color: var(--text, #8888a0);
-  opacity: var(--ui-tone-active);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4957,18 +4944,16 @@ body.phone-mode .fleet-chat-shape .fleet-chat-input-underlay {
 .chat-thinking {
   font-style: italic;
   font-size: var(--fleet-font-activity);
-  opacity: calc(var(--ui-tone-active) * var(--fleet-chrome-alpha, 1));
   pointer-events: none;
 }
 .chat-thinking .thinking-text {
-  color: var(--text-dim, #888);
+  color: var(--text);
 }
 .chat-thinking .thinking-elapsed {
   display: inline-block;
   width: 5em;
   line-height: 1.4;
-  color: var(--text-dim, #888);
-  opacity: var(--ui-tone-active);
+  color: var(--text);
   font-size: inherit;
 }
 /* 3-tier Focus visual salience (Everything / Discussion + thinking / Discussion).
@@ -4976,10 +4961,10 @@ body.phone-mode .fleet-chat-shape .fleet-chat-input-underlay {
    bottom-right buttons, pills, or menus. Discussion messages stay full contrast
    in every tier, and receded activity stays calm without brightening on hover. */
 body[data-focus="discussion-thinking"] .chat-thinking {
-  opacity: calc(var(--ui-tone-rest) * var(--fleet-chrome-alpha, 1));
+  opacity: calc(0.9 * var(--fleet-content-alpha, 1));
 }
 body[data-focus="discussion"] .chat-thinking {
-  opacity: calc(0.48 * var(--fleet-chrome-alpha, 1));
+  opacity: calc(0.86 * var(--fleet-content-alpha, 1));
 }
 body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .chat-thinking .thinking-elapsed {
   display: none;
@@ -4991,10 +4976,9 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .chat-thi
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card {
   border-color: color-mix(in srgb, var(--border) 55%, transparent);
 }
-body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.tool-run-card, .edit-diff, .code-block-wrap) {
+body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.activity-badge, .tool-run-card, .edit-diff, .code-block-wrap):not(.tool-run-card *) {
   opacity: 0.9;
 }
-body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.activity-badge, .activity-count, .activity-ctx),
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card.collapsed .activity-header > :not(.activity-latest-prose) {
   opacity: 0.68;
 }
@@ -5003,7 +4987,7 @@ body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card.col
    all activity cards (thinking, reasoning, tool runs, and collapsed headers)
    recede quietly. */
 body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card {
-  opacity: 0.86;
+  opacity: calc(0.86 * var(--fleet-content-alpha, 1));
   border-color: color-mix(in srgb, var(--border) 48%, transparent);
 }
 
