@@ -246,6 +246,9 @@ test('3-tier Focus salience leaves non-HUD toolbars/pills untouched while quieti
 })
 
 test('reading content and tool summary selectors use --content-tone-* rather than --ui-tone-rest/dormant', () => {
+  const ambient = ruleBody(fleetChatCss, /^\.fleet-chat-shape \.ambient$/)
+  assert.match(ambient, /calc\(var\(--content-tone-muted\) \* var\(--fleet-content-alpha, 1\)\)/,
+    'Agent-to-agent messages must stay quieter than discussion as the content slider moves')
   const chatContentSelectors = [
     /^\.fleet-chat-shape \.ambient$/,
     /^\.fleet-chat-shape \.tool-bash-summary$/,

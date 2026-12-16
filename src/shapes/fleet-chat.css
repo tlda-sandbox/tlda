@@ -1979,7 +1979,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 
 /* --- Ambient messages --- */
 .fleet-chat-shape .ambient {
-  opacity: var(--content-tone-muted);
+  opacity: calc(var(--content-tone-muted) * var(--fleet-content-alpha, 1));
 }
 
 /* --- Syntax highlighting tokens --- */
