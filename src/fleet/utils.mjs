@@ -1,3 +1,4 @@
+import { agentNickClass } from './agent-palette.mjs'
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 // npm marked used as a fallback when window.marked (CDN) is not yet available:
@@ -112,18 +113,11 @@ export function isActive(a) {
 }
 
 // --- Nick colors (stable per-agent) ---
-const nickColors = ['nick-agent-0','nick-agent-1','nick-agent-2','nick-agent-3','nick-agent-4','nick-agent-5']
-const nickMap = new Map()
-let nickIdx = 0
 
 export function getNickClass(id) {
   if (isHumanId(id)) return 'nick-human'
   if (id === 'keepalive') return 'nick-keepalive'
-  if (!nickMap.has(id)) {
-    nickMap.set(id, nickColors[nickIdx % nickColors.length])
-    nickIdx++
-  }
-  return nickMap.get(id)
+  return agentNickClass(id)
 }
 
 // --- Shared agent pill renderer ---

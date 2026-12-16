@@ -29,6 +29,10 @@ import { chromeConditionClass, useChromeConditionSeverity } from '../chrome/useC
 import { clearChromeCondition, setChromeCondition } from '../chrome/conditions'
 import { getPaperLeanSections, subscribePaperLeanVisibility } from '../paperLeanVisibility'
 import './FleetIconPill.css'
+import { FleetLayoutOptions } from './FleetLayoutOptions'
+import { hudPlacement } from '../shapes/fleet-placement'
+import { showBesidePaper } from '../paperReadingWidth'
+import { getLayoutReadabilityTokens } from '../readabilityProfile'
 
 // Basestar hull paths (drawn in a flipped coord system: translate(0,960) scale(1,-1)).
 // Shared by the open (filled) and minimized (outline) renders.
@@ -285,6 +289,16 @@ function applyFleetLayoutPreset({
       }
       requestAnimationFrame(() => {
         dispatchFleetHudReset()
+        if (presetId === 'big-chat' && (source === 'badge-drag-release' || source === 'fan-preset')) {
+          const view = hudPlacement(mainEditor)
+          const chat = mainEditor.getCurrentPageShapes().find(s =>
+            String(s.type) === 'fleet-chat' && isFleetShapeForOwnerKey(s, result.userId, result.deviceId))
+          const bounds = chat && mainEditor.getShapePageBounds(chat.id)
+          if (view && bounds) {
+            const { marginGap } = getLayoutReadabilityTokens(mainEditor.getViewportScreenBounds())
+            showBesidePaper(mainEditor, 'left', view.edges.left - marginGap - bounds.w, view.edges.right)
+          }
+        }
       })
       return
     }
@@ -335,6 +349,7 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
   const [hidden, setHidden] = useState(() => isFleetHidden())
   const [dragging, setDragging] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [optionsOpen, setOptionsOpen] = useState(false)
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null)
   const [sliderAnchor, setSliderAnchor] = useState<DOMRect | null>(null)
 
@@ -503,11 +518,25 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
     }
   }, [applyPreset, identity.id, identity.name, identity.needsIdentity, identity.login, identity.register, mainEditor, presets])
 
-  const layoutSliderOptions = useMemo(() => presets.map(preset => ({
+  const layoutSliderOptions = useMemo(() => [{
+    id: 'custom-layouts',
+    label: 'Custom layouts, overview and saved slots',
+    render: () => <span style={{ fontSize: 20 }}>⊞</span>,
+  }, ...presets.map(preset => ({
     id: preset.id,
     label: preset.title,
     render: () => <LayoutIcon id={preset.id} size={20} />,
-  })), [presets])
+  }))], [presets])
+
+  const choose = useCallback((index: number, source: LayoutSource = 'fan-preset') => {
+    if (index > 0) return applyPreset(index - 1, source)
+    setPickerOpen(false)
+    if (isFleetHidden()) {
+      setFleetHudExpanded(true)
+      setHidden(false)
+    }
+    setOptionsOpen(true)
+  }, [applyPreset])
 
   /** Click handler — desktop toggles HUD; touch opens the reachable layout slider. */
   const handleClick = useCallback((e: React.MouseEvent) => {
@@ -558,7 +587,7 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
         const idx = pickCornerSliderIndex({
           clientX: ev.clientX,
           anchorRect: anchor,
-          count: presets.length,
+          count: layoutSliderOptions.length,
           slotWidth: ITEM_W,
           gap: ITEM_GAP,
         })
@@ -585,7 +614,7 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
       if (isDragRef.current) {
         const idx = selectedIdxRef.current
         if (idx !== null) {
-          applyPreset(idx, 'badge-drag-release')
+          choose(idx, 'badge-drag-release')
         }
         justDraggedRef.current = true  // suppress the upcoming onClick
         cleanup()
@@ -606,7 +635,7 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
     window.addEventListener('pointermove', onMove, true)
     window.addEventListener('pointerup', onUp, true)
     window.addEventListener('pointercancel', onCancel, true)
-  }, [applyPreset])
+  }, [choose, layoutSliderOptions.length])
 
   return (
     <div
@@ -671,9 +700,10 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
           className="fleet-layout-slider"
           options={layoutSliderOptions}
           activeIndex={selectedIdx}
-          onSelect={applyPreset}
+          onSelect={choose}
         />
       )}
+      {optionsOpen && <FleetLayoutOptions editor={mainEditor} hasLean={hasLeanColumn} close={() => setOptionsOpen(false)} />}
     </div>
   )
 }

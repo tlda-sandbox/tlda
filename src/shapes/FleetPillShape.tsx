@@ -31,7 +31,10 @@ import { requestManagedSurface } from '../wm/managed-surfaces'
 import { parseCanonicalEventReference, parseCanonicalReference } from '../../shared/canonical-references.mjs'
 import { markdownBasenameFallback, titleFromMarkdown } from '../../shared/markdown-title.mjs'
 import { sendCanvasPageShapesToBack } from './document-pages'
-import { createFleetShape, FLEET_SHAPE_TYPES, placeFleetShapeAtScreenPoint } from './fleet-utils'
+import { createFleetShape, createHudPanel, placeFleetShapeAtScreenPoint } from './fleet-utils'
+import { FLEET_SHAPE_TYPES, FLEET_TOOL_DIMS } from './fleet-panel-registry'
+import { hudOrigins, hudPanels, panelPreview } from './fleet-placement'
+import { useFleetInteractionFrame } from '../wm/useFleetInteractionFrame'
 import { isMyFleetShape } from './fleet-ownership'
 import { getHudEditor } from '../wm/editor-host-bridge'
 import { FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
@@ -74,8 +77,7 @@ import {
 
 const PILL_W = 70
 const PILL_H = 18
-const CHAT_W = 400
-const CHAT_H = 600
+const { w: CHAT_W, h: CHAT_H } = FLEET_TOOL_DIMS['fleet-chat']
 const REPORT_ARTIFACT_W = 520
 const REPORT_ARTIFACT_H = 360
 export const MARKDOWN_DOCVIEW_W = 650
@@ -935,6 +937,12 @@ export async function dropPillOnTarget(
       meta: { ...anchorMeta } as unknown as Partial<JsonObject>,
     })
   } else if (!content && (!hitShape || hitShape.type !== 'fleet-agents')) {
+    if (frame.viewportId && hudOrigins(createEditor)) {
+      const pointer = pagePointToClient(editor, pagePoint, frame.viewportId)
+      const rect = panelPreview(createEditor, pointer, { ...pointer, w: CHAT_W, h: CHAT_H })
+      await createHudPanel(createEditor, 'fleet-chat', rect, { filter: fleetFilterForPillDrop(draggedPillType, value) })
+      return
+    }
     await createFleetShape(createEditor, 'fleet-chat', createPagePoint.x, createPagePoint.y, {
       w: CHAT_W,
       h: CHAT_H,
@@ -1231,10 +1239,24 @@ export class FleetPillShapeUtil extends BaseBoxShapeUtil<any> {
     const isFileBackedDoc = pillType === 'doc' && typeof shape.props.value === 'string' && shape.props.value.startsWith('file:')
     const isDotForm = (pillType === 'doc' && !isFileBackedDoc) || pillType === 'annotation' || pillType === 'file'
     const isAgentPill = pillType === 'agent' || pillType === 'label' || pillType === 'team'
+    const frame = useFleetInteractionFrame()
+    const preview = useValue('agent-chat-preview', () => {
+      if (!isAgentPill || !frame.viewportId) return null
+      const origins = hudOrigins(editor)
+      if (!origins) return null
+      const origin = pagePointToClient(editor, shape, frame.viewportId)
+      const pointer = { x: origin.x + shape.props.w / 2, y: origin.y + shape.props.h / 2 }
+      const start = _snapState.expanded ? origin : pointer
+      const rect = panelPreview(editor, pointer, { x: start.x, y: start.y, w: CHAT_W, h: CHAT_H })
+      const over = hudPanels(editor, origins).some(p => pointer.x >= p.x && pointer.x <= p.x + p.w &&
+        pointer.y >= p.y && pointer.y <= p.y + p.h)
+      return { left: rect.x - origin.x, top: rect.y - origin.y, width: rect.w, height: rect.h, over }
+    }, [editor, shape, frame, isAgentPill])
 
     // Hide ghost when the pill is over an existing fleet shape (drop = filter update, not new chat)
     const overFleetShape = useValue('pill-over-fleet', () => {
       if (!isAgentPill) return false
+      if (preview) return preview.over
       const bounds = editor.getShapePageBounds(shape.id)
       if (!bounds) return false
       const cx = bounds.x + bounds.w / 2
@@ -1244,7 +1266,7 @@ export class FleetPillShapeUtil extends BaseBoxShapeUtil<any> {
         const sb = editor.getShapePageBounds(s.id)
         return sb && cx >= sb.x && cx <= sb.x + sb.w && cy >= sb.y && cy <= sb.y + sb.h
       })
-    }, [editor, shape.id, isAgentPill])
+    }, [editor, shape.id, isAgentPill, preview])
 
     // A markdown chip drops as a doc viewer over a materialized column, so its
     // drag preview is a ghost of that doc viewer at the size it will be created.
@@ -1348,8 +1370,8 @@ export class FleetPillShapeUtil extends BaseBoxShapeUtil<any> {
             alignItems: 'center',
             padding: '1px 6px',
             borderRadius: 3,
-            border: `1px solid ${color}60`,
-            background: `${color}15`,
+            border: '1px solid color-mix(in srgb, currentColor 38%, transparent)',
+            background: 'color-mix(in srgb, currentColor 8%, transparent)',
             color: color,
             fontSize: 9,
             fontWeight: 500,
@@ -1364,21 +1386,15 @@ export class FleetPillShapeUtil extends BaseBoxShapeUtil<any> {
             {isContent ? `📎 ${displayName}` : displayName}
           </span>
         </div>
-        {/* Ghost: show where a new chat will be created.
-            When expanded (pill is 400×600), the ghost fills the pill bounds.
-            When collapsed (pill is 70×18), ghost is offset from pill center.
-            Hidden when over an existing fleet shape. */}
         {isAgentPill && !overFleetShape && (
           <div
             className="fleet-chat-shape"
             style={{
               position: 'absolute',
-              // When expanded, ghost fills the pill's own bounds (0,0).
-              // When collapsed, offset to pill center.
-              top: _snapState.expanded ? 0 : PILL_H / 2,
-              left: _snapState.expanded ? 0 : PILL_W / 2,
-              width: CHAT_W,
-              height: CHAT_H,
+              top: preview?.top ?? (_snapState.expanded ? 0 : shape.props.h / 2),
+              left: preview?.left ?? (_snapState.expanded ? 0 : shape.props.w / 2),
+              width: preview?.width ?? CHAT_W,
+              height: preview?.height ?? CHAT_H,
               opacity: 0.5,
               pointerEvents: 'none',
               display: 'flex',

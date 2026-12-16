@@ -43,6 +43,7 @@ import { watchDirectoryTouchGesture } from './directory-touch-drag.mjs'
 import { FleetHudRenderGate, useIsInViewport } from './useIsInViewport'
 import { fleetPointerEventPagePoint } from '../wm/fleet-interaction-frame'
 import { useFleetInteractionFrame } from '../wm/useFleetInteractionFrame'
+import { FLEET_HUD_RIGHT_VIEWPORT_ID } from '../wm/fleet-hud-layer'
 import { cancelWMDrop, finishWMDrop, updateWMDrop } from '../wm/drop-targets'
 import { useAvailableSpawnModels } from '../fleet/useAvailableSpawnModels'
 import { useConnectedDaemons } from '../fleet/useConnectedDaemons'
@@ -468,6 +469,7 @@ export function usePillDrag() {
               type: 'fleet-pill' as any,
               x: pagePos.x - pw / 2,
               y: pagePos.y - ph / 2,
+              meta: frame.viewportId === FLEET_HUD_RIGHT_VIEWPORT_ID ? { fleetMargin: 'right' } : {},
               props: transientFleetPillProps({ w: pw, h: ph, pillType: drag.pillType, value: drag.value, displayName: drag.displayName, color: drag.color }),
             })
           }, { history: 'ignore' })
@@ -1615,7 +1617,7 @@ function OptimisticAgentRow({
   const nameText = opt.assignedName || opt.name || '…'
   // Only the server-reserved identity is a real chat target.
   const canDrag = !isError && !!opt.agentId
-  const dragColor = getFleetAgentNickColor(opt.name || opt.optimisticId, false)
+  const dragColor = getFleetAgentNickColor(opt.name || opt.optimisticId)
   const modelStr = formatFleetAgentModel(opt.model)
   const [hovered, setHovered] = useState(false)
   const showActions = (isError || unconfirmed || opt.status === 'completed') && hovered

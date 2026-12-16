@@ -1,8 +1,27 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-const { adaptiveInnerColumnWidth, projectedDocumentSpan } = await import('../src/shapes/fleet-layout-sizing.ts')
+const { adaptiveInnerColumnWidth, fitPanelOpening, projectedDocumentSpan } = await import('../src/shapes/fleet-layout-sizing.ts')
 const { planFleetLayoutShapes } = await import('../src/shapes/fleet-layout-plan.ts')
+
+test('a new panel fills the opening above a resized editor, leaving the column gap', () => {
+  const free = { x: 531, y: 104, w: 400, h: 600 }
+  const editor = { x: 528, y: 480, w: 504, h: 250 }
+  const neighbor = { x: 266, y: 100, w: 252, h: 239 }
+  const preview = (panels, strength = 14) => fitPanelOpening(free, free, panels, 10, strength, 100, 730)
+  assert.deepEqual(preview([editor, neighbor]), { x: 528, y: 100, w: 504, h: 370 })
+  assert.deepEqual(preview([editor, neighbor], 0), free)
+  assert.deepEqual(preview([neighbor]), free)
+  assert.deepEqual(preview([neighbor, editor, { ...free, w: 300, h: 240 }]), free)
+})
+
+test('a slot between two panels keeps both gaps and respects the measured column edges', () => {
+  const top = { x: 75, y: 90, w: 424, h: 120 }
+  const bottom = { ...top, y: 520 }
+  const free = { x: 45, y: 100, w: 400, h: 600 }
+  assert.deepEqual(fitPanelOpening({ x: 245, y: 400 }, free, [top, bottom], 10, 14, 100, 730),
+    { x: 75, y: 220, w: 424, h: 290 })
+})
 
 test('inner column keeps its preferred width when document and column fit', () => {
   assert.equal(adaptiveInnerColumnWidth({

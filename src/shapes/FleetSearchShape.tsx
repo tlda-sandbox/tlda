@@ -5,6 +5,7 @@
  * from:, to:, agent:, type:, since:, before:, and grouped agent-set expressions.
  * Click a result to expand and show surrounding context inline.
  */
+import { agentNickClass, agentNickColor } from '../fleet/agent-palette.mjs'
 import {
   BaseBoxShapeUtil,
   HTMLContainer,
@@ -105,13 +106,6 @@ function searchRenderMarkdown(escapedHtml: string): string {
   result = result.replace(/<a(?![^>]*target=)([^>]*href=")/g, '<a target="_blank"$1')
   return result
 }
-
-// Nick color system for embedded chat
-const nickColors = ['nick-agent-0','nick-agent-1','nick-agent-2','nick-agent-3','nick-agent-4','nick-agent-5']
-const nickHex = ['#7a9ec8','#9370db','#c8956a','#6aafb0','#b87a95','#c8b060']
-const nickMap = new Map<string, string>()
-const nickHexMap = new Map<string, string>()
-let nickIdx = 0
 
 
 const DRAG_THRESHOLD = 4
@@ -231,17 +225,11 @@ function makeChatCtx(agents: any[], tasks: any[], preambleMacros: Record<string,
     if (!id) return 'nick-agent-0'
     const a = agents.find((a: any) => a.id === id)
     if (a?.human) return 'nick-human'
-    if (!nickMap.has(id)) {
-      const idx = nickIdx % nickColors.length
-      nickMap.set(id, nickColors[idx])
-      nickHexMap.set(id, nickHex[idx])
-      nickIdx++
-    }
-    return nickMap.get(id)!
+    return agentNickClass(id)
   }
   return {
     agentLabel, getNickClass,
-    getAgentColor: (id: string) => nickHexMap.get(id) || '#9370db',
+    getAgentColor: agentNickColor,
     isHumanId: (id: string) => !!(agents.find((a: any) => a.id === id)?.human),
     getAgents: () => agents,
     getTasks: () => tasks,

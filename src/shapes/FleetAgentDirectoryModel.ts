@@ -16,19 +16,8 @@ import { machineOfDaemonKey } from '../../shared/agent-move-target.mjs'
 import { resolveModelAlias } from '../../shared/model-alias-history.mjs'
 import { agentPanelColumnOrder, compareFleetAgentActivityBins, fleetAgentActivityBin, type AgentPanelActivitySort, type AgentPanelSortKeys, type AgentPanelView } from './fleet-agent-panel-order.ts'
 
-const NICK_COLORS = ['#7a9ec8', '#9370db', '#c8956a', '#6aafb0', '#b87a95', '#c8b060']
-const nickMap = new Map<string, string>()
-let nickIdx = 0
-
-export function getFleetAgentNickColor(id: string, isManager?: boolean): string {
-  if (isManager) return '#7ab8a0'
-  if (!id) return NICK_COLORS[0]
-  if (!nickMap.has(id)) {
-    nickMap.set(id, NICK_COLORS[nickIdx % NICK_COLORS.length])
-    nickIdx++
-  }
-  return nickMap.get(id)!
-}
+import { agentNickColor as getFleetAgentNickColor } from '../fleet/agent-palette.mjs'
+export { getFleetAgentNickColor }
 
 const LABEL_COLORS = ['#9370db', '#7ab8a0', '#c8b060', '#7a9ec8', '#c8956a', '#6aafb0', '#b87a95', '#8bc87a']
 
@@ -645,7 +634,6 @@ export type FleetAgentDirectoryRowModel = {
   lastActiveAt: number
   ago: string
   dimmed: boolean
-  nameOpacity: number
   machine: string
   project: string
   cwd: string
@@ -732,8 +720,6 @@ export function toFleetAgentDirectoryRow(agent: any, options: FleetAgentDirector
   const spawnOptions = formatFleetAgentSpawnOptions(meta)
   const permission = formatFleetAgentPermission(meta)
   const activityHealth = formatFleetAgentActivityHealthForAgent(agent)
-  const secsAgo = ts ? (Date.now() - ts) / 1000 : Infinity
-  const nameOpacity = secsAgo < 120 ? 1.0 : secsAgo < 600 ? 0.85 : 0.65
   const folderTitle = project ? `project:${project}` : cwd ? `cwd:${cwd}` : ''
   const hoverTitle = [displayName, machine && `machine: ${machine}`, folderTitle, model && `model: ${model}`, spawnOptions.length && spawnOptions.join(' · '), activityHealth && `activity ${activityHealth}`, ago && `seen ${ago}`]
     .filter(Boolean)
@@ -744,12 +730,11 @@ export function toFleetAgentDirectoryRow(agent: any, options: FleetAgentDirector
     exactName,
     displayName,
     prettyName: fleetAgentVisibleName(agent),
-    color: getFleetAgentNickColor(id, agent?.is_manager),
+    color: getFleetAgentNickColor(id),
     labels: Array.isArray(agent?.labels) ? agent.labels : [],
     lastActiveAt: ts,
     ago,
     dimmed: fleetAgentCategory(agent) === 'hibernating',
-    nameOpacity,
     machine,
     project,
     cwd,

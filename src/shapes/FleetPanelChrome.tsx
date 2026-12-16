@@ -4,6 +4,7 @@ import type { Editor, TLShape } from 'tldraw'
 import { useValue } from 'tldraw'
 import { maximizeFleetPanel, maximizedFleetPanel, restoreFleetPanel, lockMaximizedFleetSize } from './fleet-maximize'
 import { selectFleetShapeForLayout } from './fleet-utils'
+import { FleetShapesTab } from './FleetShapesTab'
 
 export type PanelMaximizeControl = { maximized: boolean; toggle: () => void }
 
@@ -453,6 +454,7 @@ export function FleetPanelButtonGroup({
     >
       {basePosition === 'first' && base}
       {children}
+      {host && <FleetShapesTab editor={editor} />}
       {basePosition === 'last' && base}
     </div>
   )

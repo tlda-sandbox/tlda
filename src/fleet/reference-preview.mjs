@@ -1,3 +1,4 @@
+import { agentNickClass } from './agent-palette.mjs'
 import { esc, renderChatLine, chatMessageVersion } from './chat-render.mjs'
 import { convertChatEvent } from './convert-chat-event.mjs'
 import { isAssetDocPath, parseDocPlace } from '../../shared/doc-place.mjs'
@@ -401,15 +402,11 @@ const BARE_COMMIT_RE = new RegExp(String.raw`(?<![\w#@/.:&;-])${HEX}(?![\w./-])`
 const DOC_ANCHOR_RE = /(?<![\w/&#@-])[@#]((?:exr|sec|thm|lem|prop|cor|def|eq|fig|tbl)-[\w:-]+)/g
 const NAME_RE = /(?<![\w@./:-])[A-Za-z0-9][\w-]*(?![\w-])/g
 
-const DEFAULT_NICK_CLASSES = ['nick-agent-0', 'nick-agent-1', 'nick-agent-2', 'nick-agent-3', 'nick-agent-4', 'nick-agent-5']
-
 function defaultAgentNickClass(agent) {
   if (agent?.human) return 'nick-human'
   const id = String(agent?.id || '')
   if (id === 'keepalive') return 'nick-keepalive'
-  let h = 0
-  for (let i = 0; i < id.length; i++) h = ((h << 5) - h + id.charCodeAt(i)) | 0
-  return DEFAULT_NICK_CLASSES[Math.abs(h) % DEFAULT_NICK_CLASSES.length]
+  return agentNickClass(id)
 }
 
 const chip = (attrs, label) => `<span class="ref-chip" ${attrs}>${label}</span>`

@@ -666,7 +666,7 @@ export function useFleetGestures(opts: {
   mainEditor: Editor
   expanded: boolean
   viewportId?: string
-  onLayoutChange?: () => void
+  onLayoutChange?: (ids: string[]) => void
 }) {
   const { hudRef, overlayEditorRef, mainEditor, expanded, viewportId, onLayoutChange } = opts
 
@@ -1375,7 +1375,9 @@ export function useFleetGestures(opts: {
         log.debug(LOG_NS, 'gesture reset', { previousKind: state.kind, remainingTouches: e.touches.length, eventType: e.type })
       }
       if (e.touches.length < 2) {
-        if ((state.kind === 'shape' || state.kind === 'cluster') && state.writeCount > 0) onLayoutChange?.()
+        if ((state.kind === 'shape' || state.kind === 'cluster') && state.writeCount > 0) {
+          onLayoutChange?.(state.kind === 'shape' ? [state.id] : state.shapes.map(shape => shape.id))
+        }
         state = { kind: 'none' }
       }
       if (e.touches.length < 2) setGestureActive(false, 250)

@@ -84,6 +84,12 @@ body.fleet-hud-open .fleet-hud-wrap {
 /* Fleet shapes are interactive — restore pointer-events so content
    (buttons, inputs, scrollable areas) works. No cursor override —
    the cursor should reflect the actual interaction state. */
+/* Older panels inherited the opacity of the next drawing stroke. HUD text
+   has its own readability controls and must not be faded again by tldraw. */
+.fleet-hud-wrap .tl-shape[data-shape-type^="fleet-"]:not([data-shape-type="fleet-pill"]) {
+  opacity: 1 !important;
+}
+
 .fleet-hud-wrap .clip-panel-fullvp .tl-shape[data-shape-type="fleet-chat"],
 .fleet-hud-wrap .clip-panel-fullvp .tl-shape[data-shape-type="fleet-chat"] *,
 .fleet-hud-wrap .clip-panel-fullvp .tl-shape[data-shape-type="fleet-agents"],

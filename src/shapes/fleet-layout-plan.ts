@@ -24,6 +24,7 @@ export function isTwoMarginLayoutShape(shape: { meta?: Record<string, unknown> }
 }
 
 export type FleetLayoutShapePlan = {
+  opacity?: number
   id: string
   type: any
   x: number
@@ -98,6 +99,7 @@ function panelShape(
 ): FleetLayoutShapePlan {
   return {
     ...input,
+    opacity: 1,
     type: type as any,
     props: { ...fleetPanelDefaultProps(type), ...(input.props ?? {}), userId: myId, deviceId: myDevice },
   }

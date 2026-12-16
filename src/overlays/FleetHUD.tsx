@@ -52,10 +52,12 @@ import {
 } from './fleet-hud-anchor'
 import { fleetHudMarginScene } from './fleet-hud-margins'
 import { fleetLayoutMarginSide, type FleetMargins } from '../shapes/fleet-layout-wrap'
+import { finishHudMove, HUD_PLACEMENT_EVENT, type HudPlacement } from '../shapes/fleet-placement'
 import { getPaperLeanSections, getVisiblePaperLeanSections, subscribePaperLeanVisibility } from '../paperLeanVisibility'
 
 function twoMarginHud(editor: Editor): boolean {
-  return editor.getCurrentPageShapes().some(shape => isMyFleetShape(shape) && isTwoMarginLayoutShape(shape))
+  return editor.getCurrentPageShapes().some(shape => isMyFleetShape(shape) &&
+    (isTwoMarginLayoutShape(shape) || fleetLayoutMarginSide(shape) !== undefined))
 }
 
 function fleetHudLayoutAxis(editor: Editor): Axis {
@@ -900,14 +902,22 @@ export function FleetHUD({
     return { panOffset: overlay.camera.x, cameraY: overlay.camera.y }
   }, [hudWm])
 
-  const persistMarginPlacement = useCallback(() => {
-    const offsets = marginOffsetsRef.current
-    const anchor = readHudCameraAnchor()
-    if (!offsets || !anchor) return
-    saveAnchorOffsets(mainEditor, anchor.panOffset, anchor.cameraY, 'y', offsets)
-    hudAnchorPositionedRef.current = true
-    userPannedRef.current = true
-  }, [mainEditor, readHudCameraAnchor])
+  useLayoutEffect(() => {
+    if (!expanded) return
+    const place = (event: Event) => {
+      const { editor, view } = (event as CustomEvent<{ editor: Editor; view: HudPlacement }>).detail
+      if (editor !== mainEditor) return
+      const { origins, edges } = view
+      const offsets = { left: origins.left.x - edges.left, right: origins.right.x - edges.right }
+      marginOffsetsRef.current = offsets
+      hudAnchorPositionedRef.current = true
+      userPannedRef.current = true
+      saveAnchorOffsets(mainEditor, origins.left.x, origins.left.y, 'y', offsets)
+    }
+    window.addEventListener(HUD_PLACEMENT_EVENT, place)
+    return () => window.removeEventListener(HUD_PLACEMENT_EVENT, place)
+  }, [expanded, mainEditor])
+  const persistMarginPlacement = useCallback((ids: string[]) => finishHudMove(mainEditor, ids), [mainEditor])
 
   const resetFleetBoundsTracker = useCallback((): ClipBounds | null => {
     const tracker = createFleetBoundsTracker<any>({
@@ -1037,7 +1047,7 @@ export function FleetHUD({
 
   // Touch gesture vocabulary on the HUD (move/resize shapes, pass-through pan/zoom).
   useFleetGestures({ hudRef, overlayEditorRef, mainEditor, expanded: gesturesEnabled, viewportId,
-    onLayoutChange: marginScene ? persistMarginPlacement : undefined })
+    onLayoutChange: persistMarginPlacement })
 
   useEffect(() => {
     const shapes = mainEditor.getCurrentPageShapes()
@@ -1180,7 +1190,7 @@ export function FleetHUD({
   // click anywhere on the page (which fired the deferred handler).
   useEffect(() => {
     setFleetBounds(resetFleetBoundsTracker())
-    let panelMovedByUser = false
+    const moved = new Set<string>()
 
     const unsub = mainEditor.store.listen(({ changes }) => {
       // The quiet view temporarily resizes one shared shape. Its geometry
@@ -1240,9 +1250,10 @@ export function FleetHUD({
             to: { x: to.x, y: to.y },
             changedProps: Object.keys(to.props || {}).filter(k => (from.props || {})[k] !== to.props[k]),
           }))
-        panelMovedByUser ||= updatedFleet.some(shape =>
-          shape.from.x !== shape.to.x || shape.from.y !== shape.to.y ||
-          shape.changedProps.some(key => key === 'w' || key === 'h'))
+        for (const shape of updatedFleet) {
+          if (shape.from.x !== shape.to.x || shape.from.y !== shape.to.y ||
+              shape.changedProps.some(key => key === 'w' || key === 'h')) moved.add(shape.id)
+        }
         log.debug('fleet-gesture', 'fleet update deferred during user drag', { updatedFleet })
         if (probe.isEnabled('hud')) {
           probe.record('hud', 'hud-bounds-defer-drag', 0, { updatedCount: updatedFleet.length })
@@ -1285,14 +1296,15 @@ export function FleetHUD({
         // document margin and undoes the user's recovery of an offscreen editor.
         const baseAnchor = hudAnchorRef.current
         const effectiveAnchor = readHudCameraAnchor()
-        if (panelMovedByUser && baseAnchor && effectiveAnchor) {
+        if (moved.size && baseAnchor && effectiveAnchor) {
           const flowAxis = fleetHudLayoutAxis(mainEditor)
+          if (flowAxis === 'y') finishHudMove(mainEditor, [...moved])
           const anchor = fleetHudAnchorForPersistence({ flowAxis, baseAnchor, effectiveAnchor })
           saveAnchorOffsets(mainEditor, anchor.panOffset, anchor.cameraY, flowAxis, marginOffsetsRef.current ?? undefined)
           hudAnchorPositionedRef.current = true
           userPannedRef.current = true
         }
-        panelMovedByUser = false
+        moved.clear()
         const bounds = resetFleetBoundsTracker()
         setFleetBounds(bounds)
         if (probe.isEnabled('hud')) {

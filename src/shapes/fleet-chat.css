@@ -1296,12 +1296,12 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 .fleet-chat-shape .nick-human { color: var(--nick-human, var(--accent)); }
 .fleet-chat-shape .nick-manager { color: var(--green); }
 .fleet-chat-shape .nick-keepalive { color: var(--text-dim); }
-.fleet-chat-shape .nick-agent-0 { color: var(--blue); }
-.fleet-chat-shape .nick-agent-1 { color: var(--purple); }
-.fleet-chat-shape .nick-agent-2 { color: var(--orange); }
-.fleet-chat-shape .nick-agent-3 { color: var(--cyan); }
-.fleet-chat-shape .nick-agent-4 { color: var(--nick-pink); }
-.fleet-chat-shape .nick-agent-5 { color: var(--yellow); }
+.fleet-shape .nick-agent-0 { color: var(--agent-ink-0); }
+.fleet-shape .nick-agent-1 { color: var(--agent-ink-1); }
+.fleet-shape .nick-agent-2 { color: var(--agent-ink-2); }
+.fleet-shape .nick-agent-3 { color: var(--agent-ink-3); }
+.fleet-shape .nick-agent-4 { color: var(--agent-ink-4); }
+.fleet-shape .nick-agent-5 { color: var(--agent-ink-5); }
 
 /* --- Chat arrow --- */
 .fleet-chat-shape .chat-arrow {
@@ -2115,7 +2115,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent 100%);
 }
 .fleet-chat-shape .tool-sep { color: var(--text-dim); opacity: var(--content-tone-subtle); }
-.fleet-chat-shape .tool-arg { color: var(--text-dim); opacity: var(--ui-tone-active); }
+.fleet-chat-shape .tool-arg { color: var(--text); }
 .fleet-chat-shape .tool-line-expandable { cursor: pointer; }
 .fleet-chat-shape .tool-line.tool-line-bash {
   align-items: baseline;
@@ -3213,27 +3213,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 .fleet-agents-shape .fleet-agents-row:hover {
   background: rgba(100, 140, 255, 0.05);
 }
-.fleet-agents-shape .fleet-agents-row.dimmed {
-  opacity: calc(0.5 * var(--fleet-content-alpha, 1));
-}
-.fleet-agents-shape .fleet-agents-row.dimmed:hover {
-  opacity: calc(0.7 * var(--fleet-content-alpha, 1));
-}
-/* A dimmed row says "dimmed" once. `dimmed` is hibernating, which on this fleet
-   is nearly every row -- 2693 of 2696 the night this was written -- so this is
-   the tone most of the panel is read at, and underneath it each column was
-   multiplying its own on top. Measured on Skip's screen: a last-seen column in a
-   dimmed row at 0.045 effective, from 0.7 shape x 0.4 row x 0.16 column. Three
-   opacities for one idea.
-   With the row as the only tone a dimmed row lands at 0.28 -- chat's secondary
-   text, the tone `.chat-ts` is read at. */
-.fleet-agents-shape .fleet-agents-row.dimmed .fleet-agents-col-name,
-.fleet-agents-shape .fleet-agents-row.dimmed .fleet-agents-col-seen,
-.fleet-agents-shape .fleet-agents-row.dimmed .fleet-agents-col-task,
-.fleet-agents-shape .fleet-agents-row.dimmed .fleet-agents-col-model,
-.fleet-agents-shape .fleet-agents-row.dimmed .fleet-agents-col-labels {
-  opacity: 1;
-}
+/* Sleep is already shown in the status column. Keep names readable. */
 .fleet-agents-shape .fleet-agents-row-main {
   display: flex;
   align-items: center;
@@ -3333,7 +3313,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   padding: 0 5px 0 3px;
   border-radius: 2px;
   line-height: 16px;
-  color: rgba(226, 230, 240, 0.78);
+  color: var(--text-bright);
   background: rgba(120, 130, 145, 0.12);
   border: 1px solid rgba(170, 180, 200, 0.14);
   white-space: nowrap;
@@ -3360,7 +3340,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
    rather than inventing a fourth colour. */
 .fleet-agents-shape .fleet-agents-metadata-chip[data-kind="subscription"] {
   --subscription-tone: 170, 180, 200;
-  color: rgba(226, 230, 240, 0.86);
+  color: var(--text-bright);
   border-color: rgba(var(--subscription-tone), 0.42);
   background-color: transparent;
   background-image: repeating-linear-gradient(
@@ -3398,7 +3378,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   text-decoration: line-through;
 }
 .fleet-agents-shape .fleet-agents-metadata-chip[data-kind="activity"] {
-  color: #d79a62;
+  color: var(--agent-ink-2);
   background: rgba(215, 154, 98, 0.12);
   border-color: rgba(215, 154, 98, 0.22);
 }
@@ -3429,7 +3409,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   padding: 0 5px;
   border-radius: 2px;
   line-height: 16px;
-  color: var(--fleet-label-color);
+  color: color-mix(in srgb, var(--fleet-label-color) 25%, var(--text-bright));
   background: color-mix(in srgb, var(--fleet-label-color) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--fleet-label-color) 24%, transparent);
   white-space: nowrap;
@@ -3441,8 +3421,8 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 .fleet-agents-shape .fleet-agents-detail-label-chip.compact {
   flex: 0 1 auto;
   max-width: 96px;
-  line-height: 14px;
-  font-size: var(--fleet-font-micro);
+  line-height: 1.3;
+  font-size: var(--fleet-font-secondary);
   opacity: var(--fleet-agents-content-active);
 }
 .fleet-agents-shape .fleet-agents-detail-label-chip.compact .fleet-agents-detail-label-content {
@@ -3450,10 +3430,12 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   align-items: center;
   gap: 3px;
   min-width: 0;
-  font-size: calc(1em * var(--fleet-compact-label-scale, 1));
+}
+.fleet-agents-detail-label-content > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .fleet-agents-shape .fleet-agents-detail-label-chip.is-folder-label {
-  color: var(--fleet-label-color);
   background: color-mix(in srgb, var(--fleet-label-color) 14%, transparent);
   border-color: color-mix(in srgb, var(--fleet-label-color) 24%, transparent);
 }
@@ -3468,7 +3450,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 .fleet-chat-shape .fleet-unread-agent-rail .fleet-agents-col-name {
   width: 80px;
   flex-shrink: 0;
-  font-size: var(--fleet-font-secondary);
+  font-size: var(--fleet-font-body);
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -5010,7 +4992,7 @@ body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card {
   border-color: color-mix(in srgb, var(--border) 55%, transparent);
 }
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.tool-run-card, .edit-diff, .code-block-wrap) {
-  opacity: 0.62;
+  opacity: 0.9;
 }
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.activity-badge, .activity-count, .activity-ctx),
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card.collapsed .activity-header > :not(.activity-latest-prose) {
@@ -5021,7 +5003,7 @@ body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card.col
    all activity cards (thinking, reasoning, tool runs, and collapsed headers)
    recede quietly. */
 body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card {
-  opacity: 0.54;
+  opacity: 0.86;
   border-color: color-mix(in srgb, var(--border) 48%, transparent);
 }
 

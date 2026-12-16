@@ -13,7 +13,8 @@ import { JSDOM } from 'jsdom'
 registerHooks({ load(url, context, next) {
   if (url.includes('/node_modules/tldraw/')) return { format: 'module', shortCircuit: true, source: 'export const useValue = (_, fn) => fn()' }
   if (url.endsWith('/src/shapes/fleet-maximize.ts')) return { format: 'module', shortCircuit: true, source: 'export const maximizedFleetPanel={get:()=>null}; export const maximizeFleetPanel=()=>{}; export const restoreFleetPanel=()=>{}; export const lockMaximizedFleetSize=()=>{}' }
-  if (url.endsWith('/src/shapes/fleet-utils.ts')) return { format: 'module', shortCircuit: true, source: 'export const selectFleetShapeForLayout=()=>{}' }
+  if (url.endsWith('/src/shapes/fleet-utils.ts')) return { format: 'module', shortCircuit: true, source: 'export const selectFleetShapeForLayout=()=>{}; export const createHudPanel=()=>{throw Error("Unexpected drop")}' }
+  if (url.endsWith('/src/shapes/fleet-placement.ts')) return { format: 'module', shortCircuit: true, source: 'export const panelPreview=()=>{throw Error("Unexpected drag")}' }
   return next(url, context)
 } })
 

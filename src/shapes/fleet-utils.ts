@@ -25,6 +25,7 @@ import { getEditorWMCore } from '../wm/editor-wm'
 import { frameFromHudPresence, type FleetInteractionFrame } from '../wm/fleet-interaction-frame'
 import { FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
 import { clientPointToPage } from '../wm/viewport-coordinates'
+import { hudOrigins, hudPlacement, panelPosition, panelPreview, rememberHudPlacement, type PanelRect } from './fleet-placement'
 import {
   FLEET_SHAPE_TYPES,
   fleetPanelDefaultProps,
@@ -627,6 +628,7 @@ export async function adoptLegacyFleetShapes(editor: Editor): Promise<number> {
  *  if identity is unresolved (shape not created). Every fleet-shape creation
  *  MUST go through this so unowned shapes can never enter the store. */
 export type OwnedFleetPanelCreateInput = {
+  meta?: TLShape['meta']
   type: string
   x: number
   y: number
@@ -673,10 +675,12 @@ export async function createOwnedFleetPanelShape(
   editor.createShape({
     id,
     type: input.type as any,
+    opacity: 1,
     parentId: input.parentId,
     x: input.x,
     y: input.y,
     isLocked: input.isLocked,
+    ...(input.meta && { meta: input.meta }),
     props: { ...fleetPanelDefaultProps(input.type), ...input.props, userId: myId, deviceId: myDevice },
   } as any)
   return id as unknown as string
@@ -711,10 +715,29 @@ export async function placeFleetShapeAtCursor(
   extraProps: Record<string, any> = {},
 ): Promise<string | null> {
   const screen = editor.inputs.currentScreenPoint
+  if (hudOrigins(editor)) {
+    const rect = panelPreview(editor, screen, { x: screen.x - w / 2, y: screen.y - h / 2, w, h })
+    const id = await createHudPanel(editor, type, rect, extraProps)
+    if (id) {
+      editor.setCurrentTool('select')
+      editor.select(id as TLShapeId)
+    }
+    return id
+  }
   // `editor.inputs` is the main editor's own pointer state, so this gesture is
   // on the main canvas by construction — not a point handed in from a panel.
   return placeFleetShapeAtScreenPoint(editor, type, screen.x, screen.y, w, h, extraProps, {
     frame: frameFromHudPresence(editor, FLEET_HUD_VIEWPORT_ID as TLViewportId, !!getHudEditor()),
+  })
+}
+
+export function createHudPanel(editor: Editor, type: string, rect: PanelRect, props: Record<string, unknown> = {}) {
+  const view = hudPlacement(editor)
+  if (view) rememberHudPlacement(editor, view)
+  const position = view ? panelPosition(view, rect)
+    : clientPointToPage(editor, rect, FLEET_HUD_VIEWPORT_ID as TLViewportId)
+  return createOwnedFleetPanelShape(editor, {
+    type, ...position, props: { ...props, w: rect.w, h: rect.h },
   })
 }
 

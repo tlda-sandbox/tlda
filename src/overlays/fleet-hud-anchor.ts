@@ -27,6 +27,9 @@ export function fleetHudMarginOffsets({
   defaultGap: number
   positioned: boolean
 }): FleetMargins {
+  if (!Number.isFinite(rightPanelStart)) {
+    return { left: leftCamera - edges.left, right: leftCamera - edges.right }
+  }
   const oldRightPanel = rightPanelStart + leftCamera
   let rightGap = defaultGap
   if (positioned && oldRightPanel >= edges.right) rightGap = oldRightPanel - edges.right

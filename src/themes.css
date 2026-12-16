@@ -15,6 +15,14 @@
 /* One is the base palette. A named family changes values on the same body. */
 body {
   color-scheme: light;
+  /* Each identity keeps its hue. Mix toward this palette's reading ink. */
+  --agent-hue-weight: 52%;
+  --agent-ink-0: color-mix(in srgb, var(--blue) var(--agent-hue-weight), var(--text-bright));
+  --agent-ink-1: color-mix(in srgb, var(--purple) var(--agent-hue-weight), var(--text-bright));
+  --agent-ink-2: color-mix(in srgb, var(--orange) var(--agent-hue-weight), var(--text-bright));
+  --agent-ink-3: color-mix(in srgb, var(--cyan) var(--agent-hue-weight), var(--text-bright));
+  --agent-ink-4: color-mix(in srgb, var(--nick-pink) var(--agent-hue-weight), var(--text-bright));
+  --agent-ink-5: color-mix(in srgb, var(--yellow) var(--agent-hue-weight), var(--text-bright));
   /* Soft cool alabaster-lavender canvas: non-white so transparent slides and
      chapters stay glare-free, while clearly distinct from Fog Light (#d2dfe3). */
   --tlda-canvas-background: #e9eaf2;
@@ -66,6 +74,7 @@ body {
    element on the page after any DOM change (about 55 ms per change on a
    paper canvas). index.html and the classroom set data-theme before render. */
 :where(html[data-theme="dark"]) body {
+  --agent-hue-weight: 78%;
   color-scheme: dark;
   --tlda-canvas-background: #0f0f1a;
   --text-bright: #c0c0d4;
@@ -103,6 +112,7 @@ iframe {
 }
 
 body.fog-light-mode {
+  --agent-hue-weight: 42%;
   --tlda-canvas-background: #d2dfe3;
   --bg: var(--tlda-canvas-background);
   --text-bright: #0a2530;

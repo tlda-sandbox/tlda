@@ -1158,7 +1158,7 @@ export function ProjectAgentCell({
         <span
           key={row.id || row.exactName}
           className={selectedAgentId === row.id || selectedAgentId === row.exactName ? 'project-index-agent selected' : 'project-index-agent'}
-          style={{ color: row.color, opacity: row.nameOpacity }}
+          style={{ color: row.color }}
           data-agent-id={row.id || undefined}
           data-agent-name={row.exactName}
           onMouseEnter={e => {

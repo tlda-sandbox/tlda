@@ -5,6 +5,36 @@ export const FLEET_HUD_VIEWPORT_FRAME_TOP_PX = 20
 
 export type FleetLayoutViewportSize = { w: number; h: number }
 
+type Point = { x: number; y: number }
+type PanelRect = Point & FleetLayoutViewportSize
+
+// Test the opening in screen pixels. The panel above or below supplies both
+// sides. A neighboring column can supply the top or bottom of the stack.
+export function fitPanelOpening(
+  pointer: Point, free: PanelRect, panels: readonly PanelRect[],
+  gap: number, strength: number, top: number, bottom: number,
+): PanelRect {
+  if (!strength || panels.some(p => pointer.x >= p.x && pointer.x <= p.x + p.w &&
+    pointer.y >= p.y && pointer.y <= p.y + p.h)) return free
+  const candidates = panels.filter(p => pointer.x >= p.x - strength && pointer.x <= p.x + p.w + strength)
+  const distance = (p: PanelRect) => Math.max(p.y - pointer.y, pointer.y - p.y - p.h)
+    + Math.abs(p.x + p.w / 2 - pointer.x) / 2
+  candidates.sort((a, b) => distance(a) - distance(b))
+  for (const column of candidates) {
+    const across = panels.filter(p => p.x < column.x + column.w && p.x + p.w > column.x)
+    const above = across.filter(p => p.y + p.h <= pointer.y).sort((a, b) => b.y + b.h - a.y - a.h)[0]
+    const below = across.filter(p => p.y >= pointer.y).sort((a, b) => a.y - b.y)[0]
+    const adjacent = panels.filter(p => Math.min(Math.abs(p.x - column.x - column.w - gap),
+      Math.abs(column.x - p.x - p.w - gap)) <= strength)
+    const y = above ? above.y + above.h + gap : adjacent.length ? Math.min(...adjacent.map(p => p.y)) : top
+    const end = below ? below.y - gap : adjacent.length ? Math.max(...adjacent.map(p => p.y + p.h)) : bottom
+    if (end - y < 120 || column.w < 160 || pointer.y < y - strength || pointer.y > end + strength) continue
+    if (across.some(p => p.y < end && p.y + p.h > y)) continue
+    return { x: column.x, y, w: column.w, h: end - y }
+  }
+  return free
+}
+
 export function projectedDocumentSpan(
   pageToScreen: (point: { x: number; y: number }) => { x: number; y: number },
   bounds: { minLeft: number; minTop: number; maxRight: number; maxBottom: number },

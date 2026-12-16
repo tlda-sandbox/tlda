@@ -417,7 +417,7 @@ const sourceEditorTheme = EditorView.theme({
   },
   '.cm-scroller': {
     fontFamily: '"SF Mono", Menlo, Monaco, "Courier New", monospace',
-    fontSize: 'calc(var(--fleet-base-font, 12px) - 1px)',
+    fontSize: 'var(--fleet-font-body)',
     lineHeight: '1.45',
   },
   '.cm-content': {
@@ -428,7 +428,6 @@ const sourceEditorTheme = EditorView.theme({
     backgroundColor: 'transparent',
     color: 'var(--text-dim, #8888a0)',
     borderRight: '0',
-    opacity: '0.45',
   },
   '.cm-lineNumbers .cm-gutterElement': {
     paddingLeft: '0',

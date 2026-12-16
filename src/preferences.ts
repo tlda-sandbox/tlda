@@ -166,6 +166,7 @@ const DEFAULTS = {
   // reflow — the lines have to describe the box it actually made. Written by
   // createFleetLayout, read by the panel nudge. See shapes/fleet-permanent-guide-store.ts.
   'layout-permanent-guides': {} as Record<string, FleetNudgeGridGuide[]>,
+  'fleet-layout-slots': {} as Record<string, import('./shapes/fleet-layout-slots').LayoutSlots>,
   // Per-tool fold heights for monitoring/tool-call content (lines). 0 = never fold.
   // Communication (messages, images) is never folded and has no pref here.
   'fold-bash-lines': 10 as number,

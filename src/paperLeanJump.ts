@@ -8,6 +8,7 @@ import type { LeanCheck, ReadingEntry } from './leanReading'
 import { isLeanVerificationDocView } from './shapes/docViewTarget'
 import { getNavigateToAnchor } from './stores/anchorIndex'
 import { PDF_HEIGHT } from './layoutConstants'
+import { visiblePaperInk } from './paperReadingWidth'
 
 export const PAPER_LEAN_URL_RE = /-paper-lean\//
 /** How much of a Paper ⇄ Lean section a reader needs in view to read it. */
@@ -369,6 +370,10 @@ export async function jumpToPaperLeanEntry(
       const leanX = x + readWidth > vp.maxX ? Math.min(x, Math.max(placement.minimumX(), vp.maxX - readWidth)) : x
       const readRight = leanX + readWidth
       let across = readRight > vp.maxX ? readRight - vp.maxX : leanX < vp.minX ? leanX - vp.minX : 0
+      if (across > 0 && paperShapeId) {
+        const ink = visiblePaperInk(editor, paperShapeId)
+        if (ink) across = Math.min(across, Math.max(0, (ink.left - editor.getViewportScreenBounds().minX - 2) / editor.getZoomLevel()))
+      }
       // Where the item would leave the screen, the view stays: the column is
       // still level with it, beside the paper, and the paper never moves.
       if (paperX !== null && (paperX < vp.minX + across || paperX >= vp.maxX + across)) across = 0

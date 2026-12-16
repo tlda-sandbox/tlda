@@ -15,8 +15,14 @@ export function fleetHudMarginScene(editor: Editor, document: DocumentPageBounds
     if (fleetLayoutMarginSide(shape) === 'right') rightPanelStart = Math.min(rightPanelStart, bounds.minX)
     else leftPanelEnd = Math.max(leftPanelEnd, bounds.maxX)
   }
-  if (!Number.isFinite(rightPanelStart)) return null
+  if (!Number.isFinite(rightPanelStart) && !panels.some(shape => shape.meta?.fleetMargin === 'left')) return null
 
+  const edges = fleetDocumentEdges(editor, document)
+  if (!edges) return null
+  return { ...edges, leftPanelEnd: Number.isFinite(leftPanelEnd) ? leftPanelEnd : undefined, rightPanelStart }
+}
+
+export function fleetDocumentEdges(editor: Editor, document: DocumentPageBounds) {
   const leanIds = new Set(getPaperLeanSections(editor).map(section => section.shapeId))
   const paperBounds = document.pageShapes.flatMap(shape => {
     if (leanIds.has(shape.id) || shape.meta?.managedKind === 'page-column') return []
@@ -38,7 +44,5 @@ export function fleetHudMarginScene(editor: Editor, document: DocumentPageBounds
       right: Math.max(paperRight, ...leanBounds.map(bounds => bounds.maxX)),
     },
     paperRight,
-    leftPanelEnd: Number.isFinite(leftPanelEnd) ? leftPanelEnd : undefined,
-    rightPanelStart,
   }
 }

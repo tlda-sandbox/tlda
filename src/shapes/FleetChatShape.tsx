@@ -5,6 +5,7 @@ import { handleReviewedCardClick } from '../fleet/reviewed-action-card.mjs'
  * Uses fleet-data.mjs (via adapter) for live SSE updates — no polling.
  * Renders with chat-render.mjs from the fleet dashboard.
  */
+import { agentNickClass, agentNickColor } from '../fleet/agent-palette.mjs'
 import {
   BaseBoxShapeUtil,
   DefaultColorStyle,
@@ -2106,14 +2107,6 @@ function SuggestionGroup({ chips, agentName }: { chips: Suggestion[], agentName:
   )
 }
 
-// --- Nick color system (matches dashboard) ---
-
-const nickColors = ['nick-agent-0','nick-agent-1','nick-agent-2','nick-agent-3','nick-agent-4','nick-agent-5']
-const nickHex = ['#7a9ec8','#9370db','#c8956a','#6aafb0','#b87a95','#c8b060']
-const nickMap = new Map<string, string>()
-const nickHexMap = new Map<string, string>()
-let nickIdx = 0
-
 function makeCtx(agents: any[], tasks: any[], preambleMacros: Record<string, string>, viewerIsHuman: boolean) {
   const agentMap = new Map<string, any>(agents.map((agent: any) => [agent.id, agent]))
   const agentById = (id: string) => agentMap.get(id)
@@ -2128,15 +2121,9 @@ function makeCtx(agents: any[], tasks: any[], preambleMacros: Record<string, str
     const a = agentById(id)
     if (a?.human) return 'nick-human'
     if (id === 'keepalive') return 'nick-keepalive'
-    if (!nickMap.has(id)) {
-      const idx = nickIdx % nickColors.length
-      nickMap.set(id, nickColors[idx])
-      nickHexMap.set(id, nickHex[idx])
-      nickIdx++
-    }
-    return nickMap.get(id)!
+    return agentNickClass(id)
   }
-  const getAgentColor = (id: string) => nickHexMap.get(id) || '#9370db'
+  const getAgentColor = agentNickColor
   // Exact friendly_name for routing/filtering; pretty_name is display-only.
   const agentFullName = (id: string) => {
     if (!id) return ''

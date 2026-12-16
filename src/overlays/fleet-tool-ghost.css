@@ -6,7 +6,53 @@
   z-index: 9999;
   pointer-events: none;
   box-sizing: border-box;
-  border: 1px dashed rgba(150, 160, 200, 0.45);
+  border: 2px dashed var(--accent);
   border-radius: 2px;
   background: rgba(150, 160, 200, 0.05);
 }
+
+.fleet-shapes-palette, .fleet-layout-options {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: auto;
+  color: var(--text-bright);
+  background: var(--bg-panel, var(--bg));
+  border: 1px solid var(--border-base);
+  border-radius: 10px;
+  padding: 12px;
+  box-sizing: border-box;
+  font: var(--fleet-font-body, 14px)/1.4 system-ui, sans-serif;
+  box-shadow: 0 6px 22px #0003;
+}
+.fleet-shapes-palette {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 260px;
+  max-height: calc(100vh - 12px);
+  overflow: auto;
+  gap: 5px;
+}
+.fleet-shapes-palette strong { grid-column: 1 / -1; margin-bottom: 4px; }
+.fleet-shapes-palette button, .fleet-layout-options button {
+  color: inherit;
+  font: inherit;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 7px;
+  cursor: pointer;
+}
+.fleet-shapes-palette button { cursor: grab; touch-action: none; user-select: none; }
+.fleet-shapes-palette button:hover, .fleet-layout-options button:hover { border-color: var(--accent); }
+.fleet-tool-ghost.fleet-shapes-ghost { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.fleet-layout-options { width: min(900px, 94vw); max-height: 94vh; overflow: auto; padding: 18px; }
+.fleet-layout-options::backdrop { background: #10162866; }
+.fleet-layout-options :is(header, section, span) { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.fleet-layout-options header { justify-content: space-between; }
+.fleet-layout-options section { margin-top: 10px; }
+.fleet-layout-options strong { margin-right: 10px; }
+.fleet-layout-options select { color: inherit; background: var(--surface); font: inherit; padding: 7px; }
+.fleet-layout-options span { border: 1px solid var(--border-base); border-radius: 6px; gap: 1px; }
+.fleet-layout-map { display: block; width: 100%; height: 44vh; margin: 8px 0; background: var(--glass-3); touch-action: none; user-select: none; }
+.fleet-layout-map g { cursor: grab; }
+.fleet-layout-map g:active { cursor: grabbing; }

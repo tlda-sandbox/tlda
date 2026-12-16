@@ -13,8 +13,8 @@ export function fleetLayoutMarginSide(shape: {
   type: string
   meta?: { fleetLayout?: unknown; fleetMargin?: unknown }
 }): FleetMarginSide | undefined {
+  if (shape.meta?.fleetMargin === 'left' || shape.meta?.fleetMargin === 'right') return shape.meta.fleetMargin
   if (shape.meta?.fleetLayout !== 'both-margins') return undefined
-  if (shape.meta.fleetMargin === 'left' || shape.meta.fleetMargin === 'right') return shape.meta.fleetMargin
   return shape.type === 'fleet-source-editor' || shape.type === 'fleet-deck-library'
     || shape.id.startsWith('shape:fleet-chat-1-') || shape.id.startsWith('shape:fleet-lean-verification-')
     ? 'right' : 'left'

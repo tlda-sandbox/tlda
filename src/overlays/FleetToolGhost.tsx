@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FLEET_TOOL_DIMS } from '../shapes/fleet-utils'
 import { getFleetToolPlacementZoom } from '../wm/editor-host-bridge'
+import { hudOrigins, panelPreview } from '../shapes/fleet-placement'
 import './fleet-tool-ghost.css'
 
 export function FleetToolGhost() {
@@ -27,13 +28,14 @@ export function FleetToolGhost() {
   }, [dims])
 
   if (!dims || !pos) return null
-  const z = getFleetToolPlacementZoom(editor)
+  const z = hudOrigins(editor) ? 1 : getFleetToolPlacementZoom(editor)
   const w = dims.w * z
   const h = dims.h * z
+  const rect = panelPreview(editor, pos, { x: pos.x - w / 2, y: pos.y - h / 2, w, h })
   return createPortal(
     <div
       className="fleet-tool-ghost"
-      style={{ left: pos.x - w / 2, top: pos.y - h / 2, width: w, height: h }}
+      style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
     />,
     document.body,
   )

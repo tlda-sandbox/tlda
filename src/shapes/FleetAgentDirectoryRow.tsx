@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { PrettyName } from './PrettyName'
 import { useFleetAgentHoverActions } from './FleetAgentHoverCard'
 import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
@@ -149,52 +149,9 @@ function FleetAgentLabelChipView({
   onLabelPointerDown?: (e: React.PointerEvent, label: string, row: FleetAgentDirectoryRowModel) => void
   onLabelPointerUp?: (e: React.PointerEvent, label: string, row: FleetAgentDirectoryRowModel) => void
 }) {
-  const chipRef = useRef<HTMLSpanElement>(null)
-  const contentRef = useRef<HTMLSpanElement>(null)
-  const [compactScale, setCompactScale] = useState(1)
-  const compactScaleRef = useRef(1)
-  compactScaleRef.current = compactScale
-  const chipStyle = {
-    '--fleet-label-color': fleetAgentLabelColor(chip.label),
-    ...(compact ? { '--fleet-compact-label-scale': compactScale } : {}),
-  } as React.CSSProperties
-
-  useLayoutEffect(() => {
-    if (!compact) return
-    const chipEl = chipRef.current
-    const contentEl = contentRef.current
-    if (!chipEl || !contentEl) return
-
-    // The scale this sets resizes the content, and with it the content-sized
-    // chip, so observing the content (or re-measuring on every chip resize)
-    // fed each measurement back into the next. Only the chip is observed, its
-    // padding is read once per run, and a resize that leaves the chip width
-    // and the content's natural width as they were measures nothing.
-    const styles = getComputedStyle(chipEl)
-    const horizontalPadding =
-      (parseFloat(styles.paddingLeft) || 0) +
-      (parseFloat(styles.paddingRight) || 0)
-    let lastAvailable = Number.NaN
-    let lastNeeded = Number.NaN
-    const measure = () => {
-      const available = Math.max(1, chipEl.clientWidth - horizontalPadding)
-      const needed = contentEl.scrollWidth / compactScaleRef.current
-      if (Math.abs(available - lastAvailable) < 0.5 && Math.abs(needed - lastNeeded) < 0.5) return
-      lastAvailable = available
-      lastNeeded = needed
-      const nextScale = needed > available ? available / needed : 1
-      setCompactScale((current) => Math.abs(current - nextScale) > 0.01 ? nextScale : current)
-    }
-
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(chipEl)
-    return () => observer.disconnect()
-  }, [chip.glyph, chip.value, compact])
-
+  const chipStyle = { '--fleet-label-color': fleetAgentLabelColor(chip.label) } as React.CSSProperties
   return (
     <span
-      ref={chipRef}
       className={`fleet-agents-detail-label-chip${chip.special ? ' is-folder-label' : ''}${compact ? ' compact' : ''}`}
       data-label={chip.label}
       data-mode="agent"
@@ -204,7 +161,7 @@ function FleetAgentLabelChipView({
       onPointerDown={(e) => onLabelPointerDown?.(e, chip.label, row)}
       onPointerUp={(e) => onLabelPointerUp?.(e, chip.label, row)}
     >
-      <span ref={contentRef} className="fleet-agents-detail-label-content">
+      <span className="fleet-agents-detail-label-content">
         {chip.glyph && <span className="fleet-agents-detail-label-glyph" aria-hidden="true">{chip.glyph}</span>}
         <span>{chip.value}</span>
       </span>
@@ -521,7 +478,7 @@ export function FleetAgentDirectoryRow({
             {canHibernate && (
               <button
                 className="fleet-agents-detail-hibernate"
-                style={{ color: row.color, opacity: row.nameOpacity }}
+                style={{ color: row.color }}
                 onPointerDown={(e) => { e.stopPropagation(); e.preventDefault() }}
                 onClick={requestHibernate}
                 disabled={hibernatePending}
@@ -597,7 +554,7 @@ export function FleetAgentDirectoryNameColumn({
   return (
     <span
       className="fleet-agents-col-name fleet-agents-pill"
-      style={{ color: row.color, opacity: row.nameOpacity, display: 'flex', alignItems: 'center' }}
+      style={{ color: row.color, display: 'flex', alignItems: 'center' }}
       data-agent-id={row.id || undefined}
       data-agent-name={row.exactName}
       data-label={row.exactName}
