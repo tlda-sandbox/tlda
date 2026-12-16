@@ -94,12 +94,21 @@ const staleBbl = '\\begin{thebibliography}{99}\n'
 
 // ── xr passes ───────────────────────────────────────────────────────────────
 {
-  const { lines } = await build('xr-pair', {
+  const { lines, out } = await build('xr-pair', {
     'paper.tex': '\\documentclass{article}\n\\usepackage{xr}\n\\externaldocument{supplement}\n\\begin{document}\nSee \\ref{supp:a}.\\label{paper:a}\n\\end{document}\n',
     'supplement.tex': '\\documentclass{article}\n\\usepackage{xr}\n\\externaldocument{paper}\n\\begin{document}\n\\section{S}\\label{supp:a}See \\ref{paper:a}.\n\\end{document}\n',
   }, ['paper.tex', 'supplement.tex'])
   assert.ok(lines.some(l => l.includes('running 2 passes')), 'control: this case must be an xr build\n' + lines.join('\n'))
-  assert.equal(lines.filter(l => l.includes('Word synctex (fmt)')).length, 2, 'one word index per target, not one per target per pass\n' + lines.join('\n'))
+  assert.equal(lines.filter(l => l.includes('pdflatex done in')).length, 4, 'both targets must compile in both passes')
+  for (const phase of [
+    'Extracting preamble macros', 'Extracting synctex lookup', 'Word synctex (fmt)',
+    'Computing proof pairing', 'Theorem map:', 'Source map:', 'Relevant files:',
+  ]) {
+    assert.equal(lines.filter(l => l.includes(phase)).length, 2, `${phase} must run once per target\n${lines.join('\n')}`)
+  }
+  for (const target of ['paper', 'supplement']) {
+    assert.equal(pages(join(out, `${target}-word.synctex.gz`)), pages(join(out, `${target}.synctex.gz`)))
+  }
 }
 
 console.log('word synctex lays out like the DVI: stale .bbl, no format, xr passes')

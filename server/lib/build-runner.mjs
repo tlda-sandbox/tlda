@@ -1378,7 +1378,7 @@ async function extractMacros(ctx) {
 }
 
 /** Phase 4: Extract synctex lookup. Returns true if successful. */
-export async function extractSynctex(ctx) {
+export async function extractSynctex(ctx, { buildLookup = true } = {}) {
   const { texBase, mainFile, srcDir, buildDir, outDir, addLog, run } = ctx
   const synctexFile = join(buildDir, `${texBase}.synctex.gz`)
   if (!existsSync(synctexFile)) {
@@ -1402,6 +1402,7 @@ export async function extractSynctex(ctx) {
   if (existsSync(mirrorBblSrc)) {
     publishFile(mirrorBblSrc, join(srcDir, dirname(mainFile), `${texBase}.bbl`))
   }
+  if (!buildLookup) return false
 
   addLog('Extracting synctex lookup...')
   const synctexStart = Date.now()
@@ -2741,6 +2742,14 @@ async function compileLatexTargets({ name, ctx, status, mainFiles, srcDir, outDi
       ctx.addLog(`discarded: build for acceptSeq ${acceptSeq} finished after published acceptSeq ${publishedSeq}`)
       return { discarded: true }
     }
+    if (!isFinalPass) {
+      // Later targets and passes need the auxiliary files, including the
+      // bibliography beside the source. Reader artifacts use the final pass.
+      await extractSynctex(tCtx, { buildLookup: false })
+      saveBuildCache(tCtx)
+      continue
+    }
+
     status.phase = 'converting'
     const dviFile = join(tBuildDir, `${tBase}.dvi`)
     publishFile(dviFile, join(outDir, `${tBase}.dvi`))
@@ -2759,24 +2768,22 @@ async function compileLatexTargets({ name, ctx, status, mainFiles, srcDir, outDi
     await extractMacros(tCtx)
     status.phase = 'extracting'
     const hasSynctex = await extractSynctex(tCtx)
-    // An earlier xr pass's word index is overwritten by the final pass's
-    // before anyone can rely on it, so only the final pass builds one.
-    if (hasSynctex && isFinalPass) await extractWordSynctex(tCtx)
-    if (hasSynctex) await computeProofPairing(tCtx)
+    if (hasSynctex) {
+      await extractWordSynctex(tCtx)
+      await computeProofPairing(tCtx)
+    }
     await generateTheoremMap(tCtx)
-    if (isFinalPass && /^[a-f0-9]{40}$/.test(sourceRevision) && /^[a-f0-9]{40}$/.test(readingInput) && Number.isSafeInteger(acceptSeq) && acceptSeq > 0) {
+    if (/^[a-f0-9]{40}$/.test(sourceRevision) && /^[a-f0-9]{40}$/.test(readingInput) && Number.isSafeInteger(acceptSeq) && acceptSeq > 0) {
       tCtx.mapPublication = { project: name, sourceRevision, input: readingInput, acceptSeq, root: mf,
         target: tBase, roots: mainFiles, pages: expectedPages ?? null }
     }
     await generateSourceMap(tCtx)
     writeRelevantFiles(tCtx)
 
-    if (isFinalPass) {
-      targetMeta.push({ texBase: tBase, mainFile: mf, expectedPages: expectedPages ?? 0 })
-      totalPages += expectedPages ?? 0
-      const logPath = join(tBuildDir, `${tBase}.log`)
-      if (mainFiles.length > 1 && existsSync(logPath)) finalLatexLogs.push(readFileSync(logPath, 'utf8'))
-    }
+    targetMeta.push({ texBase: tBase, mainFile: mf, expectedPages: expectedPages ?? 0 })
+    totalPages += expectedPages ?? 0
+    const logPath = join(tBuildDir, `${tBase}.log`)
+    if (mainFiles.length > 1 && existsSync(logPath)) finalLatexLogs.push(readFileSync(logPath, 'utf8'))
     saveBuildCache(tCtx)
 
     } finally {
