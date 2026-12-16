@@ -7,11 +7,11 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { isMarkingSelectionEnabled, markingControlsHost, markingSelectionVersion, shownMarkingStudent, subscribeMarkingSelection } from '../classroom/markingSelection'
-import { HTMLContainer, Tldraw, atom, createShapeId, createTLCurrentUser, stopEventPropagation, useEditor, type Editor, type TLAnyShapeUtilConstructor, type TLShape, type TLShapeId, type TLShapePartial, type TLUserPreferences } from 'tldraw'
+import { HTMLContainer, Tldraw, atom, createShapeId, createTLCurrentUser, stopEventPropagation, useEditor, useValue, type Editor, type TLAnyShapeUtilConstructor, type TLShape, type TLShapeId, type TLShapePartial, type TLUserPreferences } from 'tldraw'
 import { classroomApi } from '../classroom/api'
 import { getStickySession, setStickySession, startSticky, subscribeStickySession, type StickyMarks, type StickyThread } from '../sticky/stickySession'
 import { LICENSE_KEY } from '../activeConfig'
-import { useDocViewPlayback } from '../recording/useDocViewPlayback'
+import { StickyPlaybackSource, useDocViewPlayback } from '../recording/useDocViewPlayback'
 import { documentShapeUtils } from '../recording/docViewPlayback'
 import { formatTimecode } from '../recording/timeControls'
 import { STICKY_TRANSPORT_H } from '../sticky/stickyGeometry'
@@ -74,7 +74,7 @@ interface Sent {
 
 interface StickyMeta {
   /** A marking sticky, or an instructor's reply: Return to the student. */
-  marks?: StickyMarks & { bookRoomId: string } & { returned?: Sent['sent'] }
+  marks?: StickyMarks & { bookRoomId: string; reply?: boolean; returned?: Sent['sent'] }
   /** A student's reply: Send to the instructor. */
   sendTo?: StickyThread & Sent
   /** A sticky that came to its reader in a conversation, which they can answer. */
@@ -213,8 +213,10 @@ function StickyActions({ shape, recording, atMs }: { shape: AvStickyShape; recor
   const meta = shape.meta as StickyMeta
   return (
     <>
-      <ReplyToSticky shape={shape} thread={meta.thread ?? meta.sendTo ?? null} />
-      <UnwrapSticky shape={shape} recording={recording} atMs={atMs} />
+      {!(meta.marks?.reply && isMarkingSelectionEnabled()) && <>
+        <ReplyToSticky shape={shape} thread={meta.thread ?? meta.sendTo ?? null} />
+        <UnwrapSticky shape={shape} recording={recording} atMs={atMs} />
+      </>}
       {meta.marks && (
         <SendSticky
           shape={shape}
@@ -258,7 +260,7 @@ export function AvStickyShapeBody({ shape }: { shape: AvStickyShape }) {
   const inPlayer = useContext(InPlayer)
   useSyncExternalStore(subscribeMarkingSelection, markingSelectionVersion)
   const marks = (shape.meta as StickyMeta).marks
-  const hidden = !inPlayer && !!marks && isMarkingSelectionEnabled() && shownMarkingStudent(marks.problemId) !== marks.studentId
+  const hidden = !inPlayer && !!marks && !marks.reply && isMarkingSelectionEnabled() && shownMarkingStudent(marks.problemId) !== marks.studentId
   // Being continued: out of the way until Wrap replaces it.
   const continued = useSyncExternalStore(subscribeStickySession, getStickySession).replaces === shape.id
   if (!exporting && (hidden || continued)) return null
@@ -267,6 +269,7 @@ export function AvStickyShapeBody({ shape }: { shape: AvStickyShape }) {
 
 export function AvStickyBody({ shape }: { shape: AvStickyShape }) {
   const exporting = useContext(ExportPlayback)
+  const source = useContext(StickyPlaybackSource)
   const editor = useEditor()
   const { w, h, doc, recordingId, originX, originY } = shape.props
   const inPlayer = useContext(InPlayer)
@@ -283,9 +286,9 @@ export function AvStickyBody({ shape }: { shape: AvStickyShape }) {
     controlled: inPlayer ? nestedPlaybackAt(inPlayer.events, shape.id, inPlayer.currentMs, inPlayer.playing) : undefined,
   })
   const shapeUtils = useMemo(() => {
-    const utils = documentShapeUtils()
+    const utils = source?.shapeUtils ?? documentShapeUtils()
     return utils ? uncullable(utils) : null
-  }, [])
+  }, [source])
   const { store, meta, currentMs, duration, playing, play, pause, scrub, attachAudio, audioSrc, hasAudio, noteAudioMissing, loadError, reload } = playback
   const capturedScheme = useMemo(() => meta ? capturedPlayerScheme(meta) : undefined, [meta])
   const playerUser = useMemo(() => {
@@ -348,12 +351,15 @@ export function AvStickyBody({ shape }: { shape: AvStickyShape }) {
     if (!inPlayer) noteStickyPlayback(editor, shape.id, next, playing, playback.muted)
     scrub(next)
   }
-  const panel = !nested && !exporting && isMarkingSelectionEnabled() && (shape.meta as StickyMeta).marks
-    ? markingControlsHost((shape.meta as StickyMeta).marks!.problemId)
+  const { marks, thread, sendTo } = shape.meta as StickyMeta
+  const conversation = !!(thread || sendTo || marks?.reply)
+  const focused = useValue('opened sticky', () => conversation && !nested && editor.getOnlySelectedShapeId() === shape.id, [conversation, nested, editor, shape.id])
+  const panel = !nested && !exporting && isMarkingSelectionEnabled() && marks && !marks.reply
+    ? markingControlsHost(marks.problemId)
     : null
 
   return (
-    <HTMLContainer className="tlda-av-sticky" data-marking={(shape.meta as StickyMeta).marks ? 'true' : undefined}
+    <HTMLContainer className="tlda-av-sticky" data-marking={marks ? 'true' : undefined} data-inbox-focus={focused || undefined}
       data-native-marking={nativeMarking ? 'true' : undefined} style={{ width: w, height: h }}>
       <div className="tlda-av-sticky-ink" style={{ height: inkH, background: marked && playerEditor ? stickyPlayerBackground(playerEditor) : undefined }}>
         {store && shapeUtils ? (
@@ -382,6 +388,8 @@ export function AvStickyBody({ shape }: { shape: AvStickyShape }) {
         style={{ height: STICKY_TRANSPORT_H }}
         onPointerDown={stopEventPropagation}
         onPointerUp={stopEventPropagation}
+        onTouchStart={stopEventPropagation}
+        onTouchEnd={stopEventPropagation}
         onDoubleClick={stopEventPropagation}
       >
         {duration > 0 && <><button
@@ -404,14 +412,15 @@ export function AvStickyBody({ shape }: { shape: AvStickyShape }) {
           {formatTimecode(currentMs)} / {formatTimecode(duration)}{hasAudio ? '' : ' · no audio'}
         </span></>}
         {loadError && <button type="button" onClick={reload}>Retry loading feedback</button>}
-        {!inPlayer && !exporting && (panel
+        {!inPlayer && !exporting && !source && (panel
           ? createPortal(<StickyActions shape={shape} recording={meta} atMs={currentMs} />, panel)
-          : !isMarkingSelectionEnabled() && <StickyActions shape={shape} recording={meta} atMs={currentMs} />)}
+          : (conversation || !isMarkingSelectionEnabled()) && <StickyActions shape={shape} recording={meta} atMs={currentMs} />)}
         {meta?.audioMime && audioSrc && <audio ref={attachAudio} src={audioSrc} preload="metadata" onError={noteAudioMissing} />}
       </div>
       {meta?.transcript && (
         <button className="tlda-av-sticky-transcript-toggle" type="button" aria-expanded={transcriptOpen}
           onPointerDown={stopEventPropagation} onPointerUp={stopEventPropagation}
+          onTouchStart={stopEventPropagation} onTouchEnd={stopEventPropagation}
           onDoubleClick={stopEventPropagation} onClick={() => setTranscriptOpen(!transcriptOpen)}>
           Transcript
         </button>

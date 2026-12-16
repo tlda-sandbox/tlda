@@ -4,6 +4,7 @@ import type { Editor } from 'tldraw'
 import { StudentAnnotationOverlay } from './StudentAnnotationOverlay'
 import { studentOverlayRoomId } from './studentOverlayRoom'
 import { StickyBar } from '../sticky/StickyBar'
+import { ClassroomStickyInbox } from './ClassroomStickyInbox'
 import { classroomApi, fetchRoomCapabilities, transferLayerShapes, type ClassroomIdentity } from './api'
 import {
   applyLayerCapabilities,
@@ -268,6 +269,7 @@ export function useDocumentLayers({
 
   // The overlay room: the reader's own. A reader with no identity gets no
   // overlay and no control, and the document is unchanged.
+  const mine = overlayEditors.get('mine')
   const overlays = (
     <>
       {mineOwnerId && capabilities.mine !== 'deny' && (
@@ -282,6 +284,10 @@ export function useDocumentLayers({
           onEditorRelease={editor => releaseOverlayEditor('mine', editor)}
         />
       )}
+      {identity && mineOwnerId && documentEditor && mine && capabilities.mine !== 'deny' && (
+        <ClassroomStickyInbox key={roomForLayer('mine')} book={documentEditor} mine={mine}
+          roomId={roomId} reader={identity} targetMine={targetMine} />
+      )}
       {/* Any reader may write a sticky, in a layer they already have. */}
       <StickyBar
         key={`${resetKey}:sticky`}
@@ -289,7 +295,7 @@ export function useDocumentLayers({
         documentEditor={documentEditor}
         targetEditor={targetEditor}
         targetRoomId={roomForLayer(layers.target)}
-        mineEditor={overlayEditors.get('mine') ?? null}
+        mineEditor={mine ?? null}
         mineRoomId={roomForLayer('mine')}
         targetMine={targetMine}
         readerRole={identity?.role ?? null}

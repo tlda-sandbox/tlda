@@ -31,9 +31,30 @@ import { classroomRecordingCourse } from './lib/classroom-recording-access.mjs'
 import { createClassroomAudioMaterializer } from './lib/recording-audio-clip.mjs'
 import { retainedRecordingSvg } from './lib/classroom-recorded-svg.mjs'
 import { classroomCommonRoomCourse } from './lib/classroom-publication-course.mjs'
+import { paperFeedbackRouter } from './routes/paper-feedback.mjs'
 
 /** A Classroom-only process: explicit storage, existing persons and room schema. */
-export function createClassroomBackend({ database, filesRoot, roomsRoot, clientLogFile, readerUrls = [], buildInfoPath, publicationManifestPath = null }) {
+export function createClassroomBackend({ database, filesRoot, roomsRoot, clientLogFile, readerUrls = [], buildInfoPath, publicationManifestPath = null, papers }) {
+  // An explicit paper deployment has its own store and no course, operator,
+  // room, websocket or document routes. Invalid config must never fall through.
+  if (papers !== undefined) {
+    if (!isAbsolute(database) || !isAbsolute(filesRoot)) throw new Error('Paper feedback needs absolute database and filesRoot paths')
+    const app = express()
+    app.disable('x-powered-by')
+    const store = new ClassroomStore(database)
+    try {
+      app.use('/api/projects', paperFeedbackRouter({ store, filesRoot, papers, readerUrls }))
+    } catch (error) {
+      store.close()
+      throw error
+    }
+    installStatusRoutes(app, store, buildInfoPath)
+    const server = createServer(app)
+    return { app, server, store, async close() {
+      await new Promise(resolve => { server.closeAllConnections(); server.close(resolve) })
+      store.close()
+    } }
+  }
   for (const [key, value] of Object.entries({ database, filesRoot, roomsRoot, clientLogFile })) {
     if (typeof value !== 'string' || !isAbsolute(value)) throw new Error(`Classroom requires an explicit absolute ${key}`)
   }
@@ -262,14 +283,7 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
     return res.json(await getShapesAt(req.params.name, timestamp))
   })
   app.use('/api/projects', projects)
-  app.get(['/api/health', '/health'], (_req, res) => {
-    try { store.db.prepare('SELECT 1').get(); res.json({ status: 'ok', service: 'classroom' }) }
-    catch { res.status(503).json({ status: 'error', service: 'classroom', error: 'Classroom database unavailable' }) }
-  })
-  app.get('/api/build-info', (_req, res) => {
-    const info = readBuildInfo(buildInfoPath)
-    return res.status(info.status).json(info.ok ? { ...info.buildInfo, service: 'classroom' } : { error: info.error })
-  })
+  installStatusRoutes(app, store, buildInfoPath)
   app.use((_req, res) => res.status(404).json({ error: 'Not found' }))
   app.use((error, _req, res, _next) => {
     console.error('[classroom]', error)
@@ -306,4 +320,15 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
     sync.close()
     store.close()
   } }
+}
+
+function installStatusRoutes(app, store, buildInfoPath) {
+  app.get(['/api/health', '/health'], (_req, res) => {
+    try { store.db.prepare('SELECT 1').get(); res.json({ status: 'ok', service: 'classroom' }) }
+    catch { res.status(503).json({ status: 'error', service: 'classroom', error: 'Classroom database unavailable' }) }
+  })
+  app.get('/api/build-info', (_req, res) => {
+    const info = readBuildInfo(buildInfoPath)
+    return res.status(info.status).json(info.ok ? { ...info.buildInfo, service: 'classroom' } : { error: info.error })
+  })
 }

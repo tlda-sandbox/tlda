@@ -113,12 +113,31 @@ test('stages exactly the pages, PDF, cited Lean source, manifests and reader she
     pages: 2, targets: [{ texBase: 'main', pages: 2 }], sourceRevision: revision }, 'only explicitly published fields, nested ones included')
   const shell = readFileSync(join(staging, 'app.html'), 'utf8')
   assert.match(shell, /"publication":"paper"/)
+  assert.match(shell, /"store":\{"http":"","ws":""\}/)
   assert.match(shell, /"pages":"files"/)
   assert.match(shell, /src="\/papers\/paper\/x\/assets\/classroom-a1\.js"/)
   assert.equal(snapshot.files.find(file => file.path === 'main.pdf').sha256, sha('%PDF-1.5 fixture'))
   assert.equal(snapshot.rootSha256, sha(JSON.stringify(snapshot.files)))
   assert.equal(requested.filter(path => path.includes('/history/shadow/source')).length, 1, 'one published file for the path both pages cite, read once')
   assert.deepEqual(requested.filter(path => !path.startsWith('/docs/') && path !== '/api/projects/paper' && !path.includes('/history/shadow/source')), [])
+})
+
+test('only an explicit feedback origin enables the paper store, with no socket or database', async t => {
+  const distDir = dist()
+  t.after(() => rmSync(distDir, { recursive: true, force: true }))
+  const stage = feedbackOrigin => stagePaperSnapshot({ serverUrl: 'http://server', project: 'paper', revision,
+    basePath: '/p/', distDir, feedbackOrigin, fetchImpl: server().fetchImpl })
+  for (const origin of ['https://feedback.example.org', 'http://127.0.0.1:8080']) {
+    const { staging } = await stage(origin + '/')
+    t.after(() => rmSync(staging, { recursive: true, force: true }))
+    const shell = readFileSync(join(staging, 'app.html'), 'utf8')
+    assert.ok(shell.includes(`"store":{"http":"${origin}","ws":""}`))
+    assert.match(shell, /"database":\{"http":"","ws":""\}/)
+  }
+  for (const invalid of ['http://example.org', 'http://127.0.0.1', 'http://localhost:3000', '/api',
+    'https://user:secret@example.org', 'https://example.org/x', 'https://example.org?code=x', 'https://example.org/#x']) {
+    await assert.rejects(stage(invalid), /--feedback-origin/)
+  }
 })
 
 test('refuses active or externally loaded SVG content before writing the snapshot', async t => {

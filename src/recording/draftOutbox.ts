@@ -19,6 +19,12 @@ export interface DraftOutboxStore {
 
 type DraftSender = (url: string, init: RequestInit) => Promise<{ ok: boolean; status?: number }>
 
+/** A take can belong to a single signed-in reader, outside the shared browser outbox. */
+export interface DraftDestination {
+  store: DraftOutboxStore
+  send: DraftSender
+}
+
 /** How long any one IndexedDB transaction may take before it is given up on. */
 const TRANSACTION_TIMEOUT_MS = 1500
 
@@ -58,12 +64,15 @@ function browserStore(): DraftOutboxStore {
   }
 }
 
-const memoryDrafts = new Map<string, DraftEnvelope>()
-const memoryStore: DraftOutboxStore = {
-  async put(envelope) { memoryDrafts.set(envelope.key, envelope) },
-  async list() { return [...memoryDrafts.values()] },
-  async delete(key) { memoryDrafts.delete(key) },
+export function memoryDraftStore(): DraftOutboxStore {
+  const drafts = new Map<string, DraftEnvelope>()
+  return {
+    async put(envelope) { drafts.set(envelope.key, envelope) },
+    async list() { return [...drafts.values()] },
+    async delete(key) { drafts.delete(key) },
+  }
 }
+const memoryStore = memoryDraftStore()
 
 /**
  * The local store is a safety net for the recording, never a precondition for

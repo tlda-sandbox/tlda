@@ -4,6 +4,8 @@
 //          --base </path/ending/in/slash/> --dist <client dist dir> --into <empty dir>
 //          [--target <texBase> [--target <appendix> [--pdf <joined PDF>]]]
 //          [--include-upstream <project>]... [--license-env <environment>]
+//          [--feedback-origin <https-origin>]
+// Feedback is off unless an origin is supplied. HTTP is limited to 127.0.0.1:port.
 // Repeat --target once to read the two roots in the given order.
 // By default their PDFs are joined with target-qualified destinations.
 // The tldraw license must cover the hostname where readers open the paper.
@@ -21,6 +23,7 @@ const { values } = parseArgs({ options: {
   target: { type: 'string', multiple: true }, pdf: { type: 'string' },
   'include-upstream': { type: 'string', multiple: true },
   'license-env': { type: 'string' },
+  'feedback-origin': { type: 'string' },
 } })
 for (const key of ['server', 'project', 'revision', 'base', 'dist', 'into']) {
   if (!values[key]) { process.stderr.write(`stage-paper-snapshot: --${key} is required\n`); process.exit(2) }
@@ -29,6 +32,7 @@ const headers = process.env.TLDA_TOKEN_READ ? { authorization: `Bearer ${process
 try {
   const { staging, snapshot, cited, upstream, upstreamSkipped } = await stagePaperSnapshot({ serverUrl: values.server, project: values.project, revision: values.revision,
     licenseKey: values['license-env'] ? resolveConfig(values['license-env']).licenseKey : '',
+    feedbackOrigin: values['feedback-origin'],
     basePath: values.base, distDir: values.dist, into: values.into, headers, includeUpstream: values['include-upstream'] || [],
     target: values.target ?? null, pdf: values.pdf })
   // The receipt names each other project's page this snapshot carries, at its revision.

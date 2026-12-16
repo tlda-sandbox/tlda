@@ -23,7 +23,7 @@
 import { getSnapshot } from 'tldraw'
 import type { Editor, TLRecord, TLShapeId } from 'tldraw'
 import { FLEET_SHAPE_TYPES } from '../shapes/fleet-panel-registry'
-import { discardDraft, persistAndDeliverDraft, persistDraftCheckpoint, retryPendingDrafts } from './draftOutbox'
+import { discardDraft, persistAndDeliverDraft, persistDraftCheckpoint, retryPendingDrafts, type DraftDestination } from './draftOutbox'
 import { WarpRecorder } from '../../shared/annotation-thread.mjs'
 import { cameraIsAppMade } from '../appCameraMoves'
 import type { RecordingTranscript, TranscriptCapture } from './recordingTranscript'
@@ -245,6 +245,7 @@ export function subscribeRecorder(cb: StateListener): () => void {
  * a sticky in someone's own layer is theirs, and a lecture is everyone's.
  */
 interface Capture {
+  destination?: DraftDestination
   main: boolean
   token: string
   recordingId: string
@@ -476,7 +477,8 @@ function release(capture: Capture): void {
 export async function startRecording(
   editor: Editor | null,
   doc: string,
-  { userInitiated = false, layer, alongside = false, transcribe, prelude = null, onInterrupted, initialSnapshot, room }: {
+  { userInitiated = false, layer, alongside = false, transcribe, prelude = null, onInterrupted, initialSnapshot, room, destination }: {
+    destination?: DraftDestination
     userInitiated?: boolean; layer?: LayerOptions; alongside?: boolean
     transcribe?: (start: number) => TranscriptCapture
     /** The take this recording continues, from where it was cut. */
@@ -490,6 +492,7 @@ export async function startRecording(
   if (!alongside && state.status !== 'idle') return null
   const token = crypto.randomUUID()
   const capture: Capture = {
+    destination,
     main: !alongside,
     token,
     recordingId: `rec-${Date.now().toString(36)}-${token.slice(0, 4)}`,
@@ -624,7 +627,7 @@ export async function startRecording(
       // key after delivery removed it, and the retry path would then re-POST it
       // over the finished recording — the server stores by id, so a stale
       // checkpoint overwrites a complete lecture with a partial one.
-      .then(() => (capture.checkpointsClosed ? undefined : persistDraftCheckpoint(capture.doc, capture.recordingId, checkpointMeta, checkpointAudio)))
+      .then(() => (capture.checkpointsClosed ? undefined : persistDraftCheckpoint(capture.doc, capture.recordingId, checkpointMeta, checkpointAudio, capture.destination?.store)))
       .catch((error) => log.error('recording', 'checkpoint-failed', { error: String(error) }))
   }
 
@@ -1311,14 +1314,14 @@ async function finalizeRecording(capture: Capture, mediaRecorder: MediaRecorder)
       capture.checkpointQueue,
       new Promise<void>((resolve) => setTimeout(resolve, CHECKPOINT_SETTLE_MS)),
     ])
-    await uploadRecording(doc, id, meta, blob)
+    await persistAndDeliverDraft(doc, id, meta, blob, capture.destination?.store, capture.destination?.send)
     // Bounding the wait above means a checkpoint can still be in flight now. If
     // it lands it puts an older, shorter envelope back under this key, and the
     // retry path would re-POST it over the lecture we just delivered. So once it
     // has settled — however long that takes, and never if it never does — clear
     // the draft again.
     void capture.checkpointQueue
-      .then(() => discardDraft(doc, id))
+      .then(() => discardDraft(doc, id, capture.destination?.store))
       .catch((error) => log.error('recording', 'draft-discard-failed', { error: String(error) }))
     log.info('recording', 'saved', { doc, id, events: capture.events.length, duration_ms: meta.duration_ms })
 
@@ -1385,7 +1388,7 @@ export function discardRecording(token: string): boolean {
   capture.mediaRecorder = null
   // A checkpoint taken mid-take must not outlive the discard: the retry path
   // would re-POST it over nothing, resurrecting a take that was thrown away.
-  void discardDraft(capture.doc, capture.recordingId).catch(() => {})
+  void discardDraft(capture.doc, capture.recordingId, capture.destination?.store).catch(() => {})
   release(capture)
   if (captures.size === 0) clearMicAudioConsumer('recording')
   capture.editor = null
@@ -1407,8 +1410,4 @@ function pickAudioMime(): string | null {
     if (MediaRecorder.isTypeSupported(c)) return c
   }
   return null
-}
-
-async function uploadRecording(doc: string, id: string, meta: RecordingMeta, audio: Blob): Promise<void> {
-  await persistAndDeliverDraft(doc, id, meta, audio)
 }

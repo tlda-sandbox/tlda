@@ -22,6 +22,10 @@ export function sendRecordingAudio(res, audioPath, metaPath) {
       mime = (JSON.parse(readFileSync(metaPath, 'utf8')).audioMime || mime).split(';')[0]
     } catch { /* a corrupt meta file must not make the audio unplayable */ }
   }
+  return streamRecordingAudio(res, audioPath, mime)
+}
+
+export function streamRecordingAudio(res, audioPath, mime) {
   res.type(mime)
   return res.sendFile(basename(audioPath), { root: dirname(audioPath), acceptRanges: true, dotfiles: 'deny' }, (error) => {
     if (!error || res.headersSent) return

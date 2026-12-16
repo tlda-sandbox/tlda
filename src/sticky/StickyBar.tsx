@@ -33,6 +33,7 @@ import {
   discardSticky,
   endStickySession,
   getStickySession,
+  recordSticky,
   requestStickyWrap,
   setStickySession,
   subscribeStickySession,
@@ -119,7 +120,7 @@ function wrappedMeta({ marks, thread, readerRole, roomId }: {
   if (!thread) return {}
   if (readerRole === 'instructor') {
     const { assignmentId, studentId, problemId, studentName, bookRoomId } = thread
-    return { marks: { assignmentId, studentId, problemId, studentName, bookRoomId } }
+    return { marks: { assignmentId, studentId, problemId, studentName, bookRoomId, reply: true } }
   }
   return { sendTo: { ...thread } }
 }
@@ -172,7 +173,7 @@ function OpenSticky({
   // Taken during render, as soon as there is one to take, with the room it
   // holds: the recording is filed in that room and is as visible as it.
   const [placement, setPlacement] = useState<{ editor: Editor; room: string | null } | null>(null)
-  const candidate = token || marks ? (inMine ? mineEditor : targetEditor) : null
+  const candidate = token || marks ? (inMine ? mineEditor : targetEditor) : session.destination ? targetEditor : null
   if (!placement && candidate) setPlacement({ editor: candidate, room: inMine ? mineRoomId : targetRoomId })
   const editor = placement?.editor ?? null
   const room = placement?.room ?? null
@@ -323,7 +324,7 @@ function OpenSticky({
       try {
         if (delivery.current?.delivered) recordingId = delivery.current.id
         else if (delivery.current && deliveryAttempted.current) {
-          const outcome = await retryRecordingDraft(doc, delivery.current.id)
+          const outcome = await retryRecordingDraft(doc, delivery.current.id, session.destination?.store, session.destination?.send)
           if (outcome !== 'delivered') {
             throw new Error(outcome === 'missing'
               ? `No pending recording envelope exists for ${doc}/${delivery.current.id}; delivery is unconfirmed.`
@@ -349,7 +350,7 @@ function OpenSticky({
             ...(room ? { room } : {}), ...(session.prelude ? { prelude: session.prelude } : {}),
           }
           deliveryAttempted.current = true
-          await persistAndDeliverDraft(doc, meta.id, meta, new Blob())
+          await persistAndDeliverDraft(doc, meta.id, meta, new Blob(), session.destination?.store, session.destination?.send)
           recordingId = meta.id
         }
       } catch (error) {
@@ -408,6 +409,7 @@ function OpenSticky({
           editor.deleteShapes(written)
           // An unwrapped sticky is replaced by the one that continues it.
           if (replaces && editor.getShape(replaces as TLShapeId)) editor.deleteShape(replaces as TLShapeId)
+          if (thread) editor.select(stickyId)
         })
         if (ownsTake()) endStickySession(interruption?.reason ?? null, true)
       } catch (error) {
@@ -416,7 +418,7 @@ function OpenSticky({
         setSaveFailure('placement')
       }
     })()
-  }, [status, token, editor, doc, marks, thread, readerRole, roomId, replaces, anchorFrom, interruption, saveAttempt, seed, room, session.prelude])
+  }, [status, token, editor, doc, marks, thread, readerRole, roomId, replaces, anchorFrom, interruption, saveAttempt, seed, room, session.prelude, session.destination])
 
   if (marks) return null // The context-dependent marking panel owns these controls.
   return (
@@ -424,20 +426,24 @@ function OpenSticky({
       <span className="tlda-sticky-dot" data-paused={recorder.paused ? 'true' : 'false'} />
       <span className="tlda-sticky-label">
         {!editor ? 'Waiting for your annotation layer…'
-          : status === 'starting' ? 'Starting marking recording…'
+          : status === 'starting' ? (session.destination ? 'Starting recording…' : 'Starting marking recording…')
           : status === 'wrapping' ? (saveBusy ? 'Saving recording and marked work…'
             : saveFailure === 'placement' ? 'Recording saved; marked work not placed' : 'Marked work kept; recording not saved')
           : status === 'writing' ? 'Writing feedback · not recorded' : `Sticky ${formatTimecode(elapsed)}`}
       </span>
-      <button
+      {session.destination && status === 'writing' ? <button type="button" onClick={() => void recordSticky()}>Record</button> : <button
         type="button"
         disabled={status !== 'recording' || recorder.status !== 'recording' || !editor}
         onClick={() => (recorder.paused ? resumeRecording(token) : pauseRecording(token))}
       >
         {recorder.paused ? 'Resume' : 'Pause'}
-      </button>
+      </button>}
       <button type="button" disabled={(status !== 'recording' && status !== 'writing') && !(status === 'wrapping' && !saveBusy && saveFailed)}
         onClick={() => {
+          if (session.destination && status === 'writing' && (!editor || !stillWritten(editor).length)) {
+            setStickySession({ error: 'Draw or record something before wrapping this sticky.' })
+            return
+          }
           if (status === 'recording' || status === 'writing') requestStickyWrap()
           else setStickySession({ error: null, saveFailed: false, saveAttempt: saveAttempt + 1 })
         }} title="Stop recording and save this sticky">

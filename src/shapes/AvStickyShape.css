@@ -45,6 +45,19 @@
   pointer-events: all;
 }
 
+/* A reply surrounds the message it answers. Raise the selected player only
+ * in this browser, keeping the shared shapes in their original order. */
+.studentAnnotationOverlay .tl-shape[data-shape-type="av-sticky"]:has(.tlda-av-sticky[data-inbox-focus]) {
+  z-index: 100000 !important;
+}
+.studentAnnotationOverlay .tlda-av-sticky[data-inbox-focus] > .tlda-av-sticky-transport {
+  opacity: 1;
+  background: Canvas;
+  color: CanvasText;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
 /* Native marking keeps the chapter's input route beneath the read-only pair;
  * only the existing transport and actions capture the pointer here. */
 .tlda-av-sticky[data-native-marking='true'] {

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Tldraw, react, type Editor, type TLCamera, type TLRecord } from 'tldraw'
 import katex from 'katex'
-import { LICENSE_KEY } from '../activeConfig'
+import { LICENSE_KEY, STORE_HTTP } from '../activeConfig'
+import { PaperFeedback } from './PaperFeedback'
 import { INLINE_ASSETS } from '../inlineAssets'
 import { AnnotationViewer } from '../overlays/AnnotationViewer'
 import { ProjectContext } from '../PanelContext'
@@ -222,6 +223,7 @@ function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
         <PhoneOverlay />
         {editor && <AnnotationViewer mainEditor={editor} />}
       </Tldraw>
+      {STORE_HTTP && editor && <PaperFeedback origin={STORE_HTTP} paper={paper} pages={pages.pages} editor={editor} />}
     </section>
   </PublishedPaperContext.Provider></ProjectContext.Provider>
 }
@@ -241,7 +243,7 @@ export function PaperReader() {
       <strong>{paper?.title || 'Paper'}</strong>
       {paper && <a href={fileUrl(`${paper.targets[0].texBase}.pdf`)} download>PDF</a>}
       {paper?.revision && <span title={`Published snapshot of revision ${paper.revision}`}>Snapshot {paper.revision.slice(0, 12)}</span>}
-      {paper && <span>Notes stay in this browser</span>}
+      {paper && <span>{STORE_HTTP ? 'Personal notes stay in this browser' : 'Notes stay in this browser'}</span>}
     </header>
     {error && <div role="alert" className="classroom-media-progress">{error}</div>}
     {!error && !snapshot && <div className="classroom-media-progress" role="status">Loading paper…</div>}

@@ -7,8 +7,8 @@
  * own copy of.
  */
 
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
-import type { Editor, TLStore } from 'tldraw'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import type { Editor, TLAnyShapeUtilConstructor, TLStore } from 'tldraw'
 import { PlaybackEngine } from './playbackEngine'
 import { noteParentJump, type RecordingMeta } from './recorder'
 import { getRecording, recordingAudioUrl, type RecordingSummary } from './recordingApi'
@@ -27,6 +27,12 @@ import type { RecordingPageContext } from './RecordingDocumentContext'
  * whole reconcile below turns on it, and a bare `>= 1` reads as arbitrary.
  */
 const HAVE_METADATA = 1
+
+/** A standalone sticky with its own reader, credentials and media lifetime. */
+export const StickyPlaybackSource = createContext<{
+  shapeUtils: TLAnyShapeUtilConstructor[]
+  load: (doc: string, id: string, signal: AbortSignal) => Promise<{ recording: RecordingMeta; audio: Blob | null }>
+} | null>(null)
 
 export type LoadedRecording = RecordingMeta & {
   privateDraft?: boolean
@@ -83,6 +89,8 @@ export interface PlaybackView {
  */
 export function useDocViewPlayback(projectName: string, ref: string | undefined, view: PlaybackView = {}): DocViewPlayback {
   const exporting = useContext(ExportPlayback)
+  const source = useContext(StickyPlaybackSource)
+  const [localAudio, setLocalAudio] = useState<string | null>(null)
   const selection = parseRecordingRef(ref)
   const recordingId = selection?.id ?? null
   const privateDraft = !!selection?.privateDraft
@@ -123,9 +131,18 @@ export function useDocViewPlayback(projectName: string, ref: string | undefined,
       return
     }
     let cancelled = false
-    const shapeUtils = documentShapeUtils()
+    const abort = new AbortController()
+    let objectUrl: string | null = null
+    const shapeUtils = source?.shapeUtils ?? documentShapeUtils()
     const originals: RecordingPageContext['recordings'] = []
     const load = async (id: string) => {
+      if (source) {
+        const { recording, audio } = await source.load(projectName, id, abort.signal)
+        if (cancelled) return null
+        if (audio) objectUrl = URL.createObjectURL(audio)
+        originals.push({ id, recording })
+        return recording
+      }
       const recording = await (exporting ? exporting.load(projectName, id) : getRecording(projectName, id, privateDraft))
       if (recording) originals.push({ id, recording })
       return recording
@@ -133,7 +150,7 @@ export function useDocViewPlayback(projectName: string, ref: string | undefined,
     void load(recordingId)
       .then(recording => {
         if (!recording) throw new Error('The requested recording is missing (HTTP 404).')
-        return splicePrelude(recording, load, id => exporting ? '' : recordingAudioUrl(projectName, id, privateDraft))
+        return splicePrelude(recording, load, id => source ? objectUrl ?? '' : exporting ? '' : recordingAudioUrl(projectName, id, privateDraft))
       })
       .then((spliced) => {
         if (cancelled) return
@@ -150,6 +167,7 @@ export function useDocViewPlayback(projectName: string, ref: string | undefined,
           return el
         })
         setMeta(recording)
+        if (source) setLocalAudio(objectUrl)
         setRecordingContext({ doc: projectName, privateDraft, recordings: originals })
         setStore(frozenPlaybackStore(recording, shapeUtils))
         setCurrentMs(restAtEnd ? recording.duration_ms : 0)
@@ -163,6 +181,8 @@ export function useDocViewPlayback(projectName: string, ref: string | undefined,
       })
     return () => {
       cancelled = true
+      abort.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
       if (rafRef.current) cancelAnimationFrame(rafRef.current)
       rafRef.current = null
       engineRef.current?.exit()
@@ -172,7 +192,7 @@ export function useDocViewPlayback(projectName: string, ref: string | undefined,
       segmentsRef.current = []
       activeSegmentRef.current = null
     }
-  }, [projectName, recordingId, privateDraft, loadAttempt, exporting, restAtEnd])
+  }, [projectName, recordingId, privateDraft, loadAttempt, exporting, restAtEnd, source])
 
   /**
    * Put every audio element where the timeline is: the segment under `t`
@@ -348,7 +368,9 @@ export function useDocViewPlayback(projectName: string, ref: string | undefined,
     muted,
     hasAudio,
     attachAudio,
-    audioSrc: recordingId && meta?.audioMime && !exporting ? recordingAudioUrl(projectName, recordingId, privateDraft) : null,
+    audioSrc: recordingId && meta?.audioMime && !exporting
+      ? source ? localAudio : recordingAudioUrl(projectName, recordingId, privateDraft)
+      : null,
     play,
     pause,
     scrub,

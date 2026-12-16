@@ -1,0 +1,59 @@
+.paper-feedback {
+  position: absolute;
+  z-index: var(--tlda-z-top-control);
+  top: 8px;
+  right: 8px;
+  max-width: calc(100% - 64px);
+  font: 13px/1.4 system-ui, sans-serif;
+  color: CanvasText;
+  text-align: right;
+}
+.paper-feedback > div, .paper-feedback form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin: 0 0 4px auto;
+  width: fit-content;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 3px 6px;
+  border-radius: 12px;
+  background: Canvas;
+  box-shadow: 0 1px 6px #0002;
+  overflow-wrap: anywhere;
+}
+.paper-feedback [role="alert"] { max-width: min(380px, 100%); text-align: left; }
+.paper-feedback input { width: min(140px, 32vw); }
+.paper-feedback .sticky-inbox-list {
+  width: min(290px, calc(100vw - 40px));
+  max-height: min(420px, 55dvh, max(96px, 100dvh - 220px));
+}
+.paper-feedback > div > button, .paper-feedback form button {
+  padding: 4px 8px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: inherit;
+  border: none;
+  border-radius: 8px;
+  min-height: 30px;
+  font: inherit;
+  cursor: pointer;
+}
+.paper-feedback button:disabled { opacity: .5; cursor: default; }
+.paper-feedback button:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.paper-reader .tlda-sticky-bar {
+  top: auto;
+  bottom: calc(52px + env(safe-area-inset-bottom));
+  width: max-content;
+  max-width: calc(100% - 72px);
+  border-radius: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.paper-reader .tlda-sticky-label { overflow-wrap: anywhere; }
+.paper-reader .tlda-sticky-bar button { min-height: 30px; }
+.paper-reader .tlda-av-sticky-transport { opacity: 1; background: Canvas; color: CanvasText; }
+@media (pointer: coarse) {
+  .paper-feedback > div > button, .paper-feedback form button, .paper-reader .tlda-sticky-bar button { min-height: 44px; }
+}

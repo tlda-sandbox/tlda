@@ -31,7 +31,8 @@ test('fixed sticky camera preserves recorded geometry through zero-duration relo
   const imports = {
     react: React, './playbackEngine': { PlaybackEngine }, './recorder': { noteParentJump() {} },
     './recordingApi': { getRecording: async () => recording, recordingAudioUrl: () => '' },
-    '../shapes/fleet-utils': { FLEET_SHAPE_TYPES: new Set() },
+    '../shapes/fleet-panel-registry': await import('../src/shapes/fleet-panel-registry.ts'),
+    './segmentAudio': await import('../src/recording/segmentAudio.ts'),
     './docViewPlayback': { parseRecordingRef: () => ({ id: 'ink', privateDraft: true }), documentShapeUtils: () => td.defaultShapeUtils,
       frozenPlaybackStore: () => { const store = td.createTLStore({ shapeUtils: td.defaultShapeUtils }); td.loadSnapshot(store, snapshot); return store } },
     './nestedPlayback': { syncNestedAudio() {} }, './prelude': prelude,

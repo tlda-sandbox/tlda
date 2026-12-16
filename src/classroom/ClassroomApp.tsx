@@ -17,6 +17,7 @@ import { CLASSROOM_BINDING_UTILS, CLASSROOM_SHAPE_UTILS, CLASSROOM_TOOLS } from 
 import { AnnotationLayerCanvas } from './AnnotationLayerCanvas'
 import { pageRoomId, studentOverlayRoomId } from './studentOverlayRoom'
 import { StickyBar } from '../sticky/StickyBar'
+import { ClassroomStickyInbox } from './ClassroomStickyInbox'
 import { setMarkingLayerEditor } from './markingSelection'
 import { ClassroomMarking } from './ClassroomMarking'
 import { fetchManifest, FILES_BASE } from '../pageSource'
@@ -581,7 +582,6 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
       persistenceKey={`${readerKey}:${owner || 'local'}`}
       onMount={documentEditor => {
         ensureEditorPenWheel(documentEditor, documentEditor)
-        ;(window as Window & { __tldraw_shape_utils__?: typeof CLASSROOM_SHAPE_UTILS }).__tldraw_shape_utils__ = CLASSROOM_SHAPE_UTILS
         setEditor(documentEditor)
         freshChapterEditor.current = null
         if (!media && !documentEditor.getShape(shapeId)) {
@@ -619,6 +619,9 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
     {editor && !media && identity?.role === 'instructor' && assignment && status && mine && <ClassroomMarking editor={editor} pageShapeId={shapeId} page={page} assignment={assignment}
       submission={submission} status={status} onStudent={onStudent} onOpenSolution={onOpenSolution} />}
     {editor && identity && (!media || mediaReady) && <ClassroomLecture doc={page.documentKey} documentEditor={editor} mine={writeTarget === 'common' && common ? common : mine} mineRoom={writeTarget === 'common' && common ? layerRoomId : mineRoom} instructor={identity.role === 'instructor'} />}
+    {identity && editor && mine && mineRoom && mineAccess !== 'deny' && (
+      <ClassroomStickyInbox key={mineRoom} book={editor} mine={mine} roomId={roomId} reader={identity} targetMine={targetMine} />
+    )}
     <StickyBar roomId={roomId} documentEditor={editor} targetEditor={writeTarget === 'mine' ? mine : common}
       targetRoomId={writeTarget === 'mine' ? mineRoom : layerRoomId} mineEditor={mine} mineRoomId={mineRoom} targetMine={targetMine} readerRole={identity?.role || null} />
   </section></ClassroomNavigation.Provider>

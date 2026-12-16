@@ -4,6 +4,7 @@ import '../crashBeacon'
 import { createRoot } from 'react-dom/client'
 import { installClassroomTransport } from './privateTransport'
 import { ClassroomApp } from './ClassroomApp'
+import { CLASSROOM_SHAPE_UTILS } from './classroomShapeUtils'
 import { classroomCourseId, selectClassroomAccount, watchClassroomAccountChange } from './classroomToken'
 import { PaperReader } from './PaperReader'
 import { ACTIVE_CONFIG } from '../activeConfig'
@@ -30,5 +31,8 @@ else {
   // No fleet login loads a Classroom reader's settings, so this browser keeps them.
   keepPrefsInBrowser(CLASSROOM_PREF_KEYS, CLASSROOM_PREFS_STORAGE_KEY)
   installClassroomTransport()
+  // A returning reader's synced overlay can open a player before the
+  // persisted document editor mounts. Both use these same shape utilities.
+  ;(window as Window & { __tldraw_shape_utils__?: typeof CLASSROOM_SHAPE_UTILS }).__tldraw_shape_utils__ = CLASSROOM_SHAPE_UTILS
   createRoot(document.getElementById('root')!).render(<ClassroomApp />)
 }

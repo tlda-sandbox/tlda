@@ -219,7 +219,17 @@ async function paperContents({ lines, target, theoremMap, readMain, svgAt }) {
   return rows.sort((a, b) => a.page - b.page || a.y - b.y)
 }
 
-export async function stagePaperSnapshot({ serverUrl, project, revision, basePath, distDir, headers = {}, fetchImpl = fetch, into = null, includeUpstream = [], target: texBase = null, pdf = null, licenseKey = '' }) {
+function paperFeedbackOrigin(value) {
+  if (value === '') return ''
+  const origin = typeof value === 'string' && URL.canParse(value) ? new URL(value) : null
+  if (!origin || !/^https:\/\/[^/?#@\\\s]+\/?$|^http:\/\/127\.0\.0\.1:\d+\/?$/.test(value)) {
+    throw new Error('Paper snapshot: --feedback-origin requires an HTTPS origin or http://127.0.0.1:port without credentials, path, query or fragment')
+  }
+  return origin.origin
+}
+
+export async function stagePaperSnapshot({ serverUrl, project, revision, basePath, distDir, headers = {}, fetchImpl = fetch, into = null, includeUpstream = [], target: texBase = null, pdf = null, licenseKey = '', feedbackOrigin = '' }) {
+  const feedbackHttp = paperFeedbackOrigin(feedbackOrigin)
   if (!/^[a-z0-9][a-z0-9-]*$/.test(project || '')) throw new Error(`Paper snapshot: invalid project name ${JSON.stringify(project)}; nothing staged`)
   if (!COMMIT.test(revision || '')) throw new Error(`Paper snapshot: the revision must be a full 40-character commit, got ${JSON.stringify(revision)}; nothing staged`)
   if (typeof basePath !== 'string' || !basePath.startsWith('/') || !basePath.endsWith('/')) throw new Error(`Paper snapshot: basePath must be an absolute path ending in /, got ${JSON.stringify(basePath)}; nothing staged`)
@@ -472,7 +482,7 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
       await mkdir(dirname(destination), { recursive: true })
       await writeFile(destination, bytes)
     }
-    await stageReaderShell({ staging, distDir, basePath, project, revision, licenseKey })
+    await stageReaderShell({ staging, distDir, basePath, project, revision, licenseKey, feedbackHttp })
     const inventory = await snapshotInventory(staging)
     const snapshot = { version: 1, kind: 'tlda-paper-snapshot', project, revision, target, ...(order.length === 2 ? { targets: order } : {}), files: inventory,
       rootSha256: sha256(JSON.stringify(inventory)) }
@@ -545,7 +555,7 @@ async function stageUpstreamPages({ citations, includeUpstream, project, at, hea
 
 // The standalone Classroom reader, as the existing course copy carries it:
 // the built application and one shell holding this destination's config.
-async function stageReaderShell({ staging, distDir, basePath, project, revision, licenseKey }) {
+async function stageReaderShell({ staging, distDir, basePath, project, revision, licenseKey, feedbackHttp }) {
   const shellSource = join(distDir, 'classroom.html')
   if (!existsSync(shellSource)) throw new Error(`Paper snapshot: ${distDir} holds no classroom.html; run the client build first`)
   // Only the files the reader shell reaches: its own tags, then every built
@@ -571,7 +581,7 @@ async function stageReaderShell({ staging, distDir, basePath, project, revision,
   const config = {
     name: `paper:${project}@${revision.slice(0, 12)}`,
     database: { http: '', ws: '' },
-    store: { http: '', ws: '' },
+    store: { http: feedbackHttp, ws: '' },
     licenseKey,
     pages: 'files',
     frontend: 'classroom',

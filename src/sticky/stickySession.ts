@@ -18,6 +18,7 @@
 import type { Editor, TLShapePartial } from 'tldraw'
 import { discardRecording, startRecording, type RecordingInterruption } from '../recording/recorder'
 import type { TranscriptCapture } from '../recording/recordingTranscript'
+import type { DraftDestination } from '../recording/draftOutbox'
 
 let transcribe: ((start: number) => TranscriptCapture) | undefined
 /** The writing entry supplies its existing voice service; Classroom needs no fleet voice startup. */
@@ -26,6 +27,7 @@ export function setStickyTranscriber(source: typeof transcribe): void { transcri
 export type StickyStatus = 'idle' | 'writing' | 'starting' | 'recording' | 'wrapping'
 
 export interface StickySession {
+  destination?: DraftDestination
   status: StickyStatus
   /** The project the recording is stored under. */
   doc: string | null
@@ -131,7 +133,7 @@ export function setStickySession(next: Partial<StickySession>): void {
 export function endStickySession(error: string | null = null, saved = false): void {
   const finish = finishSave
   finishSave = null
-  setStickySession({ ...IDLE, error })
+  setStickySession({ ...IDLE, destination: undefined, error })
   finish?.(saved)
 }
 
@@ -144,7 +146,8 @@ export function endStickySession(error: string | null = null, saved = false): vo
  */
 export async function startSticky(
   doc: string,
-  { seed = [], inMine = false, marks = null, thread = null, seedFrom = null, prelude = null, replaces = null, anchorFrom = null, record = true }: {
+  { seed = [], inMine = false, marks = null, thread = null, seedFrom = null, prelude = null, replaces = null, anchorFrom = null, record = true, destination }: {
+    destination?: DraftDestination
     /** Marking opens writable without requesting a microphone. */
     record?: boolean
     seed?: TLShapePartial[]
@@ -164,20 +167,20 @@ export async function startSticky(
     setStickySession({ error: 'A sticky is already being written; wrap or discard it before opening another.' })
     return
   }
-  setStickySession({ ...IDLE, status: 'writing', doc, seed, inMine, marks, thread, seedFrom, replaces, anchorFrom, prelude })
+  setStickySession({ ...IDLE, status: 'writing', doc, seed, inMine, marks, thread, seedFrom, replaces, anchorFrom, prelude, destination })
   if (record) await recordSticky()
 }
 
 /** Upgrade the current canvas in the Record press, keeping its existing ink. */
 export async function recordSticky(): Promise<void> {
   if (session.status !== 'writing' || !session.doc) return
-  const { doc, prelude, seed } = session
-  const retainInk = !!session.marks
+  const { doc, prelude, seed, destination } = session
+  const retainInk = !!session.marks || !!destination
   setStickySession({ status: 'starting', error: null })
   let token: string | null = null
   try {
     token = await startRecording(null, doc, {
-      userInitiated: true, alongside: true, prelude,
+      userInitiated: true, alongside: true, prelude, destination,
       transcribe,
       onInterrupted: interruption => {
         if (getStickySession().token !== interruption.token) return
@@ -185,6 +188,7 @@ export async function recordSticky(): Promise<void> {
       },
     })
   } catch (error) {
+    if (getStickySession().seed !== seed) return
     if (retainInk) setStickySession({ status: 'writing', error: (error as Error).message })
     else endStickySession((error as Error).message)
     return

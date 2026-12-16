@@ -7,6 +7,7 @@ import { createClassroomBackend } from './classroom-app.mjs'
 const port = Number(process.env.PORT)
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Classroom requires an explicit PORT between 1 and 65535')
 const backend = createClassroomBackend({
+  papers: process.env.TLDA_CLASSROOM_PAPERS === undefined ? undefined : JSON.parse(process.env.TLDA_CLASSROOM_PAPERS),
   database: process.env.TLDA_CLASSROOM_DB,
   filesRoot: process.env.TLDA_CLASSROOM_FILES_DIR,
   roomsRoot: process.env.TLDA_CLASSROOM_ROOMS_DIR,

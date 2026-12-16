@@ -89,6 +89,8 @@ export function wrappedMarking(problemId: string, studentId: string): { editor: 
 function isWrappedMarkingOf(shape: TLShape, problemId: string, studentId: string): boolean {
   // `av-sticky` is this app's own shape, outside tldraw's shape union.
   if ((shape as { type: string }).type !== 'av-sticky') return false
-  const marks = (shape.meta as { marks?: { problemId?: string; studentId?: string } }).marks
-  return marks?.problemId === problemId && marks?.studentId === studentId
+  // An instructor's reply uses the same Return endpoint but is not the
+  // saved marking the grader reopens when choosing a student's answer.
+  const marks = (shape.meta as { marks?: { problemId?: string; studentId?: string; reply?: boolean } }).marks
+  return !marks?.reply && marks?.problemId === problemId && marks?.studentId === studentId
 }
