@@ -192,7 +192,10 @@ async function setupAnchoredHarness() {
     renderItem: (item: { key: string, html: string, _status?: boolean }) => (
       item._status
         ? createElement('div', { className: 'thinking-status-stub' }, 'status')
-        : createElement('div', null, createElement('button', { type: 'button', className: 'fold-toggle' }, item.html))
+        : createElement('div', null,
+          createElement('span', null, item.html),
+          createElement('button', { type: 'button', className: 'reasoning-expand' }, 'show all'),
+          createElement('button', { type: 'button', className: 'activity-header' }, 'activity'))
     ),
     onStartReached: () => false,
   }))
@@ -270,6 +273,31 @@ async function setupAnchoredHarness() {
   }
 }
 
+for (const [action, selector, event, follows] of [
+  ['a text press', 'span', 'pointerdown', true],
+  ['an activity header press', '.activity-header', 'pointerdown', true],
+  ['opening a fold by keyboard', '.reasoning-expand', 'click', false],
+] as const) {
+  test(`${action} followed by row growth ${follows ? 'keeps following' : 'holds the row in place'}`, async () => {
+    const h = await setupAnchoredHarness()
+    try {
+      const target = document.querySelector(`[data-chat-item-key="m29"] ${selector}`)
+      assert.ok(target)
+      const before = h.getSliceTranslateY()
+      await h.act(async () => {
+        target.dispatchEvent(new h.dom.window.MouseEvent(event, { bubbles: true, detail: 0 }))
+        if (event === 'pointerdown') target.dispatchEvent(new h.dom.window.MouseEvent('pointerup', { bubbles: true }))
+      })
+      await h.fireRowResize('m29', 203)
+      assert.equal(h.getLatestTailMode(), follows)
+      assert.equal(h.listRef.current!.isAtTail(), follows)
+      assert.equal(h.getSliceTranslateY(), follows ? before - 103 : before)
+    } finally {
+      await h.cleanup()
+    }
+  })
+}
+
 test('unfolding a card at the bottom fires onAtBottomChange(false) and extends sensor so scrolling reaches the true bottom', async () => {
   const h = await setupAnchoredHarness()
   try {
@@ -278,7 +306,7 @@ test('unfolding a card at the bottom fires onAtBottomChange(false) and extends s
     const sensorBefore = h.getSensorHeight()
 
     // User clicks an ordinary fold control inside the bottom message row.
-    const row29 = document.querySelector('[data-chat-item-key="m29"] .fold-toggle') as HTMLElement
+    const row29 = document.querySelector('[data-chat-item-key="m29"] .reasoning-expand') as HTMLElement
     assert.ok(row29)
     await h.act(async () => {
       row29.dispatchEvent(new h.dom.window.MouseEvent('pointerdown', { bubbles: true }))

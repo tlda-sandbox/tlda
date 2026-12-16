@@ -3347,7 +3347,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   // position the timer needs to see and silently cancel every debounced
   // follow-off before it can fire.
   const pendingDepartureRef = useRef(false)
-  // The row the reader last pressed in, and when. Growth the reader causes
+  // The row whose fold control the reader last pressed, and when. Growth the reader causes
   // (expanding a card, opening a thread) grows down from the row's top, the
   // way it does on a page; everything else that changes size while following
   // keeps the newest message on the panel's bottom.
@@ -4067,6 +4067,21 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     const previousKeys = previousKeysRef.current
     previousResetKeyRef.current = resetKey
     previousKeysRef.current = itemKeys
+    if (wasReset) {
+      // The scroller survives a filter change. A glide from the old chat
+      // must not seed another departure. Keep physical holds so we still
+      // avoid writing scrollTop under a finger until it lifts.
+      lastWheelRef.current = null
+      lastTouchRef.current = null
+      lastKeyRef.current = null
+      lastPointerAtRef.current = null
+      lastPointerMoveAtRef.current = null
+      lastUserScrollAtRef.current = 0
+      lastUpScrollRef.current = null
+      departureScrollRef.current = null
+      collapseLandingTopRef.current = null
+      rowActedRef.current = null
+    }
     if (previousKeys.length && itemKeys[0] !== previousKeys[0]) didStartReachRef.current = false
     // A persisted scroll anchor is adopted once per mount and stays pending
     // until it restores or is abandoned: the first population regularly
@@ -4771,8 +4786,8 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       const lastUserScrollAt = lastUserScrollAtRef.current
       const fromInput = isScrollInputAttributed({
         now,
-        pointerHeld: pointerHeldRef.current,
-        touchHeld: touchHeldRef.current,
+        pointerHeld: pointerHeldRef.current && lastPointerAtRef.current !== null,
+        touchHeld: touchHeldRef.current && lastTouchRef.current !== null,
         lastWheelAt: lastWheelRef.current?.at ?? null,
         lastTouchAt: lastTouchRef.current?.at ?? null,
         lastKeyAt: lastKeyRef.current?.at ?? null,
@@ -4888,13 +4903,24 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
 
   function noteRowAction(target: EventTarget | null) {
     const element = target as Element | null
-    const togglesActivity = element?.closest('.activity-header, .activity-prose-fold > .fold-collapse-shell > .semantic-operation-collapse')
-    if (togglesActivity && tailModeRef.current && !pendingDepartureRef.current) {
-      rowActedRef.current = null
-      return
-    }
-    const key = element?.closest('[data-chat-item-key]')?.getAttribute('data-chat-item-key')
-    rowActedRef.current = key ? { key, at: Date.now() } : null
+    rowActedRef.current = null
+    // A text press can coincide with unrelated streaming growth. Only
+    // controls that change the row's height should hold its top in place.
+    const control = element?.closest(
+      '.semantic-operation-collapse, .code-block-toggle, .reasoning-expand, .activity-header, .schedule-loop-toggle, '
+      + '.pretty-expand-btn, .lc-expand-btn, .build-result-header, .fleet-search-group-more, .tool-line-expandable',
+    )
+    if (!control) return
+    if (control.matches('.tool-line-expandable') && element?.closest('.fold-collapse-shell, .ref-chip')) return
+    const togglesActivity = control.matches('.activity-header, .activity-prose-fold > .fold-collapse-shell > .semantic-operation-collapse')
+    if (togglesActivity && tailModeRef.current && !pendingDepartureRef.current) return
+    const key = control.closest('[data-chat-item-key]')?.getAttribute('data-chat-item-key')
+    if (key) rowActedRef.current = { key, at: Date.now() }
+  }
+
+  function endTouch() {
+    touchHeldRef.current = false
+    if (lastTouchRef.current) lastTouchRef.current = { at: Date.now() }
   }
 
   return (
@@ -4911,14 +4937,8 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         lastTouchRef.current = { at: Date.now() }
       }}
       onTouchMoveCapture={() => { lastTouchRef.current = { at: Date.now() } }}
-      onTouchEndCapture={() => {
-        touchHeldRef.current = false
-        lastTouchRef.current = { at: Date.now() }
-      }}
-      onTouchCancelCapture={() => {
-        touchHeldRef.current = false
-        lastTouchRef.current = { at: Date.now() }
-      }}
+      onTouchEndCapture={endTouch}
+      onTouchCancelCapture={endTouch}
       onKeyDownCapture={(event) => { lastKeyRef.current = { at: Date.now(), key: event.key } }}
       onPointerDownCapture={event => {
         noteRowAction(event.target)
@@ -4938,8 +4958,10 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         const release = (pointer: PointerEvent) => {
           if (pointer.pointerId !== pointerId) return
           pointerHeldRef.current = false
-          lastPointerAtRef.current = Date.now()
-          if (moved) lastPointerMoveAtRef.current = lastPointerAtRef.current
+          if (lastPointerAtRef.current !== null) {
+            lastPointerAtRef.current = Date.now()
+            if (moved) lastPointerMoveAtRef.current = lastPointerAtRef.current
+          }
           window.removeEventListener('pointermove', move, true)
           window.removeEventListener('pointerup', release, true)
           window.removeEventListener('pointercancel', release, true)
@@ -4951,9 +4973,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       onClickCapture={event => {
         // The remnant landing already positions this row. Keyboard activation
         // needs the same exemption from row-height compensation as a press.
-        if (event.detail === 0 && (event.target as Element).closest('.semantic-operation-collapse, .code-block-toggle, .reasoning-expand, .activity-header, .schedule-loop-toggle')) {
-          noteRowAction(event.target)
-        }
+        if (event.detail === 0) noteRowAction(event.target)
       }}
       onScroll={onScroll}
     >

@@ -176,10 +176,11 @@ async function mountList({ rowCount = 50 } = {}) {
   const listRef = createRef()
   const transitions = []
   const root = createRoot(document.getElementById('root'))
+  let resetKey = 'arrival-settle-test'
   const renderList = () => createElement(AnchoredChatList, {
     ref: listRef,
     items,
-    resetKey: 'arrival-settle-test',
+    resetKey,
     renderItem: (item) => createElement('div', { className: 'test-row-body' }, item.key),
     onStartReached: () => false,
     initialHistoryWindow: 5,
@@ -252,6 +253,10 @@ async function mountList({ rowCount = 50 } = {}) {
   const appendRow = async (key, h = ROW_H) => {
     items = [...items, { key }]
     heights.set(key, h)
+    await act(async () => { root.render(renderList()) })
+  }
+  const refilter = async (key: string) => {
+    resetKey = key
     await act(async () => { root.render(renderList()) })
   }
   // One commit replacing the whole key list (message lands AND status clears
@@ -333,7 +338,7 @@ async function mountList({ rowCount = 50 } = {}) {
     await act(async () => root.unmount())
     dom.window.close()
   }
-  return { listRef, transitions, readModelTop, scrollBy, layoutScrollBy, noteWheel, noteCollapseLanding, fireOnScroller, appendRow, setItems, resizeRowAndFlush, growViewport, quiet, unmount }
+  return { listRef, transitions, readModelTop, scrollBy, layoutScrollBy, noteWheel, noteCollapseLanding, fireOnScroller, appendRow, refilter, setItems, resizeRowAndFlush, growViewport, quiet, unmount }
 }
 
 test('an arrival inside the follow-off settle window holds position', async () => {
@@ -641,6 +646,66 @@ for (const [label, withWheel, departs] of [['a layout move with no input', false
     }
   })
 }
+
+test('a filter change drops the old touch glide and accepts the next swipe immediately', async t => {
+  const list = await mountList()
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  try {
+    const tail = list.readModelTop()
+    await list.fireOnScroller('touchstart')
+    await list.fireOnScroller('touchend')
+    // Keep a glide alive beyond the 500ms touch window. Only momentum
+    // can attribute the last few one-pixel scrolls to the old filter.
+    for (let i = 0; i < 6; i++) {
+      t.mock.timers.tick(110)
+      await list.layoutScrollBy(-1)
+    }
+    assert.equal(list.readModelTop(), tail - 6)
+    await list.quiet(SETTLE_MS)
+    await list.refilter('second')
+    assert.deepEqual(list.transitions.map(t => t.following), [false, true])
+    for (let i = 0; i < 6; i++) {
+      t.mock.timers.tick(66)
+      await list.layoutScrollBy(-1)
+    }
+    await list.quiet(SETTLE_MS)
+    assert.equal(list.readModelTop(), tail)
+    assert.deepEqual(list.transitions.map(t => t.following), [false, true])
+    await list.appendRow('next-message')
+    assert.equal(list.readModelTop(), tail + ROW_H)
+
+    await list.refilter('third')
+    await list.fireOnScroller('touchstart')
+    await list.layoutScrollBy(-48)
+    await list.fireOnScroller('touchend')
+    await list.quiet(SETTLE_MS)
+    assert.deepEqual(list.transitions.map(t => t.following), [false, true, false])
+  } finally {
+    await list.unmount()
+  }
+})
+
+test('a filter change discards recent input and late releases from the old chat', async () => {
+  const list = await mountList()
+  try {
+    const tail = list.readModelTop()
+    await list.fireOnScroller('keydown', { key: 'ArrowUp' })
+    list.noteWheel(0, -48)
+    await list.fireOnScroller('pointerdown', { pointerId: 1, clientX: 10, clientY: 120 })
+    await list.fireOnScroller('pointermove', { pointerId: 1, clientX: 10, clientY: 72 })
+    await list.fireOnScroller('touchstart')
+    await list.refilter('second')
+    await list.layoutScrollBy(-48)
+    await list.fireOnScroller('pointerup', { pointerId: 1 })
+    await list.fireOnScroller('touchend')
+    await list.layoutScrollBy(-48)
+    await list.quiet(SETTLE_MS)
+    assert.equal(list.readModelTop(), tail)
+    assert.deepEqual(list.transitions, [])
+  } finally {
+    await list.unmount()
+  }
+})
 
 test('a scrollbar held longer than the attribution window before it moves is still the reader', async () => {
   const list = await mountList()
