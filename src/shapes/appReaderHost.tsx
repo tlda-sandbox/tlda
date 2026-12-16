@@ -27,7 +27,7 @@ import { createMeasuredGeometryWriter } from '../measuredGeometryWrite'
 import { documentBase, fetchBookCollections, type BookCollection } from '../pageSource'
 import { fetchCachedSvgPage } from '../pageSvgCache'
 import { PanelContext, ProjectContext, type ProjectContextValue } from '../PanelContext'
-import { alignPaperLeanEntryWithPrinted, hintPaperLeanEntry, jumpToPaperLeanEntry, showPaperLeanDependency } from '../paperLeanJump'
+import { alignPaperLeanEntryWithPrinted, hintPaperLeanEntry, jumpToPaperLeanEntry, PAPER_LEAN_URL_RE, showPaperLeanDependency } from '../paperLeanJump'
 import { previewLeanDeclaration } from '../document-pages/previewLeanDeclaration'
 import { fetchCrefNames } from '../docInfoCache'
 import { recordPlaceDeparture } from '../placeStack'
@@ -1083,13 +1083,16 @@ function appMermaidReported(page: ReaderPage, diagrams: unknown[]) {
 }
 
 function appAttachFrame(page: ReaderPage, iframe: HTMLIFrameElement) {
+  // Generated Lean sections stay mounted together and have no teaching
+  // figures. Starting the discovery timers would poll every section.
+  if (PAPER_LEAN_URL_RE.test(iframe.contentDocument?.location.pathname || '')) return () => {}
+
   // Bind any rgl WebGL figures in this deck to the shared orientation props.
   // Runs on every load, including the remount that follows the viewport-gated
   // teardown below — that remount is why a figure would otherwise silently
   // return to its render-time orientation mid-session.
   const detachRglSync = attachRglFigureSync(page.editor, page.shapeId, iframe)
-  // Canvas-marks resolver (Berkeley warm-up): self-scoping, a no-op on any
-  // page without the exercise cell. Same remount rationale as rgl above.
+  // Exercise figures can arrive after the frame loads.
   const detachCanvasMarks = attachCanvasMarksInput(page.editor, page.shapeId, iframe)
   return () => { detachRglSync(); detachCanvasMarks() }
 }
