@@ -305,6 +305,10 @@ test('ordinary whole-document request uses the published source and each pane’
   rmSync(join(out,'notes-page-1.svg'))
   const [missing,problem]=await post()
   assert.equal(missing,422);assert.match(problem.detail,/current.*notes\.tex:1.*ENOENT/);assert.equal(problem.shapes,undefined)
+  const [partialStatus,partial]=await post(old,occurrence,old,1,{verifyRuns:true})
+  assert.equal(partialStatus,200)
+  assert.deepEqual(partial.shapes.map(s=>s.meta.diffType),['deletion'])
+  assert.match(partial.unverified[0].reason,/ENOENT/)
   const [same,empty]=await post(current)
   assert.equal(same,200);assert.deepEqual(empty,{shapeIds:[],shapes:[],pageProofs:[],unverified:[]})
   for (const revision of [old, current]) {

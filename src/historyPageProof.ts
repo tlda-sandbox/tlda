@@ -73,7 +73,7 @@ export function watchDiffPages(
 ) {
   const proofs = new Map<string, PageProof>()
   const key = (p: PanePage) => `${p.pane}:${p.page}`
-  const groups = results.map(result => {
+  function group(result: DiffPageResult) {
     if (result.shapes.length && !result.proofs.length) throw new Error(`Missing display proof for page ${result.page}`)
     for (const p of result.proofs) {
       const prior = proofs.get(key(p))
@@ -88,7 +88,8 @@ export function watchDiffPages(
       return { shape, target }
     })
     return { witnesses: result.proofs, marks }
-  })
+  }
+  const groups = results.map(group)
   let stopped = false
   let generation = 0
   const listeners = new Map<TLShapeId, () => void>()
@@ -163,7 +164,7 @@ export function watchDiffPages(
       if (!stopped && generation === run) { stop(); fail(error) }
     }
   }
-  if (proofs.size && editor.store) {
+  if (editor.store) {
     unlisten = editor.store.listen(({ changes }) => {
       if (Object.values(changes.added).some(r => r.typeName === 'shape' && String(r.type) === 'svg-page') ||
           Object.values(changes.removed).some(r => r.typeName === 'shape' && String(r.type) === 'svg-page') ||
@@ -171,5 +172,9 @@ export function watchDiffPages(
     }, { scope: 'document' })
   }
   void refresh()
-  return stop
+  return Object.assign(stop, { add(result: DiffPageResult) {
+    if (stopped) return
+    groups.push(group(result))
+    void refresh()
+  } })
 }

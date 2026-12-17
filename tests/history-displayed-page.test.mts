@@ -52,11 +52,12 @@ test('lazy historical rows acquire no bytes, verify their own panes on mount, an
   let visible:string[]=[], pending:DiffPagePrompt | null=null
   const ready = Promise.withResolvers<void>()
   const failed = Promise.withResolvers<unknown>()
-  const stop = watchDiffPages(editor,pages,version,[result],()=>{},(marks,waiting)=>{
+  const stop = watchDiffPages(editor,pages,version,[],()=>{},(marks,waiting)=>{
     visible = marks.map(s=>s.id); pending=waiting
     if (visible.length) ready.resolve()
   },e=>{visible=[];failed.resolve(e)})
   t.after(()=>{stop();clearSvgTextStore()})
+  stop.add(result)
   assert.deepEqual(pending,{action:'verify',pane:'current',page:72})
   assert.deepEqual(visible,[])
   setSvgText(current.id,'new')

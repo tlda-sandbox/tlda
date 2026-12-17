@@ -721,7 +721,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     wholeDocumentDiffVisible,
     wholeDocumentDiffLoading,
     wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffUnverified,
-    wholeDocumentDiffSource, wholeDocumentDiffProgress,
+    wholeDocumentDiffProgress,
     toggleWholeDocumentDiff,
   } = useWholeDocumentDiff(
     editorRef,
@@ -1333,7 +1333,6 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           wholeDocumentDiffError={wholeDocumentDiffError}
           wholeDocumentDiffPending={wholeDocumentDiffPending}
           wholeDocumentDiffUnverified={wholeDocumentDiffUnverified}
-          wholeDocumentDiffSource={wholeDocumentDiffSource}
           wholeDocumentDiffProgress={wholeDocumentDiffProgress}
           onToggleEditBridge={shadowActiveVersion ? toggleEditBridge : undefined}
           bridgeVisible={bridgeVisible}

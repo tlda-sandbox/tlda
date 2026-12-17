@@ -373,15 +373,3 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-
-.shadow-source-diff {
-  max-width: 100%;
-  font: 13px/1.45 system-ui, sans-serif;
-}
-
-.shadow-source-diff pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 6px 0 0;
-  font-size: 12px;
-}

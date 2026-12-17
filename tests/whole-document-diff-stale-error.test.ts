@@ -132,6 +132,7 @@ test('Show diff refuses a stale pane digest before creating a collected highligh
   try {
     await ui.click()
     assert.equal(request?.historicalRevision, 'abcdef123456')
+    assert.equal(request?.verifyRuns, true)
     assert.equal(ui.button().textContent, 'Diff failed')
     assert.deepEqual(ui.published, [])
   } finally { ui.cleanup(); clearSvgTextStore() }

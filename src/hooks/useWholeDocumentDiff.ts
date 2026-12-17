@@ -27,7 +27,6 @@ export function useWholeDocumentDiff(
   const [visible, setVisible] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [sourceDiff, setSourceDiff] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
   const [pagePrompt, setPagePrompt] = useState<DiffPagePrompt | null>(null)
   const [unverified, setUnverified] = useState<UnverifiedChange[]>([])
@@ -48,7 +47,6 @@ export function useWholeDocumentDiff(
   }, [editorRef])
 
   useEffect(() => {
-    setSourceDiff(null)
     setProgress(0)
     if (!activeHash) setVisible(false)
     if (!visible || !activeHash || waitingForLayout || !Number.isFinite(columnX) || pageCount < 1) {
@@ -72,7 +70,6 @@ export function useWholeDocumentDiff(
 
     void (async () => {
       const collected: any[] = []
-      const results: DiffPageResult[] = []
       const unverifiedByKey = new Map<string, UnverifiedChange>()
       const editorNow = editorRef.current
       const currentOccurrence = { commitHash, sourceRevision, acceptSeq, buildReadyAt }
@@ -84,6 +81,23 @@ export function useWholeDocumentDiff(
         }
       }
       try {
+        if (!editorNow) throw new Error('Editor unavailable for comparison')
+        const vp = editorNow.getViewportPageBounds?.()
+        const order = pages.map(({ shapeId }, index) => {
+          const y = editorNow.getShape(shapeId)?.y
+          return { page: index + 1, distance: vp && y != null ? Math.abs(y - vp.y) : 0 }
+        }).sort((a, b) => a.distance - b.distance)
+        let watcher: ReturnType<typeof watchDiffPages> | undefined
+        function fail(error: unknown) {
+          if (cancelled) return
+          cancelled = true
+          controller.abort()
+          watcher?.()
+          clear()
+          setLoading(false)
+          setPagePrompt(null)
+          setError(error instanceof Error ? error.message : String(error))
+        }
         // An HTML document: each current page against its old render beside
         // it, every word. The pages are already loaded; nothing goes to the
         // server. Waits (bounded) for the old renders to finish loading.
@@ -108,10 +122,10 @@ export function useWholeDocumentDiff(
               await new Promise(resolve => setTimeout(resolve, 1000))
             }
           }
-        } else for (let page = 1; page <= pageCount; page += 1) {
+        } else for (const [index, { page }] of order.entries()) {
           if (cancelled) return
           checkOccurrence()
-          setProgress(page)
+          setProgress(index + 1)
           const response = await fetch(`/api/projects/${projectName}/history/diff-region`, {
             method: 'POST', signal: controller.signal,
             headers: { 'Content-Type': 'application/json' },
@@ -125,29 +139,14 @@ export function useWholeDocumentDiff(
               columnX,
               shadowYOffset,
               triggerId,
+              verifyRuns: true,
               publish: false,
             }),
           })
           if (!response.ok) {
             const problem = await response.json().catch(() => null)
             const reason = [problem?.error, problem?.detail].filter(Boolean).join(' — ')
-            const failure = `Page ${page} (HTTP ${response.status})${reason ? ': ' + reason : ''}`
-            // Page placement requires both renders. The recorded source
-            // comparison is independent, and must name the two selected
-            // builds explicitly (HEAD may already have moved).
-            if (commitHash && response.status !== 409) {
-              const refs = new URLSearchParams({ ref1: activeHash, ref2: commitHash })
-              const patch = await fetch(`/api/projects/${encodeURIComponent(projectName)}/history/shadow/diff?${refs}`, {
-                signal: controller.signal,
-              })
-              const result = await patch.json().catch(() => null)
-              if (cancelled) return
-              checkOccurrence()
-              if (patch.ok && result?.ref1 === activeHash && result?.ref2 === commitHash && typeof result.diff === 'string') {
-                setSourceDiff(result.diff)
-              }
-            }
-            throw new Error(failure)
+            throw new Error(`Page ${page} (HTTP ${response.status})${reason ? ': ' + reason : ''}`)
           }
           const body = await response.json() as { shapes?: unknown; pageProofs?: PageProof[]; unverified?: UnverifiedChange[] }
           // A missing shapes array is a malformed reply, never an empty page.
@@ -159,33 +158,38 @@ export function useWholeDocumentDiff(
           for (const change of body.unverified ?? []) {
             unverifiedByKey.set(JSON.stringify([change.pane, change.file, change.line, change.text]), change)
           }
-          if (body.shapes.length || body.pageProofs.length) {
-            results.push({ page, proofs: body.pageProofs, shapes: body.shapes as DiffPageResult['shapes'] })
+          if (cancelled) return
+          checkOccurrence()
+          if (body.shapes.length) {
+            if (!watcher) {
+              watcher = watchDiffPages(editorNow, pages, activeHash, [], checkOccurrence, (shapes, pending) => {
+                const ids = new Set(shapes.map(s => s.id))
+                const remove = [...shapeIdsRef.current].filter(id => !ids.has(id))
+                const add = shapes.filter(s => !shapeIdsRef.current.has(s.id))
+                if (remove.length) editorNow.deleteShapes(remove)
+                if (add.length) editorNow.createShapes(add)
+                shapeIdsRef.current = ids
+                setPagePrompt(pending)
+              }, fail)
+              unsubscribe.push(watcher)
+            }
+            watcher.add({ page, proofs: body.pageProofs, shapes: body.shapes as DiffPageResult['shapes'] })
           }
         }
         if (cancelled) return
         setUnverified([...unverifiedByKey.values()])
-        if (!editorNow) throw new Error('Editor unavailable at publish time')
         if (htmlCurrent.length) {
           if (collected.length) editorNow.createShapes(collected)
           shapeIdsRef.current = new Set(collected.map(s => s.id))
           return
         }
-        unsubscribe.push(watchDiffPages(editorNow, pages, activeHash, results, checkOccurrence, (shapes, pending) => {
-          const ids = new Set(shapes.map(s => s.id))
-          const remove = [...shapeIdsRef.current].filter(id => !ids.has(id))
-          const add = shapes.filter(s => !shapeIdsRef.current.has(s.id))
-          if (remove.length) editorNow.deleteShapes(remove)
-          if (add.length) editorNow.createShapes(add)
-          shapeIdsRef.current = ids
-          setPagePrompt(pending)
-        }, error => {
+      } catch (error) {
+        if (!cancelled) {
+          for (const stop of unsubscribe) stop()
           clear()
           setPagePrompt(null)
           setError(error instanceof Error ? error.message : String(error))
-        }))
-      } catch (error) {
-        if (!cancelled) setError(error instanceof Error ? error.message : String(error))
+        }
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -201,6 +205,6 @@ export function useWholeDocumentDiff(
 
   const toggle = useCallback(() => setVisible(value => !value), [])
   return { wholeDocumentDiffVisible: visible, wholeDocumentDiffLoading: loading, wholeDocumentDiffError: error,
-    wholeDocumentDiffSource: sourceDiff, wholeDocumentDiffProgress: progress ? `${progress}/${pageCount}` : '',
+    wholeDocumentDiffProgress: progress ? `${progress}/${pageCount}` : '',
     wholeDocumentDiffPending: pagePrompt, wholeDocumentDiffUnverified: unverified, toggleWholeDocumentDiff: toggle }
 }

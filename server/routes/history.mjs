@@ -1129,6 +1129,23 @@ export async function _latexdiffFullFiles(historicalFull, currentFull, locate = 
       const { spans: deletedSpans, ...deletedCoverage } = deletions
       const error = new Error(`Exact source mapping incomplete: additions ${additions.mapped}/${additions.total}, deletions ${deletions.mapped}/${deletions.total}`)
       error.coverage = { additions: addedCoverage, deletions: deletedCoverage }
+      // Repeated words can make latexdiff's prose ambiguous even when Git
+      // identifies the exact edits. Keep those source columns for the
+      // reader, which independently checks the glyphs before marking them.
+      function spans(ranges, lines) {
+        const result = []
+        for (const [index, words] of ranges) {
+          for (const [colStart, colEnd] of words) {
+            const last = result.at(-1)
+            if (last?.lineNum === index + 1 && !lines[index].slice(last.colEnd, colStart).trim()) last.colEnd = colEnd
+            else result.push({ lineNum: index + 1, colStart, colEnd })
+          }
+        }
+        return result
+      }
+      if (oldText === historicalFull && newText === currentFull && (removed.size || added.size)) {
+        error.edits = { addedSpans: spans(added, newText.split('\n')), deletedSpans: spans(removed, oldText.split('\n')) }
+      }
       throw error
     }
     return { addedSpans: additions.spans, deletedSpans: deletions.spans }
@@ -1578,6 +1595,7 @@ router.post('/diff-region', requireRead, async (req, res) => {
     ? (liveTargets.find(t => t.texBase === texBase)?.mainFile || defaultTexTarget(project)?.mainFile)
     : (defaultTexTarget(project)?.mainFile || 'main.tex')
   const strictTex = comparisonMap && Object.hasOwn(req.body, 'currentOccurrence')
+  const verifyRuns = wholePage && strictTex && req.body.verifyRuns === true
   const tempRoot = strictTex ? await realpath(tmpdir()).catch(() => null) : null
   const historicalLocation = {
     version: hash7,
@@ -1645,8 +1663,12 @@ router.post('/diff-region', requireRead, async (req, res) => {
     try {
       ;({ addedSpans, deletedSpans } = await compareRenderSources(comparisonMap, historicalFull, currentFull))
     } catch (e) {
-      const [status, body] = _latexdiffErrorBody(e, relHitFile)
-      return res.status(status).json(body)
+      if (verifyRuns && e.edits) {
+        ;({ addedSpans, deletedSpans } = e.edits)
+      } else {
+        const [status, body] = _latexdiffErrorBody(e, relHitFile)
+        return res.status(status).json(body)
+      }
     }
     fileDiffs.push({ relHitFile, currentLines, historicalLines, addedSpans, deletedSpans })
   }
@@ -1872,14 +1894,25 @@ router.post('/diff-region', requireRead, async (req, res) => {
             const line = side.lines[info.lineNum - 1]
             const pdfSpans = []
             for (const run of placement.literalProseRuns(line, info)) {
+              let reason = 'not literal prose'
               if (run.literal) {
-                pdfSpans.push(...placement.renderedSpanOnPages(candidates, side.lines.join('\n'), line, { ...info, colStart: run.colStart, colEnd: run.colEnd }, records))
-              } else {
-                unverified.push({ pane: side.version ? 'historical' : 'current', file: relHitFile, line: info.lineNum, pages: [...pages].map(p => side.globalPage(p)), text: run.text, reason: 'not literal prose' })
+                try {
+                  pdfSpans.push(...placement.renderedSpanOnPages(candidates, side.lines.join('\n'), line, { ...info, colStart: run.colStart, colEnd: run.colEnd }, records))
+                  continue
+                } catch (error) {
+                  if (!verifyRuns) throw error
+                  reason = error.message
+                }
               }
+              unverified.push({ pane: side.version ? 'historical' : 'current', file: relHitFile, line: info.lineNum, pages: [...pages].map(p => side.globalPage(p)), text: run.text, reason })
             }
             geometry = { pdfSpans }
           } catch (e) {
+            if (verifyRuns && publishedInput && side.lines[info.lineNum - 1] != null) {
+              unverified.push({ pane: side.version ? 'historical' : 'current', file: relHitFile, line: info.lineNum,
+                pages: [], text: side.lines[info.lineNum - 1].slice(info.colStart, info.colEnd), reason: e.message })
+              continue
+            }
             return res.status(422).json({
               error: 'Incomplete TeX diff coverage',
               detail: `${side.version || 'current'} ${relHitFile}:${info.lineNum}: ${e.message}`,
