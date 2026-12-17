@@ -160,7 +160,7 @@ export function createSvgShapes(editor: Editor, document: SvgDocument): boolean 
   const expectedIds = new Set(document.pages.map(p => p.shapeId))
   const ownedPrefix = `shape:${document.name}-page-`
   const staleSvgIds = editor.getCurrentPageShapes()
-    .filter(s => (s.type as string) === 'svg-page' && !expectedIds.has(s.id))
+    .filter(s => (s.type as string) === 'svg-page' && !expectedIds.has(s.id) && s.meta?.managedKind !== 'page-column')
     .map(s => s.id)
   const staleCrossTypeIds = getAllHtmlPageShapes(editor)
     .filter(s =>

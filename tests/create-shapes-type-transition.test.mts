@@ -199,6 +199,7 @@ test('createSvgShapes replaces leftover html-page shapes while keeping companion
   const { editor, byId } = makeEditor([
     { id: 'shape:paper-page-0', typeName: 'shape', type: 'html-page', parentId: 'page:page', x: 0, y: 0, isLocked: true, props: { w: 800, h: 1000, url: '/docs/paper/index.html', source: 'notes.md' } },
     { id: 'shape:paper-page-col-1', typeName: 'shape', type: 'html-page', parentId: 'page:page', x: 900, y: 0, isLocked: true, meta: { managedKind: 'page-column' }, props: { w: 760, h: 1000, url: '/docs/paper/scratch.html' } },
+    { id: 'shape:col-2-shadow-abcdef0-p1', typeName: 'shape', type: 'svg-page', parentId: 'page:page', x: 1800, y: 0, isLocked: true, meta: { managedKind: 'page-column' }, props: { w: 800, h: 1035, pageIndex: 0, compareRef: 'abcdef0' } },
   ])
 
   const doc = {
@@ -214,6 +215,7 @@ test('createSvgShapes replaces leftover html-page shapes while keeping companion
   assert.equal(byId.get('shape:paper-page-0')?.type, 'svg-page')
   assert.equal(byId.get('shape:paper-page-0')?.props.pageIndex, 0)
   assert.equal(byId.get('shape:paper-page-col-1')?.type, 'html-page', 'companion page-column preserved')
+  assert.equal(byId.get('shape:col-2-shadow-abcdef0-p1')?.props.compareRef, 'abcdef0', 'visible comparison page preserved')
 })
 
 test('createSlidesShapes replaces leftover svg-page shapes cleanly', () => {
