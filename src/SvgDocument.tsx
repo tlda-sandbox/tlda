@@ -1,6 +1,5 @@
 import { ReaderLoadingScreen } from './ReaderLoadingScreen'
-import { LeanLinkNumbers } from './LeanLinkNumbers'
-import { LeanCircuit } from './LeanCircuit'
+import { ReaderPills, readerComponents } from './document-pages/ReaderControls'
 import { PAGE_SVG } from './pageSvg'
 import { useMemo, useEffect, useRef, useState, useCallback, useContext, createContext, useSyncExternalStore, Component } from 'react'
 import type { ReactNode, ErrorInfo } from 'react'
@@ -99,8 +98,7 @@ import { useRuntimeErrorProbe } from './runtimeErrorProbe'
 import { useSync } from '@tldraw/sync'
 import { SYNC_BLOCK_WAIT_MS } from './syncBlockState'
 import { appendToken, canPublishRecording, subscribeCanPresent } from './authToken'
-import { PenHelperButtons, DarkModeSync } from './toolbar/ToolbarComponents'
-import { FormatToolbar } from './toolbar/FormatToolbar'
+import { DarkModeSync } from './toolbar/ToolbarComponents'
 import { ProjectContext, PanelContext, BottomPanelsContext, AgentPillContext } from './PanelContext'
 import { NoteDropHandler } from './NoteDropHandler'
 import type { DocumentControls, DocumentControlState } from './documentControls'
@@ -123,7 +121,6 @@ import { SyncErrorPill } from './pills/SyncErrorPill'
 import { SyncBlockedOverlay } from './pills/SyncBlockedOverlay'
 import { RecorderErrorPill } from './pills/RecorderErrorPill'
 import { BuildProgressPill } from './pills/BuildProgressPill'
-import { PaperLeanTogglePill } from './pills/PaperLeanTogglePill'
 import { BookLayersSlot } from './classroom/BookLayersSlot'
 import { FollowingBadge } from './pills/FollowingBadge'
 import { initRole, getRole, toggleRole, subscribeRole } from './viewerRole'
@@ -162,11 +159,6 @@ import { isPhoneViewport } from './phoneViewport'
 // config's licenseKey. Both come from the server-injected config (activeConfig).
 const SYNC_SERVER = STORE_WS
 const LICENSE_KEY = CFG_LICENSE_KEY
-
-// Phone = the narrow touch layout (matches isPhone in the component + the
-// other phone checks). Module-level so render-time component overrides (e.g.
-// hiding the TLDraw toolbar) can read it without prop threading.
-const IS_PHONE = isPhoneViewport()
 
 // Stable component identity: volatile controls flow through content, not component types.
 const CanvasControlsContext = createContext<React.ReactNode>(null)
@@ -938,25 +930,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
       const DocumentLoadingScreen = () => <ReaderLoadingScreen message={loadingMessage} />
       return {
         LoadingScreen: DocumentLoadingScreen,
-        PageMenu: null,
-        SharePanel: null,
-        MainMenu: null,
-        CursorChatBubble: null,
-        // Phone: drop the TLDraw/Format toolbar entirely — most tools aren't usable
-        // on a phone (Skip's call). The phone control scheme is the bottom-right
-        // button cluster instead. iPad/tablet presentation keeps normal chrome.
-        Toolbar: () => IS_PHONE ? null : <>
-          <FormatToolbar format={document.format} />
-          {ToolbarAccessory && <ToolbarAccessory />}
-        </>,
-        // Same buttons while presenting. Exiting pen mode is not something a
-        // presenter needs less than a reader does, and the comment above already
-        // said presentation keeps normal chrome while the code removed it.
-        HelperButtons: () => <PenHelperButtons format={document.format} />,
+        ...readerComponents({ format: document.format, ToolbarAccessory }),
         InFrontOfTheCanvas: () => chrome,
-        // Paper ⇄ Lean pair numbers, on the canvas with the highlights they
-        // mark, and the faint circuit from the paper to its column.
-        OnTheCanvas: () => <><LeanLinkNumbers /><LeanCircuit /></>,
       }
     },
     [document, projectName, ToolbarAccessory]
@@ -1367,7 +1342,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           onSelectSourceRevision={handleShadowScrubVersion}
         />
       )}
-      <div className="build-pills-row">
+      <ReaderPills projectName={document.name} after={controls.pills(controlState)}>
         <PresentationModeSwitch document={document} />
         {showOfflineBadge && (
           <span className="sync-offline-badge" title="Connection lost — signals and sync paused">⚡ offline</span>
@@ -1403,10 +1378,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
         <BuildWarningPill warnings={pillWarnings}>
           <BuildProgressPill document={document} />
         </BuildWarningPill>
-        <PaperLeanTogglePill projectName={document.name} />
-        {controls.pills(controlState)}
         {/* Build errors: red BuildErrorPill (reads errorsJson from the doc-version sentinel) */}
-      </div>
+      </ReaderPills>
       {controls.afterPills(controlState)}
       {/* Classroom playback lives in a real fleet-docview shape, toggled from
           the classroom pill in the build-pills row above. The fixed panel that

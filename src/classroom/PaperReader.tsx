@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { Tldraw, react, useEditor, type Editor, type TLCamera, type TLRecord } from 'tldraw'
+import { useEffect, useMemo, useState } from 'react'
+import { Tldraw, react, type Editor, type TLCamera } from 'tldraw'
 import katex from 'katex'
 import { LICENSE_KEY, STORE_HTTP } from '../activeConfig'
 import { PaperFeedback } from './PaperFeedback'
@@ -7,8 +7,8 @@ import { INLINE_ASSETS } from '../inlineAssets'
 import { AnnotationViewer } from '../overlays/AnnotationViewer'
 import { ProjectContext } from '../PanelContext'
 import { DocumentPanel, HighlighterButton, PhoneOverlay } from '../DocumentPanel'
-import { FormatToolbar } from '../toolbar/FormatToolbar'
-import { DarkModeSync, PenHelperButtons } from '../toolbar/ToolbarComponents'
+import { ReaderPills, readerComponents } from '../document-pages/ReaderControls'
+import { DarkModeSync } from '../toolbar/ToolbarComponents'
 import { PenToolWheel } from '../overlays/PenToolWheel'
 import { ToolNameHud } from '../overlays/ToolNameHud'
 import { ensureEditorPenWheel } from '../tools/penToolWheel'
@@ -17,33 +17,17 @@ import { classroomToolIds } from './classroomTools'
 import { createSvgDocumentLayout } from '../loaders/svgLoader'
 import { createHtmlDocumentFromPageInfo } from '../loaders/htmlLoader'
 import { createSvgShapes, createHtmlShapes } from '../loaders/createShapes'
-import { BESIDE_PAPER_ROLE, besidePaperX, placeBesidePaper, stackBesidePaper, paperPageTop } from '../loaders/besidePaper'
-import { getPaperLeanSections, isPaperLeanHidden, registerPaperLeanEditor, subscribePaperLeanVisibility } from '../paperLeanVisibility'
-import { LeanCircuit } from '../LeanCircuit'
-import { PaperLeanTogglePill } from '../pills/PaperLeanTogglePill'
+import { BESIDE_PAPER_ROLE, placeBesidePaper } from '../loaders/besidePaper'
+import { watchBesidePaper } from '../besidePaperRestack'
 import { SPATIAL_MAP_ZOOM } from '../spatialDocumentWorld'
 import { setNavigateToAnchor } from '../stores/anchorIndex'
 import { FILES_BASE } from '../pageSource'
 import { fetchText, fileUrl, openPaper, type Paper, type PaperHeading, type PaperReference } from './paperSource'
 import { openPaperReference, PublishedPaperContext, PUBLISHED_PAPER_SHAPES, type PublishedPaperContent } from './publishedPaperHost'
 
-const tools = classroomToolIds('svg')
-
-function PaperLeanLayer() {
-  const editor = useEditor()
-  const sections = useSyncExternalStore(subscribePaperLeanVisibility, () => getPaperLeanSections(editor))
-  const hidden = useSyncExternalStore(subscribePaperLeanVisibility, () => isPaperLeanHidden(editor))
-  if (!sections.length) return null
-  if (!hidden) return <LeanCircuit />
-  // Keep the measured frames mounted so showing Lean preserves its position.
-  const selectors = sections.map(s => `.paper-reader [data-shape-id="${CSS.escape(s.shapeId)}"]:not(.annotation-viewer *)`)
-  return <style>{selectors.join(',') + ' {visibility:hidden!important;opacity:0!important;pointer-events:none!important}'}</style>
-}
-
-const readerComponents = {
-  OnTheCanvas: PaperLeanLayer,
-  PageMenu: null, MainMenu: null, SharePanel: null, CursorChatBubble: null, NavigationPanel: null, HelpMenu: null,
-  Toolbar: () => <FormatToolbar toolIds={tools} />, HelperButtons: () => <PenHelperButtons />,
+const paperComponents = {
+  ...readerComponents({ format: 'svg', toolIds: classroomToolIds('svg') }),
+  NavigationPanel: null, HelpMenu: null,
 }
 
 function paperKey(paper: Paper) {
@@ -135,22 +119,7 @@ function installSnapshot(editor: Editor, { paper, pages, parts, content }: Snaps
   })
   const z = Math.max(0.1, Math.min(1.5, (editor.getViewportScreenBounds().w - 32) / pages.pages[0].width))
   editor.setCamera(camera ?? { x: 16 / z, y: 16 / z, z })
-  let dx = 0, dy = 0
-  const x = besidePaperX(pages.pages)
-  const tops = sections.map(s => paperPageTop(pages.pages, s.paperPage))
-  function restack() {
-    const shapes = sections.map(s => editor.getShape(s.shapeId))
-    const ys = stackBesidePaper(tops.map(t => t === null ? null : t + dy), shapes.map(s => s && 'h' in s.props ? Number(s.props.h) : 0), pages.pages[0].bounds.y + dy)
-    const moves = shapes.flatMap((s, i) => s && (s.x !== x + dx || s.y !== ys[i]) ? [{ ...s, x: x + dx, y: ys[i] } as TLRecord] : [])
-    if (moves.length) editor.store.put(moves)
-  }
-  const stopSize = editor.sideEffects.registerAfterChangeHandler('shape', (before, after) => {
-    if (sections.some(s => s.shapeId === after.id) && 'h' in before.props && 'h' in after.props && before.props.h !== after.props.h) restack()
-  })
-  const unregister = registerPaperLeanEditor(editor, paper.project, sections, {
-    minimumX: () => x, paperPage: (target, number) => pages.pages.find(p => p.targetName === target && p.pageInTarget === number),
-    moveBy: (x, y) => { dx = Math.max(0, dx + x); dy += y; restack(); return true },
-  })
+  const stopColumn = watchBesidePaper(editor, sections, pages.pages, paper.project, show => show(content.owner))
   setNavigateToAnchor((anchor, title, target) => openPaperReference(editor, content, anchor, title, target))
   let timer: ReturnType<typeof setTimeout>
   const save = () => {
@@ -166,7 +135,7 @@ function installSnapshot(editor: Editor, { paper, pages, parts, content }: Snaps
   window.addEventListener('pagehide', save)
   return () => {
     stop(); clearTimeout(timer); save(); window.removeEventListener('pagehide', save)
-    stopUnlock(); stopDelete(); stopSize(); unregister(); setNavigateToAnchor(null)
+    stopColumn?.(); stopUnlock(); stopDelete(); setNavigateToAnchor(null)
   }
 }
 
@@ -227,13 +196,14 @@ function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
           editor?.markEventAsHandled(event.nativeEvent)
         }
       }}>
-      <Tldraw shapeUtils={PUBLISHED_PAPER_SHAPES} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={readerComponents} forceMobile
+      <Tldraw shapeUtils={PUBLISHED_PAPER_SHAPES} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={paperComponents} forceMobile
         persistenceKey={paperKey(paper)}
         onMount={mounted => { ensureEditorPenWheel(mounted, mounted); setEditor(mounted); return () => setEditor(null) }}>
         <DarkModeSync />
         <HighlighterButton />
         <PenToolWheel />
         <ToolNameHud />
+        <div className="bottom-panels"><ReaderPills projectName={paper.project} /></div>
         <DocumentPanel resetOnClose documentTab={query => editor && <PaperContents editor={editor} snapshot={snapshot} query={query} />} />
         <PhoneOverlay />
         {editor && <AnnotationViewer mainEditor={editor} />}
@@ -257,7 +227,6 @@ export function PaperReader() {
     <header className="classroom-toolbar">
       <strong>{paper?.title || 'Paper'}</strong>
       {paper && <a href={fileUrl(`${paper.targets[0].texBase}.pdf`)} download>PDF</a>}
-      {paper && paper.sections.length > 0 && <PaperLeanTogglePill projectName={paper.project} />}
       {paper?.revision && <span title={`Published snapshot of revision ${paper.revision}`}>Snapshot {paper.revision.slice(0, 12)}</span>}
       {paper && <span>{STORE_HTTP ? 'Personal notes stay in this browser' : 'Notes stay in this browser'}</span>}
     </header>

@@ -3,8 +3,7 @@ import type { SvgPage } from './loaders/types'
 import { BESIDE_PAPER_ROLE, besidePaperX, paperPageTop, stackBesidePaper } from './loaders/besidePaper'
 import { ColumnHandle, COLUMN_HANDLE_HEIGHT } from './hooks/columnHandle'
 import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from './wm/page-column-surface'
-import { requestManagedSurface } from './wm/managed-surfaces'
-import { getDeviceId, getHumanId, isDeviceReady, subscribe, whenDeviceReady } from './fleet/fleet-data.mjs'
+import { requestManagedSurface, type ManagedSurfaceOwner } from './wm/managed-surfaces'
 import { isPaperLeanVisible, registerPaperLeanEditor, subscribePaperLeanVisibility } from './paperLeanVisibility'
 
 // The paper's Lean sections, kept beside their pages. They grow to their
@@ -52,15 +51,18 @@ export function compareColumnRightEdge(editor: Editor): number | null {
 
 const watched = new WeakMap<Editor, { project: string; readingOffset: Offset; stop: (successor?: boolean) => void }>()
 
-export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPage[], project: string) {
+export function watchBesidePaper(
+  editor: Editor, parts: SvgPage[], paper: SvgPage[], project: string,
+  onOwner: (ready: (owner: ManagedSurfaceOwner) => void) => void | (() => void),
+) {
   // A rebuild re-watches the column: the previous watch leaves its handle for
   // this one to take over, so a drag in progress is not cut off, and the
   // column stays where this reader's citations last brought it.
   const previous = watched.get(editor)
-  previous?.stop(true)
-  watched.delete(editor)
   const sections = parts.filter(part => part.tldaRole === BESIDE_PAPER_ROLE)
-  if (!sections.length || !paper.length) return
+  const hasColumn = sections.length > 0 && paper.length > 0
+  previous?.stop(hasColumn)
+  if (!hasColumn) return
   const ids = sections.map(part => part.shapeId as TLShapeId)
   const tops = sections.map(part => paperPageTop(paper, part.paperPage))
   const start = paper[0].bounds.y
@@ -89,12 +91,25 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
   const applyLocalVisibility = () => {
     if (!styleEl || disposed) return
     if (!isPaperLeanVisible(project)) {
-      const selectors = [...ids, handleId].map(id => `[data-shape-id="${id}"]`).join(',\n')
+      const selectors = [...ids, handleId].map(id => `[data-shape-id="${CSS.escape(id)}"]:not(.annotation-viewer *)`).join(',\n')
       styleEl.textContent = `${selectors} {\n  visibility: hidden !important;\n  opacity: 0 !important;\n  pointer-events: none !important;\n}\n`
       return
     }
-    // Visible state: give the drag rail a discoverable hover cue and grab cursor.
-    styleEl.textContent = `[data-shape-id="${handleId}"] {\n  cursor: grab;\n  transition: opacity 0.15s ease;\n}\n[data-shape-id="${handleId}"]:hover {\n  opacity: 0.78 !important;\n}\n`
+    // Give the line a touch target within the gutter. Otherwise the browser
+    // redirects a press on the rail into the nearby iframe and cancels the drag.
+    const rail = `[data-shape-id="${CSS.escape(handleId)}"]`
+    styleEl.textContent = `
+      ${rail} { cursor: grab; transition: opacity 0.15s ease; }
+      ${rail}:hover { opacity: 0.78 !important; }
+      ${rail}::before {
+        content: "";
+        position: absolute;
+        inset: 0 -7px;
+        pointer-events: auto;
+        touch-action: none;
+        cursor: pointer;
+      }
+    `
   }
   const unsubVisibility = subscribePaperLeanVisibility(applyLocalVisibility)
   applyLocalVisibility()
@@ -184,11 +199,8 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
     }),
   ]
 
-  // The handle needs its viewer's identity, as the history column's does;
-  // identity can resolve after the parts are laid out.
-  const createHandle = () => {
-    if (disposed || handle || !isDeviceReady() || !getHumanId() || !getDeviceId()) return
-    const owner = { userId: getHumanId(), deviceId: getDeviceId() }
+  const unsubIdentity = onOwner(owner => {
+    if (disposed || handle) return
     const source = `paper-lean:${project}`
     handle = new ColumnHandle(editor, {
       id: handleId,
@@ -203,12 +215,7 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
       },
     })
     handle.create(currentX() - 10, handleMiddle())
-  }
-  if (isDeviceReady()) createHandle()
-  else void whenDeviceReady().then(createHandle)
-  // Identity can resolve after the column is laid out; the handle then comes
-  // with it rather than with the next rebuild.
-  const unsubIdentity = subscribe('identity', null, createHandle)
+  })
   // Keep the bar level with the view as the reader moves down the paper.
   let followScheduled = false
   const stopFollow = react('paper-lean handle follows the view', () => {
@@ -222,9 +229,14 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
     })
   })
 
-  watched.set(editor, { project, readingOffset, stop: (successor = false) => {
+  // Disposing an editor ends its listeners without deleting a handle from the shared document.
+  const detach = () => stop(true)
+  const stop = (successor = false) => {
+    if (disposed) return
     disposed = true
-    unsubIdentity()
+    editor.disposables.delete(detach)
+    watched.delete(editor)
+    unsubIdentity?.()
     stopFollow()
     stops.forEach(s => s())
     unsubVisibility()
@@ -232,6 +244,9 @@ export function watchBesidePaper(editor: Editor, parts: SvgPage[], paper: SvgPag
     styleEl?.remove()
     if (successor) handle?.detach()
     else handle?.destroy()
-  } })
+  }
+  watched.set(editor, { project, readingOffset, stop })
+  editor.disposables.add(detach)
   restack()
+  return stop
 }

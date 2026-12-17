@@ -25,6 +25,7 @@ import { beginHighlightVoice, cancelHighlightVoice } from './highlightVoice'
 import { BESIDE_PAPER_ROLE, placeBesidePaper } from './loaders/besidePaper'
 import type { HtmlPageEntry } from './loaders/htmlLoader'
 import { compareColumnRightEdge, watchBesidePaper } from './besidePaperRestack'
+import { getDeviceId, getHumanId, isDeviceReady, subscribe, whenDeviceReady } from './fleet/fleet-data.mjs'
 import { checkLeanLinks, installLeanLinks } from './leanLinks'
 import { installLeanJudgments } from './leanJudgments'
 
@@ -702,7 +703,15 @@ async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
     })
     document.partPages = partsDoc.pages
     createHtmlShapes(editor, { ...document, name: partsName, pages: partsDoc.pages, format: 'html' }, { reuseDefaultPage: false })
-    watchBesidePaper(editor, partsDoc.pages, document.pages, document.name)
+    watchBesidePaper(editor, partsDoc.pages, document.pages, document.name, show => {
+      // The column can be measured before the app learns who owns its drag handle.
+      const showWhenReady = () => {
+        if (isDeviceReady() && getHumanId() && getDeviceId()) show({ userId: getHumanId(), deviceId: getDeviceId() })
+      }
+      if (isDeviceReady()) showWhenReady()
+      else void whenDeviceReady().then(showWhenReady)
+      return subscribe('identity', null, showWhenReady)
+    })
     // A paper or Lean end that no longer reads as it did lapses its pair.
     void checkLeanLinks(editor, file => readProjectSource(document.name, file))
   } catch (e) {
