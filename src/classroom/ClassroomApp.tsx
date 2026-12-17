@@ -382,10 +382,10 @@ export function ClassroomApp() {
   </main></ClassroomReaderConnection>
 }
 
-function SyncedLayer({ roomId, documentEditor, target, onEditor, visible = true }: { roomId: string; documentEditor: Editor | null;
+export function SyncedLayer({ roomId, documentEditor, target, onEditor, visible = true, roomUri }: { roomId: string; roomUri?: string; documentEditor: Editor | null;
   target: boolean; onEditor?: (editor: Editor) => void; visible?: boolean }) {
-  const uri = useMemo(() => () => appendToken(`${STORE_WS}/sync/${roomId}`), [roomId])
-  const store = useSync({ uri, shapeUtils: CLASSROOM_SHAPE_UTILS, bindingUtils: CLASSROOM_BINDING_UTILS, assets: INLINE_ASSETS })
+  const uri = useMemo(() => () => roomUri ?? appendToken(`${STORE_WS}/sync/${roomId}`), [roomId, roomUri])
+  const store = useSync({ uri, getUserPresence: roomUri ? () => null : undefined, shapeUtils: CLASSROOM_SHAPE_UTILS, bindingUtils: CLASSROOM_BINDING_UTILS, assets: INLINE_ASSETS })
   const [editor, setEditor] = useState<Editor | null>(null)
   useClassroomAnchors(editor, documentEditor)
   useEffect(() => {

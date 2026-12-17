@@ -1,46 +1,17 @@
 import type { RecordingMeta } from '../recording/recorder'
-import type { AvStickyShape } from '../shapes/AvStickyShape'
+import type { PasskeyApi } from './classroomPasskeys'
 
-export type PaperSticky = AvStickyShape & { x: number; y: number }
-export type Audience = 'private' | 'public'
-export interface PaperMessage {
-  id: string
-  authorId: string
-  authorName: string
-  createdAt: string
-  visibility: Audience
-  replyTo: string | null
-  page: number
-  sticky: PaperSticky
-}
-export interface PaperInbox {
-  viewer: { id: string; name: string; owner: boolean } | null
-  messages: PaperMessage[]
-}
+export type PaperAccess = { id: string | null; name?: string; write: boolean; owner: boolean }
+export type Writer = { id: string; name: string; write: boolean }
 
-/** Page numbers in a joined paper run through the supplement. In the gap
- * between pages, use the nearer page edge. The exact anchor is the sticky. */
-export function feedbackPage(sticky: PaperSticky, pages: { bounds: { y: number; h: number } }[]) {
-  const y = sticky.y + sticky.props.h / 2
-  let nearest = 0, distance = Infinity
-  for (const [i, { bounds }] of pages.entries()) {
-    const gap = Math.max(0, bounds.y - y, y - bounds.y - bounds.h)
-    if (gap < distance) { distance = gap; nearest = i + 1 }
+export function paperRoom(origin: string, documentKey: string) {
+  const root = `${origin}/api/projects`
+  const base = `${root}/${documentKey}`
+  const passkeys = root + '/account/courses/notebook/passkeys'
+  async function request(url: string, init: RequestInit) {
+    return fetch(url, { ...init, credentials: 'include', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer' })
   }
-  return nearest
-}
-
-/** One snapshot and one invitation. Never install a global fetch hook or
- * delegate media URLs to the course, relay or fleet token helpers. */
-export function paperFeedback(origin: string, documentKey: string, code = '') {
-  const base = `${origin}/api/projects/${documentKey}`
-  const feedback = `${base}/feedback`
-  function request(url: string, init: RequestInit = {}) {
-    const headers = new Headers(init.headers)
-    if (code) headers.set('x-tlda-student-token', code)
-    return fetch(url, { ...init, headers, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer' })
-  }
-  async function read(url: string, init: RequestInit) {
+  async function read(url: string, init: RequestInit = {}) {
     const response = await request(url, init)
     if (!response.ok) {
       const detail = await response.json().catch(() => null)
@@ -48,28 +19,35 @@ export function paperFeedback(origin: string, documentKey: string, code = '') {
     }
     return response
   }
+  const post = (url: string, body: unknown = {}) => read(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  const api: PasskeyApi = {
+    passkeyRegisterOptions: async () => (await post(passkeys + '/register/options')).json(),
+    passkeyRegisterVerify: async (_, body) => (await post(passkeys + '/register/verify', body)).json(),
+    passkeyAuthenticateOptions: async () => (await post(passkeys + '/authenticate/options')).json(),
+    passkeyAuthenticateVerify: async (_, body) => (await post(passkeys + '/authenticate/verify', body)).json(),
+  }
   return {
-    async inbox(signal: AbortSignal): Promise<PaperInbox> {
-      return (await read(feedback, { signal })).json()
+    uri: origin.replace(/^http/, 'ws') + '/sync/doc-' + documentKey,
+    async signup(name: string) {
+      const { saveClassroomPasskey } = await import('./classroomPasskeys')
+      await post(root + '/signup', { name })
+      await saveClassroomPasskey('notebook', undefined, api)
     },
-    async post(sticky: PaperSticky, page: number, visibility: Audience, replyTo: string | null, signal: AbortSignal): Promise<PaperMessage> {
-      const response = await read(feedback, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sticky, page, visibility, replyTo }), signal })
-      const { message } = await response.json()
-      if (message?.sticky?.props?.recordingId !== sticky.props.recordingId || message.visibility !== visibility || message.replyTo !== replyTo) {
-        throw new Error('The server did not confirm this recording and audience.')
-      }
-      return message
+    async signIn() {
+      const { signInWithClassroomPasskey } = await import('./classroomPasskeys')
+      return signInWithClassroomPasskey('notebook', api)
     },
-    async withdraw(id: string, signal: AbortSignal): Promise<string[]> {
-      const response = await read(`${feedback}/${encodeURIComponent(id)}`, { method: 'DELETE', signal })
-      const { removed } = await response.json()
-      if (!Array.isArray(removed) || !removed.includes(id)) throw new Error('The server did not confirm withdrawal.')
-      return removed
+    signOut: () => post(root + '/signout'),
+    async access(): Promise<PaperAccess> { return (await read(base + '/access')).json() },
+    async writers(): Promise<Writer[]> { return (await read(base + '/writers')).json() },
+    async change(id: string, write: boolean) {
+      const result = await (await post(base + '/writers', { id, write })).json()
+      if (result.id !== id || result.write !== write) throw new Error('The notebook did not confirm the write setting.')
     },
-    /** draftOutbox supplies absolute URLs. Only this paper's two writes may carry the code. */
     upload(url: string, init: RequestInit) {
-      if (!code || init.method !== 'POST' || !url.startsWith(base + '/') ||
+      if (init.method !== 'POST' || !url.startsWith(base + '/') ||
           !/^\/recording(?:\/[a-zA-Z0-9_-]+\/audio)?$/.test(url.slice(base.length))) {
         throw new Error('The recording upload does not belong to this signed-in paper.')
       }

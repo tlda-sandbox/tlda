@@ -27,6 +27,7 @@ export function setStickyTranscriber(source: typeof transcribe): void { transcri
 export type StickyStatus = 'idle' | 'writing' | 'starting' | 'recording' | 'wrapping'
 
 export interface StickySession {
+  audioOnly?: boolean
   destination?: DraftDestination
   status: StickyStatus
   /** The project the recording is stored under. */
@@ -146,7 +147,8 @@ export function endStickySession(error: string | null = null, saved = false): vo
  */
 export async function startSticky(
   doc: string,
-  { seed = [], inMine = false, marks = null, thread = null, seedFrom = null, prelude = null, replaces = null, anchorFrom = null, record = true, destination }: {
+  { seed = [], inMine = false, marks = null, thread = null, seedFrom = null, prelude = null, replaces = null, anchorFrom = null, record = true, destination, audioOnly = false }: {
+    audioOnly?: boolean
     destination?: DraftDestination
     /** Marking opens writable without requesting a microphone. */
     record?: boolean
@@ -167,7 +169,7 @@ export async function startSticky(
     setStickySession({ error: 'A sticky is already being written; wrap or discard it before opening another.' })
     return
   }
-  setStickySession({ ...IDLE, status: 'writing', doc, seed, inMine, marks, thread, seedFrom, replaces, anchorFrom, prelude, destination })
+  setStickySession({ ...IDLE, status: 'writing', doc, seed, inMine, marks, thread, seedFrom, replaces, anchorFrom, prelude, destination, audioOnly })
   if (record) await recordSticky()
 }
 

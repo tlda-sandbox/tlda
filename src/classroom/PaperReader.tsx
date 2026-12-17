@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Tldraw, react, type Editor, type TLCamera } from 'tldraw'
+import { Tldraw, atom, react, type Editor, type TLShape, type TLCamera } from 'tldraw'
 import { TocTab } from '../panels/TocTab'
 import { WorkshopEffectsContext } from '../workshopEffects'
 import { useFleetTheme } from '../hooks/useFleetTheme'
 import { usePanMode } from '../hooks/usePanMode'
 import { ClassroomSettings } from './ClassroomSettings'
 import { LICENSE_KEY, STORE_HTTP } from '../activeConfig'
-import { PaperFeedback } from './PaperFeedback'
+import { PaperRoom } from './PaperFeedback'
 import { INLINE_ASSETS } from '../inlineAssets'
 import { AnnotationViewer } from '../overlays/AnnotationViewer'
 import { ProjectContext } from '../PanelContext'
@@ -146,7 +146,9 @@ function installSnapshot(editor: Editor, { paper, pages, parts, content }: Snaps
 function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
   const [editor, setEditor] = useState<Editor | null>(null)
   const { paper, pages, content } = snapshot
-  const [inboxSlot, setInboxSlot] = useState<HTMLDivElement | null>(null)
+  const mine = useMemo(() => atom('personal paper notes', true), [])
+  const visibility = useMemo(() => (shape: TLShape) =>
+    mine.get() || ['svg-page', 'html-page'].includes(shape.type as string) ? 'inherit' as const : 'hidden' as const, [mine])
   const editorRef = useMemo(() => ({ current: editor }), [editor])
   usePanMode(editorRef)
   const headings = useMemo(() => paper.contents.length ? paper.contents : paper.pages.map((_, i) => ({
@@ -183,14 +185,14 @@ function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
         }
       }}>
       <Tldraw shapeUtils={PUBLISHED_PAPER_SHAPES} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={paperComponents} forceMobile
-        persistenceKey={paperKey(paper)}
+        persistenceKey={paperKey(paper)} getShapeVisibility={visibility}
         onMount={mounted => { ensureEditorPenWheel(mounted, mounted); setEditor(mounted); return () => setEditor(null) }}>
         <DarkModeSync />
         <HighlighterButton />
         <PenToolWheel />
         <ToolNameHud />
         <div className="bottom-panels">
-          <ReaderPills projectName={paper.project} after={STORE_HTTP && <div className="paper-inbox-slot" ref={setInboxSlot} />} />
+          <ReaderPills projectName={paper.project} />
         </div>
         <WorkshopEffectsContext.Provider value={false}>
           <DocumentPanel resetOnClose
@@ -205,7 +207,7 @@ function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
         {editor && paper.sections.length > 0 && <AnnotationViewer mainEditor={editor} leanDocView={content.leanDocView} />}
         {editor && <AnnotationViewer mainEditor={editor} />}
       </Tldraw>
-      {STORE_HTTP && editor && <PaperFeedback inboxSlot={inboxSlot} origin={STORE_HTTP} paper={paper} pages={pages.pages} editor={editor} />}
+      {STORE_HTTP && editor && <PaperRoom origin={STORE_HTTP} paper={paper} editor={editor} mine={mine} />}
     </section>
   </PublishedPaperContext.Provider></ProjectContext.Provider>
 }

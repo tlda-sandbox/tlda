@@ -1118,6 +1118,7 @@ type ClassroomVoiceActions = {
   doc: string
   recording: boolean
   toggleLecture?: () => void
+  startSticky?: (audioOnly: boolean) => void
 }
 
 function VoiceNoteButtonInner({ classroom, voiceNote }: {
@@ -1182,7 +1183,12 @@ function VoiceNoteButtonInner({ classroom, voiceNote }: {
       id: 'voice-note',
       label: 'voice note',
       color: '#d7b950',
-      action: () => btnRef.current && triggerFromElement?.(btnRef.current),
+      action: () => {
+        if (classroom?.startSticky) {
+          if (getStickySession().status === 'idle') classroom.startSticky(true)
+          else requestStickyWrap()
+        } else if (btnRef.current) triggerFromElement?.(btnRef.current)
+      },
       render: () => (
         <svg width="20" height="20" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
           <path d="M11.5 2.5H4.2A1.7 1.7 0 0 0 2.5 4.2V13.8A1.7 1.7 0 0 0 4.2 15.5H13.8A1.7 1.7 0 0 0 15.5 13.8V6.5Z" />
@@ -1220,7 +1226,8 @@ function VoiceNoteButtonInner({ classroom, voiceNote }: {
       action: () => {
         if (getStickySession().status === 'idle') {
           const projectName = classroom?.doc ?? doc?.projectName
-          if (projectName) void startSticky(projectName)
+          if (classroom?.startSticky) classroom.startSticky(false)
+          else if (projectName) void startSticky(projectName)
           else endStickySession('This view has no project, and a sticky\'s recording is stored under one; open a project to write a sticky.')
         } else {
           requestStickyWrap()
@@ -1233,7 +1240,8 @@ function VoiceNoteButtonInner({ classroom, voiceNote }: {
         </svg>
       ),
     },
-  ].filter(slot => !classroom || slot.id === 'av-sticky' || (slot.id === 'toggle-recording' && classroom.toggleLecture)),
+  ].filter(slot => !classroom || slot.id === 'av-sticky' || (slot.id === 'voice-note' && classroom.startSticky)
+    || (slot.id === 'toggle-recording' && classroom.toggleLecture)),
   [triggerFromElement, doc?.projectName, classroom, lectureRecording, stickyOpen, dictating, dictateMic.slashed, micSlashMaskId])
 
   // A second instance of the highlighter's slider behaviour, with voice slots.
@@ -1372,6 +1380,8 @@ function VoiceNoteButtonInner({ classroom, voiceNote }: {
         onTouchEnd={stopEventPropagation}
         aria-label={resolvedMode === 'av-sticky'
           ? (stickyOpen ? 'Wrap AV sticky' : 'Start AV sticky')
+          : resolvedMode === 'voice-note' && classroom?.startSticky
+            ? (stickyOpen ? 'Save voice note' : 'Start voice note')
           : resolvedMode === 'dictate-selection'
             ? dictateMic.label
             : undefined}

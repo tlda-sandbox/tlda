@@ -200,6 +200,14 @@ function OpenSticky({
 
   useEffect(() => {
     if (!editor) return
+    // A voice note needs an empty playback base. Ink stays on the room layer.
+    if (session.audioOnly) {
+      if (token) {
+        switchRecordingEditor(token, editor, { baseShapes: () => false })
+        detachRecordingEditor(token, editor)
+      }
+      return
+    }
     const note = (record: TLRecord) => {
       if (record.typeName !== 'shape' || !writtenIds.current.has(record.id)) return
       const bounds = editor.getShapePageBounds(record.id as TLShapeId)
@@ -221,7 +229,7 @@ function OpenSticky({
       if (stopListening.current === unlisten) stopListening.current = null
       if (token) detachRecordingEditor(token, editor)
     }
-  }, [token, editor, room])
+  }, [token, editor, room, session.audioOnly])
 
   // Place the prepared copies after the listener, by id, without waiting for
   // Record. A second pass does not place them twice. The locked backgrounds

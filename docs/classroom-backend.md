@@ -64,33 +64,31 @@ or the final deployment cutover. Verify the actual process entry, served
 revision, health, real hand-in and retained returned feedback on that deployment
 before reporting it delivered.
 
-## Feedback on published papers
+## Notebook rooms
 
-By default a published paper keeps a reader’s notes in that browser. To enable
-feedback, stage the paper with `bin/stage-paper-snapshot.mjs --feedback-origin
-https://feedback.example.org` alongside the usual snapshot arguments. Use a
+A published paper keeps personal marks in the reader’s browser. To add a
+shared room, stage the paper with `bin/stage-paper-snapshot.mjs --feedback-origin
+https://rooms.example.org` alongside the usual snapshot arguments. Run a
 dedicated Classroom process with its own `TLDA_CLASSROOM_DB` and
-`TLDA_CLASSROOM_FILES_DIR`, both outside the published directory. Set
-`TLDA_CLASSROOM_READER_URLS` to the approved reader bases and
-`TLDA_CLASSROOM_PAPERS` to a nonempty JSON array of entries such as
-`{"manifestPath":"/srv/papers/article/manifest.json","ownerId":"article-owner"}`.
-This mode serves feedback, recordings and status only. It has no course
-registration, sync rooms or fleet mail. Keep the ordinary course process separate.
+`TLDA_CLASSROOM_FILES_DIR`, both outside the published directory. Serve the
+reader over HTTPS on one origin throughout the notebook. Forward WebSocket
+upgrades under `/sync/` and requests under `/api/projects/` to the room server.
+Configure `TLDA_CLASSROOM_READER_URLS` with the trusted reader bases and
+`TLDA_CLASSROOM_PAPERS` with a nonempty JSON array of entries such as
+`{"manifestPath":"/srv/papers/article/manifest.json","ownerId":"unassigned"}`.
 
-For each published snapshot, take the sole record in `manifest.json` under
-`documents`. Use `paperDocumentKey` from `shared/paper-feedback.mjs` with
-`{ project: record.name, revision: record.sourceRevision, targets: record.targets }`.
-The ordered roots distinguish a paper with its supplement from the same
-revision published alone.
+The reader signs up once with a passkey. To set up ownership, verify the
+owner’s full account ID from their account menu, set that ID as `ownerId` for
+each paper they own, and restart the notebook process. The first signup has
+no special privileges. Display names are self-selected and can repeat.
 
-In the dedicated `ClassroomStore`, use `upsertCourse` with that key as `id`,
-a title and a preferred name. Provision the owner and invited writers with
-`upsertStudent` using that key as `courseId`, a distinct `id` per person and
-snapshot, a `preferredName` and an independently generated secret
-`enrollmentToken`. The owner’s ID must match `ownerId`. The code goes in the
-reader’s sign-in form. Keep it out of URLs and published files. Setting
-`active: false` on the same account withdraws access on subsequent requests.
+The owner can open the account menu on a paper to grant or revoke write
+access. Match the account ID as well as the name. Changing access reconnects
+the affected user’s open room sessions. Each publication has a distinct room
+identified by project, ordered roots and full revision. Publishing a new
+revision creates a new room.
 
-Anyone can read public stickies. A private thread is visible only to the
-invited writer and the owner. Replies keep the parent’s audience. Withdrawing
-a post hides it, its replies and their recordings on subsequent reads.
+Anyone who can read the publication can see shared ink and play its AV
+stickies. Choose **Room** in the layers control to draw there. **Mine** keeps
+notes in the current browser. The room does not expose previous private
+messages, their recordings, course work or fleet mail.

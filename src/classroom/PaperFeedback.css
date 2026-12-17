@@ -1,57 +1,20 @@
-.paper-feedback {
-  position: absolute;
-  /* Leave the 44px contents button and the open panel accessible. */
-  --feedback-right: calc(62px + env(safe-area-inset-right) + var(--tlda-vv-right, 0px));
-  z-index: calc(var(--tlda-z-top-control) - 1);
+.paper-reader .paper-account {
+  right: calc(62px + env(safe-area-inset-right) + var(--tlda-vv-right, 0px));
   top: calc(8px + env(safe-area-inset-top) + var(--tlda-vv-top, 0px));
-  right: var(--feedback-right);
-  max-width: calc(100% - var(--feedback-right) - 8px);
-  font: 13px/1.4 system-ui, sans-serif;
-  color: CanvasText;
-  text-align: right;
 }
-@media (min-width: 601px) {
-  .paper-reader:has(.doc-panel:not(.doc-panel--button-mode)) .paper-feedback {
-    --feedback-right: 258px;
-  }
+.paper-account .classroom-account-chip {
+  max-width: min(32vw, 14rem);
+  overflow: hidden;
+  white-space: nowrap;
 }
-.paper-feedback > div, .paper-feedback form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  margin: 0 0 4px auto;
-  width: fit-content;
-  box-sizing: border-box;
-  max-width: 100%;
-  padding: 3px 6px;
-  border-radius: 12px;
-  background: Canvas;
-  box-shadow: 0 1px 6px #0002;
+.paper-account .classroom-account-popover, .paper-account form, .paper-account fieldset {
+  display: grid;
+  gap: 10px;
   overflow-wrap: anywhere;
 }
-.paper-feedback [role="alert"] { max-width: min(380px, 100%); text-align: left; }
-.paper-feedback input { width: min(140px, 32vw); }
-.paper-inbox-slot { display: contents; }
-.paper-inbox-slot .sticky-inbox-list {
-  top: auto;
-  bottom: calc(100% + 6px);
-  left: 0;
-  right: auto;
-}
-.paper-feedback > div > button, .paper-feedback form button {
-  padding: 4px 8px;
-  background: color-mix(in srgb, currentColor 6%, transparent);
-  color: inherit;
-  border: none;
-  border-radius: 8px;
-  min-height: 30px;
-  font: inherit;
-  cursor: pointer;
-}
-.paper-feedback button:disabled { opacity: .5; cursor: default; }
-.paper-feedback button:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.paper-account form { border-top: 1px solid currentColor; padding-top: 10px; }
+.paper-account button, .paper-account input { min-height: 32px; font: inherit; }
+.paper-account input[type=checkbox] { vertical-align: middle; }
 .paper-reader .tlda-sticky-bar {
   top: auto;
   bottom: calc(52px + env(safe-area-inset-bottom));
@@ -65,5 +28,5 @@
 .paper-reader .tlda-sticky-bar button { min-height: 30px; }
 .paper-reader .tlda-av-sticky-transport { opacity: 1; background: Canvas; color: CanvasText; }
 @media (pointer: coarse) {
-  .paper-feedback > div > button, .paper-feedback form button, .paper-reader .tlda-sticky-bar button { min-height: 44px; }
+  .paper-account button, .paper-reader .tlda-sticky-bar button { min-height: 44px; }
 }

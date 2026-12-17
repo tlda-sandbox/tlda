@@ -52,9 +52,12 @@ function friendlyCeremonyError(error: unknown, kind: 'register' | 'authenticate'
   return error instanceof Error ? error : new Error('Passkey operation failed.')
 }
 
-export async function saveClassroomPasskey(courseId: string, label?: string): Promise<ClassroomPasskey> {
+export type PasskeyApi = Pick<typeof classroomApi, 'passkeyRegisterOptions' | 'passkeyRegisterVerify' |
+  'passkeyAuthenticateOptions' | 'passkeyAuthenticateVerify'>
+
+export async function saveClassroomPasskey(courseId: string, label?: string, api: PasskeyApi = classroomApi): Promise<ClassroomPasskey> {
   if (!passkeysSupported()) throw new Error('This browser does not support passkeys.')
-  const options = await classroomApi.passkeyRegisterOptions(courseId)
+  const options = await api.passkeyRegisterOptions(courseId)
   const publicKey: PublicKeyCredentialCreationOptions = {
     challenge: base64urlToBytes(options.challenge),
     rp: options.rp,
@@ -89,7 +92,7 @@ export async function saveClassroomPasskey(courseId: string, label?: string): Pr
   const pk = created as PublicKeyCredential
   const response = pk.response as AuthenticatorAttestationResponse
   const transports = typeof response.getTransports === 'function' ? response.getTransports() : []
-  const { passkey } = await classroomApi.passkeyRegisterVerify(courseId, {
+  const { passkey } = await api.passkeyRegisterVerify(courseId, {
     challenge: options.challenge,
     label: (label || defaultPasskeyLabel()).trim(),
     credential: {
@@ -106,9 +109,9 @@ export async function saveClassroomPasskey(courseId: string, label?: string): Pr
   return passkey
 }
 
-export async function signInWithClassroomPasskey(courseId: string): Promise<PasskeyAuthResult> {
+export async function signInWithClassroomPasskey(courseId: string, api: PasskeyApi = classroomApi): Promise<PasskeyAuthResult> {
   if (!passkeysSupported()) throw new Error('This browser does not support passkeys.')
-  const options = await classroomApi.passkeyAuthenticateOptions(courseId)
+  const options = await api.passkeyAuthenticateOptions(courseId)
   const publicKey: PublicKeyCredentialRequestOptions = {
     challenge: base64urlToBytes(options.challenge),
     rpId: options.rpId,
@@ -136,7 +139,7 @@ export async function signInWithClassroomPasskey(courseId: string): Promise<Pass
   }
   const pk = asserted as PublicKeyCredential
   const response = pk.response as AuthenticatorAssertionResponse
-  const result = await classroomApi.passkeyAuthenticateVerify(courseId, {
+  const result = await api.passkeyAuthenticateVerify(courseId, {
     challenge: options.challenge,
     credential: {
       id: pk.id,
@@ -150,6 +153,7 @@ export async function signInWithClassroomPasskey(courseId: string): Promise<Pass
       },
     },
   })
+  if (api !== classroomApi) return result
   if (result.role === 'student' && result.enrollmentToken) {
     rememberClassroomToken(courseId, result.enrollmentToken, result.account)
   } else {

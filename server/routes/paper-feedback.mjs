@@ -1,11 +1,13 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import express from 'express'
 import { paperDocumentKey } from '../../shared/paper-feedback.mjs'
-import { classroomReaderUrls, requestOrigin } from '../lib/classroom-reader-session.mjs'
-import { syncSchema } from '../lib/sync-rooms.mjs'
+import { approvedReaderOrigins, cookieValue, requestOrigin, setClassroomCookie } from '../lib/classroom-reader-session.mjs'
+import { installClassroomPasskeyRoutes } from '../lib/classroom-passkey-routes.mjs'
+import { hashEnrollmentToken } from '../lib/classroom-store.mjs'
+import { getRoomRecords } from '../lib/sync-rooms.mjs'
 import { streamRecordingAudio } from './recordings.mjs'
 
 function installedPapers(papers) {
@@ -22,7 +24,7 @@ function installedPapers(papers) {
     const key = paperDocumentKey({ project, revision: sourceRevision, targets })
     if (installed.has(key)) throw new Error(`Duplicate publication for ${key}`)
     if (targets.some(t => !Number.isSafeInteger(t.pages) || t.pages < 1)) throw new Error(`Invalid page count in ${manifestPath}`)
-    installed.set(key, { ownerId, pages: targets.reduce((sum, t) => sum + t.pages, 0) })
+    installed.set(key, { ownerId })
   }
   return installed
 }
@@ -34,76 +36,134 @@ function hasRecordingReference(value) {
     || Object.values(value).some(hasRecordingReference)
 }
 
-function paperSticky(input, doc) {
-  if (input?.type !== 'av-sticky' || input.typeName !== 'shape' || input.props?.doc !== doc) return null
-  const { id, type, typeName, parentId, index, x, y, rotation, opacity } = input
-  const { w, h, recordingId, originX, originY } = input.props
-  if (!(w > 0 && h > 0) || typeof parentId !== 'string' || !parentId.startsWith('page:')) return null
-  const sticky = { id, type, typeName, parentId, index, x, y, rotation, opacity, isLocked: false, meta: {},
-    props: { w, h, recordingId, originX, originY, doc } }
-  try { syncSchema.types.shape.validate(sticky) } catch { return null }
-  return sticky
-}
+const courseId = 'notebook'
+const cookie = 'tlda_notebook_session'
 
-function message(row) {
-  const { id, authorId, authorName, createdAt, replyTo, page } = row
-  return { id, authorId, authorName, createdAt, replyTo, page,
-    visibility: row.privateWriter === null ? 'public' : 'private', sticky: JSON.parse(row.sticky) }
-}
-
-function readable(row, viewer) {
-  if (!row || row.withdrawn) return false
-  if (!row.createdAt) return row.authorId === viewer?.id
-  return row.privateWriter === null || viewer?.owner || row.privateWriter === viewer?.id
-}
-
-export function paperFeedbackRouter({ store, filesRoot, papers, readerUrls }) {
+export function paperFeedbackRouter({ store, filesRoot, papers, sync }) {
   const installed = installedPapers(papers)
-  const origins = readerUrls.map(base => {
-    if (/^http:\/\/127\.0\.0\.1:[0-9]+\/$/.test(base)) return new URL(base).origin
-    return new URL(classroomReaderUrls([base])[0]).origin
-  })
+  const db = store.db
+  store.upsertCourse({ id: courseId, title: 'Notebook', preferredName: 'Owner' })
+  // Never publish legacy direct messages or their draft audio as room marks.
+  db.exec(`CREATE TABLE IF NOT EXISTS paper_writers (
+    doc TEXT NOT NULL, student TEXT NOT NULL REFERENCES students(id), PRIMARY KEY (doc, student)
+  );
+  CREATE TABLE IF NOT EXISTS paper_recordings (
+    id TEXT PRIMARY KEY, doc TEXT NOT NULL, recordingId TEXT NOT NULL, authorId TEXT NOT NULL,
+    metadata TEXT NOT NULL, audioMime TEXT NOT NULL, audioFile TEXT, bytes INTEGER,
+    UNIQUE(doc, recordingId)
+  )`)
+  const grant = db.prepare('SELECT 1 FROM paper_writers WHERE doc=? AND student=?')
+  const enrolled = db.prepare(`SELECT 1 FROM classroom_passkeys WHERE course_id=? AND principal_type='student'
+    AND principal_id=? AND revoked_at IS NULL LIMIT 1`)
+  function account(req) {
+    const user = store.studentForToken(cookieValue(req, cookie))
+    return user?.courseId === courseId ? user : null
+  }
+  function admit(doc, req) {
+    const user = account(req)
+    if (!user || !enrolled.get(courseId, user.id)) return { id: null, write: false, owner: false }
+    const owner = installed.get(doc).ownerId === user.id
+    return { id: user.id, name: user.displayName, owner, write: owner || !!grant.get(doc, user.id) }
+  }
+  function refreshSockets(id, doc) {
+    for (const ws of sync.clients) {
+      if (ws.paper?.id === id && (!doc || doc === ws.paper.doc)) ws.paper.reconnect()
+    }
+  }
+  function session(req, res, token) {
+    setClassroomCookie(req, res, cookie, token, { embedded: req.headers.origin !== requestOrigin(req) })
+  }
+
   const router = express.Router()
   router.use((req, res, next) => {
     res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' })
     res.vary('Origin')
     const origin = req.get('Origin')
     if (origin && origin !== requestOrigin(req)) {
-      if (!origins.includes(origin)) return res.status(403).json({ error: 'Unconfigured paper reader origin' })
-      res.set('Access-Control-Allow-Origin', origin)
+      if (!approvedReaderOrigins(req).includes(origin)) return res.status(403).json({ error: 'Unconfigured paper reader origin' })
+      res.set({ 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true' })
     }
     if (req.method === 'OPTIONS') {
-      res.set('Access-Control-Allow-Headers', 'Content-Type, x-tlda-student-token, Range')
-      res.set('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE')
+      res.set('Access-Control-Allow-Headers', 'Content-Type, Range')
+      res.set('Access-Control-Allow-Methods', 'GET, HEAD, POST')
       return res.sendStatus(204)
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD' && (!origin || req.method !== 'POST')) {
+      return res.status(403).json({ error: 'Expected a POST from the notebook reader' })
     }
     next()
   })
-  const missing = res => res.status(404).json({ error: 'Paper feedback or recording unavailable' })
-  const forbidden = res => res.status(403).json({ error: 'An active invitation for this paper is required' })
-  const conflict = res => res.status(409).json({ error: 'This recording is already attached or has different contents' })
+  const missing = res => res.status(404).json({ error: 'Paper or recording unavailable' })
+  const forbidden = res => res.status(403).json({ error: 'Write access to this paper is required' })
+  const conflict = res => res.status(409).json({ error: 'This recording already has different contents' })
+  const small = express.json({ limit: '64kb' })
+  router.post('/signup', small, (req, res) => {
+    const name = req.body?.name
+    if (typeof name !== 'string' || !name.trim() || name.length > 80) return res.status(400).json({ error: 'Enter a name of up to 80 characters' })
+    const current = account(req)
+    if (current && enrolled.get(courseId, current.id)) return res.status(409).json({ error: 'Already signed in' })
+    // A pending account can only register a passkey. Neither name nor signup order conveys rights.
+    const id = randomUUID()
+    store.upsertStudent({ id, courseId, displayName: name.trim(), enrollmentToken: randomBytes(32).toString('hex') })
+    const enrollmentToken = randomBytes(32).toString('hex')
+    store.issueStudentPasskeySession({ studentId: id, courseId, enrollmentToken })
+    session(req, res, enrollmentToken)
+    res.sendStatus(201)
+  })
+  router.post('/signout', (req, res) => {
+    const user = account(req)
+    if (user) {
+      db.prepare('DELETE FROM student_device_credentials WHERE device_token_hash=? AND student_id=?')
+        .run(hashEnrollmentToken(cookieValue(req, cookie)), user.id)
+      refreshSockets(user.id)
+    }
+    session(req, res, '')
+    res.sendStatus(204)
+  })
+  const passkeys = express.Router()
+  passkeys.use('/courses/:courseId', (req, res, next) => req.params.courseId === courseId ? next() : missing(res))
+  installClassroomPasskeyRoutes(passkeys, {
+    store,
+    cookieOnly: true,
+    resolvePrincipal(req) {
+      const user = account(req)
+      return user && { role: 'student', studentId: user.id, courseId }
+    },
+    signInClassroomBrowser(req, res, _store, token) { session(req, res, token) },
+  })
+  router.use('/account', small, passkeys)
   router.param('name', (_req, res, next, name) => installed.has(name) ? next() : missing(res))
+  router.get('/:name/access', (req, res) => res.json(admit(req.params.name, req)))
+  function ownerOnly(req, res, next) {
+    return admit(req.params.name, req).owner ? next() : res.status(403).json({ error: 'Only the paper owner can manage writers' })
+  }
+  router.get('/:name/writers', ownerOnly, (req, res) => {
+    const doc = req.params.name
+    const people = store.listStudents(courseId)
+      .filter(user => user.id !== installed.get(doc).ownerId && enrolled.get(courseId, user.id))
+      .map(user => ({ id: user.id, name: user.displayName, write: !!grant.get(doc, user.id) }))
+    res.json(people)
+  })
+  router.post('/:name/writers', small, ownerOnly, (req, res) => {
+    const { id, write } = req.body ?? {}
+    const doc = req.params.name
+    if (typeof id !== 'string' || typeof write !== 'boolean' || id === installed.get(doc).ownerId
+      || !store.getStudent(id)?.active || !enrolled.get(courseId, id)) {
+      return res.status(400).json({ error: 'Expected an active notebook account other than the owner and a write setting' })
+    }
+    if (write) db.prepare('INSERT OR IGNORE INTO paper_writers VALUES (?,?)').run(doc, id)
+    else db.prepare('DELETE FROM paper_writers WHERE doc=? AND student=?').run(doc, id)
+    refreshSockets(id, doc)
+    res.json({ id, write: !!grant.get(doc, id) })
+  })
   function viewerFor(req) {
-    const student = store.studentForToken(req.get('x-tlda-student-token'))
-    if (student?.courseId !== req.params.name) return null
-    return { id: student.id, name: student.displayName, owner: student.id === installed.get(req.params.name).ownerId }
+    const user = admit(req.params.name, req)
+    return user.write ? user : null
   }
   function requireWriter(req, res, next) {
     return viewerFor(req) ? next() : forbidden(res)
   }
-
-  // One row per capture. A send fills the sticky and its audience atomically.
-  // Neither a withdrawn row nor a sent row can revert to an editable draft.
-  const db = store.db
-  db.exec(`CREATE TABLE IF NOT EXISTS paper_feedback (
-    id TEXT PRIMARY KEY, doc TEXT NOT NULL, recordingId TEXT NOT NULL, authorId TEXT NOT NULL,
-    metadata TEXT NOT NULL, audioMime TEXT NOT NULL, audioFile TEXT, bytes INTEGER,
-    sticky TEXT, page INTEGER, authorName TEXT, createdAt TEXT, privateWriter TEXT,
-    replyTo TEXT REFERENCES paper_feedback(id), withdrawn INTEGER NOT NULL DEFAULT 0,
-    UNIQUE(doc, recordingId)
-  )`)
-  const capture = db.prepare('SELECT * FROM paper_feedback WHERE doc=? AND recordingId=?')
-  const sent = db.prepare('SELECT * FROM paper_feedback WHERE doc=? AND id=? AND createdAt IS NOT NULL')
+  const capture = db.prepare('SELECT * FROM paper_recordings WHERE doc=? AND recordingId=?')
   const json = express.json({ limit: '50mb' })
   const audioDir = join(filesRoot, 'recordings')
 
@@ -125,9 +185,9 @@ export function paperFeedbackRouter({ store, filesRoot, papers, readerUrls }) {
     const metadata = JSON.stringify(meta)
     const existing = capture.get(meta.doc, meta.id)
     if (existing) {
-      if (existing.authorId !== viewer.id || existing.withdrawn || existing.metadata !== metadata) return conflict(res)
+      if (existing.authorId !== viewer.id || existing.metadata !== metadata) return conflict(res)
     } else {
-      db.prepare('INSERT INTO paper_feedback(id,doc,recordingId,authorId,metadata,audioMime) VALUES (?,?,?,?,?,?)')
+      db.prepare('INSERT INTO paper_recordings(id,doc,recordingId,authorId,metadata,audioMime) VALUES (?,?,?,?,?,?)')
         .run(randomUUID(), meta.doc, meta.id, viewer.id, metadata, meta.audioMime.split(';')[0])
     }
     res.json({ ok: true, id: meta.id })
@@ -137,7 +197,7 @@ export function paperFeedbackRouter({ store, filesRoot, papers, readerUrls }) {
     const viewer = viewerFor(req)
     if (!viewer) return null
     const row = capture.get(req.params.name, req.params.id)
-    return row && !row.withdrawn && row.authorId === viewer.id && row.audioMime ? row : null
+    return row && row.authorId === viewer.id && row.audioMime ? row : null
   }
   router.post('/:name/recording/:id/audio', (req, res, next) => ownTake(req) ? next() : missing(res),
     express.raw({ type: () => true, limit: '500mb' }), async (req, res) => {
@@ -149,8 +209,8 @@ export function paperFeedbackRouter({ store, filesRoot, papers, readerUrls }) {
       await mkdir(audioDir, { recursive: true })
       await writeFile(join(audioDir, file), req.body, { flag: 'wx' })
       // Membership or a competing upload can change while the bytes arrive.
-      const updated = ownTake(req) && db.prepare(`UPDATE paper_feedback SET audioFile=?, bytes=?
-        WHERE id=? AND audioFile IS NULL AND createdAt IS NULL`).run(file, req.body.length, row.id).changes
+      const updated = ownTake(req) && db.prepare(`UPDATE paper_recordings SET audioFile=?, bytes=?
+        WHERE id=? AND audioFile IS NULL`).run(file, req.body.length, row.id).changes
       if (!updated) {
         await unlink(join(audioDir, file))
         return conflict(res)
@@ -158,9 +218,14 @@ export function paperFeedbackRouter({ store, filesRoot, papers, readerUrls }) {
       res.json({ ok: true, id: row.recordingId, bytes: req.body.length })
     })
 
-  function requireTake(req, res, next) {
+  async function requireTake(req, res, next) {
     const row = capture.get(req.params.name, req.params.id)
-    if (!readable(row, viewerFor(req))) return missing(res)
+    if (!row) return missing(res)
+    // The writer mounts the player before sync has delivered the new shape.
+    if (viewerFor(req)?.id !== row.authorId) {
+      const marks = await getRoomRecords('doc-' + row.doc, 'av-sticky')
+      if (!marks.some(s => s.props.doc === row.doc && s.props.recordingId === row.recordingId)) return missing(res)
+    }
     res.locals.take = row
     next()
   }
@@ -171,61 +236,5 @@ export function paperFeedbackRouter({ store, filesRoot, papers, readerUrls }) {
     return streamRecordingAudio(res, join(audioDir, row.audioFile), row.audioMime)
   })
 
-  router.get('/:name/feedback', (req, res) => {
-    const viewer = viewerFor(req)
-    const rows = db.prepare(`SELECT id, authorId, authorName, createdAt, privateWriter, replyTo, page, sticky
-      FROM paper_feedback WHERE doc=? AND createdAt IS NOT NULL AND withdrawn=0 ORDER BY createdAt, rowid`).all(req.params.name)
-    res.json({ viewer, messages: rows.filter(row => readable(row, viewer)).map(message) })
-  })
-
-  router.post('/:name/feedback', requireWriter, express.json({ limit: '64kb' }), (req, res) => {
-    const viewer = viewerFor(req)
-    if (!viewer) return forbidden(res)
-    const doc = req.params.name
-    const { page, visibility, replyTo = null } = req.body ?? {}
-    const sticky = paperSticky(req.body?.sticky, doc)
-    if (!sticky || !Number.isSafeInteger(page) || page < 1 || page > installed.get(doc).pages
-      || (replyTo !== null && typeof replyTo !== 'string')) {
-      return res.status(400).json({ error: 'Expected a paper sticky, a page in this publication and an optional parent id' })
-    }
-    let privateWriter = null
-    if (replyTo !== null) {
-      const parent = sent.get(doc, replyTo)
-      if (!readable(parent, viewer)) return missing(res)
-      privateWriter = parent.privateWriter
-      if (visibility !== (privateWriter === null ? 'public' : 'private')) {
-        return res.status(409).json({ error: 'The reply audience must match the parent message' })
-      }
-    } else if (visibility === 'private' && !viewer.owner) {
-      privateWriter = viewer.id
-    } else if (visibility !== 'public') {
-      return res.status(400).json({ error: 'Choose public or send a private message to the paper owner' })
-    }
-    const row = capture.get(doc, sticky.props.recordingId)
-    if (!row || row.withdrawn || row.authorId !== viewer.id) return missing(res)
-    if (row.audioMime && !row.audioFile) return res.status(409).json({ error: 'The recording has no audio upload yet' })
-    const body = JSON.stringify(sticky)
-    if (row.createdAt) {
-      if (row.privateWriter !== privateWriter || row.replyTo !== replyTo || row.page !== page || row.sticky !== body) return conflict(res)
-      return res.json({ message: message(row) })
-    }
-    db.prepare(`UPDATE paper_feedback SET authorName=?, createdAt=?, sticky=?, page=?, replyTo=?, privateWriter=?
-      WHERE id=? AND createdAt IS NULL`).run(viewer.name, new Date().toISOString(), body, page, replyTo, privateWriter, row.id)
-    return res.json({ message: message(sent.get(doc, row.id)) })
-  })
-
-  router.delete('/:name/feedback/:id', (req, res) => {
-    if (!viewerFor(req)?.owner) return res.status(403).json({ error: 'Only the paper owner can withdraw feedback' })
-    const removed = db.prepare(`WITH RECURSIVE branch(id) AS (
-      SELECT id FROM paper_feedback WHERE doc=? AND id=? AND createdAt IS NOT NULL AND withdrawn=0
-      UNION ALL SELECT f.id FROM paper_feedback f JOIN branch b ON f.replyTo=b.id WHERE f.doc=? AND f.withdrawn=0
-    ) UPDATE paper_feedback SET withdrawn=1 WHERE id IN (SELECT id FROM branch) RETURNING id`)
-      .all(req.params.name, req.params.id, req.params.name).map(row => row.id)
-    return removed.length ? res.json({ ok: true, removed }) : missing(res)
-  })
-  router.use((error, _req, res, _next) => {
-    const status = error.status || 500
-    res.status(status).json({ error: status < 500 ? 'Invalid paper request body' : 'Paper feedback storage failed' })
-  })
-  return router
+  return { router, admit, installed }
 }

@@ -35,22 +35,51 @@ import { paperFeedbackRouter } from './routes/paper-feedback.mjs'
 
 /** A Classroom-only process: explicit storage, existing persons and room schema. */
 export function createClassroomBackend({ database, filesRoot, roomsRoot, clientLogFile, readerUrls = [], buildInfoPath, publicationManifestPath = null, papers }) {
-  // An explicit paper deployment has its own store and no course, operator,
-  // room, websocket or document routes. Invalid config must never fall through.
+  // Notebook deployments have their own accounts and no operator or course routes.
   if (papers !== undefined) {
-    if (!isAbsolute(database) || !isAbsolute(filesRoot)) throw new Error('Paper feedback needs absolute database and filesRoot paths')
+    if (!isAbsolute(database) || !isAbsolute(filesRoot)) throw new Error('Notebook needs absolute database and filesRoot paths')
     const app = express()
     app.disable('x-powered-by')
+    app.locals.classroomReaderUrls = classroomReaderUrls(readerUrls)
     const store = new ClassroomStore(database)
+    const server = createServer(app)
+    const sync = new WebSocketServer({ noServer: true })
     try {
-      app.use('/api/projects', paperFeedbackRouter({ store, filesRoot, papers, readerUrls }))
+      const { router, admit, installed } = paperFeedbackRouter({ store, filesRoot, papers, sync })
+      app.use('/api/projects', router)
+      initSyncRooms(join(filesRoot, 'rooms'))
+      server.on('upgrade', async (req, socket, head) => {
+        try {
+          const match = /^\/sync\/doc-([a-zA-Z0-9_-]+)$/.exec(new URL(req.url, 'http://localhost').pathname)
+          req.app = app
+          const doc = match?.[1]
+          const origin = req.headers.origin
+          if (!installed.has(doc) || (origin !== requestOrigin(req) && !approvedReaderOrigins(req).includes(origin))) {
+            return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+          }
+          const room = await getOrCreateRoom('doc-' + doc)
+          sync.handleUpgrade(req, socket, head, ws => {
+            // Re-evaluate membership after the room load, including on reconnect.
+            const { id, write } = admit(doc, req)
+            const sessionId = randomUUID()
+            ws.paper = { doc, id, reconnect: () => room.closeSession(sessionId) }
+            room.handleSocketConnect({ sessionId, socket: ws, isReadonly: !write })
+          })
+        } catch (error) {
+          console.error('[notebook] room admission failed:', error.message)
+          socket.destroy()
+        }
+      })
     } catch (error) {
       store.close()
       throw error
     }
     installStatusRoutes(app, store, buildInfoPath)
-    const server = createServer(app)
     return { app, server, store, async close() {
+      for (const client of sync.clients) client.terminate()
+      await flushAllRooms()
+      closeAllRooms()
+      sync.close()
       await new Promise(resolve => { server.closeAllConnections(); server.close(resolve) })
       store.close()
     } }

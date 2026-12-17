@@ -57,6 +57,7 @@ export function installClassroomPasskeyRoutes(router, {
   store,
   resolvePrincipal,
   signInClassroomBrowser,
+  cookieOnly = false,
   configuredRpId = null,
 }) {
   const rpForRequest = (req) => {
@@ -177,7 +178,7 @@ export function installClassroomPasskeyRoutes(router, {
           role: 'student',
           account: { id: `student:${student.id}`, displayName: student.displayName },
           student,
-          enrollmentToken,
+          ...(!cookieOnly && { enrollmentToken }),
         })
       }
 
