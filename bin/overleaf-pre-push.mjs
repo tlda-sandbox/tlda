@@ -42,13 +42,16 @@ export function checkPushApproval(remote, destination, approval = pushApprovalFr
     required = setting.stdout.trim() === 'true'
   }
   if (!required) return 0
+  // A raw URL can contain credentials. Never echo it as a remote name.
+  const name = remote === destination || /[:@]/.test(remote) ? 'overleaf' : remote
+  const command = `tlda project remote push ${name}${name.toLowerCase() === 'overleaf' ? '' : ' <branch>'} --approval chat#<id>`
   if (isAgentEnvironment(env) && !isTldaRemotePush(env)) {
-    console.error(`Push refused: agents may not run raw \`git push\` to Overleaf or a coauthor copy — it bypasses tlda sync and can create a divergent history.\nWith Skip's explicit approval, run: tlda project remote push ${remote} <branch> --approval chat#<id>`)
+    console.error(`Push refused. Agents may not run raw \`git push\` to Overleaf or a coauthor copy. With explicit approval, use ${command}`)
     return 1
   }
   const reference = pushApprovalReference(approval)
   if (!reference) {
-    console.error(`Push refused: Overleaf or a coauthor copy needs a tlda chat id of Skip's message explicitly approving pushing this work to that destination. A request to have the work done is not approval to push.\nPass that reference via \`tlda project remote push ${remote} <branch> --approval chat#<id>\` (or for manual human pushes, \`TLDA_PUSH_APPROVAL_ID='chat#<id>' git push ${remote}\`). The reference belongs to the push, not each commit.`)
+    console.error(`Push refused. Cite the chat explicitly approving pushing this work to this destination. A request to have the work done is not approval to push. Use ${command}`)
     return 1
   }
   console.error(`Push approval reference supplied: ${reference}. The caller asserts that this message explicitly approves this push; the hook does not verify the message.`)

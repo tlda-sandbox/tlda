@@ -47,12 +47,12 @@ export function credential(operation, input, env = process.env, run = spawnSync,
     if (!ancestry || ancestry.push) {
       if (agentRawPush) {
         report(ancestry
-          ? `Overleaf credential withheld: agents may not run raw \`git push\` to Overleaf (Git process ${ancestry.pid}). With Skip's explicit approval, run \`tlda project remote push overleaf <branch> --approval chat#<id>\`.`
-          : 'Overleaf credential withheld: the Git process ancestry could not be read with ps in an agent session, so this request cannot be shown to be a fetch rather than a raw push. With Skip\'s explicit approval, run `tlda project remote push overleaf <branch> --approval chat#<id>`.')
+          ? `Overleaf credential withheld: agents may not run raw \`git push\` to Overleaf (Git process ${ancestry.pid}). With Skip's explicit approval, run \`tlda project remote push overleaf --approval chat#<id>\`.`
+          : 'Overleaf credential withheld: the Git process ancestry could not be read with ps in an agent session, so this request cannot be shown to be a fetch rather than a raw push. With Skip\'s explicit approval, run `tlda project remote push overleaf --approval chat#<id>`.')
         return ''
       }
       report(ancestry
-        ? `Overleaf credential withheld: this request serves a push (Git process ${ancestry.pid}) and neither TLDA_PUSH_APPROVAL_ID nor OVERLEAF_PUSH_APPROVED holds a chat reference. Pushing to Overleaf needs Skip's explicit approval; pass its chat id via \`tlda project remote push overleaf <branch> --approval chat#<id>\`.`
+        ? `Overleaf credential withheld: this request serves a push (Git process ${ancestry.pid}) and neither TLDA_PUSH_APPROVAL_ID nor OVERLEAF_PUSH_APPROVED holds a chat reference. Pushing to Overleaf needs Skip's explicit approval; pass its chat id via \`tlda project remote push overleaf --approval chat#<id>\`.`
         : 'Overleaf credential withheld: the Git process ancestry could not be read with ps, so this request cannot be shown to be a fetch rather than a push, and neither TLDA_PUSH_APPROVAL_ID nor OVERLEAF_PUSH_APPROVED holds a chat reference.')
       return ''
     }

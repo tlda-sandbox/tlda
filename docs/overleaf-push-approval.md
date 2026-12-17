@@ -1,41 +1,33 @@
-# Overleaf push approval
+# Push to Overleaf
 
-For existing credentials and command-local Git authentication, see
-[Overleaf access](overleaf-access.md). Missing helper configuration is not proof
-that no credential exists.
-
-`bin/overleaf-pre-push.mjs` is a Git pre-push helper, installed per repository.
-Having the helper in an app checkout does not itself install a hook. It requires
-a tlda chat reference for each push to Overleaf or an explicitly classified
-coauthor copy. The cited message must explicitly approve pushing that work to
-that destination. A request to finish the work is not push approval.
-
-The reference belongs to the push, not its commits. Agents must **never** run
-raw `git push` to Overleaf or a coauthor copy — raw pushes bypass tlda's sync
-layer and can synthesize detached commits that diverge from the project branch.
-Agents must push through `tlda project remote push` with Skip's explicit
-approval chat id:
+From the linked checkout, use the chat ID that explicitly approves sending
+these changes to this Overleaf project. A request to finish the work alone
+doesn’t authorize a push. Review the committed changes, including figures.
+The whole Git history reachable from that commit goes to the remote.
 
 ```sh
-tlda project remote push overleaf main --approval chat#<approval-message-id>
+tlda project remote push overleaf --approval chat#<approval-message-id>
 ```
 
-For manual human pushes from an interactive shell (outside an agent session),
-`bin/overleaf-pre-push.mjs` also accepts:
+The command reads the live branch of the remote named `overleaf`. If it
+reports incoming edits, run `tlda project remote pull overleaf`, review the
+merge, then repeat the push if the approval still covers it. Stop on a
+conflict. Never force a push or use raw Git to publish from an agent session.
 
-```sh
-TLDA_PUSH_APPROVAL_ID='chat#<approval-message-id>' git push overleaf
-```
+`verifiedRemoteCommit` identifies the commit read back from Overleaf.
+Check the requested files at that commit. A Git result cannot establish
+that Overleaf compiled the paper or that a collaborator viewed it.
 
-Inside an agent session (`FLEET_ID` / `FLEET_MINT_ID` / `CLAUDECODE` / etc.),
-both `bin/overleaf-pre-push.mjs` and `bin/git-credential-overleaf.mjs` refuse
-raw `git push` unless it is invoked through `tlda project remote push`
-(`TLDA_REMOTE_PUSH=1`), and `tlda project remote push` refuses to push commits
-that are not ancestors of the project branch's `HEAD`. Replace the placeholder
-with the id of the actual approval. `#<id>` and a positive numeric id are also
-accepted. Do not export a default reference in a shell profile.
-The helper checks reference syntax, not the message's existence or meaning;
-forgery, reuse and approval of individual commits are outside its scope.
+## How the guards work
+
+The CLI checks for an approval reference before contacting the named
+Overleaf remote. It sends the checked commit to the daemon. The daemon
+refuses a commit outside the project branch’s history.
+
+The [credential helper](overleaf-access.md) and the per-repository
+`bin/overleaf-pre-push.mjs` hook reject raw agent pushes. They check
+reference syntax only. The caller must read the approval and any later
+instructions. Never set a standing approval in a shell profile.
 
 The name `overleaf` and the hosts `overleaf.com` and `git.overleaf.com` identify
 Overleaf destinations, including an Overleaf URL supplied directly to Git.

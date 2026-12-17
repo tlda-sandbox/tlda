@@ -83,15 +83,8 @@ Authentication rejection, wrong project, network failure and explicit permission
 denial are separate failures; report the observed operation and sanitized error.
 Do not create or rotate a token to diagnose them.
 
-For a push, use the same command-local options with the authorized destination
-and explicit source/destination refspec. Preserve existing hooks and the approval
-reference described in [Overleaf push approval](overleaf-push-approval.md).
-The reference belongs to the explicitly approved push, not each commit. A request
-to finish the work alone is not permission to push it to Overleaf.
-Fetch the destination afterward and compare the requested file contents with
-the intended version; a successful push or matching ref alone does not prove
-the handoff contents. Website labels, compilation and collaborator visibility
-need their own verification and are not established by Git authentication.
+For an approved push, follow [Push to Overleaf](overleaf-push-approval.md).
+The authentication examples above are for reading the remote.
 
 `node --test tests/overleaf-credential.test.mjs` exercises dummy credentials and
 the Git credential protocol without remote transport. It does not establish
