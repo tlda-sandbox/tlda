@@ -1,3 +1,7 @@
+import { snapshotResources } from '../shared/html-snapshot-resources.mjs'
+
+const { prefixSvgIds } = snapshotResources()
+let nextFigureScope = 0
 let nextPageFontScope = 0
 
 /** Inline SVG shares both selectors and @font-face with every mounted page.
@@ -35,6 +39,12 @@ export function scopeSvgPageFonts(svg: SVGSVGElement | null): void {
 /** The page sizing shared by the writing SVG renderer and recorded readers. */
 export function scaleSvgPage(svg: SVGSVGElement | null): void {
   if (!svg) return
+  // patch-svg-images wraps each inline figure with its own clip. Cairo
+  // starts glyph numbering over in every figure, even on the same page.
+  for (const clip of svg.querySelectorAll('g > defs > clipPath[id^="figclip"]')) {
+    const figure = clip.parentElement?.parentElement
+    if (figure) prefixSvgIds(figure, 'tlda-figure-' + ++nextFigureScope)
+  }
   svg.setAttribute('width', '100%')
   svg.setAttribute('height', '100%')
   svg.style.display = 'block'

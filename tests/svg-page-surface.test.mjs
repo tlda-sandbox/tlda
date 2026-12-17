@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
 import { extractPdfArtifacts } from '../server/lib/build-pdf.mjs'
-import { recordedSvgPageHtml } from '../src/svgPageSurface.ts'
+import { recordedSvgPageHtml, scaleSvgPage } from '../src/svgPageSurface.ts'
 
 const pdf = process.env.CLASSROOM_SVG_PDF
 
@@ -35,5 +35,26 @@ test('recorded SVG normalization retains real course PDF glyphs and bounds in th
   } finally {
     Object.defineProperty(globalThis, 'DOMParser', { configurable: true, value: previous })
     host.close(); rmSync(root, { recursive: true, force: true })
+  }
+})
+
+const figurePage = process.env.TLDA_SVG_FIGURE_PAGE
+
+test('inline Cairo figures resolve glyphs within their own figure', {
+  skip: !figurePage && 'Requires a LaTeX page with overlapping Cairo glyph IDs in TLDA_SVG_FIGURE_PAGE',
+}, () => {
+  const host = new JSDOM(readFileSync(figurePage, 'utf8')).window
+  try {
+    const doc = host.document
+    const uses = [...doc.querySelectorAll('g[clip-path*="figclip"] use')]
+    const misplaced = () => uses.filter(use => {
+      const href = use.getAttribute('href') || use.getAttribute('xlink:href')
+      return !use.closest('g[clip-path*="figclip"]').contains(doc.getElementById(href.slice(1)))
+    })
+    assert.ok(misplaced().length > 0, 'The supplied page must reproduce the collision')
+    scaleSvgPage(doc.querySelector('svg'))
+    assert.equal(misplaced().length, 0)
+  } finally {
+    host.close()
   }
 })
