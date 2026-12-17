@@ -1,3 +1,37 @@
+let nextPageFontScope = 0
+
+/** Inline SVG shares both selectors and @font-face with every mounted page.
+ * dvisvgm reuses class names and embeds only the glyphs used on that page.
+ * Scope both before mounting, including when two versions are side by side. */
+export function scopeSvgPageFonts(svg: SVGSVGElement | null): void {
+  const style = svg?.querySelector('style')
+  const css = style?.textContent
+  if (!svg || !style || !css || !css.includes('@font-face')) return
+  const families = new Set(Array.from(css.matchAll(/@font-face\s*\{\s*font-family:\s*([\w-]+);/g), m => m[1]))
+  if (!families.size) return
+  // dvisvgm places the Computer Modern negation slash on top of the
+  // following relation. It has ink but zero advance. WebKit skips painting
+  // an entire zero-width <text>, turning e.g. ≠ into =. Give this run a
+  // trailing, unselectable hair space. Both glyph origins stay untouched.
+  const slashClasses = new Set(Array.from(css.matchAll(/text\.([\w-]+)\s*\{font-family:cmsy\d+;/g), m => m[1]))
+  if (slashClasses.size && svg.textContent?.includes('\ue036')) {
+    for (const run of svg.querySelectorAll('text')) {
+      if (run.textContent !== '\ue036' || !slashClasses.has(run.getAttribute('class') ?? '')) continue
+      const spacer = svg.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'tspan')
+      spacer.setAttribute('aria-hidden', 'true')
+      spacer.style.userSelect = 'none'
+      spacer.textContent = '\u200a'
+      run.append(spacer)
+    }
+  }
+  const scope = 'tlda-page-' + ++nextPageFontScope
+  svg.setAttribute('data-font-scope', scope)
+  style.textContent = css
+    .replace(/font-family:\s*([\w-]+);/g, (rule, family) =>
+      families.has(family) ? 'font-family:' + scope + '-' + family + ';' : rule)
+    .replace(/text\.[\w-]+(?=\s*\{)/g, selector => '[data-font-scope="' + scope + '"] ' + selector)
+}
+
 /** The page sizing shared by the writing SVG renderer and recorded readers. */
 export function scaleSvgPage(svg: SVGSVGElement | null): void {
   if (!svg) return

@@ -11,14 +11,13 @@ import {
 } from 'tldraw'
 import { useContext, useEffect, useMemo, useRef } from 'react'
 import { probe } from '../perf-probe'
-import { injectSvgFonts } from '../svgFonts'
 import { injectWordSpaces } from '../svgWordSpaces'
 import type { SvgReaderHost, ReaderSvgPage, ReaderTintRegion } from './readerHost'
 import { isPhoneViewport } from '../phoneViewport'
 import { ProjectContext } from '../PanelContext'
 import { SPATIAL_MAP_ZOOM } from '../spatialDocumentWorld'
 import { getOptionalVisibilityViewport, useVisibilityViewportId } from '../shapes/useIsInViewport'
-import { scaleSvgPage } from '../svgPageSurface'
+import { scaleSvgPage, scopeSvgPageFonts } from '../svgPageSurface'
 import { rewriteSvgPageLinks } from '../shapes/svgPageLinks'
 
 import { LeanReadingLinks } from '../shapes/LeanReadingLinks'
@@ -250,23 +249,23 @@ function SvgPageComponent({ shape, host }: { shape: any; host: SvgReaderHost }) 
     }
 
     const svgInjectTimer = probe.start('svg', 'svg-inject')
-    el.innerHTML = svgText
-    injectedRef.current = svgText
-
-    // Scale the SVG to fill the shape bounds
-    const svgEl = el.querySelector('svg')
+    const template = el.ownerDocument.createElement('template')
+    template.innerHTML = svgText
+    const svgEl = template.content.querySelector('svg')
+    scopeSvgPageFonts(svgEl)
     scaleSvgPage(svgEl)
+    el.replaceChildren(template.content)
+    injectedRef.current = svgText
 
     // Inject space characters between positioned SVG text fragments so native
     // browser text selection produces readable text (with word breaks).
     // Must wait for fonts to load; queue one page per idle frame to avoid
     // blocking the main thread when multiple pages load simultaneously.
     if (svgEl) {
-      injectSvgFonts(svgEl)
       const capturedSvgText = svgText
       document.fonts.ready.then(() => {
         enqueueWordSpaces(() => {
-          if (!containerRef.current || injectedRef.current !== capturedSvgText) return
+          if (!containerRef.current || svgEl.parentNode !== containerRef.current || injectedRef.current !== capturedSvgText) return
           const wsTimer = probe.start('svg', 'svg-word-spaces')
           injectWordSpaces(svgEl)
           probe.stop(wsTimer, { shapeId: shape.id, pageIndex: shape.props.pageIndex })

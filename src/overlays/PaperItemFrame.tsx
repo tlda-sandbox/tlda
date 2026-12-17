@@ -8,7 +8,7 @@ import type { DocConfig } from '../pageSource'
 import { useProjectRecord } from '../pills/project-record'
 import { handleSvgPageLinkClick, openPaperWebLink, rewriteSvgPageLinks } from '../shapes/svgPageLinks'
 import { fetchSourceMap, resolveMapReference, type Label } from '../sourceMap'
-import { scaleSvgPage } from '../svgPageSurface'
+import { scaleSvgPage, scopeSvgPageFonts } from '../svgPageSurface'
 import { SYNCTEX_VIEWBOX_OFFSET } from '../synctexAnchor'
 import { dispatchManagedAnnotationViewerHide } from '../wm/annotation-viewer-surface'
 
@@ -89,6 +89,7 @@ function PaperPage({ page, paper }: { page: Page; paper: Paper }) {
       abort.signal.throwIfAborted()
       if (parsed.documentElement.localName !== 'svg' || parsed.querySelector('parsererror')) throw new Error('Invalid SVG')
       const svg = el.ownerDocument.importNode(parsed.documentElement, true) as unknown as SVGSVGElement
+      scopeSvgPageFonts(svg)
       scaleSvgPage(svg)
       el.replaceChildren(svg)
       rewriteSvgPageLinks(el, el.ownerDocument, paper.names)
