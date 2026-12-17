@@ -746,18 +746,9 @@ type OpenMarkdownChipOptions = {
 // it runs.
 const openingChips = new Set<string>()
 
-// Every way a chip open can fail says the same sentence, because they are the
-// same event to the person who clicked: the thing did not open. Which of the
-// three it was -- the path would not resolve, the column would not place, the
-// viewer would not take the surface -- is in the log line beside it, and that
-// is where it belongs. A message naming the stage would ask him to care about a
-// distinction he cannot act on.
-//
-// It exists at all because the second annotation viewer of a page load threw
-// into a swallowed warning for eleven days. The chip glowed, the file joined
-// the projects tab, nothing opened, and the only instrument that reported it
-// was Skip. A failure nobody can see is a failure only he can find.
-export const CHIP_OPEN_FAILED = 'That file didn’t open. Nothing was lost — try it again.'
+export function chatFileOpenError(title: string, error: unknown) {
+  return `Could not open ${title}: ${error instanceof Error ? error.message : String(error)}`
+}
 
 function chipOpenKey(url: string, path: string, section?: string) {
   return `${url} | ${path} | ${section || ''}`
@@ -820,7 +811,8 @@ export function resolveLiveMarkdown(
   }).then(async (res) => {
     const result = await res.json().catch(() => null)
     if (!res.ok || !result?.ok || !result?.outputFile) {
-      return { ok: false as const, error: result?.error || `HTTP ${res.status}` }
+      const detail = res.ok ? 'the server returned no document address' : `the parts request returned HTTP ${res.status}`
+      return { ok: false as const, error: result?.error || `${projectName}: ${detail}` }
     }
     const resolvedTitle = typeof result.title === 'string' && result.title ? result.title : undefined
     return {
@@ -877,7 +869,7 @@ export async function openLiveMarkdownViewer(options: LiveMarkdownViewerOptions)
     log.error(logPrefix, 'markdown document panel could not open', {
       title, sourcePath, error: err instanceof Error ? err.message : String(err),
     })
-    showError?.(CHIP_OPEN_FAILED)
+    showError?.(chatFileOpenError(title, err))
   }
 }
 
@@ -1014,7 +1006,7 @@ export function openMarkdownChipFromTarget(options: OpenMarkdownChipOptions): bo
     // and the failure goes to the error surface.
     void Promise.resolve()
       .then(() => {
-        if (!chipPath) throw new Error('source chip has no path')
+        if (!chipPath) throw new Error('the message gives no source file path')
         return openMarkdownColumn(title, mdChip, { path: chipPath, section: chipSection, url: chipUrl })
       })
       .catch(err => {
@@ -1022,7 +1014,7 @@ export function openMarkdownChipFromTarget(options: OpenMarkdownChipOptions): bo
           title, path: chipPath, url: chipUrl, section: chipSection,
           error: err instanceof Error ? err.message : String(err),
         })
-        showError?.(CHIP_OPEN_FAILED)
+        showError?.(chatFileOpenError(title, err))
       })
       .finally(() => endChipOpen(mdChip, openKey))
     return true
@@ -1050,7 +1042,7 @@ export function openMarkdownChipFromTarget(options: OpenMarkdownChipOptions): bo
         title, path: chipPath, url: chipUrl,
         error: err instanceof Error ? err.message : String(err),
       })
-      showError?.(CHIP_OPEN_FAILED)
+      showError?.(chatFileOpenError(title, err))
     })
     .finally(() => endChipOpen(mdChip, openKey))
   return true

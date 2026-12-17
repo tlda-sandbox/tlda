@@ -1,3 +1,29 @@
+// Resolve file references against the current chat version. Keep the original
+// sender and sending machine. An amendment supplies its own provenance and
+// replaces the attachment list when present, as the chat and event read do.
+export async function readCurrentMessageEvent(fleetStore, eventId) {
+  let original = await fleetStore?.getEventById?.(eventId)
+  if (original?.type === 'amend') {
+    const target = await fleetStore.getEventById(original.metadata?.amends)
+    if (target?.type !== 'chat' || target.from !== original.from) return null
+    original = target
+  }
+  if (original?.type !== 'chat') return original
+  const amend = await fleetStore.getLatestAmendForEvent?.(original.id)
+  if (!amend) return original
+  if (amend.from !== original.from) return null
+  return {
+    ...original,
+    text: amend.text,
+    metadata: {
+      ...original.metadata,
+      source: amend.metadata?.source,
+      inline_attachments: amend.metadata?.inline_attachments ?? original.metadata?.inline_attachments,
+      amended_by_event_id: amend.id,
+    },
+  }
+}
+
 export async function readSharedDocumentThroughOwner({ fleetStore, sendDaemonEphemeral, document }) {
   const agentId = String(document?.authorId || '')
   const filePath = String(document?.path || '')
@@ -72,6 +98,7 @@ function tailnetLabel(name) {
 // so the text is matched exactly: no home expansion, and the trailing
 // punctuation the chip leaves out is a boundary here too.
 export function messageNamesPath(event, filePath) {
+  if (event?.metadata?.source?.file === filePath) return true
   const attachments = event?.metadata?.inline_attachments
   if (Array.isArray(attachments) && attachments.some(att => att?.path === filePath)) return true
   const text = String(event?.text || '')

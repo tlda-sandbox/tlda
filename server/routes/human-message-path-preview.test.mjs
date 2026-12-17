@@ -53,6 +53,8 @@ async function harness(t) {
   const events = {
     1: { id: 1, from: 'fleet:person', text: 'Open ~/notes/todo.md, and ~/notes/missing.md.', metadata: { context: { machine: 'example-macbook-air-2' } } },
     2: { id: 2, from: 'fleet:agent', metadata: null },
+    3: { id: 3, type: 'chat', from: 'fleet:person', text: 'Open ~/notes/todo.md.', metadata: { context: { machine: 'example-macbook-air-2' } } },
+    4: { id: 4, type: 'amend', from: 'fleet:person', text: 'Open ~/notes/corrected.md.', metadata: { amends: 3 } },
   }
   const { createFleetRouter } = await import('./fleet.mjs')
   const app = express()
@@ -60,6 +62,7 @@ async function harness(t) {
     requireOperationRead: (_req, _res, next) => next(),
     fleetStore: {
       getEventById: async id => events[id] || null,
+      getLatestAmendForEvent: async id => id === 3 ? events[4] : null,
       getAgent: async id => agents[id] || null,
       getAgentDaemonRoute: async id => (agents[id]?.route_daemon_key ? { daemon_key: agents[id].route_daemon_key } : null),
       getFleetPref: async (id, key) => (id === 'fleet:person' && key === 'spawn_machine_id' ? 'mini:testing' : null),
@@ -114,6 +117,19 @@ test('control: an agent\'s path is still read through the agent\'s own daemon ro
   assert.equal(status, 200, JSON.stringify(body))
   assert.match(body.html, /Agent plan/)
   assert.deepEqual(calls, [['agentbox:testing', 'read-document-text', { agent_id: 'fleet:agent', path: 'plan.md' }]])
+})
+
+test('a corrected path previews from the original sending machine', async t => {
+  const { homes, calls, preview } = await harness(t)
+  await writeFile(join(homes['air:testing'], 'notes', 'corrected.md'), '# Corrected on Air')
+  const superseded = await preview(3, '~/notes/todo.md')
+  assert.equal(superseded.status, 400)
+  assert.match(superseded.body.error, /current correction #4/)
+  assert.deepEqual(calls, [])
+  const corrected = await preview(3, '~/notes/corrected.md')
+  assert.equal(corrected.status, 200, JSON.stringify(corrected.body))
+  assert.match(corrected.body.html, /Corrected on Air/)
+  assert.deepEqual(calls.map(([key]) => key), ['air:testing'])
 })
 
 test('a person\'s path their message does not name is refused before any daemon is called', async t => {

@@ -23,7 +23,7 @@ import { listProjects, projectRevisionActors } from '../lib/project-store.mjs'
 import { deriveBookCollections } from '../lib/book-collections.mjs'
 import { bookPickerParents } from '../../shared/project-picker.mjs'
 import { shadowRepoDir } from '../lib/shadow-repo.mjs'
-import { messageNamesPath, readHumanMessagePath, readSharedDocumentThroughOwner } from '../lib/document-association-sources.mjs'
+import { messageNamesPath, readCurrentMessageEvent, readHumanMessagePath, readSharedDocumentThroughOwner } from '../lib/document-association-sources.mjs'
 import { fileWindow, parseCommitReference, resolveCommitReference } from '../lib/chat-reference-lookup.mjs'
 import { DEFAULT_PORT, loadServerConfig, resolveConfig } from '../../shared/config.mjs'
 import { parseFilter, evalExpr, labelsForAgent } from '../../shared/fleet-labels.mjs'
@@ -463,11 +463,12 @@ export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, 
       return res.status(400).json({ error: 'event (a message id) and path are required' })
     }
     if (req.query.render === 'markdown' && !/\.(md|markdown|qmd)$/i.test(filePath)) return res.status(400).json({ error: 'Markdown preview requires a Markdown or Quarto (.qmd) file' })
-    const event = await fleetStore.getEventById(eventId)
+    const event = await readCurrentMessageEvent(fleetStore, eventId)
     if (!event) return res.status(404).json({ error: `message #${eventId} not found` })
     const sender = await fleetStore.getAgent(event.from)
-    if (sender?.human === true && !messageNamesPath(event, filePath)) {
-      return res.status(400).json({ error: `${filePath} as sent by ${event.from} in #${eventId}: message #${eventId} does not name this path, so it is not read` })
+    if ((sender?.human === true || event.metadata?.amended_by_event_id) && !messageNamesPath(event, filePath)) {
+      const version = event.metadata?.amended_by_event_id ? ` (current correction #${event.metadata.amended_by_event_id})` : ''
+      return res.status(400).json({ error: `${filePath}: message #${event.id ?? eventId}${version} from ${event.from} does not name this path` })
     }
     const readFromOwner = () => sender?.human === true
       ? readHumanMessagePath({ fleetStore, sendDaemonEphemeral, daemonConnections, resolveSpawnMachine, sender, machine: event.metadata?.context?.machine, path: filePath })

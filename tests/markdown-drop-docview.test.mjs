@@ -46,7 +46,7 @@ test('dropped Markdown chips resolve the live document through the shared click 
   assert.ok(fromPill.length > 0, 'createMarkdownDocviewShapeFromPill must precede createMarkdownDocviewFromContent')
   assert.match(
     fromPill,
-    /resolveLiveMarkdown\(projectName, filePath, title, fileUrl\)/,
+    /resolveLiveMarkdown\(projectName, filePath, title, fileUrl, undefined, event\)/,
     'the pill drop must resolve Markdown through the same chain as clicking the chip',
   )
   assert.doesNotMatch(
@@ -61,8 +61,8 @@ test('dropped Markdown chips resolve the live document through the shared click 
   )
   assert.match(
     fromPill,
-    /CHIP_OPEN_FAILED/,
-    'a chip the drop cannot load must surface the shared chip failure sentence',
+    /showError\?\.\(chatFileOpenError\(title, resolved\.error\)\)/,
+    'a rejected drop must show the filing error returned by live resolution',
   )
 })
 

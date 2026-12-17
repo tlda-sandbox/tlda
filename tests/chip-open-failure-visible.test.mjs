@@ -38,17 +38,9 @@ test('every failure path both logs and tells the person who clicked', () => {
     const window = lines.slice(at, at + 8).join('\n')
     assert.match(
       window,
-      /showError\??\.?\(?(?:CHIP_OPEN_FAILED|message)\)/,
+      /showError(?:\?\.)?\((?:chatFileOpenError\(|message\))|showNavigateToast\(editor, [^\n]+, message\)/,
       `the failure logged at line ${at + 1} does not reach the user`,
     )
-  }
-})
-
-test('the message does not ask the reader which stage failed', () => {
-  const message = OPEN.match(/export const CHIP_OPEN_FAILED = '([^']*)'/)?.[1]
-  assert.ok(message, 'the message is exported so hosts can raise it themselves')
-  for (const jargon of ['surface', 'materialize', 'fetch', 'HTTP', 'annotation-viewer', 'undefined']) {
-    assert.ok(!message.includes(jargon), `the message says "${jargon}" to someone who clicked a file`)
   }
 })
 

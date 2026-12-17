@@ -58,7 +58,7 @@ import { highlightSyntax, langFromFilePath, loadPanelState, savePanelState } fro
 // @ts-ignore — vanilla JS module
 import { getHumanId } from '../fleet/fleet-data.mjs'
 import { FleetHudRenderGate, useIsInViewport } from './useIsInViewport'
-import { CHIP_OPEN_FAILED, openChatMarkdownColumn } from './fleet-chat-markdown-open'
+import { chatFileOpenError, openChatMarkdownColumn } from './fleet-chat-markdown-open'
 import { log } from '../logger'
 import { subscribePref } from '../preferences'
 import { isPhoneViewport } from '../phoneViewport'
@@ -758,7 +758,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
       log.error('chat-chip', 'inbox chip has no path; opening no document', {
         label: tag.label, url: tag.url,
       })
-      showError(CHIP_OPEN_FAILED)
+      showError(chatFileOpenError(tag.label, 'the message gives no source file path'))
       return
     }
     void openChatMarkdownColumn({

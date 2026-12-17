@@ -95,7 +95,7 @@ import { FORMATS_WITH_OWN_PAGE_INFO, owningFormat } from '../../shared/document-
 import { gitBlobId } from '../../shared/git-blob-id.mjs'
 import { writeSentinel } from '../lib/sentinel.mjs'
 import { scanMarkdownDeps } from '../../shared/markdown-deps.mjs'
-import { messageNamesPath, readHumanMessagePath, readSharedDocumentThroughOwner } from '../lib/document-association-sources.mjs'
+import { messageNamesPath, readCurrentMessageEvent, readHumanMessagePath, readSharedDocumentThroughOwner } from '../lib/document-association-sources.mjs'
 import { readShadowChangelog, readShadowIndexInfo } from '../lib/shadow-changelog.mjs'
 import { clearSourceSyncConflicts, clearSourceSyncRefusal, recordSourceSyncConflicts, recordSourceSyncRefusal, sourceConflictOwner } from '../lib/source-sync-conflicts.mjs'
 import { classroomPrincipal, requireClassroomDocumentAccess, requireClassroomDocumentReader } from './classroom.mjs'
@@ -952,7 +952,7 @@ async function readMessageDocument(req, body, { click = false } = {}) {
   const filePath = String(body?.sourcePath || '').trim()
   if (!Number.isSafeInteger(eventId) || eventId <= 0 || !filePath) return null
   const fleetStore = req.app?.locals?.fleetStore
-  const event = await fleetStore?.getEventById?.(eventId)
+  const event = await readCurrentMessageEvent(fleetStore, eventId)
   if (!event) throw Object.assign(new Error(`message #${eventId} not found`), { status: 404 })
   const sender = await fleetStore?.getAgent?.(event.from)
   const source = event.metadata?.source
@@ -960,9 +960,11 @@ async function readMessageDocument(req, body, { click = false } = {}) {
   const named = upload
     ? (source?.file === filePath && source.url === upload)
       || event.metadata?.inline_attachments?.some(att => att?.path === filePath && att.url === upload)
-    : source?.file === filePath || messageNamesPath(event, filePath)
-  if ((click || sender?.human === true) && !named) {
-    throw Object.assign(new Error(`${filePath} as sent by ${event.from} in #${eventId}: message #${eventId} does not name this path, so it is not read`), { status: 400 })
+    : messageNamesPath(event, filePath)
+  if ((click || sender?.human === true || event.metadata?.amended_by_event_id) && !named) {
+    const reference = upload ? 'this path and upload URL together' : 'this path'
+    const version = event.metadata?.amended_by_event_id ? ` (current correction #${event.metadata.amended_by_event_id})` : ''
+    throw Object.assign(new Error(`${filePath}: message #${event.id ?? eventId}${version} from ${event.from} does not name ${reference}`), { status: 400 })
   }
   try {
     // The binding and the absolute path are meaningful only on the machine

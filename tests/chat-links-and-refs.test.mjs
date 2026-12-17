@@ -98,6 +98,7 @@ function setup(html = '', overrides = {}, fetchImpl = null) {
     // addresses are not source places.
     '../sourceMap': { resolveSourcePlace: () => null, firstTypesetLine: () => null },
     '../paperLeanJump': {}, '../paperLeanVisibility': {}, '../leanCircuitPoints': {}, '../placeStack': {},
+    '../canvasJump': { beginJump: editor => editor },
     // A .qmd page in the open workspace; these tests open no such page.
     '../panels/helpers': { navigateToSourcePage: () => false },
     '../docviewReference': { updateReferenceDocviews: () => 0 },
@@ -853,8 +854,11 @@ test('clicked Markdown links and uploaded files fit the screen in the panel view
 
 test('dropping a Markdown chip opens the same native panel, carrying its uploaded source through resolution', async t => {
   const resolutions = []
+  const refused = 'The sender’s checkout is unavailable on mini:testing.'
   const h = markdownIdentityHarness(async (_url, init) => {
-    const result = JSON.parse(init.body).event
+    const { event } = JSON.parse(init.body)
+    if (event === '36') return Response.json({ error: refused }, { status: 502 })
+    const result = event
       ? { kind: 'source-part', sourceProject: 'paper', sourcePath: 'notes/proposal.md', outputFile: 'sources/link.html' }
       : { outputFile: 'notes/proposal.html' }
     return { ok: true, json: async () => ({ ok: true, ...result }) }
@@ -866,15 +870,19 @@ test('dropping a Markdown chip opens the same native panel, carrying its uploade
     resolveLiveMarkdown: (...args) => { resolutions.push(args); return h.api.resolveLiveMarkdown(...args) },
     createMarkdownDocviewFromContent: h.panel,
     markdownBasenameFallback: () => 'proposal',
-    CHIP_OPEN_FAILED: 'failed',
+    chatFileOpenError: h.api.chatFileOpenError,
+    console: { error() {} },
     createDocCard: () => assert.fail('Markdown drops must not open an inline card'),
   })
   const pill = { props: { value: 'file:/author/proposal.md' }, meta: { fileUrl: '/api/file?path=uploads/proposal.md' } }
   const point = { x: 10, y: 20 }
   assert.equal(await open(h.editor, point, pill), true)
   assert.equal(await open(h.editor, point, { ...pill, meta: { ...pill.meta, sourceMessage: '35' } }), true)
+  const errors = []
+  assert.equal(await open(h.editor, point, { ...pill, meta: { ...pill.meta, sourceMessage: '36' } }, undefined, message => errors.push(message)), true)
   const args = ['course', '/author/proposal.md', 'proposal.md', pill.meta.fileUrl, undefined]
-  assert.deepEqual(resolutions, [[...args, undefined], [...args, '35']])
+  assert.deepEqual(resolutions, [[...args, undefined], [...args, '35'], [...args, '36']])
+  assert.deepEqual(errors, [`Could not open proposal.md: ${refused}`])
   const panels = [...h.records.values()].filter(shape => shape.type === 'fleet-docview')
   assert.equal(panels.length, 2)
   const [local, linked] = panels.map(panel => h.records.get(panel.props.targetShapeId))
@@ -1246,6 +1254,27 @@ test('a missing transient preview still opens the original successful filing', a
   assert.equal(h.markdownPanels.length, 1)
   assert.equal(h.markdownPanels[0][4].materializedProjectPath, '991-note.markdown')
   assert.equal(h.markdownPanels[0][4].markdownPartState, null)
+})
+
+test('clicking a refused Markdown share shows the filing reason without opening a panel', async t => {
+  const path = '/author/proposal.md'
+  const url = '/api/file?path=uploads/proposal.md'
+  const reason = `${path}: message #35 (current correction #36) from fleet:writer does not name this path and upload URL together`
+  const html = attachmentTokenHtml({}, [{ type: 'file', path, url }], 0).html
+  const posts = []
+  const h = setup(`<div data-msg-id="35">${html}</div>`, {}, async (route, init) => {
+    posts.push({ route, body: JSON.parse(init.body) })
+    return Response.json({ error: route.endsWith('/transient') ? 'preview unavailable' : reason }, { status: 400 })
+  })
+  t.after(() => h.dom.window.close())
+  const { claimed, errors } = clickStoredMarkdown(h)
+  assert.equal(claimed, true)
+  await settled()
+  assert.deepEqual(posts.map(post => post.route), ['/api/projects/course/parts', '/api/projects/course/parts/transient'])
+  assert.ok(posts.every(({ body }) => body.event === '35' && body.sourcePath === path && body.sourceUrl === url))
+  assert.deepEqual(errors, [`Could not open proposal.md: ${reason}`])
+  assert.deepEqual(h.markdownPanels, [])
+  assert.deepEqual(h.opened, [])
 })
 
 test('a confirmed local checkout supplies the page identity even when its preview fails', async t => {

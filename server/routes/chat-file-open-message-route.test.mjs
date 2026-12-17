@@ -15,7 +15,7 @@ import { closeProjectStore, initProjectStore, projectPartsRoot, readProject, rea
 const SENDER_BYTES = '# Sender notes\n\nas written in the sender checkout.\n'
 const EVENT_ID = 7
 
-async function withPartsServer({ sender, machine = null, namedPath = 'notes/shared.md', readPath = null, checkout = null }, fn) {
+async function withPartsServer({ sender, machine = null, namedPath = 'notes/shared.md', readPath = null, checkout = null, recorded = null }, fn) {
   const root = mkdtempSync(join(tmpdir(), 'tlda-chat-file-open-'))
   const app = express()
   app.use(express.json())
@@ -23,15 +23,23 @@ async function withPartsServer({ sender, machine = null, namedPath = 'notes/shar
   const submissions = []
   const reads = []
   app.locals.fleetStore = {
-    getEventById: async id => id === EVENT_ID ? {
+    getEventById: async id => recorded ? recorded.find(event => event.id === id) || null : id === EVENT_ID ? {
       id: EVENT_ID, type: 'chat', from: sender.id, text: `see ${namedPath} for details`,
       metadata: machine ? { context: { machine } } : {},
     } : null,
+    getLatestAmendForEvent: async id => recorded?.findLast(event => event.metadata?.amends === id) || null,
     getAgent: async () => sender,
     getAgentDaemonRoute: async () => ({ daemon_key: 'owner:test' }),
     liveHumans: async () => [],
   }
-  app.locals.sendDaemonEphemeral = async (key, op, params) => { reads.push({ key, op, params }); return { text: SENDER_BYTES, ...(readPath ? { path: readPath } : {}) } }
+  app.locals.sendDaemonEphemeral = async (key, op, params) => {
+    reads.push({ key, op, params })
+    return {
+      text: SENDER_BYTES,
+      ...(readPath ? { path: readPath } : {}),
+      ...(params.checkout === 'only' && checkout ? { checkout: { project: 'recovered', file: readPath.slice(checkout.root.length + 1) } } : {}),
+    }
+  }
   // The project's bound checkout, as adoptClickedSourceDocument answers for it:
   // a path inside `checkout.root` is that checkout's file, adopted under its
   // project-relative path with the checkout's own bytes; anything else is not.
@@ -106,6 +114,46 @@ test('a message-relative path opens the sender bytes although the open project l
     assert.deepEqual(reads[0].params, { agent_id: 'fleet:author', path: 'notes/shared.md', checkout: 'include' })
     assert.equal(submissions.length, 1)
     assert.equal(submissions[0].payload.files[0].content, SENDER_BYTES, 'the filed copy is the previewed copy')
+  })
+})
+
+test('filing resolves the current corrected attachment against the original sender', async () => {
+  const checkout = { root: '/fixture/author', bytes: SENDER_BYTES }
+  const superseded = { path: `${checkout.root}/old.md`, url: '/api/file?path=old.md' }
+  const current = { path: `${checkout.root}/corrected.md`, url: '/api/file?path=corrected.md' }
+  const prior = EVENT_ID + 1
+  const recorded = [
+    { id: EVENT_ID, type: 'chat', from: agent.id, text: 'See the original.', metadata: {
+      source: { file: `${checkout.root}/original.md`, url: '/api/file?path=original.md' },
+    } },
+    { id: prior, type: 'amend', from: agent.id, text: '{{att:0}}', metadata: { amends: EVENT_ID, inline_attachments: [superseded] } },
+    { id: prior + 1, type: 'amend', from: agent.id, text: '{{att:0}}', metadata: { amends: EVENT_ID, inline_attachments: [current] } },
+  ]
+  await withPartsServer({ sender: agent, recorded, readPath: current.path, checkout }, async (base, { reads, submissions }) => {
+    const open = (path, url, event = EVENT_ID, suffix = '') => fetch(`${base}/recovered/parts${suffix}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sourcePath: path, sourceUrl: url, event, clicked: true }),
+    })
+    for (const [path, url, event] of [
+      [superseded.path, superseded.url],
+      [superseded.path, superseded.url, prior],
+      [current.path, superseded.url],
+      [superseded.path, current.url],
+      [recorded[0].metadata.source.file, recorded[0].metadata.source.url],
+    ]) {
+      for (const suffix of ['', '/transient']) {
+        const response = await open(path, url, event, suffix)
+        assert.equal(response.status, 400)
+        assert.match((await response.json()).error, /does not name this path and upload URL together/)
+      }
+    }
+    assert.deepEqual(reads, [], 'unmatched references make no sender read')
+    const response = await open(current.path, current.url)
+    const result = await response.json()
+    assert.equal(response.status, 200, JSON.stringify(result))
+    assert.equal(result.outputFile, 'corrected.html')
+    assert.deepEqual(reads, [{ key: 'owner:test', op: 'read-document-text', params: { agent_id: agent.id, path: current.path, checkout: 'only' } }])
+    assert.deepEqual(submissions, [], 'the checkout document was opened live')
   })
 })
 

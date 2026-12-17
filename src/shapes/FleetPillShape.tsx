@@ -48,7 +48,7 @@ import {
   frameFromHudPresence,
   type FleetInteractionFrame,
 } from '../wm/fleet-interaction-frame'
-import { CHIP_OPEN_FAILED, openChatDocument, openChatRecordReference, resolveLiveMarkdown } from './fleet-chat-markdown-open'
+import { chatFileOpenError, openChatDocument, openChatRecordReference, resolveLiveMarkdown } from './fleet-chat-markdown-open'
 import { createDocCard, docPlaceCard } from './InlineDocShape'
 import { htmlIframeElements, whenHtmlIframeLoaded } from '../htmlIframeRegistry'
 import { placeElement } from '../slideFramePlace'
@@ -216,24 +216,6 @@ function reportArtifactUrl(url?: string, path?: string) {
   return `/api/file?path=${encodeURIComponent(path)}`
 }
 
-// Live-only resolve for dropped markdown: the pill's path opens as the
-// versioned document of the open project, or nothing opens. Drag-carried
-// bytes and upload-URL fetches are never snapshotted anywhere along the way.
-async function resolveLiveMarkdownPart(projectName: string, sourcePath: string, _title?: string) {
-  const res = await fetch(`/api/projects/${projectName}/parts`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sourcePath }),
-  })
-  const result = await res.json().catch(() => null)
-  if (!res.ok || !result?.ok || !result?.outputFile) return null
-  return {
-    url: `/docs/${projectName}/${result.outputFile}?t=${Date.now()}`,
-    outputFile: result.outputFile as string,
-    title: typeof result.title === 'string' && result.title ? result.title : undefined,
-  }
-}
-
 function openProjectName(): string | null {
   // Shared resolution: ?project= alone misses pathname-route tabs.
   return sharedOpenProjectName()
@@ -264,13 +246,13 @@ async function createReportArtifactShapeFromPill(
       showError?.('This Markdown file isn’t part of the open document, so it can’t be attached here.')
       return true
     }
-    const resolved = await resolveLiveMarkdownPart(projectName, filePath, title)
-    if (!resolved) {
-      console.error('[fleet-pill] markdown artifact drop could not resolve; opening no document')
-      showError?.(CHIP_OPEN_FAILED)
+    const resolved = await resolveLiveMarkdown(projectName, filePath, title)
+    if (!resolved.ok) {
+      console.error('[fleet-pill] markdown artifact drop could not resolve:', resolved.error)
+      showError?.(chatFileOpenError(title, resolved.error))
       return true
     }
-    url = resolved.url
+    url = `/docs/${projectName}/${resolved.outputFile}?t=${Date.now()}`
     resolvedReportTitle = resolved.title || markdownBasenameFallback(filePath) || title
   }
   if (!url) return false
@@ -309,7 +291,7 @@ async function createMarkdownDocviewShapeFromPill(
       return true
     }
     if (!filePath) {
-      showError?.(CHIP_OPEN_FAILED)
+      showError?.(chatFileOpenError(title, 'the message gives no source file path'))
       return true
     }
     // The source chip and its rendered link open the same Markdown panel.
@@ -317,7 +299,7 @@ async function createMarkdownDocviewShapeFromPill(
     const resolved = await resolveLiveMarkdown(projectName, filePath, title, fileUrl, undefined, event)
     if (!resolved.ok) {
       console.error('[fleet-pill] markdown chip drop: live resolve failed; no card', { title, filePath, project: projectName, error: resolved.error })
-      showError?.(CHIP_OPEN_FAILED)
+      showError?.(chatFileOpenError(title, resolved.error))
       return true
     }
     await createMarkdownDocviewFromContent(editor, pagePoint, resolved.title || markdownBasenameFallback(filePath) || title, '', {
@@ -329,7 +311,7 @@ async function createMarkdownDocviewShapeFromPill(
     return true
   } catch (e) {
     console.error('[fleet-pill] markdown chip drop failed; opening no document:', e instanceof Error ? e.message : e)
-    showError?.(CHIP_OPEN_FAILED)
+    showError?.(chatFileOpenError(title, e))
     return true
   }
 }

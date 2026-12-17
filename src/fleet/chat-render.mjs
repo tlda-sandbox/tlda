@@ -1300,7 +1300,7 @@ export function chatMessageVersion(original, amendments, viewIndex = amendments.
   const versions = [original, ...amendments]
   const index = Math.max(0, Math.min(viewIndex, versions.length - 1))
   const selected = versions[index]
-  const metadata = { ...(original.metadata || {}), ...(selected.metadata || {}) }
+  const metadata = { ...(original.metadata || {}), ...(selected.metadata || {}), source: selected.metadata?.source }
   const oid = esc(String(original._dbId))
   const label = `<span class="amend-vlabel">V${index + 1}</span>`
   const arrow = (dir, disabled, title, glyph) => `<button class="amend-arrow"${disabled ? ' disabled' : ''} data-orig="${oid}" data-total="${versions.length}" data-dir="${dir}" title="${title}">${glyph}</button>`
