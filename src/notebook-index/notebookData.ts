@@ -39,8 +39,8 @@ export interface NotebookIndexData {
   papers: NotebookPaper[]
 }
 
-export async function loadNotebookIndex(): Promise<NotebookIndexData> {
-  const url = new URL('notebook-index.json', document.baseURI)
+export async function loadNotebookIndex(base = document.baseURI): Promise<NotebookIndexData> {
+  const url = new URL('notebook-index.json', base)
   const response = await fetch(url, { cache: 'no-cache' })
   if (!response.ok) throw new Error(`${url.pathname} answered HTTP ${response.status}`)
   const data = await response.json()

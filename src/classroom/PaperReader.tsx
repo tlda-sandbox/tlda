@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Tldraw, atom, react, type Editor, type TLShape, type TLCamera } from 'tldraw'
 import { TocTab } from '../panels/TocTab'
+import { VersionWheel } from '../VersionWheel'
+import { editionLabel, keptEditions, loadNotebookIndex, type NotebookPaper } from '../notebook-index/notebookData'
 import { WorkshopEffectsContext } from '../workshopEffects'
 import { useFleetTheme } from '../hooks/useFleetTheme'
 import { usePanMode } from '../hooks/usePanMode'
@@ -144,6 +146,31 @@ function installSnapshot(editor: Editor, { paper, pages, parts, content }: Snaps
   }
 }
 
+// The notebook serves <paper>/app.html and editions/<paper>/<rev12>/app.html.
+// Standalone snapshots have no index. Never consult the author's build history.
+function PublishedVersions({ revision }: { revision: string }) {
+  const base = new URL(FILES_BASE, document.baseURI)
+  const root = new URL(/\/editions\/[^/]+\/[a-f0-9]{12}\/$/.test(base.pathname) ? '../../../' : '../', base)
+  const [paper, setPaper] = useState<NotebookPaper>()
+  useEffect(() => {
+    if (FILES_BASE === '/') return
+    let active = true
+    const here = new URL('app.html', base).href
+    void loadNotebookIndex(root.href).then(index => {
+      if (active) setPaper(index.papers.find(p => p.editions.some(e =>
+        e.revision === revision && e.href && new URL(e.href, root).href === here)))
+    }).catch(() => { /* A standalone paper has no notebook. */ })
+    return () => { active = false }
+  }, [revision])
+  if (!paper) return null
+  const editions = keptEditions(paper).reverse()
+  return <VersionWheel active={editions.findIndex(e => e.revision === revision)}
+    entries={editions.map(e => ({
+      key: e.revision, hash: e.revision, timestamp: Date.parse(e.publishedAt), text: editionLabel(paper, e),
+      href: e.revision === revision ? undefined : new URL(e.href!, root).href,
+    }))} />
+}
+
 function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
   const [editor, setEditor] = useState<Editor | null>(null)
   const { paper, pages, content } = snapshot
@@ -191,6 +218,7 @@ function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
         persistenceKey={paperKey(paper)} getShapeVisibility={visibility}
         onMount={mounted => { ensureEditorPenWheel(mounted, mounted); setEditor(mounted); return () => setEditor(null) }}>
         <DarkModeSync />
+        <PublishedVersions revision={paper.revision} />
         <HighlighterButton />
         <PenToolWheel />
         <ToolNameHud />

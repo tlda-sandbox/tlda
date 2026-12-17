@@ -196,8 +196,11 @@ html[data-theme="dark"] .agent-indicator[data-agent="todd"].agent-stale {
   }
 }
 
-.doc-panel {
+body {
   --panel-full-width: 250px;
+}
+
+.doc-panel {
   --doc-panel-top: calc(env(safe-area-inset-top) + var(--tlda-vv-top, 0px));
   position: fixed;
   top: var(--doc-panel-top);
@@ -2247,9 +2250,9 @@ html[data-theme="dark"] .doc-panel-open .notes-table-section td {
 
 /* iPad / touch-device overrides */
 @media (pointer: coarse) {
+  body { --panel-full-width: 300px; }
   .doc-panel {
     right: env(safe-area-inset-right);
-    width: 300px;
     max-height: min(calc(85vh - env(safe-area-inset-top)), calc(100vh - var(--doc-panel-top) - 8px));
     font-size: 14px;
     color: rgba(0, 0, 0, 0.25);
@@ -2788,6 +2791,7 @@ html[data-theme="dark"] .snapshot-label {
 
 /* Hide toolbar on phone; the panel itself stays mounted so the three-line
    button can open it as an overlay (see the phone-mode override below). */
+body.phone-mode { --panel-full-width: min(300px, 80vw); }
 body.phone-mode .doc-panel {
   display: none;
 }
@@ -2796,7 +2800,6 @@ body.phone-mode .doc-panel.doc-panel-open {
   position: fixed;
   top: var(--doc-panel-top);
   right: 0;
-  width: min(300px, 80vw);
   max-height: calc(100dvh - var(--doc-panel-top));
   height: calc(100dvh - var(--doc-panel-top));
   z-index: var(--tlda-z-top-control);

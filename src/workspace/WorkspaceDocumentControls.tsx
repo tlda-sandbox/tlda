@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react'
 import { useEditor, type TLShapeId } from 'tldraw'
 import type { SvgDocument } from '../svgDocumentLoader'
 import { DocumentCanvasControls } from '../DocumentCanvasControls'
+import { VersionWheel } from '../VersionWheel'
 import { DocumentEdgeButton } from '../overlays/DocumentEdgeButton'
 import { AgentAttentionOverlay } from '../overlays/AgentAttentionOverlay'
 import { FleetToolGhost } from '../overlays/FleetToolGhost'
@@ -32,7 +33,6 @@ function VersionStamp({ document }: { document: SvgDocument }) {
   const [sentinel, setSentinel] = useState<{ commitHash: string; buildReadyAt: number; sourceRevision: string | null; acceptSeq: number | null } | null>(null)
   const [history, setHistory] = useState<Array<{ hash: string; timestamp: number }>>([])
   const [activeIdx, setActiveIdx] = useState(0)
-  const [hovering, setHovering] = useState(false)
   // Saved side: the project record, re-read so a save with no following
   // build shows up here within seconds rather than at the next reload.
   const record = useProjectRecord(projectName)
@@ -133,60 +133,8 @@ function VersionStamp({ document }: { document: SvgDocument }) {
       }
     : null
 
-  if (!sentinel) {
-    // No build yet: if a save exists the wheel is just the red entry.
-    if (unbuiltEntry) {
-      return (
-        <div className="version-stamp" onPointerDown={e => e.stopPropagation()}>
-          <div
-            className={`version-stamp-entry${unbuiltEntry.red ? ' unbuilt' : ''}`}
-            style={{ opacity: 0.85 }}
-            title={unbuiltEntry.title}
-          >
-            {unbuiltEntry.text}
-          </div>
-        </div>
-      )
-    }
-    return null
-  }
-
-  return (
-    <div
-      className="version-stamp"
-      onPointerDown={e => e.stopPropagation()}
-      onMouseEnter={() => setHovering(true)}
-      onMouseLeave={() => setHovering(false)}
-    >
-      {unbuiltEntry && (
-        <div
-          className={`version-stamp-entry${unbuiltEntry.red ? ' unbuilt' : ''}`}
-          style={{ opacity: 0.85 }}
-          title={unbuiltEntry.title}
-        >
-          {unbuiltEntry.text}
-        </div>
-      )}
-      {display.map((v, i) => {
-        const ts = v.timestamp
-        const hash7 = v.hash.slice(0, 7)
-        const time = displayTimes[i]
-        const isActive = i === activeIdx
-        const baseOpacity = isActive ? 0.7 : Math.max(0.08, 0.35 - i * 0.07)
-        return (
-          <div
-            key={v.key}
-            className={`version-stamp-entry${isActive ? ' active' : ''}`}
-            style={{ opacity: baseOpacity }}
-            onClick={() => handleClick(i)}
-            title={`${hash7} — ${new Date(ts).toLocaleString()}`}
-          >
-            {time}{hovering && i === 0 && <span className="version-stamp-hash"> · {hash7}</span>}
-          </div>
-        )
-      })}
-    </div>
-  )
+  return <VersionWheel active={activeIdx} save={unbuiltEntry} onPick={handleClick}
+    entries={sentinel ? display.map((v, i) => ({ ...v, text: displayTimes[i] })) : []} />
 }
 
 function AgentAttentionCanvas() {

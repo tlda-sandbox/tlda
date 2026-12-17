@@ -26,57 +26,6 @@ body {
   pointer-events: none;
 }
 
-.version-stamp {
-  position: fixed;
-  top: 6px;
-  left: 6px;
-  z-index: 999;
-  display: flex;
-  flex-direction: column;
-  gap: 0px;
-  pointer-events: all;
-  user-select: none;
-}
-.version-stamp-entry {
-  font-size: 9px;
-  font-family: 'SF Mono', Menlo, monospace;
-  color: rgba(0, 0, 0, 0.85);
-  white-space: nowrap;
-  letter-spacing: 0.02em;
-  cursor: pointer;
-  padding: 0 2px;
-  line-height: 1.4;
-  transition: opacity 0.2s, color 0.2s;
-}
-.version-stamp-entry:hover {
-  opacity: 0.8 !important;
-  color: rgba(60, 60, 180, 0.9);
-}
-.version-stamp-entry.active {
-  font-weight: 600;
-}
-/* Latest save with no build (or a failed build): red-little in the same
-   styling — never a banner. Same red as the calm error pill. */
-.version-stamp-entry.unbuilt {
-  color: var(--build-error-pill-color, #d9342b);
-  cursor: default;
-}
-.version-stamp-entry.unbuilt:hover {
-  color: var(--build-error-pill-color, #d9342b);
-  opacity: 1 !important;
-}
-html[data-theme="dark"] .version-stamp-entry.unbuilt {
-  color: var(--build-error-pill-color, #ff6b61);
-}
-html[data-theme="dark"] .version-stamp-entry.unbuilt:hover {
-  color: var(--build-error-pill-color, #ff6b61);
-}
-html[data-theme="dark"] .version-stamp-entry {
-  color: rgba(255, 255, 255, 0.85);
-}
-html[data-theme="dark"] .version-stamp-entry:hover {
-  color: rgba(140, 140, 255, 0.9);
-}
 .sync-offline-badge {
   font-size: 10px;
   font-family: -apple-system, BlinkMacSystemFont, monospace;
@@ -84,12 +33,6 @@ html[data-theme="dark"] .version-stamp-entry:hover {
   pointer-events: all;
   user-select: none;
   white-space: nowrap;
-}
-
-.version-stamp-hash {
-  font-size: 8px;
-  opacity: 0.5;
-  letter-spacing: 0.05em;
 }
 
 /* High-res display compensation: macOS "More Space" gives huge CSS viewports.

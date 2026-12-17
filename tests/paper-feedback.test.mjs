@@ -98,6 +98,15 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
     return p
   }
   const owner = await open('Owner')
+  const contents = button(owner, 'Open table of contents')
+  const [toggle, name, panel] = await Promise.all([contents.boundingBox(), chip(owner).boundingBox(), owner.locator('.doc-panel').boundingBox()])
+  assert.equal(name.y + name.height / 2, toggle.y + toggle.height / 2)
+  assert.ok(Math.abs(name.x + name.width / 2 - panel.x - panel.width / 2) < 1)
+  await contents.click()
+  await owner.locator('.doc-panel-open').waitFor()
+  await chip(owner).waitFor({ state: 'hidden' })
+  await owner.mouse.click(500, 400)
+  await chip(owner).waitFor()
   const account = async p => p.evaluate(async doc => (await fetch('/api/projects/' + doc + '/access')).json(), doc)
   const first = await account(owner)
   assert.ok(first.id)
