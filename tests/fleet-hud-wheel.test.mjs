@@ -46,6 +46,21 @@ test('a skewed iframe clock cannot trap a new chat gesture or split one in progr
   now = 1860
   wheel(frame.document.body, 860) // main clock 1760, 250 ms since the last event
   assert.equal(log.scrollTop, 48)
+
+  const press = target => target.dispatchEvent(new target.ownerDocument.defaultView.PointerEvent(
+    'pointerdown', { bubbles: true, isPrimary: true, button: 0 }))
+  press(log)
+  wheel(log, 1861)
+  assert.equal(log.scrollTop, 72, 'pressing chat takes the next wheel from the page')
+  now = 1870
+  wheel(frame.document.body, 970)
+  assert.equal(log.scrollTop, 96, 'crossing into the page without a press keeps chat momentum')
+  press(frame.document.body)
+  wheel(frame.document.body, 971)
+  assert.equal(log.scrollTop, 96, 'pressing the page takes the next wheel from chat')
   detachFrame()
+  press(frame.document.body)
+  wheel(log, 1872)
+  assert.equal(log.scrollTop, 96, 'a detached frame cannot break a wheel gesture')
   detach()
 })

@@ -5,7 +5,7 @@ const WHEEL_GESTURE_GAP_MS = 250
 
 type WheelSurface = 'canvas' | HTMLElement
 type RouteWheel = (e: WheelEvent, surface: WheelSurface, source: Window) => void
-const hudWheelRoutes = new WeakMap<Editor, RouteWheel>()
+const hudWheelRoutes = new WeakMap<Editor, { route: RouteWheel, reset: (e: PointerEvent) => void }>()
 
 export function dispatchMainCanvasWheel(mainEditor: Editor, e: Pick<WheelEvent,
   'deltaX' | 'deltaY' | 'clientX' | 'clientY' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>,
@@ -36,6 +36,11 @@ export function attachFleetHudWheel(editor: Editor, getHud: () => HTMLElement | 
   const container = editor.getContainer()
   const view = container.ownerDocument.defaultView!
   let gesture: { owner: WheelSurface, lastAt: number } | undefined
+  // Moving across the boundary can be momentum. Pressing on the other
+  // surface explicitly starts a new interaction, even within the wheel gap.
+  const reset = (e: PointerEvent) => {
+    if (e.button === 0 && e.isPrimary) gesture = undefined
+  }
 
   const route: RouteWheel = (e, surface, source) => {
     if (!getHud()) return
@@ -84,9 +89,11 @@ export function attachFleetHudWheel(editor: Editor, getHud: () => HTMLElement | 
     }
   }
 
-  hudWheelRoutes.set(editor, route)
+  hudWheelRoutes.set(editor, { route, reset })
+  view.addEventListener('pointerdown', reset, true)
   view.addEventListener('wheel', onWheel, { capture: true, passive: false })
   return () => {
+    view.removeEventListener('pointerdown', reset, true)
     view.removeEventListener('wheel', onWheel, true)
     hudWheelRoutes.delete(editor)
   }
@@ -97,8 +104,9 @@ export function attachFleetHudWheel(editor: Editor, getHud: () => HTMLElement | 
 export function attachFleetHudDocumentWheel(editor: Editor, doc: Document) {
   const view = doc.defaultView
   if (!view) return () => {}
+  const onPointerDown = (e: PointerEvent) => hudWheelRoutes.get(editor)?.reset(e)
   const onWheel = (e: WheelEvent) => {
-    const route = hudWheelRoutes.get(editor)
+    const route = hudWheelRoutes.get(editor)?.route
     if (!route) return
     const target = e.target as Element | null
     if (target?.closest?.('.tlda-scroll')) return
@@ -106,6 +114,10 @@ export function attachFleetHudDocumentWheel(editor: Editor, doc: Document) {
       && markdownFenceWheelX(e) && overflowingCodeFence(target)) return
     route(e, 'canvas', view)
   }
+  view.addEventListener('pointerdown', onPointerDown, true)
   view.addEventListener('wheel', onWheel, { capture: true, passive: false })
-  return () => view.removeEventListener('wheel', onWheel, true)
+  return () => {
+    view.removeEventListener('pointerdown', onPointerDown, true)
+    view.removeEventListener('wheel', onWheel, true)
+  }
 }
