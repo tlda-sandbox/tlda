@@ -53,6 +53,7 @@ import { reloadVisibleFirst } from './reloadVisibleFirst'
 import { FORMATS_WITH_OWN_PAGE_INFO, HTML_PAGE_FORMATS } from '../shared/document-formats.mjs'
 import { captureDeckClusterAnchorPositions, isCanvasPointInMargin, resolveAnnotationSourceAnchor, type AnnotationSourceAnchor } from './annotationSourceAnchor'
 import { fetchCachedSvgPage } from './pageSvgCache'
+import { svgLoadGuard } from './svgPageFetchPolicy'
 import {
   getVisibilityMode, subscribeVisibility,
   isDraft, subscribeDrafts, addDraft, getDraftHovering, subscribeDraftHovering, isDraftMode,
@@ -306,24 +307,17 @@ function diffTextLines(
 }
 
 /** Short build hash currently in the doc-version sentinel (the Built version), or null. */
-function currentBuiltHash(editor?: Editor | null): string | null {
-  const ed = editor || (window as any).__tldraw_editor__
-  if (!ed) return null
-  const s = ed.store.get('shape:doc-version--sentinel' as TLShapeId)
+function currentBuiltHash(editor: Editor): string | null {
+  const s = editor.store.get('shape:doc-version--sentinel' as TLShapeId)
   const h = (s as any)?.props?.commitHash
   return h && h !== 'unknown' ? String(h).slice(0, 7) : null
-}
-
-/** Record that a page shape now shows the pixels from the current build. */
-function stampRenderHash(shapeId: string, editor?: Editor | null) {
-  const h = currentBuiltHash(editor)
-  if (h) setPageRenderHash(shapeId, h)
 }
 
 /** Process a single fetched SVG page: parse viewBox, index anchors, push to store. */
 function processPage(
   page: SvgDocument['pages'][number],
   svgText: string,
+  buildHash: string | null,
 ) {
   const parser = new DOMParser()
   const svgDoc = parser.parseFromString(svgText, 'image/svg+xml')
@@ -350,7 +344,7 @@ function processPage(
 
   // Populate reactive SVG text store — triggers component re-render immediately
   setSvgText(page.shapeId, svgText)
-  stampRenderHash(page.shapeId)
+  if (buildHash) setPageRenderHash(page.shapeId, buildHash)
 
   return svgDoc
 }
@@ -396,16 +390,17 @@ async function fetchPage(
   page: SvgDocument['pages'][number],
   basePath: string,
   index: number,
-  buildHash?: string | null,
+  isCurrent: () => boolean,
+  buildHash: string | null,
   buildReadyAt?: number,
-): Promise<{ index: number; svgDoc: Document } | null> {
+) {
   const pageBasePath = page.targetBasePath || basePath
   const pageNum = page.pageInTarget || (index + 1)
   const url = getPageUrl(index) || `${pageBasePath}page-${pageNum}.svg`
   const svgText = await fetchCachedSvgPage(url, buildHash, { cold: true, buildReadyAt })
-  if (svgText === null) return null
-  const svgDoc = processPage(page, svgText)
-  return { index, svgDoc }
+  if (svgText === null || !isCurrent()) return null
+  const svgDoc = processPage(page, svgText, buildHash)
+  return { page, svgDoc, svgText }
 }
 
 function pageFetchOrder(pages: SvgDocument['pages'], viewTop: number, viewBottom: number) {
@@ -450,6 +445,7 @@ export async function fetchSvgPagesAsync(
   const viewBottom = viewTop + viewHeight
 
   const { priorityIndices, deferredIndices } = pageFetchOrder(pages, viewTop, viewBottom)
+  const isCurrent = svgLoadGuard(editor, 'initial')
   const buildHash = currentBuiltHash(editor)
   const sentinel = editor.store.get('shape:doc-version--sentinel' as TLShapeId) as
     | { props?: { buildReadyAt?: number } }
@@ -459,13 +455,10 @@ export async function fetchSvgPagesAsync(
   console.log(`[FetchAsync] Loading ${pages.length} pages (${priorityIndices.length} priority, ${deferredIndices.length} deferred)`)
 
   // Phase 1: fetch priority pages — visible content appears ASAP
-  const svgDocs: Array<{ index: number; svgDoc: Document }> = []
   const priorityResults = await Promise.all(
-    priorityIndices.map(i => fetchPage(pages[i], basePath, i, buildHash, buildReadyAt))
+    priorityIndices.map(i => fetchPage(pages[i], basePath, i, isCurrent, buildHash, buildReadyAt))
   )
-  for (const r of priorityResults) {
-    if (r) svgDocs.push(r)
-  }
+  const svgDocs = priorityResults.filter(result => result !== null)
 
   console.log(`[FetchAsync] ${svgDocs.length} priority pages rendered`)
 
@@ -473,21 +466,20 @@ export async function fetchSvgPagesAsync(
 
   // Defer text extraction to idle time — not needed for visual rendering,
   // only for text selection overlay. Process in page order.
-  svgDocs.sort((a, b) => a.index - b.index)
-  for (const { index, svgDoc } of svgDocs) {
+  // An unchanged page still needs its first text layer after a reload.
+  // Bind it to the page and bytes that were parsed, never a reused index.
+  for (const { page, svgDoc, svgText } of svgDocs) {
     await new Promise(r => requestAnimationFrame(r))
-    pages[index].textData = await extractTextFromSvgAsync(svgDoc)
+    if (editor.isDisposed) return
+    if (getSvgText(page.shapeId) !== svgText) continue
+    const textData = await extractTextFromSvgAsync(svgDoc)
+    if (!editor.isDisposed && getSvgText(page.shapeId) === svgText) page.textData = textData
   }
 
   console.log(`[FetchAsync] Text extraction complete for ${svgDocs.length} pages`)
 }
 
-// Generation counter for reloadPages — prevents interleaved concurrent reloads
-let reloadGeneration = 0
-
-// Per-editor stale-request guard for the html layout reconcile. The SVG path's
-// module-wide counter must not let one document's reload cancel another's
-// publication reconcile, so this counts operations per editor instead.
+// Per-editor stale-request guard for the html layout reconcile.
 const htmlLayoutGeneration = new WeakMap<Editor, number>()
 
 type HtmlPageShapeRecord = {
@@ -840,7 +832,8 @@ export async function reloadPages(
   // Hot-reload is LaTeX-specific (re-fetch SVGs after rebuild)
   if (document.format === 'png') return { failedPages: [] }
 
-  const gen = ++reloadGeneration
+  const isCurrent = svgLoadGuard(editor, 'reload')
+  const buildHash = currentBuiltHash(editor)
 
   // On a full reload the page COUNT may have changed — e.g. the author added an
   // \input section and the doc grew. reloadPages was handed the layout captured
@@ -857,6 +850,7 @@ export async function reloadPages(
       const res = await fetch(`/api/projects/${encodeURIComponent(document.name)}`)
       if (res.ok) {
         const cfg = await res.json()
+        if (!isCurrent()) return { failedPages: [] }
         const newCount: number = cfg.pages ?? document.pages.length
         if (newCount > 0) setBuiltPageCount(newCount)
         if (newCount > 0 && newCount !== document.pages.length) {
@@ -947,7 +941,7 @@ export async function reloadPages(
   )
 
   // Superseded by a newer reload — discard these results
-  if (gen !== reloadGeneration) {
+  if (!isCurrent()) {
     console.log('[Reload] Superseded by newer reload, discarding')
     return { failedPages: [] }
   }
@@ -980,13 +974,15 @@ export async function reloadPages(
     // sentinel build. Advance its render hash before skipping the text swap.
     const oldSvg = getSvgText(page.shapeId)
     if (oldSvg === svgText) {
-      stampRenderHash(page.shapeId, editor)
+      if (buildHash) setPageRenderHash(page.shapeId, buildHash)
       continue
     }
 
     // Rebuild anchor index and viewBox for this page
     const parser = new DOMParser()
     const svgDoc = parser.parseFromString(svgText, 'image/svg+xml')
+    const textData = await extractTextFromSvgAsync(svgDoc)
+    if (!isCurrent()) return { failedPages: [] }
     const svgEl = svgDoc.querySelector('svg')
     if (svgEl) {
       const vb = svgEl.getAttribute('viewBox')
@@ -1023,7 +1019,7 @@ export async function reloadPages(
     }
 
     // Re-extract text for selection overlay
-    page.textData = await extractTextFromSvgAsync(svgDoc)
+    page.textData = textData
 
     // Detect changed text regions by diffing old vs new.
     // Skip if the raw SVG content is identical (stale reload signal, no actual rebuild).
@@ -1042,7 +1038,7 @@ export async function reloadPages(
 
     // Update reactive SVG text store — triggers component re-render
     setSvgText(page.shapeId, svgText)
-    stampRenderHash(page.shapeId, editor)
+    if (buildHash) setPageRenderHash(page.shapeId, buildHash)
     console.log(`[Reload] Updated svg-page for page ${index + 1}`)
   }
 
