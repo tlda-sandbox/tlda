@@ -7,7 +7,7 @@ import type { ManagedSurfaceOwner } from '../wm/managed-surfaces'
 
 export async function previewLeanDeclaration(mainEditor: Editor, shapeId: TLShapeId,
   { target, label, link, frame: iframe }: Omit<ReaderLeanName, 'frame'> & { frame?: HTMLIFrameElement },
-  clicked: boolean, owner: ManagedSurfaceOwner | null) {
+  clicked: boolean, owner: ManagedSurfaceOwner | null, docView?: EventTarget) {
   const onError = (message: string) => showNavigateToast(mainEditor, shapeId, message)
   if (!owner?.userId || !owner.deviceId) {
     onError(`Paper ⇄ Lean could not show ${label} at ${new Date().toISOString()}: this viewer's identity is not ready.`)
@@ -23,7 +23,7 @@ export async function previewLeanDeclaration(mainEditor: Editor, shapeId: TLShap
   }
   const entry = await paperLeanEntryBounds(mainEditor, target, label, onError)
   if (!entry) return
-  const leanNotation = link.dataset.leanNotation
+  const leanNotation = docView ? undefined : link.dataset.leanNotation
   const request = {
     surfaceKey: `${shapeId}:paper-lean:${target}:${label}`,
     bounds: entry.bounds,
@@ -33,7 +33,7 @@ export async function previewLeanDeclaration(mainEditor: Editor, shapeId: TLShap
     leanDeclaration: true,
     // A name inside an opened viewer replaces what it shows; its
     // Back steps back over the hop.
-    hop: !!iframe?.closest('.annotation-viewer'),
+    hop: !!docView || !!iframe?.closest('.annotation-viewer'),
     // A click opens it to read; only resting on a name previews it.
     // Opened unpinned, a clicked name closed itself 0.3 s later.
     pinned: clicked,
@@ -42,5 +42,5 @@ export async function previewLeanDeclaration(mainEditor: Editor, shapeId: TLShap
     source: `${shapeId}:paper-lean`,
     viewport: { w: window.innerWidth, h: window.innerHeight },
   }
-  dispatchManagedAnnotationViewerRequest(request)
+  dispatchManagedAnnotationViewerRequest(request, docView)
 }

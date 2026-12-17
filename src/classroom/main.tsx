@@ -15,6 +15,9 @@ import '../tldrawChrome.css'
 import '../themes.css'
 import './ClassroomApp.css'
 
+// Both published readers keep their reading preferences on this device.
+keepPrefsInBrowser(CLASSROOM_PREF_KEYS, CLASSROOM_PREFS_STORAGE_KEY)
+
 // This entry initializes no writing/fleet/operator service. A published paper
 // is read signed-out from its own files, so it installs no Classroom session.
 if (ACTIVE_CONFIG.publication === 'paper') createRoot(document.getElementById('root')!).render(<PaperReader />)
@@ -28,8 +31,6 @@ else {
     }
   }
   watchClassroomAccountChange()
-  // No fleet login loads a Classroom reader's settings, so this browser keeps them.
-  keepPrefsInBrowser(CLASSROOM_PREF_KEYS, CLASSROOM_PREFS_STORAGE_KEY)
   installClassroomTransport()
   // A returning reader's synced overlay can open a player before the
   // persisted document editor mounts. Both use these same shape utilities.

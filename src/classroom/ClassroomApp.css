@@ -32,16 +32,10 @@ body.phone-mode .classroom-app {
 .classroom-app .classroom-reader .classroom-playback-pill-container {
   bottom: calc(var(--classroom-corner-bottom) + var(--classroom-corner-step));
 }
-.classroom-toolbar{display:flex;align-items:center;gap:8px;padding:4px 8px;flex-wrap:wrap;font-size:13px;opacity:var(--ui-tone-rest)}
-.classroom-toolbar:hover,.classroom-toolbar:focus-within{opacity:var(--ui-tone-full)}
-.classroom-toolbar button,.classroom-toolbar a,.classroom-app select,.classroom-app input{font:inherit;min-height:28px}
-.classroom-toolbar button,.classroom-toolbar select,.classroom-toolbar input{border:none;border-radius:8px;background:rgba(255,255,255,.3);color:inherit;padding:2px 8px}
-.classroom-toolbar a{color:inherit;display:inline-flex;align-items:center}
-.classroom-toolbar .classroom-credential{display:flex;align-items:center;gap:6px;padding:0}
-.classroom-toolbar .classroom-credential label{display:flex;align-items:center;gap:6px}
-.classroom-toolbar label{display:flex;align-items:center;gap:4px}
-.classroom-toolbar input[type=file]{max-width:180px}
-.classroom-toolbar a,.classroom-toolbar button{pointer-events:auto}
+.classroom-app select,.classroom-app input{font:inherit;min-height:28px}
+.paper-details{min-width:0;overflow-wrap:anywhere;padding:5px 0;font-size:13px;line-height:1.4}
+.paper-details a{color:inherit}
+.paper-details small{font-size:11px;opacity:.75}
 .classroom-reader{position:relative;flex:1;min-height:0}
 .classroom-gradebook{padding:16px;overflow:auto}
 .classroom-gradebook table{border-collapse:collapse}
@@ -82,10 +76,7 @@ html[data-theme="dark"] .classroom-media-progress,html[data-theme="dark"] .class
 /* clip, not hidden: a hidden box can still be scrolled, and focusing a link
    that runs past the edge scrolled the whole reader off the camera. */
 .paper-reader .classroom-reader{overflow:clip}
-/* The paper header wraps. Anchor the button to the canvas below it. */
 .paper-reader .classroom-reader .phone-toc-btn{position:absolute;top:calc(8px + env(safe-area-inset-top) + var(--tlda-vv-top, 0px))}
-.paper-reader button.toc-item{width:100%;text-align:left;border:0;color:inherit;background-color:transparent;font-family:inherit;gap:6px;min-height:30px}
-.paper-reader button.toc-item:hover,.paper-reader button.toc-item:focus-visible{background:color-mix(in srgb,currentColor 10%,transparent)}
 .paper-reader .classroom-reader:focus{outline:none}
 .paper-reader .classroom-reader:focus-visible{outline:2px solid #5fa8a0;outline-offset:-2px}
 /* A connection failure is a notice over the page in the page's theme, not a

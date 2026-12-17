@@ -103,7 +103,15 @@ function titleHtml(html: string): { __html: string } {
   return prop
 }
 
-export function TocTab({ query = '', rowAddition, singlePageOutline = false, pageFilesOverride, onOpenPublishedPage }: { query?: string; rowAddition?: (key: string | undefined, row?: { targetFile?: string; level: string }) => ReactNode; singlePageOutline?: boolean; pageFilesOverride?: readonly string[]; onOpenPublishedPage?: (file: string, anchor?: string) => void }) {
+export function TocTab({ query = '', rowAddition, singlePageOutline = false, pageFilesOverride, onOpenPublishedPage, paperHeadings }: {
+  query?: string
+  rowAddition?: (key: string | undefined, row?: { targetFile?: string; level: string }) => ReactNode
+  singlePageOutline?: boolean
+  pageFilesOverride?: readonly string[]
+  onOpenPublishedPage?: (file: string, anchor?: string) => void
+  /** Frozen paper headings carry page coordinates instead of editable source lines. */
+  paperHeadings?: { level: TocLevel; title: string; page: number; y: number }[]
+}) {
   const workshopEffects = useWorkshopEffects()
   const editor = useEditor()
   const doc = useContext(ProjectContext)
@@ -255,7 +263,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
   // names some other document.
   const [fetchedPageFiles, setFetchedPageFiles] = useState<{ project: string; files: readonly string[] } | null>(null)
   useEffect(() => {
-    if (!tocProjectName || pageFilesOverride) return
+    if (!tocProjectName || pageFilesOverride || paperHeadings) return
     let cancelled = false
     const project = tocProjectName
     fetch(`${STORE_HTTP}/api/projects/${encodeURIComponent(project)}`)
@@ -265,7 +273,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
       })
       .catch(() => { if (!cancelled) setFetchedPageFiles({ project, files: EMPTY_PAGE_FILES }) })
     return () => { cancelled = true }
-  }, [tocProjectName, pageFilesOverride])
+  }, [tocProjectName, pageFilesOverride, paperHeadings])
   const pageFiles = pageFilesOverride ?? (fetchedPageFiles && fetchedPageFiles.project === tocProjectName
     ? fetchedPageFiles.files
     : EMPTY_PAGE_FILES)
@@ -333,6 +341,11 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
     setHeadings([])
     setHtmlToc(null)
     setCollapsed(null)
+    if (paperHeadings) {
+      setCollapsed(computeRealLevelFolded(paperHeadings))
+      setTocLoaded(true)
+      return
+    }
     void (async () => {
       try {
         // A deck's TOC is its ordinary rendered heading outline. Slide-number
@@ -448,7 +461,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
       }
     })()
     return () => { cancelled = true }
-  }, [doc?.projectName, doc?.format, doc?.targets, doc?.projectPageNumber, doc?.pages, outlineVersion, reloadCount, published, bookFiles])
+  }, [doc?.projectName, doc?.format, doc?.targets, doc?.projectPageNumber, doc?.pages, outlineVersion, reloadCount, published, bookFiles, paperHeadings])
 
   const handleNav = useCallback((entry: LookupEntry) => {
     if (!doc) return
@@ -557,6 +570,18 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
         center: () => handleCenterEntry(h.entry),
       }))
 
+  if (paperHeadings) items = paperHeadings.map(h => {
+    const entry = { page: h.page, x: 0, y: h.y, content: h.title }
+    return {
+      level: h.level, title: renderTocTitle(h.title, true), page: h.page,
+      nav: () => {
+        handleNav(entry)
+        window.dispatchEvent(new CustomEvent('toc-toggle', { detail: { open: false } }))
+      },
+      center: () => handleCenterEntry(entry),
+    }
+  })
+
   const normalizedQuery = stripTex(query).trim().toLowerCase()
   if (normalizedQuery) {
     items = items.filter(item => stripTex(item.title).toLowerCase().includes(normalizedQuery))
@@ -571,6 +596,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
     ? [String(page.shapeId), deckWritingShapeId(String(page.shapeId))]
     : [])), [doc?.pages])
   const placeUnderCentre = useValue('toc-foreign-document-in-view', () => {
+    if (paperHeadings) return 'own'
     const centre = editor.getViewportPageBounds().center
     const shapes = editor.getCurrentPageShapes().flatMap(shape => {
       const type = shape.type as string
@@ -589,7 +615,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
     const overOwn = shapes.some(shape => (ownPageShapeIds.has(shape.id) || shape.deckWriting || shape.url.includes('_tldaDeck=1'))
       && centre.x >= shape.bounds.minX && centre.x <= shape.bounds.maxX && centre.y >= shape.bounds.minY && centre.y <= shape.bounds.maxY)
     return overOwn ? 'own' : 'gap'
-  }, [editor, ownPageShapeIds])
+  }, [editor, ownPageShapeIds, paperHeadings])
   const [heldForeign, setHeldForeign] = useState<string | null>(null)
   const foreignShapeId = placeUnderCentre.startsWith('foreign:')
     ? placeUnderCentre.slice('foreign:'.length)
@@ -1506,7 +1532,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
         </div>,
         document.body
       )}
-      {!onOpenPublishedPage && <div className={`toc-bottom-controls${compactControls ? ' toc-bottom-controls--compact' : ''}`}>
+      {!onOpenPublishedPage && !paperHeadings && <div className={`toc-bottom-controls${compactControls ? ' toc-bottom-controls--compact' : ''}`}>
         <PlaceStackNav />
         <CameraLinkToggle />
         {workshopEffects && <JoinVoiceVideoToggle />}

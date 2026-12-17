@@ -6,7 +6,7 @@ import type { ReaderHost } from '../document-pages/readerHost'
 import { previewLeanDeclaration } from '../document-pages/previewLeanDeclaration'
 import { showNavigateToast } from '../document-pages/navigateToast'
 import { hintPaperLeanEntry, alignPaperLeanEntryWithPrinted, jumpToPaperLeanEntry } from '../paperLeanJump'
-import { getPaperLeanPlacement, isPaperLeanHidden } from '../paperLeanVisibility'
+import { getPaperLeanPlacement, getPaperLeanSections, isPaperLeanHidden } from '../paperLeanVisibility'
 import { PAPER_LEAN_READ_WIDTH } from '../paperReadingWidth'
 import { handleSvgPageLinkClick } from '../shapes/svgPageLinks'
 import { paperTargetLink } from '../../shared/paper-target-link.mjs'
@@ -14,6 +14,7 @@ import { dispatchManagedAnnotationViewerHide, dispatchManagedAnnotationViewerReq
 import { classroomReaderHost } from './classroomReaderHost'
 
 export interface PublishedPaperContent {
+  leanDocView: EventTarget
   loadPage(index: number): Promise<string | undefined>
   targetOf(index: number): string
   readCrefNames(project: string, target: string): Promise<Record<string, string>>
@@ -49,7 +50,8 @@ const paperHost: ReaderHost = {
     const report = (message: string) => showNavigateToast(page.editor, page.shapeId, message)
     return {
       ...host,
-      openLeanName: name => previewLeanDeclaration(page.editor, page.shapeId, name, true, content.owner),
+      openLeanName: name => previewLeanDeclaration(page.editor, page.shapeId, name, true, content.owner,
+        name.frame.closest('.annotation-viewer:not([data-lean-verification])') ? undefined : content.leanDocView),
       previewLeanName: (name, clicked) => previewLeanDeclaration(page.editor, page.shapeId, name, clicked, content.owner),
       hintLeanName: (target, label) => hintPaperLeanEntry(page.editor, target, label),
       reportLeanError: report,
@@ -58,7 +60,7 @@ const paperHost: ReaderHost = {
           page: Number(link.dataset.printedPage), y: Number(link.dataset.printedY), onError: report })
       },
       dismissPreview: () => dispatchManagedAnnotationViewerHide(),
-      previewHovered: at => !!(at ? document.elementFromPoint(at.x, at.y)?.closest('.annotation-viewer') : document.querySelector('.annotation-viewer:hover')),
+      previewHovered: at => !!(at ? document.elementFromPoint(at.x, at.y)?.closest('.annotation-viewer:not([data-lean-verification])') : document.querySelector('.annotation-viewer:not([data-lean-verification]):hover')),
     }
   },
   useSvgPage(page, near) {
@@ -78,8 +80,13 @@ const paperHost: ReaderHost = {
       openCitation: (target, label, point, link) => {
         const { editor, shapeId } = page
         const placement = getPaperLeanPlacement(editor)
-        // A narrow view still needs a readable declaration when the column is offscreen.
-        if (!placement || isPaperLeanHidden(editor) || editor.getViewportPageBounds().maxX < placement.minimumX() + PAPER_LEAN_READ_WIDTH) {
+        const viewport = editor.getViewportPageBounds()
+        const first = getPaperLeanSections(editor)[0]
+        const column = first && editor.getShapePageBounds(first.shapeId)
+        const paper = editor.getShapePageBounds(shapeId)
+        // A column to the left can be fully readable with no room at all on the right.
+        const fitsLeft = column && paper && column.minX >= viewport.minX && column.maxX <= Math.min(paper.minX, viewport.maxX)
+        if (!placement || isPaperLeanHidden(editor) || (!fitsLeft && viewport.maxX < placement.minimumX() + PAPER_LEAN_READ_WIDTH)) {
           void previewLeanDeclaration(editor, shapeId, { target, label, link }, true, content.owner)
           return
         }

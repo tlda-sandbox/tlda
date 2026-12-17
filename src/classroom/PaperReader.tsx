@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Tldraw, react, type Editor, type TLCamera } from 'tldraw'
-import katex from 'katex'
+import { TocTab } from '../panels/TocTab'
+import { WorkshopEffectsContext } from '../workshopEffects'
+import { useFleetTheme } from '../hooks/useFleetTheme'
+import { usePanMode } from '../hooks/usePanMode'
+import { ClassroomSettings } from './ClassroomSettings'
 import { LICENSE_KEY, STORE_HTTP } from '../activeConfig'
 import { PaperFeedback } from './PaperFeedback'
 import { INLINE_ASSETS } from '../inlineAssets'
@@ -12,7 +16,6 @@ import { DarkModeSync } from '../toolbar/ToolbarComponents'
 import { PenToolWheel } from '../overlays/PenToolWheel'
 import { ToolNameHud } from '../overlays/ToolNameHud'
 import { ensureEditorPenWheel } from '../tools/penToolWheel'
-import { pdfToCanvas } from '../synctexAnchor'
 import { classroomToolIds } from './classroomTools'
 import { createSvgDocumentLayout } from '../loaders/svgLoader'
 import { createHtmlDocumentFromPageInfo } from '../loaders/htmlLoader'
@@ -22,7 +25,7 @@ import { watchBesidePaper } from '../besidePaperRestack'
 import { SPATIAL_MAP_ZOOM } from '../spatialDocumentWorld'
 import { setNavigateToAnchor } from '../stores/anchorIndex'
 import { FILES_BASE } from '../pageSource'
-import { fetchText, fileUrl, openPaper, type Paper, type PaperHeading, type PaperReference } from './paperSource'
+import { fetchText, fileUrl, openPaper, type Paper, type PaperReference } from './paperSource'
 import { openPaperReference, PublishedPaperContext, PUBLISHED_PAPER_SHAPES, type PublishedPaperContent } from './publishedPaperHost'
 
 const paperComponents = {
@@ -59,6 +62,7 @@ async function readSnapshot(signal: AbortSignal, reportError: (message: string) 
   const requests = new Map<number, Promise<string | undefined>>()
   let failed = false
   const content: PublishedPaperContent = {
+    leanDocView: new EventTarget(),
     targetOf,
     loadPage(index) {
       const pending = requests.get(index)
@@ -139,33 +143,15 @@ function installSnapshot(editor: Editor, { paper, pages, parts, content }: Snaps
   }
 }
 
-function PaperContents({ editor, snapshot: { paper, pages }, query }: { editor: Editor; snapshot: Snapshot; query: string }) {
-  const entries = paper.contents.length ? paper.contents : paper.pages.map((_, i) => ({
-    title: `Page ${i + 1}`, level: 'section' as const, page: i + 1, y: 0,
-  }))
-  const rows = entries.filter(row => row.title.toLowerCase().includes(query.trim().toLowerCase()))
-  function jump(row: PaperHeading) {
-    const page = pages.pages[row.page - 1]
-    const pos = pdfToCanvas(row.page, 0, row.y, pages.pages)
-    if (!pos) return
-    const viewport = editor.getViewportPageBounds()
-    editor.centerOnPoint({ x: page.bounds.x + page.bounds.w / 2, y: pos.y + viewport.h * 0.35 }, { animation: { duration: 300 } })
-    window.dispatchEvent(new CustomEvent('toc-toggle', { detail: { open: false } }))
-  }
-  return <nav className="doc-panel-content" aria-label="Table of contents">
-    {!rows.length && <div className="classroom-message">No matching headings</div>}
-    {rows.map((row, i) => <button type="button" key={i} className={`toc-item ${row.level}`} onClick={() => jump(row)}>
-      <span className="toc-title">{row.title.split(/\$([^$]+)\$/).map((part, n) => n % 2
-        ? <span key={n} dangerouslySetInnerHTML={{ __html: katex.renderToString(part, { throwOnError: false }) }} />
-        : part)}</span>
-      {paper.contents.length > 0 && <span className="toc-item-type">{row.page}</span>}
-    </button>)}
-  </nav>
-}
-
 function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
   const [editor, setEditor] = useState<Editor | null>(null)
   const { paper, pages, content } = snapshot
+  const [inboxSlot, setInboxSlot] = useState<HTMLDivElement | null>(null)
+  const editorRef = useMemo(() => ({ current: editor }), [editor])
+  usePanMode(editorRef)
+  const headings = useMemo(() => paper.contents.length ? paper.contents : paper.pages.map((_, i) => ({
+    title: `Page ${i + 1}`, level: 'section' as const, page: i + 1, y: 0,
+  })), [paper])
   const project = useMemo(() => ({ projectName: paper.project, format: 'svg' as const, title: paper.title, pages: pages.pages }), [pages, paper])
   useEffect(() => {
     if (!editor) return
@@ -203,17 +189,29 @@ function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
         <HighlighterButton />
         <PenToolWheel />
         <ToolNameHud />
-        <div className="bottom-panels"><ReaderPills projectName={paper.project} /></div>
-        <DocumentPanel resetOnClose documentTab={query => editor && <PaperContents editor={editor} snapshot={snapshot} query={query} />} />
-        <PhoneOverlay />
+        <div className="bottom-panels">
+          <ReaderPills projectName={paper.project} after={STORE_HTTP && <div className="paper-inbox-slot" ref={setInboxSlot} />} />
+        </div>
+        <WorkshopEffectsContext.Provider value={false}>
+          <DocumentPanel resetOnClose
+            header={<div className="paper-details">
+              <div><strong>{paper.title}</strong> · <a href={fileUrl(`${paper.targets[0].texBase}.pdf`)} download>PDF</a></div>
+              <small title={paper.revision}>Snapshot {paper.revision.slice(0, 12)} · Personal notes stay in this browser</small>
+            </div>}
+            prefsTab={query => <ClassroomSettings paper query={query} />}
+            documentTab={query => <TocTab query={query} paperHeadings={headings} />} />
+          <PhoneOverlay />
+        </WorkshopEffectsContext.Provider>
+        {editor && paper.sections.length > 0 && <AnnotationViewer mainEditor={editor} leanDocView={content.leanDocView} />}
         {editor && <AnnotationViewer mainEditor={editor} />}
       </Tldraw>
-      {STORE_HTTP && editor && <PaperFeedback origin={STORE_HTTP} paper={paper} pages={pages.pages} editor={editor} />}
+      {STORE_HTTP && editor && <PaperFeedback inboxSlot={inboxSlot} origin={STORE_HTTP} paper={paper} pages={pages.pages} editor={editor} />}
     </section>
   </PublishedPaperContext.Provider></ProjectContext.Provider>
 }
 
 export function PaperReader() {
+  useFleetTheme()
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -222,14 +220,7 @@ export function PaperReader() {
       .catch(failure => { if (!abort.signal.aborted) setError((failure as Error).message) })
     return () => abort.abort()
   }, [])
-  const paper = snapshot?.paper
   return <main className="classroom-app paper-reader">
-    <header className="classroom-toolbar">
-      <strong>{paper?.title || 'Paper'}</strong>
-      {paper && <a href={fileUrl(`${paper.targets[0].texBase}.pdf`)} download>PDF</a>}
-      {paper?.revision && <span title={`Published snapshot of revision ${paper.revision}`}>Snapshot {paper.revision.slice(0, 12)}</span>}
-      {paper && <span>{STORE_HTTP ? 'Personal notes stay in this browser' : 'Notes stay in this browser'}</span>}
-    </header>
     {error && <div role="alert" className="classroom-media-progress">{error}</div>}
     {!error && !snapshot && <div className="classroom-media-progress" role="status">Loading paper…</div>}
     {snapshot && <PaperCanvas snapshot={snapshot} />}

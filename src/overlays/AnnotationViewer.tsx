@@ -60,6 +60,9 @@ const RETURN_HUD_SIZE = 72
 
 interface AnnotationViewerProps {
   mainEditor: Editor
+  /** A published paper's pinned Lean declarations have their own viewer.
+   * A preview from an eye or a reference can then open alongside one. */
+  leanDocView?: EventTarget
 }
 
 interface ViewerData {
@@ -83,6 +86,7 @@ interface ViewerData {
 
 export function AnnotationViewer({
   mainEditor,
+  leanDocView,
 }: AnnotationViewerProps) {
   type ViewSnapshot = {
     pageId: ReturnType<Editor['getCurrentPageId']>
@@ -166,8 +170,17 @@ export function AnnotationViewer({
         deckPlace: payload.deckPlace,
         frame: payload.frame,
       })
-      setSize({ w: request.extent.w, h: request.extent.h })
-      setOpenedWidth(request.extent.w)
+      if (!leanDocView || !shown.data) {
+        setSize({ w: request.extent.w, h: request.extent.h })
+        setOpenedWidth(request.extent.w)
+        if (leanDocView) {
+          // Leave the name readable when there is room on the other side.
+          const { left, right } = payload.chipRect
+          const { w, y } = request.extent
+          const x = left >= w + 16 ? 8 : right + w + 16 <= window.innerWidth ? window.innerWidth - w - 8 : request.extent.x
+          setMoved({ left: x, top: y })
+        }
+      }
       setState(request.persistence.pinned ? 'pinned' : 'hovering')
       prevViewStackRef.current = []
       forwardViewStackRef.current = []
@@ -195,17 +208,18 @@ export function AnnotationViewer({
 	    function onCancelHide() {
 	      if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current)
 	    }
-	    window.addEventListener('wm-managed-surface-request', onManagedSurface)
-	    window.addEventListener('wm-managed-surface-dismiss', onManagedDismiss)
-	    window.addEventListener('annotation-viewer-cancel-hide', onCancelHide)
-	    return () => {
+    const host = leanDocView ?? window
+    host.addEventListener('wm-managed-surface-request', onManagedSurface)
+    host.addEventListener('wm-managed-surface-dismiss', onManagedDismiss)
+    window.addEventListener('annotation-viewer-cancel-hide', onCancelHide)
+    return () => {
       openSequenceRef.current++
-	      window.removeEventListener('wm-managed-surface-request', onManagedSurface)
-	      window.removeEventListener('wm-managed-surface-dismiss', onManagedDismiss)
+      host.removeEventListener('wm-managed-surface-request', onManagedSurface)
+      host.removeEventListener('wm-managed-surface-dismiss', onManagedDismiss)
       window.removeEventListener('annotation-viewer-cancel-hide', onCancelHide)
       if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current)
     }
-  }, [mainEditor])
+  }, [mainEditor, leanDocView])
 
   // Whoever opened something for this viewer (a fold in the column) is told
   // when it closes or another viewer takes its place.
@@ -767,6 +781,9 @@ export function AnnotationViewer({
   return (
     <div
       className={`annotation-viewer annotation-viewer--${state}`}
+      data-lean-verification={leanDocView ? true : undefined}
+      role={leanDocView ? 'region' : undefined}
+      aria-label={leanDocView ? 'Lean DocView' : undefined}
       data-managed-surface-id={data.managedSurfaceId}
       data-managed-layer-id={data.managedLayerId}
       data-managed-hit-policy={data.managedHitPolicy}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import { createTLStore, defaultShapeUtils, type Editor, type TLShapePartial } from 'tldraw'
 import { paperDocumentKey } from '../../shared/paper-feedback.mjs'
 import type { SvgPage } from '../loaders/types'
@@ -34,7 +35,8 @@ interface Draft {
   upload: AbortController
 }
 
-export function PaperFeedback({ origin, paper, pages, editor }: {
+export function PaperFeedback({ inboxSlot, origin, paper, pages, editor }: {
+  inboxSlot: HTMLDivElement | null
   origin: string; paper: Paper; pages: SvgPage[]; editor: Editor
 }) {
   const doc = useMemo(() => paperDocumentKey(paper), [paper])
@@ -198,6 +200,7 @@ export function PaperFeedback({ origin, paper, pages, editor }: {
       visible isWriteTarget={writing} onEditorMount={setLayer} />}
     <StickyBar roomId={doc} targetEditor={layer} targetRoomId={null} documentEditor={editor}
       mineRoomId={null} mineEditor={null} targetMine={() => {}} readerRole={null} />
+    {!draft && inboxSlot && createPortal(<StickyInbox rows={rows} onOpen={open} />, inboxSlot)}
     <div className="paper-feedback" role="region" aria-label="Paper feedback">
       {!draft && <div>
         {viewer ? <>
@@ -206,7 +209,6 @@ export function PaperFeedback({ origin, paper, pages, editor }: {
           <button type="button" disabled={busy} onClick={() => start(null)}>New AV sticky</button>
         </> : <button type="button" aria-expanded={signingIn} onClick={() => setSigningIn(!signingIn)}>Sign in</button>}
         <button type="button" disabled={busy} onClick={() => refresh(api)}>Refresh</button>
-        <StickyInbox rows={rows} onOpen={open} />
       </div>}
       {signingIn && <form method="post" onSubmit={event => {
         event.preventDefault()

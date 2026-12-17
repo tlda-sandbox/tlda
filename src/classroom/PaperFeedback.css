@@ -1,12 +1,19 @@
 .paper-feedback {
   position: absolute;
-  z-index: var(--tlda-z-top-control);
-  top: 8px;
-  right: 8px;
-  max-width: calc(100% - 64px);
+  /* Leave the 44px contents button and the open panel accessible. */
+  --feedback-right: calc(62px + env(safe-area-inset-right) + var(--tlda-vv-right, 0px));
+  z-index: calc(var(--tlda-z-top-control) - 1);
+  top: calc(8px + env(safe-area-inset-top) + var(--tlda-vv-top, 0px));
+  right: var(--feedback-right);
+  max-width: calc(100% - var(--feedback-right) - 8px);
   font: 13px/1.4 system-ui, sans-serif;
   color: CanvasText;
   text-align: right;
+}
+@media (min-width: 601px) {
+  .paper-reader:has(.doc-panel:not(.doc-panel--button-mode)) .paper-feedback {
+    --feedback-right: 258px;
+  }
 }
 .paper-feedback > div, .paper-feedback form {
   display: flex;
@@ -26,9 +33,12 @@
 }
 .paper-feedback [role="alert"] { max-width: min(380px, 100%); text-align: left; }
 .paper-feedback input { width: min(140px, 32vw); }
-.paper-feedback .sticky-inbox-list {
-  width: min(290px, calc(100vw - 40px));
-  max-height: min(420px, 55dvh, max(96px, 100dvh - 220px));
+.paper-inbox-slot { display: contents; }
+.paper-inbox-slot .sticky-inbox-list {
+  top: auto;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: auto;
 }
 .paper-feedback > div > button, .paper-feedback form button {
   padding: 4px 8px;

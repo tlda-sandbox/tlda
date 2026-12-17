@@ -1,6 +1,7 @@
 import { useContext, useSyncExternalStore, type ReactNode } from 'react'
 import { EditorContext } from 'tldraw'
 import { getPref, setPref, subscribePref } from '../preferences'
+import { getReadabilityProfile, setGlobalReadabilitySetting } from '../readabilityProfile'
 import {
   applyThemeClass, getStoredFamily, getStoredScheme, setStoredFamily, setStoredScheme, subscribeFleetTheme,
   SCHEME_OPTIONS, THEME_FAMILY_OPTIONS, type ColorScheme,
@@ -26,6 +27,7 @@ function Segments<T extends string>({ label, caption, value, options, onChange }
 }
 
 const CUE_TRIGGERS = [{ value: 'click', label: 'Click' }, { value: 'hover', label: 'Hover' }] as const
+const PREVIEW_TRIGGERS = [{ value: 'click', label: 'Click the eye' }, { value: 'hover', label: 'Hover the eye' }] as const
 
 /**
  * The reader's settings in Classroom: testing's Appearance section and its
@@ -33,7 +35,7 @@ const CUE_TRIGGERS = [{ value: 'click', label: 'Click' }, { value: 'hover', labe
  * Only settings something in Classroom reads are offered; a control with no
  * reader would change nothing anyone can see.
  */
-export function ClassroomSettings({ query = '' }: { query?: string }) {
+export function ClassroomSettings({ query = '', paper = false }: { query?: string; paper?: boolean }) {
   const editor = useContext(EditorContext)
   const scheme = useSyncExternalStore(subscribeFleetTheme, getStoredScheme)
   const family = useSyncExternalStore(subscribeFleetTheme, getStoredFamily)
@@ -42,6 +44,7 @@ export function ClassroomSettings({ query = '' }: { query?: string }) {
   const tocButton = useSyncExternalStore(subscribePref, () => getPref('toc-button-mode'))
   const tocCompact = useSyncExternalStore(subscribePref, () => getPref('toc-controls-compact'))
   const penToolWheel = useSyncExternalStore(subscribePref, () => getPref('pen-tool-wheel'))
+  const linkPreview = useSyncExternalStore(subscribePref, () => getReadabilityProfile().linkPreview)
   const selectScheme = (next: ColorScheme) => {
     setStoredScheme(next)
     applyThemeClass(getStoredFamily(), next)
@@ -61,19 +64,22 @@ export function ClassroomSettings({ query = '' }: { query?: string }) {
         {THEME_FAMILY_OPTIONS.map(option => <option key={option.value || 'one'} value={option.value}>{option.label}</option>)}
       </select>
     </Subsection>
-    <Subsection title="Step cues" terms="slides chapters click hover" query={query}>
+    {!paper && <Subsection title="Step cues" terms="slides chapters click hover" query={query}>
       <Segments label="Slides: step cues by" caption="Slides" value={cueSlides} options={CUE_TRIGGERS} onChange={value => setPref('cue-trigger-slides', value)} />
       <Segments label="Chapters: step cues by" caption="Chapters" value={cueChapters} options={CUE_TRIGGERS} onChange={value => setPref('cue-trigger-chapters', value)} />
-    </Subsection>
+    </Subsection>}
+    {paper && <Subsection title="Link previews" terms="lean eye click hover" query={query}>
+      <Segments label="Link previews" value={linkPreview} options={PREVIEW_TRIGGERS} onChange={value => setGlobalReadabilitySetting('linkPreview', value)} />
+    </Subsection>}
     <Subsection title="Table of contents" terms="toc button compact hover region" query={query}>
       <label className="prefs-check">
         <input type="checkbox" checked={tocButton} onChange={event => setPref('toc-button-mode', event.target.checked)} />
         <span>Open ToC with button</span>
       </label>
-      <label className="prefs-check">
+      {!paper && <label className="prefs-check">
         <input type="checkbox" checked={tocCompact} onChange={event => setPref('toc-controls-compact', event.target.checked)} />
         <span>Compact ToC controls</span>
-      </label>
+      </label>}
       {!tocButton && <div className="prefs-zone-width-control">
         <span className="prefs-num-label">ToC hover region</span>
         <ZoneWidthThumbControl className="prefs-zone-width-slider" />

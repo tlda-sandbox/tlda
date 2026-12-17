@@ -100,6 +100,21 @@ test('the Classroom book panel has a settings tab with the reader settings and n
   await act(async () => { root.render(React.createElement(ClassroomSettings, { query: 'hover' })) })
   assert.deepEqual([...dom.window.document.querySelectorAll('.prefs-subsection-title')].map(node => node.textContent), ['Step cues', 'Table of contents'],
     'the panel search narrows the settings')
+  await act(async () => { root.render(React.createElement(ClassroomSettings, { paper: true })) })
+  assert.deepEqual([...dom.window.document.querySelectorAll('.prefs-subsection-title')].map(node => node.textContent),
+    ['Color scheme', 'Theme', 'Link previews', 'Table of contents', 'Pen'])
+  const { CLASSROOM_PREF_KEYS, CLASSROOM_PREFS_STORAGE_KEY } = await import('../src/classroom/classroomPrefs')
+  const { keepPrefsInBrowser } = await import('../src/preferences')
+  const stop = keepPrefsInBrowser(CLASSROOM_PREF_KEYS, CLASSROOM_PREFS_STORAGE_KEY)
+  const { linkPreviewMode } = await import('../src/previewEye')
+  assert.equal(linkPreviewMode(), 'click')
+  const hover = [...dom.window.document.querySelectorAll('[aria-label="Link previews"] button')].find(b => b.textContent === 'Hover the eye')!
+  await act(async () => { hover.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })) })
+  assert.equal(linkPreviewMode(), 'hover')
+  const saved = JSON.parse(localStorage.getItem(CLASSROOM_PREFS_STORAGE_KEY)!)
+  assert.equal((await import('../src/readabilityProfile')).resolveReadabilityProfile(saved['readability-profiles']).linkPreview, 'hover')
+  stop()
+  assert.doesNotMatch(dom.window.document.body.textContent || '', /Compact ToC controls|Step cues/)
   await act(async () => { root.unmount() })
 })
 

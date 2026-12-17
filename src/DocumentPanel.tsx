@@ -104,7 +104,7 @@ function PanelSearch({
   )
 }
 
-export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, coursePost, resetOnClose }: {
+export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, header, coursePost, resetOnClose }: {
   documentTab: (query: string) => ReactNode
   /** Reopen a published reader on the current chapter, including after a search. */
   resetOnClose?: boolean
@@ -112,6 +112,7 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, co
   prefsTab?: (query: string) => ReactNode
   /** The app's index page, linked at the head of the tabs; absent, no link. */
   indexHref?: string
+  header?: ReactNode
   /** Offer "Post" for this document's project (shown only if the server allows this viewer). */
   coursePost?: boolean
 }) {
@@ -124,13 +125,15 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, co
   const [dragOpen, setDragOpen] = useState(false)
   const panelRef = useRef<HTMLDivElement>(null)
   const visible = open || dragOpen
-  if (resetOnClose && !visible && query) setQuery('')
   const openRef = useRef(visible)
   openRef.current = visible
   // Exclusive open mode: button XOR hover. In button mode the hover trigger
   // strip is inert (see .doc-panel--button-mode in DocumentPanel.css); in
   // hover mode the button is not rendered (see PhoneOverlay below).
   const buttonMode = useSyncExternalStore(subscribePref, () => getPref('toc-button-mode'))
+  // Hover opens the panel in CSS without changing the button's open state.
+  const reset = resetOnClose && buttonMode && !visible
+  if (reset && query) setQuery('')
 
   // Close on a pointer outside, WHATEVER KIND OF POINTER IT IS.
   //
@@ -255,10 +258,11 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, co
         onTouchStart={stopEventPropagation}
         onTouchEnd={stopEventPropagation}
       >
-        {(indexHref || coursePost) && <div className="doc-panel-header">
+        {(indexHref || header || coursePost) && <div className="doc-panel-header">
           {indexHref && <a className="doc-panel-header-link doc-panel-index" href={indexHref} title="All projects">
             ← Index
           </a>}
+          {header}
           {coursePost && doc?.projectName && <CourseSitePost project={doc.projectName} />}
         </div>}
         <div className="doc-panel-tabs">
@@ -268,12 +272,12 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, co
           {projectContent && <button className={`doc-panel-tab ${tab === 'project' ? 'active' : ''}`} onClick={() => setTab('project')}>
             Project
           </button>}
-          {prefsTab && <button className={`doc-panel-tab doc-panel-tab--gear ${tab === 'prefs' ? 'active' : ''}`} onClick={() => setTab('prefs')}>
+          {prefsTab && <button aria-label="Settings" className={`doc-panel-tab doc-panel-tab--gear ${tab === 'prefs' ? 'active' : ''}`} onClick={() => setTab('prefs')}>
             <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7zM6 8a2 2 0 114 0 2 2 0 01-4 0z"/><path d="M9.4 1.2a1.5 1.5 0 00-2.8 0l-.3.9a.5.5 0 01-.7.3l-.8-.5a1.5 1.5 0 00-2 2l.5.8a.5.5 0 01-.3.7l-.9.3a1.5 1.5 0 000 2.8l.9.3a.5.5 0 01.3.7l-.5.8a1.5 1.5 0 002 2l.8-.5a.5.5 0 01.7.3l.3.9a1.5 1.5 0 002.8 0l.3-.9a.5.5 0 01.7-.3l.8.5a1.5 1.5 0 002-2l-.5-.8a.5.5 0 01.3-.7l.9-.3a1.5 1.5 0 000-2.8l-.9-.3a.5.5 0 01-.3-.7l.5-.8a1.5 1.5 0 00-2-2l-.8.5a.5.5 0 01-.7-.3l-.3-.9z"/></svg>
           </button>}
         </div>
         <PanelSearch query={query} setQuery={setQuery} />
-        {tab === 'document' && (visible || !resetOnClose) && documentTab(query)}
+        {tab === 'document' && !reset && documentTab(query)}
         {tab === 'project' && projectContent}
         {tab === 'prefs' && prefsTab?.(query)}
       </div>
@@ -812,7 +816,6 @@ export function PhoneOverlay() {
   // back via toc-open-change so the button comes back on closes it did not
   // initiate (outside tap, hover handling) — it only renders while closed.
   useEffect(() => {
-    if (!showTocButton) return
     function toggleToc() {
       const next = !menuOpenRef.current
       menuOpenRef.current = next
@@ -824,7 +827,8 @@ export function PhoneOverlay() {
       menuOpenRef.current = next
       setMenuOpen(next)
     }
-    window.addEventListener('toc-button-toggle', toggleToc)
+    // A close in hover mode must reach the button before it comes back.
+    if (showTocButton) window.addEventListener('toc-button-toggle', toggleToc)
     window.addEventListener('toc-open-change', onTocOpenChange)
     return () => {
       window.removeEventListener('toc-button-toggle', toggleToc)

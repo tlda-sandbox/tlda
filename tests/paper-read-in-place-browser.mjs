@@ -55,7 +55,7 @@ await page.goto(new URL('app.html', snapshot).href)
 await ready()
 const inventory = await page.evaluate(() => fetch('paper-snapshot.json').then(r => r.json()))
 check('1 paper: the snapshot reader opens its pages', await page.locator('[data-shape-id^="shape:paper-page-"]').count() > 0)
-const toolbar = (await page.locator('.classroom-toolbar').innerText()).replace(/\s+/g, ' ')
+const toolbar = (await page.locator('.paper-details').textContent()).replace(/\s+/g, ' ')
 check('1 paper: the toolbar names the snapshot revision', toolbar.includes(`Snapshot ${inventory.revision.slice(0, 12)}`), toolbar)
 // Recentre on open, so each step moves the view and Back has somewhere to return.
 const recenter = page.locator('.paper-recenter input')
@@ -129,11 +129,11 @@ check('4 reload: the passage card is kept, with the same revision and bytes',
   reloaded.line === passageView.line && sha(Buffer.from(reloaded.src.replace(/^data:image\/svg\+xml;base64,/, ''), 'base64')) === upstreamSha, reloaded.line)
 const ifaceAgain = await page.evaluate(source => new DOMParser().parseFromString(source, 'text/html').querySelector('[data-status]')?.textContent, await srcdoc(iface))
 check('4 reload: the checked revision, the shown source revision and the upstream revision are each unchanged',
-  ifaceAgain === ifaceView.text && (await page.locator('.classroom-toolbar').innerText()).replace(/\s+/g, ' ') === toolbar && reloaded.line === passageView.line,
+  ifaceAgain === ifaceView.text && (await page.locator('.paper-details').textContent()).replace(/\s+/g, ' ') === toolbar && reloaded.line === passageView.line,
   JSON.stringify({ ifaceAgain, toolbar }))
 
 // 5. The PDF fallback.
-const pdf = page.locator('.classroom-toolbar a[download]')
+const pdf = page.locator('.paper-details a[download]')
 const pdfHref = await pdf.getAttribute('href')
 const pdfBytes = await page.evaluate(href => fetch(href).then(r => r.arrayBuffer()).then(b => Array.from(new Uint8Array(b))), pdfHref)
 const pdfEntry = inventory.files.find(file => file.path.endsWith('.pdf'))

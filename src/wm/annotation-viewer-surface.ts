@@ -213,7 +213,7 @@ export const ANNOTATION_VIEWER_CLOSED_EVENT = 'annotation-viewer-closed'
 
 export function dispatchManagedAnnotationViewerRequest(
 	input: AnnotationViewerSurfaceInput,
-	target: Window = window,
+	target: EventTarget = window,
 ) {
 	const request = createAnnotationViewerSurfaceRequest(input)
 	return requestManagedSurface(target, request)

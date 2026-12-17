@@ -292,14 +292,19 @@ export function parseHeadings(lines: Record<string, LookupEntry>, meta?: { appen
 
 // --- Render TOC title: inline KaTeX for $...$ ---
 
-export function renderTocTitle(title: string): string {
+export function renderTocTitle(title: string, plainText = false): string {
   const macros = getActiveMacros()
+  // A snapshot supplies plain labels with optional inline math, never HTML.
+  if (plainText) {
+    title = title.split(/(\$[^$]+\$)/g).map((part, i) => i % 2 ? part
+      : part.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')).join('')
+  }
   // Split on $...$ preserving delimiters
   return title.replace(/\$([^$]+)\$/g, (_, tex) => {
     try {
       return katex.renderToString(tex.trim(), { macros, throwOnError: false, displayMode: false })
     } catch {
-      return tex
+      return plainText ? tex.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') : tex
     }
   })
     // Strip non-math TeX commands from the text portions
