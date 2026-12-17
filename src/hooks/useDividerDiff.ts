@@ -159,6 +159,7 @@ async function triggerDiff(
   // Find which main page the highlight's y-range overlaps
   let targetPage: any = null
   for (const ps of mainShapes) {
+    if (!('h' in ps.props)) continue
     const psBottom = ps.y + ps.props.h
     if (ps.y <= hlBottom && psBottom >= hlTop) {
       targetPage = ps

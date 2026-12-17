@@ -98,7 +98,10 @@ function VersionStamp({ document }: { document: SvgDocument }) {
   const handleClick = useCallback((idx: number) => {
     const v = display[idx]
     if (!v) return
-    ;(window as any).__shadowScrubVersion?.(idx === 0 ? null : { hash: v.hash, timestamp: v.timestamp })
+    const { __shadowScrubVersion: scrub } = window as Window & {
+      __shadowScrubVersion?: (version: { hash: string; timestamp: number } | null) => void
+    }
+    scrub?.(idx === 0 ? null : { hash: v.hash, timestamp: v.timestamp })
   }, [display])
 
   const verdict = describeBuildCurrency({
