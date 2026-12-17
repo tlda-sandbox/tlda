@@ -51,6 +51,11 @@
 .paper-reader .tlda-sticky-label { overflow-wrap: anywhere; }
 .paper-reader .tlda-sticky-bar button { min-height: 30px; }
 .paper-reader .tl-html-container.tlda-av-sticky { pointer-events: all; }
+/* The paper normally sits between the highlighter's two strokes. A separate
+   layer paints both over the words, so keep only the translucent top stroke. */
+.paper-reader :is(.tlda-av-sticky-ink, .studentAnnotationOverlay) .tl-shape-background[data-shape-type="highlight"] {
+  visibility: hidden;
+}
 .paper-reader .tlda-av-sticky-transport { opacity: 1; background: Canvas; color: CanvasText; }
 @media (pointer: coarse) {
   .paper-account button, .paper-reader .tlda-sticky-bar button { min-height: 44px; }

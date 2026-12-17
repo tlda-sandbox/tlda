@@ -237,10 +237,11 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
   await writer.mouse.up()
   await button(writer, 'Start AV sticky').click()
   await button(writer, 'Pause').waitFor()
-  await writer.keyboard.press('d')
-  await writer.locator('.studentAnnotationOverlay[data-tool="draw"]').waitFor()
+  await writer.keyboard.press('Shift+d')
+  await writer.locator('.studentAnnotationOverlay[data-tool="highlight"]').waitFor()
   await stroke(420, 620)
-  await writer.locator(privateInk).nth(1).waitFor()
+  const highlighter = '[data-shape-type="highlight"]:not(.tl-shape-background)'
+  await writer.locator('.classroom-reader > .tl-container ' + highlighter).waitFor()
   await writer.waitForTimeout(700)
   await button(writer, 'Wrap').click()
   await mine.nth(1).waitFor()
@@ -261,7 +262,7 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
   await writer.locator('.bookLayersBadge').click()
   await writer.waitForFunction(() => !document.querySelector('.bookLayersOptionName').disabled)
   await writer.locator('.bookLayersBadge').click()
-  const av = mine.filter({ has: writer.locator('[data-shape-type="draw"]') })
+  const av = mine.filter({ has: writer.locator(highlighter) })
   const ink = av.locator('.tlda-av-sticky-ink')
   const passage = '.paper-sticky-passage svg'
   const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
@@ -273,6 +274,8 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
   await writer.mouse.move(start.x - 190, start.y - 120, { steps: 12 })
   await writer.mouse.up()
   await av.locator(passage).waitFor()
+  await av.locator(highlighter).waitFor()
+  assert.equal(await av.locator('.tl-shape-background[data-shape-type="highlight"]').isVisible(), false)
   await writer.waitForFunction(({ el, x }) => el.getBoundingClientRect().x < x - 150,
     { el: await ink.elementHandle(), x: start.x })
   const moved = await ink.boundingBox()
@@ -296,6 +299,7 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
   const received = reader.locator('[data-shape-id="' + id + '"] .tlda-av-sticky')
   await received.waitFor()
   await received.locator(passage).waitFor()
+  await received.locator(highlighter).waitFor()
   assert.equal(await mine.count(), 1)
   await received.getByRole('button', { name: 'Play', exact: true }).click()
   await reader.waitForFunction(el => el.querySelector('audio')?.currentTime > 0.1, await received.elementHandle())
@@ -320,7 +324,7 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
     await owner.mouse.move(x + 110, 370, { steps: 10 })
     await owner.mouse.up()
   }
-  const highlight = '.classroom-reader > .tl-container [data-shape-type="highlight"]'
+  const highlight = '.classroom-reader > .tl-container ' + highlighter
   await owner.locator(highlight).first().waitFor()
   await owner.keyboard.press('v')
   await owner.locator('.studentAnnotationOverlay[data-tool="select"]').waitFor()
@@ -357,6 +361,9 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
   }
   assert.equal((await getRoomRecords('doc-' + doc, 'draw')).length, 3)
   assert.equal((await getRoomRecords('doc-' + doc, 'highlight')).length, 2)
+  const sharedHighlights = reader.locator('.studentAnnotationOverlay [data-shape-type="highlight"]')
+  assert.equal(await sharedHighlights.evaluateAll(nodes => nodes.filter(el =>
+    !el.closest('.tlda-av-sticky') && getComputedStyle(el).visibility === 'visible').length), 2)
   // The writer still has a personal voice note and the first private stroke.
   await writer.bringToFront()
   await writer.keyboard.press(all)
