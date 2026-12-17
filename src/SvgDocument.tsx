@@ -716,11 +716,12 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   }, [document, editorMounted])
 
   // Divider diff: draw on the gap between columns to trigger word-level diff
-  useDividerDiff(editorRef, projectName, shadowActiveVersion?.hash ?? null, shadowColumnX, shadowYOffset)
+  useDividerDiff(editorRef, projectName, shadowActiveVersion?.hash ?? null, document.pages, shadowColumnX, shadowYOffset)
   const {
     wholeDocumentDiffVisible,
     wholeDocumentDiffLoading,
     wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffUnverified,
+    wholeDocumentDiffSource, wholeDocumentDiffProgress,
     toggleWholeDocumentDiff,
   } = useWholeDocumentDiff(
     editorRef,
@@ -729,6 +730,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     document.pages,
     shadowColumnX,
     shadowYOffset,
+    shadowLoading,
   )
 
   // Side-by-side version comparison — relay Yjs signal to window event
@@ -1331,6 +1333,8 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           wholeDocumentDiffError={wholeDocumentDiffError}
           wholeDocumentDiffPending={wholeDocumentDiffPending}
           wholeDocumentDiffUnverified={wholeDocumentDiffUnverified}
+          wholeDocumentDiffSource={wholeDocumentDiffSource}
+          wholeDocumentDiffProgress={wholeDocumentDiffProgress}
           onToggleEditBridge={shadowActiveVersion ? toggleEditBridge : undefined}
           bridgeVisible={bridgeVisible}
           bridgeLoading={bridgeLoading}

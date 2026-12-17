@@ -19,6 +19,7 @@ export function useWholeDocumentDiff(
   pages: readonly { shapeId: TLShapeId }[],
   columnX: number,
   shadowYOffset: number,
+  waitingForLayout = false,
 ) {
   const pageCount = pages.length
   const occurrence = useValue('whole-diff-current-occurrence', () => displayedPublication(editorRef.current), [editorRef.current])
@@ -26,6 +27,8 @@ export function useWholeDocumentDiff(
   const [visible, setVisible] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [sourceDiff, setSourceDiff] = useState<string | null>(null)
+  const [progress, setProgress] = useState(0)
   const [pagePrompt, setPagePrompt] = useState<DiffPagePrompt | null>(null)
   const [unverified, setUnverified] = useState<UnverifiedChange[]>([])
   const shapeIdsRef = useRef<Set<TLShapeId>>(new Set())
@@ -45,7 +48,10 @@ export function useWholeDocumentDiff(
   }, [editorRef])
 
   useEffect(() => {
-    if (!visible || !activeHash || !Number.isFinite(columnX) || pageCount < 1) {
+    setSourceDiff(null)
+    setProgress(0)
+    if (!activeHash) setVisible(false)
+    if (!visible || !activeHash || waitingForLayout || !Number.isFinite(columnX) || pageCount < 1) {
       clear()
       setLoading(false)
       setError(null)
@@ -81,16 +87,16 @@ export function useWholeDocumentDiff(
         // An HTML document: each current page against its old render beside
         // it, every word. The pages are already loaded; nothing goes to the
         // server. Waits (bounded) for the old renders to finish loading.
-        const htmlCurrent = editorNow
-          ? (editorNow.getCurrentPageShapes() as any[]).filter(s => s.type === 'html-page' && !String(s.id).includes('col-') && s.props?.source)
-          : []
+        // The column follows the document's page order. Other documents on
+        // the same canvas (including filed Markdown) have no row in it.
+        const htmlCurrent = pages.map(p => editorNow?.getShape(p.shapeId))
+          .filter(s => s && String(s.type) === 'html-page' && 'source' in s.props && s.props.source)
         if (editorNow && htmlCurrent.length > 0) {
           const hash7 = activeHash.slice(0, 7)
           const oldPattern = new RegExp(`^shape:col-\\d+-shadow-${hash7}-p(\\d+)$`)
           for (let attempt = 0; ; attempt += 1) {
             const olds = (editorNow.getCurrentPageShapes() as any[]).filter(s => s.type === 'html-page' && oldPattern.test(String(s.id)))
-            const sorted = [...htmlCurrent].sort((a, b) => a.y - b.y || a.x - b.x)
-            const pairs = sorted.map((current, i) => [current, olds.find(o => Number(oldPattern.exec(String(o.id))?.[1]) === i + 1)])
+            const pairs = htmlCurrent.map((current, i) => [current, olds.find(o => Number(oldPattern.exec(String(o.id))?.[1]) === i + 1)])
             try {
               if (pairs.some(([, old]) => !old)) throw new Error('the old version has not been placed yet')
               for (const [current, old] of pairs) collected.push(...diffHtmlPages(editorNow, current.id, old.id, triggerId, null))
@@ -105,6 +111,7 @@ export function useWholeDocumentDiff(
         } else for (let page = 1; page <= pageCount; page += 1) {
           if (cancelled) return
           checkOccurrence()
+          setProgress(page)
           const response = await fetch(`/api/projects/${projectName}/history/diff-region`, {
             method: 'POST', signal: controller.signal,
             headers: { 'Content-Type': 'application/json' },
@@ -124,7 +131,23 @@ export function useWholeDocumentDiff(
           if (!response.ok) {
             const problem = await response.json().catch(() => null)
             const reason = [problem?.error, problem?.detail].filter(Boolean).join(' — ')
-            throw new Error(`Page ${page} (HTTP ${response.status})${reason ? ': ' + reason : ''}`)
+            const failure = `Page ${page} (HTTP ${response.status})${reason ? ': ' + reason : ''}`
+            // Page placement requires both renders. The recorded source
+            // comparison is independent, and must name the two selected
+            // builds explicitly (HEAD may already have moved).
+            if (commitHash && response.status !== 409) {
+              const refs = new URLSearchParams({ ref1: activeHash, ref2: commitHash })
+              const patch = await fetch(`/api/projects/${encodeURIComponent(projectName)}/history/shadow/diff?${refs}`, {
+                signal: controller.signal,
+              })
+              const result = await patch.json().catch(() => null)
+              if (cancelled) return
+              checkOccurrence()
+              if (patch.ok && result?.ref1 === activeHash && result?.ref2 === commitHash && typeof result.diff === 'string') {
+                setSourceDiff(result.diff)
+              }
+            }
+            throw new Error(failure)
           }
           const body = await response.json() as { shapes?: unknown; pageProofs?: PageProof[]; unverified?: UnverifiedChange[] }
           // A missing shapes array is a malformed reply, never an empty page.
@@ -174,8 +197,10 @@ export function useWholeDocumentDiff(
       for (const stop of unsubscribe) stop()
       clear()
     }
-  }, [visible, activeHash, commitHash, sourceRevision, acceptSeq, buildReadyAt, pages, pageCount, columnX, shadowYOffset, projectName, editorRef, clear])
+  }, [visible, activeHash, commitHash, sourceRevision, acceptSeq, buildReadyAt, pages, pageCount, columnX, shadowYOffset, projectName, editorRef, clear, waitingForLayout])
 
   const toggle = useCallback(() => setVisible(value => !value), [])
-  return { wholeDocumentDiffVisible: visible, wholeDocumentDiffLoading: loading, wholeDocumentDiffError: error, wholeDocumentDiffPending: pagePrompt, wholeDocumentDiffUnverified: unverified, toggleWholeDocumentDiff: toggle }
+  return { wholeDocumentDiffVisible: visible, wholeDocumentDiffLoading: loading, wholeDocumentDiffError: error,
+    wholeDocumentDiffSource: sourceDiff, wholeDocumentDiffProgress: progress ? `${progress}/${pageCount}` : '',
+    wholeDocumentDiffPending: pagePrompt, wholeDocumentDiffUnverified: unverified, toggleWholeDocumentDiff: toggle }
 }

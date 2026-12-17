@@ -13,7 +13,7 @@
  */
 
 import { useEffect, useRef } from 'react'
-import type { Editor } from 'tldraw'
+import type { Editor, TLShapeId } from 'tldraw'
 import { SCALE_FACTOR, TARGET_WIDTH, PDF_HEIGHT } from '../layoutConstants'
 import { diffHtmlPages } from '../htmlCompare'
 
@@ -58,6 +58,7 @@ export function useDividerDiff(
   editorRef: React.MutableRefObject<Editor | null>,
   projectName: string,
   activeHash: string | null,
+  pages: readonly { shapeId: TLShapeId }[],
   columnX: number,
   shadowYOffset = 0,
 ) {
@@ -72,8 +73,7 @@ export function useDividerDiff(
 
     const hash7 = activeHash.slice(0, 7)
     // Compute actual gap: find right edge of main document pages
-    const mainPages = editor.getCurrentPageShapes()
-      .filter((s: any) => (s.type === 'svg-page' || s.type === 'html-page') && !((s.id as string).includes('col-')))
+    const mainPages = pages.map(p => editor.getShape(p.shapeId)).filter(p => p !== undefined)
     let mainRightEdge = 0
     for (const p of mainPages) {
       const b = editor.getShapePageBounds(p.id)
@@ -99,13 +99,13 @@ export function useDividerDiff(
         if (shapeRight < gapLeft - 20 || bounds.x > gapRight + 20) continue
 
         // It's a divider hit — trigger the diff (async, fire-and-forget)
-        triggerDiff(editor, shape, bounds, projectName, hash7, columnX, shadowYOffset, resultMap)
+        triggerDiff(editor, shape, bounds, projectName, hash7, columnX, shadowYOffset, resultMap, pages)
       }
 
     })
 
     return unsub
-  }, [editorRef, projectName, activeHash, columnX, shadowYOffset])
+  }, [editorRef, projectName, activeHash, pages, columnX, shadowYOffset])
 }
 
 async function triggerDiff(
@@ -117,6 +117,7 @@ async function triggerDiff(
   columnX: number,
   shadowYOffset: number,
   resultMap: Map<string, string[]>,
+  pages: readonly { shapeId: TLShapeId }[],
 ) {
   const hlTop = bounds.y
   const hlBottom = bounds.y + Math.max(bounds.h, 4) // at least 4px tall
@@ -125,8 +126,8 @@ async function triggerDiff(
     return !!b && b.y <= hlBottom && b.y + b.h >= hlTop
   }
   // An HTML page and its old render beside it: diff the words in the band.
-  const htmlCurrent = (editor.getCurrentPageShapes() as any[])
-    .find((s: any) => s.type === 'html-page' && !(s.id as string).includes('col-') && s.props?.source && overlaps(s))
+  const mainPages = pages.map(p => editor.getShape(p.shapeId)).filter(p => p !== undefined)
+  const htmlCurrent = mainPages.find(s => String(s.type) === 'html-page' && 'source' in s.props && s.props.source && overlaps(s))
   if (htmlCurrent) {
     const oldPattern = new RegExp(`^shape:col-\\d+-shadow-${hash7}-p\\d+$`)
     const htmlOld = (editor.getCurrentPageShapes() as any[])
@@ -149,8 +150,8 @@ async function triggerDiff(
   }
 
   // Find main column page shapes to determine which page the highlight covers
-  const mainShapes = (editor.getCurrentPageShapes() as any[])
-    .filter((s: any) => s.type === 'svg-page' && s.x < columnX - TARGET_WIDTH / 2)
+  const mainShapes = mainPages
+    .filter(s => String(s.type) === 'svg-page' && s.x < columnX - TARGET_WIDTH / 2)
     .sort((a: any, b: any) => a.y - b.y)
 
   if (mainShapes.length === 0) return

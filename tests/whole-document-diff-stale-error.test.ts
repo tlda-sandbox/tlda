@@ -34,7 +34,9 @@ async function setup(fetchImpl: (url: string, init?: RequestInit) => Promise<Res
   const published: unknown[] = []
   const editor = {
     getShape: (id: string) => id === pages[0].shapeId ? { id, type: 'svg-page' } : undefined,
-    getCurrentPageShapes: () => [], createShapes: (shapes: unknown[]) => published.push(...shapes),
+    // A filed note is present on the canvas but has no row in the paper.
+    getCurrentPageShapes: () => [{ id: 'shape:note', type: 'html-page', props: { source: 'note.md' } }],
+    createShapes: (shapes: unknown[]) => published.push(...shapes),
   } as unknown as Editor
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://example.invalid/' })

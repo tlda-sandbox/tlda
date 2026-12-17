@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react'
+import { useState, useEffect, useRef, useCallback, useContext, type ReactNode } from 'react'
+import { PanelContext } from '../PanelContext'
 import { useEditor, type TLShapeId } from 'tldraw'
 import type { SvgDocument } from '../svgDocumentLoader'
 import { DocumentCanvasControls } from '../DocumentCanvasControls'
@@ -32,7 +33,7 @@ function VersionStamp({ document }: { document: SvgDocument }) {
   const editor = useEditor()
   const [sentinel, setSentinel] = useState<{ commitHash: string; buildReadyAt: number; sourceRevision: string | null; acceptSeq: number | null } | null>(null)
   const [history, setHistory] = useState<Array<{ hash: string; timestamp: number }>>([])
-  const [activeIdx, setActiveIdx] = useState(0)
+  const selected = useContext(PanelContext)?.shadowActiveVersion
   // Saved side: the project record, re-read so a save with no following
   // build shows up here within seconds rather than at the next reload.
   const record = useProjectRecord(projectName)
@@ -80,7 +81,7 @@ function VersionStamp({ document }: { document: SvgDocument }) {
       .then(r => r.ok ? r.json() : null)
       .then(raw => {
         const data: Array<{ hash: string; timestamp: number }> = raw?.versions || raw
-        if (data?.length > 0) { setHistory(data.slice(0, MAX_VISIBLE_VERSIONS)); setActiveIdx(0) }
+        if (data?.length > 0) setHistory(data.slice(0, MAX_VISIBLE_VERSIONS))
       }).catch(e => console.warn('[viewer] shadow history fetch failed:', e.message))
   }, [sentinel?.commitHash, projectName])
 
@@ -93,12 +94,11 @@ function VersionStamp({ document }: { document: SvgDocument }) {
       ? history.map((v, i) => ({ key: v.hash, hash: v.hash, timestamp: i === 0 && sentinel ? sentinel.buildReadyAt || v.timestamp : v.timestamp }))
       : sentinel ? [{ key: sentinel.commitHash, hash: sentinel.commitHash, timestamp: sentinel.buildReadyAt }] : [])
 
+  const activeIdx = selected ? display.findIndex(v => v.hash === selected.hash) : 0
   const handleClick = useCallback((idx: number) => {
-    if (idx === 0) return
     const v = display[idx]
     if (!v) return
-    ;(window as any).__shadowScrubVersion?.({ hash: v.hash, timestamp: v.timestamp })
-    setActiveIdx(idx)
+    ;(window as any).__shadowScrubVersion?.(idx === 0 ? null : { hash: v.hash, timestamp: v.timestamp })
   }, [display])
 
   const verdict = describeBuildCurrency({

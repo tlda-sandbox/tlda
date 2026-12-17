@@ -73,6 +73,8 @@ interface Props {
   wholeDocumentDiffVisible?: boolean
   wholeDocumentDiffLoading?: boolean
   wholeDocumentDiffError?: string | null
+  wholeDocumentDiffSource?: string | null
+  wholeDocumentDiffProgress?: string
   wholeDocumentDiffPending?: DiffPagePrompt | null
   wholeDocumentDiffUnverified?: readonly UnverifiedChange[]
   onToggleEditBridge?: () => void
@@ -98,6 +100,7 @@ interface Props {
 export function ShadowHistoryOverlay({
   timeBounds, activeVersion, loading, layoutError, onScrubTime, onStep, onClose, onRealign, onJumpOldest, changelog,
   onToggleWholeDocumentDiff, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, wholeDocumentDiffPending, wholeDocumentDiffUnverified,
+  wholeDocumentDiffSource, wholeDocumentDiffProgress,
   onToggleEditBridge, bridgeVisible, bridgeLoading, bridgeError, bridgeBuildCount,
   sourceRevisions, sourceRevisionsError, onSelectSourceRevision,
 }: Props) {
@@ -179,8 +182,19 @@ export function ShadowHistoryOverlay({
         <SpaceTimeDots changelog={changelog} onSelect={handleDotClick} />
       )}
 
-      {(wholeDocumentDiffError || layoutError) && (
-        <div role="alert" className="shadow-history-error">{wholeDocumentDiffError || layoutError}</div>
+      {wholeDocumentDiffSource != null && (
+        <section className="shadow-history-error shadow-source-diff" aria-label="Source changes"
+          onWheel={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>
+          <strong>{wholeDocumentDiffSource ? 'Source changes (− old, + current)' : 'No changes in the recorded sources'}</strong>
+          <details>
+            <summary>Page highlights unavailable</summary>
+            {wholeDocumentDiffError}
+          </details>
+          {wholeDocumentDiffSource && <pre tabIndex={0}>{wholeDocumentDiffSource}</pre>}
+        </section>
+      )}
+      {(layoutError || (wholeDocumentDiffError && wholeDocumentDiffSource == null)) && (
+        <div role="alert" className="shadow-history-error">{layoutError || wholeDocumentDiffError}</div>
       )}
       {loading && activeVersion && !layoutError && !wholeDocumentDiffError && (
         <div role="status" className="shadow-history-error">
@@ -274,10 +288,10 @@ export function ShadowHistoryOverlay({
           <button
             className={`shadow-scrubber-action${wholeDocumentDiffVisible ? ' active' : ''}`}
             onClick={onToggleWholeDocumentDiff}
-            disabled={wholeDocumentDiffLoading}
-            title={wholeDocumentDiffError || 'Highlight every change between the current and historical document'}
+            aria-pressed={wholeDocumentDiffVisible}
+            title={wholeDocumentDiffVisible ? 'Stop comparing changes' : 'Highlight changes between the current and historical document'}
           >
-            {wholeDocumentDiffLoading ? 'Diffing…' : wholeDocumentDiffError ? 'Diff failed' : wholeDocumentDiffVisible ? 'Hide diff' : 'Show diff'}
+            {wholeDocumentDiffLoading ? `Cancel ${wholeDocumentDiffProgress || ''}` : wholeDocumentDiffVisible ? 'Hide diff' : 'Show diff'}
           </button>
         )}
 
