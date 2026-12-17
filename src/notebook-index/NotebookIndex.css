@@ -1,0 +1,389 @@
+@import '../projectIndex.css';
+
+/* The notebook index and compare pages: the project index's rows and dots
+   (src/projectIndex.css) in a page of their own, without the chat and agent
+   columns. */
+
+html,
+body {
+  margin: 0;
+  background: var(--tlda-canvas-background);
+  color: var(--text-bright);
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.notebook-index {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 2rem;
+}
+
+.notebook-index-header {
+  max-width: 860px;
+  margin: 0 auto 18px;
+}
+
+.notebook-index-header h1 {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 600;
+}
+
+.notebook-index-header span {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.notebook-index-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.notebook-index-search-row .picker-search {
+  flex: 1 1 16rem;
+  width: auto;
+}
+
+.notebook-index .picker-search {
+  display: block;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.notebook-index .picker-search:focus {
+  border-color: #93c5fd;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15);
+}
+
+.notebook-index .picker-date {
+  color: #94a3b8;
+}
+
+.notebook-label-key {
+  display: flex;
+  gap: 6px;
+}
+
+.notebook-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.notebook-label {
+  overflow-wrap: anywhere;
+  padding: 2px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: transparent;
+  color: #475569;
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.notebook-label:hover {
+  border-color: #93c5fd;
+}
+
+.notebook-label.is-active {
+  border-color: #3b82f6;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.notebook-key-anchor {
+  position: relative;
+  align-self: flex-start;
+}
+
+.notebook-key-button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 50%;
+  background: transparent;
+  color: #64748b;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.notebook-popover {
+  position: absolute;
+  z-index: 20;
+  min-width: 12rem;
+  max-width: 20rem;
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: var(--surface, #fff);
+  box-shadow: 0 4px 16px var(--shadow-lg, rgba(0, 0, 0, 0.18));
+  font-size: 0.8rem;
+}
+
+.notebook-key {
+  top: calc(100% + 6px);
+  right: 0;
+  margin: 0;
+}
+
+.notebook-key div + div {
+  margin-top: 6px;
+}
+
+.notebook-key dt {
+  font-weight: 600;
+}
+
+.notebook-key dd {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+}
+
+.notebook-index .project-index-axis,
+.notebook-index .project-index-row {
+  grid-template-columns: min(50%, 320px) minmax(0, 1fr);
+}
+
+.notebook-index .project-index-axis-ticks {
+  display: block;
+  container-type: inline-size;
+}
+
+/* Both ends are flush with the strip. An inner date needs a half-date
+   of clearance from its nearest endpoint in addition to that date. */
+@container (width < 34rem) {
+  .notebook-index .project-index-axis-ticks span:not(:first-child, :last-child) {
+    display: none;
+  }
+}
+
+.notebook-index .project-index-row {
+  cursor: default;
+}
+
+/* A row is its own stacking context; the one with a version's menu open goes
+   above the rows after it, so the menu is not painted under them. */
+.notebook-index .notebook-paper-row.has-open-mark {
+  z-index: 5;
+}
+
+.notebook-index .project-index-name a {
+  white-space: normal;
+}
+
+.notebook-series {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.notebook-row-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.notebook-index .picker-date .notebook-pdf {
+  display: inline;
+  color: inherit;
+  text-decoration: underline;
+}
+
+/* The pushed versions sit on the same strip as the dots, labelled below it. */
+.notebook-history {
+  padding-bottom: 22px;
+}
+
+.notebook-marks {
+  position: absolute;
+  inset: 9px 0 22px;
+  pointer-events: none;
+}
+
+.notebook-mark-slot {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: auto;
+}
+
+.notebook-mark {
+  position: absolute;
+  top: 0;
+  bottom: -20px;
+  width: 14px;
+  margin-left: -7px;
+  padding: 0;
+  border: 0;
+  background: linear-gradient(#3b82f6, #3b82f6) center top / 2px calc(100% - 20px) no-repeat;
+  cursor: pointer;
+}
+
+.notebook-mark.is-not-kept {
+  background-image: linear-gradient(#94a3b8, #94a3b8);
+}
+
+.notebook-mark-label {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #2563eb;
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
+.notebook-mark-slot.is-right .notebook-mark-label {
+  left: auto;
+  right: 50%;
+  transform: none;
+}
+
+.notebook-mark.is-not-kept .notebook-mark-label {
+  color: #94a3b8;
+}
+
+.notebook-mark:hover .notebook-mark-label,
+.notebook-mark.is-open .notebook-mark-label {
+  text-decoration: underline;
+}
+
+.notebook-mark-popover {
+  top: calc(100% + 22px);
+  left: -8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.notebook-mark-slot.is-right .notebook-mark-popover {
+  left: auto;
+  right: -8px;
+}
+
+.notebook-popover a {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.notebook-popover a:hover {
+  text-decoration: underline;
+}
+
+.notebook-popover-title {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.notebook-popover-title + a,
+.notebook-popover a + .notebook-popover-title {
+  margin-top: 2px;
+}
+
+@media (max-width: 520px) {
+  .notebook-index {
+    padding: 1rem;
+  }
+
+  .notebook-index .project-index-axis,
+  .notebook-index .project-index-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .notebook-index .project-index-axis-label {
+    display: none;
+  }
+
+  .notebook-index .project-index-axis-ticks {
+    margin: 0 8px;
+  }
+
+  .notebook-marks {
+    inset: 0 8px 22px;
+  }
+}
+
+/* Compare: two readers side by side, stacked on a narrow screen. */
+.notebook-compare {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+
+.notebook-compare-header {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding: 8px 14px;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 0.85rem;
+}
+
+.notebook-compare-header a,
+.notebook-compare-pane-header a {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.notebook-compare-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notebook-compare-panes {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.notebook-compare-pane {
+  display: flex;
+  flex: 1 1 50%;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.notebook-compare-pane + .notebook-compare-pane {
+  border-left: 1px solid #e2e8f0;
+}
+
+.notebook-compare-pane-header {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 10px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.notebook-compare-pane iframe {
+  flex: 1;
+  width: 100%;
+  border: 0;
+}
+
+@media (max-width: 720px) {
+  .notebook-compare-panes {
+    flex-direction: column;
+  }
+
+  .notebook-compare-pane + .notebook-compare-pane {
+    border-top: 1px solid #e2e8f0;
+    border-left: 0;
+  }
+}

@@ -602,19 +602,7 @@ async function stageReaderShell({ staging, distDir, basePath, project, revision,
   // never runs it: the paper's PDF is a download link. It is not followed.
   const pdfRenderer = path => path.startsWith('assets/pdfjs/') || /^assets\/(?:pdfPages|pdf\.worker\.min)-[^/]+$/.test(path)
   const assets = await readerClosure(distDir, shellSource, pdfRenderer, basePath)
-  for (const path of assets) {
-    const source = join(distDir, path), destination = join(staging, path)
-    await mkdir(dirname(destination), { recursive: true })
-    if (path.endsWith('.css') && basePath !== '/') {
-      // The shell rebases its links, but each stylesheet also addresses its
-      // own fonts and images. Retarget only files this snapshot carries.
-      const css = await readFile(source, 'utf8')
-      const rebased = css.replace(/(\burl\(\s*["']?|@import\s*["'])(\/assets\/[^\s"')?#]+)/gi,
-        (original, start, url) => url.startsWith(basePath + 'assets/') || !assets.has(url.slice(1))
-          ? original : `${start}${basePath}${url.slice(1)}`)
-      await writeFile(destination, rebased)
-    } else await cp(source, destination)
-  }
+  await stageReaderAssets({ assets, distDir, staging, basePath })
   const config = {
     name: `paper:${project}@${revision.slice(0, 12)}`,
     database: { http: '', ws: '' },
@@ -676,7 +664,23 @@ export async function readerClosure(distDir, shellSource, excluded, basePath) {
   return reached
 }
 
-async function snapshotInventory(root) {
+export async function stageReaderAssets({ assets, distDir, staging, basePath }) {
+  for (const path of assets) {
+    const source = join(distDir, path), destination = join(staging, path)
+    await mkdir(dirname(destination), { recursive: true })
+    if (path.endsWith('.css') && basePath !== '/') {
+      // The shell rebases its links, but each stylesheet also addresses its
+      // own fonts and images. Retarget only files this snapshot carries.
+      const css = await readFile(source, 'utf8')
+      const rebased = css.replace(/(\burl\(\s*["']?|@import\s*["'])(\/assets\/[^\s"')?#]+)/gi,
+        (original, start, url) => url.startsWith(basePath + 'assets/') || !assets.has(url.slice(1))
+          ? original : `${start}${basePath}${url.slice(1)}`)
+      await writeFile(destination, rebased)
+    } else await cp(source, destination)
+  }
+}
+
+export async function snapshotInventory(root) {
   const out = []
   async function walk(dir) {
     for (const entry of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {

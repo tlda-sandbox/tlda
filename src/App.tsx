@@ -39,7 +39,8 @@ import { fetchBookCollections, fetchDocConfig, fetchManifest, joinServedBase, ty
 import { requireProjectUpdate } from './projectUpdateResponse'
 import type { BookMember, DerivedCollectionMember } from './BookContext'
 import { resolveBookMembers } from './bookCollection'
-import { LOG_AGE_CURVE, SpaceTimeDots, type ChangelogCommit } from './overlays/SpaceTimeDots'
+import { logAgeDateTicks, SpaceTimeDots, type ChangelogCommit } from './overlays/SpaceTimeDots'
+import { matchesProjectSearchText, parseProjectSearchQuery, type CommitCountFilter, type CreatedAgeFilter, type ProjectSearchQuery } from './projectSearch'
 import { useFleetTheme } from './hooks/useFleetTheme'
 import { presentationLocationMatchesPage, presentationRoute } from './presentationRoute'
 // @ts-ignore — vanilla JS module
@@ -930,93 +931,6 @@ type ProjectHistoryIndex = {
   oldest: number | null
 }
 type ProjectChangelog = { commits: ChangelogCommit[]; totalPages: number; error?: string }
-type CommitCountFilter = { min?: number; max?: number }
-type CreatedAgeFilter = { minAgeMs?: number; maxAgeMs?: number }
-type ProjectSearchClause = { text: string; commitFilters: CommitCountFilter[]; createdAgeFilters: CreatedAgeFilter[] }
-type ProjectSearchQuery = { clauses: ProjectSearchClause[] }
-
-function commitRange(min?: number, max?: number): CommitCountFilter {
-  return {
-    ...(min !== undefined && { min }),
-    ...(max !== undefined && { max }),
-  }
-}
-
-function createdAgeRange(minAgeMs?: number, maxAgeMs?: number): CreatedAgeFilter {
-  return {
-    ...(minAgeMs !== undefined && { minAgeMs }),
-    ...(maxAgeMs !== undefined && { maxAgeMs }),
-  }
-}
-
-function parseDurationMs(raw: string | undefined) {
-  if (!raw) return undefined
-  const match = raw.match(/^(\d+)(ms|s|m|h|d|w)?$/i)
-  if (!match) return undefined
-  const value = Number(match[1])
-  if (!Number.isFinite(value)) return undefined
-  const unit = (match[2] || 'ms').toLowerCase()
-  const multiplier = unit === 'w' ? 7 * 24 * 60 * 60 * 1000
-    : unit === 'd' ? 24 * 60 * 60 * 1000
-      : unit === 'h' ? 60 * 60 * 1000
-        : unit === 'm' ? 60 * 1000
-          : unit === 's' ? 1000
-            : 1
-  return value * multiplier
-}
-
-function parseProjectSearchQuery(raw: string): ProjectSearchQuery {
-  const clauses = raw.split(/\s+or\s+/i).map(part => parseProjectSearchClause(part)).filter(clause =>
-    clause.text || clause.commitFilters.length > 0 || clause.createdAgeFilters.length > 0
-  )
-  return { clauses }
-}
-
-function parseProjectSearchClause(raw: string): ProjectSearchClause {
-  const commitFilters: CommitCountFilter[] = []
-  const createdAgeFilters: CreatedAgeFilter[] = []
-  let text = raw.replace(/\bcommits:(?:(\d*)\.\.(\d*)|(>=|<=|>|<)?(\d+))(?=\s|$)/gi, (match, rangeMin, rangeMax, op, value) => {
-    if (rangeMin !== undefined || rangeMax !== undefined) {
-      const min = rangeMin ? Number(rangeMin) : undefined
-      const max = rangeMax ? Number(rangeMax) : undefined
-      if ((min === undefined && max === undefined) || Number.isNaN(min) || Number.isNaN(max)) return match
-      commitFilters.push(commitRange(min, max))
-      return ' '
-    }
-
-    const lhs = value === undefined ? undefined : Number(value)
-    if (lhs === undefined || Number.isNaN(lhs)) return match
-    if (op === '>=') {
-      commitFilters.push({ min: lhs })
-    } else if (op === '>') {
-      commitFilters.push({ min: lhs + 1 })
-    } else if (op === '<=') {
-      commitFilters.push({ max: lhs })
-    } else if (op === '<') {
-      commitFilters.push({ max: lhs - 1 })
-    } else if (lhs !== undefined) {
-      commitFilters.push({ min: lhs, max: lhs })
-    } else {
-      return match
-    }
-    return ' '
-  })
-  text = text.replace(/\bcreated:(?:(\d+(?:ms|s|m|h|d|w)?)?\.\.(\d+(?:ms|s|m|h|d|w)?)?|(?:<=|<)?(\d+(?:ms|s|m|h|d|w)?))(?=\s|$)/gi, (match, rangeMin, rangeMax, value) => {
-    if (rangeMin !== undefined || rangeMax !== undefined) {
-      const minAgeMs = parseDurationMs(rangeMin)
-      const maxAgeMs = parseDurationMs(rangeMax)
-      if ((minAgeMs === undefined && maxAgeMs === undefined) || Number.isNaN(minAgeMs) || Number.isNaN(maxAgeMs)) return match
-      createdAgeFilters.push(createdAgeRange(minAgeMs, maxAgeMs))
-      return ' '
-    }
-    const maxAgeMs = parseDurationMs(value)
-    if (maxAgeMs === undefined || Number.isNaN(maxAgeMs)) return match
-    createdAgeFilters.push({ maxAgeMs })
-    return ' '
-  })
-  return { text: text.toLowerCase().trim().replace(/\s+/g, ' '), commitFilters, createdAgeFilters }
-}
-
 function matchesCommitFilters(info: ProjectHistoryIndex['projects'][string] | undefined, filters: CommitCountFilter[]) {
   if (filters.length === 0) return true
   if (!info) return false
@@ -1037,12 +951,6 @@ function matchesCreatedAgeFilters(createdAt: string | undefined, filters: Create
     (filter.minAgeMs === undefined || ageMs >= filter.minAgeMs)
     && (filter.maxAgeMs === undefined || ageMs <= filter.maxAgeMs)
   )
-}
-
-function matchesProjectSearchText(key: string, name: string | undefined, text: string, extra?: string) {
-  if (!text) return true
-  const haystack = `${name || ''} ${key} ${extra || ''}`.toLowerCase()
-  return text.split(/\s+/).every(term => haystack.includes(term))
 }
 
 function matchesProjectSearchQuery(
@@ -1687,22 +1595,7 @@ function DocumentPicker({
     ? { oldest: historyIndex.oldest, newest: timeAxisNow }
     : null
 
-  const dateTicks = timeRange
-    ? Array.from({ length: 5 }, (_, index) => {
-        const xProgress = index / 4
-        const ageFraction = Math.expm1((1 - xProgress) * Math.log1p(LOG_AGE_CURVE)) / LOG_AGE_CURVE
-        const timestamp = timeRange.newest - ageFraction * (timeRange.newest - timeRange.oldest)
-        return {
-          timestamp,
-          left: `${(index / 4) * 100}%`,
-          label: new Date(timestamp).toLocaleDateString(undefined, {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          }),
-        }
-      })
-    : []
+  const dateTicks = timeRange ? logAgeDateTicks(timeRange) : []
 
   const archivedFiltered = archived
     .filter(p => !restoredKeys.has(p.name))

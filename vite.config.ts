@@ -237,7 +237,7 @@ return {
   },
   build: {
     sourcemap: true,
-    rollupOptions: { input: { app: resolve(__dirname, 'index.html'), classroom: resolve(__dirname, 'classroom.html') } },
+    rollupOptions: { input: { app: resolve(__dirname, 'index.html'), classroom: resolve(__dirname, 'classroom.html'), 'notebook-index': resolve(__dirname, 'notebook-index.html'), 'notebook-compare': resolve(__dirname, 'notebook-compare.html') } },
   },
   server: {
     host: true,

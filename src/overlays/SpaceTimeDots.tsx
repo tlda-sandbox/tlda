@@ -7,16 +7,49 @@ export interface ChangelogCommit {
   changedPages: number[]
 }
 
+export interface TimeRange {
+  oldest: number
+  newest: number
+}
+
 interface SpaceTimeDotsProps {
   changelog: { commits: ChangelogCommit[]; totalPages: number }
-  timeRange?: { oldest: number; newest: number }
+  timeRange?: TimeRange
   timeScale?: 'linear' | 'log-age'
   showPageLabels?: boolean
+  editLabel?: (page: number, time: string) => string
   className?: string
   onSelect: (commit: ChangelogCommit, page: number) => void
 }
 
 export const LOG_AGE_CURVE = 4000
+
+/** Where a moment falls across the strip, from 0 (oldest) to 1 (newest). */
+export function timeAxisProgress(timestamp: number, range: TimeRange, scale: 'linear' | 'log-age' = 'linear') {
+  const span = Math.max(range.newest - range.oldest, 1)
+  const linearProgress = Math.max(0, Math.min(1, (timestamp - range.oldest) / span))
+  return scale === 'log-age'
+    ? 1 - Math.log1p((1 - linearProgress) * LOG_AGE_CURVE) / Math.log1p(LOG_AGE_CURVE)
+    : linearProgress
+}
+
+/** Five dates spaced evenly across a log-age strip, for its axis. */
+export function logAgeDateTicks(range: TimeRange) {
+  return Array.from({ length: 5 }, (_, index) => {
+    const xProgress = index / 4
+    const ageFraction = Math.expm1((1 - xProgress) * Math.log1p(LOG_AGE_CURVE)) / LOG_AGE_CURVE
+    const timestamp = range.newest - ageFraction * (range.newest - range.oldest)
+    return {
+      timestamp,
+      left: `${(index / 4) * 100}%`,
+      label: new Date(timestamp).toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      }),
+    }
+  })
+}
 
 function formatTime(timestamp: number) {
   return timeShort(timestamp)
@@ -27,6 +60,7 @@ export function SpaceTimeDots({
   timeRange,
   timeScale = 'linear',
   showPageLabels = true,
+  editLabel,
   className = '',
   onSelect,
 }: SpaceTimeDotsProps) {
@@ -43,19 +77,16 @@ export function SpaceTimeDots({
     }
 
     const commitTimes = changelog.commits.map(commit => commit.timestamp)
-    const oldest = timeRange?.oldest ?? Math.min(...commitTimes)
-    const newest = timeRange?.newest ?? Math.max(...commitTimes)
-    const span = Math.max(newest - oldest, 1)
+    const range = {
+      oldest: timeRange?.oldest ?? Math.min(...commitTimes),
+      newest: timeRange?.newest ?? Math.max(...commitTimes),
+    }
     const dots = changelog.commits.flatMap(commit => {
-      const linearProgress = Math.max(0, Math.min(1, (commit.timestamp - oldest) / span))
-      const xProgress = timeScale === 'log-age'
-        ? 1 - Math.log1p((1 - linearProgress) * LOG_AGE_CURVE) / Math.log1p(LOG_AGE_CURVE)
-        : linearProgress
-      const xPct = xProgress * 100
+      const xPct = timeAxisProgress(commit.timestamp, range, timeScale) * 100
       // Formatted once per changelog, not once per dot per render.
       const time = formatTime(commit.timestamp)
       return commit.changedPages.map(page => ({
-        label: `Open page ${page} at ${time}`,
+        label: editLabel?.(page, time) ?? `Open page ${page} at ${time}`,
         xPct: Math.max(0, Math.min(100, xPct)),
         yPct: changelog.totalPages === 1
           ? 50
@@ -83,7 +114,7 @@ export function SpaceTimeDots({
     }
 
     return { dots, yLabels }
-  }, [changelog, timeRange, timeScale])
+  }, [changelog, timeRange, timeScale, editLabel])
 
   if (dots.length === 0) return null
 
