@@ -2757,6 +2757,14 @@ export function ownsHighlightVoice(applyEdit) {
   return !!_accumulator?.highlight && _accumulator.applyEdit === applyEdit
 }
 
+// The next recognition result replaces the displayed interim at this offset.
+// With no interim it appends to whichever passage is now active.
+export function highlightInterimStart(applyEdit) {
+  return ownsHighlightVoice(applyEdit) && _span?.interimLen
+    ? _span.anchor + _span.committed.length
+    : Infinity
+}
+
 export function releaseHighlightVoice(applyEdit) {
   if (_pendingVoiceSend?.highlight === applyEdit) {
     clearTimeout(_pendingVoiceSend.timer)

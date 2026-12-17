@@ -1,12 +1,12 @@
 import { react, type Editor, type TLShape, type TLShapeId } from 'tldraw'
 import { beginJump } from './canvasJump'
 import { getHumanId, getHumanName } from './fleet/fleet-data.mjs'
-import { continuesPassage, excerptContext, highlightExcerpt, passageSettled, shiftedStart, spokenComments, type Segment } from './highlightCards'
+import { continuesPassage, excerptContext, highlightExcerpt, passageSettled, shiftedStart, speechSegment, spokenComments, type Segment } from './highlightCards'
 import { getViewerId } from './useYjsSync'
 import { YANK_HIGHLIGHT_COLOR } from './highlightYank'
 import { highlightTranscript } from './voiceTranscript'
 import {
-  canDictateHighlight, isRecording, onRecordingChange, onVoiceTargetChange, ownsHighlightVoice,
+  canDictateHighlight, highlightInterimStart, isRecording, onRecordingChange, onVoiceTargetChange, ownsHighlightVoice,
   releaseHighlightVoice, setVoiceAccumulator, submitWhenVoiceFinal,
 } from './voice.mjs'
 
@@ -260,30 +260,30 @@ export function beginHighlightCard(editor: Editor, id: TLShapeId, sourceForStrok
   // Speech after a split or merge goes to the marks it is about. The
   // transcript reads the destination as each final arrives.
   const transcripts = new Map<Segment, ReturnType<typeof highlightTranscript>>()
-  const sink = { destination: undefined as unknown as ReturnType<typeof highlightTranscript>['destination'] }
-  let segments: Segment[] = []
+  const segments: Segment[] = []
+  const sink = {
+    get destination() {
+      const segment = speechSegment(segments, highlightInterimStart(applyEdit))
+      return transcripts.get(segment)?.destination
+    },
+  }
   const open = (start: number, on: TLShapeId, passages: TLShapeId[]) => {
     const segment: Segment = { start, on, passages, createdAt: Date.now() }
-    if (dictating) {
-      const transcript = highlightTranscript(on)
-      transcripts.set(segment, transcript)
-      sink.destination = transcript.destination
-    }
+    if (dictating) transcripts.set(segment, highlightTranscript(on))
     segments.push(segment)
     return segment
   }
-  open(0, id, existing ? highlightGroup(editor, id) : [id])
+  let firstOnCard = open(0, id, existing ? highlightGroup(editor, id) : [id])
 
   let text = ''
-  let cardStart = 0
   const showSpeech = () => {
-    speech.textContent = text.slice(cardStart) || 'Listening…'
+    speech.textContent = text.slice(firstOnCard.start) || 'Listening…'
     speech.scrollTop = speech.scrollHeight
   }
   const applyEdit = (from: number, to: number, insert: string) => {
     text = text.slice(0, from) + insert + text.slice(to)
     for (const segment of segments) segment.start = shiftedStart(segment.start, from, to, insert.length)
-    cardStart = shiftedStart(cardStart, from, to, insert.length)
+    settleEarlier()
     showSpeech()
   }
 
@@ -314,6 +314,15 @@ export function beginHighlightCard(editor: Editor, id: TLShapeId, sourceForStrok
     }))
   }
 
+  // Show the new card immediately, but let the recognizer finish correcting
+  // the previous card before saving its comment and transcript destination.
+  const settleEarlier = () => {
+    const at = segments.indexOf(firstOnCard)
+    if (at > 0 && firstOnCard.start <= highlightInterimStart(applyEdit)) {
+      settle(segments.splice(0, at), firstOnCard.start, true)
+    }
+  }
+
   let lastMerge: Membership | null = null
   const snapped = new Set<TLShapeId>()
   // A stroke continuing the card's last mark joins its card and comment.
@@ -330,14 +339,11 @@ export function beginHighlightCard(editor: Editor, id: TLShapeId, sourceForStrok
   // Anything else starts a new card. Earlier speech is saved on the old one.
   const split = (p: Pending) => {
     // Move the card first: saving repaints it.
-    const at = segments.indexOf(p.segment)
-    const earlier = segments.slice(0, at)
-    segments = segments.slice(at)
-    cardStart = p.segment.start
+    firstOnCard = p.segment
     draft.id = p.id
     lastMerge = null
     showSpeech()
-    settle(earlier, p.segment.start, true)
+    settleEarlier()
   }
   const settlePending = () => {
     while (active === draft && draft.pending.length) {
@@ -474,6 +480,7 @@ export function beginHighlightCard(editor: Editor, id: TLShapeId, sourceForStrok
     editor.disposables.delete(dispose)
     if (dictating) releaseHighlightVoice(applyEdit)
     card.remove()
+    settleEarlier()
     // Strokes still unmatched keep their own comments.
     settle(segments, text.length, save && !draft.replacing)
   }

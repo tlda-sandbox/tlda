@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { continuesPassage, excerptContext, highlightExcerpt, passageSettled, shiftedStart, spokenComments, type Segment } from '../src/highlightCards.ts'
+import { continuesPassage, excerptContext, highlightExcerpt, passageSettled, shiftedStart, speechSegment, spokenComments, type Segment } from '../src/highlightCards.ts'
 import { appendTranscript, highlightTranscript } from '../src/voiceTranscript.ts'
 import { formatHighlight } from '../mcp-server/format-annotation.mjs'
 
@@ -66,6 +66,21 @@ test('speech keeps the marks it was said about, and words in flight stay before 
   assert.equal(shiftedStart(10, 10, 10, 5), 10)
   assert.equal(shiftedStart(10, 12, 14, 0), 10)
   assert.equal(shiftedStart(10, 2, 4, 5), 13)
+})
+
+test('a final correcting words from before Merge or Unmerge keeps their original passages', () => {
+  const alone = { start: 0, on: 'b', passages: ['b'], createdAt: 1 }
+  const pair = { start: 8, on: 'b', passages: ['a', 'b'], createdAt: 2 }
+  const segments = [alone, pair]
+  assert.equal(speechSegment(segments, 3), alone)
+  pair.start = shiftedStart(pair.start, 3, 8, 7)
+  assert.equal(speechSegment(segments, 10), pair)
+  const separate = { ...alone, start: 16, createdAt: 3 }
+  segments.push(separate)
+  assert.equal(speechSegment(segments, 12), pair)
+  assert.equal(speechSegment(segments, Infinity), separate)
+  segments.push({ ...pair, start: 16, createdAt: 4 })
+  assert.equal(speechSegment(segments, 16), segments[3])
 })
 
 test('the transcript files speech after a merge under both passages', async t => {

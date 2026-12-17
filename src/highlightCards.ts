@@ -67,6 +67,15 @@ export function shiftedStart(start: number, from: number, to: number, inserted: 
   return from + inserted
 }
 
+// At a shared boundary (e.g. Merge then Unmerge without speech), the most
+// recent segment owns new words. A correction starts inside an earlier one.
+export function speechSegment(segments: Segment[], offset: number) {
+  for (let i = segments.length - 1; i > 0; i--) {
+    if (segments[i].start <= offset) return segments[i]
+  }
+  return segments[0]
+}
+
 const sameMarks = (a: string[], b: string[]) => a.length === b.length && a.every(id => b.includes(id))
 
 // Consecutive segments about the same marks are one comment, stored on the
