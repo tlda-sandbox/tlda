@@ -460,7 +460,11 @@ export async function stageIndexPages({ repo, distDir, basePath }) {
     const source = join(distDir, built)
     if (!existsSync(source)) throw new Error(`Notebook index: ${distDir} holds no ${built}; build the client with the notebook inputs first`)
     for (const path of await readerClosure(distDir, source, () => false, basePath)) assets.add(path)
-    shells.push({ html: await readFile(source, 'utf8'), staged })
+    // Vite injects the build machine's app endpoints into every entry page.
+    // The static index and comparison page read only the published files.
+    const html = (await readFile(source, 'utf8')).replace(/<script>\s*window\.__TLDA_CONFIG__\s*=.*?<\/script>\s*/gs, '')
+    if (html.includes('__TLDA_CONFIG__')) throw new Error(`${source} still contains the build machine's app configuration, so the notebook pages were not staged`)
+    shells.push({ html, staged })
   }
   await stageReaderAssets({ assets, distDir, staging: siteDir, basePath })
   for (const { html, staged } of shells) {
