@@ -44,13 +44,13 @@ export function ReaderPills({ projectName, children, after }: {
   const { back, landing, forward } = useValue('canvas jumps', () =>
     jumpHistory(editor, { activateSpatialDocument, currentSpatialDocument, spatialNavigationDocuments }).get(), [editor])
   return <div className="build-pills-row">
+    {children}
+    <PaperLeanTogglePill projectName={projectName} />
+    {after}
     <JumpControls
       onBack={back.length ? () => followJump(editor, 'back') : undefined}
       onCenter={landing ? () => followJump(editor, 'center') : undefined}
       onForward={forward.length ? () => followJump(editor, 'forward') : undefined}
     />
-    {children}
-    <PaperLeanTogglePill projectName={projectName} />
-    {after}
   </div>
 }

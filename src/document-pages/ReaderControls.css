@@ -14,13 +14,19 @@ body.tlda-pan-mode iframe {
 /* Stacks above tldraw watermark — column grows upward from bottom */
 .bottom-panels {
   position: fixed;
-  bottom: 44px;
-  left: 16px;
+  /* Leave 2px above the 36px desktop watermark. */
+  bottom: calc(max(6px, env(safe-area-inset-bottom)) + 38px);
+  left: max(16px, env(safe-area-inset-left));
   z-index: 1000;
   display: flex;
   flex-direction: column;
   gap: 8px;
   pointer-events: none;
+}
+
+/* The narrow canvas uses a vertical, 52px-tall watermark. */
+.tl-container:has(> [class*="watermark"][data-mobile="true"]) .bottom-panels {
+  bottom: calc(max(6px, env(safe-area-inset-bottom)) + 54px);
 }
 
 .build-pills-row {

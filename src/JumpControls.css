@@ -2,10 +2,7 @@
   display: inline-flex;
   align-items: center;
   pointer-events: auto;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--text-bright);
+  color: var(--pill-icon-color);
   touch-action: manipulation;
 }
 
@@ -16,19 +13,20 @@
   height: 28px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
   color: inherit;
   background: transparent;
+  opacity: 0.12;
   cursor: pointer;
 }
 
 .jump-controls button:disabled {
-  opacity: 0.35;
+  opacity: 0.06;
   cursor: default;
 }
 
-.jump-controls button:enabled:hover {
-  background: var(--surface-raised);
+.jump-controls button:enabled:is(:hover, :focus-visible, :active) {
+  color: var(--pill-icon-color-hover);
+  opacity: var(--ui-tone-active);
 }
 
 .jump-controls svg {
@@ -46,6 +44,15 @@
     width: 34px;
     height: 34px;
   }
+}
+
+/* Align the three targets with the 96px face of the tldraw mark. */
+.build-pills-row > .jump-controls {
+  margin-left: 2px;
+}
+
+.build-pills-row > .jump-controls button {
+  width: 32px;
 }
 
 .annotation-viewer > .jump-controls,
