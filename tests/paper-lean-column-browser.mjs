@@ -316,17 +316,100 @@ const checks = {
     return { hand, cameraScrolled: Math.round(camera0.y - camera1.y), change: change(before, after), expect: { dx: 0, dy: hand },
       pass: change(before, after).dx === 0 && Math.abs(change(before, after).dy - hand) <= 1 }
   } },
-  // A column saved left of its place beside the paper (dx -1,438, seen on a
-  // real client, where the bar lay under the HUD panels and a press on it
-  // never started a drag): the column is beside the paper, and its bar can
-  // be taken and dragged.
-  over: { viewport: { width: 1600, height: 1000 }, offset: { dx: -1438, dy: 26450 }, async run(page) {
-    const before = await read(page)
-    const { at, tool } = await drag(page)
-    await sleep(3000)
-    const after = await read(page)
-    return { barOnScreen: at, tool, before: before.offset, after: after.offset, change: change(before, after), expect: { dy: DY },
-      pass: tool.endsWith('translating') && after.offset.dx >= 0 && change(before, after).dy === DY }
+  // Cross the paper with a real pointer, re-grab over the paper, then leave
+  // Lean to its left. The bar changes edges only on release.
+  over: { viewport: { width: 1600, height: 1000 }, offset: { dx: 0, dy: 0 }, async run(page) {
+    const state = () => page.evaluate(([bar, section, key]) => {
+      const editor = window.__tldraw_editor__
+      const shapes = editor.getCurrentPageShapes()
+      const paper = shapes.filter(s => s.type === 'svg-page' && !s.meta.managedKind).map(s => {
+        const { x, y, w, h } = editor.getShapePageBounds(s)
+        return { id: s.id, x, y, w, h }
+      }).sort((a, b) => a.y - b.y)
+      const lean = shapes.filter(s => s.id.startsWith(section))
+      const left = lean[0].x
+      const right = left + Math.max(...lean.map(s => s.props.w))
+      const camera = editor.getCamera()
+      return { paper, left, right, firstSectionY: Math.min(...lean.map(s => s.y)),
+        barX: editor.getShape(bar).x, camera: { x: camera.x, y: camera.y, z: camera.z },
+        wireEnds: Array.from(document.querySelectorAll('[data-paper-lean-circuit] path'), path => {
+          return path.getPointAtLength(path.getTotalLength()).x
+        }),
+        offset: JSON.parse(localStorage.getItem(key)), tool: editor.getPath() }
+    }, [BAR, SECTION, KEY])
+    const initial = await state()
+    const paperLeft = Math.min(...initial.paper.map(p => p.x))
+    const paperRight = Math.max(...initial.paper.map(p => p.x + p.w))
+    const width = initial.right - initial.left
+    const overlapX = paperRight - (paperRight - paperLeft) / 4
+    const leftX = paperLeft - width - 60
+    // The return drag holds the right edge until release. Keep that edge
+    // on screen throughout, with the first section in view for its wires.
+    const fitCamera = () => page.evaluate(({ leftX, rightRailX, y }) => {
+      const editor = window.__tldraw_editor__
+      const viewport = editor.getViewportScreenBounds()
+      const z = Math.min(1, (viewport.w - 320) / (rightRailX - leftX))
+      editor.setCamera({ x: 160 / z - leftX, y: viewport.h / 2 / z - y, z })
+    }, { leftX, rightRailX: initial.right + 10, y: initial.firstSectionY + 100 })
+    await fitCamera()
+    await page.waitForFunction(() => document.querySelector('[data-paper-lean-circuit] path'))
+    const before = await state()
+    const close = (actual, expected) => assert.ok(Math.abs(actual - expected) <= 2, [actual, expected].join(' vs '))
+    const wiresAt = (current, x) => {
+      assert.ok(current.wireEnds.length, 'paper citations drew connecting lines')
+      for (const end of current.wireEnds) close(end, x)
+    }
+    const dragTo = async (columnX, oldEdge) => {
+      const start = await state()
+      const at = await barOnScreen(page)
+      const finishX = at.x + (columnX - start.left) * start.camera.z
+      await page.mouse.move(at.x, at.y)
+      await page.mouse.down()
+      await page.mouse.move(finishX, at.y, { steps: 30 })
+      await sleep(150)
+      const held = await state()
+      assert.equal(held.tool, 'select.translating')
+      close(held.left, columnX)
+      close(held.barX - held[oldEdge], start.barX - start[oldEdge])
+      close((await barOnScreen(page)).x, finishX)
+      wiresAt(held, held[oldEdge])
+      await page.mouse.up()
+      await sleep(150)
+      const released = await state()
+      close(released.left, columnX)
+      assert.deepEqual(released.paper, start.paper)
+      assert.deepEqual(released.camera, start.camera)
+      return released
+    }
+
+    const overlap = await dragTo(overlapX, 'left')
+    assert.ok(overlap.barX > paperLeft && overlap.barX < paperRight)
+    close(overlap.barX, overlap.left - 10)
+    const left = await dragTo(leftX, 'left')
+    close(left.barX, left.right + 10)
+    wiresAt(left, left.right)
+    assert.ok(left.offset.dx < 0)
+
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(([bar, section]) => {
+      const editor = window.__tldraw_editor__
+      const shapes = editor?.getCurrentPageShapes().filter(s => s.id.startsWith(section))
+      const handle = editor?.getShape(bar)
+      return shapes?.length > 1 && handle && Math.abs(handle.x - Math.max(...shapes.map(s => s.x + s.props.w)) - 10) <= 2
+    }, [BAR, SECTION])
+    await fitCamera()
+    await page.waitForFunction(() => document.querySelector('[data-paper-lean-circuit] path'))
+    const reloaded = await state()
+    assert.deepEqual(reloaded.offset, left.offset)
+    assert.deepEqual(reloaded.paper, before.paper)
+    close(reloaded.left, left.left)
+    close(reloaded.barX, left.barX)
+    wiresAt(reloaded, reloaded.right)
+
+    const right = await dragTo(before.left - 80, 'right')
+    close(right.barX, right.left - 10)
+    wiresAt(right, right.left)
+    return { pass: true, before, overlap, left, reloaded, after: right }
   } },
   // A release the hand did not make: a pointerup arrives mid-drag (seen on a
   // real client as a rebuild landed, button still held). The drag goes on,

@@ -44,6 +44,8 @@ export interface ColumnHandleOptions {
   meta: (bounds: Bounds) => TLShape['meta']
   /** A drag, axis-locked, after the handle has moved to (x, y). Runs outside the store listener. */
   onDrag: (dx: number, dy: number, at: { x: number; y: number }) => void
+  /** Use the browser release or cancellation when the column changes edges on release. */
+  finishOnNativeRelease?: boolean
   /** Resting opacity of the vertical rail (defaults to 0.05). */
   opacity?: number
   /** Line weight of the vertical rail (defaults to 's'). */
@@ -69,6 +71,11 @@ const gesturesOf = (editor: Editor) => {
   if (!map) gestures.set(editor, map = new Map())
   return map
 }
+export function isColumnHandleDragging(editor: Editor, id: TLShapeId) {
+  const gesture = gestures.get(editor)?.get(id)
+  return !!gesture && !gesture.closed
+}
+
 // The latest press, per editor.
 const presses = new WeakMap<Editor, Press>()
 
@@ -135,6 +142,16 @@ export class ColumnHandle {
     return gesture
   }
 
+  private release(point?: Point) {
+    const map = gesturesOf(this.editor)
+    const gesture = map.get(this.options.id)
+    if (!gesture || gesture.end) return
+    gesture.end = point ?? gesture.at
+    gesture.releasedAt = performance.now()
+    setTimeout(() => { if (map.get(this.options.id) === gesture && gesture.end) map.delete(this.options.id) }, REOPEN_MS)
+    this.scheduleEmit()
+  }
+
   /**
    * Give the column the part of the gesture's movement it has not had yet.
    * Runs outside the store listener: store writes cannot happen inside one.
@@ -172,11 +189,17 @@ export class ColumnHandle {
     const y = middleY - COLUMN_HANDLE_HEIGHT / 2
     // One left by the column's previous layout is taken over, not replaced:
     // replacing it ended a drag in progress whenever the column was rebuilt.
-    if (this.editor.getShape(this.options.id)) {
-      this.toPage()
-      this.place(() => this.editor.updateShape(this.shape(x, y)))
-    } else this.editor.createShape(this.shape(x, y))
-    this.pos = { x, y }
+    const existing = this.editor.getShape(this.options.id)
+    if (existing && this.options.finishOnNativeRelease && isColumnHandleDragging(this.editor, this.options.id)) {
+      this.pos = this.pagePoint(existing)
+      this.scheduleEmit()
+    } else {
+      if (existing) {
+        this.toPage()
+        this.place(() => this.editor.updateShape(this.shape(x, y)))
+      } else this.editor.createShape(this.shape(x, y))
+      this.pos = { x, y }
+    }
     // A container the handle is dragged over (a frame, a drop target) does
     // not take it in: in a container its x and y are the container's, and
     // the column read them as a drag the size of the container's position.
@@ -194,13 +217,8 @@ export class ColumnHandle {
         const gesture = this.translating() ? this.openGesture() : map.get(this.options.id)
         if (gesture && !gesture.end) gesture.at = { x: info.point.x, y: info.point.y }
       }
-      if (info.name === 'pointer_up') {
-        const gesture = map.get(this.options.id)
-        if (!gesture || gesture.end) return
-        gesture.end = { x: info.point.x, y: info.point.y }
-        gesture.releasedAt = performance.now()
-        setTimeout(() => { if (map.get(this.options.id) === gesture && gesture.end) map.delete(this.options.id) }, REOPEN_MS)
-        this.scheduleEmit()
+      if (info.name === 'pointer_up' && !this.options.finishOnNativeRelease) {
+        this.release({ x: info.point.x, y: info.point.y })
       }
     }
     this.editor.on('event', onEvent)
@@ -212,6 +230,7 @@ export class ColumnHandle {
       const gesture = gesturesOf(this.editor).get(this.options.id)
       if (!gesture || e.pointerId !== gesture.pointerId || !(e.buttons & 1)) return
       if (gesture.end) {
+        if (this.options.finishOnNativeRelease) return
         if (performance.now() - gesture.releasedAt > REOPEN_MS) {
           gesturesOf(this.editor).delete(this.options.id)
           return
@@ -228,12 +247,25 @@ export class ColumnHandle {
       const map = gesturesOf(this.editor)
       if (map.get(this.options.id)?.end) map.delete(this.options.id)
     }
+    // A rebuild can dispatch a canvas release while the pointer is still down.
+    // Use the real pointer for rails that move to their other edge on release.
+    const onNativeRelease = (e: PointerEvent) => {
+      if (!e.isTrusted || (e.buttons & 1) || gesturesOf(this.editor).get(this.options.id)?.pointerId !== e.pointerId) return
+      this.release(e.type === 'pointerup' ? { x: e.clientX, y: e.clientY } : undefined)
+    }
+    if (this.options.finishOnNativeRelease) {
+      doc.addEventListener('pointerup', onNativeRelease, true)
+      doc.addEventListener('pointercancel', onNativeRelease, true)
+      this.stops.push(() => doc.removeEventListener('pointerup', onNativeRelease, true))
+      this.stops.push(() => doc.removeEventListener('pointercancel', onNativeRelease, true))
+    } else {
+      doc.addEventListener('pointerup', onEnd, true)
+      this.stops.push(() => doc.removeEventListener('pointerup', onEnd, true))
+    }
     doc.addEventListener('pointermove', onMove, true)
     doc.addEventListener('pointerdown', onEnd, true)
-    doc.addEventListener('pointerup', onEnd, true)
     this.stops.push(() => doc.removeEventListener('pointermove', onMove, true))
     this.stops.push(() => doc.removeEventListener('pointerdown', onEnd, true))
-    this.stops.push(() => doc.removeEventListener('pointerup', onEnd, true))
     this.stops.push(this.editor.store.listen(({ changes, source }) => {
       if (this.destroyed) return
       for (const r of Object.values(changes.removed) as TLRecord[]) {

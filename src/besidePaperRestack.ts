@@ -1,7 +1,7 @@
 import { createShapeId, react, type Editor, type TLShape, type TLShapeId } from 'tldraw'
 import type { SvgPage } from './loaders/types'
 import { BESIDE_PAPER_ROLE, besidePaperX, paperPageTop, stackBesidePaper } from './loaders/besidePaper'
-import { ColumnHandle, COLUMN_HANDLE_HEIGHT } from './hooks/columnHandle'
+import { ColumnHandle, COLUMN_HANDLE_HEIGHT, isColumnHandleDragging } from './hooks/columnHandle'
 import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from './wm/page-column-surface'
 import { requestManagedSurface, type ManagedSurfaceOwner } from './wm/managed-surfaces'
 import { isPaperLeanVisible, registerPaperLeanEditor, subscribePaperLeanVisibility } from './paperLeanVisibility'
@@ -19,13 +19,14 @@ import { isPaperLeanVisible, registerPaperLeanEditor, subscribePaperLeanVisibili
 // position that arrives from elsewhere is put back by this viewer's re-stack.
 
 type Offset = { dx: number; dy: number }
+const RAIL_GAP = 10
+type RailSide = 'left' | 'right'
 const offsetKey = (project: string) => `tlda-paper-lean-offset:${project}`
 
 function readOffset(project: string): Offset {
   try {
     const value = JSON.parse(localStorage.getItem(offsetKey(project)) || 'null')
-    // Never left of its place beside the paper: an offset saved further left reads as there.
-    if (Number.isFinite(value?.dx) && Number.isFinite(value?.dy)) return { dx: Math.max(0, value.dx), dy: value.dy }
+    if (Number.isFinite(value?.dx) && Number.isFinite(value?.dy)) return { dx: value.dx, dy: value.dy }
   } catch { /* none remembered */ }
   return { dx: 0, dy: 0 }
 }
@@ -49,7 +50,11 @@ export function compareColumnRightEdge(editor: Editor): number | null {
   return maxRight
 }
 
-const watched = new WeakMap<Editor, { project: string; readingOffset: Offset; stop: (successor?: boolean) => void }>()
+const watched = new WeakMap<Editor, { project: string; readingOffset: Offset; railSide: () => RailSide; stop: (successor?: boolean) => void }>()
+
+export function getPaperLeanRailSide(editor: Editor): RailSide {
+  return watched.get(editor)?.railSide() ?? 'left'
+}
 
 export function watchBesidePaper(
   editor: Editor, parts: SvgPage[], paper: SvgPage[], project: string,
@@ -69,14 +74,17 @@ export function watchBesidePaper(
   const offset = readOffset(project)
   const readingOffset = previous?.project === project ? { ...previous.readingOffset } : { dx: 0, dy: 0 }
   const minimumX = () => besidePaperX(paper, { compareColumnRight: compareColumnRightEdge(editor) })
-  // The column never lies over the paper: it goes right of its place beside
-  // the paper, never left of it.
-  const currentX = () => minimumX() + Math.max(0, offset.dx + readingOffset.dx)
+  const currentX = () => minimumX() + offset.dx + readingOffset.dx
   const currentY = () => start + offset.dy + readingOffset.dy
 
   let handle: ColumnHandle | null = null
   let disposed = false
   const handleId = createShapeId(`paper-lean-handle-${project}`)
+  const paperMidX = (Math.min(...paper.map(page => page.bounds.minX)) + Math.max(...paper.map(page => page.bounds.maxX))) / 2
+  let columnWidth = Math.max(...sections.map(section => section.bounds.w))
+  const sideAt = (x: number): RailSide => x + columnWidth / 2 < paperMidX ? 'right' : 'left'
+  let railSide = previous?.project === project && isColumnHandleDragging(editor, handleId) ? previous.railSide() : sideAt(currentX())
+  const railX = (x: number) => railSide === 'right' ? x + columnWidth + RAIL_GAP : x - RAIL_GAP
 
   // Local-only visibility & drag-rail hover styling: never mutates shared Yjs shapes.
   const styleEl = typeof window !== 'undefined' && window.document?.head
@@ -99,7 +107,7 @@ export function watchBesidePaper(
     // redirects a press on the rail into the nearby iframe and cancels the drag.
     const rail = `[data-shape-id="${CSS.escape(handleId)}"]`
     styleEl.textContent = `
-      ${rail} { cursor: grab; transition: opacity 0.15s ease; }
+      ${rail} { cursor: grab; transition: opacity 0.15s ease; z-index: calc(var(--tlda-z-fleet-shape) - 1) !important; }
       ${rail}:hover { opacity: 0.78 !important; }
       ${rail}::before {
         content: "";
@@ -126,7 +134,7 @@ export function watchBesidePaper(
   }
   const syncHandle = (x: number) => {
     const shape = editor.getShape(handleId)
-    const targetX = x - 10
+    const targetX = railX(x)
     const targetY = handleMiddle() - COLUMN_HANDLE_HEIGHT / 2
     if (!shape || (Math.abs(shape.x - targetX) <= 0.5 && Math.abs(shape.y - targetY) <= COLUMN_HANDLE_HEIGHT / 4)) return
     // Never under a drag in progress: the drag is the pointer's, not the bar's place.
@@ -145,6 +153,10 @@ export function watchBesidePaper(
     const dy = offset.dy + readingOffset.dy
     const ys = stackBesidePaper(tops.map(top => top === null ? null : top + dy), shapes.map(shape => (shape!.props as { h: number }).h), currentY())
     const x = currentX()
+    if (!isColumnHandleDragging(editor, handleId)) {
+      columnWidth = Math.max(...shapes.map(shape => (shape!.props as { w: number }).w))
+      railSide = sideAt(x)
+    }
     const moves = shapes.flatMap((shape, i) => shape!.y === ys[i] && shape!.x === x ? [] : [{ id: shape!.id, type: shape!.type, x, y: ys[i] }])
     // Sync only sends user changes: applied as remote, these stay in this tab.
     editor.store.mergeRemoteChanges(() => {
@@ -178,7 +190,9 @@ export function watchBesidePaper(
     editor.store.sideEffects.registerAfterChangeHandler('shape', (before, after, source) => {
       const moved = before.x !== after.x || before.y !== after.y
       if (ids.includes(after.id)) {
-        if ((before.props as { h?: number }).h !== (after.props as { h?: number }).h || (moved && source === 'remote')) scheduleRestack()
+        const prior = before.props as { w?: number; h?: number }
+        const next = after.props as { w?: number; h?: number }
+        if (prior.w !== next.w || prior.h !== next.h || (moved && source === 'remote')) scheduleRestack()
         return
       }
       // Another viewer's placement of the handle (this tab's own come back here
@@ -206,15 +220,16 @@ export function watchBesidePaper(
       id: handleId,
       opacity: 0.3,
       local: true,
+      finishOnNativeRelease: true,
       meta: bounds => pageColumnHandleShapeMeta(requestManagedSurface(window, createPageColumnHandleSurfaceRequest({ columnKey: `paper-lean-${project}`, bounds, owner, source }))),
       onDrag: (dx, dy) => {
-        offset.dx = Math.max(0, offset.dx + dx)
+        offset.dx += dx
         offset.dy += dy
         writeOffset(project, offset)
         restack()
       },
     })
-    handle.create(currentX() - 10, handleMiddle())
+    handle.create(railX(currentX()), handleMiddle())
   })
   // Keep the bar level with the view as the reader moves down the paper.
   let followScheduled = false
@@ -245,7 +260,7 @@ export function watchBesidePaper(
     if (successor) handle?.detach()
     else handle?.destroy()
   }
-  watched.set(editor, { project, readingOffset, stop })
+  watched.set(editor, { project, readingOffset, railSide: () => railSide, stop })
   editor.disposables.add(detach)
   restack()
   return stop
