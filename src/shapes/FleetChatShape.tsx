@@ -2494,6 +2494,23 @@ function TaskBriefView({ taskId, renderCtx, expandedRows }: { taskId: string; re
   return <div data-semantic-key={taskId} {...rendered} />
 }
 
+// A single activity row can hold thousands of messages inside folded threads.
+// Keep their original nodes in the template until needed. Only live rows need
+// collapse controls or should participate in the chat's DOM measurements.
+type ThreadMiddle = HTMLElement & { foldMounts?: ReturnType<typeof mountFoldCollapses> }
+function showThreadMiddle(middle: ThreadMiddle, open: boolean, expandedRows: Set<string>) {
+  const template = middle.querySelector<HTMLTemplateElement>(':scope > template')
+  if (template && open && !middle.foldMounts) {
+    middle.append(template.content)
+    middle.foldMounts = mountFoldCollapses(middle, expandedRows)
+  } else if (template && !open && middle.foldMounts) {
+    for (const mount of middle.foldMounts) mount.unmount()
+    delete middle.foldMounts
+    while (template.nextSibling) template.content.append(template.nextSibling)
+  }
+  middle.style.display = open ? '' : 'none'
+}
+
 function ThreadChatOperationView({
   descriptor,
   renderCtx,
@@ -2575,18 +2592,24 @@ function ThreadChatOperationView({
 
   useEffect(() => { void load() }, [load])
 
-  useLayoutEffect(() => {
-    if (viewRef.current && html) restoreExpansions(viewRef.current)
-  }, [html, restoreExpansions])
-
   // The rows a thread reads carry their own folds; their collapse mounts here.
   useLayoutEffect(() => {
     const root = viewRef.current
     if (!root || !html) return
+    const middle = root.querySelector<HTMLElement>('.pretty-more-rows')
     const roots = mountFoldCollapses(root, expandedRows)
-    syncFloatingCollapseTree(root.closest('.thread-shell') || root)
-    return () => { for (const r of roots) r.unmount() }
+    return () => {
+      if (middle) showThreadMiddle(middle, false, expandedRows)
+      for (const r of roots) r.unmount()
+    }
   }, [html, expandedRows])
+
+  useLayoutEffect(() => {
+    const root = viewRef.current
+    if (!root || !html) return
+    restoreExpansions(root)
+    syncFloatingCollapseTree(root.closest('.thread-shell') || root)
+  }, [html, restoreExpansions])
 
   // Two controls, which is what "1 expand and one collapsed" meant: the gap
   // marker in the middle expands, and this floats at the left edge to collapse.
@@ -2614,7 +2637,7 @@ function ThreadChatOperationView({
       // The row-height change re-renders the anchored list; clear the remembered
       // fold first so its restore pass does not immediately reopen this middle.
       forgetExpansion(moreRows, index)
-      moreRows.style.display = 'none'
+      showThreadMiddle(moreRows, false, expandedRows)
       const btn = moreRows.parentElement?.querySelector('.pretty-expand-btn') as HTMLElement | null
       if (btn) {
         if (btn.dataset.collapsedLabel) btn.textContent = btn.dataset.collapsedLabel
@@ -2624,7 +2647,7 @@ function ThreadChatOperationView({
     root.closest('.thread-shell')?.classList.remove('thread-middle-open')
     syncFloatingCollapseFor(shell)
     landCollapsedRemnant(scroller, shell, controlY)
-  }, [forgetExpansion])
+  }, [forgetExpansion, expandedRows])
 
   return (
     <div className="semantic-operation-expanded-shell thread-shell">
@@ -2755,7 +2778,7 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
   const semanticBody = root.closest('.semantic-operation-body')
   const item = root.closest<HTMLElement>('[data-item-key]')?.dataset.itemKey
   const scope = root.closest<HTMLElement>('[data-semantic-key]')?.dataset.semanticKey
-  const result = root.dataset.searchResultKey
+  const result = root.classList.contains('pretty-more-rows') ? 'thread-middle' : root.dataset.searchResultKey
   // Markdown is also rendered outside chat. Attach its floating control only
   // in the chat and search surfaces that own the scroll position.
   root.querySelectorAll<HTMLElement>('.code-block-wrap').forEach((wrap, index) => {
@@ -5085,7 +5108,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
       root.querySelectorAll<HTMLElement>('.pretty-more-rows').forEach((moreRows, i) => {
         const key = prettyFoldKey(itemKey, moreRows, i)
         if (expanded.has(key) || expanded.has(itemKey)) {
-          moreRows.style.display = ''
+          showThreadMiddle(moreRows, true, expanded)
           const btn = moreRows.parentElement?.querySelector('.pretty-expand-btn') as HTMLElement | null
           if (btn) {
             if (!btn.dataset.collapsedLabel) btn.dataset.collapsedLabel = btn.textContent || 'Expand'
@@ -5200,7 +5223,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     if (!button || !more) return
     const open = more.style.display === 'none'
     button.dataset.collapsedLabel ||= button.textContent || 'Expand'
-    more.style.display = open ? '' : 'none'
+    showThreadMiddle(more, open, expandedRowsRef.current)
     button.textContent = open ? '' : button.dataset.collapsedLabel
     button.classList.toggle('thread-fold-open', open)
     const threadShell = button.closest('.thread-shell')

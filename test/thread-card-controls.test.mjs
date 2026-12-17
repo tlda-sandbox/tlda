@@ -85,6 +85,20 @@ test('the hidden middle is present, not another ellipsis', () => {
   for (const n of [6, 7, 8, 9, 10, 11, 12, 13]) assert.match(middle, new RegExp(`message ${n}\\b`))
 })
 
+test('a folded thread keeps its middle out of live chat queries until expanded', async () => {
+  const { JSDOM } = await import('jsdom')
+  const dom = new JSDOM(renderThreadRows(threadRows(1, 16), ctx))
+  const doc = dom.window.document
+  const middle = doc.querySelector('.pretty-more-rows')
+  assert.equal(doc.querySelectorAll('.chat-line').length, 5)
+  const rows = middle.querySelector('template').content
+  assert.equal(rows.querySelectorAll('.chat-line').length, 11)
+  middle.append(rows)
+  assert.equal(doc.querySelectorAll('.chat-line').length, 16)
+  assert.match(middle.textContent, /message 14\b/)
+  dom.window.close()
+})
+
 // Expanded thread cards render the messages as normal chat content. The only
 // thread-level fold is the middle row marker; individual message bodies do not
 // carry an independent max-height that survives expansion.
@@ -192,14 +206,14 @@ test('a search card renders neither an expand nor a collapse control', () => {
   const html = renderActivityGroup([{
     from: 'fleet:codex',
     timestamp: '2026-08-14T07:05:12.055Z',
-    _toolName: 'tool_search',
+    _toolName: 'mcp__tlda__search',
     _toolArg: 'source edit',
     _toolInput: { query: 'source edit', limit: 20 },
   }], ctx)
   const source = readFileSync(new URL('../src/shapes/FleetChatShape.tsx', import.meta.url), 'utf8')
 
   assert.match(html, /semantic-search-operation/)
-  assert.match(html, /class="semantic-operation-body" data-semantic-operation=/)
+  assert.match(html, /class="semantic-operation-body" data-semantic-key="[^"]+" data-semantic-operation=/)
   // The card is the whole surface: no expand marker, under any label.
   assert.doesNotMatch(html, /pretty-expand-btn/)
   assert.doesNotMatch(html, /Show all search results/)
@@ -249,7 +263,8 @@ test('a long bash tool call labels the card once', () => {
 test('a collapsed thread does not render the floating collapse control', () => {
   const source = readFileSync(new URL('../src/shapes/FleetChatShape.tsx', import.meta.url), 'utf8')
   const start = source.indexOf('function ThreadChatOperationView(')
-  const end = source.indexOf('\nfunction SemanticChatOperationView(', start)
+  const end = source.indexOf('\n}\n', start)
+  assert.ok(start >= 0 && end > start)
   const component = source.slice(start, end)
   const css = readFileSync(new URL('../src/shapes/fleet-chat.css', import.meta.url), 'utf8')
 
@@ -367,7 +382,7 @@ test('merged thread cards keep separate folds', async () => {
 test('the re-dispatched tap does not leave a second click behind', () => {
   const source = readFileSync(new URL('../src/shapes/FleetChatShape.tsx', import.meta.url), 'utf8')
 
-  assert.match(source, /redispatchedTapTarget = hit\s*\n\s*hit\.click\(\)/)
+  assert.match(source, /redispatchedTapTarget = (\w+)\s*\n\s*\1\.click\(\)/)
   assert.match(source, /const onClickCapture = \(e: MouseEvent\) => \{/)
   // Capture phase, or it arrives after the inline handler it has to stop.
   assert.match(source, /addEventListener\('click', onClickCapture, true\)/)

@@ -846,7 +846,7 @@ export function renderThreadRows(msgs, ctx, headerText = '') {
     const hiddenRows = list.slice(front, list.length - tail).map(m => renderThreadMsg(m, ctx)).join('')
     rows = list.slice(0, front).map(m => renderThreadMsg(m, ctx)).join('')
       + `<div class="pretty-expand-btn" data-fold-id="thread-middle">… ${hiddenCount} messages …</div>`
-      + `<div class="pretty-more-rows" data-fold-id="thread-middle" style="display:none">${hiddenRows}</div>`
+      + `<div class="pretty-more-rows" data-fold-id="thread-middle" style="display:none"><template>${hiddenRows}</template></div>`
       + (tail ? list.slice(-tail).map(m => renderThreadMsg(m, ctx)).join('') : '')
   } else {
     rows = list.map(m => renderThreadMsg(m, ctx)).join('')
