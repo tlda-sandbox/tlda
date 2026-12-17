@@ -1,12 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { continuesPassage, passageSettled, shiftedStart, spokenComments, type Segment } from '../src/highlightCards.ts'
+import { continuesPassage, excerptContext, passageSettled, shiftedStart, spokenComments, type Segment } from '../src/highlightCards.ts'
 import { appendTranscript, highlightTranscript } from '../src/voiceTranscript.ts'
 import { formatHighlight } from '../mcp-server/format-annotation.mjs'
 
 const mark = (...lines: Array<[number, string, number, number]>) => ({
   sourceLines: lines.map(([line, content, hlStart, hlEnd]) =>
     ({ anchored: true, file: 'paper.tex', line, content, highlighted: true, hlStart, hlEnd })),
+})
+
+test('a card locates the marked letters without moving its anchor to an earlier occurrence', () => {
+  const line = 'First topics and then more topics for this class'
+  const start = line.lastIndexOf('topics')
+  const selected = mark([6, line, start - 1, start + 7])
+  assert.deepEqual(excerptContext(selected, 'topics'), { before: 'then more ', after: ' for this' })
+  assert.deepEqual(excerptContext(mark([6, line, start + 1, start + 6]), 'opics'), { before: 'more t', after: ' for this' })
+  assert.equal(excerptContext(selected, 'different'), null)
+  assert.equal(excerptContext({ sourceLines: [] }, 'topics'), null)
+  assert.equal(selected.sourceLines[0].hlStart, start - 1)
 })
 
 test('a stroke continues the last one only where its source starts where that one stopped', () => {

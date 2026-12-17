@@ -1245,6 +1245,9 @@ html[data-theme="dark"] .identity-auto-notice {
   font: 14px/1.4 system-ui, sans-serif;
 }
 .highlight-voice-actions { display: flex; gap: 6px; }
+.highlight-voice-card summary { cursor: pointer; padding: 6px 4px; color: #b9bfcc; }
+.highlight-inline-source { max-height: 30vh; overflow: auto; font: 12px/1.5 monospace; }
+.highlight-inline-source .hl-source-card-header { flex-wrap: wrap; overflow-wrap: anywhere; }
 .highlight-voice-card button, .hl-comment-actions button {
   min-width: 44px;
   min-height: 44px;
@@ -1270,8 +1273,9 @@ html[data-theme="dark"] .identity-auto-notice {
 .highlight-voice-quote { color: #f6da9f; height: auto; max-height: 4.2em; }
 .highlight-voice-card .highlight-voice-excerpt {
   display: block; width: 100%; min-height: 1.4em; padding: 0; text-align: left;
-  background: none; color: inherit; border-radius: 0;
+  background: none; color: #b9bfcc; border-radius: 0;
 }
+.highlight-voice-excerpt strong { color: #f6da9f; }
 .highlight-voice-excerpt + .highlight-voice-excerpt { border-top: 1px solid #525969; }
 .highlight-voice-stack {
   height: 44px; margin: 6px 0 0; overflow-y: auto; overscroll-behavior: contain;

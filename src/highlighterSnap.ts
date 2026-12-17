@@ -837,19 +837,20 @@ function showSourceContextCard(
   persistent = false,
   shapeId?: string,
   projectName = '',
+  inline = false,
 ): HTMLElement | null {
-  if (shapeId && (commentingOn(shapeId) || document.querySelector('.highlight-voice-card'))) return null
+  if (!inline && shapeId && (commentingOn(shapeId) || document.querySelector('.highlight-voice-card'))) return null
   const displayLines = anchoredSourceLines(sourceLines)
   if (displayLines.length === 0) return null
 
   // Remove any existing card before showing a new one
-  document.querySelectorAll('.hl-source-card').forEach(el => el.remove())
+  if (!inline) document.querySelectorAll('.hl-source-card').forEach(el => el.remove())
 
   const tintColor = TINT_COLORS[hlColor] || TINT_COLORS.yellow
 
   // Build the card
   const card = document.createElement('div')
-  card.className = 'hl-source-card'
+  card.className = inline ? 'highlight-inline-source' : 'hl-source-card'
 
   // Header: file + line range
   const highlighted = displayLines.filter(sl => sl.highlighted === true)
@@ -985,7 +986,7 @@ function showSourceContextCard(
 
   card.appendChild(body)
 
-  if (shapeId) showHighlightComments(card, editor, shapeId)
+  if (shapeId && !inline) showHighlightComments(card, editor, shapeId)
 
   // Click card to insert chip into active chat input
   if (shapeId) {
@@ -1084,6 +1085,8 @@ function showSourceContextCard(
     })
   }
 
+  if (inline) return card
+
   // Click to dismiss
   card.addEventListener('click', (e) => {
     e.stopPropagation()
@@ -1115,14 +1118,17 @@ function showSourceContextCard(
  * Show source context card for an existing highlight shape (e.g. on hover).
  * Returns a cleanup function to remove the card.
  */
-export function showSourceContextCardForShape(editor: Editor, shapeId: string): (() => void) | null {
+export function showSourceContextCardForShape(editor: Editor, shapeId: string): (() => void) | null
+export function showSourceContextCardForShape(editor: Editor, shapeId: string, inline: true): HTMLElement | null
+export function showSourceContextCardForShape(editor: Editor, shapeId: string, inline = false) {
   const shape = editor.getShape(shapeId as any)
   if (!shape || (shape.type as string) !== 'highlight') return null
-  if (document.querySelector('.highlight-voice-card')) return null
+  if (!inline && document.querySelector('.highlight-voice-card')) return null
 
   const meta = shape.meta as any
   const sourceLines: SourceLine[] = meta?.sourceLines
   if (!sourceLines?.length || !anchoredSourceLines(sourceLines).length) {
+    if (inline) return null
     if (!highlightComments(meta).length && !canDictateHighlight()) return null
     const card = document.createElement('div')
     card.className = 'hl-source-card'
@@ -1140,7 +1146,8 @@ export function showSourceContextCardForShape(editor: Editor, shapeId: string): 
 
   const hlColor = meta?.glowColor || (shape.props as any).color || 'yellow'
   const projectName = typeof meta?.projectName === 'string' ? meta.projectName : ''
-  const card = showSourceContextCard(sourceLines, hlColor, bounds, editor, true, shapeId, projectName)
+  const card = showSourceContextCard(sourceLines, hlColor, bounds, editor, true, shapeId, projectName, inline)
+  if (inline) return card
   if (!card) return null
 
   return () => { card.remove() }

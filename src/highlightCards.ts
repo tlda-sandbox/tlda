@@ -13,6 +13,21 @@ function markedLines(meta: Record<string, unknown>): Marked[] {
     Number.isFinite(line.line) && Number.isFinite(line.hlStart) && Number.isFinite(line.hlEnd))
 }
 
+// Context belongs to the exact occurrence, including a partial word. Never
+// expand the columns saved on the mark or guess from a repeated phrase.
+export function excerptContext(meta: Record<string, unknown>, excerpt: string) {
+  const lines = markedLines(meta)
+  if (lines.length !== 1) return null
+  const [{ content, hlStart, hlEnd }] = lines
+  const span = content.slice(hlStart, hlEnd)
+  if (!excerpt || span.trim() !== excerpt) return null
+  const start = hlStart + span.length - span.trimStart().length
+  const before = content.slice(Math.max(0, start - 32), start).match(/(?:\S+\s*){1,2}$/u)?.[0] ?? ''
+  const end = start + excerpt.length
+  const after = content.slice(end, end + 32).match(/^(?:\s*\S+){1,2}/u)?.[0] ?? ''
+  return { before, after }
+}
+
 // The snap has answered: the mark matched text, or failed to.
 export function passageSettled(meta: Record<string, unknown>) {
   return Array.isArray(meta.sourceLines) || meta.unresolved === true || meta.sourceDetached === true

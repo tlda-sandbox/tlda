@@ -1,8 +1,9 @@
 import { react, type Editor, type TLShape, type TLShapeId } from 'tldraw'
 import { beginJump } from './canvasJump'
 import { getHumanId, getHumanName } from './fleet/fleet-data.mjs'
-import { continuesPassage, passageSettled, shiftedStart, spokenComments, type Segment } from './highlightCards'
+import { continuesPassage, excerptContext, passageSettled, shiftedStart, spokenComments, type Segment } from './highlightCards'
 import { getViewerId } from './useYjsSync'
+import { YANK_HIGHLIGHT_COLOR } from './highlightYank'
 import { highlightTranscript } from './voiceTranscript'
 import {
   canDictateHighlight, isRecording, onRecordingChange, onVoiceTargetChange, ownsHighlightVoice,
@@ -114,6 +115,7 @@ function excerptLabel(shape?: TLShape) {
 type Pending = { id: TLShapeId; segment: Segment }
 type Draft = {
   editor: Editor
+  dictating: boolean
   id: TLShapeId
   pending: Pending[]
   replacing: boolean
@@ -176,7 +178,7 @@ export function showHighlightComments(card: HTMLElement, editor: Editor, shapeId
   if (canDictateHighlight() && !editor.getIsReadonly()) {
     const add = document.createElement('button')
     add.textContent = 'Add voice comment'
-    add.onclick = () => beginHighlightVoice(editor, id, true)
+    add.onclick = () => beginHighlightCard(editor, id)
     box.append(add)
   }
   card.append(box)
@@ -185,9 +187,20 @@ export function showHighlightComments(card: HTMLElement, editor: Editor, shapeId
 // The editor owns the strokes and the shared comments. Unfinished speech
 // stays in the tab, split where the speaker drew or merged, and is saved on
 // each mark when the card closes.
-export function beginHighlightVoice(editor: Editor, id: TLShapeId, existing = false) {
-  if (commentingOn(id) || editor.getIsReadonly() || !canDictateHighlight()) return
-  if (active?.editor === editor && !existing) {
+export function beginHighlightCard(editor: Editor, id: TLShapeId, sourceForStroke?: (mark: TLShapeId) => HTMLElement | null) {
+  if (commentingOn(id) || editor.getIsReadonly()) return
+  const existing = !sourceForStroke
+  const dictating = canDictateHighlight()
+  if (!dictating) {
+    // A silent mark can use the same card without taking any voice target.
+    const shape = editor.getShape(id)
+    if (existing || isRecording() || shape?.type !== 'highlight') return
+    if (shape.props.color === YANK_HIGHLIGHT_COLOR) {
+      if (active?.editor === editor && !active.dictating) active.finish(false)
+      return
+    }
+  }
+  if (active?.editor === editor && active.dictating === dictating && !existing) {
     if (active.replacing) {
       active.replace(id)
       return
@@ -225,13 +238,25 @@ export function beginHighlightVoice(editor: Editor, id: TLShapeId, existing = fa
     actions.append(b)
     return b
   }
-  const done = button('Done', 'Finish comment and keep voice on')
-  const redraw = button('Wrong passage', 'Redraw the highlight and keep this comment')
+  const done = button('Done', dictating ? 'Finish comment and keep voice on' : 'Finish highlight')
+  const redraw = button('Wrong passage', dictating ? 'Redraw the highlight and keep this comment' : 'Redraw the last highlight')
   redraw.hidden = existing
   const unmergeButton = button('Unmerge', 'Separate the highlight just merged into this card')
   unmergeButton.hidden = true
-  const cancel = button('×', 'Discard comment and keep the highlight')
-  card.append(actions, quote, speech, stack)
+  const cancel = button('×', dictating ? 'Discard comment and keep the highlight' : 'Close and keep the highlight')
+  const source = document.createElement('details')
+  const summary = document.createElement('summary')
+  summary.textContent = 'Source'
+  source.hidden = true
+  source.append(summary)
+  source.ontoggle = () => {
+    if (!source.open || active !== draft) return
+    const context = sourceForStroke?.(draft.id)
+    if (context) source.replaceChildren(summary, context)
+  }
+  card.append(actions, quote)
+  if (dictating) card.append(speech)
+  card.append(stack, source)
   card.onpointerdown = e => { e.stopPropagation(); e.preventDefault() }
   card.onclick = e => e.stopPropagation()
   document.querySelectorAll('.hl-source-card').forEach(el => el.remove())
@@ -244,9 +269,11 @@ export function beginHighlightVoice(editor: Editor, id: TLShapeId, existing = fa
   let segments: Segment[] = []
   const open = (start: number, on: TLShapeId, passages: TLShapeId[]) => {
     const segment: Segment = { start, on, passages, createdAt: Date.now() }
-    const transcript = highlightTranscript(on)
-    transcripts.set(segment, transcript)
-    sink.destination = transcript.destination
+    if (dictating) {
+      const transcript = highlightTranscript(on)
+      transcripts.set(segment, transcript)
+      sink.destination = transcript.destination
+    }
     segments.push(segment)
     return segment
   }
@@ -268,6 +295,7 @@ export function beginHighlightVoice(editor: Editor, id: TLShapeId, existing = fa
   // Save what was said before `end`, one comment per run of segments about
   // the same marks, and name every transcript turn's destination.
   const settle = (parts: Segment[], end: number, save: boolean) => {
+    if (!dictating) return
     const updates = new Map<TLShapeId, Comment[]>()
     for (const comment of spokenComments(text, parts, end)) {
       const shape = editor.isDisposed ? undefined : editor.getShape(comment.on as TLShapeId)
@@ -386,12 +414,24 @@ export function beginHighlightVoice(editor: Editor, id: TLShapeId, existing = fa
       lastMerge = null
     }
     const marks = [...group, ...draft.pending.map(p => p.id)]
-    const rows = marks.map(mark => ({ id: mark, text: excerptLabel(editor.getShape(mark)) }))
+    const rows = marks.map(mark => {
+      const shape = editor.getShape(mark)
+      const text = excerptLabel(shape)
+      return { id: mark, text, context: shape && excerptContext(shape.meta, text) }
+    })
     const earlier = previousCards(editor, marks)
     const signature = JSON.stringify([rows, earlier, draft.replacing, !!lastMerge, draft.pending.length])
     if (signature === shown) return
     shown = signature
     card.dataset.highlight = draft.id
+    const lines = current.meta.sourceLines
+    source.hidden = !sourceForStroke || draft.replacing || !!draft.pending.length ||
+      !Array.isArray(lines) || !lines.some(line => line && typeof line === 'object' && 'anchored' in line && line.anchored)
+    if (source.hidden || source.dataset.mark !== draft.id) {
+      source.open = false
+      source.dataset.mark = draft.id
+      source.replaceChildren(summary)
+    }
     unmergeButton.hidden = !lastMerge
     if (draft.replacing) quote.textContent = 'Draw the correct passage to replace this mark'
     else {
@@ -399,7 +439,9 @@ export function beginHighlightVoice(editor: Editor, id: TLShapeId, existing = fa
         const excerpt = document.createElement('button')
         excerpt.type = 'button'
         excerpt.className = 'highlight-voice-excerpt'
-        excerpt.textContent = row.text
+        const matched = document.createElement('strong')
+        matched.textContent = row.text
+        excerpt.append(row.context?.before ?? '', matched, row.context?.after ?? '')
         excerpt.title = rows.length > 1 ? 'Go to this passage' : ''
         excerpt.onclick = () => jumpToMark(editor, row.id)
         return excerpt
@@ -437,14 +479,14 @@ export function beginHighlightVoice(editor: Editor, id: TLShapeId, existing = fa
     offRecording()
     unwatch()
     editor.disposables.delete(dispose)
-    releaseHighlightVoice(applyEdit)
+    if (dictating) releaseHighlightVoice(applyEdit)
     card.remove()
     // Strokes still unmatched keep their own comments.
     settle(segments, text.length, save && !draft.replacing)
   }
   const dispose = () => finish(false)
   const draft: Draft = {
-    id, editor, finish, replacing: false, pending: [],
+    id, editor, dictating, finish, replacing: false, pending: [],
     replace(next) {
       // Wrong passage redraws the last stroke only.
       const last = draft.pending.at(-1)
@@ -483,12 +525,12 @@ export function beginHighlightVoice(editor: Editor, id: TLShapeId, existing = fa
   }
   active = draft
   const unwatch = react('voice-highlight-card', refresh)
-  const offTarget = onVoiceTargetChange(() => { if (!ownsHighlightVoice(applyEdit)) finish(true) })
-  const offRecording = onRecordingChange(() => { if (!isRecording()) finish(true) })
+  const offTarget = onVoiceTargetChange(() => { if (dictating && !ownsHighlightVoice(applyEdit)) finish(true) })
+  const offRecording = onRecordingChange(() => { if (isRecording() !== dictating) finish(true) })
   editor.disposables.add(dispose)
   done.onclick = () => {
     done.disabled = redraw.disabled = true
-    if (!submitWhenVoiceFinal(() => finish(true))) finish(true)
+    if (!dictating || !submitWhenVoiceFinal(() => finish(true))) finish(true)
   }
   cancel.onclick = dispose
   redraw.onclick = () => {
@@ -496,7 +538,7 @@ export function beginHighlightVoice(editor: Editor, id: TLShapeId, existing = fa
     done.disabled = true
     refresh()
   }
-  setVoiceAccumulator({
+  if (dictating) setVoiceAccumulator({
     label: 'Highlight', highlight: sink, applyEdit, getCursor: () => text.length,
   })
 }

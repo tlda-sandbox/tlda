@@ -21,7 +21,7 @@ import { anchorShape, CLUSTERABLE_MARGIN_TYPES } from './anchorCluster'
 import { remapHighlights } from './highlightRemap'
 import { snapHighlighterToText, restoreHighlightsFromShapes, showSourceContextCardForShape } from './highlighterSnap'
 import { snapHtmlHighlightToText } from './htmlSelection'
-import { beginHighlightVoice, cancelHighlightVoice, highlightSnapped } from './highlightVoice'
+import { beginHighlightCard, cancelHighlightVoice, highlightSnapped } from './highlightVoice'
 import { BESIDE_PAPER_ROLE, placeBesidePaper } from './loaders/besidePaper'
 import type { HtmlPageEntry } from './loaders/htmlLoader'
 import { compareColumnRightEdge, watchBesidePaper } from './besidePaperRestack'
@@ -1250,7 +1250,7 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
       if (shape.type === 'highlight' && source === 'user') {
         if (editor.inputs.getIsPointing() && editor.getCurrentToolId() === 'highlight'
           && !isInRibbonZone(editor, shape.id)) {
-          beginHighlightVoice(editor, shape.id)
+          beginHighlightCard(editor, shape.id, mark => showSourceContextCardForShape(editor, mark, true))
         }
         const processShape = () => {
           if (editor.isDisposed) return
