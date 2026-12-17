@@ -88,6 +88,13 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
       await button(p, 'Sign up with passkey').click()
       await button(p, name).waitFor()
     }
+    await p.mouse.move(500, 400)
+    await p.waitForFunction(() => {
+      const account = getComputedStyle(document.querySelector('.paper-account .classroom-account-chip'))
+      const layers = getComputedStyle(document.querySelector('.bookLayersBadge'))
+      return account.opacity === layers.opacity && account.fontSize === layers.fontSize &&
+        account.borderWidth === '0px' && account.boxShadow === 'none'
+    })
     return p
   }
   const owner = await open('Owner')

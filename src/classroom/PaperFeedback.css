@@ -2,10 +2,19 @@
   right: calc(62px + env(safe-area-inset-right) + var(--tlda-vv-right, 0px));
   top: calc(8px + env(safe-area-inset-top) + var(--tlda-vv-top, 0px));
 }
-.paper-account .classroom-account-chip {
+.paper-reader .paper-account .classroom-account-chip {
   max-width: min(32vw, 14rem);
   overflow: hidden;
   white-space: nowrap;
+  font: 12px/1.3 system-ui, sans-serif;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  opacity: var(--ui-tone-rest);
+  transition: opacity .2s;
+}
+.paper-reader .paper-account .classroom-account-chip:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  opacity: var(--ui-tone-active);
 }
 .paper-account .classroom-account-popover, .paper-account form, .paper-account fieldset {
   display: grid;
