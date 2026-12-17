@@ -1188,6 +1188,47 @@ function liveDocumentForBranchPath({ project, projectPath, title = null, provena
   }
 }
 
+const clickedBranchFilings = new Map()
+
+// Another chat filing must read its accepted base after this one settles.
+// This chain owns only chat filings; submitFiles and the publisher keep their
+// existing lock, which must stay free while this request waits for the head.
+async function serializeClickedBranchFiling(name, open) {
+  const filing = (clickedBranchFilings.get(name) || Promise.resolve()).then(open, open)
+  clickedBranchFilings.set(name, filing)
+  try {
+    return await filing
+  } finally {
+    if (clickedBranchFilings.get(name) === filing) clickedBranchFilings.delete(name)
+  }
+}
+
+async function openClickedBranchDocument(req, name, local, message) {
+  const filed = (local
+    ? null
+    : req.body?.sourceUrl
+      ? await addClickedAttachment(req, name, req.body)
+      : (await addClickedMessageDocument(req, name, req.body, message)) || await findAcceptedBranchMarkdown(name, req.body?.sourcePath))
+  const projectPath = local?.path || filed.projectPath
+  if (filed) {
+    // Checkout adoption declares its document through the owning daemon.
+    // Filed uploads need the same membership before the viewer resolves them,
+    // including re-clicks of files accepted before they were declared.
+    // A Lean file is declared as one: its type implies no document format.
+    await addProjectDocumentRoot(name, projectPath, /\.lean$/i.test(projectPath) ? 'lean' : null)
+  }
+  const outputFile = markdownColumnFileForSource(projectPath)
+  const servedColumn = await waitForServedDocument(name, projectPath, outputFile, local?.revision || filed?.revision)
+  emitGlobalEvent('project-changed', { name })
+  const result = liveDocumentForBranchPath({
+    project: name,
+    projectPath,
+    title: servedColumn?.title || req.body?.title || null,
+    provenance: req.body?.provenance,
+  })
+  return { ok: true, ...result, adoption: local, branchAdd: filed, outputFile }
+}
+
 router.post('/:name/parts', requireOperatorWrite, async (req, res) => {
   try {
     const name = req.params.name
@@ -1217,29 +1258,8 @@ router.post('/:name/parts', requireOperatorWrite, async (req, res) => {
         outputFile: sourcePartOutputFile(source.part.id),
       })
     }
-    const filed = (local
-      ? null
-      : req.body?.sourceUrl
-        ? await addClickedAttachment(req, name, req.body)
-        : (await addClickedMessageDocument(req, name, req.body, message)) || await findAcceptedBranchMarkdown(name, req.body?.sourcePath))
-    const projectPath = local?.path || filed.projectPath
-    if (filed) {
-      // Checkout adoption declares its document through the owning daemon.
-      // Filed uploads need the same membership before the viewer resolves them,
-      // including re-clicks of files accepted before they were declared.
-      // A Lean file is declared as one: its type implies no document format.
-      await addProjectDocumentRoot(name, projectPath, /\.lean$/i.test(projectPath) ? 'lean' : null)
-    }
-    const outputFile = markdownColumnFileForSource(projectPath)
-    const servedColumn = await waitForServedDocument(name, projectPath, outputFile, local?.revision || filed?.revision)
-    emitGlobalEvent('project-changed', { name })
-    const result = liveDocumentForBranchPath({
-      project: name,
-      projectPath,
-      title: servedColumn?.title || req.body?.title || null,
-      provenance: req.body?.provenance,
-    })
-    res.json({ ok: true, ...result, adoption: local, branchAdd: filed, outputFile })
+    const open = () => openClickedBranchDocument(req, name, local, message)
+    res.json(await (!local && (message || req.body?.sourceUrl) ? serializeClickedBranchFiling(name, open) : open()))
   } catch (error) {
     res.status(error.status || 500).json({ ok: false, error: error?.message || String(error) })
   }

@@ -127,6 +127,79 @@ test('a click files the upload into the project branch and resolves that file di
   assert.equal(body.expectedRevision, null)
 })
 
+test('overlapping attachment filings use successive accepted heads and a refused filing can be clicked again', { timeout: 20000 }, async t => {
+  const name = 'clicked-overlapping-uploads'
+  createProject({ name, documentRoots: [{ path: 'main.md', format: 'markdown' }] })
+  writeFileSync(join(projectsDir, name, 'source', 'main.md'), '# Main\n')
+  const first = writeUpload('clicked-first-notes.md', '# First notes\n')
+  const second = writeUpload('clicked-second-notes.md', '# Second notes\n')
+  const refused = writeUpload('clicked-refused-notes.md', '# Retried notes\n')
+  const firstQueued = Promise.withResolvers()
+  const secondSubmitted = Promise.withResolvers()
+  const lifecycle = await sourceLifecycleStore(name)
+  const git = await lifecycle.gitRepository()
+  const { app } = stubApp()
+  const submit = app.locals.sourceRoomDaemon.submitFiles
+  const pins = []
+  let refusedRevision
+  app.locals.sourceRoomDaemon.submitFiles = async (project, payload) => {
+    const [file] = payload.files
+    const head = await git.head(name)
+    pins.push([file.path, payload.expectedRevision])
+    assert.equal(payload.expectedRevision, head)
+    if (file.path === 'clicked-first-notes.md') {
+      const revision = await git.acceptRevision({ project, parent: head, files: [file] })
+      lifecycle.recordRevisionAdmission(name, revision, null)
+      firstQueued.resolve({ revision, parent: head, file })
+      return { status: 202, body: { ok: true, revision } }
+    }
+    if (file.path === 'clicked-second-notes.md') {
+      secondSubmitted.resolve()
+      assert.equal(head, (await firstQueued.promise).revision, 'the first filing must publish before the second chooses its base')
+    }
+    if (file.path === 'clicked-refused-notes.md' && !refusedRevision) {
+      refusedRevision = await git.acceptRevision({ project, parent: head, files: [file] })
+      lifecycle.recordRevisionAdmission(name, refusedRevision, null)
+      lifecycle.recordRevisionPhase(name, refusedRevision, 'build', 'build_failed', { ok: false, reason: 'publication refused for this attempt' })
+      return { status: 202, body: { ok: true, revision: refusedRevision } }
+    }
+    return submit(project, payload)
+  }
+  const server = await new Promise(resolve => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s))
+  })
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const click = async ({ url }) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/projects/${name}/parts`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sourceUrl: url }),
+    })
+    return { status: res.status, body: await res.json() }
+  }
+  const openingFirst = click(first)
+  const { revision, parent, file } = await firstQueued.promise
+  const openingSecond = click(second)
+  // Leave the first proposal unpublished until the unsafe second submission
+  // arrives or its opportunity to run concurrently has passed.
+  await Promise.race([secondSubmitted.promise, new Promise(resolve => setTimeout(resolve, 1000))])
+  writeFileSync(join(projectsDir, name, 'source', file.path), file.content)
+  await git.advanceHead(name, revision, parent)
+  const [openedFirst, openedSecond] = await Promise.all([openingFirst, openingSecond])
+  assert.equal(openedFirst.status, 200, JSON.stringify(openedFirst.body))
+  assert.equal(openedSecond.status, 200, JSON.stringify(openedSecond.body))
+  assert.deepEqual(pins, [[file.path, parent], ['clicked-second-notes.md', revision]])
+  assert.deepEqual((await git.readManifest(await git.head(name))).map(f => f.path).sort(), [file.path, 'clicked-second-notes.md'])
+
+  const failed = await click(refused)
+  assert.equal(failed.status, 500, JSON.stringify(failed.body))
+  assert.match(failed.body.error, /publication refused for this attempt/)
+  assert.ok(!(await git.readManifest(await git.head(name))).some(f => f.path === 'clicked-refused-notes.md'))
+  const retried = await click(refused)
+  assert.equal(retried.status, 200, JSON.stringify(retried.body))
+  assert.equal(retried.body.branchAdd.added, true)
+  assert.notEqual(retried.body.branchAdd.revision, refusedRevision)
+  assert.equal((await git.readRevisionFile(await git.head(name), 'clicked-refused-notes.md')).toString(), '# Retried notes\n')
+})
+
 test('a non-markdown upload is refused before the branch is touched', async () => {
   const { app, calls } = stubApp()
   const upload = writeUpload('1791406522606-data.txt', 'not markdown\n')
