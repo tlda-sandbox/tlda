@@ -162,7 +162,8 @@ const SNAPSHOT_PATH = new RegExp(`^${SITE_DIR}/(?:([a-z0-9][a-z0-9-]*)|${EDITION
 /**
  * When each paper revision first reached `ref`: the commit date of the oldest
  * commit on `ref` whose tree carries that revision for that paper, live or
- * frozen. Keyed `<path>@<revision>`.
+ * frozen. Keep the publishing project too. A later edition at the same
+ * notebook path may come from a different project after a paper split.
  */
 export async function pushedRevisions(repo, ref) {
   await git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).catch(() => {
@@ -176,9 +177,9 @@ export async function pushedRevisions(repo, ref) {
     const match = line.match(SNAPSHOT_PATH)
     if (!match || !commit) continue
     const path = match[1] || match[2]
-    const { revision } = JSON.parse(await git(repo, ['show', `${commit.hash}:${line}`]))
+    const { revision, project } = JSON.parse(await git(repo, ['show', `${commit.hash}:${line}`]))
     const key = `${path}@${revision}`
-    if (!first.has(key)) first.set(key, commit.date)
+    if (!first.has(key)) first.set(key, { date: commit.date, project })
   }
   return first
 }
@@ -216,10 +217,13 @@ export async function readEditHistory({ fetchJson, project, revision, targets, v
   const config = await fetchJson(base)
   const current = Array.isArray(config.targets) && config.targets.length ? config.targets : null
   const last = kept.at(-1)
-  let check = null
+  // A paper split or rebuild can reuse an earlier render. If the edition
+  // itself displayed this version, it is a safe cutoff even when the
+  // project no longer has the original render's source tree.
+  let check = config.builtSaves?.find(save => save.sourceRevision === revision && save.shadowVersion === last.hash)
   for (const texBase of new Set([...targets, ...(current || [])].map(target => target.texBase))) {
-    check = await fetchJson(`${base}/history/shadow/source?version=${last.hash}&file=${encodeURIComponent(`${texBase}.tex`)}`).catch(() => null)
     if (check) break
+    check = await fetchJson(`${base}/history/shadow/source?version=${last.hash}&file=${encodeURIComponent(`${texBase}.tex`)}`).catch(() => null)
   }
   if (!check?.sourceRevision) throw new Error(`${project}: the server could not say which source revision the last edit kept (${new Date(last.timestamp).toISOString()}) belongs to; nothing written`)
   if (newer.has(check.sourceRevision)) throw new Error(`${project}: the last edit kept (${new Date(last.timestamp).toISOString()}) belongs to ${rev12(check.sourceRevision)}, newer than the published ${rev12(revision)}; nothing written`)
@@ -293,26 +297,28 @@ export async function buildIndexData({ repo, ref = 'origin/main', fetchJson, pub
     for (const folder of await frozenFolders(siteDir, paper.path)) {
       const edition = await readEdition(siteDir, folder)
       if (folder.split('/').at(-1) !== rev12(edition.revision)) throw new Error(`Notebook index: ${folder} holds revision ${rev12(edition.revision)}; a frozen edition's folder is named by its revision`)
-      if (edition.project !== live.project) throw new Error(`Notebook index: ${folder} is from ${edition.project}, but ${paper.path} is ${live.project}`)
       frozen.push(edition)
     }
     // A revision kept frozen is read there, at its permanent address.
     const byRevision = new Map([[live.revision, live], ...frozen.map(edition => [edition.revision, edition])])
     const editions = [...byRevision.values()].map(edition => {
-      const date = pushed.get(`${paper.path}@${edition.revision}`)
-      if (!date) {
+      const publication = pushed.get(`${paper.path}@${edition.revision}`)
+      if (publication && publication.project !== edition.project) {
+        throw new Error(`Notebook index: ${edition.folder}@${edition.revision} is from ${edition.project}, but ${ref} records ${publication.project}`)
+      }
+      if (!publication) {
         if (!publishingAt || edition !== live) {
           throw new Error(`Notebook index: ${edition.folder}@${edition.revision} has no publication in ${ref}. No index data written.`)
         }
         report.unpushed.push(`${edition.folder} (${rev12(edition.revision)})`)
       }
-      return { revision: edition.revision, publishedAt: date || publishingAt, href: `${edition.folder}/app.html`, pdf: edition.pdf, pages: edition.pages, targets: edition.targets }
+      return { revision: edition.revision, publishedAt: publication?.date ?? publishingAt, href: `${edition.folder}/app.html`, pdf: edition.pdf, pages: edition.pages }
     })
     for (const key of pushed.keys()) {
       const [path, revision] = key.split('@')
       if (path !== paper.path || byRevision.has(revision)) continue
       report.notKept.push(`${path} ${rev12(revision)}`)
-      editions.push({ revision, publishedAt: pushed.get(key), href: null, pdf: null })
+      editions.push({ revision, publishedAt: pushed.get(key).date, href: null, pdf: null })
     }
     editions.sort((a, b) => Date.parse(a.publishedAt) - Date.parse(b.publishedAt))
 
@@ -325,8 +331,11 @@ export async function buildIndexData({ repo, ref = 'origin/main', fetchJson, pub
     }
     for (const edition of editions) {
       if (!edition.href) continue
-      const found = versions.find(version => version.hash === edition.revision)
-      if (!found) throw new Error(`Notebook index: ${paper.path}: revision ${rev12(edition.revision)} is not among the newest accepted source revisions of ${live.project}`)
+      const { project } = byRevision.get(edition.revision)
+      const source = project === live.project ? versions
+        : (await fetchJson(`/api/projects/${encodeURIComponent(project)}/history/source-revisions?limit=2000`)).versions
+      const found = source.find(version => version.hash === edition.revision)
+      if (!found) throw new Error(`Notebook index: ${paper.path}: revision ${rev12(edition.revision)} is not among the newest accepted source revisions of ${project}`)
       edition.lastEdit = found.timestamp
     }
     if (history.unavailable || history.note) report.editHistory.push(`${paper.path}: ${history.unavailable || history.note}`)
@@ -336,7 +345,7 @@ export async function buildIndexData({ repo, ref = 'origin/main', fetchJson, pub
       ...(paper.series ? { series: paper.series } : {}),
       labels: paper.labels,
       lastEdit: history.lastEdit,
-      editions: editions.map(({ targets, ...edition }) => edition),
+      editions,
       edits: history.edits,
     })
   }
