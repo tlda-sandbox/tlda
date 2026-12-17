@@ -1236,6 +1236,9 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
         }))
         if (isViewerDraft) addDraft(shape.id as any)
       }
+      // Local comparisons arrive as 'user' changes too. They already have
+      // page geometry and should never open a handwritten highlight's card.
+      if (shape.type === 'highlight' && shape.meta?.diffTrigger) return
       // Tag newly created marks with card/slide/source metadata and cluster
       // margin marks (never clusters highlights or on-text ink).
       void anchorShape(editor, shape)
