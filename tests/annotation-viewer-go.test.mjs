@@ -22,10 +22,11 @@ const compiled = ts.transpileModule(jumps + '\n' + names.map(name => `const ${na
 
 // Run the actual wired callbacks with only editor/transport boundaries replaced.
 // These are unit controls; no rendered application acceptance is claimed here.
-function harness({ frame = { href: '/docs/other/deck.html#claim:frame-2' }, hud = false, open } = {}) {
+function harness({ frame = { href: '/docs/other/deck.html#claim:frame-2' }, hud = false, open, markdown } = {}) {
   let currentDocument = { id: 'shape:source' }
   let camera = { x: 10, y: 20, z: 1.5 }, selection = ['shape:before'], page = 'page:current'
   const shapes = new Map([['shape:opened', { id: 'shape:opened', type: hud ? 'fleet-docview' : 'inline-doc' }], ['shape:before', { id: 'shape:before' }]])
+  if (markdown) shapes.set('shape:opened', { id: 'shape:opened', type: 'html-page', meta: { temporaryMarkdownColumn: true } })
   const calls = { tabs: [], departures: 0, opens: 0, activated: [], deck: [], hides: 0 }
   const state = { viewer: 'pinned', opening: false, error: null, depth: { back: 0, forward: 0 } }
   const openingRef = { current: false }, sequence = { current: 0 }
@@ -48,9 +49,12 @@ function harness({ frame = { href: '/docs/other/deck.html#claim:frame-2' }, hud 
   const exports = {}
   const data = frame ? { frame, label: 'addressed document' } : {
     bounds: { x: 400, y: 500, w: 520, h: 420 }, shapeIds: ['shape:opened'], useFullBounds: true,
-    deckPlace: { shapeId: 'shape:opened', indexh: 2, indexv: 0, step: 1 },
+    deckPlace: markdown ? undefined : { shapeId: 'shape:opened', indexh: 2, indexv: 0, step: 1 },
   }
+  if (markdown) data.bounds.h = 14000
   runInNewContext(compiled, {
+    shownRef: { current: { camera: markdown?.camera } },
+    canvasWrapRef: { current: { clientHeight: 450, querySelector: () => ({ clientHeight: markdown?.clipHeight }) } },
     exports, data, mainEditor: editor, targetBounds: data.bounds, size: { w: 650, h: 450 },
     openingRef, openSequenceRef: sequence,
     atom: (_, initial) => {
@@ -149,6 +153,20 @@ test('jumps preserve both reading positions and landings, including a late ancho
   assert.deepEqual(h.editor.getCamera(), home)
   h.beginJump(h.editor).centerOnPoint({ x: 20, y: 25 })
   assert.deepEqual(h.state.depth, { back: 1, forward: 0 })
+})
+
+test('Go keeps the visible Markdown passage at the canvas zoom, including after Back and Forward', async () => {
+  for (const [y, clipHeight, center] of [[-480, 400, 880], [-11000, 600, 11450]]) {
+    const h = harness({ frame: null, markdown: { camera: { x: -400, y, z: 0.5 }, clipHeight } })
+    const before = { ...h.editor.getCamera() }
+    await h.handleGo({})
+    const destination = { x: 500 - 660, y: 350 - center, z: before.z }
+    assert.deepEqual(h.editor.getCamera(), destination)
+    h.handleBack()
+    assert.deepEqual(h.editor.getCamera(), before)
+    h.handleForward()
+    assert.deepEqual(h.editor.getCamera(), destination)
+  }
 })
 
 test('a native Markdown HUD panel uses its established placement and restores selection on Back', async () => {

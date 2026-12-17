@@ -422,7 +422,20 @@ export function AnnotationViewer({
     }
     if (data.useFullBounds) {
       const cx = targetBounds.x + targetBounds.w / 2
-      const cy = targetBounds.y + targetBounds.h / 2
+      let cy = targetBounds.y + targetBounds.h / 2
+      // The Markdown shape spans the entire note. Carry the passage visible
+      // through both the resized viewer and its height-limited clip.
+      if (targetShapeId && mainEditor.getShape(targetShapeId)?.meta?.temporaryMarkdownColumn) {
+        const preview = shownRef.current.camera
+        const wrap = canvasWrapRef.current
+        const clip = wrap?.querySelector<HTMLElement>('.clip-panel-canvas')
+        if (preview && wrap && clip) {
+          const visibleHeight = Math.min(wrap.clientHeight, clip.clientHeight) / preview.z
+          if (visibleHeight > 0 && visibleHeight < targetBounds.h) {
+            cy = Math.max(targetBounds.y, Math.min(targetBounds.y + targetBounds.h, visibleHeight / 2 - preview.y))
+          }
+        }
+      }
       jump.centerOnPoint({ x: cx, y: cy }, { animation: { duration: 300 } })
     } else {
       // 100 is a screen-pixel top inset, so it converts at the current zoom.
