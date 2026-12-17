@@ -71,6 +71,11 @@ type DeviceRecord = { lastSeen: string }
 
 const COLOR_OPTIONS = Object.keys(NOTE_COLORS)
 
+const FOCUS_OPACITIES = [
+  { key: 'contentOpacity', label: 'Foreground opacity', id: 'prefs-content-opacity' },
+  { key: 'backgroundOpacity', label: 'Background opacity', id: 'prefs-background-opacity' },
+] as const
+
 const CHAT_MODE_OPTIONS: ReadonlyArray<{ value: 'dm' | 'dm-quiet' | 'dm-chat' | 'agent'; label: string }> = [
   { value: 'dm', label: 'DM (with tools)' },
   { value: 'dm-quiet', label: 'DM (tools hidden)' },
@@ -81,7 +86,7 @@ const CHAT_MODE_OPTIONS: ReadonlyArray<{ value: 'dm' | 'dm-quiet' | 'dm-chat' | 
 type PrefsSectionId = 'account' | 'appearance' | 'chat-activity' | 'document-editor' | 'voice' | 'devices-system'
 const PREFS_SEARCH_TEXT: Record<PrefsSectionId, string> = {
   account: 'account user identity switch classroom device transfer',
-  appearance: 'appearance theme colour color scheme dark light system one fog warm power company text font size content opacity focus salience discussion thinking quiet',
+  appearance: 'appearance theme colour color scheme dark light system one fog warm power company text font size content foreground background opacity focus salience discussion thinking quiet',
   'chat-activity': 'chat activity workspace agents project all default dm quiet tools only unread sender rail badge single chat off activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
   'document-editor': 'document editor link previews eye hover click panel toc button table of contents compact vim follow build save cmd click local texsync',
   voice: 'voice microphone audio input system default bluetooth backend off browser deepgram suppress computer audio playback tv tts echo cancellation collaborators livekit recording toggle shortcut right shift f18 submit phrases dictation destination editor note color',
@@ -574,17 +579,25 @@ export function PrefsTab({
           </div>
         </div>
 
-        <div className="prefs-content-opacity">
-          <label htmlFor="prefs-content-opacity">Content opacity</label>
-          <input
-            id="prefs-content-opacity"
-            type="range"
-            min={0} max={100} step={5}
-            value={Math.round(currentReadability.contentOpacity * 100)}
-            onChange={e => setGlobalReadabilitySetting('contentOpacity', e.target.valueAsNumber / 100, currentDeviceId)}
-          />
-          <span className="prefs-slider-value">{Math.round(currentReadability.contentOpacity * 100)}%</span>
-        </div>
+        {FOCUS_OPACITIES.map(({ key, label, id }) => {
+          const value = Math.round(currentReadability[key] * 100)
+          const inactive = key === 'backgroundOpacity' && currentReadability.focus === 'everything'
+          return (
+            <div key={key} className="prefs-content-opacity" title={inactive ? 'Everything puts all activity in the foreground' : undefined}>
+              <label htmlFor={id}>{label}</label>
+              <input
+                id={id}
+                type="range"
+                min={0} max={100} step={5}
+                value={value}
+                disabled={inactive}
+                aria-valuetext={value + '%'}
+                onChange={e => setGlobalReadabilitySetting(key, e.target.valueAsNumber / 100, currentDeviceId)}
+              />
+              <span className="prefs-slider-value">{value}%</span>
+            </div>
+          )
+        })}
 
         <div className="prefs-num-row">
           <span className="prefs-num-label">Font size</span>
@@ -628,13 +641,13 @@ export function PrefsTab({
               <input type="number" min={0} max={150} step={5} value={Math.round(scopedReadability.chromeOpacity * 100)} onChange={e => setScopedReadability('chromeOpacity', Number(e.target.value) / 100)} className="prefs-num" />
               <span className="prefs-num-unit">%</span>
             </div>
-            {isEditingDeviceOverride && (
-              <label className="prefs-num-row">
-                <span className="prefs-num-label">Content opacity</span>
-                <input type="number" min={0} max={100} step={5} value={Math.round(scopedReadability.contentOpacity * 100)} onChange={e => setScopedReadability('contentOpacity', e.target.valueAsNumber / 100)} className="prefs-num" />
+            {isEditingDeviceOverride && FOCUS_OPACITIES.map(({ key, label }) => (
+              <label key={key} className="prefs-num-row">
+                <span className="prefs-num-label">{label}</span>
+                <input type="number" min={0} max={100} step={5} value={Math.round(scopedReadability[key] * 100)} onChange={e => setScopedReadability(key, e.target.valueAsNumber / 100)} className="prefs-num" />
                 <span className="prefs-num-unit">%</span>
               </label>
-            )}
+            ))}
           </PrefSubsection>
         </PrefsAdvanced>
       </CollapsiblePrefsSection>}

@@ -90,21 +90,22 @@ Appearance offers One, Fog, Warm and Power Company in Light, Dark or System.
 These choices are stored on the device. System follows the OS while the app is open.
 A retired family opens as One and keeps its saved scheme.
 
-**Focus** (`Everything`, `Discussion + thinking`, `Discussion`) uses the
-readability profile’s `focus` key (migrated from legacy `faint: true` →
-`discussion-thinking`), including per-device overrides, and sets
-`body[data-focus]`. It adjusts visual salience inside fleet chat and live status
-tickers while leaving non-HUD toolbars, menus, and bottom-right buttons
-completely untouched:
+**Focus** assigns chat content to two levels in **Preferences → Appearance**.
+**Foreground opacity** uses the existing `contentOpacity` setting (80% by
+default). **Background opacity** uses `backgroundOpacity` (25% by default).
+Both support per-device overrides.
 
-- **Everything** (default): discussion, agent thinking/reasoning, tool cards,
-  and live 1Hz status tickers all appear at full salience.
-- **Discussion + thinking**: discussion messages and agent reasoning/prose stay
-  at full salience while tool run cards, diffs, code cards, and live 1Hz
-  tickers recede calmly (lifting back to full contrast on hover/focus).
-- **Discussion**: discussion messages hold foreground contrast while activity
-  cards (thinking, reasoning, and tool runs) and live tickers recede quietly
-  until hovered or focused.
+- **Everything** (default) puts discussion, reasoning, tools and status in
+  the foreground and keeps live timers running.
+- **Discussion + thinking** keeps discussion and agent prose in the foreground.
+  Tools and status move to the background.
+- **Discussion** also moves the agent’s reasoning and progress updates to the
+  background. Messages stay in the foreground.
+
+The two narrower modes silence live tickers. Hovering never brings background
+activity forward. Focus leaves toolbars, menus and corner controls alone.
+Within an activity card, apply each opacity once to the relevant block.
+Fading the whole card would dim both levels, including nested tool output.
 
 ### Where the default actually lives, which is none of the places you just checked
 

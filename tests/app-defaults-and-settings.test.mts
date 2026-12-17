@@ -113,12 +113,37 @@ test('global readability profile applies across devices and per-device overrides
   assert.equal(resolveReadabilityProfile(legacy, 'phone-2').focus, 'everything')
 })
 
-test('Content opacity starts at 80% and honors explicit global and device settings including zero', () => {
+test('Focus keeps saved foreground opacity and lets a device override just the background', () => {
   assert.equal(resolveReadabilityProfile({}, 'a').contentOpacity, 0.8)
   const profiles = applyGlobalReadabilitySetting({}, 'contentOpacity', 0, 'a')
   const devices = applyDeviceReadabilityOverride(profiles, 'b', 'contentOpacity', 1)
   assert.equal(resolveReadabilityProfile(devices, 'a').contentOpacity, 0)
   assert.equal(resolveReadabilityProfile(devices, 'b').contentOpacity, 1)
+  assert.equal(resolveReadabilityProfile(devices, 'b').backgroundOpacity, 0.25)
+  const local = applyDeviceReadabilityOverride(devices, 'b', 'backgroundOpacity', 0)
+  assert.equal(resolveReadabilityProfile(local, 'b').backgroundOpacity, 0)
+  const global = applyGlobalReadabilitySetting(local, 'backgroundOpacity', 0.35, 'b')
+  assert.equal(resolveReadabilityProfile(global, 'b').backgroundOpacity, 0.35)
+  assert.equal(resolveReadabilityProfile(global, 'b').contentOpacity, 1)
+})
+
+test('Focus assigns either the foreground or the background directly to each kind of chat content', () => {
+  const original = getPref('readability-profiles')
+  try {
+    for (const [focus, reasoning, tools] of [
+      ['everything', '0.85', '0.85'],
+      ['discussion-thinking', '0.85', '0.2'],
+      ['discussion', '0.2', '0.2'],
+    ] as const) {
+      setPref('readability-profiles', { default: { focus, contentOpacity: 0.85, backgroundOpacity: 0.2 } })
+      const vars = readabilityStyleVars() as Record<string, string>
+      assert.equal(vars['--fleet-content-alpha'], '0.85', focus)
+      assert.equal(vars['--fleet-reasoning-alpha'], reasoning, focus)
+      assert.equal(vars['--fleet-tool-alpha'], tools, focus)
+    }
+  } finally {
+    setPref('readability-profiles', original)
+  }
 })
 
 test('Activity text size scales the chat font without changing the base font', () => {

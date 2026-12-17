@@ -25,6 +25,7 @@ export type ReadabilityProfile = {
   focus: FocusSalience
   chromeOpacity: number
   contentOpacity: number
+  backgroundOpacity: number
   layoutHeightFrac: number
   railAspect: number
   columnAspect: number
@@ -90,6 +91,7 @@ export const DEFAULT_READABILITY_PROFILE: ReadabilityProfile = {
   focus: 'everything',
   chromeOpacity: 1,
   contentOpacity: 0.8,
+  backgroundOpacity: 0.25,
   layoutHeightFrac: 0.7,
   // Column widths are a fraction of the layout's height, which is deliberate --
   // you pan across, not up and down, so height is the fixed dimension. These

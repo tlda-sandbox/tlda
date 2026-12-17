@@ -29,6 +29,10 @@ function clamp(n: number, lo: number, hi: number) {
   return Math.max(lo, Math.min(hi, n))
 }
 
+function opacity(value: number, fallback: number) {
+  return Number.isFinite(Number(value)) ? clamp(Number(value), 0, 1) : fallback
+}
+
 function currentDeviceId() {
   return getDeviceId() || 'this-device'
 }
@@ -60,7 +64,8 @@ export function cleanReadabilityProfile(
     touchTarget: clamp(Number(p.touchTarget) || base.touchTarget, 24, 64),
     focus: isFocusSalience(p.focus) ? p.focus : base.focus,
     chromeOpacity: clamp(Number(p.chromeOpacity) || base.chromeOpacity, 0, 1.5),
-    contentOpacity: clamp(Number.isFinite(Number(p.contentOpacity)) ? Number(p.contentOpacity) : base.contentOpacity, 0, 1),
+    contentOpacity: opacity(p.contentOpacity, base.contentOpacity),
+    backgroundOpacity: opacity(p.backgroundOpacity, base.backgroundOpacity),
     layoutHeightFrac: clamp(Number(p.layoutHeightFrac) || base.layoutHeightFrac, 0.1, 1),
     railAspect: clamp(Number(p.railAspect) || base.railAspect, 0.2, 2),
     columnAspect,
@@ -191,13 +196,17 @@ export function resetDeviceReadabilityOverrides(deviceId: string): void {
 
 export function readabilityStyleVars(deviceId?: string): CSSProperties {
   const p = getReadabilityProfile(deviceId)
+  const foreground = String(p.contentOpacity)
+  const background = String(p.backgroundOpacity)
   return {
     '--fleet-base-font': `${p.fontSize}px`,
     '--fleet-activity-font': `${p.fontSize * p.activityTextScale}px`,
     '--fleet-line-height': String(p.lineHeight),
     '--fleet-touch-target': `${p.touchTarget}px`,
     '--fleet-chrome-alpha': String(p.chromeOpacity),
-    '--fleet-content-alpha': String(p.contentOpacity),
+    '--fleet-content-alpha': foreground,
+    '--fleet-reasoning-alpha': p.focus === 'discussion' ? background : foreground,
+    '--fleet-tool-alpha': p.focus === 'everything' ? foreground : background,
   } as CSSProperties
 }
 

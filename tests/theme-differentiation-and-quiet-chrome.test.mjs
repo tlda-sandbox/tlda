@@ -238,8 +238,12 @@ test('3-tier Focus salience leaves non-HUD toolbars/pills untouched while quieti
   assert.match(fleetChatCss, /body:is\(\[data-focus="discussion-thinking"\],\s*\[data-focus="discussion"\]\)\s+\.fleet-chat-shape\s+\.waiting-elapsed\s*\{[^}]*display:\s*none/)
   assert.match(fleetChatCss, /body:is\(\[data-focus="discussion-thinking"\],\s*\[data-focus="discussion"\]\)\s+\.chip-opening\s*\{[^}]*animation:\s*none/)
   assert.match(fleetChatCss, /body:is\(\[data-focus="discussion-thinking"\],\s*\[data-focus="discussion"\]\)\s+\.fleet-agents-shape\s+\.fleet-agents-spawn-spinner\s*\{[^}]*animation:\s*none/)
-  assert.match(fleetChatCss, /body\[data-focus="discussion-thinking"\]\s+\.fleet-chat-shape\s+\.chat-activity-card\s+:is\(\.activity-badge,\s*\.tool-run-card,\s*\.edit-diff,\s*\.code-block-wrap\):not\(\.tool-run-card \*\)\s*\{[^}]*opacity:\s*0\.62/)
-  assert.match(fleetChatCss, /body\[data-focus="discussion"\]\s+\.fleet-chat-shape\s+\.chat-activity-card\s*\{[^}]*opacity:\s*calc\(0\.54 \* var\(--fleet-content-alpha, 1\)\)/)
+  // A mixed card must not multiply the two independent levels.
+  assert.doesNotMatch(fleetChatCss, /\.chat-activity-card\s*\{[^}]*\bopacity:/)
+  assert.match(fleetChatCss, /\.activity-header,[^{]*\.activity-text-block,[^{]*\.activity-reasoning-block[^{]*\{[^}]*opacity: var\(--fleet-reasoning-alpha/)
+  assert.match(fleetChatCss, /\.tool-run-card,[^{]*\.chat-thinking,[^{]*\.chat-timer-countdown[^{]*\{[^}]*opacity: var\(--fleet-tool-alpha/)
+  assert.match(ruleBody(fleetChatCss, /^\.fleet-chat-shape \.chat-activity-card \.activity-badge$/), /var\(--fleet-tool-alpha/)
+  assert.match(ruleBody(fleetChatCss, /^\.fleet-chat-shape \.chat-activity-card \.chat-line$/), /opacity: 1/)
   // Receded chat activity must not brighten on hover or focus-within.
   assert.doesNotMatch(fleetChatCss, /body\[data-focus="[^"]+"\][^{]*:hover/)
   assert.doesNotMatch(fleetChatCss, /body\[data-focus="[^"]+"\][^{]*:focus-within/)
@@ -254,7 +258,6 @@ test('reading content and tool summary selectors use --content-tone-* rather tha
     /^\.fleet-chat-shape \.tool-bash-summary$/,
     /^\.fleet-chat-shape \.tool-duration,\s*\.fleet-chat-shape \.tool-waiting-badge$/,
     /^\.fleet-chat-shape \.tool-detail$/,
-    /^\.fleet-chat-shape \.chat-activity-card \.activity-badge$/,
     /^\.fleet-chat-shape \.chat-activity-card \.activity-count$/,
     /^\.fleet-chat-shape \.edit-diff-path$/,
     /^\.fleet-chat-shape \.tool-subagent-meta$/,

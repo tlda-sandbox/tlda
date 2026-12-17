@@ -609,27 +609,12 @@ test('Chromium E2E: all 8 theme schemes differentiate cleanly and 3-tier Focus p
     assert.deepEqual(tierDiscThink.focused, tierAll.focused, `${target.label}: focused control invariant in Discussion + thinking`)
     assert.deepEqual(tierDisc.focused, tierAll.focused, `${target.label}: focused control invariant in Discussion`)
 
-    // 3. Unmistakable 3-tier chat activity salience progression:
-    // Everything: card=1, reasoning=0.85, tool=1
-    assert.equal(tierAll.salience.activityCardOpacity, 1, `${target.label}: Everything activity card at 1`)
-    assert.ok(tierAll.salience.reasoningOpacity >= 0.8, `${target.label}: Everything reasoning at full salience`)
-    assert.equal(tierAll.salience.toolCardOpacity, 1, `${target.label}: Everything tool card at 1`)
-    // Discussion + thinking: card=1, reasoning STILL >= 0.8 (bright!), tool card recedes (~0.62)
-    assert.equal(tierDiscThink.salience.activityCardOpacity, 1, `${target.label}: Discussion + thinking does not dim activity card wrapper`)
-    assert.equal(tierDiscThink.salience.reasoningOpacity, tierAll.salience.reasoningOpacity, `${target.label}: Discussion + thinking keeps reasoning at full salience`)
-    assert.ok(
-      tierDiscThink.salience.toolCardOpacity > 0.55 && tierDiscThink.salience.toolCardOpacity < 0.7,
-      `${target.label}: Discussion + thinking recedes tool run card calmly (got ${tierDiscThink.salience.toolCardOpacity})`,
-    )
-    // Discussion: whole activity card (reasoning + tools) recedes (~0.54)
-    assert.ok(
-      tierDisc.salience.activityCardOpacity > 0.45 && tierDisc.salience.activityCardOpacity < 0.6,
-      `${target.label}: Discussion recedes entire activity card calmly (got ${tierDisc.salience.activityCardOpacity})`,
-    )
-    assert.ok(
-      tierDisc.salience.activityCardOpacity < tierDiscThink.salience.toolCardOpacity,
-      `${target.label}: Discussion recedes further than Discussion + thinking`,
-    )
+    // 3. Changing Focus moves the relevant blocks between the same two levels.
+    for (const [tier, reasoningOpacity, toolCardOpacity] of [
+      [tierAll, 1, 1], [tierDiscThink, 1, 0.25], [tierDisc, 0.25, 0.25],
+    ]) {
+      assert.deepEqual(tier.salience, { activityCardOpacity: 1, reasoningOpacity, toolCardOpacity }, target.label)
+    }
 
     // 4. Live 1Hz tickers run in Everything and silence cleanly in both narrower Focus tiers.
     assert.match(tierAll.tickers.scheduleTimeText || '', /^in \d+/, `${target.label}: timer ticks live in Everything`)

@@ -1744,24 +1744,20 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 }
 .fleet-chat-shape .chat-timer-cancelled {
   font-size: var(--fleet-font-body);
-  opacity: 0.5;
 }
 .fleet-chat-shape .chat-timer-cancelled .timer-msg {
   color: var(--text-dim);
   text-decoration: line-through;
 }
-/* Fired — terminal but persists in the log (the ✅ marks it ran). More present
-   than the struck "cancelled" line, but quieter than the active countdown. */
+/* The check mark distinguishes a fired timer from a cancelled one. */
 .fleet-chat-shape .chat-timer-fired {
   font-size: var(--fleet-font-body);
-  opacity: 0.7;
 }
 .fleet-chat-shape .chat-timer-fired .timer-msg {
   color: var(--text-dim);
 }
 .fleet-chat-shape .chat-timer-msg {
   font-size: var(--fleet-font-body);
-  opacity: 0.5;
 }
 .fleet-chat-shape .timer-msg {
   color: var(--text-dim);
@@ -1772,13 +1768,11 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   color: var(--orange);
   font-style: italic;
   font-size: var(--fleet-font-body);
-  opacity: 0.6;
 }
 .fleet-chat-shape .unreachable {
   color: var(--red);
   font-style: italic;
   font-size: var(--fleet-font-body);
-  opacity: 0.6;
 }
 
 /* --- Tool refs --- */
@@ -2245,7 +2239,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   padding: 2px 0;
 }
 .fleet-chat-shape .chat-activity-card .chat-line {
-  /* The enclosing activity card already applied the reader's content opacity. */
+  /* A quoted message is already inside a tool result. */
   opacity: 1;
 }
 .fleet-chat-shape .pretty-msg-body {
@@ -2579,7 +2573,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 }
 .fleet-chat-shape .chat-activity-card {
   position: relative;
-  opacity: var(--fleet-content-alpha, 1);
   margin: 3px 0;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -2655,7 +2648,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   float: right;
   font-size: var(--fleet-font-body);
   color: var(--text);
-  opacity: var(--content-tone-dim);
+  opacity: var(--fleet-tool-alpha, 1);
   margin-left: 8px;
 }
 .fleet-chat-shape .chat-activity-card .activity-badge .activity-agent { font-weight: 500; }
@@ -4962,38 +4955,23 @@ body.phone-mode .fleet-chat-shape .fleet-chat-input-underlay {
   color: var(--text);
   font-size: inherit;
 }
-/* 3-tier Focus visual salience (Everything / Discussion + thinking / Discussion).
-   Applies strictly inside HUD chat & fleet status — never to non-HUD toolbars,
-   bottom-right buttons, pills, or menus. Discussion messages stay full contrast
-   in every tier, and receded activity stays calm without brightening on hover. */
-body[data-focus="discussion-thinking"] .chat-thinking {
-  opacity: calc(0.55 * var(--fleet-content-alpha, 1));
+/* One card can contain both levels. Fade each block once, including the
+   visible summary when the prose is folded. */
+.fleet-chat-shape .chat-activity-card :is(.activity-header, .activity-text-block, .activity-reasoning-block) {
+  opacity: var(--fleet-reasoning-alpha, 1);
 }
-body[data-focus="discussion"] .chat-thinking {
-  opacity: calc(0.48 * var(--fleet-content-alpha, 1));
+.fleet-chat-shape .activity-detail-inner > :is(.tool-run-card, .activity-status-badge),
+.fleet-chat-shape :is(.chat-thinking, .chat-timer-countdown, .chat-timer-cancelled, .chat-timer-fired, .chat-timer-msg, .compacting, .unreachable) {
+  opacity: var(--fleet-tool-alpha, 1);
 }
 body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .chat-thinking .thinking-elapsed {
   display: none;
 }
 
-/* Tier 2 (Discussion + thinking): discussion messages AND agent reasoning/prose
-   stay at full salience while tool runs, diffs, code cards, and status metadata
-   recede calmly into secondary context. */
 body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card {
   border-color: color-mix(in srgb, var(--border) 55%, transparent);
 }
-body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card :is(.activity-badge, .tool-run-card, .edit-diff, .code-block-wrap):not(.tool-run-card *) {
-  opacity: 0.62;
-}
-body[data-focus="discussion-thinking"] .fleet-chat-shape .chat-activity-card.collapsed .activity-header > :not(.activity-latest-prose) {
-  opacity: 0.68;
-}
-
-/* Tier 3 (Discussion): discussion messages hold unmistakable foreground while
-   all activity cards (thinking, reasoning, tool runs, and collapsed headers)
-   recede quietly. */
 body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card {
-  opacity: calc(0.54 * var(--fleet-content-alpha, 1));
   border-color: color-mix(in srgb, var(--border) 48%, transparent);
 }
 

@@ -84,6 +84,13 @@ test('Settings search opens the Advanced group on the matching surface', async (
     const focusSearch = render('focus')
     assert.equal(focusSearch.querySelector('.prefs-section-label')?.textContent, 'Appearance')
     assert.ok(focusSearch.querySelector('[aria-label="Focus"]'))
+    assert.deepEqual(
+      [...focusSearch.querySelectorAll('.prefs-content-opacity input')].map(input => [
+        input.labels?.[0].textContent, input.value, input.disabled,
+      ]),
+      [['Foreground opacity', '80', false], ['Background opacity', '25', true]],
+    )
+    assert.ok(render('background opacity').querySelector('#prefs-background-opacity'))
 
     const chat = render('chat bash')
     assert.equal(chat.querySelector('.prefs-section-label')?.textContent, 'Chat & Activity')
