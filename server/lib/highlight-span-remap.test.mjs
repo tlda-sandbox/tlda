@@ -1,7 +1,20 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { findHighlightSpanInSource } from './synctex-query.mjs'
+import { findHighlightSpanInSource, rankSourceSpanCandidates } from './synctex-query.mjs'
 import { formatHighlight, resolveHighlightMeta } from '../../mcp-server/format-annotation.mjs'
+
+test('a passage following adjacent TeX commands retains its source offsets and selected punctuation', () => {
+  const sourceLine = '\\noindent\\textbf{Keywords:} linear models, estimation'
+  for (const suffix of ['', ',']) {
+    const highlightText = 'linear models' + suffix
+    const result = rankSourceSpanCandidates({
+      sourceLine, highlightText, fragmentTexts: ['line', 'ar', 'mod', 'els' + suffix],
+    })
+    assert.equal(result.ambiguous, false)
+    const { start, end } = result.candidates[0]
+    assert.equal(sourceLine.slice(start, end), highlightText)
+  }
+})
 
 test('findHighlightSpanInSource tracks shifted lines, context disambiguation, wrapped .tex lines, and deletions', () => {
   const lines = [

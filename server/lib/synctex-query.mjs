@@ -17,7 +17,7 @@ import { createReadStream, statSync, openSync, closeSync, fstatSync } from 'fs'
 import { access, readFile, readdir, realpath } from 'fs/promises'
 import { createGunzip } from 'zlib'
 import { createInterface } from 'readline'
-import { dirname, basename, join, resolve } from 'path'
+import { dirname, basename, join, resolve, sep } from 'path'
 import { sourceDir, outputDir, getProjectsDir, readProject, readSourceFileAsync } from './project-store.mjs'
 import { ensure, historicalCtx } from './ensure.mjs'
 
@@ -460,7 +460,7 @@ function densifyPathPoints(points, maxStep = 2) {
 
 function collectPointHits(pageRecords, points) {
   const hitRecords = new Set()
-  for (const pt of densifyPathPoints(points)) {
+  for (const pt of points) {
     let pointHit = false
     for (const r of pageRecords) {
       const top = r.y - (r.h || 0)
@@ -487,7 +487,7 @@ function collectPointHits(pageRecords, points) {
   return hitRecords
 }
 
-async function getSourceFromWordPath(projectName, page, points, target = '') {
+async function getSourceFromWordPath(projectName, page, points, target, highlightText) {
   const project = await readProject(projectName)
   const texBase = target || defaultTexTarget(project)?.texBase || 'main'
   const wordMap = await readWordMap(projectName, texBase)
@@ -503,7 +503,9 @@ async function getSourceFromWordPath(projectName, page, points, target = '') {
 
   const sourceFileIds = new Set()
   const relByInputId = new Map()
-  for (const [id, filePath] of data.inputMap) {
+  // Generated line numbers belong to the word tree. Rebinding an input to
+  // live source loses the directory prefix used by the word map.
+  for (const [id, filePath] of data.recordedInputMap) {
     if (!filePath.endsWith('.tex')) continue
     const rel = wordInputRelFile(filePath)
     sourceFileIds.add(id)
@@ -514,7 +516,7 @@ async function getSourceFromWordPath(projectName, page, points, target = '') {
   if (pageRecords.length === 0) return null
 
   const hitRows = []
-  for (const r of collectPointHits(pageRecords, points)) {
+  for (const r of collectPointHits(pageRecords, densifyPathPoints(points))) {
     const rel = relByInputId.get(r.inputId)
     const mapped = rel ? mapByGenerated.get(`${rel}:${r.line}`) : null
     if (mapped && !mapped.structural && !mapped.unsafe) hitRows.push(mapped)
@@ -556,6 +558,13 @@ async function getSourceFromWordPath(projectName, page, points, target = '') {
       entry.resolver = 'word-synctex'
     }
     lines.push(entry)
+  }
+
+  // A box at a word boundary can include a neighbour or omit the last
+  // word. Let the text ranker resolve that stroke instead of claiming exactness.
+  if (highlightText) {
+    const selected = lines.filter(l => l.highlighted).map(l => l.content.slice(l.hlStart, l.hlEnd)).join(' ')
+    if (selected.replace(/\s+/g, ' ').trim() !== highlightText.replace(/\s+/g, ' ').trim()) return null
   }
 
   return {
@@ -932,7 +941,7 @@ export async function sourceHighlightSpanToPdfSpans(projectName, file, sourceLin
  * @param {string} [highlightText] - SVG-extracted text for fuzzy validation
  */
 export async function getSourceFromPath(projectName, page, points, highlightText = '', fragments = [], target = '') {
-  const wordResult = await getSourceFromWordPath(projectName, page, points, target)
+  const wordResult = await getSourceFromWordPath(projectName, page, points, target, highlightText)
   if (wordResult) return wordResult
 
   const data = await loadSynctex(projectName, target || undefined)
@@ -943,63 +952,40 @@ export async function getSourceFromPath(projectName, page, points, highlightText
   // temp build dir) ends in .tex but no longer exists — exclude it so we don't
   // return null when a hit record maps to the ephemeral wrapper.
   const sourceFileIds = new Set()
+  const root = await realResolve(sourceDir(projectName)) + sep
   for (const [id, filePath] of data.inputMap) {
-    if (filePath.endsWith('.tex') && await pathExists(filePath)) sourceFileIds.add(id)
+    if (filePath.startsWith(root) && filePath.endsWith('.tex') && await pathExists(filePath)) sourceFileIds.add(id)
   }
 
-  // Get all synctex records on this page from source files
-  const pageRecords = data.records.filter(r => r.page === page && sourceFileIds.has(r.inputId))
-  if (pageRecords.length === 0) return null
+  const records = data.records.filter(r => r.page === page && sourceFileIds.has(r.inputId))
+  const hits = collectPointHits(records, points)
 
-  // For each path point, collect synctex records whose bounding box contains it.
-  // Synctex coords: x = left edge, y = baseline, w = width, h = height above baseline, d = depth below.
-  // Bounding box: x to x+w horizontally, y-h to y+d vertically.
-  const hitRecords = new Set()
-  for (const pt of points) {
-    const pointHits = []
-    for (const r of pageRecords) {
-      const top = r.y - (r.h || 0)
-      const bottom = r.y + (r.d || 0)
-      const left = r.x
-      const right = r.x + (r.w || 0)
-      if (pt.x >= left && pt.x <= right && pt.y >= top && pt.y <= bottom) {
-        pointHits.push(r)
-      }
-    }
-    for (const r of pointHits) hitRecords.add(r)
-    // Fallback: if no box contains this point, use nearest within ~6pt vertically
-    if (pointHits.length === 0) {
-      let bestDist = Infinity
-      let best = null
-      for (const r of pageRecords) {
-        const yDist = Math.abs(r.y - pt.y)
-        if (yDist > 6) continue
-        const dist = yDist + Math.abs(r.x - pt.x) * 0.1
-        if (dist < bestDist) { bestDist = dist; best = r }
-      }
-      if (best) hitRecords.add(best)
-    }
+  // An included paragraph can start with a record from the enclosing
+  // document. Keep line numbers, context and fragment matches in one file.
+  const byFile = Map.groupBy(hits, r => data.inputMap.get(r.inputId))
+  const candidates = []
+  const query = normalizeRenderedText(highlightText)
+  for (const [file, fileHits] of byFile) {
+    const allLines = (await readFile(file, 'utf8')).split('\n')
+    const valid = fileHits.filter(r => r.line <= allLines.length)
+    if (!valid.length) continue
+    const matches = byFile.size > 1 && query.length > 0 && [...new Set(valid.map(r => r.line))]
+      .some(line => normalizeRenderedText(stripTex(allLines[line - 1])).includes(query))
+    candidates.push({ file, allLines, valid, matches })
   }
-
-  if (hitRecords.size === 0) return null
-
-  // Get the unique source lines hit, in order
-  const hitLines = new Map() // line → { minX, maxX } of hit records
-  let hitFile = null
+  if (!candidates.length) return null
+  candidates.sort((a, b) => Number(b.matches) - Number(a.matches) || b.valid.length - a.valid.length)
+  const [best, next] = candidates
+  if (next && best.matches === next.matches && best.valid.length === next.valid.length) return null
+  const { file: hitFile, allLines, valid: hitRecords } = best
+  const pageRecords = records.filter(r => data.inputMap.get(r.inputId) === hitFile && r.line <= allLines.length)
+  const hitLines = new Map()
   for (const r of hitRecords) {
-    if (!hitFile) hitFile = data.inputMap.get(r.inputId)
     if (!hitLines.has(r.line)) hitLines.set(r.line, { minX: r.x, maxX: r.x })
     const entry = hitLines.get(r.line)
     entry.minX = Math.min(entry.minX, r.x)
     entry.maxX = Math.max(entry.maxX, r.x)
   }
-
-  if (!hitFile) return null
-
-  // Read the tex source
-  if (!await pathExists(hitFile)) return null
-  const content = await readFile(hitFile, 'utf8')
-  const allLines = content.split('\n')
 
   const sortedLineNums = [...hitLines.keys()].sort((a, b) => a - b)
   const startLine = sortedLineNums[0]
@@ -1111,15 +1097,7 @@ export async function getSourceFromPath(projectName, page, points, highlightText
     }
   }
 
-  // Derive relative file name
-  const srcDir = sourceDir(projectName)
-  let relFile = hitFile
-  try {
-    if (hitFile.startsWith(realResolve(srcDir))) {
-      relFile = hitFile.slice(realResolve(srcDir).length + 1)
-    }
-  } catch {}
-
+  const relFile = hitFile.slice(root.length)
   return { file: relFile, startLine, endLine, lines, resolver: 'ranker', exact: false, approximate: true }
 }
 
@@ -1293,15 +1271,15 @@ export async function getSourceContext(projectName, page, startX, startY, endX, 
     const hlLines = lines.filter(l => l.highlighted)
     const fullSource = hlLines.map(l => l.content).join(' ')
     // Strip tex commands to get plain text for matching
-    const stripped = stripTex(fullSource)
+    const stripped = stripTexWithSourceMap(fullSource)
     // Normalize the SVG text (collapse spaces, remove ligature artifacts)
     const normalizedHl = highlightText.replace(/\s+/g, ' ').trim()
 
     // Find the best substring match of normalizedHl within stripped
-    const match = fuzzySubstringMatch(stripped, normalizedHl)
+    const match = fuzzySubstringMatch(stripped.text, normalizedHl)
     if (match) {
       // Map the match position back to the original source (with tex commands)
-      const sourceMatch = mapStrippedToSource(fullSource, match.start, match.end)
+      const sourceMatch = mapStrippedToSource(stripped, match.start, match.end)
       if (sourceMatch) {
         // Find which lines and columns the match spans
         let charOffset = 0
@@ -1332,7 +1310,7 @@ export async function getSourceContext(projectName, page, startX, startY, endX, 
   return { file: relFile, startLine, endLine, lines }
 }
 
-/** Strip tex commands to get approximate plain text. */
+/** Search and map offsets on the same text, including after adjacent TeX commands. */
 export function rankSourceSpanCandidates({ sourceLine, fragmentTexts, highlightText, lineRecords, hitRange }) {
   const fullHighlightQuery = normalizeRenderedText(highlightText || '')
   const queries = [...new Set([
@@ -1342,27 +1320,33 @@ export function rankSourceSpanCandidates({ sourceLine, fragmentTexts, highlightT
   const query = queries[0] || ''
   if (!query) return { candidates: [], confidence: 0, ambiguous: true }
 
-  const stripped = stripTex(sourceLine)
+  const stripped = stripTexWithSourceMap(sourceLine)
   const rawCandidates = []
 
   for (const q of queries) {
-    const fuzzy = fuzzySubstringMatch(stripped, q)
+    const fuzzy = fuzzySubstringMatch(stripped.text, q)
     if (fuzzy) {
-      const sourceSpan = mapStrippedToSource(sourceLine, fuzzy.start, fuzzy.end)
+      const sourceSpan = mapStrippedToSource(stripped, fuzzy.start, fuzzy.end)
       if (sourceSpan) rawCandidates.push(sourceSpan)
     }
   }
 
   for (const q of queries) {
-    for (const span of tokenWindowCandidates(sourceLine, q)) rawCandidates.push(span)
+    for (const span of tokenWindowCandidates(stripped, q)) rawCandidates.push(span)
   }
 
   const seen = new Set()
   const candidates = []
+  const punctuation = highlightText?.trim().match(/\p{P}+$/u)?.[0]
   for (const span of rawCandidates) {
     const start = Math.max(0, Math.min(sourceLine.length, span.start))
-    const end = Math.max(start, Math.min(sourceLine.length, span.end))
+    let end = Math.max(start, Math.min(sourceLine.length, span.end))
     if (end <= start) continue
+    // Token windows omit trailing punctuation even when the SVG selected it.
+    if (punctuation && sourceLine.startsWith(punctuation, end)
+        && sourceLine.slice(start, end + punctuation.length) === highlightText.trim()) {
+      end += punctuation.length
+    }
     const key = `${start}:${end}`
     if (seen.has(key)) continue
     seen.add(key)
@@ -1408,12 +1392,11 @@ function spanOverlapRatio(a, b) {
   return overlap / smaller
 }
 
-function tokenWindowCandidates(sourceLine, query) {
-  const stripped = stripTex(sourceLine)
+function tokenWindowCandidates(stripped, query) {
   const tokens = []
   const re = /[A-Za-z0-9]+/g
   let match
-  while ((match = re.exec(stripped))) {
+  while ((match = re.exec(stripped.text))) {
     tokens.push({ text: match[0].toLowerCase(), start: match.index, end: match.index + match[0].length })
   }
   if (tokens.length === 0) return []
@@ -1428,7 +1411,7 @@ function tokenWindowCandidates(sourceLine, query) {
       if (j >= tokens.length) continue
       const strippedStart = tokens[i].start
       const strippedEnd = tokens[j].end
-      const mapped = mapStrippedToSource(sourceLine, strippedStart, strippedEnd)
+      const mapped = mapStrippedToSource(stripped, strippedStart, strippedEnd)
       if (mapped) spans.push(mapped)
     }
   }
@@ -1541,12 +1524,7 @@ function clamp01(n) {
 }
 
 function stripTex(tex) {
-  return tex
-    .replace(/\\[a-zA-Z]+\{([^}]*)\}/g, '$1')  // \cmd{content} → content
-    .replace(/\\[a-zA-Z]+/g, '')                 // \cmd → ''
-    .replace(/[{}$^_~]/g, '')                    // remove braces, math, etc.
-    .replace(/\s+/g, ' ')
-    .trim()
+  return stripTexWithSourceMap(tex).text
 }
 
 /** Find best fuzzy substring match of query within text. Returns {start, end} in text coords or null. */
@@ -1588,8 +1566,7 @@ function fuzzySubstringMatch(text, query) {
 }
 
 /** Map a position in stripped text back to position in original source. */
-function mapStrippedToSource(source, strippedStart, strippedEnd) {
-  const { text, map } = stripTexWithSourceMap(source)
+function mapStrippedToSource({ text, map }, strippedStart, strippedEnd) {
   const start = Math.max(0, Math.min(strippedStart, text.length - 1))
   const end = Math.max(start + 1, Math.min(strippedEnd, text.length))
   if (map.length === 0 || start >= map.length) return null
