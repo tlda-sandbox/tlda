@@ -467,6 +467,44 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
   put(UPSTREAM_FILE, Buffer.from(`${JSON.stringify(upstream.rows, null, 2)}\n`))
   put('page-info.json', Buffer.from(`${JSON.stringify(documentManifest.pages.map(({ file, width, height }) => ({ file, width, height })), null, 2)}\n`))
 
+  const staged = await stagePaperFiles({ files, into, distDir, basePath, project, revision, order, licenseKey, feedbackHttp })
+  return { ...staged, cited: citations.map(({ mappings, ...citation }) => citation),
+    upstream: upstream.rows, upstreamSkipped: upstream.skipped }
+}
+
+// Update the reader of a previously published snapshot without asking today's
+// build for the older paper. Only the files recorded in that edition travel.
+export async function restagePaperReader({ from, into, distDir, basePath, licenseKey = '', feedbackOrigin = '' }) {
+  const prior = JSON.parse(await readFile(join(from, PAPER_SNAPSHOT_FILE), 'utf8'))
+  const { project, revision, target, targets, files: inventory } = prior
+  if (prior.kind !== 'tlda-paper-snapshot' || prior.version !== 1 || !COMMIT.test(revision)
+      || !/^[a-z0-9][a-z0-9-]*$/.test(project) || !Array.isArray(inventory)
+      || prior.rootSha256 !== sha256(JSON.stringify(inventory))) {
+    throw new Error(`Paper snapshot: invalid edition or file inventory in ${from}; nothing staged`)
+  }
+  if (!basePath?.startsWith('/') || !basePath.endsWith('/')) throw new Error(`Paper snapshot: invalid base path ${basePath}`)
+  const files = new Map()
+  for (const { path, sha256: expected } of inventory) {
+    if (!safePath(path)) throw new Error(`Paper snapshot: invalid published path ${path} in ${from}`)
+    if (path.startsWith('assets/') || ['app.html', 'icon-192.png', 'deepgram-capture-worklet.js'].includes(path)) continue
+    const bytes = await readFile(join(from, path))
+    if (sha256(bytes) !== expected) throw new Error(`Paper snapshot: ${path} differs from the published inventory in ${from}`)
+    files.set(path, bytes)
+  }
+  // The digest covers the file list. Check the edition fields outside that
+  // list against the paper manifest whose bytes we just verified.
+  const order = targets ?? [target]
+  const record = JSON.parse(files.get('manifest.json') ?? '{}').documents?.[project]
+  if (record?.sourceRevision !== revision || !Array.isArray(order) || !order.length || order[0] !== target
+      || record.targets?.length !== order.length || order.some((name, i) => name !== record.targets[i].texBase)) {
+    throw new Error(`Paper snapshot: ${project}@${revision} with targets ${JSON.stringify(order)} differs from the manifest in ${from}`)
+  }
+  return stagePaperFiles({ files, into, distDir, basePath, project, revision, order, licenseKey,
+    feedbackHttp: paperFeedbackOrigin(feedbackOrigin) })
+}
+
+async function stagePaperFiles({ files, into, distDir, basePath, project, revision, order, licenseKey, feedbackHttp }) {
+  const [target] = order
   // Everything is written to a fresh directory and moved to --into only once
   // the snapshot is complete, so a failure leaves --into as it was: absent or
   // empty, never holding part of a snapshot.
@@ -487,11 +525,10 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
     const snapshot = { version: 1, kind: 'tlda-paper-snapshot', project, revision, target, ...(order.length === 2 ? { targets: order } : {}), files: inventory,
       rootSha256: sha256(JSON.stringify(inventory)) }
     await writeFile(join(staging, PAPER_SNAPSHOT_FILE), `${JSON.stringify(snapshot, null, 2)}\n`)
-    const cited = citations.map(({ mappings, ...citation }) => citation)
-    if (!into) return { staging, snapshot, cited, upstream: upstream.rows, upstreamSkipped: upstream.skipped }
+    if (!into) return { staging, snapshot }
     await rmdir(into).catch(error => { if (error.code !== 'ENOENT') throw error })
     await rename(staging, into)
-    return { staging: into, snapshot, cited, upstream: upstream.rows, upstreamSkipped: upstream.skipped }
+    return { staging: into, snapshot }
   } catch (error) {
     await rm(staging, { recursive: true, force: true })
     throw error
@@ -612,7 +649,7 @@ function resolveReference(reference, from, built) {
   return null
 }
 
-async function readerClosure(distDir, shellSource, excluded, basePath) {
+export async function readerClosure(distDir, shellSource, excluded, basePath) {
   const built = new Set()
   async function walk(dir) {
     for (const entry of await readdir(dir, { withFileTypes: true })) {

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import test from 'node:test'
-import { PAPER_SNAPSHOT_FILE, pageReading, stagePaperSnapshot } from '../cli/lib/publish-paper-snapshot.mjs'
+import { PAPER_SNAPSHOT_FILE, pageReading, restagePaperReader, stagePaperSnapshot } from '../cli/lib/publish-paper-snapshot.mjs'
 import { paperTargetLink } from '../shared/paper-target-link.mjs'
 
 const sha = text => createHash('sha256').update(text).digest('hex')
@@ -118,6 +118,15 @@ test('stages exactly the pages, PDF, cited Lean source, manifests and reader she
   assert.match(shell, /src="\/papers\/paper\/x\/assets\/classroom-a1\.js"/)
   assert.equal(snapshot.files.find(file => file.path === 'main.pdf').sha256, sha('%PDF-1.5 fixture'))
   assert.equal(snapshot.rootSha256, sha(JSON.stringify(snapshot.files)))
+  const refreshed = await restagePaperReader({ from: staging, into: join(parent, 'refreshed'), distDir, basePath: '/other/' })
+  assert.match(readFileSync(join(refreshed.staging, 'app.html'), 'utf8'), /src="\/other\/assets\/classroom-a1\.js"/)
+  assert.equal(refreshed.snapshot.revision, revision)
+  const content = file => !file.path.startsWith('assets/') && file.path !== 'app.html'
+  assert.deepEqual(refreshed.snapshot.files.filter(content), snapshot.files.filter(content))
+  writeFileSync(join(refreshed.staging, 'main.pdf'), 'changed')
+  await assert.rejects(restagePaperReader({ from: refreshed.staging, distDir, basePath: '/other/' }), /main.pdf differs/)
+  writeFileSync(join(staging, PAPER_SNAPSHOT_FILE), JSON.stringify({ ...snapshot, revision: 'e'.repeat(40) }))
+  await assert.rejects(restagePaperReader({ from: staging, distDir, basePath: '/other/' }), /differs from the manifest/)
   assert.equal(requested.filter(path => path.includes('/history/shadow/source')).length, 1, 'one published file for the path both pages cite, read once')
   assert.deepEqual(requested.filter(path => !path.startsWith('/docs/') && path !== '/api/projects/paper' && !path.includes('/history/shadow/source')), [])
 })
