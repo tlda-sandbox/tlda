@@ -33,6 +33,7 @@ import {
 } from '../hooks/useFleetTheme'
 import { getCameraLinked, toggleCameraLinked, subscribeCameraLinked } from '../cameraLink'
 import { getPlaceStackDepth, subscribePlaceStack, goBackPlace, goForwardPlace, recordPlaceDeparture } from '../placeStack'
+import { beginJump } from '../canvasJump'
 import {
   getLiveSession, subscribeLiveSession, toggleLiveSession, toggleMute, toggleCamera,
   probeLiveSessionConfig,
@@ -469,7 +470,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
     if (!pos) return
     // Preserve horizontal position — only move vertically
     const vp = editor.getViewportPageBounds()
-    editor.centerOnPoint({ x: vp.x + vp.w / 2, y: pos.y }, { animation: { duration: 300 } })
+    beginJump(editor).centerOnPoint({ x: vp.x + vp.w / 2, y: pos.y }, { animation: { duration: 300 } })
   }, [editor, doc])
 
   const handleCenterEntry = useCallback((entry: LookupEntry) => {
@@ -478,7 +479,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
     if (!pos) return
     const page = doc.pages[entry.page - 1]
     const pageCenterX = page ? page.bounds.x + page.bounds.width / 2 : pos.x
-    editor.centerOnPoint({ x: pageCenterX, y: pos.y }, { animation: { duration: 300 } })
+    beginJump(editor).centerOnPoint({ x: pageCenterX, y: pos.y }, { animation: { duration: 300 } })
   }, [editor, doc])
 
   const handleHtmlNav = useCallback((pageNum: number, anchor?: string, targetFile?: string, variant?: 'slides') => {
@@ -1018,7 +1019,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
           locked: card.locked,
           clipBounds: { x: card.x, y: card.y, w: card.w, h: card.h },
           requestedShapeIds: [card.id],
-          nav: () => editor.centerOnPoint({ x: card.x + card.w / 2, y: card.y + card.h / 2 }, { animation: { duration: 300 } }),
+          nav: () => beginJump(editor).centerOnPoint({ x: card.x + card.w / 2, y: card.y + card.h / 2 }, { animation: { duration: 300 } }),
         })
       }
 

@@ -33,6 +33,7 @@ import { alignPaperLeanEntryWithPrinted, hintPaperLeanEntry, jumpToPaperLeanEntr
 import { previewLeanDeclaration } from '../document-pages/previewLeanDeclaration'
 import { fetchCrefNames } from '../docInfoCache'
 import { recordPlaceDeparture } from '../placeStack'
+import { beginJump } from '../canvasJump'
 import { presentationLocationMatchesPage, presentationPath, presentationRoute } from '../presentationRoute'
 import { ExportPlayback } from '../recording/exportPlayback'
 import { attachRglFigureSync } from '../rglFigureSync'
@@ -103,6 +104,7 @@ type FleetDocviewShapeRecord = {
 }
 
 function setCameraKeepingDocumentMargin(
+  jump: ReturnType<typeof beginJump>,
   editor: Editor,
   targetShape: HtmlPageShapeRecord,
   targetY: number,
@@ -127,7 +129,7 @@ function setCameraKeepingDocumentMargin(
     y: (targetScreenY - viewport.y) / z - targetY,
     z,
   }
-  editor.setCamera(nextCamera, animation ? { animation: { duration: 300 } } : undefined)
+  jump.setCamera(nextCamera, animation ? { animation: { duration: 300 } } : undefined)
 }
 
 function isFleetDocviewShapeRecord(value: unknown): value is FleetDocviewShapeRecord {
@@ -400,7 +402,7 @@ function appFollowLink(page: ReaderPage, message: ReaderLinkMessage, renavigate:
     const bounds = mark?.type === 'highlight' && editor.getShapePageBounds(id)
     if (!bounds) return showNavigateToast(editor, page.shapeId, 'This highlight is no longer on the canvas.')
     recordPlaceDeparture(editor)
-    editor.centerOnPoint(bounds.center)
+    beginJump(editor, true).centerOnPoint(bounds.center)
     editor.select(id)
     return
   }
@@ -535,6 +537,7 @@ function appFollowLink(page: ReaderPage, message: ReaderLinkMessage, renavigate:
   // Resolve again as the target loads. Only the first resolved deck place
   // steps its fragments; subsequent geometry reports must not rewind it.
   let deckAddressed = false
+  const jump = beginJump(editor)
   if (e.data.__tldaDeckStart) {
     // The deck's first slide: a deck opened earlier is on whatever slide it
     // was left on, and one just opened may resume. The goto is sent once
@@ -555,7 +558,7 @@ function appFollowLink(page: ReaderPage, message: ReaderLinkMessage, renavigate:
       const position = fresh && firstId ? htmlLinkPosition(editor, fresh, firstId) : null
       if (!sent) sent = goToDeckPlace({ shapeId: targetShape.id, indexh: 0, indexv: 0, step: 0 })
       if (!sent || !fresh || position?.y == null) return false
-      editor.centerOnPoint({ x: position.centerX ?? fresh.x + fresh.props.w / 2, y: fresh.y + position.y + editor.getViewportPageBounds().h * 0.35 }, { animation: { duration: 300 } })
+      jump.centerOnPoint({ x: position.centerX ?? fresh.x + fresh.props.w / 2, y: fresh.y + position.y + editor.getViewportPageBounds().h * 0.35 }, { animation: { duration: 300 } })
       return true
     }
     // Polled, never at once: the move below to the deck's top must not land
@@ -680,16 +683,16 @@ function appFollowLink(page: ReaderPage, message: ReaderLinkMessage, renavigate:
       const centerOnAnchorY = (y: number | null) => {
         if (y != null) {
           if (isTemporaryMarkdownNavigation && !deckAddressed) {
-            setCameraKeepingDocumentMargin(editor, targetShape, targetShape.y + y, 0.15, sourceLeftScreen)
+            setCameraKeepingDocumentMargin(jump, editor, targetShape, targetShape.y + y, 0.15, sourceLeftScreen)
           } else {
-            editor.centerOnPoint({ x: targetCenterX, y: targetShape.y + y + vpHeight * 0.35 }, { animation: { duration: 300 } })
+            jump.centerOnPoint({ x: targetCenterX, y: targetShape.y + y + vpHeight * 0.35 }, { animation: { duration: 300 } })
           }
         } else {
           // Anchor not resolved yet — center on page top, poll for anchor
           if (isTemporaryMarkdownNavigation) {
-            setCameraKeepingDocumentMargin(editor, targetShape, targetShape.y, 0.2, sourceLeftScreen)
+            setCameraKeepingDocumentMargin(jump, editor, targetShape, targetShape.y, 0.2, sourceLeftScreen)
           } else {
-            editor.centerOnPoint({ x: cx, y: targetShape.y + vpHeight * 0.3 }, { animation: { duration: 300 } })
+            jump.centerOnPoint({ x: cx, y: targetShape.y + vpHeight * 0.3 }, { animation: { duration: 300 } })
           }
         }
         recordHtmlNavigationEnd(editor)
@@ -711,18 +714,18 @@ function appFollowLink(page: ReaderPage, message: ReaderLinkMessage, renavigate:
         if (fresh) {
           const vph = editor.getViewportPageBounds().h
           if (isTemporaryMarkdownNavigation && !deckAddressed) {
-            setCameraKeepingDocumentMargin(editor, fresh, fresh.y + yOff2, 0.15, sourceLeftScreen)
+            setCameraKeepingDocumentMargin(jump, editor, fresh, fresh.y + yOff2, 0.15, sourceLeftScreen)
           } else {
-            editor.centerOnPoint({ x: targetCenterX, y: fresh.y + yOff2 + vph * 0.35 }, { animation: { duration: 300 } })
+            jump.centerOnPoint({ x: targetCenterX, y: fresh.y + yOff2 + vph * 0.35 }, { animation: { duration: 300 } })
           }
         }
       }, 200)
       setTimeout(() => clearInterval(poll), ANCHOR_RESOLVE_TIMEOUT_MS)
     } else {
       if (isTemporaryMarkdownNavigation) {
-        setCameraKeepingDocumentMargin(editor, targetShape, targetShape.y, 0.2, sourceLeftScreen)
+        setCameraKeepingDocumentMargin(jump, editor, targetShape, targetShape.y, 0.2, sourceLeftScreen)
       } else {
-        editor.centerOnPoint({ x: cx, y: targetShape.y + vpHeight * 0.3 }, { animation: { duration: 300 } })
+        jump.centerOnPoint({ x: cx, y: targetShape.y + vpHeight * 0.3 }, { animation: { duration: 300 } })
       }
       recordHtmlNavigationEnd(editor)
     }
@@ -758,7 +761,7 @@ function appFollowRelative(page: ReaderPage, direction: 'next' | 'prev') {
     window.dispatchEvent(new CustomEvent('annotation-viewer-navigation-start', {
       detail: { shapeId: shape.id },
     }))
-    setCameraKeepingDocumentMargin(editor, targetShape, targetShape.y, 0.2, sourceLeftScreen)
+    setCameraKeepingDocumentMargin(beginJump(editor), editor, targetShape, targetShape.y, 0.2, sourceLeftScreen)
     recordHtmlNavigationEnd(editor)
     return
   }
@@ -768,6 +771,7 @@ function appFollowRelative(page: ReaderPage, direction: 'next' | 'prev') {
     ? editor.store.get(`${match[1]}${Number(match[2]) + (e.data.direction === 'next' ? 1 : -1)}` as TLShapeId) as HtmlPageShapeRecord | undefined
     : undefined
   if (targetShape?.parentId) {
+    const jump = beginJump(editor)
     recordHtmlNavigationStart(editor)
     const pageChanged = targetShape.parentId !== editor.getCurrentPageId()
     if (pageChanged) editor.setCurrentPage(targetShape.parentId)
@@ -775,7 +779,7 @@ function appFollowRelative(page: ReaderPage, direction: 'next' | 'prev') {
       const fresh = editor.store.get(targetShape.id) as HtmlPageShapeRecord | undefined
       if (!fresh) return
       const vpHeight = editor.getViewportPageBounds().h
-      editor.centerOnPoint(
+      jump.centerOnPoint(
         { x: fresh.x + fresh.props.w / 2, y: fresh.y + vpHeight * 0.3 },
         { animation: { duration: 300 } }
       )
@@ -795,7 +799,7 @@ function appShowElement(page: ReaderPage, at: { offsetTop: number; docWidth: num
     const scale = current.props.w / docWidth // iframe viewport, measured per report
     const canvasY = current.y + (at.offsetTop * scale)
     const canvasX = current.x + current.props.w / 2
-    editor.centerOnPoint({ x: canvasX, y: canvasY }, { animation: { duration: 300 } })
+    beginJump(editor).centerOnPoint({ x: canvasX, y: canvasY }, { animation: { duration: 300 } })
   }
 }
 

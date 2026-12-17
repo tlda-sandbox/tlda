@@ -1,4 +1,5 @@
 import type { Editor, TLShape, TLShapeId } from 'tldraw'
+import { beginJump } from './canvasJump'
 import { paperLeanAnchor } from '../shared/paper-lean-anchor.mjs'
 import { describeHtmlIframeLayout, htmlIframeElements, whenHtmlIframeLoaded } from './htmlIframeRegistry'
 import { ANCHOR_RESOLVE_TIMEOUT_MS } from './html-page-navigation-helpers'
@@ -324,8 +325,9 @@ export async function jumpToPaperLeanEntry(
     onError?.(`Paper ⇄ Lean could not locate ${label} for ${target} on the canvas at ${new Date().toISOString()}.`)
     return false
   }
+  const jump = beginJump(editor)
   const centerOnLean = (point: { x: number; y: number }) => {
-    editor.centerOnPoint(point, { animation: { duration: 220 } })
+    jump.centerOnPoint(point, { animation: { duration: 220 } })
     // A subsequent camera action owns its own animation.
     const stop = subscribePaperLeanVisibility(() => {
       if (editor.isDisposed || !getPaperLeanSections(editor).includes(section)) stop()
@@ -377,7 +379,7 @@ export async function jumpToPaperLeanEntry(
       if (paperX !== null && (paperX < vp.minX + across || paperX >= vp.maxX + across)) across = 0
       if (across) {
         const camera = editor.getCamera()
-        editor.setCamera({ ...camera, x: camera.x - across })
+        jump.setCamera({ ...camera, x: camera.x - across })
       }
       if (level !== undefined) return placement.moveBy(leanX - x, paperY - level)
       const lastTop = vp.maxY - Math.min(height, vp.h)
@@ -560,7 +562,7 @@ export async function alignPaperLeanEntryWithPrinted(
     // Where the declaration is read now, or the middle of the view.
     const readAt = statement !== null && statement >= vp.minY && statement < vp.maxY ? statement - vp.minY : vp.h / 2
     const camera = editor.getCamera()
-    editor.setCamera({ ...camera, y: camera.y - (passage - readAt - vp.minY) })
+    beginJump(editor).setCamera({ ...camera, y: camera.y - (passage - readAt - vp.minY) })
   }
   return alignPaperLeanEntryWithPassage(editor, { label, passage: { y: passage }, onError })
 }

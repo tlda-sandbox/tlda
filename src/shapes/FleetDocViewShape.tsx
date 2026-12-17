@@ -27,8 +27,10 @@ import {
 } from 'tldraw'
 import { fleetDocviewProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 import type { Editor, TLPageId } from 'tldraw'
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CanvasClipPanel, type ClipBounds } from '../CanvasClipPanel'
+import { JumpControls } from '../JumpControls'
+import { beginJump } from '../canvasJump'
 import { ProjectContext } from '../PanelContext'
 import { useBook } from '../BookContext'
 import { PDF_HEIGHT } from '../layoutConstants'
@@ -211,12 +213,6 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
     return bounds ? { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h } : null
   }, [mainEditor, targetShapeId])
 
-  // --- Return button: save camera before Go, restore on Return ---
-  const [savedCamera, setSavedCamera] = useState<{
-    camera: { x: number; y: number; z: number }
-    pageId: TLPageId
-  } | null>(null)
-
   // --- Filter overlay ---
   const [showSources, setShowSources] = useState(false)
 
@@ -261,15 +257,23 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
   }, [buildErrors, doc])
 
   // --- Ref navigation history ---
+  type Camera = { x: number; y: number; z: number }
+  type Visit = { entry: NavEntry; camera: Camera | null }
   const [{ entries: history, index: historyIdx }, setHistory] = useState<{
-    entries: NavEntry[]; index: number
+    entries: Visit[]; index: number
   }>({ entries: [], index: -1 })
+  const clipCamera = useRef<Camera | null>(null)
+  const rememberCamera = useCallback((camera: Camera) => { clipCamera.current = camera }, [])
+  const [cameraResetKey, resetCamera] = useState(0)
 
-  useEffect(() => {
+  // The clip reports its camera in an effect. Capture the previous visit
+  // before the new target gets a chance to report its landing.
+  useLayoutEffect(() => {
     if (!page && !label && !targetShapeId) return
     const entry: NavEntry = { label, page, yTop, yBottom, title, targetShapeId: explicitTargetShapeId, useFullBounds }
+    const departed = clipCamera.current
     setHistory(prev => {
-      const last = prev.entries[prev.index]
+      const last = prev.entries[prev.index]?.entry
       if (last && last.label === entry.label && last.page === entry.page &&
           last.yTop === entry.yTop && last.yBottom === entry.yBottom &&
           last.targetShapeId === entry.targetShapeId && last.useFullBounds === entry.useFullBounds) return prev
@@ -277,10 +281,12 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
       if (last && entry.targetShapeId && entry.label && last.targetShapeId === entry.targetShapeId &&
           last.label === entry.label && last.page === entry.page) {
         const entries = [...prev.entries]
-        entries[prev.index] = entry
+        entries[prev.index] = { entry, camera: null }
         return { ...prev, entries }
       }
-      const entries = [...prev.entries.slice(0, prev.index + 1), entry]
+      const entries = prev.entries.slice(0, prev.index + 1)
+      if (last) entries[prev.index] = { entry: last, camera: departed }
+      entries.push({ entry, camera: null })
       return { entries, index: entries.length - 1 }
     })
   }, [label, page, yTop, yBottom, title, explicitTargetShapeId, targetShapeId, useFullBounds])
@@ -476,6 +482,21 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
     if (mainEditor.getShape(shape.id)?.isLocked) mainEditor.updateShape({ id: shape.id, type: shape.type, isLocked: false })
     mainEditor.updateShape({ id: shape.id, type: shape.type, props })
   }
+  const canNavigate = !documentView && !replaying && activeSource !== 'errors' && historyIdx >= 0
+  const revisit = (index: number) => {
+    const entries = [...history]
+    entries[historyIdx] = { entry: history[historyIdx].entry, camera: clipCamera.current }
+    setHistory({ entries, index })
+    resetCamera(key => key + 1)
+    // Only the reference belongs on the shape. The reading position is local.
+    setShapeProps({ ...entries[index].entry })
+  }
+  const recenter = () => {
+    const entries = [...history]
+    entries[historyIdx] = { entry: history[historyIdx].entry, camera: null }
+    setHistory({ entries, index: historyIdx })
+    resetCamera(key => key + 1)
+  }
   const cycleTimeControls = () => {
     const next: Record<TimeControlsMode, TimeControlsMode> =
       { off: 'auto-hide', 'auto-hide': 'pinned', pinned: 'off' }
@@ -669,34 +690,6 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
           <>
             <button
               className="fleet-layout-btn"
-              disabled={historyIdx <= 0}
-              onPointerUp={(e: any) => {
-                e.stopPropagation()
-                if (historyIdx <= 0 || !mainEditor) return
-                const newIdx = historyIdx - 1
-                const entry = history[newIdx]
-                setHistory(prev => ({ ...prev, index: newIdx }))
-                if (mainEditor.getShape(shape.id)?.isLocked) mainEditor.updateShape({ id: shape.id, type: shape.type, isLocked: false })
-                mainEditor.updateShape({ id: shape.id, type: shape.type, props: { ...normalizedProps, ...entry } })
-              }}
-              title="Back"
-            >←</button>
-            <button
-              className="fleet-layout-btn"
-              disabled={historyIdx >= history.length - 1}
-              onPointerUp={(e: any) => {
-                e.stopPropagation()
-                if (historyIdx >= history.length - 1 || !mainEditor) return
-                const newIdx = historyIdx + 1
-                const entry = history[newIdx]
-                setHistory(prev => ({ ...prev, index: newIdx }))
-                if (mainEditor.getShape(shape.id)?.isLocked) mainEditor.updateShape({ id: shape.id, type: shape.type, isLocked: false })
-                mainEditor.updateShape({ id: shape.id, type: shape.type, props: { ...normalizedProps, ...entry } })
-              }}
-              title="Forward"
-            >→</button>
-            <button
-              className="fleet-layout-btn"
               onPointerDown={(e: any) => {
                 e.stopPropagation()
                 if (!mainEditor || !bounds) return
@@ -760,14 +753,10 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
                     })
                   } else {
                     // Click → navigate to location
-                    const cam = mainEditor.getCamera()
-                    setSavedCamera({
-                      camera: { x: cam.x, y: cam.y, z: cam.z },
-                      pageId: mainEditor.getCurrentPageId(),
-                    })
+                    const jump = beginJump(mainEditor)
                     const targetShape = targetShapeId ? mainEditor.getShape(targetShapeId) : undefined
                     const targetPageId = targetShape?.parentId as TLPageId | undefined
-                    const go = () => mainEditor.centerOnPoint(
+                    const go = () => jump.centerOnPoint(
                       { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 },
                       { animation: { duration: 300 } }
                     )
@@ -784,24 +773,6 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
               }}
               title="Click: go to location. Drag: peel off to canvas."
             >↗</button>
-            {savedCamera && (
-              <button
-                className="fleet-layout-btn"
-                onPointerUp={(e: any) => {
-                  e.stopPropagation()
-                  if (!mainEditor || !savedCamera) return
-                  const restore = () => mainEditor.setCamera(savedCamera.camera, { animation: { duration: 300 } })
-                  if (savedCamera.pageId !== mainEditor.getCurrentPageId()) {
-                    mainEditor.setCurrentPage(savedCamera.pageId)
-                    setTimeout(restore, 100)
-                  } else {
-                    restore()
-                  }
-                  setSavedCamera(null)
-                }}
-                title="Return to previous position"
-              >↩</button>
-            )}
           </>
         )}
       </div>
@@ -836,6 +807,9 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
             shapePredicate={targetShapeId ? shape => shape.id === targetShapeId || shape.type === 'highlight' || shape.type === 'draw' : isFleetDocviewContentShape}
             interactionMode={targetShapeId ? 'pinned' : 'preview'}
             unboundedPanning={!!targetShapeId}
+            onCamera={canNavigate ? rememberCamera : undefined}
+            cameraOverride={canNavigate ? history[historyIdx].camera : null}
+            cameraResetKey={cameraResetKey}
           />
         ) : (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', opacity: 0.15, fontSize: 11 }}>
@@ -845,6 +819,11 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
              sources.length === 0 ? 'no sources' : 'waiting…'}
           </div>
         )}
+        {!replaying && <JumpControls
+          onBack={canNavigate && historyIdx > 0 ? () => revisit(historyIdx - 1) : undefined}
+          onCenter={canNavigate && docviewSurface ? recenter : undefined}
+          onForward={canNavigate && historyIdx + 1 < history.length ? () => revisit(historyIdx + 1) : undefined}
+        />}
       </div>
 
       <DocViewTimeControls

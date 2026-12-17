@@ -29,6 +29,7 @@ import { keyOf, paperPoints, subscribe as subscribePaperPoints } from '../leanCi
 import { htmlIframeElements } from '../htmlIframeRegistry'
 import { navigateToAnchor, navigateToPage, navigateToSourcePage } from '../panels/helpers'
 import { recordPlaceDeparture } from '../placeStack'
+import { beginJump } from '../canvasJump'
 import type { ProjectContextValue } from '../PanelContext'
 import { updateReferenceDocviews } from '../docviewReference'
 import { pdfToEditorCanvas, SYNCTEX_VIEWBOX_OFFSET } from '../synctexAnchor'
@@ -237,7 +238,8 @@ function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectNa
   if (recordDeparture) recordPlaceDeparture(editor)
   const { place, pageShape, section, printedAt, known, y } = position
   const view = editor.getViewportPageBounds()
-  editor.centerOnPoint({ x: place.pageBounds.x + place.pageBounds.width / 2, y: y + view.h / 6 })
+  const camera = recordDeparture ? beginJump(editor) : editor
+  camera.centerOnPoint({ x: place.pageBounds.x + place.pageBounds.width / 2, y: y + view.h / 6 })
   if (!section || !isPaperLeanVisible(doc.projectName)) return
   // Hiding ends this alignment, even if the reader shows Lean again before
   // a delayed page measurement or the next layout pass.
@@ -558,7 +560,7 @@ function focusSourcePlace(mainEditor: Editor, placeHref: string, title: string):
     yTop: Math.max(0, center - 40), yBottom: Math.min(PDF_HEIGHT, center + 160), title }
   if (updateReferenceDocviews(mainEditor, reference) === 0) {
     const point = pdfToEditorCanvas(mainEditor, sourcePlace.page, 0, sourcePlace.y)
-    if (point) mainEditor.centerOnPoint({ x: point.canvasX, y: point.canvasY }, { animation: { duration: 300 } })
+    if (point) beginJump(mainEditor).centerOnPoint({ x: point.canvasX, y: point.canvasY }, { animation: { duration: 300 } })
   }
   return true
 }

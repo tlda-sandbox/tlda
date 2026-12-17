@@ -101,7 +101,8 @@ const shown = () => page.evaluate(labels => {
     }
   }
   return { ...(best ?? { declaration: null, headingY: null }), left: Math.round(viewer.getBoundingClientRect().left), top: Math.round(viewer.getBoundingClientRect().top),
-    back: !!viewer.querySelector('button[aria-label="Back to the previous definition"]') }
+    back: !!viewer.querySelector('.jump-controls [aria-label="Back"]:enabled'),
+    forward: !!viewer.querySelector('.jump-controls [aria-label="Forward"]:enabled') }
 }, [A, B, C])
 const button = label => page.evaluate(label => {
   const r = document.querySelector(`.annotation-viewer button[aria-label="${label}"]`)?.getBoundingClientRect()
@@ -139,11 +140,11 @@ const seenC = await shown()
 check('C opens from a name inside B, with Back', seenC?.declaration === C && seenC.back, { clickedAt: at, seen: seenC })
 
 // Back, Back.
-let back = await button('Back to the previous definition')
+let back = await button('Back')
 if (back) { await page.mouse.click(back.x, back.y); await sleep(1500) }
 const backB = await shown()
 check('Back shows B where it was', backB?.declaration === B && backB.left === seenB?.left && backB.top === seenB?.top && Math.abs(backB.headingY - seenB.headingY) <= 1, { seen: backB, was: seenB })
-back = await button('Back to the previous definition')
+back = await button('Back')
 if (back) { await page.mouse.click(back.x, back.y); await sleep(1500) }
 const backA = await shown()
 check('Back again shows A, scrolled as it was left, with no Back', backA?.declaration === A && Math.abs(backA.headingY - seenA.headingY) <= 1 && !backA.back, { seen: backA, was: seenA })
@@ -152,6 +153,19 @@ check('Back again shows A, scrolled as it was left, with no Back', backA?.declar
 if (viewerBox) { await page.mouse.move(viewerBox.x, viewerBox.y); await page.mouse.wheel(0, -60); await sleep(800) }
 const rescrolled = await shown()
 check('A, returned to, still scrolls', rescrolled?.declaration === A && rescrolled.headingY > backA.headingY, { before: backA, after: rescrolled })
+
+const center = await button('Recenter')
+if (center) { await page.mouse.click(center.x, center.y); await sleep(500) }
+const centered = await shown()
+check('Recenter lands on A without a new jump or loss of Forward',
+  centered?.declaration === A && Math.abs(centered.headingY - openedA.headingY) <= 1 && !centered.back && centered.forward, centered)
+for (const expected of [seenB, seenC]) {
+  const forward = await button('Forward')
+  if (forward) { await page.mouse.click(forward.x, forward.y); await sleep(1500) }
+  const actual = await shown()
+  check('Forward restores the definition and reading position', actual?.declaration === expected?.declaration
+    && Math.abs(actual.headingY - expected.headingY) <= 1, { actual, expected })
+}
 
 // Close: the paper, the column and the camera where they were.
 const close = await button('Close viewer')

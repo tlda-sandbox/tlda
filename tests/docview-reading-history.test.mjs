@@ -27,6 +27,7 @@ function named(ast, name) {
 const panelSource = sourceFile('../src/shapes/FleetDocViewShape.tsx')
 const producerSource = sourceFile('../src/shapes/appReaderHost.tsx')
 const panelCode = [
+  named(sourceFile('../src/JumpControls.tsx'), 'JumpControls').replace(/^export /, ''),
   `const ${named(panelSource, 'ALL_SOURCES')}`,
   named(panelSource, 'parseSources'),
   named(panelSource, 'FleetDocViewComponent'),
@@ -113,6 +114,7 @@ async function panel(t, { format = 'html', strict = false, props = {} } = {}) {
   const doc = { format, projectName: 'example', pages: Object.entries(boxes).map(([shapeId, b]) => ({
     shapeId, bounds: { x: b.x, y: b.y, width: b.w, height: b.h },
   })) }
+  let clip
   // Real component, recording effect, bounds computation and arrow callbacks.
   // Rendering/WM, playback and SVG I/O are leaves, not the history under test.
   const Component = runInNewContext(`${compile(panelCode)}\nFleetDocViewComponent`, {
@@ -126,9 +128,12 @@ async function panel(t, { format = 'html', strict = false, props = {} } = {}) {
     stopEventPropagation: event => event.stopPropagation(),
     FleetPanelButtonGroup: ({ children }) => React.createElement('div', null, children),
     DocViewTimeControls: () => null,
-    CanvasClipPanel: ({ bounds, requestedShapeIds }) => React.createElement('output', {
-      'data-bounds': JSON.stringify(bounds), 'data-target': requestedShapeIds?.[0] || '',
-    }),
+    CanvasClipPanel: props => {
+      clip = props
+      return React.createElement('output', {
+        'data-bounds': JSON.stringify(props.bounds), 'data-target': props.requestedShapeIds?.[0] || '',
+      })
+    },
   })
   function Host() {
     const [current, setCurrent] = React.useState(shape)
@@ -138,9 +143,10 @@ async function panel(t, { format = 'html', strict = false, props = {} } = {}) {
   const root = createRoot(dom.window.document.querySelector('main'))
   t.after(async () => { await act(() => root.unmount()); dom.window.close() })
   await act(() => root.render(strict ? React.createElement(React.StrictMode, null, React.createElement(Host)) : React.createElement(Host)))
-  const button = title => dom.window.document.querySelector(`button[title="${title}"]`)
+  const button = title => dom.window.document.querySelector(`.jump-controls button[aria-label="${title}"]`)
   return {
     writes, props: () => shape.props,
+    clip: () => clip,
     tracking: () => ({ intervals: intervals.size, changes: changes.size, deletes: deletes.size, timeouts: timeouts.size }),
     async expire() { await act(() => { for (const callback of [...timeouts.values()]) callback() }) },
     async remove() { await act(() => store.remove([shape.id])) },
@@ -160,10 +166,36 @@ async function panel(t, { format = 'html', strict = false, props = {} } = {}) {
     },
     async arrow(title) {
       assert.equal(button(title).disabled, false, `${title} is available`)
-      await act(() => button(title).dispatchEvent(new dom.window.Event('pointerup', { bubbles: true })))
+      await act(() => button(title).click())
     },
   }
 }
+
+test('Back and Forward restore where reading stopped, and Recenter keeps Forward', async t => {
+  const p = await panel(t, { strict: true })
+  const a = { x: -10, y: -120, z: 1 }
+  const b = { x: -4000, y: -2400, z: 1.5 }
+  p.clip().onCamera(a)
+  assert.equal(p.disabled('Back'), true)
+  await p.peek('b')
+  p.clip().onCamera(b)
+  await p.arrow('Back')
+  assert.deepEqual(p.clip().cameraOverride, a)
+  const count = p.writes.length
+  for (let i = 0; i < 2; i++) {
+    p.clip().onCamera(a)
+    const key = p.clip().cameraResetKey
+    await p.arrow('Recenter')
+    assert.notEqual(p.clip().cameraResetKey, key)
+    assert.equal(p.clip().cameraOverride, null)
+    assert.equal(p.writes.length, count)
+    assert.equal(p.disabled('Back'), true)
+  }
+  await p.arrow('Forward')
+  assert.deepEqual(p.clip().cameraOverride, b)
+  assert.equal('camera' in p.props(), false)
+  assert.equal(p.disabled('Forward'), true)
+})
 
 test('real HTML target-only producer records empty page/label and both arrows restore target and view', async t => {
   const p = await panel(t)

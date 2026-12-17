@@ -6,15 +6,17 @@ import ts from 'typescript'
 
 const source = readFileSync(new URL('../src/overlays/AnnotationViewer.tsx', import.meta.url), 'utf8')
 const ast = ts.createSourceFile('AnnotationViewer.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-const names = ['handleGo', 'enterView', 'handleBack', 'handleForward', 'closeViewer']
+const jumps = readFileSync(new URL('../src/canvasJump.ts', import.meta.url), 'utf8')
+  .replace(/^import .*$/gm, '').replace(/^export /gm, '')
+const names = ['handleGo', 'closeViewer']
 const callbacks = new Map()
 function visit(node) {
   if (ts.isVariableDeclaration(node) && names.includes(node.name.getText(ast))) callbacks.set(node.name.getText(ast), node.initializer.getText(ast))
   ts.forEachChild(node, visit)
 }
 visit(ast)
-const compiled = ts.transpileModule(names.map(name => `const ${name} = ${callbacks.get(name)};`).join('\n')
-  + '\nexports.handlers = { handleGo, handleBack, handleForward, closeViewer };', {
+const compiled = ts.transpileModule(jumps + '\n' + names.map(name => `const ${name} = ${callbacks.get(name)};`).join('\n')
+  + '\nexports.handlers = { handleGo, closeViewer, jumpHistory, followJump, beginJump, world: { currentSpatialDocument, spatialNavigationDocuments, activateSpatialDocument } };', {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 
@@ -26,18 +28,19 @@ function harness({ frame = { href: '/docs/other/deck.html#claim:frame-2' }, hud 
   const shapes = new Map([['shape:opened', { id: 'shape:opened', type: hud ? 'fleet-docview' : 'inline-doc' }], ['shape:before', { id: 'shape:before' }]])
   const calls = { tabs: [], departures: 0, opens: 0, activated: [], deck: [], hides: 0 }
   const state = { viewer: 'pinned', opening: false, error: null, depth: { back: 0, forward: 0 } }
-  const back = { current: [] }, forward = { current: [] }, openingRef = { current: false }, sequence = { current: 0 }
+  const openingRef = { current: false }, sequence = { current: 0 }
   const editor = {
     markHistoryStoppingPoint() {},
     getCamera: () => camera,
     getCurrentPageId: () => page,
+    getPage: id => id === page,
     setCurrentPage: id => { page = id },
     getShape: id => shapes.get(id),
     getShapePageBounds: () => ({ x: 400, y: 500, w: 520, h: 420, center: { x: 660, y: 710 } }),
     getSelectedShapeIds: () => [...selection],
     setSelectedShapes: ids => { selection = ids },
     select: id => { selection = [id] },
-    centerOnPoint: point => { camera = { x: -point.x, y: -point.y, z: camera.z } },
+    centerOnPoint: point => { camera = { x: 500 - point.x, y: 350 - point.y, z: camera.z } },
     setCamera: cam => { camera = { ...cam } },
     getViewportPageBounds: () => ({ w: 1000, h: 700 }),
     store: { remove() {} },
@@ -49,13 +52,16 @@ function harness({ frame = { href: '/docs/other/deck.html#claim:frame-2' }, hud 
   }
   runInNewContext(compiled, {
     exports, data, mainEditor: editor, targetBounds: data.bounds, size: { w: 650, h: 450 },
-    openingRef, openSequenceRef: sequence, prevViewStackRef: back, forwardViewStackRef: forward,
+    openingRef, openSequenceRef: sequence,
+    atom: (_, initial) => {
+      let current = initial
+      return { get: () => current, set: next => { current = next } }
+    },
     hopsRef: { current: [] }, setHopDepth() {}, setRestoredCamera() {},
     useCallback: fn => fn, stopEventPropagation() {},
     setOpening: value => { state.opening = value }, setOpenError: value => { state.error = value },
     setState: value => { state.viewer = value }, setData() {},
     dispatchManagedAnnotationViewerHide: () => { calls.hides++ },
-    syncNavDepth: () => { state.depth = { back: back.current.length, forward: forward.current.length } },
     openAnnotationFrame: async (...args) => { calls.opens++; return open ? open(...args) : { shapeId: 'shape:opened' } },
     recordPlaceDeparture: () => calls.departures++,
     currentSpatialDocument: () => currentDocument,
@@ -68,11 +74,21 @@ function harness({ frame = { href: '/docs/other/deck.html#claim:frame-2' }, hud 
     goToDeckPlace: place => calls.deck.push(place), getHudEditor: () => hud ? editor : null,
     window: { innerWidth: 1200, innerHeight: 900, setTimeout() {}, open: (...args) => calls.tabs.push(args) },
   })
-  return { ...exports.handlers, calls, state, back, forward, editor, sequence }
+  const { jumpHistory, followJump } = exports.handlers
+  const history = jumpHistory(editor, exports.handlers.world)
+  const back = { get current() { return history.get().back } }
+  Object.defineProperty(state, 'depth', { get: () => ({ back: back.current.length, forward: history.get().forward.length }) })
+  return {
+    ...exports.handlers, calls, state, back, editor, sequence,
+    handleBack: () => followJump(editor, 'back'),
+    handleForward: () => followJump(editor, 'forward'),
+    recenter: () => followJump(editor, 'center'),
+  }
 }
 
 test('the pinned Go control is wired to the tested action and errors have an in-place alert', () => {
-  assert.match(source, /onClick=\{state === 'pinned' \? handleGo : handleBack\}/)
+  assert.match(source, /onClick=\{handleGo\}/)
+  assert.doesNotMatch(source, /annotation-viewer-return-hud/)
   assert.match(source, /openError && <div[^>]+role="alert"/)
   assert.match(source, /disabled=\{opening\}/)
 })
@@ -102,6 +118,37 @@ test('frame Go opens in the workspace, then Back/Forward restore previous and de
     ['shape:opened', 'shape:source'],
     ['shape:source', 'shape:opened'],
   ])
+})
+
+test('jumps preserve both reading positions and landings, including a late anchor measurement', async () => {
+  const h = harness({ frame: null })
+  const home = { ...h.editor.getCamera() }
+  await h.handleGo({})
+  const first = { ...h.editor.getCamera() }
+  const reading = { ...first, y: first.y - 150, z: 2 }
+  h.editor.setCamera(reading)
+  const jump = h.beginJump(h.editor)
+  jump.centerOnPoint({ x: 25, y: 500 })
+  jump.centerOnPoint({ x: 25, y: 900 })
+  const second = { ...h.editor.getCamera() }
+  h.editor.setCamera({ ...second, x: 5, y: 7 })
+  assert.deepEqual(h.state.depth, { back: 2, forward: 0 })
+  h.handleBack()
+  assert.deepEqual(h.editor.getCamera(), reading)
+  jump.centerOnPoint({ x: 25, y: 950 })
+  assert.deepEqual(h.editor.getCamera(), reading)
+  h.recenter()
+  assert.deepEqual(h.editor.getCamera(), first)
+  assert.deepEqual(h.state.depth, { back: 1, forward: 1 })
+  h.handleForward()
+  assert.deepEqual(h.editor.getCamera(), { ...second, x: 5, y: 7 })
+  h.recenter()
+  assert.deepEqual(h.editor.getCamera(), second)
+  h.handleBack()
+  h.handleBack()
+  assert.deepEqual(h.editor.getCamera(), home)
+  h.beginJump(h.editor).centerOnPoint({ x: 20, y: 25 })
+  assert.deepEqual(h.state.depth, { back: 1, forward: 0 })
 })
 
 test('a native Markdown HUD panel uses its established placement and restores selection on Back', async () => {

@@ -151,6 +151,8 @@ interface CanvasClipPanelProps {
    */
   onCamera?: (camera: { x: number; y: number; z: number }) => void
   cameraOverride?: { x: number; y: number; z: number } | null
+  /** Reapply the landing camera after a scroll even when the bounds are unchanged. */
+  cameraResetKey?: number
   /**
    * A layer composited over this panel's canvas, inside the canvas box.
    *
@@ -207,6 +209,7 @@ export function CanvasClipPanel({
   viewportId: externalViewportId,
   onCamera,
   cameraOverride,
+  cameraResetKey,
   canvasOverlay,
   children,
 }: CanvasClipPanelProps) {
@@ -397,7 +400,7 @@ export function CanvasClipPanel({
   useEffect(() => {
     setInteractiveCamera(null)
     setSyncedCamera(null)
-  }, [plannedCamera])
+  }, [plannedCamera, cameraResetKey])
 
   useEffect(() => {
     setInteractiveCamera(null)

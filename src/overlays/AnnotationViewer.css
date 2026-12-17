@@ -106,34 +106,12 @@
   left: 0;
 }
 
-.annotation-viewer-nav-hop {
-  left: 72px;
-}
-.annotation-viewer-nav-hop svg {
-  top: 0;
-  left: 0;
-}
 .annotation-viewer-nav-right {
   right: 0;
 }
 .annotation-viewer-nav-right svg {
   top: 0;
   right: 0;
-}
-
-.annotation-viewer-return-hud {
-  position: fixed;
-  display: flex;
-  width: auto;
-  height: 72px;
-  z-index: var(--tlda-z-managed-surface);
-  pointer-events: auto;
-}
-
-.annotation-viewer-return-hud .annotation-viewer-nav-btn {
-  position: relative;
-  width: 72px;
-  height: 72px;
 }
 
 /* Move strip: the top edge between the two corner buttons. Faint, like the

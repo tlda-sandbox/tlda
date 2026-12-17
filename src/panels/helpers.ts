@@ -1,4 +1,5 @@
 import type { Editor, TLPageId, TLShape, TLShapeId } from 'tldraw'
+import { beginJump } from '../canvasJump'
 import katex from 'katex'
 import { getActiveMacros } from '../katexMacros'
 import type { LookupEntry } from '../synctexLookup'
@@ -76,12 +77,13 @@ export function formatRelativeTime(ts: number | undefined): string {
 export function navigateTo(editor: Editor, canvasX: number, canvasY: number, pageCenterX?: number) {
   recordAnnotationViewerNavigationStart()
   const x = pageCenterX ?? canvasX
-  editor.centerOnPoint({ x, y: canvasY }, { animation: { duration: 300 } })
+  beginJump(editor).centerOnPoint({ x, y: canvasY }, { animation: { duration: 300 } })
 }
 
 // Multipage HTML: switch TLDraw page and center on the shape.
 function centerHtmlPage(editor: Editor, tlPageId: TLPageId, pageShape: HtmlPageNavShape | undefined) {
   recordAnnotationViewerNavigationStart()
+  const jump = beginJump(editor)
   const pageChanged = tlPageId !== editor.getCurrentPageId()
   const fromShape = !pageChanged ? currentHtmlPageShape(editor) : undefined
   if (pageChanged) editor.setCurrentPage(tlPageId)
@@ -90,7 +92,7 @@ function centerHtmlPage(editor: Editor, tlPageId: TLPageId, pageShape: HtmlPageN
     if (!shape) return
     if (!pageChanged) wrapHudBetweenShapes(editor, fromShape, shape)
     const vpH = editor.getViewportPageBounds().h
-    editor.centerOnPoint(
+    jump.centerOnPoint(
       { x: shape.x + shape.props.w / 2, y: shape.y + vpH * 0.3 },
       { animation: { duration: 300 } },
     )
@@ -146,6 +148,7 @@ export function navigateToAnchor(editor: Editor, doc: Pick<ProjectContextValue, 
 
   recordAnnotationViewerNavigationStart()
   // Switch to the target TLDraw page
+  const jump = beginJump(editor)
   const pageChanged = tlPageId !== editor.getCurrentPageId()
   const fromShape = !pageChanged ? currentHtmlPageShape(editor) : undefined
   if (pageChanged) editor.setCurrentPage(tlPageId)
@@ -159,13 +162,13 @@ export function navigateToAnchor(editor: Editor, doc: Pick<ProjectContextValue, 
     // Check if anchor position is already known
     const yOff = getHtmlHeadingY(shape.id, anchor)
     if (yOff != null) {
-      editor.centerOnPoint({ x: cx, y: shape.y + yOff }, { animation: { duration: 300 } })
+      jump.centerOnPoint({ x: cx, y: shape.y + yOff }, { animation: { duration: 300 } })
       return
     }
 
     // Anchor not yet resolved — center on page top, poll for the anchor
     const vpH = editor.getViewportPageBounds().h
-    editor.centerOnPoint({ x: cx, y: shape.y + vpH * 0.3 }, { animation: { duration: 300 } })
+    jump.centerOnPoint({ x: cx, y: shape.y + vpH * 0.3 }, { animation: { duration: 300 } })
 
     const targetId = shape.id
     const poll = setInterval(() => {
@@ -174,7 +177,7 @@ export function navigateToAnchor(editor: Editor, doc: Pick<ProjectContextValue, 
         clearInterval(poll)
         const fresh = htmlPageNavShape(editor.getShape(targetId as TLShapeId))
         if (fresh) {
-          editor.centerOnPoint(
+          jump.centerOnPoint(
             { x: fresh.x + fresh.props.w / 2, y: fresh.y + y },
             { animation: { duration: 300 } },
           )

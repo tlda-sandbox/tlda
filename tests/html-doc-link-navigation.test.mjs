@@ -8,6 +8,8 @@ import * as helpers from '../src/html-page-navigation-helpers.ts'
 import { parseDocPlaceFragment } from '../shared/doc-place.mjs'
 import { documentPreviewTarget } from '../src/fleet/reference-preview.mjs'
 import { createHtmlBridgeDispatcher } from '../src/document-pages/htmlBridgeDispatcher.ts'
+import { VOICE_TRANSCRIPT } from '../shared/voice-transcript.mjs'
+import { beginJump } from '../src/canvasJump.ts'
 
 const source = readFileSync(new URL('../src/document-pages/HtmlPageView.tsx', import.meta.url), 'utf8')
 const sourceAst = ts.createSourceFile('HtmlPageView.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
@@ -90,7 +92,7 @@ function harness({ body = '', anchorY = 99, layoutDocview = false, targetPath = 
   }
   registry.htmlIframeElements.set(target.id, frame)
   const deps = {
-    ...helpers, ...anchors, ...places, ...registry, ...previewEye, parseDocPlaceFragment,
+    ...helpers, ...anchors, ...places, ...registry, ...previewEye, parseDocPlaceFragment, VOICE_TRANSCRIPT, beginJump,
     htmlHeadingPositions: new Map([[target.id, { intro: anchorY }]]),
     editor, shape: target, iframeRef: { current: frame },
     window: { location: dom.window.location, innerWidth: 1280, innerHeight: 800, open: (...args) => calls.opened.push(args), dispatchEvent: evt => calls.legacyEvents.push(evt?.type || evt) },

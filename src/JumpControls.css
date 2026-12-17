@@ -1,0 +1,63 @@
+.jump-controls {
+  display: inline-flex;
+  align-items: center;
+  pointer-events: auto;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-bright);
+  touch-action: manipulation;
+}
+
+.jump-controls button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.jump-controls button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.jump-controls button:enabled:hover {
+  background: var(--surface-raised);
+}
+
+.jump-controls svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (pointer: coarse) {
+  .jump-controls button {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+.annotation-viewer > .jump-controls,
+.fleet-docview-body > .jump-controls {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  z-index: 6;
+}
+
+/* Reserve the transport's space even when it slides out of view. */
+.fleet-docview:has(> .docview-spacetime-dock) > .fleet-docview-body > .jump-controls {
+  bottom: 36px;
+  z-index: 1;
+}

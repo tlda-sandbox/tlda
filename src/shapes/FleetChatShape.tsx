@@ -26,6 +26,7 @@ import { createPortal, flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { probe } from '../perf-probe'
 import { updateReferenceDocviews } from '../docviewReference'
+import { beginJump } from '../canvasJump'
 import { allLabels } from '../sourceMap'
 import { composerMicAppearance } from '../composerMicAppearance'
 import { isPhoneViewport } from '../phoneViewport'
@@ -6571,7 +6572,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     if (updateReferenceDocviews(mainEd, {
       label: lbl, page: resolved.page, yTop: top,
       yBottom: bottom, title: target.textContent || lbl || `p.${resolved.page}`,
-    }) === 0) mainEd.centerOnPoint(canvasPos, { animation: { duration: 300 } })
+    }) === 0) beginJump(mainEd).centerOnPoint(canvasPos, { animation: { duration: 300 } })
   }, [doc, refResolver, labelRegions, editor, handleRefChipClick, openMarkdownChipFromTarget, openAgentChatFromTarget, openRecordFromTarget, addToast])
 
   const inputAreaRef = useRef<HTMLDivElement>(null)
@@ -7985,7 +7986,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
           if (noteShape) {
             const bounds = mainEd.getShapePageBounds(noteShape.id)
             if (bounds) {
-              mainEd.centerOnPoint({ x: bounds.midX, y: bounds.midY }, { animation: { duration: 300 } })
+              beginJump(mainEd, true).centerOnPoint({ x: bounds.midX, y: bounds.midY }, { animation: { duration: 300 } })
               mainEd.select(noteShape.id)
               setTimeout(() => {
                 const el = document.querySelector(`[data-shape-id="${sid}"]`)

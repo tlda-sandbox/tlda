@@ -1,4 +1,5 @@
 import type { Editor } from 'tldraw'
+import { beginJump } from './canvasJump'
 import type { BuildError } from './useYjsSync'
 import { loadLookup } from './synctexLookup'
 import { lookupSourceLine, pdfToEditorCanvas, SYNCTEX_VIEWBOX_OFFSET } from './synctexAnchor'
@@ -36,6 +37,6 @@ export async function showBuildErrorInReferenceDocviews(
   // somewhere (Skip, chat#9648324: "it doesn't do shit").
   const at = entry ? pdfToEditorCanvas(editor, entry.page, entry.x, entry.y) : null
   if (!at) return false
-  editor.centerOnPoint({ x: at.canvasX, y: at.canvasY }, { animation: { duration: 300 } })
+  beginJump(editor).centerOnPoint({ x: at.canvasX, y: at.canvasY }, { animation: { duration: 300 } })
   return true
 }

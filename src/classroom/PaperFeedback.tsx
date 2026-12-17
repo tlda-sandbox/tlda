@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { createTLStore, defaultShapeUtils, type Editor, type TLShapePartial } from 'tldraw'
+import { beginJump } from '../canvasJump'
 import { paperDocumentKey } from '../../shared/paper-feedback.mjs'
 import type { SvgPage } from '../loaders/types'
 import { memoryDraftStore } from '../recording/draftOutbox'
@@ -99,7 +100,9 @@ export function PaperFeedback({ inboxSlot, origin, paper, pages, editor }: {
     const item = messages.find(m => m.id === id)
     if (!item) return
     const { x, y, props: { w, h } } = item.sticky
+    const jump = beginJump(editor)
     editor.zoomToBounds({ x, y, w, h }, { targetZoom: Math.max(1, editor.getZoomLevel()) })
+    jump.arrive()
     select(id)
     setOpened(previous => new Set(previous).add(readKey(id)))
     try { localStorage.setItem(readKey(id), '1') } catch { /* Keep read state in this tab. */ }

@@ -4,7 +4,7 @@
  * States:
  * 1. Hovering — preview shown, dismiss on mouseleave
  * 2. Pinned — faint forward arrow (top-left) + × (top-right) overlaid
- * 3. Navigated — back arrow replaces forward, × stays
+ * 3. Navigated — Go hides the viewer. The main canvas owns the return trip.
  *
  * Rendered in bottomPanelsContent.
  * Triggered by custom DOM events from FleetChatShape ref-chip hover.
@@ -12,6 +12,7 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { stopEventPropagation, useValue, type Editor, type TLShapeId } from 'tldraw'
 import { CanvasClipPanel, type ClipBounds } from '../CanvasClipPanel'
+import { JumpControls } from '../JumpControls'
 import { isDocumentClipContentShape } from '../canvas-clip-shape-predicate'
 import { SlideIframePreview } from './SlideIframePreview'
 import { PaperItemFrame } from './PaperItemFrame'
@@ -32,6 +33,7 @@ import { ANNOTATION_VIEWER_CLOSED_EVENT, dispatchManagedAnnotationViewerHide } f
 import { sendCanvasPageShapesToBack } from '../shapes/document-pages'
 import { suppressFleetHudCameraTracking } from '../wm/fleet-hud-state'
 import { recordPlaceDeparture } from '../placeStack'
+import { beginJump } from '../canvasJump'
 import {
   activateSpatialDocument,
   currentSpatialDocument,
@@ -54,9 +56,6 @@ function textFieldBeneath(x: number, y: number): HTMLElement | null {
   return field
 }
 
-const RETURN_HUD_RIGHT = 'calc(10px + env(safe-area-inset-right))'
-const RETURN_HUD_MARGIN = 10
-const RETURN_HUD_SIZE = 72
 
 interface AnnotationViewerProps {
   mainEditor: Editor
@@ -88,12 +87,6 @@ export function AnnotationViewer({
   mainEditor,
   leanDocView,
 }: AnnotationViewerProps) {
-  type ViewSnapshot = {
-    pageId: ReturnType<Editor['getCurrentPageId']>
-    camera: { x: number; y: number; z: number }
-    spatialDocumentId?: string
-    selectedShapeIds?: TLShapeId[]
-  }
   const [data, setData] = useState<ViewerData | null>(null)
   const [state, setState] = useState<ViewerState>('hovering')
   const [size, setSize] = useState({ w: 650, h: 450 })
@@ -111,23 +104,13 @@ export function AnnotationViewer({
   const openingRef = useRef(false)
   const paperOffset = useRef<number | null>(null)
   const openSequenceRef = useRef(0)
-  // Back/forward over visited views. `back` holds where you came from, `forward`
-  // holds where Back took you away from — the same pair a browser keeps. Back
-  // used to pop and discard, which is why forward could not exist.
-  const prevViewStackRef = useRef<ViewSnapshot[]>([])
-  const forwardViewStackRef = useRef<ViewSnapshot[]>([])
-  const [navDepth, setNavDepth] = useState({ back: 0, forward: 0 })
-  const syncNavDepth = useCallback(() => {
-    setNavDepth({ back: prevViewStackRef.current.length, forward: forwardViewStackRef.current.length })
-  }, [])
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const clickStartRef = useRef<{ x: number; y: number } | null>(null)
-  // The definitions a reader came through by clicking names inside this
-  // viewer, each as it was left: what it showed, where, at what size, and
-  // scrolled how far. Back steps to the last; closing the viewer forgets them.
+  // Each definition keeps its viewer placement, size and last reading position.
   type Hop = { data: ViewerData; size: { w: number; h: number }; openedWidth: number; moved: { left: number; top: number } | null; camera: { x: number; y: number; z: number } | null }
-  const hopsRef = useRef<Hop[]>([])
-  const [hopDepth, setHopDepth] = useState(0)
+  const hopsRef = useRef<{ back: Hop[]; forward: Hop[] }>({ back: [], forward: [] })
+  const [hopDepth, setHopDepth] = useState({ back: 0, forward: 0 })
+  const [cameraResetKey, resetCamera] = useState(0)
   const [restoredCamera, setRestoredCamera] = useState<{ x: number; y: number; z: number } | null>(null)
   const shownRef = useRef<{ data: ViewerData | null; size: { w: number; h: number }; openedWidth: number; moved: { left: number; top: number } | null; camera: { x: number; y: number; z: number } | null }>({ data: null, size: { w: 650, h: 450 }, openedWidth: 650, moved: null, camera: null })
   shownRef.current = { ...shownRef.current, data, size, openedWidth, moved }
@@ -143,15 +126,21 @@ export function AnnotationViewer({
       setOpening(false)
       setOpenError(null)
       const payload = request.payload
-      // A name clicked inside the declaration this viewer shows is a hop:
-      // what it showed is kept for Back. Anything else starts a new history.
+      // A click can replace a definition from inside the viewer or outside it.
+      // Pinning the same preview is not another visit.
       const shown = shownRef.current
-      if (payload.hop && shown.data && (shown.data.managedRequest.payload.leanDeclaration || shown.data.managedRequest.payload.leanNotation)) {
-        hopsRef.current = [...hopsRef.current, { data: shown.data, size: shown.size, openedWidth: shown.openedWidth, moved: shown.moved, camera: shown.camera }]
-      } else hopsRef.current = []
-      setHopDepth(hopsRef.current.length)
-      setRestoredCamera(null)
-      shownRef.current.camera = null
+      if (request.surfaceId !== shown.data?.managedSurfaceId) {
+        const previous = shown.data?.managedRequest.payload
+        if (shown.data && (previous?.leanDeclaration || previous?.leanNotation) &&
+          payload.pinned && (payload.hop || (previous.pinned && payload.leanDeclaration))) {
+          hopsRef.current.back.push({ ...shown, data: shown.data })
+        } else hopsRef.current.back = []
+        hopsRef.current.forward = []
+        setHopDepth({ back: hopsRef.current.back.length, forward: 0 })
+        setRestoredCamera(null)
+        shownRef.current.camera = null
+        resetCamera(key => key + 1)
+      }
       setData({
         managedRequest: request,
         bounds: payload.bounds,
@@ -182,9 +171,6 @@ export function AnnotationViewer({
         }
       }
       setState(request.persistence.pinned ? 'pinned' : 'hovering')
-      prevViewStackRef.current = []
-      forwardViewStackRef.current = []
-      syncNavDepth()
       if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current)
       requestAnimationFrame(() => sendCanvasPageShapesToBack(mainEditor))
     }
@@ -268,26 +254,13 @@ export function AnnotationViewer({
     const onNavigationStart = (e: Event) => {
       const shapeId = (e as CustomEvent).detail?.shapeId
       if (shapeId && !data.shapeIds?.includes(shapeId)) return
-      const cam = mainEditor.getCamera()
-      const currentDocument = currentSpatialDocument(mainEditor, spatialNavigationDocuments(mainEditor))
-      prevViewStackRef.current = [
-        ...prevViewStackRef.current,
-        {
-          pageId: mainEditor.getCurrentPageId(),
-          camera: { x: cam.x, y: cam.y, z: cam.z },
-          spatialDocumentId: currentDocument?.id,
-        },
-      ]
-      // A fresh move abandons any forward history, same as a browser.
-      forwardViewStackRef.current = []
-      syncNavDepth()
       setState('navigated')
     }
     window.addEventListener('annotation-viewer-navigation-start', onNavigationStart)
     return () => {
       window.removeEventListener('annotation-viewer-navigation-start', onNavigationStart)
     }
-  }, [data, mainEditor, syncNavDepth])
+  }, [data])
   const pinPreview = useCallback(() => {
     if (!data || data.managedHitPolicy !== 'preview-readonly') return
     requestManagedSurface(window, {
@@ -405,12 +378,7 @@ export function AnnotationViewer({
         const sourceDocument = currentSpatialDocument(mainEditor, documents)
         const targetDocument = documents.find(document => document.id === shapeId)
         recordPlaceDeparture(mainEditor)
-        prevViewStackRef.current = [...prevViewStackRef.current, {
-          pageId: mainEditor.getCurrentPageId(),
-          camera: { x: cam.x, y: cam.y, z: cam.z },
-          spatialDocumentId: sourceDocument?.id,
-          selectedShapeIds: mainEditor.getSelectedShapeIds(),
-        }]
+        const jump = beginJump(mainEditor, true)
         sendCanvasPageShapesToBack(mainEditor)
         suppressFleetHudCameraTracking()
         if (sourceDocument && targetDocument) {
@@ -420,11 +388,9 @@ export function AnnotationViewer({
         // Moving the document camera cannot focus a HUD panel. Cards and
         // panels without the HUD are ordinary canvas destinations.
         if ((shape.type as string) !== 'fleet-docview' || !getHudEditor()) {
-          mainEditor.centerOnPoint(bounds.center, { animation: { duration: 300 } })
-        }
+          jump.centerOnPoint(bounds.center, { animation: { duration: 300 } })
+        } else jump.arrive()
         mainEditor.select(shapeId)
-        forwardViewStackRef.current = []
-        syncNavDepth()
         setState('navigated')
       } catch (error) {
         if (sequence === openSequenceRef.current) {
@@ -448,14 +414,7 @@ export function AnnotationViewer({
       ? spatialDocuments.find(document => document.id === targetShapeId)
       : undefined
     recordPlaceDeparture(mainEditor)
-    prevViewStackRef.current = [
-      ...prevViewStackRef.current,
-      {
-        pageId: mainEditor.getCurrentPageId(),
-        camera: { x: cam.x, y: cam.y, z: cam.z },
-        spatialDocumentId: sourceDocument?.id,
-      },
-    ]
+    const jump = beginJump(mainEditor)
     sendCanvasPageShapesToBack(mainEditor)
     suppressFleetHudCameraTracking()
     if (sourceDocument && targetDocument) {
@@ -464,7 +423,7 @@ export function AnnotationViewer({
     if (data.useFullBounds) {
       const cx = targetBounds.x + targetBounds.w / 2
       const cy = targetBounds.y + targetBounds.h / 2
-      mainEditor.centerOnPoint({ x: cx, y: cy }, { animation: { duration: 300 } })
+      jump.centerOnPoint({ x: cx, y: cy }, { animation: { duration: 300 } })
     } else {
       // 100 is a screen-pixel top inset, so it converts at the current zoom.
       const targetY = 100 / cam.z - targetBounds.y
@@ -478,7 +437,7 @@ export function AnnotationViewer({
       const lo = Math.min(targetBounds.x, alignedLeft)
       const hi = Math.max(targetBounds.x, alignedLeft)
       const targetX = -Math.min(hi, Math.max(lo, -cam.x))
-      mainEditor.setCamera(
+      jump.setCamera(
         { x: targetX, y: targetY, z: cam.z },
         { animation: { duration: 300 } }
       )
@@ -487,62 +446,8 @@ export function AnnotationViewer({
     // which the hover that opened the viewer never does.
     if (data.deckPlace) goToDeckPlace(data.deckPlace)
     window.setTimeout(() => sendCanvasPageShapesToBack(mainEditor), 350)
-    forwardViewStackRef.current = []
-    syncNavDepth()
     setState('navigated')
-  }, [data, mainEditor, targetBounds, syncNavDepth, size])
-
-  // Restore a stored view. Returns a snapshot of the view being left, so the
-  // opposite stack can bring the reader back to it.
-  const enterView = useCallback((view: ViewSnapshot): ViewSnapshot => {
-    const cam = mainEditor.getCamera()
-    const spatialDocuments = spatialNavigationDocuments(mainEditor)
-    const sourceDocument = currentSpatialDocument(mainEditor, spatialDocuments)
-    const departing: ViewSnapshot = {
-      pageId: mainEditor.getCurrentPageId(),
-      camera: { x: cam.x, y: cam.y, z: cam.z },
-      spatialDocumentId: sourceDocument?.id,
-      ...(view.selectedShapeIds ? { selectedShapeIds: mainEditor.getSelectedShapeIds() } : {}),
-    }
-    sendCanvasPageShapesToBack(mainEditor)
-    suppressFleetHudCameraTracking()
-    if (mainEditor.getCurrentPageId() !== view.pageId) {
-      mainEditor.setCurrentPage(view.pageId)
-    }
-    const targetDocument = view.spatialDocumentId
-      ? spatialDocuments.find(document => document.id === view.spatialDocumentId)
-      : undefined
-    if (sourceDocument && targetDocument) {
-      activateSpatialDocument(mainEditor, sourceDocument, targetDocument, cam)
-    }
-    mainEditor.setCamera(view.camera, { animation: { duration: 300 } })
-    if (view.selectedShapeIds) {
-      mainEditor.setSelectedShapes(view.selectedShapeIds.filter(id => mainEditor.getShape(id)))
-    }
-    window.setTimeout(() => sendCanvasPageShapesToBack(mainEditor), 350)
-    return departing
-  }, [mainEditor])
-
-  // Go back
-  const handleBack = useCallback((e: React.MouseEvent) => {
-    stopEventPropagation(e)
-    const prevView = prevViewStackRef.current.pop()
-    if (!prevView) return
-    const departed = enterView(prevView)
-    forwardViewStackRef.current = [...forwardViewStackRef.current, departed]
-    syncNavDepth()
-    setState('navigated')
-  }, [enterView, syncNavDepth])
-
-  // Go forward
-  const handleForward = useCallback((e: React.MouseEvent) => {
-    stopEventPropagation(e)
-    const nextView = forwardViewStackRef.current.pop()
-    if (!nextView) return
-    prevViewStackRef.current = [...prevViewStackRef.current, enterView(nextView)]
-    syncNavDepth()
-    setState('navigated')
-  }, [enterView, syncNavDepth])
+  }, [data, mainEditor, targetBounds, size])
 
   const closeViewer = useCallback(() => {
     openSequenceRef.current++
@@ -564,22 +469,20 @@ export function AnnotationViewer({
     }
     setData(null)
     setState('hovering')
-    prevViewStackRef.current = []
-    forwardViewStackRef.current = []
-    syncNavDepth()
-    hopsRef.current = []
-    setHopDepth(0)
+    hopsRef.current = { back: [], forward: [] }
+    setHopDepth({ back: 0, forward: 0 })
     setRestoredCamera(null)
-  }, [data, mainEditor, syncNavDepth])
+  }, [data, mainEditor])
 
-  // Back one hop: the definition shown before the last name clicked inside
-  // this viewer, where it was, at its size, scrolled as it was left.
-  const handleHopBack = useCallback((e: React.MouseEvent) => {
-    stopEventPropagation(e)
-    const hop = hopsRef.current[hopsRef.current.length - 1]
+  // Save the position on departure, so scrolling never adds a history entry.
+  const followHop = (direction: 'back' | 'forward') => {
+    const shown = shownRef.current
+    if (!shown.data) return
+    const hops = hopsRef.current
+    const hop = hops[direction].pop()
     if (!hop) return
-    hopsRef.current = hopsRef.current.slice(0, -1)
-    setHopDepth(hopsRef.current.length)
+    hops[direction === 'back' ? 'forward' : 'back'].push({ ...shown, data: shown.data })
+    setHopDepth({ back: hops.back.length, forward: hops.forward.length })
     openSequenceRef.current++
     openingRef.current = false
     setOpening(false)
@@ -591,7 +494,13 @@ export function AnnotationViewer({
     setState('pinned')
     setRestoredCamera(hop.camera)
     shownRef.current.camera = hop.camera
-  }, [])
+    resetCamera(key => key + 1)
+  }
+
+  const recenter = () => {
+    setRestoredCamera(null)
+    resetCamera(key => key + 1)
+  }
 
   // Close
   const handleClose = useCallback((e: React.MouseEvent) => {
@@ -675,16 +584,8 @@ export function AnnotationViewer({
 
   if (!data || !clipBounds) return null
 
-  function returnHudTop() {
-    const fallbackTop = 66
-    if (typeof window === 'undefined') return fallbackTop
-    const chrome = window.document.querySelector('.doc-panel-open, .doc-panel')
-    const bottom = chrome?.getBoundingClientRect().bottom ?? Number.NaN
-    const top = Number.isFinite(bottom) ? bottom + RETURN_HUD_MARGIN : fallbackTop
-    return Math.max(8, Math.min(top, window.innerHeight - RETURN_HUD_SIZE - 8))
-  }
-
-  const isPinnedOrNav = state === 'pinned' || state === 'navigated'
+  if (state === 'navigated') return null
+  const isPinned = state === 'pinned'
   const leanNotation = data.managedRequest.payload.leanNotation
   const leanDeclaration = !!(leanNotation || data.managedRequest.payload.leanDeclaration)
   // A frame naming no document (a file shown as text) has nowhere for Go to go.
@@ -699,15 +600,6 @@ export function AnnotationViewer({
   const shouldLetResizeHandleOwnEvent = (event: React.PointerEvent<HTMLDivElement>) =>
     event.target instanceof Element &&
     !!event.target.closest('.annotation-viewer-resize, .annotation-viewer-move')
-  const backArrowPath = (
-    <path d="M238 125 H12 M80 12 L12 125 L80 238" fill="none" stroke="currentColor"
-      strokeWidth="48" strokeLinecap="square" strokeLinejoin="miter" />
-  )
-  const forwardArrowPath = (
-    <path d="M12 125 H238 M170 12 L238 125 L170 238" fill="none" stroke="currentColor"
-      strokeWidth="48" strokeLinecap="square" strokeLinejoin="miter" />
-  )
-
   // Position on top of the chip — viewer overlaps, chip roughly centered vertically.
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1200
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800
@@ -735,47 +627,6 @@ export function AnnotationViewer({
     // Fallback: center of viewport
     left = (vw - size.w) / 2
     top = (vh - totalH) / 2
-  }
-
-  if (state === 'navigated') {
-    return (
-      <div
-        className="annotation-viewer-return-hud"
-        data-managed-surface-id={data.managedSurfaceId}
-        data-managed-layer-id={data.managedLayerId}
-        data-managed-hit-policy={data.managedHitPolicy}
-        style={{ top: returnHudTop(), right: RETURN_HUD_RIGHT }}
-        onPointerDown={stopEventPropagation}
-        onPointerMove={stopEventPropagation}
-        onPointerUp={stopEventPropagation}
-        onWheel={stopEventPropagation}
-      >
-        {navDepth.back > 0 && (
-          <button
-            className="annotation-viewer-nav-btn annotation-viewer-nav-left"
-            aria-label="Back"
-            onPointerDown={stopEventPropagation}
-            onClick={handleBack}
-          >
-            <svg width="250" height="250" viewBox="0 0 250 250">
-              {backArrowPath}
-            </svg>
-          </button>
-        )}
-        {navDepth.forward > 0 && (
-          <button
-            className="annotation-viewer-nav-btn annotation-viewer-nav-left"
-            aria-label="Forward"
-            onPointerDown={stopEventPropagation}
-            onClick={handleForward}
-          >
-            <svg width="250" height="250" viewBox="0 0 250 250">
-              {forwardArrowPath}
-            </svg>
-          </button>
-        )}
-      </div>
-    )
   }
 
   return (
@@ -889,6 +740,7 @@ export function AnnotationViewer({
           softAxisLock
           onCamera={onClipCamera}
           cameraOverride={restoredCamera}
+          cameraResetKey={cameraResetKey}
         />
         )}
       </div>
@@ -897,37 +749,27 @@ export function AnnotationViewer({
       {openError && <div className="annotation-viewer-open-status" role="alert">{openError}</div>}
 
       {/* Nav buttons — positioned on top of the canvas */}
-      {isPinnedOrNav && (
+      {isPinned && (
         <>
-          {(state !== 'pinned' || hasDestination) && <button
+          {hasDestination && <button
             className="annotation-viewer-nav-btn annotation-viewer-nav-left"
-            aria-label={state === 'pinned' ? 'Open document' : 'Back'}
+            aria-label="Open document"
             disabled={opening}
             aria-busy={opening}
             onPointerDown={stopEventPropagation}
-            onClick={state === 'pinned' ? handleGo : handleBack}
+            onClick={handleGo}
           >
             <svg width="250" height="250" viewBox="0 0 250 250">
-              {state === 'pinned' ? (
-                <path d="M12 125 H238 M170 12 L238 125 L170 238" fill="none" stroke="currentColor"
-                  strokeWidth="48" strokeLinecap="square" strokeLinejoin="miter" />
-              ) : (
-                backArrowPath
-              )}
+              <path d="M12 125 H238 M170 12 L238 125 L170 238" fill="none" stroke="currentColor"
+                strokeWidth="48" strokeLinecap="square" strokeLinejoin="miter" />
             </svg>
           </button>}
 
-          {state === 'pinned' && hopDepth > 0 && <button
-            className="annotation-viewer-nav-btn annotation-viewer-nav-hop"
-            aria-label="Back to the previous definition"
-            title="Back to the previous definition"
-            onPointerDown={stopEventPropagation}
-            onClick={handleHopBack}
-          >
-            <svg width="250" height="250" viewBox="0 0 250 250">
-              {backArrowPath}
-            </svg>
-          </button>}
+          <JumpControls
+            onBack={hopDepth.back ? () => followHop('back') : undefined}
+            onCenter={data.frame ? undefined : recenter}
+            onForward={hopDepth.forward ? () => followHop('forward') : undefined}
+          />
 
           <button
             className="annotation-viewer-nav-btn annotation-viewer-nav-right"
@@ -944,7 +786,7 @@ export function AnnotationViewer({
       )}
 
       {/* Move strip */}
-      {isPinnedOrNav && (
+      {isPinned && (
         <div
           className="annotation-viewer-move"
           title="Drag to move"
