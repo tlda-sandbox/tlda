@@ -21,7 +21,7 @@ import { anchorShape, CLUSTERABLE_MARGIN_TYPES } from './anchorCluster'
 import { remapHighlights } from './highlightRemap'
 import { snapHighlighterToText, restoreHighlightsFromShapes, showSourceContextCardForShape } from './highlighterSnap'
 import { snapHtmlHighlightToText } from './htmlSelection'
-import { beginHighlightVoice, cancelHighlightVoice } from './highlightVoice'
+import { beginHighlightVoice, cancelHighlightVoice, highlightSnapped } from './highlightVoice'
 import { BESIDE_PAPER_ROLE, placeBesidePaper } from './loaders/besidePaper'
 import type { HtmlPageEntry } from './loaders/htmlLoader'
 import { compareColumnRightEdge, watchBesidePaper } from './besidePaperRestack'
@@ -1264,17 +1264,24 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
           }
           const bounds = editor.getShapePageBounds(shape.id as any)
           log.info('outline-hl', 'processShape', { color: (s.props as any)?.color, w: bounds?.width, h: bounds?.height })
-          if (!bounds || (bounds.width < 5 && bounds.height < 10)) { log.warn('outline-hl', 'processShape: too small', { w: bounds?.width, h: bounds?.height }); return }
+          if (!bounds || (bounds.width < 5 && bounds.height < 10)) {
+            log.warn('outline-hl', 'processShape: too small', { w: bounds?.width, h: bounds?.height })
+            highlightSnapped(shape.id)
+            return
+          }
           // Ribbon zone: highlight drawn in left margin → update understanding lines
           if (isInRibbonZone(editor, shape.id as any)) {
             cancelHighlightVoice(shape.id)
             processRibbonHighlight(editor, shape.id as any, document.name, document.pages)
             return
           }
-          snapHighlighterToText(editor, shape.id, document.name, document.targets)
+          const snapped = snapHighlighterToText(editor, shape.id, document.name, document.targets)
           // HTML/markdown pages have no SyncTeX data; snap to rendered text
           // instead. Each snap is a no-op on the other's page kind.
           snapHtmlHighlightToText(editor, shape.id)
+          // A spoken card waits for this to know whether the stroke
+          // continues its passage, even when neither snap matched text.
+          void snapped.finally(() => highlightSnapped(shape.id))
           // Black is cut: the source behind the stroke goes into the editor's
           // yank register (highlightYank.ts). Other colors are untouched.
           void yankHighlightSource(editor, shape.id)

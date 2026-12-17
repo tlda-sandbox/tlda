@@ -117,15 +117,17 @@ function runX(span: SVGTSpanElement, parent: SVGTextElement) {
   return parseFloat(parent.getAttribute('x') || '0')
 }
 
-export function snapHighlighterToText(editor: Editor, shapeId: string, projectName?: string, targets?: TargetInfo[]) {
+// Settles when the snap has stored what it found, or found nothing.
+export function snapHighlighterToText(editor: Editor, shapeId: string, projectName?: string, targets?: TargetInfo[]): Promise<void> {
   try {
-    _snapHighlighterToText(editor, shapeId, projectName, targets)
+    return Promise.resolve(_snapHighlighterToText(editor, shapeId, projectName, targets))
   } catch (e: any) {
     console.warn('[highlighter-snap] Error:', e?.message || String(e))
+    return Promise.resolve()
   }
 }
 
-function _snapHighlighterToText(editor: Editor, shapeId: string, projectName?: string, targets?: TargetInfo[]) {
+function _snapHighlighterToText(editor: Editor, shapeId: string, projectName?: string, targets?: TargetInfo[]): Promise<void> | void {
   const shape = editor.getShape(shapeId as any)
   if (!shape) { log.warn('outline-hl', 'snap: no shape', { shapeId }); return }
   log.info('outline-hl', 'snap enter', { shapeId, color: (shape.props as any)?.color })
@@ -399,7 +401,9 @@ function _snapHighlighterToText(editor: Editor, shapeId: string, projectName?: s
     console.log(`[highlighter-snap] Matched ${lines.length} line(s), ${sourceLines.length} source line(s), calibrated=${hasGoodMatch}: "${matchedText.substring(0, 80)}..."`)
   }
   // Defer slightly so flash isn't wiped by re-render
-  setTimeout(resolveAndStore, 50)
+  return new Promise<void>(done => setTimeout(() => {
+    resolveAndStore().catch(e => console.warn('[highlighter-snap] Error:', e?.message || String(e))).finally(done)
+  }, 50))
 }
 
 /** Resolve tint color. */

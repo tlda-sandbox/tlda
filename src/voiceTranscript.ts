@@ -10,9 +10,11 @@ export function highlightTranscript(id: string) {
   const destination = new Promise<Destination>(done => { resolve = done })
   return {
     destination,
-    finish(passage: string, saved: boolean, highlightId: string) {
-      const excerpt = passage.replace(/\s+/g, ' ').trim()
-      const name = excerpt ? 'Highlight “' + excerpt.slice(0, 80) + (excerpt.length > 80 ? '…' : '') + '”' : label
+    // Speech after a merge is about every passage of the card.
+    finish(passages: string | string[], saved: boolean, highlightId: string) {
+      const excerpts = [passages].flat().map(passage => passage.replace(/\s+/g, ' ').trim()).filter(Boolean)
+        .map(excerpt => '“' + excerpt.slice(0, 80) + (excerpt.length > 80 ? '…' : '') + '”')
+      const name = excerpts.length ? (excerpts.length > 1 ? 'Highlights ' : 'Highlight ') + excerpts.join(' + ') : label
       resolve(saved ? { destination: name, highlightId } : { destination: name + ' (discarded)' })
     },
   }

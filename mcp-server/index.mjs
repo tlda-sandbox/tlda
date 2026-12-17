@@ -819,6 +819,7 @@ async function collectDrawnShapes(projectName) {
         bbox, lines: nearbyLines, rendered, createdAt, highlightText, highlightedText, highlightLines,
         sourceLine, sourceFile, addressed, sourceDetached,
         voiceComments: record.meta?.voiceComments,
+        highlightGroup: typeof record.meta?.highlightGroup === 'string' ? record.meta.highlightGroup : null,
         transcription, transcriptionVerified });
       continue;
     }
@@ -2795,6 +2796,9 @@ const handleToolWithOutput = withToolOutput(async (request) => {
       const drawTypes = ['highlight', 'draw', 'arrow', 'geo', 'text', 'line'];
       if (!typeFilter || typeFilter.some(t => drawTypes.includes(t))) {
         const drawnShapes = await collectDrawnShapes(doc);
+        // Merged highlights share one spoken card; name each one's partners.
+        const cards = new Map();
+        for (const s of drawnShapes) if (s.highlightGroup) cards.set(s.highlightGroup, [...(cards.get(s.highlightGroup) || []), s.id]);
         for (const s of drawnShapes) {
           if (s.shapeType === 'note') continue;
           const aType = s.shapeType === 'highlighter' ? 'highlight' : (s.shapeType || 'draw');
@@ -2826,6 +2830,7 @@ const handleToolWithOutput = withToolOutput(async (request) => {
             addressed: s.addressed === true,
             sourceDetached: s.sourceDetached === true,
             voiceComments: s.voiceComments,
+            mergedWith: s.highlightGroup ? cards.get(s.highlightGroup).filter(id => id !== s.id) : [],
             sortLine: shapeLine,
             sortTime: s.createdAt || 0,
           });

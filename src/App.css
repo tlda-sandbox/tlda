@@ -1244,7 +1244,7 @@ html[data-theme="dark"] .identity-auto-notice {
   color: #f4f5fa;
   font: 14px/1.4 system-ui, sans-serif;
 }
-.highlight-voice-card > div:first-child { display: flex; gap: 6px; }
+.highlight-voice-actions { display: flex; gap: 6px; }
 .highlight-voice-card button, .hl-comment-actions button {
   min-width: 44px;
   min-height: 44px;
@@ -1257,9 +1257,9 @@ html[data-theme="dark"] .identity-auto-notice {
   cursor: pointer;
   touch-action: manipulation;
 }
-.highlight-voice-card button:first-child { background: #c7eddb; color: #103b30; font-weight: 600; }
+.highlight-voice-actions > button:first-child { background: #c7eddb; color: #103b30; font-weight: 600; }
 .highlight-voice-card button:disabled { opacity: .55; }
-.highlight-voice-card button:last-child { margin-left: auto; font-size: 22px; }
+.highlight-voice-actions > button:last-child { margin-left: auto; font-size: 22px; }
 .highlight-voice-quote, .highlight-voice-speech {
   overflow: auto;
   overflow-wrap: anywhere;
@@ -1267,7 +1267,21 @@ html[data-theme="dark"] .identity-auto-notice {
   margin: 7px 4px 2px;
   overscroll-behavior: contain;
 }
-.highlight-voice-quote { color: #f6da9f; }
+.highlight-voice-quote { color: #f6da9f; height: auto; max-height: 4.2em; }
+.highlight-voice-card .highlight-voice-excerpt {
+  display: block; width: 100%; min-height: 1.4em; padding: 0; text-align: left;
+  background: none; color: inherit; border-radius: 0;
+}
+.highlight-voice-excerpt + .highlight-voice-excerpt { border-top: 1px solid #525969; }
+.highlight-voice-stack {
+  height: 44px; margin: 6px 0 0; overflow-y: auto; overscroll-behavior: contain;
+  scroll-snap-type: y mandatory; touch-action: pan-y; border-top: 1px solid #525969;
+}
+.highlight-voice-previous {
+  display: flex; align-items: center; gap: 6px; height: 44px; scroll-snap-align: start;
+  color: #b9bfcc; font-size: 13px;
+}
+.highlight-voice-previous > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hl-comment-actions { margin: 0 10px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .hl-comment-actions button { min-height: 32px; margin: 4px; }
 .hl-source-card {

@@ -85,9 +85,14 @@ export function formatHighlight(annotation) {
   } else if (annotation.lines?.length > 0) {
     out += `\n  covers lines ${annotation.lines[0].line}–${annotation.lines[annotation.lines.length - 1].line}`
   }
+  if (annotation.mergedWith?.length) out += `\n  merged with ${annotation.mergedWith.join(', ')}`
   if (Array.isArray(annotation.voiceComments)) {
     for (const comment of annotation.voiceComments) {
-      if (typeof comment?.text === 'string') out += `\n  ${comment.author || 'Voice'} · ${comment.text}`
+      if (typeof comment?.text !== 'string') continue
+      // Spoken while other passages were merged into this card.
+      const about = Array.isArray(comment.passages) && comment.passages.length > 1
+        ? ` [about ${comment.passages.join(' + ')}]` : ''
+      out += `\n  ${comment.author || 'Voice'} · ${comment.text}${about}`
     }
   }
   return out

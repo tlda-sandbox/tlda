@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { continuesPassage, passageSettled, shiftedStart, spokenComments, type Segment } from '../src/highlightCards.ts'
+import { appendTranscript, highlightTranscript } from '../src/voiceTranscript.ts'
+import { formatHighlight } from '../mcp-server/format-annotation.mjs'
+
+const mark = (...lines: Array<[number, string, number, number]>) => ({
+  sourceLines: lines.map(([line, content, hlStart, hlEnd]) =>
+    ({ anchored: true, file: 'paper.tex', line, content, highlighted: true, hlStart, hlEnd })),
+})
+
+test('a stroke continues the last one only where its source starts where that one stopped', () => {
+  const line = 'The estimator is consistent, and its variance is bounded.'
+  const first = mark([4, line, 4, 27])
+  assert.equal(continuesPassage(first, mark([4, line, 29, 57])), true, 'the next words, past a comma')
+  assert.equal(continuesPassage(first, mark([4, line, 38, 57])), false, 'a skipped phrase on the same line')
+  const end = mark([4, line, 4, line.length])
+  assert.equal(continuesPassage(end, mark([5, 'under the stated model.', 0, 9])), true, 'across a line break')
+  assert.equal(continuesPassage(end, mark([5, 'under the stated model.', 10, 22])), false, 'past the start of the next line')
+  assert.equal(continuesPassage(first, mark([5, 'under the stated model.', 0, 9])), false, 'the rest of the line was left')
+  assert.equal(continuesPassage(end, mark([6, 'Later.', 0, 6])), false, 'two lines on')
+  assert.equal(continuesPassage(first, { sourceLines: [] }), false, 'no matched text')
+  assert.equal(passageSettled({}), false)
+  assert.equal(passageSettled({ sourceLines: [] }), true)
+  assert.equal(passageSettled({ unresolved: true }), true)
+})
+
+test('speech keeps the marks it was said about, and words in flight stay before a split', () => {
+  const segments: Segment[] = [
+    { start: 0, on: 'shape:a', passages: ['shape:a'], createdAt: 1 },
+    { start: 10, on: 'shape:b', passages: ['shape:a', 'shape:b'], createdAt: 2 },
+    { start: 20, on: 'shape:b', passages: ['shape:b', 'shape:a'], createdAt: 3 },
+    { start: 30, on: 'shape:b', passages: ['shape:b'], createdAt: 4 },
+  ]
+  const text = 'About a.  Both one. Both two. Only b.'
+  const comments = spokenComments(text, segments)
+  assert.deepEqual(comments.map(c => [c.on, c.passages, c.text, c.parts.length]), [
+    ['shape:a', ['shape:a'], 'About a.  ', 1],
+    ['shape:b', ['shape:a', 'shape:b'], 'Both one. Both two. ', 2],
+    ['shape:b', ['shape:b'], 'Only b.', 1],
+  ])
+  assert.deepEqual(spokenComments(text, segments.slice(0, 2), 15).map(c => c.text), ['About a.  ', 'Both '])
+  // An interim word replaced at the split finishes in the earlier segment.
+  assert.equal(shiftedStart(10, 8, 12, 6), 14)
+  assert.equal(shiftedStart(10, 10, 10, 5), 10)
+  assert.equal(shiftedStart(10, 12, 14, 0), 10)
+  assert.equal(shiftedStart(10, 2, 4, 5), 13)
+})
+
+test('the transcript files speech after a merge under both passages', async t => {
+  const turns: string[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    const { destination, highlightId, text } = JSON.parse(String(options.body)).turns[0]
+    turns.push([destination, highlightId, text].join(' / '))
+    return new Response('{}')
+  })
+  const alone = highlightTranscript('shape:b')
+  const pair = highlightTranscript('shape:b')
+  const writes = [
+    appendTranscript('paper', 'Me', alone.destination, 'Only the equation.'),
+    appendTranscript('paper', 'Me', pair.destination, 'These disagree.'),
+  ]
+  alone.finish(['The equation'], true, 'shape:b')
+  pair.finish(['The claim', 'The equation'], true, 'shape:b')
+  await Promise.all(writes)
+  assert.deepEqual(turns, [
+    'Highlight “The equation” / shape:b / Only the equation.',
+    'Highlights “The claim” + “The equation” / shape:b / These disagree.',
+  ])
+})
+
+test('an agent sees merged partners and which comments were said about the pair', () => {
+  const text = formatHighlight({
+    highlightText: 'The equation',
+    mergedWith: ['shape:a'],
+    voiceComments: [
+      { author: 'Reader', text: 'Only the equation.' },
+      { author: 'Reader', text: 'These disagree.', passages: ['shape:a', 'shape:b'] },
+    ],
+  })
+  assert.match(text, /⟦The equation⟧\n {2}merged with shape:a\n {2}Reader · Only the equation\.\n {2}Reader · These disagree\. \[about shape:a \+ shape:b\]/)
+})

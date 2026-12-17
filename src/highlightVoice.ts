@@ -1,32 +1,143 @@
-import { react, type Editor, type TLShapeId } from 'tldraw'
+import { react, type Editor, type TLShape, type TLShapeId } from 'tldraw'
+import { beginJump } from './canvasJump'
 import { getHumanId, getHumanName } from './fleet/fleet-data.mjs'
+import { continuesPassage, passageSettled, shiftedStart, spokenComments, type Segment } from './highlightCards'
+import { getViewerId } from './useYjsSync'
 import { highlightTranscript } from './voiceTranscript'
 import {
   canDictateHighlight, isRecording, onRecordingChange, onVoiceTargetChange, ownsHighlightVoice,
   releaseHighlightVoice, setVoiceAccumulator, submitWhenVoiceFinal,
 } from './voice.mjs'
 
-type Comment = { author: string; authorId: string; createdAt: number; text: string; rawTranscript: string }
+// `passages` names every mark a comment was spoken about, when that was
+// more than its own: the marks merged into its card at the time.
+type Comment = { author: string; authorId: string; createdAt: number; text: string; rawTranscript: string; passages?: string[] }
 
 export function highlightComments(meta: Record<string, unknown>): Comment[] {
   return Array.isArray(meta.voiceComments) ? meta.voiceComments.filter(c => typeof c?.text === 'string') : []
 }
 
+function allHighlights(editor: Editor): TLShape[] {
+  return editor.getPages().flatMap(page => [...editor.getPageShapeIds(page.id)])
+    .map(id => editor.getShape(id))
+    .filter((shape): shape is TLShape => shape?.type === 'highlight')
+}
+
+const createdAt = (shape: TLShape) => Number(shape.meta.createdAt) || 0
+const passageText = (shape?: TLShape) =>
+  String(shape?.meta.highlightedText || shape?.meta.highlightText || '').replace(/\s+/g, ' ').trim()
+const groupKey = (shape?: TLShape) =>
+  typeof shape?.meta.highlightGroup === 'string' && shape.meta.highlightGroup ? shape.meta.highlightGroup : undefined
+
+// The marks of one card, in the order they were drawn.
+export function highlightGroup(editor: Editor, id: TLShapeId): TLShapeId[] {
+  const key = groupKey(editor.getShape(id))
+  if (!key) return [id]
+  return allHighlights(editor).filter(shape => groupKey(shape) === key)
+    .sort((a, b) => createdAt(a) - createdAt(b)).map(shape => shape.id)
+}
+
+type Membership = Array<{ id: TLShapeId; group: unknown }>
+
+// Merged marks share a card. Each keeps its own source anchor and comments.
+function joinCards(editor: Editor, into: TLShapeId, other: TLShapeId): Membership {
+  const key = groupKey(editor.getShape(into)) || into
+  const before = [...new Set([...highlightGroup(editor, into), ...highlightGroup(editor, other)])]
+    .flatMap(id => { const shape = editor.getShape(id); return shape ? [{ id, group: shape.meta.highlightGroup }] : [] })
+  editor.markHistoryStoppingPoint('merge highlights')
+  editor.updateShapes(before.map(({ id }) => {
+    const shape = editor.getShape(id)!
+    return { id, type: shape.type, meta: { ...shape.meta, highlightGroup: key } }
+  }))
+  return before
+}
+
+function restoreCards(editor: Editor, before: Membership) {
+  editor.markHistoryStoppingPoint('unmerge highlights')
+  editor.updateShapes(before.flatMap(({ id, group }) => {
+    const shape = editor.getShape(id)
+    if (!shape) return []
+    // tldraw merges meta keys, so an absent key would keep the group.
+    return [{ id, type: shape.type, meta: { ...shape.meta, highlightGroup: typeof group === 'string' ? group : null } }]
+  }))
+}
+
+function jumpToMark(editor: Editor, id: TLShapeId) {
+  const shape = editor.getShape(id)
+  if (!shape) return
+  const page = editor.getAncestorPageId(shape)
+  const jump = beginJump(editor)
+  const center = () => {
+    const bounds = editor.getShapePageBounds(id)
+    if (bounds) jump.centerOnPoint(bounds.center, { animation: { duration: 300 } })
+  }
+  // tldraw restores a page's saved camera during the switch.
+  if (page && page !== editor.getCurrentPageId()) {
+    editor.setCurrentPage(page)
+    setTimeout(center, 100)
+  } else center()
+}
+
+// The speaker's other cards, newest first. A mark's authorId is a per-tab
+// viewer id, so a card is the speaker's if they spoke on one of its marks,
+// or drew one in this tab.
+function previousCards(editor: Editor, exclude: TLShapeId[]) {
+  const viewer = getViewerId()
+  const human = getHumanId()
+  const cards = new Map<string, TLShape[]>()
+  for (const shape of allHighlights(editor)) {
+    if (exclude.includes(shape.id)) continue
+    const key = groupKey(shape) || shape.id
+    cards.set(key, [...(cards.get(key) ?? []), shape])
+  }
+  return [...cards.values()]
+    .filter(marks => marks.some(mark => mark.meta.authorId === viewer ||
+      (!!human && highlightComments(mark.meta).some(comment => comment.authorId === human))))
+    .map(marks => marks.sort((a, b) => createdAt(a) - createdAt(b)))
+    .sort((a, b) => createdAt(b.at(-1)!) - createdAt(a.at(-1)!))
+    .map(marks => ({
+      id: marks.at(-1)!.id,
+      text: marks.map(passageText).filter(Boolean).map(text => '“' + text + '”').join(' + ') || 'Highlight',
+      said: marks.flatMap(mark => highlightComments(mark.meta)).sort((a, b) => a.createdAt - b.createdAt).at(-1)?.text,
+    }))
+}
+
+function excerptLabel(shape?: TLShape) {
+  const meta = shape?.meta ?? {}
+  const passage = passageText(shape)
+  const uncertain = meta.unresolved || meta.sourceDetached ||
+    (Array.isArray(meta.sourceLines) && meta.sourceLines.some(line =>
+      line && typeof line === 'object' && 'ambiguous' in line && line.ambiguous))
+  return passage ? (uncertain ? 'Uncertain · ' : '') + passage : 'Highlight · no text identified yet'
+}
+
+type Pending = { id: TLShapeId; segment: Segment }
 type Draft = {
   editor: Editor
   id: TLShapeId
+  pending: Pending[]
   replacing: boolean
   finish: (save: boolean) => void
   replace: (id: TLShapeId) => void
+  extend: (id: TLShapeId) => void
+  drop: (id: TLShapeId) => void
+  snapped: (id: TLShapeId) => void
 }
 let active: Draft | null = null
 
 export function commentingOn(id: string) {
-  return active?.id === id
+  return active?.id === id || !!active?.pending.some(p => p.id === id)
+}
+
+// Both snaps have finished with this stroke, whether or not either matched
+// text. Only then can an unmatched stroke be known not to continue the card.
+export function highlightSnapped(id: TLShapeId) {
+  if (commentingOn(id)) active!.snapped(id)
 }
 
 export function cancelHighlightVoice(id: TLShapeId) {
   if (active?.id === id) active.finish(false)
+  else active?.drop(id)
 }
 
 export function showHighlightComments(card: HTMLElement, editor: Editor, shapeId: string) {
@@ -42,7 +153,8 @@ export function showHighlightComments(card: HTMLElement, editor: Editor, shapeId
   for (const comment of comments) {
     const row = document.createElement('div')
     const label = document.createElement('span')
-    label.textContent = comment.author + ' · ' + comment.text
+    const about = (comment.passages?.length ?? 0) > 1 ? ' (about ' + comment.passages!.length + ' merged passages)' : ''
+    label.textContent = comment.author + ' · ' + comment.text + about
     row.append(label)
     if (comment.authorId && comment.authorId === getHumanId() && !editor.getIsReadonly()) {
       const edit = document.createElement('button')
@@ -70,28 +182,40 @@ export function showHighlightComments(card: HTMLElement, editor: Editor, shapeId
   card.append(box)
 }
 
-// The editor owns the stroke and the shared comment. Unfinished speech stays
-// in the tab, keyed to this stroke even as its source lookup resolves.
+// The editor owns the strokes and the shared comments. Unfinished speech
+// stays in the tab, split where the speaker drew or merged, and is saved on
+// each mark when the card closes.
 export function beginHighlightVoice(editor: Editor, id: TLShapeId, existing = false) {
-  if (active?.id === id || editor.getIsReadonly() || !canDictateHighlight()) return
-  if (active?.replacing && active.editor === editor && !existing) {
-    active.replace(id)
-    return
+  if (commentingOn(id) || editor.getIsReadonly() || !canDictateHighlight()) return
+  if (active?.editor === editor && !existing) {
+    if (active.replacing) {
+      active.replace(id)
+      return
+    }
+    // The same color may continue the passage. Its text is not known yet.
+    const open = editor.getShape(active.id)
+    const next = editor.getShape(id)
+    if (open && next && (open.props as { color?: string }).color === (next.props as { color?: string }).color) {
+      active.extend(id)
+      return
+    }
   }
   active?.finish(true)
   const authorId = getHumanId()
   const author = getHumanName() || authorId
-  const createdAt = Date.now()
-  const transcript = highlightTranscript(id)
   const card = document.createElement('section')
   card.className = 'highlight-voice-card'
   card.setAttribute('aria-label', 'Highlight comment')
+  const actions = document.createElement('div')
+  actions.className = 'highlight-voice-actions'
   const quote = document.createElement('div')
   quote.className = 'highlight-voice-quote'
   const speech = document.createElement('div')
   speech.className = 'highlight-voice-speech'
   speech.textContent = 'Listening…'
-  const actions = document.createElement('div')
+  const stack = document.createElement('div')
+  stack.className = 'highlight-voice-stack'
+  stack.setAttribute('aria-label', 'Earlier highlights')
   const button = (label: string, title: string) => {
     const b = document.createElement('button')
     b.type = 'button'
@@ -104,45 +228,208 @@ export function beginHighlightVoice(editor: Editor, id: TLShapeId, existing = fa
   const done = button('Done', 'Finish comment and keep voice on')
   const redraw = button('Wrong passage', 'Redraw the highlight and keep this comment')
   redraw.hidden = existing
+  const unmergeButton = button('Unmerge', 'Separate the highlight just merged into this card')
+  unmergeButton.hidden = true
   const cancel = button('×', 'Discard comment and keep the highlight')
-  card.append(actions, quote, speech)
+  card.append(actions, quote, speech, stack)
   card.onpointerdown = e => { e.stopPropagation(); e.preventDefault() }
   card.onclick = e => e.stopPropagation()
   document.querySelectorAll('.hl-source-card').forEach(el => el.remove())
   document.body.append(card)
 
+  // Speech after a split or merge goes to the marks it is about. The
+  // transcript reads the destination as each final arrives.
+  const transcripts = new Map<Segment, ReturnType<typeof highlightTranscript>>()
+  const sink = { destination: undefined as unknown as ReturnType<typeof highlightTranscript>['destination'] }
+  let segments: Segment[] = []
+  const open = (start: number, on: TLShapeId, passages: TLShapeId[]) => {
+    const segment: Segment = { start, on, passages, createdAt: Date.now() }
+    const transcript = highlightTranscript(on)
+    transcripts.set(segment, transcript)
+    sink.destination = transcript.destination
+    segments.push(segment)
+    return segment
+  }
+  open(0, id, existing ? highlightGroup(editor, id) : [id])
+
   let text = ''
-  const applyEdit = (from: number, to: number, insert: string) => {
-    text = text.slice(0, from) + insert + text.slice(to)
-    speech.textContent = text || 'Listening…'
+  let cardStart = 0
+  const showSpeech = () => {
+    speech.textContent = text.slice(cardStart) || 'Listening…'
     speech.scrollTop = speech.scrollHeight
   }
-  let previous: TLShapeId | null = null
-  const watch = () => react('voice-highlight-passage', () => {
-    const shape = editor.getShape(draft.id)
-    if (!shape) {
+  const applyEdit = (from: number, to: number, insert: string) => {
+    text = text.slice(0, from) + insert + text.slice(to)
+    for (const segment of segments) segment.start = shiftedStart(segment.start, from, to, insert.length)
+    cardStart = shiftedStart(cardStart, from, to, insert.length)
+    showSpeech()
+  }
+
+  // Save what was said before `end`, one comment per run of segments about
+  // the same marks, and name every transcript turn's destination.
+  const settle = (parts: Segment[], end: number, save: boolean) => {
+    const updates = new Map<TLShapeId, Comment[]>()
+    for (const comment of spokenComments(text, parts, end)) {
+      const shape = editor.isDisposed ? undefined : editor.getShape(comment.on as TLShapeId)
+      const words = comment.text.trim()
+      const keep = save && !!words && getHumanId() === authorId && shape?.type === 'highlight' && !editor.getIsReadonly()
+      const names = comment.passages.map(mark => passageText(editor.isDisposed ? undefined : editor.getShape(mark as TLShapeId)))
+      for (const part of comment.parts) transcripts.get(part)?.finish(names, keep, comment.on)
+      if (!keep || !shape) continue
+      const list = updates.get(shape.id) ?? highlightComments(shape.meta)
+      list.push({
+        author, authorId, createdAt: comment.createdAt, text: words, rawTranscript: comment.text,
+        ...(comment.passages.length > 1 ? { passages: comment.passages } : {}),
+      })
+      updates.set(shape.id, list)
+    }
+    if (!updates.size) return
+    editor.markHistoryStoppingPoint('highlight comment')
+    editor.updateShapes([...updates].map(([shapeId, voiceComments]) => {
+      const shape = editor.getShape(shapeId)!
+      return { id: shapeId, type: shape.type, meta: { ...shape.meta, voiceComments } }
+    }))
+  }
+
+  let lastMerge: Membership | null = null
+  const snapped = new Set<TLShapeId>()
+  // A stroke continuing the card's last mark joins its card and comment.
+  const join = (p: Pending) => {
+    const last = draft.id
+    const at = segments.indexOf(p.segment)
+    for (const segment of segments.slice(0, at)) {
+      if (segment.passages.includes(last) && !segment.passages.includes(p.id)) segment.passages = [...segment.passages, p.id]
+    }
+    p.segment.passages = segments[at - 1].passages
+    joinCards(editor, last, p.id)
+    draft.id = p.id
+  }
+  // Anything else starts a new card. Earlier speech is saved on the old one.
+  const split = (p: Pending) => {
+    // Move the card first: saving repaints it.
+    const at = segments.indexOf(p.segment)
+    const earlier = segments.slice(0, at)
+    segments = segments.slice(at)
+    cardStart = p.segment.start
+    draft.id = p.id
+    lastMerge = null
+    showSpeech()
+    settle(earlier, p.segment.start, true)
+  }
+  const settlePending = () => {
+    while (active === draft && draft.pending.length) {
+      const p = draft.pending[0]
+      const next = editor.getShape(p.id)
+      const bounds = next && editor.getShapePageBounds(p.id)
+      // The same test that keeps a dot from being matched to text.
+      if (!next || (next.type === 'highlight' && next.props.isComplete && bounds && bounds.width < 5 && bounds.height < 10)) {
+        draft.drop(p.id)
+        continue
+      }
+      if (!passageSettled(next.meta) && !snapped.has(p.id)) return
+      draft.pending.shift()
+      const last = editor.getShape(draft.id)
+      if (last && continuesPassage(last.meta, next.meta)) join(p)
+      else split(p)
+    }
+    refresh()
+  }
+
+  const merge = (other: TLShapeId) => {
+    if (draft.pending.length || draft.replacing) return
+    lastMerge = joinCards(editor, other, draft.id)
+    open(text.length, draft.id, highlightGroup(editor, draft.id))
+    refresh()
+  }
+  unmergeButton.onclick = () => {
+    if (!lastMerge || draft.pending.length) return
+    restoreCards(editor, lastMerge)
+    lastMerge = null
+    open(text.length, draft.id, highlightGroup(editor, draft.id))
+    refresh()
+  }
+
+  let replaced: { old: TLShapeId; next: TLShapeId } | null = null
+  let shown = ''
+  const refresh = () => {
+    const current = editor.getShape(draft.id)
+    if (!current) {
       queueMicrotask(() => { if (active === draft && !editor.getShape(draft.id)) finish(false) })
       return
     }
-    if (draft.replacing) return
-    if (previous && shape.type === 'highlight' && shape.props.isComplete) {
-      // A canceled pen gesture must not erase the mark it would have replaced.
-      const before = previous
-      previous = null
-      queueMicrotask(() => {
-        if (editor.isDisposed || !editor.getShape(shape.id)) return
-        const old = editor.getShape(before)
-        if (old && !highlightComments(old.meta).length) editor.deleteShape(before)
-      })
+    if (replaced) {
+      const next = editor.getShape(replaced.next)
+      if (next?.type === 'highlight' && next.props.isComplete) {
+        // A canceled pen gesture must not erase the mark it would have replaced.
+        const { old } = replaced
+        replaced = null
+        queueMicrotask(() => {
+          if (editor.isDisposed) return
+          const shape = editor.getShape(old)
+          if (shape && !highlightComments(shape.meta).length) editor.deleteShape(old)
+        })
+      }
     }
-    const meta = shape.meta
-    const passage = String(meta.highlightedText || meta.highlightText || '')
-    const uncertain = meta.unresolved || meta.sourceDetached ||
-      (Array.isArray(meta.sourceLines) && meta.sourceLines.some(line =>
-        line && typeof line === 'object' && 'ambiguous' in line && line.ambiguous))
-    quote.textContent = passage ? (uncertain ? 'Uncertain · ' : '') + passage : 'Highlight · no text identified yet'
+    if (draft.pending.some(p => {
+      const shape = editor.getShape(p.id)
+      return !shape || passageSettled(shape.meta) || (shape.type === 'highlight' && shape.props.isComplete)
+    })) {
+      queueMicrotask(settlePending)
+    }
+    // An undo or redo can change the card's marks while it listens. What
+    // is said next goes with the marks the card now holds.
+    const group = highlightGroup(editor, draft.id)
+    const said = segments.at(-1)!.passages
+    if (!draft.pending.length && !draft.replacing &&
+      (said.length !== group.length || said.some(mark => !group.includes(mark as TLShapeId)))) {
+      open(text.length, draft.id, group)
+      lastMerge = null
+    }
+    const marks = [...group, ...draft.pending.map(p => p.id)]
+    const rows = marks.map(mark => ({ id: mark, text: excerptLabel(editor.getShape(mark)) }))
+    const earlier = previousCards(editor, marks)
+    const signature = JSON.stringify([rows, earlier, draft.replacing, !!lastMerge, draft.pending.length])
+    if (signature === shown) return
+    shown = signature
     card.dataset.highlight = draft.id
-  })
+    unmergeButton.hidden = !lastMerge
+    if (draft.replacing) quote.textContent = 'Draw the correct passage to replace this mark'
+    else {
+      quote.replaceChildren(...rows.map(row => {
+        const excerpt = document.createElement('button')
+        excerpt.type = 'button'
+        excerpt.className = 'highlight-voice-excerpt'
+        excerpt.textContent = row.text
+        excerpt.title = rows.length > 1 ? 'Go to this passage' : ''
+        excerpt.onclick = () => jumpToMark(editor, row.id)
+        return excerpt
+      }))
+    }
+    // Older cards sit above the newest. Pulling down scrolls back through
+    // them; a repaint keeps the card being read in place.
+    const reading = stack.scrollTop + stack.clientHeight < stack.scrollHeight - 1
+      ? (stack.children[Math.round(stack.scrollTop / Math.max(1, stack.clientHeight))] as HTMLElement | undefined)?.dataset.highlight
+      : undefined
+    stack.replaceChildren(...[...earlier].reverse().map(previous => {
+      const row = document.createElement('div')
+      row.className = 'highlight-voice-previous'
+      row.dataset.highlight = previous.id
+      const label = document.createElement('span')
+      label.textContent = previous.text + (previous.said ? ' · ' + previous.said : '')
+      const join = document.createElement('button')
+      join.type = 'button'
+      join.textContent = 'Merge'
+      join.title = 'Merge that highlight into this card'
+      join.disabled = draft.pending.length > 0 || draft.replacing
+      join.onclick = () => merge(previous.id)
+      row.append(label, join)
+      return row
+    }))
+    stack.hidden = earlier.length === 0
+    const keep = reading ? [...stack.children].find(row => (row as HTMLElement).dataset.highlight === reading) as HTMLElement | undefined : undefined
+    stack.scrollTop = keep ? keep.offsetTop - stack.offsetTop : stack.scrollHeight
+  }
+
   const finish = (save: boolean) => {
     if (active !== draft) return
     active = null
@@ -152,31 +439,50 @@ export function beginHighlightVoice(editor: Editor, id: TLShapeId, existing = fa
     editor.disposables.delete(dispose)
     releaseHighlightVoice(applyEdit)
     card.remove()
-    const shape = editor.isDisposed ? undefined : editor.getShape(draft.id)
-    const keep = save && !draft.replacing && !!text.trim() && getHumanId() === authorId &&
-      shape?.type === 'highlight' && !editor.getIsReadonly()
-    transcript.finish(String(shape?.meta.highlightedText || shape?.meta.highlightText || ''), keep, draft.id)
-    if (!keep || !shape) return
-    const comment = { author, authorId, createdAt, text: text.trim(), rawTranscript: text }
-    editor.markHistoryStoppingPoint('highlight comment')
-    editor.updateShape({ id: shape.id, type: shape.type, meta: {
-      ...shape.meta, voiceComments: [...highlightComments(shape.meta), comment],
-    } })
+    // Strokes still unmatched keep their own comments.
+    settle(segments, text.length, save && !draft.replacing)
   }
   const dispose = () => finish(false)
   const draft: Draft = {
-    id, editor, finish, replacing: false,
+    id, editor, finish, replacing: false, pending: [],
     replace(next) {
-      previous = draft.id
-      unwatch()
+      // Wrong passage redraws the last stroke only.
+      const last = draft.pending.at(-1)
+      const old = last ? last.id : draft.id
+      replaced = { old, next }
       draft.replacing = false
-      draft.id = next
+      if (last) last.id = next
+      else draft.id = next
+      for (const segment of segments) {
+        segment.passages = segment.passages.map(mark => mark === old ? next : mark)
+        if (segment.on === old) segment.on = next
+      }
+      const group = editor.getShape(old)?.meta.highlightGroup
+      const shape = editor.getShape(next)
+      if (group !== undefined && shape) editor.updateShape({ id: next, type: shape.type, meta: { ...shape.meta, highlightGroup: group } })
       done.disabled = false
-      unwatch = watch()
+      refresh()
+    },
+    extend(next) {
+      draft.pending.push({ id: next, segment: open(text.length, next, [next]) })
+      refresh()
+    },
+    snapped(mark) {
+      snapped.add(mark)
+      settlePending()
+    },
+    drop(gone) {
+      const at = draft.pending.findIndex(p => p.id === gone)
+      if (at < 0) return
+      const [p] = draft.pending.splice(at, 1)
+      const before = segments[segments.indexOf(p.segment) - 1]
+      p.segment.passages = before.passages
+      p.segment.on = before.on
+      refresh()
     },
   }
   active = draft
-  let unwatch = watch()
+  const unwatch = react('voice-highlight-card', refresh)
   const offTarget = onVoiceTargetChange(() => { if (!ownsHighlightVoice(applyEdit)) finish(true) })
   const offRecording = onRecordingChange(() => { if (!isRecording()) finish(true) })
   editor.disposables.add(dispose)
@@ -188,9 +494,9 @@ export function beginHighlightVoice(editor: Editor, id: TLShapeId, existing = fa
   redraw.onclick = () => {
     draft.replacing = true
     done.disabled = true
-    quote.textContent = 'Draw the correct passage to replace this mark'
+    refresh()
   }
   setVoiceAccumulator({
-    label: 'Highlight', highlight: transcript, applyEdit, getCursor: () => text.length,
+    label: 'Highlight', highlight: sink, applyEdit, getCursor: () => text.length,
   })
 }
