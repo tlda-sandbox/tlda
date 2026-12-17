@@ -441,13 +441,20 @@ function markdownPanelPoint(editor: Editor, point: { x: number; y: number }, pla
 }
 
 /** Rendered links arrive in screen coordinates; their destination owns the frame. */
-export async function openChatDocument(editor: Editor, clientPoint: { x: number; y: number }, href: string, title: string, prefetched?: Promise<DocumentSourceRead>, placement: 'click' | 'drop' = 'drop', beforeCreate?: () => void, _showError?: (message: string) => void): Promise<OpenedDocument | null> {
+export async function openChatDocument(editor: Editor, clientPoint: { x: number; y: number }, href: string, title: string, prefetched?: Promise<DocumentSourceRead>, placement: 'click' | 'drop' = 'drop', beforeCreate?: () => void, showError?: (message: string) => void): Promise<OpenedDocument> {
   const card = docPlaceCard(href, title)
   if (!card) throw new Error(`No rendered document place in ${href}.`)
   const source = await (prefetched || documentSourceFile({ url: href }, window.location.href))
   if ('error' in source) throw source.error
   const { owner, file } = source
   const openProject = openProjectName()
+  // Clicks and drops keep the panel even when the cited passage is missing.
+  // Preview Go handles the same result in the preview itself.
+  function reportPanel(panel: OpenedDocument | null) {
+    if (!panel) throw new Error('The document resolved, but no document panel could be created for the current user and device.')
+    if (panel.focusError) showError?.(panel.focusError)
+    return panel
+  }
   if (/\.(md|markdown|lean)$/i.test(file) && openProject && owner !== openProject && !source.version) {
     // Another project's document opens as a source Part of the open project:
     // a read-only live window onto `owner`'s accepted source, with no copy
@@ -464,7 +471,7 @@ export async function openChatDocument(editor: Editor, clientPoint: { x: number;
       materializedFile: resolved.outputFile,
       sourceFileName: file.split('/').pop() || file,
       spatialWorldIdentity: sourcePartIdentity(owner, file),
-    }, `/docs/${openProject}/${resolved.outputFile}?t=${Date.now()}`, parsed.place)
+    }, `/docs/${openProject}/${resolved.outputFile}?t=${Date.now()}`, parsed.place).then(reportPanel)
   }
   if (!/\.(md|markdown)$/i.test(file)) {
     // A card loads this same address. When the server answers it with an
@@ -483,7 +490,7 @@ export async function openChatDocument(editor: Editor, clientPoint: { x: number;
       materializedDoc: owner,
       materializedFile: parsed.file,
       sharedDocPath: file,
-    }, `${parsed.url}${address.search}`, parsed.place, 'rendered-url')
+    }, `${parsed.url}${address.search}`, parsed.place, 'rendered-url').then(reportPanel)
   }
   const externalUrl = appendToken(new URL(href, window.location.href).toString())
   window.open(externalUrl, '_blank', 'noopener,noreferrer')
@@ -492,7 +499,7 @@ export async function openChatDocument(editor: Editor, clientPoint: { x: number;
 
 /** Go uses the same document/card and live Markdown actions as primary clicks. */
 export async function openAnnotationFrame(editor: Editor, point: { x: number; y: number }, frame: AnnotationViewerFrame, title: string, beforeCreate?: () => void): Promise<OpenedDocument> {
-  let opened: OpenedDocument | null
+  let opened: OpenedDocument
   if (frame.mode === 'paper') {
     if (frame.offset == null || !Number.isFinite(frame.offset)) throw new Error('The paper has no visible passage to embed.')
     beforeCreate?.()
@@ -523,7 +530,6 @@ export async function openAnnotationFrame(editor: Editor, point: { x: number; y:
       : place.slideId ? `#${place.slideId}${place.frame ? `:frame-${place.frame}` : ''}` : ''
     opened = await openChatDocument(editor, point, `${target.path}${fragment}`, title, undefined, 'click', beforeCreate)
   }
-  if (!opened) throw new Error('The document resolved, but no document panel could be created for the current user and device.')
   if (opened.focusError) throw new Error(opened.focusError)
   return opened
 }

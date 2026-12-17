@@ -999,6 +999,30 @@ test('a place link to a page the server does not have reports the hover\'s 404 o
   }
 })
 
+test('chat and paper report a missing Markdown destination even when the panel opened', async () => {
+  const url = '/docs/course/notes.html'
+  const href = url + '#line-656'
+  const h = setup(`<a class="chat-link" data-doc-url="${url}" href="${href}">Section 6</a>`)
+  const editor = { markHistoryStoppingPoint() {}, getCurrentPageId: () => 'page:main' }
+  const errors = []
+  const report = message => errors.push(message)
+  const focusError = 'The document opened, but line 656 was missing.'
+  h.imports['./document-download.mjs'].documentSourceFile = async () => ({ owner: 'course', file: 'notes.md' })
+  h.imports['./FleetPillShape'].createMarkdownDocviewFromContent = async () => ({ shapeId: 'shape:panel', focusError })
+  assert.equal(h.api.openChatPlaceLink(editor, h.target, null, report), true)
+  await settled()
+  assert.deepEqual(errors, [focusError])
+  h.api.openPaperDocumentLink(editor, { x: 1, y: 2 }, href, report)
+  await settled()
+  assert.deepEqual(errors, [focusError, focusError])
+  h.imports['./FleetPillShape'].createMarkdownDocviewFromContent = async () => ({ shapeId: 'shape:panel' })
+  h.api.openChatPlaceLink(editor, h.target, null, report)
+  await settled()
+  assert.equal(errors.length, 2)
+  assert.equal(h.tabs.length, 0)
+  h.dom.window.close()
+})
+
 test('a failed hover lookup is reported on click without opening a misleading card', async () => {
   const h = setup('<a class="chat-link" data-doc-url="/docs/course/proposal.html" href="/docs/course/proposal.html">proposal</a>')
   h.imports['./document-download.mjs'].documentSourceFile = async () => { throw new Error('Source metadata answered HTTP 503') }

@@ -369,7 +369,11 @@ export async function createMarkdownDocviewFromContent(
         const top = (element.getBoundingClientRect().top + (iframe.contentWindow?.scrollY || 0)) * scale
         editor.updateShape({ id: panelId as TLShapeId, type: 'fleet-docview', props: { useFullBounds: false, yTop: Math.max(0, top - 24), yBottom: 0 } } as unknown as Parameters<Editor['updateShape']>[0])
       } else {
-        focusError = `The document panel opened, but ${place.kind === 'line' ? `line ${place.line}` : `section #${place.slideId}`} could not be located in ${materialized.url}${doc ? '.' : ' before the document-load wait ended.'}`
+        const target = place.kind === 'line' ? `line ${place.line}` : `#${place.slideId}`
+        const path = new URL(materialized.url, window.location.href).pathname
+        focusError = doc
+          ? `The panel opened ${path}, but couldn’t find ${target} in this version.`
+          : `The reader stopped waiting for ${path} to load before it could locate ${target}.`
       }
     } finally {
       window.clearTimeout(timeout)
@@ -746,7 +750,7 @@ export async function dropPillOnTarget(
       // Resolve the destination's frame after classifying the source: Markdown
       // opens a fleet panel; other rendered documents open a document card.
       try {
-        await openChatDocument(createEditor, pagePointToClient(hitEditor, targetPagePoint, frame.viewportId), String(pill.props.value).slice(5), placeCard.title)
+        await openChatDocument(createEditor, pagePointToClient(hitEditor, targetPagePoint, frame.viewportId), String(pill.props.value).slice(5), placeCard.title, undefined, 'drop', undefined, showError)
       } catch (error) {
         showError?.(`Could not open ${placeCard.title}: ${error instanceof Error ? error.message : String(error)}`)
       }
