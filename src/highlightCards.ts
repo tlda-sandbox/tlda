@@ -13,6 +13,19 @@ function markedLines(meta: Record<string, unknown>): Marked[] {
     Number.isFinite(line.line) && Number.isFinite(line.hlStart) && Number.isFinite(line.hlEnd))
 }
 
+// A failed source match can nominate unrelated lines. Keep the words the
+// reader actually marked on the page when those candidates are ambiguous.
+export function highlightExcerpt(meta: Record<string, unknown>) {
+  const lines = Array.isArray(meta.sourceLines) ? meta.sourceLines : []
+  const uncertain = !!(meta.unresolved || meta.sourceDetached || lines.some(line => line?.ambiguous))
+  const text = uncertain ? meta.highlightText || meta.highlightedText : meta.highlightedText || meta.highlightText
+  return {
+    passage: String(text || '').replace(/\s+/g, ' ').trim(),
+    uncertain,
+    hasSource: !uncertain && lines.some(line => line?.anchored && line.file && Number.isFinite(line.line)),
+  }
+}
+
 // Context belongs to the exact occurrence, including a partial word. Never
 // expand the columns saved on the mark or guess from a repeated phrase.
 export function excerptContext(meta: Record<string, unknown>, excerpt: string) {

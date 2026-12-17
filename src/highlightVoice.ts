@@ -1,7 +1,7 @@
 import { react, type Editor, type TLShape, type TLShapeId } from 'tldraw'
 import { beginJump } from './canvasJump'
 import { getHumanId, getHumanName } from './fleet/fleet-data.mjs'
-import { continuesPassage, excerptContext, passageSettled, shiftedStart, spokenComments, type Segment } from './highlightCards'
+import { continuesPassage, excerptContext, highlightExcerpt, passageSettled, shiftedStart, spokenComments, type Segment } from './highlightCards'
 import { getViewerId } from './useYjsSync'
 import { YANK_HIGHLIGHT_COLOR } from './highlightYank'
 import { highlightTranscript } from './voiceTranscript'
@@ -25,8 +25,7 @@ function allHighlights(editor: Editor): TLShape[] {
 }
 
 const createdAt = (shape: TLShape) => Number(shape.meta.createdAt) || 0
-const passageText = (shape?: TLShape) =>
-  String(shape?.meta.highlightedText || shape?.meta.highlightText || '').replace(/\s+/g, ' ').trim()
+const passageText = (shape?: TLShape) => highlightExcerpt(shape?.meta ?? {}).passage
 const groupKey = (shape?: TLShape) =>
   typeof shape?.meta.highlightGroup === 'string' && shape.meta.highlightGroup ? shape.meta.highlightGroup : undefined
 
@@ -104,11 +103,7 @@ function previousCards(editor: Editor, exclude: TLShapeId[]) {
 }
 
 function excerptLabel(shape?: TLShape) {
-  const meta = shape?.meta ?? {}
-  const passage = passageText(shape)
-  const uncertain = meta.unresolved || meta.sourceDetached ||
-    (Array.isArray(meta.sourceLines) && meta.sourceLines.some(line =>
-      line && typeof line === 'object' && 'ambiguous' in line && line.ambiguous))
+  const { passage, uncertain } = highlightExcerpt(shape?.meta ?? {})
   return passage ? (uncertain ? 'Uncertain · ' : '') + passage : 'Highlight · no text identified yet'
 }
 
@@ -424,9 +419,7 @@ export function beginHighlightCard(editor: Editor, id: TLShapeId, sourceForStrok
     if (signature === shown) return
     shown = signature
     card.dataset.highlight = draft.id
-    const lines = current.meta.sourceLines
-    source.hidden = !sourceForStroke || draft.replacing || !!draft.pending.length ||
-      !Array.isArray(lines) || !lines.some(line => line && typeof line === 'object' && 'anchored' in line && line.anchored)
+    source.hidden = !sourceForStroke || draft.replacing || !!draft.pending.length || !highlightExcerpt(current.meta).hasSource
     if (source.hidden || source.dataset.mark !== draft.id) {
       source.open = false
       source.dataset.mark = draft.id

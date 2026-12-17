@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { continuesPassage, excerptContext, passageSettled, shiftedStart, spokenComments, type Segment } from '../src/highlightCards.ts'
+import { continuesPassage, excerptContext, highlightExcerpt, passageSettled, shiftedStart, spokenComments, type Segment } from '../src/highlightCards.ts'
 import { appendTranscript, highlightTranscript } from '../src/voiceTranscript.ts'
 import { formatHighlight } from '../mcp-server/format-annotation.mjs'
 
 const mark = (...lines: Array<[number, string, number, number]>) => ({
   sourceLines: lines.map(([line, content, hlStart, hlEnd]) =>
     ({ anchored: true, file: 'paper.tex', line, content, highlighted: true, hlStart, hlEnd })),
+})
+
+test('an ambiguous TeX match cannot replace the printed passage or offer a jump to the preamble', () => {
+  const words = 'We show that the estimator admits'
+  const source = { file: 'paper.tex', anchored: true, line: 1, highlighted: true }
+  const bad = { highlightText: words, highlightedText: '\\documentclass{article}', sourceLines: [{ ...source, ambiguous: true }] }
+  assert.deepEqual(highlightExcerpt(bad), { passage: words, uncertain: true, hasSource: false })
+  const good = { highlightText: 'x', highlightedText: '$x$', sourceLines: [{ ...source, line: 20 }] }
+  assert.deepEqual(highlightExcerpt(good), { passage: '$x$', uncertain: false, hasSource: true })
+  assert.equal(highlightExcerpt({ ...good, sourceDetached: true }).hasSource, false)
 })
 
 test('a card locates the marked letters without moving its anchor to an earlier occurrence', () => {
