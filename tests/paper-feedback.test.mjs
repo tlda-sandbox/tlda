@@ -268,6 +268,7 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
   const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
   await ink.click({ position: { x: 7, y: 7 } })
   assert.equal(await av.locator(passage).count(), 0)
+  assert.equal(await av.getByRole('button', { name: 'Show in paper' }).count(), 0)
   const start = await ink.boundingBox()
   await writer.mouse.move(start.x + 12, start.y + 12)
   await writer.mouse.down()
@@ -285,6 +286,27 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
     const drift = underlay[axis] - original[axis] - (moved[axis] - start[axis])
     assert.ok(Math.abs(drift) < 1, `Moved paper differs by ${drift}px along ${axis}`)
   }
+  async function visitPassage(page, sticky) {
+    const svg = page.locator('[data-shape-type="svg-page"] .svg-page-content svg').first()
+    const before = await svg.boundingBox()
+    const audio = await sticky.locator('audio').elementHandle()
+    await sticky.getByRole('button', { name: 'Play', exact: true }).click()
+    await page.waitForFunction(el => !el.paused && el.currentTime > 0, audio)
+    const at = await audio.evaluate(el => el.currentTime)
+    await sticky.getByRole('button', { name: 'Show in paper' }).click()
+    await page.waitForFunction(({ el, at }) => el.isConnected && el.currentTime > at + 0.08, { el: audio, at })
+    const el = await svg.elementHandle()
+    await page.waitForFunction(({ el, x, y }) => {
+      const box = el.getBoundingClientRect()
+      return Math.abs(box.x + x - innerWidth / 2) < 1 && Math.abs(box.y + y - innerHeight / 2) < 1
+    }, { el, x: start.x + start.width / 2 - original.x, y: start.y + start.height / 2 - original.y })
+    await page.locator('.jump-controls [aria-label="Back"]').click()
+    await page.waitForFunction(({ el, before }) => {
+      const box = el.getBoundingClientRect()
+      return Math.abs(box.x - before.x) < 1 && Math.abs(box.y - before.y) < 1 && Math.abs(box.width - before.width) < 1
+    }, { el, before })
+  }
+  await visitPassage(writer, av)
   await writer.keyboard.press(modifier + '+z')
   await av.locator(passage).waitFor({ state: 'detached' })
   await writer.keyboard.press(modifier + '+Shift+z')
@@ -301,8 +323,7 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
   await received.locator(passage).waitFor()
   await received.locator(highlighter).waitFor()
   assert.equal(await mine.count(), 1)
-  await received.getByRole('button', { name: 'Play', exact: true }).click()
-  await reader.waitForFunction(el => el.querySelector('audio')?.currentTime > 0.1, await received.elementHandle())
+  await visitPassage(reader, received)
   // Playback mounts its own copy of the recorded stroke inside the sticky.
   const visibleRoomInk = reader.locator('.studentAnnotationOverlay [data-shape-type="draw"]')
   assert.equal(await visibleRoomInk.evaluateAll(nodes => nodes.filter(el => !el.closest('.tlda-av-sticky')).length), 1)

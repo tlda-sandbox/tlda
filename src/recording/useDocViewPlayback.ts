@@ -29,7 +29,10 @@ import type { RecordingPageContext } from './RecordingDocumentContext'
 const HAVE_METADATA = 1
 
 /** An immutable paper can supply the original passage to either annotation layer. */
-export const StickyPassage = createContext<((bounds: Box) => ReactNode) | null>(null)
+export const StickyPassage = createContext<((bounds: Box) => {
+  background: ReactNode
+  showInPaper: () => void
+} | null) | null>(null)
 
 /** A standalone sticky with its own reader, credentials and media lifetime. */
 export const StickyPlaybackSource = createContext<{

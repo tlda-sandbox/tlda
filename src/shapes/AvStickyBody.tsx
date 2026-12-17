@@ -309,7 +309,7 @@ export function AvStickyBody({ shape }: { shape: AvStickyShape }) {
     const { e, f, a, b } = editor.getShapePageTransform(shape.id as TLShapeId)
     return Math.hypot(e - originX, f - originY) > 0.5 || Math.abs(b) > 0.001 || a < 0
   }, [passage, nested, marked, exporting, editor, shape.id, originX, originY])
-  const background = useMemo(() => away && meta?.events.some(event => event.kind === 'stroke' && event.put.length)
+  const original = useMemo(() => away && meta?.events.some(event => event.kind === 'stroke' && event.put.length)
     ? passage?.(new Box(originX, originY, w, inkH)) : null, [away, meta, passage, originX, originY, w, inkH])
   const nativeMarking = !exporting && !nested && marked && typeof anchor?.dx === 'number'
   // Read the recorded pair in both native playback and export. A current book
@@ -370,7 +370,7 @@ export function AvStickyBody({ shape }: { shape: AvStickyShape }) {
     <HTMLContainer className="tlda-av-sticky" data-marking={marks ? 'true' : undefined} data-inbox-focus={focused || undefined}
       data-native-marking={nativeMarking ? 'true' : undefined} style={{ width: w, height: h }}>
       <div className="tlda-av-sticky-ink" style={{ height: inkH, background: marked && playerEditor ? stickyPlayerBackground(playerEditor) : undefined }}>
-        {background}
+        {original?.background}
         {store && shapeUtils ? (
           <RecordingDocumentContext.Provider value={playback.recordingContext}><InPlayer.Provider value={{ events: meta?.events ?? [], currentMs, playing }}>
             <Tldraw
@@ -420,6 +420,12 @@ export function AvStickyBody({ shape }: { shape: AvStickyShape }) {
         <span className="tlda-av-sticky-time">
           {formatTimecode(currentMs)} / {formatTimecode(duration)}{hasAudio ? '' : ' · no audio'}
         </span></>}
+        {original && <button type="button" className="tlda-av-sticky-show" onClick={original.showInPaper}
+          aria-label="Show in paper" title="Show in paper">
+          {w >= 260 ? 'Show in paper' : <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+            <path d="M9 2H2v12h12V7M7 9l7-7m-4 0h4v4" />
+          </svg>}
+        </button>}
         {loadError && <button type="button" onClick={reload}>Retry loading feedback</button>}
         {!inPlayer && !exporting && !source && (panel
           ? createPortal(<StickyActions shape={shape} recording={meta} atMs={currentMs} />, panel)

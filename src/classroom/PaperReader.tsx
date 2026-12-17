@@ -17,6 +17,7 @@ import { AnnotationViewer } from '../overlays/AnnotationViewer'
 import { ProjectContext } from '../PanelContext'
 import { DocumentPanel, HighlighterButton, PhoneOverlay } from '../DocumentPanel'
 import { ReaderPills, readerComponents } from '../document-pages/ReaderControls'
+import { beginJump } from '../canvasJump'
 import { DarkModeSync } from '../toolbar/ToolbarComponents'
 import { PenToolWheel } from '../overlays/PenToolWheel'
 import { ToolNameHud } from '../overlays/ToolNameHud'
@@ -207,9 +208,14 @@ function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
   const passage = useCallback((crop: Box) => {
     const parts = pages.pages.flatMap(({ bounds }, index) => bounds.collides(crop)
       ? [<PassagePage key={index} content={content} index={index} bounds={bounds} crop={crop} />] : [])
-    return parts.length ? <div className="paper-sticky-passage" aria-hidden inert
-      style={{ position: 'absolute', inset: 0, overflow: 'hidden', background: 'var(--tlda-canvas-background)' }}>{parts}</div> : null
-  }, [pages, content])
+    if (!editor || !parts.length) return null
+    return {
+      background: <div className="paper-sticky-passage" aria-hidden inert
+        style={{ position: 'absolute', inset: 0, overflow: 'hidden', background: 'var(--tlda-canvas-background)' }}>{parts}</div>,
+      // Room notes have their own editor. Both layers navigate the paper.
+      showInPaper: () => beginJump(editor).centerOnPoint(crop.center, { animation: { duration: 300 } }),
+    }
+  }, [pages, content, editor])
   const [layerSlot, setLayerSlot] = useState<HTMLDivElement | null>(null)
   const mine = useMemo(() => atom('personal paper notes', true), [])
   const visibility = useMemo(() => (shape: TLShape) =>

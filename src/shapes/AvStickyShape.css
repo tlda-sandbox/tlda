@@ -167,6 +167,13 @@
   accent-color: currentColor;
 }
 
+.tlda-av-sticky-transport .tlda-av-sticky-show {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  white-space: nowrap;
+}
+
 .tlda-av-sticky-time {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
