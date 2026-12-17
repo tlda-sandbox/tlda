@@ -15,7 +15,7 @@
 // `env -u FLEET_ID node bin/a-real-figure-pdf-survives-the-build-test.mjs`.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -48,7 +48,7 @@ async function build(name, pdf) {
   const root = mkdtempSync(join(tmpdir(), 'figure-pdf-'))
   await initProjectStore(root)
   initSyncRooms(root)
-  createProject({ name, title: name, mainFile: 'main.tex' })
+  createProject({ name, title: name, documentRoots: ['main.tex'] })
   const src = sourceDir(name)
   mkdirSync(join(src, 'figures'), { recursive: true })
   writeFileSync(join(src, 'main.tex'), MAIN)
@@ -90,14 +90,29 @@ async function build(name, pdf) {
   const root = mkdtempSync(join(tmpdir(), 'figure-pdf-'))
   await initProjectStore(root)
   initSyncRooms(root)
-  createProject({ name: 'svg-only', title: 'svg-only', mainFile: 'main.tex' })
+  createProject({ name: 'svg-only', title: 'svg-only', documentRoots: ['main.tex'] })
   const src = sourceDir('svg-only')
   mkdirSync(join(src, 'figures'), { recursive: true })
   writeFileSync(join(src, 'main.tex'), MAIN)
-  writeFileSync(join(src, 'figures', 'plot.svg'), SVG)
+  writeFileSync(join(src, 'figures', 'plot.svg'), SVG.replace('</svg>', '<text x="10" y="50">PrintedSVG</text></svg>'))
   await runBuild('svg-only', { sourceRevision: null, acceptSeq: 1 })
   assert.match(readFileSync(join(src, 'figures', 'plot.pdf'), 'latin1'), /MediaBox\[0 0 288 144\]/,
     'control: an SVG-only figure still gets the stub it needs to be found')
+  const path = join(src, 'figures', 'plot.pdf')
+  const stub = readFileSync(path)
+  const ctx = currentCtx('svg-only', 'main')
+  async function checkPrint() {
+    await buildPdfExport(ctx, 'main.pdf')
+    const text = execFileSync('pdftotext', [join(ctx.outDir, 'main.pdf'), '-']).toString()
+    assert.match(text, /PrintedSVG/)
+    assert.doesNotMatch(text, /figures\/plot/)
+  }
+  await checkPrint()
+  assert.deepEqual(readFileSync(path), stub)
+  unlinkSync(path)
+  writeFileSync(join(src, 'main.tex'), MAIN.replace('figures/plot', 'figures/plot.pdf'))
+  await checkPrint()
+  assert.equal(existsSync(path), false)
 }
 
 console.log('a real figure PDF survives the build and prints in the served PDF')

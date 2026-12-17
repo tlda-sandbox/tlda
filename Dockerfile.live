@@ -238,6 +238,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
 COPY server/package.json ./package.json
 COPY server/package-lock.json* ./
 RUN npm install --production
+RUN ./node_modules/.bin/playwright install --with-deps --only-shell chromium
 
 # --- server code ---
 # LOAD-BEARING: the COPY paths below are mirrored in SHIPPED_PATHS in

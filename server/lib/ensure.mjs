@@ -28,6 +28,7 @@
 
 import { exec as execCb, execFile } from 'child_process'
 import { promisify } from 'util'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { isMissingCommandError, missingToolchainError } from '../../shared/toolchain-errors.mjs'
 const _execRaw = promisify(execCb)
 const execFileAsync = promisify(execFile)
@@ -37,17 +38,18 @@ import {
   existsSync, statSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync,
   copyFileSync, renameSync, rmSync,
 } from 'fs'
-import { join, dirname, resolve, basename } from 'path'
+import { join, dirname, resolve, basename, relative } from 'path'
 import { fileURLToPath } from 'url'
 import { availableParallelism, tmpdir } from 'os'
 
 import { parseAuxLabels } from '../../shared/tex-aux-labels.mjs'
 import { acceptedReadingFiles, collectReadingBlocks, historicalReadingIndex, pageReading, stampReadingPage } from './lean-reading.mjs'
 import { projectDir, outputDir, sourceDir, readProject } from './project-store.mjs'
+import { svgFigures } from './svg-figures.mjs'
 
 const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../scripts')
 const COLD_SVG_RENDER_LIMIT = Math.max(1, availableParallelism() - 1)
-export const PDF_EXPORT_RECIPE_VERSION = 3
+export const PDF_EXPORT_RECIPE_VERSION = 4
 
 // pdfTeX writes the absolute path of every included PDF into the output
 // (PTEX.FileName), which names the server's account and data directory in a
@@ -895,6 +897,41 @@ export function stripHyperrefNewlabels(auxText) {
   }).join('\n')
 }
 
+// The source closure can carry just the SVG. The DVI build may also have
+// made an empty PDF for sizing. Give pdfTeX real artwork in its own search
+// path in either case, without changing the source used by the reader.
+async function printSvgFigures(srcDir, figureDir) {
+  const figures = [...svgFigures(srcDir)].filter(f => !f.real)
+  if (!figures.length) return
+  const { chromium } = await import('playwright')
+  const { PDFDocument } = await import('pdf-lib')
+  const browser = await chromium.launch()
+  let figure
+  try {
+    const page = await browser.newPage({ offline: true })
+    for (const { svgPath, pdfPath, w, h } of figures) {
+      figure = relative(srcDir, svgPath)
+      const dest = join(figureDir, relative(srcDir, pdfPath))
+      // Load untrusted SVG as image data, never as an active document.
+      const data = await readFile(svgPath, 'base64')
+      await page.setContent(`<style>@page{size:${w}pt ${h}pt;margin:0}body{margin:0}
+        img{display:block;width:${w}pt;height:${h}pt}</style><img src="data:image/svg+xml;base64,${data}">`)
+      await page.locator('img').evaluate(img => img.decode())
+      const bytes = await page.pdf({ preferCSSPageSize: true, printBackground: true, pageRanges: '1' })
+      // Chromium rounds physical page sizes. Keep graphicx layout identical
+      // to the DVI by restoring the SVG's exact bounding box.
+      const doc = await PDFDocument.load(bytes)
+      doc.getPage(0).setSize(w, h)
+      await mkdir(dirname(dest), { recursive: true })
+      await writeFile(dest, await doc.save())
+    }
+  } catch (cause) {
+    throw new Error(`PDF export could not print ${figure ?? 'SVG figures'}: ${cause.message}`, { cause })
+  } finally {
+    await browser.close()
+  }
+}
+
 export async function buildPdfExport(ctx, target) {
   const { texBase } = decodeTarget(target)
 
@@ -921,13 +958,16 @@ export async function buildPdfExport(ctx, target) {
         }
       }
     }
+    const figureDir = join(buildDir, 'print-figures')
+    await printSvgFigures(ctx.srcDir, figureDir)
+    const figureTexDir = join(figureDir, dirname(mainFile))
     const compileOpts = {
       cwd: texDir,
       timeout: 180000,
       env: {
         ...process.env,
         FLEET_ID: '',
-        TEXINPUTS: `${buildDir}:${texDir}:${ctx.srcDir}:`,
+        TEXINPUTS: `${buildDir}:${figureTexDir}:${figureDir}:${texDir}:${ctx.srcDir}:`,
         BIBINPUTS: `${texDir}:${ctx.srcDir}:`,
       },
     }

@@ -588,6 +588,10 @@ actually build:
 tlda builds LaTeX papers with pdfLaTeX, so a paper that needs XeLaTeX or
 LuaLaTeX (one that loads `fontspec`, for example) will not build.
 
+For LaTeX PDF downloads with SVG figures, run `pnpm exec playwright install --only-shell chromium`
+after installing dependencies, as the user running the server. The exporter
+prints the SVG when a figure has no PDF or only a DVI sizing placeholder.
+
 ### Install and build
 
 ```bash
