@@ -180,6 +180,16 @@ test('nonowner-first click adopts the original file and native edits refresh its
     assert.deepEqual(calls, [['owner', 'repo-path'], ['owner', 'adopt-document']])
     assert.equal(git(checkout, 'ls-files', 'notes.md'), 'notes.md')
     assert.equal(readFileSync(join(projects, 'paper', 'source', 'notes.md'), 'utf8'), '# Current notes\n')
+    const previewText = async part => {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/api/projects/reader/parts/${part.partId}/markdown`)
+      assert.equal(response.status, 200)
+      return response.text()
+    }
+    assert.match(await previewText(preview), /Snapshot 1/, 'the initial unaccepted checkout used the uploaded bytes')
+    const acceptedPreview = await open({ ...shares[0], clicked: true }, '/transient')
+    assert.notEqual(acceptedPreview.partId, preview.partId)
+    assert.match(await previewText(acceptedPreview), /Current notes/, 'an old share now opens the accepted bytes')
+    assert.doesNotMatch(await previewText(acceptedPreview), /Snapshot 1/)
     const second = await open(shares[1])
     assert.equal(second.partId, first.partId)
     assert.equal(second.created, false)

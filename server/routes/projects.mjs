@@ -1386,6 +1386,18 @@ router.post('/:name/parts/transient', requireOperatorWrite, async (req, res) => 
     if (!await readProject(name)) return res.status(404).json({ ok: false, error: `No project "${name}"` })
     const message = req.body?.clicked ? await clickedMarkdownMessage(req, req.body) : null
     const identity = message?.checkout ? { checkout: message.checkout } : {}
+    if (message?.checkout) {
+      const { project, file } = message.checkout
+      const current = await (await sourceLifecycleStore(project)).readCurrentFile(file)
+      if (current) {
+        // An older attachment can still be clicked after this file is live.
+        // Preview the accepted bytes, with an address specific to those bytes.
+        const digest = createHash('sha256').update(current.content).digest('hex')
+        const key = JSON.stringify(['accepted-message', message.eventId, project, file, digest])
+        const part = await storeTransientPreview(name, key, '.md', req.body, () => current.content.toString('utf8'))
+        return res.json({ ok: true, ...identity, ...part })
+      }
+    }
     let key, readMarkdown
     let extension = '.md'
     if (req.body?.sourceProject) {

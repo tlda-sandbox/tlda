@@ -92,6 +92,12 @@ export function findMarkdownChipShape(shapes, sourcePath, projectName, sourceDir
   return matches.length === 1 ? matches[0] : null
 }
 
+function markdownUploadAddress(url, base) {
+  if (!url || !URL.canParse(url, base)) return null
+  const target = new URL(url, base)
+  return target.origin === new URL(base).origin && target.pathname === '/api/file' && target.searchParams.has('path') ? target : null
+}
+
 /** Read the rendered page from the project, upload or message that owns it.
  * @param {{path: string, url?: string, sourceProject?: string, eventId?: string | number | null, base: string, signal: AbortSignal}} source
  */
@@ -100,9 +106,8 @@ export async function loadMarkdownChipPreview({ path, url, sourceProject, eventI
   if (sourceProject) {
     route = new URL(`/api/projects/${encodeURIComponent(sourceProject)}/markdown-preview`, base)
     route.searchParams.set('page', path)
-  } else if (url) {
-    const target = new URL(url, base)
-    if (target.origin === new URL(base).origin && target.pathname === '/api/file' && target.searchParams.has('path')) route = target
+  } else {
+    route = markdownUploadAddress(url, base)
   }
   if (!route) {
     if (!eventId) throw new Error('This file has no recorded source. Click to open it.')
@@ -130,8 +135,12 @@ export async function loadMarkdownChipPreview({ path, url, sourceProject, eventI
  */
 export async function markdownChipViewerContent(editor, chip, markdown, { projectName, sourceShapeId, eventId, base, signal }, fetcher = fetch) {
   const { path, url, sourceProject } = markdown
+  const isQmd = /\.qmd$/i.test(path)
+  const upload = !sourceProject && !isQmd ? markdownUploadAddress(url, base) : null
+  // Two uploads of one path may contain different revisions. The eye shows
+  // the bytes named by its chip; Go still resolves the live document.
   let found
-  if (!sourceProject || sourceProject === projectName) {
+  if (!upload && (!sourceProject || sourceProject === projectName)) {
     found = findMarkdownChipShape(editor.getCurrentPageShapes(), path, projectName)
     // Only the owning daemon can match an absolute path to the project's checkout.
     if (!found && projectName && !url && path.startsWith('/')) {
@@ -156,9 +165,9 @@ export async function markdownChipViewerContent(editor, chip, markdown, { projec
     problem = error instanceof Error ? error.message : String(error)
   }
   const lines = markdownChipLines(chip)
-  const isQmd = /\.qmd$/i.test(path)
+  const previewKey = upload ? `upload:${upload.searchParams.get('path')}` : sourceProject ? `${sourceProject}:${path}` : path
   return {
-    surfaceKey: `${sourceShapeId}:markdown-preview:${sourceProject ? sourceProject + ':' : ''}${path}`,
+    surfaceKey: `${sourceShapeId}:markdown-preview:${previewKey}`,
     bounds: { x: 0, y: 0, w: 1, h: 1 },
     frame: { mode: 'section', path: '', href: isQmd ? '' : (url || ''), at: null, srcDoc: html, problem,
       ...(isQmd

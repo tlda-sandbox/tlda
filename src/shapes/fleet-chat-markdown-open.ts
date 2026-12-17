@@ -644,7 +644,7 @@ export function openSourcePlaceChip(editor: Editor, target: HTMLElement, beside?
   const key = chipOpenKey(source.url || '', source.path)
   if (!beginChipOpen(element, key)) return true
   const title = chipFileTitle(source.path) || source.path
-  const eventId = element.dataset.fileEvent || element.closest('[data-msg-id]')?.getAttribute('data-msg-id') || null
+  const eventId = chipMessageId(element)
   const project = openProjectName()
   void (async () => {
     const place = project ? await readSourcePlace(project, source.path, eventId) : { reached: false as const, reason: 'no project is open' }
@@ -750,8 +750,12 @@ export function chatFileOpenError(title: string, error: unknown) {
   return `Could not open ${title}: ${error instanceof Error ? error.message : String(error)}`
 }
 
-function chipOpenKey(url: string, path: string, section?: string) {
-  return `${url} | ${path} | ${section || ''}`
+function chipMessageId(chip: HTMLElement) {
+  return chip.dataset.fileEvent || chip.closest('[data-msg-id]')?.getAttribute('data-msg-id') || null
+}
+
+function chipOpenKey(url: string, path: string, section?: string, eventId?: string | null) {
+  return JSON.stringify([url, path, section || '', eventId || ''])
 }
 
 function beginChipOpen(chip: HTMLElement, key: string): boolean {
@@ -970,7 +974,7 @@ export async function openChatMarkdownColumn(options: MarkdownColumnOptions): Pr
   }
   // The chip's message, when it is in one: chips in search results or Go have
   // no enclosing message and keep resolving without it.
-  const sourceEvent = sourceEl.dataset.fileEvent || sourceEl.closest('[data-msg-id]')?.getAttribute('data-msg-id') || null
+  const sourceEvent = chipMessageId(sourceEl)
   return openLiveMarkdownViewer({
     mainEditor,
     clientPoint: { x: left, y: top },
@@ -996,7 +1000,7 @@ export function openMarkdownChipFromTarget(options: OpenMarkdownChipOptions): bo
   if (mdChip.classList.contains('src-chip')) {
     const chipPath = mdChip.dataset.path || ''
     stopPropagation()
-    const openKey = chipOpenKey(chipUrl, chipPath, chipSection)
+    const openKey = chipOpenKey(chipUrl, chipPath, chipSection, chipMessageId(mdChip))
     // The click is consumed either way — a second click while the first is
     // still running is the same intent, not a second document.
     if (!beginChipOpen(mdChip, openKey)) return true
@@ -1028,7 +1032,7 @@ export function openMarkdownChipFromTarget(options: OpenMarkdownChipOptions): bo
   if (upload && /\.lean$/i.test(upload) && !openProjectName()) return false
 
   stopPropagation()
-  const openKey = chipOpenKey(chipUrl, chipPath)
+  const openKey = chipOpenKey(chipUrl, chipPath, undefined, chipMessageId(mdChip))
   if (!beginChipOpen(mdChip, openKey)) return true
   const title = chipFileTitle(chipPath || upload) || 'file'
   // Same rule as above: a failed resolve produces no document at all. A chip

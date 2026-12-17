@@ -656,6 +656,20 @@ test('Search Markdown chips open once in the existing panel and cancel raw-file 
   h.dom.window.close()
 })
 
+test('simultaneous clicks on the same relative Markdown path in two messages open both shares', async t => {
+  const h = searchMarkdownHarness([101, 102].map(id =>
+    `<div data-msg-id="${id}"><span class="ref-chip" data-file-ref="notes/proposal.md">proposal</span></div>`).join(''))
+  t.after(() => h.dom.window.close())
+  const [first, second] = h.dom.window.document.querySelectorAll('[data-file-ref]')
+  for (const chip of [first, first, second]) assert.equal(h.click({}, chip).defaultPrevented, true)
+  assert.equal(first.getAttribute('aria-busy'), 'true')
+  assert.equal(second.getAttribute('aria-busy'), 'true')
+  await settled()
+  assert.equal(h.opened.length, 2)
+  assert.equal(h.requests.filter(url => url.endsWith('/parts')).length, 2)
+  assert.equal(h.errors.length, 0)
+})
+
 test('Search preserves modified links and reports a failed Markdown open visibly', async () => {
   const h = searchMarkdownHarness('<a class="ref-chip ref-chip-doc" data-path="/author/proposal.md" data-url="/api/file?path=uploads/proposal.md" href="/api/file?path=uploads/proposal.md"><em>proposal</em></a>')
   for (const extra of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {

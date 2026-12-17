@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { findMarkdownChipShape } from '../src/shapes/markdown-chip-hover.mjs'
+import { findMarkdownChipShape, markdownChipViewerContent } from '../src/shapes/markdown-chip-hover.mjs'
 
 const page = (id, source, project = 'notes', meta = {}) => ({ id, type: 'html-page', props: { source, url: `/docs/${project}/index.html?t=123` }, meta })
 
@@ -30,6 +30,31 @@ test('click-materialized files retain their original absolute source and exact o
   assert.equal(findMarkdownChipShape([clicked], '/authors/work/notes.md', 'other'), null)
   const old = { ...clicked, props: {}, meta: { materializedDoc: 'notes', materializedFile: 'imports/notes.html' } }
   assert.equal(findMarkdownChipShape([old], 'imports/notes.md', 'notes'), old)
+})
+
+test('explicit Markdown upload previews remain distinct with an older share of the same path already open', async () => {
+  const path = '/author/notes.md'
+  const oldPage = page('filed-old', '100-notes.md', 'notes', { materializedDoc: 'notes', materializedSourcePath: path })
+  const bounds = { x: 800, y: 100, w: 700, h: 1500 }
+  const editor = { getCurrentPageShapes: () => [oldPage], getShapePageBounds: () => bounds }
+  const chip = { matches: () => true, dataset: { path } }
+  const context = { projectName: 'notes', sourceShapeId: 'shape:chat', base: 'https://tlda.example/', signal: new AbortController().signal }
+  const preview = async (eventId, heading) => {
+    const key = `/uploads/${eventId}-notes.md`
+    const url = `/api/file?path=${encodeURIComponent(key)}`
+    return markdownChipViewerContent(editor, chip, { path, url }, { ...context, eventId }, async address => {
+      assert.equal(new URL(address).searchParams.get('path'), key)
+      assert.equal(new URL(address).searchParams.get('render'), 'markdown')
+      return Response.json({ html: `<h1>${heading}</h1>` })
+    })
+  }
+  const first = await preview(100, 'First upload')
+  const second = await preview(101, 'Second upload')
+  assert.equal(first.frame.srcDoc, '<h1>First upload</h1>')
+  assert.equal(second.frame.srcDoc, '<h1>Second upload</h1>')
+  assert.notEqual(first.surfaceKey, second.surfaceKey)
+  assert.equal(second.frame.markdownSource.eventId, 101)
+  assert.deepEqual((await markdownChipViewerContent(editor, chip, { path }, context)).shapeIds, [oldPage.id])
 })
 
 // Skip, 2026-11-23, on a bare `todo-nov23.md` path in chat: "that garbage …
