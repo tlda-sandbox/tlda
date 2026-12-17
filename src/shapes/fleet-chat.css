@@ -4236,7 +4236,9 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   text-align: left;
   padding: 5px 10px;
 }
-.fleet-search-group-more:hover {
+/* The same results render as tool output inside chat. Keep row feedback
+   local to the standalone Search panel. */
+.fleet-search-results .fleet-search-group-more:hover {
   background: rgba(128, 128, 128, 0.06);
   color: rgba(136, 136, 160, 0.86);
 }
@@ -4250,7 +4252,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   gap: 6;
   transition: background 0.1s;
 }
-.fleet-search-doc-result:hover {
+.fleet-search-results .fleet-search-doc-result:hover {
   background: rgba(99, 160, 219, 0.08);
 }
 
@@ -4260,7 +4262,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   transition: background 0.1s;
   pointer-events: auto;
 }
-.fleet-search-result:hover {
+.fleet-search-results .fleet-search-result:hover {
   background: rgba(128, 128, 128, 0.06);
 }
 .fleet-search-result .chat-line {
@@ -4302,7 +4304,8 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   user-select: none !important;
   -webkit-user-select: none !important;
 }
-.fleet-search-result:hover .search-result-open {
+.fleet-search-results .fleet-search-result:hover .search-result-open,
+.search-result-open:hover {
   opacity: var(--ui-tone-rest);
 }
 .fleet-search-result.expanded {

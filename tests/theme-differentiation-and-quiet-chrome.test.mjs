@@ -256,11 +256,14 @@ test('passing over chat text leaves messages, activity, references and status at
   // Test the whole transcript, including new row types. A control may react
   // when pointed at directly and a preview can open beside a stable link.
   const chat = /\.(?:fleet-chat-|chat-|activity-|tool-|agent-nick|ref-chip|lifecycle-card|build-result-)/
+  const sharedSearch = /\.fleet-search-(?:result\b|doc-result|group-more)/
   const panelControl = /\.fleet-(?:composer-|terminal-|filter-|go-bottom|unread-rail-btn)/
   const icon = /\.(?:drag-handle|code-block-copy|amend-arrow|md-expand-close|bullet-card-go|suggestion-chip-x):hover/
   postcss.parse(fleetChatCss).walkRules(rule => {
     for (const selector of rule.selectors) {
-      if (!/:hover|:focus-within/.test(selector) || !chat.test(selector)) continue
+      if (!/:hover|:focus-within/.test(selector)) continue
+      if (!chat.test(selector) && !sharedSearch.test(selector)) continue
+      if (selector.startsWith('.fleet-search-results ')) continue
       if (panelControl.test(selector) || icon.test(selector)) continue
       if (/\.(?:ref-chip-preview|tool-ref-preview|fleet-btn-group)$/.test(selector)) continue
       changes.push(selector)
