@@ -7,8 +7,8 @@
  * own copy of.
  */
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import type { Editor, TLAnyShapeUtilConstructor, TLStore } from 'tldraw'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import type { Box, Editor, TLAnyShapeUtilConstructor, TLStore } from 'tldraw'
 import { PlaybackEngine } from './playbackEngine'
 import { noteParentJump, type RecordingMeta } from './recorder'
 import { getRecording, recordingAudioUrl, type RecordingSummary } from './recordingApi'
@@ -27,6 +27,9 @@ import type { RecordingPageContext } from './RecordingDocumentContext'
  * whole reconcile below turns on it, and a bare `>= 1` reads as arbitrary.
  */
 const HAVE_METADATA = 1
+
+/** An immutable paper can supply the original passage to either annotation layer. */
+export const StickyPassage = createContext<((bounds: Box) => ReactNode) | null>(null)
 
 /** A standalone sticky with its own reader, credentials and media lifetime. */
 export const StickyPlaybackSource = createContext<{

@@ -1,3 +1,10 @@
+// Shapes the paper's annotation tools can create, including grouped marks.
+const annotations = new Set(['draw', 'highlight', 'arrow', 'line', 'geo', 'text', 'note', 'group', 'frame', 'av-sticky'])
+export function isPaperAnnotation(shape) {
+  return shape?.typeName === 'shape' && annotations.has(shape.type)
+    && !shape.id.startsWith('shape:paper-lean-handle-')
+}
+
 // The same revision may be published with different roots, in different orders.
 // Encode their tuple without path separators or ambiguous string delimiters.
 export function paperDocumentKey({ project, revision, targets }) {

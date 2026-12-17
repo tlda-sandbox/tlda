@@ -143,14 +143,15 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
   })).status, { doc, path, body })
   assert.equal(await post(writer, '/writers', { id: first.id, write: false }), 403)
   assert.equal(await post(reader, '/recording', {}), 403)
+  assert.equal(await post(reader, '/annotations/place', {}), 403)
   assert.equal(await post(writer, '/feedback', {}), 404)
   await writer.keyboard.press('d')
   await writer.waitForTimeout(300)
   await writer.locator('.studentAnnotationOverlay[data-capturing="true"][data-tool="draw"]').waitFor()
-  async function stroke(x) {
-    await writer.mouse.move(x, 420)
+  async function stroke(x, y = 420) {
+    await writer.mouse.move(x, y)
     await writer.mouse.down()
-    await writer.mouse.move(x + 88, 476, { steps: 8 })
+    await writer.mouse.move(x + 88, y + 56, { steps: 8 })
     await writer.mouse.up()
   }
   await stroke(390)
@@ -217,6 +218,7 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
   await writer.locator('.bookLayersBadge').click()
   assert.equal(await button(writer, 'Room').isDisabled(), true)
   assert.equal(await post(writer, '/recording', {}), 403)
+  assert.equal(await post(writer, '/annotations/place', {}), 403)
   await button(writer, 'Mine').click()
   const uploads = []
   writer.on('request', r => {
@@ -237,7 +239,7 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
   await button(writer, 'Pause').waitFor()
   await writer.keyboard.press('d')
   await writer.locator('.studentAnnotationOverlay[data-tool="draw"]').waitFor()
-  await stroke(930)
+  await stroke(420, 620)
   await writer.locator(privateInk).nth(1).waitFor()
   await writer.waitForTimeout(700)
   await button(writer, 'Wrap').click()
@@ -260,15 +262,40 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
   await writer.waitForFunction(() => !document.querySelector('.bookLayersOptionName').disabled)
   await writer.locator('.bookLayersBadge').click()
   const av = mine.filter({ has: writer.locator('[data-shape-type="draw"]') })
-  await av.locator('.tlda-av-sticky-ink').click({ position: { x: 7, y: 7 } })
+  const ink = av.locator('.tlda-av-sticky-ink')
+  const passage = '.paper-sticky-passage svg'
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
+  await ink.click({ position: { x: 7, y: 7 } })
+  assert.equal(await av.locator(passage).count(), 0)
+  const start = await ink.boundingBox()
+  await writer.mouse.move(start.x + 12, start.y + 12)
+  await writer.mouse.down()
+  await writer.mouse.move(start.x - 190, start.y - 120, { steps: 12 })
+  await writer.mouse.up()
+  await av.locator(passage).waitFor()
+  await writer.waitForFunction(({ el, x }) => el.getBoundingClientRect().x < x - 150,
+    { el: await ink.elementHandle(), x: start.x })
+  const moved = await ink.boundingBox()
+  const original = await writer.locator('[data-shape-type="svg-page"] .svg-page-content svg').first().boundingBox()
+  const underlay = await av.locator(passage).boundingBox()
+  for (const axis of ['x', 'y']) {
+    const drift = underlay[axis] - original[axis] - (moved[axis] - start[axis])
+    assert.ok(Math.abs(drift) < 1, `Moved paper differs by ${drift}px along ${axis}`)
+  }
+  await writer.keyboard.press(modifier + '+z')
+  await av.locator(passage).waitFor({ state: 'detached' })
+  await writer.keyboard.press(modifier + '+Shift+z')
+  await av.locator(passage).waitFor()
   await writer.locator('.bookLayersBadge', { hasText: 'Move 1' }).click()
   const placed = writer.waitForResponse(r => r.url().endsWith('/place'))
   await button(writer, 'Room').click()
   const response = await placed
   assert.equal(response.status(), 200, await response.text())
-  const { id } = await response.json()
+  const { idMap } = await response.json()
+  const [id] = Object.values(idMap)
   const received = reader.locator('[data-shape-id="' + id + '"] .tlda-av-sticky')
   await received.waitFor()
+  await received.locator(passage).waitFor()
   assert.equal(await mine.count(), 1)
   await received.getByRole('button', { name: 'Play', exact: true }).click()
   await reader.waitForFunction(el => el.querySelector('audio')?.currentTime > 0.1, await received.elementHandle())
@@ -277,5 +304,76 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
   assert.equal(await visibleRoomInk.evaluateAll(nodes => nodes.filter(el => !el.closest('.tlda-av-sticky')).length), 1)
   const { getRoomRecords } = await import('../server/lib/sync-rooms.mjs')
   assert.equal((await getRoomRecords('doc-' + doc, 'draw')).length, 1)
+  await chip(owner).click()
+  await owner.bringToFront()
+  await owner.setViewportSize({ width: 1760, height: 860 })
+  const leanToggle = owner.locator('.paper-lean-toggle').first()
+  const hasLean = await leanToggle.count()
+  if (hasLean && await leanToggle.evaluate(el => el.classList.contains('hidden'))) await leanToggle.click()
+  const rail = owner.locator('.tl-shape[data-shape-id^="shape:paper-lean-handle-"]').first()
+  if (hasLean) await rail.waitFor()
+  for (const [tool, name, x] of [['d', 'draw', 500], ['Shift+d', 'highlight', 740]]) {
+    await owner.keyboard.press(tool)
+    await owner.locator('.studentAnnotationOverlay[data-tool="' + name + '"]').waitFor()
+    await owner.mouse.move(x, 320)
+    await owner.mouse.down()
+    await owner.mouse.move(x + 110, 370, { steps: 10 })
+    await owner.mouse.up()
+  }
+  const highlight = '.classroom-reader > .tl-container [data-shape-type="highlight"]'
+  await owner.locator(highlight).first().waitFor()
+  await owner.keyboard.press('v')
+  await owner.locator('.studentAnnotationOverlay[data-tool="select"]').waitFor()
+  const all = modifier + '+a'
+  const badge = owner.locator('.bookLayersBadge', { hasText: 'Move 2' })
+  await owner.keyboard.press(all)
+  await badge.waitFor()
+  const handle = hasLean && await rail.elementHandle()
+  await owner.keyboard.press('Backspace')
+  await owner.locator(highlight).first().waitFor({ state: 'detached' })
+  if (handle) assert.ok(await handle.evaluate(el => el.isConnected), 'Delete left the original Lean edge mounted')
+  await owner.keyboard.press(modifier + '+z')
+  await owner.locator(highlight).first().waitFor()
+  for (const copy of [true, false]) {
+    await owner.keyboard.press(all)
+    await badge.click()
+    const result = owner.waitForResponse(r => r.url().endsWith('/annotations/place'))
+    if (copy) await owner.locator('.bookLayersOptionCopy:enabled').click()
+    else await button(owner, 'Room').click()
+    const reply = await result
+    assert.equal(reply.status(), 200, await reply.text())
+    const { shapes } = reply.request().postDataJSON()
+    assert.deepEqual(shapes.map(s => s.type).sort(), ['draw', 'highlight'])
+    if (copy) {
+      const edge = { ...shapes[1], id: 'shape:paper-lean-handle-' + project }
+      assert.equal(await post(owner, '/annotations/place', { shapes: [shapes[0], edge], bindings: [] }), 400)
+    }
+    const { idMap } = await reply.json()
+    for (const shape of shapes) {
+      await reader.locator('.studentAnnotationOverlay [data-shape-id="' + idMap[shape.id] + '"]:not(.tl-shape-background)').waitFor()
+      await owner.locator('[data-shape-id="' + shape.id + '"]:not(.tl-shape-background)').waitFor({ state: copy ? 'visible' : 'detached' })
+    }
+    if (hasLean) await rail.waitFor()
+  }
+  assert.equal((await getRoomRecords('doc-' + doc, 'draw')).length, 3)
+  assert.equal((await getRoomRecords('doc-' + doc, 'highlight')).length, 2)
+  // The writer still has a personal voice note and the first private stroke.
+  await writer.bringToFront()
+  await writer.keyboard.press(all)
+  await writer.locator('.bookLayersBadge', { hasText: 'Move 2' }).click()
+  const mixed = writer.waitForResponse(r => r.url().endsWith('/annotations/place'))
+  await button(writer, 'Room').click()
+  const reply = await mixed
+  assert.equal(reply.status(), 200, await reply.text())
+  const { shapes } = reply.request().postDataJSON()
+  assert.deepEqual(shapes.map(s => s.type).sort(), ['av-sticky', 'draw'])
+  const voice = shapes.find(s => s.type === 'av-sticky')
+  const voiceId = (await reply.json()).idMap[voice.id]
+  const delivered = reader.locator('[data-shape-id="' + voiceId + '"] .tlda-av-sticky')
+  await delivered.getByRole('button', { name: 'Play', exact: true }).click()
+  await reader.waitForFunction(el => el.querySelector('audio')?.currentTime > 0.1, await delivered.elementHandle())
+  assert.equal(await delivered.locator(passage).count(), 0)
+  assert.equal(await mine.count(), 0)
+  assert.equal((await getRoomRecords('doc-' + doc, 'draw')).length, 4)
   assert.deepEqual(errors, [])
 })

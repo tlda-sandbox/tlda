@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Tldraw, atom, react, type Editor, type TLShape, type TLCamera } from 'tldraw'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Tldraw, atom, react, type Box, type Editor, type TLShape, type TLCamera } from 'tldraw'
 import { TocTab } from '../panels/TocTab'
 import { VersionWheel } from '../VersionWheel'
 import { editionLabel, keptEditions, loadNotebookIndex, type NotebookPaper } from '../notebook-index/notebookData'
@@ -9,7 +9,9 @@ import { usePanMode } from '../hooks/usePanMode'
 import { ClassroomSettings } from './ClassroomSettings'
 import { LICENSE_KEY, STORE_HTTP } from '../activeConfig'
 import { PaperRoom, personalPlayback } from './PaperFeedback'
-import { StickyPlaybackSource } from '../recording/useDocViewPlayback'
+import { StickyPassage, StickyPlaybackSource } from '../recording/useDocViewPlayback'
+import { scaleSvgPage, scopeSvgPageFonts } from '../svgPageSurface'
+import { snapshotResources } from '../../shared/html-snapshot-resources.mjs'
 import { INLINE_ASSETS } from '../inlineAssets'
 import { AnnotationViewer } from '../overlays/AnnotationViewer'
 import { ProjectContext } from '../PanelContext'
@@ -104,6 +106,34 @@ async function readSnapshot(signal: AbortSignal, reportError: (message: string) 
 
 type Snapshot = Awaited<ReturnType<typeof readSnapshot>>
 
+// Read only the published page, never another reader's marks or SVG supplied
+// by the recording. The original can be offscreen and unmounted.
+const { prefixSvgIds } = snapshotResources()
+let passageId = 0
+function PassagePage({ content, index, bounds, crop }: {
+  content: PublishedPaperContent; index: number; bounds: Box; crop: Box
+}) {
+  const host = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = host.current!
+    let active = true
+    void content.loadPage(index).then(text => {
+      if (!active || !text) return
+      const template = el.ownerDocument.createElement('template')
+      template.innerHTML = text
+      const svg = template.content.querySelector('svg')
+      if (!svg) return
+      scopeSvgPageFonts(svg)
+      scaleSvgPage(svg)
+      prefixSvgIds(svg, 'sticky-page-' + ++passageId)
+      el.replaceChildren(svg)
+    })
+    return () => { active = false }
+  }, [content, index])
+  return <div ref={host} className="svg-page-content" style={{ position: 'absolute',
+    left: bounds.x - crop.x, top: bounds.y - crop.y, width: bounds.w, height: bounds.h }} />
+}
+
 function installSnapshot(editor: Editor, { paper, pages, parts, content }: Snapshot) {
   const key = paperKey(paper)
   let camera: TLCamera | undefined
@@ -174,6 +204,12 @@ function PublishedVersions({ revision }: { revision: string }) {
 function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
   const [editor, setEditor] = useState<Editor | null>(null)
   const { paper, pages, content } = snapshot
+  const passage = useCallback((crop: Box) => {
+    const parts = pages.pages.flatMap(({ bounds }, index) => bounds.collides(crop)
+      ? [<PassagePage key={index} content={content} index={index} bounds={bounds} crop={crop} />] : [])
+    return parts.length ? <div className="paper-sticky-passage" aria-hidden inert
+      style={{ position: 'absolute', inset: 0, overflow: 'hidden', background: 'var(--tlda-canvas-background)' }}>{parts}</div> : null
+  }, [pages, content])
   const [layerSlot, setLayerSlot] = useState<HTMLDivElement | null>(null)
   const mine = useMemo(() => atom('personal paper notes', true), [])
   const visibility = useMemo(() => (shape: TLShape) =>
@@ -205,7 +241,7 @@ function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
     return () => { cancelAnimationFrame(frame); delete document.documentElement.dataset.paperReady; stop() }
   }, [editor, pages, snapshot])
   return <ProjectContext.Provider value={project}><PublishedPaperContext.Provider value={content}>
-    <StickyPlaybackSource.Provider value={personalPlayback}>
+    <StickyPassage.Provider value={passage}><StickyPlaybackSource.Provider value={personalPlayback}>
     <section className="classroom-reader" aria-label={paper.title} tabIndex={-1}
       onPointerDownCapture={event => {
         // As in the workspace browse tool, keep pointer capture on an SVG link
@@ -240,7 +276,7 @@ function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
       </Tldraw>
       {STORE_HTTP && editor && <PaperRoom origin={STORE_HTTP} paper={paper} editor={editor} mine={mine} layerSlot={layerSlot} />}
     </section>
-    </StickyPlaybackSource.Provider>
+    </StickyPlaybackSource.Provider></StickyPassage.Provider>
   </PublishedPaperContext.Provider></ProjectContext.Provider>
 }
 

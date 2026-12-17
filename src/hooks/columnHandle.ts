@@ -44,7 +44,7 @@ export interface ColumnHandleOptions {
   meta: (bounds: Bounds) => TLShape['meta']
   /** A drag, axis-locked, after the handle has moved to (x, y). Runs outside the store listener. */
   onDrag: (dx: number, dy: number, at: { x: number; y: number }) => void
-  /** Use the browser release or cancellation when the column changes edges on release. */
+  /** Drag the rail directly, outside the selection, until native release or cancellation. */
   finishOnNativeRelease?: boolean
   /** Resting opacity of the vertical rail (defaults to 0.05). */
   opacity?: number
@@ -254,6 +254,30 @@ export class ColumnHandle {
       this.release(e.type === 'pointerup' ? { x: e.clientX, y: e.clientY } : undefined)
     }
     if (this.options.finishOnNativeRelease) {
+      // The Lean rail is a control. Letting Select translate it includes it in
+      // marquee selections and Select All, and makes Delete edit the column.
+      const container = this.editor.getContainer()
+      const id = this.options.id
+      const grab = (e: PointerEvent) => {
+        if (!e.isPrimary || e.button !== 0 || !this.editor.isIn('select') || this.editor.getIsReadonly()) return
+        if (!(e.target instanceof Element) || e.target.closest('[data-shape-id]')?.getAttribute('data-shape-id') !== id) return
+        e.preventDefault()
+        e.stopPropagation()
+        container.setPointerCapture(e.pointerId)
+        gesturesOf(this.editor).delete(id)
+        presses.set(this.editor, { pointerId: e.pointerId, point: { x: e.clientX, y: e.clientY } })
+        this.openGesture()
+      }
+      container.addEventListener('pointerdown', grab, true)
+      this.stops.push(() => container.removeEventListener('pointerdown', grab, true))
+      this.stops.push(this.editor.sideEffects.registerBeforeChangeHandler('instance_page_state', (prev, next) => {
+        if (prev.selectedShapeIds === next.selectedShapeIds || !next.selectedShapeIds.includes(id)) return next
+        return { ...next, selectedShapeIds: next.selectedShapeIds.filter(other => other !== id) }
+      }))
+      this.stops.push(this.editor.sideEffects.registerBeforeDeleteHandler('shape', shape => {
+        if (shape.id === id) return false
+      }))
+      if (this.editor.getSelectedShapeIds().includes(id)) this.editor.deselect(id)
       doc.addEventListener('pointerup', onNativeRelease, true)
       doc.addEventListener('pointercancel', onNativeRelease, true)
       this.stops.push(() => doc.removeEventListener('pointerup', onNativeRelease, true))

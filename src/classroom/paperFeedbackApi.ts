@@ -1,5 +1,5 @@
 import type { RecordingMeta } from '../recording/recorder'
-import type { AvStickyShape } from '../shapes/AvStickyShape'
+import type { TLBinding, TLShape } from 'tldraw'
 import type { PasskeyApi } from './classroomPasskeys'
 
 export type PaperAccess = { id: string | null; name?: string; write: boolean; owner: boolean }
@@ -40,11 +40,12 @@ export function paperRoom(origin: string, documentKey: string) {
       const result = await (await post(base + '/writers', { id, write })).json()
       if (result.id !== id || result.write !== write) throw new Error('The notebook did not confirm the write setting.')
     },
-    async place({ x, y, rotation, props }: AvStickyShape & { x: number; y: number; rotation: number }) {
-      const { recordingId, w, h, originX, originY } = props
-      const result = await (await post(base + '/recording/' + encodeURIComponent(recordingId) + '/place',
-        { x, y, rotation, w, h, originX, originY })).json()
-      if (!result.id || result.recordingId !== recordingId) throw new Error('The room did not confirm sticky placement.')
+    async place(shapes: TLShape[], bindings: TLBinding[]) {
+      const { idMap } = await (await post(base + '/annotations/place', { shapes, bindings })).json()
+      const ids = shapes.map(shape => idMap?.[shape.id])
+      if (!ids.every(id => typeof id === 'string' && id.startsWith('shape:')) || new Set(ids).size !== shapes.length) {
+        throw new Error(`Room did not confirm all ${shapes.length} annotations. Mine was kept.`)
+      }
     },
     upload(url: string, init: RequestInit) {
       if (init.method !== 'POST' || !url.startsWith(base + '/') ||

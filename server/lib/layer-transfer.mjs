@@ -126,6 +126,49 @@ function placedShape(shape, { idMap, toPageId, transform, index }) {
   return placed
 }
 
+// Personal notebook layers live on the reader's device. They use the same
+// placement as a room transfer, with the paper's identity transform.
+export function placeLayerShapes(set, destRecords, {
+  op = 'copy', transform = {}, recordingCopies = new Map(),
+  destIds = new Set(destRecords.map(record => record.id)),
+} = {}) {
+  const frame = { scale: transform.scale ?? 1, dx: transform.dx ?? 0, dy: transform.dy ?? 0 }
+  // Fresh ids on a copy, kept ids on a move; parents and binding ends are
+  // remapped through the same table either way.
+  const idMap = new Map()
+  for (const shape of set.shapes) {
+    if (op === 'move') { idMap.set(shape.id, shape.id); continue }
+    let fresh = createShapeId()
+    while (destIds.has(fresh) || [...idMap.values()].includes(fresh)) fresh = createShapeId()
+    idMap.set(shape.id, fresh)
+  }
+  const toPageId = destinationPageId(destRecords, transform.toPageId || null)
+  const bySourceOrder = [...set.shapes].sort((a, b) => String(a.index ?? '').localeCompare(String(b.index ?? '')))
+  const indicesByParent = new Map()
+  const placedShapes = bySourceOrder.map(shape => placedShape(shape, {
+    idMap,
+    toPageId,
+    transform: frame,
+    index: null,
+  }))
+  placedShapes.forEach((placed, i) => {
+    if (!indicesByParent.has(placed.parentId)) {
+      const siblings = placedShapes.filter(candidate => candidate.parentId === placed.parentId)
+      indicesByParent.set(placed.parentId, freshIndices(destRecords, placed.parentId, siblings.length))
+    }
+    placed.index = indicesByParent.get(placed.parentId).shift()
+    const copiedRecording = recordingCopies.get(bySourceOrder[i].id)
+    if (copiedRecording) placed.props = { ...placed.props, recordingId: copiedRecording }
+  })
+  const placedBindings = set.bindings.map(binding => ({
+    ...structuredClone(binding),
+    id: op === 'move' ? binding.id : createBindingId(),
+    fromId: idMap.get(binding.fromId),
+    toId: idMap.get(binding.toId),
+  }))
+  return { placedShapes, placedBindings, idMap }
+}
+
 /** Puts records into a live room the way its other server writers do. */
 async function putRecords(roomId, records) {
   for (const record of records) assertTypedRoomRecord(record, roomId)
@@ -163,8 +206,6 @@ export async function transferLayerShapes({
   rescopeRecording = null,
   assertRoom = null,
 } = {}) {
-  const scale = transform.scale ?? 1
-  const frame = { scale, dx: transform.dx ?? 0, dy: transform.dy ?? 0 }
   assertRoom?.(fromRoom)
   assertRoom?.(toRoom)
 
@@ -200,16 +241,6 @@ export async function transferLayerShapes({
     }
   }
 
-  // Fresh ids on a copy, kept ids on a move; parents and binding ends are
-  // remapped through the same table either way.
-  const idMap = new Map()
-  for (const shape of set.shapes) {
-    if (op === 'move') { idMap.set(shape.id, shape.id); continue }
-    let fresh = createShapeId()
-    while (destIds.has(fresh) || [...idMap.values()].includes(fresh)) fresh = createShapeId()
-    idMap.set(shape.id, fresh)
-  }
-
   // Re-scope recordings before any shape is written: a sticky in the
   // destination must never name a recording the destination's readers
   // cannot play. The copy keeps the conversation whole (nested stickies and
@@ -231,30 +262,9 @@ export async function transferLayerShapes({
     }
   }
 
-  const toPageId = destinationPageId(destRecords, transform.toPageId || null)
-  const bySourceOrder = [...set.shapes].sort((a, b) => String(a.index ?? '').localeCompare(String(b.index ?? '')))
-  const indicesByParent = new Map()
-  const placedShapes = bySourceOrder.map(shape => placedShape(shape, {
-    idMap,
-    toPageId,
-    transform: frame,
-    index: null,
-  }))
-  placedShapes.forEach((placed, i) => {
-    if (!indicesByParent.has(placed.parentId)) {
-      const siblings = placedShapes.filter(candidate => candidate.parentId === placed.parentId)
-      indicesByParent.set(placed.parentId, freshIndices(destRecords, placed.parentId, siblings.length))
-    }
-    placed.index = indicesByParent.get(placed.parentId).shift()
-    const copiedRecording = recordingCopies.get(bySourceOrder[i].id)
-    if (copiedRecording) placed.props = { ...placed.props, recordingId: copiedRecording }
+  const { placedShapes, placedBindings, idMap } = placeLayerShapes(set, destRecords, {
+    op, transform, recordingCopies, destIds,
   })
-  const placedBindings = set.bindings.map(binding => ({
-    ...structuredClone(binding),
-    id: op === 'move' ? binding.id : createBindingId(),
-    fromId: idMap.get(binding.fromId),
-    toId: idMap.get(binding.toId),
-  }))
   const placedAssets = set.assets
     .filter(asset => !destIds.has(asset.id))
     .map(asset => structuredClone(asset))

@@ -3,12 +3,12 @@ import { readFileSync } from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import express from 'express'
-import { getIndexAbove } from '@tldraw/utils'
-import { paperDocumentKey } from '../../shared/paper-feedback.mjs'
+import { isPaperAnnotation, paperDocumentKey } from '../../shared/paper-feedback.mjs'
+import { collectTransferSet, placeLayerShapes } from '../lib/layer-transfer.mjs'
 import { approvedReaderOrigins, cookieValue, requestOrigin, setClassroomCookie } from '../lib/classroom-reader-session.mjs'
 import { installClassroomPasskeyRoutes } from '../lib/classroom-passkey-routes.mjs'
 import { hashEnrollmentToken } from '../lib/classroom-store.mjs'
-import { getOrCreateRoom, getRoomRecords } from '../lib/sync-rooms.mjs'
+import { getOrCreateRoom, getRoomRecords, syncSchema } from '../lib/sync-rooms.mjs'
 import { streamRecordingAudio } from './recordings.mjs'
 
 function installedPapers(papers) {
@@ -219,29 +219,56 @@ export function paperFeedbackRouter({ store, filesRoot, papers, sync }) {
       res.json({ ok: true, id: row.recordingId, bytes: req.body.length })
     })
 
-  // Mine lives on the device. Confirm room placement before the browser
-  // removes its own shape, and never accept an arbitrary sync record here.
-  router.post('/:name/recording/:id/place', requireWriter, small, async (req, res) => {
-    const { name: doc, id: recordingId } = req.params
-    const { x, y, w, h, originX, originY, rotation } = req.body ?? {}
-    if (![x, y, w, h, originX, originY, rotation].every(Number.isFinite) || w <= 0 || h <= 0) {
-      return res.status(400).json({ error: 'Expected a sticky position and positive dimensions' })
+  // Mine lives on the device. Validate the entire selection before placing
+  // fresh records in one room transaction, then acknowledge the actual write.
+  router.post('/:name/annotations/place', requireWriter, json, async (req, res) => {
+    const { name: doc } = req.params
+    const { shapes, bindings } = req.body ?? {}
+    if (!Array.isArray(shapes) || !shapes.length || !Array.isArray(bindings)) {
+      return res.status(400).json({ error: 'Expected annotations and their bindings' })
+    }
+    const viewer = viewerFor(req)
+    if (!viewer) return forbidden(res)
+    try {
+      for (const shape of shapes) {
+        syncSchema.types.shape.validate(shape)
+        if (!isPaperAnnotation(shape)) throw new Error(`Cannot place ${shape.type} as a paper annotation`)
+        if (shape.type === 'av-sticky') {
+          const { recordingId, doc: source, w, h } = shape.props
+          const row = capture.get(doc, recordingId)
+          if (source !== doc || !row || row.authorId !== viewer.id || (row.audioMime && !row.audioFile)) return missing(res)
+          if (!(w > 0 && h > 0)) throw new Error('A recording needs positive dimensions')
+        }
+      }
+      for (const binding of bindings) syncSchema.types.binding.validate(binding)
+    } catch (error) {
+      return res.status(400).json({ error: error.message })
+    }
+    const roots = shapes.filter(shape => shape.parentId.startsWith('page:')).map(s => s.id)
+    const selection = collectTransferSet([...shapes, ...bindings], roots)
+    if (selection.missing.length || selection.shapes.length !== shapes.length || selection.bindings.length !== bindings.length) {
+      return res.status(400).json({ error: 'The selection has missing parents or binding endpoints' })
     }
     const room = await getOrCreateRoom('doc-' + doc)
-    const row = capture.get(doc, recordingId)
-    if (!row || row.authorId !== viewerFor(req)?.id || (row.audioMime && !row.audioFile)) return missing(res)
-    const id = 'shape:' + randomUUID()
     const records = room.getCurrentSnapshot().documents.map(d => d.state)
-    const parentId = records.find(r => r.typeName === 'page')?.id
-    if (!parentId) return res.status(409).json({ error: 'The notebook room has no page for this sticky' })
-    const last = records.filter(r => r.parentId === parentId).map(r => r.index).sort().at(-1)
+    if (!records.some(r => r.typeName === 'page')) {
+      return res.status(409).json({ error: 'The notebook room has no page for the selection' })
+    }
+    const { placedShapes, placedBindings, idMap } = placeLayerShapes(selection, records)
+    const placed = [...placedShapes, ...placedBindings]
     await room.updateStore(target => {
-      if (viewerFor(req)?.id !== row.authorId) return
-      target.put({ typeName: 'shape', type: 'av-sticky', id, parentId, index: getIndexAbove(last ?? null),
-        x, y, rotation, isLocked: false, opacity: 1, meta: {}, props: { doc, recordingId, w, h, originX, originY } })
+      if (viewerFor(req)?.id !== viewer.id) return
+      for (const record of placed) target.put(record)
     })
-    if (room.getRecord(id)?.props?.recordingId !== recordingId) return forbidden(res)
-    res.json({ id, recordingId })
+    if (viewerFor(req)?.id !== viewer.id) return forbidden(res)
+    const absent = placed.filter(record => {
+      const saved = room.getRecord(record.id)
+      return saved?.type !== record.type || (record.type === 'av-sticky' && saved.props.recordingId !== record.props.recordingId)
+    })
+    if (absent.length) {
+      return res.status(409).json({ error: `Room is missing ${absent.length} of ${placed.length} annotation records. Mine was kept.` })
+    }
+    res.json({ idMap: Object.fromEntries(idMap) })
   })
 
   async function requireTake(req, res, next) {

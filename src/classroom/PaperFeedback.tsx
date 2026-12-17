@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useValue, type Atom, type Editor } from 'tldraw'
-import { paperDocumentKey } from '../../shared/paper-feedback.mjs'
+import { isPaperAnnotation, paperDocumentKey } from '../../shared/paper-feedback.mjs'
 import { VoiceNoteButton } from '../DocumentPanel'
 import { memoryDraftStore, persistAndDeliverDraft, recordingStore } from '../recording/draftOutbox'
 import type { AvStickyShape } from '../shapes/AvStickyShape'
@@ -43,7 +43,8 @@ export function PaperRoom({ origin, paper, editor, mine, layerSlot }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [moveError, setMoveError] = useState('')
-  const selected = useValue('selected personal sticky', () => editor.getOnlySelectedShape(), [editor])
+  const selected = useValue('personal annotations', () => editor.getSelectedShapes()
+    .filter(shape => !shape.isLocked && isPaperAnnotation(shape)), [editor])
   const menu = useRef<HTMLDivElement>(null)
   const mineVisible = useValue('personal notes', () => mine.get(), [mine])
   const writable = useValue('room access', () => {
@@ -52,22 +53,41 @@ export function PaperRoom({ origin, paper, editor, mine, layerSlot }: {
   }, [layer, access])
   if (!writable && target === 'common') setTarget('mine')
   const writing = writable && target === 'common'
-  const transfer = !writing && writable && selected && (selected.type as string) === 'av-sticky'
-    && selected.parentId === editor.getCurrentPageId() && !selected.isLocked ? selected : null
+  const transfer = !writing && writable && mineVisible && selected.length > 0
   async function share(move: boolean) {
     if (!transfer || busy) return
     setBusy(true)
     setMoveError('')
     try {
-      const sticky = transfer as unknown as AvStickyShape & { x: number; y: number; rotation: number }
-      const { recordingId } = sticky.props
-      const { recording, audio } = await personalPlayback.load(doc, recordingId)
-      await persistAndDeliverDraft(doc, recordingId, recording, audio ?? new Blob(), memoryDraftStore(), api.upload)
-      await api.place(sticky)
+      // tldraw converts nested selections to page coordinates and keeps only
+      // bindings whose endpoints travel together.
+      const content = editor.getContentFromCurrentPage(selected)
+      if (!content) return
+      const { shapes, bindings = [], rootShapeIds } = content
+      if (!shapes.every(isPaperAnnotation) || content.assets.length) {
+        throw new Error('The selection includes a document or attachment. Nothing moved.')
+      }
+      const originals = shapes.map(s => editor.getShape(s.id))
+      for (const shape of shapes) {
+        if ((shape.type as string) !== 'av-sticky') continue
+        const { recordingId } = (shape as unknown as AvStickyShape).props
+        const { recording, audio } = await personalPlayback.load(doc, recordingId)
+        await persistAndDeliverDraft(doc, recordingId, recording, audio ?? new Blob(), memoryDraftStore(), api.upload)
+      }
+      await api.place(shapes, bindings)
       if (editor.isDisposed) return
-      if (move && editor.getShape(transfer.id) === transfer) editor.deleteShape(transfer.id)
-      editor.selectNone()
       showRoom(true)
+      if (move) {
+        // A group can gain children while a recording uploads. Never delete
+        // newer work along with the selection the room acknowledged.
+        const now = editor.getShapeAndDescendantIds(rootShapeIds)
+        if (now.size !== shapes.length || shapes.some((s, i) => !now.has(s.id) || editor.getShape(s.id) !== originals[i])) {
+          throw new Error('The selection changed during the move. Room has the earlier copy. Mine was kept.')
+        }
+        editor.deleteShapes(rootShapeIds)
+      } else if (selected.every(s => editor.getSelectedShapeIds().includes(s.id))) {
+        editor.deselect(...selected.map(s => s.id))
+      }
     } catch (error) {
       setMoveError((error as Error).message)
     } finally {
@@ -155,7 +175,7 @@ export function PaperRoom({ origin, paper, editor, mine, layerSlot }: {
         { id: 'common', label: 'Room', visible: roomVisible, targetable: writable },
         { id: 'mine', label: 'Mine', visible: mineVisible, targetable: true },
       ] }}
-        selectionCount={transfer ? 1 : 0} moveError={moveError}
+        selectionCount={transfer ? selected.length : 0} moveError={moveError}
         onMoveSelection={() => void share(true)} onCopySelection={() => void share(false)}
         onTargetChange={id => {
           if (id === 'common') showRoom(true)
