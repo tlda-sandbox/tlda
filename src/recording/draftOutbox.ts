@@ -17,7 +17,8 @@ export interface DraftOutboxStore {
   delete(key: string): Promise<void>
 }
 
-type DraftSender = (url: string, init: RequestInit) => Promise<{ ok: boolean; status?: number }>
+type DraftSender = ((url: string, init: RequestInit) => Promise<{ ok: boolean; status?: number }>)
+  | { save: (envelope: DraftEnvelope) => Promise<void> }
 
 /** A take can belong to a single signed-in reader, outside the shared browser outbox. */
 export interface DraftDestination {
@@ -30,8 +31,12 @@ const TRANSACTION_TIMEOUT_MS = 1500
 
 function browserStore(): DraftOutboxStore {
   if (typeof indexedDB === 'undefined') return memoryStore
+  return recordingStore('tlda-recording-drafts')
+}
+
+export function recordingStore(name: string): DraftOutboxStore & { get(key: string): Promise<DraftEnvelope | undefined> } {
   const open = () => new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('tlda-recording-drafts', 1)
+    const request = indexedDB.open(name, 1)
     request.onupgradeneeded = () => request.result.createObjectStore('drafts', { keyPath: 'key' })
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
@@ -58,6 +63,7 @@ function browserStore(): DraftOutboxStore {
     })
   }
   return {
+    get: key => transaction<DraftEnvelope | undefined>('readonly', (store, done) => { const r = store.get(key); r.onsuccess = () => done(r.result) }),
     put: envelope => transaction<void>('readwrite', (store, done) => { const r = store.put(envelope); r.onsuccess = () => done() }),
     list: () => transaction<DraftEnvelope[]>('readonly', (store, done) => { const r = store.getAll(); r.onsuccess = () => done(r.result) }),
     delete: key => transaction<void>('readwrite', (store, done) => { const r = store.delete(key); r.onsuccess = () => done() }),
@@ -91,6 +97,11 @@ async function bookkeep(what: string, run: () => Promise<void>) {
 }
 
 async function deliver(envelope: DraftEnvelope, store: DraftOutboxStore, send: DraftSender) {
+  if (typeof send !== 'function') {
+    await send.save(envelope)
+    await bookkeep('clear', () => store.delete(envelope.key))
+    return 'delivered' as const
+  }
   const base = STORE_HTTP
   if (!envelope.metadataAcknowledged) {
     const url = `${base}/api/projects/${envelope.doc}/recording`

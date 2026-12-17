@@ -1106,7 +1106,10 @@ const CLASSROOM_VOICE_BUTTON_MODE_KEY = 'tlda-classroom-voice-button-mode'
 
 function readVoiceButtonMode(classroom: boolean): VoiceButtonMode {
   try {
-    if (classroom) return localStorage.getItem(CLASSROOM_VOICE_BUTTON_MODE_KEY) === 'toggle-recording' ? 'toggle-recording' : 'av-sticky'
+    if (classroom) {
+      const stored = localStorage.getItem(CLASSROOM_VOICE_BUTTON_MODE_KEY)
+      return stored === 'toggle-recording' || stored === 'voice-note' ? stored : 'av-sticky'
+    }
     const stored = localStorage.getItem(VOICE_BUTTON_MODE_KEY)
     return stored === 'dictate-selection' || stored === 'toggle-recording' || stored === 'av-sticky' ? stored : 'voice-note'
   } catch {

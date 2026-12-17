@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom'
 import { useValue, type Atom, type Editor } from 'tldraw'
 import { paperDocumentKey } from '../../shared/paper-feedback.mjs'
 import { VoiceNoteButton } from '../DocumentPanel'
-import { memoryDraftStore } from '../recording/draftOutbox'
+import { memoryDraftStore, persistAndDeliverDraft, recordingStore } from '../recording/draftOutbox'
+import type { AvStickyShape } from '../shapes/AvStickyShape'
 import { StickyPlaybackSource } from '../recording/useDocViewPlayback'
 import { StickyBar } from '../sticky/StickyBar'
 import { discardSticky, getStickySession, startSticky } from '../sticky/stickySession'
@@ -15,6 +16,17 @@ import { CLASSROOM_SHAPE_UTILS } from './classroomShapeUtils'
 import { paperRoom, type PaperAccess, type Writer } from './paperFeedbackApi'
 import type { Paper } from './paperSource'
 import './PaperFeedback.css'
+
+// Finished personal takes never enter the upload outbox, even on reconnect.
+const personal = recordingStore('tlda-paper-personal-recordings')
+export const personalPlayback = {
+  shapeUtils: CLASSROOM_SHAPE_UTILS,
+  async load(doc: string, id: string) {
+    const take = await personal.get(doc + ':' + id)
+    if (!take) throw new Error('This browser has no personal recording ' + id + ' for this paper.')
+    return { recording: take.meta, audio: take.meta.audioMime ? take.audio : null }
+  },
+}
 
 export function PaperRoom({ origin, paper, editor, mine, layerSlot }: {
   origin: string; paper: Paper; editor: Editor; mine: Atom<boolean>; layerSlot: HTMLDivElement | null
@@ -30,6 +42,8 @@ export function PaperRoom({ origin, paper, editor, mine, layerSlot }: {
   const [writers, setWriters] = useState<Writer[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [moveError, setMoveError] = useState('')
+  const selected = useValue('selected personal sticky', () => editor.getOnlySelectedShape(), [editor])
   const menu = useRef<HTMLDivElement>(null)
   const mineVisible = useValue('personal notes', () => mine.get(), [mine])
   const writable = useValue('room access', () => {
@@ -38,6 +52,28 @@ export function PaperRoom({ origin, paper, editor, mine, layerSlot }: {
   }, [layer, access])
   if (!writable && target === 'common') setTarget('mine')
   const writing = writable && target === 'common'
+  const transfer = !writing && writable && selected && (selected.type as string) === 'av-sticky'
+    && selected.parentId === editor.getCurrentPageId() && !selected.isLocked ? selected : null
+  async function share(move: boolean) {
+    if (!transfer || busy) return
+    setBusy(true)
+    setMoveError('')
+    try {
+      const sticky = transfer as unknown as AvStickyShape & { x: number; y: number; rotation: number }
+      const { recordingId } = sticky.props
+      const { recording, audio } = await personalPlayback.load(doc, recordingId)
+      await persistAndDeliverDraft(doc, recordingId, recording, audio ?? new Blob(), memoryDraftStore(), api.upload)
+      await api.place(sticky)
+      if (editor.isDisposed) return
+      if (move && editor.getShape(transfer.id) === transfer) editor.deleteShape(transfer.id)
+      editor.selectNone()
+      showRoom(true)
+    } catch (error) {
+      setMoveError((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
   const refresh = useCallback(async (includeWriters = false) => {
     const current = await api.access()
     setAccess(current)
@@ -52,7 +88,8 @@ export function PaperRoom({ origin, paper, editor, mine, layerSlot }: {
   }, [refresh])
   useEffect(() => {
     if (!writable) {
-      if (getStickySession().doc === doc) discardSticky()
+      const sticky = getStickySession()
+      if (sticky.doc === doc && !sticky.inMine) discardSticky()
       mine.set(true)
     }
   }, [writable, mine, doc])
@@ -118,6 +155,8 @@ export function PaperRoom({ origin, paper, editor, mine, layerSlot }: {
         { id: 'common', label: 'Room', visible: roomVisible, targetable: writable },
         { id: 'mine', label: 'Mine', visible: mineVisible, targetable: true },
       ] }}
+        selectionCount={transfer ? 1 : 0} moveError={moveError}
+        onMoveSelection={() => void share(true)} onCopySelection={() => void share(false)}
         onTargetChange={id => {
           if (id === 'common') showRoom(true)
           else mine.set(true)
@@ -125,10 +164,11 @@ export function PaperRoom({ origin, paper, editor, mine, layerSlot }: {
         }}
         onVisibilityChange={(id, value) => id === 'mine' ? mine.set(value) : showRoom(value)} />,
       layerSlot)}
-    {writing && <VoiceNoteButton classroom={{ doc, recording: false, startSticky(audioOnly) {
-      void startSticky(doc, { audioOnly, destination: { store: memoryDraftStore(), send: api.upload } })
-    } }} />}
-    <StickyBar roomId={doc} targetEditor={layer} targetRoomId={null} documentEditor={editor}
-      mineRoomId={null} mineEditor={null} targetMine={() => {}} readerRole={null} />
+    <VoiceNoteButton classroom={{ doc, recording: false, startSticky(audioOnly) {
+      const send = writing ? api.upload : { save: personal.put }
+      void startSticky(doc, { audioOnly, inMine: !writing, destination: { store: memoryDraftStore(), send } })
+    } }} />
+    <StickyBar roomId={doc} targetEditor={writing ? layer : editor} targetRoomId={null} documentEditor={editor}
+      mineRoomId={null} mineEditor={editor} targetMine={() => setTarget('mine')} readerRole={null} />
   </StickyPlaybackSource.Provider>
 }

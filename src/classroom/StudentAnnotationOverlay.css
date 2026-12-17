@@ -23,6 +23,12 @@
   z-index: 201;
 }
 
+/* tldraw enables this full-canvas element while the camera moves. On a
+ * following layer it would catch the next wheel event and pan independently. */
+.studentAnnotationOverlay[data-capturing='false'] .tl-hit-test-blocker {
+  pointer-events: none;
+}
+
 /* The objects ON the write target keep their own pointer when the sheet does
  * not: a sticky's transport and Return button, a copied callout. The sheet is
  * transparent to the page between them, so the page's own controls still work

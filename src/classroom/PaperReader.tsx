@@ -6,7 +6,8 @@ import { useFleetTheme } from '../hooks/useFleetTheme'
 import { usePanMode } from '../hooks/usePanMode'
 import { ClassroomSettings } from './ClassroomSettings'
 import { LICENSE_KEY, STORE_HTTP } from '../activeConfig'
-import { PaperRoom } from './PaperFeedback'
+import { PaperRoom, personalPlayback } from './PaperFeedback'
+import { StickyPlaybackSource } from '../recording/useDocViewPlayback'
 import { INLINE_ASSETS } from '../inlineAssets'
 import { AnnotationViewer } from '../overlays/AnnotationViewer'
 import { ProjectContext } from '../PanelContext'
@@ -177,6 +178,7 @@ function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
     return () => { cancelAnimationFrame(frame); delete document.documentElement.dataset.paperReady; stop() }
   }, [editor, pages, snapshot])
   return <ProjectContext.Provider value={project}><PublishedPaperContext.Provider value={content}>
+    <StickyPlaybackSource.Provider value={personalPlayback}>
     <section className="classroom-reader" aria-label={paper.title} tabIndex={-1}
       onPointerDownCapture={event => {
         // As in the workspace browse tool, keep pointer capture on an SVG link
@@ -210,6 +212,7 @@ function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
       </Tldraw>
       {STORE_HTTP && editor && <PaperRoom origin={STORE_HTTP} paper={paper} editor={editor} mine={mine} layerSlot={layerSlot} />}
     </section>
+    </StickyPlaybackSource.Provider>
   </PublishedPaperContext.Provider></ProjectContext.Provider>
 }
 

@@ -12,6 +12,7 @@ import { handleSvgPageLinkClick } from '../shapes/svgPageLinks'
 import { paperTargetLink } from '../../shared/paper-target-link.mjs'
 import { dispatchManagedAnnotationViewerHide, dispatchManagedAnnotationViewerRequest } from '../wm/annotation-viewer-surface'
 import { classroomReaderHost } from './classroomReaderHost'
+import { AvStickyShapeUtil } from '../shapes/AvStickyShape'
 
 export interface PublishedPaperContent {
   leanDocView: EventTarget
@@ -111,4 +112,4 @@ const paperHost: ReaderHost = {
 
 class PublishedHtmlPage extends HtmlPageShapeUtilBase { readonly host = paperHost }
 class PublishedSvgPage extends SvgPageShapeUtilBase { readonly host = paperHost }
-export const PUBLISHED_PAPER_SHAPES = [PublishedHtmlPage, PublishedSvgPage]
+export const PUBLISHED_PAPER_SHAPES = [PublishedHtmlPage, PublishedSvgPage, AvStickyShapeUtil]

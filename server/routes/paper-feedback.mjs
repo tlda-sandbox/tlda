@@ -3,11 +3,12 @@ import { readFileSync } from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import express from 'express'
+import { getIndexAbove } from '@tldraw/utils'
 import { paperDocumentKey } from '../../shared/paper-feedback.mjs'
 import { approvedReaderOrigins, cookieValue, requestOrigin, setClassroomCookie } from '../lib/classroom-reader-session.mjs'
 import { installClassroomPasskeyRoutes } from '../lib/classroom-passkey-routes.mjs'
 import { hashEnrollmentToken } from '../lib/classroom-store.mjs'
-import { getRoomRecords } from '../lib/sync-rooms.mjs'
+import { getOrCreateRoom, getRoomRecords } from '../lib/sync-rooms.mjs'
 import { streamRecordingAudio } from './recordings.mjs'
 
 function installedPapers(papers) {
@@ -217,6 +218,31 @@ export function paperFeedbackRouter({ store, filesRoot, papers, sync }) {
       }
       res.json({ ok: true, id: row.recordingId, bytes: req.body.length })
     })
+
+  // Mine lives on the device. Confirm room placement before the browser
+  // removes its own shape, and never accept an arbitrary sync record here.
+  router.post('/:name/recording/:id/place', requireWriter, small, async (req, res) => {
+    const { name: doc, id: recordingId } = req.params
+    const { x, y, w, h, originX, originY, rotation } = req.body ?? {}
+    if (![x, y, w, h, originX, originY, rotation].every(Number.isFinite) || w <= 0 || h <= 0) {
+      return res.status(400).json({ error: 'Expected a sticky position and positive dimensions' })
+    }
+    const room = await getOrCreateRoom('doc-' + doc)
+    const row = capture.get(doc, recordingId)
+    if (!row || row.authorId !== viewerFor(req)?.id || (row.audioMime && !row.audioFile)) return missing(res)
+    const id = 'shape:' + randomUUID()
+    const records = room.getCurrentSnapshot().documents.map(d => d.state)
+    const parentId = records.find(r => r.typeName === 'page')?.id
+    if (!parentId) return res.status(409).json({ error: 'The notebook room has no page for this sticky' })
+    const last = records.filter(r => r.parentId === parentId).map(r => r.index).sort().at(-1)
+    await room.updateStore(target => {
+      if (viewerFor(req)?.id !== row.authorId) return
+      target.put({ typeName: 'shape', type: 'av-sticky', id, parentId, index: getIndexAbove(last ?? null),
+        x, y, rotation, isLocked: false, opacity: 1, meta: {}, props: { doc, recordingId, w, h, originX, originY } })
+    })
+    if (room.getRecord(id)?.props?.recordingId !== recordingId) return forbidden(res)
+    res.json({ id, recordingId })
+  })
 
   async function requireTake(req, res, next) {
     const row = capture.get(req.params.name, req.params.id)
