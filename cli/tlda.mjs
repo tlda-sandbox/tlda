@@ -146,7 +146,7 @@ const PROJECT_COMMANDS = [
   ['merge', 'Land the project\'s version history on a real branch'],
   ['reline', 'Move the project\'s branch onto a chosen commit'],
   ['merge-main', 'Merge a book item into course main, keeping its project open'],
-  ['remote', 'Manage the linked Git repository remotes'],
+  ['remote', 'Manage Git remotes. For Overleaf use tlda project remote push overleaf --approval chat#<id>'],
   ['unlink', 'Detach a local checkout from a project'],
   ['open', 'Open the viewer'],
   ['push', 'Push source, rebuild'],
