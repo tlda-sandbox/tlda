@@ -391,6 +391,21 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
   assert.equal(screenYOf('arrival'), VIEWPORT_H - 26, 'the folded thread leaves the newest message pinned')
   assert.equal(followingTail, true)
 
+  // In a visible Inbox conversation the activity can fold between commits,
+  // before its observer fires. The footer still has to stay mounted while
+  // its measured bottom and the old activity height disagree.
+  await resizeRow('thread-db', 1500)
+  realHeights.set('thread-db', 26)
+  realHeights.set('footer', 26)
+  items.push({ key: 'footer' })
+  await act(async () => { root.render(renderList([...items])) })
+  assert.equal(screenYOf('footer'), VIEWPORT_H - 26)
+  await resizeRow('thread-db', 26)
+  assert.equal(screenYOf('footer'), VIEWPORT_H - 26)
+  assert.equal(followingTail, true)
+  items.pop()
+  await act(async () => { root.render(renderList([...items])) })
+
   // No item changed and no observer fired. Returning still replaces the old
   // bottom, and a panel with no measurable height cannot replace it with zero.
   await setHidden(true)

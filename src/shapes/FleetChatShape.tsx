@@ -3414,9 +3414,16 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
   const geometryStartsRef = useRef(geometry.starts)
   geometryStartsRef.current = geometry.starts
 
-  const effectiveWindowTop = Math.min(modelTopRef.current, Math.max(0, geometry.total - viewportHeight))
+  // While following, choose the mounted rows from the model's bottom. A
+  // fold can move the DOM bottom before ResizeObserver updates the model.
+  // Using that DOM position to choose rows would unmount the footer, pin
+  // to the estimate, mount the footer again and repeat before paint.
+  const tailWindowTop = Math.max(0, geometry.total - viewportHeight)
+  const effectiveWindowTop = tailModeRef.current && !pendingDepartureRef.current
+    ? tailWindowTop
+    : Math.min(modelTopRef.current, tailWindowTop)
   const visibleStart = Math.max(0, effectiveWindowTop - ANCHORED_OVERSCAN_PX)
-  const visibleEnd = modelTopRef.current + viewportHeight + ANCHORED_OVERSCAN_PX
+  const visibleEnd = effectiveWindowTop + viewportHeight + ANCHORED_OVERSCAN_PX
   const visibleItems = items.filter(item => {
     const key = String(item.key)
     const rowTop = geometry.starts.get(key) ?? 0
