@@ -81,7 +81,9 @@ export async function joinPaperPdfs(parts) {
     if (!sourceTree) continue
     const tree = PDFObjectCopier.for(src.context, ctx).copy(sourceTree)
     function visit(ref, top) {
+      let tail
       while (ref) {
+        tail = ref
         const item = ctx.lookup(ref)
         const a = get(item, 'A')
         if (a) actions.set(a, target)
@@ -89,15 +91,18 @@ export async function joinPaperPdfs(parts) {
         visit(item.get(name('First')), false)
         ref = item.get(name('Next'))
       }
+      return tail
     }
     const first = tree.get(name('First'))
     if (!first) continue
-    visit(first, true)
+    // A one-entry outline can have /Last 0 0 R. The sibling chain we
+    // already visit identifies the actual last entry for the splice.
+    const tail = visit(first, true)
     if (last) {
       ctx.lookup(last).set(name('Next'), first)
       ctx.lookup(first).set(name('Prev'), last)
     } else outline.set(name('First'), first)
-    last = tree.get(name('Last'))
+    last = tail
     count += get(tree, 'Count')?.asNumber() ?? 0
   }
   for (const [a, target] of actions) {
