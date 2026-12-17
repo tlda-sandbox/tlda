@@ -716,7 +716,7 @@ export async function placeFleetShapeAtCursor(
 ): Promise<string | null> {
   const screen = editor.inputs.currentScreenPoint
   if (hudOrigins(editor)) {
-    const rect = panelPreview(editor, screen, { x: screen.x - w / 2, y: screen.y - h / 2, w, h })
+    const rect = panelPreview(editor, screen, { w, h })
     const id = await createHudPanel(editor, type, rect, extraProps)
     if (id) {
       editor.setCurrentTool('select')

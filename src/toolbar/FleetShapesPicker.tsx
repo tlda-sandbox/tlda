@@ -64,7 +64,6 @@ export function FleetShapesPicker() {
     const { clientX, clientY, pointerId, currentTarget } = event
     currentTarget.setPointerCapture(pointerId)
     const preventSelection = (e: Event) => e.preventDefault()
-    const { w, h } = FLEET_TOOL_DIMS[type]
     let preview: PanelRect | null = null
     const move = (e: globalThis.PointerEvent) => {
       if (e.pointerId !== pointerId) return
@@ -72,7 +71,7 @@ export function FleetShapesPicker() {
       const x = e.clientX, y = e.clientY
       if (!preview && Math.hypot(x - clientX, y - clientY) < 5) return
       if (!preview && isFleetHudHidden()) dispatchFleetHudToggle({ expanded: true })
-      preview = panelPreview(editor, { x, y }, { x: x - w / 2, y: y - h / 2, w, h })
+      preview = panelPreview(editor, { x, y }, FLEET_TOOL_DIMS[type])
       setGhost(preview)
     }
     const stop = (e?: globalThis.PointerEvent) => {
@@ -122,7 +121,7 @@ export function FleetShapesPicker() {
         <strong>Drag a shape into place</strong>
         {choices.map(([type, label]) => <button key={type} onPointerDown={e => drag(e, type)}>{label}</button>)}
       </div>
-      {ghost && <div className="fleet-tool-ghost fleet-shapes-ghost"
+      {ghost && <div className="fleet-tool-ghost"
         style={{ left: ghost.x, top: ghost.y, width: ghost.w, height: ghost.h }}/>}
     </>, document.body)}
   </>, toolbar)

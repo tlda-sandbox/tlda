@@ -35,8 +35,22 @@ export function fitPanelOpening(
     return { x: column.x, y, w: column.w, h: end - y }
   }
   const edges = (r: PanelRect) => ({ left: r.x, right: r.x + r.w, top: r.y, bottom: r.y + r.h })
-  const { dx, dy } = adjacentPanelNudge(edges(free), panels.map(edges), gap, strength)
-  return { ...free, x: free.x + dx, y: free.y + dy }
+  const bounds = panels.map(edges)
+  const { dx, dy, side } = adjacentPanelNudge(edges(free), bounds, gap, strength)
+  const placed = { ...free, x: free.x + dx, y: free.y + dy }
+  if (!side) return placed
+
+  // Follow the shared edge up and down through the contiguous stack. A
+  // separate stack farther along the same line does not extend this one.
+  const edge = placed.x >= side.right ? 'right' : 'left'
+  const stack = bounds.filter(p => Math.abs(p[edge] - side[edge]) < 1).sort((a, b) => a.top - b.top)
+  let first = stack.indexOf(side), last = first
+  while (first > 0 && stack[first].top - stack[first - 1].bottom <= gap + strength) first--
+  while (last + 1 < stack.length && stack[last + 1].top - stack[last].bottom <= gap + strength) last++
+  const y = stack[first].top, end = stack[last].bottom
+  if (end - y < 120 || bounds.some(p => p.left < placed.x + placed.w && p.right > placed.x &&
+      p.top < end && p.bottom > y)) return placed
+  return { ...placed, y, h: end - y }
 }
 
 export function projectedDocumentSpan(

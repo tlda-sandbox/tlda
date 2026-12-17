@@ -1,14 +1,11 @@
-/* Cursor-following placement guide for fleet panel tools. Deliberately faint —
-   a dashed outline + barely-there fill, matching the app's near-invisible
-   chrome convention. Never intercepts pointer events. */
+/* Panel tools and dragged names share the same placement preview. */
 .fleet-tool-ghost {
   position: fixed;
   z-index: 9999;
   pointer-events: none;
   box-sizing: border-box;
-  border: 2px dashed var(--accent);
-  border-radius: 2px;
-  background: rgba(150, 160, 200, 0.05);
+  border: 1px solid var(--border);
+  background: var(--glass-3);
 }
 
 .fleet-shapes-palette, .fleet-layout-options {
@@ -47,7 +44,6 @@
 }
 .fleet-shapes-palette button { cursor: grab; touch-action: none; overflow-wrap: anywhere; }
 .fleet-shapes-palette button:hover, .fleet-layout-options button:hover { border-color: var(--accent); }
-.fleet-tool-ghost.fleet-shapes-ghost { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .fleet-layout-options { width: min(900px, 94vw); max-height: 94vh; overflow: auto; padding: 18px; }
 .fleet-layout-options::backdrop { background: #10162866; }
 .fleet-layout-options :is(header, section, span) { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }

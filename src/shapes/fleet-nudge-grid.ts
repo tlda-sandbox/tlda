@@ -81,6 +81,7 @@ export function adjacentPanelNudge(
     const [near, far] = FEATURES_BY_AXIS[axis === 'x' ? 'y' : 'x']
     const inBand = axis === 'x' ? sameBandOnY : sameBandOnX
     let shift: number | null = null
+    let neighbor: FleetNudgeGridRect | null = null
     let align: number | null = null
     for (const panel of candidates) {
       if (!inBand(dragged, panel)) continue
@@ -88,16 +89,19 @@ export function adjacentPanelNudge(
         ? panel[end] + gap - dragged[start]
         : panel[start] - gap - dragged[end]
       if (Math.abs(delta) > strength) continue
-      if (shift === null || Math.abs(delta) < Math.abs(shift)) shift = delta
+      if (shift === null || Math.abs(delta) < Math.abs(shift)) {
+        shift = delta
+        neighbor = panel
+      }
       for (const edge of [near, far]) {
         const offset = panel[edge] - dragged[edge]
         if (Math.abs(offset) <= strength && (align === null || Math.abs(offset) < Math.abs(align))) align = offset
       }
     }
-    return { shift, align }
+    return { shift, align, neighbor }
   }
   const x = along('x'), y = along('y')
-  return { dx: x.shift ?? y.align ?? 0, dy: y.shift ?? x.align ?? 0 }
+  return { dx: x.shift ?? y.align ?? 0, dy: y.shift ?? x.align ?? 0, side: x.neighbor }
 }
 
 /** Return every edge-alignment and equal-gap line available to the nudge matcher. */

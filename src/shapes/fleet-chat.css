@@ -13,28 +13,16 @@
 }
 
 .fleet-agents-shape {
-  /* Skip, 2026-08-25: "contrast in the agents panel is super low ... like text
-     contrast", and then "its contrast/styling should be consistent with chat."
-     So chat is the reference, and chat's model is simple: text carries its alpha
-     ONCE. `.chat-line` is `--fleet-content-alpha`; `.chat-ts`, its secondary, is
-     `--fleet-chrome-alpha`. Two tones, applied directly.
-     This panel had a five-step scale multiplied by the same alphas, so its rows
-     came out at a fraction of chat's -- on Skip's screen a last-seen column read
-     at 0.11 effective against chat's body text at 0.56. Text is text: the
-     content steps are chat's content tone, and the one dormant step is chat's
-     secondary tone, so a column can be quieter than its neighbours without being
-     quieter than anything chat would ever show him.
-     The chrome scale is unchanged: those are affordances -- hover targets,
-     controls -- not text he is trying to read. */
+  /* The directory is also used as an interactive filter inside chat. */
+  --fleet-directory-alpha: var(--fleet-content-alpha, 1);
   --fleet-agents-chrome-hidden: calc(var(--ui-tone-hidden) * var(--fleet-chrome-alpha, 1));
   --fleet-agents-chrome-dormant: calc(var(--ui-tone-dormant) * var(--fleet-chrome-alpha, 1));
   --fleet-agents-chrome-rest: calc(var(--ui-tone-rest) * var(--fleet-chrome-alpha, 1));
   --fleet-agents-chrome-active: calc(var(--ui-tone-active) * var(--fleet-chrome-alpha, 1));
   --fleet-agents-chrome-full: calc(var(--ui-tone-full) * var(--fleet-chrome-alpha, 1));
-  --fleet-agents-content-dormant: min(var(--fleet-chrome-alpha, 1), var(--fleet-content-alpha, 1));
-  --fleet-agents-content-rest: var(--fleet-content-alpha, 1);
-  --fleet-agents-content-active: var(--fleet-content-alpha, 1);
-  --fleet-agents-content-full: var(--fleet-content-alpha, 1);
+}
+.fleet-shape.fleet-agents-shape {
+  --fleet-directory-alpha: var(--fleet-tool-alpha, 1);
 }
 
 /* Fleet shapes — thin borders for visibility */
@@ -2086,7 +2074,8 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   position: relative;
 }
 .fleet-chat-shape .tool-linenum {
-  color: var(--text);
+  color: var(--text-dim);
+  opacity: var(--content-tone-dim);
   min-width: 16px;
 }
 .fleet-chat-shape .tool-name { color: var(--text); }
@@ -2108,13 +2097,13 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent 100%);
 }
 .fleet-chat-shape .tool-sep { color: var(--text-dim); opacity: var(--content-tone-subtle); }
-.fleet-chat-shape .tool-arg { color: var(--text); }
+.fleet-chat-shape .tool-arg { color: var(--text-dim); }
 .fleet-chat-shape .tool-line-expandable { cursor: pointer; }
 .fleet-chat-shape .tool-line.tool-line-bash {
   align-items: baseline;
 }
 .fleet-chat-shape .tool-bash-summary {
-  color: var(--text);
+  color: var(--text-dim);
   opacity: var(--content-tone-dim);
   min-width: 0;
   overflow: hidden;
@@ -2123,7 +2112,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 }
 .fleet-chat-shape .tool-duration,
 .fleet-chat-shape .tool-waiting-badge {
-  color: var(--text);
+  color: var(--text-dim);
   opacity: var(--content-tone-dim);
   font-size: var(--fleet-font-secondary);
   font-variant-numeric: tabular-nums;
@@ -2647,7 +2636,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 .fleet-chat-shape .chat-activity-card .activity-badge {
   float: right;
   font-size: var(--fleet-font-body);
-  color: var(--text);
+  color: var(--text-dim);
   opacity: var(--fleet-tool-alpha, 1);
   margin-left: 8px;
 }
@@ -2683,13 +2672,14 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 }
 .fleet-chat-shape .chat-activity-card .activity-reasoning-block .reasoning-header {
   font-size: var(--fleet-font-secondary);
+  color: var(--text-dim);
   margin-bottom: 1px;
 }
 .fleet-chat-shape .chat-activity-card .activity-reasoning-block .reasoning-expand {
   display: block;
   width: 100%;
   text-align: inherit;
-  color: inherit;
+  color: var(--text-dim);
   cursor: pointer;
   font-size: var(--fleet-font-secondary);
   padding: 1px 0;
@@ -2987,24 +2977,10 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   border-bottom: 1px solid rgba(128, 128, 128, 0.08);
   font-size: var(--fleet-font-micro);
   font-weight: 500;
-  /* Chat's secondary text tone, applied once -- the same one `.chat-ts` uses. */
-  opacity: var(--fleet-chrome-alpha, 1);
+  opacity: min(var(--fleet-chrome-alpha, 1), var(--fleet-directory-alpha));
   letter-spacing: 0.3px;
   text-transform: uppercase;
   flex-shrink: 0;
-}
-
-/* The column classes below are shared between this header and the body rows. In
-   a row their own opacity is the only one; in the header it would multiply with
-   the header's and take a label to a percent or two. On Skip's screen "Active"
-   measured 0.011 effective -- one per cent -- which is the "super low contrast"
-   he reported. One tone per element. */
-.fleet-agents-shape .fleet-agents-header .fleet-agents-col-name,
-.fleet-agents-shape .fleet-agents-header .fleet-agents-col-seen,
-.fleet-agents-shape .fleet-agents-header .fleet-agents-col-task,
-.fleet-agents-shape .fleet-agents-header .fleet-agents-col-model,
-.fleet-agents-shape .fleet-agents-header .fleet-agents-col-labels {
-  opacity: 1;
 }
 
 /* The column headers are the table's sort controls: buttons that look like
@@ -3042,6 +3018,8 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 }
 
 .fleet-agents-shape .fleet-agents-body {
+  /* Apply Focus once, including expanded rows and hibernating agents. */
+  opacity: var(--fleet-directory-alpha);
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -3052,7 +3030,6 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 
 .fleet-agents-shape .fleet-agents-empty {
   padding: 20px 8px;
-  opacity: var(--fleet-agents-content-dormant);
   text-align: center;
   font-size: var(--fleet-font-secondary);
 }
@@ -3110,14 +3087,11 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   container-type: inline-size;
   border-top: 1px solid rgba(128, 128, 128, 0.08);
   font-size: var(--fleet-font-secondary);
-  opacity: var(--fleet-agents-chrome-rest);
+  opacity: min(var(--fleet-agents-chrome-rest), var(--fleet-directory-alpha));
   flex-shrink: 0;
   transition: opacity 0.2s;
   position: relative;
   overflow: visible;
-}
-.fleet-agents-shape:hover .fleet-agents-footer {
-  opacity: var(--fleet-agents-chrome-rest);
 }
 .fleet-agents-shape .fleet-agents-footer:has(.fleet-agents-spawn-btns.is-open) {
   opacity: 1;
@@ -3248,12 +3222,10 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 .fleet-agents-shape .fleet-agents-detail-task {
   grid-column: 4;
   min-width: 0;
-  opacity: var(--fleet-agents-content-rest);
   white-space: normal;
   overflow-wrap: anywhere;
 }
 .fleet-agents-shape .fleet-agents-detail-message {
-  opacity: var(--fleet-agents-content-dormant);
   font-style: italic;
   white-space: nowrap;
   overflow: hidden;
@@ -3290,7 +3262,6 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
    coarse pointer — see the `any-pointer: coarse` block below, which now owns
    this rule; the glyph keeps its weight, so it still matches its row. */
 .fleet-agents-shape .fleet-agents-metadata-chip {
-  opacity: var(--fleet-agents-content-active);
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -3299,7 +3270,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   padding: 0 5px 0 3px;
   border-radius: 2px;
   line-height: 16px;
-  color: var(--text-bright);
+  color: var(--text);
   background: rgba(120, 130, 145, 0.12);
   border: 1px solid rgba(170, 180, 200, 0.14);
   white-space: nowrap;
@@ -3325,7 +3296,6 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
    rather than inventing a fourth colour. */
 .fleet-agents-shape .fleet-agents-metadata-chip[data-kind="subscription"] {
   --subscription-tone: 170, 180, 200;
-  color: var(--text-bright);
   border-color: rgba(var(--subscription-tone), 0.42);
   background-color: transparent;
   background-image: repeating-linear-gradient(
@@ -3345,18 +3315,17 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 }
 .fleet-agents-shape .fleet-agents-metadata-chip[data-kind="subscription"] .fleet-agents-metadata-glyph {
   color: rgba(var(--subscription-tone), 0.9);
-  opacity: var(--fleet-agents-content-full);
 }
 /* Another account the agent can move to: the account chip, as a button, at
    rest until hovered; armed (one press made) it shows at full strength. */
 .fleet-agents-shape .fleet-agents-account-choice {
   font: inherit;
   cursor: pointer;
-  opacity: var(--fleet-agents-content-dormant);
+  opacity: var(--ui-tone-active);
 }
 .fleet-agents-shape .fleet-agents-account-choice:hover,
 .fleet-agents-shape .fleet-agents-account-choice[data-armed="true"] {
-  opacity: var(--fleet-agents-content-full);
+  opacity: 1;
 }
 .fleet-agents-shape .fleet-agents-account-choice:disabled {
   cursor: not-allowed;
@@ -3371,7 +3340,6 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   flex: 0 0 10px;
   width: 10px;
   text-align: center;
-  opacity: var(--fleet-agents-content-rest);
 }
 .fleet-agents-shape .fleet-agents-metadata-value {
   min-width: 0;
@@ -3386,7 +3354,6 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   margin: 2px 0 3px;
 }
 .fleet-agents-shape .fleet-agents-detail-label-chip {
-  opacity: var(--fleet-agents-content-active);
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -3395,7 +3362,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   padding: 0 5px;
   border-radius: 2px;
   line-height: 16px;
-  color: color-mix(in srgb, var(--fleet-label-color) 25%, var(--text-bright));
+  color: var(--fleet-label-color);
   background: color-mix(in srgb, var(--fleet-label-color) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--fleet-label-color) 24%, transparent);
   white-space: nowrap;
@@ -3408,7 +3375,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   flex: 0 1 auto;
   max-width: 96px;
   line-height: 1.3;
-  font-size: var(--fleet-font-secondary);
+  font-size: var(--fleet-font-micro);
 }
 .fleet-agents-shape .fleet-agents-detail-label-chip.compact .fleet-agents-detail-label-content {
   display: inline-flex;
@@ -3426,14 +3393,12 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 }
 .fleet-agents-shape .fleet-agents-detail-label-glyph {
   flex-shrink: 0;
-  opacity: var(--fleet-agents-content-rest);
 }
 
 /* --- Column widths --- */
 
 .fleet-agents-shape .fleet-agents-col-name,
 .fleet-chat-shape .fleet-unread-agent-rail .fleet-agents-col-name {
-  opacity: var(--fleet-content-alpha, 1);
   width: 80px;
   flex-shrink: 0;
   font-size: var(--fleet-font-body);
@@ -3445,16 +3410,20 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 }
 
 .fleet-chat-shape .fleet-unread-agent-rail .fleet-agents-col-name {
+  opacity: var(--fleet-content-alpha, 1);
   width: max-content;
   overflow: visible;
   text-overflow: clip;
+}
+
+.fleet-shape.fleet-agents-shape .fleet-agents-col-name {
+  font-size: var(--fleet-font-secondary);
 }
 
 .fleet-agents-shape .fleet-agents-col-task {
   flex: 1;
   min-width: 0;
   font-size: var(--fleet-font-secondary);
-  opacity: var(--fleet-agents-content-rest);
   display: flex;
   align-items: baseline;
   gap: 4px;
@@ -3483,7 +3452,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 }
 
 /* The model an agent is actually running as. Same weight and rhythm as the
-   `seen` column beside it -- fixed width, right-aligned, dormant opacity --
+   `seen` column beside it -- fixed width and right-aligned --
    because it is reference information, not something to draw the eye.
 
    `.unrecorded` is deliberately dimmer still: a dash that reads as absence
@@ -3494,7 +3463,6 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   flex-shrink: 0;
   text-align: right;
   font-size: var(--fleet-font-secondary);
-  opacity: var(--fleet-agents-content-dormant);
   margin-right: 8px;
   white-space: nowrap;
   overflow: hidden;
@@ -3505,7 +3473,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
    dash and stays dim. It used to print `sonnet` off the daemon default; that
    inference died with the default. */
 .fleet-agents-shape .fleet-agents-col-model.unrecorded {
-  opacity: calc(var(--fleet-agents-content-dormant) * 0.7);
+  opacity: 0.7;
   font-style: italic;
 }
 
@@ -3514,7 +3482,6 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   flex-shrink: 0;
   text-align: right;
   font-size: var(--fleet-font-secondary);
-  opacity: var(--fleet-agents-content-dormant);
   margin-right: 8px;
   white-space: nowrap;
 }
@@ -3550,7 +3517,6 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   white-space: nowrap;
   cursor: grab;
   touch-action: none;
-  opacity: var(--fleet-agents-content-active);
 }
 
 /* --- Phone: hide the TLDraw toolbar (eats screen; its tools aren't used in this
@@ -4946,13 +4912,13 @@ body.phone-mode .fleet-chat-shape .fleet-chat-input-underlay {
   pointer-events: none;
 }
 .chat-thinking .thinking-text {
-  color: var(--text);
+  color: var(--text-dim);
 }
 .chat-thinking .thinking-elapsed {
   display: inline-block;
   width: 5em;
   line-height: 1.4;
-  color: var(--text);
+  color: var(--text-dim);
   font-size: inherit;
 }
 /* One card can contain both levels. Fade each block once, including the

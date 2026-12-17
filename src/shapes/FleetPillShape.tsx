@@ -14,6 +14,7 @@ import {
 } from 'tldraw'
 import type { Editor, JsonObject, TLShape, TLShapeId, TLViewportId } from 'tldraw'
 import { useMemo } from 'react'
+import { createPortal } from 'react-dom'
 // @ts-ignore — vanilla JS module
 import { isHumanId, renderMarkdownLine } from '../fleet/utils.mjs'
 // @ts-ignore — vanilla JS module
@@ -939,7 +940,7 @@ export async function dropPillOnTarget(
   } else if (!content && (!hitShape || hitShape.type !== 'fleet-agents')) {
     if (frame.viewportId && hudOrigins(createEditor)) {
       const pointer = pagePointToClient(editor, pagePoint, frame.viewportId)
-      const rect = panelPreview(createEditor, pointer, { ...pointer, w: CHAT_W, h: CHAT_H })
+      const rect = panelPreview(createEditor, pointer, FLEET_TOOL_DIMS['fleet-chat'])
       await createHudPanel(createEditor, 'fleet-chat', rect, { filter: fleetFilterForPillDrop(draggedPillType, value) })
       return
     }
@@ -1210,19 +1211,16 @@ export class FleetPillShapeUtil extends BaseBoxShapeUtil<any> {
 
     let dropPoint = { x: pageCenterX, y: pageCenterY }
 
-    // When expanded (pill was 400×600), the drop point is already the
-    // pill's center which = the chat's center. Adjust to top-left.
-    if (_snapState.expanded) {
+    // Only direct canvas creation takes a corner. HUD placement takes the pointer.
+    const frame = frameFromHudPresence(editor, FLEET_HUD_VIEWPORT_ID as TLViewportId, !!getHudEditor())
+    if (_snapState.expanded && !frame.viewportId) {
       dropPoint.x -= CHAT_W / 2
       dropPoint.y -= CHAT_H / 2
     }
     // A pill dragged on the canvas by tldraw's own translate. There is no
     // projected panel behind this gesture, so the frame is stated rather than
     // inferred downstream.
-    dropPillOnTarget(
-      editor, pill.id, pill.props.value, dropPoint,
-      frameFromHudPresence(editor, FLEET_HUD_VIEWPORT_ID as TLViewportId, !!getHudEditor()),
-    )
+    dropPillOnTarget(editor, pill.id, pill.props.value, dropPoint, frame)
     finishFleetPillTranslation(editor, pill.id, _snapState)
   }
 
@@ -1246,11 +1244,9 @@ export class FleetPillShapeUtil extends BaseBoxShapeUtil<any> {
       if (!origins) return null
       const origin = pagePointToClient(editor, shape, frame.viewportId)
       const pointer = { x: origin.x + shape.props.w / 2, y: origin.y + shape.props.h / 2 }
-      const start = _snapState.expanded ? origin : pointer
-      const rect = panelPreview(editor, pointer, { x: start.x, y: start.y, w: CHAT_W, h: CHAT_H })
       const over = hudPanels(editor, origins).some(p => pointer.x >= p.x && pointer.x <= p.x + p.w &&
         pointer.y >= p.y && pointer.y <= p.y + p.h)
-      return { left: rect.x - origin.x, top: rect.y - origin.y, width: rect.w, height: rect.h, over }
+      return { over, rect: over ? null : panelPreview(editor, pointer, FLEET_TOOL_DIMS['fleet-chat']) }
     }, [editor, shape, frame, isAgentPill])
 
     // Hide ghost when the pill is over an existing fleet shape (drop = filter update, not new chat)
@@ -1386,15 +1382,20 @@ export class FleetPillShapeUtil extends BaseBoxShapeUtil<any> {
             {isContent ? `📎 ${displayName}` : displayName}
           </span>
         </div>
-        {isAgentPill && !overFleetShape && (
+        {preview?.rect ? createPortal(
+          <div className="fleet-tool-ghost" style={{
+            left: preview.rect.x, top: preview.rect.y, width: preview.rect.w, height: preview.rect.h,
+          }} />,
+          document.body,
+        ) : isAgentPill && !overFleetShape && (
           <div
             className="fleet-chat-shape"
             style={{
               position: 'absolute',
-              top: preview?.top ?? (_snapState.expanded ? 0 : shape.props.h / 2),
-              left: preview?.left ?? (_snapState.expanded ? 0 : shape.props.w / 2),
-              width: preview?.width ?? CHAT_W,
-              height: preview?.height ?? CHAT_H,
+              top: _snapState.expanded ? 0 : shape.props.h / 2,
+              left: _snapState.expanded ? 0 : shape.props.w / 2,
+              width: CHAT_W,
+              height: CHAT_H,
               opacity: 0.5,
               pointerEvents: 'none',
               display: 'flex',

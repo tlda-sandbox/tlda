@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { scheduleTimeLabel, timerCountdownLabel } from '../src/fleet/activity-render.mjs'
+import { agentNickClass, agentNickColor } from '../src/fleet/agent-palette.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const themesCss = readFileSync(join(ROOT, 'src', 'themes.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
@@ -247,6 +248,29 @@ test('3-tier Focus salience leaves non-HUD toolbars/pills untouched while quieti
   // Receded chat activity must not brighten on hover or focus-within.
   assert.doesNotMatch(fleetChatCss, /body\[data-focus="[^"]+"\][^{]*:hover/)
   assert.doesNotMatch(fleetChatCss, /body\[data-focus="[^"]+"\][^{]*:focus-within/)
+})
+
+test('Agents uses the status level once while chat filter choices keep the conversation level', () => {
+  const directory = parseBlock(fleetChatCss, s => s === '.fleet-shape.fleet-agents-shape')
+  const shared = parseBlock(fleetChatCss, s => s === '.fleet-agents-shape')
+  assert.equal(directory['--fleet-directory-alpha'], 'var(--fleet-tool-alpha, 1)')
+  assert.equal(shared['--fleet-directory-alpha'], 'var(--fleet-content-alpha, 1)')
+  assert.match(ruleBody(fleetChatCss, /^\.fleet-agents-shape \.fleet-agents-body$/), /opacity: var\(--fleet-directory-alpha\)/)
+  assert.doesNotMatch(ruleBody(fleetChatCss, /^\.fleet-agents-shape \.fleet-agents-(row(\.dimmed)?|col-(name|model|seen|task)|detail-label-chip)($|,)/), /\bopacity:/)
+})
+
+test('agent names use the same theme color in chat and the directory', () => {
+  const hues = ['blue', 'purple', 'orange', 'cyan', 'nick-pink', 'yellow']
+  for (const [slot, hue] of hues.entries()) {
+    const id = String(slot)
+    const nick = agentNickClass(id)
+    const ink = agentNickColor(id)
+    assert.equal(ink, `var(--agent-ink-${slot})`)
+    assert.ok(ruleBody(fleetChatCss, new RegExp('^\\.fleet-shape \\.' + nick + '$')).includes('color: ' + ink))
+    for (const theme of Object.values(ALL_SCHEMES)) {
+      assert.equal(theme[`--agent-ink-${slot}`], `var(--${hue})`)
+    }
+  }
 })
 
 test('reading content and tool summary selectors use --content-tone-* rather than --ui-tone-rest/dormant', () => {

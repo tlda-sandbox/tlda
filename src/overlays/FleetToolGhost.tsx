@@ -31,7 +31,7 @@ export function FleetToolGhost() {
   const z = hudOrigins(editor) ? 1 : getFleetToolPlacementZoom(editor)
   const w = dims.w * z
   const h = dims.h * z
-  const rect = panelPreview(editor, pos, { x: pos.x - w / 2, y: pos.y - h / 2, w, h })
+  const rect = panelPreview(editor, pos, { w, h })
   return createPortal(
     <div
       className="fleet-tool-ghost"

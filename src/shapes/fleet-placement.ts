@@ -36,7 +36,8 @@ export function hudPanels(editor: Editor, origins: Origins) {
   })
 }
 
-export function panelPreview(editor: Editor, pointer: Point, free: PanelRect) {
+export function panelPreview(editor: Editor, pointer: Point, { w, h }: Pick<PanelRect, 'w' | 'h'>) {
+  const free = { x: pointer.x - w / 2, y: pointer.y - h / 2, w, h }
   const origins = hudOrigins(editor)
   if (!origins) return free
   const { gap, totalH } = getLayoutReadabilityTokens(currentVisibleViewportSize() ?? editor.getViewportScreenBounds())

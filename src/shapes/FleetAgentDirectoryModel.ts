@@ -730,7 +730,7 @@ export function toFleetAgentDirectoryRow(agent: any, options: FleetAgentDirector
     exactName,
     displayName,
     prettyName: fleetAgentVisibleName(agent),
-    color: getFleetAgentNickColor(id),
+    color: agent?.human ? 'var(--nick-human, var(--accent))' : getFleetAgentNickColor(id),
     labels: Array.isArray(agent?.labels) ? agent.labels : [],
     lastActiveAt: ts,
     ago,
