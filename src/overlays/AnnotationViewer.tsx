@@ -721,13 +721,8 @@ export function AnnotationViewer({
           readOnly={state === 'hovering'}
           // A click on a hovering preview pins it; it follows a link once pinned.
           clickThrough={state !== 'hovering'}
-          // A notation card's names are links: presses reach its Lean, and
-          // its wheel scrolls the card, never the paper under it (a
-          // frame's own wheel went to the paper). A viewer opened on a Lean
-          // declaration scrolls within that declaration, at the scale it
-          // opened at: scrolled past it, the reader lost the declaration
-          // among others, and the wheel could come to rest on a frame's
-          // edge, where no document receives it.
+          // Keep Lean names clickable. The declaration sets the opening
+          // view and Recenter target, but never limits the camera's travel.
           panInteraction={!leanDeclaration}
           wheelScrollsClip={leanDeclaration}
           height={leanDeclaration ? canvasWrapHeight : undefined}
@@ -736,7 +731,7 @@ export function AnnotationViewer({
           requestedShapeIds={data.shapeIds}
           shapePredicate={isDocumentClipContentShape}
           interactionMode={state === 'hovering' ? 'preview' : 'pinned'}
-          unboundedPanning={!leanDeclaration}
+          unboundedPanning
           softAxisLock
           onCamera={onClipCamera}
           cameraOverride={restoredCamera}

@@ -2,8 +2,8 @@
 // A viewer opened on a Lean declaration from the Paper ⇄ Lean column, by a
 // notation (a notation card) or by a name: moved and resized by the reader,
 // it keeps its reading scale, and the wheel over it scrolls the viewer, never
-// the paper under it, in both directions, stopping at both ends of the
-// declaration. A click on a name inside it opens that name, and a name
+// the paper under it, past both ends of the declaration.
+// A click on a name inside it opens that name, and a name
 // clicked in the column opens a viewer that stays open while the pointer rests.
 // Driven with a real mouse and wheel in a real browser, against a running app
 // that serves its section frames from its own origin, on a TeX project whose
@@ -104,6 +104,7 @@ const viewer = () => page.evaluate(() => {
     notation: element.querySelector('.annotation-viewer-lean-notation')?.textContent,
     box: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
     scale: transform ? Math.round(Number(transform[1]) * 1000) / 1000 : null,
+    clipX: transform ? Math.round(Number(transform[2])) : null,
     clipY: transform ? Math.round(Number(transform[3])) : null }
 })
 const camera = () => page.evaluate(() => { const c = window.__tldraw_editor__.getCamera(); return { x: Math.round(c.x * 100) / 100, y: Math.round(c.y * 100) / 100, z: c.z } })
@@ -175,6 +176,28 @@ async function read(kind, selector) {
     return trace
   }
   const paper0 = await camera(), y0 = (await viewer()).clipY
+  const x0 = (await viewer()).clipX
+  const cdp = await context.newCDPSession(page)
+  const toggle = async x => {
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await cdp.send('Input.dispatchMouseEvent', { type, x, y: point.y, button: 'back',
+        buttons: type === 'mousePressed' ? 8 : 0, clickCount: 1 })
+    }
+  }
+  await toggle(point.x)
+  await page.waitForSelector('body.tlda-pan-mode')
+  const x = point.x + (point.x < placed.box.x + placed.box.w / 2 ? 60 : -60)
+  await page.mouse.move(x, point.y, { steps: 5 })
+  await sleep(200)
+  const x1 = (await viewer()).clipX
+  await toggle(x)
+  await page.waitForSelector('body.tlda-pan-mode', { state: 'detached' })
+  await cdp.detach()
+  check(`${kind}: side-button pan moves only the viewer`, (x1 - x0) * (x - point.x) > 0 && still(paper0, await camera()), { x0, x1 })
+  await page.locator('.annotation-viewer [aria-label="Recenter"]').click()
+  await sleep(300)
+  check(`${kind}: Recenter restores the opening position`, (await viewer()).clipX === x0 && (await viewer()).clipY === y0, { x0, y0 })
+  await page.mouse.move(point.x, point.y)
   const down = await wheel(80, 25)
   const paper1 = await camera(), y1 = (await viewer()).clipY
   // 3,000 px up and 7,200 px down: well past either end of a declaration.
@@ -186,8 +209,8 @@ async function read(kind, selector) {
   check(`${kind}: wheel down scrolls the viewer, not the paper`, still(paper0, paper1) && y1 < y0, { paper: [paper0, paper1], clipY: [y0, y1] })
   check(`${kind}: wheel up past the top scrolls the viewer back and leaves the paper still`, still(paper1, paper2) && y2 > y1, { paper: [paper1, paper2], clipY: [y1, y2] })
   check(`${kind}: wheel down past the bottom leaves the paper still`, still(paper2, paper3) && y3 < y2, { paper: [paper2, paper3], clipY: [y2, y3] })
-  const settled = trace => trace.slice(-5).every(s => s.clipY === trace.at(-1).clipY)
-  check(`${kind}: the viewer stops at both ends of its declaration`, settled(up) && settled(downAgain) && up.at(-1).clipY > downAgain.at(-1).clipY && up.at(-1).clipY - downAgain.at(-1).clipY < 2000, { topEnd: up.slice(-5).map(s => s.clipY), bottomEnd: downAgain.slice(-5).map(s => s.clipY) })
+  const travel = trace => trace.at(-1).clipY - trace.at(-5).clipY
+  check(`${kind}: the viewer keeps moving past both ends of the declaration`, travel(up) > 0 && travel(downAgain) < 0, { up: travel(up), down: travel(downAgain) })
   if (outDir) await page.screenshot({ path: join(outDir, `${kind.replace(/\W+/g, '-')}-bottom-end.png`), clip: { x: placed.box.x - 10, y: placed.box.y - 10, width: placed.box.w + 20, height: placed.box.h + 20 } })
   return { sectionId, point, y0 }
 }

@@ -75,6 +75,13 @@ export function usePanMode(editorRef: RefObject<Editor | null>) {
       if (pos && dt > 0) {
         const curveFn = curveRef.current
 
+        // A viewer can cover both the chat and the edge of the paper.
+        // Neither should move while the reader explores the viewer.
+        if (document.elementFromPoint(pos.x, pos.y)?.closest('.annotation-viewer')) {
+          edgeRafId = requestAnimationFrame(edgeTick)
+          return
+        }
+
         // --- 1. Chat edge zones (innermost wins) ---
         let handledByChat = false
         const chatLogs = document.querySelectorAll('.fleet-chat-log')
@@ -206,6 +213,13 @@ export function usePanMode(editorRef: RefObject<Editor | null>) {
       const { gx, gy } = panAxis.gains(dx, dy)
       const panDx = dx * gx
       const panDy = dy * gy
+
+      const viewer = target?.closest('.annotation-viewer')
+      if (viewer) {
+        const panel = target?.closest('.clip-panel.annotation-viewer-clip')
+        panel?.dispatchEvent(new CustomEvent('tlda-clip-pan', { detail: { dx: panDx, dy: panDy } }))
+        return
+      }
 
       const editor = editorRef.current
       if (!editor) return

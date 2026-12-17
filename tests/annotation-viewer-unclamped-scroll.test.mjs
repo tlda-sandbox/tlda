@@ -14,10 +14,7 @@ const panelWidth = 650, canvasHeight = 450
 
 test('every hover viewer pans unbounded, for reference and Markdown hovers alike', () => {
   const viewerPanel = viewer.slice(viewer.indexOf('<CanvasClipPanel'), viewer.indexOf('/>', viewer.indexOf('<CanvasClipPanel')))
-  // A viewer opened on a Lean declaration (a name or a notation) scrolls
-  // within that declaration (tests/lean-notation-card-browser.mjs); every
-  // other viewer is unbounded.
-  assert.match(viewerPanel, /\n\s*unboundedPanning=\{!leanDeclaration\}\n/, 'unboundedPanning is tied to nothing but a Lean declaration viewer, not to useFullBounds')
+  assert.match(viewerPanel, /\n\s*unboundedPanning\n/, 'Lean declarations can be explored on both axes too')
   assert.doesNotMatch(viewerPanel, /panBounds=/, 'no substitute clamp')
   assert.match(viewerPanel, /\n\s*softAxisLock\n/)
 })

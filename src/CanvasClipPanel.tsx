@@ -652,9 +652,22 @@ export function CanvasClipPanel({
   useEffect(() => {
     const panel = panelRef.current
     if (!panel || !wheelPansClip || !bounds) return
+    // Pan mode already applied directional damping. Its deltas describe
+    // screen travel, independent of the wheel speed preference.
+    const onPan = (event: Event) => {
+      const { dx, dy } = (event as CustomEvent<{ dx: number; dy: number }>).detail
+      setInteractiveCamera(prev => {
+        const base = prev ?? restingCameraRef.current
+        return canvasClipPanCamera(base, -dx, -dy, bounds, panelWidth, canvasHeight, { unboundedPan: unboundedPanning })
+      })
+    }
+    panel.addEventListener('tlda-clip-pan', onPan)
     panel.addEventListener('wheel', handleReadOnlyWheelCapture, { capture: true, passive: false })
-    return () => panel.removeEventListener('wheel', handleReadOnlyWheelCapture, { capture: true })
-  }, [bounds, handleReadOnlyWheelCapture, wheelPansClip])
+    return () => {
+      panel.removeEventListener('tlda-clip-pan', onPan)
+      panel.removeEventListener('wheel', handleReadOnlyWheelCapture, { capture: true })
+    }
+  }, [bounds, canvasHeight, handleReadOnlyWheelCapture, panelWidth, unboundedPanning, wheelPansClip])
 
   const requestedShapeIdsKey = useMemo(
     () => (requestedShapeIds || []).join('\0'),
@@ -677,23 +690,29 @@ export function CanvasClipPanel({
       const deltaX = Number(e.data.deltaX || 0)
       const deltaY = Number(e.data.deltaY || 0)
       if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return
-      if (wheelToMain && frame) {
+      const zoom = !!e.data.ctrlKey || !!e.data.metaKey
+      let screenPoint: { x: number; y: number } | undefined
+      if (frame && (wheelToMain || zoom)) {
         const x = Number(e.data.clientX), y = Number(e.data.clientY)
         if (!Number.isFinite(x) || !Number.isFinite(y)) return
         const rect = frame.getBoundingClientRect()
         const scale = frame.offsetWidth > 0 ? rect.width / frame.offsetWidth : 1
-        dispatchMainCanvasWheel(mainEditor, {
-          deltaX, deltaY, clientX: rect.left + x * scale, clientY: rect.top + y * scale,
-          ctrlKey: !!e.data.ctrlKey, metaKey: !!e.data.metaKey, shiftKey: false, altKey: false,
-        })
-        return
+        const clientX = rect.left + x * scale, clientY = rect.top + y * scale
+        if (wheelToMain) {
+          dispatchMainCanvasWheel(mainEditor, {
+            deltaX, deltaY, clientX, clientY,
+            ctrlKey: !!e.data.ctrlKey, metaKey: !!e.data.metaKey, shiftKey: false, altKey: false,
+          })
+          return
+        }
+        const panel = panelRef.current?.getBoundingClientRect()
+        if (panel) screenPoint = { x: clientX - panel.left, y: clientY - panel.top }
       }
-      const zoom = !!e.data.ctrlKey || !!e.data.metaKey
       const soft = zoom ? { dx: deltaX, dy: deltaY } : axisDeltas(deltaX, deltaY)
       setInteractiveCamera(prev => {
         const base = prev ?? restingCameraRef.current
         return canvasClipWheelCamera(base, soft.dx, soft.dy, bounds, panelWidth, canvasHeight, {
-          zoom: !!e.data.ctrlKey || !!e.data.metaKey,
+          zoom, screenPoint,
           unboundedPan: unboundedPanning,
           cameraOptions,
         })
