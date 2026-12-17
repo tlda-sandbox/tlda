@@ -1224,6 +1224,20 @@ async function historicalPathAbsent(repoDir, hash7, relPath) {
   return out === ''
 }
 
+// A line can move across a page break even when its file is untouched.
+// Only exact, regular file objects in both producing trees establish that
+// there are no source edits in an otherwise unpaired historical input.
+async function sameTexBlob(before, after, file) {
+  async function blob({ repoDir, input }) {
+    const { stdout } = await execFileAsync('git', ['--literal-pathspecs', 'ls-tree', '-z', input, '--', file],
+      { cwd: repoDir, timeout: 10000 })
+    const row = /^100(?:644|755) blob ([0-9a-f]+)\t([^\0]+)\0$/.exec(stdout)
+    return row?.[2] === file ? row[1] : null
+  }
+  const old = await blob(before)
+  return old !== null && old === await blob(after)
+}
+
 function recordedRelativePath(path, srcDir, name, historical) {
   if (!path) return null
   if (historical) {
@@ -1776,6 +1790,13 @@ router.post('/diff-region', requireRead, async (req, res) => {
     for (const id of historicalIds) {
       const path = historicalMap.recordedInputMap.get(id)
       const rel = recordedRelativePath(path, srcDir, name, historicalLocation)
+      if (rel && path.endsWith('.tex') && !currentFiles.has(rel) && publishedInput) {
+        try {
+          if (await sameTexBlob(renderInput, publishedInput, rel)) continue
+        } catch (error) {
+          return res.status(422).json({ error: 'Incomplete TeX diff coverage', detail: `Cannot compare ${rel} on ${texBase} page ${local}: ${error.message}` })
+        }
+      }
       if (!path || (path.endsWith('.tex') && (!rel || !currentFiles.has(rel))) ||
           (path?.endsWith('.bbl') && (!ownBblRecords.length || basename(path) !== ownBblName))) {
         return res.status(422).json({ error: 'Incomplete TeX diff coverage', detail: `Unpaired historical input ${path ? basename(path) : id} on target ${texBase} page ${local}` })

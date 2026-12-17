@@ -168,9 +168,14 @@ test('ordinary whole-document request uses the published source and each pane’
     git('add',file); git('commit','-m','synthetic revision')
     return git('rev-parse','HEAD')
   }
+  writeFileSync(join(repo,'unchanged.tex'),'unchanged\n')
+  writeFileSync(join(repo,'changed.tex'),'before\n')
+  git('add','unchanged.tex','changed.tex')
   const oldInput = commit('before copper after\n')
   git('commit','--allow-empty','-m','selected occurrence','-m','Tlda-Build-Tree: '+oldInput)
   const old = git('rev-parse','HEAD')
+  writeFileSync(join(repo,'changed.tex'),'after\n')
+  git('add','changed.tex')
   const current = commit('before silver after\n')
   const occurrence = {sourceRevision:current,commitHash:current,acceptSeq:41,buildReadyAt:12345}
   await writeSentinel('doc-'+name,{...occurrence,timestamp:12345})
@@ -320,6 +325,18 @@ test('ordinary whole-document request uses the published source and each pane’
   const [unpairedStatus,unpairedProblem]=await post(current)
   assert.equal(unpairedStatus,422);assert.match(unpairedProblem.detail,/Unpaired historical input other.tex/)
   assert.equal(unpairedProblem.shapes,undefined)
+
+  // An unchanged file may contribute to just one side of this page break.
+  writeFileSync(join(selfDir,'notes.synctex.gz'),gzipSync(unpaired.replace('other.tex','unchanged.tex')))
+  const [movedStatus,movedBody]=await post(current)
+  assert.equal(movedStatus,200)
+  assert.deepEqual(movedBody.shapes,[])
+
+  writeFileSync(join(oldDir,'notes.synctex.gz'),gzipSync(unpaired.replace('other.tex','changed.tex')))
+  const [changedStatus,changedProblem]=await post(old)
+  assert.equal(changedStatus,422)
+  assert.match(changedProblem.detail,/Unpaired historical input changed.tex/)
+  assert.equal(changedProblem.shapes,undefined)
 
   // A historical SVG for the accepted revision cannot supply the current BBL.
   const withBbl = `SyncTeX Version:1\nInput:1:${join(src,file)}\nInput:2:${join(out,'notes.bbl')}\nUnit:1\nMagnification:1000\n{1\nx1,1:0,65536\nx2,1:0,65536\n}\n`
