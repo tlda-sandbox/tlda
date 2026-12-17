@@ -79,6 +79,9 @@ test('notebook passkeys, live ink, playback and write revocation on an installed
     await p.goto(origin + '/app.html', { waitUntil: 'domcontentloaded', timeout: 140000 })
     await p.waitForFunction(() => document.documentElement.dataset.paperReady === 'true', null, { timeout: 45000 })
     await p.locator('.bookLayersBadge').waitFor()
+    const lean = await p.locator('.paper-lean-toggle').first().boundingBox()
+    const layers = await p.locator('.bookLayersBadge').boundingBox()
+    if (lean) assert.ok(lean.y + lean.height <= layers.y, 'the layers menu clears Paper ⇄ Lean')
     if (name) {
       await chip(p).click()
       await p.locator('input[name=name]').fill(name)

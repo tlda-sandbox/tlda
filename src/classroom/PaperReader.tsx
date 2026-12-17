@@ -146,6 +146,7 @@ function installSnapshot(editor: Editor, { paper, pages, parts, content }: Snaps
 function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
   const [editor, setEditor] = useState<Editor | null>(null)
   const { paper, pages, content } = snapshot
+  const [layerSlot, setLayerSlot] = useState<HTMLDivElement | null>(null)
   const mine = useMemo(() => atom('personal paper notes', true), [])
   const visibility = useMemo(() => (shape: TLShape) =>
     mine.get() || ['svg-page', 'html-page'].includes(shape.type as string) ? 'inherit' as const : 'hidden' as const, [mine])
@@ -192,7 +193,7 @@ function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
         <PenToolWheel />
         <ToolNameHud />
         <div className="bottom-panels">
-          <ReaderPills projectName={paper.project} />
+          <ReaderPills projectName={paper.project} after={STORE_HTTP && <div ref={setLayerSlot} />} />
         </div>
         <WorkshopEffectsContext.Provider value={false}>
           <DocumentPanel resetOnClose
@@ -207,7 +208,7 @@ function PaperCanvas({ snapshot }: { snapshot: Snapshot }) {
         {editor && paper.sections.length > 0 && <AnnotationViewer mainEditor={editor} leanDocView={content.leanDocView} />}
         {editor && <AnnotationViewer mainEditor={editor} />}
       </Tldraw>
-      {STORE_HTTP && editor && <PaperRoom origin={STORE_HTTP} paper={paper} editor={editor} mine={mine} />}
+      {STORE_HTTP && editor && <PaperRoom origin={STORE_HTTP} paper={paper} editor={editor} mine={mine} layerSlot={layerSlot} />}
     </section>
   </PublishedPaperContext.Provider></ProjectContext.Provider>
 }

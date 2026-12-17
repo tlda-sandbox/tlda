@@ -30,15 +30,8 @@ export function paperRoom(origin: string, documentKey: string) {
   }
   return {
     uri: origin.replace(/^http/, 'ws') + '/sync/doc-' + documentKey,
-    async signup(name: string) {
-      const { saveClassroomPasskey } = await import('./classroomPasskeys')
-      await post(root + '/signup', { name })
-      await saveClassroomPasskey('notebook', undefined, api)
-    },
-    async signIn() {
-      const { signInWithClassroomPasskey } = await import('./classroomPasskeys')
-      return signInWithClassroomPasskey('notebook', api)
-    },
+    passkeys: api,
+    signup: (name: string) => post(root + '/signup', { name }),
     signOut: () => post(root + '/signout'),
     async access(): Promise<PaperAccess> { return (await read(base + '/access')).json() },
     async writers(): Promise<Writer[]> { return (await read(base + '/writers')).json() },

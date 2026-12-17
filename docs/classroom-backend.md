@@ -66,8 +66,10 @@ before reporting it delivered.
 
 ## Notebook rooms
 
-A published paper keeps personal marks in the reader’s browser. To add a
-shared room, stage the paper with `bin/stage-paper-snapshot.mjs --feedback-origin
+A published paper keeps personal marks in the reader’s browser. Build the
+reader with `VITE_BASE_PATH=./ pnpm exec vite build` so dynamically loaded
+files resolve inside each paper. To add a shared room, stage the paper with
+`bin/stage-paper-snapshot.mjs --feedback-origin
 https://rooms.example.org` alongside the usual snapshot arguments. Run a
 dedicated Classroom process with its own `TLDA_CLASSROOM_DB` and
 `TLDA_CLASSROOM_FILES_DIR`, both outside the published directory. Serve the

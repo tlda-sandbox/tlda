@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useValue, type Atom, type Editor } from 'tldraw'
 import { paperDocumentKey } from '../../shared/paper-feedback.mjs'
 import { VoiceNoteButton } from '../DocumentPanel'
@@ -9,13 +10,14 @@ import { discardSticky, getStickySession, startSticky } from '../sticky/stickySe
 import { useOutsidePointerDown, within } from '../outside-pointerdown'
 import { BookLayersControl } from './BookLayersControl'
 import { SyncedLayer } from './ClassroomApp'
+import { saveClassroomPasskey, signInWithClassroomPasskey } from './classroomPasskeys'
 import { CLASSROOM_SHAPE_UTILS } from './classroomShapeUtils'
 import { paperRoom, type PaperAccess, type Writer } from './paperFeedbackApi'
 import type { Paper } from './paperSource'
 import './PaperFeedback.css'
 
-export function PaperRoom({ origin, paper, editor, mine }: {
-  origin: string; paper: Paper; editor: Editor; mine: Atom<boolean>
+export function PaperRoom({ origin, paper, editor, mine, layerSlot }: {
+  origin: string; paper: Paper; editor: Editor; mine: Atom<boolean>; layerSlot: HTMLDivElement | null
 }) {
   const doc = useMemo(() => paperDocumentKey(paper), [paper])
   const api = useMemo(() => paperRoom(origin, doc), [origin, doc])
@@ -95,11 +97,14 @@ export function PaperRoom({ origin, paper, editor, mine }: {
           </fieldset>}
           <button disabled={busy} onClick={() => void run(api.signOut, true)}>Sign out</button>
         </> : <>
-          <button disabled={busy} onClick={() => void run(api.signIn, true)}>Sign in with passkey</button>
+          <button disabled={busy} onClick={() => void run(() => signInWithClassroomPasskey('notebook', api.passkeys), true)}>Sign in with passkey</button>
           <form onSubmit={event => {
             event.preventDefault()
             const name = String(new FormData(event.currentTarget).get('name')).trim()
-            void run(() => api.signup(name), true)
+            void run(async () => {
+              await api.signup(name)
+              await saveClassroomPasskey('notebook', undefined, api.passkeys)
+            }, true)
           }}>
             <label>Name <input name="name" autoComplete="name" required maxLength={80} /></label>
             <button disabled={busy}>Sign up with passkey</button>
@@ -108,7 +113,7 @@ export function PaperRoom({ origin, paper, editor, mine }: {
         {error && <div role="alert">{error}</div>}
       </div>}
     </div>
-    {layer && <div className="classroom-layer-controls">
+    {layer && layerSlot && createPortal(
       <BookLayersControl state={{ target: writing ? 'common' : 'mine', layers: [
         { id: 'common', label: 'Room', visible: roomVisible, targetable: writable },
         { id: 'mine', label: 'Mine', visible: mineVisible, targetable: true },
@@ -118,8 +123,8 @@ export function PaperRoom({ origin, paper, editor, mine }: {
           else mine.set(true)
           setTarget(id)
         }}
-        onVisibilityChange={(id, value) => id === 'mine' ? mine.set(value) : showRoom(value)} />
-    </div>}
+        onVisibilityChange={(id, value) => id === 'mine' ? mine.set(value) : showRoom(value)} />,
+      layerSlot)}
     {writing && <VoiceNoteButton classroom={{ doc, recording: false, startSticky(audioOnly) {
       void startSticky(doc, { audioOnly, destination: { store: memoryDraftStore(), send: api.upload } })
     } }} />}
