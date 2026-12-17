@@ -18,8 +18,8 @@ import { dispatchManagedAnnotationViewerHide } from '../wm/annotation-viewer-sur
 const frameDocument = `<!doctype html><meta http-equiv="Content-Security-Policy"
   content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">
   <style>html{overscroll-behavior:contain;overflow-anchor:none;overflow-x:hidden}
-  body{margin:0;background:#ddd;font:14px system-ui}section{background:white;position:absolute;width:100%}
-  [role=alert]{position:sticky;top:0;padding:12px;color:#802020}</style>
+  body{margin:0;font:14px system-ui;color:var(--text-bright)}section{position:absolute;width:100%}
+  [role=alert]{position:sticky;top:0;padding:12px}</style>
   <body></body>`
 
 type Page = { url: string; target: string; number: number; width: number; top: number; height: number }
@@ -35,7 +35,10 @@ async function readPaper(config: DocConfig, build: string, item: string, target:
     throw new Error(`No built ${target || 'paper'} target in ${config.name}.`)
   }
   const version = `?t=${encodeURIComponent(build)}`
-  const manifest = await fetchDocumentManifest(config.basePath, signal, { fresh: true })
+  const [manifest, { default: ink }] = await Promise.all([
+    fetchDocumentManifest(config.basePath, signal, { fresh: true }),
+    import('../document-pages/svgPageInk.css?raw'),
+  ])
   const pages: Page[] = []
   let height = 0
   for (const { texBase, pages: count } of targets) {
@@ -72,7 +75,7 @@ async function readPaper(config: DocConfig, build: string, item: string, target:
       const found = resolveMapReference(name === texBase ? entries : await labels(name), id, title)
       return found ? position(name, found) : null
     }
-    return { pages, height, anchor, follow, names }
+    return { pages, height, anchor, follow, names, ink }
   }
   throw new Error(`The built ${target || config.name} paper has no label “${item}”.`)
 }
@@ -103,7 +106,7 @@ function PaperPage({ page, paper }: { page: Page; paper: Paper }) {
     })
     return () => abort.abort()
   }, [page, paper.names])
-  return <section ref={host} data-target={page.target} data-page={page.number}
+  return <section ref={host} className="svg-page-content" data-target={page.target} data-page={page.number}
     style={{ top: `${page.top / paper.height * 100}%`, aspectRatio: `1 / ${page.height}` }} />
 }
 
@@ -139,6 +142,25 @@ function LivePaper({ project, item, target, width, height, onPin, offsetRef, ini
   const localOffset = useRef<number | null>(initialOffset ?? null)
   const offset = offsetRef ?? localOffset
   useLayoutEffect(() => () => { if (offsetRef) offsetRef.current = null }, [offsetRef])
+
+  // The iframe has its own cascade. Update ink in place when the reader
+  // changes palette, without replacing the document or losing its scroll.
+  useLayoutEffect(() => {
+    if (!doc) return
+    const root = doc.documentElement
+    const apply = () => {
+      const theme = getComputedStyle(document.body)
+      root.dataset.theme = document.documentElement.dataset.theme ?? 'light'
+      for (const name of ['--text-bright', '--tlda-canvas-background']) {
+        root.style.setProperty(name, theme.getPropertyValue(name))
+      }
+    }
+    apply()
+    const observer = new MutationObserver(apply)
+    observer.observe(document.documentElement, { attributeFilter: ['data-theme'] })
+    observer.observe(document.body, { attributeFilter: ['class'] })
+    return () => observer.disconnect()
+  }, [doc])
 
   useEffect(() => {
     if (!config) return
@@ -203,12 +225,12 @@ function LivePaper({ project, item, target, width, height, onPin, offsetRef, ini
     }
   }, [doc, paper, onPin])
 
-  return <div style={{ width, height, background: 'white', color: '#292929' }}>
-    <div style={{ font: '12px/24px system-ui', textAlign: 'center', paddingInline: 28, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+  return <div style={{ width, height, color: 'var(--text)' }}>
+    <div style={{ font: '12px/24px system-ui', textAlign: 'center', paddingInline: 28, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 'var(--ui-tone-rest)' }}>
       {project} · Live · Read-only
     </div>
     {(problem || failure || !paper) && <div role={problem || failure ? 'alert' : 'status'}
-      style={{ position: 'absolute', inset: '32px 16px auto', padding: 8, zIndex: 1, background: 'white' }}>
+      style={{ position: 'absolute', inset: '32px 16px auto', padding: 8, zIndex: 1, background: 'var(--tlda-canvas-background)' }}>
       {problem || failure || `Opening ${item}…`}
     </div>}
     <iframe title={`${project} · ${item}`} sandbox="allow-same-origin" srcDoc={frameDocument}
@@ -216,6 +238,7 @@ function LivePaper({ project, item, target, width, height, onPin, offsetRef, ini
       style={{ display: 'block', border: 0, width, height: Math.max(1, height - 24), pointerEvents: drawing ? 'none' : 'auto' }} />
     {doc && paper && createPortal(
       <main style={{ position: 'relative', aspectRatio: `1 / ${paper.height}` }}>
+        <style>{paper.ink}</style>
         {visible.map(page => <PaperPage key={`${page.target}:${page.number}`} page={page} paper={paper} />)}
       </main>, doc.body)}
   </div>
