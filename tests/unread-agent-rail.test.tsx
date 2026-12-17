@@ -407,7 +407,7 @@ test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup,
   let foundFeatheredBefore = false
   let foundEnlargedRowHeight = false
   let foundTonedDownChip = false
-  let foundChipBrightOnHoverFocus = false
+  let foundChipKeyboardFocus = false
   let foundQuietDot = false
   root.walkRules((rule) => {
     if (
@@ -432,9 +432,9 @@ test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup,
         if (decl.value.includes('--ui-tone-rest')) foundTonedDownChip = true
       })
     }
-    if (rule.selector === '.fleet-chat-shape .fleet-unread-rail-chip:is(:hover, :focus-visible)') {
+    if (rule.selector === '.fleet-chat-shape .fleet-unread-rail-chip:focus-visible') {
       rule.walkDecls('opacity', (decl) => {
-        if (decl.value === '1') foundChipBrightOnHoverFocus = true
+        if (decl.value === '1') foundChipKeyboardFocus = true
       })
     }
     if (rule.selector === '.fleet-chat-shape .fleet-unread-rail-dot') {
@@ -450,6 +450,6 @@ test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup,
   assert.equal(foundFeatheredBefore, true, 'folded and compact modes use feathered soft-edge blur mask on ::before')
   assert.equal(foundEnlargedRowHeight, true, 'enlarged mode gives agent names 38px touch-friendly height')
   assert.equal(foundTonedDownChip, true, 'folded chip rests at --ui-tone-rest so it stays quiet and respects Quiet chrome')
-  assert.equal(foundChipBrightOnHoverFocus, true, 'folded chip brightens to 1 on hover or focus-visible')
+  assert.equal(foundChipKeyboardFocus, true, 'folded chip retains its keyboard focus cue')
   assert.equal(foundQuietDot, true, 'folded chip dot is 5px and softened at rest')
 })

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import postcss from 'postcss'
 import { scheduleTimeLabel, timerCountdownLabel } from '../src/fleet/activity-render.mjs'
 import { agentNickClass, agentNickColor } from '../src/fleet/agent-palette.mjs'
 
@@ -248,6 +249,24 @@ test('3-tier Focus salience leaves non-HUD toolbars/pills untouched while quieti
   // Receded chat activity must not brighten on hover or focus-within.
   assert.doesNotMatch(fleetChatCss, /body\[data-focus="[^"]+"\][^{]*:hover/)
   assert.doesNotMatch(fleetChatCss, /body\[data-focus="[^"]+"\][^{]*:focus-within/)
+})
+
+test('passing over chat text leaves messages, activity, references and status at rest', () => {
+  const changes = []
+  // Test the whole transcript, including new row types. A control may react
+  // when pointed at directly and a preview can open beside a stable link.
+  const chat = /\.(?:fleet-chat-|chat-|activity-|tool-|agent-nick|ref-chip|lifecycle-card|build-result-)/
+  const panelControl = /\.fleet-(?:composer-|terminal-|filter-|go-bottom|unread-rail-btn)/
+  const icon = /\.(?:drag-handle|code-block-copy|amend-arrow|md-expand-close|bullet-card-go|suggestion-chip-x):hover/
+  postcss.parse(fleetChatCss).walkRules(rule => {
+    for (const selector of rule.selectors) {
+      if (!/:hover|:focus-within/.test(selector) || !chat.test(selector)) continue
+      if (panelControl.test(selector) || icon.test(selector)) continue
+      if (/\.(?:ref-chip-preview|tool-ref-preview|fleet-btn-group)$/.test(selector)) continue
+      changes.push(selector)
+    }
+  })
+  assert.deepEqual(changes, [])
 })
 
 test('Agents uses the status level once while chat filter choices keep the conversation level', () => {

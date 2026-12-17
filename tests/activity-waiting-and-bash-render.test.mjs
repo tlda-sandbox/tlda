@@ -78,11 +78,8 @@ test('a run of polls is one waiting row, with what it waits on and for how long'
 
   const row = rows[0]
   assert.equal(row.querySelector('.waiting-subject').textContent, 'Bash: npm run build')
-  assert.equal(
-    row.querySelector('.waiting-subject').getAttribute('data-waiting-on-id'),
-    'call_parent',
-    'the row points at the call that started the command',
-  )
+  assert.equal(row.querySelector('.waiting-subject').title, 'Bash: npm run build')
+  assert.equal(row.querySelector('.waiting-subject').hasAttribute('data-waiting-on-id'), false)
   const badge = row.querySelector('.tool-waiting-badge')
   assert.ok(badge, 'inline waiting badge is shown')
   assert.ok(badge.getAttribute('data-waiting-since'), 'the ticker has an epoch to count from')

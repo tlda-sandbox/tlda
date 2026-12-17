@@ -6,6 +6,20 @@ Background arrivals, measurement passes, asynchronous refreshes, and status
 transitions may add information off-screen or in reserved space, never push or
 pull the content a person is reading or about to click.
 
+## Reading under the pointer
+
+Never change how text looks just because the pointer passes over it. This
+includes links, names, status, code and tool output in chat. Keep ink, opacity,
+underlines, borders and backgrounds steady. A parent hover rule that lights up
+the row or fades in a handle beside the words also breaks stillness. Slowing
+the transition still changes what the reader sees.
+
+Keep links recognizable at rest. Preserve keyboard focus cues, explicit
+selection and controls such as the preview eye. In the browser, move the
+pointer across real messages and links, pause, then move away. Compare the
+same text and its surroundings throughout the pass, including any delayed
+effects. Check that the link or control still works.
+
 ## The governing physical metaphor
 
 Treat a scrolling view as a **physical sheet of paper behind a fixed window**:

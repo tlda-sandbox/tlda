@@ -132,7 +132,7 @@
   transition: opacity 0.12s, background 0.12s;
 }
 
-.fleet-chat-shape .fleet-unread-rail-chip:is(:hover, :focus-visible) {
+.fleet-chat-shape .fleet-unread-rail-chip:focus-visible {
   opacity: 1;
   background: color-mix(in srgb, var(--text) 8%, transparent);
 }
@@ -147,7 +147,7 @@
   transition: opacity 0.12s;
 }
 
-.fleet-chat-shape .fleet-unread-rail-chip:is(:hover, :focus-visible) .fleet-unread-rail-dot {
+.fleet-chat-shape .fleet-unread-rail-chip:focus-visible .fleet-unread-rail-dot {
   opacity: 1;
 }
 
@@ -229,11 +229,6 @@
   text-shadow: none;
   background: color-mix(in srgb, var(--text) 5%, transparent);
 }
-
-.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-agents-col-name:hover {
-  background: color-mix(in srgb, var(--text) 10%, transparent);
-}
-
 
 /* Lift fleet shapes above doc/canvas content (notes, pages, drawings) — but
    ONLY in the main canvas. TLDraw writes an inline `z-index` on each shape's
@@ -1060,15 +1055,12 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .chip-ope
   opacity: 0.55;
 }
 
-/* Drag handle — thin left strip on activity cards, code block headers, tool lines.
-   Same show/hide behavior as .fleet-btn-group: invisible by default, fades in on
-   mouse movement + hover. No background — just barely-visible '::' colons on a
-   transparent surface, like a very slightly textured area. */
+/* Only the handle reacts to the pointer. Reading across a row must leave
+   the text, neighboring controls and the rest of the card still. */
 .fleet-chat-shape .drag-handle {
   cursor: grab;
   touch-action: none;
   opacity: var(--ui-tone-hidden);
-  transition: opacity 2s;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -1081,15 +1073,8 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .chip-ope
 .fleet-chat-shape .drag-handle::before {
   content: '::';
 }
-html.mousemove .fleet-chat-shape .chat-activity-card:hover > .drag-handle,
-html.mousemove .fleet-chat-shape .code-block-header:hover > .drag-handle,
-html.mousemove .fleet-chat-shape .tool-line:hover > .drag-handle {
-  opacity: var(--ui-tone-dormant);
-  transition: opacity 0.2s;
-}
 .fleet-chat-shape .drag-handle:hover {
-  opacity: var(--ui-tone-rest) !important;
-  transition: none;
+  opacity: var(--ui-tone-rest);
 }
 
 /* Inside code-block-header (flex row): fixed-size flex child */
@@ -1115,10 +1100,6 @@ html.mousemove .fleet-chat-shape .tool-line:hover > .drag-handle {
   bottom: 0;
   width: 12px;
   z-index: 1;
-}
-html.mousemove .fleet-chat-shape .lifecycle-card:hover > .drag-handle {
-  opacity: var(--ui-tone-dormant);
-  transition: opacity 0.2s;
 }
 /* Inside tool-line (flex row): fixed-size flex child */
 .fleet-chat-shape .tool-line > .drag-handle {
@@ -1403,9 +1384,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 .fleet-chat-shape .lc-terminal-card {
   cursor: pointer;
 }
-.fleet-chat-shape .lc-terminal-card:hover {
-  border-color: rgba(86, 156, 214, 0.4);
-}
 
 /* --- Lifecycle cards --- */
 .fleet-chat-shape .lifecycle-card {
@@ -1519,7 +1497,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   cursor: pointer;
   opacity: var(--ui-tone-active);
 }
-.fleet-chat-shape .lifecycle-card .lc-expand-btn:hover { opacity: var(--ui-tone-full); }
 .fleet-chat-shape .lifecycle-card .lc-more {
   margin-top: 4px;
   padding-top: 4px;
@@ -1696,10 +1673,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   font-size: var(--fleet-font-body);
   cursor: pointer;
   opacity: var(--ui-tone-rest);
-  transition: opacity 0.15s;
 }
-.fleet-chat-shape .lifecycle-card .lc-approve-btn:hover { opacity: var(--ui-tone-full); }
-.fleet-chat-shape .lifecycle-card .lc-deny-btn:hover { opacity: var(--ui-tone-full); }
 .fleet-chat-shape .lifecycle-card .lc-approve-btn {
   background: rgba(0, 200, 100, 0.15);
   color: #00c864;
@@ -1779,10 +1753,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   vertical-align: middle;
   margin: 0 2px;
 }
-.fleet-chat-shape .tool-ref:hover {
-  background: rgba(200,176,96,0.2);
-  border-color: rgba(200,176,96,0.4);
-}
 .fleet-chat-shape .tool-ref-type { font-weight: 600; }
 .fleet-chat-shape .tool-ref-preview {
   /* Hover-intent: stays hidden until the cursor rests on the ref for 0.3s, so a
@@ -1820,7 +1790,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   color: var(--orange);
   font-size: var(--fleet-font-secondary);
 }
-/* Resend control on a failed ("not sent") message — subtle until hovered. */
+/* Resend control on a failed ("not sent") message. */
 .fleet-chat-shape .chat-resend-btn,
 .fleet-chat-shape .chat-resend-all-btn,
 .fleet-chat-shape .chat-dismiss-failed-btn {
@@ -1831,12 +1801,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   font-size: var(--fleet-font-body);
   padding: 0 2px;
   opacity: var(--ui-tone-rest);
-  transition: opacity 0.2s;
-}
-.fleet-chat-shape .chat-resend-btn:hover,
-.fleet-chat-shape .chat-resend-all-btn:hover,
-.fleet-chat-shape .chat-dismiss-failed-btn:hover {
-  opacity: var(--ui-tone-full);
 }
 .fleet-chat-shape .chat-failed-actions {
   opacity: var(--ui-tone-active);
@@ -2205,10 +2169,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   border: 1px solid var(--border);
   background: var(--glass-2, rgba(128, 128, 128, 0.06));
   cursor: zoom-in;
-  transition: border-color 0.12s ease;
-}
-.fleet-chat-shape .fleet-chat-log .tool-read-images .chat-image:hover {
-  border-color: var(--accent, #7a9ec8);
 }
 .fleet-chat-shape .tool-read-image-caption {
   font-family: var(--mono);
@@ -2295,7 +2255,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   cursor: pointer;
   opacity: var(--ui-tone-active);
 }
-.fleet-chat-shape .pretty-expand-btn:hover { opacity: var(--ui-tone-full); }
 /* Open, the marker is not a control any more -- it is the fold line, marking
    where the card was folded. Skip: "the expand doesn't flip to collapse when
    expanded but almost vanishes. perhaps just a faint line running from spine
@@ -2422,7 +2381,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   user-select: none !important;
   -webkit-user-select: none !important;
 }
-.fleet-chat-shape .semantic-operation-collapse:hover { opacity: var(--ui-tone-full); }
 .fleet-chat-shape .activity-fold-keep-open {
   background: var(--glass-2);
   color: var(--accent, #7a9ec8);
@@ -2468,7 +2426,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   padding: 5px 0;
   opacity: var(--ui-tone-active);
 }
-.fleet-chat-shape .semantic-operation-more:hover { opacity: var(--ui-tone-full); }
 /* Schedule / timer rows — calm unified inline row with legible contrast across
    light, dark, Warm Dark, and Quiet chrome (never double-dimmed with --text-dim
    + --ui-tone-rest). */
@@ -2531,9 +2488,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   cursor: pointer;
   flex-shrink: 0;
 }
-.fleet-chat-shape .schedule-loop-toggle:hover {
-  color: var(--text);
-}
 .fleet-chat-shape .schedule-loop-chevron {
   display: inline-block;
   width: 0.9em;
@@ -2567,7 +2521,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   border-radius: 4px;
   font-size: var(--fleet-font-body);
   cursor: text;
-  transition: background 0.1s;
   user-select: text !important;
   -webkit-user-select: text !important;
 }
@@ -2613,7 +2566,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   color: var(--text-muted);
   opacity: var(--ui-tone-rest);
 }
-.fleet-chat-shape .activity-header:is(:hover, :focus-visible) .activity-expand {
+.fleet-chat-shape .activity-header:focus-visible .activity-expand {
   color: var(--text-bright);
   opacity: var(--ui-tone-full);
 }
@@ -2801,14 +2754,8 @@ html[data-theme="dark"] .fleet-chat-shape .tool-run-card {
   white-space: nowrap;
   opacity: var(--ui-tone-active);
 }
-.fleet-chat-shape .waiting-subject[data-waiting-on-id] { cursor: pointer; }
 .fleet-chat-shape .waiting-elapsed { margin-left: auto; opacity: var(--content-tone-muted); font-variant-numeric: tabular-nums; }
 body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-chat-shape .waiting-elapsed { display: none; }
-/* The card a waiting row points at, while the row is hovered. */
-.fleet-chat-shape .tool-line.waiting-target {
-  outline: 1px solid var(--tl-color-selected, #2f80ed);
-  outline-offset: 1px;
-}
 
 /* --- Code cards (inside activity) --- */
 .fleet-chat-shape .code-block-wrap {
@@ -2955,10 +2902,6 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   color: var(--accent);
   cursor: pointer;
   border-bottom: 1px dotted var(--accent);
-  transition: opacity 0.15s;
-}
-.fleet-chat-shape .doc-link:hover {
-  opacity: var(--ui-tone-active);
 }
 .fleet-chat-shape .doc-link-unresolved {
   color: inherit;
@@ -4438,8 +4381,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   opacity: var(--ui-tone-active);
 }
 
-/* Amend version stepper (V{n} ◀▶) — subtle, reveals on row hover. Present only
-   on an amended message; steps through prior versions in place. */
+/* Amend version stepper (V{n} ◀▶) steps through prior versions in place. */
 .fleet-chat-shape .amend-versions {
   display: inline-flex;
   align-items: center;
@@ -4447,10 +4389,8 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   margin-left: 5px;
   vertical-align: baseline;
   opacity: var(--ui-tone-dormant);
-  transition: opacity 0.2s;
   user-select: none;
 }
-.fleet-chat-shape .chat-line:hover .amend-versions { opacity: var(--ui-tone-rest); }
 .fleet-chat-shape .amend-vlabel {
   font-size: var(--fleet-font-micro);
   letter-spacing: 0.03em;
@@ -4493,9 +4433,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
    [chips]" (chat#10331098); a small icon may mark it, "whatever. subtle"
    (chat#10331454). The specificity beats the .ref-chip box rules above. */
 .fleet-chat-shape a.ref-chip,
-.fleet-chat-shape a.ref-chip:hover,
-.fleet-chat-shape a.ref-chip.ref-chip-doc,
-.fleet-chat-shape a.ref-chip.ref-chip-doc:hover {
+.fleet-chat-shape a.ref-chip.ref-chip-doc {
   display: inline;
   padding: 0;
   border: 0;
@@ -4514,10 +4452,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
    machine, an annotation) cannot be a link, and is not drawn as a chip either:
    it reads as plain text. The broken colour and the annotation's dot remain. */
 .fleet-chat-shape span.ref-chip,
-.fleet-chat-shape span.ref-chip:hover,
-.fleet-chat-shape span.ref-chip.ref-chip-doc,
-.fleet-chat-shape span.ref-chip.ref-chip-doc:hover,
-.fleet-chat-shape span.ref-chip.ref-chip-annotation:hover {
+.fleet-chat-shape span.ref-chip.ref-chip-doc {
   display: inline;
   padding: 0;
   border: 0;
@@ -4547,23 +4482,8 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   text-underline-offset: 2px;
   cursor: pointer;
 }
-.fleet-chat-shape span.ref-chip[data-canonical-event-ref]:not(.ref-chip-broken):hover,
-.fleet-chat-shape span.ref-chip[data-canonical-range-ref]:not(.ref-chip-broken):hover,
-.fleet-chat-shape span.ref-chip[data-task-ref]:not(.ref-chip-broken):hover,
-.fleet-chat-shape span.ref-chip[data-file-ref]:not(.ref-chip-broken):hover,
-.fleet-chat-shape span.ref-chip[data-commit-ref]:not(.ref-chip-broken):hover,
-.fleet-chat-shape span.ref-chip[data-skill-ref]:not(.ref-chip-broken):hover,
-.fleet-chat-shape span.ref-chip[data-canvas-place-ref]:not(.ref-chip-broken):hover {
-  color: #60a5fa;
-  text-decoration: underline;
-  text-decoration-color: rgba(96, 165, 250, 0.85);
-}
 .fleet-chat-shape .ref-chip .ref-chip-doc-icon { margin-right: 2px; font-size: 0.85em; }
 .fleet-chat-shape span.ref-chip .ref-chip-dot { display: inline-block; vertical-align: middle; margin-right: 3px; }
-.fleet-chat-shape .ref-chip:hover {
-  background: rgba(147, 112, 219, 0.25);
-  border-color: rgba(147, 112, 219, 0.4);
-}
 .fleet-chat-shape .ref-chip-broken {
   color: #dc2626;
   background: rgba(220, 38, 38, 0.1);
@@ -4577,9 +4497,6 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   text-decoration: underline;
   text-decoration-color: rgba(96, 165, 250, 0.4);
   cursor: pointer;
-}
-.fleet-chat-shape .at-ref:hover {
-  text-decoration-color: rgba(96, 165, 250, 0.8);
 }
 .fleet-chat-shape .at-ref-broken {
   color: #f87171;
@@ -4686,11 +4603,6 @@ a[data-doc-url][data-link-state="unavailable"],
   min-width: 0;
   overflow: hidden;
 }
-.fleet-chat-shape .ref-chip-doc:hover {
-  background: rgba(99, 160, 219, 0.28);
-  border-color: rgba(130, 190, 245, 0.55);
-  color: #edf6ff;
-}
 .fleet-chat-shape .ref-chip-doc-icon {
   font-size: var(--fleet-font-secondary);
   line-height: 1;
@@ -4728,10 +4640,6 @@ a[data-doc-url][data-link-state="unavailable"],
   cursor: default;
   gap: 3px;
 }
-.fleet-chat-shape .ref-chip-broken:hover {
-  background: rgba(200, 100, 60, 0.2);
-  border-color: rgba(200, 100, 60, 0.5);
-}
 .fleet-chat-shape .att-upload-failed {
   color: rgba(220, 130, 80, 0.9);
   font-size: var(--fleet-font-secondary);
@@ -4740,10 +4648,6 @@ a[data-doc-url][data-link-state="unavailable"],
 .fleet-chat-shape .ref-chip-annotation {
   cursor: pointer;
   gap: 3px;
-}
-.fleet-chat-shape .ref-chip-annotation:hover {
-  background: rgba(147, 112, 219, 0.3);
-  border-color: rgba(147, 112, 219, 0.5);
 }
 .fleet-chat-shape .ref-chip-dot {
   width: 6px;
@@ -6780,31 +6684,21 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   font-size: var(--fleet-font-body);
   font-family: inherit;
   font-weight: 500;
-  transition: background 0.15s;
 }
 .fleet-chat-shape .plan-approve-btn {
   background: rgba(122, 184, 160, 0.2);
   color: var(--green);
   border: 1px solid rgba(122, 184, 160, 0.3);
 }
-.fleet-chat-shape .plan-approve-btn:hover {
-  background: rgba(122, 184, 160, 0.35);
-}
 .fleet-chat-shape .plan-supervised-btn {
   background: rgba(100, 180, 255, 0.15);
   color: #64b4ff;
   border: 1px solid rgba(100, 180, 255, 0.25);
 }
-.fleet-chat-shape .plan-supervised-btn:hover {
-  background: rgba(100, 180, 255, 0.28);
-}
 .fleet-chat-shape .plan-reject-btn {
   background: rgba(229, 85, 85, 0.15);
   color: var(--red);
   border: 1px solid rgba(229, 85, 85, 0.25);
-}
-.fleet-chat-shape .plan-reject-btn:hover {
-  background: rgba(229, 85, 85, 0.28);
 }
 .fleet-chat-shape .plan-card-approved .plan-card-actions,
 .fleet-chat-shape .plan-card-supervised .plan-card-actions,
@@ -6902,9 +6796,6 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   cursor: pointer;
   user-select: none;
 }
-.fleet-chat-shape .build-result-header:hover {
-  background: rgba(100, 160, 220, 0.07);
-}
 .fleet-chat-shape .build-result-icon {
   flex-shrink: 0;
   font-size: var(--fleet-font-secondary);
@@ -6998,24 +6889,15 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   border-left: 3px solid rgba(60, 180, 110, 0.7);
   background: rgba(60, 180, 110, 0.05);
 }
-.fleet-chat-shape .build-result-card.build-result-current .build-result-header:hover {
-  background: rgba(60, 180, 110, 0.08);
-}
 .fleet-chat-shape .build-result-card.build-result-stale {
   border-color: rgba(140, 140, 150, 0.3);
   border-left: 3px solid rgba(140, 140, 150, 0.55);
   background: rgba(140, 140, 150, 0.04);
 }
-.fleet-chat-shape .build-result-card.build-result-stale .build-result-header:hover {
-  background: rgba(140, 140, 150, 0.07);
-}
 .fleet-chat-shape .build-result-card.build-result-failed {
   border-color: rgba(217, 52, 43, 0.4);
   border-left: 3px solid rgba(217, 52, 43, 0.7);
   background: rgba(217, 52, 43, 0.06);
-}
-.fleet-chat-shape .build-result-card.build-result-failed .build-result-header:hover {
-  background: rgba(217, 52, 43, 0.1);
 }
 
 /* Plan mode badge on agent nick */
@@ -7026,13 +6908,9 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   margin: 0 2px;
   vertical-align: middle;
   opacity: var(--ui-tone-active);
-  transition: opacity 0.15s;
 }
 .fleet-chat-shape .plan-mode-badge.plan-badge-click {
   cursor: pointer;
-}
-.fleet-chat-shape .plan-mode-badge.plan-badge-click:hover {
-  opacity: var(--ui-tone-full);
 }
 
 /* --- Doc Clip Shape --- */
@@ -7181,10 +7059,6 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   cursor: wait;
   opacity: var(--ui-tone-rest);
 }
-.fleet-chat-shape .fleet-dead-reanimate:hover {
-  opacity: var(--ui-tone-full);
-  color: var(--text-bright);
-}
 .fleet-chat-shape .fleet-dead-reanimate-status {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -7205,7 +7079,6 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
 .fleet-chat-shape .suggestion-chip-label {
   opacity: var(--ui-tone-dormant);
   cursor: pointer;
-  transition: opacity 0.2s;
   /* Cap each label so a long one can't blow out the row — the full label +
      text always show in the hover tooltip. */
   display: inline-block;
@@ -7215,22 +7088,16 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   white-space: nowrap;
   vertical-align: bottom;
 }
-.fleet-chat-shape .suggestion-chip-label:hover {
-  opacity: var(--ui-tone-active);
-}
 .fleet-chat-shape .suggestion-group-sep {
   opacity: var(--ui-tone-dormant);
 }
-/* Dismiss ✕ on the LEFT of the group — invisible at rest, fades in on group hover. */
+/* Dismiss ✕ on the left of the group. */
 .fleet-chat-shape .suggestion-chip-x {
   margin-right: 4px;
   font-size: var(--fleet-font-secondary);
   cursor: pointer;
   opacity: var(--ui-tone-hidden);
   transition: opacity 0.15s;
-}
-.fleet-chat-shape .suggestion-group:hover .suggestion-chip-x {
-  opacity: var(--ui-tone-rest);
 }
 .fleet-chat-shape .suggestion-chip-x:hover {
   opacity: var(--ui-tone-full);

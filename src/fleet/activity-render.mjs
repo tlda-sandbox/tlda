@@ -2214,7 +2214,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       const isInFlightWait = !isTerminal && !t._prettyResult && !isScheduleWakeup
         && (t._toolStatus === 'started' || Boolean(t._waitKey))
       // Explicit poll-waiting rows (e.g. Codex CodeOutput/BashOutput polling a
-      // background cell/session) link back to the parent call and carry an
+      // background cell/session) name the parent call and carry an
       // inline `waiting · Ns` badge instead of repeating "Waiting for output".
       const isExplicitPollWait = isInFlightWait
         && Boolean(t._waitKey)
@@ -2223,11 +2223,10 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       if (isExplicitPollWait) {
         const since = Date.parse(t._waitFirstTs || t.timestamp || '') || Date.now()
         const subject = t._toolInput?.waitingOn || t._toolName || ''
-        const parentId = t._toolInput?._semanticWaitingOnId || ''
         return `<div class="tool-line tool-waiting-row" data-line="${num}" data-tool-name="${esc(t._toolName || '')}">`
           + `<span class="drag-handle" title="Drag tool call"></span>`
           + `<span class="tool-linenum">${num}</span>`
-          + `<span class="waiting-subject"${parentId ? ` data-waiting-on-id="${esc(parentId)}"` : ''} title="${esc(subject)}">${esc(subject)}</span>`
+          + `<span class="waiting-subject" title="${esc(subject)}">${esc(subject)}</span>`
           + `<span class="tool-waiting-badge" data-waiting-since="${since}">waiting · <span class="waiting-elapsed">${esc(waitingElapsedLabel(since))}</span></span>`
           + `</div>`
       }
