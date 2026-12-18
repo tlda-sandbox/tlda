@@ -134,7 +134,7 @@ function applyNormalizedOptions(params = {}, modelSpec = {}) {
   }
 }
 
-export function spawnOptionMetadata(params = {}, modelSpec = {}) {
+export function spawnOptionMetadata(params = {}, modelSpec = {}, config = params.config) {
   const normalizedOptions = modelSpec?.normalizedOptions && typeof modelSpec.normalizedOptions === 'object' && !Array.isArray(modelSpec.normalizedOptions)
     ? modelSpec.normalizedOptions
     : {}
@@ -161,13 +161,24 @@ export function spawnOptionMetadata(params = {}, modelSpec = {}) {
     ? modelSpec.normalizedModelRequest.warnings
     : (Array.isArray(params.launchWarnings) ? params.launchWarnings : [])
   const launchWarnings = raw
-    .filter(w => w && w.message)
+    .filter(w => w && w.message && !(config && w.option === 'guidance'))
     .map(w => ({
       option: String(w.option || ''),
       value: String(w.value || ''),
       model: String(w.model || ''),
       message: String(w.message),
     }))
+  // An older record without its launch configuration says nothing about guidance.
+  if (config && (params.kind || modelSpec?.harness) !== 'bot') {
+    const dir = config.agentConfigDir
+    if (!dir || path.basename(dir) === 'base') {
+      launchWarnings.push({
+        option: 'guidance', value: dir ? 'base' : 'none',
+        model: modelSpec?.alias || params.model || '',
+        message: dir ? 'This agent started with base guidance only.' : 'This agent started without configured project guidance.',
+      })
+    }
+  }
   return {
     optionsRecorded: true,
     modelOptions: clean,
@@ -182,14 +193,7 @@ export function launchMetadataFromRecipe(recipe = {}, { permissionGrant = null }
   if (!hasRecipe && !resolvedGrant) return null
   const model = recipe?.modelSpec?.alias || recipe?.model || null
   const optionMeta = hasRecipe
-    ? spawnOptionMetadata(
-        {
-          effort: recipe.effort,
-          modelOptions: recipe.modelOptions,
-          launchWarnings: recipe.launchWarnings,
-        },
-        recipe.modelSpec || {},
-      )
+    ? spawnOptionMetadata(recipe, recipe.modelSpec || {})
     : {}
   // Who asked for the mint, so the server can record whose agent it is.
   const mintedBy = typeof recipe?.requester?.id === 'string' && recipe.requester.id.startsWith('fleet:')
@@ -969,7 +973,7 @@ async function spawnFresh(params) {
                 model,
                 effort: params.effort,
                 kind: requestedKind,
-                metadata: { ...permissionMetadata(launchPolicy.permissionGrant, launchPolicy.leasePolicy), ...spawnOptionMetadata(params, modelSpec) },
+                metadata: { ...permissionMetadata(launchPolicy.permissionGrant, launchPolicy.leasePolicy), ...spawnOptionMetadata(params, modelSpec, config) },
                 machineId: params.machineId,
                 api,
                 ...shellReservationOptions(params),
@@ -982,7 +986,7 @@ async function spawnFresh(params) {
                 model,
                 effort: params.effort,
                 kind: requestedKind,
-                metadata: { ...permissionMetadata(launchPolicy.permissionGrant, launchPolicy.leasePolicy), ...spawnOptionMetadata(params, modelSpec) },
+                metadata: { ...permissionMetadata(launchPolicy.permissionGrant, launchPolicy.leasePolicy), ...spawnOptionMetadata(params, modelSpec, config) },
                 machineId: params.machineId,
                 api,
                 ...shellReservationOptions(params),

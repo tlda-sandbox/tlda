@@ -433,7 +433,9 @@ export function agentLaunchWarningIcon(id, ctx) {
   const warnings = ctx.agentLaunchWarnings?.(id) || []
   const options = [...new Set(warnings.map(warning => warning?.option).filter(option => typeof option === 'string' && option.trim()))]
   if (!options.length) return ''
-  const title = `Launch warning: ${options.map(option => `${option} was accepted anyway on the last launch`).join('; ')}`
+  const title = `Launch warning: ${options.map(option => option === 'guidance'
+    ? warnings.find(w => w?.option === option).message
+    : `${option} was accepted anyway on the last launch`).join('; ')}`
   return ` <span class="agent-launch-warning" role="img" title="${esc(title)}" aria-label="${esc(title)}">⚠</span>`
 }
 

@@ -2525,6 +2525,7 @@ async function rpcMint(params = {}) {
   const resolvedOptionMeta = spawnOptionMetadata(
     { effort: resolvedEffort, modelOptions: requestedModelOptions },
     modelSpec,
+    spawnConfig,
   )
   const mintMetadata = {
     ...permissionMetadata(grant.permissionGrant),

@@ -14,8 +14,36 @@ import {
   hasRecordedFleetAgentSpawnOptions,
 } from '../src/shapes/FleetAgentDirectoryModel.ts'
 import { autoDereferenceChatHtml } from '../src/fleet/reference-preview.mjs'
+import { agentLaunchWarningIcon } from '../src/fleet/chat-render.mjs'
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
+
+test('base and unset guidance reach the chat icon alongside model warnings on mint and wake', () => {
+  const effort = { option: 'effort', value: 'low', model: 'example', message: 'Low effort' }
+  const modelSpec = { alias: 'example', harness: 'codex', normalizedModelRequest: { warnings: [effort] } }
+  for (const [config, value] of [
+    [{}, 'none'],
+    [{ agentConfigDir: '/example/configs/base' }, 'base'],
+    [{ agentConfigDir: '/example/configs-team/base/' }, 'base'],
+    [{ agentConfigDir: '/example/configs/math' }, null],
+  ]) {
+    const options = spawnOptionMetadata({ config }, modelSpec)
+    const recipe = { config, modelSpec, ...options }
+    const meta = extractLaunchMetadataPatch({ launch_metadata: launchMetadataFromRecipe(recipe) })
+    assert.deepEqual(meta.launchWarnings, options.launchWarnings)
+    assert.deepEqual(meta.launchWarnings[0], effort)
+    assert.equal(meta.launchWarnings.length, value ? 2 : 1)
+    if (value) assert.equal(meta.launchWarnings[1].value, value)
+    const icon = agentLaunchWarningIcon('example', { agentLaunchWarnings: () => meta.launchWarnings })
+    assert.match(icon, /effort was accepted/)
+    assert.equal(icon.includes('guidance'), !!value)
+  }
+  const base = { config: { agentConfigDir: '/example/configs/base' } }
+  const recorded = spawnOptionMetadata(base)
+  assert.deepEqual(launchMetadataFromRecipe({ ...base, ...recorded }).launchWarnings, recorded.launchWarnings)
+  assert.equal(spawnOptionMetadata({ ...recorded, config: { agentConfigDir: '/example/configs/app' } }).launchWarnings, undefined)
+  assert.equal(spawnOptionMetadata({ config: {} }, { harness: 'bot' }).launchWarnings, undefined)
+})
 
 test('spawnOptionMetadata and launchMetadataFromRecipe record effective options and mark default launches as recorded', () => {
   const defaultMeta = spawnOptionMetadata({}, {})
