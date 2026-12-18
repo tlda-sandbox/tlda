@@ -150,8 +150,7 @@ test('loadSynctex and diff-region read coherent synctex + bbl from outputDir whe
   initSyncRooms(projects)
   await createProject({
     name: 'coherence-fixture',
-    mainFile: 'arXiv_v2.tex',
-    format: 'svg',
+    documentRoots: [{ path: 'arXiv_v2.tex', format: 'svg' }],
   })
   await updateProject('coherence-fixture', {
     targets: [
@@ -496,8 +495,7 @@ test('loadSynctex and diff-region read coherent synctex + bbl from outputDir whe
   // Verify a non-LaTeX deck (format: 'html') source-only publish skips the carry completely
   await createProject({
     name: 'deck-fixture',
-    mainFile: 'slides.qmd',
-    format: 'html',
+    documentRoots: [{ path: 'slides.qmd', format: 'html' }],
   })
   const deckSrcDir = sourceDir('deck-fixture')
   writeFileSync(join(deckSrcDir, 'slides.qmd'), '# Slides\n')

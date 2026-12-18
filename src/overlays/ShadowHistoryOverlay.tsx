@@ -138,6 +138,7 @@ export function ShadowHistoryOverlay({
 
   // All hooks above — hide via CSS instead of returning null (keeps hooks stable)
   const isHidden = isCurrent
+  const comparing = wholeDocumentDiffVisible && !wholeDocumentDiffError
 
   let labelText: React.ReactNode
   if (layoutError) {
@@ -274,12 +275,12 @@ export function ShadowHistoryOverlay({
 
         {onToggleWholeDocumentDiff && (
           <button
-            className={`shadow-scrubber-action${wholeDocumentDiffVisible ? ' active' : ''}`}
+            className={`shadow-scrubber-action${comparing ? ' active' : ''}`}
             onClick={onToggleWholeDocumentDiff}
-            aria-pressed={wholeDocumentDiffVisible}
-            title={wholeDocumentDiffVisible ? 'Stop comparing changes' : 'Highlight changes between the current and historical document'}
+            aria-pressed={wholeDocumentDiffError ? undefined : comparing}
+            title={wholeDocumentDiffError ? 'Dismiss comparison error' : comparing ? 'Stop comparing changes' : 'Highlight changes between the current and historical document'}
           >
-            {wholeDocumentDiffLoading ? `Cancel ${wholeDocumentDiffProgress || ''}` : wholeDocumentDiffVisible ? 'Hide diff' : 'Show diff'}
+            {wholeDocumentDiffError ? 'Dismiss error' : wholeDocumentDiffLoading ? `Cancel ${wholeDocumentDiffProgress || ''}` : comparing ? 'Hide diff' : 'Show diff'}
           </button>
         )}
 
