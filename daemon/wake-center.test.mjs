@@ -1,6 +1,30 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { recordWakeClaudeCenter, resolveWakeClaudeCenter } from './wake-center.mjs'
+import { recordWakeClaudeCenter, resolveWakeClaudeCenter, wakeLaunchConfig } from './wake-center.mjs'
+
+test('a Codex resume follows its recorded session across copies of the same lane only', async t => {
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wake-codex-'))
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+  const original = path.join(home, '.tlda/configs/math')
+  const config = { home, agentConfigDir: path.join(home, '.tlda/configs-team/math'), models: { current: true } }
+  const sessionPath = path.join(original, 'codex/sessions/2026/01/01/rollout-stamp-saved.jsonl')
+  fs.mkdirSync(path.dirname(sessionPath), { recursive: true })
+  fs.writeFileSync(sessionPath, '')
+  const saved = {
+    launchRecipe: { config: { agentConfigDir: original } }, processState: { harness: 'codex' },
+    sessionId: 'saved', sessionPath,
+  }
+  assert.deepEqual(wakeLaunchConfig(saved, config), { ...config, agentConfigDir: original })
+  const otherLane = { ...config, agentConfigDir: path.join(home, '.tlda/configs-team/app') }
+  assert.equal(wakeLaunchConfig(saved, otherLane), otherLane)
+  assert.equal(wakeLaunchConfig({ ...saved, sessionId: 'other' }, config), config)
+  assert.equal(wakeLaunchConfig({ ...saved, processState: { harness: 'claude' } }, config), config)
+  fs.unlinkSync(sessionPath)
+  assert.equal(wakeLaunchConfig(saved, config), config)
+})
 
 const facts = {
   launchRecipe: { kind: 'claude', model: 'example', modelSpec: { id: 'claude-example' } },

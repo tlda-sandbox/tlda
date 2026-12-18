@@ -1,4 +1,19 @@
-import { claudeCenterChoices, validateClaudeCenter } from '../agent-launch/claude-center.mjs'
+import { existsSync } from 'node:fs'
+import { join, resolve, sep } from 'node:path'
+import { claudeCenterChoices, counterpartConfigDirs, validateClaudeCenter } from '../agent-launch/claude-center.mjs'
+
+// A project's account can change while Codex sleeps. Its session stays in
+// the original account's copy of the same lane. Keep today's grant and model.
+export function wakeLaunchConfig(facts, config) {
+  const original = facts.launchRecipe?.config?.agentConfigDir
+  const { sessionId, sessionPath } = facts
+  if (facts.processState?.harness !== 'codex' || !sessionId || !sessionPath
+    || !original || !config?.agentConfigDir || original === config.agentConfigDir) return config
+  if (!counterpartConfigDirs(config.agentConfigDir, config).includes(original)
+    || !resolve(sessionPath).startsWith(join(original, 'codex', 'sessions') + sep)
+    || !sessionPath.endsWith(`-${sessionId}.jsonl`) || !existsSync(sessionPath)) return config
+  return { ...config, agentConfigDir: original }
+}
 
 function accountSelectionRefusal(facts) {
   const recipe = facts?.launchRecipe

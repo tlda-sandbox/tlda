@@ -55,7 +55,7 @@
 import { retiredRefusal } from '../daemon/retired-refusal.mjs'
 import { claudeAccountApplies, claudeLaneAccount, resolveMintClaudeCenter } from '../agent-launch/claude-center.mjs'
 import { mintLaneWarning } from '../agent-launch/paper-lane.mjs'
-import { agentAccountChoices, mintForPerson, recordWakeClaudeCenter, resolveWakeClaudeCenter } from '../daemon/wake-center.mjs'
+import { agentAccountChoices, mintForPerson, recordWakeClaudeCenter, resolveWakeClaudeCenter, wakeLaunchConfig } from '../daemon/wake-center.mjs'
 import { createRestart } from '../daemon/restart-core.mjs'
 import { readAppSurface } from '../daemon/app-surface.mjs'
 import { WebSocket } from 'ws'
@@ -2302,7 +2302,7 @@ const wakeMint = createDaemonWakeCore({
       ...recipeForWake(facts.launchRecipe, facts.mintId, { repoRoot: repoRoot() }),
       ...modelOverride,
       claudeCenter: wakeParams.claudeCenter ?? facts.launchRecipe?.claudeCenter,
-      config: wakePermission.config || facts.launchRecipe?.config,
+      config: wakeLaunchConfig(facts, wakePermission.config || facts.launchRecipe?.config),
       // The project's lane now, for a session that has to move into one when
       // the agent is placed on an account. A wake with a grant already carries
       // it in `config`; without one, `config` is the recipe as minted.
