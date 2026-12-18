@@ -185,6 +185,39 @@ test('a historical build reads its originating accepted revision’s named input
   await assert.rejects(historicalRenderInput(name, version), /2 originating version records/)
 })
 
+test('an unchanged rebuild can verify the recorded tree without becoming its producer', async t => {
+  const { name, work, shadowDir, sourceGitDir, store, manuscriptRevision } = await projectWithBothHistories('reused-build')
+  t.after(async () => {
+    await closeProjectStore()
+    fs.rmSync(store, { recursive: true, force: true })
+    fs.rmSync(work, { recursive: true, force: true })
+  })
+  const lifecycle = await sourceLifecycleStore(name)
+  git(work, 'commit', '--allow-empty', '-qm', 'Rebuild\n\nTlda-Build-Tree: ' + manuscriptRevision)
+  git(work, 'push', '-q', sourceGitDir, 'main:refs/heads/manuscript')
+  const later = git(work, 'rev-parse', 'HEAD')
+  lifecycle.recordRevisionAdmission(name, later, 2)
+  const record = () => {
+    git(shadowDir, 'add', '-A')
+    git(shadowDir, 'commit', '-qm', 'Build')
+    const shadowVersion = git(shadowDir, 'rev-parse', 'HEAD')
+    lifecycle.recordRevisionPhase(name, later, 'version', 'versioned', { disposition: 'unchanged', shadowVersion })
+    return shadowVersion
+  }
+  fs.copyFileSync(path.join(work, 'main.tex'), path.join(shadowDir, 'main.tex'))
+  const incomplete = record()
+  await assert.rejects(historicalRenderInput(name, incomplete), /producing build unresolved/)
+  fs.cpSync(path.join(work, 'figures'), path.join(shadowDir, 'figures'), { recursive: true })
+  const equivalent = record()
+  const result = await historicalRenderInput(name, equivalent.slice(0, 7))
+  assert.equal(result.input, equivalent)
+  assert.equal(result.named, false)
+  assert.equal(result.sourceRevision, undefined)
+  assert.equal(result.producerAcceptSeq, undefined)
+  fs.writeFileSync(path.join(shadowDir, 'figures', 'plot.svg'), '<svg>changed</svg>')
+  await assert.rejects(historicalRenderInput(name, record()), /producing build unresolved/)
+})
+
 test('checkout rejects the archive error even when tar extracts successfully', async t => {
   const fixture = await projectWithBothHistories('archive-failure')
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-failure-bin-'))

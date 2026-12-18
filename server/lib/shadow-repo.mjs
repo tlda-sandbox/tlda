@@ -1051,6 +1051,23 @@ export async function checkoutSource(name, ref) {
   return extractHistoricalTree(name, repoDir, ref)
 }
 
+// Re-admitting a revision replaces its previous version phase. An unchanged
+// rebuild can prove the saved snapshot is complete, but cannot identify who
+// produced it. Directory object IDs include the entire subtree and its modes.
+async function matchesReusedBuild(lifecycle, row, repoDir, revision) {
+  const git = await lifecycle.gitRepository()
+  const meta = await git.readCommitMeta(row.sourceRevision)
+  const input = meta && parseBuildTreeTrailer(meta.message)
+  if (!input) return false
+  const tree = async (cwd, ref) => (await execFileAsync('git',
+    ['-c', 'core.quotePath=true', 'ls-tree', ref], { cwd, timeout: 10000 })).stdout
+  const snapshot = await tree(repoDir, revision)
+  const build = await tree(git.gitDir, input)
+  // Only the shadow repository's own generated ignore file may be extra.
+  const ignore = createHash('sha1').update(`blob ${Buffer.byteLength(GITIGNORE_CONTENT)}\0${GITIGNORE_CONTENT}`).digest('hex')
+  return snapshot === build || snapshot.replace(`100644 blob ${ignore}\t.gitignore\n`, '') === build
+}
+
 // Rendering may require a fuller tree than the version's own projection.
 // Restore/revert continue to extract the selected revision itself.
 export async function historicalRenderInput(name, ref) {
@@ -1075,6 +1092,10 @@ export async function historicalRenderInput(name, ref) {
       const origins = rows.filter(({ version: { result } }) => result.disposition === 'committed' ||
         (result.disposition == null && Number.isFinite(result.buildReadyAt) && typeof result.forceEmpty === 'boolean'))
       if (origins.length !== 1) {
+        if (rows.length === 1 && rows[0].version.result.disposition === 'unchanged'
+          && await matchesReusedBuild(lifecycle, rows[0], repoDir, revision)) {
+          return { revision, repoDir, input: revision, named: false, timestamp }
+        }
         throw new Error(`Historical version ${revision}: producing build unresolved (${origins.length} originating version records, ${rows.length} matching records)`)
       }
       producerAcceptSeq = origins[0].acceptSeq
