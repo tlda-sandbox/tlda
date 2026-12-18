@@ -17,6 +17,18 @@ import { workingAgentLookup, reportWorkingAgentLookup, tellAppLaneSafely } from 
 
 export const SYNC_WARNING_DEDUP_MS = 5 * 60 * 1000
 
+// The session ingestor reports failures in error. Use the same cause for
+// the visible warning and for counting repeats.
+export function daemonWarningDetails({ project, warning, message, error, fleet_id }) {
+  const detail = message || [warning, fleet_id, error].filter(Boolean).join(' — ') || 'No detail supplied by the daemon'
+  const baseText = project
+    ? warning === 'document-not-in-revision'
+      ? `⚠️ **${project}** document revision excludes files: ${detail}`
+      : `⚠️ daemon sync error on **${project}**: ${detail}`
+    : `⚠️ daemon warning: ${detail}`
+  return { message: detail, baseText, ...daemonWarningSlot(warning, detail) }
+}
+
 // Slot identity for a daemon warning: the warning name plus the stable cause,
 // so repeats of the identical failure share one counted chat while a changed
 // cause opens a new one. An rpc deadline error carries per-request volatile

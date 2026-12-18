@@ -38,7 +38,7 @@ import { APP_LANE_ADDRESS, APP_LANE_LABEL, buildCardRecipients, createUnattribut
 import { buildCardMetadata } from './lib/build-timings.mjs'
 import { publishBuildCompletion } from './lib/build-completion.mjs'
 import { launchMetadataDiffPatch, preserveRecordedLaunchMetadata } from './lib/agent-launch-metadata.mjs'
-import { createSyncWarningNotices, daemonWarningSlot } from './lib/sync-warning-notices.mjs'
+import { createSyncWarningNotices, daemonWarningDetails } from './lib/sync-warning-notices.mjs'
 import { createFigureProseMemory, figureProseChangesInShadow } from './lib/figure-prose-lint.mjs'
 import { normalizeTaskThreadCursor } from '../shared/task-thread-page.mjs'
 import { fleetSearchLimit } from '../shared/fleet-search-limits.mjs'
@@ -14125,12 +14125,8 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
   }
 
   if (type === 'daemon-warning') {
-    const { project, message, severity, actor } = msg
-    const baseText = project
-      ? msg.warning === 'document-not-in-revision'
-        ? `⚠️ **${project}** document revision excludes files: ${message}`
-        : `⚠️ daemon sync error on **${project}**: ${message}`
-      : `⚠️ daemon warning: ${message}`
+    const { project, severity, actor } = msg
+    const { message, baseText, keySuffix, condition } = daemonWarningDetails(msg)
 
     // A refused save is not stored as a mark: readers compute whether saves
     // reached the project (lib/source-sync-state.mjs) and are told to ask again.
@@ -14142,7 +14138,7 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     const standing = msg.warning === 'sync-refused:not-on-work-branch' ? `${baseText}\n${actor || ''}` : null
     await publishSyncWarningEvent({
       project, baseText, metadataType: 'daemon_warning', severity: severity || 'warning',
-      actor: actor || null, standing, ...daemonWarningSlot(msg.warning, msg.message),
+      actor: actor || null, standing, keySuffix, condition,
     }, () => {
       // A refused save builds nothing. Report it where build results appear
       // once the same standing check as its warning has admitted this notice.
