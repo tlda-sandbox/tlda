@@ -131,7 +131,7 @@ export function createGitRemotes({ sourceDir, run = execFile } = {}) {
     return mergeFetched(name, branch)
   }
 
-  async function push(name, branch, revision = 'HEAD', { env } = {}) {
+  async function push(name, branch, revision = 'HEAD', { env, beforePush } = {}) {
     await verifyRemote(name)
     await verifyBranch(branch)
     const commit = await output(['rev-parse', '--verify', `${revision}^{commit}`])
@@ -145,7 +145,10 @@ export function createGitRemotes({ sourceDir, run = execFile } = {}) {
         }
       }
     }
-    await git(['push', name, `${commit}:refs/heads/${branch}`], env ? { env } : undefined)
+    // A guarded export covers exactly the reviewed branch, even with push.followTags enabled.
+    const flags = beforePush ? ['--no-follow-tags', '--recurse-submodules=no'] : []
+    if (beforePush) await beforePush(commit)
+    await git(['push', ...flags, name, `${commit}:refs/heads/${branch}`], env ? { env } : undefined)
     return { remote: name, branch, commit }
   }
 

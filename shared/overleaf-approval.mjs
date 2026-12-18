@@ -1,5 +1,28 @@
 import { parseCanonicalEventReference } from './canonical-references.mjs'
 
+export function isOverleafRemote(name, destination) {
+  if (name?.toLowerCase() === 'overleaf') return true
+  // Git accepts scp-style destinations with or without a user, unless a slash precedes the colon.
+  const scpHost = String(destination || '').match(/^(?:[^/@:]+@)?([^/:]+):/)?.[1]
+  let host
+  try {
+    host = new URL(destination).hostname || scpHost
+  } catch {
+    // Git's scp syntax need not be a valid standard URL.
+    host = scpHost
+  }
+  return ['overleaf.com', 'git.overleaf.com'].includes(host?.toLowerCase())
+}
+
+export function remotePushEnv(approval) {
+  return {
+    ...process.env,
+    TLDA_REMOTE_PUSH: '1',
+    TLDA_PUSH_APPROVAL_ID: approval || '',
+    OVERLEAF_PUSH_APPROVED: '',
+  }
+}
+
 const AGENT_ENV_KEYS = [
   'FLEET_ID',
   'FLEET_MINT_ID',

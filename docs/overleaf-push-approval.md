@@ -1,28 +1,79 @@
 # Push to Overleaf
 
-From the linked checkout, use the chat ID that explicitly approves sending
-these changes to this Overleaf project. A request to finish the work alone
-doesn’t authorize a push. Review the committed changes, including figures.
-The whole Git history reachable from that commit goes to the remote.
+From the linked checkout, run preflight, review the result, then send
+with the chat ID explicitly approving these changes to this destination.
+A request to finish the work alone doesn’t authorize a push.
 
 ```sh
+tlda project remote preflight overleaf
 tlda project remote push overleaf --approval chat#<approval-message-id>
 ```
 
-The command reads the live branch of the remote named `overleaf`. If it
-reports incoming edits, run `tlda project remote pull overleaf`, review the
-merge, then repeat the push if the approval still covers it. Stop on a
-conflict. Never force a push or use raw Git to publish from an agent session.
+Replace each angle-bracket placeholder before running a command. Add
+`--project <name>` to work from elsewhere on the checkout’s machine.
 
-`verifiedRemoteCommit` identifies the commit read back from Overleaf.
-Check the requested files at that commit. A Git result cannot establish
-that Overleaf compiled the paper or that a collaborator viewed it.
+- **Destination** is the secondary remote named `overleaf`. It must have
+  one matching fetch and push address. The command reads its default
+  branch live. No guess between `main` and `master` is needed.
+- **Source** is the clean `tlda/<project>` work branch and its reachable
+  Git history. Review `files` (the whole tree), `changedFiles` (the net
+  change) and `historyFiles` (paths in outgoing commits, even removed ones).
+  Include figures, code and other tracked files in the review. Git sends
+  one branch, with no extra tags or submodule pushes.
+- **Scope** follows the checkout. For separate main and supplement projects,
+  use each project’s own checkout, destination and approval. A whole-branch
+  export cannot separate files that share history. Leave it off if that
+  history exceeds the approved scope.
+- **Result** gives `verifiedRemoteCommit` after reading the destination
+  back. `unchanged` skips a duplicate. If edits arrive after dispatch,
+  `new-edits` identifies pending local work. Git cannot confirm compilation
+  or what a collaborator sees.
+
+## Idle export
+
+Idle export starts **off**. Only enable it with separate explicit approval
+for repeated exports of this project’s whole work branch to this exact
+remote and branch. A one-time push approval does not cover it.
+
+```sh
+tlda project remote idle overleaf on --approval chat#<ongoing-approval-id>
+tlda project remote status overleaf
+tlda project remote idle overleaf off
+```
+
+The default is one hour. Set `--idle-seconds 1800` on the enable command
+for half an hour. The local daemon keeps the setting in this source
+binding and starts a fresh interval on restart. Edits reset the timer.
+Dirty, staged and untracked work waits for a clean checkout. The daemon
+also checks the branch and index at least once a minute while idle.
+Status shows the latest observation, its time and reason. The daemon log
+retains the sequence. Turn idle export off when approval ends.
+
+## Incoming changes, retry and restore
+
+- Incoming commits or divergent history stop export. Review both sides.
+  If a merge is appropriate, run `tlda project remote pull overleaf`,
+  stop on conflict and review the result. No export merges or forces a push.
+- A failed push or uncertain readback pauses idle export. Repeat preflight.
+  If the intended commit is already there, no push is needed. Otherwise
+  retry the approved command with the same commit. Resume with `idle overleaf on`
+  only if the ongoing approval still covers the reviewed scope.
+- To restore an earlier tree, turn idle export off. Confirm the remote
+  still has exactly the changes to undo. In a clean checkout, use
+  `git revert --no-edit <commit>` for a single ordinary commit. Review
+  the new tree against the intended prior tree, then preflight and send
+  with explicit approval for the restore. Stop for review if another
+  commit intervened or the revert conflicts. Both commits remain in history.
 
 ## How the guards work
 
-The CLI checks for an approval reference before contacting the named
-Overleaf remote. It sends the checked commit to the daemon. The daemon
-refuses a commit outside the project branch’s history.
+The CLI requires approval before contacting the remote for a push. The
+daemon repeats the checks, including the destination, work branch, clean
+checkout and fast-forward ancestry, before sending a pinned commit.
+An alias for an Overleaf URL cannot skip this route. The idle setting
+is local to the machine and project. Changes to the destination or
+default branch stop it. The regular two-way Git polling bridge merges
+incoming changes, so a checkout using it cannot opt into this mode.
 
 The [credential helper](overleaf-access.md) and the per-repository
 `bin/overleaf-pre-push.mjs` hook reject raw agent pushes. They check
@@ -43,13 +94,24 @@ stdin. The helper does not read stdin or change Git config. Do not overwrite an
 existing hook. The local test composes the two hooks and verifies both the exact
 ref stream and the existing hook's refusal behavior.
 
-Run the isolated command check with:
+## Verification
+
+Run the CLI and hook checks serially using disposable local Git repositories.
 
 ```sh
-node --test tests/overleaf-pre-push.test.mjs
+node bin/cli-project-remote-bound-checkout-test.mjs
+node --test --test-concurrency=1 tests/overleaf-pre-push.test.mjs tests/overleaf-credential.test.mjs
 ```
 
-This creates disposable local repositories with synthetic text and local bare
-remotes. It does not contact Overleaf, push a paper, use credentials, install a
-real hook, or change a real remote. Passing it establishes the local helper
-behavior, not installation or protection of existing paper repositories.
+These checks use local bare repositories, a second clone and synthetic
+approval references. They establish no real credential, hook installation
+or Overleaf access.
+
+A service smoke test requires separate authorization for a disposable
+Overleaf project with Git enabled. Use an already linked disposable
+checkout and its [authorized Git credential](overleaf-access.md).
+Review preflight, send one harmless committed edit, then confirm the
+remote commit, file and compile result in the signed-in editor. To test
+idle export there, obtain separate ongoing permission, make one more
+edit, observe one verified update and turn it off. Never use a live
+paper for this check.

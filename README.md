@@ -669,18 +669,19 @@ cd my-paper
 tlda project link my-paper main.tex
 ```
 
-tlda does not sync with Overleaf. When your coauthors have edited on Overleaf,
-bring their changes in; when you want Overleaf to have yours, send them.
+Keep the primary remote and tracking settings intact. For a new clone, add
+the same credential-free address as the secondary remote `overleaf`. From
+the linked checkout, review the outgoing files and branch before sending.
 
 ```bash
-tlda project remote pull origin main
-tlda project remote push origin main
+tlda project remote add overleaf https://git.overleaf.com/your-project-id
+tlda project remote preflight overleaf
 ```
 
-Projects cloned from Overleaf before it renamed its branch use `master` in
-place of `main`. The details, including moving an existing tlda project without
-losing its version history, are in
-[Using tlda](docs/using-tlda.md#project-source-linking-and-history).
+[Push to Overleaf](docs/overleaf-push-approval.md) covers the approved
+command, incoming edits and optional idle export. Idle export starts off.
+See [Using tlda](docs/using-tlda.md#project-source-linking-and-history)
+for moving an existing project without losing its version history.
 
 ### Put it behind an authentication boundary
 
