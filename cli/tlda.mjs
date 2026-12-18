@@ -2142,7 +2142,7 @@ async function cmdRemote() {
         console.log(JSON.stringify(await checkout.preflight(remote), null, 2))
         return
       }
-      params.branch = (await checkout.tip(remote, value)).branch
+      params.branch = await checkout.pullBranch(remote, value)
     }
   }
   const result = await callLocalDaemonLifecycle('project-git-remote', params, { timeoutMs: 300000 })

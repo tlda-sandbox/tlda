@@ -121,18 +121,35 @@ try {
   git(root, 'init', '--bare', '-q', join(root, 'primary.git'))
   local('remote', 'add', 'origin', join(root, 'primary.git'))
   local('remote', 'add', 'supplement', supplement)
+  // Exercise the installed hook through the daemon, including the final
+  // decision of a repository-specific check after a valid reference.
+  const hook = join(checkout, '.git/hooks/pre-push')
+  const veto = join(root, 'reject-update')
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
+  const policy = `#!/bin/sh
+${quote(process.execPath)} ${quote(join(repo, 'bin/overleaf-pre-push.mjs'))} "$@" || exit "$?"
+if test -f ${quote(veto)}; then echo 'Local review still pending' >&2; exit 1; fi
+`
+  writeFileSync(hook, policy, { mode: 0o755, flag: 'wx' })
   await start()
   const primary = await run('push', 'origin')
   assert.deepEqual(request.params, { project: 'paper', operation: 'push', name: 'origin' })
   assert.equal(primary.branch, 'tlda/paper')
   assert.equal(git(join(root, 'primary.git'), 'rev-parse', primary.branch), base)
   local('config', 'remote.supplement.tldaApprovalRequired', 'true')
-  await assert.rejects(run('push', 'supplement', 'master'), /requires explicit push approval/)
-  await assert.rejects(run('push', 'supplement', 'master', '--approval', 'yes'), /Invalid --approval/)
-  assert.equal((await run('push', 'supplement', 'master', '--approval', '12345')).commit, base)
+  const review = (...args) => run('push', 'supplement', 'review', ...args)
+  await assert.rejects(review(), /Cite the chat explicitly approving/)
+  await assert.rejects(review('--approval', 'yes'), /Invalid --approval/)
+  writeFileSync(veto, 'pending')
+  await assert.rejects(review(...approval), /Local review still pending/)
+  assert.equal(git(supplement, 'branch', '--list', 'review'), '')
+  rmSync(veto)
+  assert.equal((await review('--approval', '12345')).commit, base)
+  assert.equal(git(supplement, 'rev-parse', 'refs/heads/review'), base)
   assert.equal(request.params.approval, 'chat#12345')
-  assert.equal(transport().filter(op => op === 'push').length, 3) // seed and two CLI controls
-  console.log('PASS ordinary and classified non-Overleaf pushes, including missing and malformed references')
+  assert.equal(readFileSync(hook, 'utf8'), policy)
+  assert.equal(transport().filter(op => op === 'push').length, 5) // seed, ordinary, two hook refusals, approved
+  console.log('PASS ordinary push, coauthor hook, malformed reference, independent veto and approved local update')
 
   assert.equal(manager.configureOverleafIdle, undefined)
   assert.doesNotMatch(readFileSync(join(repo, 'bin/fleet-daemon.mjs'), 'utf8'), /project-overleaf-idle/)
@@ -278,6 +295,40 @@ try {
   assert.equal(local('status', '--porcelain'), '')
   assert.equal(readFileSync(join(checkout, '.git/config'), 'utf8'), initialConfig)
   console.log('PASS incoming tip preview leaves objects and refs alone, divergence stops, explicit pull preserves both edits')
+
+  // A real fetch and merge through an SSH-form address. The only transport
+  // executable reads the disposable bare repository, without a network client.
+  const transportScript = join(root, 'local-upload-pack')
+  writeFileSync(transportScript, `#!/bin/sh
+test "$1" = "git@example.invalid" && test "$2" = "git-upload-pack 'paper.git'" || exit 24
+exec git-upload-pack ${quote(bare)}
+`, { mode: 0o755 })
+  process.env.GIT_SSH_COMMAND = quote(transportScript)
+  process.env.GIT_SSH_VARIANT = 'simple'
+  process.env.GIT_ALLOW_PROTOCOL = 'file:ssh'
+  local('remote', 'set-url', 'overleaf', 'git@example.invalid:paper.git')
+  const remoteEdit = commit(peer, 'other.tex', 'incoming through SSH')
+  git(peer, 'push', 'origin', 'master')
+  const beforePull = transport()
+  await assert.rejects(preview(), /credential-free Overleaf HTTPS URL/)
+  assert.deepEqual(transport(), beforePull)
+  await assert.rejects(run('pull', 'overleaf', 'wrong-branch'), /Overleaf uses master/)
+  await run('pull', 'overleaf')
+  assert.equal(request.params.branch, 'master')
+  assert.equal(local('show', 'HEAD:other.tex'), 'incoming through SSH')
+  assert.equal(head(), remoteEdit)
+  assert.deepEqual(transport().slice(beforePull.length), ['ls-remote', 'ls-remote', 'fetch'])
+  console.log('PASS SSH-form pull preserves default branch checks and merges the edit, preview stays restricted')
+
+  const ordinary = commit(peer, 'other.tex', 'ordinary pull')
+  git(peer, 'push', 'origin', 'master')
+  local('remote', 'add', 'reviewer', bare)
+  const prior = transport()
+  await run('pull', 'reviewer', 'master')
+  assert.equal(local('show', 'HEAD:other.tex'), 'ordinary pull')
+  assert.equal(head(), ordinary)
+  assert.deepEqual(transport().slice(prior.length), ['fetch'])
+  console.log('PASS ordinary pull runs one fetch and merges the incoming edit')
 } finally {
   await manager?.closeAll()
   await new Promise(resolve => daemon.close(resolve))

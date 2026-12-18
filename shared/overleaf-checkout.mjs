@@ -25,22 +25,23 @@ export function overleafCheckout({ project, sourceDir, workBranch }) {
     if (!url || /[\r\n]/.test(url) || url !== await git('remote', 'get-url', '--push', '--all', name)) {
       throw new Error(`${project}’s ${name} remote has multiple or different fetch and push destinations.`)
     }
-    // The only other supported destination is a local repository for rehearsal.
-    if (!isAbsolute(url) && !/^https:\/\/(?:git@)?git\.overleaf\.com\/[a-zA-Z0-9_-]+\/?$/.test(url)) {
-      throw new Error(`${project} needs one credential-free Overleaf HTTPS URL or an absolute local Git path.`)
-    }
-    return isAbsolute(url) ? await realpath(url) : url
+    return url
   }
 
-  async function tip(name, expectedBranch) {
-    const url = await destination(name)
+  async function tip(name) {
     const refs = await git('ls-remote', '--symref', name, 'HEAD', 'refs/heads/*')
     const branches = [...refs.matchAll(/^([0-9a-f]+)\s+refs\/heads\/(.+)$/gm)]
     const head = /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(refs)?.[1]
     const branch = head ? branches.find(m => m[2] === head) : branches.length === 1 ? branches[0] : null
     if (!branch) throw new Error(`${project}’s ${name} remote advertised ${branches.length} branches without a usable default branch.`)
-    if (expectedBranch && expectedBranch !== branch[2]) throw new Error(`Overleaf uses ${branch[2]} for ${project}. Refused ${expectedBranch}.`)
-    return { project, remote: name, destination: url, branch: branch[2], remoteCommit: branch[1] }
+    return { branch: branch[2], remoteCommit: branch[1] }
+  }
+
+  async function pullBranch(name, expectedBranch) {
+    await destination(name)
+    const { branch } = await tip(name)
+    if (expectedBranch && expectedBranch !== branch) throw new Error(`Overleaf uses ${branch} for ${project}. Refused pull of ${expectedBranch}.`)
+    return branch
   }
 
   async function clean(expected) {
@@ -65,8 +66,13 @@ export function overleafCheckout({ project, sourceDir, workBranch }) {
     if (await git('rev-parse', '--show-prefix')) {
       throw new Error(`${project} is bound to a subdirectory. A whole-branch push would also send the rest of the repository.`)
     }
-    const target = await tip(name)
-    const { branch, remoteCommit } = target
+    // Only the preview prints a destination. Keep its URL restriction out of pulls.
+    const url = await destination(name)
+    if (!isAbsolute(url) && !/^https:\/\/(?:git@)?git\.overleaf\.com\/[a-zA-Z0-9_-]+\/?$/.test(url)) {
+      throw new Error(`${project} needs one credential-free Overleaf HTTPS URL or an absolute local Git path.`)
+    }
+    const displayUrl = isAbsolute(url) ? await realpath(url) : url
+    const { branch, remoteCommit } = await tip(name)
     if (revision !== remoteCommit) {
       // Leave even the local object store untouched. An unknown tip cannot
       // be classified as ahead or divergent without fetching its history.
@@ -84,8 +90,9 @@ export function overleafCheckout({ project, sourceDir, workBranch }) {
     const changedFiles = paths(await git('diff', '--no-renames', '--name-only', '-z', remoteCommit, revision))
     const historyFiles = [...new Set(paths(await git('log', '--format=', '--name-only', '--no-renames', '-z', '-m', `${remoteCommit}..${revision}`)))]
     await clean(revision)
-    return { ...target, sourceBranch: workBranch, revision, scope: 'whole commit and reachable history', files, changedFiles, historyFiles }
+    return { project, remote: name, destination: displayUrl, branch, remoteCommit,
+      sourceBranch: workBranch, revision, scope: 'whole commit and reachable history', files, changedFiles, historyFiles }
   }
 
-  return { tip, preflight }
+  return { pullBranch, preflight }
 }

@@ -18,15 +18,6 @@ export function isOverleafRemote(name, destination) {
   return ['overleaf.com', 'git.overleaf.com'].includes(host?.toLowerCase())
 }
 
-export function remotePushEnv(approval) {
-  return {
-    ...process.env,
-    TLDA_REMOTE_PUSH: '1',
-    TLDA_PUSH_APPROVAL_ID: approval || '',
-    OVERLEAF_PUSH_APPROVED: '',
-  }
-}
-
 const AGENT_ENV_KEYS = [
   'FLEET_ID',
   'FLEET_MINT_ID',
