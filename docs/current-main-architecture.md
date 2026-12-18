@@ -190,8 +190,8 @@ revisions only when the remote head is an ancestor.
 checkout with the advertised remote tip without fetching objects. The
 daemon refuses Overleaf publication through project remotes and the Git
 bridge because a chat reference cannot verify owner approval. Saved idle
-settings are inert. The local lifecycle socket can clear them. Upgrade
-the receiving daemon first since older daemons can still dispatch.
+settings stay untouched and inert. Upgrade the receiving daemon first
+since older daemons can still dispatch.
 
 `tlda project merge` is the route out. `GET /api/projects/:name/shadow/bundle`
 answers `git bundle create --all` over the project's shadow repository, resolved

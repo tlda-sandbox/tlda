@@ -679,7 +679,7 @@ tlda project remote preflight overleaf
 ```
 
 [Overleaf preview](docs/overleaf-push-approval.md) covers incoming edits and
-old idle settings. Manual and idle export are unavailable because tlda
+outgoing history. Manual and idle export are unavailable because tlda
 cannot verify owner approval.
 See [Using tlda](docs/using-tlda.md#project-source-linking-and-history)
 for moving an existing project without losing its version history.

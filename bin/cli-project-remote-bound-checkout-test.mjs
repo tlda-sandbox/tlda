@@ -59,9 +59,7 @@ const run = (...args) => command(root, ...args, '--project', 'paper')
 // Local syntax controls, never sent outside the test directory.
 const approval = ['--approval', 'chat#12345']
 const push = (...args) => run('push', 'overleaf', ...args)
-const status = () => run('status', 'overleaf')
 const on = () => run('idle', 'overleaf', 'on', '--approval', 'chat#23456', '--idle-seconds', '1')
-const off = () => run('idle', 'overleaf', 'off')
 const edit = text => commit(checkout, 'paper.tex', text)
 const refused = /cannot verify owner approval/
 const binding = () => JSON.parse(readFileSync(bindingsFile, 'utf8')).paper
@@ -89,10 +87,8 @@ const daemon = createServer({ allowHalfOpen: true }, socket => {
     try {
       request = JSON.parse(raw)
       const { project, operation, ...params } = request.params
-      assert.ok(['project-git-remote', 'project-overleaf-idle'].includes(request.op))
-      const result = request.op === 'project-overleaf-idle'
-        ? await manager.configureOverleafIdle(project, params)
-        : await manager.remoteOperation(project, operation, params)
+      assert.equal(request.op, 'project-git-remote')
+      const result = await manager.remoteOperation(project, operation, params)
       socket.end(`${JSON.stringify({ ok: true, result })}\n`)
     } catch (error) { socket.end(`${JSON.stringify({ ok: false, error: error.message })}\n`) }
   })
@@ -138,7 +134,8 @@ try {
   assert.equal(transport().filter(op => op === 'push').length, 3) // seed and two CLI controls
   console.log('PASS ordinary and classified non-Overleaf pushes, including missing and malformed references')
 
-  assert.equal((await status()).idle, 'off')
+  assert.equal(manager.configureOverleafIdle, undefined)
+  assert.doesNotMatch(readFileSync(join(repo, 'bin/fleet-daemon.mjs'), 'utf8'), /project-overleaf-idle/)
   commit(checkout, 'panel.pdf', 'panel bytes')
   commit(checkout, 'removed.txt', 'in history')
   local('rm', 'removed.txt')
@@ -165,15 +162,16 @@ try {
   await assert.rejects(push('master', ...approval), refused)
   await assert.rejects(run('push', 'OverLeaf', ...approval), refused)
   await assert.rejects(run('idle', 'overleaf', 'on'), refused)
+  await assert.rejects(run('idle', 'overleaf', 'off'), refused)
+  await assert.rejects(run('status', 'overleaf'), /cannot verify owner approval/)
   await assert.rejects(on(), refused)
   assert.equal(request, null, 'nothing to execute even if the receiving daemon is old')
   const oldPush = { operation: 'push', name: 'overleaf', branch: 'master', revision: tip, approval: approval[1] }
-  const enable = { enabled: true, approval: 'chat#23456', idleSeconds: 1 }
   for (const params of [{ operation: 'push', name: 'overleaf' }, oldPush,
     { ...oldPush, destination: bare, remoteCommit: base, verified: true }]) {
     await assert.rejects(legacy('project-git-remote', params), refused)
   }
-  await assert.rejects(legacy('project-overleaf-idle', enable), refused)
+  await assert.rejects(legacy('project-git-remote', { ...oldPush, operation: 'idle', enabled: true }), /unsupported|unknown/i)
   assert.deepEqual(binding(), original)
   console.log('PASS new CLI blocks calls before dispatch, daemon refuses old and pinned requests and synthetic approval')
 
@@ -200,37 +198,26 @@ try {
   await manager.closeAll()
   const saved = { project: 'paper', sourceDir: checkout, remote: 'overleaf', destination: bare,
     branch: 'master', remoteCommit: base, sourceBranch: plan.sourceBranch, scope: plan.scope,
-    seconds: 1, approval: enable.approval }
+    seconds: 1, approval: 'chat#23456' }
   writeFileSync(bindingsFile, JSON.stringify({ paper: { ...original, overleafIdle: saved } }))
   await start()
   await delay(2200)
-  const paused = await status()
-  assert.equal(paused.idle, 'paused')
-  assert.equal(paused.busy, false)
-  assert.match(paused.last.detail, refused)
   assert.ok(!Object.hasOwn(manager.bindingRecords()[0], 'overleafIdle'))
-  await assert.rejects(legacy('project-overleaf-idle', enable), refused)
   local('remote', 'set-url', 'overleaf', supplement)
   await assert.rejects(on(), refused)
-  await assert.rejects(legacy('project-overleaf-idle', { ...enable, destination: supplement, verified: true }), refused)
-  await assert.rejects(legacy('project-overleaf-idle', { enabled: 'false' }), refused)
   await assert.rejects(legacy('project-git-remote', { ...oldPush, destination: supplement }), refused)
   assert.deepEqual(binding(), { ...original, overleafIdle: saved })
-  assert.equal((await off()).idle, 'off')
-  assert.deepEqual(request.params, { project: 'paper', enabled: false })
-  assert.deepEqual(binding(), { ...original, overleafIdle: null })
   local('remote', 'set-url', 'overleaf', bare)
   await manager.closeAll()
   await start()
-  edit('after disabling')
+  edit('after restart')
   await delay(2200)
-  assert.equal((await status()).idle, 'off')
   await assert.rejects(on(), refused)
-  assert.equal((await off()).idle, 'off')
+  assert.deepEqual(binding(), { ...original, overleafIdle: saved })
   assert.deepEqual(transport(), before)
   assert.equal(head(), base)
   assert.equal(head(supplement), base)
-  console.log('PASS old one-second setting inert on startup, destination replacement refused, disable survives restart')
+  console.log('PASS saved one-second setting inert and unchanged across restart, edit and destination replacement')
 
   writeFileSync(join(checkout, 'new.tex'), 'not committed')
   await assert.rejects(preview(), /dirty checkout/)
@@ -284,7 +271,7 @@ try {
   await run('pull', 'overleaf')
   assert.equal(request.params.branch, 'master')
   assert.equal(local('show', 'HEAD:other.tex'), 'collaborator revision')
-  assert.equal(local('show', 'HEAD:paper.tex'), 'after disabling')
+  assert.equal(local('show', 'HEAD:paper.tex'), 'after restart')
   assert.equal((await preview()).remoteCommit, incoming)
   assert.equal(head(), incoming)
   assert.equal(head(supplement), base)

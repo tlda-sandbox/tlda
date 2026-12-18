@@ -3020,7 +3020,6 @@ function startLocalLifecycleRpc() {
           'project-rebuild': rpcRebuildProject,
           'project-publish-revision': rpcPublishProjectRevision,
           'project-git-remote': ({ project, operation, ...params }) => sourceSync.remoteOperation(project, operation, params),
-          'project-overleaf-idle': ({ project, ...params }) => sourceSync.configureOverleafIdle(project, params),
           'project-source-reline': rpcRelineProjectSource,
         }
         const handler = handlers[op]

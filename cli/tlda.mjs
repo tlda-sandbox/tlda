@@ -281,11 +281,8 @@ tlda project remote pull|checkout <remote> [branch] [--project <name>]
 tlda project remote push <remote> [branch] [--project <name>] [--approval chat#<id>]
 
   Overleaf exports are unavailable because tlda cannot verify owner approval.
-  Preview the outgoing history, inspect an old idle setting or clear it:
-    tlda project remote preflight overleaf
-    tlda project remote status overleaf
-    tlda project remote idle overleaf off
-  Each command also accepts --project <name>. Coauthor pushes still require approval.`,
+  Preview the outgoing history with tlda project remote preflight overleaf [--project <name>].
+  Coauthor pushes still require approval.`,
   push:    'tlda project push [name] [--dir /path]\n\n  Push source files to the server and trigger a rebuild.\n  Project name is inferred from the current directory if omitted.',
   promote: 'tlda project promote <name> --from <source-environment> [--revision <sha>]\n\n  Publish a project from another environment to THIS one. The destination is\n  the active environment — set it with TLDA_ENV or environments.default.\n\n  The server does the transfer: it resolves --from through the destination\'s\n  own config and fetches the built artifact itself, so nothing is uploaded and\n  the source\'s credentials are never needed here.\n\n  --revision  Exact 40-character sha. Promotion is deliberately exact, so that\n              what students get is what somebody walked through. Omitted, the\n              source\'s accepted revision is resolved and printed.\n\n  A project already on the destination is republished in place: the promoted\n  render replaces the old one and everything else the project holds is carried\n  forward. Promoting a revision the destination already has changes nothing.',
   watch:   'tlda daemon [start|restart|stop|status|log|run|install|uninstall]\n\n  Control the per-machine fleet-daemon (bin/fleet-daemon.mjs).\n  The daemon watches Claude Code session JSONLs and project source\n  dirs locally, pushing events to the tlda server over WebSocket.',
@@ -332,7 +329,7 @@ const VALUE_FLAGS = new Set([
   'source', 'handout', 'solutions', 'solutions-version', 'handout-filter', 'solution-filter',
   'homework-root', 'homework', 'project-prefix', 'quarto-bin',
   'handout-generator', 'support-file', 'extension', 'work-dir',
-  'to', 'subdir', 'url', 'accepted-revision', 'tree', 'onto', 'approval', 'idle-seconds',
+  'to', 'subdir', 'url', 'accepted-revision', 'tree', 'onto', 'approval',
   'evidence-dir',
   // The preview destination's. A flag that is not here returns `true` rather
   // than its value, silently -- `--to-preview tlda-pic` gave `previewApp ===
@@ -2109,11 +2106,11 @@ async function cmdRemote() {
   const overleaf = remote?.toLowerCase() === 'overleaf'
   // An older daemon can treat a caller's chat ID as permission. Do not
   // forward an export or enable request, even with a plausible reference.
-  if (overleaf && (operation === 'push' || (operation === 'idle' && value === 'on'))) {
+  if (overleaf && (operation === 'push' || operation === 'idle')) {
     throw new Error(overleafExportRefusal)
   }
   if (!remote || (!['add', 'delete', 'pull', 'push', 'checkout'].includes(operation)
-      && !(remote === 'overleaf' && ['preflight', 'status', 'idle'].includes(operation)))) {
+      && !(remote === 'overleaf' && operation === 'preflight'))) {
     throw new Error(COMMAND_HELP.remote)
   }
   if (operation === 'add' && !value) throw new Error('remote add requires a URL')
@@ -2121,16 +2118,11 @@ async function cmdRemote() {
   if (hasFlag('idle-seconds')) throw new Error(COMMAND_HELP.remote)
   const approval = pushApprovalReference(getFlag('approval'))
   if (hasFlag('approval') && !approval) throw new Error('Invalid --approval reference. Pass the explicit approval message as chat#<id>.')
-  if (['idle', 'preflight', 'status'].includes(operation)) {
+  if (operation === 'preflight') {
     const flags = args.filter(arg => arg.startsWith('--'))
     if (flags.some(arg => arg !== '--project') || flags.length > 1 || getPositional(3)
         || (hasFlag('project') && !getFlag('project'))
-        || (operation === 'idle' ? value !== 'off' : value)) throw new Error(COMMAND_HELP.remote)
-  }
-  if (operation === 'idle') {
-    const result = await callLocalDaemonLifecycle('project-overleaf-idle', { project, enabled: false }, { timeoutMs: 300000 })
-    console.log(JSON.stringify(result))
-    return
+        || value) throw new Error(COMMAND_HELP.remote)
   }
   const params = { project, name: remote, operation, ...(approval && { approval }) }
   if (operation === 'add') params.url = value
@@ -2154,7 +2146,7 @@ async function cmdRemote() {
     }
   }
   const result = await callLocalDaemonLifecycle('project-git-remote', params, { timeoutMs: 300000 })
-  console.log(JSON.stringify(result, null, operation === 'status' ? 0 : 2))
+  console.log(JSON.stringify(result, null, 2))
 }
 
 // Fleet-daemon control: `tlda daemon start | stop | status | log | run`

@@ -30,17 +30,8 @@ incoming commits from divergent history. Both cases need review. An
 explicit `tlda project remote pull overleaf` still fetches and merges the
 remote branch into the local checkout. Resolve any conflict locally.
 
-## Existing idle settings
-
-```sh
-tlda project remote status overleaf
-tlda project remote idle overleaf off
-```
-
-An updated daemon reports a saved setting as `paused` and never schedules
-it, including after restart. Turning it off explicitly clears that setting.
-A project without a setting reports `off`. Enabling or replacing a setting
-is unavailable.
+The daemon leaves any saved idle setting untouched and never schedules it.
+It has no operation to enable, replace or clear such a setting.
 
 ## Upgrade the daemon first
 

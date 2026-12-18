@@ -1763,23 +1763,6 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     return states
   }
 
-  // Earlier daemons saved caller-supplied chat IDs here. Never schedule
-  // from this setting. Keep it visible until the user explicitly clears it.
-  function overleafStatus({ project, overleafIdle }) {
-    return {
-      project, idle: overleafIdle ? 'paused' : 'off', busy: false,
-      last: overleafIdle ? { at: new Date().toISOString(), state: 'stopped', detail: overleafExportRefusal } : null,
-    }
-  }
-
-  function configureOverleafIdle(project, params) {
-    if (params.enabled !== false) throw new Error(overleafExportRefusal)
-    const item = record(project)
-    if (!item) throw new Error(`project ${project} is not bound on this daemon`)
-    if (item.overleafIdle) bindSource(project, item.sourceDir, { overleafIdle: null })
-    return overleafStatus({ project })
-  }
-
   async function remoteOperation(project, operation, params = {}) {
     const item = record(project)
     if (!item) throw new Error(`project ${project} is not bound on this daemon`)
@@ -1896,10 +1879,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     if (params.name === 'tlda') throw new Error('The tlda transport remote is not a project remote')
     if (operation === 'add') return remotes.add(params.name, params.url)
     if (operation === 'delete') return remotes.delete(params.name)
-    if (params.name?.toLowerCase() === 'overleaf') {
-      if (operation === 'status') return overleafStatus(item)
-      if (operation === 'push') throw new Error(overleafExportRefusal)
-    }
+    if (operation === 'push' && params.name?.toLowerCase() === 'overleaf') throw new Error(overleafExportRefusal)
     const branch = params.branch || await remotes.currentBranch()
     if (operation === 'pull') {
       // The fetch outside the checkout's serialized chain, the merge inside it,
@@ -1990,7 +1970,6 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     reline: (project, ...args) => withProjectOperation(project, () => reline(project, ...args)),
     standOnWorkBranch: (project, ...args) => withProjectOperation(project, () => standOnWorkBranch(project, ...args)),
     remoteOperation: (project, ...args) => withProjectOperation(project, () => remoteOperation(project, ...args)),
-    configureOverleafIdle: (project, params) => withProjectOperation(project, () => configureOverleafIdle(project, params)),
     syncStates: () => coalesceInflight(syncStatesInflight, 'all', readSyncStates),
     submit: (project, ...args) => withProjectOperation(project, () => submit(project, ...args)),
     submitRoomFiles: (project, ...args) => withProjectOperation(project, () => submitRoomFiles(project, ...args)),
