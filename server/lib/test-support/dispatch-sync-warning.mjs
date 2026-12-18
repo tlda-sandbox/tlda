@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { daemonWarningSlot } from '../sync-warning-notices.mjs'
+import { daemonWarningDetails } from '../sync-warning-notices.mjs'
 
 // Run the two production dispatcher cases against the test's notice store
 // and event sink without starting an unrelated server or broker.
@@ -14,5 +14,5 @@ const dispatch = new vm.Script(`(async () => { ${source.slice(start, end + 4)} }
 
 export function dispatchSyncWarning(msg, notices, emitGlobalEvent) {
   return dispatch.runInNewContext({ type: msg.type, msg, syncWarningNotices: notices,
-    publishSyncWarningEvent: notices.publish, daemonWarningSlot, emitGlobalEvent })
+    publishSyncWarningEvent: notices.publish, daemonWarningDetails, emitGlobalEvent })
 }

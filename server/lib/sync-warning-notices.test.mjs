@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createSyncWarningNotices, daemonWarningDetails, daemonWarningSlot } from './sync-warning-notices.mjs'
+import { dispatchSyncWarning } from './test-support/dispatch-sync-warning.mjs'
 
 const agents = [
   { id: 'fleet:aaaa1111', friendly_name: 'scribe', route_daemon_key: 'machine:testing', runtime_status: { kind: 'ai', status: 'awake' } },
@@ -162,10 +163,8 @@ test('ledger warnings identify the affected agent and count only repeats of the 
   const { chats, updates, notices } = harness()
   const warning = 'daemon-ledger-session-identity-write-failed'
   for (const error of ['session path changed', 'session path changed', 'database is locked']) {
-    await notices.publish({
-      ...daemonWarningDetails({ warning, fleet_id: 'fleet:aaaa1111', error }),
-      metadataType: 'daemon_warning', severity: 'warning',
-    })
+    await dispatchSyncWarning({ type: 'daemon-warning', warning, fleet_id: 'fleet:aaaa1111', error },
+      notices, event => assert.fail(`unexpected ledger event ${event}`))
   }
   assert.deepEqual(chats.map(chat => chat.text), [
     `⚠️ daemon warning: ${warning} — fleet:aaaa1111 — session path changed`,
