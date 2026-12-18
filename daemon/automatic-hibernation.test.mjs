@@ -331,18 +331,21 @@ test('unknown guard, malformed condition, and a binding race all hold without ki
 // Captured from a live Claude Code 2.1.325 pane parked on the rate-limit menu.
 const RATE_LIMIT_MENU_PANE = readFileSync(new URL('./fixtures/claude-rate-limit-menu.pane.txt', import.meta.url), 'utf8')
 
-test('a Claude pane parked on the rate-limit menu is a completed turn eligible for hibernation', async () => {
-  const h = activityHarness({ kind: 'claude', initialPane: RATE_LIMIT_MENU_PANE })
-  h.evidence('thinking', 'turn-1')
-  h.evidence('idle', 'turn-1')
-  await h.inspect()
-  h.advance(1_199_000)
-  assert.equal((await h.inspect()).reason, 'local-idle-threshold')
-  h.advance(1000)
-  const decision = await h.inspect()
-  assert.equal(decision.held, false)
-  assert.equal(decision.reason, 'local-idle-confirmed')
-})
+for (const [enter, esc] of [['Enter', 'Esc'], ['enter', 'esc']]) {
+  test(`the Claude rate-limit menu (${enter}/${esc}) permits hibernation after 20 minutes`, async () => {
+    const initialPane = RATE_LIMIT_MENU_PANE.replace('Enter', enter).replace('Esc', esc)
+    const h = activityHarness({ kind: 'claude', initialPane })
+    h.evidence('thinking', 'turn-1')
+    h.evidence('idle', 'turn-1')
+    await h.inspect()
+    h.advance(1_199_000)
+    assert.equal((await h.inspect()).reason, 'local-idle-threshold')
+    h.advance(1000)
+    const decision = await h.inspect()
+    assert.equal(decision.held, false)
+    assert.equal(decision.reason, 'local-idle-confirmed')
+  })
+}
 
 test('only the whole rate-limit menu frame reads as idle', async () => {
   assert.equal(claudeRateLimitMenu(RATE_LIMIT_MENU_PANE), true)
@@ -351,6 +354,7 @@ test('only the whole rate-limit menu frame reads as idle', async () => {
     'trust dialog title': RATE_LIMIT_MENU_PANE.replace('What do you want to do?', 'Do you trust the files in this folder?'),
     'unparsed line in menu': RATE_LIMIT_MENU_PANE.replace('    \x1b[38;5;246m3. ', 'unparsed text\n    \x1b[38;5;246m3. '),
     'missing guide': RATE_LIMIT_MENU_PANE.replace(/.*confirm.*\n/, ''),
+    'extra guide text': RATE_LIMIT_MENU_PANE.replace('cancel', 'cancel or edit'),
     'no rule': RATE_LIMIT_MENU_PANE.replace(/─+/, ''),
   }
   for (const [name, pane] of Object.entries(variants)) {
