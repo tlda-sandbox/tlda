@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { isDocumentPageShape, spatialDeckStripInView } from '../src/shapes/document-pages.ts'
+import { documentColumnAtViewport, isDocumentPageShape, spatialDeckStripInView } from '../src/shapes/document-pages.ts'
 import { documentFlowAxis } from '../src/shapes/document-flow-axis.ts'
 import { ANCHOR_RULES, resolveAnchorAfterFlowFlip } from '../src/overlays/fleet-hud-anchor-rule.ts'
 
@@ -63,6 +63,26 @@ function mockEditor({ shapes, center, viewport }) {
 }
 
 const RV_PAGE = [chapter, strip, staleSlide]
+
+test('panning into either margin keeps the nearest column until another document takes over', () => {
+  const transcript = {
+    ...nonDeckSpatial, x: 182448, props: { w: 800, h: 45000 },
+    meta: { spatialWorldDocument: true, materializedDoc: 'example' },
+  }
+  const note = { ...chapter, id: 'shape:note', x: 91648, meta: { temporaryMarkdownColumn: true } }
+  const pick = (x, y = 532, w = 1191) => documentColumnAtViewport(mockEditor({
+    shapes: [chapter, note, transcript], viewport: { x, y, w, h: 734 },
+  }))
+  for (const overlap of [1, 0, -1, -1200]) {
+    assert.equal(pick(transcript.x - 1191 + overlap), transcript)
+    assert.equal(pick(transcript.x + transcript.props.w - overlap), transcript)
+    assert.equal(pick(note.x - 1191 + overlap), note)
+  }
+  assert.equal(pick(transcript.x, -800), transcript)
+  assert.equal(pick(900), null, 'the main paper keeps its own margin')
+  assert.equal(pick(0, 0, note.x + 1), null, 'largest visible area still wins')
+  assert.equal(pick(799, 0, note.x), note)
+})
 
 test('viewport center in the strip resolves the strip', () => {
   const editor = mockEditor({ shapes: RV_PAGE, center: [115979, 500] })

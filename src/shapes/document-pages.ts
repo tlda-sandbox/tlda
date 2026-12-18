@@ -39,6 +39,37 @@ export function isCanvasPageShape(s: unknown): boolean {
     type === 'image'
 }
 
+function isDocumentColumn(shape: TLShape): boolean {
+  // Declared columns carry the project name. Deck previews also have
+  // spatialWorldDocument and materializedFile, but lack materializedDoc.
+  const meta = shape.meta
+  return !!(meta?.temporaryMarkdownColumn || (meta?.spatialWorldDocument && meta?.materializedDoc))
+}
+
+/** In a side margin the last pixel of the column can leave the viewport.
+ * Keep the nearest document's edges there. Returning to the primary paper
+ * at zero overlap would move the panels by the entire inter-document gap. */
+export function documentColumnAtViewport(editor: Editor): TLShape | null {
+  const shapes = editor.getCurrentPageShapes()
+  if (!shapes.some(isDocumentColumn)) return null
+  const viewport = editor.getViewportPageBounds()
+  let best: { shape: TLShape; area: number; gap: number } | null = null
+  for (const shape of shapes) {
+    if (!isCanvasPageShape(shape)) continue
+    const bounds = editor.getShapePageBounds(shape.id)
+    if (!bounds) continue
+    const dx = Math.min(bounds.x + bounds.w, viewport.x + viewport.w) - Math.max(bounds.x, viewport.x)
+    const dy = Math.min(bounds.y + bounds.h, viewport.y + viewport.h) - Math.max(bounds.y, viewport.y)
+    const area = Math.max(0, dx) * Math.max(0, dy)
+    if (!area && !isDocumentColumn(shape) && !isDocumentPageShape(shape)) continue
+    const gap = area ? 0 : Math.hypot(Math.min(0, dx), Math.min(0, dy))
+    if (!best || area > best.area || (area === best.area && gap < best.gap)) {
+      best = { shape, area, gap }
+    }
+  }
+  return best && isDocumentColumn(best.shape) ? best.shape : null
+}
+
 /**
  * Whether a document page that is not a deck overlaps the viewport: a
  * chapter, a paper page, a Markdown column. A deck is one document of a

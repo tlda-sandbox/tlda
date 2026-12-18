@@ -1,8 +1,8 @@
-import type { Editor, TLShape } from 'tldraw'
+import type { Editor } from 'tldraw'
 import { getPref } from '../preferences'
 import { getLayoutReadabilityTokens } from '../readabilityProfile'
 import { fleetChatTargetForMode } from './fleet-agent-filter-choices'
-import { isCanvasPageShape, isDocumentPageShape, spatialDeckStripInView } from './document-pages'
+import { documentColumnAtViewport, isDocumentPageShape, spatialDeckStripInView } from './document-pages'
 import { CANONICAL_FLOW_LEAD, laneDy, layoutOffset } from './fleet-layout-geometry'
 import { crossAxis, documentFlowAxis, type Axis } from './document-flow-axis'
 import { isTwoMarginLayout, twoMarginSourceEditorW, type FleetLayoutPlanInput, type FleetLayoutVariant } from './fleet-layout-plan'
@@ -303,13 +303,6 @@ function boundsForPageShapes(editor: Editor, pageShapes: any[]): DocumentPageBou
   return { pageShapes: pagesWithBounds, minLeft, minTop, maxRight, maxBottom }
 }
 
-function isDocumentColumn(shape: TLShape): boolean {
-  // Declared columns carry the project name. Deck previews also have
-  // spatialWorldDocument and materializedFile, but lack materializedDoc.
-  const meta = shape.meta
-  return !!(meta?.temporaryMarkdownColumn || (meta?.spatialWorldDocument && meta?.materializedDoc))
-}
-
 function getCurrentVisibleDocumentPlaceBounds(editor: Editor): DocumentPageBounds | null {
   // A deck strip in view takes precedence over the page overlap calculation.
   const strip = spatialDeckStripInView(editor)
@@ -322,29 +315,8 @@ function getCurrentVisibleDocumentPlaceBounds(editor: Editor): DocumentPageBound
       maxBottom: strip.bounds.y + strip.bounds.h,
     }
   }
-  const shapes = editor.getCurrentPageShapes()
-  if (!shapes.some(isDocumentColumn)) return null
-  const viewport = editor.getViewportPageBounds()
-  let best: { shape: TLShape; area: number } | null = null
-  for (const shape of shapes.filter(isCanvasPageShape)) {
-    const bounds = editor.getShapePageBounds(shape.id)
-    if (!bounds) continue
-    const overlapW = Math.max(0, Math.min(bounds.x + bounds.w, viewport.x + viewport.w) - Math.max(bounds.x, viewport.x))
-    const overlapH = Math.max(0, Math.min(bounds.y + bounds.h, viewport.y + viewport.h) - Math.max(bounds.y, viewport.y))
-    const area = overlapW * overlapH
-    if (area <= 0) continue
-    if (!best || area > best.area) best = { shape, area }
-  }
-  if (!best || !isDocumentColumn(best.shape)) return null
-  const bounds = editor.getShapePageBounds(best.shape.id)
-  if (!bounds) return null
-  return {
-    pageShapes: [best.shape],
-    minLeft: bounds.x,
-    minTop: bounds.y,
-    maxRight: bounds.x + bounds.w,
-    maxBottom: bounds.y + bounds.h,
-  }
+  const column = documentColumnAtViewport(editor)
+  return column && boundsForPageShapes(editor, [column])
 }
 
 /** The axis this document's pages run along. See document-flow-axis.ts for the
