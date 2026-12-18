@@ -179,7 +179,7 @@ models:
         controls: true
       options:
         effort:
-          default: medium
+          default: high
           values:
             low: {}
             medium: {}

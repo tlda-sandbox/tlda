@@ -83,20 +83,21 @@ test('opus and opus-agy can share model id claude-opus-5-5 across claude and agy
         id: 'claude-opus-5-5',
         harness: 'claude',
         provider: 'anthropic',
-        options: { effort: { default: 'medium', values: { low: {}, medium: {}, high: { warn: 'STOP' } } } },
+        options: { effort: { default: 'high', values: { low: {}, medium: {}, high: {} } } },
       },
       'opus-agy': {
         alias: 'opus-agy',
         id: 'claude-opus-5-5',
         harness: 'agy',
         provider: 'google',
-        options: { effort: { default: 'medium', values: { low: {}, medium: {}, high: { warn: 'STOP' } } } },
+        options: { effort: { default: 'high', values: { low: {}, medium: {}, high: {} } } },
       },
     },
   }
   assert.equal(resolveLaunchModelSpec('opus', { config }).harness, 'claude')
   assert.equal(resolveLaunchModelSpec('opus-agy', { config }).harness, 'agy')
-  assert.equal(resolveLaunchModelSpec('opus-agy', { config }).normalizedOptions.effort, 'medium')
+  assert.equal(resolveLaunchModelSpec('opus', { config }).normalizedOptions.effort, 'high')
+  assert.equal(resolveLaunchModelSpec('opus-agy', { config }).normalizedOptions.effort, 'high')
   assert.equal(resolveClaudeModelSelection('claude-opus-5-5', { config }).alias, 'opus')
   assert.equal(resolveAgyModelSelection('claude-opus-5-5', { config }).alias, 'opus-agy')
   assert.throws(() => resolveClaudeModelSelection('opus-agy', { config }), /not "claude"/)

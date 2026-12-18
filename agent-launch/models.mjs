@@ -175,7 +175,7 @@ export function resolveModelSpec(model, { config = {}, harness = null } = {}) {
   throw new Error(`unknown daemon model "${requested}"${known ? `; configured aliases: ${known}` : '; no daemon models are configured'}`)
 }
 
-// A daemon model alias carries option defaults (e.g. opus → effort medium),
+// A daemon model alias carries option defaults (e.g. opus → effort high),
 // but `resolveModelSpec` returns the raw spec, so the defaults never reach a
 // caller that stops there. `rpcMint` was that caller: the recipe stored
 // `effort: undefined`, the seat request sent no effort, and launchMintProcess

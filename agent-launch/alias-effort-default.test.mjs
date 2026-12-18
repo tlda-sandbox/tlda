@@ -6,9 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { normalizeSpawnModelKwargs, resolveLaunchModelSpec } from './models.mjs'
 import * as claude from './harness/claude.mjs'
 
-// Live regression (2026-09-17): the `opus` alias declares
-// `options.effort.default: medium`, but a mint naming only the alias launched
-// `claude-opus-5` with no `--effort`, so Claude inherited xhigh. The alias
+// A mint naming only the alias once launched without `--effort`. The alias
 // default must reach the harness command with no explicit effort in the call.
 const OPUS_CONFIG = {
   modelSpecs: {
@@ -17,7 +15,7 @@ const OPUS_CONFIG = {
       id: 'claude-opus-5',
       harness: 'claude',
       options: {
-        effort: { default: 'medium', values: { low: {}, medium: {}, high: {} } },
+        effort: { default: 'high', values: { low: {}, medium: {}, high: {} } },
       },
     },
   },
@@ -31,14 +29,14 @@ function launchEffort({ model = 'opus', effort = undefined } = {}) {
 
 test('alias normalize fills the configured effort default', () => {
   const normalized = normalizeSpawnModelKwargs({ model: 'opus' }, { config: OPUS_CONFIG })
-  assert.equal(normalized.options.effort, 'medium')
+  assert.equal(normalized.options.effort, 'high')
 })
 
 test('launch helper resolves the alias default when nothing is explicit', () => {
-  assert.equal(launchEffort({}), 'medium')
+  assert.equal(launchEffort({}), 'high')
 })
 
-test('launch helper emits --effort medium on the claude command', () => {
+test('launch helper emits --effort high on the claude command', () => {
   const cmd = claude.buildCmd({
     cwd: '/tmp',
     fleetId: 'fleet:test',
@@ -48,7 +46,7 @@ test('launch helper emits --effort medium on the claude command', () => {
     name: 'test',
     effort: launchEffort({}),
   })
-  assert.match(cmd, /--effort 'medium'/)
+  assert.match(cmd, /--effort 'high'/)
 })
 
 test('an explicit effort still wins over the alias default', () => {
@@ -74,5 +72,6 @@ test('rpcMint keeps the launch-model wiring (revert of bin/fleet-daemon.mjs fail
   const here = dirname(fileURLToPath(import.meta.url))
   const daemon = readFileSync(join(here, '..', 'bin', 'fleet-daemon.mjs'), 'utf8')
   assert.match(daemon, /: resolveLaunchModelSpec\(params\.model,/)
-  assert.match(daemon, /effort: params\.effort \?\? modelSpec\.normalizedOptions\?\.effort \?\? null,/)
+  assert.match(daemon, /const resolvedEffort = params\.effort \?\? modelSpec\.normalizedOptions\?\.effort \?\? null/)
+  assert.match(daemon, /^    effort: resolvedEffort,/m)
 })

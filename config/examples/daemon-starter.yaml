@@ -19,7 +19,7 @@ models:
       description: Claude Opus
       options:
         effort:
-          default: medium
+          default: high
           values:
             low: {}
             medium: {}
