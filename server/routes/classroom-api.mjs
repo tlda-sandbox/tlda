@@ -314,9 +314,13 @@ export async function serveReceivedClassroomSubmission(req, res, next) {
     const capturePolicy = privatePageCapturePolicy({ store, principal, parentOrigins, documentKey: name,
       file: filePath, resolvedFile: filePath, bytes, pages: [{ ...page, file: filePath }] })
     res.set(privatePageIdentityHeaders(capturePolicy))
+    // A received handout can still carry its standalone notebook loader.
+    // Running it replaces the submitted answers with the viewer's local draft.
+    const received = bytes.toString('utf8').replace(
+      /<script\b[^>]*\ssrc\s*=\s*["'](?:[^"']*\/)?classroom-notebook\.js(?:[?#][^"']*)?["'][^>]*>\s*<\/script>/gi, '')
     const html = classroomTokenCarrier(req) === 'query'
-      ? carryClassroomTokenOnRelativeLinks(bytes.toString('utf8'), String(req.query.classroomToken))
-      : bytes.toString('utf8')
+      ? carryClassroomTokenOnRelativeLinks(received, String(req.query.classroomToken))
+      : received
     return res.type('html').send(injectBridge(html, `/docs/${encodeURIComponent(name)}/`, '', { privatePageCapture: capturePolicy }))
   }
   if (/\.css$/i.test(entryPath) && classroomTokenCarrier(req) === 'query') {

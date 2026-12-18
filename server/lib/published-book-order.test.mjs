@@ -93,6 +93,26 @@ test('a post rewrites the book manifest in declared order and keeps retired page
   }
 })
 
+test('existing solution pages retain their handout association inside and outside book order', async t => {
+  const path = 'static/book/tlda-manifest.json'
+  for (const placement of ['listed', 'unlisted', 'orphan']) {
+    const manifest = JSON.parse(files[path])
+    const key = manifest.pages.pop()
+    delete key.variant
+    if (placement === 'listed') manifest.pages.push(key)
+    if (placement === 'orphan') manifest.pages.pop()
+    const root = await site({ ...files, [path]: JSON.stringify(manifest) })
+    t.after(() => rm(root, { recursive: true, force: true }))
+    await refreshPublishedSiteReader(root, { decorateFiles: [] })
+    const pages = JSON.parse(await readFile(join(root, 'page-info.json'), 'utf8'))
+    const solution = pages.find(page => page.file === 'static/book/homework/hw6-solutions.html')
+    assert.equal(solution.variant, 'solutions')
+    assert.deepEqual(solution.source, placement === 'orphan' ? undefined : key.source)
+    assert.deepEqual(JSON.parse(await readFile(join(root, path), 'utf8')).pages.map(page => page.file),
+      manifest.pages.map(page => page.file))
+  }
+})
+
 test('without the book entries the manifest keeps its order and membership and is retitled from the posted pages', async () => {
   const root = await site(files)
   try {

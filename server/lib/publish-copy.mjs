@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { constants, createReadStream, existsSync } from 'node:fs'
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 import { BOOK_MANIFEST_FILES, BOOK_MANIFEST_KIND_BY_FILE } from './tlda-manifest.mjs'
@@ -15,7 +15,7 @@ import { injectFileAppSwitch } from './presentation-switch.mjs'
 import { deckPageInfo } from './slides-parser.mjs'
 import { markAppReaderShell } from './app-link-access.mjs'
 import { assertNoWalkthrough } from '../../shared/deck-workflow.mjs'
-import { assertNoSolutionLeak, isHomeworkHandoutPage } from '../../shared/solution-pages.mjs'
+import { assertNoSolutionLeak, isHomeworkHandoutPage, SOLUTION_FILE } from '../../shared/solution-pages.mjs'
 import { assertNoTeachingNotes, stripTeachingNotes } from '../../shared/teaching-notes-strip.mjs'
 import { pageTitle } from '../../shared/page-title.mjs'
 import { assertPreviewCourseDeclarationsUnchanged } from './classroom-publication-course.mjs'
@@ -344,6 +344,19 @@ async function readPublishedSitePages(root, files) {
     available.push(slides
       ? await enrichPublishedDeckPage(root, { width: 1041, height: 1000, file, title }, html)
       : { width: 1041, height: 1000, file, title })
+  }
+  // Older sites already carry solution pages, sometimes outside book order.
+  // Bind them only to the posted handout's declared source. Never invent a
+  // source for an orphan or add the key to the chapter list.
+  const handouts = new Map(available.filter(page => isHomeworkHandoutPage(page.file))
+    .map(page => [page.file, page.source]))
+  for (const page of available) {
+    if (!SOLUTION_FILE.test(page.file)) continue
+    const handout = page.file.replace(SOLUTION_FILE, extname(page.file))
+    if (!isHomeworkHandoutPage(handout)) continue
+    page.variant = 'solutions'
+    const source = handouts.get(handout)
+    if (!page.source && source?.file) page.source = source
   }
   return { available, skipped }
 }
