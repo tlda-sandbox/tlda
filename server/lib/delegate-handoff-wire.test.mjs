@@ -162,6 +162,31 @@ async function until(check, label) {
   }
 }
 
+test('rescheduling an existing task uses its current title for the delegation, reminder and expiry', { skip: SKIP, timeout: 180_000 }, async (t) => {
+  const { request, read } = await startServer(t)
+  for (const description of [undefined, 'revised subject']) {
+    const reply = await request({
+      type: 'delegate', from: OUTGOING, agent: OUTGOING, task_id: TASK_ID,
+      operation_id: randomUUID(), description, message: 'Continue the work.',
+      notify_every: 900, expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    })
+    assert.equal(reply.error, undefined, JSON.stringify(reply))
+    const title = description ?? 'the upstream task'
+    assert.equal(taskRow(read).description, title)
+    const events = read(db => db.prepare(`
+      SELECT type, text, json_extract(metadata, '$.message') AS message FROM events
+      WHERE (type = 'delegate' AND task_id = ?)
+         OR (type = 'timer' AND json_extract(metadata, '$.task_id') = ? AND json_extract(metadata, '$.pending'))
+      ORDER BY id DESC LIMIT 3
+    `).all(TASK_ID, TASK_ID))
+    assert.deepEqual(events, [
+      { type: 'timer', text: `Task expired: ${title}`, message: null },
+      { type: 'timer', text: `⏱ ${title}`, message: `Task reminder: ${title}` },
+      { type: 'delegate', text: title, message: 'Continue the work.' },
+    ])
+  }
+})
+
 test('a handoff to a minted successor keeps the upstream delegator, and the successor reports there', { skip: SKIP, timeout: 180_000 }, async (t) => {
   const { request, openDaemon, read } = await startServer(t)
   await openDaemon(() => ({ ok: true }))

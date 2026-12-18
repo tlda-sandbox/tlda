@@ -93,7 +93,7 @@ export async function transferTaskLifecycle({
   }
 
   await fleetStore.upsertTask(transferredTask)
-  const event = await fleetStore.delegate?.(fromAgentId, toAgentId, task.id, task.description, eventMetadata, eventOptions)
+  const event = await fleetStore.delegate?.(fromAgentId, toAgentId, task.id, transferredTask.description, eventMetadata, eventOptions)
   return {
     task: transferredTask,
     event: event || null,

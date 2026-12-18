@@ -3219,6 +3219,7 @@ async function performDelegate(msg) {
     ...(task_id ? { transfer: true, previous_agent: existingTask.agent, ...(handoff ? { handoff: true } : {}) } : {}),
   }
   let delegateEvent
+  let delegatedTask
   if (existingTask) {
     const transfer = await transferTaskLifecycle({
       fleetStore,
@@ -3245,8 +3246,9 @@ async function performDelegate(msg) {
       },
     })
     delegateEvent = transfer.event
+    delegatedTask = transfer.task
   } else {
-    const task = {
+    delegatedTask = {
       id: taskId, agent: resolved.id, description,
       message: taskMsg || description,
       delegated_by: from || null, delegated_at: now,
@@ -3256,7 +3258,7 @@ async function performDelegate(msg) {
       success_criteria: success_criteria || undefined,
       metadata: Object.keys(metadata).length ? metadata : undefined,
     }
-    await fleetStore.upsertTask(task)
+    await fleetStore.upsertTask(delegatedTask)
     delegateEvent = await fleetStore.delegate?.(from, resolved.id, taskId, description, delegateMetadata, {
       unread: !Number.isFinite(atMs) || atMs <= Date.now(),
     })
@@ -3272,11 +3274,11 @@ async function performDelegate(msg) {
       type: 'timer',
       from: from || resolved.id,
       to: resolved.id,
-      text: `⏱ ${description}`,
+      text: `⏱ ${delegatedTask.description}`,
       metadata: {
         pending: true,
         fire_at: new Date(reminderAtMs).toISOString(),
-        message: `Task reminder: ${description}`,
+        message: `Task reminder: ${delegatedTask.description}`,
         task_id: taskId,
         ...(notifyEverySeconds ? { repeat_seconds: notifyEverySeconds } : {}),
         ...(expires_at ? { expires_at: new Date(expiresAtMs).toISOString() } : {}),
@@ -3290,7 +3292,7 @@ async function performDelegate(msg) {
       type: 'timer',
       from: from || resolved.id,
       to: resolved.id,
-      text: `Task expired: ${description}`,
+      text: `Task expired: ${delegatedTask.description}`,
       metadata: {
         pending: true,
         fire_at: new Date(expiresAtMs).toISOString(),
@@ -3321,7 +3323,7 @@ async function performDelegate(msg) {
     },
     finish: async () => {
       if (!Number.isFinite(atMs) || atMs <= Date.now()) {
-        await requestWake(resolved.id, await taskDelegateWakeText(description, resolved.id, from), from, traceId, { sourceEventId: delegateEvent?.id || null, sourceTaskId: taskId, priority: 'urgent' })
+        await requestWake(resolved.id, await taskDelegateWakeText(delegatedTask.description, resolved.id, from), from, traceId, { sourceEventId: delegateEvent?.id || null, sourceTaskId: taskId, priority: 'urgent' })
       }
     },
   }
