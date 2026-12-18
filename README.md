@@ -671,15 +671,16 @@ tlda project link my-paper main.tex
 
 Keep the primary remote and tracking settings intact. For a new clone, add
 the same credential-free address as the secondary remote `overleaf`. From
-the linked checkout, review the outgoing files and branch before sending.
+the linked checkout, preview the outgoing files and branch.
 
 ```bash
 tlda project remote add overleaf https://git.overleaf.com/your-project-id
 tlda project remote preflight overleaf
 ```
 
-[Push to Overleaf](docs/overleaf-push-approval.md) covers the approved
-command, incoming edits and optional idle export. Idle export starts off.
+[Overleaf preview](docs/overleaf-push-approval.md) covers incoming edits and
+old idle settings. Manual and idle export are unavailable because tlda
+cannot verify owner approval.
 See [Using tlda](docs/using-tlda.md#project-source-linking-and-history)
 for moving an existing project without losing its version history.
 

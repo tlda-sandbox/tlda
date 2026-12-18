@@ -43,7 +43,7 @@ import { managedMcpCommand } from '../shared/managed-mcp.mjs'
 import { declaredLaunchdEnvNames, formatMissingLaunchdEnvWarning, renderEnvironmentPlist, resolveLaunchdEnv } from './lib/config-apply-env.mjs'
 import { botServicePaths as declaredBotServicePaths, parseBotMintId, resolveBotScript } from '../shared/bot-declaration.mjs'
 import { formatSystemStatus } from './lib/system-status.mjs'
-import { pushApprovalReference } from '../shared/overleaf-approval.mjs'
+import { overleafExportRefusal, pushApprovalReference } from '../shared/overleaf-approval.mjs'
 import { rotateBeforeOpen } from '../shared/rotating-log.mjs'
 import {
   bootstrapLaunchdJob,
@@ -146,7 +146,7 @@ const PROJECT_COMMANDS = [
   ['merge', 'Land the project\'s version history on a real branch'],
   ['reline', 'Move the project\'s branch onto a chosen commit'],
   ['merge-main', 'Merge a book item into course main, keeping its project open'],
-  ['remote', 'Manage Git remotes. For Overleaf use tlda project remote push overleaf --approval chat#<id>'],
+  ['remote', 'Manage Git remotes or preview outgoing Overleaf changes'],
   ['unlink', 'Detach a local checkout from a project'],
   ['open', 'Open the viewer'],
   ['push', 'Push source, rebuild'],
@@ -280,17 +280,12 @@ tlda project remote delete <remote> [--project <name>]
 tlda project remote pull|checkout <remote> [branch] [--project <name>]
 tlda project remote push <remote> [branch] [--project <name>] [--approval chat#<id>]
 
-  From the linked checkout, review the whole outgoing history, then send with explicit approval:
+  Overleaf exports are unavailable because tlda cannot verify owner approval.
+  Preview the outgoing history, inspect an old idle setting or clear it:
     tlda project remote preflight overleaf
-    tlda project remote push overleaf --approval chat#<id>
-  Overleaf's live branch is read and verified. Incoming commits stop export.
-  Coauthor copies also require approval.
-
-  Idle export is off by default. Enabling it needs separate ongoing approval:
-    tlda project remote idle overleaf on --approval chat#<id> [--idle-seconds 3600]
     tlda project remote status overleaf
     tlda project remote idle overleaf off
-  Each command also accepts --project <name>.`,
+  Each command also accepts --project <name>. Coauthor pushes still require approval.`,
   push:    'tlda project push [name] [--dir /path]\n\n  Push source files to the server and trigger a rebuild.\n  Project name is inferred from the current directory if omitted.',
   promote: 'tlda project promote <name> --from <source-environment> [--revision <sha>]\n\n  Publish a project from another environment to THIS one. The destination is\n  the active environment — set it with TLDA_ENV or environments.default.\n\n  The server does the transfer: it resolves --from through the destination\'s\n  own config and fetches the built artifact itself, so nothing is uploaded and\n  the source\'s credentials are never needed here.\n\n  --revision  Exact 40-character sha. Promotion is deliberately exact, so that\n              what students get is what somebody walked through. Omitted, the\n              source\'s accepted revision is resolved and printed.\n\n  A project already on the destination is republished in place: the promoted\n  render replaces the old one and everything else the project holds is carried\n  forward. Promoting a revision the destination already has changes nothing.',
   watch:   'tlda daemon [start|restart|stop|status|log|run|install|uninstall]\n\n  Control the per-machine fleet-daemon (bin/fleet-daemon.mjs).\n  The daemon watches Claude Code session JSONLs and project source\n  dirs locally, pushing events to the tlda server over WebSocket.',
@@ -2111,67 +2106,54 @@ async function cmdRemote() {
   const value = getPositional(2)
   const project = getFlag('project') || await inferProjectName()
   if (!project) throw new Error('Could not infer the linked project; pass --project <name>')
-  const approvalRaw = getFlag('approval')
   const overleaf = remote?.toLowerCase() === 'overleaf'
-  const idleOn = operation === 'idle' && value === 'on'
+  // An older daemon can treat a caller's chat ID as permission. Do not
+  // forward an export or enable request, even with a plausible reference.
+  if (overleaf && (operation === 'push' || (operation === 'idle' && value === 'on'))) {
+    throw new Error(overleafExportRefusal)
+  }
   if (!remote || (!['add', 'delete', 'pull', 'push', 'checkout'].includes(operation)
       && !(remote === 'overleaf' && ['preflight', 'status', 'idle'].includes(operation)))) {
     throw new Error(COMMAND_HELP.remote)
   }
   if (operation === 'add' && !value) throw new Error('remote add requires a URL')
-  if (hasFlag('approval') && operation !== 'push' && !idleOn) throw new Error('--approval is only valid for push or idle on')
-  if (hasFlag('idle-seconds') && !idleOn) throw new Error('--idle-seconds requires idle overleaf on')
-  const approval = pushApprovalReference(approvalRaw)
+  if (hasFlag('approval') && operation !== 'push') throw new Error('--approval is only valid for push')
+  if (hasFlag('idle-seconds')) throw new Error(COMMAND_HELP.remote)
+  const approval = pushApprovalReference(getFlag('approval'))
   if (hasFlag('approval') && !approval) throw new Error('Invalid --approval reference. Pass the explicit approval message as chat#<id>.')
-  if (overleaf && (operation === 'push' || idleOn) && !approval) throw new Error('Overleaf requires the chat approving this operation. Use --approval chat#<id>.')
-  if (overleaf && ['idle', 'push', 'preflight', 'status'].includes(operation)) {
+  if (['idle', 'preflight', 'status'].includes(operation)) {
     const flags = args.filter(arg => arg.startsWith('--'))
-    if (flags.some(arg => !['--project', '--approval', '--idle-seconds'].includes(arg))
-        || new Set(flags).size !== flags.length || getPositional(3) || (hasFlag('project') && !getFlag('project'))
-        || (operation === 'idle' && !['on', 'off'].includes(value))
-        || (['preflight', 'status'].includes(operation) && value)) throw new Error(COMMAND_HELP.remote)
+    if (flags.some(arg => arg !== '--project') || flags.length > 1 || getPositional(3)
+        || (hasFlag('project') && !getFlag('project'))
+        || (operation === 'idle' ? value !== 'off' : value)) throw new Error(COMMAND_HELP.remote)
   }
   if (operation === 'idle') {
-    const result = await callLocalDaemonLifecycle('project-overleaf-idle', {
-      project, enabled: idleOn, ...(approval && { approval }),
-      ...(hasFlag('idle-seconds') && { idleSeconds: Number(getFlag('idle-seconds')) }),
-    }, { timeoutMs: 300000 })
+    const result = await callLocalDaemonLifecycle('project-overleaf-idle', { project, enabled: false }, { timeoutMs: 300000 })
     console.log(JSON.stringify(result))
     return
   }
   const params = { project, name: remote, operation, ...(approval && { approval }) }
   if (operation === 'add') params.url = value
   else if (value) params.branch = value
-  let checkout
-  if (overleaf && ['preflight', 'push', 'pull'].includes(operation)) {
+  if (operation === 'push' || (overleaf && ['preflight', 'pull'].includes(operation))) {
     const sourceDir = bookSourceBindings(CONFIG_DIR, DAEMON_WORLD_SUFFIX).find(row => row.name === project)?.sourceDir
-    if (!sourceDir) throw new Error(`No local checkout is bound to ${project}. No Overleaf operation was attempted.`)
-    const { overleafCheckout } = await import('../shared/overleaf-checkout.mjs')
-    const { projectBranchRef } = await import('../daemon/git-project-sync.mjs')
-    checkout = overleafCheckout({ item: { project, sourceDir }, workBranch: projectBranchRef(project) })
-    if (operation === 'preflight') {
-      console.log(JSON.stringify(await checkout.preflight(remote, {}, true), null, 2))
-      return
-    }
-    if (operation === 'pull') params.branch = (await checkout.tip(remote, params)).branch
-    else {
-      const { branch, revision, destination, remoteCommit } = await checkout.preflight(remote, params)
-      Object.assign(params, { branch, revision, destination, remoteCommit })
+    if (operation === 'push') {
+      // Catch aliases locally where possible. Only the daemon can check
+      // the actual binding and all resolved push URLs at dispatch.
+      if (sourceDir) await createGitRemotes({ sourceDir }).checkPushDestination(remote)
+    } else {
+      if (!sourceDir) throw new Error(`No local checkout is bound to ${project}. No Overleaf operation was attempted.`)
+      const { overleafCheckout } = await import('../shared/overleaf-checkout.mjs')
+      const { projectBranchRef } = await import('../daemon/git-project-sync.mjs')
+      const checkout = overleafCheckout({ project, sourceDir, workBranch: projectBranchRef(project) })
+      if (operation === 'preflight') {
+        console.log(JSON.stringify(await checkout.preflight(remote), null, 2))
+        return
+      }
+      params.branch = (await checkout.tip(remote, value)).branch
     }
   }
   const result = await callLocalDaemonLifecycle('project-git-remote', params, { timeoutMs: 300000 })
-  if (overleaf && operation === 'push') {
-    // The CLI and daemon upgrade independently. Retain client readback
-    // until the installed daemon supplies a verified result itself.
-    if (!result.verifiedRemoteCommit) {
-      const tip = await checkout.tip(remote, params)
-      if (tip.remoteCommit !== params.revision) throw new Error(`Expected ${params.branch} at ${params.revision}. Overleaf now reports ${tip.branch} at ${tip.remoteCommit}.`)
-      result.verifiedRemoteCommit = tip.remoteCommit
-    }
-    if (result.commit !== params.revision || result.verifiedRemoteCommit !== params.revision) {
-      throw new Error(`Expected ${params.revision}. Daemon returned ${result.commit} with remote commit ${result.verifiedRemoteCommit}.`)
-    }
-  }
   console.log(JSON.stringify(result, null, operation === 'status' ? 0 : 2))
 }
 

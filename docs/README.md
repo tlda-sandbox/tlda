@@ -73,8 +73,8 @@ contributor architecture notes (see `.github/workflows/release.yml`).
   and local path checks
 - [Deck lint flags](deck-lint-flags.md) — out-of-process slide lint cards and one-click
   deck exceptions
-- [Overleaf access](overleaf-access.md) & [Overleaf push approval](overleaf-push-approval.md)
-  — Overleaf Git credentials and push approval gates
+- [Overleaf access](overleaf-access.md) & [Overleaf preview](overleaf-push-approval.md)
+  — Git credentials, outgoing history and export restrictions
 - [Classroom](classroom.md), [Classroom backend](classroom-backend.md),
   [Testing, Preview, Pic and the daemon](classroom-deployments.md),
   [Classroom tooling](classroom-tooling.md), and

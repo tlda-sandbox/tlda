@@ -1,5 +1,9 @@
 import { parseCanonicalEventReference } from './canonical-references.mjs'
 
+// A reference identifies a message. It cannot establish the owner's consent
+// to a particular commit and destination or a revocable standing grant.
+export const overleafExportRefusal = 'Overleaf export is unavailable because tlda cannot verify owner approval for this destination and scope. No push was attempted.'
+
 export function isOverleafRemote(name, destination) {
   if (name?.toLowerCase() === 'overleaf') return true
   // Git accepts scp-style destinations with or without a user, unless a slash precedes the colon.

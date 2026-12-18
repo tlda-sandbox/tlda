@@ -3,8 +3,7 @@ import path from 'node:path'
 import { execFile as execFileCb } from 'node:child_process'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { createEditClusterDebouncer } from './edit-cluster.mjs'
-import { createGitProjectSync, projectBranchRef, safeRefPart } from './git-project-sync.mjs'
-import { createOverleafExport } from './overleaf-export.mjs'
+import { createGitProjectSync, safeRefPart } from './git-project-sync.mjs'
 import { createRemoteGitBridge } from './remote-git-bridge.mjs'
 import { historySeedRef } from '../shared/history-seed-ref.mjs'
 import { createGitRemotes } from '../shared/git-remotes.mjs'
@@ -21,7 +20,7 @@ import { installSandboxPush, launchSandboxRename } from './sandbox-push.mjs'
 import { renameLocalProjectName } from './project-name-rename.mjs'
 import { applyBookItemRename, planBookItemRename } from './book-item-rename.mjs'
 import { isLeanReadingFile } from '../shared/tex-deps.mjs'
-import { isOverleafRemote, pushApprovalReference, remotePushEnv } from '../shared/overleaf-approval.mjs'
+import { overleafExportRefusal, pushApprovalReference, remotePushEnv } from '../shared/overleaf-approval.mjs'
 
 const defaultExecFile = promisify(execFileCb)
 const watchSourceTree = (root, onChange) => fs.watch(root, { recursive: true, persistent: true }, onChange)
@@ -945,10 +944,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
         sourceDir: item.sourceDir,
         watchedMembers,
         membersReady: () => watchedMembers.size > 0,
-        note: file => {
-          runtime?.overleaf?.noteEdit()
-          cluster.note(file)
-        },
+        note: file => cluster.note(file),
         discoverMembers: async files => {
           const found = await sync.discoverSourceMembers(files.map(file => path.relative(item.sourceDir, file)))
           return runtimeIsActive(runtime) ? found.map(file => path.join(item.sourceDir, file)) : []
@@ -1002,7 +998,6 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     // recovery sweep can use the same paths a settle does.
     runtime = { item, sync, cluster, watcher, indexWatcher, remoteBridge, remoteTimer: null, remotePollInFlight: false, refreshWatchedMembers, settleInFlight: false, headConflictTold: null, reportSyncRefusal, noticeSyncChanged, cancelBranchRefusal, startRemotePolling, recoverStartup }
     runtimes.set(item.project, runtime)
-    if (item.overleafIdle) overleafFor(item).start()
     // Explicit room transactions can use the local runtime without publishing
     // its retained tree first. Ordinary startup runs this only after every
     // eligible binding has completed local registration.
@@ -1189,7 +1184,6 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     runtime?.indexWatcher?.close()
     runtime?.watcher?.close()
     if (runtime?.remoteTimer) clearInterval(runtime.remoteTimer)
-    runtime?.overleaf?.close()
     recoveryProbeFailures.delete(project)
     delete all[project]
     save(all)
@@ -1267,7 +1261,6 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
         runtime?.indexWatcher?.close()
         await runtime?.watcher?.close()
         if (runtime?.remoteTimer) clearInterval(runtime.remoteTimer)
-        runtime?.overleaf?.close()
       }
       await move(from, to)
       moved = true
@@ -1359,7 +1352,6 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
         runtime.indexWatcher?.close()
         await runtime.watcher?.close()
         if (runtime.remoteTimer) clearInterval(runtime.remoteTimer)
-        runtime.overleaf?.close()
       }
       const serverOverride = item.server || null
       const itemGit = async (args, { env } = {}) => (await rawExecFile('git', args, { cwd: item.sourceDir, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...(env ? { env } : {}) })).stdout
@@ -1771,30 +1763,21 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     return states
   }
 
-  function overleafFor(binding) {
-    const { project } = binding
-    const runtime = runtimes.get(project)
-    const item = runtime?.item || binding
-    const owner = runtime || item[bindingGeneration]
-    const current = () => !closed && (!runtime || runtimeIsActive(runtime)) && bindingIsCurrent(item)
-    return owner.overleaf ??= createOverleafExport({
-      item, workBranch: projectBranchRef(project), run: rawExecFile, log, current,
-      withOperation: action => withProjectOperation(project, action),
-      saveIdle: overleafIdle => {
-        if (!current()) throw new Error(`${project} binding changed. Idle settings were not written.`)
-        bindSource(project, item.sourceDir, { overleafIdle })
-        item.overleafIdle = overleafIdle
-      },
-    })
+  // Earlier daemons saved caller-supplied chat IDs here. Never schedule
+  // from this setting. Keep it visible until the user explicitly clears it.
+  function overleafStatus({ project, overleafIdle }) {
+    return {
+      project, idle: overleafIdle ? 'paused' : 'off', busy: false,
+      last: overleafIdle ? { at: new Date().toISOString(), state: 'stopped', detail: overleafExportRefusal } : null,
+    }
   }
 
-  // Standing permission can only be set on the local lifecycle socket. The
-  // general remote RPC also serves requests from the web application.
   function configureOverleafIdle(project, params) {
+    if (params.enabled !== false) throw new Error(overleafExportRefusal)
     const item = record(project)
     if (!item) throw new Error(`project ${project} is not bound on this daemon`)
-    if (params.enabled && !runtimes.has(project)) throw new Error(`${project} has no active checkout watcher on this daemon.`)
-    return overleafFor(item).configure(params)
+    if (item.overleafIdle) bindSource(project, item.sourceDir, { overleafIdle: null })
+    return overleafStatus({ project })
   }
 
   async function remoteOperation(project, operation, params = {}) {
@@ -1914,9 +1897,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     if (operation === 'add') return remotes.add(params.name, params.url)
     if (operation === 'delete') return remotes.delete(params.name)
     if (params.name?.toLowerCase() === 'overleaf') {
-      const exporter = overleafFor(item)
-      if (operation === 'status') return exporter.status()
-      if (operation === 'push') return exporter.manual(params)
+      if (operation === 'status') return overleafStatus(item)
+      if (operation === 'push') throw new Error(overleafExportRefusal)
     }
     const branch = params.branch || await remotes.currentBranch()
     if (operation === 'pull') {
@@ -1933,13 +1915,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
         approved = pushApprovalReference(params.approval)
         if (!approved) throw new Error("Invalid push approval reference: pass Skip's explicit approval message as chat#<id>")
       }
-      // A missing checkout hook must not make another name for Overleaf an
-      // unguarded route. Check every push URL, including explicit pushurls.
       const read = async args => (await rawExecFile('git', args, { cwd: item.sourceDir, encoding: 'utf8' })).stdout.trim()
-      const urls = await read(['remote', 'get-url', '--push', '--all', '--', params.name])
-      if (urls.split('\n').some(url => isOverleafRemote(params.name, url))) {
-        throw new Error('Overleaf exports require the named overleaf remote and tlda project remote push overleaf --approval chat#<id>.')
-      }
       if (!approved && await read(['config', '--type=bool', '--default=false', '--get', `remote.${params.name}.tldaApprovalRequired`]) === 'true') {
         throw new Error(`${params.name} requires explicit push approval with --approval chat#<id>.`)
       }
@@ -1994,7 +1970,6 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       runtime.cancelBranchRefusal()
       runtime.cluster.close()
       if (runtime.remoteTimer) clearInterval(runtime.remoteTimer)
-      runtime.overleaf?.close()
       await runtime.watcher?.close()
     }
   }

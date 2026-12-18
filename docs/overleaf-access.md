@@ -83,7 +83,8 @@ Authentication rejection, wrong project, network failure and explicit permission
 denial are separate failures; report the observed operation and sanitized error.
 Do not create or rotate a token to diagnose them.
 
-For an approved push, follow [Push to Overleaf](overleaf-push-approval.md).
+[Overleaf preview](overleaf-push-approval.md) remains available. tlda cannot
+verify owner approval and refuses manual and idle exports.
 The authentication examples above are for reading the remote.
 
 `node --test tests/overleaf-credential.test.mjs` exercises dummy credentials and

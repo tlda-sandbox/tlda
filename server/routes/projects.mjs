@@ -93,6 +93,7 @@ import { getRoomRecords, getRecord, putShape, updateShape, deleteShape, onShapeC
 import { getActiveEnvName, getFleetServerUrl, getServerUrl } from '../../shared/config.mjs'
 import { FORMATS_WITH_OWN_PAGE_INFO, owningFormat } from '../../shared/document-formats.mjs'
 import { gitBlobId } from '../../shared/git-blob-id.mjs'
+import { overleafExportRefusal } from '../../shared/overleaf-approval.mjs'
 import { writeSentinel } from '../lib/sentinel.mjs'
 import { scanMarkdownDeps } from '../../shared/markdown-deps.mjs'
 import { messageNamesPath, readCurrentMessageEvent, readHumanMessagePath, readSharedDocumentThroughOwner } from '../lib/document-association-sources.mjs'
@@ -2295,6 +2296,11 @@ router.post('/:name/remotes', requireOperatorWrite, async (req, res) => {
   const operation = String(req.body?.operation || '')
   if (!['add', 'pull', 'push', 'checkout'].includes(operation)) {
     return res.status(400).json({ error: 'operation must be add, pull, push, or checkout' })
+  }
+  // Never forward a named Overleaf push to a daemon that may predate
+  // destination checks. Only the bound daemon can resolve Git aliases.
+  if (operation === 'push' && String(req.body?.name).toLowerCase() === 'overleaf') {
+    return res.status(409).json({ ok: false, error: overleafExportRefusal })
   }
   try {
     const result = await send(req.params.name, 'project-git-remote', {

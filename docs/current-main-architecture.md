@@ -186,11 +186,12 @@ remote path: it polls the remote branch, records it at
 `refs/tlda/remote/observed`, merges it locally when it moved, and pushes accepted
 revisions only when the remote head is an ancestor.
 
-[Overleaf export](overleaf-push-approval.md) is a separate, outbound-only
-use of the same Git push implementation. The local lifecycle socket owns
-opt-in on a source binding. Its checkout runtime watches for a quiet interval.
-Both manual and idle export check a clean work branch, pin the remote and
-commit, and read the result back. Incoming changes stop export for review.
+[Overleaf preflight](overleaf-push-approval.md) compares the bound
+checkout with the advertised remote tip without fetching objects. The
+daemon refuses Overleaf publication through project remotes and the Git
+bridge because a chat reference cannot verify owner approval. Saved idle
+settings are inert. The local lifecycle socket can clear them. Upgrade
+the receiving daemon first since older daemons can still dispatch.
 
 `tlda project merge` is the route out. `GET /api/projects/:name/shadow/bundle`
 answers `git bundle create --all` over the project's shadow repository, resolved

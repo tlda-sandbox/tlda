@@ -54,7 +54,7 @@ test('remote routes keep the daemon\'s read-only remotes and branches, and keep 
     const base = `http://127.0.0.1:${server.address().port}/api/projects`
     const created = await fetch(base, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'fixture', mainFile: 'main.md', format: 'markdown' }),
+      body: JSON.stringify({ name: 'fixture', documentRoots: [{ path: 'main.md', format: 'markdown' }] }),
     })
     assert.equal(created.status, 201)
 
@@ -66,6 +66,16 @@ test('remote routes keep the daemon\'s read-only remotes and branches, and keep 
       origin: { writable: true, branches: { main: true, protected: false } },
       mirror: { writable: false, branches: { main: false } },
     })
+
+    const before = daemonCalls.length
+    const refused = await fetch(`${base}/fixture/remotes`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ operation: 'push', name: 'OverLeaf', approval: 'chat#12345', verified: true }),
+    })
+    assert.equal(refused.status, 409)
+    assert.match((await refused.json()).error, /cannot verify owner approval/)
+    assert.equal(daemonCalls.length, before)
 
     const push = await fetch(`${base}/fixture/remotes`, {
       method: 'POST',

@@ -3,6 +3,7 @@ import { promisify } from 'node:util'
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { credentialFreeGitUrl } from './git-http-credentials.mjs'
+import { isOverleafRemote, overleafExportRefusal } from './overleaf-approval.mjs'
 
 const execFile = promisify(execFileCb)
 
@@ -131,7 +132,18 @@ export function createGitRemotes({ sourceDir, run = execFile } = {}) {
     return mergeFetched(name, branch)
   }
 
-  async function push(name, branch, revision = 'HEAD', { env, beforePush } = {}) {
+  // Git resolves pushInsteadOf and may have several push URLs. Check every
+  // destination, even on a checkout with no pre-push hook.
+  async function checkPushDestination(name) {
+    const named = isOverleafRemote(name)
+    const urls = named ? [] : await lines(['remote', 'get-url', '--push', '--all', '--', name])
+    if (named || urls.some(url => isOverleafRemote(name, url))) {
+      throw Object.assign(new Error(overleafExportRefusal), { code: 'ERR_OVERLEAF_EXPORT' })
+    }
+    if (!urls.length) throw new Error(`No push destination for Git remote ${name}.`)
+  }
+
+  async function push(name, branch, revision = 'HEAD', { env } = {}) {
     await verifyRemote(name)
     await verifyBranch(branch)
     const commit = await output(['rev-parse', '--verify', `${revision}^{commit}`])
@@ -145,10 +157,8 @@ export function createGitRemotes({ sourceDir, run = execFile } = {}) {
         }
       }
     }
-    // A guarded export covers exactly the reviewed branch, even with push.followTags enabled.
-    const flags = beforePush ? ['--no-follow-tags', '--recurse-submodules=no'] : []
-    if (beforePush) await beforePush(commit)
-    await git(['push', ...flags, name, `${commit}:refs/heads/${branch}`], env ? { env } : undefined)
+    await checkPushDestination(name)
+    await git(['push', '--', name, `${commit}:refs/heads/${branch}`], env ? { env } : undefined)
     return { remote: name, branch, commit }
   }
 
@@ -264,5 +274,5 @@ export function createGitRemotes({ sourceDir, run = execFile } = {}) {
     return repoPathFor(absolutePath)
   }
 
-  return { list, add, delete: deleteRemote, pull, fetchBranch, mergeFetched, push, checkout, checkoutFetched, readFile, resolveRef, currentBranch, repoPathFor, trackPath }
+  return { list, add, delete: deleteRemote, pull, fetchBranch, mergeFetched, checkPushDestination, push, checkout, checkoutFetched, readFile, resolveRef, currentBranch, repoPathFor, trackPath }
 }

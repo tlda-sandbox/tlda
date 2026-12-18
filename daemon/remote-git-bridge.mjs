@@ -13,6 +13,7 @@ export function createRemoteGitBridge({ sourceDir, remote = 'origin', branch = '
   // The checkout's serialization (the sync's chain): every merge runs in it.
   if (typeof withCheckout !== 'function') throw new Error('withCheckout is required: the remote bridge merges only inside the checkout\'s serialized chain')
   if (mode === 'tlda-project' && (!project || !daemonId)) throw new Error('tlda-project remote bridge requires project and daemonId')
+  const remotes = createGitRemotes({ sourceDir, run: execFile })
   const observedRef = 'refs/tlda/remote/observed'
   const publishedRef = 'refs/tlda/remote/published'
   let operation = Promise.resolve()
@@ -29,7 +30,7 @@ export function createRemoteGitBridge({ sourceDir, remote = 'origin', branch = '
   // The network part, outside the checkout's serialized chain: a slow or hung
   // remote must not hold up the checkout's settles.
   async function fetchRemote() {
-    await createGitRemotes({ sourceDir }).list({ fetch: true, names: [remote] })
+    await remotes.list({ fetch: true, names: [remote] })
   }
 
   // The checkout part, inside the chain (`withCheckout`, the sync's own
@@ -79,6 +80,9 @@ export function createRemoteGitBridge({ sourceDir, remote = 'origin', branch = '
   }
 
   async function publishOnce(revision) {
+    // Refuse before either bridge contacts the remote. A policy refusal
+    // must never enter the branch bridge's fetch-and-merge recovery.
+    await remotes.checkPushDestination(remote)
     if (mode === 'tlda-project') {
       const ref = proposalRef({ daemonId, branch, revision })
       try {
@@ -87,7 +91,8 @@ export function createRemoteGitBridge({ sourceDir, remote = 'origin', branch = '
           if (existing !== revision) throw new Error(`remote proposal ${ref} does not identify ${revision}`)
           return { ok: true, status: 'proposal-present', revision, ref }
         }
-        const pushed = await git(['push', remote, `${revision}:${ref}`])
+        await remotes.checkPushDestination(remote)
+        const pushed = await git(['push', '--', remote, `${revision}:${ref}`])
         const output = `${pushed.stdout || ''}\n${pushed.stderr || ''}`
         if (!output.includes(`SubmittedToBuildQueue ${revision}`)) {
           throw new Error(`remote did not return a proposal-acceptance receipt for ${revision}: ${output.trim() || 'no response'}`)
@@ -107,8 +112,9 @@ export function createRemoteGitBridge({ sourceDir, remote = 'origin', branch = '
     // Just fetched: what remains is the checkout part.
     if (remoteHead && !(await ancestor(remoteHead, revision))) return mergeFetched()
     try {
-      await createGitRemotes({ sourceDir }).push(remote, branch, revision)
+      await remotes.push(remote, branch, revision)
     } catch (error) {
+      if (error.code === 'ERR_OVERLEAF_EXPORT') throw error
       log.warn?.(`remote push rejected; fetching and merging: ${error.message}`)
       const result = await pollOnce()
       if (!result?.revision) {

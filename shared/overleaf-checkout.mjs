@@ -2,35 +2,25 @@ import { execFile } from 'node:child_process'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
-import { createGitRemotes } from './git-remotes.mjs'
 
 const paths = output => output.split('\0').filter(Boolean)
 const short = revision => revision.slice(0, 12)
 
-// The CLI checks the bound checkout before requesting a push. The daemon
-// repeats the same check against the pins and also uses it for idle export.
-export function overleafCheckout({ item, workBranch, run = promisify(execFile), current = () => true, edits = () => 0 }) {
-  const { project, sourceDir } = item
-  const remotes = createGitRemotes({ sourceDir, run })
-
-  function checkBinding() {
-    if (!current()) throw new Error(`${project} checkout binding changed during export.`)
-    if (item.sourceOwner) throw new Error(`${project} is a projection of ${item.sourceOwner}. A whole-branch push would include the owner's other files.`)
-  }
-
+export function overleafCheckout({ project, sourceDir, workBranch }) {
+  const run = promisify(execFile)
   // Never echo transport stderr, command lines or unvalidated URLs. These may
   // include a credential even when the remote was configured without one.
   async function git(...args) {
     try {
       const { stdout } = await run('git', args, { cwd: sourceDir, encoding: 'utf8', timeout: 120000,
-        maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } })
+        maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' } })
       return stdout.replace(/\n$/, '')
     } catch (error) {
       throw Object.assign(new Error(`${project} Overleaf git ${args[0]} failed (${error.signal || error.code || 'unknown exit'}) at ${new Date().toISOString()}.`), { code: error.code })
     }
   }
 
-  async function destination(name, expected) {
+  async function destination(name) {
     const url = await git('remote', 'get-url', '--all', name)
     if (!url || /[\r\n]/.test(url) || url !== await git('remote', 'get-url', '--push', '--all', name)) {
       throw new Error(`${project}’s ${name} remote has multiple or different fetch and push destinations.`)
@@ -39,37 +29,28 @@ export function overleafCheckout({ item, workBranch, run = promisify(execFile), 
     if (!isAbsolute(url) && !/^https:\/\/(?:git@)?git\.overleaf\.com\/[a-zA-Z0-9_-]+\/?$/.test(url)) {
       throw new Error(`${project} needs one credential-free Overleaf HTTPS URL or an absolute local Git path.`)
     }
-    const target = isAbsolute(url) ? await realpath(url) : url
-    if (expected && target !== expected) throw new Error(`${project}’s ${name} destination changed. Export refused.`)
-    return target
+    return isAbsolute(url) ? await realpath(url) : url
   }
 
-  async function tip(name, expected = {}) {
-    checkBinding()
-    const url = await destination(name, expected.destination)
+  async function tip(name, expectedBranch) {
+    const url = await destination(name)
     const refs = await git('ls-remote', '--symref', name, 'HEAD', 'refs/heads/*')
     const branches = [...refs.matchAll(/^([0-9a-f]+)\s+refs\/heads\/(.+)$/gm)]
     const head = /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(refs)?.[1]
     const branch = head ? branches.find(m => m[2] === head) : branches.length === 1 ? branches[0] : null
     if (!branch) throw new Error(`${project}’s ${name} remote advertised ${branches.length} branches without a usable default branch.`)
-    if (expected.branch && expected.branch !== branch[2]) throw new Error(`Overleaf uses ${branch[2]} for ${project}. Refused ${expected.branch}.`)
+    if (expectedBranch && expectedBranch !== branch[2]) throw new Error(`Overleaf uses ${branch[2]} for ${project}. Refused ${expectedBranch}.`)
     return { project, remote: name, destination: url, branch: branch[2], remoteCommit: branch[1] }
   }
 
-  async function checkout() {
-    checkBinding()
+  async function clean(expected) {
     const branch = await git('symbolic-ref', '-q', 'HEAD')
-    if (branch !== workBranch) throw new Error(`${project} has ${branch} checked out. Only ${workBranch} can be exported.`)
+    if (branch !== workBranch) throw new Error(`${project} has ${branch} checked out. Preflight requires ${workBranch}.`)
     const revision = await git('rev-parse', '--verify', 'HEAD^{commit}')
     const dirty = paths(await git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none', '-z'))
-    return { revision, dirty }
-  }
-
-  async function clean(expected, generation) {
-    const { revision, dirty } = await checkout()
-    if (dirty.length) throw Object.assign(new Error(`${project} has a dirty checkout (${JSON.stringify(dirty[0])}). No uncommitted changes can be sent.`), { code: 'EDIT' })
-    if ((expected && revision !== expected) || generation !== edits()) {
-      throw Object.assign(new Error(`${project} changed during export. Expected ${expected || 'a quiet checkout'}, found ${revision}.`), { code: 'EDIT' })
+    if (dirty.length) throw new Error(`${project} has a dirty checkout (${JSON.stringify(dirty[0])}). No uncommitted changes can be sent.`)
+    if (expected && revision !== expected) {
+      throw new Error(`${project} changed during preflight. Expected ${expected}, found ${revision}.`)
     }
     return revision
   }
@@ -79,38 +60,32 @@ export function overleafCheckout({ item, workBranch, run = promisify(execFile), 
     catch (error) { if (error.code === 1) return false; throw error }
   }
 
-  async function preflight(name, expected = {}, listFiles = false) {
-    const generation = edits()
-    const revision = await clean(expected.revision, generation)
+  async function preflight(name) {
+    const revision = await clean()
     if (await git('rev-parse', '--show-prefix')) {
       throw new Error(`${project} is bound to a subdirectory. A whole-branch push would also send the rest of the repository.`)
     }
-    const target = await tip(name, expected)
+    const target = await tip(name)
     const { branch, remoteCommit } = target
     if (revision !== remoteCommit) {
-      // A collaborator's new commit may not yet exist locally. Read only its
-      // objects, without moving HEAD, tracking refs, or FETCH_HEAD.
-      if (!await remotes.resolveRef(remoteCommit)) {
-        await git('fetch', '--no-write-fetch-head', '--no-tags', '--no-recurse-submodules', '--refmap=', name, `refs/heads/${branch}`)
+      // Leave even the local object store untouched. An unknown tip cannot
+      // be classified as ahead or divergent without fetching its history.
+      try { await git('cat-file', '-e', `${remoteCommit}^{commit}`) }
+      catch (error) {
+        if (error.code !== 128 && error.code !== 1) throw error
+        throw new Error(`${name}/${branch} at ${short(remoteCommit)} is missing locally. Preflight fetched no objects. Review incoming history before tlda project remote pull ${name} --project ${project}.`)
       }
       if (!await ancestor(remoteCommit, revision)) {
         const why = await ancestor(revision, remoteCommit) ? 'collaborator commits ahead' : 'diverged history'
         throw new Error(`No push. ${name}/${branch} at ${short(remoteCommit)} and ${project} at ${short(revision)} have ${why}. Manual review required before tlda project remote pull ${name} --project ${project}.`)
       }
     }
-    if (expected.remoteCommit && remoteCommit !== expected.remoteCommit && remoteCommit !== revision) {
-      throw new Error(`${name}/${branch} moved from ${expected.remoteCommit} to ${remoteCommit}. No push.`)
-    }
-    const result = { ...target, sourceBranch: workBranch, revision, scope: 'whole commit and reachable history' }
-    if (listFiles) {
-      result.files = paths(await git('ls-tree', '-rz', '--full-tree', '--name-only', revision))
-      result.changedFiles = paths(await git('diff', '--no-renames', '--name-only', '-z', remoteCommit, revision))
-      result.historyFiles = [...new Set(paths(await git('log', '--format=', '--name-only', '--no-renames', '-z', '-m', `${remoteCommit}..${revision}`)))]
-    }
-    await clean(revision, generation)
-    checkBinding()
-    return result
+    const files = paths(await git('ls-tree', '-rz', '--full-tree', '--name-only', revision))
+    const changedFiles = paths(await git('diff', '--no-renames', '--name-only', '-z', remoteCommit, revision))
+    const historyFiles = [...new Set(paths(await git('log', '--format=', '--name-only', '--no-renames', '-z', '-m', `${remoteCommit}..${revision}`)))]
+    await clean(revision)
+    return { ...target, sourceBranch: workBranch, revision, scope: 'whole commit and reachable history', files, changedFiles, historyFiles }
   }
 
-  return { tip, destination, checkout, clean, preflight, checkBinding }
+  return { tip, preflight }
 }

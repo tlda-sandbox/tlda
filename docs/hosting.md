@@ -223,8 +223,9 @@ The box's daemon runs under the `loopback` environment; without `--env loopback`
 the link looks for a daemon socket that does not exist and retries without end.
 
 For Overleaf, authenticate with an Overleaf Git token (over HTTPS) or deploy
-key. See [Using tlda](using-tlda.md) for linking options and `tlda project merge`
-to push accumulated edits back to Overleaf.
+key. See [Using tlda](using-tlda.md) for linking options.
+`tlda project merge` replays edits locally. [Overleaf preview](overleaf-push-approval.md)
+is available while manual and idle export are disabled.
 
 ### Connecting Claude cloud agents (Claude Code on the web)
 
