@@ -26,7 +26,7 @@ import { displayZoneOptions } from '../shared/display-time.mjs';
 import { loadServerConfig } from '../shared/config.mjs';
 import { formatViewingHint } from './viewing-hint.mjs';
 import { parseTimestamp } from './lib/parse-timestamp.mjs';
-import { missingLocalReferences, missingLocalReferencesRefusal, processMessageText } from '../shared/message-processing.mjs';
+import { missingLocalReferences, processMessageText } from '../shared/message-processing.mjs';
 import { announcePageTop, announcePageBottom } from '../shared/pagination-announce.mjs';
 import { compactPrettyResult, indentPrettyResult } from '../shared/activity-pretty-result.mjs';
 import { observedTerminalReport } from '../shared/observed-terminal.mjs';
@@ -2281,7 +2281,7 @@ export function getFleetTools() {
     {
       name: 'chat',
       mutates: 'yes',
-      description: 'Send a message — or, with `amend_id`, fix broken compilation, KaTeX/markdown syntax, or broken links/references on one you sent. Sending is allowed to offline or hibernating agents. The result may report accepted, delivered, and read states separately; do not treat `accepted` as `delivered`. `to` is an agent-set expression matching agent name/id/labels: `|` = or, `&` = and, `!` = not, parens group (e.g. "fleet:skip", "awake & reviewers", "mathy & !goose"). A bare name/id sends to that one agent. `to` is required for a new message. Format with markdown.\n\nTwo ways to give the message body: (1) `message` — an inline string (filenames in it auto-become clickable chips); or (2) `file` + `selector` — select markdown from a file using CSS structural selection. Use the file form for a report or any longer, proofread-worthy message: write it in a file, then chat the selected markdown. Bare heading ids are accepted as shorthand, e.g. `selector: "the-plan"` means `#the-plan`. The referenced selection is the message; the rest of the file is your workspace / extended detail.\n\nWrite every link into tlda as a relative route on this server, never with the server\'s address. To open a project\'s workspace -- the standard link for a deck, homework, chapter or paper project -- write `[Open <project>](/?project=<project>)`. To open a chapter or heading inside a multi-page book workspace, write `[Open the section](/docs/<project>/app/<file>.html#<heading-id>)`. Never give `/docs/<project>/<file>.html` without `/app/` as a link to a project: that route leaves the workspace for the static page. Use the document\'s served heading id; omit the fragment for the top. The source path changes its extension to `.html`. Clicking it opens the editable app workspace; hovering it in chat shows that section.\n\nTo name an item of a paper (a theorem, definition, equation), link it by its \\label: `[Proposition S7.1](/?project=<project>&item=prop:permutation)`, adding `&target=<texBase>` for a label in a later target such as a supplement; `ref` with `ref: "<label>"` returns this link. A click takes the reader to the item and its Lean beside it; bold text or a page number does not.\n\nTo name a file, write its path relative to your working directory, adding `:N` for a line (`exams/practice-final.qmd:420`): it uploads a copy the reader opens. Use a `/docs/...` link when the file is not on your machine, or when that is easier; a chat naming a file or `/docs/...` page that is not there is refused. A slide, which a path cannot name, is linked by its id: `/docs/<project>/<deck>.html#<slide-id>`, or `#<slide-id>:frame-<n>` for a fragment step. For the text as it is now, even after later edits, pin it to a build: `/docs/<project>/history/shadow-<hash>/quarto/<file>.html#L420`, with `<hash>` the first 7 characters of a version from `project_version`.\n\nTo author clickable choice chips with the chat, add a markdown section whose heading has `.suggest`, e.g. `## Pick one {.suggest}` followed by pure Markdown list items like `- **label** — optional hover text *optional command*`. The section stays visible as normal markdown and also posts chips for the single resolved chat recipient.\n\nPass `amend_id` (the id returned by a previous chat()) ONLY to fix broken compilation, broken KaTeX/markdown syntax, or broken links/references in place — never rewrite substantive prose, numbers, schedules, or proposals in place. If substantive content needs changing, send a new follow-up message instead. The original text is kept in the message\'s history.',
+      description: 'Send a message — or, with `amend_id`, fix broken compilation, KaTeX/markdown syntax, or broken links/references on one you sent. Sending is allowed to offline or hibernating agents. The result may report accepted, delivered, and read states separately; do not treat `accepted` as `delivered`. `to` is an agent-set expression matching agent name/id/labels: `|` = or, `&` = and, `!` = not, parens group (e.g. "fleet:skip", "awake & reviewers", "mathy & !goose"). A bare name/id sends to that one agent. `to` is required for a new message. Format with markdown.\n\nTwo ways to give the message body: (1) `message` — an inline string (filenames in it auto-become clickable chips); or (2) `file` + `selector` — select markdown from a file using CSS structural selection. Use the file form for a report or any longer, proofread-worthy message: write it in a file, then chat the selected markdown. Bare heading ids are accepted as shorthand, e.g. `selector: "the-plan"` means `#the-plan`. The referenced selection is the message; the rest of the file is your workspace / extended detail.\n\nWrite every link into tlda as a relative route on this server, never with the server\'s address. To open a project\'s workspace -- the standard link for a deck, homework, chapter or paper project -- write `[Open <project>](/?project=<project>)`. To open a chapter or heading inside a multi-page book workspace, write `[Open the section](/docs/<project>/app/<file>.html#<heading-id>)`. Never give `/docs/<project>/<file>.html` without `/app/` as a link to a project: that route leaves the workspace for the static page. Use the document\'s served heading id; omit the fragment for the top. The source path changes its extension to `.html`. Clicking it opens the editable app workspace; hovering it in chat shows that section.\n\nTo name an item of a paper (a theorem, definition, equation), link it by its \\label: `[Proposition S7.1](/?project=<project>&item=prop:permutation)`, adding `&target=<texBase>` for a label in a later target such as a supplement; `ref` with `ref: "<label>"` returns this link. A click takes the reader to the item and its Lean beside it; bold text or a page number does not.\n\nTo name a file, write its path relative to your working directory, adding `:N` for a line (`exams/practice-final.qmd:420`): it uploads a copy the reader opens. Use a `/docs/...` link when the file is not on your machine, or when that is easier. Missing paths stay as written. File, document link, outline and render checks return warnings without blocking delivery. A slide, which a path cannot name, is linked by its id: `/docs/<project>/<deck>.html#<slide-id>`, or `#<slide-id>:frame-<n>` for a fragment step. For the text as it is now, even after later edits, pin it to a build: `/docs/<project>/history/shadow-<hash>/quarto/<file>.html#L420`, with `<hash>` the first 7 characters of a version from `project_version`.\n\nTo author clickable choice chips with the chat, add a markdown section whose heading has `.suggest`, e.g. `## Pick one {.suggest}` followed by pure Markdown list items like `- **label** — optional hover text *optional command*`. The section stays visible as normal markdown and also posts chips for the single resolved chat recipient.\n\nPass `amend_id` (the id returned by a previous chat()) ONLY to fix broken compilation, broken KaTeX/markdown syntax, or broken links/references in place — never rewrite substantive prose, numbers, schedules, or proposals in place. If substantive content needs changing, send a new follow-up message instead. The original text is kept in the message\'s history.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -2291,7 +2291,7 @@ export function getFleetTools() {
           selector: { type: 'string', description: 'CSS selector within `file` selecting markdown structure. Bare heading ids are accepted as shorthand, e.g. `the-plan` means `#the-plan`.' },
           amend_id: { type: 'number', description: 'The id of one of your earlier messages (returned by chat()). Restricted to fixing broken compilation, broken KaTeX/markdown syntax, or broken links/references — never rewrite substantive prose, numbers, schedules, or proposals in place. Omit to send a new message.' },
           max_recipients: { type: 'number', description: 'If the resolved recipient list exceeds this count, abort and return an error listing the matched agents. Default: 5. Pass a higher value to explicitly confirm a large broadcast.' },
-          outline: { type: 'boolean', description: 'Set true when this message is an outline. A marked outline must be file-backed — send it with `file`+`selector` — or the server refuses it. Omit for ordinary messages.' },
+          outline: { type: 'boolean', description: 'Set true when this message is an outline. The server can warn about inline or flat outlines. Use `file`+`selector` for an editable outline. Omit for ordinary messages.' },
           reply_to: CHAT_TEXT_PROPERTIES.reply_to,
           request_id: CHAT_TEXT_PROPERTIES.request_id,
         },
@@ -4197,20 +4197,55 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     // Resolve the message body — either an inline `message` string or a
     // `file`+`selector` markdown reference (extracted agent-side).
     const agentCwd = getAgentCwd();
-    const resolvedBody = resolveChatBody(args, agentCwd);
+    const advisories = [];
+    let resolvedBody = resolveChatBody(args, agentCwd);
+    if (resolvedBody.error && typeof args.message === 'string' && args.message.trim()) {
+      advisories.push('Both message and file were supplied. Only the inline text was used.');
+      resolvedBody = { body: args.message, source: null };
+    }
     if (resolvedBody.error) return { content: [{ type: 'text', text: resolvedBody.error }], isError: true };
     const authoredRequestHash = args.request_id ? authoredChatRequestHash(args, resolvedBody.body) : null;
+    if (!resolvedBody.body.trim()) return { content: [{ type: 'text', text: 'Missing message body.' }], isError: true };
     if (containsLegacySuggestionsBlock(resolvedBody.body)) {
-      return { content: [{ type: 'text', text: 'Message NOT sent — `<suggestions>` blocks have been removed. Use a markdown `.suggest` section, e.g. `## Pick one {.suggest}` followed by pure Markdown list items like `- **label** — hover text *command*`.' }], isError: true };
+      advisories.push('Legacy <suggestions> blocks appear as text. A Markdown .suggest section creates choice chips.');
     }
-    // Inline `.suggest` section(s): harvested to chips AND left in the (cleaned)
-    // body so they render as a normal heading + list.
     const inlineSuggestions = parseInlineSuggestions(resolvedBody.body);
-    if (inlineSuggestions.error) return { content: [{ type: 'text', text: `Message NOT sent — ${inlineSuggestions.error}` }], isError: true };
-    let { body: message, source } = { body: inlineSuggestions.body, source: resolvedBody.source };
+    if (inlineSuggestions.error) advisories.push(inlineSuggestions.error);
+    const message = inlineSuggestions.error ? resolvedBody.body : inlineSuggestions.body;
+    const choiceSections = inlineSuggestions.sections || [];
+    let source = resolvedBody.source;
     let sharedFileUploadError = null;
-    const choiceSections = inlineSuggestions.sections;
     const macros = await getMacrosForAgent();
+
+    // Use the same attachment and warning policy on new messages and amendments.
+    async function prepareChat(preserveBarePath) {
+      const server = activeFleetServerUrl();
+      try {
+        if (source?.file) {
+          const { body, missing } = await bundleSharedMarkdownImages(message, source.file, server);
+          if (missing.length) advisories.push(`Unresolved Markdown references: ${missing.join(', ')}`);
+          ({ source, error: sharedFileUploadError } = await withUploadedSourceFile(source, server));
+          return { resolvedMessage: body, inlineAttachments: [] };
+        }
+        for (const ref of missingLocalReferences(message, agentCwd, server)) {
+          advisories.push(`No local file at ${ref.path}. The reference remains as written.`);
+        }
+        const result = await processMessageText(message, agentCwd, server, { preserveBarePath, keepMissing: true });
+        for (const att of result.inlineAttachments) {
+          if (att.broken) advisories.push(`File not uploaded: ${att.path} — ${att.error || 'upload failed'}`);
+          if (att.depsMissing?.length) advisories.push(`${att.name} has unresolved references: ${att.depsMissing.join(', ')}`);
+        }
+        return result;
+      } catch (err) {
+        advisories.push(`Could not prepare attachments: ${err.message}`);
+        return { resolvedMessage: message, inlineAttachments: [] };
+      }
+    }
+    function chatWarnings(id) {
+      if (!advisories.length) return '';
+      const amend = id == null ? '' : `\nFor broken links or syntax, use chat({ amend_id: ${id}, … }).`;
+      return '\n\n' + advisories.map(w => '⚠ ' + w).join('\n') + amend;
+    }
     // Two classes, surfaced differently: render-VALIDITY prominently with the
     // amend affordance (Skip will see garbage if it doesn't render), STYLE
     // hints quietly. No register/completion gate — that was deleted.
@@ -4228,26 +4263,18 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       // (heading + list, attr stripped) so it re-renders correctly — but the chips
       // were posted on the original send and are NOT re-harvested here.
       try {
-        let resolvedMessage, inlineAttachments = [];
-        if (source?.file) {
-          const r = await bundleSharedMarkdownImages(message, source.file, activeFleetServerUrl());
-          resolvedMessage = r.body;
-          // An amend re-bakes the body from the file, so it must re-upload too —
-          // otherwise the amended message shows the new text behind a chip that
-          // opens the version sent the first time, or nothing at all.
-          ({ source, error: sharedFileUploadError } = await withUploadedSourceFile(source, activeFleetServerUrl()));
-        } else {
-          ({ resolvedMessage, inlineAttachments } = await processMessageText(message, agentCwd, activeFleetServerUrl()));
-        }
+        const { resolvedMessage, inlineAttachments } = await prepareChat();
         const inlineMarkdownFileIssues = checkSharedMarkdownAttachments(inlineAttachments, macros);
         const body = { from: activeAgentId(), message: resolvedMessage, event_id: args.amend_id };
+        if (args.outline === true) body.outline = true;
         if (inlineAttachments?.length) body.inline_attachments = inlineAttachments;
         if (source) body.source = source;
         const operationId = args.request_id ? `${activeAgentId()}:mcp-request:${args.request_id}` : undefined;
         if (operationId) body.metadata = { client_request_key: operationId, client_request_hash: authoredRequestHash };
         const data = await mcpFleetTransport.durable('amend', body, operationId ? { operationId } : {});
         if (!data?.ok) return { content: [{ type: 'text', text: `Amend failed: ${data?.error || `no message of yours matched id ${args.amend_id}`}` }], isError: true };
-        let extra = '';
+        advisories.push(...(data.warnings || []));
+        let extra = chatWarnings(data.event_id);
         if (renderIssues.length > 0) {
           extra += `\n\n⚠ **Still won't render (${renderIssues.length}):**\n${renderIssues.map(l => `- ${l}`).join('\n')}\nFix and re-chat \`amend_id: ${data.event_id}\` again (use \`amend_id\` ONLY to fix broken compilation, broken KaTeX/markdown syntax, or broken links/references — never to rewrite substantive prose, numbers, schedules, or proposals in place).`;
         }
@@ -4271,7 +4298,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
         } catch (e) {
           extra += `\n\nreread notice disabled: ${e.message}`;
         }
-        if (inlineSuggestions.suggestions?.length) {
+        if (choiceSections.length) {
           extra += `\n\nNote: the inline \`.suggest\` section rendered cleanly, but its chips were NOT re-posted (amend edits the message text, not its already-posted chips).`;
         }
         if (sharedFileUploadError) {
@@ -4352,43 +4379,17 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       const names = recipients.map(id => { const a = agents?.find(x => x.id === id); return a?.friendly_name || id; });
       return { content: [{ type: 'text', text: `Broadcast to ${recipients.length} agents exceeds max_recipients=${maxRecipients}. Matched: ${names.join(', ')}. Pass max_recipients=${recipients.length} to confirm.` }], isError: true };
     }
-    if (choiceSections.length && recipients.length !== 1) {
-      return { content: [{ type: 'text', text: `A .suggest section requires one human recipient. This address resolved to ${recipients.length} recipients.` }], isError: true };
-    }
-    // Resolve the body's file references → uploads. Two modes:
-    //  - file-share (source.file): the body is a markdown file's content; bundle
-    //    its image includes (upload + rewrite refs inline) so they render for
-    //    every viewer. Don't chipify a shared file's prose.
-    //  - inline message: detect bare file paths / image URLs → inline attachments.
-    // Uploads target the FLEET server (where chat is viewed), not the doc server
-    // (TLDA_SERVER), which post-cutover may be a different machine.
-    let resolvedMessage, inlineAttachments = [], brokenPaths = [];
-    if (source?.file) {
-      const r = await bundleSharedMarkdownImages(message, source.file, activeFleetServerUrl());
-      resolvedMessage = r.body;
-      // Upload the shared file itself, not only its images, so its chip opens.
-      ({ source, error: sharedFileUploadError } = await withUploadedSourceFile(source, activeFleetServerUrl()));
-    } else {
-      if (!agents.length && recipients.length) {
-        try {
-          agents = (await mcpFleetTransport.ephemeral('store-agents-by-ids', {
-            ids: [activeAgentId(), ...recipients],
-          })) || [];
-        } catch (e) {
-          process.stderr.write(`[fleet] bounded agent fetch failed for local-path preservation: ${e.message}\n`);
-        }
+    if (!source?.file && !agents.length && recipients.length) {
+      try {
+        agents = (await mcpFleetTransport.ephemeral('store-agents-by-ids', {
+          ids: [activeAgentId(), ...recipients],
+        })) || [];
+      } catch (e) {
+        process.stderr.write(`[fleet] bounded agent fetch failed for local-path preservation: ${e.message}\n`);
       }
-      // A file reference must resolve on this machine, where the sender's files
-      // are; the server never re-checks local paths. Humans are not gated.
-      if (agents.find(a => a.id === activeAgentId())?.human !== true) {
-        const missing = missingLocalReferences(message, agentCwd, activeFleetServerUrl());
-        if (missing.length) return { content: [{ type: 'text', text: missingLocalReferencesRefusal(missing, agentCwd) }], isError: true };
-      }
-      const preserveBarePath = barePathPreserverForRecipients(agents, recipients, agentCwd);
-      ({ resolvedMessage, inlineAttachments, brokenPaths } = await processMessageText(
-        message, agentCwd, activeFleetServerUrl(), { preserveBarePath }
-      ));
     }
+    const preserveBarePath = barePathPreserverForRecipients(agents, recipients, agentCwd);
+    const { resolvedMessage, inlineAttachments } = await prepareChat(preserveBarePath);
     const inlineMarkdownFileIssues = checkSharedMarkdownAttachments(inlineAttachments, macros);
 
     // We don't bounce a message. Ever. Warn, don't bounce: deliver it and at most
@@ -4448,8 +4449,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     if (docContext) chatBody.context = docContext;
     if (preambleRef) chatBody.preambleRef = preambleRef;
     if (source) chatBody.source = source;
-    // Explicit outline marking, carried to the server ingress gate. Sent only
-    // when true — absent means an ordinary message, which is never gated.
+    // Only explicitly marked outlines get server-side outline warnings.
     if (args.outline === true) chatBody.outline = true;
     if (args.request_id) {
       chatBody.metadata = { ...chatBody.metadata, client_request_key: `${activeAgentId()}:mcp-request:${args.request_id}`, client_request_hash: authoredRequestHash };
@@ -4465,6 +4465,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       } else if (data?.ok) {
         sent = recipients;
         if (data.event_ids?.length) messageId = data.event_ids[0];
+        advisories.push(...(data.warnings || []));
         if (Array.isArray(data.receipts)) receipts.push(...data.receipts);
       } else {
         sendFailure = 'the server did not accept it';
@@ -4498,18 +4499,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
 
     if (sent.length === 0) return { content: [{ type: 'text', text: `${sendFailure} Recipients: ${recipients.join(', ')}` }], isError: true };
 
-    let warning = '';
-
-    const brokenFiles = inlineAttachments.filter(a => a.broken);
-    if (brokenFiles.length) {
-      warning += `\n\n⚠ **File(s) not uploaded** (removed from message):\n${brokenFiles.map(a => `- ${a.path} — ${a.error || 'not found or upload failed'}`).join('\n')}`;
-    }
-    // Path-looking tokens that didn't resolve to a real file: the message was
-    // delivered with them left as plain text (warn, don't bounce). If one was
-    // meant to be a shared artifact, re-send it with a real path.
-    if (brokenPaths.length) {
-      warning += `\n\n⚠ **Sent as text — these look like file paths but didn't resolve to a file** (if you meant to share one, resend with a real path):\n${brokenPaths.map(p => `- ${p}`).join('\n')}`;
-    }
+    let warning = chatWarnings(messageId);
     // The shared file's content was delivered (it is the message body), but the
     // upload that makes its chip openable failed, so clicking it will do nothing.
     if (sharedFileUploadError) {

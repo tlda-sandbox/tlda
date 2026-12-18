@@ -8,9 +8,8 @@
  *
  * For file-read, shell-read, and Skill calls: notifies the server for tracking,
  * never blocks.
- * For harnesses where `mcp-server/lib/education-gate.mjs` already gates
- * `GATED_MCP_TOOLS` (`report`, `chat`, `delegate`) and `dismiss`, those MCP
- * tools exit 0 here so they are never double-gated.
+ * Chat and dismiss always pass. Harnesses that check report and delegate
+ * in the MCP server skip those tools here as well.
  * For edit/write and other calls: checks if the agent has unread required
  * skills and blocks until each one is read, loaded, or explicitly dismissed.
  */
@@ -32,7 +31,7 @@ const loadCodexActivity = () => import('../agent-runtime/codex-activity.mjs')
 
 const TRANSCRIPT_TAIL_BYTES = 512 * 1024
 
-// Harnesses whose `mcp-server` process enforces `GATED_MCP_TOOLS` + `dismiss`
+// Harnesses whose `mcp-server` process enforces `GATED_MCP_TOOLS`
 // (`HARNESS[kind].educationGate === true` in `shared/harness.ts`).
 export const MCP_EDUCATION_GATED_HARNESSES = new Set(['codex', 'agy', 'muse', 'goose'])
 
@@ -391,12 +390,10 @@ export async function evaluate(hookInput = {}, qualificationTool = null) {
   const { toolName, toolInput, cwd } = extractHookCall(hookInput)
   const combinedInput = hookInput?.toolCall ? { ...toolInput, toolCall: hookInput.toolCall } : toolInput
 
-  // Never double-gate `GATED_MCP_TOOLS` (`report`, `chat`, `delegate`) or `dismiss`
-  // on harnesses where `mcp-server/lib/education-gate.mjs` already enforces them.
-  if (MCP_EDUCATION_GATED_HARNESSES.has(harnessKind)) {
-    const { isMcpEducationGatedTool } = await import('../mcp-server/lib/education-gate.mjs')
-    if (isMcpEducationGatedTool(toolName, combinedInput)) return null
-  }
+  const { mcpEducationToolName, GATED_MCP_TOOL_NORMS } = await import('../mcp-server/lib/education-gate.mjs')
+  const normalized = mcpEducationToolName(toolName, combinedInput)
+  if (normalized === 'tlda/chat' || normalized === 'tlda/dismiss') return null
+  if (MCP_EDUCATION_GATED_HARNESSES.has(harnessKind) && GATED_MCP_TOOL_NORMS.has(normalized)) return null
 
   const surface = resolveAgentSurface(process.env)
   const checkBase = `${SERVER}/api/education/check/${encodeURIComponent(FLEET_ID)}`
@@ -513,9 +510,6 @@ export async function evaluate(hookInput = {}, qualificationTool = null) {
     if (toolName) params.tool = qualificationTool || toolName
     if (filePath) params.file = filePath
     if (skillReads.length) params.skill_reads = JSON.stringify(skillReads)
-    if (toolName === 'mcp__tlda__chat' && toolInput.message) {
-      params.content = String(toolInput.message).slice(0, 4000)
-    }
     const pending = await httpGet(buildUrl(params))
     const list = Array.isArray(pending?.skills) && pending.skills.length
       ? pending.skills
@@ -604,11 +598,7 @@ export async function evaluate(hookInput = {}, qualificationTool = null) {
   }
 
   reason += '\nThen retry the blocked action.'
-  // A chat to Skip offers no dismiss: the message waits on the read (matching
-  // mcp-server/lib/education-gate.mjs).
-  const chatToSkip = toolName === 'mcp__tlda__chat' && /\bskip\b/i.test(String(toolInput.to || ''))
-  if (chatToSkip) reason += '\n\nThis message is to Skip, so it cannot be dismissed past: read the skill(s), then send it.'
-  else reason += '\n\nIf a skill genuinely does not apply to what you are doing, call the tlda `dismiss` tool with `skills: [' + items.map(({ skill }) => '"' + skill + '"').join(', ') + ']` and a nonempty `reason` explaining why, then retry. The dismissal and reason are recorded and shown to Skip.'
+  reason += '\n\nIf a skill genuinely does not apply to what you are doing, call the tlda `dismiss` tool with `skills: [' + items.map(({ skill }) => '"' + skill + '"').join(', ') + ']` and a nonempty `reason` explaining why, then retry. The dismissal and reason are recorded and shown to Skip.'
   return { decision: 'block', reason }
 }
 

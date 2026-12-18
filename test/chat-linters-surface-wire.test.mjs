@@ -98,7 +98,7 @@ async function waitForServer(child) {
   }
 }
 
-test('MCP chat enforces the explicit outline contract and nothing else', async () => {
+test('MCP chat returns outline and link warnings with the stored message id', async () => {
   // Test-only boot shim, copied from activity-operation-idempotency-wire.
   const shimPath = join(root, 'setpriority-eacces-shim.cjs')
   writeFileSync(shimPath, `
@@ -120,6 +120,7 @@ os.setPriority = (...args) => {
       ...process.env, HOST: '127.0.0.1', PORT: String(port),
       PROJECTS_DIR: join(root, 'projects'), TLDA_FLEET_DB: dbPath,
       TLDA_CONFIG_DIR: configDir, TLDA_ENV: ENV_NAME, TLDA_DEV_SERVER: '1',
+      TLDA_TLS_CERT: join(configDir, 'no-tls', 'cert.pem'), TLDA_TLS_KEY: join(configDir, 'no-tls', 'key.pem'),
       TLDA_TASK_DOC_STARTUP_FLUSH_DELAY_MS: '-1',
       NODE_OPTIONS: [`--require=${shimPath}`, process.env.NODE_OPTIONS].filter(Boolean).join(' '),
     },
@@ -130,27 +131,36 @@ os.setPriority = (...args) => {
     await waitForServer(child)
     initFleet({ notification: async () => {} })
 
-    // The outline marker travels through the real MCP input: marked inline is
-    // refused, with a single period before the template's own.
-    const refused = await handleFleetTool('chat', {
-      message: '## the plan\n\n- one\n- two\n',
+    // The marker travels to the server and the warning travels back.
+    const warned = await handleFleetTool('chat', {
+      message: '## the plan\n\n- one\n- [two](/docs/absent/page.html)\n\nMissing notes/absent.md and $$x',
       outline: true,
       to: DEAD_RECIPIENT,
     })
-    assert.equal(refused.isError, true, `expected refusal, got ${toolText(refused)}`)
-    assert.match(toolText(refused), /NOT DELIVERED/)
-    assert.match(toolText(refused), /outline-file-backed/)
-    assert.match(toolText(refused), /in place\. Re-sending/)
+    assert.equal(warned.isError, undefined, `expected delivery, got ${toolText(warned)}`)
+    assert.doesNotMatch(toolText(warned), /NOT DELIVERED/)
+    assert.match(toolText(warned), /outline-file-backed/)
+    assert.match(toolText(warned), /no page or source location/)
+    assert.match(toolText(warned), /No local file.*absent\.md/)
+    assert.match(toolText(warned), /Unclosed .*display-math/)
+    assert.match(toolText(warned), /amend_id: \d+/)
 
     // A marked flat outline with a source file fails depth as a list.
-    const refusedFlat = await handleFleetTool('chat', {
+    const warnedFlat = await handleFleetTool('chat', {
       file: outlineFile,
       selector: 'the-plan',
       outline: true,
       to: DEAD_RECIPIENT,
     })
-    assert.equal(refusedFlat.isError, true, `expected refusal, got ${toolText(refusedFlat)}`)
-    assert.match(toolText(refusedFlat), /outline-depth/)
+    assert.equal(warnedFlat.isError, undefined, `expected delivery, got ${toolText(warnedFlat)}`)
+    assert.match(toolText(warnedFlat), /outline-depth/)
+
+    const choices = await handleFleetTool('chat', {
+      message: '## Choose {.suggest}\n- **yes**\n- **no**',
+      to: DEAD_RECIPIENT,
+    })
+    assert.equal(choices.isError, undefined, toolText(choices))
+    assert.match(toolText(choices), /Choice chips require one human recipient/)
 
     // A marked nested outline with a source file is accepted.
     const acceptedNested = await handleFleetTool('chat', {

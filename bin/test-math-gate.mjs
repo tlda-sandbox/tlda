@@ -1,7 +1,7 @@
 // Integration test for the math-heavy chat gate + report skill add.
 // Spawns the worktree server with an isolated temp DB and a test qualifications
-// file, then drives /api/education/check to assert: math-heavy chat gates,
-// plain chat doesn't, report requires both skills, and dismiss clears the block.
+// file, then drives /api/education/check to assert: math-heavy chat and
+// plain chat both pass, report requires both skills, and dismiss clears the block.
 import { spawn } from 'child_process'
 import fs from 'fs'
 import os from 'os'
@@ -37,9 +37,9 @@ async function main() {
   }
   await sleep(500)
 
-  // 1. math-heavy chat → gated on explain-math-concretely
+  // 1. math-heavy chat → no skill debt
   const r1 = await check({ tool: 'mcp__tlda__chat', content: 'the rate is $$\\sum_i x_i^2 \\le C n$$ so we win' })
-  T('math-heavy chat gates explain-math-concretely', r1?.skills?.includes('explain-math-concretely'))
+  T('math-heavy chat creates no skill debt', !r1?.skill && !r1?.skills?.length)
 
   // 2. plain chat → NOT gated
   const r2 = await check({ tool: 'mcp__tlda__chat', content: 'just a normal status update, no math here at all' })

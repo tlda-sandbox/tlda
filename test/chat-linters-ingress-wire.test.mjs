@@ -114,6 +114,12 @@ test('chat ingress enforces the explicit outline contract and nothing else', asy
   ].join('\n'))
   const serverYamlPath = join(configDir, 'server.yaml')
   writeFileSync(serverYamlPath, SERVER_YAML_ON)
+  const rulesPath = join(configDir, 'qualifications.json')
+  writeFileSync(rulesPath, JSON.stringify({ rules: [
+    { tool: 'tlda/chat', condition: 'math-heavy', requires: ['math'] },
+    { tool: 'tlda/chat', requires: ['conversation'] },
+    { tool: 'tlda/report', requires: ['reporting'] },
+  ] }))
 
   const dbPath = join(root, 'fleet.sqlite')
   const seed = new FleetStore(dbPath, { taskDoc: false })
@@ -158,6 +164,7 @@ os.setPriority = (...args) => {
       ...process.env, HOST: '127.0.0.1', PORT: String(port),
       PROJECTS_DIR: join(root, 'projects'), TLDA_FLEET_DB: dbPath,
       TLDA_CONFIG_DIR: configDir, TLDA_ENV: 'chat-linters-test', TLDA_DEV_SERVER: '1',
+      TLDA_QUALIFICATIONS_FILE: rulesPath,
       TLDA_TASK_DOC_STARTUP_FLUSH_DELAY_MS: '-1',
       // Plain HTTP whatever certificate the host holds (as 2154586a0): these paths never exist.
       TLDA_TLS_CERT: join(configDir, 'no-tls', 'cert.pem'), TLDA_TLS_KEY: join(configDir, 'no-tls', 'key.pem'),
@@ -169,24 +176,33 @@ os.setPriority = (...args) => {
   let ws
   try {
     await waitForServer(child)
+    const check = async tool => {
+      const query = new URLSearchParams({ tool, content: '$$x^2$$' })
+      const response = await fetch(`http://127.0.0.1:${port}/api/education/check/${encodeURIComponent(SENDER)}?${query}`)
+      assert.equal(response.status, 200)
+      return response.json()
+    }
+    assert.deepEqual((await check('tlda/report')).skills, ['reporting'])
+    assert.deepEqual(await check('mcp__tlda__chat'), {})
+    assert.deepEqual(await check('tlda/chat'), {})
     ws = await openSocket(`ws://127.0.0.1:${port}/ws/fleet`)
 
-    // 1. A marked outline with no source file is refused by name.
-    const refusedMarked = await sendChat(ws, {
+    // 1. A marked outline with no source file warns by name.
+    const marked = await sendChat(ws, {
       message: '## plan\n\n- one\n- two\n', outline: true, to: DEAD_RECIPIENT, from: SENDER,
     })
-    assert.ok(refusedMarked.error, `expected a refusal, got ${JSON.stringify(refusedMarked)}`)
-    assert.match(String(refusedMarked.error), /outline-file-backed/)
-    assert.match(String(refusedMarked.error), /no source file/)
+    assert.ok(marked.result?.ok, `expected delivery, got ${JSON.stringify(marked)}`)
+    assert.match(String(marked.result.warnings), /outline-file-backed/)
+    assert.match(String(marked.result.warnings), /no source file/)
 
     // 2. A marked flat outline with a source file fails depth as a list.
-    const refusedFlat = await sendChat(ws, {
+    const flat = await sendChat(ws, {
       message: FLAT_BODY, outline: true, to: DEAD_RECIPIENT, from: SENDER,
       source: { file: join(root, 'plan.md'), selector: '#plan' },
     })
-    assert.ok(refusedFlat.error, `expected a refusal, got ${JSON.stringify(refusedFlat)}`)
-    assert.match(String(refusedFlat.error), /outline-depth/)
-    assert.match(String(refusedFlat.error), /single structural depth/)
+    assert.ok(flat.result?.ok, `expected delivery, got ${JSON.stringify(flat)}`)
+    assert.match(String(flat.result.warnings), /outline-depth/)
+    assert.match(String(flat.result.warnings), /single structural depth/)
 
     // 3. A marked nested outline with a source file is accepted.
     const acceptedNested = await sendChat(ws, {
@@ -221,15 +237,14 @@ os.setPriority = (...args) => {
     })
     assert.ok(acceptedUnconfigured.result?.ok, `expected unconfigured acceptance, got ${JSON.stringify(acceptedUnconfigured)}`)
 
-    // 8. The refused sends stored nothing: the sender's history holds exactly
-    // the accepted sends.
+    // The history includes messages that triggered warnings.
     const burstPromise = waitForHistoryBurst(ws, 'lint-history')
     ws.send(JSON.stringify({
       type: 'subscribe-filter', subId: 'lint-history', filter: [[['from', SENDER]]], window: 50,
     }))
     const history = await burstPromise
     const chats = history.filter(event => event.type === 'chat')
-    assert.deepEqual(chats.map(event => event.text).sort(), [NESTED_BODY, longText, flatList, unconfiguredText].sort())
+    assert.deepEqual(chats.map(event => event.text).sort(), ['## plan\n\n- one\n- two\n', FLAT_BODY, NESTED_BODY, longText, flatList, unconfiguredText].sort())
   } finally {
     ws?.close()
     child.kill('SIGKILL')

@@ -103,7 +103,7 @@ import { serverOwnerUpsertRow } from './lib/server-owner-row.mjs'
 import { resolveLocalImage } from '../shared/local-image.mjs'
 import { formatDisplayTimestamp } from '../shared/display-time.mjs'
 import { NOTIFICATION_MARKER, systemMessage } from '../shared/terminal-system-markers.mjs'
-import { docsLinkRefusal, docsLinksInChat, lintChatOutbound } from '../shared/chat-linters.mjs'
+import { docsLinkWarning, docsLinksInChat, lintChatOutbound } from '../shared/chat-linters.mjs'
 import { parseDocPlaceFragment } from '../shared/doc-place.mjs'
 import { listModels as listSpawnModels, resolveModelSpec } from '../agent-launch/models.mjs'
 import { readDaemonConfig, readDaemonConfigForCwd, withDaemonModelAliases } from '../agent-launch/permission-ledger.mjs'
@@ -5800,7 +5800,6 @@ app.get('/api/education/check/:agentId', async (req, res) => {
   // closes the race where a sticky block would persist for a beat after the
   // agent actually read the skill.
   const skill = req.query.skill || ''
-  const content = req.query.content || ''
   const source = req.query.source || ''
   const name = req.query.name || ''
   const command = req.query.command || ''
@@ -5816,7 +5815,6 @@ app.get('/api/education/check/:agentId', async (req, res) => {
     const surface = typeof req.query.surface === 'string' && req.query.surface ? req.query.surface : null
     if (file) input.file_path = file
     if (skill) input.skill = skill
-    if (content) input.content = content
     if (source) input.source = source
     if (name) input.name = name
     if (command) input.command = command
@@ -6459,6 +6457,29 @@ async function lazyMarkdownColumnForPage(name, project, filePath, markImported =
     || (owningFormat(project) === 'markdown'
       ? await markdownDocumentColumnForOutputFile(name, filePath, { srcDir })
       : null)
+}
+
+async function chatAdvisories(from, sender, { message: text, source, outline }) {
+  const warnings = []
+  if (from === SERVER_OWNER_ID || sender?.human) return warnings
+  if (outline === true) {
+    try {
+      const verdict = lintChatOutbound({ text, source, outline, config: loadServerConfig().chatLinters })
+      if (!verdict.pass) warnings.push(verdict.error)
+    } catch (e) {
+      warnings.push(`Outline check failed: ${e.message}`)
+    }
+  }
+  try {
+    const unreachable = []
+    for (const link of docsLinksInChat(text)) {
+      if (await unreachableDocsLink(link)) unreachable.push(link)
+    }
+    if (unreachable.length) warnings.push(docsLinkWarning(unreachable))
+  } catch (e) {
+    warnings.push(`Document link check failed: ${e.message}`)
+  }
+  return warnings
 }
 
 /**
@@ -10991,7 +11012,8 @@ async function dispatchFleetWsMessage(ws, msg) {
       }
     }
 
-    reply({ ok: true, event_id: orig.id, amend_id: amendId })
+    const warnings = await chatAdvisories(from, await fleetStore.getAgent?.(from), msg)
+    reply({ ok: true, event_id: orig.id, amend_id: amendId, ...(warnings.length ? { warnings } : {}) })
     // Broadcast the amend event; the client folds it into the original message.
     broadcastEvent('fleet-event', {
       id: amendId,
@@ -11070,7 +11092,7 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   if (type === 'chat') {
-    const { message: sentText, to: rawTo, max_recipients: rawMaxRecipients, from: rawFrom, metadata, inline_attachments, attachments, context, preambleRef, source, outline: rawOutline } = msg
+    const { message: sentText, to: rawTo, max_recipients: rawMaxRecipients, from: rawFrom, metadata, inline_attachments, attachments, context, preambleRef, source } = msg
     if (!rawTo || !sentText) { error('missing to or message'); return }
     const text = sentText
     const maxRecipients = rawMaxRecipients == null ? Infinity : Number(rawMaxRecipients)
@@ -11163,9 +11185,6 @@ async function dispatchFleetWsMessage(ws, msg) {
     // connection, never in caller-controlled JSON. Check the actual resolved set
     // here, before heartbeat, insert or delivery; an earlier preview can change.
     if (ws._authorizeFleetRecipients) await ws._authorizeFleetRecipients(recipients)
-    if (msg.choiceSections !== undefined && (!Array.isArray(msg.choiceSections) || !msg.choiceSections.length)) {
-      error('Expected a nonempty list of choice sections'); return
-    }
     if (metadata?.reply_to !== undefined) {
       const reference = Number.isSafeInteger(metadata.reply_to) && metadata.reply_to > 0
         ? await fleetStore.getEventById(metadata.reply_to) : null
@@ -11186,56 +11205,7 @@ async function dispatchFleetWsMessage(ws, msg) {
     const processedAttachments = msg[INTERNAL_ATTACHMENTS_STORED] ? attachments : copyAttachmentsToUploadDir(attachments, RESOLVED_UPLOAD_DIR)
     const senderAgent = await fleetStore.getAgent?.(from)
     const chatReminder = senderAgent?.metadata?.chatReminder || undefined
-    // Pre-send chat linters (docs/chat-linters.md). The claimed type triggers
-    // both validations: a marked outline must carry a source file and must
-    // actually be an outline (deeper than a flat list). A refused send is never
-    // stored; the refusal text reaches the sender through the existing
-    // serverRejected → NOT DELIVERED path. Humans (Skip) are never gated, and
-    // unmarked messages never reach the linters at all.
-    if (rawOutline === true && from !== SERVER_OWNER_ID && senderAgent?.human !== true) {
-      let chatLintersConfig
-      try {
-        chatLintersConfig = loadServerConfig().chatLinters
-      } catch (e) {
-        // A config fault fails open (and loud): chat is the
-        // accessibility-critical channel, and refusing a send for a reason the
-        // sender cannot fix is worse than an unlinted message.
-        console.error(`[chat-linters] server.yaml unreadable, linters off: ${e?.message || e}`)
-      }
-      const lintVerdict = lintChatOutbound({ text, source, outline: rawOutline, config: chatLintersConfig })
-      if (!lintVerdict.pass) {
-        controlPlaneTraces.append({
-          trace_id: traceId,
-          component: 'server',
-          operation: 'chat.lint-refused',
-          status: 'refused',
-          detail: { from, to: rawTo, linter: lintVerdict.linter },
-        })
-        error(lintVerdict.error)
-        return
-      }
-    }
-    // docs-link (docs/chat-linters.md): an agent's `/docs/<project>/...` link
-    // must reach a built page or a source place, decided by the same lookup
-    // the `/docs` route serves from. Humans are never gated; an amend is a
-    // separate message type and never reaches here.
-    if (from !== SERVER_OWNER_ID && senderAgent?.human !== true) {
-      const unreachable = []
-      for (const link of docsLinksInChat(text)) {
-        if (await unreachableDocsLink(link)) unreachable.push(link)
-      }
-      if (unreachable.length) {
-        controlPlaneTraces.append({
-          trace_id: traceId,
-          component: 'server',
-          operation: 'chat.lint-refused',
-          status: 'refused',
-          detail: { from, to: rawTo, linter: 'docs-link' },
-        })
-        error(docsLinkRefusal(unreachable))
-        return
-      }
-    }
+    const warnings = await chatAdvisories(from, senderAgent, msg)
     // Stamp the human sender's physical machine onto the message context so any
     // agent can see what machine Skip is on without inferring from Tailscale.
     // Resolved server-side from the connection's tailnet IP; fail-visible (omit
@@ -11250,7 +11220,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       from, rawTo, recipients, filterAst, text, metadata, traceId,
       processedAttachments, inline_attachments, outContext, preambleRef, chatReminder, source,
       completionOwner: hostedCompletionOwner(ws._hostedDocumentCompletionOwner, { from, to: rawTo, metadata }),
-      tempId: msg._tempId, onStored: reply, choiceWrite: msg.choiceSections && { sections: msg.choiceSections },
+      tempId: msg._tempId, onStored: reply, warnings, choiceWrite: msg.choiceSections != null && { sections: msg.choiceSections },
     })
     }
     if (msg._tempId) {
@@ -11283,7 +11253,7 @@ async function dispatchFleetWsMessage(ws, msg) {
   async function deliverResolvedChat({
     from, rawTo, recipients, filterAst, text, metadata, traceId,
     processedAttachments, inline_attachments, outContext, preambleRef, chatReminder, source,
-    completionOwner, tempId, onStored, directOnly = false, choiceWrite,
+    completionOwner, tempId, onStored, directOnly = false, choiceWrite, warnings = [],
   }) {
     const ts = new Date().toISOString()
     const eventIds = []
@@ -11496,6 +11466,15 @@ async function dispatchFleetWsMessage(ws, msg) {
       metadata: Object.keys(combinedMetadata).length ? combinedMetadata : null,
       unread: true,
     }
+    if (choiceWrite && !choiceWrite.completion) {
+      if (recipients.length !== 1 || !perRecipient[0]?.recipientAgent?.human) {
+        warnings.push('Choice chips require one human recipient. The list remains in the message.')
+        choiceWrite = null
+      } else if (!Array.isArray(choiceWrite.sections) || !choiceWrite.sections.length) {
+        warnings.push('No choice chips were created because the sections are missing.')
+        choiceWrite = null
+      }
+    }
     const inserted = await measureHotOp('fleet-ws chat event insert', `from=${from} to=${recipients.join(',')} bytes=${text.length}`, () => choiceWrite
       ? fleetStore.insertChoiceChat(chatRecord, choiceWrite)
       : fleetStore.insertEventRecord(chatRecord, { notify: false }))
@@ -11639,6 +11618,7 @@ async function dispatchFleetWsMessage(ws, msg) {
     if (tempId) _chatTempIds.set(tempId, { eventIds, recipients, receipts, ts: Date.now() })
     // Reply FIRST so the client can reconcile optimistic events before broadcasts arrive.
     const result = { ok: true, event_ids: eventIds, recipients, receipts, _tempId: tempId || null, trace_id: traceId,
+      ...(warnings.length ? { warnings } : {}),
       ...(inserted.answer ? { answer: inserted.answer } : {}) }
     onStored?.(result)
     for (const ev of insertedEvents) {
@@ -13135,34 +13115,6 @@ async function isInLatexProject(filePath) {
   return dirs.some(d => filePath.startsWith(d))
 }
 
-// "Math-heavy" chat detection for the content-conditioned `chat` gate. We want
-// to catch a message that leans on rendered math — a display equation, or
-// several inline bits — while NOT firing on prose that mentions a lone `$x$` or
-// a dollar amount. Conservative on purpose: the gate blocks AGENTS (not Skip),
-// and the recourse is trivial (read the skill once, dismiss, or drop the math),
-// so a missed catch is cheaper than a false block.
-function isMathHeavy(text) {
-  if (!text || typeof text !== 'string') return false
-  const hasDisplay =
-    /\$\$[\s\S]+?\$\$/.test(text) ||            // $$ … $$
-    /\\\[[\s\S]+?\\\]/.test(text) ||            // \[ … \]
-    /\\begin\{(?:equation|align|gather|multline|eqnarray)\*?\}/.test(text)
-  if (hasDisplay) return true
-  // Count inline $…$ after removing any $$ display blocks so they aren't
-  // double-counted. Require ≥2 so a single inline term doesn't trip it.
-  const noDisplay = text.replace(/\$\$[\s\S]+?\$\$/g, '')
-  const inline = noDisplay.match(/\$[^$\n]+?\$/g) || []
-  return inline.length >= 2
-}
-
-// Evaluate a tool-rule `condition`. Returns true when the rule applies.
-function qualToolConditionMet(condition, input) {
-  if (condition === 'math-heavy') return isMathHeavy(input?.content)
-  // Unknown condition → don't apply the rule (fail safe: never gate on a
-  // condition the server doesn't understand).
-  return false
-}
-
 // A rule with a non-empty `surfaces` list is enforced only for an agent whose
 // surface is known and listed; a rule without one applies to every agent.
 function qualRuleAppliesToSurface(rule, surface) {
@@ -13182,6 +13134,8 @@ async function checkQualifications(agentId, tool, arg, input, readRanges, surfac
   // read_file, mcp__tlda__read_file, tlda/read_file, summon/load, load.
   const toolReadNorm = String(tool || '').replace(/^mcp__/, '').replace(/__/g, '/')
   const toolBase = toolReadNorm.split('/').pop()
+  // Chat content never creates skill obligations, including from activity replays.
+  if (toolBase === 'chat' || toolBase === 'mcp_tlda_chat') return
   const isFileRead = tool === 'Read' || toolBase === 'read_file'
   const summonSource = input?.source || input?.skill || input?.name || ''
   const isSummonLoad = (toolReadNorm.includes('summon') || toolBase === 'load') && toolBase !== 'read_file' && summonSource
@@ -13236,9 +13190,8 @@ async function checkQualifications(agentId, tool, arg, input, readRanges, surfac
   for (const rule of _qualRules) {
     if (rule.type !== 'tool') continue
     if (!qualRuleAppliesToSurface(rule, surface)) continue
-    // Content-conditioned tool rules (e.g. gate `chat` only when the message is
-    // math-heavy). A condition that isn't met means the rule doesn't apply.
-    if (rule.condition && !qualToolConditionMet(rule.condition, input)) continue
+    // No content-conditioned rules are active. Never treat one as unconditional.
+    if (rule.condition) continue
     if (rule.re.test(toolNorm)) {
       matchingRules.push({ rule, trigger: toolNorm, triggerShort: toolNorm })
     }

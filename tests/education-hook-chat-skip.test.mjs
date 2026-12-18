@@ -6,9 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-// Claude's PreToolUse hook: a blocked chat to Skip offers no dismiss, and the
-// hook passes the caller's surface on the check.
-test('(d) the hook gives no dismiss for a chat to Skip, and sends the surface', async t => {
+test('chat skips education checks for every recipient', async t => {
   const root = mkdtempSync(join(tmpdir(), 'education-hook-chat-skip-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const home = join(root, 'home')
@@ -44,15 +42,9 @@ test('(d) the hook gives no dismiss for a chat to Skip, and sends the surface', 
 
   const toSkip = await run('fleet:skip')
   assert.equal(toSkip.code, 0, toSkip.stderr)
-  const skipBlock = JSON.parse(toSkip.stdout)
-  assert.equal(skipBlock.decision, 'block')
-  assert.doesNotMatch(skipBlock.reason, /dismiss`? tool|`dismiss`/)
-  assert.match(skipBlock.reason, /This message is to Skip, so it cannot be dismissed past/)
-  assert.equal(requests[0].surface, 'class')
-  assert.equal(requests[0].tool, 'mcp__tlda__chat')
-
+  assert.equal(toSkip.stdout, '')
   const toOther = await run('claude-cloud-pm')
-  const otherBlock = JSON.parse(toOther.stdout)
-  assert.equal(otherBlock.decision, 'block')
-  assert.match(otherBlock.reason, /call the tlda `dismiss` tool with `skills: \["talking-to-people"\]`/)
+  assert.equal(toOther.code, 0, toOther.stderr)
+  assert.equal(toOther.stdout, '')
+  assert.deepEqual(requests, [])
 })

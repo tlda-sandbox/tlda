@@ -120,7 +120,7 @@ export function detectAttachments(message, agentCwd, serverBaseUrl = null, optio
         location = { line: ref.line, ...(ref.endLine ? { endLine: ref.endLine } : {}) }
       }
     }
-    if (!filePath) return maskToken('L', m)
+    if (!filePath || (options.keepMissing && !fs.existsSync(filePath))) return maskToken('L', m)
     const id = attIdx++
     const attachment = { type: 'file', id, path: filePath, name: path.basename(filePath), label, ...location }
     if (!fs.existsSync(filePath)) attachment.broken = true
@@ -131,7 +131,7 @@ export function detectAttachments(message, agentCwd, serverBaseUrl = null, optio
   // Keep that wrapper while materializing a local target as an attachment.
   working = working.replace(/!\[([^\]\n]*)\]\(((?:\\.|[^)\\\n])+)\)/g, (match, alt, href) => {
     const filePath = apiFileUrlToLocalPath(href, serverBaseUrl) || markdownHrefToLocalPath(href, agentCwd)
-    if (!filePath) return maskToken('L', match)
+    if (!filePath || (options.keepMissing && !fs.existsSync(filePath))) return maskToken('L', match)
     if (fs.existsSync(filePath)) {
       const id = attIdx++
       inlineAttachments.push({ type: 'file', id, path: filePath, name: path.basename(filePath) })
@@ -145,7 +145,7 @@ export function detectAttachments(message, agentCwd, serverBaseUrl = null, optio
   // pasted `/api/file?path=/tmp/...` links before the general URL mask below.
   working = working.replace(/\bhttps?:\/\/[^\s)]+|(?<!["'=])\/api\/file\?[^\s)]+/g, (m) => {
     const filePath = apiFileUrlToLocalPath(m, serverBaseUrl)
-    if (!filePath) return maskToken('U', m)
+    if (!filePath || (options.keepMissing && !fs.existsSync(filePath))) return maskToken('U', m)
     const id = attIdx++
     if (fs.existsSync(filePath)) {
       inlineAttachments.push({ type: 'file', id, path: filePath, name: path.basename(filePath) })
@@ -171,6 +171,7 @@ export function detectAttachments(message, agentCwd, serverBaseUrl = null, optio
     // A range that runs backwards names no line: the path alone is attached.
     const unread = line && !location ? match.slice(filePath.length) : ''
     options.onBarePath?.(filePath, resolved)
+    if (options.keepMissing && !fs.existsSync(resolved)) return match
     if (
       fs.existsSync(resolved) &&
       typeof options.preserveBarePath === 'function' &&
@@ -226,13 +227,6 @@ export function missingLocalReferences(message, agentCwd, serverBaseUrl = null) 
   }
   const seen = new Set()
   return missing.filter(ref => !seen.has(ref.path) && seen.add(ref.path))
-}
-
-// The sender-side refusal: each missing file and where it was looked for,
-// then the fix.
-export function missingLocalReferencesRefusal(missing, agentCwd) {
-  return `⚠ Message NOT sent — ${missing.length === 1 ? 'a file it names is' : `${missing.length} files it names are`} not on this machine:\n`
-    + missing.map(ref => `- no file at ${ref.path} (resolved against cwd ${agentCwd}); write the file's path relative to your working directory and it uploads`).join('\n')
 }
 
 // Upload all attachments to the server. Mutates att.url / att.broken in place.

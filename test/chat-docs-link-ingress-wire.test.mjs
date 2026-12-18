@@ -1,5 +1,5 @@
-// docs-link at chat ingress: an agent's `/docs/<project>/...` link must reach a
-// built page or a source place. Boots a real server on a temp projects dir and
+// docs-link at chat ingress: warn if a link reaches no page or source location.
+// Boots a real server on a temp projects dir and
 // speaks the WS `chat`/`amend` frames the MCP sends. The links are the ones
 // agents sent Skip on 2026-11-23 after 22:00Z, fragments and all, recreated in
 // a temp project laid out like the real one (a LaTeX paper whose appendix pages
@@ -22,7 +22,7 @@ const DEAD_RECIPIENT = 'fleet:docs-link-dead-end'
 const HUMAN_SENDER = 'fleet:docs-link-human'
 const PAPER = 'idiosyncratic-randomization'
 
-const REFUSED_LINK = `/docs/${PAPER}/revision/notes/outline-S8-S9.html`
+const MISSING_LINK = `/docs/${PAPER}/revision/notes/outline-S8-S9.html`
 const APPENDIX_LINKS = [
   'appendix_b.html#L1282',
   'appendix_bias_sharpness.html#L1',
@@ -35,8 +35,8 @@ const APPENDIX_LINKS = [
   'appendix_fixedT.html#L1',
 ].map(page => `/docs/${PAPER}/revision/appendix_folder/${page}`)
 
-const REAL_BODY = `Minimal outlines are in [outline-S8-S9.md](${REFUSED_LINK}), catching bare-label errors.`
-const FIX = "no page is built for it; write the file's path relative to your working directory and it uploads"
+const REAL_BODY = `Minimal outlines are in [outline-S8-S9.md](${MISSING_LINK}), catching bare-label errors.`
+const FIX = "no page or source location was found"
 
 async function unusedPort() {
   const server = createServer()
@@ -117,7 +117,7 @@ function writeFile(path, text) {
   writeFileSync(path, text)
 }
 
-test('chat ingress refuses an agent /docs link that reaches no page or place, and nothing else', async (t) => {
+test('chat ingress warns about an agent /docs link that reaches no page or place, and nothing else', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'tlda-chat-docs-link-'))
   const configDir = join(root, 'config')
   const projects = join(root, 'projects')
@@ -199,14 +199,13 @@ os.setPriority = (...args) => {
     const accept = async (message, from = SENDER) => {
       const reply = await sendChat(ws, { message, to: DEAD_RECIPIENT, from })
       assert.ok(reply.result?.ok, `expected acceptance of ${JSON.stringify(message)}, got ${JSON.stringify(reply)}`)
-      accepted.push({ message, reply })
+      if (from === SENDER) accepted.push({ message, reply })
       return reply
     }
 
-    await t.test('the real outline link is refused, verbatim', async () => {
-      // 1. The real refused link, exactly as the agent wrote it, refused verbatim.
-      const refused = await sendChat(ws, { message: REAL_BODY, to: DEAD_RECIPIENT, from: SENDER })
-      assert.equal(refused.error, `\`${REFUSED_LINK}\` in project ${PAPER}: ${FIX}`)
+    await t.test('the missing outline link is delivered with a warning', async () => {
+      const reply = await accept(REAL_BODY)
+      assert.equal(reply.result.warnings[0], `\`${MISSING_LINK}\` in project ${PAPER}: ${FIX}`)
     })
 
     await t.test('every real appendix line link is accepted', async () => {
@@ -215,15 +214,10 @@ os.setPriority = (...args) => {
       await accept(APPENDIX_LINKS.map((href, i) => `[${i}](${href})`).join(' '))
     })
 
-    await t.test('built and lazy pages accepted; unbuilt page and missing source line refused', async () => {
-      // 3. Built and lazily rendered pages are accepted; an unbuilt one, and a
-      // line of a source file the project lacks, are refused -- all links listed.
+    await t.test('built and lazy pages accepted; unbuilt page and missing source line warned', async () => {
       await accept('[built](/docs/notes-book/notes/built.html) and [lazy](/docs/notes-book/notes/lazy.html#intro) and [app](/docs/notes-book/app/notes/built.html)')
-      const two = await sendChat(ws, {
-        message: '[gone](/docs/notes-book/notes/gone.html) [line](/docs/idiosyncratic-randomization/revision/appendix_folder/appendix_z.html#L3)',
-        to: DEAD_RECIPIENT, from: SENDER,
-      })
-      assert.equal(two.error, [
+      const two = await accept('[gone](/docs/notes-book/notes/gone.html) [line](/docs/idiosyncratic-randomization/revision/appendix_folder/appendix_z.html#L3)')
+      assert.equal(two.result.warnings[0], [
         `\`/docs/notes-book/notes/gone.html\` in project notes-book: ${FIX}`,
         `\`/docs/${PAPER}/revision/appendix_folder/appendix_z.html#L3\` in project ${PAPER}: ${FIX}`,
       ].join('\n'))
@@ -232,23 +226,22 @@ os.setPriority = (...args) => {
     await t.test('other routes, external URLs, quoted code and local paths are not checked', async () => {
       // 4. Never refused: other routes, external URLs, quoted code, and a local
       // path the server cannot see (local paths are the sender's MCP's to check).
-      await accept(`[ws](/?project=${PAPER}) [ext](https://example.com${REFUSED_LINK}) \`${REFUSED_LINK}\` /no/such/dir/on-the-server/report.md`)
+      await accept(`[ws](/?project=${PAPER}) [ext](https://example.com${MISSING_LINK}) \`${MISSING_LINK}\` /no/such/dir/on-the-server/report.md`)
     })
 
     await t.test('a human sender is not checked', async () => {
       // 5. A human sender is not checked.
-      await accept(REAL_BODY, HUMAN_SENDER)
+      assert.equal((await accept(REAL_BODY, HUMAN_SENDER)).result.warnings, undefined)
     })
 
-    await t.test('an amend is not checked', async () => {
-      // 6. An amend fixing the link is allowed -- and an amend is never checked.
+    await t.test('an amendment can also carry warnings', async () => {
       const original = accepted[0].reply.result.event_ids[0]
       const amend = await sendFrame(ws, { type: 'amend', from: SENDER, event_id: original, message: `${REAL_BODY} (amended)` })
+      assert.match(String(amend.result?.warnings), /no page or source location/)
       assert.ok(amend.result?.ok ?? amend.ok, `expected amend acceptance, got ${JSON.stringify(amend)}`)
     })
 
-    await t.test('refused sends stored nothing', async () => {
-      // 7. Refused sends stored nothing.
+    await t.test('history includes warned messages', async () => {
       const burst = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('no history burst')), 20_000)
         ws.on('message', raw => {
@@ -261,7 +254,7 @@ os.setPriority = (...args) => {
       })
       ws.send(JSON.stringify({ type: 'subscribe-filter', subId: 'docs-link-history', filter: [[['from', SENDER]]], window: 50 }))
       const chats = (await burst).filter(event => event.type === 'chat')
-      assert.deepEqual(chats.map(event => event.text).sort(), accepted.filter(a => !a.message.startsWith('Minimal')).map(a => a.message).sort())
+      assert.deepEqual(chats.map(event => event.text).sort(), accepted.map(a => a.message).sort())
     })
   } catch (error) {
     failure = error

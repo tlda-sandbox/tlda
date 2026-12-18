@@ -1,5 +1,5 @@
 // The sender-side file-reference check in the MCP `chat` tool: a path the
-// message names must be a file on the sender's own machine. The checks run in
+// message names may be missing. The checks run in
 // a child process whose parent (this process) sits in a temp working
 // directory, because the MCP reads the agent's cwd from its parent process.
 import assert from 'node:assert/strict'
@@ -10,12 +10,11 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const FIX = "write the file's path relative to your working directory and it uploads"
 
 if (process.env.CHAT_LOCAL_PATH_CHECK_CWD) {
   await runChecks(process.env.CHAT_LOCAL_PATH_CHECK_CWD)
 } else {
-  test('chat refuses a file reference missing on the sender machine, and nothing else', () => {
+  test('chat preserves missing references and uploads existing files', () => {
     const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'chat-local-path-check-')))
     const previous = process.cwd()
     try {
@@ -95,28 +94,40 @@ async function runChecks(cwd) {
     const result = await handleFleetTool('chat', { to: 'fleet:reader', ...args })
     return { result, text: textOf(result), sent }
   }
-  const refusal = (...paths) => `⚠ Message NOT sent — ${paths.length === 1 ? 'a file it names is' : `${paths.length} files it names are`} not on this machine:\n`
-    + paths.map(p => `- no file at ${p} (resolved against cwd ${cwd}); ${FIX}`).join('\n')
-
   const absent = join(cwd, 'no-such-dir', 'gone.md')
-
-  await test('a missing relative path is refused, verbatim, and nothing is sent', async () => {
-    const r = await chat({ message: 'The outline is in notes/outline-S8-S9.md for you.' })
-    assert.equal(r.text, refusal(join(cwd, 'notes', 'outline-S8-S9.md')))
-    assert.equal(r.result.isError, true)
-    assert.deepEqual(r.sent, [])
+  await test('missing paths stay intact with a sender warning and an amend id', async () => {
+    for (const message of [
+      'The outline is in notes/missing.md for you.',
+      'Edited `notes/missing.md:12` today.',
+      `See ${absent} and notes/missing.md.`,
+      'See [outline](./notes/missing.md) and ![plot](./notes/missing.md)',
+    ]) {
+      const r = await chat({ message })
+      assert.equal(r.result.isError, undefined, r.text)
+      assert.ok(r.text.includes(join(cwd, 'notes', 'missing.md')), r.text)
+      if (message.includes(absent)) assert.ok(r.text.includes(absent))
+      assert.match(r.text, /amend_id: 101/)
+      assert.equal(r.sent.length, 1)
+      assert.equal(r.sent[0].payload.message, message)
+      assert.equal(r.sent[0].payload.inline_attachments, undefined)
+    }
   })
 
-  await test('a missing absolute path is refused', async () => {
-    const r = await chat({ message: `See ${absent} and notes/missing.md.` })
-    assert.equal(r.text, refusal(absent, join(cwd, 'notes', 'missing.md')))
-    assert.deepEqual(r.sent, [])
+  await test('invalid suggestion syntax preserves the body without choice tasks', async () => {
+    for (const message of ['<suggestions>example</suggestions>', '## Pick {.suggest}\n- ***']) {
+      const r = await chat({ message })
+      assert.equal(r.result.isError, undefined, r.text)
+      assert.equal(r.sent[0].payload.message, message)
+      assert.equal(r.sent[0].payload.choiceSections, undefined)
+      assert.match(r.text, /⚠.*suggest/i)
+    }
   })
 
-  await test('a missing path in inline code is refused', async () => {
-    const r = await chat({ message: 'Edited `notes/also-missing.md:12` today.' })
-    assert.equal(r.text, refusal(join(cwd, 'notes', 'also-missing.md')))
-    assert.deepEqual(r.sent, [])
+  await test('an absent path cannot consume or renumber an existing file chip', async () => {
+    const r = await chat({ message: 'notes/missing.md and notes/present.md' })
+    assert.equal(r.sent[0].payload.message, 'notes/missing.md and {{att:0}}')
+    assert.equal(r.sent[0].payload.inline_attachments.length, 1)
+    assert.match(r.text, /No local file/)
   })
 
   await test('an existing relative path still uploads, though no server holds it', async () => {
@@ -143,10 +154,10 @@ async function runChecks(cwd) {
     assert.ok(r.sent.some(s => s.operation === 'chat'), r.text)
   })
 
-  await test('a backticked bare name that does not resolve is refused', async () => {
+  await test('a backticked bare name that does not resolve is preserved', async () => {
     const r = await chat({ message: 'Section S3 is in `appendix_b.tex`.' })
-    assert.equal(r.text, refusal(join(cwd, 'appendix_b.tex')))
-    assert.deepEqual(r.sent, [])
+    assert.ok(r.text.includes(join(cwd, 'appendix_b.tex')))
+    assert.match(r.sent[0].payload.message, /`appendix_b.tex`/)
   })
 
   await test('a backticked path that resolves is accepted', async () => {
@@ -155,7 +166,7 @@ async function runChecks(cwd) {
     assert.ok(r.sent.some(s => s.operation === 'chat'), r.text)
   })
 
-  await test('a human sender is not checked', async () => {
+  await test('a human sender can send missing paths', async () => {
     senderHuman = true
     try {
       const r = await chat({ message: 'The outline is in notes/outline-S8-S9.md for you.' })
@@ -163,9 +174,10 @@ async function runChecks(cwd) {
     } finally { senderHuman = false }
   })
 
-  await test('an amend is not checked', async () => {
+  await test('an amend warns without blocking', async () => {
     const r = await chat({ amend_id: 7, message: 'Fixed: notes/outline-S8-S9.md' })
     assert.ok(r.sent.some(s => s.operation === 'amend'), r.text)
+    assert.match(r.text, /No local file/)
   })
   upload.close()
 }

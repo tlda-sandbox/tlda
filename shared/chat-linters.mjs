@@ -1,5 +1,5 @@
 /**
- * Pre-send chat linters: configurable binary gates on outbound chat.
+ * Advisory checks for outbound chat. Only the sender receives warnings.
  *
  * One claimed type triggers both validations: a message the sender marks as an
  * outline must (1) be file-backed, because outlines get edited, and (2)
@@ -59,9 +59,6 @@ function hasFileSource(source) {
 /**
  * outline-file-backed: a marked outline fails unless it carries a source file.
  * Unmarked messages pass untouched.
- *
- * Errors carry no trailing period: the durable-transport refusal template
- * appends one (`...refused it: <reason>.`), so a period here renders doubled.
  */
 export function lintOutlineFileBacked({ source = null, outline = false } = {}, options = {}) {
   if (options.enabled !== true) return PASS
@@ -229,12 +226,8 @@ function posixNormalize(file) {
   return out.join('/')
 }
 
-/**
- * The refusal for links that reach no page: each link and its project, then
- * the fix. No trailing period: the refusal template appends one.
- */
-export function docsLinkRefusal(unreachable) {
+export function docsLinkWarning(unreachable) {
   return unreachable
-    .map(({ href, project }) => `\`${href}\` in project ${project}: no page is built for it; write the file's path relative to your working directory and it uploads`)
+    .map(({ href, project }) => `\`${href}\` in project ${project}: no page or source location was found`)
     .join('\n')
 }

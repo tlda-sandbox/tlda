@@ -10,7 +10,7 @@ import {
   extractPatchTargets,
   skillCandidatePaths,
 } from '../bin/education-hook.mjs'
-import { isMcpEducationGatedTool, normalizeMcpToolName } from '../mcp-server/lib/education-gate.mjs'
+import { mcpEducationToolName, normalizeMcpToolName } from '../mcp-server/lib/education-gate.mjs'
 import { kickoffPrompt as codexKickoffPrompt } from '../agent-launch/harness/codex.mjs'
 import { kickoffPrompt as agyKickoffPrompt, standbyKickoffPrompt } from '../agent-launch/harness/agy.mjs'
 import { skillKeyFromSkillMdPath } from '../shared/skill-paths.mjs'
@@ -339,10 +339,8 @@ test('education-hook gates native spawns and class edits until their respective 
 test('education-hook never double-gates GATED_MCP_TOOLS on codex/agy/muse, while still gating them on claude', async t => {
   assert.equal(normalizeMcpToolName('mcp__tlda__chat'), 'tlda/chat')
   assert.equal(normalizeMcpToolName('mcp_tlda_delegate'), 'tlda/delegate')
-  assert.equal(isMcpEducationGatedTool('mcp__tlda__report'), true)
-  assert.equal(isMcpEducationGatedTool('mcp__tlda__dismiss'), true)
-  assert.equal(isMcpEducationGatedTool('call_mcp_tool', { ServerName: 'tlda', ToolName: 'chat' }), true)
-  assert.equal(isMcpEducationGatedTool('mcp__tlda__spawn'), false)
+  assert.equal(mcpEducationToolName('call_mcp_tool', { ServerName: 'tlda', ToolName: 'chat' }), 'tlda/chat')
+  assert.equal(mcpEducationToolName('mcp_tlda_chat'), 'tlda/chat')
 
   const root = mkdtempSync(join(tmpdir(), 'edu-no-double-gate-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -404,10 +402,11 @@ test('education-hook never double-gates GATED_MCP_TOOLS on codex/agy/muse, while
   assert.equal(JSON.parse(codexSpawn.stdout).decision, 'block')
   assert.deepEqual(seenTools, ['mcp__tlda__spawn'])
 
-  // Counterfactual: Claude (where MCP educationGate is false) DOES gate mcp__tlda__chat in education-hook.mjs!
   const claudeChat = await invoke('claude', { tool_name: 'mcp__tlda__chat', tool_input: { to: 'fleet:skip', message: 'hi' } })
-  assert.equal(JSON.parse(claudeChat.stdout).decision, 'block')
-  assert.deepEqual(seenTools, ['mcp__tlda__spawn', 'mcp__tlda__chat'])
+  assert.equal(claudeChat.stdout, '')
+  assert.deepEqual(seenTools, ['mcp__tlda__spawn'])
+  const report = await invoke('claude', { tool_name: 'mcp__tlda__report', tool_input: {} })
+  assert.equal(JSON.parse(report.stdout).decision, 'block')
 })
 
 test('codex and agy kickoff prompts instruct reading SKILL.md natively rather than nonexistent skill("<name>") and drop vestigial non-Claude contract wording', () => {
