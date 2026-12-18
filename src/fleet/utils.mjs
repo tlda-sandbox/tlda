@@ -1,5 +1,4 @@
 import { agentNickClass } from './agent-palette.mjs'
-import katex from 'katex'
 import 'katex/dist/katex.min.css'
 // npm marked used as a fallback when window.marked (CDN) is not yet available:
 // Node.js tests, SSR, and the brief window before the CDN script loads.
@@ -10,6 +9,7 @@ import { baseMacros } from '../../shared/katex-base-macros.mjs'
 import { isTldaUrl, myTldaUrl } from './tldaUrl.mjs'
 import { pretty_name_plain_text } from '../../shared/pretty_name.mjs'
 import { normalizeChatDisplayMathDelimiters } from '../../shared/chat-math-normalize.mjs'
+import { renderChatMath, replaceChatMath } from '../../shared/chat-math-render.mjs'
 import { rewriteBareLocalPaths } from '../../shared/chat-local-link-safety.mjs'
 import { parseDocPlace } from '../../shared/doc-place.mjs'
 import { foldsPast } from '../../shared/chat-fold.mjs'
@@ -414,30 +414,20 @@ export function renderMarkdown(html, extraMacros) {
   // throwOnError: true so unparseable LaTeX falls through to the catch and
   // renders as raw escaped text. With throwOnError: false KaTeX returns its
   // own giant error-HTML structure, which we don't want dumped into chat.
-  const katexOpts = (displayMode) => ({ displayMode, throwOnError: true, strict: false, macros: { ...preambleMacros } })
   text = normalizeChatDisplayMathDelimiters(text)
 
-  // Display math: $$...$$
-  text = text.replace(/\$\$([\s\S]*?)\$\$/g, (math, tex, offset, source) => {
+  text = replaceChatMath(text, (math, tex, display, offset, source) => {
     let rendered
     try {
-      rendered = katex.renderToString(tex.trim(), katexOpts(true))
+      rendered = renderChatMath(tex, display, preambleMacros)
     } catch {}
+    if (!display) return ph(withMdSource(rendered || `<span class="math-inline">${esc(tex)}</span>`, math, tex))
     let placeholder = ph(withMdSource(rendered || `<div class="math-display">${esc(tex)}</div>`, math, tex), true)
     // Keep attached strike delimiters next to the equation token.
     if (/(?<![\\~])~~$/.test(source.slice(Math.max(0, offset - 3), offset))) placeholder = placeholder.trimStart()
     const rightEdge = offset + math.length
     if (/^~~(?!~)/.test(source.slice(rightEdge, rightEdge + 3))) placeholder = placeholder.trimEnd()
     return placeholder
-  })
-
-  // Inline math: $...$
-  text = text.replace(/(?<![\\$\w])\$([^$\n]+?)\$(?![\\$\w\d])/g, (math, tex) => {
-    let rendered
-    try {
-      rendered = katex.renderToString(tex.trim(), katexOpts(false))
-    } catch {}
-    return ph(withMdSource(rendered || `<span class="math-inline">${esc(tex)}</span>`, math, tex))
   })
 
   // Fleet-specific syntax: extract before marked mangles brackets

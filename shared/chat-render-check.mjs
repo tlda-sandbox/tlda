@@ -1,25 +1,10 @@
-import katex from 'katex'
 import { baseMacros } from './katex-base-macros.mjs'
-import { normalizeChatDisplayMathDelimiters } from './chat-math-normalize.mjs'
+import { chatMarkdownCode, normalizeChatDisplayMathDelimiters } from './chat-math-normalize.mjs'
+import { renderChatMath, replaceChatMath } from './chat-math-render.mjs'
 
 // Shared render-validity check for fleet chat markdown surfaces. Used by
 // outgoing chat() and by unquote/rechat so a markdown file gets the same
 // warning whether it was shared directly or exposed later by unquote.
-
-// One description of "the prose part of a message". Fenced blocks AND inline
-// code spans are removed, each replaced by a single space so stripping cannot
-// glue two words together and manufacture a `$` boundary warning.
-//
-// Before this, three checks each had their own idea of "code": the `$$` count
-// stripped fences only, the math extraction stripped nothing, so every `$...$`
-// inside a code block or an inline span was parsed as LaTeX. That is how a
-// shell snippet drew a "delimiter glued to text" warning, and how quoting a
-// paper macro as SOURCE drew "set your preamble".
-function proseOnly(message) {
-  return String(message || '')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/(`+)[\s\S]*?\1/g, ' ')
-}
 
 /**
  * `macros` is the project's macro map, or NULL when it could not be loaded.
@@ -39,14 +24,14 @@ export function checkChatRender(message, macros = null) {
   const hasPaperMacros = macrosKnown && Object.keys(macros).length > 0
   const renderMacros = { ...baseMacros, ...(macros || {}) }
   let suggestedSetMacros = false
-  const normalizedMathMessage = normalizeChatDisplayMathDelimiters(proseOnly(message))
+  // A space preserves the boundary when taking literal code out of the prose checks.
+  const normalizedMathMessage = normalizeChatDisplayMathDelimiters(String(message || '').replace(chatMarkdownCode, ' '))
 
   const fenceCount = (String(message).match(/```/g) || []).length
   if (fenceCount % 2 !== 0) {
     validity.push('Unclosed code fence (odd number of ```) — everything after the open fence renders as a code block on Skip\'s screen. Close it, then re-chat with `amend_id` to fix it in place.')
   }
-  const messageNoCode = proseOnly(message)
-  const displayDollarCount = (normalizeChatDisplayMathDelimiters(messageNoCode).match(/\$\$/g) || []).length
+  const displayDollarCount = (normalizedMathMessage.match(/\$\$/g) || []).length
   if (displayDollarCount % 2 !== 0) {
     validity.push('Unclosed `$$` display-math block (odd number of `$$`) — the math will not render. Close the block, then re-chat with `amend_id`.')
   }
@@ -66,12 +51,9 @@ export function checkChatRender(message, macros = null) {
       style.push(`${textAnnotations} \\text{} annotations in display math. Show the steps and let the reader follow — don't narrate each one.`)
     }
   }
-  const allMath = []
-  for (const m of normalizedMathMessage.matchAll(/\$\$([\s\S]*?)\$\$/g)) allMath.push({ tex: m[1], display: true, pos: m.index })
-  for (const m of normalizedMathMessage.matchAll(/(?<!\$)\$(?!\$)((?:[^$\\]|\\.)+)\$/g)) allMath.push({ tex: m[1], display: false, pos: m.index })
-  for (const { tex, display, pos } of allMath) {
+  const unrendered = replaceChatMath(normalizedMathMessage, (_math, tex, display) => {
     try {
-      katex.renderToString(tex, { displayMode: display, throwOnError: true, macros: renderMacros })
+      renderChatMath(tex, display, renderMacros)
     } catch (e) {
       const undefinedMacro = /Undefined control sequence/.test(e.message)
       if (undefinedMacro && !hasPaperMacros) {
@@ -90,19 +72,20 @@ export function checkChatRender(message, macros = null) {
         validity.push(`LaTeX parse error in \`${display ? '$$' : '$'}${snippet}${display ? '$$' : '$'}\`: ${e.message}`)
       }
     }
-    if (!display) {
-      const before = pos > 0 ? normalizedMathMessage[pos - 1] : ' '
-      const afterIdx = pos + tex.length + 2
-      const after = afterIdx < normalizedMathMessage.length ? normalizedMathMessage[afterIdx] : ' '
-      if (/[a-zA-Z]/.test(before)) {
-        const word = normalizedMathMessage.slice(Math.max(0, pos - 20), pos).match(/[a-zA-Z]+$/)?.[0] || ''
-        validity.push(`\`$\` delimiter glued to text "${word}$..." — the chat renderer may not find the math boundary. Add a space before \`$\`.`)
-      }
-      if (/[a-zA-Z]/.test(after)) {
-        const word = normalizedMathMessage.slice(afterIdx, afterIdx + 20).match(/^[a-zA-Z]+/)?.[0] || ''
-        validity.push(`\`$\` delimiter glued to text "...$${word}" — the chat renderer may not find the math boundary. Add a space after \`$\`.`)
-      }
+    return ' '
+  })
+  for (const match of unrendered.matchAll(/(?<![\\$])\$(?!\$)(?:\\[^\r\n]|[^\\$\r\n])+?\$(?!\$)/g)) {
+    const before = unrendered.slice(0, match.index).match(/\w+$/)?.[0]
+    const after = unrendered.slice(match.index + match[0].length).match(/^\w+/)?.[0]
+    if (before) {
+      validity.push(`\`$\` delimiter glued to text "${before}$..." — the chat renderer leaves this math as text. Add a space before \`$\`.`)
     }
+    if (after) {
+      validity.push(`\`$\` delimiter glued to text "...$${after}" — the chat renderer leaves this math as text. Add a space after \`$\`.`)
+    }
+  }
+  if (/(?<!\\)\\{1,2}[()]/.test(unrendered)) {
+    validity.push('Unpaired inline math delimiter `\\(` or `\\)`. Keep both delimiters and the inline expression on the same line.')
   }
   const codeBlocks = message.match(/```[\s\S]*?```/g) || []
   for (const block of codeBlocks) {

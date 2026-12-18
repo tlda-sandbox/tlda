@@ -5,6 +5,8 @@ import path from 'node:path'
 import test from 'node:test'
 import { Marked } from 'marked'
 import { JSDOM } from 'jsdom'
+import { checkChatRender } from '../shared/chat-render-check.mjs'
+import { renderMarkdownColumnHtml } from '../server/lib/build-markdown.mjs'
 
 const repoRoot = path.resolve(import.meta.dirname, '..')
 
@@ -34,6 +36,35 @@ function render(source) {
   body.innerHTML = renderMarkdown(esc(source), {})
   return body
 }
+
+test('chat and its send-time check recognize the same inline and display math', () => {
+  const valid = String.raw`**Odds \(\gamma(X)\)**, \(\mathrm{E}_1(\gamma v_0)\) and \(v_0\).
+
+\[
+\frac{V_{\text{selective}}}{V_{\text{random}}}
+\]` + '\n\nLiteral ``use ` and $\\notACommand$ and \\(f(x)\\)``.'
+  const body = render(valid)
+  assert.deepEqual(checkChatRender(valid, {}).validity, [])
+  assert.deepEqual([...body.querySelectorAll('.katex[data-md-core], .katex-display')].map(node => node.dataset.mdCore), [
+    String.raw`\gamma(X)`, String.raw`\mathrm{E}_1(\gamma v_0)`, 'v_0',
+    '\n' + String.raw`\frac{V_{\text{selective}}}{V_{\text{random}}}` + '\n',
+  ])
+  assert.equal(body.querySelectorAll('.katex-display').length, 1)
+  assert.equal(body.querySelector('code').textContent, 'use ` and $\\notACommand$ and \\(f(x)\\)')
+  const sourceColumn = document.createElement('div')
+  sourceColumn.innerHTML = renderMarkdownColumnHtml({ source: valid, title: 'Math source' })
+  assert.equal(sourceColumn.querySelectorAll('.katex').length, 4)
+  assert.equal(sourceColumn.querySelector('code').textContent, body.querySelector('code').textContent)
+
+  const invalid = String.raw`Test \(f(x_{)\), then $x$.`
+  assert.match(checkChatRender(invalid, {}).validity[0], /LaTeX parse error/)
+  assert.equal(render(invalid).querySelector('.math-inline').textContent, 'f(x_{)')
+  assert.equal(render(invalid).querySelector('.katex').dataset.mdCore, 'x')
+
+  const glued = 'word$x$ and $y$2'
+  assert.equal(render(glued).querySelectorAll('.katex').length, 0)
+  assert.equal(checkChatRender(glued, {}).validity.filter(warning => warning.includes('delimiter glued')).length, 2)
+})
 
 test('chat markdown renders deliberate deletions and keeps other tildes literal', () => {
   for (const input of [

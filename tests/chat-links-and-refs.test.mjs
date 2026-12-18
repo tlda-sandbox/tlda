@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import MarkdownIt from 'markdown-it'
 import { marked } from 'marked'
 import { normalizeChatDisplayMathDelimiters } from '../shared/chat-math-normalize.mjs'
+import { renderChatMath, replaceChatMath } from '../shared/chat-math-render.mjs'
 import { rewriteBareLocalPaths } from '../shared/chat-local-link-safety.mjs'
 import { attachmentTokenHtml, renderChatLine, esc, timeShort } from '../src/fleet/chat-render.mjs'
 import { groupFleetSearchResults } from '../shared/fleet-search-query.mjs'
@@ -483,7 +484,7 @@ function renderedSearchHarness(results) {
   const utilityBody = utilityAst.statements.filter(node => !ts.isImportDeclaration(node)).map(node => node.getText(utilityAst)).join('\n')
   const utility = {}
   runInNewContext(compile(utilityBody), { exports: utility, URL, window: h.dom.window, parseDocPlace,
-    _markedFallback: marked, getActiveMacros: () => ({}), normalizeChatDisplayMathDelimiters, rewriteBareLocalPaths,
+    _markedFallback: marked, getActiveMacros: () => ({}), normalizeChatDisplayMathDelimiters, renderChatMath, replaceChatMath, rewriteBareLocalPaths,
     isTldaUrl: href => new URL(href, h.dom.window.location.href).origin === h.dom.window.location.origin,
   })
   const renderMarkdown = evaluateFunction('FleetSearchShape.tsx', 'searchRenderMarkdown', {

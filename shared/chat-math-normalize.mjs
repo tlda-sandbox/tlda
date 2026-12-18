@@ -1,15 +1,9 @@
+export const chatMarkdownCode = /```[\s\S]*?```|(?<![`\\])(?<ticks>`+)(?!`)(?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?(?<!`)\k<ticks>(?!`)/g
+
 function maskMarkdownCode(text) {
   const masks = []
   const token = (i) => `\uE000CHATMATH${i}\uE001`
-  const masked = text
-    .replace(/```[\s\S]*?```/g, (match) => {
-      const id = masks.push(match) - 1
-      return token(id)
-    })
-    .replace(/`[^`\n]*`/g, (match) => {
-      const id = masks.push(match) - 1
-      return token(id)
-    })
+  const masked = text.replace(chatMarkdownCode, match => token(masks.push(match) - 1))
 
   return {
     masked,
@@ -25,7 +19,8 @@ export function normalizeChatDisplayMathDelimiters(text = '') {
   const { masked, restore } = maskMarkdownCode(String(text))
   const normalized = masked
     .replace(/\\{1,2}\[([\s\S]*?)\\{1,2}\]/g, (_, tex) => `$$${tex}$$`)
-    .replace(/\\{1,2}\(([^()\n]*?)\\{1,2}\)/g, (_, tex) => `$${tex}$`)
+    // Ordinary parentheses belong to the TeX. Another explicit opener starts a new span.
+    .replace(/(?<!\\)\\{1,2}\(((?:(?!\\{1,2}[()])[^\r\n])*)\\{1,2}\)/g, (_, tex) => `$${tex}$`)
     .replace(/(^|\n)([ \t]*)\[[ \t]*\n([\s\S]*?)\n[ \t]*\][ \t]*(?=\n|$)/g, (match, prefix, indent, tex) => {
       return looksLikeDisplayMath(tex) ? `${prefix}${indent}$$${tex}$$` : match
     })
