@@ -4,7 +4,11 @@ import { execFileSync } from 'node:child_process'
 import { accessSync, constants, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { buildCmd } from './codex.mjs'
+import { buildCmd, kickoffPrompt } from './codex.mjs'
+
+test('Codex resumes assigned reminder work after checking mail and project guidance', () => {
+  assert.match(kickoffPrompt(), /login\(\).*inbox\(\).*AGENTS\.md.*task reminder.*current brief.*resume.*still assigned/)
+})
 
 function extractConfigArgs(cmd) {
   const args = []

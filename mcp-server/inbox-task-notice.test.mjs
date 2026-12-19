@@ -23,13 +23,36 @@ writeFileSync(join(CONFIG_DIR_FIXTURE, 'daemon.yaml'), [
   '',
 ].join('\n'))
 
-const { resolveInboxMessage } = await import('./fleet-tools.mjs')
+const { resolveInboxMessage, formatInboxText } = await import('./fleet-tools.mjs')
 
 const resolvers = {
   resolveChipTokens: async text => ({ text, images: [] }),
   resolveTheoremRefs: text => text,
   resolveImages: async text => ({ text, images: [] }),
 }
+
+test('a recurring reminder reopens just its current brief for this inbox read', async () => {
+  const tasks = [
+    { id: 'fleet:a', message: 'Verify the reader.' },
+    { id: 'fleet:b', message: 'Other work.' },
+  ]
+  const briefSeen = new Map(tasks.map(t => [t.id, t.message]))
+  const timer = await resolveInboxMessage({
+    id: 11, type: 'timer', from: 'fleet:chief', task_id: null,
+    text: '⏱ Reader', metadata: { task_id: 'fleet:a', repeat_seconds: 900 },
+  }, resolvers)
+  const render = messages => formatInboxText({ mode: 'default', messages, tasks, briefSeen })
+  assert.match(timer.line, /open `thread\(\{ task_id: "fleet:a" \}\)`/)
+  assert.match(render([timer]), /Resume.*fleet:a/)
+  assert.match(render([timer]), /Verify the reader\./)
+  assert.doesNotMatch(render([timer]), /Other work\./)
+  assert.doesNotMatch(render([]), /Verify the reader\./)
+  const plain = await resolveInboxMessage({
+    id: 12, type: 'timer', from: 'fleet:test-agent', text: 'Check the time',
+  }, resolvers)
+  assert.doesNotMatch(render([plain]), /Resume|Verify the reader\./)
+  assert.doesNotMatch(formatInboxText({ mode: 'default', messages: [timer], tasks: [] }), /Resume/)
+})
 
 test('a delegate row carries its task id and names how to open it', async () => {
   const resolved = await resolveInboxMessage({

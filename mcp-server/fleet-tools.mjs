@@ -2916,12 +2916,13 @@ const THREAD_OUTPUT_MAX_MESSAGES = 5000;
 
 // Callers that want every page whole -- `drain`, which writes a file -- pass no
 // map and keep the unchanged behaviour.
-function inboxTaskBlocks(tasks, briefSeen = null) {
+function inboxTaskBlocks(tasks, briefSeen, reminders) {
   return tasks.map(t => {
-    const summary = inboxTaskSummary(t);
+    const due = reminders.has(t.id);
+    const summary = due ? `Resume [${t.id}] according to its current brief.\n${inboxTaskSummary(t)}` : inboxTaskSummary(t);
     if (!t?.message) return summary;
     if (!briefSeen || !t.id) return `${summary}\n\n${t.message}`;
-    if (briefSeen.get(t.id) === t.message) {
+    if (!due && briefSeen.get(t.id) === t.message) {
       return `${summary}\nBrief unchanged since this session read it — full text: thread({ task_id: "${t.id}" })`;
     }
     briefSeen.set(t.id, t.message);
@@ -3091,10 +3092,14 @@ export async function resolveInboxMessage(message, resolvers) {
   const viewSummary = viewComplete
     ? `View capture finished${viewIdentity?.sourceRevision ? ` · ${viewIdentity.sourceRevision}` : ''}. Attached images: ${eventImages.blocks.length} of ${eventImages.results.length}${agyViewHint}.\n`
     : '';
-  const taskOpenHint = message.task_id ? ` · open \`thread({ task_id: "${message.task_id}" })\`` : '';
+  // The scheduler stores the task reference in timer metadata.
+  const isReminder = message.type === 'timer' && !message.metadata?.task_expiry;
+  const taskId = message.task_id || (isReminder && message.metadata?.task_id) || null;
+  const taskOpenHint = taskId ? ` · open \`thread({ task_id: "${taskId}" })\`` : '';
   return {
     id: message.id,
-    task_id: message.task_id || null,
+    task_id: taskId,
+    reminderTaskId: isReminder ? taskId : null,
     from: message.from,
     fromLabel,
     // Carried through because two readers need it and neither could see it:
@@ -3289,7 +3294,8 @@ export function formatInboxText(opts) {
 
 function formatInboxBody({ mode, task, tasks, messages, counts = null, now = Date.now(), briefSeen = null }) {
   const activeTasks = normalizeInboxTasks({ task, tasks });
-  const taskBlocks = inboxTaskBlocks(activeTasks, briefSeen);
+  const reminders = new Set(messages.map(m => m.reminderTaskId).filter(Boolean));
+  const taskBlocks = inboxTaskBlocks(activeTasks, briefSeen, reminders);
   const lines = [];
   const count = messages.length;
   lines.push(`**INBOX MODE:** ${mode}`);

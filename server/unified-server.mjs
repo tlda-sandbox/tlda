@@ -2101,7 +2101,9 @@ serverTimerScheduler = new ServerTimerScheduler({
   broadcast: broadcastEvent,
   notify: ({ to, event, message }) => requestWake(
     to,
-    `${NOTIFICATION_MARKER} Check your inbox(). You have a timer: ${taskWakePreview(message || event?.metadata?.message || event?.text || 'Timer fired')}`,
+    event?.metadata?.task_id
+      ? `${NOTIFICATION_MARKER} Check your inbox(). Task reminder [${event.metadata.task_id}]. Read the current brief and continue if still assigned.`
+      : `${NOTIFICATION_MARKER} Check your inbox(). You have a timer: ${taskWakePreview(message || event?.metadata?.message || event?.text || 'Timer fired')}`,
     event?.from || null,
     event?.metadata?.trace_id || null,
     { sourceEventId: event?.id || null, sourceTaskId: event?.metadata?.task_id || null, priority: 'urgent' },
