@@ -36,6 +36,10 @@ machine. Set these in the daemon environment.
 - `TLDA_QTM_LEAN` is the absolute path of the launcher. It must accept
   `PROJECT LAKE_DIRECTORY --revision REVISION -- COMPANION` and write
   a check record beside the supplied compiler input.
+- Both the input check and launcher require `python3` version 3.11 or newer.
+  If the login shell selects an older version, set `TLDA_LEAN_BIN` to the
+  absolute directory containing the intended `python3`. Only Lean builds
+  put this directory first on the search path.
 - `TLDA_LEAN_LIBRARY` can name a clean Git checkout of a sibling Lake
   package. The package name must match the declared dependency. The current
   adapter supports a single standalone sibling with no further path dependencies.

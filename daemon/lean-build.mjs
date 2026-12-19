@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { delimiter, isAbsolute, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { leanCheckRecordPath, leanCheckRecordText, parseLeanCheckRecord } from '../shared/lean-check-record.mjs'
 import { validateLeanBuild } from '../shared/lean-build.mjs'
@@ -27,6 +27,13 @@ export async function runLeanBuild(request, { root, appRoot, api, env = process.
   const { project, sourceRevision, file } = request
   const launcher = env.TLDA_QTM_LEAN
   if (!launcher || !isAbsolute(launcher)) throw new Error('This checkout machine has no absolute TLDA_QTM_LEAN launcher configured')
+  // macOS login shells can put the system Python ahead of the configured
+  // tools. Both the input check and qtm-lean need Python 3.11's tomllib.
+  if (env.TLDA_LEAN_BIN) {
+    const bin = env.TLDA_LEAN_BIN
+    if (!isAbsolute(bin) || bin.includes(delimiter)) throw new Error('TLDA_LEAN_BIN must be one absolute directory')
+    env = { ...env, PATH: [bin, env.PATH].filter(Boolean).join(delimiter) }
+  }
   const base = `/api/projects/${project}`
   const current = (await api('GET', base + '/source-head')).revision
   if (current !== sourceRevision) throw new Error(`${project} moved from ${sourceRevision} to ${current} while queued`)
