@@ -3513,7 +3513,7 @@ export function createGitProjectSync({
   // there is no record of "settled" to go stale. A room overlays the accepted
   // build tree instead, so its HEAD never matches and it always settles.
   async function settledAtLastProposal() {
-    const state = await syncState()
+    const state = await syncState({ forStartup: true })
     return state.onWorkBranch && !state.unproposed
   }
 
@@ -3561,15 +3561,16 @@ export function createGitProjectSync({
   // the tracked edits (measured on the Mini, 2026-11-11, at about 170 ms a
   // process under load). No index refresh: a reader must not take the index
   // lock from the person's own git command or a settle.
-  async function syncState() {
+  async function syncState({ forStartup = false } = {}) {
     const status = (await git(['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=no'])).stdout.split('\0').filter(Boolean)
     const branch = status.find(line => line.startsWith('# branch.head '))?.slice('# branch.head '.length)
     const head = branch && branch !== '(detached)' ? `refs/heads/${branch}` : null
     // A checkout that has never proposed has no ref, which for-each-ref
     // answers with nothing rather than an error.
-    const proposal = (await git(['for-each-ref', '--format=%(objectname)%00%(contents)', localRef])).stdout
-    const lastProposal = proposal.slice(0, proposal.indexOf('\0')) || null
-    const message = proposal.slice(proposal.indexOf('\0') + 1)
+    const refs = (await git(['for-each-ref', '--format=%(refname)%00%(objectname)%00%(contents)%00', localRef, fetchedRef])).stdout
+    const records = refs.split('\0\n').map(record => record.split('\0'))
+    const [, lastProposal = null, message] = records.find(([ref]) => ref === localRef) || []
+    const [, fetched, fetchedMessage] = records.find(([ref]) => ref === fetchedRef) || []
     if (head !== workBranchRef) return { onWorkBranch: false, head, workBranch: workBranchRef, reason: notOnWorkBranchReason(head), lastProposal }
     // Unproposed, and why when the checkout can say: a Git index lock stops
     // every settle before it commits, and the person can clear it.
@@ -3584,9 +3585,26 @@ export function createGitProjectSync({
     const buildTree = parseBuildTreeTrailer(message)
     if (!sourceCommit && !buildTree) return unproposed()
     let aligned = false
+    let disk
     if (sourceCommit && await commitExists(sourceCommit)) {
       const [headTree, srcTree] = (await git(['rev-parse', 'HEAD^{tree}', `${sourceCommit}^{tree}`])).stdout.trim().split('\n')
       aligned = headTree === srcTree
+      // A settle reuses its parent when only files outside the project
+      // changed. Its source trailer then trails HEAD indefinitely. Startup
+      // must still settle a changed checkout. For readers, check both the
+      // previous inputs and newly reachable dependencies on disk.
+      if (!aligned && !forStartup && configuredRoots.length
+          && configuredRoots.every(root => /\.(?:tex|md|markdown|qmd)$/i.test(root))
+          && sameDocumentRoots(configuredRoots, parseDocumentRootsTrailer(message))
+          && await isClosureBuildTree(buildTree) && await headMatchesClosureBuildTree(headTree, buildTree)) {
+        disk = await diskSourceMembers()
+        const projectFiles = await fileEntriesOf(lastProposal)
+        const watched = new Set([...disk.watchFiles, ...disk.captureFiles, '.closure', ...QUARTO_NAMES, ...BOOK_NAMES])
+        const { includes } = readClosureConfig(sourceDir)
+        const changes = (await git(['diff', '--no-renames', '--name-only', '-z', srcTree, headTree])).stdout.split('\0').filter(Boolean)
+        aligned = !changes.some(file => projectFiles.has(file) || watched.has(file)
+          || includes.some(member => file === member || file.startsWith(`${member}/`)))
+      }
     } else {
       const headMsg = (await git(['log', '-1', '--format=%B', 'HEAD'])).stdout
       if (parseAdoptedRevisionTrailer(headMsg) === lastProposal) {
@@ -3601,8 +3619,15 @@ export function createGitProjectSync({
       }
     }
     if (!aligned) return unproposed()
-    const captured = (await diskSourceMembers()).captureFiles
+    const captured = (disk || await diskSourceMembers()).captureFiles
     if (captured.length && (await git(['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', ...captured])).stdout) return unproposed()
+    // An equal-tree edit was never sent. Ask the server about the fetched
+    // revision it matches, subject to the same undo guard as recovery.
+    if (!forStartup && fetched && fetched !== lastProposal && recordedSourceOperation(message) === 'edit'
+        && sameDocumentRoots(parseDocumentRootsTrailer(message), parseDocumentRootsTrailer(fetchedMessage))
+        && await settledWithoutProposing(lastProposal, fetched)) {
+      return { onWorkBranch: true, unproposed: false, lastProposal: fetched }
+    }
     return { onWorkBranch: true, unproposed: false, lastProposal }
   }
 

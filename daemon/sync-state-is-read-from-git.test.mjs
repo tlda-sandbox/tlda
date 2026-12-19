@@ -43,8 +43,31 @@ test('sync state follows the checkout: unproposed edits, the last proposal, and 
   await sync.watchedMembers()
   assert.deepEqual(await sync.syncState(), { onWorkBranch: true, unproposed: false, lastProposal: saved.revision })
 
+  writeFileSync(join(checkout, 'notes.txt'), 'Private notes\n')
+  await git(['add', 'notes.txt'])
+  await git(['commit', '-m', 'outside the document'])
+  assert.equal((await sync.editClusterSettled({ explicitOperation: 'edit' })).revision, saved.revision)
+  assert.equal((await sync.syncState()).unproposed, false, 'reusing a proposal leaves its source commit behind')
+  assert.equal(await sync.settledAtLastProposal(), false, 'startup still examines a changed checkout')
+
+  const tree = (await git(['rev-parse', saved.revision + '^{tree}'])).stdout.trim()
+  const message = (await git(['log', '-1', '--format=%B', saved.revision])).stdout
+  const peer = (await git(['commit-tree', tree, '-m', 'Another checkout\n' + message])).stdout.trim()
+  await git(['update-ref', 'refs/tlda/fetched/paper', peer])
+  assert.equal((await sync.syncState()).lastProposal, peer, 'check the accepted equivalent when no push was needed')
+  assert.equal((await git(['rev-parse', 'refs/tlda/project/paper'])).stdout.trim(), saved.revision)
+  const differentRoots = (await git(['commit-tree', tree, '-m', message.replace('paper.md', 'other.md')])).stdout.trim()
+  await git(['update-ref', 'refs/tlda/fetched/paper', differentRoots])
+  assert.equal((await sync.syncState()).lastProposal, saved.revision, 'a relink is a different publication')
+  const head = (await git(['rev-parse', 'HEAD'])).stdout.trim()
+  const differentInputs = (await git(['commit-tree', tree, '-m', message.replace(/Tlda-Build-Tree: \w+/, 'Tlda-Build-Tree: ' + head)])).stdout.trim()
+  await git(['update-ref', 'refs/tlda/fetched/paper', differentInputs])
+  assert.equal((await sync.syncState()).lastProposal, saved.revision, 'equal document bytes can have different build inputs')
+
   writeFileSync(join(checkout, 'paper.md'), '# Paper\n\nAn edit nothing has proposed.\n')
   assert.equal((await sync.syncState()).unproposed, true)
+  await git(['commit', '-am', 'document edit'])
+  assert.equal((await sync.syncState()).unproposed, true, 'a clean checkout can still hold a document edit')
 
   await git(['checkout', '-qb', 'elsewhere'])
   const off = await sync.syncState()
