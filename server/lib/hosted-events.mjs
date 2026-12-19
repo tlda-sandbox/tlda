@@ -7,6 +7,7 @@ import { createHostedFleetReader, hostedFleetReadAllowed } from './hosted-fleet-
 import { createHostedMessaging } from './hosted-messaging.mjs'
 import { createClaudeCloudDispatcher, newestUnreadEvent } from './claude-cloud-dispatch.mjs'
 import { withOutputOption, withToolOutput } from '../../mcp-server/lib/tool-output.mjs'
+import { leanBuildTool } from '../../shared/lean-build.mjs'
 import { isMaterializableAttachment, sha256Buffer } from '../../shared/inbox-reference-materialization.mjs'
 import { IMAGE_DELIVERY_MAX_BYTES } from '../../shared/image-attachments.mjs'
 import fs from 'node:fs'
@@ -45,7 +46,7 @@ export function subscriptionSetupNotice(recipientId) {
   ].join('\n')
 }
 
-export function createHostedEvents(config, { fleetStore, fleetSearchStore, environment = process.env, post = postWebhook, now = Date.now, wait = delay, onRead = () => {}, onClaim = () => {}, onTurn, sendChat, documents, attachmentFiles = null, queueCli, projectAgent, log = null }) {
+export function createHostedEvents(config, { fleetStore, fleetSearchStore, environment = process.env, post = postWebhook, now = Date.now, wait = delay, onRead = () => {}, onClaim = () => {}, onTurn, sendChat, documents, attachmentFiles = null, queueCli, projectAgent, requestLeanBuild, log = null }) {
   validateHostedEventsConfig(config)
   const fleetReader = createHostedFleetReader({ fleetStore, fleetSearchStore, now })
   const bindings = new Map(), tokens = new Map(), inflight = new Map(), mutations = new Map()
@@ -72,6 +73,12 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     tokens.set(token, owner)
     bindings.set(entry.recipientId, { ...entry, token, key: digest(JSON.stringify([config.namespace, entry.recipientId, entry.hostedThreadId, token])) })
   }
+  // An inferred conversation label or a shared credential cannot authorize
+  // execution for one specific workspace.
+  const leanProjects = binding => requestLeanBuild && !binding.ownerControlledLabel &&
+    bindings.get(binding.recipientId) === binding && binding.leanBuildProjects?.length &&
+    [...bindings.values()].filter(other => other.token === binding.token).length === 1 &&
+    labelTemplate?.recipientId !== binding.recipientId ? binding.leanBuildProjects : []
   // A Claude cloud binding is woken by queueing into its session; webhook
   // subscriptions do not apply to it.
   const cloudBindings = config.bindings.filter(entry => entry.claudeCloud)
@@ -309,6 +316,11 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
   async function tool(binding, name, args = {}) {
     if (!await allowed(binding)) throw rpcError(-32602, 'Recipient access was revoked')
     if (name === 'hosted_binding') { exact(args, []); return publicBinding(binding) }
+    if (name === 'lean_build') {
+      if (!leanProjects(binding).includes(args?.project)) throw rpcError(-32602, 'This workspace has no Lean build grant for this project')
+      try { return await requestLeanBuild(args, binding.recipientId) }
+      catch (error) { throw rpcError(-32602, error.message) }
+    }
     if (name === 'report_turn') {
       exact(args, ['phase', 'hosted_thread_id', 'prompt_id'])
       if (!binding.claudeCloud || args.hosted_thread_id !== binding.hostedThreadId) throw rpcError(-32602, 'Turn reports require this bound Claude cloud session')
@@ -625,5 +637,5 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     request.params.name, request.params.arguments, request.context), { hosted: true })
   const toolResult = (binding, name, args, context) => outputHandler({ binding, context, params: { name, arguments: args } })
   return { authenticate, authenticateOwner, resolveRequest, configured: id => bindings.has(id), hasRoute: async id => bindings.has(id) && (bindings.get(id).claudeCloud ? await allowed(bindings.get(id)) : (await active(bindings.get(id))).length > 0), subscribe, unsubscribe, tool, toolResult, rehydrate, reproveExpiringCallbacks, startRenewalSweep, stopRenewalSweep,
-    tools: binding => [...HOSTED_TOOLS.filter(tool => tool.name !== 'reply' || !binding.fleetChat), ...(binding.claudeCloud ? [TURN_TOOL] : []), ...messaging.tools(binding), ...fleetReader.tools(binding), ...(documents?.tools(binding) || [])].map(withOutputOption), notify, publicBinding }
+    tools: binding => [...HOSTED_TOOLS.filter(tool => tool.name !== 'reply' || !binding.fleetChat), ...(binding.claudeCloud ? [TURN_TOOL] : []), ...messaging.tools(binding), ...fleetReader.tools(binding), ...(documents?.tools(binding) || []), ...(leanProjects(binding).length ? [leanBuildTool] : [])].map(withOutputOption), notify, publicBinding }
 }

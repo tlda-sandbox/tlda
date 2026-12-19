@@ -121,6 +121,7 @@ import { initProjectStore, listProjects, readProject, updateProject, getProjects
 import { createFormerNameRoutes } from './lib/former-name-routes.mjs'
 import { createProjectRenameOperation } from './lib/project-rename-operation.mjs'
 import { installCourseSitePostRoutes } from './routes/course-site-post.mjs'
+import { createLeanBuildRequest } from './lib/lean-build.mjs'
 import { configuredArtifactStoreRoot } from './lib/build-artifacts.mjs'
 import { escapeSourcePartText, sourcePartHeader } from './lib/source-part-window.mjs'
 import { projectRevisionStatus } from './lib/source-lifecycle.mjs'
@@ -4656,8 +4657,14 @@ const serveCourseContent = serverRuntimeConfig.serveCourseContent !== false
 const requireFleetAuthentication = serverRuntimeConfig.requireFleetAuthentication === true
 app.locals.classroomReaderUrls = classroomReaderUrls(serverRuntimeConfig.classroomReaderUrls)
 const cloudCliQueue = createCliQueue()
+const requestLeanBuild = createLeanBuildRequest({
+  bindingsFor: sourceBindingsForProject,
+  repository: async name => (await sourceLifecycleStore(name)).gitRepository(),
+  send: (key, op, params) => sendDaemonEphemeral(key, op, params, { timeoutMs: 30000 }),
+})
 const cloudMachineWake = serverRuntimeConfig.cloudMachines ? createCloudMachineWake({ machines: serverRuntimeConfig.cloudMachines, fleetStore, queueCli: cloudCliQueue }) : null
 const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serverRuntimeConfig.hostedEvents, {
+  requestLeanBuild,
   fleetStore,
   fleetSearchStore,
   log: console,
@@ -6400,6 +6407,14 @@ app.post('/api/projects/:name/rename', requireOperatorWrite, express.json(), asy
     res.json({ ok: true, ...await renameProjectOperation({ from, to }) })
   } catch (error) {
     res.status(409).json({ ok: false, error: error.message, resumable: error.resumable === true, ...(error.phase ? { phase: error.phase, report: error.report } : {}) })
+  }
+})
+
+app.post('/api/projects/:name/lean-build', requireOperatorWrite, express.json(), async (req, res) => {
+  try {
+    res.json(await requestLeanBuild({ ...req.body, project: req.params.name }, 'operator'))
+  } catch (error) {
+    res.status(409).json({ error: error.message })
   }
 })
 

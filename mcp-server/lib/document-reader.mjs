@@ -486,7 +486,8 @@ function viewUploadCache(recordPath, artifactId) {
       }
       const url = `/api/projects/${encodeURIComponent(doc)}/source/${encodeURIComponent(sourceFile)}`
         + (args.sourceRevision ? `?revision=${encodeURIComponent(args.sourceRevision)}` : '');
-      if (!withIdentity && !args.sourceRevision && args.include !== 'location' && !stampedMap) return serverFetch(url);
+      // A subsequent lean_build can pin the exact source this agent read.
+      if (!withIdentity && !args.sourceRevision && args.include !== 'location' && !stampedMap && !sourceFile.endsWith('.lean')) return serverFetch(url);
       const response = await serverFetch(url, { raw: true });
       if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status} reading ${sourceFile}`), { status: response.status });
       sourceRevision = response.headers.get('X-TLDA-Source-Revision');

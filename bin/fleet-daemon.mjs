@@ -67,6 +67,7 @@ import { redactUrlCredentials } from '../shared/redact-url-credentials.mjs'
 import { createSourceTimingLog } from '../shared/source-timing-log.mjs'
 import { courseSourceLocation } from '../shared/course-source-location.mjs'
 import { createCourseSitePost } from '../daemon/course-site-post.mjs'
+import { createLeanBuilds } from '../daemon/lean-build.mjs'
 import { createFleetOperationTransport } from '../shared/fleet-operation-transport.mjs'
 import { resolveSurfaceForPath } from '../shared/agent-surface.mjs'
 import fs from 'fs'
@@ -1261,6 +1262,7 @@ async function rpcPublishProjectRevision({ project, revision, teaching = {} }) {
 
 fs.watchFile(PROJECT_WORLDS_FILE, { interval: 500 }, () => applyProjectWorldOwnership('registry-change'))
 
+const leanBuilds = createLeanBuilds({ appRoot: DAEMON_ROOT, sourceSync, api: daemonApi })
 const localArtifacts = createLocalArtifacts({
   getServerUrl: () => getDaemonStoreUrl(),
   getFleetServerUrl: () => getDaemonFleetServerUrl(),
@@ -2987,6 +2989,8 @@ machineRpc.register({
   'project-source-rename-name': rpcRenameProjectName,
   'course-site-post': params => courseSitePost.start(params),
   'course-site-post-status': params => courseSitePost.status(params),
+  'lean-build': params => leanBuilds.start(params),
+  'lean-build-status': params => leanBuilds.status(params),
 })
 
 function startLocalLifecycleRpc() {

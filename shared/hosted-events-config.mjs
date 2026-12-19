@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { parseFilter } from './fleet-labels.mjs'
+import { leanProjectName } from './lean-build.mjs'
 
 // An owner label's digest, from which both its recipient id
 // (fleet:chatgpt-<first 24>) and its route key (owner-label-<digest>) come.
@@ -31,7 +32,11 @@ export function validateHostedEventsConfig(config) {
   if (!Array.isArray(config.bindings) || !config.bindings.length) throw new Error('hostedEvents.bindings must contain at least one explicit route')
   const recipients = new Set(), tokens = new Map(), threads = new Set(), conversations = new Set()
   for (const binding of config.bindings) {
-    exact(binding, ['recipientId', 'hostedThreadId', 'tokenEnv', 'documentRead', 'fleetRead', 'fleetChat', 'claudeCloud', 'openaiCloud'], 'binding')
+    exact(binding, ['recipientId', 'hostedThreadId', 'tokenEnv', 'documentRead', 'leanBuildProjects', 'fleetRead', 'fleetChat', 'claudeCloud', 'openaiCloud'], 'binding')
+    if (binding.leanBuildProjects !== undefined && (binding.documentRead !== true ||
+        !Array.isArray(binding.leanBuildProjects) || !binding.leanBuildProjects.every(leanProjectName))) {
+      throw new Error('hostedEvents leanBuildProjects requires documentRead and a list of exact project names')
+    }
     if (binding.openaiCloud !== undefined) {
       exact(binding.openaiCloud, ['owner', 'sessionHash'], 'openaiCloud route')
       if (binding.claudeCloud !== undefined) throw new Error('hostedEvents binding cannot combine Claude and OpenAI owners')

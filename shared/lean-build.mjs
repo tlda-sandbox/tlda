@@ -1,0 +1,31 @@
+// Both MCP surfaces ask for a companion in an accepted revision. A caller
+// cannot supply a checkout, Lake command, dependency directory or SSH host.
+export const leanBuildTool = {
+  name: 'lean_build',
+  description: 'Build a Lean companion with project, file and the full sourceRevision from ref. Omit sourceRevision to look up the accepted revision without starting a build. Read the result with project and the returned job. The accepted state confirms the new record reached accepted source.',
+  inputSchema: {
+    type: 'object', additionalProperties: false, required: ['project'],
+    properties: {
+      project: { type: 'string' }, file: { type: 'string' },
+      sourceRevision: { type: 'string' }, job: { type: 'string' },
+    },
+  },
+}
+
+export const leanProjectName = name => typeof name === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)
+
+export function validateLeanBuild(args, { allowLookup = false } = {}) {
+  if (!leanProjectName(args?.project)) throw new Error('lean_build requires an exact project name')
+  const status = args.job !== undefined
+  const keys = status ? ['project', 'job'] : ['project', 'file', 'sourceRevision']
+  if (Object.keys(args).some(key => !keys.includes(key))) throw new Error(`lean_build accepts only ${keys.join(', ')}`)
+  if (status) {
+    if (typeof args.job !== 'string' || !/^[a-f0-9-]{36}$/.test(args.job)) throw new Error('Invalid Lean build job')
+  } else {
+    if (!(allowLookup && args.sourceRevision === undefined) &&
+        (typeof args.sourceRevision !== 'string' || !/^[a-f0-9]{40}$/.test(args.sourceRevision))) throw new Error('Lean needs the full accepted sourceRevision')
+    if (typeof args.file !== 'string' || !args.file.endsWith('.lean') || !args.file.split('/').every(leanProjectName)) {
+      throw new Error('Lean needs a project-relative companion.lean path')
+    }
+  }
+}

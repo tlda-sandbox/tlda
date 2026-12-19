@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { createTexClosureMemo, scanTexDependencyClosure, symbolicCompanionAssociations } from './tex-deps.mjs'
+import { createTexClosureMemo, isLeanReadingFile, scanTexDependencyClosure, symbolicCompanionAssociations } from './tex-deps.mjs'
 
 test('Lean files associate backwards with all unique active labels, not their filename', () => {
   const sources = [
@@ -389,7 +389,14 @@ name = "Bare"
   put('checks/Probe.lean', 'def p := 1\n')
   put('checks/Proofs/Step.lean.lean-check.json', '{}')
   put('checks/Probe.lean.lean-check.json', '{}')
+  put('checks/lake-manifest.json', '{"packages":[]}')
+  put('checks/lean-toolchain', 'leanprover/lean4:v4.36.0')
+  put('other/lake-manifest.json', '{"packages":[]}')
   const assets = scanTexDependencyClosure('paper.tex', dir).assets
+  assert.ok(isLeanReadingFile('checks/lake-manifest.json'))
+  assert.ok(assets.includes('checks/lake-manifest.json'))
+  assert.ok(assets.includes('checks/lean-toolchain'))
+  assert.ok(!assets.includes('other/lake-manifest.json'))
   const lean = assets.filter(file => file.endsWith('.lean')).sort()
   // A reached file's check record travels with it; an unreached file's does not.
   assert.ok(assets.includes('checks/Proofs/Step.lean.lean-check.json'))

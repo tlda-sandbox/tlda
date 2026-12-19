@@ -23,6 +23,7 @@ contributor architecture notes (see `.github/workflows/release.yml`).
   WebAuthn passkeys and interactive homework drafts, and authoring a course in
   `tlda`
 - [Fleet agent guide](fleet-agents.md) — how agents log in, communicate, and work an obligation
+- [Checking a Lean companion](lean-builds.md) — requesting a build from local or hosted MCP and verifying the returned record
 - [Cloud agent setup](cloud-fleet-workers.md) — dot/ChatGPT, Codex cloud/Work,
   and Claude cloud: connection, identity, notifications, and verification
 - [Renaming a project](renaming-a-project.md) — `tlda project rename --name`: what moves,

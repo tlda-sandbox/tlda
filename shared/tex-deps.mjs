@@ -285,23 +285,12 @@ export function lakeLibraryFiles(pkg, { exists, read, list }) {
 }
 
 // Verification metadata that travels with attached companions: their Lake
-// package's config and toolchain, README files under checks/, and each
+// package's config, pinned dependencies and toolchain, README files under checks/, and each
 // companion's Lean check record, whose status the paper shows.
+const lakeInputs = ['lean-toolchain', 'lake-manifest.json']
 export const isChecksReadme = file => file.startsWith('checks/') && /^readme(?:\.[^/]*)?$/i.test(path.posix.basename(file))
 export const isLeanReadingFile = file => file.endsWith('.lean') || file.endsWith('.lean-check.json') || isChecksReadme(file)
-  || [...LAKE_CONFIGS, 'lean-toolchain'].includes(path.posix.basename(file))
-
-function lakeSupportFiles(lean, io) {
-  const files = new Set()
-  for (const file of lean) {
-    const pkg = lakePackage(file, io)
-    if (!pkg) continue
-    files.add(pkg.config)
-    const toolchain = pkg.dir === '.' ? 'lean-toolchain' : `${pkg.dir}/lean-toolchain`
-    if (io.exists(toolchain)) files.add(toolchain)
-  }
-  return files
-}
+  || [...LAKE_CONFIGS, ...lakeInputs].includes(path.posix.basename(file))
 // What a companion walk learns about one tree, so that every root walked over
 // the same tree resolves, reads and lists each file once. A scope is keyed by
 // the tree and the exclusions its answers depend on. Lifetime is the caller's:
@@ -375,11 +364,16 @@ function addSymbolicDependencies(root, sources, assets, exclude, mainFile, docum
     // package's source directories. Do not search installed packages, .lake,
     // or sweep a module's sibling directory.
     pending.push(...remember(scope.imports, file, () => leanImportFiles(file, content, io)))
-    // The package's config joins the closure below, and with it the modules
-    // its libraries build.
+    // Each reached package contributes its build inputs once, alongside
+    // the modules its libraries build.
     const pkg = remember(scope.packages, file, () => lakePackage(file, io))
     if (pkg && !packages.has(pkg.config)) {
       packages.add(pkg.config)
+      admit(pkg.config)
+      for (const name of lakeInputs) {
+        const input = path.posix.join(pkg.dir, name)
+        if (isFile(input)) admit(input)
+      }
       pending.push(...remember(scope.libraries, pkg.config, () => lakeLibraryFiles(pkg, io)))
     }
   }
@@ -389,7 +383,7 @@ function addSymbolicDependencies(root, sources, assets, exclude, mainFile, docum
     const record = leanCheckRecordPath(file)
     if (isFile(record)) admit(record)
   }
-  for (const file of [...lakeSupportFiles(lean, io), ...readmes]) if (isFile(file)) admit(file)
+  for (const file of readmes) if (isFile(file)) admit(file)
 }
 
 // The Lean companions and README files under checks/.

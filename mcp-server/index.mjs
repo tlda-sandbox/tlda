@@ -68,6 +68,7 @@ import {
 
 import { CONFIG_DIR, getActiveEnvName, getFleetServerUrl, getServerUrl, DEFAULT_PORT } from '../shared/config.mjs'
 import { tldaFetch as _tldaFetch } from '../shared/http-client.mjs'
+import { leanBuildTool, validateLeanBuild } from '../shared/lean-build.mjs'
 import { uploadBufferToServer, uploadFileToServer } from '../shared/chat-file-processing.mjs'
 import { sha256Buffer } from '../shared/inbox-reference-materialization.mjs'
 import { pendingViewsFor, startViewPreparation } from './lib/view-result.mjs'
@@ -2035,6 +2036,7 @@ const listTools = () => ({
       },
     },
     SOURCE_TOOL,
+    leanBuildTool,
     TEX_OUTLINE_TOOL,
     READING_CAPTURE_TOOL,
     {
@@ -2529,6 +2531,16 @@ const handleToolWithOutput = withToolOutput(async (request) => {
 
 
   if (name === 'ref') return documentReader.readSource(args);
+  if (name === 'lean_build') {
+    try {
+      validateLeanBuild(args, { allowLookup: true })
+      const { project, ...body } = args
+      const result = await _tldaFetch(`/api/projects/${project}/lean-build`, { method: 'POST', body, server: TLDA_SERVER, token: TLDA_TOKEN })
+      return { content: [{ type: 'text', text: JSON.stringify(result) }], isError: result.state === 'failed' }
+    } catch (error) {
+      return { content: [{ type: 'text', text: error.message }], isError: true }
+    }
+  }
   if (name === 'tex_outline') {
     try {
       const result = await requestTexOutline({ ...args, editedBy: activeAgentId() || process.env.FLEET_ID },

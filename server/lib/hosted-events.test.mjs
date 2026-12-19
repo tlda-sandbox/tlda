@@ -27,6 +27,27 @@ const recipient = 'fleet:hosted-test'
 const token = randomBytes(32).toString('hex')
 const config = { namespace: 'local-test', callbackOrigins: ['https://callback.example'], bindings: [{ recipientId: recipient, hostedThreadId: 'existing-thread-test', tokenEnv: 'TEST_HOSTED_TOKEN' }] }
 const environment = { TEST_HOSTED_TOKEN: token }
+test('Lean execution requires its own project grant on an explicit, dedicated binding', async t => {
+  const { store } = await fixture(t)
+  const calls = []
+  const requestLeanBuild = (args, who) => { calls.push([args, who]); return { state: 'queued' } }
+  const reader = { ...config.bindings[0], documentRead: true }
+  const granted = { ...reader, leanBuildProjects: ['paper'] }
+  const args = { project: 'paper', file: 'Main.lean', sourceRevision: 'a'.repeat(40) }
+  const open = async entry => {
+    const service = createHostedEvents({ ...config, bindings: [entry] }, { fleetStore: store, environment, requestLeanBuild })
+    return { service, binding: await service.authenticate('Bearer ' + token) }
+  }
+  for (const entry of [reader, granted]) {
+    const { service, binding } = await open(entry)
+    assert.equal(service.tools(binding).some(tool => tool.name === 'lean_build'), entry === granted)
+    await assert.rejects(service.tool(binding, 'lean_build', { ...args, project: 'unlisted' }), /no Lean build grant/)
+    if (entry === reader) await assert.rejects(service.tool(binding, 'lean_build', args), /no Lean build grant/)
+    else assert.equal((await service.tool(binding, 'lean_build', args)).state, 'queued')
+  }
+  assert.deepEqual(calls, [[args, recipient]])
+  assert.throws(() => validateHostedEventsConfig({ ...config, bindings: [{ ...reader, leanBuildProjects: ['*'] }] }), /exact project/)
+})
 test('endpoint exposure is an explicit boolean and cannot weaken real binding validation', () => {
   for (const exposeHostedEndpoint of [true, false]) assert.doesNotThrow(() => validateServerConfigTopLevel({ exposeHostedEndpoint }))
   assert.throws(() => validateServerConfigTopLevel({ exposeHostedEndpoint: 'true' }), /must be a boolean/)
