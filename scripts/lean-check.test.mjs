@@ -142,14 +142,14 @@ test('the uses reply is read only from its own information message', () => {
   const conclusions = { 'Demo.main': ['Demo.Result'] }
   assert.deepEqual(usesFrom([{ severity: 'information', data: `tlda-uses ${JSON.stringify({ edges, conclusions, assumed: true, truncated: false })}` }]), { edges, assumed: true, conclusions, truncated: false })
   // The probe splits each endpoint's statement into what it assumes and what it concludes.
-  assert.match(usesProbe([{ name: 'Demo.main' }]), /partial def tldaUsesSplit[^]*\("assumed", Lean\.toJson true\)/)
+  const probe = usesProbe([{ name: 'Demo.main' }])
+  assert.match(probe, /^meta partial def tldaUsesSplit[^]*\("assumed", Lean\.toJson true\)/m)
   assert.match(usesProbe([{ name: 'Demo.main' }, { name: 'Demo.«odd name»' }]), /let starts : List Lean\.Name := \[`Demo\.main, `Demo\.«odd name»\]/)
   // A `-- proved by:` definition's statement is its value, split after its
   // parameters; a Prop definition it concludes is opened once. Lean checked
   // this against a real paper on 2026-12-10: the probe's splits gave the
   // corollaries' bundles and the definitions' nested premises.
-  const probe = usesProbe([{ name: 'Demo.main' }])
-  assert.match(probe, /partial def tldaStripLam/)
+  assert.match(probe, /^meta partial def tldaStripLam/m)
   assert.match(probe, /\.defnInfo d => if info\.type\.getForallBody\.isProp then tldaUsesSplit \(tldaStripLam d\.value\) true/)
   assert.match(probe, /let assumed := concluded\.foldl \(fun acc c => acc \+\+ unfoldOnce c\) assumed1/)
 })

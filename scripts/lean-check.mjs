@@ -216,8 +216,10 @@ export function usesProbe(endpoints, { limit = 4000 } = {}) {
     // An endpoint's statement split by polarity: what it assumes (binder
     // types and premises, wherever they sit) and what it concludes (the rest,
     // and the witnesses it provides). Only what it assumes is an edge.
+    // A module may expose Lean's expression utilities only to meta code.
+    // Both helpers run exclusively in the #eval below.
     'open Lean in',
-    'partial def tldaUsesSplit (e : Expr) (concl : Bool) (acc : Array Name × Array Name) : Array Name × Array Name :=',
+    'meta partial def tldaUsesSplit (e : Expr) (concl : Bool) (acc : Array Name × Array Name) : Array Name × Array Name :=',
     '  let add (x : Expr) (assumed : Bool) (acc : Array Name × Array Name) : Array Name × Array Name :=',
     '    x.getUsedConstants.foldl (fun (a, c) n => if assumed then (a.push n, c) else (a, c.push n)) acc',
     '  match e with',
@@ -233,7 +235,7 @@ export function usesProbe(endpoints, { limit = 4000 } = {}) {
     '  | _ => add e (!concl) acc',
     // A `-- proved by:` definition states the claim in its value; its type is
     // only `∀ params, Prop`. The value after its parameters is split too.
-    'partial def tldaStripLam : Lean.Expr → Lean.Expr',
+    'meta partial def tldaStripLam : Lean.Expr → Lean.Expr',
     '  | .lam _ _ b _ => tldaStripLam b',
     '  | .mdata _ x => tldaStripLam x',
     '  | e => e',
