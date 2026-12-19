@@ -193,6 +193,7 @@ import * as tldaFeedback from './lib/tlda-feedback.mjs'
 import { injectBridge, injectSlidesBridge, injectChapterTitle } from './lib/html-injector.mjs'
 import { resolveProjectDeckRContext } from './lib/deck-r-context.mjs'
 import { DECK_DEPTH_PREF, mayWriteDeckDepth } from '../shared/deck-workflow.mjs'
+import { isReview, ordinaryPreferences, ownsReview } from '../shared/index-review.mjs'
 import { injectPresentationSwitch } from './lib/presentation-switch.mjs'
 import { markAppReaderShell } from './lib/app-link-access.mjs'
 import { agentSpansCover, intersectAgentSpans, isChatHistoryEventType, resolveNameAt } from './lib/fleet-history.mjs'
@@ -5675,7 +5676,7 @@ app.get('/api/fleet/prefs', requireRead, async (req, res) => {
   const userId = req.query.user
   if (!userId || typeof userId !== 'string') return res.status(400).json({ error: 'Missing ?user= param' })
   if (!fleetStore) return res.status(503).json({ error: 'fleet store unavailable' })
-  res.json(await fleetStore.getAllFleetPrefs(userId))
+  res.json(ordinaryPreferences(await fleetStore.getAllFleetPrefs(userId)))
 })
 
 // Todd owns hibernation policy; the server owns only this read-only liveness
@@ -5703,6 +5704,7 @@ app.get('/api/fleet/trusted-idle', requireRead, async (_req, res) => {
 })
 
 app.get('/api/fleet/prefs/:key', requireRead, async (req, res) => {
+  if (isReview(req.params.key)) return res.status(403).json({ error: 'Paper reviews require the reader’s app connection' })
   const userId = req.query.user
   if (!userId || typeof userId !== 'string') return res.status(400).json({ error: 'Missing ?user= param' })
   if (!fleetStore) return res.status(503).json({ error: 'fleet store unavailable' })
@@ -5711,6 +5713,7 @@ app.get('/api/fleet/prefs/:key', requireRead, async (req, res) => {
 })
 
 app.post('/api/fleet/prefs/:key', requireRead, async (req, res) => {
+  if (isReview(req.params.key)) return res.status(403).json({ error: 'Paper reviews require the reader’s app connection' })
   const { user: userId, value } = req.body
   if (!userId || typeof userId !== 'string') return res.status(400).json({ error: 'Missing user in body' })
   if (value === undefined) return res.status(400).json({ error: 'Missing value in body' })
@@ -9376,7 +9379,12 @@ async function dispatchFleetWsMessage(ws, msg) {
 
   if (type === 'prefs-get-all') {
     if (!msg.user || typeof msg.user !== 'string') { error('prefs-get-all requires user'); return }
-    reply(await fleetStore.getAllFleetPrefs(msg.user))
+    if (isReview(msg.reviewKey)) {
+      if (!ownsReview(ws, msg.user)) { error('Paper reviews require the reader’s app connection'); return }
+      reply({ review: await fleetStore.getFleetPref(msg.user, msg.reviewKey) ?? {} })
+      return
+    }
+    reply(ordinaryPreferences(await fleetStore.getAllFleetPrefs(msg.user)))
     return
   }
 
@@ -9386,6 +9394,10 @@ async function dispatchFleetWsMessage(ws, msg) {
     if (msg.value === undefined) { error('prefs-set requires value'); return }
     if (msg.key === DECK_DEPTH_PREF && !mayWriteDeckDepth(ws, msg.user)) {
       error('Deck display depth can only be changed by that human in the app'); return
+    }
+    if (isReview(msg.key) && !ownsReview(ws, msg.user)) {
+      error('Only the reader can approve a Lean statement')
+      return
     }
     await fleetStore.setFleetPref(msg.user, msg.key, msg.value)
     reply({ ok: true })

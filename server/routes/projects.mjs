@@ -355,7 +355,12 @@ router.post('/:name/document-associations', requireRead, requireClassroomDocumen
 })
 
 router.get('/meta', requireRead, async (req, res) => {
-  res.json(await readProjectMeta())
+  const metadata = await readProjectMeta()
+  const mayRead = projectReadFilter(req)
+  for (const [key, value] of Object.entries(metadata)) {
+    if (value.indexTags && !mayRead(key)) delete value.indexTags
+  }
+  res.json(metadata)
 })
 
 // Space-time changelogs for an explicit page of project rows.
@@ -1339,6 +1344,18 @@ router.get('/:name/source-place', requireRead, async (req, res) => {
   }
 })
 
+router.get('/:name/index-results', requireRead, async (req, res) => {
+  const { name } = req.params
+  try {
+    const project = await readProject(name)
+    if (!project) return res.status(404).json({ error: 'Project not found' })
+    const { readIndexResults } = await import('../lib/index-lean.mjs')
+    res.set('Cache-Control', 'no-store').json(await readIndexResults(name, project, getOutputDir(name), await sourceLifecycleStore(name)))
+  } catch (error) {
+    res.status(500).json({ error: `${name}: ${error.message}` })
+  }
+})
+
 // A read-only capture of one paper page as its reader has it beside its
 // Paper ⇄ Lean column (server/lib/reading-capture.mjs). `version` is the
 // reader's section `?v=` or the reader's build hash; omitted, the version on
@@ -1943,6 +1960,48 @@ router.patch('/:name/title', requireOperatorWrite, async (req, res) => {
     res.json({ ok: true, title: project.title })
   } catch (e) {
     res.status(404).json({ error: e.message })
+  }
+})
+
+router.patch('/:name/index-tags', requireOperatorWrite, async (req, res) => {
+  const { name } = req.params
+  const { value, previous } = req.body || {}
+  const invalid = message => res.status(400).json({ error: message })
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid('Expected project tags')
+  const { kind, arxiv, submitted, samePaperAs, tags } = value
+  if (kind !== undefined && !['Paper', 'Class', 'Scratch'].includes(kind)) return invalid('Unknown project kind')
+  if ([arxiv, submitted].some(v => v !== undefined && typeof v !== 'boolean')) return invalid('Expected yes, no or an unset paper status')
+  if (tags !== undefined && (!Array.isArray(tags) || tags.some(tag => typeof tag !== 'string' || !tag.trim()))) return invalid('Expected nonempty tag names')
+  if (samePaperAs !== undefined && (typeof samePaperAs !== 'string' || !samePaperAs || samePaperAs === name || basename(samePaperAs) !== samePaperAs || ['.', '..'].includes(samePaperAs))) return invalid('Choose another paper')
+  const indexTags = {
+    ...(kind && { kind }),
+    ...(kind === 'Paper' && arxiv !== undefined && { arxiv }),
+    ...(kind === 'Paper' && submitted !== undefined && { submitted }),
+    ...(kind === 'Paper' && samePaperAs && { samePaperAs }),
+    ...(tags?.length && { tags: [...new Set(tags.map(tag => tag.trim()))] }),
+  }
+  try {
+    await serializeProjectStoreOperation(name, async () => {
+      const project = await readProject(name)
+      if (!project) throw Object.assign(new Error('Project not found'), { status: 404 })
+      if (!isDeepStrictEqual(previous, project.indexTags || {})) {
+        throw Object.assign(new Error('Tags changed in another session. Reopen the index to see the latest tags.'), { status: 409 })
+      }
+      if (indexTags.samePaperAs) {
+        const other = await readProject(indexTags.samePaperAs)
+        if (other?.indexTags?.kind !== 'Paper' || other.indexTags.samePaperAs) {
+          throw Object.assign(new Error('Choose the primary project for this paper'), { status: 409 })
+        }
+      }
+      if (project.indexTags?.kind === 'Paper' && (indexTags.kind !== 'Paper' || indexTags.samePaperAs)) {
+        const copy = (await listProjects()).find(p => p.indexTags?.samePaperAs === name)
+        if (copy) throw Object.assign(new Error(`${copy.name} still lists this as its primary paper`), { status: 409 })
+      }
+      await updateProject(name, { indexTags }, { expected: { indexTags: project.indexTags } })
+    })
+    res.json({ indexTags })
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message })
   }
 })
 

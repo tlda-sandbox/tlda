@@ -22,6 +22,8 @@ import { DocumentWithLayers } from './classroom/DocumentWithLayers'
 import { IdentityPicker } from './IdentityPicker'
 import { getHeldFleetAgents, searchFleet, sendMessage, useFleetAgents, useFleetIdentity, useFleetProjectChoices } from './fleet-data-adapter'
 import { projectPickerRows, duplicateProjectTitles } from '../shared/project-picker.mjs'
+import { useIndexTags } from './IndexTags'
+import type { IndexTags } from './paperIndexModel'
 import { subscribeChatArrivals } from './fleet/chat-subscription.mjs'
 import { convertChatEvent } from './fleet/convert-chat-event.mjs'
 import { sendViewingContext, subscribe as subscribeFleet } from './fleet/fleet-data.mjs'
@@ -925,7 +927,7 @@ function DocumentRadio() {
   return <textarea ref={textareaRef} aria-hidden="true" tabIndex={-1} onInput={event => setRadioDraftText(event.currentTarget.value)} style={{ position: 'fixed', width: 1, height: 1, opacity: 0, pointerEvents: 'none', left: -9999 }} />
 }
 
-type ProjectMeta = Record<string, { lastBuild?: string; lastAnnotated?: string }>
+type ProjectMeta = Record<string, { lastBuild?: string; lastAnnotated?: string; indexTags?: IndexTags }>
 type ProjectHistoryIndex = {
   projects: Record<string, { commitCount: number; oldest: { hash: string; timestamp: number } }>
   oldest: number | null
@@ -1115,6 +1117,7 @@ function DocumentPicker({
   const fontSize = useSyncExternalStore(subscribePref, () => getReadabilityProfile().fontSize)
   const agentRows = useMemo(() => sortFleetAgentDirectoryRowsByRecency(getFleetAgentDirectoryRows(agents)), [agents])
   const [meta, setMeta] = useState<ProjectMeta>({})
+  const [tagState, setTagState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const projectChoices = useFleetProjectChoices()
   const directoryParents = Object.fromEntries(projectChoices
     .filter(project => project.pickerParent !== undefined)
@@ -1230,9 +1233,12 @@ function DocumentPicker({
 
   useEffect(() => {
     fetch(`${ASSET_BASE}/api/projects/meta`)
-      .then(r => r.ok ? r.json() : {})
-      .then(setMeta)
-      .catch(e => console.warn('[app] projects/meta fetch failed:', e.message))
+      .then(r => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        return r.json()
+      })
+      .then(data => { setMeta(data); setTagState('ready') })
+      .catch(e => { setTagState('failed'); console.warn('[app] projects/meta fetch failed:', e.message) })
     fetch(`${ASSET_BASE}/api/fleet-config`)
       .then(r => r.ok ? r.json() as Promise<FleetConfigResponse> : Promise.resolve<FleetConfigResponse>({}))
       .then(data => {
@@ -1317,6 +1323,9 @@ function DocumentPicker({
   // grouping yet — search and grouping apply when rows render below.
   const documentEntries = Object.entries({ ...manifest, ...restoredProjects })
     .filter(([key]) => !hiddenKeys.has(key) && !key.startsWith('report-'))
+  const indexTags = useIndexTags(ASSET_BASE, identity.id, documentEntries.map(([key]) => key),
+    Object.fromEntries(Object.entries(meta).map(([key, info]) => [key, info.indexTags || {}])),
+    (key, indexTags) => setMeta(old => ({ ...old, [key]: { ...old[key], indexTags } })))
   // Bound enclosing directories can group documents without a rendered page.
   const associationOnlyKeys = new Set([...directoryParentKeys].filter(parent =>
     !documentEntries.some(([key]) => key === parent)
@@ -1372,10 +1381,11 @@ function DocumentPicker({
   )
 
   const rowMatches = (key: string, config: DocConfig, extra?: string) =>
-    matchesProjectSearchQuery(key, config, historyIndex?.projects[key], parsedSearch, extra)
+    indexTags.matches(key) && matchesProjectSearchQuery(key, config, historyIndex?.projects[key], parsedSearch, extra)
+  const memberTitles = new Map(effectiveCollections.flatMap(book => book.members.map(member => [member.name, member.title] as const)))
   const unlinkedMatches = (member: { name: string; title: string }) =>
-    parsedSearch.clauses.length === 0 ||
-    parsedSearch.clauses.some(clause => matchesProjectSearchText(member.name, member.title, clause.text))
+    !indexTags.active && (parsedSearch.clauses.length === 0 ||
+    parsedSearch.clauses.some(clause => matchesProjectSearchText(member.name, member.title, clause.text)))
   const containerMatches = (collection: BookCollection): boolean => {
     const ownerConfig = baseEntriesByKey[collection.owner]
     if (ownerConfig && rowMatches(collection.owner, ownerConfig)) return true
@@ -1407,7 +1417,7 @@ function DocumentPicker({
     const showContainer = !!collection && (containerMatches(collection) || directoryVisibleKeys.has(key))
     if (showContainer) {
       rows.push({ kind: 'container', owner: key, collection })
-      if (expandedBooks.has(key)) {
+      if (expandedBooks.has(key) || indexTags.active) {
         for (const member of collection.members) {
           if (member.completed && unlinkedMatches(member)) {
             rows.push({ kind: 'completed', owner: key, member })
@@ -1448,7 +1458,7 @@ function DocumentPicker({
   }
   let foldedDepth = Infinity
   const visibleDirectoryRows = directoryRows.filter(({ project, depth }) => {
-    if (!search.trim() && depth > foldedDepth) return false
+    if (!indexTags.active && !search.trim() && depth > foldedDepth) return false
     foldedDepth = Infinity
     if (!search.trim() && (associationOnlyKeys.has(project) || Boolean(anchoredByOwner[project])) && !expandedBooks.has(project)) foldedDepth = depth
     return true
@@ -1598,6 +1608,7 @@ function DocumentPicker({
   const dateTicks = timeRange ? logAgeDateTicks(timeRange) : []
 
   const archivedFiltered = archived
+    .filter(p => !indexTags.active || indexTags.matches(p.name))
     .filter(p => !restoredKeys.has(p.name))
     .filter(p => parsedSearch.clauses.some(clause => matchesProjectSearchText(p.name, p.title || p.name, clause.text)))
 
@@ -1853,6 +1864,7 @@ function DocumentPicker({
           {isBroken && <span className="picker-health-dot" title={health.error || 'Sync error'} />}
           <a href={`?project=${key}`} onClick={e => e.preventDefault()}>{pickerTitle(key, displayName || config.name || key)}</a>
           <span className="picker-date">{relativeTime(meta[key]?.lastBuild || config.lastBuild)}{displayName && displayName !== key ? ` · ${key}` : ''}</span>
+          {tagState === 'ready' && indexTags.button(key)}
           {isBroken && <span className="picker-error-hint">{health.error?.substring(0, 60)}</span>}
         </div>
         <ProjectAgentCell
@@ -1955,6 +1967,7 @@ function DocumentPicker({
           {isBroken && <span className="picker-health-dot" title={health.error || 'Sync error'} />}
           <a href={`?project=${owner}`} onClick={e => e.preventDefault()}>{pickerTitle(owner, displayTitle)}</a>
           <span className="picker-date">{collection.members.length} chapters · {owner}</span>
+          {tagState === 'ready' && indexTags.button(owner)}
           {!collection.title && (
             <span className="picker-date">No book title declared</span>
           )}
@@ -2074,6 +2087,10 @@ function DocumentPicker({
           value={search}
           onChange={e => setSearch(e.target.value)}
         />
+        {tagState === 'ready' ? indexTags.controls(documentEntries.filter(([key, config]) =>
+          rowMatches(key, config, memberTitles.get(key))).map(([key]) => key))
+          : <div className="index-filters" role="status">{tagState === 'failed' ? 'Project tags unavailable' : 'Loading tags…'}</div>}
+        {indexTags.editor}
       </div>
 
       <main>

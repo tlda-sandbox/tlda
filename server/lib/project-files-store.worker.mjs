@@ -661,6 +661,7 @@ function projectMeta() {
       project.name,
       {
         ...(project.lastBuild && { lastBuild: project.lastBuild }),
+        ...(project.indexTags && { indexTags: project.indexTags }),
         ...(lastAnnotated && { lastAnnotated }),
       },
     ]

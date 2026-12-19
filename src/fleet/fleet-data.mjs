@@ -56,6 +56,7 @@ import { bootIdentity, completedLoginIdentity, completedRegistrationIdentity, is
 import { resetWsRequestIdleTimers, startWsRequest, WsReconnectBuffer } from '../../shared/fleet-browser-transport.mjs'
 import { createFleetOperationTransport } from '../../shared/fleet-operation-transport.mjs'
 import { DECK_DEPTH_PREF } from '../../shared/deck-workflow.mjs'
+import { isReview } from '../../shared/index-review.mjs'
 import { createActivityDeliveryCounters, ACTIVITY_DELIVERY_STAGES } from '../../shared/activity-delivery-counters.mjs'
 import { checkAppShellFreshness } from '../appShellFreshness.ts'
 import {
@@ -1256,7 +1257,7 @@ function writeBrowserDurableOutbox(rows) {
 }
 
 function requiredSocketHuman(operation, payload) {
-  if (operation === 'prefs-set' && payload.key === DECK_DEPTH_PREF) return payload.user
+  if (operation === 'prefs-set' && (payload.key === DECK_DEPTH_PREF || isReview(payload.key))) return payload.user
   if (operation === 'report-close' && payload.choiceAnswer) return payload.agent
   return null
 }

@@ -1,0 +1,33 @@
+.index-filters { margin-top: 6px; min-height: 24px; font-size: .8rem; }
+.index-filters > div { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 12px; }
+.index-filters output { margin-left: auto; opacity: .7; font-variant-numeric: tabular-nums; }
+.index-filters button, .index-tag-edit {
+  background: none; border: 0; color: inherit; cursor: pointer; font: inherit;
+  padding: 4px 0; opacity: .65; transition: opacity .3s;
+}
+.index-filters button:hover, .index-tag-edit:hover { opacity: 1; }
+.index-filters [aria-pressed=true] { text-decoration: underline; text-underline-offset: 4px; opacity: 1; }
+.index-tag-edit {
+  display: block; text-align: left; font-size: .75rem; padding-bottom: 0;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.index-tag-dialog {
+  box-sizing: border-box; width: min(94vw, 34rem); max-height: 84dvh;
+  border: 0; border-radius: 10px; padding: 1.25rem; color: #273344; background: white;
+  box-shadow: 0 10px 36px #0002; font-size: .95rem; overflow-wrap: anywhere;
+}
+.tl-theme__dark .index-tag-dialog { color-scheme: dark; color: #e4e8ee; background: #24282e; }
+.index-tag-dialog::backdrop { background: #1118274d; }
+.index-tag-dialog form { display: grid; gap: 10px; }
+.index-tag-dialog label { display: grid; grid-template-columns: 40% minmax(0, 1fr); align-items: center; }
+.index-tag-dialog :is(input, select, button) {
+  color: inherit; background: transparent; border: 1px solid #80808066; border-radius: 5px;
+  padding: 6px; font: inherit; font-size: 16px; min-width: 0;
+}
+.index-tag-dialog footer { display: flex; justify-content: end; gap: 8px; }
+.index-tag-dialog :is(button, summary) { cursor: pointer; }
+.index-tag-dialog section { margin-top: 1rem; border-top: 1px solid #80808044; padding-top: 1rem; }
+.index-tag-dialog details { padding: 6px 0; }
+.index-tag-dialog:has(details[open]) { width: min(94vw, 65rem); }
+.index-review { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 1rem; margin-top: 10px; }
+.index-review pre { white-space: pre-wrap; font-size: .8rem; }
