@@ -1968,14 +1968,15 @@ router.patch('/:name/index-tags', requireOperatorWrite, async (req, res) => {
   const { value, previous } = req.body || {}
   const invalid = message => res.status(400).json({ error: message })
   if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid('Expected project tags')
-  const { kind, arxiv, samePaperAs, tags } = value
+  const { kind, arxiv, submitted, samePaperAs, tags } = value
   if (kind !== undefined && !['Paper', 'Class', 'Scratch'].includes(kind)) return invalid('Unknown project kind')
-  if (arxiv !== undefined && typeof arxiv !== 'boolean') return invalid('Expected yes, no or an unset arXiv status')
+  if ([arxiv, submitted].some(v => v !== undefined && typeof v !== 'boolean')) return invalid('Expected yes, no or an unset paper status')
   if (tags !== undefined && (!Array.isArray(tags) || tags.some(tag => typeof tag !== 'string' || !tag.trim()))) return invalid('Expected nonempty tag names')
   if (samePaperAs !== undefined && (typeof samePaperAs !== 'string' || !samePaperAs || samePaperAs === name || basename(samePaperAs) !== samePaperAs || ['.', '..'].includes(samePaperAs))) return invalid('Choose another paper')
   const indexTags = {
     ...(kind && { kind }),
     ...(kind === 'Paper' && arxiv !== undefined && { arxiv }),
+    ...(kind === 'Paper' && submitted !== undefined && { submitted }),
     ...(kind === 'Paper' && samePaperAs && { samePaperAs }),
     ...(tags?.length && { tags: [...new Set(tags.map(tag => tag.trim()))] }),
   }

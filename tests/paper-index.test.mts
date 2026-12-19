@@ -21,6 +21,13 @@ test('paper filters intersect and distinguish unknown from an explicit no', () =
   assert.ok(matchesTags({ arxiv: 'Not on arXiv' }, { kind: 'Paper', arxiv: false }))
   assert.ok(matchesTags({ arxiv: 'arXiv unknown' }, items.copy))
   assert.ok(!matchesTags({ arxiv: 'arXiv unknown' }, items.deck))
+  const submitted = { ...items.main, submitted: true }
+  assert.ok(matchesTags({ ...filter, submitted: 'Submitted' }, submitted))
+  assert.ok(!matchesTags({ arxiv: 'Not on arXiv', submitted: 'Submitted' }, submitted))
+  assert.ok(matchesTags({ ...filter, submitted: 'Not submitted' }, { ...items.main, submitted: false }))
+  assert.ok(!matchesTags({ submitted: 'Not submitted' }, items.copy))
+  assert.ok(matchesTags({ submitted: 'Submission unknown' }, items.copy))
+  assert.ok(!matchesTags({ submitted: 'Submission unknown' }, items.deck))
   assert.ok(!matchesTags({ kind: 'Paper' }, items.scratch))
   assert.ok(matchesTags({ kind: 'Untagged' }, {}))
 })
