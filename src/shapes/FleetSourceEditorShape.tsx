@@ -75,11 +75,14 @@ function sourceLanguageFor(file: string | null | undefined) {
 function placeCursor(view: EditorView, target: SourceJump) {
   const line = view.state.doc.line(Math.max(1, Math.min(Math.floor(target.line), view.state.doc.lines)))
   const column = target.column && target.column > 0 ? Math.min(target.column - 1, line.length) : 0
+  const mark = target.highlightId ? reviewPosition(view.state, target.highlightId) : undefined
+  const anchor = mark ?? (line.from + (target.highlightId ? 0 : column))
+  // Linked review scrolls without taking focus or moving the insertion point.
   view.dispatch({
-    selection: { anchor: line.from + column },
-    effects: EditorView.scrollIntoView(line.from + column, { y: 'center' }),
+    ...(target.linked ? {} : { selection: { anchor } }),
+    effects: EditorView.scrollIntoView(anchor, { y: 'center' }),
   })
-  view.focus()
+  if (!target.linked) view.focus()
 }
 
 // The rendered element under the reader's pointer, shown in the editor as the
@@ -281,6 +284,7 @@ import {
 import { classifyCanvasPointerForSourceTrack, createSourceCameraTrackScheduler, editorWheelLineDelta, htmlShapeForSourceFile, shouldReuseTrackedSourceAnchor, shouldScrollEditorForAnchor } from '../sourceCursorTracking'
 import { getVimMode, setVimMode, subscribeVimMode } from '../vimMode'
 import { registerBrowserSourceEditor, type SourceJump } from '../sourceEditorJump'
+import { reviewPosition, reviewing, sourceReview, stepReview, trackReviewMarks, followReview } from './source-editor-review'
 import { deckFragmentsKey, hideSlide, hideSlideUnlessIntoViewer, showAnySlidePreview, showSlide, slideForSourceLine } from '../sourceSlideHover'
 import { cameraIsAppMade, cameraKeyOf } from '../appCameraMoves'
 import { clearVoiceAccumulator, notifyAccumulatorCursorMoved, setVoiceAccumulator } from '../voice.mjs'
@@ -984,6 +988,13 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   const [offscreenRight, setOffscreenRight] = useState(0)
   // A Cmd-click that names another file waits here for that file to load.
   const pendingJumpRef = useRef<SourceJump | null>(null)
+  const [review, setReview] = useState(false)
+  const reviewRef = useRef(false)
+  function toggleReview(enabled: boolean) {
+    reviewRef.current = enabled
+    setReview(enabled)
+    cmViewRef.current?.dispatch({ effects: reviewing.of(enabled) })
+  }
   const containerRef = useRef<HTMLDivElement>(null)
   const cmHostRef = useRef<HTMLDivElement>(null)
   const cmViewRef = useRef<EditorView | null>(null)
@@ -1472,7 +1483,21 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     }
   }, [])
 
+  const jumpToSource = useCallback((target: SourceJump) => {
+    const targetFile = normalizeFile(target.file)
+    const view = cmViewRef.current
+    if (target.highlightId && !reviewRef.current && (!activeDocumentVersion || activeDocumentVersion.writable)) toggleReview(true)
+    if (view && targetFile === normalizeFile(file)) {
+      pendingJumpRef.current = null
+      placeCursor(view, target)
+      return
+    }
+    pendingJumpRef.current = { ...target, file: targetFile }
+    setFile(targetFile)
+  }, [file, activeDocumentVersion])
+
   useEffect(() => registerBrowserSourceEditor({
+    shapeId: shape.id,
     projectName: () => doc?.projectName || null,
     onScreen: () => {
       const el = containerRef.current
@@ -1481,17 +1506,20 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       return rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight
         && getComputedStyle(el).visibility !== 'hidden'
     },
-    jump: (target) => {
-      const targetFile = normalizeFile(target.file)
+    jump: jumpToSource,
+  }), [doc?.projectName, jumpToSource, shape.id])
+
+  useEffect(() => {
+    if (!review || (activeDocumentVersion && !activeDocumentVersion.writable) || settingsOpen) return
+    const main = (window as Window & { __tldraw_editor__?: typeof editor }).__tldraw_editor__ || editor
+    return followReview(main, target => {
       const view = cmViewRef.current
-      if (view && targetFile === normalizeFile(file)) {
-        placeCursor(view, target)
-        return
-      }
-      pendingJumpRef.current = { ...target, file: targetFile }
-      setFile(targetFile)
-    },
-  }), [doc?.projectName, file])
+      if (!view || view.composing || !reviewRef.current || statusRef.current === 'dirty' ||
+          statusRef.current === 'syncing' || statusRef.current === 'error' ||
+          (view.hasFocus && normalizeFile(target.file) !== normalizeFile(file))) return
+      jumpToSource(target)
+    })
+  }, [review, activeDocumentVersion, settingsOpen, editor, file, jumpToSource])
 
   useEffect(() => {
     const measure = () => {
@@ -1648,7 +1676,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       }
       // While the person types, their place in the editor is theirs. Whatever
       // the deck did meanwhile is absorbed, not replayed when they stop.
-      if (cmViewRef.current?.hasFocus || statusRef.current === 'dirty' || statusRef.current === 'syncing'
+      if (reviewRef.current || cmViewRef.current?.hasFocus || statusRef.current === 'dirty' || statusRef.current === 'syncing'
         || Date.now() < sourceScrollUntilRef.current) {
         noteSeen()
         return
@@ -2005,6 +2033,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     let cancelled = false
     let roomSocket: typeof sourceRoomSocketRef.current = null
     let roomDoc: Y.Doc | null = null
+    let stopReview: (() => void) | undefined
 
     async function loadSource() {
       sourceLoadGenerationRef.current += 1
@@ -2341,6 +2370,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             yCollab(ytext, null),
             slidePeek(() => fileRef.current, () => doc?.projectName ?? null),
             sourcePointer,
+            sourceReview,
             conflictRegionMarks(() => conflictLinesRef.current),
             ...(mergeDocs
               ? [unifiedMergeView({
@@ -2436,6 +2466,9 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           ],
         })
         const view = new EditorView({ state: startState, parent: cmHostRef.current })
+        const main = (window as Window & { __tldraw_editor__?: typeof editor }).__tldraw_editor__ || editor
+        stopReview = trackReviewMarks(main, view, doc!.projectName, sourcePath)
+        if (reviewRef.current) view.dispatch({ effects: reviewing.of(true) })
         foldChunksOnOpen(view, file)
         if (/\.qmd$/i.test(file) && qmdFaceRef.current === 'outline') {
           foldToDepth(view, outlineDepthRef.current, { separateNotes: true, showNotes: outlineNotesRef.current })
@@ -2521,6 +2554,8 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 	        }
 	      } catch (err: any) {
 	        if (cancelled) return
+            stopReview?.()
+            stopReview = undefined
 	        cmKeydownCleanupRef.current?.()
 	        cmKeydownCleanupRef.current = null
 	        cmPanelCleanupRef.current?.()
@@ -2535,6 +2570,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 	    loadSource()
 		    return () => {
 		      cancelled = true
+      stopReview?.()
       // Write boundary: leaving the file commits, as clicking out does.
       if (sourceRoomSocketRef.current === roomSocket && saveTriggerRef.current !== 'manual') flushWriteRef.current?.()
       if (sourceRoomSocketRef.current === roomSocket) sourceRoomSocketRef.current = null
@@ -2553,7 +2589,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 	    const view = cmViewRef.current
     if (!view || !fullSourceRef.current || statusRef.current === 'dirty' || statusRef.current === 'syncing' || statusRef.current === 'error'
         || sourceConnectionNotice || Date.now() < sourceScrollUntilRef.current || sourceDrivenPositionRef.current !== null) return
-    if (motionRef.current !== 'follow' || normalizeFile(trackedAnchor.file) !== normalizeFile(file)) return
+    if (reviewRef.current || motionRef.current !== 'follow' || normalizeFile(trackedAnchor.file) !== normalizeFile(file)) return
     const sourceWindow = sourceWindowForText(fullSourceRef.current, trackedAnchor.line || shape.props.line || 1)
     sourceWindowRef.current = sourceWindow
     setStatusText(trackedAnchorStatusText(sourceWindow))
@@ -3225,6 +3261,18 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       onScrollCapture={handleSourceScroll}
     >
       <FleetPanelButtonGroup editor={editor} shape={shape}>
+        {isWritablePane && !currentFileConflicted && <>
+          <button type="button" className={`fleet-layout-btn${review ? ' active' : ''}`}
+            title="Review highlights" aria-label="Review highlights" aria-pressed={review}
+            onPointerDown={stopEventPropagation} onClick={() => toggleReview(!review)}>✎</button>
+          {review && ([-1, 1] as const).map(direction => {
+            const label = direction < 0 ? 'Previous highlight' : 'Next highlight'
+            return <button key={direction} type="button" className="fleet-layout-btn"
+              title={label} aria-label={label} onPointerDown={stopEventPropagation}
+              onClick={() => { if (cmViewRef.current) stepReview(cmViewRef.current, direction) }}
+            >{direction < 0 ? '↑' : '↓'}</button>
+          })}
+        </>}
         {/\.(?:tex|md|qmd)$/i.test(file) && doc?.projectName && !activeDocumentVersion && <button
           type="button" className="fleet-layout-btn"
           title={/\.tex$/i.test(file)

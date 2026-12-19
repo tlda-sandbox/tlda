@@ -637,7 +637,7 @@ export function applyHtmlSelectionToHighlight(editor: Editor, highlightId: TLSha
  * html-page shape, which makes it safe to call unconditionally after the
  * SyncTeX snap on every highlight completion.
  */
-export function snapHtmlHighlightToText(editor: Editor, highlightId: TLShapeId): boolean {
+export function snapHtmlHighlightToText(editor: Editor, highlightId: TLShapeId, projectName?: string): boolean {
   const highlight = editor.getShape(highlightId)
   if (highlight?.type !== 'highlight') return false
   const highlightBounds = penBounds(editor, highlight)
@@ -665,6 +665,7 @@ export function snapHtmlHighlightToText(editor: Editor, highlightId: TLShapeId):
     type: fresh.type,
     meta: {
       ...fresh.meta,
+      ...(projectName ? { projectName } : {}),
       highlightText: selection.text,
       highlightedText: selection.text,
       highlightLines: lines.length > 0 ? lines : [selection.text],

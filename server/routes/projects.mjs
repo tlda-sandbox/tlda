@@ -4374,7 +4374,8 @@ router.post('/:name/resolve-highlight-spans', requireRead, async (req, res) => {
 
       const hlStart = Number.isFinite(Number(item?.hlStart)) ? Number(item.hlStart) : null
       const hlEnd = Number.isFinite(Number(item?.hlEnd)) ? Number(item.hlEnd) : null
-      const match = findHighlightSpanInSource(allLines, hintLine, spanText, contextLine, { hlStart, hlEnd })
+      const neighbors = Array.isArray(item.neighbors) ? item.neighbors.slice(0, 10) : []
+      const match = findHighlightSpanInSource(allLines, hintLine, spanText, contextLine, { hlStart, hlEnd, neighbors })
       if (!match) {
         results.push({ id, status: 'detached' })
         continue

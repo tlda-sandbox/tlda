@@ -46,7 +46,8 @@ import { processRibbonHighlight, isInRibbonZone, clearLineYIndexCache, remapRibb
 import { showTranscriptionToast } from './transcriptionToast'
 import { captureSnapshot } from './snapshotStore'
 import { diffWords, extractFlatWords } from './wordDiff'
-import { getViewerId } from './useYjsSync'
+import { getViewerId, reviewLocation, writeSignal } from './useYjsSync'
+import { getCameraLinked } from './cameraLink'
 import { htmlPageReloadUrl } from './html-page-navigation-helpers'
 import { watchHtmlPageReload, remapOnLateHtmlLoad, cancelHtmlReloadWatches, type HtmlReloadWatch } from './htmlReloadWatch'
 import { reloadVisibleFirst } from './reloadVisibleFirst'
@@ -1277,10 +1278,13 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
           const snapped = snapHighlighterToText(editor, shape.id, document.name, document.targets)
           // HTML/markdown pages have no SyncTeX data; snap to rendered text
           // instead. Each snap is a no-op on the other's page kind.
-          snapHtmlHighlightToText(editor, shape.id)
+          snapHtmlHighlightToText(editor, shape.id, document.name)
           // A spoken card waits for this to know whether the stroke
           // continues its passage, even when neither snap matched text.
-          void snapped.finally(() => highlightSnapped(shape.id))
+          void snapped.finally(() => {
+            highlightSnapped(shape.id)
+            if (!editor.isDisposed) linkHighlight(shape.id)
+          })
           // Black is cut: the source behind the stroke goes into the editor's
           // yank register (highlightYank.ts). Other colors are untouched.
           void yankHighlightSource(editor, shape.id)
@@ -1290,6 +1294,46 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
         setTimeout(processShape, 300)
       }
     }
+  })
+
+  function linkHighlight(id: TLShapeId) {
+    const mark = editor.getShape(id)
+    if (!getCameraLinked() || mark?.type !== 'highlight' || !Array.isArray(mark.meta.sourceLines) ||
+        mark.meta.draft || mark.meta.diffTrigger || mark.meta.onEmbedded || mark.meta.sourceDetached) return
+    writeSignal('signal:review-highlight', { id, location: reviewLocation(mark.meta.sourceLines), viewerId: getViewerId() })
+  }
+
+  // A user can move or resize a finished stroke. Only resolve the final
+  // geometry, never the intermediate drag frames or a rebuild's reflow.
+  let movingMark: TLShapeId | undefined
+  editor.sideEffects.registerAfterChangeHandler('shape', (before, after, source) => {
+    if (source !== 'user' || before.type !== 'highlight' || after.type !== 'highlight' ||
+        !editor.inputs.getIsPointing() || editor.getCurrentToolId() !== 'select' ||
+        !after.meta.sourceLines || after.meta.diffTrigger || after.meta.onEmbedded) return
+    if (before.x !== after.x || before.y !== after.y || before.props.scaleX !== after.props.scaleX ||
+        before.props.scaleY !== after.props.scaleY || before.rotation !== after.rotation) movingMark = after.id
+  })
+  editor.on('event', event => {
+    if (!movingMark || event.type !== 'pointer' || event.name !== 'pointer_up') return
+    const id = movingMark
+    movingMark = undefined
+    const moved = editor.getShape(id)
+    if (moved?.type !== 'highlight') return
+    const snapped = snapHighlighterToText(editor, id, document.name, document.targets)
+    snapHtmlHighlightToText(editor, id, document.name)
+    void snapped.then(() => {
+      if (editor.isDisposed) return
+      const mark = editor.getShape(id)
+      if (mark?.type !== 'highlight' || mark.x !== moved.x || mark.y !== moved.y ||
+          mark.rotation !== moved.rotation || mark.props.scaleX !== moved.props.scaleX ||
+          mark.props.scaleY !== moved.props.scaleY) return
+      if (mark.meta.sourceLines === moved.meta.sourceLines) {
+        // A move onto whitespace cannot keep pointing at the previous passage.
+        editor.updateShape({ id, type: 'highlight', meta: { sourceDetached: true } })
+      } else {
+        linkHighlight(id)
+      }
+    })
   })
 
   // Re-saturate addressed highlights on tap/click.

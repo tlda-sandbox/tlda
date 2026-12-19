@@ -142,6 +142,15 @@ const cameraLinkHandle = bus.register<CameraLinkSignal>({
 })
 export const onCameraLink = cameraLinkHandle.on
 
+// An invitation to look at an existing shared mark. Never replay on join.
+export function reviewLocation(lines: unknown[]) {
+  return JSON.stringify(lines.filter((l: any) => l?.highlighted).map((l: any) => [l.file, l.line, l.hlStart, l.hlEnd]))
+}
+export const onReviewHighlight = bus.register<{ id: string; location: string; viewerId: string; timestamp: number }>({
+  key: 'signal:review-highlight',
+  accept: s => s.viewerId !== localViewerId,
+}).on
+
 export type SlideFragmentSignal = {
   shapeId: string
   current: number

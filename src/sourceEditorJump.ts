@@ -5,9 +5,10 @@
  */
 import { openInEditor } from './texsync'
 
-export type SourceJump = { file: string; line: number; column?: number }
+export type SourceJump = { file: string; line: number; column?: number; highlightId?: string; linked?: boolean }
 
 type BrowserEditor = {
+  shapeId?: string
   projectName: () => string | null
   onScreen: () => boolean
   jump: (target: SourceJump) => void
@@ -15,10 +16,24 @@ type BrowserEditor = {
 
 const editors = new Set<BrowserEditor>()
 const launchers = new Map<string, (target: SourceJump) => void>()
+let placed: { id: string; target: SourceJump } | undefined
+
+// Placement can finish on either side of the editor's lazy mount. Keep the
+// one-shot jump out of the persisted panel so reopening it never replays it.
+export function jumpAfterPlacement(id: string, target: SourceJump) {
+  const mounted = [...editors].find(e => e.shapeId === id)
+  if (mounted) mounted.jump(target)
+  else placed = { id, target }
+}
 
 /** A mounted browser source editor offers itself as a Cmd-click target. */
 export function registerBrowserSourceEditor(entry: BrowserEditor) {
   editors.add(entry)
+  if (placed && placed.id === entry.shapeId) {
+    const { target } = placed
+    placed = undefined
+    entry.jump(target)
+  }
   return () => { editors.delete(entry) }
 }
 
@@ -39,6 +54,10 @@ function browserEditorFor(projectName: string, requireOnScreen: boolean) {
 }
 
 export async function openSource(projectName: string, file: string, line: number, column?: number, alternate = false) {
+  return openSourceAt(projectName, { file, line, column }, alternate)
+}
+
+export async function openSourceAt(projectName: string, location: SourceJump, alternate = false) {
   // Loaded at click time: the page's click handler stays free of the
   // preference store's start-up (its logger and server sync).
   const { getPref } = await import('./preferences')
@@ -48,7 +67,7 @@ export async function openSource(projectName: string, file: string, line: number
     const requireOnScreen = pref === 'browser-visible' && !alternate
     const target = browserEditorFor(projectName, requireOnScreen)
     if (target) {
-      target.jump({ file, line, column })
+      target.jump(location)
       return
     }
     // When 'browser' is chosen (or alternate-clicked from 'local') and no
@@ -57,11 +76,11 @@ export async function openSource(projectName: string, file: string, line: number
     if (!requireOnScreen) {
       const launch = launchers.get(projectName)
       if (launch) {
-        launch({ file, line, column })
+        launch(location)
         return
       }
     }
   }
   // Local editor requested, or 'browser-visible' with no visible browser editor.
-  void openInEditor(projectName, file, line, column)
+  void openInEditor(projectName, location.file, location.line, location.column)
 }

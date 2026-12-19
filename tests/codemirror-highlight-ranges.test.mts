@@ -89,16 +89,30 @@ test('real document: Raw and Outline depths 1–4 preserve all spans in both mod
       source: 'export function SlidePicture(){throw Error("Pictures are outside this highlighting check")}' }
     return next(url, context)
   } })
+  if (typeof window === 'undefined') {
+    const location = new URL('https://example.org/')
+    const server = { http: location.origin, ws: 'wss://example.org' }
+    Object.assign(globalThis, { window: Object.assign(new EventTarget(), {
+      location, __TLDA_CONFIG__: { name: 'test', database: server, store: server, pages: 'store', licenseKey: '' },
+    }) })
+  }
   const { outlineReading } = await import('../src/shapes/source-editor-reading')
   const { depthFoldRanges, quartoCodeFolding } = await import('../src/shapes/source-editor-fold')
   const source = readFileSync(sourcePath!, 'utf8')
   const reading = outlineReading({ project: 'test', file: 'deck.qmd', pictures: false, notes: false, macros: {}, jump: () => {} })
-  let base = esmState.EditorState.create({ doc: source, extensions: [esmMarkdown.markdown(), quartoCodeFolding(), reading] })
-  const rows = base.field((reading as any[])[0]).source.rows as Map<number, { kind: string }>
-  const firstBeat = [...rows].find(([, row]) => row.kind === 'beat')
-  assert.ok(firstBeat, 'real source contains a readable bullet')
-  const anchor = base.doc.line(firstBeat[0]).from + 2
-  base = base.update({ selection: { anchor } }).state
+  const { sourceReview, reviewing, reviewMarks, reviewPosition } = await import('../src/shapes/source-editor-review')
+  let base = esmState.EditorState.create({ doc: source, extensions: [esmMarkdown.markdown(), quartoCodeFolding(), reading, sourceReview] })
+  // Outline now decorates the file directly. Use a real bullet in the document.
+  const bullet = /^[ \t]*[-*][ \t]+(\S+)/m.exec(base.doc.toString())
+  assert.ok(bullet, 'real source contains a readable bullet')
+  const anchor = bullet.index + bullet[0].length - bullet[1].length
+  const row = base.doc.lineAt(anchor)
+  base = base.update({ selection: { anchor }, effects: [reviewing.of(true), reviewMarks.of([{
+    id: 'first', color: 'red', html: false,
+    lines: [{ anchored: true, file: 'deck.qmd', line: row.number, content: row.text, highlighted: true,
+      hlStart: anchor - row.from, hlEnd: anchor - row.from + bullet[1].length }],
+  }])] }).state
+  assert.equal(reviewPosition(base, 'first'), anchor)
   if (process.env.TLDA_HIGHLIGHT_RANGES) {
     const captured = JSON.parse(readFileSync(process.env.TLDA_HIGHLIGHT_RANGES, 'utf8'))
     // Start with the highest-range live case so the unpatched counterfactual
@@ -114,6 +128,7 @@ test('real document: Raw and Outline depths 1–4 preserve all spans in both mod
         .ranges.map(range => esmLanguage.foldEffect.of(range)) }).state
       // This is CodeMirror ViewState.computeVisibleRanges' own RangeSet call,
       // with the full-source viewport observed in the real Outline session.
+      assert.equal(reviewPosition(state, 'first'), anchor)
       const decorations = state.facet(EditorView.decorations).filter(d => typeof d !== 'function') as DecorationSet[]
       ranges = []
       esmState.RangeSet.spans(decorations, 0, source.length, {

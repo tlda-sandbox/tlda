@@ -1,0 +1,172 @@
+import { RangeSet, StateEffect, StateField, type EditorState, type Text } from '@codemirror/state'
+import { Decoration, EditorView, GutterMarker, gutterLineClass, type DecorationSet } from '@codemirror/view'
+import type { Editor, TLHighlightShape, TLShapeId } from 'tldraw'
+import { normalizeSourceFile, type SourceLineMeta } from '../sourceLocation'
+import type { SourceJump } from '../sourceEditorJump'
+import { getCameraLinked, subscribeCameraLinked } from '../cameraLink'
+import { onReviewHighlight, reviewLocation } from '../useYjsSync'
+
+type Mark = { id: string; color: string; lines: SourceLineMeta[]; html: boolean }
+type Passage = { from: number; to: number; id: string; color: string }
+const colors: Record<string, string> = {
+  red: '#ef4444', orange: '#f97316', yellow: '#eab308', green: '#22c55e',
+  blue: '#3b82f6', violet: '#a855f7', grey: '#888888', black: '#777777',
+}
+
+// HTML anchors are offsets in rendered text. Only use them as columns
+// when the selected text has one unambiguous location on the source line.
+function ranges(doc: Text, mark: Mark): Passage[] {
+  const result: Passage[] = []
+  for (const line of mark.lines) {
+    if (!line.anchored || !Number.isInteger(line.line) || line.line < 1 || line.line > doc.lines) continue
+    const row = doc.line(line.line)
+    const { content, hlStart: a, hlEnd: b } = line
+    let from = row.from, to = row.from
+    if (!line.ambiguous && content && a != null && b != null && Number.isInteger(a)
+        && Number.isInteger(b) && a >= 0 && b > a && b <= content.length) {
+      const text = content.slice(a, b)
+      const offset = content === row.text ? a : mark.html ? row.text.indexOf(text) : -1
+      if (offset >= 0 && (content === row.text || row.text.lastIndexOf(text) === offset)) {
+        from += offset
+        to = from + text.length
+      }
+    }
+    result.push({ id: mark.id, color: mark.color, from, to })
+  }
+  return result
+}
+
+export const reviewMarks = StateEffect.define<Mark[]>()
+export const reviewing = StateEffect.define<boolean>()
+const field = StateField.define<{ marks: Mark[]; spans: Passage[]; enabled: boolean }>({
+  create: () => ({ marks: [], spans: [], enabled: false }),
+  update(previous, tr) {
+    let { marks, spans, enabled } = previous
+    if (tr.docChanged) {
+      spans = spans.flatMap(span => {
+        const from = tr.changes.mapPos(span.from, 1)
+        if (span.from === span.to) return [{ ...span, from, to: from }]
+        const to = tr.changes.mapPos(span.to, -1)
+        return to > from ? [{ ...span, from, to }] : []
+      })
+    }
+    for (const effect of tr.effects) {
+      if (effect.is(reviewing)) enabled = effect.value
+      if (effect.is(reviewMarks)) {
+        // Preserve positions already mapped through local and remote edits
+        // when a different mark is added or a voice comment arrives.
+        const old = new Map(marks.map(m => [m.id, m]))
+        const mapped = new Map<string, Passage[]>()
+        for (const span of spans) {
+          const existing = mapped.get(span.id)
+          if (existing) existing.push(span)
+          else mapped.set(span.id, [span])
+        }
+        marks = effect.value
+        spans = marks.flatMap(mark => {
+          const was = old.get(mark.id)
+          if (!was || JSON.stringify(was.lines) !== JSON.stringify(mark.lines)) return ranges(tr.newDoc, mark)
+          return (mapped.get(mark.id) || []).map(s => ({ ...s, color: mark.color }))
+        }).sort((a, b) => a.from - b.from)
+      }
+    }
+    return spans === previous.spans && enabled === previous.enabled && marks === previous.marks
+      ? previous : { marks, spans, enabled }
+  },
+})
+
+class LineHint extends GutterMarker {
+  elementClass = 'cm-review-line'
+}
+const hint = new LineHint()
+export const sourceReview = [
+  field,
+  EditorView.decorations.compute([field], (state): DecorationSet => {
+    const { enabled, spans } = state.field(field)
+    if (!enabled) return Decoration.none
+    return Decoration.set(spans.filter(s => s.to > s.from).map(s => {
+      const color = colors[s.color.replace(/^light-/, '')] || colors.yellow
+      return Decoration.mark({
+        class: 'cm-review-mark',
+        attributes: { style: `background-color:${color}40;box-shadow:0 0 4px ${color}66` },
+      }).range(s.from, s.to)
+    }), true)
+  }),
+  gutterLineClass.compute([field], state => {
+    const { enabled, spans } = state.field(field)
+    return RangeSet.of(enabled ? spans.filter(s => s.to === s.from).map(s => hint.range(state.doc.lineAt(s.from).from)) : [], true)
+  }),
+  EditorView.baseTheme({ '.cm-gutterElement.cm-review-line': { boxShadow: 'inset 2px 0 #ef4444' } }),
+]
+
+export function reviewPosition(state: EditorState, id: string) {
+  return state.field(field, false)?.spans.find(s => s.id === id)?.from
+}
+
+export function followReview(editor: Editor, jump: (target: SourceJump) => void) {
+  // Sync can deliver the invitation before the edited shape. In that case
+  // wait for the corresponding range, never jump to the mark's old location.
+  let pending: { id: string; location: string } | undefined
+  const follow = () => {
+    if (!pending || !getCameraLinked()) return
+    const mark = editor.getShape(pending.id as TLShapeId)
+    if (mark?.type !== 'highlight' || !Array.isArray(mark.meta.sourceLines) ||
+        reviewLocation(mark.meta.sourceLines) !== pending.location) return
+    pending = undefined
+    if (mark.meta.sourceDetached || mark.meta.draft || mark.meta.onEmbedded || mark.meta.diffTrigger ||
+        mark.meta.unresolved || editor.isShapeHidden(mark.id)) return
+    const first = (mark.meta.sourceLines as SourceLineMeta[]).find(l => l?.anchored && l.highlighted)
+    if (!first?.anchored || !first.file || !Number.isInteger(first.line)) return
+    jump({ file: first.file, line: first.line, highlightId: mark.id, linked: true })
+  }
+  const unsubscribe = onReviewHighlight(signal => {
+    if (!getCameraLinked() || typeof signal.id !== 'string') return
+    pending = signal
+    follow()
+  })
+  const unlink = subscribeCameraLinked(() => { pending = undefined })
+  const stop = editor.store.listen(follow, { scope: 'document', source: 'remote' })
+  return () => { unsubscribe(); unlink(); stop() }
+}
+
+export function stepReview(view: EditorView, direction: 1 | -1) {
+  const { spans } = view.state.field(field)
+  const seen = new Set<string>()
+  const starts: number[] = []
+  for (const span of spans) {
+    if (!seen.has(span.id)) starts.push(span.from)
+    seen.add(span.id)
+  }
+  const cursor = view.state.selection.main.head
+  if (direction < 0) starts.reverse()
+  const anchor = starts.find(pos => direction * (pos - cursor) > 0) ?? starts[0]
+  if (anchor == null) return
+  view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
+  view.focus()
+}
+
+export function trackReviewMarks(editor: Editor, view: EditorView, project: string, file: string) {
+  const refresh = () => {
+    const marks: Mark[] = []
+    for (const shape of editor.getCurrentPageShapes()) {
+      if (shape.type !== 'highlight') continue
+      const { meta, props, id } = shape as TLHighlightShape
+      if (editor.isShapeHidden(id) || meta.onEmbedded || meta.unresolved || meta.sourceDetached || meta.diffTrigger || meta.draft ||
+          (meta.projectName && meta.projectName !== project)) continue
+      if (!Array.isArray(meta.sourceLines)) continue
+      const lines = (meta.sourceLines as SourceLineMeta[]).filter(line =>
+        line?.anchored && line.highlighted && normalizeSourceFile(line.file) === normalizeSourceFile(file))
+      if (lines.length) marks.push({ id, lines, color: String(meta.glowColor || props.color), html: !!meta.htmlPageShapeId })
+    }
+    view.dispatch({ effects: reviewMarks.of(marks) })
+  }
+  refresh()
+  return editor.store.listen(({ changes }) => {
+    if ([...Object.values(changes.added), ...Object.values(changes.removed),
+      ...Object.values(changes.updated).flatMap(([before, after]) =>
+        before.typeName === 'shape' && before.type === 'highlight' &&
+        after.typeName === 'shape' && after.type === 'highlight' &&
+        (before.meta !== after.meta || before.props.color !== after.props.color) ? [after] : [])]
+      .some(record => record.typeName === 'shape' && record.type === 'highlight')) refresh()
+  }, { scope: 'document' })
+}

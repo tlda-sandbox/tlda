@@ -648,6 +648,7 @@ export async function remapHighlights(
       endLine: number
       spanText: string
       contextLine: string
+      neighbors: { offset: number; content: string }[]
       hlStart?: number
       hlEnd?: number
     }
@@ -740,6 +741,10 @@ export async function remapHighlights(
         endLine: tagged.endLine,
         spanText: tagged.spanText,
         contextLine: tagged.contextLine,
+        neighbors: (meta.sourceLines || []).flatMap(line =>
+          line.anchored && !line.highlighted && normalizeSourceFile(line.file) === tagged.file &&
+          line.content?.trim() && Math.abs(line.line - tagged.startLine) <= 5
+            ? [{ offset: line.line - tagged.startLine, content: line.content }] : []),
         ...(tagged.hlStart != null && tagged.hlEnd != null ? { hlStart: tagged.hlStart, hlEnd: tagged.hlEnd } : {}),
       },
     })

@@ -3,6 +3,30 @@ import test from 'node:test'
 import { findHighlightSpanInSource, rankSourceSpanCandidates } from './synctex-query.mjs'
 import { formatHighlight, resolveHighlightMeta } from '../../mcp-server/format-annotation.mjs'
 
+test('an inserted paragraph cannot move a highlight to an identical line at the old position', () => {
+  const sentence = 'This follows for free.'
+  const lines = ['A new paragraph.', '', sentence, '', sentence]
+  const range = { hlStart: 13, hlEnd: 21 }
+  const find = (neighbors = []) => findHighlightSpanInSource(lines, 3, 'for free', sentence, { ...range, neighbors })
+  assert.equal(find(), null)
+  assert.equal(find([{ offset: -2, content: sentence }])?.startLine, 5)
+  assert.equal(find([{ offset: -2, content: 'A new paragraph.' }])?.startLine, 3)
+  lines[2] = 'Different.'
+  assert.equal(find()?.startLine, 5)
+})
+
+test('a full phrase at the left of the last wrapped line beats a nearer partial match', () => {
+  const sourceLine = 'One application. ' + 'More words. '.repeat(60) + 'The application at hand.'
+  const highlightText = 'application at hand.'
+  const result = rankSourceSpanCandidates({
+    sourceLine, highlightText, fragmentTexts: ['a', 'ppli', 'cati', 'o', 'n', 'at', 'hand.'],
+    lineRecords: [{ x: 0 }, { x: 500 }], hitRange: { minX: 0, maxX: 90 },
+  })
+  assert.equal(result.ambiguous, false)
+  assert.equal(result.candidates[0].start, sourceLine.lastIndexOf(highlightText))
+  assert.equal(result.candidates[0].end, sourceLine.length)
+})
+
 test('a passage following adjacent TeX commands retains its source offsets and selected punctuation', () => {
   const sourceLine = '\\noindent\\textbf{Keywords:} linear models, estimation'
   for (const suffix of ['', ',']) {

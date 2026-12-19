@@ -11,8 +11,8 @@
  */
 
 import { PAGE_SVG } from './pageSvg'
-import { createShapeId, type Editor, type TLShapeId, type TLViewportId } from 'tldraw'
-import { b64Vecs } from '@tldraw/tlschema'
+import { createShapeId, getPointsFromDrawSegments, type Editor, type TLShapeId, type TLViewportId } from 'tldraw'
+import { sustainedLine } from './highlightStroke'
 import { canvasToPdf } from './synctexAnchor'
 import { STORE_HTTP } from './activeConfig'
 
@@ -21,7 +21,8 @@ import { STORE_HTTP } from './activeConfig'
 function serverBase(): string {
   return STORE_HTTP
 }
-import { openSource } from './sourceEditorJump'
+import { openSourceAt } from './sourceEditorJump'
+import { showSourceJumpNotice } from './texsync'
 import { chatInsertBus, chipContentStore, dropPillOnTarget } from './shapes/FleetPillShape'
 import { deleteFleetPill } from './shapes/fleet-pill-forensics'
 import { markFleetPillActive, markFleetPillInactive, transientFleetPillProps } from './shapes/fleet-pill-transient'
@@ -61,7 +62,30 @@ interface TextFragment {
   width: number
   fontSize: number
   /** The actual DOM element (text or tspan) for direct tinting */
-  el: SVGElement
+  el: SVGTextContentElement
+}
+
+// The freehand polygon includes round caps extending beyond the nib. At
+// either endpoint even a tiny overlap can pick up a whole SVG text run.
+// Count letters crossed by the path itself, using their actual advances.
+function clipRun(f: TextFragment, left: number, right: number): TextFragment[] {
+  if (f.x >= right || f.x + f.width <= left) return []
+  if (f.x >= left && f.x + f.width <= right) return [f]
+  const n = f.el.getNumberOfChars()
+  if (!n || n !== f.text.length) {
+    const center = f.x + f.width / 2
+    return center >= left && center <= right ? [f] : []
+  }
+  let start = -1, end = -1
+  for (let i = 0; i < n; i++) {
+    const mid = (f.el.getStartPositionOfChar(i).x + f.el.getEndPositionOfChar(i).x) / 2
+    if (mid < left || mid > right) continue
+    if (start < 0) start = i
+    end = i
+  }
+  if (start < 0) return []
+  const x = f.el.getStartPositionOfChar(start).x
+  return [{ ...f, x, width: f.el.getEndPositionOfChar(end).x - x, text: f.text.slice(start, end + 1) }]
 }
 
 /** Per-line rect in SVG viewBox coordinates, stored in shape meta for hover. */
@@ -237,20 +261,26 @@ function _snapHighlighterToText(editor: Editor, shapeId: string, projectName?: s
   // Match text baselines within the highlight's y-range.
   // Single-line: match by center-y with generous tolerance (Apple Pencil strokes tilt).
   // Multi-line: use the full y-range, shrunk by half a line to avoid bleeding.
-  const matchedFragments = fragments.filter(f => {
-    const lineH = f.fontSize * 1.2
-    if (hlHeight < lineH * 1.5) {
-      // Single-line: match baselines near the stroke center
-      return Math.abs(f.y - hlCenterY) < f.fontSize * 1.0
-        && f.x + f.width > hlMinX && f.x < hlMaxX
-    } else {
-      // Multiline: use full range, shrunk by half a line on each side
+  const transform = editor.getShapePageTransform(shape)
+  const path = shape.type === 'highlight'
+    ? getPointsFromDrawSegments(shape.props.segments, shape.props.scaleX, shape.props.scaleY)
+      .map(point => transform.applyToPoint(point)) : []
+  const ink = path.map(pt => ({
+    x: (pt.x - pageBounds.minX) * scaleX + viewBox.x,
+    y: (pt.y - pageBounds.minY) * scaleY + viewBox.y,
+  }))
+  const line = sustainedLine(ink, fragments.filter(f => f.x + f.width > hlMinX && f.x < hlMaxX &&
+    f.y >= hlMinY - f.fontSize && f.y <= hlMaxY + f.fontSize))
+  const left = ink.reduce((x, pt) => Math.min(x, pt.x), Infinity)
+  const right = ink.reduce((x, pt) => Math.max(x, pt.x), -Infinity)
+  const matchedFragments = line && right - left >= line.em
+    ? fragments.flatMap(f => Math.abs(f.y - line.baseline) < line.em * 0.72 ? clipRun(f, left, right) : [])
+    : fragments.filter(f => {
+      if (f.x + f.width <= hlMinX || f.x >= hlMaxX) return false
+      if (hlHeight < f.fontSize * 1.8) return Math.abs(f.y - hlCenterY) < f.fontSize
       const shrink = f.fontSize * 0.5
       return f.y > hlMinY + shrink && f.y < hlMaxY - shrink
-        && f.x + f.width > hlMinX && f.x < hlMaxX
-    }
-  })
-
+    })
 
   if (matchedFragments.length === 0) {
     const sorted = [...fragments].sort((a, b) => Math.abs(a.y - hlCenterY) - Math.abs(b.y - hlCenterY))
@@ -316,7 +346,10 @@ function _snapHighlighterToText(editor: Editor, shapeId: string, projectName?: s
   const fragmentPositions = matchedFragments.map(f => ({ text: f.text, x: f.x, y: f.y, w: f.width }))
 
   const resolveAndStore = async () => {
-    const sourceLines = projectName ? await findSourceLinesFromBounds(projectName, bounds, editor, matchedText, shape, fragmentPositions, targets) : []
+    const lookupPath = line ? path.map(p => ({
+      x: p.x, y: pageBounds.minY + (line.baseline - line.em * 0.3 - viewBox.y) / scaleY,
+    })) : path
+    const sourceLines = projectName ? await findSourceLinesFromBounds(projectName, bounds, editor, matchedText, lookupPath, fragmentPositions, targets) : []
 
     log.info('outline-hl', 'resolveAndStore', {
       hlColor,
@@ -350,7 +383,9 @@ function _snapHighlighterToText(editor: Editor, shapeId: string, projectName?: s
     })))
 
     const current = editor.getShape(shape.id)
-    if (!current) return
+    if (!current || current.type !== 'highlight' || shape.type !== 'highlight' ||
+        shape.x !== current.x || shape.y !== current.y || shape.rotation !== current.rotation ||
+        shape.props.scaleX !== current.props.scaleX || shape.props.scaleY !== current.props.scaleY) return
 
     // Attach metadata to the highlight shape
     editor.updateShape({
@@ -478,16 +513,6 @@ export function showGlow(editor: Editor, shapeId: string): (() => void) | null {
   }
 }
 
-/** Decode base64 highlight path to points (browser-compatible). */
-function decodeHighlightPath(b64: string, dim?: unknown): Array<{ x: number; y: number }> {
-  if (!b64 || b64.length === 0) return []
-  try {
-    return b64Vecs.decodePoints(b64, dim as Parameters<typeof b64Vecs.decodePoints>[1])
-  } catch {
-    return []
-  }
-}
-
 function samplePathForSynctex(
   points: Array<{ x: number; y: number }>,
   fragments: Array<{ text: string; w: number }> = [],
@@ -544,7 +569,7 @@ export async function findSourceLinesFromBounds(
   bounds: { minX: number; minY: number; maxX: number; maxY: number },
   editor: Editor,
   highlightText = '',
-  shape?: any,
+  path: Array<{ x: number; y: number }> = [],
   fragments?: Array<{ text: string; x: number; y: number; w: number }>,
   targets?: TargetInfo[]
 ): Promise<SourceLine[]> {
@@ -565,18 +590,9 @@ export async function findSourceLinesFromBounds(
 
   // Decode the highlight path and convert to PDF coords
   const pathPoints: Array<{ x: number; y: number }> = []
-  const segments = shape?.props?.segments || []
-  for (const seg of segments) {
-    if (seg.path) {
-      const pts = decodeHighlightPath(seg.path, seg.dim)
-      for (const pt of pts) {
-        // Points are relative to shape position
-        const canvasX = (shape?.x ?? 0) + pt.x
-        const canvasY = (shape?.y ?? 0) + pt.y
-        const pdf = canvasToPdf(canvasX, canvasY, pages)
-        if (pdf) pathPoints.push({ x: pdf.x, y: pdf.y })
-      }
-    }
+  for (const pt of path) {
+    const pdf = canvasToPdf(pt.x, pt.y, pages)
+    if (pdf) pathPoints.push({ x: pdf.x, y: pdf.y })
   }
 
   // Fallback: if no path decoded, use center point
@@ -886,7 +902,22 @@ function showSourceContextCard(
     editBtn.addEventListener('pointerleave', () => { editBtn.style.opacity = '0.5' })
     editBtn.addEventListener('click', (e) => {
       e.stopPropagation()
-      openSource(projectName, file, first.line)
+      const live = shapeId ? editor.getShape(shapeId as TLShapeId) : undefined
+      if (shapeId && (!live || live.meta.sourceDetached || live.meta.unresolved)) {
+        showSourceJumpNotice('This highlight no longer has a reliable match in the source.')
+        return
+      }
+      const current = Array.isArray(live?.meta.sourceLines)
+        ? anchoredSourceLines(live.meta.sourceLines as SourceLine[]).find(line => line.highlighted)
+        : undefined
+      const target = current ?? first
+      const start = target.highlighted && !target.ambiguous && target.hlStart != null && target.hlEnd != null
+        && target.hlStart >= 0 && target.hlEnd > target.hlStart && target.hlEnd <= target.content.length
+        ? target.hlStart : undefined
+      void openSourceAt(projectName, {
+        file: target.file, line: target.line, highlightId: shapeId,
+        column: start == null || live?.meta.htmlPageShapeId ? undefined : start + 1,
+      })
     })
     header.appendChild(editBtn)
   }

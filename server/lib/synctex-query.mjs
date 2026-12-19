@@ -740,28 +740,37 @@ export function findHighlightSpanInSource(sourceLines, hintLine, spanText, conte
   // 1) Unchanged normalized line fast path: preserve exact saved offsets.
   if (savedRef.normContent) {
     let bestUnchanged = null
+    let bestContext = -1
+    let tied = false
     for (let i = 0; i < sourceLines.length; i++) {
       const rawLine = sourceLines[i] || ''
       const { text: normLine, rawIndexOf } = normalizeWhitespaceWithMap(rawLine)
       if (normLine !== savedRef.normContent) continue
-      const lineDist = Math.abs((i + 1) - hint)
-      if (bestUnchanged && lineDist >= bestUnchanged.lineDist) continue
+      // A paragraph inserted above two identical lines can put the first
+      // exactly where the second used to be. Only context breaks this tie.
+      const context = (opts.neighbors || []).filter(n => Number.isInteger(n?.offset) &&
+        n.offset !== 0 && typeof n.content === 'string' && n.content.trim() &&
+        sourceLines[i + n.offset]?.trim() === n.content.trim()).length
+      if (context < bestContext) continue
+      tied = context === bestContext
+      bestContext = context
       if (savedRef.hasOffsets && normLine.slice(savedRef.savedStart, savedRef.savedEnd) === savedRef.span) {
         const startCol = rawIndexOf[savedRef.savedStart] ?? 0
         const endCol = (rawIndexOf[savedRef.savedEnd - 1] ?? startCol) + 1
-        bestUnchanged = { startLine: i + 1, startCol, endLine: i + 1, endCol, lineDist }
+        bestUnchanged = { startLine: i + 1, startCol, endLine: i + 1, endCol }
       } else {
         const occ = findAllOccurrences(normLine, savedRef.span)
         if (occ.length === 1) {
           const startCol = rawIndexOf[occ[0].start] ?? 0
           const endCol = (rawIndexOf[occ[0].end - 1] ?? startCol) + 1
-          bestUnchanged = { startLine: i + 1, startCol, endLine: i + 1, endCol, lineDist }
+          bestUnchanged = { startLine: i + 1, startCol, endLine: i + 1, endCol }
         } else if (occ.length > 1) {
           // Unchanged line with repeated occurrences and no saved offsets: detach.
           return null
         }
       }
     }
+    if (tied) return null
     if (bestUnchanged) {
       return {
         sourceLines,
@@ -846,8 +855,7 @@ export function findHighlightSpanInSource(sourceLines, hintLine, spanText, conte
   if (
     scored.length > 1 &&
     scored[1].score === best.score &&
-    scored[1].ctxMargin === best.ctxMargin &&
-    (scored[1].startLine === best.startLine || scored[1].lineDist === best.lineDist)
+    scored[1].ctxMargin === best.ctxMargin
   ) {
     return null
   }
@@ -967,7 +975,9 @@ export async function getSourceFromPath(projectName, page, points, highlightText
   const query = normalizeRenderedText(highlightText)
   for (const [file, fileHits] of byFile) {
     const allLines = (await readFile(file, 'utf8')).split('\n')
-    const valid = fileHits.filter(r => r.line <= allLines.length)
+    // A paragraph break can own a SyncTeX box at the last baseline.
+    // It supplies no glyphs and must not become a second selected line.
+    const valid = fileHits.filter(r => allLines[r.line - 1]?.trim())
     if (!valid.length) continue
     const matches = byFile.size > 1 && query.length > 0 && [...new Set(valid.map(r => r.line))]
       .some(line => normalizeRenderedText(stripTex(allLines[line - 1])).includes(query))
@@ -1321,6 +1331,20 @@ export function rankSourceSpanCandidates({ sourceLine, fragmentTexts, highlightT
   if (!query) return { candidates: [], confidence: 0, ambiguous: true }
 
   const stripped = stripTexWithSourceMap(sourceLine)
+  // A long paragraph wraps onto many baselines. Its last words can be at
+  // the left edge, where proportional x estimates favour the first words.
+  // Prefer the complete, unique visible phrase to a shorter partial match.
+  const literal = highlightText?.trim()
+  if (literal && fullHighlightQuery.length >= 3) {
+    const first = stripped.text.indexOf(literal)
+    if (first >= 0 && stripped.text.lastIndexOf(literal) === first) {
+      const span = mapStrippedToSource(stripped, first, first + literal.length)
+      if (span && sourceLine.slice(span.start, span.end) === literal) {
+        const candidate = { ...span, line: 0, score: 1, confidence: 1, text: literal }
+        return { candidates: [candidate], confidence: 1, ambiguous: false }
+      }
+    }
+  }
   const rawCandidates = []
 
   for (const q of queries) {
