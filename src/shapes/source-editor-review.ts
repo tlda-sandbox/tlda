@@ -35,6 +35,60 @@ function ranges(doc: Text, mark: Mark): Passage[] {
 
 export const reviewMarks = StateEffect.define<Mark[]>()
 export const reviewing = StateEffect.define<boolean>()
+type Suggestion = { from: number; to: number; reason: string; component: string; gutter: boolean }
+export const proseResults = StateEffect.define<Suggestion[]>()
+export const dismissProse = StateEffect.define<null>()
+// Suggestions belong only to this editor. They never enter the annotation
+// store, the shared text, or the undo history.
+const suggestions = StateField.define<{ visible: Suggestion[]; dismissed: Suggestion[] }>({
+  create: () => ({ visible: [], dismissed: [] }),
+  update(previous, tr) {
+    let { visible, dismissed } = previous
+    if (tr.docChanged) {
+      const map = (items: Suggestion[]) => items.flatMap(s => {
+        if (tr.changes.touchesRange(s.from, s.to)) return []
+        return [{ ...s, from: tr.changes.mapPos(s.from, 1), to: tr.changes.mapPos(s.to, -1) }]
+      })
+      visible = map(visible)
+      dismissed = map(dismissed)
+    }
+    for (const effect of tr.effects) {
+      if (effect.is(proseResults)) {
+        visible = effect.value.filter(s => !dismissed.some(d =>
+          d.from === s.from && d.to === s.to && d.reason === s.reason))
+      }
+      if (effect.is(dismissProse)) {
+        const cursor = tr.newSelection.main.head
+        const current = visible.find(s => s.from <= cursor && cursor < s.to)
+        if (current) {
+          dismissed = [...dismissed, current]
+          visible = visible.filter(s => s !== current)
+        }
+      }
+    }
+    return visible === previous.visible && dismissed === previous.dismissed ? previous : { visible, dismissed }
+  },
+})
+
+export function currentSuggestion(state: EditorState) {
+  const cursor = state.selection.main.head
+  return state.field(suggestions, false)?.visible.find(s => s.from <= cursor && cursor < s.to)
+}
+
+export async function checkEditorProse(view: EditorView, url: string, signal: AbortSignal) {
+  const snapshot = view.state.doc
+  const response = await fetch(url, { signal, cache: 'no-store' })
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.error || 'Prose check returned HTTP ' + response.status)
+  const bytes = new TextEncoder().encode(snapshot.toString())
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+  if (signal.aborted || snapshot !== view.state.doc) return
+  if (Array.from(digest, x => x.toString(16).padStart(2, '0')).join('') !== result.sha256) {
+    throw new Error('Editor differs from the saved text. Suggestions paused.')
+  }
+  view.dispatch({ effects: proseResults.of(result.spans) })
+  return view.state.field(suggestions).visible.length
+}
 const field = StateField.define<{ marks: Mark[]; spans: Passage[]; enabled: boolean }>({
   create: () => ({ marks: [], spans: [], enabled: false }),
   update(previous, tr) {
@@ -76,8 +130,26 @@ class LineHint extends GutterMarker {
   elementClass = 'cm-review-line'
 }
 const hint = new LineHint()
+class ParagraphHint extends GutterMarker {
+  elementClass = 'cm-prose-gutter'
+}
+const paragraphHint = new ParagraphHint()
 export const sourceReview = [
   field,
+  suggestions,
+  EditorView.decorations.compute([suggestions, field], state => {
+    if (!state.field(field).enabled) return Decoration.none
+    return Decoration.set(state.field(suggestions).visible.filter(s => !s.gutter).map(s => {
+      const color = s.component === 'proof' ? '#9955ff' : s.component === 'expo:chatty' ? '#edac23' : '#fa6156'
+      return Decoration.mark({ class: 'cm-prose-suggestion', attributes: {
+        title: s.reason, style: 'background-color:color-mix(in srgb,' + color + ' 22%,transparent)',
+      } }).range(s.from, s.to)
+    }), true)
+  }),
+  gutterLineClass.compute([suggestions, field], state => RangeSet.of(
+    state.field(field).enabled ? state.field(suggestions).visible.filter(s => s.gutter)
+      .map(s => paragraphHint.range(state.doc.lineAt(s.from).from)) : [], true)),
+  EditorView.baseTheme({ '.cm-gutterElement.cm-prose-gutter': { boxShadow: 'inset 2px 0 #edac23' } }),
   EditorView.decorations.compute([field], (state): DecorationSet => {
     const { enabled, spans } = state.field(field)
     if (!enabled) return Decoration.none
@@ -136,6 +208,8 @@ export function stepReview(view: EditorView, direction: 1 | -1) {
     if (!seen.has(span.id)) starts.push(span.from)
     seen.add(span.id)
   }
+  for (const suggestion of view.state.field(suggestions).visible) starts.push(suggestion.from)
+  starts.sort((a, b) => a - b)
   const cursor = view.state.selection.main.head
   if (direction < 0) starts.reverse()
   const anchor = starts.find(pos => direction * (pos - cursor) > 0) ?? starts[0]

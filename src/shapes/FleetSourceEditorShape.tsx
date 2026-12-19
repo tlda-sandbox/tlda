@@ -286,7 +286,8 @@ import {
 import { classifyCanvasPointerForSourceTrack, createSourceCameraTrackScheduler, editorWheelLineDelta, htmlShapeForSourceFile, shouldReuseTrackedSourceAnchor, shouldScrollEditorForAnchor } from '../sourceCursorTracking'
 import { getVimMode, setVimMode, subscribeVimMode } from '../vimMode'
 import { registerBrowserSourceEditor, type SourceJump } from '../sourceEditorJump'
-import { reviewPosition, reviewing, sourceReview, stepReview, trackReviewMarks, followReview } from './source-editor-review'
+import { reviewPosition, reviewing, sourceReview, stepReview, trackReviewMarks, followReview,
+  checkEditorProse, currentSuggestion, dismissProse, proseResults } from './source-editor-review'
 import { deckFragmentsKey, hideSlide, hideSlideUnlessIntoViewer, showAnySlidePreview, showSlide, slideForSourceLine } from '../sourceSlideHover'
 import { cameraIsAppMade, cameraKeyOf } from '../appCameraMoves'
 import { clearVoiceAccumulator, notifyAccumulatorCursorMoved, setVoiceAccumulator } from '../voice.mjs'
@@ -991,8 +992,13 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   // A Cmd-click that names another file waits here for that file to load.
   const pendingJumpRef = useRef<SourceJump | null>(null)
   const [review, setReview] = useState(false)
+  const [prose, setProse] = useState(false)
+  const [proseStatus, setProseStatus] = useState('')
+  const [checkedRevision, setCheckedRevision] = useState('')
+  const [suggestion, setSuggestion] = useState('')
   const reviewRef = useRef(false)
   function toggleReview(enabled: boolean) {
+    if (!enabled) setProse(false)
     reviewRef.current = enabled
     setReview(enabled)
     cmViewRef.current?.dispatch({ effects: reviewing.of(enabled) })
@@ -2123,6 +2129,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             }
           } else if (message?.type === 'status') {
             if (typeof message.sourceRevision === 'string') loadedSourceRevisionRef.current = message.sourceRevision
+            if (message.status === 'synced' && message.sourceRevision) setCheckedRevision(message.sourceRevision)
             if (message.status === 'synced' || message.status === 'queued') {
               initialBlocked = false
               savedTextRef.current = ytext.toString()
@@ -2373,6 +2380,14 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             slidePeek(() => fileRef.current, () => doc?.projectName ?? null),
             sourcePointer,
             sourceReview,
+            EditorView.updateListener.of(update => {
+              if (update.selectionSet || update.docChanged || update.transactions.some(tr =>
+                tr.effects.some(e => e.is(proseResults) || e.is(dismissProse)))) {
+                const before = currentSuggestion(update.startState)?.reason
+                const after = currentSuggestion(update.state)?.reason
+                if (before !== after) setSuggestion(after || '')
+              }
+            }),
             conflictRegionMarks(() => conflictLinesRef.current),
             ...(mergeDocs
               ? [unifiedMergeView({
@@ -3251,6 +3266,39 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   const showVersionPicker = documentVersions.length > 0
   const showFacebar = isQmd && !settingsOpen
   const isWritablePane = !activeDocumentVersion || activeDocumentVersion.writable
+  const canCheck = review && isWritablePane && !currentFileConflicted && /\.(tex|qmd)$/i.test(file)
+  useEffect(() => {
+    const view = cmViewRef.current
+    const project = doc?.projectName
+    if (!prose || !canCheck) {
+      setProseStatus('')
+      setSuggestion('')
+      return
+    }
+    if (!view || !project || (status !== 'ready' && status !== 'synced')) return
+    const abort = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const path = await resolveSourceFilePath(file)
+        if (abort.signal.aborted) return
+        setProseStatus('Checking prose…')
+        const url = projectApiPath(project, '/history/prose-review?file=' + encodeURIComponent(path))
+        const count = await checkEditorProse(view, url, abort.signal)
+        if (count != null && !abort.signal.aborted) setProseStatus(count === 1 ? '1 suggestion' : count + ' suggestions')
+      } catch (error) {
+        if (!abort.signal.aborted) setProseStatus(error instanceof Error ? error.message : 'Prose check unavailable')
+      }
+    }, 500)
+    return () => { clearTimeout(timer); abort.abort() }
+  }, [canCheck, prose, doc?.projectName, file, status, checkedRevision, useVim])
+
+  useEffect(() => {
+    if (!canCheck || !prose) return
+    const view = cmViewRef.current
+    return () => {
+      if (view && view === cmViewRef.current) view.dispatch({ effects: proseResults.of([]) })
+    }
+  }, [canCheck, prose, file])
 
 	  return (
 	    <div
@@ -3276,6 +3324,9 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
               onClick={() => { if (cmViewRef.current) stepReview(cmViewRef.current, direction) }}
             >{direction < 0 ? '↑' : '↓'}</button>
           })}
+          {canCheck && <button type="button" className={'fleet-layout-btn' + (prose ? ' active' : '')}
+            title="Check prose" aria-label="Check prose" aria-pressed={prose}
+            onPointerDown={stopEventPropagation} onClick={() => setProse(value => !value)}>Aa</button>}
         </>}
         {/\.(?:tex|md|qmd)$/i.test(file) && doc?.projectName && !activeDocumentVersion && <button
           type="button" className="fleet-layout-btn"
@@ -3454,6 +3505,16 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           {writeHeld
             ? <button type="button" onPointerDown={stopEventPropagation} onClick={() => flushWriteRef.current?.()} title="Send for a build (Cmd-S)">{statusText} · send</button>
             : <span role={status === 'error' ? 'alert' : 'status'}>{status === 'error' ? statusText : sourceConnectionNotice || (status === 'ready' || status === 'synced' ? '' : statusText)}</span>}
+        </div>
+      )}
+      {canCheck && prose && !apart && !showStatusBar && (suggestion || proseStatus) && (
+        <div className="fleet-source-editor-rejoin" role="status" style={{ background: 'var(--surface)', color: 'var(--text-bright)' }}>
+          <span>{suggestion || proseStatus}</span>
+          {suggestion && <button type="button" title="Dismiss suggestion" aria-label="Dismiss suggestion"
+            onPointerDown={stopEventPropagation} onClick={() => {
+              cmViewRef.current?.dispatch({ effects: dismissProse.of(null) })
+              setProseStatus('')
+            }}>×</button>}
         </div>
       )}
       {apart && deckAnchor?.line && editorLines && (

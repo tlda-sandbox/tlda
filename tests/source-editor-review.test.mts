@@ -13,6 +13,36 @@ const lines = [{ anchored: true as const, file: 'main.tex', line: 3, content, hi
 const mark = { id: 'second', color: 'red', html: false, lines }
 const start = EditorState.create({ doc: content + '\n\n' + content, extensions: sourceReview })
 
+test('prose suggestions and handwritten marks are separate even on identical words', async () => {
+  const { currentSuggestion, dismissProse, proseResults, stepReview } = await import('../src/shapes/source-editor-review.ts')
+  const suggestion = { from: 13, to: 21, component: 'expo:chatty', reason: 'Aside', gutter: false }
+  let state = start.update({ effects: [reviewMarks.of([mark]), reviewing.of(true), proseResults.of([suggestion])] }).state
+  const view = { get state() { return state }, dispatch(spec) { state = state.update(spec).state }, focus() {} }
+  stepReview(view, 1)
+  assert.equal(currentSuggestion(state)?.reason, 'Aside')
+  assert.equal(state.selection.main.head, 13)
+  stepReview(view, 1)
+  assert.equal(state.selection.main.head, start.doc.line(3).from + 13)
+  stepReview(view, -1)
+  state = state.update({ effects: dismissProse.of(null) }).state
+  assert.equal(currentSuggestion(state), undefined)
+  state = state.update({ changes: { from: 0, insert: '📖 ' } }).state
+  state = state.update({ effects: proseResults.of([{ ...suggestion, from: 16, to: 24 }]) }).state
+  assert.equal(currentSuggestion(state), undefined)
+  assert.deepEqual(glows(state), ['for free'])
+  assert.equal(state.doc.toString(), '📖 ' + start.doc.toString())
+})
+
+test('a late detector response cannot paint a changed editor buffer', async () => {
+  const { checkEditorProse } = await import('../src/shapes/source-editor-review.ts')
+  let state = start
+  const view = { get state() { return state }, dispatch() { assert.fail('stale detector results entered the editor') } }
+  const pending = checkEditorProse(view, 'data:application/json,{}', new AbortController().signal)
+  state = state.update({ changes: { from: 0, insert: 'Changed ' } }).state
+  await pending
+  await assert.rejects(checkEditorProse(view, 'data:application/json,{}', new AbortController().signal), /differs/)
+})
+
 function glows(state: EditorState) {
   const result: string[] = []
   for (const set of state.facet(EditorView.decorations)) {

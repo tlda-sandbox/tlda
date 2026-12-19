@@ -9,6 +9,7 @@
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
 import { parseSourceCommitTrailer } from '../../shared/build-tree-trailers.mjs'
 import { parseActorTrailers } from '../../shared/revision-actor-trailers.mjs'
+import { checkProse } from '../lib/prose-review.mjs'
 import { Router } from 'express'
 import { join, basename, dirname } from 'path'
 import { access, cp, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'fs/promises'
@@ -1379,6 +1380,28 @@ async function verifiedPassage(name, q, sendDaemon) {
     return { status: 422, error: `Passage unavailable for ${texBase} at build ${q.acceptSeq}: ${error.message}` }
   }
 }
+
+router.get('/prose-review', requireRead, async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  const { name } = req.params
+  const { file } = req.query
+  if (typeof file !== 'string' || !/\.(tex|qmd)$/i.test(file) || /[\0\r\n\\:]/.test(file) ||
+      file.split('/').some(part => !part || part === '..' || part === '.')) {
+    return res.status(400).json({ error: 'Expected a project-relative TeX or Quarto path' })
+  }
+  if (!await readProject(name)) return res.status(404).json({ error: 'Project not found' })
+  try {
+    validateSourceFilePath(name, file)
+    const git = await (await sourceLifecycleStore(name)).gitRepository()
+    const revision = await git.head(name)
+    const bytes = revision && (await git.readRevisionFiles(revision, [file])).get(file)
+    if (!bytes) return res.status(404).json({ error: file + ' is absent from the accepted source' })
+    if (bytes.length > 2 << 20) return res.status(413).json({ error: file + ' exceeds the 2 MiB prose check limit' })
+    res.json(await checkProse({ git, revision, file, bytes, fleet: req.app.locals.fleetStore }))
+  } catch (error) {
+    res.status(503).json({ error: 'Prose check unavailable for ' + file + '. ' + error.message })
+  }
+})
 
 router.get('/passage', requireRead, async (req, res) => {
   res.set('Cache-Control', 'no-store')
