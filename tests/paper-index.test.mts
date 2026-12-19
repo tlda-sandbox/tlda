@@ -25,7 +25,7 @@ test('paper filters intersect and distinguish unknown from an explicit no', () =
 })
 
 test('review changes with the statements and cited premises, independently of other edits', () => {
-  const theorem = { kind: 'theorem', check: { statement: 'a → b', status: 'checked' } }
+  const theorem = { kind: 'theorem', print: { status: 'matched' }, check: { statement: 'a → b', status: 'checked' } }
   const first = { key: 'a', kind: 'claim', label: 'a', line: 1, endLine: 1, file: 'paper.tex', lean: { blocks: [theorem] }, cites: ['h'] }
   const second = { ...first, key: 'b', label: 'b', line: 2, endLine: 2, cites: [] }
   const premise = { ...first, key: 'h', kind: 'assumption', line: 3, endLine: 3 }
@@ -47,6 +47,10 @@ test('review changes with the statements and cited premises, independently of ot
     assert.ok(!reviewSummary(rows, approvals).verified)
   }
   assert.ok(!reviewSummary([]).verified)
+  for (const status of ['unplaced', 'differs', 'commentary', '']) {
+    const rows = results('A\nB\nH', { ...second, lean: { blocks: [{ ...theorem, print: { status } }] } })
+    assert.deepEqual(reviewSummary(rows, approvals), { checked: 1, verified: false, approved: false, needsReview: true })
+  }
   assert.equal(reviewSummary(results('A\nB\nH', { ...second, lean: { blocks: [] } })).checked, 1)
 })
 

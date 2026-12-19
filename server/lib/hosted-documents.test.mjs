@@ -167,6 +167,12 @@ test('cloud client gets complete pinned text via hosted HTTP and no partial resu
   const paper = await client.call('ref', args)
   assert.equal(paper.content, '% \\input{absent}\n' + part + '\nlast\n\n')
   assert.deepEqual(paper.files, [...files.keys()])
+  // A connector whose catalog predates whole forwards only file and revision.
+  const qualified = { project, sourceRevision, file: 'tlda-paper:' + file }
+  assert.deepEqual(await client.call('ref', qualified), paper)
+  assert.deepEqual(await client.call('ref', { ...qualified, file: 'tlda-file:doc/part.tex' }), single)
+  await assert.rejects(client.call('ref', { ...qualified, file: 'tlda-paper:absent.tex' }), /no readable file/)
+  await assert.rejects(client.call('ref', { ...qualified, file: 'tlda-paper:/main.tex' }))
   wrongRevision = true
   await assert.rejects(client.call('ref', args), /returned revision/)
   wrongRevision = false

@@ -134,6 +134,10 @@ An enabled binding gains five tools (`server/lib/hosted-documents.mjs`):
   inputs, cycles and oversized reads fail without returning a partial copy.
   Limits are 4 MiB of UTF-8 text, 32 nested levels and 1024 source visits.
   The structured result has `content`, `files`, `bytes` and `sha256`.
+  If a hosted connector still exposes only the window fields, omit
+  `whole` and qualify the file as `tlda-file:chapter.tex` or
+  `tlda-paper:revision/main.tex`. Keep the project and full source revision.
+  A tracked file literally named with this prefix still reads normally.
   A worker using `scripts/cloud-fleet.mjs ref --server "$TLDA_SERVER"`
   passes the same JSON arguments on stdin and receives verified JSON on
   stdout. Use the structured text when a chat client clips long responses.

@@ -22,6 +22,7 @@ export function indexResults(rows, files) {
     const formal = blocks.map(block => {
       const check = block.check
       if (check?.status !== 'checked' || !check.statement) problems.add(check?.status || 'No check')
+      if (block.print?.status !== 'matched') problems.add(block.print?.reason || 'No matching quotation in the paper')
       if (check?.assumes?.length) problems.add('Additional axioms: ' + check.assumes.join(', '))
       if (block.differs?.[row.key]) problems.add(block.differs[row.key])
       return check?.statement || block.declaration?.text || ''

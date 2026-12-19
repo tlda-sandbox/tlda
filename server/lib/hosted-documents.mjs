@@ -134,11 +134,22 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
       // The first declared root exactly as the record holds it, so the
       // boundary check below sees the path unnormalized.
       const firstRoot = Array.isArray(info.documentRoots) ? info.documentRoots[0] : null
-      const file = args.file || (typeof firstRoot === 'string' ? firstRoot : firstRoot?.path)
+      let file = args.file || (typeof firstRoot === 'string' ? firstRoot : firstRoot?.path)
       if (!relative(file)) invalid('File must name a project-relative source file')
       // Only the project's documents and what they reach, at any version: an
       // older revision can still hold a file the project no longer publishes.
       const readable = await checkedFetch(base + '/source-files')
+      // Clients with a stored ref schema can send only the original fields.
+      // A literal tracked filename still wins over a qualified reading request.
+      if (name === 'ref' && args.file && !readable.files?.includes(file)) {
+        const selector = /^tlda-(file|paper):(.+)$/s.exec(file)
+        if (selector) {
+          if (args.whole !== undefined) invalid('Choose either a qualified file or whole, not both')
+          file = selector[2]
+          if (!relative(file)) invalid('File must name a project-relative source file')
+          args = { ...args, whole: selector[1] }
+        }
+      }
       if (!readable.files?.includes(file)) {
         return { content: [{ type: 'text', text: `${name}: ${args.project} has no readable file ${file}. At accepted source revision ${readable.sourceRevision ?? '(none)'}, the project's documents and the files they reach are ${readable.files?.length ?? 0} files, which documents({ project: '${args.project}' }) lists.` }], isError: true }
       }
