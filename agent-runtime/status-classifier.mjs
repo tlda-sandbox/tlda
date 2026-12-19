@@ -415,12 +415,36 @@ export function paneReadyForInput(harnessKind, pane = '') {
   return false
 }
 
+// A credit or quota error leaves a menu below the composer. The second
+// ">" selects a menu item. Only accept the full frame after a completed
+// turn, and inspect the composer before removing dim text.
+function agyLimitMenu(pane) {
+  const lines = String(pane).replace(ANSI_RE, '').split('\n').map(line => line.trim()).filter(Boolean)
+  const rule = lines.findLastIndex(line => /^─+$/.test(line))
+  if (rule < 2 || !/^─+$/.test(lines[rule - 2]) || lines[rule - 1] !== '>') return false
+  const frame = lines.slice(rule + 1)
+  const quota = frame.length === 10
+  const title = quota ? 'Quota limit reached' : 'Out of AI credits'
+  return (quota || frame.length === 9)
+    && frame[0] === 'Antigravity CLI  ' + title.toLowerCase()
+    && frame[1] === title + '  (Google AI Ultra)'
+    && frame[2] === '> Add AI credits'
+    && frame[3] === 'Purchase top-up credits in your browser'
+    && frame[4] === 'Switch model'
+    && frame[5] === 'Continue with another available model (/model)'
+    && frame[6] === 'Not now'
+    && (!quota || /^Wait until quota resets \w+ \d+ at \d+:\d+ [AP]M$/.test(frame[7]))
+    && frame.at(-2) === 'Keyboard: ↑/↓ Navigate  enter Select  esc Close'
+    && /^auto · Gemini [\w. -]+ · (?:low|medium|high|xhigh)(?: · AI: \d+ \(\/credits to add more\))?$/.test(frame.at(-1))
+}
+
 // A correlated, positively completed turn may leave its conversation visible.
 // This is only a veto scan: it cannot establish idle without that completion.
 export function paneAllowsCompletedTurn(harnessKind, pane = '') {
   if (!['claude', 'codex', 'muse', 'agy'].includes(harnessKind)) return false
   const classified = classifyPane(harnessKind, pane)
   if (classified.thinking || classified.compacting || classified.approval || dialogAwaitingKeypress(pane)) return false
+  if (harnessKind === 'agy' && agyLimitMenu(pane)) return true
   // Muse 1.4 uses its muted foreground on the composer hint, not SGR 2.
   // Remove only that span immediately following the prompt, never grey text
   // elsewhere in a dialog, transcript, or a real multiline draft.

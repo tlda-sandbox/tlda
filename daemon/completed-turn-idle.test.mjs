@@ -717,6 +717,45 @@ test('the agy store answers the present-tense question from its own rows', async
   } finally { midTurn.cleanup() }
 })
 
+// Both menus replace the shortcuts footer below the empty composer.
+for (const quota of [false, true]) {
+  const title = quota ? 'Quota limit reached' : 'Out of AI credits'
+  const menu = [
+    '────', '>', '────', 'Antigravity CLI  ' + title.toLowerCase(), title + '  (Google AI Ultra)',
+    '', '> Add AI credits', '  Purchase top-up credits in your browser', '  Switch model',
+    '  Continue with another available model (/model)', '  Not now',
+    ...(quota ? ['  Wait until quota resets Dec 22 at 6:56 PM'] : []),
+    '', 'Keyboard: ↑/↓ Navigate  enter Select  esc Close', '',
+    quota ? 'auto · Gemini 4 Carbon · high' : 'auto · Gemini 4 Neon · xhigh · AI: 17 (/credits to add more)',
+  ].join('\n')
+  test(`agy ${title} menu allows a completed turn through the idle guard`, async () => {
+    const h = await agyHarness({ seed: [userStep(0, 1_000_000), errorStep(1, 1_000_100)] })
+    try {
+      h.pane(menu)
+      h.advance(1_199_000)
+      assert.equal((await h.inspect()).reason, 'local-idle-threshold')
+      h.advance(2000)
+      assert.equal((await h.inspect()).held, false)
+      for (const unsafe of [
+        menu.replace('\n>\n', '\n> draft\n'), menu.replace('Switch model', 'Run this command?'),
+        menu.replace('> Add', 'Add'), menu.replace('auto ·', '1 task(s) · auto ·'), menu + '\nunknown',
+      ]) {
+        h.pane(unsafe)
+        assert.equal((await h.inspect()).held, true)
+      }
+      h.pane(menu)
+      // The approval prompt above reset the local work clock.
+      assert.equal((await h.inspect()).reason, 'local-idle-threshold')
+      h.advance(1_200_000)
+      assert.equal((await h.inspect()).held, false)
+      h.write([noticeStep(2, h.now())])
+      await h.tick()
+      h.advance(25 * 60_000)
+      assert.equal((await h.inspect()).reason, 'harness-turn-open')
+    } finally { h.cleanup() }
+  })
+}
+
 test('an agy turn that ended in an API error reads as ended, present tense and live', async () => {
   // Measured shape (590 conversation stores on this machine): turns that die
   // on an API error end on a settled step_type 17 row carrying the error.
