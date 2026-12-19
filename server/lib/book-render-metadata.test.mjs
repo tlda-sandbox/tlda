@@ -230,6 +230,21 @@ test('the immutable source resolver requires manifest membership, absence, exact
     'positive registry evidence for another project does not change the retained-page read')
   await updateProject('member', { archived: true })
   await assert.rejects(read(['chapters/member.qmd']), /no readable, root-matching.*no-project/, 'ordinary archives remain excluded')
+  // A released page can still supply the primary index's native metadata
+  // after archival, without reopening the item or making it a linked member.
+  const released = await memberGit.acceptRevision({ project: 'member', parent: memberRevision,
+    files: [{ path: 'chapters/member.qmd', content: '---\ntitle: Retained\nready: true\n---\nPrivate body' }], message: 'released' })
+  memberStore.recordRevisionAdmission('member', released, 2)
+  const [retained] = await read(['chapters/member.qmd'])
+  assert.deepEqual(retained.metadata, { title: 'Retained', ready: true })
+  assert.equal(retained.heading, '')
+  assert.equal((await deriveBookCollections({ primary: 'index' })).collections.find(b => b.primary)
+    .members.find(m => m.name === 'member').state, 'no-project')
+  await assert.rejects(readLinkedBookRenderMetadata('index', carrier, ['chapters/member.qmd'], { primary: 'other-book' }), /no-project/)
+  const restored = await memberGit.acceptRevision({ project: 'member', parent: released,
+    files: [{ path: 'chapters/member.qmd', content: '---\ntitle: Exact accepted title\n---\n# Heading {.unnumbered}\nNot transferred\n' }], message: 'withdraw release' })
+  memberStore.recordRevisionAdmission('member', restored, 3)
+  input.sourceRevision = restored
   await updateProject('member', { completedBook: { book: 'index' } })
   assert.deepEqual((await read(['chapters/member.qmd']))[0], input,
     'explicit primary-book completion preserves accepted native metadata after unlink')

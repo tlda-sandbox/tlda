@@ -96,11 +96,17 @@ export async function readLinkedBookRenderMetadata(name, sourceRevision, paths, 
         member = resolveBookMember(path, { records, boundProjects, owner: book.owner, primary: book.owner })
       }
     }
+    // The primary index can still render a released page after archival.
+    // Only its metadata survives here. Archive still removes the project
+    // from navigation and the release mark must be explicit in the source.
+    const archivedPage = member.state === 'no-project' && member.record?.archived && !member.record.completedBook
+      && member.record.documentRoots?.some(root => (typeof root === 'string' ? root : root.path) === path)
+      && hasRetainedBookPage(member.name, path) && (await resolvePrimary()).owner === name
     // A closed editing checkout retains its page and accepted source. The
     // member's own root identity and accepted revision supply this metadata;
     // a machine-local checkout binding supplies neither.
-    if (member.state !== 'linked'
-      || (!boundProjects?.has(member.name) && !hasRetainedBookPage(member.name, path))) {
+    if (!archivedPage && (member.state !== 'linked'
+      || (!boundProjects?.has(member.name) && !hasRetainedBookPage(member.name, path)))) {
       // Fallback for an unlinked book member (`no-project`): if the caller
       // belongs to the primary book (and is not the owner itself), read the
       // stand-in metadata from `primary.owner`'s accepted revision/build tree.
@@ -134,8 +140,11 @@ export async function readLinkedBookRenderMetadata(name, sourceRevision, paths, 
     const accepted = projectRevisionStatus(memberStore.listRevisionLifecycles(member.name)).sourceRevision
     const source = accepted && (await memberStore.readRevisionFiles(accepted, [path])).get(path)
     if (!source) throw new Error(`[quarto] ${name}: ${member.name}/${path} accepted metadata is unavailable at ${accepted || 'no accepted revision'}`)
-    result.push({ path, project: member.name, sourceRevision: accepted,
-      ...bookRenderMetadata(source.toString('utf8'), `${member.name} at ${accepted}`) })
+    const input = bookRenderMetadata(source.toString('utf8'), `${member.name} at ${accepted}`)
+    if (archivedPage && input.metadata.ready !== true) {
+      throw new Error(`[quarto] ${name}: ${path} has no readable, root-matching linked project (no-project). Archived ${member.name} at ${accepted} lacks ready: true`)
+    }
+    result.push({ path, project: member.name, sourceRevision: accepted, ...input })
   }
   return result
 }
