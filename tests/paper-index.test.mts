@@ -6,20 +6,21 @@ import { ownsReview, ordinaryPreferences, reviewKey } from '../shared/index-revi
 
 test('paper filters intersect and distinguish unknown from an explicit no', () => {
   const tags = {
-    main: { kind: 'Paper', tags: ['Inference'], submitted: false, arxiv: true },
+    main: { kind: 'Paper', arxiv: true },
     copy: { kind: 'Paper', samePaperAs: 'main' },
     deck: { kind: 'Class' },
     scratch: { kind: 'Scratch' },
   } as const
-  const items = structuredClone({ ...tags, main: { ...tags.main, tags: ['Inference'] } })
+  const items = { ...tags, main: { ...tags.main, tags: ['Inference', 'Flying blind'] } }
   assert.equal(countPapers(Object.keys(items), items), 1)
   assert.equal(countPapers(['copy'], items), 1)
-  const filter = { kind: 'Paper', submitted: 'Not submitted', arxiv: 'On arXiv' } as const
-  assert.ok(matchesTags(filter, items.main))
+  const filter = { kind: 'Paper', arxiv: 'On arXiv' } as const
+  assert.ok(matchesTags({ ...filter, tags: ['Inference', 'Flying blind'] }, items.main))
   assert.ok(!matchesTags({ ...filter, tags: ['Other'] }, items.main))
-  assert.ok(!matchesTags({ submitted: 'Not submitted' }, items.copy))
-  assert.ok(matchesTags({ submitted: 'Submission unknown' }, items.copy))
-  assert.ok(!matchesTags({ submitted: 'Submission unknown' }, items.deck))
+  assert.ok(!matchesTags({ arxiv: 'Not on arXiv' }, items.copy))
+  assert.ok(matchesTags({ arxiv: 'Not on arXiv' }, { kind: 'Paper', arxiv: false }))
+  assert.ok(matchesTags({ arxiv: 'arXiv unknown' }, items.copy))
+  assert.ok(!matchesTags({ arxiv: 'arXiv unknown' }, items.deck))
   assert.ok(!matchesTags({ kind: 'Paper' }, items.scratch))
   assert.ok(matchesTags({ kind: 'Untagged' }, {}))
 })

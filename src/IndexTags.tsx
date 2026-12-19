@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { fleetDurable, fleetEphemeral } from './fleet/fleet-data.mjs'
 import { reviewKey } from '../shared/index-review.mjs'
 import {
-  kinds, arxivStates, submissionStates, checkStates, matchesTags, countPapers, reviewSummary, sameStatements,
+  kinds, arxivStates, checkStates, matchesTags, countPapers, reviewSummary, sameStatements,
   type IndexTags, type PaperChecks, type ReviewedResults, type TagFilter,
 } from './paperIndexModel'
 import './indexTags.css'
@@ -74,7 +74,7 @@ export function useIndexTags(base: string, user: string | null, names: string[],
     const pending = filter.lean && papers.some(key => !check(key))
     const errors = filter.lean && papers.filter(key => check(key)?.error || (filter.lean !== 'Lean verified' && check(key)?.reviewError)).length
     const custom = [...new Set(names.flatMap(key => tags[key]?.tags || []))].sort()
-    function buttons(field: 'kind' | 'arxiv' | 'submitted' | 'lean', choices: readonly string[]) {
+    function buttons(field: 'kind' | 'arxiv' | 'lean', choices: readonly string[]) {
       return choices.map(choice => {
         const selected = filter[field] === choice
         return <button type="button" key={choice} aria-pressed={selected}
@@ -90,7 +90,6 @@ export function useIndexTags(base: string, user: string | null, names: string[],
       </div>
       {paperMode && <>
         <div>{buttons('arxiv', arxivStates)}</div>
-        <div>{buttons('submitted', submissionStates)}</div>
         <div>{buttons('lean', checkStates)}
           {filter.lean && <span>Labelled results only</span>}
           {!!errors && <button type="button" onClick={() => reload(v => v + 1)}>{errors} unavailable · Retry</button>}
@@ -141,12 +140,6 @@ function TagEditor({ name, initial, primaries, close, check, save, review }: {
     setError('')
     try { await action() } catch (err) { setError(errorMessage(err)) } finally { setBusy(false) }
   }
-  function status(field: 'arxiv' | 'submitted', label: string) {
-    return <label>{label}<select value={String(value[field] ?? '')} onChange={e =>
-      set({ ...value, [field]: e.target.value ? e.target.value === 'true' : undefined })}>
-      <option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option>
-    </select></label>
-  }
   return <dialog ref={dialog} className="index-tag-dialog" onCancel={close} aria-label={`Tags for ${name}`}>
     <form onSubmit={e => {
       e.preventDefault()
@@ -157,7 +150,10 @@ function TagEditor({ name, initial, primaries, close, check, save, review }: {
         <option value="">Untagged</option>{kinds.map(k => <option key={k}>{k}</option>)}
       </select></label>
       {value.kind === 'Paper' && <>
-        {status('arxiv', 'On arXiv')}{status('submitted', 'Submitted')}
+        <label>On arXiv<select value={String(value.arxiv ?? '')} onChange={e =>
+          set({ ...value, arxiv: e.target.value ? e.target.value === 'true' : undefined })}>
+          <option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option>
+        </select></label>
         {(primaries.length > 0 || value.samePaperAs) && <label>Same paper as
           <select value={value.samePaperAs || ''} onChange={e => set({ ...value, samePaperAs: e.target.value || undefined })}>
             <option value="">Distinct paper</option>
