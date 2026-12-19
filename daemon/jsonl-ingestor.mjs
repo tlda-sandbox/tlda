@@ -211,13 +211,13 @@ export function createCoalescedSyncRunner(run) {
         const resolvers = pendingResolvers
         pending = null
         pendingResolvers = []
-        try {
-          await sync(next)
-          for (const item of resolvers) item.resolve()
-        } catch (e) {
-          for (const item of resolvers) item.reject(e)
-          throw e
-        }
+        // Start the next batch serially, but settle each caller with its own
+        // batch. Waiting for the queue to drain can keep the welcome handler
+        // from arming idle agents for as long as any transcript is changing.
+        void sync(next).then(
+          () => { for (const item of resolvers) item.resolve() },
+          error => { for (const item of resolvers) item.reject(error) },
+        )
       }
     }
   }

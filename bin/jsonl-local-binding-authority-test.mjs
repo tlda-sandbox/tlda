@@ -987,20 +987,29 @@ function assertTailCount(harness, expected) {
 }
 
 {
-  let releaseA
+  let releaseA, releaseB
   const calls = []
   const runner = createCoalescedSyncRunner(async value => {
     calls.push(value)
     if (value === 'A') await new Promise(resolve => { releaseA = resolve })
-    if (value === 'B') throw new Error('B failed after queue')
+    if (value === 'B') {
+      await new Promise(resolve => { releaseB = resolve })
+      throw new Error('B failed after queue')
+    }
   })
-  const syncA = runner.sync('A')
-  await new Promise(resolve => setImmediate(resolve))
-  const syncB = runner.sync('B')
+  let started = false
+  const syncA = runner.sync('A').then(() => { started = true })
+  const queued = assert.rejects(runner.sync('replaced'), /B failed after queue/)
+  const syncB = assert.rejects(runner.sync('B'), /B failed after queue/)
+  assert.deepEqual(calls, ['A'])
   releaseA()
-  await assert.rejects(syncA, /B failed after queue/)
-  await assert.rejects(syncB, /B failed after queue/)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(started, true, 'welcome must finish even while later file notifications keep arriving')
   assert.deepEqual(calls, ['A', 'B'])
+  const syncC = runner.sync('C')
+  releaseB()
+  await Promise.all([syncA, queued, syncB, syncC])
+  assert.deepEqual(calls, ['A', 'B', 'C'])
 }
 
 {
