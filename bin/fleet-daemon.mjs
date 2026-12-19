@@ -3310,8 +3310,12 @@ async function handleServerMessage(msg) {
     applyDaemonGrants(permissionLedger, daemonSpawnConfig)
     log.info(`connected work received: ${projects.length} projects`)
     sendActivityDeliveryMetrics('daemon-welcome')
-    await reconcileJsonlProcessBindings('daemon-welcome')
-    if (shutdownStarted) return
+    // Arm the fleet once live tails have attached. Historical discovery can
+    // take minutes on a network mount, even with only one live transcript.
+    await jsonlIngestor.reconcileDesiredTails()
+      .catch(error => log.error(`desired JSONL tail reconciliation failed: ${error?.stack || error?.message || error}`))
+    if (shutdownStarted || !_serverReady || currentAttemptId !== `${BOOT_ID}:${brokerConnectionSeq}`) return
+    void reconcileJsonlProcessBindings('daemon-welcome')
     agentLiveness.declareAll()
     agentStatus.declareActivity()
     await agentLiveness.checkAll()
