@@ -244,6 +244,24 @@ export function validateCloudLaunchChange(before, after) {
 
 export function validateMacRoleConfigChange(before, after) {
   if (isDeepStrictEqual(before, after)) { validateServerConfigTopLevel(after); return { added: [] } }
+  const bindings = after.hostedEvents?.bindings || []
+  for (const [i, binding] of bindings.entries()) {
+    const previous = before.hostedEvents?.bindings?.[i]
+    if (previous?.recipientId !== binding.recipientId ||
+        isDeepStrictEqual(previous.leanBuildProjects, binding.leanBuildProjects)) continue
+    validateServerConfigTopLevel(before)
+    validateServerConfigTopLevel(after)
+    const expected = structuredClone(before)
+    const target = expected.hostedEvents.bindings[i]
+    if (binding.leanBuildProjects === undefined) delete target.leanBuildProjects
+    else target.leanBuildProjects = binding.leanBuildProjects
+    if (!isDeepStrictEqual(expected, after)) throw new Error('Lean project grants may change only one existing binding at a time')
+    if (binding.leanBuildProjects?.length && (bindings.some(other => other !== binding && other.tokenEnv === binding.tokenEnv)
+        || after.hostedEvents.ownerLabelEnrollment?.templateRecipientId === binding.recipientId)) {
+      throw new Error('Lean project grants require a dedicated credential and a non-template binding')
+    }
+    return { added: [], leanBinding: binding.recipientId }
+  }
   if (!isDeepStrictEqual(before.bootAtStartup, after.bootAtStartup)) {
     validateServerConfigTopLevel(before); validateServerConfigTopLevel(after)
     const { bootAtStartup: _oldBoot, ...oldRest } = before
@@ -800,7 +818,8 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   const { source, installed } = target
   const before = readFileSync(source, 'utf8'), after = file ? readFileSync(file, 'utf8') : before
   const oldConfig = YAML.parse(before), newConfig = YAML.parse(after)
-  const { added, removed = [], addedMachines = [], launchChanged = [], diskHealthChanged = false, attendedBuildExecutorChanged = false, ownerLabelEnrollmentChanged = false, brokerChanged = false, bootChanged = false, voiceDirectCleared = false, voiceDirectSet = false, serverEntryChanged = false, publicationManifestChanged = false } = validateMacRoleConfigChange(oldConfig, newConfig)
+  const { added, removed = [], addedMachines = [], launchChanged = [], leanBinding, diskHealthChanged = false, attendedBuildExecutorChanged = false, ownerLabelEnrollmentChanged = false, brokerChanged = false, bootChanged = false, voiceDirectCleared = false, voiceDirectSet = false, serverEntryChanged = false, publicationManifestChanged = false } = validateMacRoleConfigChange(oldConfig, newConfig)
+  if (leanBinding && target.name !== 'testing') throw new Error('Lean project grants are limited to the testing role')
   if (attendedBuildExecutorChanged && target.name !== 'testing') throw new Error('Attended executor apply is limited to the testing role')
   if (serverEntryChanged && target.name !== 'preview') throw new Error('Server entry apply is limited to the existing preview role; testing keeps its unified entry')
   if (publicationManifestChanged && target.name !== 'preview') throw new Error('Publication manifest apply is limited to the existing preview role')
@@ -864,6 +883,13 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   const afterConfigs = [[target.origin, newConfig]]
   const roleEnvironment = resolveRoleEnvironment(role, environment)
   for (const binding of newConfig.hostedEvents?.bindings || []) {
+    if (binding.recipientId === leanBinding) {
+      if (binding.leanBuildProjects?.length && newConfig.hostedEvents.bindings.some(other =>
+        other !== binding && roleEnvironment[other.tokenEnv] === roleEnvironment[binding.tokenEnv])) {
+        throw new Error('Lean project grants require a dedicated credential')
+      }
+      console.log(`  Set Lean build access for ${leanBinding} to ${binding.leanBuildProjects?.join(', ') || 'none'}`)
+    }
     if (typeof roleEnvironment[binding.tokenEnv] !== 'string' || roleEnvironment[binding.tokenEnv].length < 32) throw new Error(`Required role credential is absent: ${binding.tokenEnv}`)
   }
   const rows = !isDeepStrictEqual(oldConfig, newConfig) ? [{ source, installed, before, after }] : []

@@ -640,6 +640,22 @@ test('role apply refuses changes outside the approved owner binding addition', (
   for (const change of cases) { const d = desired(); change(d); assert.throws(() => validateHostedRoleAddition(before, d)) }
 })
 
+test('Lean project access changes only a dedicated reader and can be revoked', () => {
+  const next = structuredClone(before)
+  next.hostedEvents.bindings[0].leanBuildProjects = ['paper']
+  for (const [a, b] of [[before, next], [next, before]]) {
+    assert.deepEqual(validateMacRoleConfigChange(a, b), { added: [], leanBinding: 'fleet:old' })
+  }
+  assert.throws(() => validateMacRoleConfigChange(before, { ...next, tokenGating: false }), /only one existing/)
+  const shared = structuredClone(before)
+  shared.hostedEvents.bindings.push(binding('fleet:second', 'session_second'))
+  const unsafe = structuredClone(shared)
+  unsafe.hostedEvents.bindings[0].leanBuildProjects = ['paper']
+  assert.throws(() => validateMacRoleConfigChange(shared, unsafe), /dedicated credential/)
+  next.hostedEvents.bindings[0].leanBuildProjects = ['*']
+  assert.throws(() => validateMacRoleConfigChange(before, next), /exact project/)
+})
+
 test('attended executor apply changes only the opt-in and permits its removal', () => {
   const executor = { url: 'ws://127.0.0.1:17711', git: { url: 'http://127.0.0.1:17713', listenPort: 17714 } }
   const enabled = { ...before, attendedBuildExecutor: executor }

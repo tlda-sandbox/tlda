@@ -32,7 +32,11 @@ tlda config apply --only imac-role --from /private/path/reviewed-server.yaml --d
 tlda config apply --only imac-role --from /private/path/reviewed-server.yaml
 ```
 
-The file is the proposed testing server configuration. This path accepts the
+The file is the proposed testing server configuration. For a reviewed
+[Lean build grant](../../docs/lean-builds.md), change only `leanBuildProjects`
+on one existing reader with a dedicated credential. Remove that field to
+revoke access. Verify tool discovery and a file-only lookup before dispatch.
+This path also accepts the
 guarded hosted additions/enrollment, an additional isolated Claude account with
 its own launch routine and token, and staged cloud migration, or a change limited to
 `diskHealth`, `hostedEvents.ownerLabelEnrollment`, or the testing role’s
