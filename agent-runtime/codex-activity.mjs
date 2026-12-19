@@ -452,6 +452,11 @@ export function extractCodexStatusFacts(record) {
     if (p.type === 'task_complete' && typeof p.turn_id === 'string') {
       return { ts, turnId: p.turn_id, turn: 'close', tool: null, callId: null, toolName: null }
     }
+    // An interrupted turn may leave no visible banner above the prompt.
+    // Only a matching turn can close, and its tools must have returned.
+    if (p.type === 'turn_aborted' && p.reason === 'interrupted' && typeof p.turn_id === 'string' && p.turn_id) {
+      return { ts, turnId: p.turn_id, turn: 'close', outcome: 'interrupted' }
+    }
     if (p.type === 'user_message') return { ts, work: true, pendingInput: true }
     if (['turn_aborted', 'task_aborted', 'error'].includes(p.type)) return { ts, turn: 'unknown' }
     if (['token_count', 'agent_message', 'item_completed', 'thread_settings_applied'].includes(p.type)) return null

@@ -130,6 +130,23 @@ test('a duplicate or older ordinal cannot complete a newer turn even with a newe
   assert.equal((await h.inspect()).reason, 'harness-turn-open')
 })
 
+test('Codex interrupted without a visible banner still needs a matching turn and a quiet pane', async () => {
+  for (const [change, held] of [
+    [{}, false], [{ turn_id: 'other' }, true], [{ reason: 'replaced' }, true],
+    [{ turn_id: undefined }, true], [{ background: true }, true], [{ draft: true }, true],
+  ]) {
+    const h = harness()
+    h.start()
+    const { background, draft, ...fields } = change
+    h.edge(extractCodexStatusFacts({ timestamp: h.timestamp(), type: 'event_msg',
+      payload: { type: 'turn_aborted', reason: 'interrupted', turn_id: 'turn-a', ...fields } }))
+    if (background) h.pane(conversations.codex.replace('›', '\x1b[2m1 background terminal running · /ps to view · /stop to close\x1b[0m\n›'))
+    if (draft) h.pane(conversations.codex.replace('›', '› draft'))
+    h.advance(20 * 60_000)
+    assert.equal((await h.inspect()).held, held, JSON.stringify(change))
+  }
+})
+
 test('malformed Codex function_call then completion stays held until a fresh turn', async () => {
   const h = harness()
   const read = (type, payload) => h.edge(extractCodexStatusFacts({ timestamp: h.timestamp(), type, payload }))

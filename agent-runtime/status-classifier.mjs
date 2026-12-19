@@ -445,6 +445,10 @@ export function paneAllowsCompletedTurn(harnessKind, pane = '') {
   const classified = classifyPane(harnessKind, pane)
   if (classified.thinking || classified.compacting || classified.approval || dialogAwaitingKeypress(pane)) return false
   if (harnessKind === 'agy' && agyLimitMenu(pane)) return true
+  // An interrupted turn can leave a command running. Codex draws this row
+  // dim too, so check it before removing the composer placeholder.
+  if (harnessKind === 'codex' && lastLines(String(pane).replace(ANSI_RE, ''), THINKING_SCAN_LINES)
+    .split('\n').some(line => CODEX_BACKGROUND_TERMINAL_RE.test(line.trim()))) return false
   // Muse 1.4 uses its muted foreground on the composer hint, not SGR 2.
   // Remove only that span immediately following the prompt, never grey text
   // elsewhere in a dialog, transcript, or a real multiline draft.
