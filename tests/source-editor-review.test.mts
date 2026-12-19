@@ -2,10 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
+import { atom } from '@tldraw/state'
 
 // The camera preference reads the per-tab URL at import.
 Object.assign(globalThis, { window: { location: { href: 'https://example.org/?cameraLink=1' } } })
-const { sourceReview, reviewMarks, reviewing, reviewPosition } = await import('../src/shapes/source-editor-review.ts')
+const { sourceReview, reviewMarks, reviewing, reviewPosition, trackReviewMarks } = await import('../src/shapes/source-editor-review.ts')
 
 const content = 'This follows for free.'
 const lines = [{ anchored: true as const, file: 'main.tex', line: 3, content, highlighted: true, hlStart: 13, hlEnd: 21 }]
@@ -38,6 +39,43 @@ test('the second occurrence follows edits and stays put when another highlight a
   assert.deepEqual(glows(state), ['for free'])
   state = state.update({ effects: reviewing.of(false) }).state
   assert.deepEqual(glows(state), [])
+})
+
+test('Review uses the live stroke color through recoloring and theme changes without losing a mapped range', () => {
+  const mode = atom('mode', 'light')
+  let state = start.update({ effects: reviewing.of(true) }).state
+  let shape = {
+    id: mark.id, typeName: 'shape', type: 'highlight', props: { color: 'light-blue' },
+    meta: { glowColor: 'red', sourceLines: lines },
+  }
+  let changed
+  const stop = trackReviewMarks({
+    getCurrentTheme: () => ({}), getColorMode: () => mode.get(),
+    getCurrentPageShapes: () => [shape], isShapeHidden: () => false,
+    store: { listen(fn) { changed = fn; return () => {} } },
+  }, { dispatch(spec) { state = state.update(spec).state } }, 'paper', 'main.tex',
+  s => mode.get() === 'dark' ? '#987abc' : s.props.color === 'light-blue' ? '#00f4ff' : 'color(display-p3 0.308 0.6632 0.9996)')
+  function check(color: string, space: string) {
+    const styles: string[] = []
+    for (const set of state.facet(EditorView.decorations)) {
+      if (typeof set !== 'function') set.between(0, state.doc.length, (_, __, d) => {
+        if (d.spec.class === 'cm-review-mark') styles.push(d.spec.attributes.style)
+      })
+    }
+    assert.equal(styles.length, 1)
+    for (const alpha of [25, 40]) assert.ok(styles[0].includes(`color-mix(in ${space}, ${color} ${alpha}%, transparent)`))
+  }
+  try {
+    check('#00f4ff', 'srgb')
+    state = state.update({ changes: { from: 0, insert: 'Inserted above.\n' } }).state
+    const before = shape
+    shape = { ...shape, props: { color: 'blue' } }
+    changed({ changes: { added: {}, removed: {}, updated: { second: [before, shape] } } })
+    check('color(display-p3 0.308 0.6632 0.9996)', 'display-p3')
+    mode.set('dark')
+    check('#987abc', 'srgb')
+    assert.equal(reviewPosition(state, mark.id), state.doc.line(4).from + 13)
+  } finally { stop() }
 })
 
 test('a stale or ambiguous source span gets a line hint without painting arbitrary text', () => {

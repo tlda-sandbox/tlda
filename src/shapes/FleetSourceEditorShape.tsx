@@ -10,8 +10,10 @@ import { firstDeclaredRootPath } from '../projectRoots'
 import { onBackendRecovered } from '../tailscale/connectionRecovery'
 import { recoverySnapshotStore } from '../tailscale/sessionSnapshot'
 import {
+  getDisplayValues,
   stopEventPropagation,
   useEditor,
+  type HighlightShapeUtil,
   type TLViewportId,
 } from 'tldraw'
 import { normalizeSourceManifest, referencedRootsFromPaths } from '../../shared/source-manifest.mjs'
@@ -2467,7 +2469,9 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         })
         const view = new EditorView({ state: startState, parent: cmHostRef.current })
         const main = (window as Window & { __tldraw_editor__?: typeof editor }).__tldraw_editor__ || editor
-        stopReview = trackReviewMarks(main, view, doc!.projectName, sourcePath)
+        const highlighter = main.getShapeUtil<HighlightShapeUtil>('highlight')
+        stopReview = trackReviewMarks(main, view, doc!.projectName, sourcePath,
+          shape => getDisplayValues(highlighter, shape).strokeColor)
         if (reviewRef.current) view.dispatch({ effects: reviewing.of(true) })
         foldChunksOnOpen(view, file)
         if (/\.qmd$/i.test(file) && qmdFaceRef.current === 'outline') {

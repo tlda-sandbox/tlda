@@ -1,5 +1,6 @@
 import { RangeSet, StateEffect, StateField, type EditorState, type Text } from '@codemirror/state'
 import { Decoration, EditorView, GutterMarker, gutterLineClass, type DecorationSet } from '@codemirror/view'
+import { react, unsafe__withoutCapture } from '@tldraw/state'
 import type { Editor, TLHighlightShape, TLShapeId } from 'tldraw'
 import { normalizeSourceFile, type SourceLineMeta } from '../sourceLocation'
 import type { SourceJump } from '../sourceEditorJump'
@@ -8,10 +9,6 @@ import { onReviewHighlight, reviewLocation } from '../useYjsSync'
 
 type Mark = { id: string; color: string; lines: SourceLineMeta[]; html: boolean }
 type Passage = { from: number; to: number; id: string; color: string }
-const colors: Record<string, string> = {
-  red: '#ef4444', orange: '#f97316', yellow: '#eab308', green: '#22c55e',
-  blue: '#3b82f6', violet: '#a855f7', grey: '#888888', black: '#777777',
-}
 
 // HTML anchors are offsets in rendered text. Only use them as columns
 // when the selected text has one unambiguous location on the source line.
@@ -85,10 +82,12 @@ export const sourceReview = [
     const { enabled, spans } = state.field(field)
     if (!enabled) return Decoration.none
     return Decoration.set(spans.filter(s => s.to > s.from).map(s => {
-      const color = colors[s.color.replace(/^light-/, '')] || colors.yellow
+      // Keep the stroke's native color space, including Display P3 on iPad.
+      const space = s.color.startsWith('color(display-p3') ? 'display-p3' : 'srgb'
+      const tint = (opacity: number) => `color-mix(in ${space}, ${s.color} ${opacity}%, transparent)`
       return Decoration.mark({
         class: 'cm-review-mark',
-        attributes: { style: `background-color:${color}40;box-shadow:0 0 4px ${color}66` },
+        attributes: { style: `background-color:${tint(25)};box-shadow:0 0 4px ${tint(40)}` },
       }).range(s.from, s.to)
     }), true)
   }),
@@ -145,23 +144,28 @@ export function stepReview(view: EditorView, direction: 1 | -1) {
   view.focus()
 }
 
-export function trackReviewMarks(editor: Editor, view: EditorView, project: string, file: string) {
+export function trackReviewMarks(editor: Editor, view: EditorView, project: string, file: string,
+  strokeColor: (shape: TLHighlightShape) => string) {
   const refresh = () => {
     const marks: Mark[] = []
     for (const shape of editor.getCurrentPageShapes()) {
       if (shape.type !== 'highlight') continue
-      const { meta, props, id } = shape as TLHighlightShape
+      const { meta, id } = shape
       if (editor.isShapeHidden(id) || meta.onEmbedded || meta.unresolved || meta.sourceDetached || meta.diffTrigger || meta.draft ||
           (meta.projectName && meta.projectName !== project)) continue
       if (!Array.isArray(meta.sourceLines)) continue
       const lines = (meta.sourceLines as SourceLineMeta[]).filter(line =>
         line?.anchored && line.highlighted && normalizeSourceFile(line.file) === normalizeSourceFile(file))
-      if (lines.length) marks.push({ id, lines, color: String(meta.glowColor || props.color), html: !!meta.htmlPageShapeId })
+      if (lines.length) marks.push({ id, lines, color: strokeColor(shape), html: !!meta.htmlPageShapeId })
     }
     view.dispatch({ effects: reviewMarks.of(marks) })
   }
-  refresh()
-  return editor.store.listen(({ changes }) => {
+  const stopTheme = react('review highlight colors', () => {
+    editor.getCurrentTheme()
+    editor.getColorMode()
+    unsafe__withoutCapture(refresh)
+  })
+  const stopMarks = editor.store.listen(({ changes }) => {
     if ([...Object.values(changes.added), ...Object.values(changes.removed),
       ...Object.values(changes.updated).flatMap(([before, after]) =>
         before.typeName === 'shape' && before.type === 'highlight' &&
@@ -169,4 +173,5 @@ export function trackReviewMarks(editor: Editor, view: EditorView, project: stri
         (before.meta !== after.meta || before.props.color !== after.props.color) ? [after] : [])]
       .some(record => record.typeName === 'shape' && record.type === 'highlight')) refresh()
   }, { scope: 'document' })
+  return () => { stopMarks(); stopTheme() }
 }
