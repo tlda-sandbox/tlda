@@ -17,9 +17,9 @@ export const HOSTED_DOCUMENT_TOOLS = [
     inputSchema: { type: 'object', additionalProperties: false, properties: {
       project: { type: 'string' }, query: { type: 'string' }, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 },
     } }, annotations: readOnly },
-  { ...SOURCE_TOOL, description: 'Read current or explicitly versioned TLDA source with its exact identity, filename and paginated line window. version names project history; sourceRevision names source Git history. Find project and file names with documents. This never reads an arbitrary machine file.',
+  { ...SOURCE_TOOL, description: 'Read a TLDA source window, or use whole=file or whole=paper with file and the full sourceRevision from documents for complete text in one call. version names project history. This never reads an arbitrary machine file.',
     inputSchema: { type: 'object', additionalProperties: false,
-      properties: Object.fromEntries(sourceKeys.map(key => [key, SOURCE_TOOL.inputSchema.properties[key]])), required: ['project'] }, annotations: readOnly },
+      properties: Object.fromEntries([...sourceKeys, 'whole'].map(key => [key, SOURCE_TOOL.inputSchema.properties[key]])), required: ['project'] }, annotations: readOnly },
   { ...VIEW_TOOL, inputSchema: { ...VIEW_TOOL.inputSchema, additionalProperties: false }, annotations: readOnly },
   { name: 'annotations', description: 'Read current project annotations and their recorded source/slide locations. Does not resolve arbitrary links or modify marks. Embedded-project marks require that project to be readable too.',
     inputSchema: { type: 'object', additionalProperties: false, properties: { project: { type: 'string' }, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, required: ['project'] }, annotations: readOnly },
@@ -145,7 +145,8 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
       // The normal source endpoint reads accepted revision bytes and enforces
       // its own refusals. /files enumerates a checkout and can be empty for a
       // project whose current source is held by the revision store.
-      const result = await reader.readSource({ ...args, file }, { withIdentity: true })
+      if (args.whole !== undefined && !args.file) invalid('A whole read requires a named file')
+      const result = await reader.readSource({ ...args, file }, { withIdentity: true, readableFiles: readable.files })
       await admit(binding, args.project, active)
       if (name === 'ref' || result.isError) return result
       const page = result.structuredContent

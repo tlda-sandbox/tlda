@@ -8,6 +8,7 @@ export const SOURCE_TOOL = {
         type: 'object',
         properties: {
           project: { type: 'string', description: 'Project name (e.g. "bregman").' },
+          whole: { type: 'string', enum: ['file', 'paper'], description: 'Complete UTF-8 text with byte count and SHA-256. Supply file and a full 40-digit sourceRevision, without a range. paper expands literal TeX inputs in reading order at that revision. No partial results (4 MiB limit).' },
           file: { type: 'string', description: 'Project-relative source file. With ref, restrict the declaration to this file. Use .tlda/voice-transcript.md for the shared live Voice transcript (defaults to the latest lines, no Git history).' },
           startLine: { type: 'number', description: '1-based start line for a plain read (optional).' },
           endLine: { type: 'number', description: 'Explicit end line (optional; otherwise a window of `lines` is read).' },

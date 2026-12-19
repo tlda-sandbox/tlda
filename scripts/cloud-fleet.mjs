@@ -3,13 +3,13 @@
 // subscription, background polling, or platform resume API is implemented here.
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { IMAGE_DELIVERY_MAX_BYTES } from '../shared/image-attachments.mjs'
 
 const VERSION = '2026-07-28'
 const META = 'io.modelcontextprotocol/'
 // reply remains callable only for the bounded migration of existing automation.
-const TOOLS = new Set(['hosted_binding', 'inbox', 'ack_inbox', 'chat', 'roster', 'reply'])
+const TOOLS = new Set(['hosted_binding', 'inbox', 'ack_inbox', 'chat', 'roster', 'reply', 'documents', 'ref'])
 // Match the hosted bridge's image budget, including base64 and text overhead.
 const MAX_INBOX_RESPONSE_BYTES = Math.ceil(IMAGE_DELIVERY_MAX_BYTES * 4 / 3) + 2 * 1024 * 1024
 
@@ -59,8 +59,18 @@ export function createCloudFleetClient({ server, recipient, thread, token, fetch
     const body = { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args, _meta: { [META + 'protocolVersion']: VERSION, [META + 'clientInfo']: { name: 'tlda-cloud-fleet', version: '1.0.0' }, [META + 'clientCapabilities']: {} } } }
     const response = await request('/mcp/hosted', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + token, 'MCP-Protocol-Version': VERSION, 'MCP-Method': 'tools/call', 'MCP-Name': name, ...(thread ? { 'X-Tlda-Hosted-Thread': thread } : {}) }, body: JSON.stringify(body) })
     if (!response.ok) throw new Error(`Hosted ${name} returned HTTP ${response.status}; no automatic retry was made`)
-    const value = await boundedJSON(response, name === 'inbox' ? MAX_INBOX_RESPONSE_BYTES : undefined)
+    const value = await boundedJSON(response, name === 'inbox' || name === 'ref' ? MAX_INBOX_RESPONSE_BYTES : undefined)
+    if (name === 'ref' && value.id === id && value.result?.isError) throw new Error(value.result.content?.[0]?.text || 'Source read refused')
     if (value.jsonrpc !== '2.0' || value.id !== id || value.error || value.result?.isError || value.result?.resultType !== 'complete' || !value.result?.structuredContent || value.result.structuredContent.ok === false) throw new Error(`Hosted ${name} did not return a matching successful result`)
+    if (name === 'ref') {
+      const read = value.result.structuredContent
+      if (args.whole && (read.whole !== args.whole || read.project !== args.project || read.file !== args.file
+          || read.sourceRevision !== args.sourceRevision || read.hasMore !== false || typeof read.content !== 'string'
+          || Buffer.byteLength(read.content) !== read.bytes || createHash('sha256').update(read.content).digest('hex') !== read.sha256)) {
+        throw new Error('Hosted source did not match the requested file, revision or complete byte digest')
+      }
+      return read
+    }
     return { ...value.result.structuredContent, ...(Array.isArray(value.result.content) ? { content: value.result.content } : {}) }
   }
   async function binding() {
@@ -82,17 +92,17 @@ export function createCloudFleetClient({ server, recipient, thread, token, fetch
 
 export async function main(argv, environment = process.env) {
   const [action, flag, server, ...extra] = argv
-  if (!['check', 'binding', 'inbox', 'ack', 'chat', 'roster', 'reply'].includes(action) || flag !== '--server' || !server || extra.length) throw new Error('Usage: node --use-env-proxy scripts/cloud-fleet.mjs check|binding|inbox|ack|chat|roster --server HTTPS_TAILNET_ORIGIN; ack/chat/roster read JSON arguments from stdin (legacy reply remains supported)')
+  if (!['check', 'binding', 'inbox', 'ack', 'chat', 'roster', 'reply', 'documents', 'ref'].includes(action) || flag !== '--server' || !server || extra.length) throw new Error('Usage: node --use-env-proxy scripts/cloud-fleet.mjs check|binding|inbox|ack|chat|roster|documents|ref --server HTTPS_TAILNET_ORIGIN; ack/chat/roster/documents/ref read JSON arguments from stdin (legacy reply remains supported)')
   checkRuntime(environment)
   const client = createCloudFleetClient({ server, recipient: environment.TLDA_HOSTED_RECIPIENT, thread: environment.TLDA_HOSTED_THREAD_ID, token: environment.TLDA_HOSTED_TOKEN })
   if (action === 'check') return client.check()
   let args = {}
-  if (['ack', 'chat', 'roster', 'reply'].includes(action)) {
+  if (['ack', 'chat', 'roster', 'reply', 'documents', 'ref'].includes(action)) {
     const bytes = readFileSync(0)
     if (bytes.length > 262144) throw new Error('Arguments exceed 256 KiB')
     args = JSON.parse(bytes.toString('utf8'))
   }
-  return client.call({ binding: 'hosted_binding', inbox: 'inbox', ack: 'ack_inbox', chat: 'chat', roster: 'roster', reply: 'reply' }[action], args)
+  return client.call({ binding: 'hosted_binding', inbox: 'inbox', ack: 'ack_inbox', chat: 'chat', roster: 'roster', reply: 'reply', documents: 'documents', ref: 'ref' }[action], args)
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2)).then(value => {

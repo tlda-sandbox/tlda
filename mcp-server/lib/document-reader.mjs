@@ -4,6 +4,7 @@ import { captureFailureMessage } from './capture-failure.mjs';
 import { paperItemMarkdownLink } from '../../shared/paper-item-link.mjs';
 import { VOICE_TRANSCRIPT, voiceTranscriptUrl } from '../../shared/voice-transcript.mjs';
 import { randomUUID } from 'node:crypto';
+import { readWholeSource } from './whole-source.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -398,7 +399,7 @@ function viewUploadCache(recordPath, artifactId) {
   };
 }
 
-  async function readSource(args, { withIdentity = false } = {}) {
+  async function readSource(args, { withIdentity = false, readableFiles } = {}) {
     // History versions belong to the server's snapshot repository; explicit
     // source revisions belong to the owning checkout. Neither reads local files.
     const doc = args?.project;
@@ -430,6 +431,13 @@ function viewUploadCache(recordPath, artifactId) {
       return { content: [{ type: 'text', text: `read_project: file must be project-relative: ${file}` }], isError: true };
     }
 
+    if (args.whole !== undefined) {
+      try {
+        return await readWholeSource(args, relFile, serverFetch, readableFiles);
+      } catch (error) {
+        return { isError: true, content: [{ type: 'text', text: `ref: ${doc}/${relFile} at ${args.sourceRevision || '(no revision)'}: ${error.message}` }] };
+      }
+    }
     let sourceRevision = null;
     let historyVersion = null;
     let historicalInput = null;

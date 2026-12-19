@@ -125,6 +125,18 @@ An enabled binding gains five tools (`server/lib/hosted-documents.mjs`):
   the revision returned with those source bytes, the exact returned line window,
   total lines and whether more remain. A source response without a revision
   refuses rather than guessing from project metadata.
+  For a complete file use `ref` with `project`, `file`, the 40-digit
+  `sourceRevision` from `documents` and `whole: "file"`. For a split TeX
+  manuscript use `whole: "paper"` on its root. This expands literal
+  `\input`, `\include` and subfile commands in source order. It does
+  not compile macros, evaluate conditionals or render figures. Each input
+  must be readable today and return the requested revision. Unsupported
+  inputs, cycles and oversized reads fail without returning a partial copy.
+  Limits are 4 MiB of UTF-8 text, 32 nested levels and 1024 source visits.
+  The structured result has `content`, `files`, `bytes` and `sha256`.
+  A worker using `scripts/cloud-fleet.mjs ref --server "$TLDA_SERVER"`
+  passes the same JSON arguments on stdin and receives verified JSON on
+  stdout. Use the structured text when a chat client clips long responses.
 - `view`: use the local reader's chapter heading/line or deck slide/fragment
   selectors and chapter controls. A receipt returns promptly; the canonical
   operation-mailbox completion reaches the bound recipient's existing inbox.

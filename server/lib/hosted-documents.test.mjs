@@ -9,6 +9,7 @@ import { createHostedDocuments } from './hosted-documents.mjs'
 import { createHostedEvents, MCP_VERSION } from './hosted-events.mjs'
 import { createHostedEventsRouter } from '../routes/hosted-events.mjs'
 import { validateHostedEventsConfig } from '../../shared/hosted-events-config.mjs'
+import { createCloudFleetClient } from '../../scripts/cloud-fleet.mjs'
 
 const source = ['---', 'title: Source identity check', '---', 'Current source bytes.', 'Last line.'].join('\n')
 const project = 'teaching-chapter'
@@ -135,6 +136,49 @@ test('annotation reads withhold marks on unreadable embedded projects', async t 
   assert.match(result.annotations[0].display, /L4.*chapter.qmd/)
   assert.doesNotMatch(JSON.stringify(result), /secret embedded bytes|not an annotation/)
   await assert.rejects(f.service.tool(await f.binding(), 'annotations', { project: 'submission-private' }), /403/)
+})
+
+test('cloud client gets complete pinned text via hosted HTTP and no partial result on an input failure', async t => {
+  const sourceRevision = 'a'.repeat(40)
+  const file = 'doc/main.tex'
+  const part = 'α'.repeat(60001) + '\r\nsecond\n'.repeat(500)
+  const root = '% \\input{absent}\n\\input{part}\n\\include{end}\n'
+  const files = new Map([[file, root], ['doc/part.tex', part], ['doc/end.tex', 'last\n']])
+  let wrongRevision = false
+  const f = setup(t, { documentRead: true }, { serverFetch: async url => {
+    if (url.endsWith('/source-files')) return { files: [...files.keys()], sourceRevision }
+    if (!url.includes('/source/')) return { documentRoots: [{ path: file }] }
+    const [path, query] = url.split('?')
+    const name = decodeURIComponent(path.split('/').at(-1))
+    assert.equal(query, 'revision=' + sourceRevision)
+    assert.ok(files.has(name))
+    return new Response(files.get(name), { headers: { 'X-TLDA-Source-Revision': wrongRevision && name === 'doc/end.tex' ? 'b'.repeat(40) : sourceRevision } })
+  } })
+  const app = express()
+  app.use(createHostedEventsRouter(f.service))
+  const server = app.listen(0, '127.0.0.1')
+  t.after(() => server.close())
+  await new Promise(resolve => server.once('listening', resolve))
+  const client = createCloudFleetClient({ server: 'http://127.0.0.1:' + server.address().port, recipient: recipientId, thread: 'existing-thread', token })
+  const args = { project, file, sourceRevision, whole: 'paper' }
+  const single = await client.call('ref', { ...args, whole: 'file', file: 'doc/part.tex' })
+  assert.equal(single.content, part)
+  assert.equal(single.hasMore, false)
+  const paper = await client.call('ref', args)
+  assert.equal(paper.content, '% \\input{absent}\n' + part + '\nlast\n\n')
+  assert.deepEqual(paper.files, [...files.keys()])
+  wrongRevision = true
+  await assert.rejects(client.call('ref', args), /returned revision/)
+  wrongRevision = false
+  await assert.rejects(client.call('ref', { ...args, lines: 3 }), /without a window/)
+  await assert.rejects(client.call('ref', { ...args, sourceRevision: 'a'.repeat(7) }), /40-digit/)
+  for (const [input, message] of [
+    ['\\input{unknown}', /Outside the readable/], ['\\input{main}', /Circular/],
+    ['\\input{\\name}', /Unsupported/], ['\\input{../../outside}', /leaves the project/],
+  ]) {
+    files.set(file, input)
+    await assert.rejects(client.call('ref', args), message)
+  }
 })
 
 test('source window returns exact response revision and complete line pagination', async t => {
