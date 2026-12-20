@@ -263,12 +263,29 @@
 
 /* --- Send hint (target + enter indicator) --- */
 .fleet-composer-line {
-  /* Textarea line-height plus its vertical padding and borders. */
-  --composer-line-height: calc(var(--fleet-font-body) * 1.4 + 10px);
+  /* The text always renders at the chosen size. Safari's focus floor
+     scales the field's padding and borders along with the text. */
+  --composer-line-height: calc(var(--fleet-font-body) * 1.4 + 10px * var(--composer-field-scale, 1));
 }
 body.phone-mode .fleet-composer-line {
-  /* Safari's focus floor scales the padding and borders with the field. */
-  --composer-line-height: calc((max(16px, var(--fleet-font-body)) * 1.4 + 10px) * var(--fleet-composer-scale, 1));
+  --composer-field-scale: var(--fleet-composer-scale, 1);
+}
+/* Match the coarse-pointer focus rule in DocumentPanel.css on tablets
+   where phone mode is off. Keep 16px as a floor, including for the mirror. */
+@media (pointer: coarse) {
+  .fleet-composer-line {
+    --composer-field-scale: var(--fleet-composer-scale, 1);
+  }
+  .fleet-composer-line textarea.tlda-composer-field,
+  .fleet-composer-line .fleet-chat-input-underlay {
+    font-size: max(16px, var(--fleet-font-body)) !important;
+    zoom: var(--composer-field-scale);
+  }
+}
+.fleet-composer-line .fleet-composer-gutter svg,
+.fleet-composer-line .fleet-voice-glyph svg {
+  width: var(--fleet-font-body);
+  height: var(--fleet-font-body);
 }
 .fleet-chat-send-hint {
   appearance: none;

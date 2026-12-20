@@ -20,11 +20,11 @@ const themesCss = readFileSync(new URL('../src/themes.css', import.meta.url), 'u
 const chatShapeSource = readFileSync(new URL('../src/shapes/FleetChatShape.tsx', import.meta.url), 'utf8')
 const inboxShapeSource = readFileSync(new URL('../src/shapes/FleetInboxShape.tsx', import.meta.url), 'utf8')
 
-function ruleDecls(css: string, selector: string): Record<string, string> {
+function ruleDecls(css: string, selector: string, media?: string): Record<string, string> {
   const root = postcss.parse(css)
   const out: Record<string, string> = {}
   root.walkRules(rule => {
-    if (rule.parent?.type === 'atrule') return
+    if ((rule.parent?.type === 'atrule' ? rule.parent.params : undefined) !== media) return
     if (!rule.selectors.includes(selector)) return
     rule.walkDecls(decl => { out[decl.prop] = decl.value })
   })
@@ -147,6 +147,23 @@ test('composer textarea inherits --fleet-base-font (not hardcoded 11px) and matc
     globalThis.BroadcastChannel = Channel
     Object.assign(globalThis, prevGlobals)
     dom.window.close()
+  }
+})
+
+test('tablet composer uses the phone focus floor without fixing the text or icons at one size', () => {
+  const coarse = '(pointer: coarse)'
+  const field = ruleDecls(fleetChatCss, '.fleet-composer-line textarea.tlda-composer-field', coarse)
+  const mirror = ruleDecls(fleetChatCss, '.fleet-composer-line .fleet-chat-input-underlay', coarse)
+  assert.equal(field['font-size'], 'max(16px, var(--fleet-font-body))')
+  assert.equal(field.zoom, 'var(--composer-field-scale)')
+  assert.deepEqual(mirror, field)
+  const line = ruleDecls(fleetChatCss, '.fleet-composer-line', coarse)
+  assert.equal(line['--composer-field-scale'], 'var(--fleet-composer-scale, 1)')
+  assert.match(ruleDecls(fleetChatCss, '.fleet-composer-line')['--composer-line-height'], /--composer-field-scale/)
+  for (const group of ['.fleet-composer-gutter', '.fleet-voice-glyph']) {
+    const icon = ruleDecls(fleetChatCss, `.fleet-composer-line ${group} svg`)
+    assert.equal(icon.width, 'var(--fleet-font-body)')
+    assert.equal(icon.height, icon.width)
   }
 })
 
