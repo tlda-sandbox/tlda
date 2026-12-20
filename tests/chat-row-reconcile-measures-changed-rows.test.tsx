@@ -179,7 +179,21 @@ test('a long chat re-measures only the rows whose content changed', async () => 
   assert.equal(listRef.current.isAtTail(), true)
 
   const expand = lastRow.querySelector('button')!
+  // A comparison changes the visible wording without expanding the row.
   expand.classList.remove('activity-header')
+  expand.dataset.take = 'original'
+  await act(async () => {
+    expand.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }))
+    expand.dispatchEvent(new dom.window.MouseEvent('pointerup', { bubbles: true }))
+    html.set(last, 'different wording in the same space')
+    render()
+  })
+  await settle()
+  assert.equal(listRef.current.isAtTail(), true, 'comparing wording keeps the current scroll mode')
+
+  // Use a real height-changing control. A generic button does not expand text.
+  delete expand.dataset.take
+  expand.classList.add('code-block-toggle')
   await act(async () => {
     expand.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }))
     realHeights.set(last, 490)
@@ -192,7 +206,7 @@ test('a long chat re-measures only the rows whose content changed', async () => 
   await act(async () => { listRef.current.scrollToTail() })
   await settle()
   const activity = document.querySelector(`[data-chat-item-key="${last}"] button`)!
-  activity.classList.add('activity-header')
+  activity.classList.replace('code-block-toggle', 'activity-header')
   await act(async () => {
     activity.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }))
     realHeights.set(last, 720)

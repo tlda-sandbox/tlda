@@ -1,4 +1,5 @@
 import { baseMacros } from './katex-base-macros.mjs'
+import { chatProposal } from './chat-proposal.mjs'
 import { chatMarkdownCode, normalizeChatDisplayMathDelimiters } from './chat-math-normalize.mjs'
 import { renderChatMath, replaceChatMath } from './chat-math-render.mjs'
 
@@ -24,6 +25,12 @@ export function checkChatRender(message, macros = null) {
   const hasPaperMacros = macrosKnown && Object.keys(macros).length > 0
   const renderMacros = { ...baseMacros, ...(macros || {}) }
   let suggestedSetMacros = false
+  if (message.includes('```proposal')) {
+    message = message.replace(/```[\s\S]*?```/g, fence => {
+      const proposal = chatProposal(fence)
+      return proposal ? Object.values(proposal).join('\n\n') : fence
+    })
+  }
   // A space preserves the boundary when taking literal code out of the prose checks.
   const normalizedMathMessage = normalizeChatDisplayMathDelimiters(String(message || '').replace(chatMarkdownCode, ' '))
 

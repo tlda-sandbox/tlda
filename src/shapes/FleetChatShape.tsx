@@ -1452,7 +1452,7 @@ initVoice()
 // Thin wrapper: delegate to the canonical renderMarkdown in utils.mjs.
 // Input may be esc()'d (from chat-render) or raw (from delegation cards).
 // renderMarkdown expects esc()'d input and un-escapes internally.
-function tldaRenderMarkdown(input: string, macros?: Record<string, string>): string {
+function tldaRenderMarkdown(input: string, macros?: Record<string, string>, proposals = false): string {
   // If input looks raw (not escaped), escape it first so renderMarkdown
   // can un-escape and process normally.
   const looksEscaped = input.includes('&amp;') || input.includes('&lt;') || input.includes('&gt;')
@@ -1465,12 +1465,63 @@ function tldaRenderMarkdown(input: string, macros?: Record<string, string>): str
     chipSlots.push(tok)
     return `\x00CHIP${chipSlots.length - 1}\x00`
   })
-  let rendered = renderMarkdownUtil(safeInput, macros)
+  let rendered = renderMarkdownUtil(safeInput, macros, { proposals })
   for (let i = 0; i < chipSlots.length; i++) {
     rendered = rendered.replace(`\x00CHIP${i}\x00`, chipSlots[i])
     rendered = rendered.replace(`CHIP${i}`, chipSlots[i])
   }
   return rendered
+}
+
+// Only mounted proposals have handlers. A hold never changes the chosen take.
+function bindChatProposal(block: HTMLElement, signal: AbortSignal) {
+  const original = block.querySelector<HTMLButtonElement>(':scope > button[data-take="original"]')
+  if (!original) return
+  const choices = block.querySelectorAll<HTMLButtonElement>(':scope > button:not([data-take="original"])')
+  let chosen = 'a'
+  let holding: number | string | undefined
+  const show = () => {
+    block.dataset.show = holding === undefined ? chosen : 'original'
+    original.setAttribute('aria-pressed', String(holding !== undefined))
+  }
+  const release = () => {
+    holding = undefined
+    show()
+  }
+  for (const button of choices) {
+    button.addEventListener('click', e => {
+      e.stopPropagation()
+      chosen = button.dataset.take!
+      for (const option of choices) option.setAttribute('aria-pressed', String(option === button))
+      show()
+    }, { signal })
+  }
+  original.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || holding !== undefined) return
+    e.preventDefault()
+    e.stopPropagation()
+    holding = e.pointerId
+    show()
+    if (e.isTrusted) original.setPointerCapture(e.pointerId)
+  }, { signal })
+  const endPointer = (e: PointerEvent) => {
+    if (holding === e.pointerId) release()
+  }
+  original.addEventListener('pointerup', endPointer, { signal })
+  original.addEventListener('pointercancel', endPointer, { signal })
+  original.addEventListener('lostpointercapture', endPointer, { signal })
+  original.addEventListener('keydown', e => {
+    if (e.key !== ' ' && e.key !== 'Enter') return
+    e.preventDefault()
+    e.stopPropagation()
+    if (holding !== undefined || e.repeat) return
+    holding = e.key
+    show()
+  }, { signal })
+  original.addEventListener('keyup', e => { if (holding === e.key) release() }, { signal })
+  original.addEventListener('blur', release, { signal })
+  window.addEventListener('blur', release, { signal })
+  window.addEventListener('pagehide', release, { signal })
 }
 
 // --- Viewer context helper ---
@@ -5089,6 +5140,14 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     recordChatRenderProbe('row-postprocess', itemKey, { htmlLength: html.length, processedLength: processed.length })
   }, [itemKey, html.length, processed.length])
 
+  useLayoutEffect(() => {
+    if (!processed.includes('class="chat-proposal"')) return
+    const controller = new AbortController()
+    divRef.current?.querySelectorAll<HTMLElement>('.chat-proposal')
+      .forEach(block => bindChatProposal(block, controller.signal))
+    return () => controller.abort()
+  }, [processed])
+
   // Restore expand state after dangerouslySetInnerHTML replaces the DOM.
   useLayoutEffect(() => {
     const t0 = probe.isEnabled('chat') ? performance.now() : 0
@@ -6182,6 +6241,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
           previousMessageTimestamp: previousChatLineTimestamp,
           renderMarkdown: (input: string) => {
             recordChatRenderProbe('markdown-render', String(itemKey), { inputLength: input.length })
+            if (input.includes('```proposal')) return tldaRenderMarkdown(input, lineMacros, true)
             return lineCtx.renderMarkdown(input)
           },
         }
@@ -8122,6 +8182,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       e.preventDefault()
     }
     const onTapUp = (e: PointerEvent) => {
+      if ((e.target as Element).closest('.chat-proposal > button')) return
       // Words selected in a message with the highlighter become a mark in its
       // color: green live, orange question. Black yanks: it copies the markdown
       // behind the words and marks where it came from.

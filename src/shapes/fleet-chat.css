@@ -1893,6 +1893,44 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   box-shadow: 0 4px 30px rgba(0,0,0,0.5);
 }
 
+/* All takes size one row so even a much longer original cannot move the chat. */
+.fleet-chat-shape .chat-proposal {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+  margin-block: 0.4em;
+}
+.fleet-chat-shape .chat-proposal > button {
+  background: transparent;
+  border: none;
+  padding: 0 0.5em;
+  min-width: 32px;
+  min-height: 32px;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9em;
+  opacity: 0.65;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.fleet-chat-shape .chat-proposal > button[aria-pressed="true"] {
+  opacity: 1;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.fleet-chat-shape .chat-proposal > div {
+  grid-area: 2 / 1 / 3 / -1;
+  min-width: 0;
+  visibility: hidden;
+}
+.fleet-chat-shape .chat-proposal[data-show="original"] > .chat-original,
+.fleet-chat-shape .chat-proposal[data-show="b"] > .chat-alternative,
+.fleet-chat-shape .chat-proposal[data-show="a"] > .chat-proposed {
+  visibility: visible;
+}
+
 /* --- Long messages --- */
 .fleet-chat-shape .message-long {
   display: block;

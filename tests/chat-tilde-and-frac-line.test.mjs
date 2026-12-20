@@ -37,6 +37,33 @@ function render(source) {
   return body
 }
 
+test('only complete chat proposals share a comparison slot, using the sender’s math', () => {
+  const pair = ['```proposal', '**New** $\\thing$', '--- original ---', '*Old* $x$', '```'].join('\n')
+  const body = document.createElement('div')
+  const chat = source => renderMarkdown(esc(source), { '\\thing': 'z' }, { proposals: true })
+  body.innerHTML = chat(['Context', pair, 'In between', pair, 'After'].join('\n\n'))
+  assert.equal(body.querySelectorAll('.chat-proposal').length, 2)
+  for (const block of body.querySelectorAll('.chat-proposal')) {
+    assert.equal(block.querySelector('button').textContent, 'Original')
+    assert.equal(block.querySelector('.chat-proposed strong').textContent, 'New')
+    assert.equal(block.querySelector('.chat-original em').textContent, 'Old')
+    assert.equal(block.querySelector('.chat-proposed .katex-html').textContent, 'z')
+    assert.equal(block.querySelector('.chat-original .katex-html').textContent, 'x')
+  }
+  assert.match(body.textContent, /Context.*In between.*After/s)
+  body.innerHTML = chat(pair.replace('--- original ---', '--- alternative ---\nAnother *take*\n--- original ---'))
+  assert.deepEqual([...body.querySelectorAll('button')].map(b => b.textContent), ['A', 'B', 'Original'])
+  assert.equal(body.querySelector('.chat-alternative em').textContent, 'take')
+  const math = pair.replace('\\thing', '\\hat{x}')
+  assert.deepEqual(checkChatRender(math, {}).validity, [])
+  assert.match(checkChatRender(math.replace('$x$', '$x_{$'), {}).validity[0], /LaTeX parse error/)
+  assert.match(checkChatRender(math.replace('proposal', 'text'), {}).validity[0], /LaTeX in a code block/)
+  assert.ok(render(pair).querySelector('pre'))
+  for (const code of [pair.replace('*Old* $x$', ''), pair.replace('--- original ---', ''), pair.replace('proposal', 'text')]) {
+    assert.equal(chat(code), renderMarkdown(esc(code), { '\\thing': 'z' }))
+  }
+})
+
 test('chat and its send-time check recognize the same inline and display math', () => {
   const valid = String.raw`**Odds \(\gamma(X)\)**, \(\mathrm{E}_1(\gamma v_0)\) and \(v_0\).
 

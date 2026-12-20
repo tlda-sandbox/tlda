@@ -9,6 +9,7 @@ import { baseMacros } from '../../shared/katex-base-macros.mjs'
 import { isTldaUrl, myTldaUrl } from './tldaUrl.mjs'
 import { pretty_name_plain_text } from '../../shared/pretty_name.mjs'
 import { normalizeChatDisplayMathDelimiters } from '../../shared/chat-math-normalize.mjs'
+import { chatProposal } from '../../shared/chat-proposal.mjs'
 import { renderChatMath, replaceChatMath } from '../../shared/chat-math-render.mjs'
 import { rewriteBareLocalPaths } from '../../shared/chat-local-link-safety.mjs'
 import { parseDocPlace } from '../../shared/doc-place.mjs'
@@ -356,7 +357,7 @@ function configureChatMarked(parser) {
   return parser
 }
 
-export function renderMarkdown(html, extraMacros) {
+export function renderMarkdown(html, extraMacros, { proposals = false } = {}) {
   // Input arrives esc()'d — unescape back to raw markdown for marked
   let text = html
     .replace(/&amp;/g, '&')
@@ -380,6 +381,20 @@ export function renderMarkdown(html, extraMacros) {
 
   // Code blocks with syntax highlighting + folding (our custom rendering)
   text = text.replace(/```(\w*)\n?([\s\S]*?)```/g, (fence, langHint, code) => {
+    if (proposals && langHint === 'proposal') {
+      const pair = chatProposal(fence)
+      if (pair) {
+        const render = part => renderMarkdown(esc(part), extraMacros)
+        return ph('<div class="chat-proposal" data-show="a">'
+          + (pair.alternative
+            ? '<button type="button" data-take="a" aria-pressed="true">A</button>'
+              + '<button type="button" data-take="b" aria-pressed="false">B</button>' : '')
+          + '<button type="button" data-take="original" aria-label="Hold to read original" aria-pressed="false">Original</button>'
+          + `<div class="chat-proposed">${render(pair.proposed)}</div>`
+          + (pair.alternative ? `<div class="chat-alternative">${render(pair.alternative)}</div>` : '')
+          + `<div class="chat-original">${render(pair.original)}</div></div>`, true)
+      }
+    }
     code = code.replace(/^\n|\n$/g, '')
     const lang = detectLang(langHint, code)
     const lineCount = code.split('\n').length
