@@ -27,7 +27,7 @@ window.__TLDA_CONFIG__ = {
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage })
 const realSetInterval = globalThis.setInterval
 globalThis.setInterval = () => ({})
-const { renderMarkdown, esc } = await import('../src/fleet/utils.mjs')
+const { bindChatProposal, renderMarkdown, esc } = await import('../src/fleet/utils.mjs')
 globalThis.setInterval = realSetInterval
 window.marked = new Marked()
 
@@ -44,7 +44,7 @@ test('only complete chat proposals share a comparison slot, using the sender’s
   body.innerHTML = chat(['Context', pair, 'In between', pair, 'After'].join('\n\n'))
   assert.equal(body.querySelectorAll('.chat-proposal').length, 2)
   for (const block of body.querySelectorAll('.chat-proposal')) {
-    assert.equal(block.querySelector('button').textContent, 'Original')
+    assert.deepEqual([...block.querySelectorAll('button')].map(b => b.textContent), ['Proposal', 'Original'])
     assert.equal(block.querySelector('.chat-proposed strong').textContent, 'New')
     assert.equal(block.querySelector('.chat-original em').textContent, 'Old')
     assert.equal(block.querySelector('.chat-proposed .katex-html').textContent, 'z')
@@ -62,6 +62,36 @@ test('only complete chat proposals share a comparison slot, using the sender’s
   for (const code of [pair.replace('*Old* $x$', ''), pair.replace('--- original ---', ''), pair.replace('proposal', 'text')]) {
     assert.equal(chat(code), renderMarkdown(esc(code), { '\\thing': 'z' }))
   }
+})
+
+test('Original stays selected after release and blur until another take is selected', () => {
+  const single = ['```proposal', 'First', '--- original ---', 'Old', '```'].join('\n')
+  const double = single.replace('First', 'First\n--- alternative ---\nSecond')
+  const body = document.createElement('div')
+  body.innerHTML = renderMarkdown(esc(single + '\n\n' + double), {}, { proposals: true })
+  const blocks = [...body.querySelectorAll('.chat-proposal')]
+  const controller = new window.AbortController()
+  for (const block of blocks) bindChatProposal(block, controller.signal)
+  const choose = (block, take) => {
+    const button = block.querySelector(`button[data-take="${take}"]`)
+    assert.doesNotMatch(button.getAttribute('aria-label') || '', /hold/i)
+    button.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }))
+    button.dispatchEvent(new window.MouseEvent('pointerup', { bubbles: true }))
+    button.click()
+    button.dispatchEvent(new window.Event('blur'))
+    assert.equal(block.dataset.show, take)
+    assert.deepEqual([...block.querySelectorAll('[aria-pressed="true"]')], [button])
+  }
+  const [one, two] = blocks
+  choose(two, 'b')
+  choose(two, 'original')
+  choose(one, 'original')
+  choose(one, 'a')
+  assert.equal(two.dataset.show, 'original')
+  choose(two, 'b')
+  choose(two, 'original')
+  choose(two, 'a')
+  controller.abort()
 })
 
 test('chat and its send-time check recognize the same inline and display math', () => {

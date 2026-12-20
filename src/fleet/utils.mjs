@@ -357,6 +357,17 @@ function configureChatMarked(parser) {
   return parser
 }
 
+export function bindChatProposal(block, signal) {
+  const choices = block.querySelectorAll(':scope > button[data-take]')
+  for (const button of choices) {
+    button.addEventListener('click', event => {
+      event.stopPropagation()
+      block.dataset.show = button.dataset.take
+      for (const option of choices) option.setAttribute('aria-pressed', String(option === button))
+    }, { signal })
+  }
+}
+
 export function renderMarkdown(html, extraMacros, { proposals = false } = {}) {
   // Input arrives esc()'d — unescape back to raw markdown for marked
   let text = html
@@ -386,10 +397,9 @@ export function renderMarkdown(html, extraMacros, { proposals = false } = {}) {
       if (pair) {
         const render = part => renderMarkdown(esc(part), extraMacros)
         return ph('<div class="chat-proposal" data-show="a">'
-          + (pair.alternative
-            ? '<button type="button" data-take="a" aria-pressed="true">A</button>'
-              + '<button type="button" data-take="b" aria-pressed="false">B</button>' : '')
-          + '<button type="button" data-take="original" aria-label="Hold to read original" aria-pressed="false">Original</button>'
+          + `<button type="button" data-take="a" aria-pressed="true">${pair.alternative ? 'A' : 'Proposal'}</button>`
+          + (pair.alternative ? '<button type="button" data-take="b" aria-pressed="false">B</button>' : '')
+          + '<button type="button" data-take="original" aria-pressed="false">Original</button>'
           + `<div class="chat-proposed">${render(pair.proposed)}</div>`
           + (pair.alternative ? `<div class="chat-alternative">${render(pair.alternative)}</div>` : '')
           + `<div class="chat-original">${render(pair.original)}</div></div>`, true)

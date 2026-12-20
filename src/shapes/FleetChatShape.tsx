@@ -48,7 +48,7 @@ import { foldToolCompletions } from '../fleet/activity-duplicate.mjs'
 import { projectViewResults } from '../fleet/view-result.mjs'
 import { activityGroupCacheKey } from './chat-render-cache-key'
 // @ts-ignore — vanilla JS module
-import { highlightSyntax, langFromFilePath, renderMarkdown as renderMarkdownUtil } from '../fleet/utils.mjs'
+import { bindChatProposal, highlightSyntax, langFromFilePath, renderMarkdown as renderMarkdownUtil } from '../fleet/utils.mjs'
 import { fitKatexDisplayEquations } from '../../shared/katex-shrink-to-fit.mjs'
 // @ts-ignore — vanilla JS module
 import { initVoice, setVoiceTarget, resetTranscript, restartRecording, toggleRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus } from '../voice.mjs'
@@ -1471,57 +1471,6 @@ function tldaRenderMarkdown(input: string, macros?: Record<string, string>, prop
     rendered = rendered.replace(`CHIP${i}`, chipSlots[i])
   }
   return rendered
-}
-
-// Only mounted proposals have handlers. A hold never changes the chosen take.
-function bindChatProposal(block: HTMLElement, signal: AbortSignal) {
-  const original = block.querySelector<HTMLButtonElement>(':scope > button[data-take="original"]')
-  if (!original) return
-  const choices = block.querySelectorAll<HTMLButtonElement>(':scope > button:not([data-take="original"])')
-  let chosen = 'a'
-  let holding: number | string | undefined
-  const show = () => {
-    block.dataset.show = holding === undefined ? chosen : 'original'
-    original.setAttribute('aria-pressed', String(holding !== undefined))
-  }
-  const release = () => {
-    holding = undefined
-    show()
-  }
-  for (const button of choices) {
-    button.addEventListener('click', e => {
-      e.stopPropagation()
-      chosen = button.dataset.take!
-      for (const option of choices) option.setAttribute('aria-pressed', String(option === button))
-      show()
-    }, { signal })
-  }
-  original.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || holding !== undefined) return
-    e.preventDefault()
-    e.stopPropagation()
-    holding = e.pointerId
-    show()
-    if (e.isTrusted) original.setPointerCapture(e.pointerId)
-  }, { signal })
-  const endPointer = (e: PointerEvent) => {
-    if (holding === e.pointerId) release()
-  }
-  original.addEventListener('pointerup', endPointer, { signal })
-  original.addEventListener('pointercancel', endPointer, { signal })
-  original.addEventListener('lostpointercapture', endPointer, { signal })
-  original.addEventListener('keydown', e => {
-    if (e.key !== ' ' && e.key !== 'Enter') return
-    e.preventDefault()
-    e.stopPropagation()
-    if (holding !== undefined || e.repeat) return
-    holding = e.key
-    show()
-  }, { signal })
-  original.addEventListener('keyup', e => { if (holding === e.key) release() }, { signal })
-  original.addEventListener('blur', release, { signal })
-  window.addEventListener('blur', release, { signal })
-  window.addEventListener('pagehide', release, { signal })
 }
 
 // --- Viewer context helper ---
