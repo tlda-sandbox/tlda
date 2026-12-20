@@ -39,6 +39,20 @@ test('failed or mismatched replies cannot be published and a proposal alone cann
   assert.equal((await submit({}, api)).state, 'accepted')
 })
 
+test('companion lookup uses accepted source even without a unique build machine', async () => {
+  for (const bindings of [[], [binding, binding]]) {
+    const request = createLeanBuildRequest({
+      bindingsFor: () => bindings,
+      repository: async () => ({ head: () => sourceRevision, readManifest: () => [{ path: file }] }),
+      send: () => assert.fail('unexpected dispatch'),
+    })
+    assert.deepEqual(await request({ project, file }, 'actor'), { state: 'source', ...args })
+    await assert.rejects(request({ project, file: 'missing.lean' }, 'actor'), /absent/)
+    await assert.rejects(request(args, 'actor'), /unambiguous/)
+    await assert.rejects(request({ project, job: '1'.repeat(36) }, 'actor'), /unambiguous/)
+  }
+})
+
 test('only the pinned project and accepted inputs reach the bound checkout', async () => {
   const calls = []
   let bindings = [binding]
