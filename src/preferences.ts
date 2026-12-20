@@ -18,7 +18,8 @@ import {
   clampTouchResizeRelockPx,
 } from './wm/gesture-policy.ts'
 import { DEFAULT_READABILITY_PROFILES, migrateReadabilityProfiles, type ReadabilityProfiles } from './readabilityDefaults.ts'
-import { fleetDurable, fleetEphemeral } from './fleet/fleet-data.mjs'
+import { fleetDurable, fleetEphemeral, getDeviceId } from './fleet/fleet-data.mjs'
+import { log } from './logger.ts'
 import type { FleetNudgeGridGuide } from './shapes/fleet-nudge-grid'
 
 export const DEFAULT_RADIO_SUBTITLE_DWELL_SEC = 15
@@ -313,6 +314,17 @@ export function getPref<K extends PrefKey>(key: K): (typeof DEFAULTS)[K] {
   return (key in _cache ? _cache[key] : DEFAULTS[key]) as (typeof DEFAULTS)[K]
 }
 
+// Distinguish a local size edit from a profile arriving on reconnect. Record
+// only the two sizes that can affect this screen, never the field's draft.
+function traceFontSize(source: 'edit' | 'load', next: ReadabilityProfiles) {
+  const previous = _cache['readability-profiles']
+  if (!previous) return
+  const device = getDeviceId()
+  const before = previous[device]?.fontSize ?? previous.default?.fontSize
+  const after = next[device]?.fontSize ?? next.default?.fontSize
+  if (before !== after) log.metric('prefs', 'font size changed', { source, before, after })
+}
+
 export function setPref<K extends PrefKey>(key: K, value: (typeof DEFAULTS)[K]) {
   if (key === 'voice-backend') {
     const strVal = String(value ?? '')
@@ -321,6 +333,7 @@ export function setPref<K extends PrefKey>(key: K, value: (typeof DEFAULTS)[K]) 
     _notify()
     return
   }
+  if (key === 'readability-profiles') traceFontSize('edit', value as ReadabilityProfiles)
   _cache[key] = value
   _notify()
   if (_userId) {
@@ -353,6 +366,7 @@ export async function loadPrefs(userId: string): Promise<void> {
     // 'elastic' is rewritten once so it reads as the choice it now is.
     const motionMigrated = restData['source-editor-motion'] === 'elastic'
     if (motionMigrated) restData['source-editor-motion'] = 'off'
+    traceFontSize('load', readability.profiles)
     Object.assign(_cache, {
       ...restData,
       'readability-profiles': readability.profiles,

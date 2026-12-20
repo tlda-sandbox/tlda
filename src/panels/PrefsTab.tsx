@@ -100,13 +100,13 @@ const ADVANCED_SEARCH_TEXT = {
 }
 type PrefsAdvancedId = keyof typeof ADVANCED_SEARCH_TEXT
 
-// A blank or the first digit of "14" must survive a profile refresh. Only
-// preview usable sizes, and apply the range limits when editing finishes.
-function ReadabilityNumber({ value, min, max, step, onValue, ...label }: {
+// A blank or the first digit of "14" must survive a profile refresh.
+function ReadabilityNumber({ value, min, max, step, onValue, clampOnBlur = true, ...label }: {
   value: number
   min: number
   max: number
   step: number
+  clampOnBlur?: boolean
   onValue: (value: number) => void
   'aria-label'?: string
 }) {
@@ -126,7 +126,7 @@ function ReadabilityNumber({ value, min, max, step, onValue, ...label }: {
       }}
       onBlur={({ currentTarget }) => {
         const n = currentTarget.valueAsNumber
-        if (n < min || n > max) onValue(Math.max(min, Math.min(max, n)))
+        if (clampOnBlur && (n < min || n > max)) onValue(Math.max(min, Math.min(max, n)))
         setDraft(null)
       }}
       onKeyDown={event => {
@@ -134,6 +134,13 @@ function ReadabilityNumber({ value, min, max, step, onValue, ...label }: {
       }}
     />
   )
+}
+
+// A partial entry or a stray extra digit must not resize every panel to
+// the minimum or maximum when focus leaves Settings.
+function FontSizeInput({ value, onValue, device = false }: { value: number; onValue: (size: number) => void; device?: boolean }) {
+  return <ReadabilityNumber aria-label={device ? 'Device font size' : 'Font size'} min={8} max={24} step={1}
+    clampOnBlur={false} value={value} onValue={onValue} />
 }
 
 function PrefsAdvanced({ autoOpen, children }: { autoOpen: boolean; children: ReactNode }) {
@@ -637,11 +644,7 @@ export function PrefsTab({
 
         <div className="prefs-num-row">
           <span className="prefs-num-label">Font size</span>
-          <ReadabilityNumber
-            min={8}
-            max={24}
-            step={1}
-            aria-label="Font size"
+          <FontSizeInput
             value={currentReadability.fontSize}
             onValue={n => setGlobalReadabilitySetting('fontSize', n, currentDeviceId)}
           />
@@ -656,7 +659,7 @@ export function PrefsTab({
             {isEditingDeviceOverride && (
               <div className="prefs-num-row">
                 <span className="prefs-num-label">Font size</span>
-                <ReadabilityNumber min={8} max={24} step={1} value={scopedReadability.fontSize} onValue={n => setScopedReadability('fontSize', n)} />
+                <FontSizeInput device value={scopedReadability.fontSize} onValue={n => setScopedReadability('fontSize', n)} />
                 <span className="prefs-num-unit">px</span>
               </div>
             )}

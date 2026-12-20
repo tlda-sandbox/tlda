@@ -146,11 +146,22 @@ test('Settings search and readability edits', async t => {
         await change('')
         await React.act(async () => field.blur())
         assert.equal(field.value, '12')
-        field.focus()
-        await change('29')
-        assert.equal(field.value, '29')
-        await React.act(async () => field.blur())
-        assert.equal(field.value, '24')
+        for (const text of ['1', '29', '181']) {
+          field.focus()
+          const saved = getReadabilityProfiles()
+          await change(text)
+          assert.equal(field.value, text)
+          await React.act(async () => field.blur())
+          assert.equal(field.value, '12')
+          assert.equal(getReadabilityProfiles(), saved, 'leaving a partial size must not write the profile')
+        }
+        for (const text of ['8', '24', '18']) {
+          field.focus()
+          await change(text)
+          await React.act(async () => field.blur())
+          assert.equal(field.value, text)
+          assert.equal(getReadabilityProfile().fontSize, Number(text))
+        }
       } finally {
         await React.act(async () => root.unmount())
         setPref('readability-profiles', original)
