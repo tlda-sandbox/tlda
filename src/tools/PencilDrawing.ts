@@ -39,7 +39,7 @@ export class PencilDrawing extends Drawing {
       this.removeProvisionalInk()
       beginPencilErase(this.editor, this.down)
     }, PENCIL_HOLD_MS)
-    // A one-second motionless hold opens the tool wheel. Ink has been going
+    // A stationary hold opens the tool wheel. Ink has been going
     // since pen-down; at that point the provisional stroke is removed and the
     // pen leaves this tool. Moving first keeps the stroke exactly as drawn.
     if (this.down) this.wheel = beginPenToolWheel(this.editor, {

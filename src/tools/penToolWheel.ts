@@ -1,6 +1,6 @@
 import { DefaultColorStyle, type Editor, type TLPointerEventInfo } from 'tldraw'
 import { getPref } from '../preferences'
-import { BROWSE_ICON_URL, CROSS_ROWS, SMALL_HIGHLIGHT_WIDTH, TLDRAW_ICON_BASE, ZONE_HIGHLIGHT_MASK_URL, ZONE_PENCIL_MASK_URL } from '../highlighterSlots'
+import { BROWSE_ICON_URL, CROSS_ROWS, TLDRAW_ICON_BASE, ZONE_HIGHLIGHT_MASK_URL, ZONE_PENCIL_MASK_URL } from '../highlighterSlots'
 import { distance, isPlainPencil, PENCIL_HOLD_DRIFT_PX } from './pencilGestures'
 import { deckPresentation, isDeckNavActive, requestDeckStep, type DeckStep } from '../deckNavHandshake'
 
@@ -8,36 +8,18 @@ import { deckPresentation, isDeckNavActive, requestDeckStep, type DeckStep } fro
  * `pen-tool-wheel` preference (Preferences > Input > Pen), read at pen-down. */
 export const penToolWheel = {
   enabled: () => getPref('pen-tool-wheel') as boolean,
-  /** Motionless time before the circle starts to fade in, inactive. */
-  ghostMs: 500,
-  /** Motionless time before it solidifies and the tools become selectable. */
-  solidMs: 1000,
-  /** Fade-in of the icons once solid, and of the colors in the color turn. */
-  iconFadeMs: 100,
-  /** Fade-out on close. */
+  /** A stationary pen opens the selector in one step. */
+  solidMs: 250,
   closeFadeMs: 150,
-  /** Circle radius, in small-highlighter widths. */
-  radiusWidths: 3,
-  /** Floor on the radius in screen px, so the targets stay usable zoomed out. */
-  minRadiusPx: 56,
+  /** Screen pixels, independent of paper zoom. */
+  radiusPx: 42,
+  swatchRadiusPx: 10,
   /** A tool is hit within this fraction of the radius of its center. */
   targetRadiusRatio: 0.4,
   /** Returning to the middle of the original circle keeps the current color. */
   colorDeadRatio: 0.45,
   slideStepRatio: 1.35,
-  // The ring is one faint band with a hole at each point ("little circular
-  // holes with stuff in it"). Sizes are screen px; only the radius follows zoom.
-  /** Width of the band, and of the rim around each hole. */
-  bandWidthPx: 5,
-  /** A tool hole's diameter. */
-  holePx: 28,
-  /** A color hole's diameter, in the color turn. */
-  colorHolePx: 20,
-  /** The band's opacity: lighter than `--ui-tone-dormant` (0.2), which sat
-   * visibly over the words it crossed on a dense slide. */
   bandOpacity: 0.12,
-  /** While ghosted (still, not yet solid), the band is drawn at this fraction of `bandOpacity`. */
-  ghostOpacityFactor: 0.4,
   /** Icons at rest (`--ui-tone-rest`), and under the pen or current (`--ui-tone-active`). */
   iconRestOpacity: 0.55,
   iconActiveOpacity: 0.85,
@@ -58,10 +40,7 @@ export const WHEEL_TARGETS: { tool: WheelTarget; dx: number; dy: number }[] = [
   { tool: 'prev', dx: -1, dy: 0 },
 ]
 
-/** What sits in a tool's hole: the slider's tldraw icon. Pen and highlighter
- * are a disc of the active color carrying the white overlay icon, as on the
- * slider; the eraser and Browse are the bare icon in the text color, since the
- * hole's rim is their ring. */
+/** Use the slider's icons and the active ink color. */
 export function wheelIcon(tool: WheelTool, colorId: string): { maskUrl: string; fill: string | null } {
   if (tool === 'eraser') return { maskUrl: `${TLDRAW_ICON_BASE}#tool-eraser`, fill: null }
   if (tool === 'select') return { maskUrl: BROWSE_ICON_URL, fill: null }
@@ -72,36 +51,29 @@ export function wheelColorHex(colorId: string): string {
   return CROSS_ROWS.find(s => s.id === colorId)?.color ?? '#ffc940'
 }
 
-/** The color turn's holes: the slider's nine colors, in its row order,
+/** The color turn uses the slider's nine colors, in its row order,
  * clockwise from 12 o'clock before rotation. */
 export const WHEEL_COLORS = CROSS_ROWS.filter(s => s.id !== 'eraser' && s.id !== 'select')
+
+export function swatchPoint(index: number, rotation: number, radius: number) {
+  const angle = rotation + index * 2 * Math.PI / WHEEL_COLORS.length
+  return { x: radius * Math.sin(angle), y: -radius * Math.cos(angle) }
+}
 
 /** The color under `point` in a color wheel centered at `center`: none in the
  * middle (keep the current color) or outside the wheel. */
 export function wheelColorAt(center: Point, point: Point, radius: number, rotation = 0): string | null {
   const d = distance(center, point)
-  if (d < radius * penToolWheel.colorDeadRatio || d > radius) return null
+  if (d < radius * penToolWheel.colorDeadRatio || d > radius + penToolWheel.swatchRadiusPx) return null
   const step = 2 * Math.PI / WHEEL_COLORS.length
   const angle = Math.atan2(point.x - center.x, center.y - point.y) - rotation
   const index = Math.floor(((angle + step / 2) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) / step)
   return WHEEL_COLORS[index].id
 }
 
-export function wheelRadius(zoom: number) {
-  return Math.max(penToolWheel.minRadiusPx, penToolWheel.radiusWidths * SMALL_HIGHLIGHT_WIDTH * zoom)
-}
-
 export function wheelTargetAt(center: Point, point: Point, radius: number): WheelTarget | null {
   for (const t of WHEEL_TARGETS) {
     if (distance(point, { x: center.x + t.dx * radius, y: center.y + t.dy * radius }) <= radius * penToolWheel.targetRadiusRatio) return t.tool
-  }
-  return null
-}
-
-function wheelHoleAt(center: Point, point: Point, radius: number): WheelTarget | null {
-  const hitRadius = penToolWheel.holePx / 2 + penToolWheel.bandWidthPx
-  for (const t of WHEEL_TARGETS) {
-    if (distance(point, { x: center.x + t.dx * radius, y: center.y + t.dy * radius }) <= hitRadius) return t.tool
   }
   return null
 }
@@ -117,7 +89,7 @@ export function wheelStepAt(center: Point, point: Point, radius: number): DeckSt
 /** `colors` is the second step: the pen or highlighter was reached without
  * lifting, and that same circle now offers colors. */
 export type WheelView = {
-  phase: 'ghost' | 'solid' | 'colors' | 'closing'; x: number; y: number; radius: number; current: WheelTool | null; hover: WheelTarget | null
+  phase: 'solid' | 'colors' | 'closing'; x: number; y: number; radius: number; current: WheelTool | null; hover: WheelTarget | null
   /** Only in `colors`: the tool being colored, the current color and the one under the pen. */
   colorTool?: 'draw' | 'highlight'; color?: string; colorHover?: string | null
   colorRotation?: number; navigation?: boolean; step?: DeckStep | null
@@ -249,7 +221,7 @@ export function beginPenToolWheel(editor: Editor, opts: {
   }).filter((d): d is Document => !!d?.documentElement))]
   const savedSelect: Array<{ doc: Document; htmlUser: string; htmlWebkit: string; bodyUser: string; bodyWebkit: string }> = []
   const solidHooks: Array<() => void> = opts.onSolid ? [opts.onSolid] : []
-  const radius = wheelRadius(editor.getZoomLevel())
+  const radius = penToolWheel.radiusPx
   const presentation = deckPresentation(editor)
   const navigation = !!presentation && isDeckNavActive(presentation.ownerShapeId)
   const toolId = opts.currentTool ?? editor.getCurrentToolId()
@@ -266,7 +238,6 @@ export function beginPenToolWheel(editor: Editor, opts: {
     if (colorHover && colorHover !== color) colors!.turned = true
     penToolWheelView.set({ phase: 'colors', x: opts.start.x, y: opts.start.y, radius, current, hover: tool, colorTool: tool, color, colorRotation: rotation, colorHover })
   }
-  const ghostTimer = setTimeout(() => { if (!done) show('ghost') }, penToolWheel.ghostMs)
   const solidTimer = setTimeout(() => {
     if (done) return
     solid = true
@@ -298,7 +269,6 @@ export function beginPenToolWheel(editor: Editor, opts: {
     if (done) return
     done = true
     if (activeWheel === session) activeWheel = null
-    clearTimeout(ghostTimer)
     clearTimeout(solidTimer)
     for (const s of savedSelect.splice(0)) {
       const htmlStyle = s.doc.documentElement.style as CSSStyleDeclaration & { webkitUserSelect?: string }
@@ -329,16 +299,19 @@ export function beginPenToolWheel(editor: Editor, opts: {
       return
     }
     for (const s of savedSelect) s.doc.getSelection?.()?.removeAllRanges()
-    if (colors) {
-      if (!colors.turned) {
-        const hole = wheelHoleAt(opts.start, point, radius)
-        if (hole && hole !== colors.tool && (navigation || (hole !== 'prev' && hole !== 'next'))) {
-          colors = null
-        }
-      }
-      if (colors) return showColors(point)
-    }
     const hover = wheelTargetAt(opts.start, point, radius)
+    // A brush can still be corrected directly onto another tool between
+    // swatches. A visible color always wins over the tool behind it.
+    if (colors) {
+      const { tool, rotation, turned } = colors
+      if (turned || !hover || hover === tool || (!navigation && (hover === 'prev' || hover === 'next'))) return showColors(point)
+      const delta = { x: point.x - opts.start.x, y: point.y - opts.start.y }
+      if (Math.abs(distance(point, opts.start) - radius) > penToolWheel.swatchRadiusPx ||
+          WHEEL_COLORS.some((_, i) => distance(delta, swatchPoint(i, rotation, radius)) <= penToolWheel.swatchRadiusPx)) {
+        return showColors(point)
+      }
+      colors = null
+    }
     // Keep the circle fixed. Align the current color with the arrival point,
     // so lifting there changes only the tool; a second turn chooses a color.
     if (hover === 'draw' || hover === 'highlight') {

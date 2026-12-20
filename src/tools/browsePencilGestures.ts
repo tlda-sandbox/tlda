@@ -100,7 +100,7 @@ export function attachBrowsePencilGestures(editor: Editor, surface: HTMLElement 
       active = { down: e, last: e, point: screenPt, erasing: false, viewportId }
     }
     clearTimeout(holdTimer)
-    // A one-second motionless hold opens the tool wheel; moving first leaves
+    // A stationary hold opens the tool wheel. Moving first leaves
     // Browse exactly as it was. Include `window` in sources so dragging across
     // an iframe edge onto the parent document still tracks and selects cleanly.
     wheel?.cancel()
