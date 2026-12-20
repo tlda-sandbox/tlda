@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { TldrawUiButton, useEditor, useValue } from 'tldraw'
+import { createShapeId, TldrawUiButton, useEditor, useValue } from 'tldraw'
+import { ProjectContext } from '../PanelContext'
+import { CLUSTER_SIZE } from '../shapes/ClusterShape'
 import { readabilityStyleVars } from '../readabilityProfile'
 import { createHudPanel } from '../shapes/fleet-utils'
 import { FLEET_TOOL_DIMS, type FleetPanelType } from '../shapes/fleet-panel-registry'
@@ -8,15 +10,18 @@ import { panelPreview, type PanelRect } from '../shapes/fleet-placement'
 import { dispatchFleetHudToggle } from '../wm/editor-host-bridge'
 import { isFleetHudHidden } from '../wm/fleet-hud-state'
 
-const choices: [FleetPanelType, string][] = [
+type ShapeChoice = FleetPanelType | 'cluster'
+const choices: [ShapeChoice, string][] = [
   ['fleet-chat', 'Chat'], ['fleet-source-editor', 'Editor'],
   ['fleet-agents', 'Agents'], ['fleet-search', 'Search'],
   ['fleet-docview', 'Documents'], ['fleet-inbox', 'Inbox'],
   ['fleet-deck-library', 'Library'], ['fleet-notifications', 'Notifications'],
+  ['cluster', 'Cluster'],
 ]
 
 export function FleetShapesPicker() {
   const editor = useEditor()
+  const slides = useContext(ProjectContext)?.format === 'slides'
   const readonly = useValue('read-only toolbar', () => editor.getIsReadonly(), [editor])
   const [toolbar, setToolbar] = useState<HTMLElement | null>(null)
   const button = useRef<HTMLButtonElement>(null)
@@ -57,7 +62,7 @@ export function FleetShapesPicker() {
     }
   }, [anchor])
 
-  function drag(event: PointerEvent<HTMLButtonElement>, type: FleetPanelType) {
+  function drag(event: PointerEvent<HTMLButtonElement>, type: ShapeChoice) {
     if (event.button !== 0 || !event.isPrimary) return
     event.preventDefault()
     event.stopPropagation()
@@ -70,8 +75,15 @@ export function FleetShapesPicker() {
       e.stopPropagation()
       const x = e.clientX, y = e.clientY
       if (!preview && Math.hypot(x - clientX, y - clientY) < 5) return
-      if (!preview && isFleetHudHidden()) dispatchFleetHudToggle({ expanded: true })
-      preview = panelPreview(editor, { x, y }, FLEET_TOOL_DIMS[type])
+      if (type === 'cluster') {
+        // Cluster lives on the paper, so its preview follows paper zoom.
+        const zoom = editor.getZoomLevel()
+        const w = CLUSTER_SIZE.w * zoom, h = CLUSTER_SIZE.h * zoom
+        preview = { x: x - w / 2, y: y - h / 2, w, h }
+      } else {
+        if (!preview && isFleetHudHidden()) dispatchFleetHudToggle({ expanded: true })
+        preview = panelPreview(editor, { x, y }, FLEET_TOOL_DIMS[type])
+      }
       setGhost(preview)
     }
     const stop = (e?: globalThis.PointerEvent) => {
@@ -91,7 +103,16 @@ export function FleetShapesPicker() {
       stop()
       if (preview) {
         setAnchor(null)
-        void createHudPanel(editor, type, preview)
+        if (type === 'cluster') {
+          const id = createShapeId()
+          const point = editor.screenToPage(preview)
+          editor.markHistoryStoppingPoint('place cluster')
+          editor.createShape({ id, type: 'cluster' as any, x: point.x, y: point.y })
+          editor.setCurrentTool('select')
+          editor.select(id)
+        } else {
+          void createHudPanel(editor, type, preview)
+        }
       }
     }
     cancel.current = stop
@@ -119,7 +140,8 @@ export function FleetShapesPicker() {
         style={{ ...readabilityStyleVars(), visibility: ghost ? 'hidden' : undefined }}
         onPointerDown={e => e.stopPropagation()}>
         <strong>Drag a shape into place</strong>
-        {choices.map(([type, label]) => <button key={type} onPointerDown={e => drag(e, type)}>{label}</button>)}
+        {choices.map(([type, label]) => type === 'fleet-deck-library' && !slides ? null :
+          <button key={type} onPointerDown={e => drag(e, type)}>{label}</button>)}
       </div>
       {ghost && <div className="fleet-tool-ghost"
         style={{ left: ghost.x, top: ghost.y, width: ghost.w, height: ghost.h }}/>}

@@ -3627,7 +3627,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
                   }}>
                   Notes
                 </button>
-                <button
+                {doc?.format === 'slides' && <button
                   type="button"
                   className="fleet-source-editor-lib-btn"
                   title="Drag onto canvas to place a Library panel, or click to open"
@@ -3639,7 +3639,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
                     <path d="M5.5 2h7.2A1.3 1.3 0 0 1 14 3.3v8.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
                   </svg>
                   <span>Library</span>
-                </button>
+                </button>}
               </>
             )}
             {qmdFace === 'preview' && (

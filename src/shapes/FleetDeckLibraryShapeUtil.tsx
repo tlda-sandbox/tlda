@@ -4,11 +4,13 @@
  * `Stream` layouts, speaker notes & `.discussion` provenance search, and
  * hover-copy to Clipboard + Vim unnamed register).
  */
-import { BaseBoxShapeUtil, HTMLContainer, stopEventPropagation } from 'tldraw'
+import { BaseBoxShapeUtil, HTMLContainer, stopEventPropagation, useEditor } from 'tldraw'
 import { fleetDeckLibraryProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 import { lazyModule, useLazyModule } from '../lazyModule'
 import { nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
 import { FleetHudRenderGate } from './useIsInViewport'
+import { FleetPanelButtonGroup } from './FleetPanelChrome'
+import './fleet-deck-library.css'
 
 const DEFAULT_W = 480
 const DEFAULT_H = 540
@@ -16,10 +18,11 @@ const DEFAULT_H = 540
 const deckLibraryModule = lazyModule(() => import('./FleetDeckLibraryShape'))
 
 function FleetDeckLibrary({ shape }: { shape: any }) {
+  const editor = useEditor()
   const { mod, error, retry } = useLazyModule(deckLibraryModule)
   if (!mod) {
     return (
-      <div
+      <div className="fleet-shape fleet-deck-library"
         style={{
           width: '100%',
           height: '100%',
@@ -32,16 +35,15 @@ function FleetDeckLibrary({ shape }: { shape: any }) {
           font: "12px 'SF Mono', Menlo, monospace",
         }}
       >
-        {error ? (
-          <>
+        <FleetPanelButtonGroup editor={editor} shape={shape} />
+        <div className="fleet-deck-library-empty">
+          {error ? <>
             <span>Deck library failed to load: {error}</span>
             <button type="button" onPointerDown={stopEventPropagation} onClick={retry}>
               Retry
             </button>
-          </>
-        ) : (
-          'Loading deck library…'
-        )}
+          </> : 'Loading deck library…'}
+        </div>
       </div>
     )
   }

@@ -20,8 +20,7 @@ import {
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { selectFleetShapeForLayout } from './fleet-utils'
 
-const DEFAULT_W = 480
-const DEFAULT_H = 340
+export const CLUSTER_SIZE = { w: 480, h: 340 }
 const POLL_INTERVAL = 30_000
 
 interface ClusterJob {
@@ -48,7 +47,7 @@ export class ClusterShapeUtil extends BaseBoxShapeUtil<any> {
   }
 
   getDefaultProps() {
-    return { w: DEFAULT_W, h: DEFAULT_H }
+    return { ...CLUSTER_SIZE }
   }
 
   override canEdit = () => false

@@ -12,6 +12,19 @@
   box-sizing: border-box;
 }
 
+/* No hover is needed to dismiss a loading, empty or failed Library. */
+.fleet-deck-library:has(.fleet-deck-library-empty) > .fleet-btn-group {
+  opacity: var(--ui-tone-full);
+  transition: none;
+}
+
+@media (any-pointer: coarse) {
+  .fleet-shape.fleet-deck-library > .fleet-btn-group {
+    opacity: var(--ui-tone-full);
+    transition: none;
+  }
+}
+
 .fleet-deck-library-toolbar {
   position: relative;
   height: auto;

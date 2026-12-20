@@ -86,7 +86,6 @@ import { TextSelectTool } from './tools/TextSelectTool'
 import { hasSourceMapping } from '../shared/document-formats.mjs'
 import { fetchDocumentSvgPages } from './svgPageFetchPolicy'
 import { FleetSourceEditorTool } from './tools/FleetSourceEditorTool'
-import { ClusterTool } from './tools/ClusterTool'
 import { TerminalTool } from './tools/TerminalTool'
 import { PlaybackTool } from './tools/PlaybackTool'
 import { FleetVideoShapeUtil } from './shapes/FleetVideoShape'
@@ -282,7 +281,7 @@ export function createDocumentShapeUtils() {
 // which layer a mark lands on. A canvas that had not registered `math-note`
 // would be asked to enter a tool it has never heard of.
 export const DOCUMENT_TOOLS = [
-  BrowseTool, PenTool, SoftAxisHandTool, MathNoteTool, VoiceNoteTool, TextSelectTool, FleetSourceEditorTool, ClusterTool, PlaybackTool, TerminalTool, RibbonEraserTool, RibbonHighlightTool,
+  BrowseTool, PenTool, SoftAxisHandTool, MathNoteTool, VoiceNoteTool, TextSelectTool, FleetSourceEditorTool, PlaybackTool, TerminalTool, RibbonEraserTool, RibbonHighlightTool,
 ]
 
 // The rendered document — what the pages and figures are made of. Everything
@@ -1147,23 +1146,6 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
         </svg>) as any,
         label: 'Browse',
         onSelect: () => _editor.setCurrentTool('select'),
-      }
-      // Register cluster tool — server/grid icon
-      tools['cluster'] = {
-        id: 'cluster',
-        icon: (<svg className="tlui-icon" style={{ backgroundColor: 'transparent' }} width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-          {/* Server rack outline */}
-          <rect x="2" y="2" width="14" height="5" rx="1" />
-          <rect x="2" y="8" width="14" height="5" rx="1" />
-          {/* Status dots */}
-          <circle cx="13.5" cy="4.5" r="0.8" fill="currentColor" stroke="none" />
-          <circle cx="13.5" cy="10.5" r="0.8" fill="currentColor" stroke="none" />
-          {/* Progress bar hint */}
-          <line x1="4" y1="15" x2="9" y2="15" strokeWidth="2" />
-          <line x1="9" y1="15" x2="14" y2="15" strokeWidth="1" strokeOpacity="0.3" />
-        </svg>) as any,
-        label: 'Cluster Monitor',
-        onSelect: () => _editor.setCurrentTool('cluster'),
       }
       // Register playback-frame tool (kbd 'p')
       tools['playback-frame'] = {

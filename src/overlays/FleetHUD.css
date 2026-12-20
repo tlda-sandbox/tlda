@@ -337,8 +337,8 @@ body.fleet-hud-open .fleet-hud-wrap .tl-canvas .fleet-shape {
   visibility: visible;
   pointer-events: all;
 }
-/* A mini chat is a chat on the document, not a HUD panel: it has no HUD copy. */
-body.fleet-hud-open .tl-canvas .fleet-shape.mini-chat-shape {
+/* Mini chats and Cluster live on the document and have no HUD copy. */
+body.fleet-hud-open .tl-canvas .fleet-shape:is(.mini-chat-shape, .cluster-shape) {
   visibility: visible;
   pointer-events: all;
 }
