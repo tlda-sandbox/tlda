@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EditorState } from '@codemirror/state'
-import { EditorView } from '@codemirror/view'
+import { EditorView, showTooltip } from '@codemirror/view'
 import { atom } from '@tldraw/state'
 
 // The camera preference reads the per-tab URL at import.
 Object.assign(globalThis, { window: { location: { href: 'https://example.org/?cameraLink=1' } } })
-const { sourceReview, reviewMarks, reviewing, reviewPosition, trackReviewMarks } = await import('../src/shapes/source-editor-review.ts')
+const { sourceReview, reviewMarks, reviewing, reviewPosition, reviewTarget, stepReview, trackReviewMarks } = await import('../src/shapes/source-editor-review.ts')
 
 const content = 'This follows for free.'
 const lines = [{ anchored: true as const, file: 'main.tex', line: 3, content, highlighted: true, hlStart: 13, hlEnd: 21 }]
@@ -124,11 +124,11 @@ test('a linked invitation waits for the right file and offsets and is forgotten 
   const jumps = []
   let receive = () => {}
   let current = [{ ...lines[0], file: 'earlier.tex' }]
-  const stop = followReview({
+  const follower = followReview({
     getShape: () => ({ type: 'highlight', id: mark.id, meta: { sourceLines: current } }),
     isShapeHidden: () => false,
     store: { listen(fn) { receive = fn; return () => { receive = () => {} } } },
-  }, target => jumps.push(target))
+  }, target => { jumps.push(target) })
   const invite = (timestamp, viewerId = 'another-tab') => dispatchSignalDirect('signal:review-highlight', {
     id: mark.id, location: reviewLocation(lines), timestamp, viewerId,
   })
@@ -152,7 +152,64 @@ test('a linked invitation waits for the right file and offsets and is forgotten 
   assert.equal(jumps.length, 1)
   invite(5)
   assert.equal(jumps.length, 2)
-  stop()
+  follower.dispose()
   invite(6)
   assert.equal(jumps.length, 2)
+})
+
+test('only the latest linked mark survives a save, and moving on cancels it', async () => {
+  const { followReview } = await import('../src/shapes/source-editor-review.ts')
+  const { dispatchSignalDirect, reviewLocation } = await import('../src/useYjsSync.ts')
+  const { setCameraLinked } = await import('../src/cameraLink.ts')
+  const jumps: string[] = []
+  let saving = true, detached = false
+  const follower = followReview({
+    getShape: id => ({ type: 'highlight', id, meta: { sourceLines: lines, sourceDetached: detached } }),
+    isShapeHidden: () => false, store: { listen: () => () => {} },
+  }, target => {
+    if (saving) return 'defer'
+    jumps.push(target.highlightId!)
+  })
+  const invite = (id: string, timestamp: number) => dispatchSignalDirect('signal:review-highlight', {
+    id, location: reviewLocation(lines), timestamp, viewerId: 'remote',
+  })
+  invite('A', 7)
+  invite('B', 8)
+  assert.deepEqual(jumps, [])
+  saving = false
+  follower.retry()
+  follower.retry()
+  assert.deepEqual(jumps, ['B'])
+  let timestamp = 9
+  for (const cancel of [follower.cancel, () => { setCameraLinked(false); setCameraLinked(true) },
+    () => { detached = true }, follower.dispose]) {
+    saving = true
+    detached = false
+    invite('A', timestamp++)
+    cancel()
+    saving = false
+    follower.retry()
+    assert.deepEqual(jumps, ['B'])
+  }
+})
+
+test('a late spoken comment follows its mark without moving the cursor and clears on a silent mark', () => {
+  const silent = { ...mark, id: 'first', lines: [{ ...lines[0], line: 1 }] }
+  let state = start.update({ effects: [reviewMarks.of([silent, mark]), reviewing.of(true), reviewTarget.of(mark.id)] }).state
+  const view = { get state() { return state }, dispatch(spec) { state = state.update(spec).state }, focus() {} }
+  const tooltip = () => state.facet(showTooltip).find(Boolean)
+  assert.equal(tooltip(), undefined)
+  const spoken = { ...mark, comment: 'Please check the wording.' }
+  view.dispatch({ effects: reviewMarks.of([silent, spoken]) })
+  assert.equal(tooltip()?.pos, start.doc.line(3).from + 13)
+  assert.equal(state.selection.main.head, 0)
+  stepReview(view, -1)
+  assert.equal(state.selection.main.head, 13)
+  assert.equal(tooltip(), undefined)
+  view.dispatch({ effects: reviewMarks.of([silent, { ...spoken, comment: 'More detail.' }]) })
+  assert.equal(tooltip(), undefined)
+  stepReview(view, 1)
+  assert.equal(tooltip()?.pos, start.doc.line(3).from + 13)
+  view.dispatch({ effects: reviewing.of(false) })
+  assert.equal(tooltip(), undefined)
 })

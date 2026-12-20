@@ -33,7 +33,8 @@ import type { TargetInfo } from './loaders/types'
 import { log } from './logger'
 import { anchoredSourceLocation, normalizeSourceFile, sourceLineMetaFromRankerLine, type SourceLineMeta } from './sourceLocation'
 import { mergeVisualLineRects } from './highlightRemap'
-import { commentingOn, highlightComments, showHighlightComments } from './highlightVoice'
+import { commentingOn, showHighlightComments } from './highlightVoice'
+import { highlightComments } from './highlightCards'
 import { canDictateHighlight } from './voice.mjs'
 
 // Word-space heuristic matching svg-text.mjs: gap > 0.1 * fontSize → space

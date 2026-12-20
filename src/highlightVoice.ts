@@ -1,7 +1,7 @@
 import { react, type Editor, type TLShape, type TLShapeId } from 'tldraw'
 import { beginJump } from './canvasJump'
 import { getHumanId, getHumanName } from './fleet/fleet-data.mjs'
-import { continuesPassage, excerptContext, highlightExcerpt, passageSettled, shiftedStart, speechSegment, spokenComments, type Segment } from './highlightCards'
+import { continuesPassage, excerptContext, highlightComments, highlightExcerpt, passageSettled, shiftedStart, speechSegment, spokenComments, type HighlightComment, type Segment } from './highlightCards'
 import { getViewerId } from './useYjsSync'
 import { YANK_HIGHLIGHT_COLOR } from './highlightYank'
 import { highlightTranscript } from './voiceTranscript'
@@ -9,14 +9,6 @@ import {
   canDictateHighlight, highlightInterimStart, isRecording, onRecordingChange, onVoiceTargetChange, ownsHighlightVoice,
   releaseHighlightVoice, setVoiceAccumulator, submitWhenVoiceFinal,
 } from './voice.mjs'
-
-// `passages` names every mark a comment was spoken about, when that was
-// more than its own: the marks merged into its card at the time.
-type Comment = { author: string; authorId: string; createdAt: number; text: string; rawTranscript: string; passages?: string[] }
-
-export function highlightComments(meta: Record<string, unknown>): Comment[] {
-  return Array.isArray(meta.voiceComments) ? meta.voiceComments.filter(c => typeof c?.text === 'string') : []
-}
 
 function allHighlights(editor: Editor): TLShape[] {
   return editor.getPages().flatMap(page => [...editor.getPageShapeIds(page.id)])
@@ -291,7 +283,7 @@ export function beginHighlightCard(editor: Editor, id: TLShapeId, sourceForStrok
   // the same marks, and name every transcript turn's destination.
   const settle = (parts: Segment[], end: number, save: boolean) => {
     if (!dictating) return
-    const updates = new Map<TLShapeId, Comment[]>()
+    const updates = new Map<TLShapeId, HighlightComment[]>()
     for (const comment of spokenComments(text, parts, end)) {
       const shape = editor.isDisposed ? undefined : editor.getShape(comment.on as TLShapeId)
       const words = comment.text.trim()

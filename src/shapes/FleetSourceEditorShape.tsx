@@ -82,7 +82,7 @@ function placeCursor(view: EditorView, target: SourceJump) {
   // Linked review scrolls without taking focus or moving the insertion point.
   view.dispatch({
     ...(target.linked ? {} : { selection: { anchor } }),
-    effects: EditorView.scrollIntoView(anchor, { y: 'center' }),
+    effects: [reviewTarget.of(target.highlightId), EditorView.scrollIntoView(anchor, { y: 'center' })],
   })
   if (!target.linked) view.focus()
 }
@@ -286,7 +286,7 @@ import {
 import { classifyCanvasPointerForSourceTrack, createSourceCameraTrackScheduler, editorWheelLineDelta, htmlShapeForSourceFile, shouldReuseTrackedSourceAnchor, shouldScrollEditorForAnchor } from '../sourceCursorTracking'
 import { getVimMode, setVimMode, subscribeVimMode } from '../vimMode'
 import { registerBrowserSourceEditor, type SourceJump } from '../sourceEditorJump'
-import { reviewPosition, reviewing, sourceReview, stepReview, trackReviewMarks, followReview,
+import { reviewPosition, reviewTarget, reviewing, sourceReview, stepReview, trackReviewMarks, followReview,
   checkEditorProse, currentSuggestion, dismissProse, proseResults } from './source-editor-review'
 import { deckFragmentsKey, hideSlide, hideSlideUnlessIntoViewer, showAnySlidePreview, showSlide, slideForSourceLine } from '../sourceSlideHover'
 import { cameraIsAppMade, cameraKeyOf } from '../appCameraMoves'
@@ -991,6 +991,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   const [offscreenRight, setOffscreenRight] = useState(0)
   // A Cmd-click that names another file waits here for that file to load.
   const pendingJumpRef = useRef<SourceJump | null>(null)
+  const linkedReview = useRef<ReturnType<typeof followReview> | null>(null)
   const [review, setReview] = useState(false)
   const [prose, setProse] = useState(false)
   const [proseStatus, setProseStatus] = useState('')
@@ -1520,14 +1521,24 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   useEffect(() => {
     if (!review || (activeDocumentVersion && !activeDocumentVersion.writable) || settingsOpen) return
     const main = (window as Window & { __tldraw_editor__?: typeof editor }).__tldraw_editor__ || editor
-    return followReview(main, target => {
+    const follower = followReview(main, target => {
       const view = cmViewRef.current
-      if (!view || view.composing || !reviewRef.current || statusRef.current === 'dirty' ||
-          statusRef.current === 'syncing' || statusRef.current === 'error' ||
+      if (!view || view.composing || !reviewRef.current || statusRef.current === 'error' ||
           (view.hasFocus && normalizeFile(target.file) !== normalizeFile(file))) return
+      if (statusRef.current === 'dirty' || statusRef.current === 'syncing') return 'defer'
       jumpToSource(target)
     })
+    linkedReview.current = follower
+    return () => {
+      linkedReview.current = null
+      follower.dispose()
+    }
   }, [review, activeDocumentVersion, settingsOpen, editor, file, jumpToSource])
+
+  useEffect(() => {
+    if (status === 'synced') linkedReview.current?.retry()
+    if (status === 'error') linkedReview.current?.cancel()
+  }, [status])
 
   useEffect(() => {
     const measure = () => {
@@ -2381,6 +2392,9 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             sourcePointer,
             sourceReview,
             EditorView.updateListener.of(update => {
+              if (update.selectionSet || (update.docChanged && !sourceRoomRemoteUpdateRef.current)) {
+                linkedReview.current?.cancel()
+              }
               if (update.selectionSet || update.docChanged || update.transactions.some(tr =>
                 tr.effects.some(e => e.is(proseResults) || e.is(dismissProse)))) {
                 const before = currentSuggestion(update.startState)?.reason
@@ -2877,6 +2891,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   }
   const handleWheel = (e: any) => {
     stopEventPropagation(e)
+    linkedReview.current?.cancel()
     if (isQmd && qmdFace === 'preview') return
     if (!followSource) return
     if (e.ctrlKey || !e.deltaY) return
@@ -2893,6 +2908,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     sourceScrollUntilRef.current = Date.now() + 500
   }
   const handleSourceScroll = (e: any) => {
+    if (e.target === cmViewRef.current?.scrollDOM) linkedReview.current?.cancel()
     if (!followSource) return
     const view = cmViewRef.current
     if (!view || e.target !== view.scrollDOM || Date.now() >= sourceScrollUntilRef.current) return

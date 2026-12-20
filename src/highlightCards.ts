@@ -3,6 +3,13 @@
 // A comment keeps the marks it was spoken about, even after an unmerge.
 export type Segment = { start: number; on: string; passages: string[]; createdAt: number }
 
+// A merged card stores speech on one stroke and names all the passages it covered.
+export type HighlightComment = { author: string; authorId: string; createdAt: number; text: string; rawTranscript: string; passages?: string[] }
+
+export function highlightComments(meta: Record<string, unknown>): HighlightComment[] {
+  return Array.isArray(meta.voiceComments) ? meta.voiceComments.filter(c => typeof c?.text === 'string') : []
+}
+
 type Marked = { file: string; line: number; content: string; hlStart: number; hlEnd: number }
 
 function markedLines(meta: Record<string, unknown>): Marked[] {
