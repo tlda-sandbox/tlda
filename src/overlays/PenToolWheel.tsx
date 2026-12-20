@@ -2,12 +2,11 @@ import { useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { useEditor, useValue } from 'tldraw'
 import { ChevronGlyph, SlideJumpGlyph } from '../DeckNavControls'
 import { CrossDot } from '../shapes/HighlighterSliderShape'
-import { penToolWheel, penToolWheelView, swatchPoint, wheelIcon, WHEEL_COLORS, WHEEL_TARGETS, type WheelView } from '../tools/penToolWheel'
+import { penToolWheel, penToolWheelView, swatchPoint, wheelIcon, WHEEL_COLORS, wheelTargets, type WheelView } from '../tools/penToolWheel'
 
-const SWATCH_PX = 14
-const PICKED_SWATCH_PX = penToolWheel.swatchRadiusPx * 2
-const TOOL_DISC_PX = 22
-const ICON_PX = 18
+const SWATCH_PX = penToolWheel.swatchRadiusPx * 2
+const TOOL_DISC_PX = penToolWheel.inkRadiusPx * 2
+const ICON_PX = penToolWheel.iconRadiusPx * 2
 
 type Point = { x: number; y: number }
 
@@ -47,10 +46,9 @@ function Wheel({ view, colorId }: { view: WheelView; colorId: string }) {
   const { bandOpacity, iconRestOpacity, iconActiveOpacity, closeFadeMs } = penToolWheel
   const size = 2 * (radius + 16)
   const tone = (active: boolean) => active ? iconActiveOpacity : iconRestOpacity
-  const toolPoints = WHEEL_TARGETS.map(t => ({ x: t.dx * radius, y: t.dy * radius }))
   const rotation = view.colorRotation ?? 0
   const hard = !!view.step?.startsWith('slide')
-  const picked = view.colorHover ?? view.color ?? colorId
+  const picked = view.colorHover ?? colorId
   const choice = (tool: NonNullable<WheelView['hover']>, preview = false) => {
     const opacity = preview ? 1 : tone(tool === (hover ?? current))
     if (tool === 'prev' || tool === 'next') {
@@ -73,14 +71,13 @@ function Wheel({ view, colorId }: { view: WheelView; colorId: string }) {
         <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="currentColor" strokeOpacity={bandOpacity} strokeWidth="3" />
       </svg>
       {view.colorTool ? WHEEL_COLORS.map((slot, i) => {
-        const active = slot.id === picked
-        const width = active ? PICKED_SWATCH_PX : SWATCH_PX
+        const active = slot.id === view.colorHover
+        const width = active ? TOOL_DISC_PX : SWATCH_PX
         return <At key={slot.id} size={size} p={swatchPoint(i, rotation, radius)} style={active ? selected : undefined}>
           <div style={{ width, height: width, borderRadius: '50%', background: slot.color, opacity: active ? 1 : iconActiveOpacity }} />
         </At>
-      }) : WHEEL_TARGETS.map(({ tool }, i) => {
-        if ((tool === 'prev' || tool === 'next') && !view.navigation) return null
-        return <At key={tool} size={size} p={toolPoints[i]} style={tool === hover ? selected : undefined}>
+      }) : wheelTargets(view.navigation).map(({ tool, dx, dy }) => {
+        return <At key={tool} size={size} p={{ x: dx * radius, y: dy * radius }} style={tool === hover ? selected : undefined}>
           {choice(tool)}
         </At>
       })}

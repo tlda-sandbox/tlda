@@ -13,10 +13,10 @@ export const penToolWheel = {
   closeFadeMs: 150,
   /** Screen pixels, independent of paper zoom. */
   radiusPx: 42,
-  swatchRadiusPx: 10,
-  /** A tool is hit within this fraction of the radius of its center. */
-  targetRadiusRatio: 0.4,
-  /** Returning to the middle of the original circle keeps the current color. */
+  inkRadiusPx: 11,
+  iconRadiusPx: 9,
+  swatchRadiusPx: 7,
+  /** Backtrack to the center to see the tools again. */
   colorDeadRatio: 0.45,
   slideStepRatio: 1.35,
   bandOpacity: 0.12,
@@ -31,7 +31,7 @@ export type WheelTool = 'eraser' | 'highlight' | 'select' | 'draw'
 export type WheelTarget = WheelTool | 'prev' | 'next'
 
 /** Three opposite pairs on the same circle, at regular-hexagon vertices. */
-export const WHEEL_TARGETS: { tool: WheelTarget; dx: number; dy: number }[] = [
+const deckTargets: { tool: WheelTarget; dx: number; dy: number }[] = [
   { tool: 'eraser', dx: -0.5, dy: -Math.sqrt(3) / 2 },
   { tool: 'highlight', dx: 0.5, dy: -Math.sqrt(3) / 2 },
   { tool: 'next', dx: 1, dy: 0 },
@@ -39,6 +39,14 @@ export const WHEEL_TARGETS: { tool: WheelTarget; dx: number; dy: number }[] = [
   { tool: 'draw', dx: -0.5, dy: Math.sqrt(3) / 2 },
   { tool: 'prev', dx: -1, dy: 0 },
 ]
+
+const paperTargets = deckTargets.filter(t => t.dy !== 0).map(({ tool, dx, dy }) => ({
+  tool, dx: Math.sign(dx) * Math.SQRT1_2, dy: Math.sign(dy) * Math.SQRT1_2,
+}))
+
+export function wheelTargets(navigation = false) {
+  return navigation ? deckTargets : paperTargets
+}
 
 /** Use the slider's icons and the active ink color. */
 export function wheelIcon(tool: WheelTool, colorId: string): { maskUrl: string; fill: string | null } {
@@ -60,20 +68,19 @@ export function swatchPoint(index: number, rotation: number, radius: number) {
   return { x: radius * Math.sin(angle), y: -radius * Math.cos(angle) }
 }
 
-/** The color under `point` in a color wheel centered at `center`: none in the
- * middle (keep the current color) or outside the wheel. */
-export function wheelColorAt(center: Point, point: Point, radius: number, rotation = 0): string | null {
-  const d = distance(center, point)
-  if (d < radius * penToolWheel.colorDeadRatio || d > radius + penToolWheel.swatchRadiusPx) return null
-  const step = 2 * Math.PI / WHEEL_COLORS.length
-  const angle = Math.atan2(point.x - center.x, center.y - point.y) - rotation
-  const index = Math.floor(((angle + step / 2) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) / step)
-  return WHEEL_COLORS[index].id
+/** Only the painted dots count. The dot under the pen expands to the ink tool's size. */
+export function wheelColorAt(center: Point, point: Point, radius: number, rotation = 0, active?: string | null): string | null {
+  const delta = { x: point.x - center.x, y: point.y - center.y }
+  return WHEEL_COLORS.find((slot, i) => {
+    const hit = slot.id === active ? penToolWheel.inkRadiusPx : penToolWheel.swatchRadiusPx
+    return distance(delta, swatchPoint(i, rotation, radius)) <= hit
+  })?.id ?? null
 }
 
-export function wheelTargetAt(center: Point, point: Point, radius: number): WheelTarget | null {
-  for (const t of WHEEL_TARGETS) {
-    if (distance(point, { x: center.x + t.dx * radius, y: center.y + t.dy * radius }) <= radius * penToolWheel.targetRadiusRatio) return t.tool
+export function wheelTargetAt(center: Point, point: Point, radius: number, navigation = false): WheelTarget | null {
+  for (const t of wheelTargets(navigation)) {
+    const hit = t.tool === 'highlight' || t.tool === 'draw' ? penToolWheel.inkRadiusPx : penToolWheel.iconRadiusPx
+    if (distance(point, { x: center.x + t.dx * radius, y: center.y + t.dy * radius }) <= hit) return t.tool
   }
   return null
 }
@@ -81,7 +88,7 @@ export function wheelTargetAt(center: Point, point: Point, radius: number): Whee
 export function wheelStepAt(center: Point, point: Point, radius: number): DeckStep | null {
   const dx = point.x - center.x, dy = point.y - center.y
   const r = distance(center, point)
-  if (r < radius * (1 - penToolWheel.targetRadiusRatio) || Math.abs(dy) > Math.abs(dx) / Math.sqrt(3)) return null
+  if (r < radius * 0.6 || Math.abs(dy) > Math.abs(dx) / Math.sqrt(3)) return null
   const direction = dx < 0 ? 'prev' : 'next'
   return r >= radius * penToolWheel.slideStepRatio ? `slide-${direction}` : direction
 }
@@ -131,7 +138,7 @@ const hookedEditors = new WeakSet<Editor>()
 const nativeToolEditors = new WeakMap<Editor, Editor>()
 
 /** Ensure any active tool on `editor` (select, hand, text-select, note, math-note,
- * voice-note, arrow, geo, laser, etc.) opens the pen tool wheel on a 1s motionless
+ * voice-note, arrow, geo, laser, etc.) opens the pen tool wheel on a motionless
  * Pencil hold and rolls back any provisional mark/shape when the wheel solidifies. */
 export function ensureEditorPenWheel(editor: Editor, nativeToolEditor?: Editor) {
   // Classroom uses tldraw's stock draw tools. Its annotation canvas receives
@@ -225,19 +232,15 @@ export function beginPenToolWheel(editor: Editor, opts: {
   const presentation = deckPresentation(editor)
   const navigation = !!presentation && isDeckNavActive(presentation.ownerShapeId)
   const toolId = opts.currentTool ?? editor.getCurrentToolId()
-  const current = WHEEL_TARGETS.some(t => t.tool === toolId) ? toolId as WheelTool : null
+  const current = paperTargets.some(t => t.tool === toolId) ? toolId as WheelTool : null
   const color = (editor.getInstanceState().stylesForNextShape?.['tldraw:color'] as string) || 'yellow'
   let solid = false
   let done = false
-  let colors: { tool: 'draw' | 'highlight'; rotation: number; turned?: boolean } | null = null
+  let colors: { tool: 'draw' | 'highlight'; rotation: number; hover: string | null } | null = null
   const show = (phase: WheelView['phase'], hover: WheelTarget | null = null, step: DeckStep | null = null) =>
     penToolWheelView.set({ phase, x: opts.start.x, y: opts.start.y, radius, current, hover, navigation, step })
-  const showColors = (point: Point) => {
-    const { tool, rotation } = colors!
-    const colorHover = wheelColorAt(opts.start, point, radius, rotation)
-    if (colorHover && colorHover !== color) colors!.turned = true
-    penToolWheelView.set({ phase: 'colors', x: opts.start.x, y: opts.start.y, radius, current, hover: tool, colorTool: tool, color, colorRotation: rotation, colorHover })
-  }
+  const colorAt = (point: Point) => colors && wheelColorAt(opts.start, point, radius, colors.rotation, colors.hover)
+  const targetAt = (point: Point) => wheelTargetAt(opts.start, point, radius, navigation)
   const solidTimer = setTimeout(() => {
     if (done) return
     solid = true
@@ -299,35 +302,29 @@ export function beginPenToolWheel(editor: Editor, opts: {
       return
     }
     for (const s of savedSelect) s.doc.getSelection?.()?.removeAllRanges()
-    const hover = wheelTargetAt(opts.start, point, radius)
-    // A brush can still be corrected directly onto another tool between
-    // swatches. A visible color always wins over the tool behind it.
-    if (colors) {
-      const { tool, rotation, turned } = colors
-      if (turned || !hover || hover === tool || (!navigation && (hover === 'prev' || hover === 'next'))) return showColors(point)
-      const delta = { x: point.x - opts.start.x, y: point.y - opts.start.y }
-      if (Math.abs(distance(point, opts.start) - radius) > penToolWheel.swatchRadiusPx ||
-          WHEEL_COLORS.some((_, i) => distance(delta, swatchPoint(i, rotation, radius)) <= penToolWheel.swatchRadiusPx)) {
-        return showColors(point)
-      }
-      colors = null
-    }
-    // Keep the circle fixed. Align the current color with the arrival point,
-    // so lifting there changes only the tool; a second turn chooses a color.
+    if (distance(opts.start, point) < radius * penToolWheel.colorDeadRatio) colors = null
+    const hover = colors ? null : targetAt(point)
+    // Rotate the current color under the arriving pen, keeping the circle fixed.
     if (hover === 'draw' || hover === 'highlight') {
-      colors = { tool: hover, rotation: Math.atan2(point.x - opts.start.x, opts.start.y - point.y)
+      colors = { tool: hover, hover: color, rotation: Math.atan2(point.x - opts.start.x, opts.start.y - point.y)
         - Math.max(0, WHEEL_COLORS.findIndex(slot => slot.id === color)) * 2 * Math.PI / WHEEL_COLORS.length }
-      return showColors(point)
+    }
+    if (colors) {
+      colors.hover = colorAt(point)
+      const { tool, rotation, hover: colorHover } = colors
+      penToolWheelView.set({ phase: 'colors', x: opts.start.x, y: opts.start.y, radius, current,
+        hover: colorHover ? tool : null, colorTool: tool, color, colorRotation: rotation, colorHover })
+      return
     }
     const step = navigation ? wheelStepAt(opts.start, point, radius) : null
-    show('solid', step ? (step.endsWith('next') ? 'next' : 'prev') : hover === 'prev' || hover === 'next' ? null : hover, step)
+    show('solid', step ? (step.endsWith('next') ? 'next' : 'prev') : hover, step)
   }
   const upPoint = (point: Point, domEvent?: Event) => {
     if (done) return
     const wasSolid = solid
-    const tool = colors ? colors.tool : wasSolid ? wheelTargetAt(opts.start, point, radius) : null
+    const pickedColor = colorAt(point)
+    const tool = !wasSolid ? null : colors ? (pickedColor ? colors.tool : null) : targetAt(point)
     const step = wasSolid && !colors && navigation ? wheelStepAt(opts.start, point, radius) : null
-    const pickedColor = colors ? wheelColorAt(opts.start, point, radius, colors.rotation) : null
     if (wasSolid) {
       if (domEvent) consume(domEvent)
       if (opts.consume) for (const s of sources) {

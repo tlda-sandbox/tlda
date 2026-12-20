@@ -1,5 +1,6 @@
 import { useSyncExternalStore, type ComponentProps, type ComponentType, type ReactNode } from 'react'
-import { useEditor, useValue } from 'tldraw'
+import { DefaultContextMenu, useEditor, useValue, type TLUiContextMenuProps } from 'tldraw'
+import { penToolWheelView } from '../tools/penToolWheel'
 import { jumpHistory, followJump } from '../canvasJump'
 import { activateSpatialDocument, currentSpatialDocument, spatialNavigationDocuments } from '../spatialDocumentWorld'
 import { JumpControls } from '../JumpControls'
@@ -11,6 +12,15 @@ import { PaperLeanTogglePill } from '../pills/PaperLeanTogglePill'
 import { FormatToolbar } from '../toolbar/FormatToolbar'
 import { PenHelperButtons } from '../toolbar/ToolbarComponents'
 import './ReaderControls.css'
+
+function ReaderContextMenu(props: TLUiContextMenuProps) {
+  // The wheel consumes pointer-up, so cancel the menu's pending long press when the wheel opens.
+  const wheelOpen = useSyncExternalStore(penToolWheelView.subscribe, () => {
+    const phase = penToolWheelView.get()?.phase
+    return phase === 'solid' || phase === 'colors'
+  })
+  return <DefaultContextMenu {...props} disabled={props.disabled || wheelOpen} />
+}
 
 function PaperLinks() {
   const editor = useEditor()
@@ -26,6 +36,7 @@ export function readerComponents({ format, toolIds, ToolbarAccessory }: Componen
 }) {
   return {
     PageMenu: null, SharePanel: null, MainMenu: null, CursorChatBubble: null,
+    ContextMenu: ReaderContextMenu,
     Toolbar: () => isPhone ? null : <>
       <FormatToolbar format={format} toolIds={toolIds} />
       {ToolbarAccessory && <ToolbarAccessory />}
