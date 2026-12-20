@@ -10352,7 +10352,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
               data-composer-rail-label="Image"
               onClick={(e) => {
                 e.stopPropagation()
-                activateComposerRailAction('image', null)
+                if (e.detail === 0) activateComposerRailAction('image', null)
               }}
               title="Choose image"
               aria-label="Choose image"
@@ -10370,7 +10370,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
                 data-composer-rail-label="Bottom"
                 onClick={(e) => {
                   stopEventPropagation(e)
-                  activateComposerRailAction('bottom', null)
+                  if (e.detail === 0) activateComposerRailAction('bottom', null)
                 }}
                 title="Go to bottom"
                 aria-label="Go to bottom"
@@ -10459,11 +10459,9 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
               className={`fleet-composer-mic-toggle${composerRecording ? ' recording' : ''}`}
               data-composer-rail-action="mic"
               data-composer-rail-label={composerRecording ? 'Stop' : 'Dictate'}
-              // pointerup rather than click: it fires for mouse, finger and
-              // stylus alike, and needs no cast to hand the event on.
-              onPointerUp={(e) => {
+              onClick={(e) => {
                 stopEventPropagation(e)
-                activateComposerRailAction('mic', null)
+                if (e.detail === 0) activateComposerRailAction('mic', null)
               }}
               title={composerMic.label}
               aria-label={composerMic.label}
@@ -10491,7 +10489,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
                 data-composer-rail-label={canUnclearComposer ? 'Unclear' : 'Clear'}
                 onClick={(e) => {
                   stopEventPropagation(e as any)
-                  activateComposerRailAction('clear', null)
+                  if (e.detail === 0) activateComposerRailAction('clear', null)
                 }}
                 title={canUnclearComposer ? 'Restore cleared text' : 'Clear composer'}
                 aria-label={canUnclearComposer ? 'Restore cleared composer text' : 'Clear composer text'}

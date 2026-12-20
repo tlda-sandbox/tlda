@@ -23,6 +23,7 @@ type PersistentRailValueSource = {
   button: HTMLButtonElement
   rect: DOMRect
   currentIndex: number
+  leftButton: boolean
 }
 
 export function pickCornerSliderIndex({
@@ -103,7 +104,6 @@ export function PersistentCornerButtonSlider({
 }) {
   const railRef = useRef<HTMLDivElement>(null)
   const pointerRef = useRef<number | null>(null)
-  const pointerStartRef = useRef<{ clientX: number; clientY: number; button: HTMLButtonElement | null } | null>(null)
   const valueSourceRef = useRef<PersistentRailValueSource | null>(null)
   // What the rail last told the reader it would do. See `pointAt`.
   const pointedRef = useRef<PersistentRailTarget | null>(null)
@@ -122,6 +122,7 @@ export function PersistentCornerButtonSlider({
       button,
       rect: button.getBoundingClientRect(),
       currentIndex,
+      leftButton: false,
     }
   }, [])
 
@@ -165,8 +166,20 @@ export function PersistentCornerButtonSlider({
 
   const targetAt = useCallback((source: PersistentRailValueSource | null, clientX: number, clientY: number) => {
     const button = pickButton(clientX, clientY)
-    if (button && button !== source?.button) return targetForButton(button)
-    return source ? targetForValueSource(source, clientX) : targetForButton(button)
+    if (!source) return targetForButton(button)
+    // A lift in the narrow gap beside a button still belongs to that tap.
+    const rect = source.rect
+    const inGap = !button && clientX > rect.left - 4 && clientX < rect.right + 4
+      && clientY > rect.top - 4 && clientY < rect.bottom + 4
+    if (button !== source.button && !inGap) {
+      source.leftButton = true
+      if (button) return targetForButton(button)
+    }
+    const target = targetForValueSource(source, clientX)
+    // Motion within the original button is still a tap. Once the pointer
+    // leaves, sliding back selects the original value without cycling it.
+    if (target && !source.leftButton) target.value = null
+    return target
   }, [pickButton, targetForButton, targetForValueSource])
 
   // The hover and the commit used to be two independent computations of the
@@ -199,13 +212,7 @@ export function PersistentCornerButtonSlider({
     onPointerDownCapture={(e) => {
       stopEventPropagation(e)
       e.preventDefault()
-      // A previous gesture that never reached `onPointerUp` at all. The rail's
-      // release is a bubble-phase React handler, and `dragCoordinator` installs
-      // a document capture-phase `pointerup` that calls `stopImmediatePropagation`
-      // whenever any fleet drag is claimed, so a stale claim from another shape
-      // swallows this rail's commit before React sees it. That is a second and
-      // separate route to "the hover was right and nothing happened", it is not
-      // fixed here, and this is the record that would show it.
+      // A document capture listener can still intercept the event before React.
       if (pointerRef.current !== null) {
         log.metric('composer-rail', 'previous gesture never delivered pointerup', {
           strandedPointerId: pointerRef.current,
@@ -215,7 +222,6 @@ export function PersistentCornerButtonSlider({
       pointerRef.current = e.pointerId
       e.currentTarget.setPointerCapture(e.pointerId)
       const button = pickButton(e.clientX, e.clientY)
-      pointerStartRef.current = { clientX: e.clientX, clientY: e.clientY, button }
       valueSourceRef.current = valueSourceForButton(button)
       pointAt(targetAt(valueSourceRef.current, e.clientX, e.clientY))
     }}
@@ -225,14 +231,12 @@ export function PersistentCornerButtonSlider({
       const source = valueSourceRef.current
       pointAt(targetAt(source, e.clientX, e.clientY))
     }}
-    onPointerUp={(e) => {
+    onPointerUpCapture={(e) => {
       if (pointerRef.current !== e.pointerId) return
       stopEventPropagation(e)
       pointerRef.current = null
       const source = valueSourceRef.current
-      const start = pointerStartRef.current
       valueSourceRef.current = null
-      pointerStartRef.current = null
       const pointed = pointedRef.current
       const released = targetAt(source, e.clientX, e.clientY)
       // The release point decides, and the hover decides when the release point
@@ -249,22 +253,19 @@ export function PersistentCornerButtonSlider({
       }
       pointAt(target)
       if (target) {
-        const dx = start ? e.clientX - start.clientX : 0
-        const dy = start ? e.clientY - start.clientY : 0
-        const noTravel = Math.hypot(dx, dy) < 4
-        const value = source && !noTravel ? target.value : null
-        if (target.action) onSelect?.(target.action, value)
+        if (target.action) onSelect?.(target.action, target.value)
         else log.metric('composer-rail', 'target carried no action; nothing committed', { label: target.label })
       }
       pointedRef.current = null
-      window.setTimeout(() => setActive(null), 140)
+      window.setTimeout(() => {
+        if (pointerRef.current === null) setActive(null)
+      }, 140)
     }}
     onPointerCancel={(e) => {
       if (pointerRef.current !== e.pointerId) return
       stopEventPropagation(e)
       pointerRef.current = null
       valueSourceRef.current = null
-      pointerStartRef.current = null
       pointedRef.current = null
       setActive(null)
     }}
