@@ -1,6 +1,7 @@
 import { useState, useCallback, useContext, useEffect, useId, useRef, type ReactNode } from 'react'
 import { EditorContext } from 'tldraw'
 import { ProjectContext } from '../PanelContext'
+import { log } from '../logger'
 import {
   MAX_RADIO_SUBTITLE_DWELL_SEC,
   MIN_RADIO_SUBTITLE_DWELL_SEC,
@@ -101,19 +102,16 @@ const ADVANCED_SEARCH_TEXT = {
 type PrefsAdvancedId = keyof typeof ADVANCED_SEARCH_TEXT
 
 // A blank or the first digit of "14" must survive a profile refresh.
-function ReadabilityNumber({ value, min, max, step, onValue, clampOnBlur = true, ...label }: {
+function ReadabilityNumber({ value, min, max, step, onValue }: {
   value: number
   min: number
   max: number
   step: number
-  clampOnBlur?: boolean
   onValue: (value: number) => void
-  'aria-label'?: string
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   return (
     <input
-      {...label}
       className="prefs-num"
       type="number"
       inputMode={step < 1 ? 'decimal' : 'numeric'}
@@ -126,7 +124,7 @@ function ReadabilityNumber({ value, min, max, step, onValue, clampOnBlur = true,
       }}
       onBlur={({ currentTarget }) => {
         const n = currentTarget.valueAsNumber
-        if (clampOnBlur && (n < min || n > max)) onValue(Math.max(min, Math.min(max, n)))
+        if (n < min || n > max) onValue(Math.max(min, Math.min(max, n)))
         setDraft(null)
       }}
       onKeyDown={event => {
@@ -136,11 +134,25 @@ function ReadabilityNumber({ value, min, max, step, onValue, clampOnBlur = true,
   )
 }
 
-// A partial entry or a stray extra digit must not resize every panel to
-// the minimum or maximum when focus leaves Settings.
-function FontSizeInput({ value, onValue, device = false }: { value: number; onValue: (size: number) => void; device?: boolean }) {
-  return <ReadabilityNumber aria-label={device ? 'Device font size' : 'Font size'} min={8} max={24} step={1}
-    clampOnBlur={false} value={value} onValue={onValue} />
+const FONT_SIZES = Array.from({ length: 17 }, (_, index) => 8 + index)
+
+function FontSizeMenu({ value, onValue, device = false }: { value: number; onValue: (size: number) => void; device?: boolean }) {
+  return (
+    <select
+      aria-label={device ? 'Device font size' : 'Font size'}
+      className="prefs-select"
+      value={value}
+      onChange={({ currentTarget }) => {
+        const size = Number(currentTarget.value)
+        if (size === value || !FONT_SIZES.includes(size)) return
+        log.metric('prefs', 'font size selected', { scope: device ? 'device' : 'global', size })
+        onValue(size)
+      }}
+    >
+      {!Number.isInteger(value) && <option value={value}>{value}</option>}
+      {FONT_SIZES.map(size => <option key={size} value={size}>{size}</option>)}
+    </select>
+  )
 }
 
 function PrefsAdvanced({ autoOpen, children }: { autoOpen: boolean; children: ReactNode }) {
@@ -644,7 +656,7 @@ export function PrefsTab({
 
         <div className="prefs-num-row">
           <span className="prefs-num-label">Font size</span>
-          <FontSizeInput
+          <FontSizeMenu
             value={currentReadability.fontSize}
             onValue={n => setGlobalReadabilitySetting('fontSize', n, currentDeviceId)}
           />
@@ -659,7 +671,7 @@ export function PrefsTab({
             {isEditingDeviceOverride && (
               <div className="prefs-num-row">
                 <span className="prefs-num-label">Font size</span>
-                <FontSizeInput device value={scopedReadability.fontSize} onValue={n => setScopedReadability('fontSize', n)} />
+                <FontSizeMenu device value={scopedReadability.fontSize} onValue={n => setScopedReadability('fontSize', n)} />
                 <span className="prefs-num-unit">px</span>
               </div>
             )}

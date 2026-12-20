@@ -118,7 +118,7 @@ test('Settings search and readability edits', async t => {
 
     assert.equal(render('nonexistent').querySelector('.panel-empty')?.textContent, 'No settings found')
 
-    await t.test('clearing a size or typing a leading digit leaves the saved profile alone', async () => {
+    await t.test('font size requires a menu choice and retains the full size range', async () => {
       const { createRoot } = await import('react-dom/client')
       const { getReadabilityProfile, getReadabilityProfiles } = await import('../src/readabilityProfile.ts')
       const { setPref } = await import('../src/preferences.ts')
@@ -130,37 +130,22 @@ test('Settings search and readability edits', async t => {
       try {
         setPref('readability-profiles', { default: { fontSize: 14 } })
         await React.act(async () => root.render(React.createElement(PrefsTab, { identityContent: () => null })))
-        const field = host.querySelector<HTMLInputElement>('input[aria-label="Font size"]')!
-        const change = async (text: string) => React.act(async () => {
-          Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(field, text)
-          field.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
-        })
-        field.focus()
-        for (const text of ['', '1']) {
-          await change(text)
-          assert.equal(field.value, text)
-          assert.equal(getReadabilityProfile().fontSize, 14)
-        }
-        await change('12')
-        assert.equal(getReadabilityProfile().fontSize, 12)
-        await change('')
-        await React.act(async () => field.blur())
-        assert.equal(field.value, '12')
-        for (const text of ['1', '29', '181']) {
-          field.focus()
-          const saved = getReadabilityProfiles()
-          await change(text)
-          assert.equal(field.value, text)
-          await React.act(async () => field.blur())
-          assert.equal(field.value, '12')
-          assert.equal(getReadabilityProfiles(), saved, 'leaving a partial size must not write the profile')
-        }
-        for (const text of ['8', '24', '18']) {
-          field.focus()
-          await change(text)
-          await React.act(async () => field.blur())
-          assert.equal(field.value, text)
-          assert.equal(getReadabilityProfile().fontSize, Number(text))
+        assert.equal(host.querySelectorAll('input[aria-label="Font size"]').length, 0)
+        const menu = host.querySelector<HTMLSelectElement>('select[aria-label="Font size"]')!
+        assert.deepEqual([...menu.options].map(option => Number(option.value)),
+          Array.from({ length: 17 }, (_, index) => index + 8))
+        const saved = getReadabilityProfiles()
+        menu.focus()
+        menu.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+        menu.blur()
+        assert.equal(getReadabilityProfiles(), saved)
+        for (const size of [8, 24, 18]) {
+          await React.act(async () => {
+            menu.value = String(size)
+            menu.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+          })
+          assert.equal(Number(menu.value), size)
+          assert.equal(getReadabilityProfile().fontSize, size)
         }
       } finally {
         await React.act(async () => root.unmount())
