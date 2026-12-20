@@ -287,7 +287,7 @@ import { classifyCanvasPointerForSourceTrack, createSourceCameraTrackScheduler, 
 import { getVimMode, setVimMode, subscribeVimMode } from '../vimMode'
 import { registerBrowserSourceEditor, type SourceJump } from '../sourceEditorJump'
 import { reviewPosition, reviewTarget, reviewing, sourceReview, stepReview, trackReviewMarks, followReview,
-  checkEditorProse, currentSuggestion, dismissProse, proseResults } from './source-editor-review'
+  checkEditorProse, reviewFeedback, reviewMarks, dismissProse, proseResults } from './source-editor-review'
 import { deckFragmentsKey, hideSlide, hideSlideUnlessIntoViewer, showAnySlidePreview, showSlide, slideForSourceLine } from '../sourceSlideHover'
 import { cameraIsAppMade, cameraKeyOf } from '../appCameraMoves'
 import { clearVoiceAccumulator, notifyAccumulatorCursorMoved, setVoiceAccumulator } from '../voice.mjs'
@@ -996,7 +996,8 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   const [prose, setProse] = useState(false)
   const [proseStatus, setProseStatus] = useState('')
   const [checkedRevision, setCheckedRevision] = useState('')
-  const [suggestion, setSuggestion] = useState('')
+  const [feedback, setFeedback] = useState<ReturnType<typeof reviewFeedback>>(null)
+  const [unmatched, setUnmatched] = useState('')
   const reviewRef = useRef(false)
   function toggleReview(enabled: boolean) {
     if (!enabled) setProse(false)
@@ -1505,6 +1506,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     setFile(targetFile)
   }, [file, activeDocumentVersion])
 
+  const followMarks = review && (!activeDocumentVersion || activeDocumentVersion.writable) && !settingsOpen
   useEffect(() => registerBrowserSourceEditor({
     shapeId: shape.id,
     projectName: () => doc?.projectName || null,
@@ -1516,10 +1518,11 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         && getComputedStyle(el).visibility !== 'hidden'
     },
     jump: jumpToSource,
-  }), [doc?.projectName, jumpToSource, shape.id])
+    follow: followMarks ? (id, location) => linkedReview.current?.local(id, location) : undefined,
+  }), [doc?.projectName, jumpToSource, shape.id, followMarks])
 
   useEffect(() => {
-    if (!review || (activeDocumentVersion && !activeDocumentVersion.writable) || settingsOpen) return
+    if (!followMarks) return
     const main = (window as Window & { __tldraw_editor__?: typeof editor }).__tldraw_editor__ || editor
     const follower = followReview(main, target => {
       const view = cmViewRef.current
@@ -1527,13 +1530,13 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           (view.hasFocus && normalizeFile(target.file) !== normalizeFile(file))) return
       if (statusRef.current === 'dirty' || statusRef.current === 'syncing') return 'defer'
       jumpToSource(target)
-    })
+    }, passage => setUnmatched(passage ? 'Uncertain match · ' + passage : 'No matching source text found'))
     linkedReview.current = follower
     return () => {
       linkedReview.current = null
       follower.dispose()
     }
-  }, [review, activeDocumentVersion, settingsOpen, editor, file, jumpToSource])
+  }, [followMarks, editor, file, jumpToSource])
 
   useEffect(() => {
     if (status === 'synced') linkedReview.current?.retry()
@@ -2395,11 +2398,14 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
               if (update.selectionSet || (update.docChanged && !sourceRoomRemoteUpdateRef.current)) {
                 linkedReview.current?.cancel()
               }
+              if (update.selectionSet || update.transactions.some(tr =>
+                tr.effects.some(e => e.is(reviewing) || e.is(reviewTarget)))) setUnmatched('')
               if (update.selectionSet || update.docChanged || update.transactions.some(tr =>
-                tr.effects.some(e => e.is(proseResults) || e.is(dismissProse)))) {
-                const before = currentSuggestion(update.startState)?.reason
-                const after = currentSuggestion(update.state)?.reason
-                if (before !== after) setSuggestion(after || '')
+                tr.effects.some(e => e.is(reviewing) || e.is(reviewMarks) || e.is(reviewTarget) ||
+                  e.is(proseResults) || e.is(dismissProse)))) {
+                const next = reviewFeedback(update.state)
+                setFeedback(prev => prev?.position === next?.position && prev?.total === next?.total &&
+                  prev?.note === next?.note && prev?.reason === next?.reason ? prev : next)
               }
             }),
             conflictRegionMarks(() => conflictLinesRef.current),
@@ -2595,6 +2601,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 	        cmPanelCleanupRef.current = null
 	        cmViewRef.current?.destroy()
         cmViewRef.current = null
+        setFeedback(null)
         setStatus('error')
         setStatusText(err?.message || 'Failed to load source')
       }
@@ -2615,6 +2622,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 	      cmPanelCleanupRef.current = null
 	      cmViewRef.current?.destroy()
       cmViewRef.current = null
+      setFeedback(null)
     }
   }, [doc?.projectName, file, useVim, activeDocumentVersion?.remote, activeDocumentVersion?.branch, activeDocumentVersion?.commit, activeDocumentVersion?.writable])
 
@@ -3288,7 +3296,6 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     const project = doc?.projectName
     if (!prose || !canCheck) {
       setProseStatus('')
-      setSuggestion('')
       return
     }
     if (!view || !project || (status !== 'ready' && status !== 'synced')) return
@@ -3333,16 +3340,6 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           <button type="button" className={`fleet-layout-btn${review ? ' active' : ''}`}
             title="Review highlights" aria-label="Review highlights" aria-pressed={review}
             onPointerDown={stopEventPropagation} onClick={() => toggleReview(!review)}>✎</button>
-          {review && ([-1, 1] as const).map(direction => {
-            const label = direction < 0 ? 'Previous highlight' : 'Next highlight'
-            return <button key={direction} type="button" className="fleet-layout-btn"
-              title={label} aria-label={label} onPointerDown={stopEventPropagation}
-              onClick={() => { if (cmViewRef.current) stepReview(cmViewRef.current, direction) }}
-            >{direction < 0 ? '↑' : '↓'}</button>
-          })}
-          {canCheck && <button type="button" className={'fleet-layout-btn' + (prose ? ' active' : '')}
-            title="Check prose" aria-label="Check prose" aria-pressed={prose}
-            onPointerDown={stopEventPropagation} onClick={() => setProse(value => !value)}>Aa</button>}
         </>}
         {/\.(?:tex|md|qmd)$/i.test(file) && doc?.projectName && !activeDocumentVersion && <button
           type="button" className="fleet-layout-btn"
@@ -3523,16 +3520,6 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             : <span role={status === 'error' ? 'alert' : 'status'}>{status === 'error' ? statusText : sourceConnectionNotice || (status === 'ready' || status === 'synced' ? '' : statusText)}</span>}
         </div>
       )}
-      {canCheck && prose && !apart && !showStatusBar && (suggestion || proseStatus) && (
-        <div className="fleet-source-editor-rejoin" role="status" style={{ background: 'var(--surface)', color: 'var(--text-bright)' }}>
-          <span>{suggestion || proseStatus}</span>
-          {suggestion && <button type="button" title="Dismiss suggestion" aria-label="Dismiss suggestion"
-            onPointerDown={stopEventPropagation} onClick={() => {
-              cmViewRef.current?.dispatch({ effects: dismissProse.of(null) })
-              setProseStatus('')
-            }}>×</button>}
-        </div>
-      )}
       {apart && deckAnchor?.line && editorLines && (
         <div className="fleet-source-editor-rejoin" onPointerDown={stopEventPropagation}>
           <button type="button" onClick={() => scrollEditorToLine(deckAnchor.line!)} title="Scroll the editor to where the document is">
@@ -3689,6 +3676,29 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           className={`fleet-source-editor-split${secondaryFile && sourceSplit ? ' fleet-source-editor-split-active' : ''}`}
           style={showFacebar && qmdFace === 'preview' ? { display: 'none' } : undefined}
         >
+          {followMarks && !currentFileConflicted && (
+            <div className="source-review" role="group" aria-label="Review" onWheel={stopEventPropagation}
+              onKeyDown={stopEventPropagation} onPointerDown={stopEventPropagation}>
+              <div className="source-review-nav">
+                <button type="button" aria-label="Previous highlight" disabled={!feedback?.total}
+                  onClick={() => { if (cmViewRef.current) stepReview(cmViewRef.current, -1) }}>‹ Previous</button>
+                <span>{feedback?.position ? feedback.position + ' of ' + feedback.total :
+                  feedback?.total === 1 ? '1 item' : (feedback?.total ?? 0) + ' items'}</span>
+                <button type="button" aria-label="Next highlight" disabled={!feedback?.total}
+                  onClick={() => { if (cmViewRef.current) stepReview(cmViewRef.current, 1) }}>Next ›</button>
+                {canCheck && <button type="button" aria-pressed={prose}
+                  onClick={() => setProse(value => !value)}>Check prose</button>}
+              </div>
+              <div className="source-review-feedback">
+                <div role="status" key={feedback?.position}>{unmatched || feedback?.note || (canCheck && prose && (feedback?.reason || proseStatus))}</div>
+                {!unmatched && canCheck && prose && feedback?.reason && <button type="button" aria-label="Dismiss suggestion"
+                  onClick={() => {
+                    cmViewRef.current?.dispatch({ effects: dismissProse.of(null) })
+                    setProseStatus('')
+                  }}>Dismiss</button>}
+              </div>
+            </div>
+          )}
           <div
             ref={cmHostRef}
             className="fleet-source-editor-cm fleet-source-editor-pane"

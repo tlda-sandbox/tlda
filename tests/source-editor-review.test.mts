@@ -6,7 +6,7 @@ import { atom } from '@tldraw/state'
 
 // The camera preference reads the per-tab URL at import.
 Object.assign(globalThis, { window: { location: { href: 'https://example.org/?cameraLink=1' } } })
-const { sourceReview, reviewMarks, reviewing, reviewPosition, reviewTarget, stepReview, trackReviewMarks } = await import('../src/shapes/source-editor-review.ts')
+const { sourceReview, reviewMarks, reviewing, reviewPosition, reviewTarget, reviewFeedback, stepReview, trackReviewMarks } = await import('../src/shapes/source-editor-review.ts')
 
 const content = 'This follows for free.'
 const lines = [{ anchored: true as const, file: 'main.tex', line: 3, content, highlighted: true, hlStart: 13, hlEnd: 21 }]
@@ -157,6 +157,58 @@ test('a linked invitation waits for the right file and offsets and is forgotten 
   assert.equal(jumps.length, 2)
 })
 
+test('fresh local ink follows only in visible Review, even without linked cameras', async () => {
+  const { followReview } = await import('../src/shapes/source-editor-review.ts')
+  Object.assign(window, { __TLDA_CONFIG__: { database: {}, store: {} } })
+  const { registerBrowserSourceEditor, visibleReviewEditor } = await import('../src/sourceEditorJump.ts')
+  const followFreshHighlight = (project: string, id: string, location: string) =>
+    visibleReviewEditor(project)?.follow?.(id, location)
+  const { reviewLocation, dispatchSignalDirect } = await import('../src/useYjsSync.ts')
+  const { setCameraLinked } = await import('../src/cameraLink.ts')
+  const jumps: unknown[] = []
+  const misses: string[] = []
+  let saving = false, visible = false
+  const follower = followReview({
+    getShape: id => ({ type: 'highlight', id, meta: {
+      sourceLines: id === 'ambiguous' ? [{ ...lines[0], ambiguous: true }] : lines, highlightText: 'repeated words',
+    } }),
+    isShapeHidden: () => false, store: { listen: () => () => {} },
+  }, target => {
+    if (saving) return 'defer'
+    jumps.push(target)
+  }, passage => misses.push(passage))
+  const editor = { projectName: () => 'paper', onScreen: () => true, jump: () => assert.fail('explicit jump') }
+  const closePlain = registerBrowserSourceEditor(editor)
+  const closeReview = registerBrowserSourceEditor({ ...editor, onScreen: () => visible, follow: follower.local })
+  const location = reviewLocation(lines)
+  setCameraLinked(false)
+  try {
+    followFreshHighlight('paper', 'offscreen', location)
+    visible = true
+    followFreshHighlight('other', 'wrong-project', location)
+    followFreshHighlight('paper', 'ambiguous', location)
+    assert.deepEqual(misses, ['repeated words'])
+    dispatchSignalDirect('signal:review-highlight', { id: 'remote', location, viewerId: 'other', timestamp: 6 })
+    assert.deepEqual(jumps, [])
+    saving = true
+    followFreshHighlight('paper', 'old', location)
+    followFreshHighlight('paper', 'fresh', location)
+    assert.deepEqual(jumps, [])
+    saving = false
+    follower.retry()
+    follower.retry()
+    assert.deepEqual(jumps, [{ file: 'main.tex', line: 3, highlightId: 'fresh', linked: true }])
+    closeReview()
+    followFreshHighlight('paper', 'plain', location)
+    assert.equal(jumps.length, 1)
+  } finally {
+    closeReview()
+    closePlain()
+    follower.dispose()
+    setCameraLinked(true)
+  }
+})
+
 test('only the latest linked mark survives a save, and moving on cancels it', async () => {
   const { followReview } = await import('../src/shapes/source-editor-review.ts')
   const { dispatchSignalDirect, reviewLocation } = await import('../src/useYjsSync.ts')
@@ -197,19 +249,42 @@ test('a late spoken comment follows its mark without moving the cursor and clear
   const silent = { ...mark, id: 'first', lines: [{ ...lines[0], line: 1 }] }
   let state = start.update({ effects: [reviewMarks.of([silent, mark]), reviewing.of(true), reviewTarget.of(mark.id)] }).state
   const view = { get state() { return state }, dispatch(spec) { state = state.update(spec).state }, focus() {} }
-  const tooltip = () => state.facet(showTooltip).find(Boolean)
-  assert.equal(tooltip(), undefined)
+  const note = () => reviewFeedback(state)?.note
+  assert.equal(note(), undefined)
   const spoken = { ...mark, comment: 'Please check the wording.' }
   view.dispatch({ effects: reviewMarks.of([silent, spoken]) })
-  assert.equal(tooltip()?.pos, start.doc.line(3).from + 13)
+  assert.equal(state.facet(showTooltip).find(Boolean), undefined)
+  assert.equal(note(), spoken.comment)
+  assert.equal(reviewFeedback(state)?.position, 2)
   assert.equal(state.selection.main.head, 0)
   stepReview(view, -1)
   assert.equal(state.selection.main.head, 13)
-  assert.equal(tooltip(), undefined)
+  assert.equal(note(), undefined)
   view.dispatch({ effects: reviewMarks.of([silent, { ...spoken, comment: 'More detail.' }]) })
-  assert.equal(tooltip(), undefined)
+  assert.equal(note(), undefined)
   stepReview(view, 1)
-  assert.equal(tooltip()?.pos, start.doc.line(3).from + 13)
+  assert.equal(note(), 'More detail.')
+  const anchor = state.selection.main.head
+  view.dispatch({ changes: { from: anchor, insert: 'a' }, selection: { anchor: anchor + 1 } })
+  assert.equal(note(), 'More detail.')
   view.dispatch({ effects: reviewing.of(false) })
-  assert.equal(tooltip(), undefined)
+  assert.equal(reviewFeedback(state), null)
+})
+
+test('navigation reaches both a voice note and a suggestion starting on the same word', async () => {
+  const { proseResults, dismissProse } = await import('../src/shapes/source-editor-review.ts')
+  const from = start.doc.line(3).from + 13
+  let state = start.update({ effects: [reviewing.of(true), reviewMarks.of([{ ...mark, comment: 'Check this' }]),
+    proseResults.of([{ from, to: from + 8, component: 'proof', reason: 'Aside', gutter: false }])] }).state
+  const view = { get state() { return state }, dispatch(spec) { state = state.update(spec).state }, focus() {} }
+  stepReview(view, 1)
+  assert.deepEqual(reviewFeedback(state), { position: 1, total: 2, note: 'Check this', reason: undefined })
+  stepReview(view, 1)
+  assert.deepEqual(reviewFeedback(state), { position: 2, total: 2, note: undefined, reason: 'Aside' })
+  stepReview(view, -1)
+  assert.equal(reviewFeedback(state)?.position, 1)
+  stepReview(view, -1)
+  assert.equal(reviewFeedback(state)?.position, 2)
+  view.dispatch({ effects: dismissProse.of(null) })
+  assert.deepEqual(reviewFeedback(state), { position: 1, total: 1, note: 'Check this', reason: undefined })
 })

@@ -6091,6 +6091,49 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
 .fleet-source-editor-split-active .fleet-source-editor-pane {
   flex-basis: 0;
 }
+.source-review {
+  order: -1;
+  flex: none;
+  background: var(--surface);
+  color: var(--text-bright);
+  font: var(--fleet-font-body)/1.4 system-ui, sans-serif;
+  padding: 0 10px 6px;
+  border-bottom: 1px solid var(--border-base);
+}
+.source-review-nav,
+.source-review-feedback {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.source-review-nav {
+  white-space: nowrap;
+  overflow-x: auto;
+  padding-right: calc(24px + var(--source-editor-offscreen-right, 0px));
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+.source-review button {
+  font: inherit;
+  cursor: pointer;
+  background: none;
+  color: var(--text-bright);
+  border: 0;
+  padding: 6px 2px;
+  min-height: 32px;
+}
+.source-review button:disabled { color: inherit; cursor: default; }
+.source-review button[aria-pressed] { margin-left: auto; }
+.source-review button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 3px; }
+.source-review-feedback > [role="status"] {
+  flex: 1;
+  height: 2.8em;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .fleet-source-editor-seam {
   flex: 0 0 auto;
   display: grid;

@@ -102,6 +102,7 @@ function excerptLabel(shape?: TLShape) {
 type Pending = { id: TLShapeId; segment: Segment }
 type Draft = {
   editor: Editor
+  card: HTMLElement
   dictating: boolean
   id: TLShapeId
   pending: Pending[]
@@ -174,7 +175,7 @@ export function showHighlightComments(card: HTMLElement, editor: Editor, shapeId
 // The editor owns the strokes and the shared comments. Unfinished speech
 // stays in the tab, split where the speaker drew or merged, and is saved on
 // each mark when the card closes.
-export function beginHighlightCard(editor: Editor, id: TLShapeId, sourceForStroke?: (mark: TLShapeId) => HTMLElement | null) {
+export function beginHighlightCard(editor: Editor, id: TLShapeId, sourceForStroke?: (mark: TLShapeId) => HTMLElement | null, reviewing = false) {
   if (commentingOn(id) || editor.getIsReadonly()) return
   const existing = !sourceForStroke
   const dictating = canDictateHighlight()
@@ -196,6 +197,10 @@ export function beginHighlightCard(editor: Editor, id: TLShapeId, sourceForStrok
     const open = editor.getShape(active.id)
     const next = editor.getShape(id)
     if (open && next && (open.props as { color?: string }).color === (next.props as { color?: string }).color) {
+      if (!dictating) {
+        if (reviewing) active.card.remove()
+        else if (!active.card.isConnected) document.body.append(active.card)
+      }
       active.extend(id)
       return
     }
@@ -239,7 +244,12 @@ export function beginHighlightCard(editor: Editor, id: TLShapeId, sourceForStrok
   source.ontoggle = () => {
     if (!source.open || active !== draft) return
     const context = sourceForStroke?.(draft.id)
-    if (context) source.replaceChildren(summary, context)
+    if (!context) return
+    source.replaceChildren(summary, context)
+    // Only move this scroller, once on opening. The paper stays where it was.
+    const mark = context.querySelector('.hl-source-card-match')?.getClientRects()[0]
+    if (mark) context.scrollTop += mark.top + mark.height / 2
+      - context.getBoundingClientRect().top - context.clientHeight / 2
   }
   card.append(actions, quote)
   if (dictating) card.append(speech)
@@ -247,7 +257,9 @@ export function beginHighlightCard(editor: Editor, id: TLShapeId, sourceForStrok
   card.onpointerdown = e => { e.stopPropagation(); e.preventDefault() }
   card.onclick = e => e.stopPropagation()
   document.querySelectorAll('.hl-source-card').forEach(el => el.remove())
-  document.body.append(card)
+  // Keep grouping consecutive strokes even when Review shows the passage.
+  // Dictation still needs its live transcript and recording controls.
+  if (!reviewing || dictating) document.body.append(card)
 
   // Speech after a split or merge goes to the marks it is about. The
   // transcript reads the destination as each final arrives.
@@ -478,7 +490,7 @@ export function beginHighlightCard(editor: Editor, id: TLShapeId, sourceForStrok
   }
   const dispose = () => finish(false)
   const draft: Draft = {
-    id, editor, dictating, finish, replacing: false, pending: [],
+    id, editor, card, dictating, finish, replacing: false, pending: [],
     replace(next) {
       // Wrong passage redraws the last stroke only.
       const last = draft.pending.at(-1)

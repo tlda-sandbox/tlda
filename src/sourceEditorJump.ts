@@ -12,6 +12,7 @@ type BrowserEditor = {
   projectName: () => string | null
   onScreen: () => boolean
   jump: (target: SourceJump) => void
+  follow?: (id: string, location: string) => void
 }
 
 const editors = new Set<BrowserEditor>()
@@ -51,6 +52,17 @@ export function registerSourceEditorLauncher(projectName: string, launch: (targe
 function browserEditorFor(projectName: string, requireOnScreen: boolean) {
   const candidates = [...editors].filter(e => e.projectName() === projectName)
   return candidates.find(e => e.onScreen()) || (requireOnScreen ? null : candidates[0] || null)
+}
+
+// A highlight can navigate an editor the reader already has in view.
+// Only an explicit source command should start placing a new editor.
+export function visibleSourceEditor(projectName: string) {
+  return browserEditorFor(projectName, true)
+}
+
+// A stroke is not a command to open an editor or turn on Review.
+export function visibleReviewEditor(projectName: string) {
+  return [...editors].find(e => e.follow && e.projectName() === projectName && e.onScreen())
 }
 
 export async function openSource(projectName: string, file: string, line: number, column?: number, alternate = false) {

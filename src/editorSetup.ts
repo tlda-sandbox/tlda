@@ -48,6 +48,7 @@ import { captureSnapshot } from './snapshotStore'
 import { diffWords, extractFlatWords } from './wordDiff'
 import { getViewerId, reviewLocation, writeSignal } from './useYjsSync'
 import { getCameraLinked } from './cameraLink'
+import { visibleReviewEditor } from './sourceEditorJump'
 import { htmlPageReloadUrl } from './html-page-navigation-helpers'
 import { watchHtmlPageReload, remapOnLateHtmlLoad, cancelHtmlReloadWatches, type HtmlReloadWatch } from './htmlReloadWatch'
 import { reloadVisibleFirst } from './reloadVisibleFirst'
@@ -1248,9 +1249,11 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
       // to complete (user lifts pen), then snap. We detect completion by watching
       // for the editing shape to clear (user finishes the stroke).
       if (shape.type === 'highlight' && source === 'user') {
-        if (editor.inputs.getIsPointing() && editor.getCurrentToolId() === 'highlight'
-          && !isInRibbonZone(editor, shape.id)) {
-          beginHighlightCard(editor, shape.id, mark => showSourceContextCardForShape(editor, mark, true))
+        const freshStroke = editor.inputs.getIsPointing() && editor.getCurrentToolId() === 'highlight'
+          && !isInRibbonZone(editor, shape.id)
+        if (freshStroke) {
+          beginHighlightCard(editor, shape.id, mark => showSourceContextCardForShape(editor, mark, true),
+            !!visibleReviewEditor(document.name))
         }
         const processShape = () => {
           if (editor.isDisposed) return
@@ -1283,7 +1286,7 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
           // continues its passage, even when neither snap matched text.
           void snapped.finally(() => {
             highlightSnapped(shape.id)
-            if (!editor.isDisposed) linkHighlight(shape.id)
+            if (!editor.isDisposed) linkHighlight(shape.id, freshStroke)
           })
           // Black is cut: the source behind the stroke goes into the editor's
           // yank register (highlightYank.ts). Other colors are untouched.
@@ -1296,11 +1299,14 @@ export function setupSvgEditor(editor: Editor, document: SvgDocument): {
     }
   })
 
-  function linkHighlight(id: TLShapeId) {
+  function linkHighlight(id: TLShapeId, freshStroke = false) {
     const mark = editor.getShape(id)
-    if (!getCameraLinked() || mark?.type !== 'highlight' || !Array.isArray(mark.meta.sourceLines) ||
-        mark.meta.draft || mark.meta.diffTrigger || mark.meta.onEmbedded || mark.meta.sourceDetached) return
-    writeSignal('signal:review-highlight', { id, location: reviewLocation(mark.meta.sourceLines), viewerId: getViewerId() })
+    if (mark?.type !== 'highlight' || mark.meta.draft || mark.meta.diffTrigger || mark.meta.onEmbedded || mark.meta.sourceDetached) return
+    const location = reviewLocation(Array.isArray(mark.meta.sourceLines) ? mark.meta.sourceLines : [])
+    if (freshStroke) visibleReviewEditor(document.name)?.follow?.(id, location)
+    if (getCameraLinked() && Array.isArray(mark.meta.sourceLines)) {
+      writeSignal('signal:review-highlight', { id, location, viewerId: getViewerId() })
+    }
   }
 
   // A user can move or resize a finished stroke. Only resolve the final

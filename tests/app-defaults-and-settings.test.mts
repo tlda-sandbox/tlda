@@ -42,7 +42,7 @@ const {
 const { defaultAgentPanelFilter, isProjectOnlyFilter } = await import('../src/shapes/agent-panel-filter.ts')
 const { fleetChatTargetForMode } = await import('../src/shapes/fleet-agent-filter-choices.ts')
 const { defaultFleetLayoutChatFilters } = await import('../src/shapes/fleet-layout-seeding.ts')
-const { openSource, registerBrowserSourceEditor, registerSourceEditorLauncher } = await import('../src/sourceEditorJump.ts')
+const { openSource, registerBrowserSourceEditor, registerSourceEditorLauncher, visibleSourceEditor } = await import('../src/sourceEditorJump.ts')
 
 test('dead and inert pref keys are removed and collaborator defaults are set', () => {
   for (const deadKey of [
@@ -214,6 +214,25 @@ test('layout chat seeding prioritizes current-project agents and honors chatMode
     [[['dm', 'paper-writer']]],
     [[['dm', 'paper-proof']]],
   ])
+})
+
+test('highlight navigation only offers an already visible editor for this paper', () => {
+  const jump = { file: 'intro.tex', line: 3, highlightId: 'mark' }
+  const calls: unknown[] = []
+  let visible = false
+  const close = registerBrowserSourceEditor({
+    projectName: () => 'paper', onScreen: () => visible, jump: target => calls.push(target),
+  })
+  try {
+    assert.equal(visibleSourceEditor('paper'), null)
+    visible = true
+    assert.equal(visibleSourceEditor('other'), null)
+    visibleSourceEditor('paper')?.jump(jump)
+    assert.deepEqual(calls, [jump])
+  } finally {
+    close()
+  }
+  assert.equal(visibleSourceEditor('paper'), null)
 })
 
 test('Cmd-click with source-click-target browser launches HUD source editor placement when none is open', async () => {

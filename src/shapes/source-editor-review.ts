@@ -1,6 +1,6 @@
 import { RangeSet, StateEffect, StateField, type EditorState, type Text } from '@codemirror/state'
-import { Decoration, EditorView, GutterMarker, gutterLineClass, showTooltip, type DecorationSet } from '@codemirror/view'
-import { highlightComments, type HighlightComment } from '../highlightCards'
+import { Decoration, EditorView, GutterMarker, gutterLineClass, type DecorationSet } from '@codemirror/view'
+import { highlightComments, highlightExcerpt, type HighlightComment } from '../highlightCards'
 import { react, unsafe__withoutCapture } from '@tldraw/state'
 import type { Editor, TLHighlightShape, TLShapeId } from 'tldraw'
 import { normalizeSourceFile, type SourceLineMeta } from '../sourceLocation'
@@ -103,7 +103,8 @@ const field = StateField.define<{ marks: Mark[]; spans: Passage[]; enabled: bool
         return to > from ? [{ ...span, from, to }] : []
       })
     }
-    if (tr.selection || tr.docChanged) active = undefined
+    // Typing maps the passage through the edit. Keep its note while editing.
+    if (tr.selection && !tr.docChanged) active = undefined
     for (const effect of tr.effects) {
       if (effect.is(reviewing)) enabled = effect.value
       if (effect.is(reviewTarget)) active = effect.value
@@ -142,29 +143,6 @@ const paragraphHint = new ParagraphHint()
 export const sourceReview = [
   field,
   suggestions,
-  // Speech can settle after the jump. Anchor it to the selected stroke, never
-  // the typing cursor, and leave the document and its line heights alone.
-  showTooltip.compute([field], state => {
-    const { active, marks } = state.field(field)
-    if (!active) return null
-    const pos = reviewPosition(state, active)
-    const text = marks.find(mark => mark.id === active)?.comment
-    if (pos == null || !text) return null
-    return { pos, create(view) {
-      const dom = view.dom.ownerDocument.createElement('div')
-      dom.className = 'cm-review-comment'
-      dom.textContent = text
-      return { dom }
-    } }
-  }),
-  EditorView.baseTheme({
-    '.cm-tooltip.cm-review-comment': {
-      backgroundColor: 'var(--surface)', color: 'var(--text-bright)', borderColor: 'var(--border-base)',
-      fontSize: 'var(--fleet-font-body)', lineHeight: '1.4',
-      padding: '0.4em 0.65em', maxWidth: 'min(32em, 85%)', maxHeight: '10em',
-      overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontFamily: 'system-ui, sans-serif',
-    },
-  }),
   EditorView.decorations.compute([suggestions, field], state => {
     if (!state.field(field).enabled) return Decoration.none
     return Decoration.set(state.field(suggestions).visible.filter(s => !s.gutter).map(s => {
@@ -202,22 +180,28 @@ export function reviewPosition(state: EditorState, id: string) {
   return state.field(field, false)?.spans.find(s => s.id === id)?.from
 }
 
-export function followReview(editor: Editor, jump: (target: SourceJump) => 'defer' | void) {
+export function followReview(editor: Editor, jump: (target: SourceJump) => 'defer' | void,
+  unmatched?: (passage: string) => void) {
   // Sync can deliver the invitation before the edited shape. In that case
   // wait for the corresponding range, never jump to the mark's old location.
-  let pending: { id: string; location: string } | undefined
+  let pending: { id: string; location: string; local?: boolean } | undefined
   const cancel = () => { pending = undefined }
   const follow = () => {
-    if (!pending || !getCameraLinked()) return
+    if (!pending || (!pending.local && !getCameraLinked())) return
     const mark = editor.getShape(pending.id as TLShapeId)
-    if (mark?.type !== 'highlight' || !Array.isArray(mark.meta.sourceLines) ||
-        reviewLocation(mark.meta.sourceLines) !== pending.location) return
+    if (mark?.type !== 'highlight') return
+    const lines = Array.isArray(mark.meta.sourceLines) ? mark.meta.sourceLines as SourceLineMeta[] : []
+    if (reviewLocation(lines) !== pending.location) return
     const invitation = pending
     pending = undefined
     if (mark.meta.sourceDetached || mark.meta.draft || mark.meta.onEmbedded || mark.meta.diffTrigger ||
-        mark.meta.unresolved || editor.isShapeHidden(mark.id)) return
-    const first = (mark.meta.sourceLines as SourceLineMeta[]).find(l => l?.anchored && l.highlighted)
-    if (!first?.anchored || !first.file || !Number.isInteger(first.line)) return
+        editor.isShapeHidden(mark.id)) return
+    const first = lines.find(l => l?.anchored && l.highlighted)
+    if (!first?.anchored || !first.file || !Number.isInteger(first.line) || first.line < 1 ||
+        mark.meta.unresolved || lines.some(line => line?.ambiguous)) {
+      unmatched?.(highlightExcerpt(mark.meta).passage)
+      return
+    }
     if (jump({ file: first.file, line: first.line, highlightId: mark.id, linked: true }) === 'defer') {
       pending = invitation
     }
@@ -227,24 +211,50 @@ export function followReview(editor: Editor, jump: (target: SourceJump) => 'defe
     pending = signal
     follow()
   })
-  const unlink = subscribeCameraLinked(cancel)
+  const local = (id: string, location: string) => {
+    pending = { id, location, local: true }
+    follow()
+  }
+  const unlink = subscribeCameraLinked(() => { if (!pending?.local) cancel() })
   const stop = editor.store.listen(follow, { scope: 'document', source: 'remote' })
-  return { cancel, retry: follow, dispose() { cancel(); unsubscribe(); unlink(); stop() } }
+  return { local, cancel, retry: follow, dispose() { cancel(); unsubscribe(); unlink(); stop() } }
 }
 
-export function stepReview(view: EditorView, direction: 1 | -1) {
-  const { spans, active } = view.state.field(field)
+// The counter and both navigation directions share one source order. A
+// handwritten stroke and a checker suggestion can start on the same word.
+function reviewList(state: EditorState) {
+  const { spans, active } = state.field(field)
   const seen = new Set<string>()
-  const starts: { pos: number; id?: string }[] = []
+  const starts: { pos: number; id?: string; suggestion?: Suggestion }[] = []
   for (const span of spans) {
     if (!seen.has(span.id)) starts.push({ pos: span.from, id: span.id })
     seen.add(span.id)
   }
-  for (const suggestion of view.state.field(suggestions).visible) starts.push({ pos: suggestion.from })
+  for (const suggestion of state.field(suggestions).visible) starts.push({ pos: suggestion.from, suggestion })
   starts.sort((a, b) => a.pos - b.pos)
-  const cursor = (active ? reviewPosition(view.state, active) : undefined) ?? view.state.selection.main.head
-  if (direction < 0) starts.reverse()
-  const next = starts.find(({ pos }) => direction * (pos - cursor) > 0) ?? starts[0]
+  const cursor = state.selection.main.head
+  const suggestion = active ? undefined : currentSuggestion(state)
+  const id = active || (!suggestion ? spans.find(s => s.from <= cursor && cursor < s.to)?.id : undefined)
+  const index = starts.findIndex(s => id ? s.id === id : !!suggestion && s.suggestion === suggestion)
+  return { starts, index }
+}
+
+export function reviewFeedback(state: EditorState) {
+  const { enabled, marks } = state.field(field)
+  if (!enabled) return null
+  const { starts, index } = reviewList(state)
+  const item = starts[index]
+  const note = item?.id ? marks.find(m => m.id === item.id)?.comment : undefined
+  return { position: index + 1, total: starts.length, note, reason: item?.suggestion?.reason }
+}
+
+export function stepReview(view: EditorView, direction: 1 | -1) {
+  const { starts, index } = reviewList(view.state)
+  if (!starts.length) return
+  const cursor = view.state.selection.main.head
+  const next = index >= 0 ? starts[(index + direction + starts.length) % starts.length]
+    : direction > 0 ? starts.find(s => s.pos >= cursor) ?? starts[0]
+    : starts.reverse().find(s => s.pos <= cursor) ?? starts[0]
   if (!next) return
   view.dispatch({ selection: { anchor: next.pos }, effects: [
     reviewTarget.of(next.id), EditorView.scrollIntoView(next.pos, { y: 'center' }),

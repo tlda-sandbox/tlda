@@ -21,7 +21,7 @@ import { STORE_HTTP } from './activeConfig'
 function serverBase(): string {
   return STORE_HTTP
 }
-import { openSourceAt } from './sourceEditorJump'
+import { visibleSourceEditor } from './sourceEditorJump'
 import { showSourceJumpNotice } from './texsync'
 import { chatInsertBus, chipContentStore, dropPillOnTarget } from './shapes/FleetPillShape'
 import { deleteFleetPill } from './shapes/fleet-pill-forensics'
@@ -856,7 +856,7 @@ function showSourceContextCard(
   projectName = '',
   inline = false,
 ): HTMLElement | null {
-  if (!inline && shapeId && (commentingOn(shapeId) || document.querySelector('.highlight-voice-card'))) return null
+  if (!inline && shapeId && ((!persistent && commentingOn(shapeId)) || document.querySelector('.highlight-voice-card'))) return null
   const displayLines = anchoredSourceLines(sourceLines)
   if (displayLines.length === 0) return null
 
@@ -891,7 +891,7 @@ function showSourceContextCard(
   header.appendChild(headerLabel)
 
   // "Open in editor" button
-  if (file && first.line) {
+  if (file && first.line && visibleSourceEditor(projectName)) {
     const editBtn = document.createElement('button')
     editBtn.textContent = '✎'
     editBtn.title = 'Open in editor'
@@ -915,7 +915,7 @@ function showSourceContextCard(
       const start = target.highlighted && !target.ambiguous && target.hlStart != null && target.hlEnd != null
         && target.hlStart >= 0 && target.hlEnd > target.hlStart && target.hlEnd <= target.content.length
         ? target.hlStart : undefined
-      void openSourceAt(projectName, {
+      visibleSourceEditor(projectName)?.jump({
         file: target.file, line: target.line, highlightId: shapeId,
         column: start == null || live?.meta.htmlPageShapeId ? undefined : start + 1,
       })
@@ -1022,7 +1022,11 @@ function showSourceContextCard(
 
   // Click card to insert chip into active chat input
   if (shapeId) {
-    card.style.cursor = 'grab'
+    // Inside the folded source the passage is a scroll surface. Only the
+    // file label starts a chip drag, never a swipe through the TeX.
+    const grip = inline ? headerLabel : card
+    grip.style.cursor = 'grab'
+    if (inline) card.addEventListener('pointerdown', e => e.stopPropagation())
     card.setAttribute('data-shape-id', shapeId)
     const highlighted = sourceLines.filter(sl => sl.highlighted === true)
     const first = highlighted.length > 0 ? highlighted[0] : sourceLines[0]
@@ -1031,7 +1035,8 @@ function showSourceContextCard(
 
     let dragState: { pillId: string | null; startX: number; startY: number; started: boolean } | null = null
 
-    card.addEventListener('pointerdown', (e) => {
+    grip.addEventListener('pointerdown', (e) => {
+      if ((e.target as Element).closest('button')) return
       e.stopPropagation()
       e.preventDefault()
       // Use HUD editor for pill creation (chat shapes live in HUD coordinate system)
@@ -1066,6 +1071,7 @@ function showSourceContextCard(
             dragState.pillId = pillId as unknown as string
             markFleetPillActive(String(pillId))
             pillEditor.cancel()
+            if (inline) return
             // Animate card shrinking into pill, then remove
             Object.assign(card.style, {
               transition: 'transform 0.2s ease-in, opacity 0.2s ease-in',
