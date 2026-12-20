@@ -76,6 +76,10 @@ test('HUD chrome keeps one interactive tree, preserves child state, and cleans u
   try {
     await act(async () => render())
     const strip = document.querySelector<HTMLElement>('[data-fleet-chrome-owner]')!
+    const maximize = strip.querySelector('.fleet-maximize-btn')!
+    assert.equal(maximize.getAttribute('aria-label'), 'Maximize')
+    assert.ok(maximize.querySelector('svg[aria-hidden="true"] path'))
+    assert.equal(maximize.textContent?.trim(), '', 'the icon does not depend on emoji font fallback')
     const anchor = document.querySelector('[data-fleet-chrome-anchor]')!
     assert.equal(anchor.querySelectorAll('button,[tabindex]').length, 0)
     assert.equal(document.querySelectorAll('#stateful-action').length, 1)

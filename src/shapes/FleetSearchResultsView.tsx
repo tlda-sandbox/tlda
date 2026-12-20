@@ -5,6 +5,7 @@ import { appendToken } from '../authToken'
 import { convertChatEvent } from '../fleet/fleet-data.mjs'
 import { renderChatLine, esc, timeShort } from '../fleet/chat-render.mjs'
 import { docPlaceChips } from '../fleet/utils.mjs'
+import { FleetDiagonalArrow } from './FleetDiagonalArrow'
 import { groupFleetSearchResults, type FleetSearchResultGroup } from '../fleet/search-query'
 import { fleetSearchResultParticipantLabel } from '../../shared/filter-semantics.mjs'
 // @ts-ignore — vanilla JS module
@@ -276,7 +277,7 @@ export function FleetSearchResultsView({
             onPointerDown={(e) => { e.stopPropagation(); noteSearchPressStart(e) }}
             onPointerUp={(e) => { e.stopPropagation(); if (searchPressVerified(e)) onOpenChatForResult(r) }}
             title="Open in chat"
-          >↗</span>
+          ><FleetDiagonalArrow /></span>
         )}
       </div>
     )

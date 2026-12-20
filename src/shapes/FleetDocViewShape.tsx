@@ -27,6 +27,7 @@ import {
 } from 'tldraw'
 import { fleetDocviewProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 import type { Editor, TLPageId } from 'tldraw'
+import { FleetDiagonalArrow } from './FleetDiagonalArrow'
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CanvasClipPanel, type ClipBounds } from '../CanvasClipPanel'
 import { JumpControls } from '../JumpControls'
@@ -772,7 +773,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
                 window.addEventListener('pointerup', onUp)
               }}
               title="Click: go to location. Drag: peel off to canvas."
-            >↗</button>
+            ><FleetDiagonalArrow /></button>
           </>
         )}
       </div>

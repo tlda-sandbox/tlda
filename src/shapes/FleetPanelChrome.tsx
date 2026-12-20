@@ -4,6 +4,7 @@ import type { Editor, TLShape } from 'tldraw'
 import { useValue } from 'tldraw'
 import { maximizeFleetPanel, maximizedFleetPanel, restoreFleetPanel, lockMaximizedFleetSize } from './fleet-maximize'
 import { selectFleetShapeForLayout } from './fleet-utils'
+import { FleetDiagonalArrow } from './FleetDiagonalArrow'
 
 export type PanelMaximizeControl = { maximized: boolean; toggle: () => void }
 
@@ -107,7 +108,7 @@ function FleetPanelBaseButtons({ editor, shape, maximize }: Pick<FleetPanelButto
           if (canvasMaximized) restoreFleetPanel()
           else maximizeFleetPanel(editor, shape)
         }}>
-        {maximized ? '↙' : '↗'}
+        <FleetDiagonalArrow restore={maximized} />
       </button>
       {canvasMaximized && <button className="fleet-lock-size-btn" title="Lock size for all maximized shapes"
         aria-label="Lock size for all maximized shapes"
