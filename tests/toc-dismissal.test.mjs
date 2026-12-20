@@ -18,21 +18,30 @@ test('outside pointer and frame clicks dismiss a drag-open TOC; a stopped drag a
   globalThis.document = dom.window.document
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   const states = []
+  let buttonMode = true
   window.addEventListener('toc-open-change', event => states.push(event.detail.open))
   const exports = {}
   runInNewContext(compiled, { exports, React, ...React, window, document,
     CustomEvent: window.CustomEvent, setTimeout, clearTimeout,
     HTML_PAGE_FORMATS: new Set(), ProjectContext: React.createContext(null),
-    subscribePref: () => () => {}, getPref: () => true,
+    subscribePref: () => () => {}, getPref: () => buttonMode,
     stopEventPropagation: event => event.stopPropagation(), PanelSearch: () => null,
   })
   const root = createRoot(document.getElementById('root'))
   const isOpen = () => document.querySelector('.doc-panel').classList.contains('doc-panel-open')
   const hover = () => window.dispatchEvent(new window.CustomEvent('toc-drop-hover', { detail: { active: true } }))
-  await act(async () => root.render(React.createElement(exports.DocumentPanel, { documentTab: () => null, prefsTab: () => null })))
+  const renderPanel = () => root.render(React.createElement(exports.DocumentPanel, { documentTab: () => null, prefsTab: () => null }))
+  await act(async () => renderPanel())
   try {
+    const panel = document.querySelector('.doc-panel')
+    assert.ok(panel.hasAttribute('inert'), 'closed controls cannot receive focus')
+    await act(async () => window.dispatchEvent(new window.CustomEvent('toc-toggle', { detail: { open: true } })))
+    assert.equal(panel.hasAttribute('inert'), false)
+    await act(async () => window.dispatchEvent(new window.CustomEvent('toc-toggle', { detail: { open: false } })))
+    assert.ok(panel.hasAttribute('inert'))
     await act(async () => hover())
     assert.equal(isOpen(), true)
+    assert.equal(panel.hasAttribute('inert'), false)
     await act(async () => document.getElementById('canvas').dispatchEvent(new window.Event('pointerdown', { bubbles: true })))
     assert.equal(isOpen(), false)
     assert.equal(states.at(-1), false)
@@ -47,6 +56,10 @@ test('outside pointer and frame clicks dismiss a drag-open TOC; a stopped drag a
     assert.equal(isOpen(), true)
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)) })
     assert.equal(isOpen(), false, 'opening must not cancel the drag-end timer')
+    assert.ok(panel.hasAttribute('inert'))
+    buttonMode = false
+    await act(async () => renderPanel())
+    assert.equal(panel.hasAttribute('inert'), false, 'CSS hover still opens the panel')
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

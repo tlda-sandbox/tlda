@@ -244,6 +244,8 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, he
     <>
       <div
         ref={panelRef}
+        // Pointer-events alone leaves hidden settings open to focus and input.
+        inert={buttonMode && !visible}
         className={`doc-panel${visible ? ' doc-panel-open' : ''}${isHtml ? ' doc-panel--html' : ''}${buttonMode ? ' doc-panel--button-mode' : ''}`}
         onPointerDown={(e) => {
           stopEventPropagation(e)
