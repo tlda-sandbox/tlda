@@ -3307,13 +3307,18 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       setProseStatus('')
       return
     }
-    if (!view || !project || (status !== 'ready' && status !== 'synced')) return
+    if (status !== 'ready' && status !== 'synced') {
+      setProseStatus(status === 'error' ? 'Prose check paused after a source error.' :
+        status === 'loading' ? 'Waiting for the source to load…' : 'Prose check paused until changes sync.')
+      return
+    }
+    if (!view || !project) return
+    setProseStatus('Checking prose…')
     const abort = new AbortController()
     const timer = setTimeout(async () => {
       try {
         const path = await resolveSourceFilePath(file)
         if (abort.signal.aborted) return
-        setProseStatus('Checking prose…')
         const url = projectApiPath(project, '/history/prose-review?file=' + encodeURIComponent(path)
           + (/\.tex$/i.test(path) ? '&paper=1' : ''))
         const count = await checkEditorProse(view, url, abort.signal)
