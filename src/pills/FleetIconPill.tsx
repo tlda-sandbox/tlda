@@ -378,6 +378,7 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
   const isDragRef = useRef(false)
   const selectedIdxRef = useRef<number | null>(null)
   const autoLayoutAppliedRef = useRef<string | null>(null)
+  const releasingTestLayout = useRef(false)
   const identifyingForUrlRef = useRef<string | null>(null)
 
   const applyPreset = useCallback((idx: number, source: LayoutSource = 'fan-preset') => {
@@ -429,7 +430,7 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
     let unsub: (() => void) | null = null
 
     const tryApplyVacuumDefault = () => {
-      if (cancelled) return
+      if (cancelled || releasingTestLayout.current) return
       const viewport = currentViewportSize()
       const deviceId = getDeviceId()
       if (!deviceId) return
@@ -458,6 +459,9 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
         // flushing them, so each removal is confirmed by the server (404 on the
         // shape) before release parks it.
         ;(window as unknown as { __tldaReleaseFleetShapes?: () => Promise<unknown> }).__tldaReleaseFleetShapes = async () => {
+          // Removing the last panel triggers the same store listener as an
+          // empty first load. Keep it quiet until the browser parks this tab.
+          releasingTestLayout.current = true
           const ids = mainEditor.store.allRecords()
             .filter(record => record.typeName === 'shape' && isFleetShapeForOwnerKey(record, userId, ownerDeviceId))
             .map(record => record.id)

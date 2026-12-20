@@ -414,6 +414,23 @@ test('a page opened at ?item=<label> goes to the item once and drops it from the
       openInitialPaperItem(editor as never, 'paper')
       assert.equal(win.location.search, '?project=paper', 'a hidden column never delays paper navigation')
       assert.deepEqual(centered[1], { x: 400, y: 1035 + (300 + 72) * (1035 / 792) + 900 / 6 })
+
+      const moves: Array<{ x: number; y: number; z: number }> = []
+      const narrow = Object.assign(editor, {
+        getCamera: () => ({ x: 0, y: 0, z: 0.2375 }),
+        getViewportScreenBounds: () => ({ x: 0, y: 0, w: 390, h: 844 }),
+        setCamera: (camera: { x: number; y: number; z: number }) => moves.push(camera),
+      })
+      win.history.replaceState(null, '', '/?project=paper&item=thm:exact')
+      openInitialPaperItem(narrow as never, 'paper')
+      assert.equal(moves.length, 1, 'map placeholders must give way to the addressed page')
+      assert.equal(moves[0].z, 390 / 800)
+      assert.equal(moves[0].x, 0)
+      const top = 1035 + (300 + 72) * (1035 / 792)
+      assert.ok(Math.abs((top + moves[0].y) * moves[0].z - 844 / 3) < 0.01)
+      win.history.replaceState(null, '', '/?project=paper&item=thm:exact&cz=0.2375')
+      openInitialPaperItem(narrow as never, 'paper')
+      assert.equal(moves.length, 1, 'an explicit map zoom is preserved')
     } finally {
       togglePaperLeanVisible('paper')
       unregister()

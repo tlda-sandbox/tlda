@@ -30,6 +30,7 @@ import { htmlIframeElements } from '../htmlIframeRegistry'
 import { navigateToAnchor, navigateToPage, navigateToSourcePage } from '../panels/helpers'
 import { recordPlaceDeparture } from '../placeStack'
 import { beginJump } from '../canvasJump'
+import { SPATIAL_MAP_ZOOM, SPATIAL_MID_ZOOM } from '../spatialDocumentWorld'
 import type { ProjectContextValue } from '../PanelContext'
 import { updateReferenceDocviews } from '../docviewReference'
 import { pdfToEditorCanvas, SYNCTEX_VIEWBOX_OFFSET } from '../synctexAnchor'
@@ -221,7 +222,7 @@ export function paperItemViewerContent(editor: Editor, item: string, texTarget: 
 
 /** A normal item click puts the passage a third of the way down the view
  * and brings its Lean declaration level with it when the column is visible. */
-function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectName'>, item: string, texTarget: string | null, showError: (message: string) => void, { recordDeparture = true } = {}) {
+function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectName'>, item: string, texTarget: string | null, showError: (message: string) => void, { recordDeparture = true, fitFromMap = false } = {}) {
   const label = paperItemLabel(item, texTarget)
   if (!label) {
     const loaded = allLabels().length
@@ -237,9 +238,18 @@ function openPaperItem(editor: Editor, doc: Pick<ProjectContextValue, 'projectNa
   }
   if (recordDeparture) recordPlaceDeparture(editor)
   const { place, pageShape, section, printedAt, known, y } = position
-  const view = editor.getViewportPageBounds()
-  const camera = recordDeparture ? beginJump(editor) : editor
-  camera.centerOnPoint({ x: place.pageBounds.x + place.pageBounds.width / 2, y: y + view.h / 6 })
+  const x = place.pageBounds.x + place.pageBounds.width / 2
+  if (fitFromMap && editor.getCamera().z <= SPATIAL_MAP_ZOOM) {
+    // At phone widths the initial fit with desktop margins can leave only
+    // map placeholders. Fit the addressed page and keep the item at one third.
+    const { w, h } = editor.getViewportScreenBounds()
+    const fit = Math.min(1, w / place.pageBounds.width)
+    const z = fit > SPATIAL_MAP_ZOOM ? fit : SPATIAL_MID_ZOOM
+    editor.setCamera({ x: w / (2 * z) - x, y: h / (3 * z) - y, z })
+  } else {
+    const camera = recordDeparture ? beginJump(editor) : editor
+    camera.centerOnPoint({ x, y: y + editor.getViewportPageBounds().h / 6 })
+  }
   if (!section || !isPaperLeanVisible(doc.projectName)) return
   // Hiding ends this alignment, even if the reader shows Lean again before
   // a delayed page measurement or the next layout pass.
@@ -337,7 +347,7 @@ export function openInitialPaperItem(editor: Editor, projectName: string) {
     openPaperItem(editor, { projectName }, item, texTarget, message => {
       log.error('paper-item', message)
       void import('../document-pages/navigateToast').then(({ showNavigateToast }) => showNavigateToast(editor, 'shape:none' as TLShapeId, message))
-    }, { recordDeparture: false })
+    }, { recordDeparture: false, fitFromMap: !params.has('cz') })
   }
   attempt()
 }
