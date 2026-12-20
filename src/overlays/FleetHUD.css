@@ -90,6 +90,15 @@ body.fleet-hud-open .fleet-hud-wrap {
   opacity: 1 !important;
 }
 
+/* The shared HUD layer can span hundreds of thousands of canvas pixels.
+   Let touch browsers composite each moving panel separately while keeping
+   menus and previews visible outside its bounds. */
+@media (pointer: coarse) {
+  .fleet-hud-wrap .tl-shape[data-shape-type^="fleet-"]:not([data-shape-type="fleet-pill"]) {
+    will-change: transform;
+  }
+}
+
 .fleet-hud-wrap .clip-panel-fullvp .tl-shape[data-shape-type="fleet-chat"],
 .fleet-hud-wrap .clip-panel-fullvp .tl-shape[data-shape-type="fleet-chat"] *,
 .fleet-hud-wrap .clip-panel-fullvp .tl-shape[data-shape-type="fleet-agents"],
