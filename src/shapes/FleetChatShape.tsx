@@ -126,7 +126,7 @@ import { isTerminalAvailableForAgent, visibleChatEvents } from '../fleet/fleet-c
 import type { Suggestion } from '../fleet-data-adapter'
 import { FleetUsageLimitNotice } from './FleetUsageLimitNotice'
 import { usageLimitedTarget } from '../fleet/usage-limited-target'
-import { dropPillOnTarget, commitRegisteredChatFilterDrop, chatInsertBus, filterDropPreview, chipContentStore, openAgentChat } from './FleetPillShape'
+import { dropPillOnTarget, commitRegisteredChatFilterDrop, chatInsertBus, filterDropPreview, chipContentStore, openAgentChat, defaultAgentChatTarget } from './FleetPillShape'
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter'
 import {
   addedPreviewTerms,
@@ -10263,22 +10263,6 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
             </div>,
             document.body,
           )}
-          <SendHint
-            sendTargets={sendTargets}
-            inputRef={inputRef}
-            onSubmit={() => {
-              const target = composerVoiceTargetSnapshotRef.current?.()
-              if (!target) { sendTapLog('submit without composer handle'); return }
-              if (submitWhenVoiceFinal(() => target.submitCurrent())) { sendTapLog('submit waiting on dictation'); return }
-              sendTapLog('submit', { accepted: target.submitCurrent() })
-            }}
-            onInterruptTier={(tier) => runInterruptTierRef.current(tier, 'rail')}
-            onActivateVoice={() => {
-              const ta = inputRef.current as HTMLTextAreaElement | null
-              if (ta) setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
-            }}
-            voiceGlyph={voiceIndicator.glyph ? { glyph: voiceIndicator.glyph, label: voiceIndicator.glyphLabel } : null}
-          />
           {deadTargetAgent && (
             <div
               className={'fleet-dead-agent-notice' + (reanimateStatus?.state === 'error' ? ' fleet-dead-agent-notice-error' : '')}
@@ -10300,7 +10284,23 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
           {!deadTargetAgent && (
             <FleetUsageLimitNotice key={sendTargetsKey} target={usageLimitTarget} loadOffer={loadUsageLimitOffer} move={moveUsageLimitedAgent} />
           )}
-          <div style={{ position: 'relative' }}>
+          <div className="fleet-composer-line" style={{ position: 'relative' }}>
+            <SendHint
+              sendTargets={sendTargets}
+              inputRef={inputRef}
+              onSubmit={() => {
+                const target = composerVoiceTargetSnapshotRef.current?.()
+                if (!target) { sendTapLog('submit without composer handle'); return }
+                if (submitWhenVoiceFinal(() => target.submitCurrent())) { sendTapLog('submit waiting on dictation'); return }
+                sendTapLog('submit', { accepted: target.submitCurrent() })
+              }}
+              onInterruptTier={(tier) => runInterruptTierRef.current(tier, 'rail')}
+              onActivateVoice={() => {
+                const ta = inputRef.current as HTMLTextAreaElement | null
+                if (ta) setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
+              }}
+              voiceGlyph={voiceIndicator.glyph ? { glyph: voiceIndicator.glyph, label: voiceIndicator.glyphLabel } : null}
+            />
             {/* Ghost drop preview — purple lozenges per dragged file (picture
                 glyph for images, document glyph otherwise) shown while a file is
                 dragged over the field. */}
@@ -11524,10 +11524,12 @@ export function FleetChatFilterMode({
     return buildFilterPreview(filter, role, pillOver.value, fromGroupIdx)
   }, [pillOver, filter, fromGroupIdx])
 
-  const replacePreview = useMemo(() => {
+  const replacement = useMemo(() => {
     if (!pillOver) return null
-    return fleetFilterForPillDrop(pillOver.pillType, pillOver.value)
+    if (pillOver.pillType === 'agent') return defaultAgentChatTarget(pillOver.value)
+    return { filter: fleetFilterForPillDrop(pillOver.pillType, pillOver.value), trafficMode: undefined }
   }, [pillOver])
+  const replacePreview = replacement?.filter ?? null
 
   // The SEND display and the SEND commit share one memo, so the previewed
   // list is always exactly what a drop would write.
@@ -11588,6 +11590,7 @@ export function FleetChatFilterMode({
       filterDropPreview.toPreview = toPreview
       filterDropPreview.fromPreview = fromPreview
       filterDropPreview.replacePreview = replacePreview
+      filterDropPreview.replaceTrafficMode = replacement?.trafficMode
       filterDropPreview.sendTargetsPreview = sendTargetsPreview
       filterDropPreview.groupPreview = groupPreview
       filterDropPreview.activePaneRole = activePaneRole
@@ -11639,6 +11642,7 @@ export function FleetChatFilterMode({
       filterDropPreview.toPreview = null
       filterDropPreview.fromPreview = null
       filterDropPreview.replacePreview = null
+      filterDropPreview.replaceTrafficMode = undefined
       filterDropPreview.sendTargetsPreview = null
       filterDropPreview.groupPreview = null
       filterDropPreview.activePaneRole = null
@@ -11655,6 +11659,7 @@ export function FleetChatFilterMode({
         filterDropPreview.toPreview = null
         filterDropPreview.fromPreview = null
         filterDropPreview.replacePreview = null
+        filterDropPreview.replaceTrafficMode = undefined
         filterDropPreview.sendTargetsPreview = null
         filterDropPreview.groupPreview = null
         filterDropPreview.activePaneRole = null
@@ -11663,7 +11668,7 @@ export function FleetChatFilterMode({
         filterDropPreview.intentKey = null
       }
     }
-  }, [pillOver, dropPreviews, toPreview, fromPreview, replacePreview, sendTargetsPreview, groupPreview, activePaneRole, shapeId])
+  }, [pillOver, dropPreviews, toPreview, fromPreview, replacement, replacePreview, sendTargetsPreview, groupPreview, activePaneRole, shapeId])
 
   // Render a single chip (role:label) — matches dashboard's chipHtml
   function renderChip(role: string, label: string, opts?: { ghost?: boolean; dashed?: boolean; x?: { ci: number; ti: number } }) {
@@ -11907,7 +11912,7 @@ export function FleetChatFilterMode({
               <FleetAgentDirectoryList
                 rows={visibleFilterRows}
                 onAgentPointerDown={(e, agentRow) => startDrag(e, 'agent', agentRow.exactName, agentRow.displayName, agentRow.color, () => {
-                  updateChatProps({ filter: fleetFilterForPillDrop('agent', agentRow.exactName) })
+                  updateChatProps(defaultAgentChatTarget(agentRow.exactName))
                   onClose?.()
                   chatInsertBus.dispatchEvent(new CustomEvent('focus-input', { detail: { chatId: shapeId } }))
                 })}

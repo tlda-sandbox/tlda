@@ -1,4 +1,5 @@
 import type { TLShapeId } from 'tldraw'
+import type { FleetChatTrafficMode } from './fleet-agent-filter-choices'
 import { hashUiIntentState, type UiIntentTransaction } from '../uiIntentTelemetry'
 
 type FleetFilter = [string, string][][]
@@ -9,6 +10,7 @@ export type FleetChatShapeRecord = {
   isLocked?: boolean
   props?: {
     filter?: FleetFilter
+    trafficMode?: FleetChatTrafficMode
   }
   meta?: {
     sendTargets?: string[] | null
@@ -19,7 +21,7 @@ type FleetChatUpdate = {
   id: TLShapeId
   type: 'fleet-chat'
   isLocked?: boolean
-  props?: { filter?: FleetFilter }
+  props?: FleetChatShapeRecord['props']
   meta?: { sendTargets?: string[] | null }
 }
 
@@ -38,10 +40,6 @@ const defaultScheduleRenderCheck: RenderScheduler = (check) => {
   }
 }
 
-function filterHash(shape: FleetChatShapeRecord | undefined) {
-  return hashUiIntentState(shape?.props?.filter || [])
-}
-
 function asFleetChatShape(value: unknown): FleetChatShapeRecord | undefined {
   if (!value || typeof value !== 'object') return undefined
   const shape = value as Partial<FleetChatShapeRecord>
@@ -54,7 +52,7 @@ export function applyFilterPreviewWithIntent(
   preview: FleetFilter,
   intent: UiIntentTransaction | null,
   scheduleRenderCheck: RenderScheduler = defaultScheduleRenderCheck,
-  opts?: { clearSendTargets?: boolean },
+  opts?: { clearSendTargets?: boolean; trafficMode?: FleetChatTrafficMode },
 ) {
   const wasLocked = targetChat.isLocked
   // GROUP/DM conversation switches reset any explicit send list to derived
@@ -62,12 +60,17 @@ export function applyFilterPreviewWithIntent(
   // the meta list so a reset-only commit is still detected as a real change.
   // The reset writes null, not undefined: shape meta is raw JSON, where an
   // undefined member fails validation and aborts the whole commit.
-  const hashState = (filter: FleetFilter | undefined, sendTargets: string[] | null | undefined) =>
-    opts?.clearSendTargets
-      ? hashUiIntentState({ filter: filter || [], sendTargets: sendTargets ?? null })
-      : hashUiIntentState(filter || [])
-  const beforeHash = hashState(targetChat.props?.filter, targetChat.meta?.sendTargets)
-  const expectedHash = hashState(preview, undefined)
+  const props = { filter: preview, ...(opts?.trafficMode && { trafficMode: opts.trafficMode }) }
+  const hashState = (shape?: Pick<FleetChatShapeRecord, 'props' | 'meta'>) =>
+    opts?.clearSendTargets || opts?.trafficMode
+      ? hashUiIntentState({
+          filter: shape?.props?.filter || [],
+          ...(opts.clearSendTargets && { sendTargets: shape?.meta?.sendTargets ?? null }),
+          ...(opts.trafficMode && { trafficMode: shape?.props?.trafficMode }),
+        })
+      : hashUiIntentState(shape?.props?.filter || [])
+  const beforeHash = hashState(targetChat)
+  const expectedHash = hashState({ props })
   const target = { shapeId: targetChat.id, type: 'fleet-chat' }
   intent?.mutationRequest({
     target,
@@ -78,15 +81,13 @@ export function applyFilterPreviewWithIntent(
   editor.updateShape({
     id: targetChat.id,
     type: 'fleet-chat',
-    props: { filter: preview },
+    props,
     ...(opts?.clearSendTargets ? { meta: { sendTargets: null } } : null),
   })
   if (wasLocked) editor.updateShape({ id: targetChat.id, type: 'fleet-chat', isLocked: true })
 
   const updated = asFleetChatShape(editor.getShape(targetChat.id))
-  const committedHash = opts?.clearSendTargets
-    ? hashState(updated?.props?.filter, updated?.meta?.sendTargets)
-    : filterHash(updated)
+  const committedHash = hashState(updated)
   if (committedHash === beforeHash) {
     intent?.failure('no-state-change', {
       target,
@@ -115,9 +116,7 @@ export function applyFilterPreviewWithIntent(
   if (intent) {
     scheduleRenderCheck(() => {
       const rendered = asFleetChatShape(editor.getShape(targetChat.id))
-      const renderedHash = opts?.clearSendTargets
-        ? hashState(rendered?.props?.filter, rendered?.meta?.sendTargets)
-        : filterHash(rendered)
+      const renderedHash = hashState(rendered)
       if (renderedHash === expectedHash) {
         intent.renderConfirmed({
           renderCheck: 'fleet-chat.props.filter',

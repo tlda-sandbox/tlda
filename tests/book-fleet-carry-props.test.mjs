@@ -7,11 +7,11 @@ import { FLEET_CARRY_PROP_ALLOWLIST, carriedPropsFor } from '../src/bookFleetCar
 // Doc-bound content (docview position, source-editor file) resets to defaults
 // in the new room instead of pointing at the old chapter.
 
-test('chat carries its fleet-scoped filter, nothing else', () => {
-  const filter = [[['from', 'skip']]]
+test('chat carries its filter, traffic mode and query together', () => {
+  const filter = [[['dm', 'reader']]]
   assert.deepEqual(
-    carriedPropsFor('fleet-chat', { filter, query: 'q', userId: 'u', deviceId: 'd', w: 1, page: 3 }),
-    { filter, query: 'q' },
+    carriedPropsFor('fleet-chat', { filter, trafficMode: 'quiet', query: 'q', userId: 'u', deviceId: 'd', w: 1, page: 3 }),
+    { filter, trafficMode: 'quiet', query: 'q' },
   )
 })
 

@@ -2,6 +2,7 @@ import {
   fleetFilterLabels,
 } from '../../shared/filter-semantics.mjs'
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter.ts'
+import type { FleetChatTrafficMode } from './fleet-agent-filter-choices.ts'
 
 export type FleetFilterDropRole = 'to' | 'from' | 'replace' | 'send' | 'group'
 export type FleetFilterPreview = [string, string][][]
@@ -10,6 +11,7 @@ export type FleetFilterDropPreviewState = {
   toPreview: FleetFilterPreview | null
   fromPreview: FleetFilterPreview | null
   replacePreview: FleetFilterPreview | null
+  replaceTrafficMode?: FleetChatTrafficMode
   sendTargetsPreview: string[] | null
   groupPreview: FleetFilterPreview | null
   activePaneRole: FleetFilterDropRole | null
@@ -17,7 +19,7 @@ export type FleetFilterDropPreviewState = {
 
 export type FleetDropCommit =
   | { kind: 'sendTargets', targets: string[] }
-  | { kind: 'filter', preview: FleetFilterPreview, clearSendTargets: boolean }
+  | { kind: 'filter', preview: FleetFilterPreview, clearSendTargets: boolean, trafficMode?: FleetChatTrafficMode }
 
 export type FleetFilterDropBounds = {
   x: number
@@ -94,6 +96,9 @@ export function resolveDropCommit(
   }
   const preview = filterPreviewForDropRole(state, role)
   if (!preview) return null
+  if (role === 'replace' && state.replaceTrafficMode) {
+    return { kind: 'filter', preview, clearSendTargets: true, trafficMode: state.replaceTrafficMode }
+  }
   return { kind: 'filter', preview, clearSendTargets: role === 'group' || role === 'replace' }
 }
 

@@ -16,7 +16,7 @@
 export const FLEET_CARRY_PROP_ALLOWLIST: Readonly<Record<string, readonly string[]>> = {
   // Fleet-scoped conversation filters (the layout recreator already preserves
   // these across rebuilds) plus the panel's own search text.
-  'fleet-chat': ['filter', 'query'],
+  'fleet-chat': ['filter', 'trafficMode', 'query'],
   // A fleet-history query; the room it was typed in is irrelevant.
   'fleet-search': ['query'],
   // Live-session participant keys re-resolve in the new room; dropping them

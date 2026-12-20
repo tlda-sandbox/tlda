@@ -22,7 +22,7 @@ import { myTldaUrl } from '../fleet/tldaUrl.mjs'
 // @ts-ignore — vanilla JS module
 import { getHumanId, getHumanName, getDeviceId, whenDeviceReady } from '../fleet/fleet-data.mjs'
 import { getPref } from '../preferences'
-import { fleetChatTargetForMode } from './fleet-agent-filter-choices'
+import { fleetChatTargetForMode, type FleetFilterUpdate } from './fleet-agent-filter-choices'
 import {
   createTemporaryMarkdownSurfaceRequest,
   temporaryMarkdownShapeMeta,
@@ -139,6 +139,7 @@ export const filterDropPreview = {
   toPreview: null as [string, string][][] | null,
   fromPreview: null as [string, string][][] | null,
   replacePreview: null as [string, string][][] | null,
+  replaceTrafficMode: undefined as FleetFilterUpdate['trafficMode'] | undefined,
   sendTargetsPreview: null as string[] | null,
   groupPreview: null as [string, string][][] | null,
   activePaneRole: null as FleetFilterDropRole | null,
@@ -539,7 +540,7 @@ export function commitRegisteredChatFilterDrop(
     chatInsertBus.dispatchEvent(new CustomEvent('send-targets-applied', { detail: { chatId } }))
   } else {
     applyFilterPreviewWithIntent(editor as unknown as FleetFilterIntentEditor, chat, commit.preview, intent,
-      undefined, commit.clearSendTargets ? { clearSendTargets: true } : undefined)
+      undefined, commit.clearSendTargets ? commit : undefined)
     chatInsertBus.dispatchEvent(new CustomEvent('filter-applied', { detail: { chatId } }))
   }
   if (pillType === 'agent') completeFleetAgentChatDrop(getHumanId(), getDeviceId())
@@ -624,7 +625,7 @@ export async function dropPillOnTarget(
         chatInsertBus.dispatchEvent(new CustomEvent('send-targets-applied', { detail: { chatId: targetChat.id } }))
       } else {
         applyFilterPreviewWithIntent(previewEditor as unknown as FleetFilterIntentEditor, targetChat, commit.preview, intent,
-          undefined, commit.clearSendTargets ? { clearSendTargets: true } : undefined)
+          undefined, commit.clearSendTargets ? commit : undefined)
         chatInsertBus.dispatchEvent(new CustomEvent('filter-applied', { detail: { chatId: targetChat.id } }))
       }
       completeAgentDropGuide()
@@ -714,7 +715,7 @@ export async function dropPillOnTarget(
           }))
         } else {
           applyFilterPreviewWithIntent(hitEditor as unknown as FleetFilterIntentEditor, hitShape as FleetChatShapeRecord, commit.preview, intent,
-            undefined, commit.clearSendTargets ? { clearSendTargets: true } : undefined)
+            undefined, commit.clearSendTargets ? commit : undefined)
           chatInsertBus.dispatchEvent(new CustomEvent('filter-applied', {
             detail: { chatId: hitShape.id },
           }))
@@ -924,28 +925,36 @@ export async function dropPillOnTarget(
       meta: { ...anchorMeta } as unknown as Partial<JsonObject>,
     })
   } else if (!content && (!hitShape || hitShape.type !== 'fleet-agents')) {
+    const target = draggedPillType === 'agent'
+      ? defaultAgentChatTarget(value)
+      : { filter: fleetFilterForPillDrop(draggedPillType, value) }
     if (frame.viewportId && hudOrigins(createEditor)) {
       const pointer = pagePointToClient(editor, pagePoint, frame.viewportId)
       const rect = panelPreview(createEditor, pointer, FLEET_TOOL_DIMS['fleet-chat'])
-      await createHudPanel(createEditor, 'fleet-chat', rect, { filter: fleetFilterForPillDrop(draggedPillType, value) })
+      await createHudPanel(createEditor, 'fleet-chat', rect, target)
       return
     }
     await createFleetShape(createEditor, 'fleet-chat', createPagePoint.x, createPagePoint.y, {
       w: CHAT_W,
       h: CHAT_H,
-      filter: fleetFilterForPillDrop(draggedPillType, value),
+      ...target,
     })
   }
 }
 
-function retargetOwnedFleetChat(editor: Editor, chat: TLShape, filter: [string, string][][]): string {
+export function defaultAgentChatTarget(agentName: string) {
+  return fleetChatTargetForMode(getHumanName() || getHumanId(), agentName, getPref('fleet-chat-default-mode'))
+}
+
+function retargetOwnedFleetChat(editor: Editor, chat: TLShape, target: FleetFilterUpdate): string {
   const record: FleetChatShapeRecord = {
     id: chat.id,
     type: 'fleet-chat',
     isLocked: chat.isLocked,
   }
   editor.run(() => {
-    applyFilterPreviewWithIntent(editor as unknown as FleetFilterIntentEditor, record, filter, null)
+    applyFilterPreviewWithIntent(editor as unknown as FleetFilterIntentEditor, record, target.filter, null,
+      undefined, { trafficMode: target.trafficMode })
   })
   if (!chat.isLocked) editor.select(chat.id)
   chatInsertBus.dispatchEvent(new CustomEvent('focus-input', { detail: { chatId: chat.id } }))
@@ -963,32 +972,26 @@ export async function openAgentChat(
   screenPoint: { x: number; y: number },
   frame: FleetInteractionFrame,
 ): Promise<string | null> {
-  const { filter, trafficMode } = fleetChatTargetForMode(
-    getHumanName() || getHumanId(),
-    agentName,
-    getPref('fleet-chat-default-mode'),
-  )
+  const target = defaultAgentChatTarget(agentName)
   const agentFilter = fleetFilterForPillDrop('agent', agentName)
   const indexChat = editor.getShape('shape:index-chat' as TLShapeId)
   if (indexChat && (indexChat.type as string) === 'fleet-chat') {
-    return retargetOwnedFleetChat(editor, indexChat, filter)
+    return retargetOwnedFleetChat(editor, indexChat, target)
   }
   const ownedChats = editor.getCurrentPageShapes().filter(s => (s.type as string) === 'fleet-chat' && isMyFleetShape(s))
-  const existing = chatWithFilter(ownedChats, filter) || chatWithFilter(ownedChats, agentFilter)
+  const existing = chatWithFilter(ownedChats, target.filter) || chatWithFilter(ownedChats, agentFilter)
   if (existing) {
-    if (!existing.isLocked) editor.select(existing.id)
-    chatInsertBus.dispatchEvent(new CustomEvent('focus-input', { detail: { chatId: existing.id } }))
-    return existing.id
+    return retargetOwnedFleetChat(editor, existing, target)
   }
   const phoneMode = typeof window !== 'undefined' && (document.body?.classList?.contains('phone-mode') || isPhoneViewport())
   if (phoneMode && ownedChats.length > 0) {
     const primaryChat = ownedChats.slice().sort((a, b) => a.x - b.x)[0]
-    const retargetedId = retargetOwnedFleetChat(editor, primaryChat, filter)
+    const retargetedId = retargetOwnedFleetChat(editor, primaryChat, target)
     completeFleetAgentChatDrop(getHumanId(), getDeviceId())
     return retargetedId
   }
   editor.markHistoryStoppingPoint?.()
-  const id = await placeFleetShapeAtScreenPoint(editor, 'fleet-chat', screenPoint.x, screenPoint.y, CHAT_W, CHAT_H, { filter, trafficMode }, { frame })
+  const id = await placeFleetShapeAtScreenPoint(editor, 'fleet-chat', screenPoint.x, screenPoint.y, CHAT_W, CHAT_H, target, { frame })
   if (id) completeFleetAgentChatDrop(getHumanId(), getDeviceId())
   return id
 }

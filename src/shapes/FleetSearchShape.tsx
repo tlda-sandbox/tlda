@@ -24,7 +24,7 @@ import { fleetSearchProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 import { useState, useCallback, useRef, useMemo, useEffect, useContext, memo } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { getFleetSearchContinuation, searchFleet, useFleetChatAgents, useFleetProjects, useFleetTasks, type FleetSearchFilters } from '../fleet-data-adapter'
-import { fleetSearchResultAgentChatFilter } from '../../shared/filter-semantics.mjs'
+import { fleetSearchResultTargetAgentLabel } from '../../shared/filter-semantics.mjs'
 import katex from 'katex'
 import { getActiveMacros } from '../katexMacros'
 import MarkdownIt from 'markdown-it'
@@ -42,7 +42,7 @@ import {
   type SearchAutocompleteSuggestion,
 } from '../fleet/search-autocomplete'
 import { FleetHudRenderGate, useIsInViewport } from './useIsInViewport'
-import { dropPillOnTarget } from './FleetPillShape'
+import { defaultAgentChatTarget, dropPillOnTarget } from './FleetPillShape'
 import { deleteFleetPill } from './fleet-pill-forensics'
 import { markFleetPillActive, markFleetPillInactive, transientFleetPillProps } from './fleet-pill-transient'
 import { dragCoordinator } from './dragCoordinator'
@@ -611,14 +611,14 @@ function FleetSearchInner({ shape, expandedRows }: { shape: any; expandedRows: S
 
   // Create a real fleet-chat shape on top of this search shape, filtered to the result's agent
   const openChatForResult = useCallback(async (result: any) => {
-    const filter = fleetSearchResultAgentChatFilter(result, { agents }) as [string, string][][]
-    if (!filter.length) return
+    const agent = fleetSearchResultTargetAgentLabel(result, { agents })
+    if (!agent) return
     const rec = editor.getShape(shape.id) as any
     if (!rec) return
     const newId = await createFleetShape(editor, 'fleet-chat', rec.x, rec.y + CHAT_HEADER_H, {
       w: rec.props.w,
       h: rec.props.h - CHAT_HEADER_H,
-      filter,
+      ...defaultAgentChatTarget(agent),
     })
     if (!newId) return
     editor.bringToFront([newId as any])

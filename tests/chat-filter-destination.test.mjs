@@ -187,8 +187,11 @@ test('fast release resolves the release point across all five zones', () => {
     assert.equal(events.at(-1).type, 'filter-applied')
   }
   // DM/replace: replace filter plus reset.
+  preview.replacePreview = [[['dm', 'reader']]]
+  preview.replaceTrafficMode = 'quiet'
   drop('replace', null)
   assert.deepEqual(appliedFilters.at(-1)[2], preview.replacePreview)
+  assert.equal(appliedFilters.at(-1)[5]?.trafficMode, 'quiet')
   assert.equal(appliedFilters.at(-1)[5]?.clearSendTargets, true)
   // TO/FROM, stale foreign roles: their filters, no reset.
   drop('to', 'send')

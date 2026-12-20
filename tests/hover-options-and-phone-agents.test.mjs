@@ -222,7 +222,7 @@ test('phone agents panel and chat filter choices support tap-to-switch, pan-y sc
   assert.match(openFn, /shape:index-chat/)
   assert.match(openFn, /phone-mode/)
   assert.match(openFn, /isPhoneViewport\(\)/)
-  assert.match(openFn, /retargetOwnedFleetChat\(editor,\s*primaryChat,\s*filter\)/)
+  assert.match(openFn, /retargetOwnedFleetChat\(editor,\s*primaryChat,\s*target\)/)
   assert.match(openFn, /placeFleetShapeAtScreenPoint\(editor,\s*'fleet-chat'/)
 
   // FleetChatFilterMode & FleetUnreadAgentRail: load awake agents, paginate on scroll, filter by search/awake, and switch filter on tap
@@ -230,7 +230,7 @@ test('phone agents panel and chat filter choices support tap-to-switch, pan-y sc
   assert.match(filterMode, /loadAwakeFleetAgents\(\)/)
   assert.match(filterMode, /loadNextAgentsPage\(\)/)
   assert.match(filterMode, /fleet-filter-choices-search/)
-  assert.match(filterMode, /updateChatProps\(\{\s*filter:\s*fleetFilterForPillDrop\('agent',\s*agentRow\.exactName\)\s*\}\)/)
+  assert.match(filterMode, /updateChatProps\(defaultAgentChatTarget\(agentRow\.exactName\)\)/)
 
   // Phone scrolling has an explicit lane; names remain flexible and draggable.
   const phoneCss = css.slice(css.indexOf('body.phone-mode .fleet-agents-body,'), css.indexOf('/* --- Section headers (dead) --- */'))
