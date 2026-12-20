@@ -3270,7 +3270,7 @@ type AnchoredChatListProps<T extends AnchoredChatItem> = {
   // means no persistence: current behaviour exactly.
   persistKey?: string | null
   renderItem: (item: T) => React.ReactNode
-  onStartReached?: (window: number) => boolean
+  onStartReached?: (window: number, readerPull?: boolean) => boolean
   initialHistoryWindow?: number
   // Where the held scrollback ends (the oldest event the buffer holds, whether
   // or not it renders). A change means an older page arrived.
@@ -3637,11 +3637,11 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     }
   }, [initialHistoryWindow, onStartReached, viewportHeight])
 
-  const setTailMode = useCallback((next: boolean, getDetail: () => Record<string, unknown>) => {
+  const setTailMode = useCallback((next: boolean, getDetail: () => Record<string, unknown>, requestedEarlier = false) => {
     if (tailModeRef.current === next) return
     tailModeRef.current = next
     onTailModeChange?.(next, getDetail())
-    if (!next) {
+    if (!next && !requestedEarlier) {
       // The buffer can now retain history. Re-arm even if a reply fetched
       // before departure was trimmed and therefore never moved its boundary.
       didStartReachRef.current = false
@@ -4902,8 +4902,14 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
         syncSlice()
         syncSensorExtent()
       } else {
-        // Hard top: an upward push moves nothing and changes no intent. Hold the
-        // content by moving the slice with the sensor, as the tail branch does;
+        // A full buffer can render less than one screen. There is then no
+        // distance to scroll to leave the tail, or to re-arm a failed read.
+        // Leave the tail only if there is a page to retain.
+        if (gestureUp && fromInput && !horizontalPan && !pendingDepartureRef.current
+          && onStartReached?.(initialHistoryWindow, true)) {
+          setTailMode(false, () => scrollSnapshot(previousTop, previousTop, 'gesture'), true)
+        }
+        // Hold the content by moving the slice with the sensor, as at the tail;
         // never write scrollTop under the hand. Recentring here wrote it on
         // every other scroll event of a touch drag, and a chat shorter than its
         // panel vibrated 20px under the finger. The sensor drifts up instead,
@@ -4917,7 +4923,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       setModelTop(modelTopRef.current, { fromGesture: true, gestureDown: true, gestureUp: false })
     }
     if (nextSensorTop < ANCHORED_SENSOR_EDGE || nextSensorTop > ANCHORED_SENSOR_HEIGHT - ANCHORED_SENSOR_EDGE) recenterSensor(el)
-  }, [recenterSensor, setModelTop, syncSensorExtent, syncSlice, tailTop])
+  }, [initialHistoryWindow, onStartReached, recenterSensor, scrollSnapshot, setModelTop, setTailMode, syncSensorExtent, syncSlice, tailTop])
 
   function noteRowAction(target: EventTarget | null) {
     const element = target as Element | null
@@ -10129,7 +10135,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
                 setScroller={setAnchoredChatScroller}
                 initialHistoryWindow={CHAT_FIRST_PAGE}
                 historyBoundary={historyBoundary}
-                onStartReached={(window) => requestEarlierBufferedChatHistory(chatEventBufferKey, window)}
+                onStartReached={(window, readerPull) => requestEarlierBufferedChatHistory(chatEventBufferKey, window, readerPull)}
                 onAtBottomChange={setAtBottom}
                 onTailModeChange={(followingTail, detail) => {
                   userScrolledUpRef.current = !followingTail

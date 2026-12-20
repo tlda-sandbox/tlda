@@ -492,12 +492,13 @@ export function newestBufferedEventTimestamp(bufferKey: string | null | undefine
   return newest
 }
 
-export function requestEarlierBufferedChatHistory(bufferKey: string | null, window: number): boolean {
+export function requestEarlierBufferedChatHistory(bufferKey: string | null, window: number, readerPull = false): boolean {
   if (!bufferKey) return false
   const buffer = eventBuffers.get(bufferKey)
   // A jump to the tail trims before the viewport has moved. The old visible
   // top can still trigger prefetch, but this buffer cannot keep the reply.
-  if (buffer?.pinned && buffer.store.size >= buffer.maxEvents) return false
+  // An explicit pull leaves the tail as soon as the request is issued.
+  if (!readerPull && buffer?.pinned && buffer.store.size >= buffer.maxEvents) return false
   return requestEarlierChatHistory(bufferKey, oldestBufferedEventCursor(bufferKey), window)
 }
 

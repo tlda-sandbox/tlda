@@ -13,6 +13,7 @@ import {
   chatHistoryCursor,
   dispatchFilterEvents,
   requestEarlierChatHistory,
+  resubscribeAll,
   setChatSubscriptionTransport,
   subscribeChat,
 } from '../src/fleet/chat-subscription.mjs'
@@ -26,6 +27,52 @@ function harness(key) {
   const lastBefore = () => sent.filter(s => s.operation === 'subscribe-filter').at(-1).payload.before
   return { sent, page, lastBefore, dispose }
 }
+
+test('a failed read permits the next pull without duplicating a pending page or reading beyond the end', () => {
+  const key = 'chat:retry-older'
+  const h = harness(key)
+  const held = '2026-05-01T00:00:00.000Z'
+  assert.equal(requestEarlierChatHistory(key, held), true)
+  assert.equal(requestEarlierChatHistory(key, held), false)
+  h.page({ requestBefore: held, error: 'search timed out' })
+  assert.equal(h.sent.length, 2, 'a failure does not trigger automatic retries')
+  assert.equal(requestEarlierChatHistory(key, held), true)
+  h.page({ requestBefore: held, hasMore: false })
+  assert.equal(requestEarlierChatHistory(key, held), false)
+  h.dispose()
+})
+
+test('a failed first page can be fetched again with no cursor', () => {
+  const key = 'chat:retry-first'
+  const h = harness(key)
+  h.page({ error: 'timeout', requestBefore: null })
+  assert.equal(requestEarlierChatHistory(key, null), true)
+  assert.equal(h.lastBefore(), undefined)
+  assert.equal(requestEarlierChatHistory(key, null), false)
+  h.page({ requestBefore: null, hasMore: false })
+  assert.equal(requestEarlierChatHistory(key, null), false)
+  h.dispose()
+})
+
+test('send failure and reconnect both release an unanswered pull', async () => {
+  const key = 'chat:interrupted-pull'
+  const h = harness(key)
+  const timestamp = '2026-05-01T00:00:00.000Z'
+  const held = chatHistoryCursor(timestamp, 9)
+  h.page({ requestBeforeId: null, hasMore: true })
+  setChatSubscriptionTransport(async () => { throw Error('disconnected') })
+  assert.equal(requestEarlierChatHistory(key, held), true)
+  await new Promise(resolve => setImmediate(resolve))
+  setChatSubscriptionTransport(async () => {})
+  assert.equal(requestEarlierChatHistory(key, held), true)
+  h.page({ requestBefore: null, requestBeforeId: null })
+  assert.equal(requestEarlierChatHistory(key, held), false, 'newest page did not answer the pull')
+  await resubscribeAll()
+  assert.equal(requestEarlierChatHistory(key, held), true)
+  h.page({ requestBefore: timestamp, error: 'timeout' })
+  assert.equal(requestEarlierChatHistory(key, held), true, 'errors omit the ID')
+  h.dispose()
+})
 
 test('an empty first page with a cursor gives an empty buffer something to page from', () => {
   const h = harness('chat:empty-first')

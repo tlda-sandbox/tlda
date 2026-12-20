@@ -173,6 +173,38 @@ test('a panel opened on an empty buffer pages from the first boundary it is give
   await act(async () => root.unmount())
 })
 
+test('pushing upward when all visible rows fit can page past a full pinned buffer', async () => {
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+  const root = createRoot(document.getElementById('root')!)
+  let pinned = true
+  let pulls = 0
+  await act(async () => root.render(createElement(AnchoredChatList as any, {
+    items: [{ key: 'short' }],
+    resetKey: 'short',
+    renderItem: () => createElement('div', null, 'short'),
+    onTailModeChange: (tail: boolean) => { pinned = tail },
+    onStartReached: (_size: number, readerPull: boolean) => {
+      if (!readerPull) return false
+      pulls++
+      return true
+    },
+    historyBoundary: '2026-11-13T10:00:00.000Z',
+  })))
+  const scroller = document.querySelector('.fleet-chat-log-anchored') as HTMLElement
+  assert.equal(pinned, true)
+  assert.equal(pulls, 0)
+  await act(async () => {
+    noteReaderWheel(scroller)
+    scroller.scrollTop -= 200
+    scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
+  })
+  assert.equal(pulls, 1)
+  assert.equal(pinned, false, 'keep the requested page when it arrives')
+  await act(async () => root.unmount())
+})
+
 test('departing the tail requests older rows only after the buffer stops trimming them', async () => {
   const { act, createElement, createRef } = await import('react')
   const { createRoot } = await import('react-dom/client')

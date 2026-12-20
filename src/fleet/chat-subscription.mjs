@@ -20,7 +20,7 @@ import { noteServerDelivery } from './filter-equivalence.mjs'
 
 const NS = 'chat-subscription'
 
-/** @type {Map<string, {filter: unknown, window: number, onEvents: (events: readonly object[], meta: {subId: string, reason: string, browserReceivedAtMs?: number, hasMore?: boolean, nextCursor?: string|null, truncated?: boolean, error?: string|null}) => void, humanId: string|null, humanName: string|null, correlationKey: string|null, newestHeld: (() => string|null)|null, filterKey: string, supportsHistoryIds: boolean, exhaustedBefore: string|null, continuation: {anchor: string|null, cursor: string}|null}>} */
+/** @type {Map<string, {filter: unknown, window: number, onEvents: (events: readonly object[], meta: {subId: string, reason: string, browserReceivedAtMs?: number, hasMore?: boolean, nextCursor?: string|null, truncated?: boolean, error?: string|null}) => void, humanId: string|null, humanName: string|null, correlationKey: string|null, newestHeld: (() => string|null)|null, filterKey: string, supportsHistoryIds: boolean, pendingBefore: string|null, retryFirst: boolean, exhaustedBefore: string|null, continuation: {anchor: string|null, cursor: string}|null}>} */
 const _subs = new Map()
 let _nextSubId = 1
 
@@ -130,6 +130,8 @@ export function subscribeChat(filter, window, onEvents, { humanId = null, humanN
     filter, window, onEvents, humanId, humanName, correlationKey, newestHeld,
     filterKey: JSON.stringify(filter ?? null),
     supportsHistoryIds: false,
+    pendingBefore: null,
+    retryFirst: false,
     exhaustedBefore: null,
     continuation: null,
   })
@@ -141,7 +143,12 @@ export function subscribeChat(filter, window, onEvents, { humanId = null, humanN
       'subscribe-filter',
       { subId, filter, humanId, humanName, window },
       { subId, filterKey: JSON.stringify(filter ?? null), site: 'subscribe' },
-    )
+    ).then(ok => {
+      if (!ok && window > 0) {
+        const sub = _subs.get(subId)
+        if (sub) sub.retryFirst = true
+      }
+    })
   } else {
     log.metric(NS, 'subscribe-filter before transport was set', { subId })
   }
@@ -224,6 +231,15 @@ export function dispatchFilterEvents(data) {
     log.metric(NS, 'filter-events for an unknown subscription', { subId: data.subId })
     return false
   }
+  // A transport acknowledgement doesn't finish a read. Errors echo the
+  // timestamp but may omit the ID. A newest-page replay cannot answer a pull.
+  if (data.requestBefore == null) {
+    sub.retryFirst = Boolean(data.error)
+  } else if (sub.pendingBefore && (data.requestBeforeId == null
+    ? sub.pendingBefore.split('#')[0] === data.requestBefore
+    : sub.pendingBefore === chatHistoryCursor(data.requestBefore, data.requestBeforeId))) {
+    sub.pendingBefore = null
+  }
   if (data.error) {
     // A panel that silently shows nothing is the failure mode being removed, so
     // a failed history query is recorded rather than left as an empty panel.
@@ -286,11 +302,13 @@ export function requestEarlierChatHistory(correlationKey, bufferBoundary, window
   if (!found) return false
   const [subId, sub] = found
   const boundary = continuationBoundary(sub, bufferBoundary)
-  if (!boundary) return false
+  if (boundary ? boundary === sub.pendingBefore : !sub.retryFirst) return false
   // Only stop at the end the server actually established. A newer buffer
   // boundary may have been made by a live-tail trim and must be refilled.
-  if (sub.exhaustedBefore && boundary <= sub.exhaustedBefore) return false
-  const [before, id] = boundary.split('#')
+  if (boundary && sub.exhaustedBefore && boundary <= sub.exhaustedBefore) return false
+  const [before, id] = (boundary || '').split('#')
+  if (boundary) sub.pendingBefore = boundary
+  else sub.retryFirst = false
   // The boolean says the request was ISSUED, which is all its one caller uses it
   // for. Whether it was answered arrives later, on the record above.
   void sendSubscription(
@@ -301,11 +319,15 @@ export function requestEarlierChatHistory(correlationKey, bufferBoundary, window
       humanId: sub.humanId,
       humanName: sub.humanName,
       window: Math.max(1, Number(window) || sub.window),
-      before,
+      ...(before ? { before } : {}),
       ...(id ? { beforeId: Number(id) } : {}),
     },
     { subId, filterKey: sub.filterKey, site: 'older-history' },
-  )
+  ).then(ok => {
+    if (ok) return
+    if (!boundary) sub.retryFirst = true
+    else if (sub.pendingBefore === boundary) sub.pendingBefore = null
+  })
   return true
 }
 
@@ -468,6 +490,8 @@ export function resubscribeAll({ newestHeld = () => null } = {}) {
   if (!_send) return Promise.resolve(null)
   const attempts = []
   for (const [subId, sub] of _subs) {
+    // A page in flight on the old socket may never arrive.
+    sub.pendingBefore = null
     const after = _serverBootId === null ? null
       : sub.newestHeld ? sub.newestHeld()
         : sub.correlationKey ? newestHeld(sub.correlationKey) : null

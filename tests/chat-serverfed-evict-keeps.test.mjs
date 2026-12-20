@@ -93,7 +93,7 @@ test('non-server-fed buffers still reconcile on replace', () => {
   assert.ok(after.some((e) => e._dbId === 999), 'client-matched buffer re-seeds from global')
 })
 
-test('a full pinned chat waits for departure, then refills at its oldest retained numeric ID', async t => {
+test('a full pinned chat blocks automatic prefetch but allows a pull at its oldest retained numeric ID', async t => {
   const { subscribeChat, setChatSubscriptionTransport, dispatchFilterEvents } = await import('../src/fleet/chat-subscription.mjs')
   const bufferKey = 'chat:tied-tail-trim'
   const timestamp = '2026-01-02T12:34:56.000Z'
@@ -110,8 +110,9 @@ test('a full pinned chat waits for departure, then refills at its oldest retaine
   setFleetEventBufferPinned(bufferKey, true)
   assert.equal(requestEarlierBufferedChatHistory(bufferKey, 100), false)
   assert.equal(sent.length, 1)
+  assert.equal(requestEarlierBufferedChatHistory(bufferKey, 100, true), true)
   setFleetEventBufferPinned(bufferKey, false)
-  assert.equal(requestEarlierBufferedChatHistory(bufferKey, 100), true)
+  assert.equal(requestEarlierBufferedChatHistory(bufferKey, 100), false, 'the page is already pending')
   assert.equal(sent[1].before, timestamp)
   assert.equal(sent[1].beforeId, 10)
 })
