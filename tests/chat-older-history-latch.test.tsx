@@ -180,12 +180,12 @@ test('pushing upward when all visible rows fit can page past a full pinned buffe
   const root = createRoot(document.getElementById('root')!)
   let pinned = true
   let pulls = 0
-  await act(async () => root.render(createElement(AnchoredChatList as any, {
+  await act(async () => root.render(createElement(AnchoredChatList, {
     items: [{ key: 'short' }],
     resetKey: 'short',
     renderItem: () => createElement('div', null, 'short'),
     onTailModeChange: (tail: boolean) => { pinned = tail },
-    onStartReached: (_size: number, readerPull: boolean) => {
+    onStartReached: (_size, readerPull) => {
       if (!readerPull) return false
       pulls++
       return true
