@@ -128,6 +128,15 @@ test('composer textarea inherits --fleet-base-font (not hardcoded 11px) and matc
       assert.equal(underlayDecls['font-size'], 'var(--fleet-font-body)')
       assert.equal(textareaDecls['font-size'], 'var(--fleet-font-body)')
       assert.equal(phoneUnderlayDecls['font-size'], 'max(16px, var(--fleet-font-body))')
+      const phoneField = ruleDecls(fleetChatCss, 'body.phone-mode .fleet-shape textarea.tlda-composer-field')
+      assert.equal(phoneField['font-size'], phoneUnderlayDecls['font-size'])
+      assert.equal(phoneField.zoom, 'var(--fleet-composer-scale, 1)')
+      assert.equal(phoneUnderlayDecls.zoom, phoneField.zoom)
+      for (const fontSize of [8, 12, 14, 16, 19, 24]) {
+        setPref('readability-profiles', { default: { fontSize } })
+        const scale = Number((readabilityStyleVars() as Record<string, string>)['--fleet-composer-scale'])
+        assert.equal(Math.max(16, fontSize) * scale, fontSize)
+      }
 
       await act(async () => { root.unmount() })
     } finally {

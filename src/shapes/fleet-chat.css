@@ -4797,11 +4797,16 @@ a[data-doc-url][data-link-state="unavailable"],
   background: rgba(128, 128, 128, 0.08);
   box-sizing: border-box;
 }
-body.phone-mode .fleet-chat-shape .fleet-chat-input-underlay {
-  font-size: max(16px, var(--fleet-font-body));
-}
 .fleet-chat-shape textarea {
   font-size: var(--fleet-font-body);
+}
+
+/* Keep Safari's 16px focus floor on the control, then scale the field and
+   reference highlights together to the reader's chosen text size. */
+body.phone-mode .fleet-shape textarea.tlda-composer-field,
+body.phone-mode .fleet-chat-shape .fleet-chat-input-underlay {
+  font-size: max(16px, var(--fleet-font-body)) !important;
+  zoom: var(--fleet-composer-scale, 1);
 }
 
 .fleet-chat-shape .ref-chip-underlay {

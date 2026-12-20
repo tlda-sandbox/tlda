@@ -8,6 +8,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === 'xterm') return { url: 'data:text/javascript,export class Terminal {}', shortCircuit: true }
+    // Mounting Settings should not open a persistent fleet socket in this test.
+    if (specifier === '../fleet-data-adapter' && context.parentURL?.endsWith('/src/panels/PrefsTab.tsx')) {
+      const hooks = 'export const useFleetIdentity = () => ({}), useFleetAgentsSelection = () => [], useFleetChatAgents = () => []'
+      return { url: 'data:text/javascript,' + encodeURIComponent(hooks), shortCircuit: true }
+    }
     return next(specifier, context)
   },
   load(url, context, next) {
@@ -22,7 +27,7 @@ registerHooks({
   },
 })
 
-test('Settings search opens the Advanced group on the matching surface', async () => {
+test('Settings search and readability edits', async t => {
   const dom = new JSDOM('<!doctype html>', { url: 'https://tlda.test/', pretendToBeVisual: true })
   Object.assign(dom.window, {
     __TLDA_CONFIG__: {
@@ -112,6 +117,47 @@ test('Settings search opens the Advanced group on the matching surface', async (
     assert.ok(tailscale.querySelector('[data-testid="tailscale-setup-guide"]'))
 
     assert.equal(render('nonexistent').querySelector('.panel-empty')?.textContent, 'No settings found')
+
+    await t.test('clearing a size or typing a leading digit leaves the saved profile alone', async () => {
+      const { createRoot } = await import('react-dom/client')
+      const { getReadabilityProfile, getReadabilityProfiles } = await import('../src/readabilityProfile.ts')
+      const { setPref } = await import('../src/preferences.ts')
+      const original = getReadabilityProfiles()
+      const host = document.createElement('div')
+      document.body.append(host)
+      const root = createRoot(host)
+      Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+      try {
+        setPref('readability-profiles', { default: { fontSize: 14 } })
+        await React.act(async () => root.render(React.createElement(PrefsTab, { identityContent: () => null })))
+        const field = host.querySelector<HTMLInputElement>('input[aria-label="Font size"]')!
+        const change = async (text: string) => React.act(async () => {
+          Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(field, text)
+          field.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+        })
+        field.focus()
+        for (const text of ['', '1']) {
+          await change(text)
+          assert.equal(field.value, text)
+          assert.equal(getReadabilityProfile().fontSize, 14)
+        }
+        await change('12')
+        assert.equal(getReadabilityProfile().fontSize, 12)
+        await change('')
+        await React.act(async () => field.blur())
+        assert.equal(field.value, '12')
+        field.focus()
+        await change('29')
+        assert.equal(field.value, '29')
+        await React.act(async () => field.blur())
+        assert.equal(field.value, '24')
+      } finally {
+        await React.act(async () => root.unmount())
+        setPref('readability-profiles', original)
+        host.remove()
+        Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT')
+      }
+    })
   } finally {
     globalThis.setInterval = interval
     globalThis.BroadcastChannel = Channel

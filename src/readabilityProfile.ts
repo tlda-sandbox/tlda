@@ -200,6 +200,7 @@ export function readabilityStyleVars(deviceId?: string): CSSProperties {
   const background = String(p.backgroundOpacity)
   return {
     '--fleet-base-font': `${p.fontSize}px`,
+    '--fleet-composer-scale': String(Math.min(1, p.fontSize / 16)),
     '--fleet-activity-font': `${p.fontSize * p.activityTextScale}px`,
     '--fleet-line-height': String(p.lineHeight),
     '--fleet-touch-target': `${p.touchTarget}px`,

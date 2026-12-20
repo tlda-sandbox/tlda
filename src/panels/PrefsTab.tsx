@@ -100,6 +100,42 @@ const ADVANCED_SEARCH_TEXT = {
 }
 type PrefsAdvancedId = keyof typeof ADVANCED_SEARCH_TEXT
 
+// A blank or the first digit of "14" must survive a profile refresh. Only
+// preview usable sizes, and apply the range limits when editing finishes.
+function ReadabilityNumber({ value, min, max, step, onValue, ...label }: {
+  value: number
+  min: number
+  max: number
+  step: number
+  onValue: (value: number) => void
+  'aria-label'?: string
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <input
+      {...label}
+      className="prefs-num"
+      type="number"
+      inputMode={step < 1 ? 'decimal' : 'numeric'}
+      min={min} max={max} step={step}
+      value={draft ?? value}
+      onChange={({ currentTarget }) => {
+        setDraft(currentTarget.value)
+        const n = currentTarget.valueAsNumber
+        if (n >= min && n <= max) onValue(n)
+      }}
+      onBlur={({ currentTarget }) => {
+        const n = currentTarget.valueAsNumber
+        if (n < min || n > max) onValue(Math.max(min, Math.min(max, n)))
+        setDraft(null)
+      }}
+      onKeyDown={event => {
+        if (event.key === 'Enter') event.currentTarget.blur()
+      }}
+    />
+  )
+}
+
 function PrefsAdvanced({ autoOpen, children }: { autoOpen: boolean; children: ReactNode }) {
   const [expanded, setExpanded] = useState(false)
   const bodyId = useId()
@@ -601,15 +637,13 @@ export function PrefsTab({
 
         <div className="prefs-num-row">
           <span className="prefs-num-label">Font size</span>
-          <input
-            type="number"
+          <ReadabilityNumber
             min={8}
             max={24}
             step={1}
             aria-label="Font size"
             value={currentReadability.fontSize}
-            onChange={e => setGlobalReadabilitySetting('fontSize', Number(e.target.value), currentDeviceId)}
-            className="prefs-num"
+            onValue={n => setGlobalReadabilitySetting('fontSize', n, currentDeviceId)}
           />
           <span className="prefs-num-unit">px</span>
         </div>
@@ -622,29 +656,29 @@ export function PrefsTab({
             {isEditingDeviceOverride && (
               <div className="prefs-num-row">
                 <span className="prefs-num-label">Font size</span>
-                <input type="number" min={8} max={24} step={1} value={scopedReadability.fontSize} onChange={e => setScopedReadability('fontSize', Number(e.target.value))} className="prefs-num" />
+                <ReadabilityNumber min={8} max={24} step={1} value={scopedReadability.fontSize} onValue={n => setScopedReadability('fontSize', n)} />
                 <span className="prefs-num-unit">px</span>
               </div>
             )}
             <div className="prefs-num-row">
               <span className="prefs-num-label">Line height</span>
-              <input type="number" min={1.15} max={1.8} step={0.05} value={scopedReadability.lineHeight} onChange={e => setScopedReadability('lineHeight', Number(e.target.value))} className="prefs-num" />
+              <ReadabilityNumber min={1.15} max={1.8} step={0.05} value={scopedReadability.lineHeight} onValue={n => setScopedReadability('lineHeight', n)} />
               <span className="prefs-num-unit">x</span>
             </div>
             <div className="prefs-num-row">
               <span className="prefs-num-label">Touch target</span>
-              <input type="number" min={24} max={64} step={2} value={scopedReadability.touchTarget} onChange={e => setScopedReadability('touchTarget', Number(e.target.value))} className="prefs-num" />
+              <ReadabilityNumber min={24} max={64} step={2} value={scopedReadability.touchTarget} onValue={n => setScopedReadability('touchTarget', n)} />
               <span className="prefs-num-unit">px</span>
             </div>
             <div className="prefs-num-row">
               <span className="prefs-num-label">Chrome opacity</span>
-              <input type="number" min={0} max={150} step={5} value={Math.round(scopedReadability.chromeOpacity * 100)} onChange={e => setScopedReadability('chromeOpacity', Number(e.target.value) / 100)} className="prefs-num" />
+              <ReadabilityNumber min={0} max={150} step={5} value={Math.round(scopedReadability.chromeOpacity * 100)} onValue={n => setScopedReadability('chromeOpacity', n / 100)} />
               <span className="prefs-num-unit">%</span>
             </div>
             {isEditingDeviceOverride && FOCUS_OPACITIES.map(({ key, label }) => (
               <label key={key} className="prefs-num-row">
                 <span className="prefs-num-label">{label}</span>
-                <input type="number" min={0} max={100} step={5} value={Math.round(scopedReadability[key] * 100)} onChange={e => setScopedReadability(key, e.target.valueAsNumber / 100)} className="prefs-num" />
+                <ReadabilityNumber min={0} max={100} step={5} value={Math.round(scopedReadability[key] * 100)} onValue={n => setScopedReadability(key, n / 100)} />
                 <span className="prefs-num-unit">%</span>
               </label>
             ))}
@@ -709,10 +743,9 @@ export function PrefsTab({
 
         <label className="prefs-num-row">
           <span className="prefs-num-label">Activity text size</span>
-          <input type="number" min={75} max={150} step={5}
+          <ReadabilityNumber min={75} max={150} step={5}
             value={Math.round(currentReadability.activityTextScale * 100)}
-            onChange={e => setGlobalReadabilitySetting('activityTextScale', e.target.valueAsNumber / 100, currentDeviceId)}
-            className="prefs-num" />
+            onValue={n => setGlobalReadabilitySetting('activityTextScale', n / 100, currentDeviceId)} />
           <span className="prefs-num-unit">%</span>
         </label>
 
@@ -1089,32 +1122,32 @@ export function PrefsTab({
           </div>
           <div className="prefs-num-row">
             <span className="prefs-num-label">Layout height</span>
-            <input type="number" min={10} max={100} step={5} value={Math.round(scopedReadability.layoutHeightFrac * 100)} onChange={e => setScopedReadability('layoutHeightFrac', Number(e.target.value) / 100)} className="prefs-num" />
+            <ReadabilityNumber min={10} max={100} step={5} value={Math.round(scopedReadability.layoutHeightFrac * 100)} onValue={n => setScopedReadability('layoutHeightFrac', n / 100)} />
             <span className="prefs-num-unit">% of view</span>
           </div>
           <div className="prefs-num-row">
             <span className="prefs-num-label">Rail aspect</span>
-            <input type="number" min={0.2} max={2} step={0.05} value={scopedReadability.railAspect} onChange={e => setScopedReadability('railAspect', Number(e.target.value))} className="prefs-num" />
+            <ReadabilityNumber min={0.2} max={2} step={0.05} value={scopedReadability.railAspect} onValue={n => setScopedReadability('railAspect', n)} />
             <span className="prefs-num-unit">w/h</span>
           </div>
           <div className="prefs-num-row">
             <span className="prefs-num-label">Column preferred aspect</span>
-            <input type="number" min={0.2} max={2} step={0.05} value={scopedReadability.columnAspect} onChange={e => setScopedReadability('columnAspect', Number(e.target.value))} className="prefs-num" />
+            <ReadabilityNumber min={0.2} max={2} step={0.05} value={scopedReadability.columnAspect} onValue={n => setScopedReadability('columnAspect', n)} />
             <span className="prefs-num-unit">w/h</span>
           </div>
           <div className="prefs-num-row">
             <span className="prefs-num-label">Column minimum aspect</span>
-            <input type="number" min={0.1} max={2} step={0.05} value={scopedReadability.columnMinAspect} onChange={e => setScopedReadability('columnMinAspect', Number(e.target.value))} className="prefs-num" />
+            <ReadabilityNumber min={0.1} max={2} step={0.05} value={scopedReadability.columnMinAspect} onValue={n => setScopedReadability('columnMinAspect', n)} />
             <span className="prefs-num-unit">w/h</span>
           </div>
           <div className="prefs-num-row">
             <span className="prefs-num-label">Margin aspect</span>
-            <input type="number" min={0} max={0.4} step={0.01} value={scopedReadability.marginAspect} onChange={e => setScopedReadability('marginAspect', Number(e.target.value))} className="prefs-num" />
+            <ReadabilityNumber min={0} max={0.4} step={0.01} value={scopedReadability.marginAspect} onValue={n => setScopedReadability('marginAspect', n)} />
             <span className="prefs-num-unit">gap/h</span>
           </div>
           <div className="prefs-num-row">
             <span className="prefs-num-label">Snap strength</span>
-            <input type="number" min={0} max={4} step={0.5} value={scopedReadability.nudgeStrength} onChange={e => setScopedReadability('nudgeStrength', Number(e.target.value))} className="prefs-num" />
+            <ReadabilityNumber min={0} max={4} step={0.5} value={scopedReadability.nudgeStrength} onValue={n => setScopedReadability('nudgeStrength', n)} />
             <span className="prefs-num-unit">em</span>
           </div>
         </PrefSubsection>
