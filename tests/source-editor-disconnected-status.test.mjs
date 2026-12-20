@@ -53,6 +53,7 @@ function editor() {
   const statusRef = { current: 'loading' }
   const bindings = {
     Y, ReconnectManager, WebSocket: FakeSocket, window: dom.window, requestAnimationFrame: fn => fn(),
+    onBackendRecovered: () => () => {},
     file: 'slides.qmd', sourcePath: 'slides.qmd', doc: { projectName: 'copy' }, shape: { props: {} }, cancelled: false,
     sourceSyncPath: () => 'ws://room.invalid/source-sync/copy/slides.qmd',
     base64ToUint8: value => Uint8Array.from(Buffer.from(value, 'base64')), uint8ToBase64: toBase64,
