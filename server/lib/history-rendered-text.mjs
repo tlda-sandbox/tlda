@@ -25,8 +25,8 @@ const spell = text => text.replace(/[ﬀﬁﬂﬃﬄ’—–]/gu, c => texSpell
 const sourceKey = text => tight(spell(text).replace(/(?<=\p{L})-(?=\p{L})/gu,''))
 const wordChar = c => c != null && /[\p{L}\p{N}]/u.test(c)
 const literalProse = /^[\p{L}\p{N} .,'’():;!?—–-]+$/u
-const svgUnits = texPt => texPt * 72 / 72.27
-const onBaseline = (r,g) => (g.page == null || r.page === g.page) && Math.abs(svgUnits(r.y)-g.y) <= 1/65536
+export const svgUnits = texPt => texPt * 72 / 72.27
+export const onBaseline = (r,g) => (g.page == null || r.page === g.page) && Math.abs(svgUnits(r.y)-g.y) <= 1/65536
 
 export function positionedPage(svg, number) {
   if (/<!DOCTYPE|<\?xml-stylesheet/i.test(svg)) fail('unsupported SVG document declaration')
