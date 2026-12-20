@@ -4,7 +4,8 @@ import { highlightComments, highlightExcerpt, type HighlightComment } from '../h
 import { react, unsafe__withoutCapture } from '@tldraw/state'
 import type { Editor, TLHighlightShape, TLShapeId } from 'tldraw'
 import { normalizeSourceFile, type SourceLineMeta } from '../sourceLocation'
-import type { SourceJump } from '../sourceEditorJump'
+import type { PaperRow, SourceJump } from '../sourceEditorJump'
+import { textDigest } from '../historyPageProof'
 import { getCameraLinked, subscribeCameraLinked } from '../cameraLink'
 import { onReviewHighlight, reviewLocation } from '../useYjsSync'
 
@@ -37,7 +38,7 @@ function ranges(doc: Text, mark: Mark): Passage[] {
 export const reviewMarks = StateEffect.define<Mark[]>()
 export const reviewTarget = StateEffect.define<string | undefined>()
 export const reviewing = StateEffect.define<boolean>()
-type Suggestion = { from: number; to: number; reason: string; component: string; gutter: boolean }
+type Suggestion = { from: number; to: number; reason: string; component: string; gutter: boolean; paper?: PaperRow[] }
 export const proseResults = StateEffect.define<Suggestion[]>()
 export const dismissProse = StateEffect.define<null>()
 // Suggestions belong only to this editor. They never enter the annotation
@@ -49,7 +50,9 @@ const suggestions = StateField.define<{ visible: Suggestion[]; dismissed: Sugges
     if (tr.docChanged) {
       const map = (items: Suggestion[]) => items.flatMap(s => {
         if (tr.changes.touchesRange(s.from, s.to)) return []
-        return [{ ...s, from: tr.changes.mapPos(s.from, 1), to: tr.changes.mapPos(s.to, -1) }]
+        // Source offsets follow edits. Page coordinates belong to one build.
+        const { paper, ...source } = s
+        return [{ ...source, from: tr.changes.mapPos(s.from, 1), to: tr.changes.mapPos(s.to, -1) }]
       })
       visible = map(visible)
       dismissed = map(dismissed)
@@ -77,18 +80,28 @@ export function currentSuggestion(state: EditorState) {
   return state.field(suggestions, false)?.visible.find(s => s.from <= cursor && cursor < s.to)
 }
 
+function suggestionColor(s: Suggestion) {
+  return s.component === 'proof' ? '#9955ff' : s.component === 'expo:chatty' ? '#edac23' : '#fa6156'
+}
+
+export function paperSuggestions(state: EditorState) {
+  if (!state.field(field).enabled) return []
+  return state.field(suggestions).visible.flatMap(s =>
+    (s.paper ?? []).map(row => ({ ...row, color: suggestionColor(s), gutter: s.gutter })))
+}
+
 export async function checkEditorProse(view: EditorView, url: string, signal: AbortSignal) {
   const snapshot = view.state.doc
   const response = await fetch(url, { signal, cache: 'no-store' })
   const result = await response.json()
   if (!response.ok) throw new Error(result.error || 'Prose check returned HTTP ' + response.status)
-  const bytes = new TextEncoder().encode(snapshot.toString())
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+  const digest = await textDigest(snapshot.toString())
   if (signal.aborted || snapshot !== view.state.doc) return
-  if (Array.from(digest, x => x.toString(16).padStart(2, '0')).join('') !== result.sha256) {
+  if (digest !== result.sha256) {
     throw new Error('Editor differs from the saved text. Suggestions paused.')
   }
   view.dispatch({ effects: proseResults.of(result.spans) })
+  if (result.paperError) throw new Error(result.paperError)
   return view.state.field(suggestions).visible.length
 }
 const field = StateField.define<{ marks: Mark[]; spans: Passage[]; enabled: boolean; active?: string }>({
@@ -146,7 +159,7 @@ export const sourceReview = [
   EditorView.decorations.compute([suggestions, field], state => {
     if (!state.field(field).enabled) return Decoration.none
     return Decoration.set(state.field(suggestions).visible.filter(s => !s.gutter).map(s => {
-      const color = s.component === 'proof' ? '#9955ff' : s.component === 'expo:chatty' ? '#edac23' : '#fa6156'
+      const color = suggestionColor(s)
       return Decoration.mark({ class: 'cm-prose-suggestion', attributes: {
         title: s.reason, style: 'background-color:color-mix(in srgb,' + color + ' 22%,transparent)',
       } }).range(s.from, s.to)

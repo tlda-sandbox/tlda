@@ -10,6 +10,7 @@ import { firstDeclaredRootPath } from '../projectRoots'
 import { onBackendRecovered } from '../tailscale/connectionRecovery'
 import { recoverySnapshotStore } from '../tailscale/sessionSnapshot'
 import {
+  atom,
   getDisplayValues,
   stopEventPropagation,
   useEditor,
@@ -287,7 +288,7 @@ import { classifyCanvasPointerForSourceTrack, createSourceCameraTrackScheduler, 
 import { getVimMode, setVimMode, subscribeVimMode } from '../vimMode'
 import { registerBrowserSourceEditor, type SourceJump } from '../sourceEditorJump'
 import { reviewPosition, reviewTarget, reviewing, sourceReview, stepReview, trackReviewMarks, followReview,
-  checkEditorProse, reviewFeedback, reviewMarks, dismissProse, proseResults } from './source-editor-review'
+  checkEditorProse, reviewFeedback, reviewMarks, dismissProse, proseResults, paperSuggestions } from './source-editor-review'
 import { deckFragmentsKey, hideSlide, hideSlideUnlessIntoViewer, showAnySlidePreview, showSlide, slideForSourceLine } from '../sourceSlideHover'
 import { cameraIsAppMade, cameraKeyOf } from '../appCameraMoves'
 import { clearVoiceAccumulator, notifyAccumulatorCursorMoved, setVoiceAccumulator } from '../voice.mjs'
@@ -994,6 +995,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   const linkedReview = useRef<ReturnType<typeof followReview> | null>(null)
   const [review, setReview] = useState(false)
   const [prose, setProse] = useState(false)
+  const [paper] = useState(() => atom<ReturnType<typeof paperSuggestions>>('paper suggestions', []))
   const [proseStatus, setProseStatus] = useState('')
   const [checkedRevision, setCheckedRevision] = useState('')
   const [feedback, setFeedback] = useState<ReturnType<typeof reviewFeedback>>(null)
@@ -1519,7 +1521,8 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     },
     jump: jumpToSource,
     follow: followMarks ? (id, location) => linkedReview.current?.local(id, location) : undefined,
-  }), [doc?.projectName, jumpToSource, shape.id, followMarks])
+    paper: followMarks ? () => paper.get() : undefined,
+  }), [doc?.projectName, jumpToSource, shape.id, followMarks, paper])
 
   useEffect(() => {
     if (!followMarks) return
@@ -2395,6 +2398,11 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             sourcePointer,
             sourceReview,
             EditorView.updateListener.of(update => {
+              if (update.docChanged || update.transactions.some(tr =>
+                tr.effects.some(e => e.is(reviewing) || e.is(proseResults) || e.is(dismissProse)))) {
+                const rows = paperSuggestions(update.state)
+                if (rows.length || paper.get().length) paper.set(rows)
+              }
               if (update.selectionSet || (update.docChanged && !sourceRoomRemoteUpdateRef.current)) {
                 linkedReview.current?.cancel()
               }
@@ -2622,6 +2630,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
 	      cmPanelCleanupRef.current = null
 	      cmViewRef.current?.destroy()
       cmViewRef.current = null
+      paper.set([])
       setFeedback(null)
     }
   }, [doc?.projectName, file, useVim, activeDocumentVersion?.remote, activeDocumentVersion?.branch, activeDocumentVersion?.commit, activeDocumentVersion?.writable])
@@ -3305,7 +3314,8 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         const path = await resolveSourceFilePath(file)
         if (abort.signal.aborted) return
         setProseStatus('Checking prose…')
-        const url = projectApiPath(project, '/history/prose-review?file=' + encodeURIComponent(path))
+        const url = projectApiPath(project, '/history/prose-review?file=' + encodeURIComponent(path)
+          + (/\.tex$/i.test(path) ? '&paper=1' : ''))
         const count = await checkEditorProse(view, url, abort.signal)
         if (count != null && !abort.signal.aborted) setProseStatus(count === 1 ? '1 suggestion' : count + ' suggestions')
       } catch (error) {

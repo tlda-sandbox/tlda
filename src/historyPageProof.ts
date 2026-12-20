@@ -42,9 +42,13 @@ function displayedShape(editor: Editor, proof: PageProof, pages: Pages, rows: Re
   return shape
 }
 
-async function verifyBytes(proof: PageProof, bytes: string) {
+export async function textDigest(bytes: string) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(bytes)))
-  const actual = Array.from(digest, n => n.toString(16).padStart(2, '0')).join('')
+  return Array.from(digest, n => n.toString(16).padStart(2, '0')).join('')
+}
+
+async function verifyBytes(proof: PageProof, bytes: string) {
+  const actual = await textDigest(bytes)
   if (actual !== proof.sha256) throw new Error(`Displayed SVG differs from the compared render for ${proof.pane} page ${proof.page}`)
 }
 

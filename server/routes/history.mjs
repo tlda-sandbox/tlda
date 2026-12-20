@@ -10,6 +10,8 @@ import { defaultTexTarget } from '../../shared/document-roots.mjs'
 import { parseSourceCommitTrailer } from '../../shared/build-tree-trailers.mjs'
 import { parseActorTrailers } from '../../shared/revision-actor-trailers.mjs'
 import { checkProse } from '../lib/prose-review.mjs'
+import { projectRevisionStatus } from '../lib/source-lifecycle.mjs'
+import { Worker } from 'node:worker_threads'
 import { Router } from 'express'
 import { join, basename, dirname } from 'path'
 import { access, cp, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'fs/promises'
@@ -1381,6 +1383,41 @@ async function verifiedPassage(name, q, sendDaemon) {
   }
 }
 
+// Bind the layout to the accepted build here and to the displayed SVG
+// bytes in the reader. A pending build still permits source-only review.
+async function addPaperSuggestions(name, project, lifecycle, file, bytes, result, res) {
+  const dir = outputDir(name)
+  const { sourceRevision, acceptSeq } = projectRevisionStatus(lifecycle.listRevisionLifecycles(name))
+  if (sourceRevision !== result.revision || !Number.isSafeInteger(acceptSeq) ||
+      acceptSeq < 1 || readPublishedAcceptSeq(dir) !== acceptSeq) return
+  const targets = []
+  for (const target of project.targets?.length ? project.targets : [defaultTexTarget(project)]) {
+    if (!target?.mainFile || !target.texBase || /[/\\]/.test(target.texBase)) continue
+    const map = await loadSynctex(name, target.texBase)
+    const id = exactInputId(map, file, getSourceDir(name), name)
+    if (id != null) targets.push({ texBase: target.texBase, records: map.records.filter(r => r.inputId === id) })
+  }
+  if (!targets.length || res.destroyed) return
+  const text = bytes.toString('utf8').replace(/\r\n?/g, '\n')
+  const rows = await new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('../lib/prose-placement-worker.mjs', import.meta.url), {
+      workerData: { dir, targets, text, spans: result.spans },
+    })
+    const stop = () => { void worker.terminate() }
+    const timer = setTimeout(stop, 30_000)
+    res.once('close', stop)
+    worker.once('message', resolve)
+    worker.once('error', reject)
+    worker.once('exit', code => {
+      clearTimeout(timer)
+      res.off('close', stop)
+      reject(new Error('Prose placement worker exited without results, code ' + code))
+    })
+  })
+  if (readPublishedAcceptSeq(dir) !== acceptSeq) return
+  for (const [i, span] of result.spans.entries()) span.paper = rows[i]
+}
+
 router.get('/prose-review', requireRead, async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const { name } = req.params
@@ -1389,15 +1426,25 @@ router.get('/prose-review', requireRead, async (req, res) => {
       file.split('/').some(part => !part || part === '..' || part === '.')) {
     return res.status(400).json({ error: 'Expected a project-relative TeX or Quarto path' })
   }
-  if (!await readProject(name)) return res.status(404).json({ error: 'Project not found' })
+  const project = await readProject(name)
+  if (!project) return res.status(404).json({ error: 'Project not found' })
   try {
     validateSourceFilePath(name, file)
-    const git = await (await sourceLifecycleStore(name)).gitRepository()
+    const lifecycle = await sourceLifecycleStore(name)
+    const git = await lifecycle.gitRepository()
     const revision = await git.head(name)
     const bytes = revision && (await git.readRevisionFiles(revision, [file])).get(file)
     if (!bytes) return res.status(404).json({ error: file + ' is absent from the accepted source' })
     if (bytes.length > 2 << 20) return res.status(413).json({ error: file + ' exceeds the 2 MiB prose check limit' })
-    res.json(await checkProse({ git, revision, file, bytes, fleet: req.app.locals.fleetStore }))
+    const result = await checkProse({ git, revision, file, bytes, fleet: req.app.locals.fleetStore })
+    if (req.query.paper === '1' && /\.tex$/i.test(file) && result.spans.length) {
+      try {
+        await addPaperSuggestions(name, project, lifecycle, file, bytes, result, res)
+      } catch (error) {
+        result.paperError = 'Paper review unavailable for ' + file + ' at ' + revision + '. ' + error.message
+      }
+    }
+    res.json(result)
   } catch (error) {
     res.status(503).json({ error: 'Prose check unavailable for ' + file + '. ' + error.message })
   }

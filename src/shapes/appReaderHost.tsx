@@ -1,5 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
-import { Box, createShapeId } from 'tldraw'
+import { Box, createShapeId, useValue } from 'tldraw'
+import { paperSuggestionsFor } from '../sourceEditorJump'
+import { textDigest } from '../historyPageProof'
 import type { Editor, TLPageId, TLShape, TLShapeId } from 'tldraw'
 import { PAGES_FROM } from '../activeConfig'
 import { appendToken, canPresent, isPresentPermissionKnown, subscribeCanPresent } from '../authToken'
@@ -1282,6 +1284,33 @@ function readSvgBuild(editor: Editor) {
   return { hash, readyAt: sentinel?.props?.buildReadyAt }
 }
 
+function PaperProse({ project, filename, text }: { project: string; filename: string; text: string }) {
+  const rows = useValue('paper prose', () => paperSuggestionsFor(project, filename), [project, filename])
+  const [page, setPage] = useState<{ text: string; digest: string }>()
+  const needed = !!rows.length
+  useEffect(() => {
+    if (!needed) return
+    let cancelled = false
+    void textDigest(text).then(digest => {
+      if (!cancelled) setPage({ text, digest })
+    })
+    return () => { cancelled = true }
+  }, [needed, text])
+  if (!needed || page?.text !== text) return null
+  const visible = rows.filter(row => row.sha256 === page.digest)
+  if (!visible.length) return null
+  return (
+    <svg aria-hidden="true" viewBox="-72 -72 612 792" width="100%" height="100%"
+      style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+      {visible.map((row, i) => (
+        <rect key={i} x={row.gutter ? row.xStart - 4 : row.xStart} y={row.y - 9}
+          width={row.gutter ? 1.5 : row.xEnd - row.xStart} height={11}
+          fill={row.color} fillOpacity={row.gutter ? 0.6 : 0.16} />
+      ))}
+    </svg>
+  )
+}
+
 /**
  * A typeset (SVG) page in the app: its text comes from the app's loaders and
  * is kept at the document's current build while the page is near the reader;
@@ -1428,6 +1457,10 @@ function useAppSvgPage(page: ReaderSvgPage, isNearViewport: boolean, content: Re
     },
     overlay: projectName
       ? (
+        <>
+        {svgText && !page.compareRef && !page.compareHash7 && (
+          <PaperProse project={projectName} filename={getPageFilename(page.pageIndex)?.split('?')[0] ?? ''} text={svgText} />
+        )}
         <LineNumberOverlay
           projectName={projectName}
           pageNum={page.pageIndex + 1}
@@ -1435,6 +1468,7 @@ function useAppSvgPage(page: ReaderSvgPage, isNearViewport: boolean, content: Re
           containerRef={content}
           svgText={svgText}
         />
+        </>
       )
       : null,
   }

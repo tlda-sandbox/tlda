@@ -13,6 +13,19 @@ const lines = [{ anchored: true as const, file: 'main.tex', line: 3, content, hi
 const mark = { id: 'second', color: 'red', html: false, lines }
 const start = EditorState.create({ doc: content + '\n\n' + content, extensions: sourceReview })
 
+test('only visible suggestions in the checked snapshot keep their printed coordinates', async () => {
+  const { paperSuggestions, currentSuggestion, dismissProse, proseResults } = await import('../src/shapes/source-editor-review.ts')
+  const row = { filename: 'article-page-1.svg', sha256: 'a'.repeat(64), xStart: 70, xEnd: 90, y: 140 }
+  const suggestion = { from: 13, to: 21, component: 'expo:chatty', reason: 'Aside', gutter: false, paper: [row] }
+  const state = start.update({ selection: { anchor: 13 }, effects: [reviewing.of(true), proseResults.of([suggestion])] }).state
+  assert.deepEqual(paperSuggestions(state), [{ ...row, color: '#edac23', gutter: false }])
+  assert.deepEqual(paperSuggestions(state.update({ effects: reviewing.of(false) }).state), [])
+  assert.deepEqual(paperSuggestions(state.update({ effects: dismissProse.of(null) }).state), [])
+  const edited = state.update({ changes: { from: 0, insert: '📖 ' } }).state
+  assert.equal(currentSuggestion(edited)?.from, 16)
+  assert.deepEqual(paperSuggestions(edited), [])
+})
+
 test('prose suggestions and handwritten marks are separate even on identical words', async () => {
   const { currentSuggestion, dismissProse, proseResults, stepReview } = await import('../src/shapes/source-editor-review.ts')
   const suggestion = { from: 13, to: 21, component: 'expo:chatty', reason: 'Aside', gutter: false }

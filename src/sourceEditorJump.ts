@@ -4,8 +4,11 @@
  * `source-click-target` preference. Cmd-Shift-click picks the other one.
  */
 import { openInEditor } from './texsync'
+import { atom } from '@tldraw/state'
 
 export type SourceJump = { file: string; line: number; column?: number; highlightId?: string; linked?: boolean }
+export type PaperRow = { filename: string; sha256: string; xStart: number; xEnd: number; y: number }
+export type PaperSuggestion = PaperRow & { color: string; gutter: boolean }
 
 type BrowserEditor = {
   shapeId?: string
@@ -13,29 +16,36 @@ type BrowserEditor = {
   onScreen: () => boolean
   jump: (target: SourceJump) => void
   follow?: (id: string, location: string) => void
+  paper?: () => PaperSuggestion[]
 }
 
-const editors = new Set<BrowserEditor>()
+const editors = atom<BrowserEditor[]>('mounted source editors', [])
+
+export function paperSuggestionsFor(project: string, filename: string) {
+  return editors.get().flatMap(e => e.paper && e.projectName() === project
+    ? e.paper().filter(row => row.filename === filename) : [])
+}
+
 const launchers = new Map<string, (target: SourceJump) => void>()
 let placed: { id: string; target: SourceJump } | undefined
 
 // Placement can finish on either side of the editor's lazy mount. Keep the
 // one-shot jump out of the persisted panel so reopening it never replays it.
 export function jumpAfterPlacement(id: string, target: SourceJump) {
-  const mounted = [...editors].find(e => e.shapeId === id)
+  const mounted = editors.get().find(e => e.shapeId === id)
   if (mounted) mounted.jump(target)
   else placed = { id, target }
 }
 
 /** A mounted browser source editor offers itself as a Cmd-click target. */
 export function registerBrowserSourceEditor(entry: BrowserEditor) {
-  editors.add(entry)
+  editors.update(entries => [...entries, entry])
   if (placed && placed.id === entry.shapeId) {
     const { target } = placed
     placed = undefined
     entry.jump(target)
   }
-  return () => { editors.delete(entry) }
+  return () => { editors.update(entries => entries.filter(e => e !== entry)) }
 }
 
 /**
@@ -50,7 +60,7 @@ export function registerSourceEditorLauncher(projectName: string, launch: (targe
 }
 
 function browserEditorFor(projectName: string, requireOnScreen: boolean) {
-  const candidates = [...editors].filter(e => e.projectName() === projectName)
+  const candidates = editors.get().filter(e => e.projectName() === projectName)
   return candidates.find(e => e.onScreen()) || (requireOnScreen ? null : candidates[0] || null)
 }
 
@@ -62,7 +72,7 @@ export function visibleSourceEditor(projectName: string) {
 
 // A stroke is not a command to open an editor or turn on Review.
 export function visibleReviewEditor(projectName: string) {
-  return [...editors].find(e => e.follow && e.projectName() === projectName && e.onScreen())
+  return editors.get().find(e => e.follow && e.projectName() === projectName && e.onScreen())
 }
 
 export async function openSource(projectName: string, file: string, line: number, column?: number, alternate = false) {
