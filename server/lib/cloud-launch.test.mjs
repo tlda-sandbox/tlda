@@ -54,6 +54,8 @@ test('refusals before any fire: no caller, no machine, no launch routine, no pro
     [args('x', { machine: 'claude-cloud-typo' }), /^refused: "claude-cloud-typo" is not a configured cloud machine/],
     [args('x', { machine: 'muse-cloud-dev' }), /^refused: cloud machine muse-cloud-dev uses provider "muse"; cloud_launch routines are only supported for provider "claude"$/],
     [args('x', { machine: 'claude-cloud-nolaunch' }), /^refused: cloud machine claude-cloud-nolaunch has no launch routine \(server.yaml cloudMachines.claude-cloud-nolaunch.launch\)$/],
+    [args('x', { model: 'gemini-helium-xhigh' }), /^refused: .*model.*AGY/],
+    [args('x', { model: null }), /^refused: .*model.*AGY/],
     [args('x', { prompt: ' ' }), /^refused: a first prompt is required/],
     [args('x', { prompt: 'x'.repeat(65537) }), /^refused: the first prompt is 65537 characters; the routine fire API accepts at most 65536$/],
   ]) assert.match(await message(launch(request)), pattern)

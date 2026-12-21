@@ -30,6 +30,9 @@ test('the daemon refuses calls outside its opt-in project and rejects caller-sup
   const release = agyCloudStartHandlers({ envName: 'release', configDir, spawnClient })['agy-cloud-start']
   for (const params of [{ projectId: otherId, workspaceId }, { projectId, workspaceId, prompt: 'caller prompt' },
     { projectId, workspaceId, model: 'caller model' }, { projectId, workspaceId, conversationId: workspaceId },
+    { projectId, workspaceId, model: null }, { projectId, workspaceId, model: 'gemini-helium' },
+    { projectId, workspaceId, conversationId, model: 'gemini-4-carbon-xhigh' },
+    { projectId, workspaceId, model: 'gemini-helium-xhigh', effort: 'low' },
     { projectId, workspaceId: workspaceId.toUpperCase() }]) {
     assert.equal((await start(params)).state, 'refused')
   }
@@ -82,11 +85,24 @@ test('a fixed first turn sets the reservation and returns the native resume ID e
   assert.equal(args.includes(`--project=${projectId}`), true)
   assert.equal(args.some(arg => arg.startsWith('--conversation=')), false)
   assert.equal(args[args.indexOf('--model') + 1], 'gemini-4-neon')
+  assert.equal(args[args.indexOf('--effort') + 1], 'low')
   assert.equal(settings.useG1Credits, false)
   assert.deepEqual(settings.trustedWorkspaces, [realpathSync(cwd)])
   assert.match(args.at(-1), new RegExp(`TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login`))
   assert.match(args.at(-1), /tlda-fleet call inbox/)
   assert.equal(signal, 'SIGHUP')
+})
+
+test('a chosen AGY variant keeps its own effort on launch and resume with overages disabled', async t => {
+  const { options, observed } = recordLaunch(t)
+  const start = agyCloudStartHandlers(options)['agy-cloud-start']
+  const model = 'gemini-helium-xhigh'
+  for (const request of [{ projectId, workspaceId, model }, { projectId, workspaceId, conversationId, model }]) {
+    assert.equal((await start(request)).state, 'started')
+    assert.equal(observed.args[observed.args.indexOf('--model') + 1], model)
+    assert.equal(observed.args.includes('--effort'), false)
+    assert.equal(observed.settings.useG1Credits, false)
+  }
 })
 
 test('a first turn requires a clean exit and an exact final footer with a distinct lowercase UUID', async t => {
@@ -132,6 +148,8 @@ test('a machine RPC uses the private project captured at startup and releases wh
     fleet_operation: { sender: 'fleet:requester' }, projectId, workspaceId, conversationId }
   await rpc.handleRpc(request)
   assert.deepEqual(replies[0].result, { state: 'started', projectId, conversationId, verified: true })
+  assert.equal(observed.args[observed.args.indexOf('--model') + 1], 'gemini-4-neon')
+  assert.equal(observed.args[observed.args.indexOf('--effort') + 1], 'low')
   assert.equal(observed.settings.useG1Credits, false)
   assert.deepEqual(observed.settings.trustedWorkspaces, [realpathSync(observed.cwd)])
   assert.equal(observed.signal, 'SIGHUP')

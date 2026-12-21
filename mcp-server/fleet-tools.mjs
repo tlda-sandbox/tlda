@@ -116,6 +116,7 @@ import { normalizeRefNumber as _normalizeRefNumber, refTypeForName as _refTypeFo
 import { harnessFromEnv, harnessHydratesMcpImages, harnessKindFromEnv } from './lib/harness-adapters.mjs';
 import { acquirePaneInputLock, readParkedWake, writeParkedWake, clearParkedWake } from '../shared/pane-input-lock.mjs';
 import { agyComposerRegion } from '../shared/agy-composer.mjs';
+import { AGY_CLOUD_MODELS, DEFAULT_AGY_CLOUD_MODEL } from '../shared/agy-cloud-model.mjs';
 import { seatUsageLinesFromSeats } from '../shared/spawn-model-options.mjs';
 import { timerSetEventIdFromAck, timerSetMessage } from './lib/timer-protocol.mjs';
 import WebSocket from 'ws';
@@ -2585,6 +2586,7 @@ export function getFleetTools() {
           machine: { type: 'string', description: 'Cloud machine name, e.g. claude-cloud-example.' },
           name: { type: 'string', description: 'Friendly name for the new agent.' },
           prompt: { type: 'string', description: 'Required first turn for Claude. Omit for AGY.' },
+          model: { type: 'string', enum: AGY_CLOUD_MODELS, description: `AGY only. Exact model and effort ID for launch and all inbox turns. Defaults to ${DEFAULT_AGY_CLOUD_MODEL}.` },
         },
         required: ['machine', 'name'],
       },
@@ -7082,12 +7084,16 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
   if (name === 'cloud_launch') {
     const deadlineMs = 90_000;
     try {
-      const launched = await mcpFleetTransport.ephemeral('cloud-launch', { machine: args.machine, name: args.name, prompt: args.prompt }, {
+      const launched = await mcpFleetTransport.ephemeral('cloud-launch', {
+        machine: args.machine, name: args.name, prompt: args.prompt,
+        ...(args.model !== undefined && { model: args.model }),
+      }, {
         deadlineMs,
         makeDeadlineError: () => new Error(`unknown-outcome: no answer within ${deadlineMs / 1000}s after the launch request; a session may have been created; not retried`),
       });
       if (launched.pending) {
-        return { content: [{ type: 'text', text: `Reserved ${launched.name} as ${launched.agent_id}. AGY startup and login are pending. Follow the result with mint-mailbox ${launched.mailbox_id}.` }] };
+        const selection = launched.model ? `Selected ${launched.model}.` : 'Model selection is unconfirmed.';
+        return { content: [{ type: 'text', text: `Reserved ${launched.name} as ${launched.agent_id}. ${selection} AGY startup and login are pending. Follow the result with mint-mailbox ${launched.mailbox_id}.` }] };
       }
       return { content: [{ type: 'text', text: `Launched ${launched.name} as ${launched.agent_id} in ${launched.session_url}. It joins the fleet when the session starts.` }] };
     } catch (e) {

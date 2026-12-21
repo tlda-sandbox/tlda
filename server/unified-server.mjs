@@ -9674,7 +9674,9 @@ async function dispatchFleetWsMessage(ws, msg) {
     if (!launchedBy) { error('refused: cloud-launch requires a connection logged in as a fleet agent or person; this one is not'); return }
     let launched
     try {
-      launched = await coalesceInflight(_cloudLaunchInflight, clientOperationId, () => cloudLaunch({ machine: msg.machine, name: msg.name, prompt: msg.prompt, launchedBy, operationId: clientOperationId }))
+      launched = await coalesceInflight(_cloudLaunchInflight, clientOperationId, () => cloudLaunch({
+        machine: msg.machine, name: msg.name, prompt: msg.prompt, model: msg.model, launchedBy, operationId: clientOperationId,
+      }))
     } catch (e) { error(e.message); return }
     reply({ ok: true, ...launched })
     if (!launched.pending) watchCloudLaunch({ machine: msg.machine, session: launched.session_id, agentId: launched.agent_id, name: launched.name, launchedBy, sessionUrl: launched.session_url })

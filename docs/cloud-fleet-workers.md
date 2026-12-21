@@ -101,6 +101,14 @@ starts an inbox turn in the same conversation. Verify the reply and any
 returned files. If the launch outcome is uncertain, a second launch can
 create another worker.
 
+To choose a model, include its exact ID and effort in the launch request,
+for example `cloud_launch(machine="agy-example", name="proof-reader", model="gemini-helium-high")`.
+Fleet uses that choice for every subsequent turn. Omitting `model` keeps
+Neon at low effort, including for workers created before model selection.
+The supported IDs in `agy models` have the prefix `gemini-4-neon`,
+`gemini-helium`, `gemini-4-hydrogen` or `gemini-4-carbon` followed by
+`-low`, `-medium` or `-high`. Neon, Helium and Hydrogen also support `-xhigh`.
+
 To enable this on testing, install the
 [project setup script](../scripts/agy-cloud-worker/environment-setup.sh)
 in the remote project. Set `TLDA_FLEET_SERVER` to the private HTTPS origin,

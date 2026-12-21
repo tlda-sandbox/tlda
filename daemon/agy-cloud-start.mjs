@@ -6,8 +6,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { isAgyCloudSessionId } from '../shared/cloud-session-identity.mjs'
+import { AGY_CLOUD_MODELS } from '../shared/agy-cloud-model.mjs'
 
-const allowedFields = new Set(['projectId', 'workspaceId', 'conversationId'])
+const allowedFields = new Set(['projectId', 'workspaceId', 'conversationId', 'model'])
 const activeStates = new Set(['working', 'tool_use'])
 const canonicalUuid = value => isAgyCloudSessionId(value) && value === value.toLowerCase()
 const shellQuote = value => `'${value.replaceAll("'", "'\\''")}'`
@@ -89,8 +90,9 @@ function createAgyCloudStarter({ approvedProjectId, env = process.env, spawnClie
     if (!approvedProjectId) return refused('launcher-disabled')
     if (!params || typeof params !== 'object' || Array.isArray(params) ||
         Object.keys(params).some(key => !allowedFields.has(key))) return refused('invalid-launch-request')
-    const { projectId, workspaceId, conversationId } = params
+    const { projectId, workspaceId, conversationId, model } = params
     if (!canonicalUuid(projectId) || !canonicalUuid(workspaceId) ||
+        (model !== undefined && !AGY_CLOUD_MODELS.includes(model)) ||
         (conversationId !== undefined && !canonicalUuid(conversationId)) ||
         workspaceId === projectId || conversationId === workspaceId || conversationId === projectId) {
       return refused('invalid-launch-request')
@@ -117,10 +119,12 @@ function createAgyCloudStarter({ approvedProjectId, env = process.env, spawnClie
         if (env[key]) clientEnv[key] = env[key]
       }
       const spawn = spawnClient ?? (await import('node-pty')).spawn
+      // A suffixed model already selects effort. Keep the original flags for older workers.
+      const selection = model === undefined ? ['--model', 'gemini-4-neon', '--effort', 'low'] : ['--model', model]
       spawnInvoked = true
       client = spawn('agy', ['--no-server', '--remote-agent', `--project=${projectId}`,
         ...(conversationId ? [`--conversation=${conversationId}`] : []),
-        '--model', 'gemini-4-neon', '--effort', 'low', '--settings', settings, '--prompt-interactive', prompt],
+        ...selection, '--settings', settings, '--prompt-interactive', prompt],
       { cwd, cols: 256, rows: 40, env: clientEnv })
       client.onData(chunk => {
         if (releaseRequested) closeOutput = (closeOutput + chunk).slice(-16_384)

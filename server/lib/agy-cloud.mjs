@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { DEFAULT_AGY_CLOUD_MODEL } from '../../shared/agy-cloud-model.mjs'
 import { cloudSessionFleetId, isAgyCloudSessionId } from '../../shared/cloud-session-identity.mjs'
 import { NoDaemonError } from './spawn-launch-rpc.mjs'
 
@@ -11,8 +12,8 @@ const reasons = new Set([
 // The Mini starts a process. Its fixed prompt gets the work through Fleet.
 // Never forward caller options, mail, credentials or raw terminal output.
 export function agyProcessStart(send) {
-  return async ({ daemonKey, projectId, workspaceId, conversationId }, requestId) => {
-    const params = { projectId, workspaceId, ...(conversationId ? { conversationId } : {}) }
+  return async ({ daemonKey, projectId, workspaceId, conversationId, model }, requestId) => {
+    const params = { projectId, workspaceId, ...(conversationId && { conversationId }), ...(model !== undefined && { model }) }
     let result
     try {
       result = await send(daemonKey, 'agy-cloud-start', params, { requestId, timeoutMs: 300_000 })
@@ -38,12 +39,12 @@ export function agyProcessStart(send) {
 // pending mailbox and actual login observation as a local mint. Neither
 // proof alone (provider start or Fleet login) makes a resumable worker.
 export function createAgyCloudLaunch({ cloudJoin, fleetStore, start, mailboxes, spawns, report, failShell, notify, log = console.warn }) {
-  return async ({ machine, name, launchedBy, operationId, launch }) => {
+  return async ({ machine, name, model, launchedBy, operationId, launch }) => {
     const workspaceId = randomUUID()
     const agentId = cloudSessionFleetId(workspaceId, 'agy')
     const { daemonKey, projectId } = launch
     try {
-      await cloudJoin.claim(agentId, workspaceId, machine, { name, launchedBy, operationId, daemonKey, projectId })
+      await cloudJoin.claim(agentId, workspaceId, machine, { name, model, launchedBy, operationId, daemonKey, projectId })
     } catch (error) {
       throw new Error(`refused: AGY reservation failed for ${name}: ${error.message}`)
     }
@@ -57,7 +58,7 @@ export function createAgyCloudLaunch({ cloudJoin, fleetStore, start, mailboxes, 
       if (entry) report(entry, status, detail)
     }
     async function finish() {
-      const result = await start({ daemonKey, projectId, workspaceId }, randomUUID())
+      const result = await start({ daemonKey, projectId, workspaceId, model }, randomUUID())
       if (result.state === 'refused') {
         await failShell(agentId, 'agy-start-refused', { cause: result.reason })
         settle('failed', result.reason)
@@ -85,6 +86,7 @@ export function createAgyCloudLaunch({ cloudJoin, fleetStore, start, mailboxes, 
       spawns.failPending(agentId, 'launch-failed')
       settle('indeterminate', error.message)
     })
-    return { pending: true, mailbox_id: mailbox.id, agent_id: agentId, name, launched_by: launchedBy }
+    return { pending: true, mailbox_id: mailbox.id, agent_id: agentId, name, launched_by: launchedBy,
+      model: model ?? DEFAULT_AGY_CLOUD_MODEL }
   }
 }

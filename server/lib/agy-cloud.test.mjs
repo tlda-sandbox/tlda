@@ -67,6 +67,11 @@ test('AGY launch is opt-in, project-specific, and cannot forward instructions or
   await assert.rejects(launch({ ...args, prompt: 'do this' }), /fixed Fleet login/)
   await assert.rejects(launch({ ...args, launchedBy: '' }), /logged-in/)
   await assert.rejects(launch({ ...args, operationId: null }), /operation ID/)
+  for (const model of [null, '', false, ['gemini-helium-high'], 'gemini-helium', 'gemini-4-carbon-xhigh',
+    'gemini-pro-orchestrator-neon', 'gemini-helium-high ', '--continue']) {
+    await assert.rejects(launch({ ...args, model }), /refused: .*AGY model/)
+  }
+  assert.deepEqual(store.getLiveAgentsByFriendlyName(args.name), [])
   const workspaceId = randomUUID()
   const { agent_id: id } = await cloudJoin.identity(workspaceId, machine)
   await cloudJoin.claim(id, workspaceId, machine)
@@ -80,11 +85,13 @@ test('AGY launch is opt-in, project-specific, and cannot forward instructions or
 test('pending reservation survives login and binds only with independent launcher proof. Early work and revisions run once', async t => {
   const proof = Promise.withResolvers()
   const { launch, login, store, mail, calls, reports, wake, mailboxes } = setup(t, n => n === 1 ? proof.promise : started)
-  const { agent_id: id, mailbox_id: box } = await launch(args)
+  const { agent_id: id, mailbox_id: box, model } = await launch(args)
+  assert.equal(model, 'gemini-4-neon-low')
   assert.equal(mailboxes.get(box).meta.cloudProvider, 'agy')
   const row = store.getAgent(id)
   assert.equal(row.friendly_name, args.name)
   assert.equal(row.metadata.launched_by, args.launchedBy)
+  assert.equal(Object.hasOwn(row.metadata.agy_launch, 'model'), false)
   const workspaceId = row.metadata.cloud_session_id
   assert.deepEqual(calls[0].slice(0, 3), [daemonKey, 'agy-cloud-start', { workspaceId, projectId }])
   assert.notEqual(calls[0][3].requestId, workspaceId)
@@ -116,6 +123,26 @@ test('pending reservation survives login and binds only with independent launche
   assert.equal(calls.length, 3)
   assert.deepEqual(calls[2][2], calls[1][2])
   assert.notEqual(calls[2][3].requestId, calls[1][3].requestId)
+})
+
+test('the protected AGY model survives login and is used for the next inbox turn', async t => {
+  const { launch, login, store, mail, calls, wake } = setup(t)
+  const model = 'gemini-helium-xhigh'
+  const { agent_id: id, model: selected } = await launch({ ...args, model })
+  assert.equal(selected, model)
+  const { workspaceId } = store.getAgent(id).metadata.agy_launch
+  assert.deepEqual(calls[0][2], { projectId, workspaceId, model })
+  const stale = login(id)
+  await tick()
+  store.commitCloudAgentLogin({
+    agent: { ...stale, metadata: { ...stale.metadata, agy_launch: { model: 'gemini-4-neon-low' } } },
+    expectedSession: workspaceId, expectedMachine: machine, daemonKey: machine + ':testing',
+  })
+  assert.equal(store.getAgent(id).metadata.agy_launch.model, model)
+  const eventId = await mail(id)
+  assert.equal((await wake.notify(id, { sourceEventId: eventId })).status, 'started')
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[1][2], { projectId, workspaceId, conversationId, model })
 })
 
 test('mail committed after the login inbox check and a repeated wake share a single dispatch, even on a mismatch', async t => {

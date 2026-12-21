@@ -1,4 +1,5 @@
 import { canonicalCloudSession, cloudSessionFleetId, isCloudSessionId } from '../../shared/cloud-session-identity.mjs'
+import { AGY_CLOUD_MODELS } from '../../shared/agy-cloud-model.mjs'
 
 // The routine fire API's documented limit on `text`.
 const MAX_PROMPT_CHARS = 65536
@@ -40,10 +41,14 @@ export function createCloudLaunch({ machines = {}, fleetStore, fireRoutine, clou
   // pass the availability check and each start a session.
   const launching = new Set()
 
-  return async function launch({ machine, name, prompt, launchedBy, operationId }) {
+  return async function launch({ machine, name, prompt, model, launchedBy, operationId }) {
     if (typeof launchedBy !== 'string' || !launchedBy) throw failure('refused', 'a launch needs the logged-in identity that asked for it')
     if (typeof machine !== 'string' || !Object.hasOwn(machines, machine)) throw failure('refused', `${JSON.stringify(machine ?? null)} is not a configured cloud machine (server.yaml cloudMachines: ${Object.keys(machines).join(', ') || 'none'})`)
     const agy = machines[machine].provider === 'agy'
+    if (model !== undefined) {
+      if (!agy) throw failure('refused', `model selection is only available for AGY cloud machines. ${machine} uses ${machines[machine].provider || 'claude'}.`)
+      if (!AGY_CLOUD_MODELS.includes(model)) throw failure('refused', `unsupported AGY model ${JSON.stringify(model)}. Expected an exact Gemini model and effort ID.`)
+    }
     if (!agy && (machines[machine]?.provider || 'claude') !== 'claude') {
       throw failure('refused', `cloud machine ${machine} uses provider "${machines[machine].provider}"; cloud_launch routines are only supported for provider "claude"`)
     }
@@ -62,7 +67,7 @@ export function createCloudLaunch({ machines = {}, fleetStore, fireRoutine, clou
     try {
       const collisions = await fleetStore.checkNameAvailable([name], { asFriendlyName: true })
       if (collisions.length) throw failure('refused', `name "${name}" is unavailable: ${formatCollisions(collisions)}`)
-      if (agy) return await launchAgy({ machine, name, launchedBy, operationId, launch: routine })
+      if (agy) return await launchAgy({ machine, name, model, launchedBy, operationId, launch: routine })
 
       const fire = `routine ${routine.routineId} for ${machine}`
       let response

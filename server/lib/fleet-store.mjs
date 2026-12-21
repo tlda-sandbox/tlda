@@ -3775,12 +3775,12 @@ export class FleetStore {
         agent = { ...agent, metadata };
       }
       if (agyLaunch) {
-        const { launchedBy, operationId, daemonKey, projectId } = agyLaunch;
+        const { launchedBy, operationId, daemonKey, projectId, model } = agyLaunch;
         if (before || this.db.prepare("SELECT 1 FROM agents WHERE json_extract(metadata, '$.agy_launch.operationId') = ?").get(operationId)) {
           throw new Error('AGY launch already reserved. No second start.');
         }
         agent = { ...agent, metadata: { ...agent.metadata, launched_by: launchedBy,
-          agy_launch: { operationId, machine: agent.metadata.cloud_machine, workspaceId: agent.metadata.cloud_session_id, daemonKey, projectId } } };
+          agy_launch: { operationId, machine: agent.metadata.cloud_machine, workspaceId: agent.metadata.cloud_session_id, daemonKey, projectId, model } } };
       }
       const hasLabels = Object.prototype.hasOwnProperty.call(agent, 'labels');
       const nextLabels = hasLabels ? this._normalizeCompleteLabels(agent.labels) : null;
