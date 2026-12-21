@@ -14,6 +14,7 @@ import test from 'node:test'
 import { ResilientWS, rejectWsRequests, startWsRequest } from '../../shared/fleet-transport.mjs'
 import { createHostedEvents, HOSTED_EVENT_NAME, MCP_VERSION } from './hosted-events.mjs'
 import { createCloudFleetClient } from '../../scripts/cloud-fleet.mjs'
+import { formatAttentionReceipt } from '../../shared/inbox-attention.mjs'
 
 const repo = fileURLToPath(new URL('../..', import.meta.url))
 const sleep = ms => new Promise(resolveSleep => setTimeout(resolveSleep, ms))
@@ -99,18 +100,23 @@ test('real chat dispatch preserves immediate, hold, urgent, batch, observer, and
     }
     const send = (name, priority = 'normal') => rpc('chat', { from: 'fleet:test-sender', to: `fleet:hosted-${name}`, message: `local ${name} ${priority} probe`, metadata: { priority }, _tempId: `hosted-${name}-${priority}` })
     const traces = async result => (await get('/api/diagnostics/control-plane-traces?trace_id=' + encodeURIComponent(result.trace_id))).trace.events
+    const summary = result => formatAttentionReceipt({ recipientLabel: result.recipients[0], ...result.receipts[0] })
     const immediate = await send('immediate')
     assert.equal(immediate.receipts[0].delivery, 'queued'); assert.equal(immediate.receipts[0].wokeRecipient, 'no')
+    assert.equal(summary(immediate), 'Notify queued for fleet:hosted-immediate [available].')
     let observed = []
     for (let i = 0; i < 100; i++) { observed = await traces(immediate); if (observed.some(row => row.operation === 'hosted-event.notify')) break; await sleep(50) }
     assert.equal(observed.filter(row => row.operation === 'hosted-event.notify').length, 1, 'observer must not receive a hosted notification')
     assert.equal(observed.find(row => row.operation === 'hosted-event.notify').status, 'not-accepted', 'production transport must reject localhost')
     assert.equal(observed.some(row => row.operation === 'notification.symptom'), false, 'hosted route must not report a missing daemon')
     const held = await send('hold')
+    assert.doesNotMatch(summary(held), /Notify queued/)
     await sleep(100)
     assert.equal((await traces(held)).some(row => row.operation === 'hosted-event.notify'), false)
     const urgent = await send('hold', 'urgent')
+    assert.equal(summary(urgent), 'Notify queued for fleet:hosted-hold [available] as urgent.')
     const batched = await send('batch')
+    assert.match(summary(batched), /^Batched for /)
     assert.equal(batched.receipts[0].delivery, 'batched')
     assert.equal((await traces(batched)).some(row => row.operation === 'hosted-event.notify'), false)
     for (const result of [urgent, batched]) {

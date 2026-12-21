@@ -11573,6 +11573,8 @@ async function dispatchFleetWsMessage(ws, msg) {
         priority: basePriority,
         delivery: r.entry.delivery,
         deliveryChannel: r.entry.deliveryChannel,
+        // Hosted and cloud turns are dispatched after the sender gets this receipt.
+        ...((r.hostedConfigured || r.cloudRouted) && r.deliveryDecision?.delivery === 'notified' ? { notificationPending: true } : {}),
         wokeRecipient: r.hostedConfigured || r.cloudRouted ? 'no' : r.deliveryDecision ? (r.nativeNeedsParent ? false : r.deliveryDecision.wokeRecipient) : 'no',
         notifyBy: r.deliveryDecision?.notifyBy || null,
         ...(r.entry.reason ? { reason: r.entry.reason } : {}),
