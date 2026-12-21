@@ -151,9 +151,13 @@ into prompts. The operator guide also covers optional document and fleet scopes.
    advertised `tlda.inbox.notification` event and its `recipient_id` filter,
    matching this conversation's binding exactly.
 4. Create an event-only automation for that recipient, with no polling schedule.
-   Its instruction should fetch `inbox` on each notice, process the fetched mail,
-   and call `ack_inbox` with the returned `fetched_receipt` and only the fetched
-   `event_ids`. Acknowledgment marks mail read, not work complete. Use the
+   On each notice, use the callback's `data.event_id` to identify the triggering
+   message. If `thread` is available to this conversation, read the message with
+   `thread({message_id: data.event_id})`. Use `inbox({view: "recent"})` to fetch
+   the acknowledgment receipt and to read the message when `thread` is
+   unavailable. After processing the message, call `ack_inbox` with its ID in
+   `event_ids` and the `fetched_receipt` from that batch only if the batch
+   contains that ID. Acknowledgment records that the message was read. Use the
    connection's advertised chat/reply tool when a reply is requested.
 5. Run the [delivery check](#verify-delivery) below. Subscription acceptance is
    only the setup result; it is not evidence of a triggered turn.

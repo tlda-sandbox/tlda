@@ -463,6 +463,9 @@ test('a ChatGPT conversation without an event subscription is told how to set on
   const notice = before.body.result.content.at(-1).text
   assert.match(notice, /no event subscription/)
   assert.match(notice, /list_event_sources.*discover_webhook_schema/)
+  assert.match(notice, /If .thread. is available to this conversation.*thread\(\{message_id: data\.event_id\}\)/)
+  assert.match(notice, /inbox\(\{view: "recent"\}\).*read the message when .thread. is unavailable/)
+  assert.match(notice, /ack_inbox.*fetched_receipt.*only if the batch contains that ID/)
   assert.match(notice, /`fleet:parent`/)
   assert.equal(before.body.result.structuredContent.recipient_id, 'fleet:parent', 'the tool result itself is unchanged')
   assert.equal((await f.rpc('events/subscribe', eventParams('parent'), { conversation: session.parent })).status, 200)

@@ -200,8 +200,17 @@ test('authenticated discovery precedes callback approval; rejection reveals only
     assert.equal((await rpc(method, {}, '')).status, 401)
     assert.equal((await rpc(method)).status, 200)
   }
-  assert.deepEqual((await rpc('server/discover')).body.result.supportedVersions, [MCP_VERSION])
-  assert.deepEqual((await rpc('events/list')).body.result.events[0].inputSchema.properties.recipient_id.enum, [recipient])
+  const discovery = (await rpc('server/discover')).body.result
+  const [event] = (await rpc('events/list')).body.result.events
+  assert.deepEqual(discovery.supportedVersions, [MCP_VERSION])
+  assert.deepEqual(event.inputSchema.properties.recipient_id.enum, [recipient])
+  const { tools } = (await rpc('tools/list')).body.result
+  assert.equal(tools.some(tool => tool.name === 'thread'), false)
+  for (const guidance of [discovery.instructions, event.description]) {
+    assert.match(guidance, /If .thread. is available to this conversation.*thread\(\{message_id: data\.event_id\}\)/)
+    assert.match(guidance, /inbox\(\{view: "recent"\}\).*read the message when .thread. is unavailable/)
+    assert.match(guidance, /ack_inbox.*fetched_receipt.*only if the batch contains that ID/)
+  }
   const request = params(); request.delivery.url = 'https://callback.example/private-callback-path?token=private-query-token'
   assert.equal((await rpc('events/subscribe', request, '')).status, 401)
   const foreign = structuredClone(request); foreign.arguments.recipient_id = 'fleet:other'

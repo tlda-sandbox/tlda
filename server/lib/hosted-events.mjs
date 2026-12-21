@@ -14,6 +14,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 export const HOSTED_EVENT_NAME = 'tlda.inbox.notification'
+export const HOSTED_NOTIFICATION_INSTRUCTIONS = [
+  'On each notice, use the callback\'s `data.event_id` to identify the triggering message.',
+  'If `thread` is available to this conversation, read the message with `thread({message_id: data.event_id})`.',
+  'Use `inbox({view: "recent"})` to fetch the acknowledgment receipt and to read the message when `thread` is unavailable.',
+  'After processing the message, call `ack_inbox` with its ID in `event_ids` and the `fetched_receipt` from that batch only if the batch contains that ID.',
+].join(' ')
 export const MCP_VERSION = '2026-07-28'
 const digest = value => createHash('sha256').update(value).digest('hex')
 // A caller-controlled routing label, never an authentication claim.
@@ -42,7 +48,7 @@ export function subscriptionSetupNotice(recipientId) {
   return [
     `TLDA notice: this conversation has no event subscription, so TLDA messages to ${recipientId} cannot start a turn here. To set it up in this conversation:`,
     `1. Enable notifications through the host's automation tools: \`list_event_sources\`, then \`discover_webhook_schema\` for the returned TLDA connector ID. Select the advertised \`${HOSTED_EVENT_NAME}\` event and its \`recipient_id\` filter, matching this conversation's binding exactly: \`${recipientId}\`.`,
-    '2. Create an event-only automation for that recipient, with no polling schedule. Its instruction should fetch `inbox` on each notice, process the fetched mail, and call `ack_inbox` with the returned `fetched_receipt` and only the fetched `event_ids`. Acknowledgment marks mail read, not work complete. Use the connection\'s advertised chat/reply tool when a reply is requested.',
+    `2. Create an event-only automation for that recipient, with no polling schedule. Give it these instructions. ${HOSTED_NOTIFICATION_INSTRUCTIONS} Acknowledgment records that the message was read. Use the connection's advertised chat/reply tool when a reply is requested.`,
   ].join('\n')
 }
 
