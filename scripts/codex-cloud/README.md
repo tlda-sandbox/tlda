@@ -50,9 +50,12 @@ lockfile, patches, the pinned runtime inputs, Node version, OS and architecture.
 dependencies; rerun install only when needed. A receipt is an installation
 cache, not runtime acceptance.
 
-Installation is capped at 600 seconds and 6 GiB for the checkout plus its local
-caches. Disk is sampled every two seconds, so it is a cancellation threshold,
-not a filesystem quota. Budget exhaustion kills only the install process group,
+Installation has a 600-second budget and one 10 GiB disk threshold for the
+checkout, installed runtimes including Lean and Lake, and local caches. The
+installer samples disk before and after each phase and every two seconds during
+each phase. On success it prints the highest sampled usage and the final usage
+after `npm ci` in bytes. A disk-budget refusal reports the observed usage and
+phase. Budget exhaustion during a phase kills only the install process group,
 leaves evidence and no successful receipt, and exits nonzero. No automatic cache
 deletion or whole-install retry is performed. The runtime targets Debian 13 x86_64
 and still needs a bootstrap Node/Python 3.11+ with venv support,

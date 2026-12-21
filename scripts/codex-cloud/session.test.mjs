@@ -8,6 +8,8 @@ import { fingerprint, installed, prepare, sessionEnv, start, startArgs } from '.
 import { install } from './install.mjs'
 import { runtimeFingerprint, runtimePrefix, runtimeReady, readRuntime, runtimeNpmCli, ensureRuntime } from './runtime.mjs'
 
+const GiB = 1024 ** 3
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'codex-session-test-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -73,7 +75,9 @@ test('setup isolates endpoints, refuses changed config and bounds disk before np
   assert.equal(env.CLAUDE_SESSION_ID, undefined)
   const config = JSON.parse(readFileSync(join(prepare(root), 'daemon.yaml')))
   assert.equal(config.environments.values['codex-build'].database, 'http://127.0.0.1:5190')
-  await assert.rejects(install(root, { measure: () => 6 * 1024 ** 3, launch: () => assert.fail('must not spawn') }), /budget exhausted/)
+  await assert.rejects(install(root, {
+    measure: () => 10 * GiB, launch: () => assert.fail('must not spawn'),
+  }), /budget exceeded before installation\. Observed 10737418240 bytes against the 10 GiB limit/)
   writeFileSync(join(prepare(root), 'server.yaml'), 'changed')
   assert.throws(() => prepare(root), /Refusing to overwrite/)
 })
@@ -109,7 +113,9 @@ test('start uses only existing loopback launcher; status and stop do not require
 test('runtime preparation precedes npm, pins its node, and keeps registry settings while overriding runtime paths', async t => {
   const root = fixture(t)
   const commands = []
-  await install(root, { measure: () => 100, launch: (cmd, args, options) => {
+  const log = t.mock.method(console, 'log', () => {})
+  const samples = [5, 5, 9, 9, 8].map(size => size * GiB)
+  const status = await install(root, { measure: () => samples.shift(), launch: (cmd, args, options) => {
     commands.push(cmd)
     assert.equal(options.detached, true)
     if (cmd === 'python3') {
@@ -124,6 +130,12 @@ test('runtime preparation precedes npm, pins its node, and keeps registry settin
     queueMicrotask(() => child.emit('exit', 0))
     return child
   } })
+  assert.equal(status, 0)
+  assert.equal(installed(root), true)
+  assert.deepEqual(samples, [])
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+    ['Checkout disk usage was 9663676416 bytes at the sampled peak and 8589934592 bytes after npm ci.'],
+  ])
   assert.deepEqual(commands, ['python3', readRuntime(root).node])
   const env = sessionEnv(root, { PATH: '/bin', HTTPS_PROXY: 'http://proxy.invalid', npm_config_registry: 'https://registry.invalid', R_HOME: '/wrong', TLDA_FLEET_DB: '/shared' })
   assert.equal(env.R_HOME, readRuntime(root).env.R_HOME)
@@ -194,11 +206,31 @@ test('runtime process shares the install timeout/disk budget and only its proces
     let child
     await assert.rejects(install(root, {
       timeoutMs: kind === 'timeout' ? 15 : 1000, pollMs: 1,
-      measure: () => ++measured > 2 && kind === 'disk' ? 6 * 1024 ** 3 : 100,
+      measure: () => ++measured > 2 && kind === 'disk' ? 10 * GiB : 100,
       launch: cmd => { assert.equal(cmd, 'python3'); spawned++; child = new EventEmitter(); child.pid = 123456; return child },
       terminate: actual => { assert.equal(actual, child); queueMicrotask(() => child.emit('exit', null)) },
-    }), /budget exceeded/)
+    }), kind === 'timeout' ? /600 second installation budget exceeded/
+      : /budget exceeded during runtime preparation\. Observed 10737418240 bytes against the 10 GiB limit/)
     assert.equal(spawned, 1)
     assert.equal(installed(root), false)
   }
+})
+
+test('reaching 10 GiB at the final npm sample prevents a successful dependency receipt', async t => {
+  const root = fixture(t)
+  let bytes = 9 * GiB
+  await assert.rejects(install(root, {
+    ensureRuntime: async () => runtime(root),
+    measure: () => bytes,
+    launch: () => {
+      dependencies(root)
+      const child = new EventEmitter()
+      queueMicrotask(() => {
+        bytes = 10 * GiB
+        child.emit('exit', 0)
+      })
+      return child
+    },
+  }), /budget exceeded after npm ci\. Observed 10737418240 bytes against the 10 GiB limit/)
+  assert.equal(existsSync(join(root, 'node_modules/.codex-install-receipt')), false)
 })
