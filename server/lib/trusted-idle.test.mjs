@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { trustedIdleMs } from './trusted-idle.mjs'
+import { trustedIdleEntry, trustedIdleMs } from './trusted-idle.mjs'
 import { createAgentRuntimeStatusStore } from './agent-runtime-status.mjs'
 
 // Testing restarted every 9-17 minutes on 2026-11-10. The server keeps alive
@@ -20,6 +20,29 @@ test('an agent the daemon reports idle since a completed turn is idle from then,
 test('without a reported idle start the clock is capped by the alive run, as before', () => {
   assert.equal(trustedIdleMs({ nowMs: now, aliveSinceMs: now - 5 * minute, lastActivityAtMs: null, idleSinceMs: null }), 5 * minute)
   assert.equal(trustedIdleMs({ nowMs: now, aliveSinceMs: now - 50 * minute, lastActivityAtMs: now - 30 * minute, idleSinceMs: null }), 30 * minute)
+})
+
+test('a confirmed stop separates the previous completed turn from the new process', () => {
+  const agent = { id: 'fleet:a', route_daemon_key: 'example:testing' }
+  const store = createAgentRuntimeStatusStore({ now: () => now })
+  const seconds = () => trustedIdleEntry({
+    agent, runtime: store.project(agent), evidence: store.evidenceFor(agent.id),
+    nowMs: now, daemonless: () => false,
+  }).idleSeconds
+  const idleSinceMs = now - 1_313_000
+  const idle = atMs => store.updateActivity(agent.id, 'idle', { atMs, idleSinceMs })
+  store.markAlive(agent.id, 'initial inventory', { atMs: now - 150_000 })
+  idle(now - 130_000)
+  assert.equal(seconds(), 1313)
+  store.markNotAlive(agent.id, 'process-liveness', { atMs: now - 105_000 })
+  store.markUnknown(agent.id, 'probe unavailable', { atMs: now - 90_000 })
+  store.markAlive(agent.id, 'process-liveness', { atMs: now - 13_000 })
+  assert.equal(seconds(), 13)
+  idle(now - 12_000)
+  store.markAlive(agent.id, 'inventory', { atMs: now - 10_000 })
+  assert.equal(seconds(), 13)
+  store.updateActivity(agent.id, 'idle', { atMs: now, idleSinceMs: now - 4000 })
+  assert.equal(seconds(), 4)
 })
 
 test('the runtime store keeps the idle start only while the agent reads idle', () => {
@@ -44,8 +67,7 @@ test('a cloud-routed agent is not offered as idle: there is no session to hibern
 
 // 2026-12-01: about twenty awake agents were missing from the map with no
 // word why, so a reader could not tell "not idle" from "never measured".
-test('every alive agent gets an idle figure or the reason it has none', async () => {
-  const { trustedIdleEntry } = await import('./trusted-idle.mjs')
+test('every alive agent gets an idle figure or the reason it has none', () => {
   const daemonless = key => key === 'cloud:x'
   const agent = { id: 'fleet:a', route_daemon_key: 'mini:testing' }
   const evidence = { alive_since_ms: now - 50 * minute, idle_since_ms: now - 40 * minute }

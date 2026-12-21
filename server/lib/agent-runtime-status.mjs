@@ -90,6 +90,9 @@ export function createAgentRuntimeStatusStore({
       liveness_at: new Date(livenessAtMs).toISOString(),
       alive_since_ms: continuouslyAlive ? (previous.alive_since_ms || previousAliveAt) : atMs,
       alive_since: new Date(continuouslyAlive ? (previous.alive_since_ms || previousAliveAt) : atMs).toISOString(),
+      // Only an observed absence arms a fresh clock. Initial discovery
+      // (undefined) and reconnects cannot prove that a process restarted.
+      observed_wake_ms: previous?.observed_wake_ms === null ? atMs : previous?.observed_wake_ms,
       pid: detail.pid || null,
       liveness_generation: detail.liveness_generation || null,
       liveness_daemon_key: detail.daemon_key || null,
@@ -107,6 +110,7 @@ export function createAgentRuntimeStatusStore({
     const state = detail.state === LIVENESS.WEDGED ? LIVENESS.WEDGED : LIVENESS.DEAD
     return update(agentId, {
       liveness: state,
+      ...(state === LIVENESS.DEAD ? { observed_wake_ms: null } : {}),
       liveness_source: source,
       liveness_reason: detail.reason || null,
       liveness_at_ms: atMs,

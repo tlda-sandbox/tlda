@@ -2,7 +2,7 @@
 // as Todd. Pure: the server collects the facts and passes them in.
 //
 // The daemon's idle edge says when idle began, read from the transcript's
-// completed turn, and that survives any restart. Without it the clock starts
+// completed turn, and that survives a server restart. Without it the clock starts
 // at the last activity this server heard, capped by the start of the current
 // alive run, so a rediscovered seat does not inherit an older clock. Both of
 // those live only in this server's memory: on 2026-11-10 testing restarted
@@ -45,7 +45,8 @@ export function trustedIdleEntry({ agent, runtime, evidence, nowMs, lastActivity
   const idleMs = trustedIdleMs({
     nowMs,
     aliveSinceMs,
-    lastActivityAtMs,
+    // A resumed transcript may still end with the previous process's turn.
+    lastActivityAtMs: Math.max(lastActivityAtMs ?? 0, evidence.observed_wake_ms ?? 0),
     idleSinceMs: runtime.activity === 'idle' ? evidence?.idle_since_ms ?? null : null,
   })
   return { idleSeconds: Math.floor(idleMs / 1000) }
