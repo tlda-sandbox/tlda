@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { createCloudJoin } from './cloud-join.mjs'
-import { cloudSessionFleetId } from '../../shared/cloud-session-identity.mjs'
+import { cloudSessionFleetId, validateCloudMachinesConfig } from '../../shared/cloud-session-identity.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'tlda-cloud-join-'))
 process.env.TLDA_CONFIG_DIR = root
@@ -298,4 +298,36 @@ test('a Muse cloud machine joins with a Muse session id, records kind: muse, and
   await assert.rejects(cloud.claim(id, sessionId, 'muse-cloud-b'), /joined under cloud machine muse-cloud-a, not muse-cloud-b/)
   await assert.rejects(cloud.identity('bad session with spaces', 'muse-cloud-a'), /Muse cloud session id/)
   await assert.rejects(cloud.reassociate({ agentId: id, sessionId, fromMachine: 'muse-cloud-a', toMachine: 'muse-cloud-b', apply: true }), /only supported for Claude cloud machines/)
+})
+
+test('AGY and Muse can join and resume distinct agents for the same literal UUID', async t => {
+  const { store } = fixture(t)
+  const configured = validateCloudMachinesConfig({
+    ...machines,
+    'muse-cloud-a': { provider: 'muse' },
+    'agy-cloud-a': { provider: 'agy' },
+    'agy-cloud-b': { provider: 'agy' },
+  })
+  const cloud = createCloudJoin({ machines: configured, fleetStore: store })
+  const sessionId = '27231bde-31e8-44e9-990e-c63878911a83'
+  const museId = cloudSessionFleetId(sessionId, 'muse')
+  const agyId = cloudSessionFleetId(sessionId, 'agy')
+  assert.notEqual(agyId, museId)
+  await cloud.claim(museId, sessionId, 'muse-cloud-a')
+  assert.deepEqual(await cloud.identity(sessionId, 'agy-cloud-a'), { agent_id: agyId, joined: false, provider: 'agy' })
+  await assert.rejects(cloud.claim(museId, sessionId, 'agy-cloud-a'), /joins as/)
+  await cloud.claim(agyId, sessionId.toUpperCase(), 'agy-cloud-a')
+  assert.equal((await store.getAgent(agyId)).metadata.cloud_session_id, sessionId)
+  assert.equal((await store.getAgent(agyId)).metadata.cloud_session_provider, 'agy')
+  const completed = { mintSubscriptionsWrittenAt: '2026-12-21T00:00:00.000Z' }
+  await store.updateAgentMeta(agyId, completed)
+  await store.updateAgentMeta(museId, completed)
+  assert.deepEqual(await cloud.identity(sessionId.toUpperCase(), 'agy-cloud-a'), { agent_id: agyId, joined: true, provider: 'agy' })
+  assert.deepEqual(await cloud.identity(sessionId, 'muse-cloud-a'), { agent_id: museId, joined: true })
+  await assert.rejects(cloud.identity(sessionId, 'agy-cloud-b'), /joined under cloud machine agy-cloud-a/)
+  await assert.rejects(cloud.identity('session_other', 'agy-cloud-a'), /AGY conversation UUID/)
+  await assert.rejects(cloud.reassociate({ agentId: agyId, sessionId, fromMachine: 'agy-cloud-a', toMachine: 'agy-cloud-b' }), /only supported for Claude/)
+
+  const museOnly = createCloudJoin({ machines: { 'muse-cloud-a': configured['muse-cloud-a'] }, fleetStore: store })
+  assert.deepEqual(await museOnly.identity(sessionId, 'muse-cloud-a'), { agent_id: museId, joined: true })
 })

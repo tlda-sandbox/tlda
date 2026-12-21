@@ -27,13 +27,17 @@ export function createCloudJoin({ machines = {}, fleetStore, readSession }) {
     if (typeof machine !== 'string' || !Object.hasOwn(machines, machine)) throw new Error(`${JSON.stringify(machine ?? null)} is not a configured cloud machine (server.yaml cloudMachines: ${Object.keys(machines).join(', ') || 'none'})`)
     const provider = machines[machine]?.provider || 'claude'
     if (!isCloudSessionIdForProvider(session, provider)) {
+      if (provider === 'agy') throw new Error('an AGY conversation UUID is required')
       throw new Error(provider === 'muse' ? 'a Muse cloud session id is required' : 'a cloud session id (session_…) is required')
     }
     const canonicalSession = canonicalCloudSessionForProvider(session, provider)
     const derivedId = cloudSessionFleetId(canonicalSession, provider)
     // The row that recorded this session, whatever its id; else the id the
     // session derives, which must not already belong to anyone.
-    const recorded = await fleetStore.getAgentsByCloudSession(canonicalSession)
+    // A Muse session can use the same UUID. AGY claims carry a durable
+    // provider discriminator so neither lookup can claim the other row.
+    const recorded = (await fleetStore.getAgentsByCloudSession(canonicalSession))
+      .filter(row => (row.metadata?.cloud_session_provider === 'agy') === (provider === 'agy'))
     if (recorded.length > 1) throw new Error(`cloud session ${session} is recorded on ${recorded.length} agents (${recorded.map(row => row.id).join(', ')})`)
     const holder = recorded[0] || await fleetStore.getAgent(derivedId)
     const agentId = holder?.id || derivedId
@@ -79,7 +83,8 @@ export function createCloudJoin({ machines = {}, fleetStore, readSession }) {
       if (!result.holder) {
         await fleetStore.upsertAgent({ id: agentId, friendly_name: null, labels: [], dead: false, human: false,
           registered_at: new Date().toISOString(), last_seen: new Date().toISOString(),
-          metadata: { kind: provider, shell: true, cloud_session_id: canonicalSession, cloud_machine: machine } })
+          metadata: { kind: provider, shell: true, cloud_session_id: canonicalSession, cloud_machine: machine,
+            ...(provider === 'agy' ? { cloud_session_provider: provider } : {}) } })
       }
       return result
     } finally {
@@ -89,7 +94,11 @@ export function createCloudJoin({ machines = {}, fleetStore, readSession }) {
   }
 
   return {
-    identity: async (session, machine) => { const { agentId, joined } = await check(session, machine, true); return { agent_id: agentId, joined } },
+    async identity(session, machine) {
+      const { agentId, joined } = await check(session, machine, true)
+      const provider = machines[machine]?.provider
+      return { agent_id: agentId, joined, ...(provider === 'agy' ? { provider } : {}) }
+    },
     claim,
     // Explicit operator correction; ordinary claims retain their refusal. Proof
     // is obtained here from both deployment-owned accounts, never the caller.

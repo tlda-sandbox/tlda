@@ -5,14 +5,19 @@ import { createHash } from 'node:crypto'
 // resume on a replaced VM — lands on the same agent row without a lookup.
 export const isCloudSessionId = value => typeof value === 'string' && /^(?:session|cse)_[A-Za-z0-9]{1,200}$/.test(value)
 export const isMuseCloudSessionId = value => typeof value === 'string' && value.length >= 1 && value.length <= 128 && /^[\x21-\x7e]+$/.test(value)
+export const isAgyCloudSessionId = value => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)
 export const isCloudSessionIdForProvider = (value, provider = 'claude') =>
-  provider === 'muse' ? isMuseCloudSessionId(value) : isCloudSessionId(value)
+  provider === 'agy' ? isAgyCloudSessionId(value) : provider === 'muse' ? isMuseCloudSessionId(value) : isCloudSessionId(value)
 
 export const canonicalCloudSession = id => id.replace(/^cse_/, 'session_')
 export const canonicalCloudSessionForProvider = (id, provider = 'claude') =>
-  provider === 'muse' ? String(id) : canonicalCloudSession(id)
+  provider === 'agy' ? id.toLowerCase() : provider === 'muse' ? String(id) : canonicalCloudSession(id)
 
 export function cloudSessionFleetId(session, provider = 'claude') {
+  if (provider === 'agy') {
+    if (!isAgyCloudSessionId(session)) throw new Error('An AGY conversation UUID is required')
+    return `fleet:${createHash('sha256').update(`tlda-cloud-session:agy:${canonicalCloudSessionForProvider(session, provider)}`).digest('hex').slice(0, 8)}`
+  }
   if (provider === 'muse') {
     if (!isMuseCloudSessionId(session)) throw new Error(`Not a Muse cloud session id: ${JSON.stringify(session ?? null)}`)
     return `fleet:${createHash('sha256').update(`tlda-cloud-session:muse:${session}`).digest('hex').slice(0, 8)}`
@@ -30,7 +35,7 @@ export function validateCloudMachinesConfig(config, label = 'server.yaml') {
   for (const [machine, entry] of Object.entries(config)) {
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(machine)) throw new Error(`${label}: cloudMachines key ${JSON.stringify(machine)} must be a daemon machine name (lowercase letters, digits, -)`)
     if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some(key => !['provider', 'accountContext', 'launch', 'appSurfaceDaemon'].includes(key))) throw new Error(`${label}: cloudMachines.${machine} supports only provider, accountContext, launch and appSurfaceDaemon`)
-    if (entry.provider !== 'claude' && entry.provider !== 'muse') throw new Error(`${label}: cloudMachines.${machine}.provider must be "claude" or "muse"`)
+    if (!['claude', 'muse', 'agy'].includes(entry.provider)) throw new Error(`${label}: cloudMachines.${machine}.provider must be "claude", "muse", or "agy"`)
     if (entry.provider === 'claude') {
       if (typeof entry.accountContext !== 'string' || !entry.accountContext.startsWith('/')) throw new Error(`${label}: cloudMachines.${machine}.accountContext must be the absolute path of a Claude Code config directory logged in as that account`)
     } else {

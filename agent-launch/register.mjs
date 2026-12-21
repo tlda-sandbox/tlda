@@ -373,12 +373,15 @@ function mintSubscriptions() {
 }
 
 // The fleet identity a Claude cloud session joins under (server: cloud-identity).
-export async function wsCloudIdentity(sessionId, machine, { api = resolveApi(), timeoutMs = 5000 } = {}) {
+export async function wsCloudIdentity(sessionId, machine, { api = resolveApi(), timeoutMs = 5000, expectedProvider } = {}) {
   const requestId = `cloud-identity:${randomUUID()}`
   const peer = 'unbound-cloud-session'
   const wsUrl = `${wsForm(api)}/ws/fleet?agent=${peer}`
   const result = await wsIdentityAttempt('cloud-identity', requestId, peer, wsUrl, { type: 'cloud-identity', id: requestId, session_id: sessionId, machine }, { api, timeoutMs, attempt: 1 })
   if (!/^fleet:[\w-]+$/.test(result?.agent_id || '')) throw Object.assign(new Error(`cloud-identity returned no fleet id: ${JSON.stringify(result)}`), { serverRefused: true })
+  if (expectedProvider && result.provider !== expectedProvider) {
+    throw Object.assign(new Error(`cloud-identity did not confirm provider ${expectedProvider} for ${machine}`), { serverRefused: true })
+  }
   return { fleetId: result.agent_id, joined: result.joined === true }
 }
 
