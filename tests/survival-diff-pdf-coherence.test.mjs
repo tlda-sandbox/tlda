@@ -377,6 +377,13 @@ test('loadSynctex and diff-region read coherent synctex + bbl from outputDir whe
     'const texFile = process.argv[process.argv.length - 1];',
     'const texBase = path.basename(texFile, ".tex");',
     'const useHyperref = process.env.TEST_TARGET_HYPERREF === "1";',
+    'if (process.env.PAR_GLOBAL_TEMP !== outDir) throw new Error("Biber needs an export-local cache");',
+    'if (process.env.TEST_BIBER_FAILURE) {',
+    '  fs.writeFileSync(path.join(outDir, texBase + ".bcf"), "control");',
+    '  fs.writeFileSync(path.join(outDir, texBase + ".log"), "Package biblatex Warning: Please (re)run Biber on the file:");',
+    '  fs.writeFileSync(path.join(outDir, texBase + ".pdf"), "%PDF-1.4 raw citation keys");',
+    '  process.exit(12);',
+    '}',
     'fs.writeFileSync(path.join(outDir, texBase + ".aux"), useHyperref ? "\\\\relax\\n\\\\providecommand\\\\hyper@newdestlabel[2]{}\\n" : "\\\\relax\\n");',
     'fs.copyFileSync(path.join(outDir, "supplement.aux"), path.join(outDir, "supplement-after-latexmk.aux"));',
     'fs.writeFileSync(path.join(outDir, texBase + ".pdf"), "%PDF-1.4 latexmk-pass\\n");',
@@ -417,6 +424,14 @@ test('loadSynctex and diff-region read coherent synctex + bbl from outputDir whe
   delete process.env.TEST_TARGET_HYPERREF
   const exportedHyperLatin1 = readFileSync(exportedPdfPath, 'latin1')
   assert.match(exportedHyperLatin1, /^%PDF-1\.4 latexmk-pass\n/, 'Hyperref export must keep companion .aux untouched without extra rerun')
+
+  process.env.TEST_BIBER_FAILURE = '1'
+  try {
+    await assert.rejects(buildPdfExport(pdfCtx, 'arXiv_v2.pdf'), /arXiv_v2.*Please \(re\)run Biber/)
+    assert.equal(readFileSync(exportedPdfPath, 'latin1'), exportedHyperLatin1, 'failed bibliography leaves the previous PDF intact')
+  } finally {
+    delete process.env.TEST_BIBER_FAILURE
+  }
 
   // Also verify carryLiveRenderMapsIntoStagedSource during ['source']-only publishBuildInstance
   const lifecycle = await sourceLifecycleStore('coherence-fixture')

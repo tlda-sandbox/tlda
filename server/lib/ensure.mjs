@@ -49,7 +49,7 @@ import { svgFigures } from './svg-figures.mjs'
 
 const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../scripts')
 const COLD_SVG_RENDER_LIMIT = Math.max(1, availableParallelism() - 1)
-export const PDF_EXPORT_RECIPE_VERSION = 4
+export const PDF_EXPORT_RECIPE_VERSION = 5
 
 // pdfTeX writes the absolute path of every included PDF into the output
 // (PTEX.FileName), which names the server's account and data directory in a
@@ -969,6 +969,9 @@ export async function buildPdfExport(ctx, target) {
         FLEET_ID: '',
         TEXINPUTS: `${buildDir}:${figureTexDir}:${figureDir}:${texDir}:${ctx.srcDir}:`,
         BIBINPUTS: `${texDir}:${ctx.srcDir}:`,
+        // Biber unpacks its Perl runtime here. A damaged shared cache can
+        // leave an apparently complete PDF with raw citation keys.
+        PAR_GLOBAL_TEMP: buildDir,
       },
     }
     const commands = pdfExportCommands(texBase, buildDir)
@@ -1013,17 +1016,21 @@ export async function buildPdfExport(ctx, target) {
       }
     }
 
-    // `-f` keeps latexmk going through errors, so a nonzero exit does not mean
-    // no PDF. The artifact is the answer; the log is only how we explain its
-    // absence.
+    // With -f latexmk can leave a PDF even when Biber failed. Only the
+    // final pass matters, since the first pass normally asks for Biber.
     const pdfPath = join(buildDir, `${texBase}.pdf`)
+    const logPath = join(buildDir, `${texBase}.log`)
     if (!existsSync(pdfPath)) {
       if (isMissingCommandError(execErr, execTool)) throw missingToolchainError('latex', execTool, execErr)
-      const logPath = join(buildDir, `${texBase}.log`)
       const detail = existsSync(logPath)
         ? readFileSync(logPath, 'utf8').split('\n').slice(-40).join('\n')
         : (execErr?.message || 'latexmk produced no log and no PDF')
       throw new Error(`PDF compile produced no PDF for ${ctx.name}/${texBase}:\n${detail}`)
+    }
+
+    if (existsSync(join(buildDir, `${texBase}.bcf`)) && existsSync(logPath)) {
+      const warning = readFileSync(logPath, 'utf8').match(/Package biblatex Warning: Please \(re\)run Biber.*/)?.[0]
+      if (warning) throw new Error(`Incomplete bibliography for ${ctx.name}/${texBase}.pdf. Final LaTeX log: ${warning}`)
     }
 
     // Rename into place so a reader never downloads a half-written file.
