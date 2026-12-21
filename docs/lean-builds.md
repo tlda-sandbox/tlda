@@ -58,3 +58,35 @@ binding with a dedicated credential. Shared tokens, inferred labels and
 enrollment templates cannot request builds. A grant permits a build and its
 generated check record for the named project. It grants no general file
 editing or terminal access.
+
+## Direct shared Lake cache
+
+Use `scripts/lean-cache.py` as the `lake` executable on the workspace’s
+PATH ahead of elan. The launcher needs Python 3.11 or later and boto3 with
+botocore. It delegates to the absolute `TLDA_REAL_LAKE` executable when set,
+or to the next real `lake` on PATH. Run `lake build` from the Lean package
+directory with its pinned `lake-manifest.json` present.
+
+Enable sharing by setting `TLDA_LEAN_CACHE_BUCKET` and the HTTPS R2 S3 endpoint
+in `AWS_ENDPOINT_URL_S3`. Supply `R2_LEAN_KEY_ID` and `R2_LEAN_ACCESS_KEY` through the
+workspace’s secret environment. The launcher supplies them to the storage SDK
+and excludes them from Lake’s environment. The optional
+`TLDA_LEAN_CACHE_PREFIX` defaults to `lake-v1`.
+
+Standalone packages and path dependencies use the same default scope based on
+the package name. Set `TLDA_LEAN_CACHE_SCOPE` to give a standalone root its own
+scope. The runtime partition
+uses the observed Lean and Lake versions, operating system, architecture and
+libc. Set `TLDA_LEAN_CACHE_ABI` to the same value across workers only after
+verifying their native toolchains and compiler options are compatible. Shared
+Git dependencies use their package name and exact commit. The launcher checks
+path dependency sources and configuration before and after each build to catch
+changes during the run. Lake’s native input hashes keep unchanged module
+mappings usable after an edit.
+
+Lake uses its native cache mappings to decide which outputs match a build.
+The launcher checks advertised bytes before compilation and uploads verified
+digest objects before creating immutable mapping records for the successful
+build. A conflicting writer cannot replace an existing mapping. Warm workspaces
+list for new mapping keys and reuse the immutable metadata they already have.
+Submitting an accepted Lean check to Tilda is a separate operation.

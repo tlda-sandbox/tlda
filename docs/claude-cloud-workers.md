@@ -463,8 +463,10 @@ connection. These pieces give a session the tlda tools over the tailnet:
     `/usr/local/bin`. Run `lean --version` and `lake --version` in a new
     session to verify access. Inside a Lean project, elan uses the version
     named by its `lean-toolchain`. The `lake` entry point uses the shared cache
-    launcher and its private Python environment. Ordinary `lake build`
-    shares artifacts when the session environment configures the cache.
+    launcher and its private Python environment. For [direct cache access](lean-builds.md#direct-shared-lake-cache),
+    set `TLDA_LEAN_CACHE_BUCKET` and `AWS_ENDPOINT_URL_S3` in the private
+    session environment. Supply `R2_LEAN_KEY_ID` and `R2_LEAN_ACCESS_KEY`
+    through the session's secret environment.
     An existing environment cache picks up the launcher on its next setup run.
 
   Each step reports what it installed and skips what is present, so a rerun

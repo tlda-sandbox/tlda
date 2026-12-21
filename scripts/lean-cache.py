@@ -191,7 +191,12 @@ def path_inputs(directory):
     return key_hash(files)
 
 
-def scopes_for(root, manifest, project, runtime):
+def path_dependency_inputs(root, manifest):
+    return {dependency['name']: path_inputs((root / dependency['dir']).resolve(strict=True))
+            for dependency in manifest['packages'] if dependency['type'] == 'path'}
+
+
+def scopes_for(manifest, project, runtime):
     name = manifest['name']
     require(isinstance(name, str) and re.fullmatch(SCOPE, name), 'Lake manifest has no supported root package name')
     identities = {name: ['project', project, name]}
@@ -203,8 +208,7 @@ def scopes_for(root, manifest, project, runtime):
             require(re.fullmatch('[0-9a-f]{40}', pin), f'Unpinned Lake dependency {package}')
             identities[package] = ['git', package, pin]
         elif dependency['type'] == 'path':
-            directory = (root / dependency['dir']).resolve(strict=True)
-            identities[package] = ['path', package, path_inputs(directory)]
+            identities[package] = ['project', package, package]
         else:
             raise ValueError(f'Unsupported Lake dependency {package}')
     return {name: f'outputs/{runtime}/{key_hash(identity)}/' for name, identity in identities.items()}
@@ -398,7 +402,8 @@ def build(lake, args):
     lean = subprocess.check_output(['lean', '--version'], env=env, text=True).strip()
     version = subprocess.check_output([lake, '--version'], env=env, text=True).strip()
     runtime = key_hash([lean, version, abi])
-    prefixes = scopes_for(root, manifest, project, runtime)
+    prefixes = scopes_for(manifest, project, runtime)
+    path_inputs_before = path_dependency_inputs(root, manifest)
     check_git_dependencies(root, manifest, env, allow_missing=True)
     location = Path(os.environ.get('LAKE_CACHE_DIR') or Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'tlda-lean')
     cache = cache_directory(location, endpoint, bucket, prefix, prefixes)
@@ -412,8 +417,9 @@ def build(lake, args):
             result = subprocess.run([lake, *args], env=env)
             if result.returncode:
                 return result.returncode
-            require(read_json(root, 'lake-manifest.json') == manifest and scopes_for(root, manifest, project, runtime) == prefixes,
-                    'Lake dependency inputs changed during the shared build')
+            require(read_json(root, 'lake-manifest.json') == manifest, 'Lake manifest changed during the shared build')
+            require(path_dependency_inputs(root, manifest) == path_inputs_before,
+                    'Lake path dependency inputs changed during the shared build')
             check_git_dependencies(root, manifest, env)
             publish(storage, cache, prefixes, files, Path(temporary))
     except ClientError as error:

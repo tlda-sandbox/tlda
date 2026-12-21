@@ -12,8 +12,10 @@ privately under `.tlda-codex/tools`; `start.mjs` uses those tools automatically.
 The same install prepares Lean 4.36.0 and Lake through elan in that prefix,
 and gives `lake build` access to the shared Lake cache when the task's
 environment configures it. The cache launcher uses its own Python environment
-with the S3 SDK. Keep the cache settings and credentials in the task's private
-environment.
+with the S3 SDK. For [direct cache access](../../docs/lean-builds.md#direct-shared-lake-cache),
+set the bucket in `TLDA_LEAN_CACHE_BUCKET` and the HTTPS S3 endpoint in
+`AWS_ENDPOINT_URL_S3` in the private task environment. Supply `R2_LEAN_KEY_ID`
+and `R2_LEAN_ACCESS_KEY` through the task's secret environment.
 For an interactive shell, source `.tlda-codex/tools/env.sh` from the TLDA checkout
 to put the elan proxies on PATH. Run Lean commands from the proof package so
 elan uses its `lean-toolchain`. Playwright should use
@@ -89,6 +91,7 @@ task shell from the same checkout, run:
     printf '%s\n' "$tool_path"
   done
   test "$(command -v lake)" = "$ELAN_HOME/tlda/bin/lake"
+  python3 -c 'import sys, platform; print(sys.platform, platform.machine(), platform.libc_ver())'
   lean --version
   lake --version
   lean_smoke_dir=$(mktemp -d)
@@ -102,8 +105,9 @@ task shell from the same checkout, run:
 ```
 
 Expect Lean 4.36.0, a successful valid proof, and a type error for the
-invalid proof. Record the install exit status, elapsed time, and checkout
-disk usage against the existing install budgets.
+invalid proof. Record the platform, architecture and libc with the install
+exit status, elapsed time, and checkout disk usage against the existing
+install budgets.
 
 **Operator handoff:** ask the coordinating task to launch one fresh task from the
 existing tlda-main configuration, with this instruction: “Preserve all configured

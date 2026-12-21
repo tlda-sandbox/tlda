@@ -40,18 +40,48 @@ class Storage:
         return key in self.objects
 
 
-def make_output(cache, input_hash, content):
+def make_output(cache, input_hash, content, package='Paper'):
     name = f"{hashlib.sha256(content).hexdigest()[:16]}.olean"
     artifact = cache / 'artifacts' / name
     artifact.parent.mkdir(parents=True, exist_ok=True)
     artifact.write_bytes(content)
-    mapping = cache / 'outputs/Paper' / f'{input_hash}.json'
+    mapping = cache / 'outputs' / package / f'{input_hash}.json'
     mapping.parent.mkdir(parents=True, exist_ok=True)
     mapping.write_text(json.dumps({'schemaVersion': '2026-02-25', 'service': None, 'data': name}))
     return artifact, mapping
 
 
 class LeanCacheTest(unittest.TestCase):
+    def test_path_package_finds_mappings_published_by_its_root_after_an_edit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            library = root / 'library'
+            library.mkdir()
+            source = library / 'Changed.lean'
+            source.write_text('def changed := 1\n')
+            (library / 'Stable.lean').write_text('def stable := 2\n')
+            root_manifest = {'name': 'Bounds', 'packages': []}
+            downstream = {'name': 'Paper', 'packages': [{'name': 'Bounds', 'type': 'path', 'dir': 'library'}]}
+            root_prefixes = CACHE['scopes_for'](root_manifest, 'Bounds', 'runtime')
+            downstream_prefixes = CACHE['scopes_for'](downstream, 'Paper', 'runtime')
+            self.assertEqual(root_prefixes['Bounds'], downstream_prefixes['Bounds'])
+            self.assertNotEqual(root_prefixes, CACHE['scopes_for'](root_manifest, 'private-bounds', 'runtime'))
+            inputs_before = CACHE['path_dependency_inputs'](root, downstream)
+
+            producer, consumer, transfer = (root / name for name in ('producer', 'consumer', 'transfer'))
+            transfer.mkdir()
+            _, stable = make_output(producer, '0123456789abcdef', b'unchanged module', 'Bounds')
+            storage = Storage()
+            CACHE['publish'](storage, producer, root_prefixes, {}, transfer)
+
+            source.write_text('def changed := 3\n')
+            self.assertNotEqual(CACHE['path_dependency_inputs'](root, downstream), inputs_before)
+            after_edit = CACHE['scopes_for'](downstream, 'Paper', 'runtime')
+            self.assertEqual(after_edit, downstream_prefixes)
+            inventory = CACHE['inventory'](storage, after_edit, consumer)
+            CACHE['restore'](storage, consumer, inventory, transfer)
+            self.assertEqual((consumer / stable.relative_to(producer)).read_bytes(), stable.read_bytes())
+
     def test_pilot_sized_warm_inventory_lists_without_getting_objects(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -132,16 +162,12 @@ class LeanCacheTest(unittest.TestCase):
     def test_dependency_scopes_share_matching_pins_and_keep_papers_separate(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            library = root / 'library'
-            library.mkdir()
-            proof = library / 'Bounds.lean'
-            proof.write_text('def bound := 1\n')
             manifest = {'name': 'Paper', 'packages': [
                 {'name': 'Mathlib', 'type': 'git', 'rev': 'a' * 40},
                 {'name': 'Bounds', 'type': 'path', 'dir': 'library'},
             ]}
-            one = CACHE['scopes_for'](root, manifest, 'one', 'runtime')
-            two = CACHE['scopes_for'](root, manifest, 'two', 'runtime')
+            one = CACHE['scopes_for'](manifest, 'one', 'runtime')
+            two = CACHE['scopes_for'](manifest, 'two', 'runtime')
             self.assertEqual(one['Bounds'], two['Bounds'])
             self.assertEqual(one['Mathlib'], two['Mathlib'])
             self.assertNotEqual(one['Paper'], two['Paper'])
@@ -151,14 +177,11 @@ class LeanCacheTest(unittest.TestCase):
             leftover.parent.mkdir(parents=True)
             leftover.write_text('unpublished previous pin')
             manifest['packages'][0]['rev'] = 'b' * 40
-            new_scope = CACHE['scopes_for'](root, manifest, 'one', 'runtime')
+            new_scope = CACHE['scopes_for'](manifest, 'one', 'runtime')
             new = CACHE['cache_directory'](location, 'https://example.invalid', 'bucket', 'prefix', new_scope)
             self.assertNotEqual(one['Mathlib'], new_scope['Mathlib'])
             self.assertFalse((new / leftover.relative_to(old)).exists())
             self.assertTrue(leftover.exists())
-            proof.write_text('def bound := 2\n')
-            changed = CACHE['scopes_for'](root, manifest, 'one', 'runtime')
-            self.assertNotEqual(one['Bounds'], changed['Bounds'])
 
     def test_create_only_header_is_given_to_the_sdk_before_signing(self):
         handlers = {}
