@@ -223,9 +223,7 @@ export function validateCloudRoleMigration(before, after) {
   return { added: [], removed, addedMachines, ...(launchChanged.length ? { launchChanged } : {}) }
 }
 
-// A cloud machine's launch routine alone: its routine id and the name of the
-// server variable holding its fire token. Every other setting, every machine's
-// provider and account, and every binding stay exactly as declared.
+// Change only the provider's launch settings. Preserve accounts and bindings.
 export function validateCloudLaunchChange(before, after) {
   validateServerConfigTopLevel(before); validateServerConfigTopLevel(after)
   const strip = machines => Object.fromEntries(Object.entries(machines || {}).map(([name, { launch: _launch, ...machine }]) => [name, machine]))
@@ -864,7 +862,7 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   // held in memory for rollback.
   const secretsDir = join(role, 'config/secrets')
   const secrets = planRoleSecrets(secretsDir,
-    launchChanged.map(name => newConfig.cloudMachines[name].launch).filter(Boolean).map(launch => ({ name: launch.tokenEnv, value: environment[launch.tokenEnv] })),
+    launchChanged.map(name => newConfig.cloudMachines[name].launch).filter(launch => launch?.tokenEnv).map(launch => ({ name: launch.tokenEnv, value: environment[launch.tokenEnv] })),
     launchChanged.length ? readFileSync(join(role, 'config/imac.env'), 'utf8') : '')
   const liveConfig = YAML.parse(readFileSync(installed, 'utf8'))
   if (!isDeepStrictEqual(liveConfig.serverEntry, oldConfig.serverEntry)) throw new Error('Declared and installed server entries differ before apply')
@@ -894,7 +892,13 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   }
   const rows = !isDeepStrictEqual(oldConfig, newConfig) ? [{ source, installed, before, after }] : []
   for (const name of launchChanged) {
-    const launch = newConfig.cloudMachines[name].launch
+    const { provider, launch } = newConfig.cloudMachines[name]
+    if (provider === 'agy') {
+      console.log(launch
+        ? `  Set AGY launch for ${name} through ${launch.daemonKey} in project ${launch.projectId}.`
+        : `  Remove AGY launch for ${name}.`)
+      continue
+    }
     console.log(launch
       ? `  Set cloud machine ${name} launch routine ${launch.routineId}; install ${launch.tokenEnv} from this apply's environment as ${join(secretsDir, launch.tokenEnv)}, given to the testing server only (value not shown)`
       : `  Remove cloud machine ${name} launch routine; launches through it are refused. Its token file stays under ${secretsDir}.`)

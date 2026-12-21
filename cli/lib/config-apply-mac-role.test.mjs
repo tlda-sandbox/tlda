@@ -960,6 +960,24 @@ test('after an apply the testing server must have the broker its config names', 
 const launchBlock = { routineId: 'trig_launchowner', tokenEnv: 'TLDA_LAUNCH_TOKEN' }
 const withLaunch = (launch = launchBlock) => { const value = cloudDesired(); value.cloudMachines['claude-cloud-owner'].launch = structuredClone(launch); return value }
 
+test('AGY launch configuration uses the local daemon and needs no routine token', async t => {
+  const config = { tokenGating: true, cloudMachines: { worker: { provider: 'agy' } } }
+  const { role, apply, target } = bootRole(t, { config })
+  const next = structuredClone(config)
+  next.cloudMachines.worker.launch = { daemonKey: 'launcher:testing', projectId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' }
+  const change = await apply(next)
+  assert.ifError(change.error)
+  assert.match(change.output, /AGY.*worker.*launcher:testing/)
+  assert.doesNotMatch(change.output, /undefined|routine|token file/)
+  assert.deepEqual(YAML.parse(readFileSync(target.installed, 'utf8')), next)
+  assert.equal(existsSync(join(role, 'config/secrets')), false)
+  const removal = await apply(config)
+  assert.ifError(removal.error)
+  assert.match(removal.output, /Remove AGY.*worker/)
+  assert.doesNotMatch(removal.output, /undefined|routine|token file/)
+  assert.deepEqual(YAML.parse(readFileSync(target.installed, 'utf8')), config)
+})
+
 test('launch apply admits adding, changing and removing an existing machine\'s launch routine only', () => {
   assert.deepEqual(validateCloudLaunchChange(cloudDesired(), withLaunch()), { added: [], launchChanged: ['claude-cloud-owner'] })
   assert.deepEqual(validateCloudLaunchChange(withLaunch(), withLaunch({ routineId: 'trig_other', tokenEnv: 'TLDA_LAUNCH_TOKEN' })), { added: [], launchChanged: ['claude-cloud-owner'] })

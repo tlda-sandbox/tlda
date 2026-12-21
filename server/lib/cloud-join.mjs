@@ -68,7 +68,7 @@ export function createCloudJoin({ machines = {}, fleetStore, readSession }) {
 
   // Serialized per agent id across the check and the first write, so two
   // sessions whose derived ids collide cannot both pass an absent-row check.
-  async function claim(agentId, session, machine) {
+  async function claim(agentId, session, machine, agyLaunch = null) {
     const previous = claims.get(agentId) || Promise.resolve()
     let release
     const mine = new Promise(done => { release = done })
@@ -80,11 +80,12 @@ export function createCloudJoin({ machines = {}, fleetStore, readSession }) {
       if (result.agentId !== agentId) throw new Error(`cloud session ${session} joins as ${result.agentId}, not ${agentId}`)
       const provider = machines[machine]?.provider || 'claude'
       const canonicalSession = canonicalCloudSessionForProvider(session, provider)
+      if (agyLaunch && (provider !== 'agy' || result.holder)) throw new Error('AGY launch requires a new workspace')
       if (!result.holder) {
-        await fleetStore.upsertAgent({ id: agentId, friendly_name: null, labels: [], dead: false, human: false,
+        await fleetStore.upsertAgent({ id: agentId, friendly_name: agyLaunch?.name ?? null, labels: [], dead: false, human: false,
           registered_at: new Date().toISOString(), last_seen: new Date().toISOString(),
           metadata: { kind: provider, shell: true, cloud_session_id: canonicalSession, cloud_machine: machine,
-            ...(provider === 'agy' ? { cloud_session_provider: provider } : {}) } })
+            ...(provider === 'agy' ? { cloud_session_provider: provider } : {}) } }, { agyLaunch })
       }
       return result
     } finally {

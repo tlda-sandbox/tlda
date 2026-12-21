@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { buildSpawnMailboxStatus } from '../server/lib/spawn-mailbox-status.mjs'
+import { ResilientWS } from '../shared/resilient-ws.mjs'
 
 process.env.FLEET_ID = 'fleet:launcher'
 const configDir = mkdtempSync(join(tmpdir(), 'cloud-launch-tool-'))
@@ -19,7 +21,7 @@ writeFileSync(join(configDir, 'daemon.yaml'), [
   '',
 ].join('\n'))
 
-const { __setFleetTransportForTest, handleFleetTool } = await import('./fleet-tools.mjs')
+const { __closeFleetChannelForTest, __setFleetTransportForTest, getFleetTools, handleFleetTool, initFleet } = await import('./fleet-tools.mjs')
 const ARGS = { machine: 'claude-cloud-a', name: 'worker', prompt: 'first task' }
 
 function transport(ephemeral) {
@@ -31,12 +33,74 @@ function transport(ephemeral) {
   return calls
 }
 
+test('the MCP socket sends an operation ID for AGY launch, then polls the returned mailbox', async t => {
+  const messages = []
+  const meta = { name: 'worker', agentId: 'fleet:abc', cloudProvider: 'agy' }
+  const mailbox = { id: 'mailbox:trial', kind: 'spawn', status: 'pending', meta }
+  // Exercise the transport adapter before replacing it in the tests below.
+  // Stop at the socket send boundary so no login or remote start is possible.
+  t.mock.method(ResilientWS.prototype, 'connect', function () {
+    Object.defineProperty(this, 'connected', { value: true })
+    this.send = message => {
+      messages.push(JSON.parse(JSON.stringify(message)))
+      const result = message.type === 'cloud-launch'
+        ? { ok: true, pending: true, agent_id: meta.agentId, mailbox_id: mailbox.id, name: meta.name }
+        : buildSpawnMailboxStatus(mailbox)
+      Promise.resolve(result).then(value => this._onMessage({ id: message.id, result: value }))
+      return true
+    }
+  })
+  t.after(__closeFleetChannelForTest)
+  initFleet({})
+  const schema = getFleetTools().find(tool => tool.name === 'cloud_launch').inputSchema
+  assert.deepEqual(schema.required, ['machine', 'name'])
+  const launched = await handleFleetTool('cloud_launch', { machine: 'agy-test', name: meta.name })
+  assert.match(launched.content[0].text, /pending.*mailbox:trial/)
+  const poll = await handleFleetTool('mint-mailbox', { mailbox_id: mailbox.id })
+  assert.match(poll.content[0].text, /Fleet can store work now/)
+  assert.deepEqual(messages.map(m => m.type), ['cloud-launch', 'spawn-mailbox'])
+  const [request, status] = messages
+  assert.ok(request.operation_id)
+  assert.equal(request.operation_id, request.fleet_operation.operation_id)
+  assert.equal(request.fleet_operation.delivery_class, 'ephemeral')
+  assert.equal(request.prompt, undefined)
+  assert.equal(status.mailbox_id, mailbox.id)
+})
+
 test('cloud_launch sends one ephemeral request and reports the launched agent', async () => {
   const calls = transport(async () => ({ ok: true, agent_id: 'fleet:abc', name: 'worker', session_url: 'https://claude.ai/code/session_x' }))
   const result = await handleFleetTool('cloud_launch', ARGS)
   assert.equal(result.isError, undefined)
   assert.match(result.content[0].text, /^Launched worker as fleet:abc in https:\/\/claude\.ai\/code\/session_x\./)
   assert.deepEqual(calls.map(call => [call.operation, call.payload]), [['cloud-launch', ARGS]])
+})
+
+test('AGY returns a pending mailbox without inventing a provider URL or claiming login', async () => {
+  const calls = transport(async () => ({ ok: true, pending: true, agent_id: 'fleet:abc', name: 'worker', mailbox_id: 'mailbox:trial' }))
+  const result = await handleFleetTool('cloud_launch', { machine: 'agy-test', name: 'worker' })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].payload.prompt, undefined)
+  assert.match(result.content[0].text, /fleet:abc.*pending.*mint-mailbox mailbox:trial/)
+  assert.doesNotMatch(result.content[0].text, /undefined|Launched/)
+})
+
+test('AGY mailbox keeps immediate jobs, uncertain starts and actual refusals distinct', async () => {
+  for (const [status, expected] of [
+    ['pending', /Fleet can store work now/],
+    ['expired', /may still finish/],
+    ['failed', /could not start .*project-not-approved/],
+    ['indeterminate', /reservation remains/],
+    ['completed', /joined/],
+  ]) {
+    const id = 'mailbox:trial'
+    transport(() => buildSpawnMailboxStatus({ id, kind: 'spawn', status, deadlineAt: 300000,
+      error: status === 'failed' ? 'project-not-approved' : 'unconfirmed',
+      meta: { cloudProvider: 'agy', agentId: 'fleet:abc', name: 'worker' } }))
+    const result = await handleFleetTool('mint-mailbox', { mailbox_id: id })
+    assert.equal(!!result.isError, status === 'failed' || status === 'indeterminate')
+    assert.match(result.content[0].text, expected)
+    assert.doesNotMatch(result.content[0].text, /retracted|Do not chat|undefined|No record/)
+  }
 })
 
 test('an unanswered or dropped launch is an unknown outcome; a server category and an unsent request pass through', async () => {

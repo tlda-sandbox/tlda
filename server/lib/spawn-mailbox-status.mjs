@@ -20,6 +20,7 @@ export async function buildSpawnMailboxStatus(entry, { findAgent = null, nowMs =
     mailbox_id: entry.id,
     status: entry.status,
     kind: entry.kind || null,
+    ...(meta.cloudProvider && { cloud_provider: meta.cloudProvider }),
     agent_id: result.agentId || result.agent_id || meta.agentId || null,
     requested_name: result.requested_name || meta.name || null,
     started_at: entry.startedAt ? new Date(entry.startedAt).toISOString() : null,

@@ -2349,11 +2349,11 @@ export function getFleetTools() {
     {
       name: 'mint-mailbox',
       mutates: 'no',
-      description: 'Poll a mint launch verdict by the mint_mailbox_id the delegate result names. Pending (still launching, with the bound on waiting), completed (joined and addressable), failed (launch failed — re-mint rather than wait), indeterminate (daemon restarted mid-launch), or unknown (wrong id, or the server restarted and the in-memory record is gone).',
+      description: 'Poll the launch mailbox returned by delegate or AGY cloud_launch. Completed means joined. Failed means the launch failed. Pending, expired and indeterminate have no confirmed outcome. Unknown means there is no record for that ID, including after a server restart.',
       inputSchema: {
         type: 'object',
         properties: {
-          mailbox_id: { type: 'string', description: 'The mint_mailbox_id from the delegate result.' },
+          mailbox_id: { type: 'string', description: 'The mailbox ID from delegate or AGY cloud_launch.' },
         },
         required: ['mailbox_id'],
       },
@@ -2578,15 +2578,15 @@ export function getFleetTools() {
     {
       name: 'cloud_launch',
       mutates: 'yes',
-      description: 'Start a new Claude cloud session by firing a server cloud machine\'s launch routine (server.yaml cloudMachines.<machine>.launch), with prompt as its first turn. Returns the agent id it joins as, named name, and its session URL. One attempt, never retried; an unknown outcome says so.',
+      description: 'Start a named worker on a configured cloud machine. For AGY omit prompt. The worker joins Fleet and you can send it a job by chat or delegate. Use mint-mailbox for the launch result. Claude requires a first prompt and returns its session URL. Launch is attempted once.',
       inputSchema: {
         type: 'object',
         properties: {
           machine: { type: 'string', description: 'Cloud machine name, e.g. claude-cloud-example.' },
           name: { type: 'string', description: 'Friendly name for the new agent.' },
-          prompt: { type: 'string', description: "The session's first turn." },
+          prompt: { type: 'string', description: 'Required first turn for Claude. Omit for AGY.' },
         },
-        required: ['machine', 'name', 'prompt'],
+        required: ['machine', 'name'],
       },
     },
     // ---- Playback ----
@@ -4639,7 +4639,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
   if (name === 'mint-mailbox' || name === 'spawn-mailbox') {
     const mailboxId = args.mailbox_id;
     if (!mailboxId || typeof mailboxId !== 'string') {
-      return { content: [{ type: 'text', text: 'mint-mailbox requires mailbox_id — the mint_mailbox_id from the delegate result.' }], isError: true };
+      return { content: [{ type: 'text', text: 'mint-mailbox requires the mailbox_id from delegate or AGY cloud_launch.' }], isError: true };
     }
     let data;
     try {
@@ -7086,6 +7086,9 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         deadlineMs,
         makeDeadlineError: () => new Error(`unknown-outcome: no answer within ${deadlineMs / 1000}s after the launch request; a session may have been created; not retried`),
       });
+      if (launched.pending) {
+        return { content: [{ type: 'text', text: `Reserved ${launched.name} as ${launched.agent_id}. AGY startup and login are pending. Follow the result with mint-mailbox ${launched.mailbox_id}.` }] };
+      }
       return { content: [{ type: 'text', text: `Launched ${launched.name} as ${launched.agent_id} in ${launched.session_url}. It joins the fleet when the session starts.` }] };
     } catch (e) {
       // The server's answers carry their category. Anything else is the
@@ -7596,6 +7599,12 @@ export function formatTaskAppendResult(data, { taskId = null, operationId = null
 
 export function formatSpawnMailboxStatus(data) {
   const label = spawnMailboxLabel(data);
+  if (data.cloud_provider === 'agy') {
+    if (data.status === 'pending') return `AGY startup for ${label} is pending. Fleet can store work now. Poll mint-mailbox ${data.mailbox_id} for the join result.`;
+    if (data.status === 'expired') return `AGY startup for ${label} had no verdict by ${data.deadline_at}. The launch may still finish. Poll mint-mailbox ${data.mailbox_id} again.`;
+    if (data.status === 'failed') return `AGY could not start ${label}. ${data.error || data.reason}`;
+    if (data.status === 'indeterminate') return `AGY startup for ${label} is indeterminate. ${data.error || data.reason} The reservation remains in Fleet.`;
+  }
   switch (data.status) {
     case 'pending': {
       const waited = data.waited_ms != null ? `${Math.round(data.waited_ms / 1000)}s in` : 'launching';
@@ -7704,6 +7713,8 @@ let mcpFleetTransport = createFleetOperationTransport({
   name: 'mcp-fleet',
   sendEphemeral: (operation, payload, options = {}) =>
     sendFleetRequestAttempt(operation, payload, {
+      // A cloud launch reserves its name under this ID before starting.
+      ...(operation === 'cloud-launch' && { envelope: options.envelope }),
       deadlineMs: Number.isFinite(options.deadlineMs) ? options.deadlineMs : FLEET_TOOL_READ_WAIT_MS,
       idleTimeoutMs: Number.isFinite(options.idleTimeoutMs) ? options.idleTimeoutMs : null,
       makeDeadlineError: options.makeDeadlineError,

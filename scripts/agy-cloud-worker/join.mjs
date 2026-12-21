@@ -37,14 +37,21 @@ function writePrivateOnce(path, data) {
   }
 }
 
-export function readWorkspaceId(dir) {
+export function readWorkspaceId(dir, reservedId) {
+  if (reservedId !== undefined && (!isAgyCloudSessionId(reservedId) || reservedId !== reservedId.toLowerCase())) {
+    throw new Error('The reserved AGY workspace ID must be a lowercase UUID')
+  }
   // The hosted shell doesn't supply the AGY conversation UUID. This ID
   // follows the workspace storage across resumes.
   const file = join(dir, 'workspace-id')
-  if (!existsSync(file)) writePrivateOnce(file, randomUUID() + '\n')
+  if (!existsSync(file)) writePrivateOnce(file, `${reservedId ?? randomUUID()}\n`)
   const state = lstatSync(file)
   if (!state.isFile() || (state.mode & 0o077)) throw new Error('The AGY workspace ID file must be private')
-  return readFileSync(file, 'utf8').trim()
+  const workspaceId = readFileSync(file, 'utf8').trim()
+  if (reservedId !== undefined && workspaceId !== reservedId) {
+    throw new Error('The saved AGY workspace ID differs from the Fleet reservation')
+  }
+  return workspaceId
 }
 
 export function agyMcpConfigDir(root, { sessionId, server, machine, envName }) {

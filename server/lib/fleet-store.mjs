@@ -26,6 +26,8 @@ import path from 'path';
 import os from 'os';
 import { isDeepStrictEqual } from 'node:util';
 import { taskStateDigest } from '../../shared/task-state-digest.mjs';
+import { isAgyCloudSessionId, matchesAgyLaunchRoute } from '../../shared/cloud-session-identity.mjs';
+import { recurringTimerFiring, timerFiringNoticeId } from '../../shared/timer-firing.mjs';
 import { isActualFleetActivity, isUsageLimitRefusal } from './fleet-event-activity.mjs';
 import { chatCounterpartsForCandidates, agentActivityPage } from './fleet-panel-queries.mjs';
 
@@ -3506,6 +3508,27 @@ export class FleetStore {
     return result;
   }
 
+  bindAgyConversation({ agentId, machine, workspaceId, operationId, conversationId }) {
+    this.db.transaction(() => {
+      const agent = this.getAgent(agentId);
+      const meta = agent?.metadata;
+      const launch = meta?.agy_launch;
+      if (!launch || agent.dead || agent.human || !meta.mintSubscriptionsWrittenAt
+          || launch.operationId !== operationId || launch.machine !== machine || launch.workspaceId !== workspaceId
+          || !matchesAgyLaunchRoute(meta, this.getAgentDaemonRoute(agentId)?.daemon_key)) {
+        throw new Error(`No matching AGY workspace login for ${agentId} on ${machine}`);
+      }
+      if (!isAgyCloudSessionId(conversationId) || conversationId === workspaceId || conversationId === launch.projectId || launch.conversationId ||
+          this.db.prepare("SELECT 1 FROM agents WHERE json_extract(metadata, '$.agy_launch.conversationId') = ?").get(conversationId)) {
+        throw new Error(`Missing or conflicting AGY resume identity for ${agentId}`);
+      }
+      this.db.prepare("UPDATE agents SET metadata = json_set(metadata, '$.agy_launch.conversationId', ?) WHERE id = ?")
+        .run(conversationId, agentId);
+    }).immediate();
+    this._bustAgentsCache();
+    this._syncAgentRegistry(agentId);
+  }
+
   commitCloudAgentLogin({ agent, expectedMachine, expectedSession, daemonKey }) {
     try {
       this.db.transaction(() => {
@@ -3686,7 +3709,7 @@ export class FleetStore {
     return out;
   }
 
-  upsertAgent(agent, { allowProtectedAgentFields = false } = {}) {
+  upsertAgent(agent, { allowProtectedAgentFields = false, agyLaunch = null } = {}) {
     try {
       if (!allowProtectedAgentFields) {
         agent = withoutProtectedAgentFields(agent);
@@ -3742,6 +3765,23 @@ export class FleetStore {
         if (collisions.length) throw new Error(this.labelCollisionMessage(collisions));
       }
       const before = this._getAgent.get(agent.id);
+      // The launch is server-owned even on the first mint-shell. Omit it
+      // from ordinary JSON merge patches, including null and stale logins.
+      if (agent.metadata && (typeof agent.metadata !== 'object' || Array.isArray(agent.metadata))) {
+        // An RFC 7396 non-object patch would replace even protected keys.
+        if (before?.metadata && JSON.parse(before.metadata)?.agy_launch) throw new Error('AGY workspace metadata must be an object');
+      } else if (agent.metadata && Object.hasOwn(agent.metadata, 'agy_launch')) {
+        const { agy_launch: _ignored, ...metadata } = agent.metadata;
+        agent = { ...agent, metadata };
+      }
+      if (agyLaunch) {
+        const { launchedBy, operationId, daemonKey, projectId } = agyLaunch;
+        if (before || this.db.prepare("SELECT 1 FROM agents WHERE json_extract(metadata, '$.agy_launch.operationId') = ?").get(operationId)) {
+          throw new Error('AGY launch already reserved. No second start.');
+        }
+        agent = { ...agent, metadata: { ...agent.metadata, launched_by: launchedBy,
+          agy_launch: { operationId, machine: agent.metadata.cloud_machine, workspaceId: agent.metadata.cloud_session_id, daemonKey, projectId } } };
+      }
       const hasLabels = Object.prototype.hasOwnProperty.call(agent, 'labels');
       const nextLabels = hasLabels ? this._normalizeCompleteLabels(agent.labels) : null;
       const labelsChanged = hasLabels
@@ -5697,6 +5737,7 @@ export class FleetStore {
   }
 
   updateAgentMeta(id, patch) {
+    if (patch && Object.hasOwn(patch, 'agy_launch')) throw new Error('Only the AGY launcher may bind a conversation');
     // Merge patch into agent metadata JSON blob — no schema migration needed
     const row = this._getAgent.get(id);
     if (!row) return;
@@ -6024,18 +6065,33 @@ export class FleetStore {
 
   // Cloud dispatch receipts belong to the canonical notification event. They
   // survive transport-operation pruning and do not form another queue/store.
-  claimHostedDispatch({ recipientId, eventId, routeKey, mode }) {
+  claimHostedDispatch({ recipientId, eventId, routeKey, mode, agyLaunch, timerFiring }) {
     return this.db.transaction(() => {
       const agent = this.getAgent(recipientId);
       const event = this.getEventById(eventId);
       if (!agent || agent.dead || agent.human || !event?.recipients?.includes(recipientId)) throw new Error('Cloud dispatch requires a live nonhuman addressee');
       const metadata = event.metadata || {};
-      const prior = metadata.hosted_dispatch?.[recipientId];
+      if (agyLaunch && (!isDeepStrictEqual(agent.metadata?.agy_launch, agyLaunch) ||
+          !matchesAgyLaunchRoute(agent.metadata, this.getAgentDaemonRoute(recipientId)?.daemon_key))) {
+        throw new Error('AGY route changed before dispatch');
+      }
+      // A manual inbox wake has only an event ID. Resolve its occurrence in
+      // this transaction, without promoting a stale explicit firing to a new one.
+      const occurrence = timerFiring ?? (agyLaunch && recurringTimerFiring(event));
+      if (occurrence && (occurrence.event_id !== eventId || !this.isUnreadTimerFiring(recipientId, occurrence))) {
+        throw new Error('Timer firing is no longer unread');
+      }
+      const firing = occurrence ? timerFiringNoticeId(occurrence) : null;
+      const previous = metadata.hosted_dispatch?.[recipientId];
+      const prior = firing && firing !== previous?.firing ? null : previous;
       if (prior && prior.routeKey !== routeKey) throw new Error('Cloud event was already dispatched through another configured route');
       if (prior) return { claimed: false, dispatch: prior.state === 'dispatching' ? { ...prior, state: 'unknown', reason: 'Prior dispatch may have reached the provider; no automatic retry' } : prior };
       if (!this.isUnreadPending(eventId, recipientId)) throw new Error('Cloud event is no longer unread');
-      const dispatch = { id: crypto.randomUUID(), routeKey, mode, state: 'dispatching', createdAt: new Date().toISOString() };
-      this._updateEventMetadata.run(JSON.stringify({ hosted_dispatch: { [recipientId]: dispatch } }), eventId);
+      const dispatch = { id: crypto.randomUUID(), routeKey, mode, ...(firing && { firing }), state: 'dispatching', createdAt: new Date().toISOString() };
+      // Merge-patching the previous occurrence would inherit its error fields.
+      this._replaceEventMetadata.run({ id: eventId, metadata: JSON.stringify({
+        ...metadata, hosted_dispatch: { ...metadata.hosted_dispatch, [recipientId]: dispatch },
+      }) });
       return { claimed: true, dispatch };
     })();
   }

@@ -177,6 +177,7 @@ import { createCloudJoin } from './lib/cloud-join.mjs'
 import { createCloudSessionReader, createCloudSessionStateReader } from './lib/claude-cloud-session-access.mjs'
 import { createCloudLaunchWatch } from './lib/cloud-launch-watch.mjs'
 import { createCloudLaunch } from './lib/cloud-launch.mjs'
+import { agyProcessStart, createAgyCloudLaunch } from './lib/agy-cloud.mjs'
 import { createHostedDocuments } from './lib/hosted-documents.mjs'
 import { hostedCompletionOwner, needsLocalAttachmentCopy, ownMailboxCompletionOwner } from './lib/hosted-completion-delivery.mjs'
 import { readerFetchRefRecord } from './lib/reader-fetch-ref.mjs'
@@ -2778,7 +2779,7 @@ function deliverSpawnMailboxCompletion(entry, status, detail) {
 function cloudLaunchAlternative(reason) {
   if (!/refused: .*\bcap is \d+/.test(reason)) return ''
   const machines = Object.entries(serverRuntimeConfig.cloudMachines || {})
-    .filter(([, machine]) => machine?.launch).map(([name]) => name)
+    .filter(([, machine]) => machine?.launch && machine.provider !== 'agy').map(([name]) => name)
   if (!machines.length) return ''
   return `\n\nA cloud session runs off this box and outside its cap: \`cloud_launch\` with machine ${machines.map(name => `\`${name}\``).join(' or ')}, a name, and the prompt as its first turn.`
 }
@@ -3341,7 +3342,7 @@ async function wakeCloudMachineAgent(agent) {
   const [newest] = await fleetStore.getInboxDeliveriesLimited(agent.id, 1, 1, { view: 'recent' })
   const result = await cloudMachineWake.notify(agent.id, newest ? { sourceEventId: newest.id } : {})
   const label = agent.friendly_name || agent.id
-  if (!result.ok) return { ok: false, agent: label, agent_id: agent.id, channel: 'claude-cloud-cli', reason: result.reason, error: `no turn was queued into ${label}'s cloud session: ${result.reason}` }
+  if (!result.ok) return { ok: false, agent: label, agent_id: agent.id, channel: result.channel, reason: result.reason, error: `no turn was queued into ${label}'s cloud session: ${result.reason}` }
   return { ok: true, agent: label, agent_id: agent.id, ...result }
 }
 
@@ -4666,7 +4667,8 @@ const requestLeanBuild = createLeanBuildRequest({
   repository: async name => (await sourceLifecycleStore(name)).gitRepository(),
   send: (key, op, params) => sendDaemonEphemeral(key, op, params, { timeoutMs: 30000 }),
 })
-const cloudMachineWake = serverRuntimeConfig.cloudMachines ? createCloudMachineWake({ machines: serverRuntimeConfig.cloudMachines, fleetStore, queueCli: cloudCliQueue }) : null
+const startAgy = agyProcessStart(sendDaemonEphemeral)
+const cloudMachineWake = serverRuntimeConfig.cloudMachines ? createCloudMachineWake({ machines: serverRuntimeConfig.cloudMachines, fleetStore, queueCli: cloudCliQueue, startAgy }) : null
 const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serverRuntimeConfig.hostedEvents, {
   requestLeanBuild,
   fleetStore,
@@ -4710,7 +4712,9 @@ let daemonBrokerLink = null
 // Authenticate and apply the bounded MCP parser before general JSON/CORS.
 const cloudJoin = createCloudJoin({ machines: serverRuntimeConfig.cloudMachines || {}, fleetStore, readSession: createCloudSessionReader() })
 const _cloudLaunchInflight = new Map()
-const cloudLaunch = createCloudLaunch({ machines: serverRuntimeConfig.cloudMachines || {}, fleetStore, fireRoutine: createRoutineFire(), cloudJoin, formatCollisions: formatNameCollisions })
+const cloudLaunch = createCloudLaunch({ machines: serverRuntimeConfig.cloudMachines || {}, fleetStore, fireRoutine: createRoutineFire(), cloudJoin, formatCollisions: formatNameCollisions,
+  launchAgy: createAgyCloudLaunch({ cloudJoin, fleetStore, start: startAgy, mailboxes: mailboxLibrarian, spawns: spawnLibrarian,
+    report: deliverSpawnMailboxCompletion, failShell: failServerMintShell, notify: (id, source) => cloudMachineWake.notify(id, source) }) })
 const watchCloudLaunch = createCloudLaunchWatch({
   machines: serverRuntimeConfig.cloudMachines || {},
   readSessionState: createCloudSessionStateReader(),
@@ -9057,9 +9061,10 @@ async function requestWake(agentId, nudgeText = null, asker = null, traceId = nu
   // transport: its turns are queued into its session. Its MCP socket can be open
   // while the session sits between turns, and a channel notice then reaches no
   // turn, so the channel is not tried first.
-  if (await cloudMachineWake?.route(agentId)) {
+  if (agent.metadata?.agy_launch || await cloudMachineWake?.route(agentId)) {
+    if (!cloudMachineWake) return { ok: false, delivered: false, reason: 'AGY launcher disabled' }
     const result = await cloudMachineWake.notify(agentId, source)
-    if (traceId) controlPlaneTraces.append({ trace_id: traceId, component: 'server', operation: 'cloud-machine.notify', status: result.ok ? 'cloud-queued' : 'not-accepted', detail: { agent: agentId, delivered: false, reason: result.reason || null, channel: 'claude-cloud-cli' } })
+    if (traceId) controlPlaneTraces.append({ trace_id: traceId, component: 'server', operation: 'cloud-machine.notify', status: result.ok ? `cloud-${result.status}` : 'not-accepted', detail: { agent: agentId, delivered: false, reason: result.reason || null, channel: result.channel } })
     return result
   }
   if (isReservedShellAgent(agent)) {
@@ -9669,10 +9674,10 @@ async function dispatchFleetWsMessage(ws, msg) {
     if (!launchedBy) { error('refused: cloud-launch requires a connection logged in as a fleet agent or person; this one is not'); return }
     let launched
     try {
-      launched = await coalesceInflight(_cloudLaunchInflight, clientOperationId, () => cloudLaunch({ machine: msg.machine, name: msg.name, prompt: msg.prompt, launchedBy }))
+      launched = await coalesceInflight(_cloudLaunchInflight, clientOperationId, () => cloudLaunch({ machine: msg.machine, name: msg.name, prompt: msg.prompt, launchedBy, operationId: clientOperationId }))
     } catch (e) { error(e.message); return }
     reply({ ok: true, ...launched })
-    watchCloudLaunch({ machine: msg.machine, session: launched.session_id, agentId: launched.agent_id, name: launched.name, launchedBy, sessionUrl: launched.session_url })
+    if (!launched.pending) watchCloudLaunch({ machine: msg.machine, session: launched.session_id, agentId: launched.agent_id, name: launched.name, launchedBy, sessionUrl: launched.session_url })
     return
   }
 
@@ -11437,6 +11442,11 @@ async function dispatchFleetWsMessage(ws, msg) {
       perRecipient.push({
         to,
         recipientAgent,
+        // Before mint-shell installs its subscriptions, the reserved AGY
+        // worker already accepts jobs by name. Login can finish mid-insert.
+        agyStarting: !hostedConfigured && !recipientAgent?.dead && !!recipientAgent?.metadata?.agy_launch &&
+          !recipientAgent.metadata.agy_launch.conversationId &&
+          (!recipientAgent.metadata.mintSubscriptionsWrittenAt || deliveryDecision?.delivery === 'notified'),
         nativeNeedsParent,
         nativeParentId,
         hostedConfigured,
@@ -11576,6 +11586,15 @@ async function dispatchFleetWsMessage(ws, msg) {
     // (the reply, not the DB row, is what normally carries _tempId).
     insertedEvents.push({ id: eventId, type: 'chat', timestamp: ts, from_id: from, recipients, text, metadata: Object.keys(combinedMetadata).length ? combinedMetadata : null, materializableAttachments, materializationRecipients: attachmentRefRecipients, readerFetchOnlyRecipients: observerRefRecipients, ...(tempId ? { _tempId: tempId } : {}) })
     for (const r of perRecipient) {
+      if (!r.deliveryDecision && r.agyStarting) {
+        // If binding finished before the insert, its inbox check could have
+        // missed this job. Otherwise binding will see the stored event. Both
+        // paths claim the same occurrence before touching the launcher.
+        const route = await cloudMachineWake?.route(r.to)
+        if (route?.launch && !route.problem) {
+          wakeRequests.push({ to: r.to, addressed: true, offBroker: true, asker: from, traceId, source: { sourceEventId: eventId, priority: basePriority } })
+        }
+      }
       if (!r.deliveryDecision) continue
       if (r.deliveryDecision.delivery === 'notified') {
         if (!r.nativeNeedsParent) {
@@ -14161,6 +14180,10 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
       // caller is otherwise indistinguishable from one for a live caller, which
       // is how a wedged control lane goes unnoticed for days.
       console.log(`[fleet-daemon] rpc-reply ${msg.id} acked with no caller waiting (unknown or already timed out)`)
+      return
+    }
+    if (entry.type === 'rpc:agy-cloud-start' && (entry.machine_id !== ws._machineId || entry.env_name !== ws._envName)) {
+      console.warn(`[agy] ignored start reply ${msg.id} from ${ws._daemonKey}, expected ${entry.machine_id}:${entry.env_name}`)
       return
     }
     if (msg.error) entry.reject(rpcReplyError(msg))

@@ -138,6 +138,7 @@ import { createEvidenceAdmission } from '../daemon/agent-evidence.mjs'
 import { createRemoteEvidence } from '../daemon/remote-evidence.mjs'
 import { examineNeverJoinedRow, neverJoinedCutoffIso } from '../daemon/never-joined.mjs'
 import { createAgySupervisor } from '../daemon/agy-supervisor.mjs'
+import { agyCloudStartHandlers } from '../daemon/agy-cloud-start.mjs'
 import { createGooseSupervisor } from '../daemon/goose-supervisor.mjs'
 import { ACTIVITY_NOISE } from '../shared/activity-tool-classification.mjs'
 import { createHarnessRuntime } from '../daemon/harness-runtime.mjs'
@@ -2922,6 +2923,10 @@ const machineRpc = createMachineRpc({
   isShuttingDown: () => shutdownStarted,
 })
 machineRpc.register({
+  ...agyCloudStartHandlers({
+    envName: ACTIVE_ENV,
+    approvedProjectId: daemonSpawnConfig.environments?.values?.[ACTIVE_ENV]?.agyCloudProjectId,
+  }),
   'resolve-agent-route': resolveAgentRoute,
   'project-working-agents': createProjectWorkingAgents({ permissionLedger, daemonKey: `${MACHINE_ID}:${ACTIVE_ENV}`, log }),
   'hook-evidence': params => remoteEvidence.admitHook(params),

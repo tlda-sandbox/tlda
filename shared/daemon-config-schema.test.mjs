@@ -103,6 +103,21 @@ test('fleetDaemon false keeps an environment out of the daemon jobs and nothing 
   assert.throws(() => validateStrictEnvironments(bad), /fleetDaemon.*true or false/)
 })
 
+test('agyCloudProjectId is an optional lowercase project UUID scoped to its environment', () => {
+  const cfg = structuredClone(BASE)
+  const projectId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+  assert.equal(validateStrictEnvironments(cfg).testing.agyCloudProjectId, undefined)
+  cfg.values.testing.agyCloudProjectId = projectId
+  const values = validateStrictEnvironments(cfg)
+  assert.equal(values.testing.agyCloudProjectId, projectId)
+  assert.equal(values.stable.agyCloudProjectId, undefined)
+
+  for (const invalid of [projectId.toUpperCase(), ` ${projectId}`, '', 1, null]) {
+    cfg.values.testing.agyCloudProjectId = invalid
+    assert.throws(() => validateStrictEnvironments(cfg), /testing.*agyCloudProjectId.*lowercase UUID/)
+  }
+})
+
 test('pages absent is allowed, and stays absent rather than being guessed here', () => {
   const cfg = structuredClone(BASE)
   assert.equal(validateStrictEnvironments(cfg).testing.pages, undefined)

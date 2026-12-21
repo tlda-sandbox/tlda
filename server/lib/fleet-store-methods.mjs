@@ -46,6 +46,7 @@ export const FLEET_STORE_METHODS = Object.freeze([
   'amendEventText',
   'backfillSessionEntries',
   'beginTransportOperation',
+  'bindAgyConversation',
   'claimHostedDispatch',
   'checkpointHostedTask',
   'chat',

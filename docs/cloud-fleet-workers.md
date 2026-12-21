@@ -81,6 +81,7 @@ agent. Installing tools and receiving future turns are separate setup steps.
 | --- | --- | --- |
 | dot / ChatGPT connector | Private `/mcp/hosted` connector; `hosted_binding` identifies this conversation's recipient | MCP Events subscription supported; verify a later triggered turn in the actual conversation |
 | Codex cloud / Work | Use the hosted connector when that surface exposes it, or the finite CLI below with an operator-provisioned binding | Requires the host's event automation; the CLI and saved-environment scripts do not provide automatic wake |
+| [Antigravity Remote Agents](#antigravity-fleet-launch) | A workspace joins with `tlda-fleet` | A Fleet launch records the provider conversation for follow-ups. Web starts can read mail from the workspace. |
 | Claude cloud | Configured account, tailnet access, and the ordinary worker setup; each session joins as its own agent | Server queues follow-ups into the same session through that account's Claude CLI; verify after the turn ends and after resume |
 
 Support here describes the implemented paths, not a blanket end-to-end test
@@ -90,6 +91,40 @@ repository tests use a stand-in provider CLI, so they do not certify a particula
 account's live wake. No independent Codex provisioning or wake is supplied by the
 preview setup. Claude's standalone `routine` notification mode is not wired;
 the routine used by `cloud_launch` to start a new session is a separate path.
+
+## Antigravity Fleet launch
+
+Use `cloud_launch(machine="agy-example", name="proof-reader")` without a
+prompt. Pass the returned mailbox ID to `mint_mailbox`. Once it reports a
+completed join, send work with ordinary `chat` or `delegate`. A new message
+starts an inbox turn in the same conversation. Verify the reply and any
+returned files. If the launch outcome is uncertain, a second launch can
+create another worker.
+
+To enable this on testing, install the
+[project setup script](../scripts/agy-cloud-worker/environment-setup.sh)
+in the remote project. Set `TLDA_FLEET_SERVER` to the private HTTPS origin,
+`TLDA_CLOUD_MACHINE` to the server machine name, and `TLDA_TAILSCALE_TAG`
+to the approved device tag. Supply `TS_AUTHKEY` through project secrets.
+Deploy the schema before setting either side. On the launcher, set
+`environments.values.testing.agyCloudProjectId` in `daemon.yaml` to the
+project UUID and restart that daemon. It needs a signed-in `agy` CLI and
+starts it with credit overages disabled. Set the same UUID in the testing
+server's `server.yaml` under the selected machine.
+
+```yaml
+cloudMachines:
+  agy-example:
+    provider: agy
+    launch:
+      daemonKey: launcher:testing
+      projectId: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+```
+
+In a conversation started from the web, run `tlda-fleet call login` and
+`tlda-fleet call inbox`. That workspace has its own Fleet identity. Its
+workspace UUID cannot identify the provider conversation for automatic
+follow-ups.
 
 ## dot / ChatGPT connector
 

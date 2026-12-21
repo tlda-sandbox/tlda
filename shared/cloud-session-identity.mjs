@@ -9,6 +9,14 @@ export const isAgyCloudSessionId = value => typeof value === 'string' && /^[0-9a
 export const isCloudSessionIdForProvider = (value, provider = 'claude') =>
   provider === 'agy' ? isAgyCloudSessionId(value) : provider === 'muse' ? isMuseCloudSessionId(value) : isCloudSessionId(value)
 
+// Cloud login and local launcher name different machines in the same environment.
+export function matchesAgyLaunchRoute(metadata, daemonKey) {
+  const launch = metadata?.agy_launch
+  return !!launch && metadata.cloud_session_provider === 'agy' && !metadata.shell &&
+    metadata.cloud_session_id === launch.workspaceId && metadata.cloud_machine === launch.machine &&
+    daemonKey === `${launch.machine}:${launch.daemonKey.split(':')[1]}`
+}
+
 export const canonicalCloudSession = id => id.replace(/^cse_/, 'session_')
 export const canonicalCloudSessionForProvider = (id, provider = 'claude') =>
   provider === 'agy' ? id.toLowerCase() : provider === 'muse' ? String(id) : canonicalCloudSession(id)
@@ -42,7 +50,7 @@ export function validateCloudMachinesConfig(config, label = 'server.yaml') {
       if (entry.accountContext !== undefined && (typeof entry.accountContext !== 'string' || !entry.accountContext.startsWith('/'))) {
         throw new Error(`${label}: cloudMachines.${machine}.accountContext must be an absolute path when set`)
       }
-      if (entry.launch !== undefined) {
+      if (entry.launch !== undefined && entry.provider !== 'agy') {
         throw new Error(`${label}: cloudMachines.${machine}.launch is only supported for provider "claude"`)
       }
     }
@@ -50,6 +58,14 @@ export function validateCloudMachinesConfig(config, label = 'server.yaml') {
     // machine's sessions install at start (GET /mcp/hosted/app-surface).
     if (entry.appSurfaceDaemon !== undefined && (typeof entry.appSurfaceDaemon !== 'string' || !/^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/.test(entry.appSurfaceDaemon))) {
       throw new Error(`${label}: cloudMachines.${machine}.appSurfaceDaemon must be a daemon key, machine:env (e.g. mini:testing); got ${JSON.stringify(entry.appSurfaceDaemon)}`)
+    }
+    if (entry.provider === 'agy' && entry.launch !== undefined) {
+      const { launch } = entry
+      const key = `${label}: cloudMachines.${machine}.launch`
+      if (!launch || typeof launch !== 'object' || Array.isArray(launch) || Object.keys(launch).some(k => !['daemonKey', 'projectId'].includes(k))) throw new Error(`${key} supports only daemonKey and projectId for AGY`)
+      if (typeof launch.daemonKey !== 'string' || !/^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/.test(launch.daemonKey) || Object.hasOwn(config, launch.daemonKey.split(':')[0])) throw new Error(`${key}.daemonKey must identify a local daemon (machine:env)`)
+      if (!isAgyCloudSessionId(launch.projectId) || launch.projectId !== launch.projectId.toLowerCase()) throw new Error(`${key}.projectId must be a lowercase AGY project UUID`)
+      continue
     }
     // Optional: the routine a launch fires to start a new session, and the
     // server environment variable holding its per-routine fire token.

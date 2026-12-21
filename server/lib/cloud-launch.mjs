@@ -35,27 +35,34 @@ const failure = (category, detail) => new Error(`${category}: ${detail}`)
 // starts (scripts/claude-cloud-worker/join.mjs); nothing here waits for that.
 // One attempt: the fire API has no idempotency key, so a retry after an
 // uncertain answer could start a second session.
-export function createCloudLaunch({ machines = {}, fleetStore, fireRoutine, cloudJoin, formatCollisions = rows => JSON.stringify(rows), log = console.warn }) {
+export function createCloudLaunch({ machines = {}, fleetStore, fireRoutine, cloudJoin, launchAgy, formatCollisions = rows => JSON.stringify(rows), log = console.warn }) {
   // Names with a launch in flight, so two requests for one name cannot both
   // pass the availability check and each start a session.
   const launching = new Set()
 
-  return async function launch({ machine, name, prompt, launchedBy }) {
+  return async function launch({ machine, name, prompt, launchedBy, operationId }) {
     if (typeof launchedBy !== 'string' || !launchedBy) throw failure('refused', 'a launch needs the logged-in identity that asked for it')
     if (typeof machine !== 'string' || !Object.hasOwn(machines, machine)) throw failure('refused', `${JSON.stringify(machine ?? null)} is not a configured cloud machine (server.yaml cloudMachines: ${Object.keys(machines).join(', ') || 'none'})`)
-    if ((machines[machine]?.provider || 'claude') !== 'claude') {
+    const agy = machines[machine].provider === 'agy'
+    if (!agy && (machines[machine]?.provider || 'claude') !== 'claude') {
       throw failure('refused', `cloud machine ${machine} uses provider "${machines[machine].provider}"; cloud_launch routines are only supported for provider "claude"`)
     }
     const routine = machines[machine].launch
     if (!routine) throw failure('refused', `cloud machine ${machine} has no launch routine (server.yaml cloudMachines.${machine}.launch)`)
     if (typeof name !== 'string' || !name.trim()) throw failure('refused', 'a name is required')
-    if (typeof prompt !== 'string' || !prompt.trim()) throw failure('refused', 'a first prompt is required: a launched session runs it as its first turn')
-    if (prompt.length > MAX_PROMPT_CHARS) throw failure('refused', `the first prompt is ${prompt.length} characters; the routine fire API accepts at most ${MAX_PROMPT_CHARS}`)
+    if (agy) {
+      if (prompt != null) throw failure('refused', 'AGY starts with a fixed Fleet login. Send work to the named agent through Fleet.')
+      if (!launchAgy || !operationId) throw failure('refused', 'AGY requires a configured launcher and a Fleet operation ID')
+    } else {
+      if (typeof prompt !== 'string' || !prompt.trim()) throw failure('refused', 'a first prompt is required: a launched session runs it as its first turn')
+      if (prompt.length > MAX_PROMPT_CHARS) throw failure('refused', `the first prompt is ${prompt.length} characters; the routine fire API accepts at most ${MAX_PROMPT_CHARS}`)
+    }
     if (launching.has(name)) throw failure('refused', `name "${name}" is unavailable: another launch under it is in progress`)
     launching.add(name)
     try {
       const collisions = await fleetStore.checkNameAvailable([name], { asFriendlyName: true })
       if (collisions.length) throw failure('refused', `name "${name}" is unavailable: ${formatCollisions(collisions)}`)
+      if (agy) return await launchAgy({ machine, name, launchedBy, operationId, launch: routine })
 
       const fire = `routine ${routine.routineId} for ${machine}`
       let response

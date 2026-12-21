@@ -24,7 +24,8 @@ export async function requestAgyMcp(client, { tool, args }) {
 
 async function runClient(dir, request, libraries) {
   const { HOME, PATH, XDG_STATE_HOME, TS_AUTHKEY, TLDA_TAILSCALE_TAG } = process.env
-  const { server, machine } = agyJoinSettings(process.env, readWorkspaceId(dir))
+  const reservedId = request.tool === 'login' ? process.env.TLDA_AGY_WORKSPACE_ID : undefined
+  const { server, machine } = agyJoinSettings(process.env, readWorkspaceId(dir, reservedId))
   // A resumed workspace can retain the enrolled node after its process exits.
   execFileSync('bash', [tailnetEntry], {
     env: {

@@ -29,6 +29,19 @@ test('resume reuses a private workspace ID and a fresh workspace gets its own ID
   assert.equal(agyJoinSettings(environment, id).sessionId, id)
 })
 
+test('a reserved first login initializes the workspace without changing any existing identity', t => {
+  const root = mkdtempSync(join(tmpdir(), 'tlda-agy-reservation-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const reserved = join(root, 'reserved')
+  assert.throws(() => readWorkspaceId(reserved, workspaceId.toUpperCase()), /lowercase UUID/)
+  assert.equal(readWorkspaceId(reserved, workspaceId), workspaceId)
+  assert.equal(readWorkspaceId(reserved), workspaceId)
+  const web = join(root, 'web')
+  const webId = readWorkspaceId(web)
+  assert.throws(() => readWorkspaceId(web, workspaceId), /differs from the Fleet reservation/)
+  assert.equal(readWorkspaceId(web), webId)
+})
+
 test('AGY MCP reuses the same private state and refuses a different route', t => {
   const root = mkdtempSync(join(tmpdir(), 'tlda-agy-config-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))

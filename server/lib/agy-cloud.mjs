@@ -1,0 +1,90 @@
+import { randomUUID } from 'node:crypto'
+import { cloudSessionFleetId, isAgyCloudSessionId } from '../../shared/cloud-session-identity.mjs'
+import { NoDaemonError } from './spawn-launch-rpc.mjs'
+
+const reasons = new Set([
+  'launcher-disabled', 'invalid-launch-request', 'project-not-approved', 'workspace-start-in-progress',
+  'provider-conversation-mismatch', 'provider-release-unverified', 'provider-exited-before-confirmation',
+  'provider-turn-unconfirmed', 'launcher-failed',
+])
+
+// The Mini starts a process. Its fixed prompt gets the work through Fleet.
+// Never forward caller options, mail, credentials or raw terminal output.
+export function agyProcessStart(send) {
+  return async ({ daemonKey, projectId, workspaceId, conversationId }, requestId) => {
+    const params = { projectId, workspaceId, ...(conversationId ? { conversationId } : {}) }
+    let result
+    try {
+      result = await send(daemonKey, 'agy-cloud-start', params, { requestId, timeoutMs: 300_000 })
+    } catch (error) {
+      // A disconnect rejects an already sent RPC with the same NO_DAEMON
+      // code. Only the sender's preflight throws the actual NoDaemonError.
+      if (error instanceof NoDaemonError) return { state: 'refused', reason: `No AGY launcher connected on ${daemonKey}` }
+      return { state: 'unknown', reason: `No confirmed AGY start result from ${daemonKey}. No retry.` }
+    }
+    const detail = reasons.has(result?.reason) ? ` (${result.reason})` : ''
+    if (result?.state === 'refused') return { state: 'refused', reason: `AGY launcher on ${daemonKey} refused the start${detail}` }
+    if (result?.state !== 'started' || result.verified !== true || result.projectId !== projectId ||
+        !isAgyCloudSessionId(result.conversationId) || result.conversationId !== result.conversationId.toLowerCase() ||
+        result.conversationId === workspaceId || result.conversationId === projectId ||
+        (conversationId && result.conversationId !== conversationId)) {
+      return { state: 'unknown', reason: `AGY launcher on ${daemonKey} did not verify the exact conversation and project${detail}. No retry.` }
+    }
+    return { state: 'started', conversationId: result.conversationId }
+  }
+}
+
+// A cold workspace can take longer than the MCP request. Use the same
+// pending mailbox and actual login observation as a local mint. Neither
+// proof alone (provider start or Fleet login) makes a resumable worker.
+export function createAgyCloudLaunch({ cloudJoin, fleetStore, start, mailboxes, spawns, report, failShell, notify, log = console.warn }) {
+  return async ({ machine, name, launchedBy, operationId, launch }) => {
+    const workspaceId = randomUUID()
+    const agentId = cloudSessionFleetId(workspaceId, 'agy')
+    const { daemonKey, projectId } = launch
+    try {
+      await cloudJoin.claim(agentId, workspaceId, machine, { name, launchedBy, operationId, daemonKey, projectId })
+    } catch (error) {
+      throw new Error(`refused: AGY reservation failed for ${name}: ${error.message}`)
+    }
+    const mailbox = mailboxes.start({ kind: 'spawn', ownerId: launchedBy, meta: { name, agentId, machineId: daemonKey, cloudProvider: 'agy' } })
+    const login = spawns.awaitLogin({ id: agentId, name })
+    function settle(status, reason) {
+      const detail = { agentId, label: name, ...(reason ? { reason } : {}) }
+      const entry = status === 'completed' ? mailboxes.complete(mailbox.id, detail)
+        : status === 'failed' ? mailboxes.fail(mailbox.id, reason, detail)
+          : mailboxes.indeterminate(mailbox.id, reason, detail)
+      if (entry) report(entry, status, detail)
+    }
+    async function finish() {
+      const result = await start({ daemonKey, projectId, workspaceId }, randomUUID())
+      if (result.state === 'refused') {
+        await failShell(agentId, 'agy-start-refused', { cause: result.reason })
+        settle('failed', result.reason)
+        return
+      }
+      if (result.state !== 'started') throw new Error(result.reason)
+      if (!(await login).ok) throw new Error(`No matching Fleet login for ${agentId} on ${machine}`)
+      await fleetStore.bindAgyConversation({ agentId, workspaceId, machine, operationId, conversationId: result.conversationId })
+      settle('completed')
+      // A job may have arrived before the reservation had a route. A normal
+      // concurrent wake contends for the same unread event's dispatch claim.
+      void catchUp().catch(error => log(`[agy] ${agentId} joined but its inbox check failed: ${error.message}`))
+    }
+    async function catchUp() {
+      const [pending] = await fleetStore.getInboxDeliveriesLimited(agentId, 1, 1, { view: 'recent' })
+      if (!pending) return
+      const outcome = await notify(agentId, { sourceEventId: pending.id })
+      if (!outcome.ok && await fleetStore.isUnreadPending(pending.id, agentId)) {
+        const reason = `AGY joined but the pending notification failed: ${outcome.reason}`
+        await fleetStore.recordUndeliveredRecipients(pending.id, { [agentId]: { delivery: 'accepted', reason } })
+        log(`[agy] ${agentId} event ${pending.id}: ${reason}`)
+      }
+    }
+    void finish().catch(error => {
+      spawns.failPending(agentId, 'launch-failed')
+      settle('indeterminate', error.message)
+    })
+    return { pending: true, mailbox_id: mailbox.id, agent_id: agentId, name, launched_by: launchedBy }
+  }
+}
