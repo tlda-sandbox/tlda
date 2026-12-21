@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync, closeSync } from 'node:fs'
+import { accessSync, chmodSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync, closeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -81,16 +81,36 @@ function alive(pid, signature) { return Boolean(signature) && identity(pid) === 
 // duplicates gigabytes across deploys and pollutes later archive manifests.
 const CARRIED_ASSET_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 function carryPreviousAssets(fromAssets, toAssets, now = Date.now()) {
-  if (!existsSync(fromAssets) || !existsSync(toAssets)) return 0
+  const previous = lstatSync(fromAssets, { throwIfNoEntry: false })
+  const candidate = lstatSync(toAssets, { throwIfNoEntry: false })
+  if (!previous || !candidate) return 0
+  if (!previous.isDirectory() || !candidate.isDirectory() || previous.dev !== candidate.dev) {
+    throw new Error(`carrying client assets requires directories on one volume: ${fromAssets}, ${toAssets}`)
+  }
+  // Match the server's immutable asset naming rule. Both names of a hardlink
+  // share an inode, so writes to that inode would also change the prior build.
+  const hashedAsset = /^[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/
   let carried = 0
-  for (const name of readdirSync(fromAssets)) {
-    if (name.endsWith('.map') || name.endsWith('.map.gz')) continue
-    const from = join(fromAssets, name), to = join(toAssets, name)
-    const stat = statSync(from)
-    if (!stat.isFile() || existsSync(to) || now - stat.mtimeMs > CARRIED_ASSET_MAX_AGE_MS) continue
-    copyFileSync(from, to)
-    utimesSync(to, stat.atime, stat.mtime)
+  const carryFile = (from, to, stat, immutable) => {
+    if (immutable) {
+      linkSync(from, to)
+    } else {
+      copyFileSync(from, to, constants.COPYFILE_EXCL)
+      utimesSync(to, stat.atime, stat.mtime)
+    }
     carried++
+  }
+  for (const name of readdirSync(fromAssets)) {
+    if (name.endsWith('.map') || name.endsWith('.gz')) continue
+    const from = join(fromAssets, name), to = join(toAssets, name)
+    const stat = lstatSync(from)
+    if (!stat.isFile() || now - stat.mtimeMs > CARRIED_ASSET_MAX_AGE_MS) continue
+    // Never pair the original from one build with the sidecar from another.
+    if (lstatSync(to, { throwIfNoEntry: false }) || lstatSync(`${to}.gz`, { throwIfNoEntry: false })) continue
+    const immutable = hashedAsset.test(name)
+    carryFile(from, to, stat, immutable)
+    const gzip = lstatSync(`${from}.gz`, { throwIfNoEntry: false })
+    if (gzip?.isFile() && gzip.mtimeMs >= stat.mtimeMs) carryFile(`${from}.gz`, `${to}.gz`, gzip, immutable)
   }
   return carried
 }
@@ -861,6 +881,9 @@ terminal.onExit(({ exitCode }) => { clearTimeout(timer); if (exitCode !== 0 || !
     if (JSON.stringify(snapshot()) !== JSON.stringify(attempt.before)) throw new Error('current checkout or deployment inputs changed while preparing; refusing cutover')
     checkAbort()
     await checkQuietWindow('role-cutover', sha)
+    stage = 'carry previous client assets'
+    emit(`carried ${carryPreviousAssets(join(checkout, 'dist/assets'), join(attempt.candidate, 'dist/assets'))} client assets from the previous build`)
+    checkAbort()
     attempt.phase = 'cutover'; save()
     // Leaving the broker (a rollback to a release without one): stop every
     // writer first, keeping the broker, so nothing can reach it after the drain
@@ -887,7 +910,6 @@ terminal.onExit(({ exitCode }) => { clearTimeout(timer); if (exitCode !== 0 || !
     attempt.kept = kept.filter(name => stopArgs.includes(`--keep-${name}`))
     save()
     if (attempt.kept.length) emit(`keeping running, unchanged: ${attempt.kept.join(', ')}`)
-    emit(`carried ${carryPreviousAssets(join(checkout, 'dist/assets'), join(attempt.candidate, 'dist/assets'))} client assets from the previous build`)
     await run('stop role and release ports', 'sh', [join(role, 'bin/role-stop.sh'), ...stopArgs])
     renameSync(checkout, attempt.previous)
     renameSync(attempt.candidate, checkout)

@@ -26,7 +26,8 @@ const script = new URL('./role-deploy.mjs', import.meta.url)
 const source = fs.readFileSync(script, 'utf8')
 const functionsFrom = text => {
   const parsed = ts.createSourceFile('role-deploy.mjs', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
-  return parsed.statements.filter(node => ts.isFunctionDeclaration(node) && node.name.text !== 'install')
+  return parsed.statements.filter(node => (ts.isFunctionDeclaration(node) && node.name.text !== 'install')
+    || (ts.isVariableStatement(node) && node.declarationList.declarations.some(d => d.name.getText(parsed) === 'CARRIED_ASSET_MAX_AGE_MS')))
     .map(node => node.getText(parsed)).join('\n')
 }
 const functions = functionsFrom(source)
@@ -174,15 +175,17 @@ function stamp(h, sha) {
 // command and every git path is confined to the scratch container; the build
 // steps, verifyOnce and verify are replaced; `run` executes only git, the
 // scratch inert role scripts and `node --check` on scratch files.
-function controls(h, from, to, { failCandidate = false, corruptStaged = null, driftDuringStop = null, failWriterStop = null, sourceText = null } = {}) {
+function controls(h, from, to, { failCandidate = false, corruptStaged = null, driftDuringStop = null, failWriterStop = null, failSecondAssetLink = false, sourceText = null } = {}) {
   const events = []
   const inside = path => { const full = resolve(String(path)); return full === h.root || full.startsWith(h.root + sep) }
   const need = (what, path) => { if (!inside(path)) throw new Error(`containment: ${what} outside the scratch container: ${path}`); return path }
-  const writes = ['writeFileSync', 'mkdirSync', 'rmSync', 'copyFileSync', 'renameSync']
+  const writes = ['writeFileSync', 'mkdirSync', 'rmSync', 'copyFileSync', 'linkSync', 'renameSync']
+  let assetLinks = 0
   const guardedFs = Object.fromEntries(writes.map(name => [name, (...args) => {
     need(name, args[0])
-    if (name === 'copyFileSync' || name === 'renameSync') need(name, args[1])
+    if (name === 'copyFileSync' || name === 'linkSync' || name === 'renameSync') need(name, args[1])
     h.guarded.push(`${name} ${relative(h.root, resolve(String(args[0])))}`)
+    if (name === 'linkSync' && failSecondAssetLink && ++assetLinks === 2) throw new Error('asset link control failed')
     return fs[name](...args)
   }]))
   // A copy that lands bytes other than the source's: the failure the staged hash check exists for.
@@ -250,7 +253,7 @@ function controls(h, from, to, { failCandidate = false, corruptStaged = null, dr
       }
       else if (executable === process.execPath && args[0] === '--check') execGuarded(process.execPath, args, { stdio: 'pipe' })
       else if (name === 'type and client build') {
-        fs.mkdirSync(join(context.attempt.candidate, 'dist'))
+        fs.mkdirSync(join(context.attempt.candidate, 'dist/assets'), { recursive: true })
         fs.writeFileSync(join(context.attempt.candidate, 'dist/index.html'), 'built control')
       }
       // pnpm install/rebuild/patch-package/lint:guards, chmod and the native probe are not run.
@@ -267,6 +270,14 @@ const head = h => h.git(h.checkout, 'rev-parse', 'HEAD')
 const actionsOf = h => fs.existsSync(h.actions) ? fs.readFileSync(h.actions, 'utf8') : ''
 const lockPath = h => join(h.role, 'run/deploy.json')
 const leftovers = h => fs.readdirSync(h.role).filter(name => name.startsWith('.deploy-') || name.startsWith('.previous-'))
+
+function addRetiredAsset(h, name) {
+  const relativeAsset = join('dist/assets', name)
+  const path = join(h.checkout, relativeAsset)
+  fs.mkdirSync(dirname(path), { recursive: true })
+  fs.writeFileSync(path, `retired client asset ${name}\n`)
+  return relativeAsset
+}
 
 async function receive(h, from, to, options) {
   const c = controls(h, from, to, options)
@@ -310,6 +321,8 @@ async function contained(h, body) {
 
 test('accept C, roll back to X and post, roll forward to C', async t => {
   const h = fixture(t)
+  const retired = addRetiredAsset(h, 'bundle-A1b2C3d4.js')
+  const original = fs.statSync(join(h.checkout, retired))
   await contained(h, async () => {
     const { B, C, X } = h.shas
     // 1. accept C from B.
@@ -318,10 +331,16 @@ test('accept C, roll back to X and post, roll forward to C', async t => {
     assert.match(accepted.events.find(e => e.startsWith('verify ')), new RegExp(`verify ${C.slice(0, 7)} newProcesses=true`))
     assert.equal(JSON.parse(fs.readFileSync(lockPath(h))).phase, 'verified')
     assert.equal(JSON.parse(fs.readFileSync(lockPath(h))).before.sha, B)
+    const previous = JSON.parse(fs.readFileSync(lockPath(h))).previous
+    assert.equal(fs.statSync(join(previous, retired)).ino, original.ino)
+    assert.equal(fs.statSync(join(h.checkout, retired)).nlink, 2)
     accept(h, B, C)
     assert.equal(fs.existsSync(lockPath(h)), false)
     assert.deepEqual(leftovers(h), [])
     assertState(h, C)
+    assert.equal(fs.statSync(join(h.checkout, retired)).ino, original.ino)
+    assert.equal(fs.statSync(join(h.checkout, retired)).nlink, 1)
+    assert.equal(fs.readFileSync(join(h.checkout, retired), 'utf8'), 'retired client asset bundle-A1b2C3d4.js\n')
 
     // 2. roll back to X: a forced older-sha update, C X refs/heads/main.
     const actionsBeforeRollback = actionsOf(h)
@@ -349,6 +368,29 @@ test('accept C, roll back to X and post, roll forward to C', async t => {
     accept(h, X, C)
     assert.deepEqual(leftovers(h), [])
     assertState(h, C)
+  })
+})
+
+test('an asset link failure removes partial preparation without stopping the old role', async t => {
+  const h = fixture(t)
+  const { B, C } = h.shas
+  const files = [addRetiredAsset(h, 'first-A1b2C3d4.js'), addRetiredAsset(h, 'second-a1B2c3D4.js')]
+  const originals = files.map(path => fs.statSync(join(h.checkout, path)))
+  await contained(h, async () => {
+    const c = controls(h, B, C, { failSecondAssetLink: true })
+    try { await assert.rejects(c.context.pre(), /asset link control failed/) } finally { c.close() }
+    assert.equal(h.guarded.filter(entry => entry.startsWith('linkSync ')).length, 2)
+    assert.ok(c.events.some(e => e.startsWith('push rejected during carry previous client assets:')))
+    assert.equal(actionsOf(h), '')
+    assert.equal(fs.existsSync(lockPath(h)), false)
+    assert.deepEqual(leftovers(h), [])
+    assertLegacyState(h, B)
+    for (const [i, path] of files.entries()) {
+      const restored = fs.statSync(join(h.checkout, path))
+      assert.equal(restored.ino, originals[i].ino)
+      assert.equal(restored.nlink, 1)
+      assert.equal(restored.mtimeMs, originals[i].mtimeMs)
+    }
   })
 })
 
@@ -873,6 +915,9 @@ test('a candidate that fails to start has its scripts and checkout rolled back t
   const { B, C } = h.shas
   await receive(h, B, C)
   accept(h, B, C)
+  const retired = addRetiredAsset(h, 'rollback-A1b2C3d4.js')
+  const original = fs.statSync(join(h.checkout, retired))
+  const originalBytes = fs.readFileSync(join(h.checkout, retired))
   const D = scriptCommit(h, { 'role-start.sh': START_V2, 'role-ports.sh': PORTS_V2 })
   await contained(h, async () => {
     const c = controls(h, C, D, { failCandidate: true })
@@ -884,6 +929,11 @@ test('a candidate that fails to start has its scripts and checkout rolled back t
     assert.deepEqual(scriptBackups(h), [])
     assert.equal(fs.existsSync(lockPath(h)), false)
     assertState(h, C)
+    const restored = fs.statSync(join(h.checkout, retired))
+    assert.equal(restored.ino, original.ino)
+    assert.equal(restored.nlink, 1)
+    assert.equal(restored.mtimeMs, original.mtimeMs)
+    assert.deepEqual(fs.readFileSync(join(h.checkout, retired)), originalBytes)
   })
 })
 
