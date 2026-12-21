@@ -146,10 +146,11 @@ test('composer mode (the default) idle recording shows mic glyph, meter, glow, a
   const glyph = chat.locator('.fleet-voice-glyph[data-voice-glyph="mic"]')
   await glyph.waitFor()
   await assertHudHidden(page)
-  // The glyph sits inside the send hint, ahead of the target.
+  // The one live mic is the dictation button immediately before Send.
   const hintText = await chat.locator('.fleet-chat-send-hint').first().textContent()
   assert.match(hintText || '', /→/)
-  assert.equal(await chat.locator('.fleet-chat-send-hint .fleet-voice-glyph').count(), 1)
+  assert.equal(await chat.locator('.fleet-composer-mic-toggle').count(), 1)
+  assert.equal(await chat.locator('.fleet-composer-mic-toggle:has(.fleet-voice-glyph) + .fleet-chat-send-hint').count(), 1)
   // 2px bottom-edge meter on the field itself, painted without touching layout.
   // Check computed styles (not only inline) so stylesheet `!important` rules
   // like `[data-shape-type="fleet-chat"] textarea` cannot silently erase it.

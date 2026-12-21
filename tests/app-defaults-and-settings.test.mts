@@ -113,6 +113,15 @@ test('global readability profile applies across devices and per-device overrides
   assert.equal(resolveReadabilityProfile(legacy, 'phone-2').focus, 'everything')
 })
 
+test('Chrome opacity accepts zero globally and per device without clipping settings above 100%', () => {
+  const global = applyGlobalReadabilitySetting({}, 'chromeOpacity', 0, 'a')
+  assert.equal(resolveReadabilityProfile(global, 'a').chromeOpacity, 0)
+  const bright = applyGlobalReadabilitySetting(global, 'chromeOpacity', 1.5, 'a')
+  const local = applyDeviceReadabilityOverride(bright, 'b', 'chromeOpacity', 0)
+  assert.equal(resolveReadabilityProfile(local, 'b').chromeOpacity, 0)
+  assert.equal(resolveReadabilityProfile(local, 'a').chromeOpacity, 1.5)
+})
+
 test('Focus keeps saved foreground opacity and lets a device override just the background', () => {
   assert.equal(resolveReadabilityProfile({}, 'a').contentOpacity, 0.8)
   const profiles = applyGlobalReadabilitySetting({}, 'contentOpacity', 0, 'a')

@@ -170,7 +170,12 @@ body.power-light-mode :is(.fleet-inbox-sort-btn.active, .fleet-inbox-filter-btn.
 }
 
 /* --- Thread list --- */
+.fleet-inbox-header:has(+ .fleet-inbox-list) {
+  opacity: min(var(--fleet-chrome-alpha, 1), var(--fleet-tool-alpha, 1));
+}
 .fleet-inbox-list {
+  /* The list is status like Agents. An opened thread replaces this list. */
+  opacity: var(--fleet-tool-alpha, 1);
   flex: 1;
   overflow-y: auto;
   scrollbar-width: thin;

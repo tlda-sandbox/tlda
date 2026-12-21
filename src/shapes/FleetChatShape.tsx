@@ -8880,17 +8880,10 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
   // Dictation from the composer itself. Skip, 2026-08-25: "we will need a mic
   // button somewhere; i'm suggesting just to the right of the composer."
   //
-  // It is on the rail with the other composer controls rather than to the right,
-  // because the right edge of the composer is the send hint's -- it is absolutely
-  // positioned there -- and every other control that acts on the composer already
-  // lives on this rail. Say the word and it moves.
-  //
   // The panel is the chat on every surface now, including the project index and
   // the inbox, where there is no Right Shift to hold. This is that capability
   // coming back: the index page had a mic before its own chat was replaced.
   const [composerRecording, setComposerRecording] = useState(() => isRecording())
-  const micSlashMaskId = useId()
-  const composerMic = composerMicAppearance(composerRecording)
   useEffect(() => onRecordingChange(setComposerRecording), [])
   const voiceIndicator = useVoiceComposerIndicator(inputRef)
 
@@ -8934,10 +8927,6 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     }
     if (action === 'bottom') {
       scrollToBottom()
-      return
-    }
-    if (action === 'mic') {
-      toggleComposerVoice()
       return
     }
     if (action.startsWith('terminal-')) {
@@ -10304,6 +10293,8 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
             <SendHint
               sendTargets={sendTargets}
               inputRef={inputRef}
+              recording={composerRecording}
+              onToggleMic={toggleComposerVoice}
               onSubmit={() => {
                 const target = composerVoiceTargetSnapshotRef.current?.()
                 if (!target) { sendTapLog('submit without composer handle'); return }
@@ -10435,7 +10426,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
               >
                 <svg
                   width="10" height="10" viewBox={TERMINAL_GLYPH_VIEWBOX}
-                  fill="none" stroke="currentColor" strokeWidth="1.5"
+                  fill="none" stroke="currentColor" strokeWidth="0.82"
                   strokeLinecap="round" strokeLinejoin="round"
                   dangerouslySetInnerHTML={{
                     __html: TERMINAL_GLYPH_PATHS + (isUnavailable ? TERMINAL_GLYPH_UNAVAILABLE_PATH : ''),
@@ -10470,33 +10461,6 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
               aria-label="Cycle chat traffic filter"
             >
               <ComposerTrafficGlyph mode={composerTrafficMode} />
-            </button>
-            <button
-              className={`fleet-composer-mic-toggle${composerRecording ? ' recording' : ''}`}
-              data-composer-rail-action="mic"
-              data-composer-rail-label={composerRecording ? 'Stop' : 'Dictate'}
-              onClick={(e) => {
-                stopEventPropagation(e)
-                if (e.detail === 0) activateComposerRailAction('mic', null)
-              }}
-              title={composerMic.label}
-              aria-label={composerMic.label}
-              aria-pressed={composerMic.ariaPressed}
-            >
-              {/* OFF is slashed and ON is bare. State is carried by the mark,
-                  not by colour or visual weight. */}
-              <svg width="12" height="12" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                {composerMic.slashed && <mask id={micSlashMaskId}>
-                  <rect x="0" y="0" width="18" height="18" fill="white" />
-                  <line x1="3.2" y1="15.4" x2="15.4" y2="3.2" stroke="black" strokeWidth="3.2" strokeLinecap="round" />
-                </mask>}
-                <g mask={composerMic.slashed ? `url(#${micSlashMaskId})` : undefined}>
-                  <rect x="6.5" y="2" width="5" height="8" rx="2.5" fill="currentColor" stroke="none" />
-                  <path d="M3.5 8.5a5.5 5.5 0 0 0 11 0" />
-                  <line x1="9" y1="14" x2="9" y2="16" />
-                </g>
-                {composerMic.slashed && <line x1="3.9" y1="14.7" x2="14.7" y2="3.9" />}
-              </svg>
             </button>
             {(composerHasText || canUnclearComposer) && (
               <button
@@ -10855,39 +10819,16 @@ function useVoiceComposerIndicator(inputRef: React.RefObject<HTMLTextAreaElement
   return indicator
 }
 
-// The mic mark beside the send target, in the same quiet tone. Same capsule
-// drawing as the composer mic toggle; state rides on slash/amber/waves, never
-// size, so the mark never moves the line it sits on.
-function VoiceMicGlyph({ glyph, label }: { glyph: VoiceComposerGlyph; label: string | null }) {
+// The button is always present. Only the active voice target shows live status.
+function VoiceMicGlyph({ glyph, slashed }: { glyph: VoiceComposerGlyph | null; slashed: boolean }) {
   const maskId = useId()
-  const slashed = glyph === 'paused'
   const amber = glyph === 'paused' || glyph === 'alert'
-  // Paused: this tap resumes capture without touching the send button (no
-  // send, no interrupt drag) and without focusing the field, so no mobile
-  // keyboard. Every other state lets the tap through to the button, which is
-  // what that spot has always done.
-  const resume = glyph === 'paused'
-    ? {
-        onPointerDown: (e: React.PointerEvent) => {
-          e.stopPropagation()
-          e.preventDefault()
-          activateVoiceIndicatorStatus()
-        },
-        onClick: (e: React.MouseEvent) => {
-          e.stopPropagation()
-          e.preventDefault()
-        },
-      }
-    : {}
   return (
     <span
-      className="fleet-voice-glyph"
+      className={glyph ? 'fleet-voice-glyph' : undefined}
       data-voice-glyph={glyph}
-      role="img"
-      aria-label={label ?? 'voice'}
-      title={label ?? undefined}
+      aria-hidden="true"
       style={amber ? { color: '#c8956a' } : undefined}
-      {...resume}
     >
       <svg width="11" height="11" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         {slashed && <mask id={maskId}>
@@ -10918,6 +10859,8 @@ function sendTapLog(msg: string, data?: Record<string, unknown>) {
 function SendHint({
   sendTargets,
   inputRef,
+  recording,
+  onToggleMic,
   onSubmit,
   onInterruptTier,
   onActivateVoice,
@@ -10925,6 +10868,8 @@ function SendHint({
 }: {
   sendTargets: string[]
   inputRef: React.RefObject<HTMLTextAreaElement | null>
+  recording: boolean
+  onToggleMic: () => void
   onSubmit: () => void
   onInterruptTier: (tier: number) => void
   onActivateVoice?: () => void
@@ -10936,9 +10881,13 @@ function SendHint({
   // Tier under the finger while dragging up; 0 = not dragging or below the
   // first detent.
   const [dragTier, setDragTier] = useState(0)
+  const micRef = useRef<HTMLButtonElement>(null)
+  const sendRef = useRef<HTMLButtonElement>(null)
+  const [pointed, setPointed] = useState<'mic' | 'send' | null>(null)
   const dragRef = useRef<{
     pointerId: number; startX: number; startY: number; step: number
     tier: number; moved: boolean; chatTop: number | null; armedAt: number
+    axis?: 'slide' | 'pull'
   } | null>(null)
 
   const hasTargets = sendTargets.length > 0
@@ -10969,13 +10918,8 @@ function SendHint({
       return
     }
     e.preventDefault() // Keep the textarea's focus and selection during a tap or pull.
-    onActivateVoice?.()
+    setPointed(e.currentTarget === micRef.current ? 'mic' : 'send')
     const ta = inputRef.current as HTMLTextAreaElement | null
-    if (!hasTargets) {
-      sendTapLog('down without targets', { pointerId: e.pointerId, pointerType: e.pointerType })
-      if (ta && document.activeElement !== ta) ta.focus()
-      return
-    }
     const lh = ta ? parseFloat(getComputedStyle(ta).lineHeight) : NaN
     const step = Number.isFinite(lh) && lh > 0 ? lh : 16
     const chatEl = (e.currentTarget as HTMLElement).closest('.fleet-chat-shape, .tl-shape') as HTMLElement | null
@@ -10990,21 +10934,36 @@ function SendHint({
       sendTapLog('capture failed', { pointerId: e.pointerId, error: (error as Error)?.name ?? String(error) })
     }
     sendTapLog('down armed', { pointerId: e.pointerId, pointerType: e.pointerType, captured, hasText: Boolean(ta?.value.trim()) })
-  }, [hasTargets, inputRef, onActivateVoice])
+  }, [inputRef])
+
+  // Capture keeps events on the original button. A slide selects the button
+  // under the pointer on release, and leaving both buttons cancels it.
+  const buttonAt = useCallback((e: React.PointerEvent) => {
+    const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('button')
+    return hit === micRef.current ? 'mic' : hit === sendRef.current ? 'send' : null
+  }, [])
 
   const onPointerMove = useCallback((e: React.PointerEvent) => {
     const d = dragRef.current
     if (!d || d.pointerId !== e.pointerId) return
     stopEventPropagation(e)
-    const tier = computeInterruptDragTier({
+    const dx = Math.abs(e.clientX - d.startX)
+    const dy = Math.abs(e.clientY - d.startY)
+    // A sideways slide cannot turn into an interrupt. Only Send can arm one.
+    if (!d.axis && Math.max(dx, dy) >= 8) d.axis = dx > dy ? 'slide' : 'pull'
+    if (d.axis === 'slide') {
+      setPointed(buttonAt(e))
+      return
+    }
+    const tier = hasTargets && e.currentTarget === sendRef.current ? computeInterruptDragTier({
       startY: d.startY,
       clientY: e.clientY,
       step: d.step,
       chatTop: d.chatTop,
-    })
-    if (tier > 0 || Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 16) d.moved = true
+    }) : 0
+    if (tier > 0 || Math.hypot(dx, dy) > 16) d.moved = true
     if (tier !== d.tier) { d.tier = tier; setDragTier(tier) }
-  }, [])
+  }, [buttonAt, hasTargets])
 
   const activate = () => {
     const ta = inputRef.current
@@ -11023,6 +10982,7 @@ function SendHint({
     }
     stopEventPropagation(e)
     dragRef.current = null
+    setPointed(null)
     setDragTier(0)
     const distance = Math.round(Math.hypot(e.clientX - d.startX, e.clientY - d.startY))
     sendTapLog('end', { type: e.type, pointerId: e.pointerId, moved: d.moved, distance, tier: d.tier, heldForMs: Math.round(performance.now() - d.armedAt) })
@@ -11031,7 +10991,10 @@ function SendHint({
       onInterruptTier(d.tier)
       return
     }
-    if (!d.moved && distance <= 16) activate()
+    if (d.axis !== 'slide' && (d.moved || distance > 16)) return
+    const action = d.axis === 'slide' ? buttonAt(e) : e.currentTarget === micRef.current ? 'mic' : 'send'
+    if (action === 'mic') onToggleMic()
+    if (action === 'send') activate()
   }
 
   const update = useCallback(() => {
@@ -11068,39 +11031,63 @@ function SendHint({
     }
   }, [inputRef, update])
 
-  if (kind === '' && dragTier === 0) return null
-
-  // 'empty' and 'enter' both show the target list. 'enter' prefixes the ↵ glyph; with no targets
-  // it's just ↵.
-  const enterPrefix = kind === 'enter' ? '↵ ' : ''
-
-  const targets = sendTargets.map((t, i) => (
-    <span key={t} className="send-hint-target" style={{ display: 'inline-flex', alignItems: 'center' }}>
-      {i > 0 ? ' + ' : null}
-      <PrettyName prettyName={t} />
-    </span>
-  ))
+  const mic = composerMicAppearance(recording)
+  const paused = voiceGlyph?.glyph === 'paused'
+  const gestures = {
+    onPointerDown,
+    onPointerMove,
+    onPointerUp: endDrag,
+    onPointerCancel: endDrag,
+    onLostPointerCapture: endDrag,
+  }
 
   return (
-    <button
-      type="button"
-      className={`fleet-chat-send-hint${dragTier ? ` send-hint-arming send-hint-arming-${dragTier}` : ''}`}
-      aria-label={hasTargets && hasText ? 'Send message' : 'Focus composer'}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-      onLostPointerCapture={endDrag}
-      onClick={e => {
-        stopEventPropagation(e)
-        sendTapLog('click', { detail: e.detail })
-        if (e.detail === 0) activate() // Keyboard and assistive activation. Pointers already acted on release.
-      }}
-    >
-      {dragTier > 0 ? INTERRUPT_TIER_LABEL[dragTier]
-        : (<>{voiceGlyph && <VoiceMicGlyph glyph={voiceGlyph.glyph} label={voiceGlyph.label} />}{kind === 'newline' ? '↵ newline'
-          : hasTargets ? <>{enterPrefix}→&nbsp;{targets}</> : '↵'}</>)}
-    </button>
+    <div className="fleet-composer-actions">
+      <button
+        type="button"
+        ref={micRef}
+        className="fleet-composer-mic-toggle"
+        aria-label={paused ? 'Resume dictation' : mic.label}
+        title={voiceGlyph?.label ?? mic.label}
+        aria-pressed={mic.ariaPressed}
+        data-pointed={pointed === 'mic'}
+        {...gestures}
+        onClick={e => {
+          stopEventPropagation(e)
+          if (e.detail === 0) onToggleMic()
+        }}
+      >
+        <VoiceMicGlyph glyph={voiceGlyph?.glyph ?? null} slashed={mic.slashed || paused} />
+      </button>
+      <button
+        type="button"
+        ref={sendRef}
+        className={`fleet-chat-send-hint${dragTier ? ` send-hint-arming send-hint-arming-${dragTier}` : ''}`}
+        aria-label={hasTargets && hasText ? 'Send message' : 'Focus composer'}
+        aria-hidden={kind === ''}
+        data-pointed={pointed === 'send'}
+        {...gestures}
+        onClick={e => {
+          stopEventPropagation(e)
+          sendTapLog('click', { detail: e.detail })
+          if (e.detail === 0) activate() // Pointers already acted on release.
+        }}
+      >
+        {/* Both choices size the same grid cell, even while hidden. */}
+        <span>↵</span>
+        <span className="send-hint-choice" aria-hidden={kind !== 'newline'}>newline</span>
+        <span className="send-hint-choice" aria-hidden={kind === 'newline'}>
+          {hasTargets && <>→&nbsp;</>}
+          {sendTargets.map((t, i) => (
+            <span key={t} className="send-hint-target">
+              {i > 0 ? ' + ' : null}
+              <PrettyName prettyName={t} />
+            </span>
+          ))}
+        </span>
+        {dragTier > 0 && <span className="send-hint-tier">{INTERRUPT_TIER_LABEL[dragTier]}</span>}
+      </button>
+    </div>
   )
 }
 

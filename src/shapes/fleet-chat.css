@@ -35,6 +35,13 @@
   border: 1px solid var(--border);
 }
 
+/* The slider spans 0–150%. At its upper end use the full theme border.
+   Keep the same one-pixel box at every setting, including zero. */
+.fleet-shape:is(.fleet-chat-shape, .fleet-agents-shape, .fleet-search-shape),
+.fleet-search-shape > .fleet-search-results {
+  border-color: color-mix(in srgb, var(--border) calc(100% * var(--fleet-chrome-alpha, 1) / 1.5), transparent);
+}
+
 .fleet-chat-shape .fleet-unread-agent-rail {
   position: absolute;
   top: 0;
@@ -263,6 +270,7 @@
 
 /* --- Send hint (target + enter indicator) --- */
 .fleet-composer-line {
+  --composer-rest: calc(var(--ui-tone-dormant) * var(--fleet-chrome-alpha, 1));
   /* The text always renders at the chosen size. Safari's focus floor
      scales the field's padding and borders along with the text. */
   --composer-line-height: calc(var(--fleet-font-body) * 1.4 + 10px * var(--composer-field-scale, 1));
@@ -283,42 +291,74 @@ body.phone-mode .fleet-composer-line {
   }
 }
 .fleet-composer-line .fleet-composer-gutter svg,
+.fleet-composer-line .fleet-composer-mic-toggle svg,
 .fleet-composer-line .fleet-voice-glyph svg {
   width: var(--fleet-font-body);
   height: var(--fleet-font-body);
 }
-.fleet-chat-send-hint {
+.fleet-composer-actions {
+  /* Keep both buttons on the first line as the field grows. */
+  position: absolute;
+  right: 8px;
+  top: 0;
+  height: var(--composer-line-height);
+  display: flex;
+  font-size: var(--fleet-font-secondary);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
+}
+.fleet-composer-actions > button {
   appearance: none;
   border: 0;
   padding: 0;
   margin: 0;
   background: transparent;
   color: inherit;
-  line-height: inherit;
-  position: absolute;
-  right: 8px;
-  /* On the top line, on the same line as the left rail, rather than floating to
-     the middle of a growing composer — Skip: "the slider and the target thing on
-     the right should stick to the top line instead of being in the middle."
-     Mirrors .fleet-composer-gutter's box so the two ends line up. */
-  top: 0;
-  height: var(--composer-line-height);
-  display: flex;
-  align-items: center;
-  font-size: var(--fleet-font-secondary);
-  opacity: var(--ui-tone-dormant);
-  /* Takes pointers because it is the interrupt slider: drag up a line for soft,
-     two for hard, three for kill. It is a small target at the right end of the
-     top line, so the text it overlays is only unreachable there. */
+  font: inherit;
+  opacity: var(--composer-rest);
   pointer-events: auto;
   touch-action: none;
-  cursor: grab;
   user-select: none;
   -webkit-user-select: none;
-  white-space: nowrap;
-  z-index: 2;
   transition: opacity 0.15s;
-  font-family: inherit;
+}
+.fleet-composer-actions > button:is([data-pointed='true'], :focus-visible) {
+  opacity: var(--ui-tone-full);
+}
+.fleet-composer-actions .fleet-composer-mic-toggle {
+  cursor: pointer;
+  padding: 0 4px;
+  display: flex;
+  align-items: center;
+}
+.fleet-composer-mic-toggle svg {
+  display: block;
+}
+.fleet-chat-send-hint {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  column-gap: 0.3em;
+  cursor: grab;
+}
+.send-hint-choice {
+  grid-area: 1 / 2;
+  justify-self: start;
+}
+.send-hint-choice, .send-hint-target {
+  display: inline-flex;
+  align-items: center;
+}
+.fleet-chat-send-hint[aria-hidden='true'],
+.send-hint-choice[aria-hidden='true'],
+.send-hint-arming > :not(.send-hint-tier),
+.fleet-composer-mic-toggle:has(+ .send-hint-arming) {
+  visibility: hidden;
+}
+.send-hint-tier {
+  position: absolute;
+  right: 0;
 }
 /* Composer voice indicator (voice-indicator-mode 'composer' only — none of
    these elements render in hud mode). Voice status shares the footer status
@@ -344,15 +384,6 @@ body.phone-mode .fleet-composer-line {
      interactive voice status actions (resume / cycle details). */
   pointer-events: auto;
 }
-.fleet-voice-glyph {
-  display: inline-flex;
-  align-items: center;
-  margin-right: 5px;
-}
-.fleet-voice-glyph > svg {
-  display: block;
-}
-
 /* Armed: the hint says which tier will fire on release, so letting go is never
    a guess. Escalating weight, and the kill tier is the only loud one. */
 .fleet-chat-send-hint.send-hint-arming {
@@ -5323,7 +5354,7 @@ body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card {
    maybe that's a thing where we special case that." So the desktop rail is back
    to its original size and only phone mode scales. Scaling rather than resizing
    keeps them out of layout, so the composer's height is untouched either way. */
-body.phone-mode :is(.fleet-chat-shape, .fleet-agents-shape) .fleet-composer-gutter svg {
+body.phone-mode :is(.fleet-chat-shape, .fleet-agents-shape) :is(.fleet-composer-gutter, .fleet-composer-mic-toggle) svg {
   transform: scale(1.2);
   transform-origin: center;
 }
@@ -5378,7 +5409,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   background: transparent;
   color: inherit;
   cursor: pointer;
-  opacity: var(--ui-tone-dormant);
+  opacity: var(--composer-rest);
   transition: opacity 0.3s;
   padding: 0 4px;
   display: flex;
@@ -5405,7 +5436,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   background: transparent;
   color: inherit;
   cursor: pointer;
-  opacity: var(--ui-tone-dormant);
+  opacity: var(--composer-rest);
   transition: opacity 0.3s;
   padding: 0 4px;
   display: flex;
@@ -5425,7 +5456,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   background: transparent;
   color: inherit;
   cursor: pointer;
-  opacity: var(--ui-tone-dormant);
+  opacity: var(--composer-rest);
   transition: opacity 0.3s;
   padding: 0 4px;
   display: flex;
@@ -5441,7 +5472,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
      the fucking pointer to change." A `help` cursor on a dimmed icon is a
      developer affordance; it tells a reader nothing and changes the pointer
      over a surface that is meant to be quiet. */
-  opacity: 0.08;
+  opacity: calc(0.08 * var(--fleet-chrome-alpha, 1));
 }
 .fleet-chat-shape .fleet-terminal-icon.unavailable:hover {
   opacity: 0.5;
@@ -5463,7 +5494,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   background: transparent;
   color: inherit;
   cursor: pointer;
-  opacity: var(--ui-tone-dormant);
+  opacity: var(--composer-rest);
   transition: opacity 0.3s;
   padding: 0 6px;
   display: inline-flex;
@@ -5481,25 +5512,6 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   display: block;
   flex: 0 0 auto;
 }
-/* Dictation, on the composer rail with the other composer controls. Same base as
-   its neighbours — without it a button carries the browser's default grey fill
-   and border, which is what it looked like the first time it rendered. */
-.fleet-chat-shape .fleet-composer-mic-toggle {
-  order: 2;
-  pointer-events: auto;
-  height: 100%;
-  border: none;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  opacity: var(--ui-tone-dormant);
-  transition: opacity 0.3s, color 0.2s;
-  padding: 0 4px;
-  display: flex;
-  align-items: center;
-}
-/* Mic state is entirely in the glyph: slashed while off, bare while on. Both
-   states keep this same resting tone. */
 .fleet-chat-shape .fleet-composer-clear-toggle {
   order: 4;
   pointer-events: auto;
@@ -5508,7 +5520,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   background: transparent;
   color: inherit;
   cursor: pointer;
-  opacity: var(--ui-tone-dormant);
+  opacity: var(--composer-rest);
   transition: opacity 0.3s;
   padding: 0 5px;
   display: flex;
@@ -5527,7 +5539,7 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
 }
 .fleet-chat-shape .fleet-composer-traffic-toggle:disabled {
   cursor: default;
-  opacity: 0.05;
+  opacity: calc(0.05 * var(--fleet-chrome-alpha, 1));
 }
 .fleet-chat-shape .fleet-composer-traffic-toggle-dm-chat,
 .fleet-chat-shape .fleet-composer-traffic-toggle-dm-quiet {

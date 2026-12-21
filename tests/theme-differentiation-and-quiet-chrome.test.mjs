@@ -281,6 +281,11 @@ test('Agents uses the status level once while chat filter choices keep the conve
   assert.doesNotMatch(ruleBody(fleetChatCss, /^\.fleet-agents-shape \.fleet-agents-(row(\.dimmed)?|col-(name|model|seen|task)|detail-label-chip)($|,)/), /\bopacity:/)
 })
 
+test('Focus dims the Inbox list without dimming an open thread or its composer', () => {
+  assert.match(ruleBody(fleetInboxCss, /^\.fleet-inbox-list$/), /opacity: var\(--fleet-tool-alpha/)
+  assert.doesNotMatch(ruleBody(fleetInboxCss, /^\.fleet-inbox-(shape|conv|conv-panel)$/), /--fleet-tool-alpha/)
+})
+
 test('agent names use the same theme color in chat and the directory', () => {
   const hues = ['blue', 'purple', 'orange', 'cyan', 'nick-pink', 'yellow']
   for (const [slot, hue] of hues.entries()) {

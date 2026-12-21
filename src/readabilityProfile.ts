@@ -29,8 +29,8 @@ function clamp(n: number, lo: number, hi: number) {
   return Math.max(lo, Math.min(hi, n))
 }
 
-function opacity(value: number, fallback: number) {
-  return Number.isFinite(Number(value)) ? clamp(Number(value), 0, 1) : fallback
+function opacity(value: number, fallback: number, max = 1) {
+  return Number.isFinite(Number(value)) ? clamp(Number(value), 0, max) : fallback
 }
 
 function currentDeviceId() {
@@ -63,7 +63,7 @@ export function cleanReadabilityProfile(
     lineHeight: clamp(Number(p.lineHeight) || base.lineHeight, 1.15, 1.8),
     touchTarget: clamp(Number(p.touchTarget) || base.touchTarget, 24, 64),
     focus: isFocusSalience(p.focus) ? p.focus : base.focus,
-    chromeOpacity: clamp(Number(p.chromeOpacity) || base.chromeOpacity, 0, 1.5),
+    chromeOpacity: opacity(p.chromeOpacity, base.chromeOpacity, 1.5),
     contentOpacity: opacity(p.contentOpacity, base.contentOpacity),
     backgroundOpacity: opacity(p.backgroundOpacity, base.backgroundOpacity),
     layoutHeightFrac: clamp(Number(p.layoutHeightFrac) || base.layoutHeightFrac, 0.1, 1),

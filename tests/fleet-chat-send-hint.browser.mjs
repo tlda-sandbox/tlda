@@ -326,8 +326,17 @@ for (const [width, pointer] of [[768, 'touch'], [1180, 'pen']]) {
     const keyboard = await nextReply(replies, 'chat')
     assert.equal(keyboard.msg.message, 'keyboard control')
     keyboard.reply({ result: { event_id: 1 } })
+    const mic = chat.locator('.fleet-composer-mic-toggle')
+    const positions = async () => [await mic.boundingBox(), await hint.boundingBox(), await hint.locator(':scope > span').first().boundingBox()]
+    const resting = await positions()
+    assert.ok(resting[0].x + resting[0].width <= resting[1].x)
     await field.fill('tap the return glyph')
     assert.match(await hint.innerText(), /↵.*→/s)
+    assert.deepEqual(await positions(), resting)
+    await field.press('Space')
+    assert.match(await hint.innerText(), /↵\s*newline/)
+    assert.deepEqual(await positions(), resting)
+    await field.press('Backspace')
     t.diagnostic(JSON.stringify(await hint.evaluate(el => {
       const rect = el.getBoundingClientRect()
       const style = getComputedStyle(el)
@@ -341,7 +350,7 @@ for (const [width, pointer] of [[768, 'touch'], [1180, 'pen']]) {
     await field.press('Enter')
     assert.equal(await field.inputValue(), 'draft α\nsecond line \n')
     await field.press('Backspace')
-    assert.match(await hint.innerText(), /↵ newline/)
+    assert.match(await hint.innerText(), /↵\s*newline/)
     await tap()
     const sent = await nextReply(replies, 'chat')
     assert.equal(sent.msg.message, 'draft α\nsecond line')
@@ -360,6 +369,41 @@ for (const [width, pointer] of [[768, 'touch'], [1180, 'pen']]) {
     assert.equal(requests.filter(r => r.type === 'chat').length, 3)
   })
 }
+
+test('the right-hand slide selects the release button and a cancelled slide preserves the draft', async t => {
+  const { page, chat, field, hint, requests, replies, voice } = await openChat(t, 1024)
+  const mic = chat.locator('.fleet-composer-mic-toggle')
+  const center = async button => {
+    const { x, y, width, height } = await button.boundingBox()
+    return [x + width / 2, y + height / 2]
+  }
+  await field.fill('keep until sent')
+  const left = await center(mic)
+  const right = await center(hint)
+  await page.mouse.move(...right)
+  await page.mouse.down()
+  await page.mouse.move(...left, { steps: 5 })
+  await page.mouse.up()
+  await assertEventually(() => voice.audio, 'Sliding left to the mic starts dictation')
+  await mic.tap()
+  await assertEventually(async () => await mic.getAttribute('aria-pressed') === 'false', 'Tapping the mic stops dictation')
+  await page.mouse.move(...left)
+  await page.mouse.down()
+  await page.mouse.move(...right, { steps: 5 })
+  await page.mouse.move(right[0], right[1] - 50)
+  assert.doesNotMatch(await hint.innerText(), /interrupt/)
+  await page.mouse.up()
+  assert.equal(await field.inputValue(), 'keep until sent')
+  assert.ok(!requests.some(r => r.type === 'chat' || r.type.includes('interrupt')))
+  await page.mouse.move(...left)
+  await page.mouse.down()
+  await page.mouse.move(...right, { steps: 5 })
+  await page.mouse.up()
+  const sent = await nextReply(replies, 'chat')
+  assert.equal(sent.msg.message, 'keep until sent')
+  assert.equal(requests.filter(r => r.type === 'chat').length, 1)
+  sent.reply({ result: { event_id: 1 } })
+})
 
 test('a failed send restores its exact draft alongside newer text', async t => {
   const { page, field, hint, requests, replies } = await openChat(t, 1024)
