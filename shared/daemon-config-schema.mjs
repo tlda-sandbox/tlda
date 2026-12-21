@@ -1,7 +1,7 @@
 import { parseDurationMs } from './inbox-attention.mjs'
 import { isAbsoluteRoot } from './runtime-root.mjs'
 import { validateHostedEventsConfig } from './hosted-events-config.mjs'
-import { isAgyCloudSessionId, validateCloudMachinesConfig } from './cloud-session-identity.mjs'
+import { validateCloudMachinesConfig } from './cloud-session-identity.mjs'
 
 function isRecord(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -661,7 +661,7 @@ export function validateStrictEnvironments(environments, label = 'daemon.yaml en
   if (!isRecord(environments.values)) {
     throw new Error(`${label}.values must be an object of named environment entries`)
   }
-  const allowed = new Set([...STRICT_SERVER_FIELDS, 'runtimeRoot', 'pages', 'basePath', 'publicationUrl', 'frontend', 'fleetDaemon', 'agyCloudProjectId'])
+  const allowed = new Set([...STRICT_SERVER_FIELDS, 'runtimeRoot', 'pages', 'basePath', 'publicationUrl', 'frontend', 'fleetDaemon'])
   for (const [name, raw] of Object.entries(environments.values)) {
     if (!isRecord(raw)) {
       throw new Error(`tlda environment "${name}" must be an object in ${label}.values`)
@@ -699,10 +699,6 @@ export function validateStrictEnvironments(environments, label = 'daemon.yaml en
     // routes. Absent means a daemon, which every environment had before.
     if (raw.fleetDaemon !== undefined && typeof raw.fleetDaemon !== 'boolean') {
       throw new Error(`tlda environment "${name}": "fleetDaemon" must be true or false in ${label}.${name}`)
-    }
-    if (raw.agyCloudProjectId !== undefined &&
-        (!isAgyCloudSessionId(raw.agyCloudProjectId) || raw.agyCloudProjectId !== raw.agyCloudProjectId.toLowerCase())) {
-      throw new Error(`tlda environment "${name}": "agyCloudProjectId" must be a lowercase UUID in ${label}.${name}`)
     }
     if (raw.basePath !== undefined && typeof raw.basePath !== 'string') {
       throw new Error(`tlda environment "${name}": "basePath" must be a string in ${label}.${name}`)

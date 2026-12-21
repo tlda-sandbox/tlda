@@ -1,4 +1,4 @@
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -50,10 +50,41 @@ function resumedOnExit(output, id) {
   return last?.trim() === `agy --remote-agent --conversation=${id}`
 }
 
-export function createAgyCloudStarter({ envName, approvedProjectId, env = process.env, spawnClient } = {}) {
+function readApprovedProjectId(configDir) {
+  const dir = join(configDir, 'secrets')
+  const file = join(dir, 'TLDA_AGY_CLOUD_PROJECT_ID_TESTING')
+  const uid = process.getuid?.()
+  const dirStat = lstatSync(dir, { throwIfNoEntry: false })
+  if (!dirStat) return null
+  if (!dirStat.isDirectory() || (dirStat.mode & 0o777) !== 0o700 || (uid !== undefined && dirStat.uid !== uid)) {
+    throw new Error(`${dir} must be a mode-700 directory owned by the daemon user`)
+  }
+
+  let fd
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    if (error.code === 'ELOOP') throw new Error(`${file} is a symlink. The launcher requires a regular file.`)
+    throw error
+  }
+  try {
+    const stat = fstatSync(fd)
+    if (!stat.isFile() || (stat.mode & 0o777) !== 0o600 || (uid !== undefined && stat.uid !== uid)) {
+      throw new Error(`${file} must be a mode-600 regular file owned by the daemon user`)
+    }
+    const id = stat.size <= 38 ? readFileSync(fd, 'utf8').replace(/\r?\n$/, '') : ''
+    if (id.length !== 36 || !canonicalUuid(id)) throw new Error(`${file} must contain one lowercase project UUID`)
+    return id
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function createAgyCloudStarter({ approvedProjectId, env = process.env, spawnClient }) {
   const activeWorkspaces = new Set()
   return async params => {
-    if (envName !== 'testing' || !canonicalUuid(approvedProjectId)) return refused('launcher-disabled')
+    if (!approvedProjectId) return refused('launcher-disabled')
     if (!params || typeof params !== 'object' || Array.isArray(params) ||
         Object.keys(params).some(key => !allowedFields.has(key))) return refused('invalid-launch-request')
     const { projectId, workspaceId, conversationId } = params
@@ -66,12 +97,17 @@ export function createAgyCloudStarter({ envName, approvedProjectId, env = proces
     if (activeWorkspaces.has(workspaceId)) return refused('workspace-start-in-progress')
 
     activeWorkspaces.add(workspaceId)
-    let dir, client, exit, releaseRequested = false, closeOutput = ''
+    let dir, client, exit, spawnInvoked = false, releaseRequested = false, closeOutput = ''
     try {
       dir = await mkdtemp(join(tmpdir(), 'tlda-agy-start-'))
       const statusFile = join(dir, 'status.jsonl')
       const command = [process.execPath, fileURLToPath(import.meta.url), statusFile].map(shellQuote).join(' ')
-      const settings = JSON.stringify({ useG1Credits: false, statusLine: { type: 'command', command, stack_with_default: true } })
+      const cwd = realpathSync(root)
+      const settings = JSON.stringify({
+        useG1Credits: false,
+        trustedWorkspaces: [cwd],
+        statusLine: { type: 'command', command, stack_with_default: true },
+      })
       const login = conversationId ? 'tlda-fleet call login' : `TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login`
       const prompt = `Run \`${login}\`. If login succeeds, run \`tlda-fleet call inbox\` and handle assigned work there.`
       const clientEnv = { TERM: 'xterm-256color' }
@@ -79,10 +115,11 @@ export function createAgyCloudStarter({ envName, approvedProjectId, env = proces
         if (env[key]) clientEnv[key] = env[key]
       }
       const spawn = spawnClient ?? (await import('node-pty')).spawn
+      spawnInvoked = true
       client = spawn('agy', ['--no-server', '--remote-agent', `--project=${projectId}`,
         ...(conversationId ? [`--conversation=${conversationId}`] : []),
         '--model', 'gemini-4-neon', '--effort', 'low', '--settings', settings, '--prompt-interactive', prompt],
-      { cwd: root, cols: 256, rows: 40, env: clientEnv })
+      { cwd, cols: 256, rows: 40, env: clientEnv })
       client.onData(chunk => {
         if (releaseRequested) closeOutput = (closeOutput + chunk).slice(-16_384)
       })
@@ -109,7 +146,9 @@ export function createAgyCloudStarter({ envName, approvedProjectId, env = proces
         await delay(250)
       }
       return unknown(exit ? 'provider-exited-before-confirmation' : 'provider-turn-unconfirmed')
-    } catch {
+    } catch (error) {
+      // This native error comes from posix_spawnp itself, before there is a child.
+      if (!spawnInvoked || (!client && error?.message === 'posix_spawnp failed.')) return refused('client-spawn-failed')
       return unknown('launcher-failed')
     } finally {
       if (client && !exit) {
@@ -121,8 +160,15 @@ export function createAgyCloudStarter({ envName, approvedProjectId, env = proces
   }
 }
 
-export function agyCloudStartHandlers(options) {
-  const start = createAgyCloudStarter(options)
+export function agyCloudStartHandlers({ envName, configDir, log = console, env, spawnClient }) {
+  let approvedProjectId
+  if (envName === 'testing') {
+    try { approvedProjectId = readApprovedProjectId(configDir) } catch (error) {
+      log.warn(`AGY testing launcher is disabled because ${error.message}`)
+      return { 'agy-cloud-start': () => refused('launcher-disabled') }
+    }
+  }
+  const start = createAgyCloudStarter({ approvedProjectId, env, spawnClient })
   return {
     'agy-cloud-start': ({ type, id, op, operation_id, fleet_operation, ...params }) => start(params),
   }

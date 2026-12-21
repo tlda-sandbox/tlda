@@ -106,11 +106,14 @@ To enable this on testing, install the
 in the remote project. Set `TLDA_FLEET_SERVER` to the private HTTPS origin,
 `TLDA_CLOUD_MACHINE` to the server machine name, and `TLDA_TAILSCALE_TAG`
 to the approved device tag. Supply `TS_AUTHKEY` through project secrets.
-Deploy the schema before setting either side. On the launcher, set
-`environments.values.testing.agyCloudProjectId` in `daemon.yaml` to the
-project UUID and restart that daemon. It needs a signed-in `agy` CLI and
-starts it with credit overages disabled. Set the same UUID in the testing
-server's `server.yaml` under the selected machine.
+On the launcher, put the lowercase project UUID on one line in
+`secrets/TLDA_AGY_CLOUD_PROJECT_ID_TESTING` under the daemon configuration
+directory. The daemon user owns the directory (mode 700) and file (mode
+600). Restart the testing daemon. It needs a signed-in `agy` CLI and an
+executable `node-pty` helper. Each launch trusts only the installed runtime
+directory for that session and disables credit overages. After the testing
+server has the updated schema, set the same UUID in its
+`server.yaml` under the selected machine.
 
 ```yaml
 cloudMachines:

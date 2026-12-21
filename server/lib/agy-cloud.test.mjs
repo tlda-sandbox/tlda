@@ -146,23 +146,30 @@ test('mail committed after the login inbox check and a repeated wake share a sin
 })
 
 test('only a pre-send failure or explicit refusal frees the name. A disconnect after send holds it', async t => {
-  for (const scenario of ['offline', 'refusal', 'disconnect', 'timeout']) {
+  const receipts = {
+    refusal: { state: 'refused', reason: 'project-not-approved' },
+    preSpawn: { state: 'refused', reason: 'client-spawn-failed' },
+    withClient: { state: 'unknown', reason: 'launcher-failed' },
+    unrecognized: { state: 'unknown', reason: 'private-provider-output' },
+  }
+  for (const scenario of ['offline', ...Object.keys(receipts), 'disconnect', 'timeout']) {
     const pendingRpcs = new Map(), daemonConnections = new Map(), sent = []
     const rpc = createDaemonRpcSender({ daemonConnections, pendingRpcs })
     if (scenario !== 'offline') daemonConnections.set(daemonKey, { readyState: 1, send: data => sent.push(JSON.parse(data)) })
     const { launch, store, calls, reports } = setup(t, (_, ...args) => rpc.attempt(...args))
     const { agent_id: id } = await launch(args)
-    if (scenario === 'refusal') pendingRpcs.get(sent[0].id).resolve({ state: 'refused', reason: 'project-not-approved' })
+    const receipt = receipts[scenario]
+    if (receipt) pendingRpcs.get(sent[0].id).resolve(receipt)
     if (scenario === 'disconnect' || scenario === 'timeout') {
       rejectMatchingWsRequests(pendingRpcs, entry => entry.machine_id === 'launcher' && entry.env_name === 'testing',
         () => Object.assign(new Error('secret'), { code: scenario === 'disconnect' ? 'NO_DAEMON' : 'RPC_DEADLINE' }))
     }
     await tick()
     assert.equal(sent.length, scenario === 'offline' ? 0 : 1)
-    const refused = scenario === 'offline' || scenario === 'refusal'
+    const refused = scenario === 'offline' || receipt?.state === 'refused'
     assert.equal(reports[0].status, refused ? 'failed' : 'indeterminate')
-    if (scenario === 'refusal') assert.match(reports[0].error, /project-not-approved/)
-    assert.doesNotMatch(reports[0].error, /secret/)
+    if (receipt && scenario !== 'unrecognized') assert.ok(reports[0].error.includes(`(${receipt.reason})`))
+    assert.doesNotMatch(reports[0].error, /secret|private-provider-output/)
     assert.equal(!!store.getAgent(id).dead, refused)
     assert.equal(store.checkNameAvailable([args.name], { asFriendlyName: true }).length, refused ? 0 : 1)
     await assert.rejects(launch(args), /unavailable|already reserved/)

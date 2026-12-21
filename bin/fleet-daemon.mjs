@@ -2923,10 +2923,7 @@ const machineRpc = createMachineRpc({
   isShuttingDown: () => shutdownStarted,
 })
 machineRpc.register({
-  ...agyCloudStartHandlers({
-    envName: ACTIVE_ENV,
-    approvedProjectId: daemonSpawnConfig.environments?.values?.[ACTIVE_ENV]?.agyCloudProjectId,
-  }),
+  ...agyCloudStartHandlers({ envName: ACTIVE_ENV, configDir: CONFIG_DIR, log }),
   'resolve-agent-route': resolveAgentRoute,
   'project-working-agents': createProjectWorkingAgents({ permissionLedger, daemonKey: `${MACHINE_ID}:${ACTIVE_ENV}`, log }),
   'hook-evidence': params => remoteEvidence.admitHook(params),

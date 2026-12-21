@@ -5,7 +5,7 @@ import { NoDaemonError } from './spawn-launch-rpc.mjs'
 const reasons = new Set([
   'launcher-disabled', 'invalid-launch-request', 'project-not-approved', 'workspace-start-in-progress',
   'provider-conversation-mismatch', 'provider-release-unverified', 'provider-exited-before-confirmation',
-  'provider-turn-unconfirmed', 'launcher-failed',
+  'provider-turn-unconfirmed', 'client-spawn-failed', 'launcher-failed',
 ])
 
 // The Mini starts a process. Its fixed prompt gets the work through Fleet.
