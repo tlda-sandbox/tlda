@@ -3,9 +3,17 @@
 set +x
 set -euo pipefail
 
-unset tlda_agy_key
-tlda_agy_key=${TS_AUTHKEY:-}
+# Project credentials are available to the running agent. Setup only installs tools.
 unset TS_AUTHKEY R2_LEAN_KEY_ID R2_LEAN_ACCESS_KEY
+
+fleet_configured=false
+if [[ -n ${TLDA_FLEET_SERVER:-}${TLDA_CLOUD_MACHINE:-} ]]; then
+  if [[ -z ${TLDA_FLEET_SERVER:-} || -z ${TLDA_CLOUD_MACHINE:-} ]]; then
+    printf 'AGY Tilda setup requires both TLDA_FLEET_SERVER and TLDA_CLOUD_MACHINE for Fleet\n' >&2
+    exit 1
+  fi
+  fleet_configured=true
+fi
 
 origin=https://github.com/tlda-sandbox/tlda
 repo="$HOME/tlda"
@@ -112,7 +120,7 @@ install_workspace_command() (
 )
 
 commands=(tlda tlda-dev)
-if [[ -n $tlda_agy_key ]]; then commands+=(tlda-fleet); fi
+if $fleet_configured; then commands+=(tlda-fleet); fi
 if [[ -n ${TLDA_LEAN_CACHE_BUCKET:-} ]]; then commands+=(lean lake); fi
 for command in "${commands[@]}"; do
   link="$bin/$command"
@@ -174,8 +182,7 @@ JS
 printf 'AGY Tilda setup: installed main %s at %s. CLI: %s/cli/tlda.mjs\n' \
   "$(git -C "$repo" rev-parse HEAD)" "$repo" "$repo"
 
-if [[ -n $tlda_agy_key ]]; then
-  TS_AUTHKEY="$tlda_agy_key" "$bin/tlda-fleet" call login >/dev/null
-  unset tlda_agy_key
-  printf 'AGY Tilda setup: joined testing Fleet. Use tlda-fleet tools or tlda-fleet call TOOL.\n'
+if $fleet_configured; then
+  bash "$repo/scripts/agy-cloud-worker/tailnet-setup.sh" --install-only
+  printf 'Use tlda-fleet tools or tlda-fleet call TOOL to work in testing Fleet.\n'
 fi

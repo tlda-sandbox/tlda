@@ -18,6 +18,7 @@ fail() {
   exit 1
 }
 
+[[ $# == 0 || ($# == 1 && $1 == --install-only) ]] || fail 'expected no argument or --install-only'
 [[ $(uname -s):$(uname -m) == Linux:x86_64 ]] || fail 'the saved setup requires a Linux x86_64 workspace'
 mkdir -p -- "$state_dir"
 exec 9>"$state_dir/tailnet.lock"
@@ -36,6 +37,8 @@ if [[ ! -x $bin/tailscale || ! -x $bin/tailscaled ]]; then
   install -d -m 700 "$bin"
   install -m 700 "$work/$archive/tailscale" "$work/$archive/tailscaled" "$bin"
 fi
+
+if [[ ${1:-} == --install-only ]]; then exit 0; fi
 
 get_status() { "$bin/tailscale" --socket="$socket" status --json 2>/dev/null; }
 running() { grep -Eq '^  "BackendState": "Running",?$' <<< "$1"; }
