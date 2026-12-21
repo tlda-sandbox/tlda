@@ -92,3 +92,20 @@ the shared cache untouched. A conflicting writer cannot replace an existing
 mapping. Warm workspaces list for new mapping keys and reuse the immutable
 metadata they already have.
 Submitting an accepted Lean check to Tilda is a separate operation.
+
+## Prepare a paper’s Lake package in AGY
+
+In an admitted AGY workspace, `tlda-fleet prepare-lean PROJECT FILE` prepares
+the current accepted Lake package in a new private directory under the
+workspace. `FILE` is the project-relative Lean companion path. The command
+reports the accepted revision and the directory from which to run ordinary
+Lake commands. It stops if a source batch reports a different revision.
+When preparing to write a new proof, use an existing accepted companion in
+the same package and put the new file in the prepared workspace.
+
+For a paper with a standalone sibling Lake package, configure
+`TLDA_LEAN_LIBRARY` to point to its clean local Git checkout. The package
+name must match the paper’s manifest. Preparation reports the exact sibling
+commit. For a specific commit, pass `--library NAME=GIT_DIR@COMMIT` with the
+full commit in a clean checkout. The sibling is placed at the manifest’s
+relative path in the new workspace.
