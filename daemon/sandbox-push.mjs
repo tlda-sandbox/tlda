@@ -20,6 +20,24 @@ async function gitValues(cwd, key) {
   }
 }
 
+async function sandboxPushOnly(cwd, name) {
+  const { stdout } = await execFile('git', ['config', '--null', '--get-all', `remote.${name}.tldaSandboxPushOnly`], {
+    cwd, encoding: 'utf8',
+  }).catch(error => {
+    if (error.code === 1) return { stdout: '' }
+    throw error
+  })
+  if (!stdout) return undefined
+  // NUL termination preserves whitespace and distinguishes an empty value
+  // from a missing key, and a single value from repeated entries.
+  if (!/^refs\/heads\/tlda\/[^/\0]+\0$/.test(stdout)) return null
+  const ref = stdout.slice(0, -1)
+  return git(cwd, ['check-ref-format', ref]).then(() => ref, error => {
+    if (error.code === 1) return null
+    throw error
+  })
+}
+
 // Match the actual push destination, never an owner substring or a fetch URL.
 // SSH remotes use the same owner-matched App over HTTPS, without SSH-agent or
 // personal credential-helper dependencies in a fenced commit process.
@@ -39,9 +57,12 @@ export async function sandboxPushRemotes(cwd) {
   const names = (await git(cwd, ['remote'])).split('\n').filter(Boolean)
   const remotes = []
   for (const name of names) {
-    const urls = (await git(cwd, ['remote', 'get-url', '--push', '--all', name])).split('\n')
+    const pushUrls = (await git(cwd, ['remote', 'get-url', '--push', '--all', name])).split('\n')
+    const urls = new Set(pushUrls.map(sandboxPushUrl).filter(Boolean))
+    if (!urls.size) continue
     const excludes = await gitValues(cwd, `remote.${name}.tldaSandboxPushExclude`)
-    for (const url of new Set(urls.map(sandboxPushUrl).filter(Boolean))) remotes.push({ name, url, excludes })
+    const only = await sandboxPushOnly(cwd, name)
+    for (const url of urls) remotes.push({ name, url, excludes, only })
   }
   return remotes
 }
@@ -162,7 +183,7 @@ function pushEnvironment(token) {
   return env
 }
 
-async function pushBranches(common, updates) {
+async function withSandboxPushLock(common, run) {
   let release
   while (!release) {
     try { release = await lockfile.lock(common, { lockfilePath: path.join(common, 'sandbox-push.lock') }) } catch (error) {
@@ -172,10 +193,10 @@ async function pushBranches(common, updates) {
       await new Promise(resolve => setTimeout(resolve, 100))
     }
   }
-  try { await pushLockedBranches(common, updates) } finally { await release() }
+  try { return await run(await sandboxPushRemotes(common)) } finally { await release() }
 }
 
-async function pushLockedBranches(common, updates) {
+async function pushLockedBranches(common, updates, remotes) {
   const report = (state, target, detail = '') => console.log(JSON.stringify({
     observedAt: new Date().toISOString(), state, repository: common, ...target, detail,
   }))
@@ -183,20 +204,21 @@ async function pushLockedBranches(common, updates) {
   // Remote discovery and exclusions happen after detaching, too. The commit
   // foreground captures only its immutable branch events, never configuration
   // discovery, credentials or network work.
-  for (const remote of await sandboxPushRemotes(common)) {
+  for (const remote of remotes) {
     for (const update of new Map(updates.filter(isBranchUpdate).map(update => [update.ref, update])).values()) {
       const target = { remote: remote.name, url: remote.url, ...update }
       if (ownsBranch(update.ref, remote.excludes)) report('legacy-owned', target)
-      else targets.push(target)
+      else if (remote.only === undefined || remote.only === update.ref) targets.push({ target, restricted: remote.only !== undefined })
     }
   }
   if (!targets.length) return
   let env
   try { env = pushEnvironment(await installationToken()) } catch (error) {
-    for (const target of targets) report('failed', target, `Authentication: ${error.message}`)
+    for (const { target } of targets) report('failed', target, `Authentication: ${error.message}`)
     return
   }
-  for (let target of targets) {
+  for (const { target: queued, restricted } of targets) {
+    let target = queued
     try {
       // Resolve after acquiring the repository lock and immediately before
       // pushing. A queued branch-creation or post-commit event may name an
@@ -212,7 +234,10 @@ async function pushLockedBranches(common, updates) {
     }
     report('pushing', target)
     try {
-      const result = await execFile('git', ['--git-dir', common, 'push', '--porcelain', target.url, `${target.commit}:${target.ref}`], {
+      const args = ['--git-dir', common, 'push', '--porcelain']
+      if (restricted) args.push('--no-follow-tags')
+      args.push(target.url, `${target.commit}:${target.ref}`)
+      const result = await execFile('git', args, {
         env, encoding: 'utf8', timeout: 60000,
       })
       report('pushed', target, result.stdout.trim())
@@ -256,19 +281,25 @@ async function followRename(common, oldRef, newRef) {
     report('skipped', { oldRef, newRef }, `The local rename is not finished: ${oldRef} is ${oldLocal || 'absent'} and ${newRef} is ${newLocal || 'absent'}`)
     return
   }
-  const remotes = (await sandboxPushRemotes(common)).filter(remote => {
-    if (!ownsBranch(oldRef, remote.excludes)) return true
-    report('legacy-owned', { remote: remote.name, url: remote.url, oldRef, newRef })
-    return false
+  const deleteRemotes = await withSandboxPushLock(common, async remotes => {
+    const renameRemotes = remotes.filter(remote => {
+      // Moving a branch would change two refs on a single-ref remote.
+      if (remote.only !== undefined) return false
+      if (!ownsBranch(oldRef, remote.excludes)) return true
+      report('legacy-owned', { remote: remote.name, url: remote.url, oldRef, newRef })
+      return false
+    })
+    const pushRemotes = renameRemotes.length ? remotes : remotes.filter(remote => remote.only === newRef)
+    await pushLockedBranches(common, [{ ref: newRef, commit: newLocal }], pushRemotes)
+    return renameRemotes.filter(remote => !ownsBranch(newRef, remote.excludes))
   })
-  if (!remotes.length) return
-  await pushBranches(common, [{ ref: newRef, commit: newLocal }])
+  if (!deleteRemotes.length) return
   let env
   try { env = pushEnvironment(await installationToken()) } catch (error) {
-    for (const remote of remotes) report('failed', { remote: remote.name, url: remote.url, oldRef, newRef }, `Authentication: ${error.message}`)
+    for (const remote of deleteRemotes) report('failed', { remote: remote.name, url: remote.url, oldRef, newRef }, `Authentication: ${error.message}`)
     return
   }
-  for (const remote of remotes) {
+  for (const remote of deleteRemotes) {
     const target = { remote: remote.name, url: remote.url, oldRef, newRef }
     try {
       const listed = (await execFile('git', ['--git-dir', common, 'ls-remote', '--refs', remote.url, oldRef], { env, encoding: 'utf8', timeout: 15000 })).stdout.trim()
@@ -321,7 +352,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === worker) {
         // below uses the captured common Git directory, even after a throwaway
         // worktree is removed, so those overrides must not redirect it.
         process.env = repositoryEnvironment()
-        await pushBranches(args[0], updates)
+        await withSandboxPushLock(args[0], remotes => pushLockedBranches(args[0], updates, remotes))
       }
     }
   } catch (error) {

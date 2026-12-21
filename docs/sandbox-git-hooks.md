@@ -26,6 +26,20 @@ Network operations run in a detached child
 with all standard streams redirected; the hook does not wait for a push or
 change the commit's exit status.
 
+To mirror a single project's Tilda branch to a sandbox remote, set its exact
+full ref in repository-local Git configuration.
+
+```sh
+git -C <repository> config --local remote.sandbox.tldaSandboxPushOnly refs/heads/tlda/example
+```
+
+An empty, malformed, or repeated setting blocks all hook pushes to that
+remote. Automatic tag following is disabled for a restricted push. An absent
+setting leaves all ordinary branch tips eligible. On a
+restricted remote, a project rename can publish the new branch if it is the
+selected ref and leaves the old remote branch in place. Exclusions still apply
+to the selected ref.
+
 An existing sync retains exclusive ownership of its destination refs. Before
 installing alongside one, record every exact destination or trailing-star
 namespace in that remote's repository-local Git configuration, for example:
@@ -50,7 +64,9 @@ The common Git directory's `sandbox-push.log` records UTC observation times,
 repository, remote, destination ref, commit, push results and failures. A
 legacy-owned ref is logged as skipped before authentication or network work.
 Diverged branches, including `main`, fail with Git's refusal inline: the worker
-never force-pushes, merges, deletes refs or retries a failed push.
+never force-pushes branch tips, merges, or retries a failed push. A project
+rename on an unrestricted remote can delete the old branch with a lease if
+its remote tip is contained in the new branch and both refs are eligible.
 After a rejected push, it reads the remote tip once. An exact match to the
 requested commit is recorded as pushed; a different or unreadable remote tip
 remains a failure with both observations inline.

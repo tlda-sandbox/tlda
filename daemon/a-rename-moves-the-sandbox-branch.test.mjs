@@ -20,12 +20,18 @@ import { tmpdir } from 'node:os'
 import { generateKeyPairSync } from 'node:crypto'
 import { execFile as execFileCb } from 'node:child_process'
 import { promisify } from 'node:util'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
 import { createGitSyncManager } from './git-sync-manager.mjs'
 
 const execFile = promisify(execFileCb)
 const entry = fileURLToPath(new URL('./sandbox-push.mjs', import.meta.url))
+const installer = fileURLToPath(new URL('../bin/install-sandbox-push.mjs', import.meta.url))
 const SANDBOX = 'https://github.com/tlda-sandbox/example.git'
+const UNRESTRICTED = 'https://github.com/tlda-sandbox/unrestricted.git'
+const ONLY = 'remote.sandbox.tldaSandboxPushOnly'
+const OLD = 'refs/heads/tlda/alpha-item'
+const NEW = 'refs/heads/tlda/gamma-item'
 
 const transport = `
 import childProcess from 'node:child_process'
@@ -34,7 +40,8 @@ import { syncBuiltinESMExports } from 'node:module'
 const original = childProcess.execFile
 childProcess.execFile = function(file, args, ...rest) {
   if (file === 'git' && (args.includes('push') || args.includes('ls-remote'))) {
-    args = args.map(arg => arg === ${JSON.stringify(SANDBOX)} ? process.env.TEST_BARE_REMOTE : arg)
+    args = args.map(arg => arg === ${JSON.stringify(SANDBOX)} ? process.env.TEST_BARE_REMOTE
+      : arg === ${JSON.stringify(UNRESTRICTED)} ? process.env.TEST_UNRESTRICTED_REMOTE : arg)
   }
   return original.call(this, file, args, ...rest)
 }
@@ -45,6 +52,7 @@ childProcess.execFile[promisify.custom] = (...args) => new Promise((resolve, rej
   })
 })
 syncBuiltinESMExports()
+if (process.env.TEST_HOOK_RUN) process.on('exit', code => console.log('sandbox hook finished ' + code))
 globalThis.fetch = async url => {
   const route = new URL(url).pathname
   if (route === '/app/installations') return { ok: true, json: async () => [{ id: 1, account: { login: 'tlda-sandbox' } }] }
@@ -75,15 +83,46 @@ async function setup(t) {
   await fs.writeFile(path.join(credentials, 'tlda-sandbox.pem'), privateKey, { mode: 0o600 })
   const preload = path.join(root, 'transport.mjs')
   await fs.writeFile(preload, transport)
-  const env = { ...process.env, TLDA_GITHUB_CREDENTIAL_DIR: credentials, TEST_BARE_REMOTE: bare }
+  const env = { ...process.env, GIT_ALLOW_PROTOCOL: 'file', TLDA_GITHUB_CREDENTIAL_DIR: credentials, TEST_BARE_REMOTE: bare }
   const worker = async (operation, args, stdin = '') => {
     const command = execFile(process.execPath, ['--import', preload, entry, operation, ...args], { cwd: repo, encoding: 'utf8', timeout: 30000, env })
     command.child.stdin.end(stdin)
     const result = await command
     return result.stdout.trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
   }
-  const sandboxBranches = async () => (await git(root, '--git-dir', bare, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads')).split('\n').filter(Boolean)
-  return { root, repo, bare, git, worker, sandboxBranches, common: path.join(repo, '.git') }
+  const sandboxBranches = async (remote = bare) => (await git(root, '--git-dir', remote, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads')).split('\n').filter(Boolean)
+  const common = path.join(repo, '.git')
+  async function installHooks(unrestricted = '') {
+    const hooks = path.join(common, 'hooks')
+    await git(repo, 'config', '--local', 'core.hooksPath', hooks)
+    await execFile(process.execPath, [installer, repo], { env })
+    const hookEnv = { ...env, NODE_OPTIONS: `--import=${pathToFileURL(preload)}`,
+      TEST_HOOK_RUN: '1', TEST_UNRESTRICTED_REMOTE: unrestricted }
+    const log = path.join(common, 'sandbox-push.log')
+    let completed = 0
+    return {
+      hooks,
+      async run(...args) {
+        await execFile('git', ['-C', repo, ...args], { env: hookEnv })
+        const deadline = Date.now() + 10000
+        let output = ''
+        while (Date.now() < deadline) {
+          output = await fs.readFile(log, 'utf8').catch(error => {
+            if (error.code === 'ENOENT') return ''
+            throw error
+          })
+          const exits = output.match(/^sandbox hook finished \d+$/gm) || []
+          if (exits.length > completed) {
+            assert.deepEqual(exits.slice(completed++), ['sandbox hook finished 0'], output)
+            return
+          }
+          await delay(25)
+        }
+        assert.fail(`The hook worker did not finish after git ${args.join(' ')}. Log: ${output}`)
+      },
+    }
+  }
+  return { root, repo, bare, git, worker, sandboxBranches, common, installHooks }
 }
 
 // The local rename, as daemon/project-name-rename.mjs leaves it.
@@ -128,6 +167,80 @@ test('an excluded old branch is left to its owner', async t => {
   const reports = await s.worker('rename', [s.common, 'refs/heads/tlda/alpha-item', 'refs/heads/tlda/gamma-item'])
   assert.deepEqual(reports.map(report => report.state), ['legacy-owned'])
   assert.ok((await s.sandboxBranches()).includes(`refs/heads/tlda/alpha-item ${tip}`))
+})
+
+test('a rename keeps the old sandbox ref when the replacement is outside the selection or excluded', async t => {
+  const s = await setup(t)
+  await renameLocally(s)
+  const before = await s.sandboxBranches()
+  await s.git(s.repo, 'config', ONLY, OLD)
+  await s.worker('rename', [s.common, OLD, NEW])
+  assert.deepEqual(await s.sandboxBranches(), before)
+
+  await s.git(s.repo, 'config', '--unset', ONLY)
+  await s.git(s.repo, 'config', 'remote.sandbox.tldaSandboxPushExclude', NEW)
+  const reports = await s.worker('rename', [s.common, OLD, NEW])
+  assert.deepEqual(reports.map(report => report.state), ['legacy-owned'])
+  assert.deepEqual(await s.sandboxBranches(), before)
+
+  await s.git(s.repo, 'config', '--unset', 'remote.sandbox.tldaSandboxPushExclude')
+  await s.git(s.repo, 'config', ONLY, NEW)
+  const tip = await s.git(s.repo, 'rev-parse', NEW)
+  await s.worker('rename', [s.common, OLD, NEW])
+  assert.deepEqual(await s.sandboxBranches(), [before[0], `${NEW} ${tip}`, before[1]])
+})
+
+test('installed Git hooks push the exact selection and leave an unrestricted remote independent', async t => {
+  const s = await setup(t)
+  const unrestricted = path.join(s.root, 'unrestricted.git')
+  await s.git(s.root, 'init', '-q', '--bare', unrestricted)
+  await s.git(s.repo, 'remote', 'add', 'unrestricted', UNRESTRICTED)
+  await s.git(s.repo, 'config', ONLY, OLD)
+  await s.git(s.repo, 'config', 'push.followTags', 'true')
+  await s.git(s.repo, 'tag', '-a', 'release', '-m', 'annotated tag')
+  const hook = await s.installHooks(unrestricted)
+  const transaction = path.join(hook.hooks, 'reference-transaction')
+  await fs.chmod(transaction, 0o644)
+  await hook.run('commit', '-q', '--allow-empty', '-m', 'selected post-commit')
+  const selected = await s.git(s.repo, 'rev-parse', 'HEAD')
+  const unrelated = await s.git(s.repo, 'rev-parse', 'unrelated')
+  assert.equal(await s.git(unrestricted, 'tag', '--list'), 'release')
+  assert.equal(await s.git(s.bare, 'tag', '--list'), '')
+  await s.git(s.repo, 'switch', '-q', '-c', 'main')
+  await hook.run('commit', '-q', '--allow-empty', '-m', 'main post-commit')
+  const main = await s.git(s.repo, 'rev-parse', 'HEAD')
+  assert.deepEqual(await s.sandboxBranches(), [`${OLD} ${selected}`, `refs/heads/unrelated ${unrelated}`])
+  assert.deepEqual(await s.sandboxBranches(unrestricted), [`refs/heads/main ${main}`, `${OLD} ${selected}`])
+
+  await fs.chmod(transaction, 0o755)
+  await hook.run('update-ref', OLD, main)
+  const nearMatch = `${OLD}-extra`
+  await hook.run('update-ref', nearMatch, main)
+  assert.deepEqual(await s.sandboxBranches(), [`${OLD} ${main}`, `refs/heads/unrelated ${unrelated}`])
+  assert.deepEqual(await s.sandboxBranches(unrestricted), [`refs/heads/main ${main}`, `${OLD} ${main}`, `${nearMatch} ${main}`])
+})
+
+test('installed hooks block empty, malformed and repeated selections and honor a legacy exclusion', async t => {
+  const s = await setup(t)
+  const hook = await s.installHooks()
+  const before = await s.sandboxBranches()
+  const tree = await s.git(s.repo, 'rev-parse', 'HEAD^{tree}')
+  const cases = [
+    { values: [''], ref: OLD },
+    { values: [` ${OLD}`], ref: OLD },
+    { values: ['refs/heads/tlda/*'], ref: OLD },
+    { values: ['refs/heads/main'], ref: 'refs/heads/main' },
+    { values: [OLD, OLD], ref: OLD },
+    { values: [OLD], ref: OLD, exclusion: 'refs/heads/tlda/*' },
+  ]
+  for (const { values, ref, exclusion } of cases) {
+    await s.git(s.repo, 'config', '--replace-all', ONLY, values[0])
+    for (const value of values.slice(1)) await s.git(s.repo, 'config', '--add', ONLY, value)
+    if (exclusion) await s.git(s.repo, 'config', 'remote.sandbox.tldaSandboxPushExclude', exclusion)
+    const tip = await s.git(s.repo, 'commit-tree', tree, '-p', 'HEAD', '-m', `selection ${JSON.stringify(values)}`)
+    await hook.run('update-ref', ref, tip)
+    assert.deepEqual(await s.sandboxBranches(), before, JSON.stringify({ values, exclusion }))
+  }
 })
 
 test('an ordinary branch deletion is still never pushed', async t => {
