@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+"""Run ordinary Lake builds with an optional private R2 artifact cache."""
+from contextlib import closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+SCOPE = r'[A-Za-z0-9_][A-Za-z0-9_.-]*'
+HASH = r'[0-9a-f]{16}'
+ARTIFACT = rf'artifacts/{HASH}(?:\.[A-Za-z0-9_.+-]+)?'
+MAPPING = rf'outputs/({SCOPE})/{HASH}\.json'
+CACHE_SECRETS = {'R2_LEAN_KEY_ID', 'R2_LEAN_ACCESS_KEY', 'TS_AUTHKEY'}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def checked_path(root, relative):
+    path = root / relative
+    require(path.is_relative_to(root) and path.resolve() == path, f'Unsafe cache path {path}')
+    return path
+
+
+def read_json(root, relative):
+    path = checked_path(root, relative)
+    require(path.is_file(), f'Missing Lean cache file {path}')
+    return json.loads(path.read_bytes())
+
+
+def measure(path):
+    require(path.is_file(), f'Missing Lean cache file {path}')
+    with path.open('rb') as stream:
+        size = os.fstat(stream.fileno()).st_size
+        return {'sha256': hashlib.file_digest(stream, 'sha256').hexdigest(), 'size': size}
+
+
+def integrity(entry):
+    return {'sha256': entry['sha256'], 'size': entry['size']}
+
+
+def references(path):
+    mapping = read_json(path.parent, path.name)
+    require(isinstance(mapping, dict) and set(mapping) == {'schemaVersion', 'service', 'data'}
+            and mapping['schemaVersion'] == '2026-02-25' and mapping['service'] is None,
+            f'{path}: expected a native local Lake cache mapping')
+
+    data = mapping['data']
+    if isinstance(data, str):
+        descriptors = [data]
+    else:
+        optional = ('rs', 'r', 'c', 'b', 'l')
+        require(isinstance(data, dict) and set(data) <= {'m', 'o', 'i', *optional}
+                and type(data.get('m', False)) is bool and isinstance(data.get('o'), list)
+                and 1 <= len(data['o']) <= 3 and 'i' in data, f'{path}: invalid Lake module descriptor')
+        descriptors = [*data['o'], data['i'], *(data[key] for key in optional if key in data)]
+    require(all(isinstance(d, str) and re.fullmatch(ARTIFACT, f'artifacts/{d}') for d in descriptors),
+            f'{path}: invalid Lake artifact descriptor')
+    return sorted({f'artifacts/{descriptor}' for descriptor in descriptors})
+
+
+def validate(files, scopes, base):
+    require(isinstance(files, dict), 'Expected Lean cache files')
+    refs = set()
+    artifacts = set()
+    sizes = {}
+    for path, entry in files.items():
+        is_artifact = re.fullmatch(ARTIFACT, path)
+        mapping = re.fullmatch(MAPPING, path)
+        require(is_artifact or (mapping and mapping[1] in scopes), f'Unapproved Lean cache path {path}')
+        fields = {'sha256', 'size'} if is_artifact else {'sha256', 'size', 'artifacts'}
+        require(isinstance(entry, dict) and set(entry) == fields
+                and isinstance(entry['sha256'], str) and re.fullmatch('[0-9a-f]{64}', entry['sha256'])
+                and type(entry['size']) is int and entry['size'] >= 0, f'Invalid Lean cache receipt for {path}')
+        require(sizes.setdefault(entry['sha256'], entry['size']) == entry['size'], f'Conflicting Lean cache sizes for {path}')
+        require(path not in base or base[path] == entry, f'Conflicting verified Lean cache file {path}')
+        if is_artifact:
+            artifacts.add(path)
+        else:
+            children = entry['artifacts']
+            require(isinstance(children, list) and all(isinstance(child, str) for child in children)
+                    and children == sorted(set(children)), f'Invalid artifact list for {path}')
+            refs.update(children)
+    require(artifacts <= refs and all(re.fullmatch(ARTIFACT, ref) and (ref in artifacts or ref in base) for ref in refs),
+            'Lean cache receipt has missing artifacts or unreferenced objects')
+
+
+def cached_objects(cache, files):
+    matches = set()
+    objects = {}
+    for path, entry in files.items():
+        target = checked_path(cache, path)
+        if target.exists() and measure(target) == integrity(entry):
+            matches.add(path)
+            objects[entry['sha256']] = target
+    return matches, objects
+
+
+def install(source, target, mode=0o600):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+    try:
+        shutil.copyfile(source, temporary)
+        temporary.chmod(mode)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
+
+
+def key_hash(value):
+    return hashlib.sha256(canonical(value)).hexdigest()
+
+
+class R2:
+    def __init__(self, client, bucket, prefix, client_error):
+        self.client, self.bucket, self.prefix = client, bucket, prefix
+        self.client_error = client_error
+        # Older botocore releases do not model IfNoneMatch for PutObject.
+        # Add the documented header before the SDK signs the request.
+        def create_only(request, **_):
+            request.headers['If-None-Match'] = '*'
+
+        client.meta.events.register('before-sign.s3.PutObject', create_only)
+
+    def keys(self, prefix):
+        start = self.prefix + '/' + prefix
+        for page in self.client.get_paginator('list_objects_v2').paginate(Bucket=self.bucket, Prefix=start):
+            for item in page.get('Contents', []):
+                yield item['Key'][len(self.prefix) + 1:], item['ETag']
+
+    def get(self, key):
+        try:
+            return self.client.get_object(Bucket=self.bucket, Key=self.prefix + '/' + key)['Body']
+        except self.client_error as error:
+            if error.response['Error']['Code'] in ('NoSuchKey', '404', 'NotFound'):
+                raise ValueError(f'Expected Lean cache object {key} is missing from R2') from error
+            raise
+
+    def put_new(self, key, data):
+        try:
+            result = self.client.put_object(Bucket=self.bucket, Key=self.prefix + '/' + key, Body=data)
+            return result['ETag']
+        except self.client_error as error:
+            if error.response['Error']['Code'] not in ('PreconditionFailed', '412'):
+                raise
+            return False
+
+    def has(self, key):
+        try:
+            self.client.head_object(Bucket=self.bucket, Key=self.prefix + '/' + key)
+            return True
+        except self.client_error as error:
+            if error.response['Error']['Code'] not in ('NoSuchKey', '404', 'NotFound'):
+                raise
+            return False
+
+
+def object_key(entry):
+    return f"objects/{entry['sha256']}"
+
+
+def read_object(storage, entry, path):
+    with closing(storage.get(object_key(entry))) as stream, path.open('wb') as out:
+        shutil.copyfileobj(stream, out)
+    require(measure(path) == integrity(entry), f'Lean cache object {object_key(entry)} failed length or SHA-256 verification')
+
+
+def path_inputs(directory):
+    files = []
+    for current, children, names in os.walk(directory):
+        children[:] = sorted(name for name in children if name not in {'.git', '.lake', '.tlda-probe'})
+        for name in sorted(names):
+            if name.endswith('.lean') or name in {'lakefile.toml', 'lake-manifest.json', 'lean-toolchain'}:
+                file = Path(current) / name
+                relative = file.relative_to(directory).as_posix()
+                files.append([relative, measure(checked_path(directory, relative))['sha256']])
+    require(files, f'No Lake build inputs in path dependency {directory}')
+    return key_hash(files)
+
+
+def scopes_for(root, manifest, project, runtime):
+    name = manifest['name']
+    require(isinstance(name, str) and re.fullmatch(SCOPE, name), 'Lake manifest has no supported root package name')
+    identities = {name: ['project', project, name]}
+    for dependency in manifest['packages']:
+        package = dependency['name']
+        require(re.fullmatch(SCOPE, package) and package not in identities, f'Invalid or duplicate Lake package {package}')
+        if dependency['type'] == 'git':
+            pin = dependency['rev']
+            require(re.fullmatch('[0-9a-f]{40}', pin), f'Unpinned Lake dependency {package}')
+            identities[package] = ['git', package, pin]
+        elif dependency['type'] == 'path':
+            directory = (root / dependency['dir']).resolve(strict=True)
+            identities[package] = ['path', package, path_inputs(directory)]
+        else:
+            raise ValueError(f'Unsupported Lake dependency {package}')
+    return {name: f'outputs/{runtime}/{key_hash(identity)}/' for name, identity in identities.items()}
+
+
+def cache_directory(location, endpoint, bucket, prefix, prefixes):
+    return (location / key_hash([endpoint, bucket, prefix, prefixes])).resolve()
+
+
+def check_git_dependencies(root, manifest, env, *, allow_missing=False):
+    packages = Path(manifest.get('packagesDir') or '.lake/packages')
+    require(not packages.is_absolute() and '..' not in packages.parts, 'Invalid Lake packagesDir')
+    for dependency in manifest['packages']:
+        if dependency['type'] != 'git':
+            continue
+        name, expected = dependency['name'], dependency['rev']
+        directory = root / packages / name
+        if allow_missing and not directory.exists():
+            continue
+        directory = directory.resolve(strict=True)
+        command = ['git', '-C', str(directory)]
+        checkout, actual = subprocess.check_output([*command, 'rev-parse', '--show-toplevel', 'HEAD'], env=env, text=True).splitlines()
+        require(Path(checkout).resolve() == directory and actual == expected,
+                f'Lake dependency {name} is at {actual} in {checkout}, expected {expected} in {directory}')
+        dirty = subprocess.check_output([*command, 'status', '--porcelain'], env=env, text=True).strip()
+        require(not dirty, f'Lake dependency {name} at {expected} has changed files:\n{dirty[:2000]}')
+
+
+def merge(files, path, entry):
+    require(path not in files or files[path] == entry, f'Conflicting immutable Lean cache file {path}')
+    files[path] = entry
+
+
+def local_description(cache, key):
+    return checked_path(cache, f'.r2-mappings/{key_hash(key)}.json')
+
+
+def write_description(cache, key, etag, value):
+    path = local_description(cache, key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        stream.write(canonical({'etag': etag, 'value': value}))
+    try:
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def inventory(storage, prefixes, cache):
+    files = {}
+    for package, prefix in prefixes.items():
+        for key, etag in storage.keys(prefix):
+            name = key.removeprefix(prefix)
+            require(re.fullmatch(rf'{HASH}\.json', name), f'Invalid Lean cache mapping key {key}')
+            path = local_description(cache, key)
+            saved = read_json(path.parent, path.name) if path.exists() else {}
+            if saved.get('etag') == etag:
+                entry = saved['value']
+            else:
+                with closing(storage.get(key)) as stream:
+                    entry = json.load(stream)
+                write_description(cache, key, etag, entry)
+            path = f'outputs/{package}/{name}'
+            merge(files, path, entry['mapping'])
+            require(set(entry['artifacts']) == set(entry['mapping']['artifacts']),
+                    f'Lean cache mapping {key} has an incomplete artifact list')
+            for artifact, stamp in entry['artifacts'].items():
+                merge(files, artifact, stamp)
+    validate(files, prefixes, {})
+    return files
+
+
+def restore(storage, cache, files, temporary):
+    matches, objects = cached_objects(cache, files)
+    for path, entry in files.items():
+        digest = entry['sha256']
+        if digest not in objects:
+            source = temporary / digest
+            read_object(storage, entry, source)
+            objects[digest] = source
+        if 'artifacts' in entry:
+            require(references(objects[digest]) == entry['artifacts'], f'{path}: artifact list differs from the native Lake mapping')
+    missing = files.keys() - matches
+    for path in sorted(missing):
+        target = checked_path(cache, path)
+        install(objects[files[path]['sha256']], target, mode=0o400 if path.startswith('artifacts/') else 0o600)
+    print(f'Lake cache restored {len(missing)} of {len(files)} files from {len(list(temporary.iterdir()))} R2 objects', file=sys.stderr)
+
+
+def publish(storage, cache, prefixes, files, temporary):
+    known = {entry['sha256'] for entry in files.values()}
+    count = 0
+    for scope, prefix in prefixes.items():
+        directory = checked_path(cache, f'outputs/{scope}')
+        for candidate in sorted(directory.glob('*.json')):
+            path = candidate.relative_to(cache).as_posix()
+            if not re.fullmatch(MAPPING, path):
+                continue
+            candidate = checked_path(cache, path)
+            if path in files:
+                previous = files[path]
+                if measure(candidate) != integrity(previous):
+                    # Lake expands an archive-only module mapping under its
+                    # existing input hash after restoring it.
+                    artifacts = previous['artifacts']
+                    require(len(artifacts) == 1 and artifacts[0].endswith('.ltar') and artifacts[0] in references(candidate),
+                            f'Local Lake mapping differs from immutable R2 cache file {path}')
+                continue
+            native = read_json(directory, candidate.name)
+            if isinstance(native, dict) and native.get('service') is not None:
+                continue
+            mapping = dict(measure(candidate), artifacts=references(candidate))
+            artifacts = {artifact: measure(checked_path(cache, artifact)) for artifact in mapping['artifacts']}
+            delta = {path: mapping, **artifacts}
+            validate(delta, prefixes, files)
+            for relative, entry in delta.items():
+                digest = entry['sha256']
+                if digest in known:
+                    continue
+                key = object_key(entry)
+                if not storage.has(key):
+                    with checked_path(cache, relative).open('rb') as stream:
+                        storage.put_new(key, stream)
+                read_object(storage, entry, temporary / digest)
+                (temporary / digest).unlink()
+                known.add(digest)
+            value = {'mapping': mapping, 'artifacts': artifacts}
+            key = prefix + candidate.name
+            etag = storage.put_new(key, canonical(value))
+            if etag:
+                write_description(cache, key, etag, value)
+            else:
+                with closing(storage.get(key)) as stream:
+                    require(json.load(stream) == value, f'Conflicting immutable Lean cache mapping {key}')
+            count += 1
+    print(f'Lake cache published {count} mapping descriptions', file=sys.stderr)
+
+
+def real_lake():
+    configured = os.environ.get('TLDA_REAL_LAKE')
+    wrapper = Path(__file__).resolve()
+    if configured:
+        lake = Path(configured)
+        require(lake.is_absolute() and lake.resolve() != wrapper and os.access(lake, os.X_OK),
+                'TLDA_REAL_LAKE must name the absolute real Lake launcher')
+        return str(lake)
+    for directory in os.get_exec_path():
+        lake = Path(directory).resolve() / 'lake'
+        if lake.resolve() != wrapper and lake.is_file() and os.access(lake, os.X_OK):
+            return str(lake)
+    raise ValueError('No real Lake launcher found on PATH')
+
+
+def hydrate_mathlib(lake, root, manifest, args, env):
+    if '--no-build' in args or not any(item['name'] == 'mathlib' for item in manifest['packages']):
+        return
+    packages = manifest.get('packagesDir') or '.lake/packages'
+    if (root / packages / 'mathlib/.lake/build/lib/lean/Mathlib.olean').is_file():
+        return
+    probe = [lake, 'build', '--no-build', 'mathlib/+Mathlib:olean']
+    result = subprocess.run(probe, env=env)
+    if result.returncode == 3:
+        subprocess.run([lake, 'exe', 'cache', 'get'], env=env, check=True)
+    elif result.returncode:
+        raise subprocess.CalledProcessError(result.returncode, probe)
+
+
+def build(lake, args):
+    import boto3
+    from botocore.config import Config
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    bucket = os.environ['TLDA_LEAN_CACHE_BUCKET']
+    root = Path.cwd()
+    manifest = read_json(root, 'lake-manifest.json')
+    project = os.environ.get('TLDA_LEAN_CACHE_SCOPE') or manifest['name']
+    abi = os.environ.get('TLDA_LEAN_CACHE_ABI') or [sys.platform, platform.machine(), *platform.libc_ver()]
+    prefix = os.environ.get('TLDA_LEAN_CACHE_PREFIX', 'lake-v1')
+    endpoint = os.environ.get('AWS_ENDPOINT_URL_S3') or os.environ.get('AWS_ENDPOINT_URL')
+    require(endpoint and endpoint.startswith('https://'), 'Lean cache needs an HTTPS R2 endpoint in AWS_ENDPOINT_URL_S3')
+    require(bucket and project and abi and prefix.strip('/'), 'Lean cache needs its bucket, project scope and native ABI')
+    access_key = os.environ.get('R2_LEAN_KEY_ID')
+    secret_key = os.environ.get('R2_LEAN_ACCESS_KEY')
+    require(access_key and secret_key, 'Lean cache needs R2_LEAN_KEY_ID and R2_LEAN_ACCESS_KEY in the workspace environment')
+    storage = R2(boto3.client('s3', endpoint_url=endpoint, region_name='auto', aws_access_key_id=access_key,
+                              aws_secret_access_key=secret_key, config=Config(s3={'addressing_style': 'path'})),
+                 bucket, prefix.strip('/'), ClientError)
+    env = {key: value for key, value in os.environ.items() if key not in CACHE_SECRETS
+           and not key.startswith(('AWS_', 'TLDA_LEAN_CACHE_')) and key != 'RCLONE_CONFIG'}
+    lean = subprocess.check_output(['lean', '--version'], env=env, text=True).strip()
+    version = subprocess.check_output([lake, '--version'], env=env, text=True).strip()
+    runtime = key_hash([lean, version, abi])
+    prefixes = scopes_for(root, manifest, project, runtime)
+    check_git_dependencies(root, manifest, env, allow_missing=True)
+    location = Path(os.environ.get('LAKE_CACHE_DIR') or Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'tlda-lean')
+    cache = cache_directory(location, endpoint, bucket, prefix, prefixes)
+    cache.mkdir(parents=True, mode=0o700, exist_ok=True)
+    env.update(LAKE_CACHE_DIR=str(cache), LAKE_ARTIFACT_CACHE='true', LAKE_RESTORE_ARTIFACTS='true')
+    try:
+        files = inventory(storage, prefixes, cache)
+        with tempfile.TemporaryDirectory() as temporary:
+            restore(storage, cache, files, Path(temporary))
+            hydrate_mathlib(lake, root, manifest, args, env)
+            result = subprocess.run([lake, *args], env=env)
+            if result.returncode:
+                return result.returncode
+            require(read_json(root, 'lake-manifest.json') == manifest and scopes_for(root, manifest, project, runtime) == prefixes,
+                    'Lake dependency inputs changed during the shared build')
+            check_git_dependencies(root, manifest, env)
+            publish(storage, cache, prefixes, files, Path(temporary))
+    except ClientError as error:
+        status = error.response.get('ResponseMetadata', {}).get('HTTPStatusCode')
+        raise ValueError(f'R2 {error.operation_name} failed with HTTP status {status}') from None
+    except BotoCoreError as error:
+        raise ValueError(f'R2 cache request failed with {type(error).__name__}') from None
+    return 0
+
+
+def main(args):
+    lake = real_lake()
+    if not args or args[0] != 'build' or '--help' in args or '-h' in args or not os.environ.get('TLDA_LEAN_CACHE_BUCKET'):
+        os.execve(lake, [lake, *args], {key: value for key, value in os.environ.items() if key not in CACHE_SECRETS})
+    return build(lake, args)
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, ValueError, TypeError, KeyError, ImportError, subprocess.CalledProcessError) as error:
+        sys.exit(f'Lean cache: {error}')

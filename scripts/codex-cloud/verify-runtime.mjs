@@ -44,6 +44,9 @@ const run = (command, args) => {
   assert.equal(result.status, 0, `${command}: ${result.stderr || result.stdout}`)
   return result.stdout.trim()
 }
+const [lean, lake] = run('bash', [join(repo, 'scripts/cloud-lean-toolchain.sh'), '--check']).split('\n')
+assert.equal(run('lake', ['--version']), lake)
+run(join(env.ELAN_HOME, 'tlda/venv/bin/python3'), ['-c', 'import boto3, botocore'])
 const require = createRequire(import.meta.url)
 const Database = require('better-sqlite3')
 const db = new Database(':memory:')
@@ -79,7 +82,7 @@ try {
   assert(readdirSync(directory, { recursive: true }).some(path => path.endsWith('.png')), 'R plot missing')
 } finally { rmSync(directory, { recursive: true, force: true }) }
 console.log(JSON.stringify({ node: process.version, nodePath: process.execPath, chromium: pins.chromium.version,
-  chromiumPath: runtime.env.CHROMIUM_PATH, r: pins.rVersion, quarto: pins.quarto.version,
+  chromiumPath: runtime.env.CHROMIUM_PATH, r: pins.rVersion, quarto: pins.quarto.version, lean, lake,
   sqlite: 'PASS', pty: 'PASS', browserCdnTls: 'PASS', quartoRChunkAndPlot: 'PASS',
   freshWorkerStatusGate: Boolean(status), environmentId: status?.environment_id || null,
   fullCourseBuild: 'NOT TESTED' }, null, 2))

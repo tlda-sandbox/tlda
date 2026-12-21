@@ -6,9 +6,11 @@ const ENV_KEYS = ['R_HOME', 'RHOME', 'R_LIBS_USER', 'R_LIBS_SITE', 'CHROMIUM_PAT
 export const runtimePrefix = root => join(root, '.tlda-codex/tools')
 const manifestPath = root => join(root, 'scripts/codex-cloud/runtime.lock.json')
 const helperPath = root => join(root, 'scripts/codex-cloud/runtime.py')
+const leanSetupPath = root => join(root, 'scripts/cloud-lean-toolchain.sh')
 
 export function runtimeFingerprint(root) {
-  return createHash('sha256').update(readFileSync(manifestPath(root))).update(readFileSync(helperPath(root))).digest('hex')
+  return createHash('sha256').update(readFileSync(manifestPath(root)))
+    .update(readFileSync(helperPath(root))).update(readFileSync(leanSetupPath(root))).digest('hex')
 }
 export function targetNodeVersion(root) {
   const version = JSON.parse(readFileSync(manifestPath(root), 'utf8')).node?.version
@@ -32,17 +34,24 @@ export function readRuntime(root, { fresh = true } = {}) {
     if (!Array.isArray(receipt.paths) || !receipt.paths.length || receipt.paths.some(path => !contained(prefix, path))) return null
     if (!receipt.env || ENV_KEYS.some(key => typeof receipt.env[key] !== 'string')) return null
     if (!contained(prefix, receipt.env.CHROMIUM_PATH)) return null
+    const env = Object.fromEntries(ENV_KEYS.map(key => [key, receipt.env[key]]))
+    if (contained(prefix, receipt.env.ELAN_HOME)) env.ELAN_HOME = receipt.env.ELAN_HOME
     if (fresh) {
       if (!executable(receipt.env.CHROMIUM_PATH)) return null
       for (const name of ['R', 'Rscript', 'quarto']) {
         if (!receipt.paths.some(path => executable(join(path, name)))) return null
       }
       if (!statSync(join(prefix, 'node/lib/node_modules/npm/bin/npm-cli.js')).isFile()) return null
+      if (!env.ELAN_HOME) return null
+      const leanBin = join(env.ELAN_HOME, 'bin')
+      if (!receipt.paths.includes(leanBin) || !['elan', 'lean', 'lake'].every(name => executable(join(leanBin, name)))) return null
+      const cacheBin = join(env.ELAN_HOME, 'tlda/bin')
+      if (!receipt.paths.includes(cacheBin) || !executable(join(cacheBin, 'lake')) ||
+          !executable(join(env.ELAN_HOME, 'tlda/venv/bin/python3'))) return null
     }
     // Stopping/status needs the old Node even when another tool needs repair.
     // Do not copy arbitrary keys from an installation receipt into a process.
-    return { fingerprint: receipt.fingerprint, node: receipt.node, paths: receipt.paths,
-      env: Object.fromEntries(ENV_KEYS.map(key => [key, receipt.env[key]])) }
+    return { fingerprint: receipt.fingerprint, node: receipt.node, paths: receipt.paths, env }
   } catch { return null }
 }
 export const runtimeReady = root => Boolean(readRuntime(root))

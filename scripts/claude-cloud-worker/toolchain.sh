@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs the document toolchain a tlda cloud worker needs to build projects:
-# TeX (pdfLaTeX only), Quarto, R with the classroom package set, and elan.
+# TeX (pdfLaTeX only), Quarto, R with the classroom package set, and Lean.
 # setup.sh runs it before the npm step. Its result is cached with the
 # environment, so it runs once per cache build; see docs/claude-cloud-workers.md.
 #
@@ -162,24 +162,17 @@ else
   fi
 fi
 
-# --- elan --------------------------------------------------------------------
-# elan alone, with no default toolchain: each Lean project fetches the version
-# its lean-toolchain file names on first use. The proxies are linked into
-# /usr/local/bin so sessions find them without sourcing a shell profile.
-step 'elan'
-ELAN_BIN=${ELAN_HOME:-$HOME/.elan}/bin
-if [ -x "$ELAN_BIN/elan" ]; then
-  echo "  elan: $("$ELAN_BIN/elan" --version) already installed"
-else
-  echo "  elan: installing with no default toolchain"
-  ELAN_INIT=$(mktemp)
-  fetch https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh "$ELAN_INIT"
-  run sh "$ELAN_INIT" -y --default-toolchain none --no-modify-path
-  rm -f "$ELAN_INIT"
-fi
+# --- Lean --------------------------------------------------------------------
+# Link elan's proxies so sessions find them without sourcing a shell profile.
+step 'Lean and Lake'
+APT_EXTRA=--no-install-recommends apt_install 'Lean cache Python' python3-venv
+ELAN_DIR=${ELAN_HOME:-$HOME/.elan}
+ELAN_BIN=$ELAN_DIR/bin
+run bash "$REPO/scripts/cloud-lean-toolchain.sh"
 if [ -d "$ELAN_BIN" ]; then
   for proxy in "$ELAN_BIN"/*; do
     link=/usr/local/bin/$(basename "$proxy")
+    [ "$link" != /usr/local/bin/lake ] || proxy="$ELAN_DIR/tlda/bin/lake"
     [ "$(readlink "$link" 2>/dev/null)" = "$proxy" ] || run $SUDO ln -sf "$proxy" "$link"
   done
   echo "  elan: $(ls "$ELAN_BIN" | tr '\n' ' ')linked into /usr/local/bin"

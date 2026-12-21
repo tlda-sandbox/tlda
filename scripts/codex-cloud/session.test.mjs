@@ -16,18 +16,24 @@ function fixture(t) {
   mkdirSync(join(root, 'scripts/codex-cloud'), { recursive: true })
   writeFileSync(join(root, 'scripts/codex-cloud/runtime.lock.json'), '{"node":{"version":"24.19.0"}}')
   writeFileSync(join(root, 'scripts/codex-cloud/runtime.py'), '# fixture, never executed\n')
+  writeFileSync(join(root, 'scripts/cloud-lean-toolchain.sh'), '# fixture, never executed\n')
   return root
 }
 function runtime(root) {
   const prefix = runtimePrefix(root)
-  const paths = [join(prefix, 'node/bin'), join(prefix, 'bin')]
+  const elanHome = join(prefix, 'elan')
+  const leanBin = join(elanHome, 'bin')
+  const cacheBin = join(elanHome, 'tlda/bin')
+  const paths = [join(prefix, 'node/bin'), join(prefix, 'bin'), cacheBin, leanBin]
   const node = join(paths[0], 'node')
-  for (const file of [node, ...['R', 'Rscript', 'quarto', 'chromium'].map(bin => join(paths[1], bin)), runtimeNpmCli(root)]) {
+  for (const file of [node, ...['R', 'Rscript', 'quarto', 'chromium'].map(bin => join(paths[1], bin)),
+    ...['elan', 'lean', 'lake'].map(bin => join(leanBin, bin)), runtimeNpmCli(root),
+    join(cacheBin, 'lake'), join(elanHome, 'tlda/venv/bin/python3')]) {
     mkdirSync(join(file, '..'), { recursive: true })
     writeFileSync(file, '# fixture')
     chmodSync(file, 0o755)
   }
-  const env = { R_HOME: join(prefix, 'r'), RHOME: join(prefix, 'r'), R_LIBS_USER: join(prefix, 'r-library'), R_LIBS_SITE: join(prefix, 'r-library'), CHROMIUM_PATH: join(paths[1], 'chromium'), XDG_CACHE_HOME: join(prefix, 'cache') }
+  const env = { R_HOME: join(prefix, 'r'), RHOME: join(prefix, 'r'), R_LIBS_USER: join(prefix, 'r-library'), R_LIBS_SITE: join(prefix, 'r-library'), CHROMIUM_PATH: join(paths[1], 'chromium'), XDG_CACHE_HOME: join(prefix, 'cache'), ELAN_HOME: elanHome }
   const receipt = { fingerprint: runtimeFingerprint(root), node, paths, env }
   writeFileSync(join(prefix, 'receipt.json'), JSON.stringify(receipt))
   return receipt
@@ -121,6 +127,10 @@ test('runtime preparation precedes npm, pins its node, and keeps registry settin
   assert.deepEqual(commands, ['python3', readRuntime(root).node])
   const env = sessionEnv(root, { PATH: '/bin', HTTPS_PROXY: 'http://proxy.invalid', npm_config_registry: 'https://registry.invalid', R_HOME: '/wrong', TLDA_FLEET_DB: '/shared' })
   assert.equal(env.R_HOME, readRuntime(root).env.R_HOME)
+  assert.equal(env.ELAN_HOME, join(runtimePrefix(root), 'elan'))
+  const paths = env.PATH.split(':')
+  assert.ok(paths.includes(join(env.ELAN_HOME, 'tlda/bin')))
+  assert.ok(paths.indexOf(join(env.ELAN_HOME, 'bin')) > paths.indexOf(join(env.ELAN_HOME, 'tlda/bin')))
   assert.equal(env.HTTPS_PROXY, 'http://proxy.invalid')
   assert.equal(env.npm_config_registry, 'https://registry.invalid')
   assert.equal(env.TLDA_FLEET_DB, undefined)
@@ -138,12 +148,24 @@ test('runtime receipt needs current inputs and executables; dependency fingerpri
   } finally { Object.defineProperty(process, 'version', descriptor) }
   writeFileSync(join(root, 'node_modules/.codex-install-receipt'), before)
   assert.equal(installed(root), true)
-  chmodSync(prepared.env.CHROMIUM_PATH, 0o644)
+  for (const executable of [prepared.env.CHROMIUM_PATH, join(prepared.env.ELAN_HOME, 'bin/lake'),
+    join(prepared.env.ELAN_HOME, 'tlda/bin/lake')]) {
+    chmodSync(executable, 0o644)
+    assert.equal(runtimeReady(root), false)
+    assert.equal(start(root, 'status', cmd => { assert.equal(cmd, prepared.node); return { status: 0 } }), 0)
+    chmodSync(executable, 0o755)
+    assert.equal(runtimeReady(root), true)
+  }
+  delete prepared.env.ELAN_HOME
+  writeFileSync(join(runtimePrefix(root), 'receipt.json'), JSON.stringify(prepared))
   assert.equal(runtimeReady(root), false)
-  assert.equal(start(root, 'status', cmd => { assert.equal(cmd, prepared.node); return { status: 0 } }), 0)
-  chmodSync(prepared.env.CHROMIUM_PATH, 0o755)
-  writeFileSync(join(root, 'scripts/codex-cloud/runtime.py'), '# changed')
-  assert.equal(runtimeReady(root), false)
+  assert.equal(start(root, 'stop', cmd => { assert.equal(cmd, prepared.node); return { status: 0 } }), 0)
+  for (const helper of ['scripts/codex-cloud/runtime.py', 'scripts/cloud-lean-toolchain.sh']) {
+    runtime(root)
+    assert.equal(runtimeReady(root), true)
+    writeFileSync(join(root, helper), '# changed')
+    assert.equal(runtimeReady(root), false)
+  }
   assert.notEqual(fingerprint(root), before)
   assert.equal(start(root, 'stop', cmd => { assert.equal(cmd, prepared.node); return { status: 0 } }), 0)
   rmSync(runtimePrefix(root), { recursive: true, force: true })

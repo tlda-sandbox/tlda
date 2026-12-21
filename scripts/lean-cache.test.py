@@ -1,0 +1,186 @@
+import hashlib
+import io
+import json
+from pathlib import Path
+import runpy
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+
+CACHE = runpy.run_path(str(Path(__file__).with_name('lean-cache.py')))
+
+
+class Storage:
+    def __init__(self):
+        self.objects = {}
+        self.writes = []
+        self.reads = []
+        self.lists = []
+
+    def keys(self, prefix):
+        self.lists.append(prefix)
+        return sorted((key, hashlib.sha256(self.objects[key]).hexdigest()) for key in self.objects if key.startswith(prefix))
+
+    def get(self, key):
+        self.reads.append(key)
+        if key not in self.objects:
+            raise ValueError(f'Missing object {key}')
+        return io.BytesIO(self.objects[key])
+
+    def put_new(self, key, data):
+        if key in self.objects:
+            return False
+        self.objects[key] = data if isinstance(data, bytes) else data.read()
+        self.writes.append(key)
+        return hashlib.sha256(self.objects[key]).hexdigest()
+
+    def has(self, key):
+        return key in self.objects
+
+
+def make_output(cache, input_hash, content):
+    name = f"{hashlib.sha256(content).hexdigest()[:16]}.olean"
+    artifact = cache / 'artifacts' / name
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    artifact.write_bytes(content)
+    mapping = cache / 'outputs/Paper' / f'{input_hash}.json'
+    mapping.parent.mkdir(parents=True, exist_ok=True)
+    mapping.write_text(json.dumps({'schemaVersion': '2026-02-25', 'service': None, 'data': name}))
+    return artifact, mapping
+
+
+class LeanCacheTest(unittest.TestCase):
+    def test_pilot_sized_warm_inventory_lists_without_getting_objects(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            producer, consumer, transfer = (root / name for name in ('producer', 'consumer', 'transfer'))
+            transfer.mkdir()
+            storage = Storage()
+            prefixes = {'Paper': 'outputs/runtime/scope/'}
+            for number in range(46):
+                make_output(producer, f'{number:016x}', f'artifact bytes {number}'.encode())
+            CACHE['publish'](storage, producer, prefixes, {}, transfer)
+            files = CACHE['inventory'](storage, prefixes, consumer)
+            self.assertEqual(sum(path.startswith('outputs/') for path in files), 46)
+            CACHE['restore'](storage, consumer, files, transfer)
+            storage.reads.clear()
+            storage.lists.clear()
+            self.assertEqual(CACHE['inventory'](storage, prefixes, consumer), files)
+            self.assertEqual(storage.lists, [prefixes['Paper']])
+            self.assertEqual(storage.reads, [])
+
+    def test_fresh_restore_warm_noop_and_incremental_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            producer, consumer, temporary = (root / name for name in ('producer', 'consumer', 'transfer'))
+            temporary.mkdir()
+            prefixes = {'Paper': 'outputs/runtime/scope/'}
+            storage = Storage()
+            _, first = make_output(producer, '0123456789abcdef', b'compiled first')
+            CACHE['publish'](storage, producer, prefixes, {}, temporary)
+            self.assertEqual(len(storage.writes), 3)
+            self.assertEqual(storage.writes[-1], prefixes['Paper'] + first.name)
+            inventory = CACHE['inventory'](storage, prefixes, consumer)
+            CACHE['restore'](storage, consumer, inventory, temporary)
+            self.assertEqual((consumer / first.relative_to(producer)).read_bytes(), first.read_bytes())
+            storage.writes.clear()
+            storage.reads.clear()
+            self.assertEqual(CACHE['inventory'](storage, prefixes, consumer), inventory)
+            CACHE['publish'](storage, consumer, prefixes, inventory, temporary)
+            self.assertEqual(storage.writes, [])
+            self.assertEqual(storage.reads, [])
+            _, second = make_output(consumer, 'fedcba9876543210', b'compiled next')
+            CACHE['publish'](storage, consumer, prefixes, inventory, temporary)
+            self.assertEqual(len(storage.writes), 3)
+            self.assertEqual(storage.writes[-1], prefixes['Paper'] + second.name)
+
+            first_meta = json.loads(storage.objects[prefixes['Paper'] + first.name])
+            artifact = next(iter(first_meta['artifacts'].values()))
+            remote = CACHE['object_key'](artifact)
+            original = storage.objects.pop(remote)
+            with self.assertRaisesRegex(ValueError, 'Missing object'):
+                CACHE['restore'](storage, root / 'missing', CACHE['inventory'](storage, prefixes, root / 'missing'), temporary)
+            storage.objects[remote] = b'X' * len(original)
+            with self.assertRaisesRegex(ValueError, 'failed length or SHA-256'):
+                CACHE['restore'](storage, root / 'corrupt', CACHE['inventory'](storage, prefixes, root / 'corrupt'), temporary)
+
+    def test_same_mapping_is_idempotent_and_a_conflicting_writer_cannot_replace_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            temporary = root / 'transfer'
+            temporary.mkdir()
+            prefixes = {'Paper': 'outputs/runtime/scope/'}
+            storage = Storage()
+            cache = root / 'cache'
+            _, mapping = make_output(cache, '0123456789abcdef', b'first publisher')
+            CACHE['publish'](storage, cache, prefixes, {}, temporary)
+            before = dict(storage.objects)
+            CACHE['publish'](storage, cache, prefixes, {}, temporary)
+            self.assertEqual(before, storage.objects)
+            other = root / 'other'
+            make_output(other, '0123456789abcdef', b'conflicting publisher')
+            with self.assertRaisesRegex(ValueError, 'Conflicting immutable Lean cache mapping'):
+                CACHE['publish'](storage, other, prefixes, {}, temporary)
+            key = prefixes['Paper'] + mapping.name
+            self.assertEqual(before[key], storage.objects[key])
+            inventory = CACHE['inventory'](storage, prefixes, other)
+            with self.assertRaisesRegex(ValueError, 'Local Lake mapping differs'):
+                CACHE['publish'](storage, other, prefixes, inventory, temporary)
+
+    def test_dependency_scopes_share_matching_pins_and_keep_papers_separate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            library = root / 'library'
+            library.mkdir()
+            proof = library / 'Bounds.lean'
+            proof.write_text('def bound := 1\n')
+            manifest = {'name': 'Paper', 'packages': [
+                {'name': 'Mathlib', 'type': 'git', 'rev': 'a' * 40},
+                {'name': 'Bounds', 'type': 'path', 'dir': 'library'},
+            ]}
+            one = CACHE['scopes_for'](root, manifest, 'one', 'runtime')
+            two = CACHE['scopes_for'](root, manifest, 'two', 'runtime')
+            self.assertEqual(one['Bounds'], two['Bounds'])
+            self.assertEqual(one['Mathlib'], two['Mathlib'])
+            self.assertNotEqual(one['Paper'], two['Paper'])
+            location = root / 'cache'
+            old = CACHE['cache_directory'](location, 'https://example.invalid', 'bucket', 'prefix', one)
+            leftover = old / 'outputs/Mathlib/0123456789abcdef.json'
+            leftover.parent.mkdir(parents=True)
+            leftover.write_text('unpublished previous pin')
+            manifest['packages'][0]['rev'] = 'b' * 40
+            new_scope = CACHE['scopes_for'](root, manifest, 'one', 'runtime')
+            new = CACHE['cache_directory'](location, 'https://example.invalid', 'bucket', 'prefix', new_scope)
+            self.assertNotEqual(one['Mathlib'], new_scope['Mathlib'])
+            self.assertFalse((new / leftover.relative_to(old)).exists())
+            self.assertTrue(leftover.exists())
+            proof.write_text('def bound := 2\n')
+            changed = CACHE['scopes_for'](root, manifest, 'one', 'runtime')
+            self.assertNotEqual(one['Bounds'], changed['Bounds'])
+
+    def test_create_only_header_is_given_to_the_sdk_before_signing(self):
+        handlers = {}
+        client = SimpleNamespace(meta=SimpleNamespace(events=SimpleNamespace(register=handlers.__setitem__)))
+        CACHE['R2'](client, 'example-bucket', 'lake-v1', ValueError)
+        request = SimpleNamespace(headers={})
+        handlers['before-sign.s3.PutObject'](request)
+        self.assertEqual(request.headers, {'If-None-Match': '*'})
+
+    def test_mathlib_upstream_fetch_requires_a_no_build_miss(self):
+        manifest = {'packages': [{'name': 'mathlib'}]}
+        root = Path('/absent-paper')
+        check = ['/tools/lake', 'build', '--no-build', 'mathlib/+Mathlib:olean']
+        fetch = ['/tools/lake', 'exe', 'cache', 'get']
+        for status, calls in [(0, [check]), (3, [check, fetch])]:
+            with patch('subprocess.run', return_value=SimpleNamespace(returncode=status)) as run:
+                CACHE['hydrate_mathlib']('/tools/lake', root, manifest, ['build'], {})
+                self.assertEqual([call.args[0] for call in run.call_args_list], calls)
+        with patch('subprocess.run') as run:
+            CACHE['hydrate_mathlib']('/tools/lake', root, manifest, ['build', '--no-build'], {})
+            run.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -459,9 +459,13 @@ connection. These pieces give a session the tlda tools over the tailnet:
     record), its compiled-package system libraries, and the image's classroom
     packages as Posit Package Manager binaries for noble, with the same site
     profile the image writes for renv;
-  - **elan** with no default toolchain, its proxies linked into
-    `/usr/local/bin`; each Lean project fetches the version its
-    `lean-toolchain` names.
+  - **Lean 4.36.0 and Lake** through elan, with its proxies linked into
+    `/usr/local/bin`. Run `lean --version` and `lake --version` in a new
+    session to verify access. Inside a Lean project, elan uses the version
+    named by its `lean-toolchain`. The `lake` entry point uses the shared cache
+    launcher and its private Python environment. Ordinary `lake build`
+    shares artifacts when the session environment configures the cache.
+    An existing environment cache picks up the launcher on its next setup run.
 
   Each step reports what it installed and skips what is present, so a rerun
   changes nothing; a failed download stops it, naming the URL and curl's exit

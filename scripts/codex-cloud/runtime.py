@@ -70,7 +70,9 @@ def provision(prefix, manifest_path):
             'Pinned cloud runtime requires Debian 13 x86_64 and its compatible native libraries')
     manifest_bytes = manifest_path.read_bytes()
     pins = json.loads(manifest_bytes)
-    fingerprint = hashlib.sha256(manifest_bytes + Path(__file__).read_bytes()).hexdigest()
+    helper = Path(__file__).resolve()
+    lean_setup = helper.parents[1] / 'cloud-lean-toolchain.sh'
+    fingerprint = hashlib.sha256(manifest_bytes + helper.read_bytes() + lean_setup.read_bytes()).hexdigest()
     prefix.mkdir(parents=True, exist_ok=True)
     receipt = prefix / 'receipt.json'
     # A failed repair must never leave a valid success receipt.
@@ -111,12 +113,14 @@ def provision(prefix, manifest_path):
         script.write_text(text)
     library = prefix / 'r/library'
     library.mkdir(exist_ok=True)
-    paths = [str(prefix / path) for path in ['node/bin', 'bin', 'quarto/opt/quarto/bin', 'cmake/bin']]
+    paths = [str(prefix / path) for path in [
+        'node/bin', 'bin', 'quarto/opt/quarto/bin', 'cmake/bin', 'elan/tlda/bin', 'elan/bin',
+    ]]
     env = {key: str(value) for key, value in {
         'R_HOME': rhome, 'RHOME': rhome, 'R_LIBS_USER': library,
         'R_LIBS_SITE': root / 'usr/lib/R/site-library',
         'CHROMIUM_PATH': chrome / 'chrome-linux64/chrome',
-        'XDG_CACHE_HOME': prefix / 'cache',
+        'XDG_CACHE_HOME': prefix / 'cache', 'ELAN_HOME': prefix / 'elan',
     }.items()}
     (prefix / 'env.sh').write_text(''.join(f'export {key}={shlex.quote(value)}\n' for key, value in env.items())
                                   + f'export PATH={shlex.quote(":".join(paths))}:"$PATH"\n')
@@ -153,6 +157,7 @@ cat("Pinned R rendering dependencies verified\\n")
         output = subprocess.check_output([str(executable), '--version'], text=True, env=child_env)
         require(pins[name]['version'] in output, f'Unexpected installed {name} version: {output}')
         print(output.strip(), flush=True)
+    run(['bash', lean_setup], env=child_env)
     data = {'fingerprint': fingerprint, 'env': env, 'paths': paths, 'node': str(prefix / 'node/bin/node')}
     temporary = receipt.with_suffix('.tmp')
     temporary.write_text(json.dumps(data, indent=2) + '\n')

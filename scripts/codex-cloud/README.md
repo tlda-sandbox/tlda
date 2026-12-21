@@ -9,7 +9,14 @@ Run from the canonical checkout on `main` after integrating this setup. The
 installer fetches and SHA-256 verifies pinned Node, Chromium, R and Quarto from
 `runtime.lock.json`, then uses the repository's frozen npm lockfile. It installs
 privately under `.tlda-codex/tools`; `start.mjs` uses those tools automatically.
-For an interactive shell, source `.tlda-codex/tools/env.sh`; Playwright should use
+The same install prepares Lean 4.36.0 and Lake through elan in that prefix,
+and gives `lake build` access to the shared Lake cache when the task's
+environment configures it. The cache launcher uses its own Python environment
+with the S3 SDK. Keep the cache settings and credentials in the task's private
+environment.
+For an interactive shell, source `.tlda-codex/tools/env.sh` from the TLDA checkout
+to put the elan proxies on PATH. Run Lean commands from the proof package so
+elan uses its `lean-toolchain`. Playwright should use
 `executablePath: process.env.CHROMIUM_PATH` (the separate headless-shell is not installed).
 
 ## Proposed saved-environment fields
@@ -46,8 +53,8 @@ caches. Disk is sampled every two seconds, so it is a cancellation threshold,
 not a filesystem quota. Budget exhaustion kills only the install process group,
 leaves evidence and no successful receipt, and exits nonzero. No automatic cache
 deletion or whole-install retry is performed. The runtime targets Debian 13 x86_64
-and still needs a bootstrap Node/Python 3.11+,
-curl, tar, dpkg-deb, make/gcc/g++ and compatible OS runtime libraries; it does not
+and still needs a bootstrap Node/Python 3.11+ with venv support,
+bash, curl, tar, dpkg-deb, make/gcc/g++ and compatible OS runtime libraries; it does not
 install system packages. Official HTTPS downloads retain inherited proxy/CA policy;
 no credentials or TLS bypass is introduced. Downloads retry transient 5xx, HTTP 408/429,
 connection resets and other transient transport failures up to three attempts per
@@ -60,12 +67,43 @@ This is a required recipe step here: use the execution tool's filesystem grant
 for that path. Preserve the existing database and CA policy; do not delete it,
 change credentials, or disable TLS verification. Without this grant, the fresh
 worker's Chromium HTTPS check failed with `ERR_CERT_AUTHORITY_INVALID`. Run `node scripts/codex-cloud/verify-runtime.mjs`
-for native/browser/CDN and executed R-chunk checks. No fresh-worker, saved-snapshot
+for Lean/Lake version, native/browser/CDN and executed R-chunk checks. No fresh-worker, saved-snapshot
 publication, or full-course rendering success is implied by a local check.
 
 The coordinating task reports an available launcher for a **separate user-visible
 task using the existing saved tlda-main configuration**. It does not edit or
 publish that configuration. This worker has not invoked that launcher.
+
+To verify Lean in a fresh task from the existing `tlda-main` environment,
+run the normal install command from the reviewed TLDA checkout. In a new
+task shell from the same checkout, run:
+
+```sh
+(
+  set -eu
+  . .tlda-codex/tools/env.sh
+  test "$ELAN_HOME" = "$(pwd -P)/.tlda-codex/tools/elan"
+  for tool in elan lean; do
+    tool_path=$(command -v "$tool")
+    test "$tool_path" = "$ELAN_HOME/bin/$tool"
+    printf '%s\n' "$tool_path"
+  done
+  test "$(command -v lake)" = "$ELAN_HOME/tlda/bin/lake"
+  lean --version
+  lake --version
+  lean_smoke_dir=$(mktemp -d)
+  trap 'rm -rf -- "$lean_smoke_dir"' EXIT
+  cd "$lean_smoke_dir"
+  printf '%s\n' 'example : 1 = 1 := rfl' > valid.lean
+  printf '%s\n' 'example : 1 = 2 := rfl' > invalid.lean
+  lean valid.lean
+  if lean invalid.lean; then exit 1; fi
+)
+```
+
+Expect Lean 4.36.0, a successful valid proof, and a type error for the
+invalid proof. Record the install exit status, elapsed time, and checkout
+disk usage against the existing install budgets.
 
 **Operator handoff:** ask the coordinating task to launch one fresh task from the
 existing tlda-main configuration, with this instruction: “Preserve all configured
@@ -100,7 +138,9 @@ route is established, a new worker must demonstrate automatic setup from the
 resulting version separately from the manual recipe test.
 
 The manifest fetches from nodejs.org, cdn.playwright.dev, github.com and
-cloud.r-project.org, including HTTPS redirects. Restricted-host environments
+cloud.r-project.org, including HTTPS redirects. Elan and Lean use
+elan.lean-lang.org and releases.lean-lang.org and their HTTPS redirects.
+The Lean cache SDK uses the Python package index during setup. Restricted-host environments
 must permit those download chains and the existing npm registry; no policy is
 changed by setup. Browser verification also requires cdn.jsdelivr.net.
 
