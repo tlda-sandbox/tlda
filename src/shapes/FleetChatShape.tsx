@@ -111,7 +111,7 @@ import { labelsForAgent } from '../../shared/fleet-labels.mjs'
 import { chatTargetsInView } from '../fleet/chat-targets-in-view.mjs'
 import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
 import { ACTIVITY_DELIVERY_STAGES } from '../../shared/activity-delivery-counters.mjs'
-import { fleetAgentExactName, formatFleetAgentSpawnOptions, getFleetAgentNickColor } from './FleetAgentDirectoryModel'
+import { chatFilterAgentRows, fleetAgentExactName, formatFleetAgentSpawnOptions, getFleetAgentNickColor, orderChatFilterAgentRows } from './FleetAgentDirectoryModel'
 import { choiceTaskChips } from './fleet-task-inbox.mjs'
 import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
 import { rankSearchResults } from '../fleet/search-query'
@@ -11349,26 +11349,14 @@ export function FleetChatFilterMode({
       /* offline or playback session without live fleet server */
     })
   }, [])
-  const sortedFilterRows = useMemo(() => sortFleetAgentDirectoryRowsByRecency(getFleetAgentDirectoryRows(choiceAgents)), [choiceAgents])
+  const groupedFilterRows = useMemo(() => orderChatFilterAgentRows(
+    sortFleetAgentDirectoryRowsByRecency(getFleetAgentDirectoryRows(choiceAgents)),
+  ), [choiceAgents])
   // Open is hovering, for the picker's whole lifetime and on touch screens too:
-  // a person choosing a name must not have it move. Values still refresh; rows a
-  // query or scope change adds take their place in the recency order.
-  const filterRows = useHeldOrder(sortedFilterRows, true, 'picker', filterRowId)
+  // append new choices below the held roster so existing targets stay put.
+  const filterRows = useHeldOrder(groupedFilterRows, true, 'picker', filterRowId, 'append')
   const awakeChoiceCount = useMemo(() => filterRows.filter(row => !row.dimmed).length, [filterRows])
-  const visibleFilterRows = useMemo(() => {
-    const q = choiceQuery.trim().toLowerCase()
-    return filterRows.filter((row) => {
-      if (choiceScope === 'awake' && row.dimmed) return false
-      if (!q) return true
-      return (
-        row.displayName.toLowerCase().includes(q) ||
-        row.exactName.toLowerCase().includes(q) ||
-        row.model.toLowerCase().includes(q) ||
-        row.project.toLowerCase().includes(q) ||
-        row.labels.some(label => label.toLowerCase().includes(q))
-      )
-    })
-  }, [filterRows, choiceQuery, choiceScope])
+  const visibleFilterRows = useMemo(() => chatFilterAgentRows(filterRows, choiceQuery, choiceScope), [filterRows, choiceQuery, choiceScope])
   const { startDrag } = usePillDrag()
 
   useEffect(() => {

@@ -7690,6 +7690,10 @@ export class FleetStore {
     for (const block of usable) {
       const allIds = [...new Set(block.agentIds)];
       if (!allIds.length) continue;
+      // A two-member IN scan sorts across both histories before LIMIT. Use one
+      // ordered scan per member and let the existing UNION choose the distinct
+      // page. Keep larger groups batched to bound the number of query arms.
+      const idsPerArm = allIds.length === 2 ? 1 : maxBlockIds;
       // A membership end is exclusive even when it coincides with the cursor.
       const cursorCutsBlock = before && (!block.to || before < block.to);
       const upper = cursorCutsBlock ? before : block.to;
@@ -7706,14 +7710,14 @@ export class FleetStore {
       if (counts) {
         const n = allIds.length;
         if (n === 1) counts.singletonBlocks++;
-        if (n > maxBlockIds) counts.splitBlocks++;
+        if (n > idsPerArm) counts.splitBlocks++;
         counts.totalMembers += n;
         counts.minMembers = counts.minMembers ? Math.min(counts.minMembers, n) : n;
         counts.maxMembers = Math.max(counts.maxMembers, n);
       }
-      for (let offset = 0; offset < allIds.length; offset += maxBlockIds) {
+      for (let offset = 0; offset < allIds.length; offset += idsPerArm) {
         if (counts) counts.chunks++;
-        const ids = allIds.slice(offset, offset + maxBlockIds);
+        const ids = allIds.slice(offset, offset + idsPerArm);
         const ph = ids.map(() => '?').join(',');
 
         // Sender and recipient are two SOURCES, and OR-ing them across one scan

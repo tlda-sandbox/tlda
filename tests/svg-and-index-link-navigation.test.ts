@@ -105,6 +105,40 @@ test('SVG page link rewriting separates intra-document #anchors from external UR
   assert.match(browseIdleSource, /closest\('\[data-anchor\], \[data-href\]'\)/)
 })
 
+test('SVG link hit areas measure after link rewrites and before inserting any rectangles', async () => {
+  const { rewriteSvgPageLinks } = await import('../src/shapes/svgPageLinks.ts')
+  const dom = new JSDOM(`<svg>
+    <a href="#local"><text>Local</text></a>
+    <a href="#unmeasurable"><text>Unmeasurable</text></a>
+    <a href="https://example.com/"><text>External</text></a>
+    <a href="#empty" />
+  </svg>`)
+  try {
+    const { document } = dom.window
+    const links = [...document.querySelectorAll('svg a')]
+    const measurements: string[] = []
+    for (const link of links) {
+      Object.defineProperty(link, 'getBBox', { value: () => {
+        const href = link.getAttribute('data-anchor') ?? link.getAttribute('data-href') ?? ''
+        measurements.push(`${href} ${document.querySelectorAll('a[href]').length} ${document.querySelectorAll('rect').length}`)
+        if (href === 'unmeasurable') throw new Error('SVG geometry unavailable')
+        return { x: 12, y: 20, width: 30, height: 8 }
+      } })
+    }
+
+    rewriteSvgPageLinks(document, document)
+
+    assert.deepEqual(measurements, ['local 0 0', 'unmeasurable 0 0', 'https://example.com/ 0 0'])
+    assert.deepEqual(links.map(link => link.firstElementChild?.localName), ['rect', 'text', 'rect', undefined])
+    for (const rect of document.querySelectorAll('rect')) {
+      assert.deepEqual(['x', 'y', 'width', 'height', 'fill', 'pointer-events'].map(name => rect.getAttribute(name)),
+        ['8', '16', '38', '16', 'transparent', 'all'])
+    }
+  } finally {
+    dom.window.close()
+  }
+})
+
 test('a paper frame resolves generated page paths only for its targets and opens only web links externally', async () => {
   const { handleSvgPageLinkClick, openPaperWebLink, rewriteSvgPageLinks } = await import('../src/shapes/svgPageLinks.ts')
   const dom = new JSDOM('<iframe></iframe>', { url: 'https://app.example.test/' })

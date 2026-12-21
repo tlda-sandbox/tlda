@@ -47,16 +47,41 @@ test('a tex project serves its markdown roots but not its main document or tex r
   })
   const columns = await listLazyMarkdownColumns('tex-probe', {
     project: {
-      format: 'tex',
-      mainFile: 'main.tex',
       documentRoots: [
+        { path: 'main.tex', format: 'svg' },
         { path: 'notes.md', format: 'markdown' },
-        { path: 'chapter.tex', format: 'tex' },
+        { path: 'chapter.tex', format: 'svg' },
       ],
     },
     srcDir,
   })
   assert.deepEqual(columns.map(c => c.file), ['notes.html'])
+})
+
+test('a single paper Lean lookup reads only its section, including on a miss', async () => {
+  const name = 'section-lookup'
+  const srcDir = seedSource(name, { 'main.tex': '\\documentclass{article}\n' })
+  const project = { name, documentRoots: [{ path: 'main.tex', format: 'svg' }] }
+  writeFileSync(join(projectsDir, name, 'project.json'), JSON.stringify(project))
+  const output = join(projectsDir, name, 'output')
+  mkdirSync(join(output, 'main-paper-lean'), { recursive: true })
+  const sections = [1, 2].map(page => ({ file: `main-paper-lean/p${page}.md`, target: 'main', page }))
+  writeFileSync(join(output, 'main-paper-lean-sections.json'), JSON.stringify(sections))
+  for (const { file, page } of sections) {
+    writeFileSync(join(output, file), `<span id="lean-label-${page}" data-lean-label="item-${page}"></span>`)
+  }
+  const lookup = outputFile => listLazyMarkdownColumns(name, { project, srcDir, outputFile })
+  const all = await lookup(null)
+  assert.deepEqual(all.map(c => c.paperPage.page), [1, 2])
+  assert.deepEqual(all[1].paperLeanEntries, [{ label: 'item-2', target: 'main' }])
+
+  // Make a read of section one observable, even if its result would be filtered out.
+  const first = join(output, sections[0].file)
+  rmSync(first)
+  mkdirSync(first)
+  await assert.rejects(lookup(all[0].file), { code: 'EISDIR' })
+  assert.deepEqual(await lookup(all[1].file), [all[1]])
+  assert.deepEqual(await lookup('static/' + all[1].file), [])
 })
 
 test('a tex project serves a markdown part from its parts manifest', async () => {

@@ -358,15 +358,18 @@ export async function compareCourseSurfaces(pages, {
     const path = publicationPathForPage(page.file)
     const reasons = {}
     const { fingerprintOf, fetched } = probe(reasons)
+    const isPublicationPage = page.tldaRole !== 'paper-lean'
+    const checkPreview = isPublicationPage && previewConfigured
+    const checkPublished = isPublicationPage && publishedConfigured
     // DISABLE THE CHECK, not just the message. Skip: "disable the preview
     // related checks/ui". An unconfigured destination is not fetched at all —
     // asking and then discarding the answer would still spend a round trip per
     // row, per read, on most projects in the fleet, to learn something the
     // configuration already said.
     const [app, preview, live] = await Promise.all([
-      fingerprintOf(() => readApp(path), 'app'),
-      previewConfigured ? fingerprintOf(() => readPreview(path), 'preview') : undefined,
-      publishedConfigured ? fetched(publishedUrlForPage(page.file, publishedBase), 'live') : undefined,
+      checkPreview || checkPublished ? fingerprintOf(() => readApp(path), 'app') : undefined,
+      checkPreview ? fingerprintOf(() => readPreview(path), 'preview') : undefined,
+      checkPublished ? fetched(publishedUrlForPage(page.file, publishedBase), 'live') : undefined,
     ])
     return {
       page: index + 1,
@@ -386,8 +389,8 @@ export async function compareCourseSurfaces(pages, {
       live,
       target,
       reasons,
-      previewConfigured,
-      publishedConfigured,
+      previewConfigured: checkPreview,
+      publishedConfigured: checkPublished,
       failure: failureFor(page) || null,
     }
   })))

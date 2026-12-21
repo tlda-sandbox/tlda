@@ -1,4 +1,5 @@
 import ts from 'typescript'
+import { heldOrder } from './held-order.ts'
 import { clickColumn, normalizeAgentsView, type AgentPanelSortKeys } from './fleet-agent-panel-order.ts'
 import { fleetAgentModelLabel, fleetAgentModelCatalogOrder, orderFleetAgentDirectory, toFleetAgentDirectoryRow } from './FleetAgentDirectoryModel.ts'
 
@@ -57,9 +58,11 @@ equal(formatFleetAgentModel(null), '', 'null stays empty')
 equal(formatFleetAgentModel(''), '', 'blank stays empty')
 
 const {
+  chatFilterAgentRows,
   displayParentAgentId,
   isPersistentBotAgent,
   isUnsupportedAgentAccountsError,
+  orderChatFilterAgentRows,
   orderFleetAgentsByParent,
   projectFleetAgentAccountLoadResult,
   projectFleetAgentDirectoryContext,
@@ -97,6 +100,45 @@ equal(ordered[0].id, 'fleet:parent-1', 'parent ordered before harness subagent')
 equal(ordered[1].id, 'fleet:sub-1', 'harness subagent ordered immediately after parent')
 const folded = projectFleetAgentDirectoryFolding(ordered, {})
 equal(folded.childCounts.get('fleet:parent-1'), 1, 'parent childCount includes harness subagent')
+
+test('chat choices keep interleaved families together and qualify a child shown alone', () => {
+  const other = { ...subagent, id: 'fleet:sub-2', parent_agent_id: childAgent.id, friendly_name: 'worker-beta:Writer' }
+  const rows = orderChatFilterAgentRows([parentAgent, other, childAgent, subagent].map(agent => toFleetAgentDirectoryRow(agent)))
+  const all = chatFilterAgentRows(rows, '', 'all')
+  assert.deepEqual(all.map(row => row.prettyName), ['chief-alpha', ':Verifier', 'worker-beta', ':Writer'])
+  assert.equal(all[1].exactName, subagent.friendly_name)
+  const match = chatFilterAgentRows(rows, ' VERIFIER ', 'all')
+  assert.deepEqual(match.map(row => row.prettyName), [subagent.friendly_name])
+  assert.equal(match[0].exactName, all[1].exactName)
+  const awake = chatFilterAgentRows([{ ...rows[0], dimmed: true }, rows[1]], '', 'awake')
+  assert.deepEqual(awake.map(row => row.prettyName), [subagent.friendly_name])
+  assert.equal(rows[1].prettyName, ':Verifier')
+  const orphaned = orderChatFilterAgentRows([rows[3], rows[2], rows[1]])
+  assert.deepEqual(chatFilterAgentRows(orphaned, '', 'all').map(row => row.id),
+    [childAgent.id, other.id, subagent.id], 'a more recent child places its family first')
+})
+
+test('chat choices append a new child of the first family until the picker reopens', () => {
+  const before = [parentAgent, childAgent].map(agent => toFleetAgentDirectoryRow(agent))
+  const arrival = toFleetAgentDirectoryRow(subagent)
+  const grouped = orderChatFilterAgentRows([arrival, ...before])
+  const held = heldOrder(before.map(row => row.id), grouped, row => row.id, 'append')
+  assert.deepEqual(chatFilterAgentRows(held, '', 'all').map(row => row.prettyName),
+    [parentAgent.friendly_name, childAgent.friendly_name, arrival.exactName])
+  assert.deepEqual(chatFilterAgentRows(grouped, '', 'all').map(row => row.prettyName),
+    [parentAgent.friendly_name, ':Verifier', childAgent.friendly_name])
+})
+
+test('chat choices resolve parent aliases and distinguish identically named children and grandchildren', () => {
+  const direct = { ...subagent, parent_agent_id: 'CHIEF-ALPHA' }
+  const nested = { ...subagent, id: 'fleet:sub-3', parent_agent_id: direct.id, friendly_name: 'chief-alpha:Verifier:Verifier' }
+  const rows = orderChatFilterAgentRows([nested, childAgent, direct, parentAgent].map(agent => toFleetAgentDirectoryRow(agent)))
+  const all = chatFilterAgentRows(rows, '', 'all')
+  assert.deepEqual(all.map(row => row.prettyName), [parentAgent.friendly_name, ':Verifier', nested.friendly_name, childAgent.friendly_name])
+  const match = chatFilterAgentRows(rows, 'verifier', 'all')
+  assert.deepEqual(match.map(row => [row.prettyName, row.exactName]),
+    [[direct.friendly_name, direct.friendly_name], [nested.friendly_name, nested.friendly_name]])
+})
 
 // 8-hex parent IDs do not truncate to 4-hex prefix
 const live548d = { id: 'fleet:548d9999', friendly_name: 'live-548d', human: false, runtime_status: { kind: 'ai', status: 'awake' } }

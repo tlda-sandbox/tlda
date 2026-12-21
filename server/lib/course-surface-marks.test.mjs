@@ -191,6 +191,49 @@ test('a project with neither destination is asked about neither, and says nothin
   assert.equal(rows[0].destinations, false)
 })
 
+test('a project with neither destination needs no surface reads and keeps build failures', async () => {
+  const calls = []
+  const rows = await compareCourseSurfaces([PAGE('app/book/chapters/one.html')], {
+    readApp: async () => { calls.push('app'); return APP_COPY },
+    readPreview: async () => { calls.push('preview'); return APP_COPY },
+    publishedBase: null,
+    previewConfigured: false,
+    fetchImpl: async () => { calls.push('published'); return { ok: true, text: async () => APP_COPY } },
+    failureFor: () => 'Quarto render failed',
+  })
+  assert.deepEqual(calls, [])
+  assert.equal(rows[0].error, 'Quarto render failed')
+  assert.equal(rows[0].why, 'Quarto render failed')
+  assert.equal(rows[0].stage, null)
+  assert.equal(rows[0].destinations, false)
+})
+
+test('generated Paper ⇄ Lean rows skip publication reads and keep course page numbers', async () => {
+  const calls = []
+  const rows = await compareCourseSurfaces([
+    PAGE('app/book/chapters/intro.html'),
+    { file: 'paper-paper-lean/paper-p7.html', tldaRole: 'paper-lean' },
+    PAGE('app/book/chapters/results.html'),
+  ], {
+    readApp: async path => { calls.push(['app', path]); return APP_COPY },
+    readPreview: async path => { calls.push(['preview', path]); return APP_COPY },
+    publishedBase: 'https://site.example/static',
+    fetchImpl: async url => {
+      calls.push(['published', new URL(url).pathname.replace(/^\/static\//, '')])
+      return { ok: true, text: async () => PUBLISHED_COPY }
+    },
+  })
+  assert.deepEqual(calls, [
+    ['app', 'book/chapters/intro.html'], ['preview', 'book/chapters/intro.html'], ['published', 'book/chapters/intro.html'],
+    ['app', 'book/chapters/results.html'], ['preview', 'book/chapters/results.html'], ['published', 'book/chapters/results.html'],
+  ])
+  assert.deepEqual(rows.map(row => [row.page, row.source, row.stage, row.destinations]), [
+    [1, 'chapters/intro.qmd', 'published', undefined],
+    [2, null, null, false],
+    [3, 'chapters/results.qmd', 'published', undefined],
+  ])
+})
+
 test('a preview with no publication reaches preview, and never claims published', async () => {
   // The lie worth refusing: with nowhere to publish, "published" would be a
   // green mark for a place that does not exist. Preview is the furthest real

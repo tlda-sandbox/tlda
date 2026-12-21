@@ -766,6 +766,45 @@ export function sortFleetAgentDirectoryRowsByRecency(rows: FleetAgentDirectoryRo
   )
 }
 
+export function orderChatFilterAgentRows(rows: FleetAgentDirectoryRowModel[]) {
+  const byId = new Map(rows.map(row => [row.id, row]))
+  return orderFleetAgentsByParent(rows.map(row => row.agent)).map(agent => byId.get(agent.id)!)
+}
+
+// Narrow the held order in place. A short child name only makes sense beside
+// its visible parent, including when a new arrival was appended while open.
+export function chatFilterAgentRows(rows: FleetAgentDirectoryRowModel[], query: string, scope: 'all' | 'awake') {
+  const q = query.trim().toLowerCase()
+  const lookup = prepareParentLookup(rows.map(row => row.agent))
+  const result: FleetAgentDirectoryRowModel[] = []
+  const familyIds = new Set<string>()
+  let visibleRoot: string | null = null
+  for (const row of rows) {
+    const child = isNativeFleetSubagent(row.agent)
+    const parentId = child ? displayParentAgentId(row.agent, lookup.byId, lookup) : null
+    const inVisibleFamily = parentId !== null && familyIds.has(parentId)
+    if (inVisibleFamily) familyIds.add(row.id)
+    if (scope === 'awake' && row.dimmed) continue
+    if (q && !(
+      row.displayName.toLowerCase().includes(q) ||
+      row.exactName.toLowerCase().includes(q) ||
+      row.model.toLowerCase().includes(q) ||
+      row.project.toLowerCase().includes(q) ||
+      row.labels.some(label => label.toLowerCase().includes(q))
+    )) continue
+    if (!inVisibleFamily) {
+      familyIds.clear()
+      visibleRoot = child ? null : row.id
+      if (visibleRoot) familyIds.add(visibleRoot)
+    }
+    // The picker has one indentation level, so keep full paths for deeper entries.
+    result.push(child && (!visibleRoot || parentId !== visibleRoot)
+      ? { ...row, prettyName: row.exactName }
+      : row)
+  }
+  return result
+}
+
 export type FleetAgentDirectoryFolding = {
   visibleAgents: any[]
   childCounts: Map<string, number>

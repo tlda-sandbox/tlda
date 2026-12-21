@@ -17,41 +17,63 @@ async function request(url: string, init?: RequestInit) {
   return res.json()
 }
 
+async function readCheck(base: string, name: string, user: string | null, signal: AbortSignal) {
+  const result: Check = { user, results: [], approvals: {} }
+  try {
+    const data: PaperChecks = await request(`${base}/api/projects/${encodeURIComponent(name)}/index-results`, { signal })
+    result.results = data.results || []
+    result.error = data.error
+    if (user && result.results.length && !signal.aborted) {
+      try {
+        const answer = await fleetEphemeral('prefs-get-all', { user, reviewKey: reviewKey(name) })
+        if (!answer?.review) throw new Error('Could not load your approvals')
+        result.approvals = answer.review
+      } catch (err) { result.reviewError = errorMessage(err) }
+    }
+  } catch (err) { result.error = errorMessage(err) }
+  return result
+}
+
 export function useIndexTags(base: string, user: string | null, names: string[], tags: Tags, saved: (name: string, tags: IndexTags) => void) {
   const [filter, filterBy] = useState<TagFilter>({})
   const [editing, edit] = useState<string>()
   const [checks, setChecks] = useState<Record<string, Check>>({})
   const active = Object.values(filter).some(value => Array.isArray(value) ? value.length : !!value)
   const papers = names.filter(name => tags[name]?.kind === 'Paper')
-  const requested = JSON.stringify([...new Set([...(editing ? [editing] : []), ...(filter.lean ? papers : [])])].sort())
+  const requested = filter.lean ? JSON.stringify([...new Set(papers)].sort()) : null
   const [refresh, reload] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     const load = async () => {
-      const list: string[] = JSON.parse(requested)
       setChecks({})
+      if (!requested) return
+      const list: string[] = JSON.parse(requested)
       for (const name of list) {
         if (signal.aborted) return
-        const result: Check = { user, results: [], approvals: {} }
-        try {
-          const data: PaperChecks = await request(`${base}/api/projects/${encodeURIComponent(name)}/index-results`, { signal })
-          result.results = data.results || []
-          result.error = data.error
-          if (user && result.results.length && !signal.aborted) {
-            try {
-              const answer = await fleetEphemeral('prefs-get-all', { user, reviewKey: reviewKey(name) })
-              if (!answer?.review) throw new Error('Could not load your approvals')
-              result.approvals = answer.review
-            } catch (err) { result.reviewError = errorMessage(err) }
-          }
-        } catch (err) { result.error = errorMessage(err) }
-        if (!signal.aborted) setChecks(old => ({ ...old, [name]: result }))
+        const result = await readCheck(base, name, user, signal)
+        // A dialog opened during the scan may already have a newer result.
+        if (!signal.aborted) setChecks(old => old[name] ? old : { ...old, [name]: result })
       }
     }
     void load()
     return () => controller.abort()
   }, [base, user, requested, refresh])
+
+  // The filter can stay selected across edits. Read the statements again
+  // when opening a paper, without restarting the scan of all papers.
+  const [reviewReady, setReviewReady] = useState(false)
+  useEffect(() => {
+    setReviewReady(false)
+    if (!editing) return
+    const controller = new AbortController()
+    void readCheck(base, editing, user, controller.signal).then(result => {
+      if (controller.signal.aborted) return
+      setChecks(old => ({ ...(requested ? old : {}), [editing]: result }))
+      setReviewReady(true)
+    })
+    return () => controller.abort()
+  }, [base, user, editing, requested, refresh])
 
   const check = (key: string) => checks[key]?.user === user ? checks[key] : undefined
   function matches(key: string) {
@@ -106,7 +128,7 @@ export function useIndexTags(base: string, user: string | null, names: string[],
   }
   const editor = editing && <TagEditor key={editing} name={editing} initial={tags[editing] || {}}
     primaries={papers.filter(key => key !== editing && !tags[key].samePaperAs)}
-    close={() => edit(undefined)} check={check(editing)}
+    close={() => edit(undefined)} check={reviewReady ? check(editing) : undefined}
     save={async (previous, value) => {
       const data = await request(`${base}/api/projects/${encodeURIComponent(editing)}/index-tags`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ previous, value }),

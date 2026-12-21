@@ -3,6 +3,21 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { CONFIG_DIR } from '../../shared/config.mjs'
 import { parseActorTrailers } from '../../shared/revision-actor-trailers.mjs'
+import { projectRevisionStatus } from './project-revision-status.mjs'
+
+// A source-only save leaves the last paper on screen. Only reuse its layout
+// if every intervening save skipped rendering and this exact file is unchanged.
+export async function reviewMatchesBuild({ git, lifecycles, stamp, file, revision, bytes }) {
+  const head = projectRevisionStatus(lifecycles)
+  if (head.sourceRevision !== revision || !Number.isSafeInteger(stamp) || stamp < 1) return false
+  if (head.acceptSeq === stamp) return true
+  if (head.status !== 'not_required' || !Number.isSafeInteger(head.acceptSeq) || head.acceptSeq < stamp) return false
+  const built = lifecycles.find(row => row.acceptSeq === stamp)
+  if (built?.build?.state !== 'built' || built.build.result?.ok === false || !built.sourceRevision) return false
+  if (lifecycles.some(row => row.acceptSeq > stamp && row.build?.state !== 'not_required')) return false
+  const files = await git.readRevisionFiles(built.sourceRevision, [file])
+  return files.get(file)?.equals(bytes) === true
+}
 
 // Keep the installation's detector and model private. Only the accepted
 // file goes to stdin. Neither the command nor its arguments carry any prose.
@@ -25,7 +40,9 @@ export async function humanLines(gitDir, revision, file, fleet) {
   const git = (...args) => run('git', ['--git-dir', gitDir, '--literal-pathspecs', ...args])
   // Appending the next paragraph can add a final newline to an earlier
   // author's last line. Whitespace alone must not change who wrote it.
-  const blame = await git('blame', '-w', '--root', '--porcelain', revision, '--', file)
+  // Follow project saves. The additional build-tree parent can carry the
+  // same bytes without the actor recorded on the save that introduced them.
+  const blame = await git('blame', '--first-parent', '-w', '--root', '--porcelain', revision, '--', file)
   const lines = new Map()
   for (const [, sha, line] of blame.matchAll(/^([a-f0-9]{40}) \d+ (\d+)(?: \d+)?$/gm)) {
     lines.set(Number(line), sha)

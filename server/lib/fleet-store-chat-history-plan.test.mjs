@@ -65,13 +65,15 @@ test('block history keeps sender, recipient and actor reads on ordered agent ind
     };
     for (const agentIds of [['fleet:a'], ['fleet:a', 'fleet:b']]) {
       for (const from of [null, '2026-07-01T00:00:00.000Z']) {
+        const counts = {};
         store.queryChatHistoryBlocks({
           blocks: [{ agentIds, from, to: null }],
           before: from ? '2026-08-01T00:00:00.000Z' : null,
           beforeId: from ? 250 : null,
           limit: 100,
           order: 'desc',
-        });
+        }, counts);
+        assert.equal(counts.chunks, agentIds.length, 'each agent uses its own ordered index range');
       }
     }
     assert.equal(checked, 4);

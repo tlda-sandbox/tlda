@@ -221,6 +221,44 @@ test('history crosses tied rows, including skipped reads and a name change at th
   assert.deepEqual(legacyPage.events.map(row => row.id), expected.slice(0, 1))
 })
 
+test('two pages keep exact event order across overlapping membership', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tlda-overlapping-history-'))
+  const store = new FleetStore(join(dir, 'fleet.db'), { taskDoc: false })
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }) })
+  const start = '2026-01-01T00:00:00.000Z'
+  const boundary = '2026-01-02T00:00:00.000Z'
+  const external = 'fleet:external'
+  const name = store.db.prepare('INSERT INTO name_history (fleet_id, friendly_name, from_ts) VALUES (?, ?, ?)')
+  name.run(VIEWER, 'reviewer', start)
+  name.run(TARGET, 'reviewer', boundary)
+  const insert = store.db.prepare('INSERT INTO events (type, timestamp, from_id) VALUES (?, ?, ?)')
+  const recipient = store.db.prepare('INSERT INTO recipients (event_id, agent_id, timestamp) VALUES (?, ?, ?)')
+  const write = (type, timestamp, from, ...recipients) => {
+    const id = Number(insert.run(type, timestamp, from).lastInsertRowid)
+    for (const agent of recipients) recipient.run(id, agent, timestamp)
+    return id
+  }
+
+  const older = write('chat', start, external, VIEWER)
+  write('chat', start, external, TARGET)
+  const sameEventFromAndTo = write('chat', boundary, VIEWER, TARGET)
+  const sameEventToBoth = write('chat', boundary, external, VIEWER, TARGET)
+  write('chat', boundary, external, 'fleet:outside')
+  write('task_update', boundary, external, VIEWER, TARGET)
+  const later = write('chat', boundary, external, TARGET)
+  const newest = write('chat', boundary, external, VIEWER)
+
+  const subs = walker(store)
+  const filter = [[['to', 'reviewer']], [['from', 'reviewer']]]
+  const options = { limit: 3, queryPage: queryPage(store) }
+  const first = await subs.history(filter, options)
+  assert.deepEqual(first.events.map(row => row.id), [newest, later, sameEventToBoth])
+  assert.deepEqual([first.nextCursor, first.nextCursorId], [boundary, sameEventToBoth])
+  const second = await subs.history(filter, { ...options, before: first.nextCursor, beforeId: first.nextCursorId })
+  assert.deepEqual(second.events.map(row => row.id), [sameEventFromAndTo, older])
+  assert.equal(second.hasMore, false)
+})
+
 test('multi-recipient scrollback returns each eligible event once across ties and batch boundaries', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-recipient-pages-'))
   const store = new FleetStore(join(dir, 'fleet.db'), { taskDoc: false })

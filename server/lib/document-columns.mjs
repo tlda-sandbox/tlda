@@ -236,7 +236,8 @@ export async function listLazyMarkdownColumns(name, { project = null, srcDir = g
     ...await peerPdfColumns(name, { project, srcDir, outputFile }),
   ]
   if (owningFormat(project) === 'markdown') return [...selected(await listDocumentColumns(name, { project, srcDir })), ...transient, ...lean]
-  const parts = [...selected(await listProjectPartColumns(name, { srcDir })), ...transient, ...lean]
+  const projectParts = await listProjectPartColumns(name, { srcDir, paperLeanOutputFile: outputFile })
+  const parts = [...selected(projectParts), ...transient, ...lean]
   // A built QMD/TeX page usually has no Markdown counterpart. Do not scan
   // every document's include graph just to establish that absence: a deck
   // request otherwise reads the whole course before serving its built HTML.
@@ -278,7 +279,9 @@ export async function markdownProjectRootColumn(name, sourceFile, { srcDir = get
 // to the PARTS root, which is no longer the source directory. Reading it against
 // `srcDir` is how a part would silently vanish from this list — addMarkdownColumn
 // returns on ENOENT rather than throwing.
-export async function listProjectPartColumns(name, { srcDir: _srcDir = getSourceDir(name), transient = 'exclude' } = {}) {
+export async function listProjectPartColumns(name, {
+  srcDir: _srcDir = getSourceDir(name), transient = 'exclude', paperLeanOutputFile = null,
+} = {}) {
   const columns = []
   const manifestRoot = projectPartsRoot(name)
   const manifest = await readProjectPartsManifestAsync(manifestRoot)
@@ -303,7 +306,7 @@ export async function listProjectPartColumns(name, { srcDir: _srcDir = getSource
       kind: part.kind,
     })
   }
-  if (transient !== 'only') await addPaperLeanColumn(columns, name)
+  if (transient !== 'only') await addPaperLeanColumn(columns, name, paperLeanOutputFile)
   return columns
 }
 
@@ -311,7 +314,7 @@ export async function listProjectPartColumns(name, { srcDir: _srcDir = getSource
 // (server/lib/paper-lean.mjs): one Markdown column per paper page that has
 // items, each read level with its page. They share the role 'paper-lean' and
 // the title "Paper ⇄ Lean": one set.
-async function addPaperLeanColumn(columns, name) {
+async function addPaperLeanColumn(columns, name, requestedFile) {
   const project = await readProject(name)
   const paper = defaultTexTarget(project)?.mainFile
   if (!paper) return
@@ -320,8 +323,12 @@ async function addPaperLeanColumn(columns, name) {
   try { sections = JSON.parse(await readFile(join(outDir, paperLeanIndexFile(paper)), 'utf8')) } catch { return }
   for (const { file, target, page, height } of Array.isArray(sections) ? sections : []) {
     if (typeof file !== 'string' || file.split('/').includes('..')) continue
+    // Each frame requests one section. Filter the index before reading,
+    // hashing and extracting links from the section text.
+    const outputFile = file.replace(/\.md$/, '.html')
+    if (requestedFile !== null && outputFile !== requestedFile) continue
     const before = columns.length
-    await addMarkdownColumn(columns, { sourceFile: file, outputFile: file.replace(/\.md$/, '.html'), srcDir: outDir, title: 'Paper ⇄ Lean', paperLeanTarget: target })
+    await addMarkdownColumn(columns, { sourceFile: file, outputFile, srcDir: outDir, title: 'Paper ⇄ Lean', paperLeanTarget: target })
     if (columns.length > before) Object.assign(columns.at(-1), { tldaRole: 'paper-lean', paperPage: { target, page },
       ...(Number.isFinite(height) && height > 0 ? { height } : {}) })
   }

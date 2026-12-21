@@ -75,5 +75,7 @@ test('the Agents panel holds while hovered or grabbing; the chat filter picker h
   assert.match(panel, /onPointerEnter=\{\(\) => setPanelHovered\(true\)\}\s+onPointerLeave=\{\(\) => setPanelHovered\(false\)\}/)
   assert.match(panel, /dragRef\.current = initialDrag\s+setGrabbing\(true\)/, 'a grab starts the hold')
   const chat = readFileSync(new URL('../src/shapes/FleetChatShape.tsx', import.meta.url), 'utf8')
-  assert.match(chat, /const filterRows = useHeldOrder\(sortedFilterRows, true, 'picker', filterRowId\)/, 'open is hovering, touch included')
+  assert.match(chat, /const groupedFilterRows = useMemo\(\(\) => orderChatFilterAgentRows\(/)
+  assert.match(chat, /const filterRows = useHeldOrder\(groupedFilterRows, true, 'picker', filterRowId, 'append'\)/, 'open is hovering, touch included')
+  assert.match(chat, /chatFilterAgentRows\(filterRows, choiceQuery, choiceScope\)/)
 })

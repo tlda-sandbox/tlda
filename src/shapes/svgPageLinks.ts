@@ -22,6 +22,7 @@ export function classifySvgLinkHref(rawHref: string): { anchor: string | null; e
  */
 export function rewriteSvgPageLinks(container: ParentNode, doc: Document = document, frameTargets?: ReadonlySet<string>) {
   const links = container.querySelectorAll('a')
+  const svgLinks: Element[] = []
   for (const link of links) {
     const href = link.getAttribute('xlink:href') || link.getAttribute('href') || ''
     const title = link.getAttribute('xlink:title') || ''
@@ -42,24 +43,28 @@ export function rewriteSvgPageLinks(container: ParentNode, doc: Document = docum
     if (!classified.anchor && !classified.externalHref) continue
     link.style.cursor = 'pointer'
 
-    const svgElForLink = link.closest('svg')
-    if (svgElForLink && link.childElementCount > 0) {
-      try {
-        const svgGraphics = link as unknown as { getBBox?: () => { x: number; y: number; width: number; height: number } }
-        const bbox = svgGraphics.getBBox?.()
-        if (bbox && bbox.width > 0 && bbox.height > 0) {
-          const pad = 4
-          const rect = doc.createElementNS('http://www.w3.org/2000/svg', 'rect')
-          rect.setAttribute('x', String(bbox.x - pad))
-          rect.setAttribute('y', String(bbox.y - pad))
-          rect.setAttribute('width', String(bbox.width + pad * 2))
-          rect.setAttribute('height', String(bbox.height + pad * 2))
-          rect.setAttribute('fill', 'transparent')
-          rect.setAttribute('pointer-events', 'all')
-          link.insertBefore(rect, link.firstChild)
-        }
-      } catch { /* getBBox may fail for off-screen elements */ }
-    }
+    if (link.closest('svg') && link.childElementCount > 0) svgLinks.push(link)
+  }
+
+  // Measure the rewritten links together before inserting hit areas, so no
+  // rectangle insertion can invalidate layout before the next measurement.
+  const bounds = svgLinks.map(link => {
+    try {
+      return (link as SVGGraphicsElement).getBBox?.()
+    } catch { /* getBBox may fail for off-screen elements */ }
+  })
+  for (const [index, link] of svgLinks.entries()) {
+    const bbox = bounds[index]
+    if (!bbox || !(bbox.width > 0 && bbox.height > 0)) continue
+    const pad = 4
+    const rect = doc.createElementNS('http://www.w3.org/2000/svg', 'rect')
+    rect.setAttribute('x', String(bbox.x - pad))
+    rect.setAttribute('y', String(bbox.y - pad))
+    rect.setAttribute('width', String(bbox.width + pad * 2))
+    rect.setAttribute('height', String(bbox.height + pad * 2))
+    rect.setAttribute('fill', 'transparent')
+    rect.setAttribute('pointer-events', 'all')
+    link.insertBefore(rect, link.firstChild)
   }
 }
 

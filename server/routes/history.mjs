@@ -9,8 +9,7 @@
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
 import { parseSourceCommitTrailer } from '../../shared/build-tree-trailers.mjs'
 import { parseActorTrailers } from '../../shared/revision-actor-trailers.mjs'
-import { checkProse } from '../lib/prose-review.mjs'
-import { projectRevisionStatus } from '../lib/source-lifecycle.mjs'
+import { checkProse, reviewMatchesBuild } from '../lib/prose-review.mjs'
 import { Worker } from 'node:worker_threads'
 import { Router } from 'express'
 import { join, basename, dirname } from 'path'
@@ -1385,11 +1384,12 @@ async function verifiedPassage(name, q, sendDaemon) {
 
 // Bind the layout to the accepted build here and to the displayed SVG
 // bytes in the reader. A pending build still permits source-only review.
-async function addPaperSuggestions(name, project, lifecycle, file, bytes, result, res) {
+async function addPaperSuggestions(name, project, lifecycle, git, file, bytes, result, res) {
   const dir = outputDir(name)
-  const { sourceRevision, acceptSeq } = projectRevisionStatus(lifecycle.listRevisionLifecycles(name))
-  if (sourceRevision !== result.revision || !Number.isSafeInteger(acceptSeq) ||
-      acceptSeq < 1 || readPublishedAcceptSeq(dir) !== acceptSeq) return
+  const stamp = readPublishedAcceptSeq(dir)
+  if (!await reviewMatchesBuild({
+    git, lifecycles: lifecycle.listRevisionLifecycles(name), stamp, file, revision: result.revision, bytes,
+  })) return
   const targets = []
   for (const target of project.targets?.length ? project.targets : [defaultTexTarget(project)]) {
     if (!target?.mainFile || !target.texBase || /[/\\]/.test(target.texBase)) continue
@@ -1414,7 +1414,7 @@ async function addPaperSuggestions(name, project, lifecycle, file, bytes, result
       reject(new Error('Prose placement worker exited without results, code ' + code))
     })
   })
-  if (readPublishedAcceptSeq(dir) !== acceptSeq) return
+  if (readPublishedAcceptSeq(dir) !== stamp) return
   for (const [i, span] of result.spans.entries()) span.paper = rows[i]
 }
 
@@ -1439,7 +1439,7 @@ router.get('/prose-review', requireRead, async (req, res) => {
     const result = await checkProse({ git, revision, file, bytes, fleet: req.app.locals.fleetStore })
     if (req.query.paper === '1' && /\.tex$/i.test(file) && result.spans.length) {
       try {
-        await addPaperSuggestions(name, project, lifecycle, file, bytes, result, res)
+        await addPaperSuggestions(name, project, lifecycle, git, file, bytes, result, res)
       } catch (error) {
         result.paperError = 'Paper review unavailable for ' + file + ' at ' + revision + '. ' + error.message
       }

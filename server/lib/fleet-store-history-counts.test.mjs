@@ -35,8 +35,8 @@ test('slowest history runtime carries counts from that query and its own enqueue
   const byMethod = client.queueStats().byMethod
   const { slowestHistory, runMaxMs } = byMethod.queryChatHistoryBlocks
   assert.deepEqual(slowestHistory, {
-    blocks: 52, singletonBlocks: 1, splitBlocks: 1, totalMembers: 602, minMembers: 1, maxMembers: 501,
-    chunks: 53, batches: 2, pageLimit: 17, rowsReturned: 1,
+    blocks: 52, singletonBlocks: 1, splitBlocks: 51, totalMembers: 602, minMembers: 1, maxMembers: 501,
+    chunks: 103, batches: 3, pageLimit: 17, rowsReturned: 1,
     hasBefore: 1, hasRowCursor: 1, startedAtUnixMs: Math.floor(performance.timeOrigin + msg.startedAt),
     queueToStartMs: msg.startedAt - queuedAt, runMs: msg.runMs,
   })
