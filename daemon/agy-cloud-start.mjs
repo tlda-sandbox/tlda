@@ -113,7 +113,7 @@ function createAgyCloudStarter({ approvedProjectId, env = process.env, spawnClie
         statusLine: { type: 'command', command, stack_with_default: true },
       })
       const login = conversationId ? 'tlda-fleet call login' : `TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login`
-      const prompt = `Run \`${login}\`. If login succeeds, run \`tlda-fleet call inbox\` and handle assigned work there.`
+      const prompt = `Run \`${login}\`. If login succeeds, run \`tlda-fleet call inbox\` and handle assigned work there. To send a file, put a Markdown link to its absolute path outside backticks in the chat message and check the sent thread for the attachment.`
       const clientEnv = { TERM: 'xterm-256color' }
       for (const key of ['HOME', 'PATH', 'LANG', 'TMPDIR']) {
         if (env[key]) clientEnv[key] = env[key]

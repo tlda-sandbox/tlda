@@ -160,10 +160,14 @@ async function runChecks(cwd) {
     assert.match(r.sent[0].payload.message, /`appendix_b.tex`/)
   })
 
-  await test('a backticked path that resolves is accepted', async () => {
-    const r = await chat({ message: 'Section S3 is in `revision/appendix_folder/appendix_b.tex`.' })
+  await test('backticks keep a path literal while a Markdown link attaches the same file', async () => {
+    const file = join(cwd, 'revision', 'appendix_folder', 'appendix_b.tex')
+    const text = 'Section S3 is in `revision/appendix_folder/appendix_b.tex`.'
+    const r = await chat({ message: `${text} [Source](${file})` })
     assert.equal(r.result.isError, undefined, r.text)
-    assert.ok(r.sent.some(s => s.operation === 'chat'), r.text)
+    const body = r.sent.find(s => s.operation === 'chat')?.payload
+    assert.equal(body.message, `${text} {{att:0}}`)
+    assert.deepEqual(body.inline_attachments.map(a => a.path), [file])
   })
 
   await test('a human sender can send missing paths', async () => {
