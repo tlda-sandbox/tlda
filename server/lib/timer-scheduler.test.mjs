@@ -112,30 +112,21 @@ function setupScheduler(t) {
 test('a delayed scheduled claim cannot reopen the next occurrence of a recurring timer', async t => {
   const { store, scheduler, addTimer, notifications, setNow } = setupScheduler(t)
   const timer = await addTimer(nowMs, { repeat_seconds: 60 })
-  const claimStarted = Promise.withResolvers()
-  const releaseClaim = Promise.withResolvers()
   const claim = store.claimTimerTerminal.bind(store)
   let delayFirstClaim = true
   store.claimTimerTerminal = async (...args) => {
     if (delayFirstClaim) {
       delayFirstClaim = false
-      claimStarted.resolve()
-      await releaseClaim.promise
+      // Finish the competing refresh and read its notice before this claim runs.
+      setNow(nowMs + 26)
+      await scheduler.refresh()
+      assert.equal(notifications.length, 1)
+      assert.deepEqual(store.markEventsRead(recipient, [timer.id]), [timer.id])
     }
     return claim(...args)
   }
 
-  const delayedRefresh = scheduler.refresh()
-  await claimStarted.promise
-  try {
-    setNow(nowMs + 26)
-    await scheduler.refresh()
-    assert.equal(notifications.length, 1)
-    assert.deepEqual(store.markEventsRead(recipient, [timer.id]), [timer.id])
-  } finally {
-    releaseClaim.resolve()
-    await delayedRefresh
-  }
+  await scheduler.refresh()
 
   const next = store.getEventById(timer.id)
   assert.equal(notifications.length, 1)
