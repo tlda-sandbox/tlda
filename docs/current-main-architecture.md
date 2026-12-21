@@ -187,11 +187,11 @@ remote path: it polls the remote branch, records it at
 revisions only when the remote head is an ancestor.
 
 [Overleaf preflight](overleaf-push-approval.md) compares the bound
-checkout with the advertised remote tip without fetching objects. The
-daemon refuses Overleaf publication through project remotes and the Git
-bridge because a chat reference cannot verify owner approval. Saved idle
-settings stay untouched and inert. Upgrade the receiving daemon first
-since older daemons can still dispatch.
+checkout with the advertised remote tip without fetching objects. The manual
+CLI push uses the local daemon socket and reads the cited chat through Fleet’s
+authenticated event endpoint before rechecking the checkout and destination.
+The generic push route and Git bridge refuse Overleaf. Saved idle settings
+stay inert.
 
 `tlda project merge` is the route out. `GET /api/projects/:name/shadow/bundle`
 answers `git bundle create --all` over the project's shadow repository, resolved

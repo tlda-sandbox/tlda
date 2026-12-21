@@ -1,10 +1,11 @@
-# Preview Overleaf changes
+# Preview and push Overleaf changes
 
-**Manual and idle export are unavailable.** A chat ID alone cannot establish
-that the project owner approved this commit and destination. Repeated sends
-also require a revocable approval for the exact checkout binding, source
-branch, destination address and target branch. tlda cannot verify either
-permission, so it refuses both kinds of export.
+Use an explicit manual push after Skip approves the reviewed operation in
+chat. Read the message and confirm it covers this checkout, commit and
+Overleaf destination. The daemon checks that the cited ID is a stored chat
+with `fleet:skip` as its recorded sender. It reads the chat through the
+configured Fleet server’s existing authenticated event endpoint. The caller
+interprets the message and confirms the approval applies to this push.
 
 From the linked checkout, preview the outgoing history with the following
 command. Add `--project <name>` from elsewhere on the checkout’s machine.
@@ -13,9 +14,9 @@ command. Add `--project <name>` from elsewhere on the checkout’s machine.
 tlda project remote preflight overleaf
 ```
 
-- **Destination** is the secondary remote named `overleaf`. It must have
-  one matching fetch and push address. The command reads its default
-  branch live. No guess between `main` and `master` is needed.
+- **Destination.** The remote can be named `overleaf` or use an existing alias
+  such as `origin` or `coauthor`. It must have one matching Overleaf fetch and push
+  address. The command reads the destination’s default branch live.
 - **Source** is the clean `tlda/<project>` work branch and its reachable
   Git history. Review `files` (the whole tree), `changedFiles` (the net
   change) and `historyFiles` (paths in outgoing commits, even removed ones).
@@ -30,23 +31,35 @@ incoming commits from divergent history. Both cases need review. An
 explicit `tlda project remote pull overleaf` still fetches and merges the
 remote branch into the local checkout. Resolve any conflict locally.
 
+After review and explicit permission, run the command for the same remote.
+Use `--revision <sha>` with the full source commit from a prior preview.
+
+```sh
+tlda project remote push overleaf --approval 'chat#<id>'
+```
+
+The CLI captures the checkout, source commit, destination, branch and remote
+tip. The local daemon checks them again before pushing that one commit and
+reads the remote branch back to verify it. A changed remote tip or unmerged
+collaborator work requires another review. Only a fast-forward is eligible.
+The checkout may contain an untracked `.tlda-daemon.yaml`. Uncommitted edits to
+a tracked copy still make the checkout dirty. Review committed copies in the
+preflight history, even when the file has been deleted from the current tree.
+
 The daemon leaves any saved idle setting untouched and never schedules it.
 It has no operation to enable, replace or clear such a setting.
 
-## Upgrade the daemon first
+## Runtime requirements
 
-The updated daemon refuses exports from both old and new clients. The
-updated CLI and server refuse named Overleaf pushes before forwarding
-them. The CLI also checks aliases in a locally visible checkout. Only the
-daemon can check the checkout’s actual push URLs at dispatch, including
-aliases used by the Git bridge. **Upgrade the receiving daemon before
-rollout.** Older daemons can still accept unchecked requests or run
-previously saved timers. Updating a client alone cannot stop them.
+The manual command requires an updated CLI and local daemon, and a Fleet
+server that already serves the authenticated event lookup.
+The server and Git bridge still refuse Overleaf on the generic push path.
+**Upgrade the receiving daemon before rollout.** Releases that predate the
+Overleaf refusal could accept unchecked requests or run saved timers.
 
 The [credential helper](overleaf-access.md) and the per-repository
 `bin/overleaf-pre-push.mjs` hook check reference syntax and restrict raw
-agent pushes. They cannot verify owner approval. Their diagnostic messages
-may still name the unavailable push command.
+agent pushes. The manual command performs the Fleet lookup separately.
 
 The name `overleaf` and the hosts `overleaf.com` and `git.overleaf.com` identify
 Overleaf destinations, including an Overleaf URL supplied directly to Git.
@@ -71,6 +84,6 @@ node bin/cli-project-remote-bound-checkout-test.mjs
 node --test --test-concurrency=1 tests/overleaf-pre-push.test.mjs tests/overleaf-credential.test.mjs
 ```
 
-These checks use local bare repositories, a second clone and synthetic
-approval references. They establish no real credential, hook installation
-or Overleaf access.
+These checks use local bare repositories, a second clone and disposable Fleet
+chat records. Live verification also requires the daemon’s Git credentials and
+access to the intended Overleaf project.

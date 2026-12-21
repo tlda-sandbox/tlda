@@ -129,7 +129,7 @@ import { createMuseServeSend } from '../agent-runtime/muse-serve-send.mjs'
 import { createMuseServeIngest } from '../agent-runtime/muse-serve-ingest.mjs'
 import { createAgentRouteResolver } from '../daemon/agent-route.mjs'
 import { createProjectWorkingAgents } from '../daemon/project-working-agents.mjs'
-import { createDaemonApi, observeDaemonHttp2 } from '../daemon/server-http.mjs'
+import { createDaemonApi, observeDaemonHttp2, readFleetEvent } from '../daemon/server-http.mjs'
 import { createLocalArtifacts } from '../daemon/local-artifacts.mjs'
 import { createPromptPlan } from '../daemon/prompt-plan.mjs'
 import { createAgentStatus } from '../daemon/agent-status.mjs'
@@ -3027,6 +3027,8 @@ function startLocalLifecycleRpc() {
           'project-rebuild': rpcRebuildProject,
           'project-publish-revision': rpcPublishProjectRevision,
           'project-git-remote': ({ project, operation, ...params }) => sourceSync.remoteOperation(project, operation, params),
+          'project-overleaf-push': ({ project, ...params }) =>
+            sourceSync.pushOverleaf(project, params, eventId => readFleetEvent(daemonApi, eventId)),
           'project-source-reline': rpcRelineProjectSource,
         }
         const handler = handlers[op]

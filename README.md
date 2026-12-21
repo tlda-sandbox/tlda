@@ -678,9 +678,8 @@ tlda project remote add overleaf https://git.overleaf.com/your-project-id
 tlda project remote preflight overleaf
 ```
 
-[Overleaf preview](docs/overleaf-push-approval.md) covers incoming edits and
-outgoing history. Manual and idle export are unavailable because tlda
-cannot verify owner approval.
+[Overleaf preview and manual push](docs/overleaf-push-approval.md) covers
+incoming edits, outgoing history and one-time pushes with explicit permission.
 See [Using tlda](docs/using-tlda.md#project-source-linking-and-history)
 for moving an existing project without losing its version history.
 

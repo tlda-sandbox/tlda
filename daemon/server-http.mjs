@@ -140,7 +140,7 @@ export function observeDaemonHttp2({ servers, log, now = () => performance.now()
 }
 
 export function createDaemonApi({ server, token, fetchImpl = fetch }) {
-  return async function daemonApi(method, route, body = null, { signal = null, requireJson = false } = {}) {
+  return async function daemonApi(method, route, body = null, { signal = null, requireJson = false, redirect } = {}) {
     const response = await fetchImpl(`${server}${route}`, {
       method,
       headers: {
@@ -149,6 +149,7 @@ export function createDaemonApi({ server, token, fetchImpl = fetch }) {
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
       ...(signal ? { signal } : {}),
+      ...(redirect ? { redirect } : {}),
     })
     const payload = await response.json().catch(error => {
       if (requireJson && response.ok) throw error
@@ -160,5 +161,18 @@ export function createDaemonApi({ server, token, fetchImpl = fetch }) {
       throw error
     }
     return payload
+  }
+}
+
+export async function readFleetEvent(api, eventId) {
+  const signal = AbortSignal.timeout(10_000)
+  try {
+    const result = await api('GET', `/api/events/by-id/${eventId}`, null, { signal, redirect: 'error', requireJson: true })
+    return result?.event ?? null
+  } catch (error) {
+    if (error.status === 404) return null
+    const detail = Number.isInteger(error.status) ? `HTTP ${error.status}`
+      : signal.aborted ? 'timed out after 10s' : 'request or JSON response failed'
+    throw new Error(`Fleet could not read chat#${eventId} (${detail}). No push attempted.`)
   }
 }

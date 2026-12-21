@@ -11,7 +11,9 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createGitSyncManager } from '../daemon/git-sync-manager.mjs'
 import { createRemoteGitBridge } from '../daemon/remote-git-bridge.mjs'
+import { createDaemonApi, readFleetEvent } from '../daemon/server-http.mjs'
 import { daemonLifecycleSocketPath } from '../shared/daemon-socket-path.mjs'
+import { FleetStore } from '../server/lib/fleet-store.mjs'
 
 const repo = join(import.meta.dirname, '..')
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'tlda-cli-remote-')))
@@ -61,7 +63,7 @@ const approval = ['--approval', 'chat#12345']
 const push = (...args) => run('push', 'overleaf', ...args)
 const on = () => run('idle', 'overleaf', 'on', '--approval', 'chat#23456', '--idle-seconds', '1')
 const edit = text => commit(checkout, 'paper.tex', text)
-const refused = /cannot verify owner approval/
+const refused = /This route cannot verify owner approval.*tlda project remote push <remote> --approval chat#<id>/
 const binding = () => JSON.parse(readFileSync(bindingsFile, 'utf8')).paper
 const preview = () => command(checkout, 'preflight', 'overleaf')
 // Git itself records command starts, including failed and no-op pushes.
@@ -71,11 +73,37 @@ function transport() {
     .map(row => row.name)
 }
 
-let manager, request
+let manager, request, beforeManual, beforePush, fleetFailure
+const fleetStore = new FleetStore(join(root, 'fleet.db'), { taskDoc: false })
+const fleetOrigin = 'https://fleet.example.invalid'
+const fleetToken = 'disposable-read-token'
+const fleetApi = createDaemonApi({ server: fleetOrigin, token: fleetToken, async fetchImpl(url, options) {
+  const address = new URL(url)
+  assert.equal(address.origin, fleetOrigin)
+  const id = /^\/api\/events\/by-id\/([0-9]+)$/.exec(address.pathname)
+  assert.ok(id)
+  assert.equal(options.method, 'GET')
+  assert.equal(options.headers.authorization, `Bearer ${fleetToken}`)
+  assert.equal(options.redirect, 'error')
+  assert.ok(options.signal instanceof AbortSignal)
+  if (fleetFailure) return fleetFailure
+  const event = fleetStore.getEventById(Number(id[1]))
+  return event ? Response.json({ event }) : Response.json({ error: 'event not found' }, { status: 404 })
+} })
+const lookup = id => readFleetEvent(fleetApi, id)
 async function start() {
   // Do not start the unrelated source submission watcher or contact a server.
   manager = createGitSyncManager({ bindingsFile, server: 'http://127.0.0.1:9', daemonId: 'local:test',
-    automaticEdits: false, log: { info() {}, warn() {} } })
+    automaticEdits: false, log: { info() {}, warn() {} },
+    async execFile(file, args, options) {
+      if (beforePush && args.includes('push')) {
+        const action = beforePush
+        beforePush = null
+        action()
+      }
+      return execute(file, args, options)
+    },
+  })
   if (!existsSync(bindingsFile)) manager.bindSource('paper', checkout, { documentRoots: ['paper.tex'] })
   await manager.sync([{ name: 'paper' }], { prepareOnly: true })
 }
@@ -86,9 +114,16 @@ const daemon = createServer({ allowHalfOpen: true }, socket => {
   socket.on('end', async () => {
     try {
       request = JSON.parse(raw)
-      const { project, operation, ...params } = request.params
-      assert.equal(request.op, 'project-git-remote')
-      const result = await manager.remoteOperation(project, operation, params)
+      const { project, ...params } = request.params
+      let result
+      if (request.op === 'project-overleaf-push') {
+        beforeManual?.()
+        beforeManual = null
+        result = await manager.pushOverleaf(project, params, lookup)
+      } else {
+        assert.equal(request.op, 'project-git-remote')
+        result = await manager.remoteOperation(project, params.operation, params)
+      }
       socket.end(`${JSON.stringify({ ok: true, result })}\n`)
     } catch (error) { socket.end(`${JSON.stringify({ ok: false, error: error.message })}\n`) }
   })
@@ -172,17 +207,17 @@ if test -f ${quote(veto)}; then echo 'Local review still pending' >&2; exit 1; f
   assert.equal(transport().at(-1), 'ls-remote')
   console.log('PASS read-only preview of the actual work branch, destination, whole tree and deleted history')
 
-  const before = transport()
   request = null
-  await assert.rejects(push(), refused)
-  await assert.rejects(push('--approval', 'yes'), refused)
-  await assert.rejects(push('master', ...approval), refused)
-  await assert.rejects(run('push', 'OverLeaf', ...approval), refused)
+  await assert.rejects(push(), /Cite the chat explicitly approving/)
+  await assert.rejects(push('--approval', 'yes'), /Invalid --approval/)
+  await assert.rejects(push('main', ...approval), /Overleaf uses master/)
+  await assert.rejects(run('push', 'OverLeaf'), /Cite the chat explicitly approving/)
   await assert.rejects(run('idle', 'overleaf', 'on'), refused)
   await assert.rejects(run('idle', 'overleaf', 'off'), refused)
-  await assert.rejects(run('status', 'overleaf'), /cannot verify owner approval/)
+  await assert.rejects(run('status', 'overleaf'), /Idle export is unavailable/)
   await assert.rejects(on(), refused)
   assert.equal(request, null, 'nothing to execute even if the receiving daemon is old')
+  const before = transport()
   const oldPush = { operation: 'push', name: 'overleaf', branch: 'master', revision: tip, approval: approval[1] }
   for (const params of [{ operation: 'push', name: 'overleaf' }, oldPush,
     { ...oldPush, destination: bare, remoteCommit: base, verified: true }]) {
@@ -190,13 +225,13 @@ if test -f ${quote(veto)}; then echo 'Local review still pending' >&2; exit 1; f
   }
   await assert.rejects(legacy('project-git-remote', { ...oldPush, operation: 'idle', enabled: true }), /unsupported|unknown/i)
   assert.deepEqual(binding(), original)
-  console.log('PASS new CLI blocks calls before dispatch, daemon refuses old and pinned requests and synthetic approval')
+  console.log('PASS ordinary push wire refuses old requests and cannot dispatch an Overleaf push')
 
   local('remote', 'add', 'alias', supplement)
   local('remote', 'set-url', '--add', '--push', 'alias', supplement)
   local('remote', 'set-url', '--add', '--push', 'alias', 'https://git.overleaf.com/example-project')
   request = null
-  await assert.rejects(run('push', 'alias', 'master', ...approval), refused)
+  await assert.rejects(run('push', 'alias', 'master', ...approval), /different fetch and push destinations/)
   assert.equal(request, null)
   await assert.rejects(legacy('project-git-remote', { ...oldPush, name: 'alias' }), refused)
   for (const remote of ['overleaf', 'alias']) {
@@ -329,8 +364,133 @@ exec git-upload-pack ${quote(bare)}
   assert.equal(head(), ordinary)
   assert.deepEqual(transport().slice(prior.length), ['fetch'])
   console.log('PASS ordinary pull runs one fetch and merges the incoming edit')
+
+  local('remote', 'set-url', 'overleaf', bare)
+  const reviewed = edit('reviewed export')
+  const owner = 'fleet:skip'
+  const recipient = 'fleet:local-test'
+  const storedChat = await fleetStore.share({ type: 'chat', from: owner, to: [recipient],
+    text: `Approve paper ${reviewed} to overleaf/master for this test.` })
+  const wrongSender = await fleetStore.share({ type: 'chat', from: recipient, to: [owner], text: 'Another sender.' })
+  const wrongType = await fleetStore.share({ type: 'note', from: owner, to: [recipient], text: 'A note.' })
+  const cite = ['--approval', `chat#${storedChat.id}`]
+  const manual = (...args) => push(...cite, ...args)
+  const manualParams = { name: 'overleaf', sourceDir: checkout, destination: bare, branch: 'master',
+    revision: reviewed, remoteCommit: ordinary, approval: cite[1] }
+  const pushCount = () => transport().filter(op => op === 'push').length
+  const beforeManualPushes = pushCount()
+  for (const id of [12345, wrongSender.id, wrongType.id]) {
+    await assert.rejects(legacy('project-overleaf-push', { ...manualParams, approval: `chat#${id}` }), /not a stored chat from fleet:skip/)
+  }
+  fleetFailure = Response.json({ error: 'private upstream response' }, { status: 503 })
+  await assert.rejects(legacy('project-overleaf-push', manualParams), error => {
+    assert.match(error.message, /Fleet could not read chat#\d+ \(HTTP 503\)/)
+    assert.doesNotMatch(error.message, /private upstream response/)
+    return true
+  })
+  fleetFailure = null
+  await assert.rejects(manual('--revision', ordinary), /checkout changed/)
+  beforeManual = () => local('remote', 'set-url', 'overleaf', supplement)
+  await assert.rejects(manual(), /destination changed/)
+  local('remote', 'set-url', 'overleaf', bare)
+  beforeManual = () => edit('after CLI preview')
+  await assert.rejects(manual(), /checkout changed/)
+  local('reset', '--hard', reviewed)
+  beforeManual = () => git(bare, 'update-ref', 'refs/heads/master', base, ordinary)
+  await assert.rejects(manual(), /moved from/)
+  git(bare, 'update-ref', 'refs/heads/master', ordinary, base)
+  assert.equal(pushCount(), beforeManualPushes)
+  assert.equal(head(), ordinary)
+  assert.equal(head(supplement), base)
+  console.log('PASS authenticated event lookup and safe refusal for invalid chat, Fleet failure, changed commit, target and remote tip')
+
+  // Rewind to another ancestor after the daemon has read the remote tip. A
+  // normal fast-forward push would succeed here, so only the exact lease stops it.
+  beforePush = () => git(bare, 'update-ref', 'refs/heads/master', base, ordinary)
+  await assert.rejects(manual(), /Expected overleaf\/master at .* Push result unconfirmed/)
+  assert.equal(pushCount(), beforeManualPushes + 1)
+  assert.equal(head(), base)
+  git(bare, 'update-ref', 'refs/heads/master', ordinary, base)
+  console.log('PASS exact remote-tip lease rejects a rewind even though it would still be a fast-forward')
+
+  const metadata = join(checkout, '.tlda-daemon.yaml')
+  writeFileSync(metadata, 'agentConfigDir: test-only\n')
+  assert.equal((await preview()).revision, reviewed)
+  local('add', '.tlda-daemon.yaml')
+  await assert.rejects(legacy('project-overleaf-push', manualParams), /dirty checkout/)
+  local('commit', '-qm', 'track local metadata')
+  const metadataCommit = head(checkout)
+  writeFileSync(metadata, 'agentConfigDir: changed-locally\n')
+  await assert.rejects(legacy('project-overleaf-push', { ...manualParams, revision: metadataCommit }), /dirty checkout/)
+  local('restore', '.tlda-daemon.yaml')
+  local('rm', '.tlda-daemon.yaml')
+  local('commit', '-qm', 'remove local metadata')
+  const reviewedHistory = await preview()
+  assert.ok(reviewedHistory.historyFiles.includes('.tlda-daemon.yaml'))
+  assert.ok(!reviewedHistory.files.includes('.tlda-daemon.yaml'))
+  const historyChat = await fleetStore.share({ type: 'chat', from: owner, to: [recipient],
+    text: `Approve paper ${reviewedHistory.revision} and its reviewed metadata history to overleaf/master for this test.` })
+  const approvedHistory = { ...manualParams, revision: reviewedHistory.revision, approval: `chat#${historyChat.id}` }
+  writeFileSync(metadata, 'agentConfigDir: untracked-locally\n')
+  writeFileSync(join(checkout, 'unrelated.tex'), 'untracked work')
+  await assert.rejects(legacy('project-overleaf-push', approvedHistory), /dirty checkout/)
+  rmSync(join(checkout, 'unrelated.tex'))
+  writeFileSync(veto, 'pending')
+  await assert.rejects(legacy('project-overleaf-push', approvedHistory), /Push result unconfirmed/)
+  rmSync(veto)
+  assert.equal(head(), ordinary)
+  local('config', 'push.followTags', 'true')
+  local('tag', '-a', 'local-only', '-m', 'local only', reviewedHistory.revision)
+  const replacement = join(root, 'replacement.git')
+  git(root, 'clone', '--bare', '-q', bare, replacement)
+  beforePush = () => local('remote', 'set-url', 'overleaf', replacement)
+  const pushed = await push('--approval', approvedHistory.approval, '--revision', reviewedHistory.revision)
+  assert.equal(request.op, 'project-overleaf-push')
+  assert.equal(pushed.approval, approvedHistory.approval)
+  assert.equal(pushed.verifiedRemoteCommit, reviewedHistory.revision)
+  assert.equal(head(), reviewedHistory.revision)
+  assert.equal(git(bare, 'show', `${metadataCommit}:.tlda-daemon.yaml`), 'agentConfigDir: test-only')
+  assert.equal(git(bare, 'ls-tree', 'HEAD', '--', '.tlda-daemon.yaml'), '')
+  assert.equal(head(replacement), ordinary)
+  assert.equal(git(bare, 'tag'), '')
+  assert.equal(readFileSync(hook, 'utf8'), policy)
+  assert.equal(local('status', '--porcelain'), '?? .tlda-daemon.yaml')
+  console.log('PASS reviewed history including tracked metadata can push, while local metadata stays out and an alias swap cannot redirect it')
+
+  // Git sees the actual Overleaf URL and runs its ordinary push protocol and
+  // hooks. The only HTTPS helper in this test connects to the local bare repo.
+  const aliasUrl = 'https://git.overleaf.com/disposable-paper'
+  const gitHelpers = join(root, 'git-helpers')
+  mkdirSync(gitHelpers)
+  writeFileSync(join(gitHelpers, 'git-remote-https'), `#!/bin/sh
+test "$2" = ${quote(aliasUrl)} || exit 24
+IFS= read -r command && test "$command" = capabilities || exit 25
+printf 'connect\n\n'
+IFS= read -r command || exit 26
+case "$command" in
+  'connect git-upload-pack') service=upload-pack ;;
+  'connect git-receive-pack') service=receive-pack ;;
+  *) exit 27 ;;
+esac
+printf '\n'
+exec git "$service" ${quote(bare)}
+`, { mode: 0o755 })
+  process.env.GIT_EXEC_PATH = gitHelpers
+  process.env.GIT_ALLOW_PROTOCOL = 'file:https'
+  local('remote', 'set-url', 'origin', aliasUrl)
+  const aliasCommit = edit('reviewed through the origin alias')
+  const aliasChat = await fleetStore.share({ type: 'chat', from: owner, to: [recipient],
+    text: `Approve paper ${aliasCommit} to origin/master at ${aliasUrl} for this test.` })
+  assert.equal((await run('preflight', 'origin')).destination, aliasUrl)
+  const aliased = await run('push', 'origin', '--approval', `chat#${aliasChat.id}`)
+  assert.equal(aliased.verifiedRemoteCommit, aliasCommit)
+  assert.equal(head(), aliasCommit)
+  assert.equal(head(supplement), base)
+  assert.equal(request.op, 'project-overleaf-push')
+  console.log('PASS the real Overleaf URL classifier routes an origin alias through the manual command')
 } finally {
   await manager?.closeAll()
   await new Promise(resolve => daemon.close(resolve))
+  fleetStore.close()
   rmSync(root, { recursive: true, force: true })
 }

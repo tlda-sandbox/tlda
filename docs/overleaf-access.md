@@ -49,7 +49,7 @@ a token that can push there.
 `TLDA_FENCED_SHELL=1` it runs gh with the same per-owner App token in `GH_TOKEN`;
 elsewhere it execs the next `gh` on PATH with arguments and environment untouched.
 
-Overleaf is fetch-only for agents. Git sends a credential helper the same request
+Agents use the manual tlda command for Overleaf pushes. Git sends a credential helper the same request
 for a fetch and a push, so the adapter reads the Git process that started the
 transport and withholds the credential from a push unless `TLDA_PUSH_APPROVAL_ID`
 or `OVERLEAF_PUSH_APPROVED` carries a chat reference, the same reference the
@@ -83,9 +83,10 @@ Authentication rejection, wrong project, network failure and explicit permission
 denial are separate failures; report the observed operation and sanitized error.
 Do not create or rotate a token to diagnose them.
 
-[Overleaf preview](overleaf-push-approval.md) remains available. tlda cannot
-verify owner approval and refuses manual and idle exports.
-The authentication examples above are for reading the remote.
+[Overleaf preview and manual push](overleaf-push-approval.md) explains how to
+review changes and cite Skip’s explicit permission. The authentication
+examples above are for reading the remote. The manual push runs on the daemon
+that owns the linked checkout and uses that daemon’s Git credential route.
 
 `node --test tests/overleaf-credential.test.mjs` exercises dummy credentials and
 the Git credential protocol without remote transport. It does not establish

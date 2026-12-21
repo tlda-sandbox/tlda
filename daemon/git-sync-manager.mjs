@@ -3,7 +3,7 @@ import path from 'node:path'
 import { execFile as execFileCb } from 'node:child_process'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { createEditClusterDebouncer } from './edit-cluster.mjs'
-import { createGitProjectSync, safeRefPart } from './git-project-sync.mjs'
+import { createGitProjectSync, projectBranchRef, safeRefPart } from './git-project-sync.mjs'
 import { createRemoteGitBridge } from './remote-git-bridge.mjs'
 import { historySeedRef } from '../shared/history-seed-ref.mjs'
 import { createGitRemotes } from '../shared/git-remotes.mjs'
@@ -21,6 +21,7 @@ import { renameLocalProjectName } from './project-name-rename.mjs'
 import { applyBookItemRename, planBookItemRename } from './book-item-rename.mjs'
 import { isLeanReadingFile } from '../shared/tex-deps.mjs'
 import { overleafExportRefusal, pushApprovalReference } from '../shared/overleaf-approval.mjs'
+import { overleafCheckout } from '../shared/overleaf-checkout.mjs'
 
 const defaultExecFile = promisify(execFileCb)
 const watchSourceTree = (root, onChange) => fs.watch(root, { recursive: true, persistent: true }, onChange)
@@ -1763,6 +1764,36 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     return states
   }
 
+  async function pushOverleaf(project, params, readFleetEvent) {
+    const { name, sourceDir, destination, branch, revision, remoteCommit } = params
+    const approval = pushApprovalReference(params.approval)
+    const sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
+    if (!approval || !name || !sourceDir || !destination || !branch || !sha.test(revision) || !sha.test(remoteCommit)) {
+      throw new Error('Manual Overleaf push requires a chat reference and the exact checkout, destination, branch and commits from preflight.')
+    }
+    const item = record(project)
+    if (!item || checkoutIdentity(item.sourceDir) !== sourceDir) throw new Error(`${project}: the bound checkout differs from preflight.`)
+    if (item.sourceOwner) throw new Error(`${project} is a projection of ${item.sourceOwner}. Its checkout also contains the owner's files.`)
+    const checkBinding = () => {
+      if (!bindingIsCurrent(item) || checkoutIdentity(item.sourceDir) !== sourceDir) {
+        throw new Error(`${project}: the checkout binding changed. No push attempted.`)
+      }
+    }
+
+    const eventId = Number(approval.slice('chat#'.length))
+    const event = await readFleetEvent(eventId)
+    if (event?.id !== eventId || event.type !== 'chat' || (event.from_id || event.from) !== 'fleet:skip') {
+      throw new Error(`${approval} is not a stored chat from fleet:skip. No push attempted.`)
+    }
+
+    const checkout = overleafCheckout({ project, sourceDir, workBranch: projectBranchRef(project), run: rawExecFile })
+    const push = () => checkout.push(name, { destination, branch, revision, remoteCommit }, approval, checkBinding)
+    const runtime = runtimes.get(project)
+    const result = await (runtime ? runtime.sync.withCheckout(push) : push())
+    log.info?.(`${project}: verified Overleaf ${name}/${branch} at ${result.commit} (${approval})`)
+    return result
+  }
+
   async function remoteOperation(project, operation, params = {}) {
     const item = record(project)
     if (!item) throw new Error(`project ${project} is not bound on this daemon`)
@@ -1972,6 +2003,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     reline: (project, ...args) => withProjectOperation(project, () => reline(project, ...args)),
     standOnWorkBranch: (project, ...args) => withProjectOperation(project, () => standOnWorkBranch(project, ...args)),
     remoteOperation: (project, ...args) => withProjectOperation(project, () => remoteOperation(project, ...args)),
+    pushOverleaf: (project, ...args) => withProjectOperation(project, () => pushOverleaf(project, ...args)),
     syncStates: () => coalesceInflight(syncStatesInflight, 'all', readSyncStates),
     submit: (project, ...args) => withProjectOperation(project, () => submit(project, ...args)),
     submitRoomFiles: (project, ...args) => withProjectOperation(project, () => submitRoomFiles(project, ...args)),

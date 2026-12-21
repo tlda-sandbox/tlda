@@ -2,7 +2,7 @@ import { parseCanonicalEventReference } from './canonical-references.mjs'
 
 // A reference identifies a message. It cannot establish the owner's consent
 // to a particular commit and destination or a revocable standing grant.
-export const overleafExportRefusal = 'Overleaf export is unavailable because tlda cannot verify owner approval for this destination and scope. No push was attempted.'
+export const overleafExportRefusal = 'This route cannot verify owner approval for an Overleaf push. No push was attempted. For a manual push with explicit permission, use tlda project remote push <remote> --approval chat#<id>.'
 
 export function isOverleafRemote(name, destination) {
   if (name?.toLowerCase() === 'overleaf') return true

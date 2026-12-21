@@ -163,8 +163,8 @@ a document's closure, so they are not added by hand.
 ### Git remotes
 
 For Overleaf, start with `tlda project remote preflight overleaf` in the
-linked checkout. [Overleaf preview](overleaf-push-approval.md) explains
-the review and explicit pull. Manual and idle export are unavailable.
+linked checkout. [Overleaf preview and manual push](overleaf-push-approval.md)
+explains the review, explicit pull and one-time push with Skip’s permission.
 
 The checkout remains the project source when it also has a hosted Git remote.
 Manage that remote through the project command:

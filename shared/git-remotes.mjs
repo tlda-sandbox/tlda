@@ -134,13 +134,17 @@ export function createGitRemotes({ sourceDir, run = execFile } = {}) {
 
   // Git resolves pushInsteadOf and may have several push URLs. Check every
   // destination, even on a checkout with no pre-push hook.
+  async function overleafPushDestination(name) {
+    if (isOverleafRemote(name)) return true
+    const urls = await lines(['remote', 'get-url', '--push', '--all', '--', name])
+    if (!urls.length) throw new Error(`No push destination for Git remote ${name}.`)
+    return urls.some(url => isOverleafRemote(name, url))
+  }
+
   async function checkPushDestination(name) {
-    const named = isOverleafRemote(name)
-    const urls = named ? [] : await lines(['remote', 'get-url', '--push', '--all', '--', name])
-    if (named || urls.some(url => isOverleafRemote(name, url))) {
+    if (await overleafPushDestination(name)) {
       throw Object.assign(new Error(overleafExportRefusal), { code: 'ERR_OVERLEAF_EXPORT' })
     }
-    if (!urls.length) throw new Error(`No push destination for Git remote ${name}.`)
   }
 
   async function push(name, branch, revision = 'HEAD', { env } = {}) {
@@ -274,5 +278,5 @@ export function createGitRemotes({ sourceDir, run = execFile } = {}) {
     return repoPathFor(absolutePath)
   }
 
-  return { list, add, delete: deleteRemote, pull, fetchBranch, mergeFetched, checkPushDestination, push, checkout, checkoutFetched, readFile, resolveRef, currentBranch, repoPathFor, trackPath }
+  return { list, add, delete: deleteRemote, pull, fetchBranch, mergeFetched, checkPushDestination, overleafPushDestination, push, checkout, checkoutFetched, readFile, resolveRef, currentBranch, repoPathFor, trackPath }
 }

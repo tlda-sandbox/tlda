@@ -279,9 +279,12 @@ const COMMAND_HELP = {
 tlda project remote delete <remote> [--project <name>]
 tlda project remote pull|checkout <remote> [branch] [--project <name>]
 tlda project remote push <remote> [branch] [--project <name>] [--approval chat#<id>]
+tlda project remote preflight <overleaf-remote> [--project <name>]
 
-  Overleaf exports are unavailable because tlda cannot verify owner approval.
-  Preview the outgoing history with tlda project remote preflight overleaf [--project <name>].
+  Preview the outgoing history before a manual Overleaf push. Read Skip's
+  explicit permission for the exact operation and cite it with --approval.
+  The push uses the destination's default branch. Pass --revision <sha> to
+  pin the full commit from a prior review. Idle export is unavailable.
   Coauthor pushes still require approval.`,
   push:    'tlda project push [name] [--dir /path]\n\n  Push source files to the server and trigger a rebuild.\n  Project name is inferred from the current directory if omitted.',
   promote: 'tlda project promote <name> --from <source-environment> [--revision <sha>]\n\n  Publish a project from another environment to THIS one. The destination is\n  the active environment — set it with TLDA_ENV or environments.default.\n\n  The server does the transfer: it resolves --from through the destination\'s\n  own config and fetches the built artifact itself, so nothing is uploaded and\n  the source\'s credentials are never needed here.\n\n  --revision  Exact 40-character sha. Promotion is deliberately exact, so that\n              what students get is what somebody walked through. Omitted, the\n              source\'s accepted revision is resolved and printed.\n\n  A project already on the destination is republished in place: the promoted\n  render replaces the old one and everything else the project holds is carried\n  forward. Promoting a revision the destination already has changes nothing.',
@@ -2103,14 +2106,11 @@ async function cmdRemote() {
   const value = getPositional(2)
   const project = getFlag('project') || await inferProjectName()
   if (!project) throw new Error('Could not infer the linked project; pass --project <name>')
-  const overleaf = remote?.toLowerCase() === 'overleaf'
-  // An older daemon can treat a caller's chat ID as permission. Do not
-  // forward an export or enable request, even with a plausible reference.
-  if (overleaf && (operation === 'push' || operation === 'idle')) {
+  const namedOverleaf = remote?.toLowerCase() === 'overleaf'
+  if (namedOverleaf && operation === 'idle') {
     throw new Error(overleafExportRefusal)
   }
-  if (!remote || (!['add', 'delete', 'pull', 'push', 'checkout'].includes(operation)
-      && !(remote === 'overleaf' && operation === 'preflight'))) {
+  if (!remote || !['add', 'delete', 'pull', 'push', 'checkout', 'preflight'].includes(operation)) {
     throw new Error(COMMAND_HELP.remote)
   }
   if (operation === 'add' && !value) throw new Error('remote add requires a URL')
@@ -2127,17 +2127,37 @@ async function cmdRemote() {
   const params = { project, name: remote, operation, ...(approval && { approval }) }
   if (operation === 'add') params.url = value
   else if (value) params.branch = value
-  if (operation === 'push' || (overleaf && ['preflight', 'pull'].includes(operation))) {
+  if (['push', 'preflight'].includes(operation) || (namedOverleaf && operation === 'pull')) {
     const sourceDir = bookSourceBindings(CONFIG_DIR, DAEMON_WORLD_SUFFIX).find(row => row.name === project)?.sourceDir
-    if (operation === 'push') {
-      // Catch aliases locally where possible. Only the daemon can check
-      // the actual binding and all resolved push URLs at dispatch.
-      if (sourceDir) await createGitRemotes({ sourceDir }).checkPushDestination(remote)
-    } else {
+    const manualPush = operation === 'push' && (namedOverleaf || (sourceDir
+      && await createGitRemotes({ sourceDir }).overleafPushDestination(remote)))
+    if (manualPush || operation !== 'push') {
       if (!sourceDir) throw new Error(`No local checkout is bound to ${project}. No Overleaf operation was attempted.`)
       const { overleafCheckout } = await import('../shared/overleaf-checkout.mjs')
       const { projectBranchRef } = await import('../daemon/git-project-sync.mjs')
-      const checkout = overleafCheckout({ project, sourceDir, workBranch: projectBranchRef(project) })
+      const checkedSourceDir = manualPush ? realpathSync(sourceDir) : sourceDir
+      const checkout = overleafCheckout({ project, sourceDir: checkedSourceDir, workBranch: projectBranchRef(project) })
+      if (manualPush) {
+        const flags = args.filter(arg => arg.startsWith('--'))
+        if (flags.some(flag => !['--approval', '--project', '--revision'].includes(flag))
+          || new Set(flags).size !== flags.length || getPositional(3)) throw new Error(COMMAND_HELP.remote)
+        if (!approval) throw new Error('Cite the chat explicitly approving this Overleaf push with --approval chat#<id>.')
+        const revisionFlag = getFlag('revision')
+        if (hasFlag('revision') && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revisionFlag)) {
+          throw new Error('--revision requires the full commit SHA from the Overleaf preflight.')
+        }
+        const { destination, branch, remoteCommit, revision } = await checkout.preflight(remote, {
+          branch: value, revision: revisionFlag,
+        })
+        const result = await callLocalDaemonLifecycle('project-overleaf-push', {
+          project, name: remote, sourceDir: checkedSourceDir, destination, branch, remoteCommit, revision, approval,
+        }, { timeoutMs: 300000 })
+        if (result.commit !== revision || result.verifiedRemoteCommit !== revision) {
+          throw new Error(`Expected ${remote}/${branch} at ${revision}. The daemon reported ${result.verifiedRemoteCommit || 'no verified remote commit'}.`)
+        }
+        console.log(JSON.stringify(result, null, 2))
+        return
+      }
       if (operation === 'preflight') {
         console.log(JSON.stringify(await checkout.preflight(remote), null, 2))
         return

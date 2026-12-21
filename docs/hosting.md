@@ -224,8 +224,8 @@ the link looks for a daemon socket that does not exist and retries without end.
 
 For Overleaf, authenticate with an Overleaf Git token (over HTTPS) or deploy
 key. See [Using tlda](using-tlda.md) for linking options.
-`tlda project merge` replays edits locally. [Overleaf preview](overleaf-push-approval.md)
-is available while manual and idle export are disabled.
+`tlda project merge` replays edits locally. [Overleaf preview and manual push](overleaf-push-approval.md)
+covers one-time pushes with explicit permission.
 
 ### Connecting Claude cloud agents (Claude Code on the web)
 
