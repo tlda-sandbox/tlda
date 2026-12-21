@@ -45,9 +45,11 @@ async function conversationReadyForRelease(file, resuming) {
   return observations.some(({ id, state }) => id === last.id && activeStates.has(state)) ? last.id : null
 }
 
-function resumedOnExit(output, id) {
-  const last = stripVTControlCharacters(output).trim().split(/\r?\n/).at(-1)
-  return last?.trim() === `agy --remote-agent --conversation=${id}`
+function nativeResumeIdFromExit(output) {
+  const prefix = 'agy --remote-agent --conversation='
+  const last = stripVTControlCharacters(output).trim().split(/\r?\n/).at(-1)?.trim()
+  const id = last?.startsWith(prefix) ? last.slice(prefix.length) : null
+  return canonicalUuid(id) ? id : null
 }
 
 function readApprovedProjectId(configDir) {
@@ -132,16 +134,19 @@ function createAgyCloudStarter({ approvedProjectId, env = process.env, spawnClie
           return unknown('provider-conversation-mismatch')
         }
         if (id && !exit) {
-          // Keep the PTY open long enough to read the CLI's native resume
-          // footer. The status line and exit footer must agree exactly.
+          // On a fresh start the status line tracks the local conversation.
+          // The native exit footer supplies the durable remote resume ID.
           releaseRequested = true
           client.kill('SIGHUP')
           const closing = Date.now() + 5_000
           while (!exit && Date.now() < closing) await delay(100)
-          if (exit?.exitCode === 0 && !exit.signal && resumedOnExit(closeOutput, id)) {
-            return { state: 'started', projectId, conversationId: id, verified: true }
+          if (exit?.exitCode !== 0 || exit.signal) return unknown('provider-release-unverified')
+          const resumeId = nativeResumeIdFromExit(closeOutput)
+          if (!resumeId || resumeId === projectId || resumeId === workspaceId ||
+              (conversationId && resumeId !== conversationId)) {
+            return unknown('provider-release-unverified')
           }
-          return unknown('provider-release-unverified')
+          return { state: 'started', projectId, conversationId: resumeId, verified: true }
         }
         await delay(250)
       }

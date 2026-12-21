@@ -12,6 +12,7 @@ const workspaceId = '47b411b0-cea0-4faa-9e0b-c48372ad2051'
 const conversationId = '47b411b0-cea0-4faa-9e0b-c48372ad2052'
 const otherId = '47b411b0-cea0-4faa-9e0b-c48372ad2053'
 const projectFile = configDir => join(configDir, 'secrets', 'TLDA_AGY_CLOUD_PROJECT_ID_TESTING')
+const resumeFooter = id => `agy --remote-agent --conversation=${id}`
 
 function configDirectory(t, content = `${projectId}\n`) {
   const configDir = mkdtempSync(join(tmpdir(), 'agy-config-'))
@@ -36,7 +37,12 @@ test('the daemon refuses calls outside its opt-in project and rejects caller-sup
   assert.equal(launches, 0)
 })
 
-function recordLaunch(t, { exitConversation = conversationId, states = ['working', 'idle'] } = {}) {
+function recordLaunch(t, {
+  statusId = conversationId,
+  footer = resumeFooter(conversationId),
+  states = ['working', 'idle'],
+  exitCode = 0,
+} = {}) {
   const observed = { args: [], signal: undefined }
   const spawnClient = (executable, args, { cwd }) => {
     assert.equal(executable, 'agy')
@@ -46,7 +52,7 @@ function recordLaunch(t, { exitConversation = conversationId, states = ['working
     const { statusLine } = observed.settings
     for (const state of states) {
       execFileSync('/bin/sh', ['-c', statusLine.command], {
-        input: JSON.stringify({ conversation_id: conversationId, agent_state: state, pending_input_count: 0,
+        input: JSON.stringify({ conversation_id: statusId, agent_state: state, pending_input_count: 0,
           tool_confirmation_pending: false }),
       })
     }
@@ -56,8 +62,8 @@ function recordLaunch(t, { exitConversation = conversationId, states = ['working
       onExit: handler => { exit = handler },
       kill(signal) {
         observed.signal = signal
-        data(`\x1b[36magy --remote-agent --conversation=${exitConversation}\x1b[0m\r\n`)
-        exit({ exitCode: 0, signal: 0 })
+        data(`\x1b[36m${footer}\x1b[0m\r\n`)
+        exit({ exitCode, signal: 0 })
       },
       destroy() { exit({ exitCode: 0, signal: 0 }) },
     }
@@ -66,8 +72,8 @@ function recordLaunch(t, { exitConversation = conversationId, states = ['working
   return { observed, options }
 }
 
-test('a fixed first turn sets the reservation and returns only a matching native resume ID', async t => {
-  const { options, observed } = recordLaunch(t)
+test('a fixed first turn sets the reservation and returns the native resume ID even when local status differs', async t => {
+  const { options, observed } = recordLaunch(t, { statusId: otherId })
   const start = agyCloudStartHandlers(options)['agy-cloud-start']
   const launched = start({ projectId, workspaceId })
   assert.deepEqual(await start({ projectId, workspaceId }), { state: 'refused', reason: 'workspace-start-in-progress' })
@@ -83,14 +89,37 @@ test('a fixed first turn sets the reservation and returns only a matching native
   assert.equal(signal, 'SIGHUP')
 })
 
+test('a first turn requires a clean exit and an exact final footer with a distinct lowercase UUID', async t => {
+  for (const input of [
+    { footer: '' },
+    { footer: resumeFooter(conversationId.toUpperCase()) },
+    { footer: `${resumeFooter(conversationId)}\r\nunexpected trailing output` },
+    { footer: resumeFooter(projectId) },
+    { footer: resumeFooter(workspaceId) },
+    { exitCode: 1 },
+  ]) {
+    const { options } = recordLaunch(t, input)
+    const start = agyCloudStartHandlers(options)['agy-cloud-start']
+    assert.deepEqual(await start({ projectId, workspaceId }), { state: 'unknown', reason: 'provider-release-unverified' })
+  }
+})
+
 test('a resume checks the same inbox and rejects an inconsistent provider footer', async t => {
-  const { options, observed } = recordLaunch(t, { exitConversation: otherId, states: ['working'] })
+  const { options, observed } = recordLaunch(t, { footer: resumeFooter(otherId), states: ['working'] })
   const start = agyCloudStartHandlers(options)['agy-cloud-start']
   assert.deepEqual(await start({ projectId, workspaceId, conversationId }),
     { state: 'unknown', reason: 'provider-release-unverified' })
   assert.equal(observed.args.includes(`--conversation=${conversationId}`), true)
   assert.equal(observed.args.at(-1).includes('TLDA_AGY_WORKSPACE_ID'), false)
   assert.match(observed.args.at(-1), /tlda-fleet call login.*tlda-fleet call inbox/)
+})
+
+test('a resume refuses to verify a different status ID even when the footer would match', async t => {
+  const { options, observed } = recordLaunch(t, { statusId: otherId, states: ['working'] })
+  const start = agyCloudStartHandlers(options)['agy-cloud-start']
+  assert.deepEqual(await start({ projectId, workspaceId, conversationId }),
+    { state: 'unknown', reason: 'provider-conversation-mismatch' })
+  assert.equal(observed.signal, undefined)
 })
 
 test('a machine RPC uses the private project captured at startup and releases while working', async t => {
