@@ -7089,7 +7089,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         ...(args.model !== undefined && { model: args.model }),
       }, {
         deadlineMs,
-        makeDeadlineError: () => new Error(`unknown-outcome: no answer within ${deadlineMs / 1000}s after the launch request; a session may have been created; not retried`),
+        makeDeadlineError: () => new Error(`unknown-outcome: no answer by the ${deadlineMs / 1000}s deadline. A session may have been created. The launch was not retried.`),
       });
       if (launched.pending) {
         const selection = launched.model ? `Selected ${launched.model}.` : 'Model selection is unconfirmed.';
@@ -7271,6 +7271,9 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
 }
 
 let _channelRWS = null;  // ResilientWS instance
+// Only a login reply on this socket establishes the launch identity. The
+// durable outbox can also return a queued or previously accepted operation.
+let _channelLogin = null;
 
 // Request/response over WS — pending callbacks keyed by correlation ID
 const _wsPending = new Map();
@@ -7320,7 +7323,7 @@ function _sendWSOnce(type, params = {}, opts = {}) {
   const id = crypto.randomUUID();
   const idleTimeoutMs = Object.hasOwn(opts, 'idleTimeoutMs') ? opts.idleTimeoutMs : null;
   const deadlineMs = Object.hasOwn(opts, 'deadlineMs') ? opts.deadlineMs : null;
-  return startWsRequest({
+  const request = startWsRequest({
     pending: _wsPending,
     id,
     type,
@@ -7340,6 +7343,44 @@ function _sendWSOnce(type, params = {}, opts = {}) {
       } : {}),
     }),
   });
+  if (type === 'login' && _channelLogin) {
+    _channelLogin.ack = request.then(
+      result => result?.ok && !result.queued && params.agent_id && result.agent?.id === params.agent_id
+        ? { agentId: result.agent.id }
+        : { error: `login did not confirm ${params.agent_id}` },
+      error => ({ error: error.message }),
+    );
+  }
+  return request;
+}
+
+async function sendChannelLaunch(params, opts) {
+  const deadline = Date.now() + opts.deadlineMs;
+  const refused = reason => new Error(`refused: cloud-launch requires a confirmed login for ${activeAgentId()} (${reason}). The request was never sent.`);
+  if (!_channelRWS?.connected) await _reconnectBuffer.waitForConnection(opts.deadlineMs);
+  const channel = _channelLogin;
+  if (!channel || !_channelRWS?.connected) throw refused('no open Fleet connection');
+
+  // A buffered call may be ready before the outbox dispatches login. Wait
+  // for that dispatch, then require the reply from this socket.
+  const waitForLogin = async () => {
+    if (!channel.ack) await channel.opening;
+    const login = channel.ack;
+    return { login, ack: await login };
+  };
+  let timer;
+  const { login, ack } = await Promise.race([
+    waitForLogin().catch(error => { throw refused(error.message); }),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(refused('login reply timed out')), deadline - Date.now());
+    }),
+  ]).finally(() => clearTimeout(timer));
+  const deadlineMs = deadline - Date.now();
+  if (deadlineMs <= 0) throw refused('login reply timed out');
+  if (channel !== _channelLogin || login !== channel.ack || !_channelRWS?.connected) throw refused('connection or login changed');
+  if (ack?.error) throw refused(ack.error);
+  if (!ack?.agentId || ack.agentId !== activeAgentId()) throw refused('no matching login reply on this connection');
+  return _sendWSOnce('cloud-launch', params, { ...opts, deadlineMs });
 }
 
 // Buffer transient disconnects before reporting the server as down. If a tool
@@ -7350,13 +7391,17 @@ function _sendWSOnce(type, params = {}, opts = {}) {
 // request deadline/idle timeout.
 async function sendFleetRequestAttempt(type, params = {}, opts = {}) {
   const nativeBinding = activeNativeBinding();
+  // Neither tool takes an env. A concurrent env-scoped call must not move
+  // the channel login or its launch onto a different, anonymous socket.
+  const env = type === 'login' || type === 'cloud-launch' ? null : _activeToolEnv;
   if (nativeBinding?.child_agent_id) {
-    return sendOneShotWS(_activeToolEnv || activeEnvName(), type, params, {
+    return sendOneShotWS(env || getActiveEnvName(), type, params, {
       ...opts,
       authenticateAgentId: nativeBinding.child_agent_id,
     });
   }
-  if (_activeToolEnv) return sendOneShotWS(_activeToolEnv, type, params, opts);
+  if (env) return sendOneShotWS(env, type, params, opts);
+  if (type === 'cloud-launch') return sendChannelLaunch(params, opts);
   const startedAt = Date.now();
   const deadlineMs = Number.isFinite(opts.deadlineMs)
     ? opts.deadlineMs
@@ -7744,11 +7789,13 @@ export function __resetAgentPreambleForTest() {
 }
 
 export function __setFleetTransportForTest(transport) {
+  const previous = mcpFleetTransport;
   mcpFleetTransport = {
     ...mcpFleetTransport,
     ...(transport?.ephemeral ? { ephemeral: transport.ephemeral } : {}),
     ...(transport?.durable ? { durable: transport.durable } : {}),
   };
+  return previous;
 }
 
 // Test-only teardown for tests that open the real fleet channel (see
@@ -8626,6 +8673,7 @@ function startChannelWS({ bootstrap = false } = {}) {
     connectAttemptTimeoutMs: 10000,
     log: (s) => process.stderr.write(s + '\n'),
     onOpen: () => {
+      const channel = _channelLogin = {};
       _reconnectBuffer.resolveConnected();
       const reconnect = _channelHasOpened;
       _channelHasOpened = true;
@@ -8640,6 +8688,7 @@ function startChannelWS({ bootstrap = false } = {}) {
       armBrokerInbox();
       if (!activeAgentId()) return;
       const loginPromise = sendChannelLogin();
+      channel.opening = loginPromise;
       loginPromise
         ?.then(() => flushFleetTransport({ limit: 100 }))
         ?.catch(e => process.stderr.write(`[fleet-channel] re-login/flush failed: ${e.message}\n`));
@@ -8668,6 +8717,7 @@ function startChannelWS({ bootstrap = false } = {}) {
       }
     },
     onClose: () => {
+      _channelLogin = null;
       rejectWsRequests(_wsPending, ({ type }) => new Error(`WS connection closed (type=${type})`));
     },
   });
