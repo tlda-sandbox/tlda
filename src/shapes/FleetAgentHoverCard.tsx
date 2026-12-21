@@ -8,7 +8,6 @@ import { loadTaskReferencePreview } from '../fleet/reference-preview.mjs'
 import { labelsForAgent } from '../../shared/fleet-labels.mjs'
 import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
 import { machineOfDaemonKey } from '../../shared/agent-move-target.mjs'
-import { clientPointToPage } from '../wm/viewport-coordinates'
 import { openChatRecordReference } from './fleet-chat-markdown-open'
 import { dragCoordinator } from './dragCoordinator'
 import { hasActiveFleetPill } from './fleet-pill-transient'
@@ -89,7 +88,7 @@ type NestedTaskPopoverState = {
 const PSEUDO_STATUS_LABELS = new Set(['here', 'away', 'awake', 'hibernating', 'dead', 'human'])
 const PANE_W = 260
 const NESTED_TASK_W = 332
-const DEFAULT_SHOW_DELAY_MS = 450
+const DEFAULT_SHOW_DELAY_MS = 1500
 const DEFAULT_HIDE_DELAY_MS = 220
 const CARD_LEAVE_HIDE_DELAY_MS = 200
 const NESTED_TASK_HIDE_DELAY_MS = 200
@@ -586,8 +585,7 @@ export function FleetAgentHoverCard({
       const rowRect = rowEl.getBoundingClientRect()
       const cardRight = paneRect && paneRect.width > 0 ? paneRect.right : left + PANE_W
       const rowTop = rowRect.height > 0 ? rowRect.top : anchorRect.bottom + 4
-      const point = clientPointToPage(mainEditor, { x: cardRight + 16, y: rowTop })
-      void openRecordFn(mainEditor, point, taskId)
+      void openRecordFn(mainEditor, { x: cardRight + 16, y: rowTop }, taskId)
     }
     setNestedTask(null)
     onDismiss?.()

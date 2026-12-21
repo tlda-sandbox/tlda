@@ -11,12 +11,11 @@ import { JSDOM } from 'jsdom'
 
 import { agentNameTitle, renderChatLine } from '../src/fleet/chat-render.mjs'
 
-// Names in agent lists open their card after the list delay, not chat's 450 ms
-// (90d2c7212, Skip found the cards disruptive there). Read from the source so
-// these tests follow it; past it, a card that should open has, and a check that
-// none opened means something.
+// Use the actual delays to exercise both sides of each timer.
+const CHAT_HOVER_MS = Number(readFileSync(new URL('../src/shapes/FleetAgentHoverCard.tsx', import.meta.url), 'utf8')
+  .match(/const DEFAULT_SHOW_DELAY_MS = (\d+)/)[1])
 const LIST_HOVER_MS = Number(readFileSync(new URL('../src/shapes/FleetAgentDirectoryRow.tsx', import.meta.url), 'utf8')
-  .match(/export const AGENT_DIRECTORY_HOVER_SHOW_DELAY_MS = (\d+)/)[1]) + 10
+  .match(/export const AGENT_DIRECTORY_HOVER_SHOW_DELAY_MS = (\d+)/)[1])
 import { autoDereferenceChatHtml, loadTaskReferencePreview } from '../src/fleet/reference-preview.mjs'
 import { effectiveAgentMetadata } from '../src/fleet/daemon-capabilities.mjs'
 import { labelsForAgent } from '../shared/fleet-labels.mjs'
@@ -97,7 +96,7 @@ function createHoverTestEnv({
     return { left: 20, top: 20, width: 96, height: 20, right: 116, bottom: 40, x: 20, y: 20, toJSON() {} }
   }
 
-  // Controlled virtual clock so 450ms show / 200ms hide timers run deterministically without real sleeps.
+  // Controlled virtual clock so show and hide timers run deterministically.
   let nowMs = 1_000_000
   let nextTimerId = 1
   const scheduledTimers = new Map()
@@ -631,7 +630,9 @@ test('one shared FleetAgentHoverCard renders unified metadata across chat header
 
     // 1. Hover chat header .agent-nick (with rotated historical name).
     await env.hoverEnter(headerNick)
-    await env.advanceTime(460)
+    await env.advanceTime(CHAT_HOVER_MS - 1)
+    assert.equal(env.document.querySelector('.fleet-skill-hover-pane'), null)
+    await env.advanceTime(1)
 
     let panes = env.document.querySelectorAll('.fleet-skill-hover-pane')
     assert.equal(panes.length, 1, 'Exactly one hover card renders despite 3 mounted FleetAgentHoverHosts')
@@ -652,7 +653,7 @@ test('one shared FleetAgentHoverCard renders unified metadata across chat header
 
     // 2. Move directly to inline prose .agent-nick: replaces the single hover card cleanly and never opens .chip-hover-popover.
     await env.hoverEnter(inlineNick)
-    await env.advanceTime(460)
+    await env.advanceTime(CHAT_HOVER_MS)
 
     panes = env.document.querySelectorAll('.fleet-skill-hover-pane')
     assert.equal(panes.length, 1, 'Still only one hover card on screen')
@@ -667,7 +668,9 @@ test('one shared FleetAgentHoverCard renders unified metadata across chat header
 
     // 3. Move to Agents panel directory row pill: same single card component and metadata.
     await env.hoverEnter(directoryWriterPill)
-    await env.advanceTime(LIST_HOVER_MS)
+    await env.advanceTime(LIST_HOVER_MS - 1)
+    assert.equal(env.document.querySelector('[data-agent-hover-id="fleet:writer1"]'), null)
+    await env.advanceTime(1)
 
     panes = env.document.querySelectorAll('.fleet-skill-hover-pane')
     assert.equal(panes.length, 1)
@@ -677,7 +680,7 @@ test('one shared FleetAgentHoverCard renders unified metadata across chat header
 
     // 4. Move to App.tsx ProjectAgentCell pill: same single card component.
     await env.hoverEnter(pickerAgentPill)
-    await env.advanceTime(460)
+    await env.advanceTime(CHAT_HOVER_MS)
 
     panes = env.document.querySelectorAll('.fleet-skill-hover-pane')
     assert.equal(panes.length, 1)

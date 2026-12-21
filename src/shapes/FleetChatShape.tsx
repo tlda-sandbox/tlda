@@ -125,7 +125,7 @@ import { isTerminalAvailableForAgent, visibleChatEvents } from '../fleet/fleet-c
 import type { Suggestion } from '../fleet-data-adapter'
 import { FleetUsageLimitNotice } from './FleetUsageLimitNotice'
 import { usageLimitedTarget } from '../fleet/usage-limited-target'
-import { dropPillOnTarget, commitRegisteredChatFilterDrop, chatInsertBus, filterDropPreview, chipContentStore, openAgentChat, defaultAgentChatTarget } from './FleetPillShape'
+import { dropPillOnTarget, commitRegisteredChatFilterDrop, chatInsertBus, filterDropPreview, chipContentStore, focusExistingAgentChat, defaultAgentChatTarget } from './FleetPillShape'
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter'
 import {
   addedPreviewTerms,
@@ -2229,28 +2229,6 @@ function taskRenderSignature(task: any) {
   ]
 }
 
-
-// Where a chat opened from this one goes, in screen pixels: beside it, on the
-// first side where a 400 x 600 chat fits the window without covering another
-// panel; failing that, a step down and across from it, so it is never exactly
-// on top of one.
-function agentChatScreenPoint(source: HTMLElement | null) {
-  const w = 400, h = 600, gap = 16
-  const rect = source?.getBoundingClientRect()
-  if (!rect) return { x: window.innerWidth / 2, y: window.innerHeight / 2 }
-  const y = Math.max(h / 2, Math.min(window.innerHeight - h / 2, rect.top + h / 2))
-  const panels = [...document.querySelectorAll('.fleet-shape')]
-    .filter(el => getComputedStyle(el).visibility !== 'hidden')
-    .map(el => el.getBoundingClientRect())
-    .filter(r => r.width && r.height)
-  const free = (x: number) => x - w / 2 >= 0 && x + w / 2 <= window.innerWidth
-    && !panels.some(r => x - w / 2 < r.right && x + w / 2 > r.left && y - h / 2 < r.bottom && y + h / 2 > r.top)
-  const right = rect.right + gap + w / 2
-  const left = rect.left - gap - w / 2
-  if (free(right)) return { x: right, y }
-  if (free(left)) return { x: left, y }
-  return { x: rect.left + w / 2 + 32, y: y + 32 }
-}
 
 // Apply a text transform only to non-code regions of HTML.
 // Iterates alternating tag and text segments; tracks <code>/<pre> nesting depth
@@ -5302,9 +5280,6 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
   recordFleetChatRender(shape)
   const editor = useEditor()
   const interactionFrame = useFleetInteractionFrame()
-  // Kept current for the drop target below, which is registered once.
-  const interactionFrameRef = useRef(interactionFrame)
-  useEffect(() => { interactionFrameRef.current = interactionFrame }, [interactionFrame])
   const doc = useContext(ProjectContext)
   const panel = useContext(PanelContext)
   const fleetStyleVars = useFleetStyleVars()
@@ -5527,7 +5502,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
 
   // One buffer per chat: liveEvents is the id-keyed event view for this chat's
   // buffer. Live websocket events and history loads are inputs to that buffer.
-  const homeMessage = shape.type === MINI_CHAT_TYPE ? String(shape.meta?.homeMessage || '') : ''
+  const homeMessage = String(shape.meta?.homeMessage || '')
   const homeEvents = useReferencedChatMessage(homeMessage)
   const events = useMemo(() => {
     if (!homeEvents) return liveEvents
@@ -6483,20 +6458,9 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     })
   }, [addToast, openMarkdownColumn])
 
-  // An agent named in this chat, clicked: its own chat, opened beside this one
-  // the way dropping its pill there would, or the reader's existing chat with
-  // it brought forward.
-  const openChatWithAgentRef = useCallback(async (ref: string) => {
-    const agent = findReferencedAgent(ref, getAgents())
-    if (!agent) {
-      addToast({ title: `${ref} is not in the roster, so there is no chat to open`, severity: 'error' })
-      return
-    }
-    await openAgentChat(editor, fleetAgentExactName(agent), agentChatScreenPoint(shapeContainerRef.current), interactionFrameRef.current)
-  }, [addToast, editor])
   // The interaction-mode glyph on an agent's chat name is that agent's mode
   // control: a tap opens a picker of the three glyphs, and a choice posts the
-  // agent's new mode. A tap anywhere else on the name opens the agent's chat.
+  // agent's new mode. The rest of the name can focus an existing chat.
   const [modePicker, setModePicker] = useState<null | {
     agentId: string
     mode: string
@@ -6505,7 +6469,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     pending: boolean
     error: string | null
   }>(null)
-  const openAgentChatFromTarget = useCallback((target: HTMLElement): boolean => {
+  const handleAgentTap = useCallback((target: HTMLElement): boolean => {
     const ref = (target.closest('.agent-nick[data-agent-id]') as HTMLElement | null)?.dataset.agentId
     if (!ref) return false
     const glyph = target.closest('.agent-mode-glyph') as HTMLElement | null
@@ -6522,17 +6486,21 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       })
       return true
     }
-    void openChatWithAgentRef(ref)
+    const agent = findReferencedAgent(ref, getAgents())
+    if (agent) focusExistingAgentChat(editor, fleetAgentExactName(agent))
     return true
-  }, [openChatWithAgentRef])
+  }, [editor])
 
-  const openRecordFromTarget = useCallback((target: HTMLElement): boolean => {
+  const handleRecordTap = useCallback((target: HTMLElement): boolean => {
     const reference = chatRecordReference(target)
     if (!reference) return false
+    // Consume both a claimed tap and its browser click. A shared message
+    // opens as a panel only when dragged onto open canvas.
+    if (reference.pillType === 'msg') return true
     const mainEditor = (window as Window & { __tldraw_editor__?: Editor }).__tldraw_editor__ || editor
     const beside = (shapeContainerRef.current || reference.element).getBoundingClientRect()
     const at = reference.element.getBoundingClientRect()
-    void openChatRecordReference(mainEditor, clientPointToPage(mainEditor, { x: beside.right + 16, y: at.top }), reference.value)
+    void openChatRecordReference(mainEditor, { x: beside.right + 16, y: at.top }, reference.value)
       .catch(error => addToast({ title: `Could not open ${reference.value}: ${error instanceof Error ? error.message : String(error)}`, severity: 'error' }))
     return true
   }, [addToast, editor])
@@ -6566,8 +6534,8 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     if (openMarkdownChipFromTarget(e.target as HTMLElement, () => e.stopPropagation())) return
     if (openSourcePlaceChip(editor, e.target as HTMLElement, shapeContainerRef.current, message => addToast({ title: message, severity: 'error' }))) { e.preventDefault(); e.stopPropagation(); return }
     if (openChatFileCard(editor, e.target as HTMLElement, shapeContainerRef.current)) { e.preventDefault(); e.stopPropagation(); return }
-    if (openRecordFromTarget(e.target as HTMLElement)) { e.preventDefault(); e.stopPropagation(); return }
-    if (openAgentChatFromTarget(e.target as HTMLElement)) { e.stopPropagation(); return }
+    if (handleRecordTap(e.target as HTMLElement)) { e.preventDefault(); e.stopPropagation(); return }
+    if (handleAgentTap(e.target as HTMLElement)) { e.stopPropagation(); return }
 
     // Copy button on code blocks and unified Bash tool headers
     const copyBtn = (e.target as HTMLElement).closest('.code-block-copy') as HTMLElement | null
@@ -6627,7 +6595,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       label: lbl, page: resolved.page, yTop: top,
       yBottom: bottom, title: target.textContent || lbl || `p.${resolved.page}`,
     }) === 0) beginJump(mainEd).centerOnPoint(canvasPos, { animation: { duration: 300 } })
-  }, [doc, refResolver, labelRegions, editor, handleRefChipClick, openMarkdownChipFromTarget, openAgentChatFromTarget, openRecordFromTarget, addToast])
+  }, [doc, refResolver, labelRegions, editor, handleRefChipClick, openMarkdownChipFromTarget, handleAgentTap, handleRecordTap, addToast])
 
   const inputAreaRef = useRef<HTMLDivElement>(null)
   const terminalTopRef = useRef<HTMLDivElement>(null)
@@ -7737,10 +7705,10 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
   // case the conversation is unchanged and the view must not move.
   const firstFilterRunRef = useRef(true)
   useEffect(() => {
-    // A mini chat opens at the message it was peeled from, not the tail.
+    // Both a reference panel and a peeled mini chat open at the cited message.
     const first = firstFilterRunRef.current
     firstFilterRunRef.current = false
-    if (first && shape.type === MINI_CHAT_TYPE && shape.meta?.homeMessage) return
+    if (first && homeMessage) return
     if (renameRewriteKeyRef.current !== null && renameRewriteKeyRef.current === filterKey) {
       renameRewriteKeyRef.current = null
       return
@@ -9213,11 +9181,10 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       e.stopImmediatePropagation()
       e.preventDefault()
       suppressSkillHoverDuringChatDrag()
+      // Let the previous claim clean up its own drag before replacing the ref.
+      dragCoordinator.claim(onPointerMove, onPointerUp, cancelDrag, e.pointerId)
       dragRef.current = drag
       downTargetEl = target
-
-      // Use shared drag coordinator instead of per-drag capture listeners
-      dragCoordinator.claim(onPointerMove, onPointerUp, cancelDrag)
     }
 
     function onPointerDown(e: PointerEvent) {
@@ -9836,8 +9803,8 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
         if (downTargetEl) {
           if (!openChatPlaceLink(editor, downTargetEl, shapeContainerRef.current, message => addToast({ title: message, severity: 'error' }))
             && !openProjectPageLink(editor, downTargetEl, docRef.current, message => addToast({ title: message, severity: 'error' }))
-            && !openRecordFromTarget(downTargetEl)
-            && !openAgentChatFromTarget(downTargetEl)
+            && !handleRecordTap(downTargetEl)
+            && !handleAgentTap(downTargetEl)
             && !openSourceLineChip(downTargetEl)
             && !openMarkdownChipFromTarget(downTargetEl, () => {})
             && !openSourcePlaceChip(editor, downTargetEl, shapeContainerRef.current, message => addToast({ title: message, severity: 'error' }))) openChatFileCard(editor, downTargetEl, shapeContainerRef.current)
@@ -9907,7 +9874,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       document.removeEventListener('pointerup', clearPendingPointer, { capture: true })
       document.removeEventListener('pointercancel', clearPendingPointer, { capture: true })
     }
-  }, [addToast, chatLogEl, editor, interactionFrame, senderDragEditor, senderDragFrame, openAgentChatFromTarget, openRecordFromTarget, openMarkdownChipFromTarget, suppressSkillHoverDuringChatDrag])
+  }, [addToast, chatLogEl, editor, interactionFrame, senderDragEditor, senderDragFrame, handleAgentTap, handleRecordTap, openMarkdownChipFromTarget, suppressSkillHoverDuringChatDrag])
 
   // Deleting an in-flight pill belongs to unmount alone, so it is its own effect.
   // It used to sit in the cleanup above, which re-runs on every dep change --
@@ -10079,12 +10046,12 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
             only way to open the pane. */}
         {maximize?.maximized && <div ref={terminalTopRef} className="index-chat-top-edge" />}
         <FleetPanelButtonGroup editor={editor} shape={shape} maximize={maximize}>
-          {shape.type === MINI_CHAT_TYPE && (
+          {homeMessage && (
             <button
               className="fleet-home-btn"
               onPointerUp={(e) => {
                 stopEventPropagation(e)
-                if (shape.meta?.homeMessage) anchoredListRef.current?.scrollToKey(String(shape.meta.homeMessage))
+                anchoredListRef.current?.scrollToKey(homeMessage)
               }}
               title="Back to the message this was peeled from"
             >⌂</button>
@@ -10138,7 +10105,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
                 indexMaximized={maximize?.maximized}
                 resetKey={filterKey}
                 persistKey={shape.id}
-                homeKey={shape.type === MINI_CHAT_TYPE && shape.meta?.homeMessage ? String(shape.meta.homeMessage) : null}
+                homeKey={homeMessage || null}
                 style={{ flex: 1, minHeight: 0 }}
                 setScroller={setAnchoredChatScroller}
                 initialHistoryWindow={CHAT_FIRST_PAGE}

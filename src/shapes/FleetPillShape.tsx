@@ -546,6 +546,18 @@ export function commitRegisteredChatFilterDrop(
   if (pillType === 'agent') completeFleetAgentChatDrop(getHumanId(), getDeviceId())
 }
 
+// A missed filter target alone does not mean the pointer reached the canvas.
+// Mini chats and annotations live in the document layer, outside the HUD registry.
+function isChatCanvasDrop(editor: Editor, screen: { x: number; y: number }) {
+  const el = document.elementFromPoint(screen.x, screen.y)
+  if (!el?.closest('.tl-canvas') || el.closest('.fleet-shape')) return false
+  const hit = editor.getShapeAtPoint(editor.screenToPage(screen), {
+    hitInside: true, hitLocked: true, margin: 0,
+    filter: shape => String(shape.type) !== 'fleet-pill' && !FLEET_TYPES.has(shape.type),
+  })
+  return !hit || ['svg-page', 'html-page'].includes(hit.type)
+}
+
 /**
  * Drop a pill value on whatever is under the given page position.
  * - Agent/label pills over fleet-chat → update filter
@@ -649,7 +661,8 @@ export async function dropPillOnTarget(
   // collector. `wm.hitTest` converts the probe point into each candidate's own
   // layer first, so a hit is decided in the frame the shape actually lives in.
   const dropFrame = frame
-  const allChats = hitEditor.getCurrentPageShapes().filter(s => (s.type as string) === 'fleet-chat')
+  const panels = hitEditor.getCurrentPageShapes().filter(s => FLEET_TYPES.has(s.type) && !hitEditor.isShapeHidden(s.id))
+  const allChats = panels.filter(s => (s.type as string) === 'fleet-chat')
   const hitShape: any = fleetShapesUnderPointer(hitEditor, dropFrame, targetPagePoint, allChats)[0]?.shape
 
   // Whether the drop landed on ANY fleet shape (the HUD), not just a fleet-chat.
@@ -657,12 +670,7 @@ export async function dropPillOnTarget(
   // fixed overlay and becomes undismissable. So if the drop is over a fleet
   // shape and isn't a handled fleet-chat interaction, the create paths below
   // evaporate it (see the guard before the create branches).
-  const overFleet = fleetShapesUnderPointer(
-    hitEditor,
-    dropFrame,
-    targetPagePoint,
-    hitEditor.getCurrentPageShapes().filter(s => FLEET_TYPES.has(s.type as string)),
-  ).length > 0
+  const overFleet = fleetShapesUnderPointer(hitEditor, dropFrame, targetPagePoint, panels).length > 0
 
   if (hitShape && hitShape.type === 'fleet-chat') {
 
@@ -733,11 +741,14 @@ export async function dropPillOnTarget(
   } else {
     const pill: unknown = editor.getShape(pillId)
     const pillType = isFleetPillRecord(pill) ? pill.props.pillType : undefined
-    if (isFleetPillRecord(pill) && !overFleet &&
+    const screen = pagePointToClient(hitEditor, targetPagePoint, frame.viewportId)
+    if (pillType === 'agent' || pillType === 'label' || pillType === 'team' || pillType === 'msg' || pillType === 'task') {
+      if (overFleet || !isChatCanvasDrop(createEditor, screen)) return
+    }
+    if (isFleetPillRecord(pill) &&
         (pillType === 'task' || (pillType === 'msg' && !pill.meta.sourceMessage && parseCanonicalEventReference(pill.props.value)))) {
-      const screen = pagePointToClient(hitEditor, targetPagePoint, frame.viewportId)
       try {
-        await openChatRecordReference(createEditor, createEditor.screenToPage(screen), String(pill.props.value))
+        await openChatRecordReference(createEditor, screen, String(pill.props.value))
       } catch (error) {
         showError?.(`Could not open ${pill.props.value}: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -751,7 +762,7 @@ export async function dropPillOnTarget(
       // Resolve the destination's frame after classifying the source: Markdown
       // opens a fleet panel; other rendered documents open a document card.
       try {
-        await openChatDocument(createEditor, pagePointToClient(hitEditor, targetPagePoint, frame.viewportId), String(pill.props.value).slice(5), placeCard.title, undefined, 'drop', undefined, showError)
+        await openChatDocument(createEditor, screen, String(pill.props.value).slice(5), placeCard.title, undefined, 'drop', undefined, showError)
       } catch (error) {
         showError?.(`Could not open ${placeCard.title}: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -759,7 +770,7 @@ export async function dropPillOnTarget(
     }
     // A message dropped on the document peels its conversation into a mini chat
     // there: the sender's, or the chat's own when the sender is the reader.
-    if (isFleetPillRecord(pill) && pillType === 'msg' && !overFleet) {
+    if (isFleetPillRecord(pill) && pillType === 'msg') {
       const meta = (pill as any).meta || {}
       const sender = String(meta.sourceAgent || '')
       let filter: [string, string][][] = []
@@ -770,7 +781,6 @@ export async function dropPillOnTarget(
       // The drop point is in the frame the drag was in (the screen layer, for a
       // message still inside the chat's projection); the mini chat lives on the
       // document, so go through the screen point.
-      const screen = pagePointToClient(hitEditor, targetPagePoint, frame.viewportId)
       await createMiniChat(createEditor, createEditor.screenToPage(screen), filter, meta.sourceMessage ? String(meta.sourceMessage) : undefined)
       return
     }
@@ -786,9 +796,8 @@ export async function dropPillOnTarget(
     // artifact off by the overlay transform — non-zero whenever the layout has
     // ridden the document. Naming the same viewport on both sides makes the
     // round trip the identity it was always assumed to be.
-    const reportDropScreenPoint = pagePointToClient(hitEditor, targetPagePoint, frame.viewportId)
     if (isFleetPillRecord(pill) && (pillType === 'file' || pillType === 'doc') &&
-        await createReportArtifactShapeFromPill(createEditor, reportDropScreenPoint, frame, pill, content, showError)) {
+        await createReportArtifactShapeFromPill(createEditor, screen, frame, pill, content, showError)) {
       return
     }
   }
@@ -961,17 +970,8 @@ function retargetOwnedFleetChat(editor: Editor, chat: TLShape, target: FleetFilt
   return chat.id
 }
 
-/**
- * Open the chat addressed to an agent, as dropping that agent's pill on the
- * canvas does, or bring forward the one of this reader's chats already
- * addressed to it. `screenPoint` is where a new chat is centred, in `frame`.
- */
-export async function openAgentChat(
-  editor: Editor,
-  agentName: string,
-  screenPoint: { x: number; y: number },
-  frame: FleetInteractionFrame,
-): Promise<string | null> {
+/** Taps can switch conversations. Only a drop on open canvas creates a panel. */
+export function focusExistingAgentChat(editor: Editor, agentName: string): string | null {
   const target = defaultAgentChatTarget(agentName)
   const agentFilter = fleetFilterForPillDrop('agent', agentName)
   const indexChat = editor.getShape('shape:index-chat' as TLShapeId)
@@ -990,10 +990,7 @@ export async function openAgentChat(
     completeFleetAgentChatDrop(getHumanId(), getDeviceId())
     return retargetedId
   }
-  editor.markHistoryStoppingPoint?.()
-  const id = await placeFleetShapeAtScreenPoint(editor, 'fleet-chat', screenPoint.x, screenPoint.y, CHAT_W, CHAT_H, target, { frame })
-  if (id) completeFleetAgentChatDrop(getHumanId(), getDeviceId())
-  return id
+  return null
 }
 
 /**

@@ -15,6 +15,9 @@ import { paperItemName } from '../../shared/paper-item-link.mjs'
 import { createDocCard, createReadingCard, docPlaceCard, paperCardPoint } from './InlineDocShape'
 import { documentSourceFile } from './document-download.mjs'
 import { createMiniChat } from './MiniChatShape'
+import { createHudPanel } from './fleet-utils'
+import { panelPreview } from './fleet-placement'
+import { FLEET_TOOL_DIMS } from './fleet-panel-registry'
 import { parseCanonicalEventReference } from '../../shared/canonical-references.mjs'
 import { fleetSearchResultAgentChatFilter } from '../../shared/filter-semantics.mjs'
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter'
@@ -49,8 +52,8 @@ export function chatRecordReference(target: HTMLElement) {
   return event ? { element, value: event.canonical, pillType: 'msg' } : null
 }
 
-/** Resolve the named record before opening the existing conversation card. */
-export async function openChatRecordReference(editor: Editor, point: { x: number; y: number }, reference: string) {
+/** Keep the opening point in client coordinates until we know the destination layer. */
+export async function openChatRecordReference(editor: Editor, screen: { x: number; y: number }, reference: string) {
   const eventRef = parseCanonicalEventReference(reference)
   let event
   let agent
@@ -77,7 +80,12 @@ export async function openChatRecordReference(editor: Editor, point: { x: number
   const filter = fleetSearchResultAgentChatFilter({ ...event, from: sender, to: event.to || event.to_id, agentId: agent }, { agents: getAgents() }) as [string, string][][]
   const conversation = filter.length ? filter : fleetFilterForPillDrop('agent', sender)
   if (!conversation.length) throw new Error(`${reference}: conversation unavailable`)
-  return createMiniChat(editor, point, conversation, String(event.id), { composer: true })
+  const homeMessage = String(event.id)
+  if (getHudEditor() === editor) {
+    const rect = panelPreview(editor, screen, FLEET_TOOL_DIMS['fleet-chat'])
+    return createHudPanel(editor, 'fleet-chat', rect, { filter: conversation }, { homeMessage })
+  }
+  return createMiniChat(editor, clientPointToPage(editor, screen), conversation, homeMessage, { composer: true })
 }
 
 /** A document link in chat: what a tap or drag puts on the canvas. */

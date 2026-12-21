@@ -731,13 +731,13 @@ export async function placeFleetShapeAtCursor(
   })
 }
 
-export function createHudPanel(editor: Editor, type: string, rect: PanelRect, props: Record<string, unknown> = {}) {
+export function createHudPanel(editor: Editor, type: string, rect: PanelRect, props: Record<string, unknown> = {}, meta?: TLShape['meta']) {
   const view = hudPlacement(editor)
   if (view) rememberHudPlacement(editor, view)
   const position = view ? panelPosition(view, rect)
-    : clientPointToPage(editor, rect, FLEET_HUD_VIEWPORT_ID as TLViewportId)
+    : { ...clientPointToPage(editor, rect, FLEET_HUD_VIEWPORT_ID as TLViewportId), meta: {} }
   return createOwnedFleetPanelShape(editor, {
-    type, ...position, props: { ...props, w: rect.w, h: rect.h },
+    type, ...position, meta: { ...meta, ...position.meta }, props: { ...props, w: rect.w, h: rect.h },
   })
 }
 

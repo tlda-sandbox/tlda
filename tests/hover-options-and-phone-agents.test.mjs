@@ -212,18 +212,18 @@ test('phone agents panel and chat filter choices support tap-to-switch, pan-y sc
   const chatSource = read('src/shapes/FleetChatShape.tsx')
   const css = read('src/shapes/fleet-chat.css')
 
-  // FleetAgentsShape: tap opens/retargets chat; non-directory pills retain the touch hold.
-  assert.match(agentsSource, /openAgentChat\(editor,\s*r\.exactName/)
+  // A tap switches an existing chat. Non-directory pills retain the touch hold.
+  assert.match(agentsSource, /focusExistingAgentChat\(editor,\s*r\.exactName/)
   assert.match(agentsSource, /if \(e\.pointerType === 'touch'\)/)
   assert.match(agentsSource, /TOUCH_DRAG_HOLD_MS/)
 
-  // openAgentChat: retargets shape:index-chat and phone's owned chat in place (with lock preservation), while preserving desktop new-chat placement
+  // Keep the index and phone chat in place. A tap cannot create a panel.
   const openFn = pillSource.slice(pillSource.indexOf('function retargetOwnedFleetChat'), pillSource.indexOf('function annotationCardTarget'))
   assert.match(openFn, /shape:index-chat/)
   assert.match(openFn, /phone-mode/)
   assert.match(openFn, /isPhoneViewport\(\)/)
   assert.match(openFn, /retargetOwnedFleetChat\(editor,\s*primaryChat,\s*target\)/)
-  assert.match(openFn, /placeFleetShapeAtScreenPoint\(editor,\s*'fleet-chat'/)
+  assert.doesNotMatch(openFn, /placeFleetShapeAtScreenPoint|createHudPanel|createFleetShape/)
 
   // FleetChatFilterMode & FleetUnreadAgentRail: load awake agents, paginate on scroll, filter by search/awake, and switch filter on tap
   const filterMode = chatSource.slice(chatSource.indexOf('export function FleetChatFilterMode('))

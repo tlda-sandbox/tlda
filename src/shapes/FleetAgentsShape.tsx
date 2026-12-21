@@ -33,7 +33,7 @@ import { useFleetAgents, useFleetAgentTotals, useFleetTasks, useFleetProjectChoi
 import { useFleetChatAgents } from '../fleet-data-adapter'
 import { agentPanelSortDescription, clickColumn, fleetAgentProject, normalizeAgentsView, shouldPageMoreAgentRows, type AgentPanelSort, type AgentPanelView } from './fleet-agent-panel-order'
 import { bookPickerRows, currentProjectFirst } from '../../shared/project-picker.mjs'
-import { dropPillOnTarget, openAgentChat } from './FleetPillShape'
+import { dropPillOnTarget, focusExistingAgentChat } from './FleetPillShape'
 import { deleteFleetPill } from './fleet-pill-forensics'
 import { markFleetPillActive, markFleetPillInactive, transientFleetPillProps } from './fleet-pill-transient'
 import { agentDisplayLabel, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
@@ -290,7 +290,6 @@ const FleetAgentListItem = memo(function FleetAgentListItem({
   agent, capability, spawnModels, tasks, expanded, isChild, childCount, childrenFolded, knownProjects, clock, placedByTs, placedByName, onCycle, startDrag,
 }: FleetAgentListItemProps) {
   const editor = useEditor()
-  const frame = useFleetInteractionFrame()
   // The clock is a dependency so relative times are formatted afresh on its
   // tick, and the daemon entry so a daemon going down shows at once.
   // A parent placed by a subagent shows the time that placed it, starred, so the
@@ -329,8 +328,8 @@ const FleetAgentListItem = memo(function FleetAgentListItem({
       onMoveAccount={moveAccount}
       onAgentPointerDown={(e, r) => {
         e.stopPropagation()
-        startDrag(e, 'agent', r.exactName, r.displayName, r.color, (ev) => {
-          void openAgentChat(editor, r.exactName, { x: ev.clientX, y: ev.clientY }, frame)
+        startDrag(e, 'agent', r.exactName, r.displayName, r.color, () => {
+          focusExistingAgentChat(editor, r.exactName)
         })
       }}
       onLabelPointerDown={(e, label) => startDrag(e, 'label', label, label, fleetAgentLabelColor(label))}
@@ -370,6 +369,7 @@ export class FleetAgentsShapeUtil extends BaseBoxShapeUtil<any> {
 // --- Drag-to-create-pill handler ---
 
 interface DragState {
+  pointerId: number
   pillId: string | null
   pillType: 'agent' | 'label' | 'team'
   value: string
@@ -436,12 +436,9 @@ export function usePillDrag() {
   }, [editor, restoreHeldTouchAction, clearDirectoryTouch])
 
   const claimActiveDrag = useCallback((initialDrag: DragState) => {
-    dragRef.current = initialDrag
-    setGrabbing(true)
-
     // Claim the shared drag coordinator — one global listener pair handles
     // move/up events, eliminating capture-phase registration races.
-    return dragCoordinator.claim(
+    const cancelClaim = dragCoordinator.claim(
       // onMove
       (ev: PointerEvent) => {
         const drag = dragRef.current
@@ -535,7 +532,11 @@ export function usePillDrag() {
         drag.onDragComplete?.()
       },
       cancelDrag,
+      initialDrag.pointerId,
     )
+    dragRef.current = initialDrag
+    setGrabbing(true)
+    return cancelClaim
   }, [cancelDrag, editor, frame, restoreHeldTouchAction, clearDirectoryTouch])
 
   const startDrag = useCallback((
@@ -552,7 +553,7 @@ export function usePillDrag() {
     stopEventPropagation(e)
     pendingTouchCleanupRef.current?.()
     const initialDrag: DragState = {
-      pillId: null, pillType, value, displayName, color,
+      pointerId: e.pointerId, pillId: null, pillType, value, displayName, color,
       startX: e.clientX, startY: e.clientY, started: false, onTap, onDragComplete,
     }
 

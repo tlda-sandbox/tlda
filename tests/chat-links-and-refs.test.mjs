@@ -100,6 +100,7 @@ function setup(html = '', overrides = {}, fetchImpl = null) {
     '../sourceMap': { resolveSourcePlace: () => null, firstTypesetLine: () => null },
     '../paperLeanJump': {}, '../paperLeanVisibility': {}, '../leanCircuitPoints': {}, '../placeStack': {},
     '../canvasJump': { beginJump: editor => editor },
+    '../spatialDocumentWorld': { SPATIAL_MAP_ZOOM: 0.28, SPATIAL_MID_ZOOM: 0.5 },
     // A .qmd page in the open workspace; these tests open no such page.
     '../panels/helpers': { navigateToSourcePage: () => false },
     '../docviewReference': { updateReferenceDocviews: () => 0 },
@@ -113,6 +114,9 @@ function setup(html = '', overrides = {}, fetchImpl = null) {
     '../../shared/paper-item-link.mjs': paperItemLink,
     './InlineDocShape': { docPlaceCard, createDocCardBeside: (...args) => opened.push(args), createDocCard: (editor, point, card) => { opened.push([editor, point, null, card]); return 'shape:card' } },
     './MiniChatShape': { createMiniChat: async (...args) => { opened.push(args); return 'shape:card' } },
+    './fleet-utils': {},
+    './fleet-placement': {},
+    './fleet-panel-registry': {},
     '../../shared/canonical-references.mjs': canonical,
     '../../shared/filter-semantics.mjs': { fleetSearchResultAgentChatFilter },
     './fleet-pill-drop-filter': { fleetFilterForPillDrop },
@@ -496,8 +500,11 @@ function renderedSearchHarness(results) {
   const cards = [], chats = [], tabs = []
   h.dom.window.open = (...args) => tabs.push(args)
   h.dom.window.__tldraw_editor__ = { markHistoryStoppingPoint() {}, getCurrentPageId: () => 'page:main', getShape: () => undefined }
+  const arrow = {}
+  runInNewContext(compile(read('FleetDiagonalArrow.tsx')), { exports: arrow, React })
   const imports = {
     react: React,
+    './FleetDiagonalArrow': arrow,
     tldraw: { stopEventPropagation: event => event.stopPropagation() },
     './InlineDocShape': { docPlaceCard: (url, title) => ({ url, title }), createDocCardBeside: (...args) => cards.push(args) },
     '../authToken': { appendToken: url => url },
@@ -696,13 +703,38 @@ function pointerHarness(html) {
     logEl: state.dom.window.document.querySelector('main'),
     editor: { getCurrentToolId: () => 'select', markEventAsHandled() {}, getShape: () => undefined },
     isSelectedRef: { current: false }, agentNamesRef: { current: {} }, agentExactNamesRef: { current: {} },
-    liveEvents: [], isTouchLikePointer: () => false,
+    liveEvents: [], isTouchLikePointer: () => false, senderDragEditor: undefined, senderDragFrame: undefined,
     ctxRef: { current: {} }, getFleetAgentNickColor: () => '#888',
     claimDrag: drag => claimed.push(drag), timeShort, canonicalEventReference: canonical.canonicalEventReference,
   }
   const down = evaluateFunction('FleetChatShape.tsx', 'onPointerDown', globals, 'const isDraggable')
   return { ...state, claimed, down: (button, extra = {}) => down({ target: state.target, button, clientX: 5, clientY: 6, pointerId: 1, ...extra }) }
 }
+
+test('a chat drag only follows its own pointer while pressed and ends on a missed release', () => {
+  const { window } = new JSDOM()
+  const { document } = window
+  const exports = {}
+  runInNewContext(compile(read('dragCoordinator.ts')), { exports, window, document })
+  const drag = exports.dragCoordinator
+  const events = []
+  const claim = () => drag.claim(() => events.push('move'), () => events.push('drop'), () => events.push('cancel'), 5)
+  const emit = (type, pointerId, buttons) => document.dispatchEvent(Object.assign(new window.Event(type), { pointerId, pointerType: 'mouse', buttons }))
+  claim()
+  emit('pointermove', 6, 1)
+  emit('pointerup', 6, 0)
+  emit('pointercancel', 6, 0)
+  assert.deepEqual(events, [])
+  emit('pointermove', 5, 0)
+  emit('pointerup', 5, 0)
+  assert.deepEqual(events, ['cancel'])
+  assert.equal(drag.isActive, false)
+  claim()
+  emit('pointermove', 5, 1)
+  emit('pointerup', 5, 0)
+  assert.deepEqual(events, ['cancel', 'move', 'drop'])
+  window.close()
+})
 
 test('only primary presses claim agent and reference drags; modified links remain native', () => {
   for (const html of [
@@ -1105,6 +1137,35 @@ test('message clicks resolve the exact event; task clicks resolve the original d
   assert.equal(h.opened[1][2][0][0][1], 'writer', 'uses the task assignee conversation')
 })
 
+test('a shared message in the HUD opens a chat at the client point with its message anchor', async () => {
+  const editor = {}
+  const point = { x: 730, y: 340 }
+  const size = { w: 400, h: 600 }
+  const rect = { x: 530, y: 40, ...size }
+  const panels = []
+  const h = setup('', {
+    '../wm/editor-host-bridge': { getHudEditor: () => editor },
+    '../wm/viewport-coordinates': { clientPointToPage: () => assert.fail('document camera used for HUD opening') },
+    './fleet-panel-registry': { FLEET_TOOL_DIMS: { 'fleet-chat': size } },
+    './fleet-placement': { panelPreview: (ed, at, dims) => {
+      assert.equal(ed, editor)
+      assert.equal(at, point)
+      assert.equal(dims, size)
+      return rect
+    } },
+    './fleet-utils': { createHudPanel: (...args) => panels.push(args) },
+  })
+  await h.api.openChatRecordReference(editor, point, 'chat#10000001')
+  assert.equal(h.opened.length, 0)
+  assert.equal(panels.length, 1)
+  const [ed, type, bounds, props, meta] = panels[0]
+  assert.equal(ed, editor)
+  assert.equal(type, 'fleet-chat')
+  assert.equal(bounds, rect)
+  assert.equal(props.filter[0][0][1], 'writer')
+  assert.equal(meta.homeMessage, '10000001')
+})
+
 test('unavailable records do not create misleading empty conversations', async () => {
   const h = setup()
   await assert.rejects(h.api.openChatRecordReference('editor', { x: 0, y: 0 }, 'chat#10000002'), /message unavailable/)
@@ -1142,8 +1203,7 @@ test('a chat opened from a reference renders its composer; a peeled message stay
   const editor = { createShape: shape => created.push(shape) }
   const createMiniChat = realMiniChat(created)
   const h = setup('', { './MiniChatShape': { createMiniChat } })
-  // Click (openRecordFromTarget) and canvas drop (dropPillOnTarget, below) both
-  // open through openChatRecordReference.
+  // Without a HUD, opening a reference still gives the reader a composer.
   await h.api.openChatRecordReference(editor, { x: 12, y: 13 }, 'chat#10000001')
   await h.api.openChatRecordReference(editor, { x: 12, y: 13 }, 'fleet:abcd-mw123456')
   for (const shape of created) {
@@ -1157,13 +1217,15 @@ test('a chat opened from a reference renders its composer; a peeled message stay
   assert.equal(composerShown({ type: 'fleet-chat' }), true, 'an ordinary chat has its composer')
 })
 
-function dropHarness(value, pillType, onComposer) {
+function dropHarness(value, pillType, onComposer, hit = null) {
   const inserts = [], opened = []
   const pill = { id: 'shape:pill', type: 'fleet-pill', props: { pillType, value, displayName: value }, meta: {} }
   const chat = { id: 'shape:chat', type: 'fleet-chat' }
   const editor = {
     getShape: () => pill, markHistoryStoppingPoint() {},
     getCurrentPageShapes: () => onComposer ? [chat] : [],
+    isShapeHidden: () => false,
+    getShapeAtPoint: () => hit,
     getShapePageBounds: () => ({ x: 0, y: 0, w: 400, h: 600 }),
     screenToPage: point => point,
   }
@@ -1177,6 +1239,10 @@ function dropHarness(value, pillType, onComposer) {
     pagePointToClient: (_, point) => point,
     openChatRecordReference: async (...args) => opened.push(args),
   }
+  globals.isChatCanvasDrop = evaluateFunction('FleetPillShape.tsx', 'isChatCanvasDrop', {
+    FLEET_TYPES: globals.FLEET_TYPES,
+    document: { elementFromPoint: () => ({ closest: selector => selector === '.tl-canvas' }) },
+  })
   const drop = evaluateFunction('FleetPillShape.tsx', 'dropPillOnTarget', globals)
   return { inserts, opened, run: () => drop(editor, pill.id, value, { x: 10, y: 590 }, { viewportId: 'hud' }, value) }
 }
@@ -1195,9 +1261,53 @@ test('composer drops insert canonical refs; canvas drops open records rather tha
   assert.deepEqual(place.inserts, ['/docs/course/chapter.html#L420'])
 })
 
-test('claimed taps open records and places; a completed drag suppresses the subsequent browser click', () => {
+test('a reference dropped on a mini chat or annotation cannot open another chat through it', async () => {
+  for (const type of ['mini-chat', 'math-note', 'geo', 'svg-page']) {
+    const h = dropHarness('chat#10000001', 'msg', false, { type })
+    await h.run()
+    assert.equal(h.opened.length, type === 'svg-page' ? 1 : 0, type)
+    assert.equal(h.inserts.length, 0)
+  }
+})
+
+test('a name tap can switch a conversation but cannot create one on desktop', () => {
+  const existing = { id: 'shape:chat', type: 'fleet-chat' }
+  const focus = evaluateFunction('FleetPillShape.tsx', 'focusExistingAgentChat', {
+    defaultAgentChatTarget: () => ({ filter: [] }),
+    fleetFilterForPillDrop: () => [],
+    chatWithFilter: chats => chats[0],
+    isMyFleetShape: () => true,
+    retargetOwnedFleetChat: (_, chat) => chat.id,
+  })
+  const editor = { getShape: () => null, getCurrentPageShapes: () => [] }
+  assert.equal(focus(editor, 'writer'), null)
+  editor.getCurrentPageShapes = () => [existing]
+  assert.equal(focus(editor, 'writer'), existing.id)
+})
+
+test('a shared message tap is consumed without opening a panel, while a task tap opens the task', () => {
+  const start = chatSource.indexOf('const handleRecordTap =')
+  const end = chatSource.indexOf('const handleDocLinkClick =', start)
+  const opened = []
+  const h = setup('')
+  const tap = runInNewContext(compile(chatSource.slice(start, end) + '\nhandleRecordTap'), {
+    useCallback: fn => fn, window: {}, editor: {}, shapeContainerRef: { current: null },
+    chatRecordReference: h.api.chatRecordReference, addToast: assert.fail,
+    openChatRecordReference: async (_, __, ref) => opened.push(ref),
+  })
+  for (const ref of ['chat#10000001', '#10000001', 'fleet:abcd-mw123456']) {
+    const target = new JSDOM(autoDereferenceChatHtml(ref)).window.document.querySelector('.ref-chip')
+    assert.equal(tap(target), true)
+  }
+  assert.deepEqual(opened, ['fleet:abcd-mw123456'])
+})
+
+test('claimed taps use the same record and agent actions as clicks and suppress the subsequent browser click', () => {
   const body = functionSource('FleetChatShape.tsx', 'onPointerUp', 'const drag = dragRef.current')
-  assert.match(body, /openRecordFromTarget\(downTargetEl\)/)
+  for (const handler of ['handleRecordTap', 'handleAgentTap']) {
+    assert.ok(body.includes(handler + '(downTargetEl)'))
+    assert.ok(chatSource.includes(handler + '(e.target as HTMLElement)'))
+  }
   assert.match(body, /openChatPlaceLink\(editor, downTargetEl/)
   assert.match(body, /openChatFileCard\(editor, downTargetEl/, 'a tapped non-Markdown file opens its card')
   assert.ok(body.indexOf('suppressNativeChipClickUntilRef.current =') < body.indexOf('if (!drag.started)'), 'both tap and drag consume a synthesized click')
@@ -1577,7 +1687,8 @@ const activityCtx = {
 }
 const activityCardHtml = () => autoDereferenceChatHtml(renderActivityGroup([
   { from: 'fleet:builder', timestamp: '2026-11-23T18:00:00Z', _dbId: 10690001, _toolName: 'mcp__tlda__chat', _toolInput: { to: 'cloud-lead-ii', message: 'build ok' }, _toolStatus: 'completed' },
-], activityCtx), { agents: labelAgents })
+  { from: 'fleet:builder', timestamp: '2026-11-23T18:00:01Z', _dbId: 10690002, _isText: true, _text: 'idio-build-check reported to cloud-lead-ii' },
+], activityCtx, { proseFoldId: 'update' }), { agents: labelAgents })
 
 function pressInActivityCard(selector) {
   const h = pointerHarness(activityCardHtml())
@@ -1589,8 +1700,8 @@ function pressInActivityCard(selector) {
 }
 
 for (const [form, selector, name] of [
-  ['activity card header name', '.activity-header .activity-agent .agent-nick[data-agent-id]', 'idio-build-check'],
-  ['activity card header summary name', '.activity-header .activity-last-tool .agent-nick[data-agent-id]', 'cloud-lead-ii'],
+  ['activity card header name', '.activity-header .activity-latest-prose .agent-nick[data-agent-id="fleet:builder"]', 'idio-build-check'],
+  ['activity card header summary name', '.activity-header .activity-latest-prose .agent-nick[data-agent-id="fleet:lead"]', 'cloud-lead-ii'],
   ['activity card badge name', '.activity-badge .agent-nick[data-agent-id]', 'idio-build-check'],
   ['tool-call row argument name', '.tool-line .tool-arg .agent-nick[data-agent-id]', 'cloud-lead-ii'],
 ]) {

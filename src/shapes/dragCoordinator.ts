@@ -13,6 +13,7 @@
  */
 
 interface DragHandlers {
+  pointerId?: number
   onMove: (e: PointerEvent) => void
   onUp: (e: PointerEvent) => void
   onCancel?: () => void
@@ -35,28 +36,38 @@ function installListeners() {
   if (installed) return
   installed = true
 
-  document.addEventListener('pointermove', (e: PointerEvent) => {
-    if (!active) return
-    e.stopImmediatePropagation()
-    e.preventDefault()
-    active.onMove(e)
-  }, { capture: true })
-
-  document.addEventListener('pointerup', (e: PointerEvent) => {
-    if (!active) return
-    e.stopImmediatePropagation()
-    const handlers = active
-    setActive(null)
-    handlers.onUp(e)
-  }, { capture: true })
-
   const cancelActive = () => {
     if (!active) return
     const handlers = active
     setActive(null)
     handlers.onCancel?.()
   }
-  document.addEventListener('pointercancel', cancelActive, { capture: true })
+  const ownsPointer = (e: PointerEvent) => active?.pointerId === undefined || active.pointerId === e.pointerId
+
+  document.addEventListener('pointermove', (e: PointerEvent) => {
+    if (!active || !ownsPointer(e)) return
+    // If the release happened outside this document, the next hover must
+    // cancel the stale drag before it can pick up a pill.
+    if (active.pointerId !== undefined && e.pointerType === 'mouse' && !(e.buttons & 1)) {
+      cancelActive()
+      return
+    }
+    e.stopImmediatePropagation()
+    e.preventDefault()
+    active.onMove(e)
+  }, { capture: true })
+
+  document.addEventListener('pointerup', (e: PointerEvent) => {
+    if (!active || !ownsPointer(e)) return
+    e.stopImmediatePropagation()
+    const handlers = active
+    setActive(null)
+    handlers.onUp(e)
+  }, { capture: true })
+
+  document.addEventListener('pointercancel', e => {
+    if (ownsPointer(e)) cancelActive()
+  }, { capture: true })
   // NOT lostpointercapture. Touch pointers are *implicitly* captured by the
   // browser to the element that received pointerdown; that capture is released
   // — firing lostpointercapture — as a normal part of a touch drag, e.g. when
@@ -86,10 +97,10 @@ function installListeners() {
 
 export const dragCoordinator = {
   /** Claim the drag — only one drag can be active at a time. */
-  claim(onMove: (e: PointerEvent) => void, onUp: (e: PointerEvent) => void, onCancel?: () => void) {
+  claim(onMove: (e: PointerEvent) => void, onUp: (e: PointerEvent) => void, onCancel?: () => void, pointerId?: number) {
     installListeners()
     active?.onCancel?.()
-    const handlers = { onMove, onUp, onCancel }
+    const handlers = { onMove, onUp, onCancel, pointerId }
     setActive(handlers)
     return () => {
       if (active !== handlers) return
