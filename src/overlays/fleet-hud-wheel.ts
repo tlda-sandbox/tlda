@@ -24,12 +24,18 @@ export function dispatchMainCanvasWheel(mainEditor: Editor, e: Pick<WheelEvent,
   })
 }
 
+export type FleetChatWheelIntent = (
+  deltaY: number, deltaMode: number, deltaX: number, owner?: 'chat', clampedDown?: boolean
+) => void
+
 export function scrollFleetChatWheel(log: HTMLElement, e: WheelEvent, owner?: 'chat') {
-  log.scrollTop += e.deltaY
+  const previousTop = log.scrollTop
+  log.scrollTop = previousTop + e.deltaY
+  const clampedDown = e.deltaY > 0 && Math.abs(e.deltaX) <= e.deltaY && log.scrollTop === previousTop
   const scroller = log as HTMLElement & {
-    __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX: number, owner?: 'chat') => void
+    __tldaNoteWheelIntent?: FleetChatWheelIntent
   }
-  scroller.__tldaNoteWheelIntent?.(e.deltaY, e.deltaMode, e.deltaX, owner)
+  scroller.__tldaNoteWheelIntent?.(e.deltaY, e.deltaMode, e.deltaX, owner, clampedDown)
 }
 
 export function attachFleetHudWheel(editor: Editor, getHud: () => HTMLElement | null) {

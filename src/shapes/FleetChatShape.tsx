@@ -90,6 +90,7 @@ import {
 } from './anchoredScrollPhysics.mjs'
 import { createReversalDetector, createEngageWatcher } from './chatScrollDetectors.mjs'
 import { decideGestureFollowIntent } from './chatGestureFollowIntent.mjs'
+import type { FleetChatWheelIntent } from '../overlays/fleet-hud-wheel'
 import { useProjectPreambleMacros } from '../fleet/useProjectPreambleMacros'
 // @ts-ignore — vanilla JS module
 import {
@@ -3918,6 +3919,26 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     if (followOffSettleTimerRef.current) window.clearTimeout(followOffSettleTimerRef.current)
   }, [])
 
+  const followClampedWheelRef = useRef<((el: HTMLDivElement) => void) | null>(null)
+  useLayoutEffect(() => {
+    followClampedWheelRef.current = el => {
+      if (tailModeRef.current || touchHeldRef.current || pointerHeldRef.current || collapseLandingTopRef.current !== null) return
+      const nativeTop = el.scrollTop
+      if (Math.abs(nativeTop - sensorTopRef.current) > 0.5) return
+      if (Math.abs(nativeTop - (el.scrollHeight - el.clientHeight)) > 0.5) return
+      if (viewportHeight <= 0 || Math.abs(anchoredViewportGeometry(el).viewportHeight - viewportHeight) > 1) return
+
+      // A wheel absorbed by the native edge emits no scroll event. Recheck
+      // the live last row in case growth has moved the bottom since measurement.
+      lastRowBoxCacheRef.current = null
+      const tail = tailTop()
+      if (!lastRowBoxCacheRef.current || modelTopRef.current <= tail + 0.5) return
+      setModelTop(tail, { fromGesture: true, gestureDown: true })
+      syncSlice()
+      syncSensorExtent()
+    }
+  }, [setModelTop, syncSensorExtent, syncSlice, tailTop, viewportHeight])
+
   const setScrollerRef = useCallback((el: HTMLDivElement | null) => {
     // CanvasClipPanel's own wheel-capture handler (a capture-phase ancestor
     // listener) claims wheel events over a chat log rendered inside the Fleet
@@ -3931,7 +3952,7 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
     // callback is the real one — anyone holding this exact node, without a
     // React ref into this instance, can call it.
     const anchoredEl = scrollerRef.current as (HTMLDivElement & {
-      __tldaNoteWheelIntent?: ((deltaY: number, deltaMode: number, deltaX: number, owner?: 'chat') => void) | null
+      __tldaNoteWheelIntent?: FleetChatWheelIntent | null
       __tldaNoteCollapseLanding?: ((top: number | null) => void) | null
     }) | null
     if (anchoredEl) {
@@ -3949,11 +3970,12 @@ export const AnchoredChatList = forwardRef<AnchoredChatListHandle, AnchoredChatL
       departEpsRef.current = ANCHORED_FOLLOW_OFF_TOLERANCE_PX + paddingBottom
       setViewportHeight(nextHeight)
       const decorated = el as HTMLDivElement & {
-        __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX: number, owner?: 'chat') => void
+        __tldaNoteWheelIntent?: FleetChatWheelIntent
         __tldaNoteCollapseLanding?: (top: number | null) => void
       }
-      decorated.__tldaNoteWheelIntent = (deltaY, deltaMode, deltaX, owner) => {
+      decorated.__tldaNoteWheelIntent = (deltaY, deltaMode, deltaX, owner, clampedDown) => {
         lastWheelRef.current = { at: Date.now(), deltaY, deltaMode, deltaX, owner }
+        if (clampedDown) followClampedWheelRef.current?.(el)
       }
       decorated.__tldaNoteCollapseLanding = top => {
         lastRowBoxCacheRef.current = null

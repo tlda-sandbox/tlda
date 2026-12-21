@@ -680,3 +680,82 @@ test('iOS touch scroll survives pointercancel, arrival never writes scrollTop wh
     await h.cleanup(root)
   }
 })
+
+test('a downward HUD wheel at the native limit follows a shortened chat without a scroll event', async () => {
+  const h = await setupStraddleDomHarness()
+  const { scrollFleetChatWheel } = await import('../src/overlays/fleet-hud-wheel')
+  const root = h.createRoot(document.getElementById('root')!)
+  const listRef = h.createRef<{ scrollToTail: () => void }>()
+  const items = [...Array.from({ length: 12 }, (_, i) => ({ key: `m${i}` })), { key: '__status__' }]
+  const followChanges: boolean[] = []
+  try {
+    for (const item of items) h.rowSimpleHeights.set(item.key, 120)
+    h.rowSimpleHeights.set('__status__', 30)
+    h.setItems(items)
+    await h.act(async () => root.render(h.createElement(h.AnchoredChatList, {
+      ref: listRef,
+      items,
+      resetKey: 'clamped-hud-wheel',
+      renderItem: (item: { key: string }) => h.createElement('div', null, item.key),
+      onTailModeChange: (following: boolean) => followChanges.push(following),
+    })))
+    await h.act(async () => listRef.current!.scrollToTail())
+
+    const scroller = document.querySelector<HTMLElement>('.fleet-chat-log-anchored')!
+    const nativeMax = () => scroller.scrollHeight - scroller.clientHeight
+    let nativeTop = scroller.scrollTop
+    let nativeWrites = 0
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => nativeTop,
+      set: (top: number) => {
+        nativeWrites++
+        nativeTop = Math.max(0, Math.min(top, nativeMax()))
+      },
+    })
+    const hudWheel = (deltaX: number, deltaY: number) => h.act(async () => {
+      scrollFleetChatWheel(scroller, new h.dom.window.WheelEvent('wheel', { deltaX, deltaY }), 'chat')
+    })
+    assert.equal(scroller.hasAttribute('data-chat-tail-pinned'), true)
+    await hudWheel(0, -80)
+    await h.act(async () => {
+      scroller.dispatchEvent(new h.dom.window.Event('scroll'))
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+    assert.equal(scroller.hasAttribute('data-chat-tail-pinned'), false)
+
+    const parkedTop = h.readModelTop()
+    h.rowSimpleHeights.set('m10', 40)
+    h.rowSimpleHeights.set('m11', 40)
+    await h.fireRowResize('m10')
+    await h.fireRowResize('m11')
+    const status = scroller.querySelector<HTMLElement>('[data-chat-item-key="__status__"]')!
+    assert.equal(h.readModelTop(), parkedTop, 'idle contraction preserves the reading position')
+    assert.equal(status.getBoundingClientRect().bottom, h.VIEWPORT_H - 80)
+    assert.equal(scroller.scrollTop, nativeMax(), 'the shortened list is at its native limit')
+
+    await hudWheel(140, 20)
+    assert.equal(h.readModelTop(), parkedTop, 'a horizontal pan cannot recover the tail')
+
+    h.rowSimpleHeights.set('__status__', 150)
+    await hudWheel(0, 180)
+    assert.equal(h.readModelTop(), parkedTop, 'live growth before its observer report invalidates the old tail')
+    assert.equal(scroller.hasAttribute('data-chat-tail-pinned'), false)
+    h.rowSimpleHeights.set('__status__', 30)
+
+    const clampedNativeTop = scroller.scrollTop
+    const writesBeforePush = nativeWrites
+    const changesBeforePush = followChanges.length
+    await hudWheel(0, 180)
+    assert.equal(nativeWrites, writesBeforePush + 1, 'only the wheel adapter may attempt a native write')
+    assert.equal(scroller.scrollTop, clampedNativeTop, 'the downward wheel did not move the native scroller')
+    assert.equal(scroller.hasAttribute('data-chat-tail-pinned'), true, 'the clamped wheel still re-engages follow')
+    assert.equal(status.getBoundingClientRect().bottom, h.VIEWPORT_H)
+
+    await h.act(async () => scroller.dispatchEvent(new h.dom.window.Event('scroll')))
+    assert.deepEqual(followChanges.slice(changesBeforePush), [true], 'a same-position scroll cannot reapply the wheel')
+    assert.equal(status.getBoundingClientRect().bottom, h.VIEWPORT_H)
+  } finally {
+    await h.cleanup(root)
+  }
+})
