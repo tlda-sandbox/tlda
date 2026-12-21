@@ -52,6 +52,47 @@ def make_output(cache, input_hash, content, package='Paper'):
 
 
 class LeanCacheTest(unittest.TestCase):
+    def test_no_build_restores_without_publishing_new_local_mappings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            manifest = {'name': 'Paper', 'packages': []}
+            (root / 'lake-manifest.json').write_text(json.dumps(manifest))
+            storage = Storage()
+            runtime = CACHE['key_hash'](['test version', 'test version', 'test ABI'])
+            prefixes = CACHE['scopes_for'](manifest, 'Paper', runtime)
+            producer, transfer, alias = root / 'producer', root / 'transfer', root / 'tmp-alias'
+            transfer.mkdir()
+            alias.symlink_to(transfer, target_is_directory=True)
+            artifact, _ = make_output(producer, '0123456789abcdef', b'retained output')
+            CACHE['publish'](storage, producer, prefixes, {}, transfer)
+            storage.writes.clear()
+            storage.reads.clear()
+
+            def lake_build(args, *, env):
+                cache = Path(env['LAKE_CACHE_DIR'])
+                self.assertEqual((cache / artifact.relative_to(producer)).read_bytes(), artifact.read_bytes())
+                make_output(cache, 'fedcba9876543210', b'new mapping from a local trace')
+                return SimpleNamespace(returncode=0)
+
+            env = {'TLDA_LEAN_CACHE_BUCKET': 'example-bucket', 'AWS_ENDPOINT_URL_S3': 'https://example.invalid',
+                   'R2_LEAN_KEY_ID': 'unused', 'R2_LEAN_ACCESS_KEY': 'unused', 'TLDA_LEAN_CACHE_ABI': 'test ABI',
+                   'LAKE_CACHE_DIR': str(root / 'cache')}
+            sdk = {'boto3': SimpleNamespace(client=lambda *args, **kwargs: None),
+                   'botocore': SimpleNamespace(),
+                   'botocore.config': SimpleNamespace(Config=lambda **kwargs: None),
+                   'botocore.exceptions': SimpleNamespace(BotoCoreError=RuntimeError, ClientError=RuntimeError)}
+            build = CACHE['build']
+            with (patch.object(Path, 'cwd', return_value=root), patch.object(tempfile, 'tempdir', str(alias)),
+                  patch.dict('os.environ', env, clear=True),
+                  patch.dict('sys.modules', sdk), patch.dict(build.__globals__, {'R2': lambda *args: storage}),
+                  patch('subprocess.check_output', return_value='test version'),
+                  patch('subprocess.run', side_effect=lake_build)):
+                self.assertEqual(build('/tools/lake', ['build', '--no-build']), 0)
+                self.assertTrue(storage.reads)
+                self.assertEqual(storage.writes, [])
+                self.assertEqual(build('/tools/lake', ['build']), 0)
+                self.assertEqual(len(storage.writes), 3)
+
     def test_path_package_finds_mappings_published_by_its_root_after_an_edit(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

@@ -916,8 +916,8 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   for (const binding of added) console.log(`  Add hosted binding ${binding.recipientId} / ${binding.hostedThreadId}; credential variable ${binding.tokenEnv}`)
   for (const name of addedMachines) {
     const provider = newConfig.cloudMachines[name].provider || 'claude'
-    console.log(provider === 'muse'
-      ? `  Add cloud machine ${name} (provider: muse)`
+    console.log(provider !== 'claude'
+      ? `  Add cloud machine ${name} (provider: ${provider})`
       : `  Add cloud machine ${name} for its isolated Claude account`)
   }
   for (const binding of removed) console.log(`  Remove hosted binding ${binding.recipientId} / ${binding.hostedThreadId}; its native cloud join must already be verified`)

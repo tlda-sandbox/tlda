@@ -25,6 +25,7 @@ let _db = null;
 
 function getDb() {
   if (_db) return _db;
+  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true, mode: 0o700 });
   const needsMigration = !fs.existsSync(DB_PATH);
   _db = new Database(DB_PATH);
   _db.pragma('journal_mode = WAL');

@@ -87,6 +87,8 @@ mappings usable after an edit.
 Lake uses its native cache mappings to decide which outputs match a build.
 The launcher checks advertised bytes before compilation and uploads verified
 digest objects before creating immutable mapping records for the successful
-build. A conflicting writer cannot replace an existing mapping. Warm workspaces
-list for new mapping keys and reuse the immutable metadata they already have.
+build. Explicit `lake build --no-build` runs can restore artifacts and leave
+the shared cache untouched. A conflicting writer cannot replace an existing
+mapping. Warm workspaces list for new mapping keys and reuse the immutable
+metadata they already have.
 Submitting an accepted Lean check to Tilda is a separate operation.

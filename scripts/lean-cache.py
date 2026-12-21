@@ -411,8 +411,9 @@ def build(lake, args):
     env.update(LAKE_CACHE_DIR=str(cache), LAKE_ARTIFACT_CACHE='true', LAKE_RESTORE_ARTIFACTS='true')
     try:
         files = inventory(storage, prefixes, cache)
-        with tempfile.TemporaryDirectory() as temporary:
-            restore(storage, cache, files, Path(temporary))
+        with tempfile.TemporaryDirectory() as directory:
+            temporary = Path(directory).resolve()
+            restore(storage, cache, files, temporary)
             hydrate_mathlib(lake, root, manifest, args, env)
             result = subprocess.run([lake, *args], env=env)
             if result.returncode:
@@ -421,7 +422,8 @@ def build(lake, args):
             require(path_dependency_inputs(root, manifest) == path_inputs_before,
                     'Lake path dependency inputs changed during the shared build')
             check_git_dependencies(root, manifest, env)
-            publish(storage, cache, prefixes, files, Path(temporary))
+            if '--no-build' not in args:
+                publish(storage, cache, prefixes, files, temporary)
     except ClientError as error:
         status = error.response.get('ResponseMetadata', {}).get('HTTPStatusCode')
         raise ValueError(f'R2 {error.operation_name} failed with HTTP status {status}') from None

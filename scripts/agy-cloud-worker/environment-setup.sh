@@ -7,9 +7,9 @@ set -euo pipefail
 unset TS_AUTHKEY R2_LEAN_KEY_ID R2_LEAN_ACCESS_KEY
 
 fleet_configured=false
-if [[ -n ${TLDA_FLEET_SERVER:-}${TLDA_CLOUD_MACHINE:-} ]]; then
-  if [[ -z ${TLDA_FLEET_SERVER:-} || -z ${TLDA_CLOUD_MACHINE:-} ]]; then
-    printf 'AGY Tilda setup requires both TLDA_FLEET_SERVER and TLDA_CLOUD_MACHINE for Fleet\n' >&2
+if [[ -n ${TLDA_FLEET_SERVER:-}${TLDA_CLOUD_MACHINE:-}${TLDA_TAILSCALE_TAG:-} ]]; then
+  if [[ -z ${TLDA_FLEET_SERVER:-} || -z ${TLDA_CLOUD_MACHINE:-} || -z ${TLDA_TAILSCALE_TAG:-} ]]; then
+    printf 'AGY Tilda setup requires TLDA_FLEET_SERVER, TLDA_CLOUD_MACHINE and TLDA_TAILSCALE_TAG for Fleet\n' >&2
     exit 1
   fi
   fleet_configured=true
@@ -128,8 +128,8 @@ for command in "${commands[@]}"; do
   case "$command" in
     tlda-fleet)
       entry="$repo/scripts/agy-cloud-worker/mcp-client.mjs"
-      printf -v settings 'export TLDA_FLEET_SERVER=%q TLDA_CLOUD_MACHINE=%q' \
-        "${TLDA_FLEET_SERVER:-}" "${TLDA_CLOUD_MACHINE:-}"
+      printf -v settings 'export TLDA_FLEET_SERVER=%q TLDA_CLOUD_MACHINE=%q TLDA_TAILSCALE_TAG=%q' \
+        "$TLDA_FLEET_SERVER" "$TLDA_CLOUD_MACHINE" "$TLDA_TAILSCALE_TAG"
       ;;
     lake)
       entry="$elan_home/tlda/bin/lake"

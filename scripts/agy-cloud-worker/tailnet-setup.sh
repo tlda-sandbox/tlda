@@ -19,6 +19,10 @@ fail() {
 }
 
 [[ $# == 0 || ($# == 1 && $1 == --install-only) ]] || fail 'expected no argument or --install-only'
+expected_tag=${TLDA_TAILSCALE_TAG:-}
+if [[ ${1:-} != --install-only && ! $expected_tag =~ ^tag:[a-z][a-z0-9-]*$ ]]; then
+  fail 'the Fleet route must supply a single TLDA_TAILSCALE_TAG'
+fi
 [[ $(uname -s):$(uname -m) == Linux:x86_64 ]] || fail 'the saved setup requires a Linux x86_64 workspace'
 mkdir -p -- "$state_dir"
 exec 9>"$state_dir/tailnet.lock"
@@ -42,6 +46,7 @@ if [[ ${1:-} == --install-only ]]; then exit 0; fi
 
 get_status() { "$bin/tailscale" --socket="$socket" status --json 2>/dev/null; }
 running() { grep -Eq '^  "BackendState": "Running",?$' <<< "$1"; }
+disconnect() { "$bin/tailscale" --socket="$socket" down >/dev/null 2>&1; }
 
 if ! status=$(get_status); then
   nohup setsid "$bin/tailscaled" --tun=userspace-networking --socket="$socket" \
@@ -59,8 +64,27 @@ if ! running "$status"; then
   # Keep the protected value off the command line and discard auth output.
   code=0
   printf '%s\n' "$auth_key" | "$bin/tailscale" --socket="$socket" up --auth-key=file:/dev/stdin \
-    --accept-dns=false --accept-routes=false --shields-up --timeout=45s >/dev/null 2>&1 || code=$?
+    --advertise-tags="$expected_tag" --accept-dns=false --accept-routes=false --shields-up --timeout=45s \
+    >/dev/null 2>&1 || code=$?
   unset auth_key
-  (( code == 0 )) || fail "tailscale up exited $code during workspace enrollment"
-  status=$(get_status) && running "$status" || fail 'tailscale up returned before the daemon reached Running'
+  if (( code != 0 )); then
+    disconnect || fail "tailscale up exited $code and tailscale down failed"
+    fail "tailscale up exited $code during workspace enrollment and the peer was disconnected"
+  fi
+  if ! status=$(get_status) || ! running "$status"; then
+    disconnect || fail 'the daemon did not report Running after enrollment and tailscale down failed'
+    fail 'the daemon did not report Running after enrollment and the peer was disconnected'
+  fi
+fi
+
+actual_tags=$(node -e '
+  const tags = JSON.parse(require("node:fs").readFileSync(0, "utf8")).Self?.Tags ?? []
+  if (!Array.isArray(tags) || !tags.every(tag => typeof tag === "string" && /^tag:[a-z][a-z0-9-]*$/.test(tag))) {
+    process.exit(1)
+  }
+  console.log(JSON.stringify(tags))
+' 2>/dev/null <<< "$status") || actual_tags=unavailable
+if [[ $actual_tags != "[\"$expected_tag\"]" ]]; then
+  disconnect || fail "expected $expected_tag, observed $actual_tags, and tailscale down failed"
+  fail "expected $expected_tag, observed $actual_tags, and disconnected the workspace peer"
 fi
