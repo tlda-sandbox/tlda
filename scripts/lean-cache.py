@@ -17,6 +17,10 @@ HASH = r'[0-9a-f]{16}'
 ARTIFACT = rf'artifacts/{HASH}(?:\.[A-Za-z0-9_.+-]+)?'
 MAPPING = rf'outputs/({SCOPE})/{HASH}\.json'
 CACHE_SECRETS = {'R2_LEAN_KEY_ID', 'R2_LEAN_ACCESS_KEY', 'TS_AUTHKEY'}
+UPSTREAM_MATHLIB_URL = re.compile(
+    r'(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)'
+    r'leanprover-community/mathlib4(?:\.git)?/?', re.IGNORECASE,
+)
 
 
 def require(condition, message):
@@ -423,7 +427,15 @@ def build(lake, args):
                     'Lake path dependency inputs changed during the shared build')
             check_git_dependencies(root, manifest, env)
             if '--no-build' not in args:
-                publish(storage, cache, prefixes, files, temporary)
+                # Lake can register warm Mathlib outputs as local mappings.
+                # Keep the upstream cache as their publishing source.
+                upstream_mathlib = any(
+                    package['name'] == 'mathlib' and package['type'] == 'git'
+                    and UPSTREAM_MATHLIB_URL.fullmatch(package.get('url') or '')
+                    for package in manifest['packages']
+                )
+                publication = {scope: key for scope, key in prefixes.items() if scope != 'mathlib' or not upstream_mathlib}
+                publish(storage, cache, publication, files, temporary)
     except ClientError as error:
         status = error.response.get('ResponseMetadata', {}).get('HTTPStatusCode')
         raise ValueError(f'R2 {error.operation_name} failed with HTTP status {status}') from None

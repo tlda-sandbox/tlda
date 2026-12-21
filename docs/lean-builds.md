@@ -91,6 +91,12 @@ build. Explicit `lake build --no-build` runs can restore artifacts and leave
 the shared cache untouched. A conflicting writer cannot replace an existing
 mapping. Warm workspaces list for new mapping keys and reuse the immutable
 metadata they already have.
+
+For a pinned Git dependency on `leanprover-community/mathlib4`, the launcher
+uses Mathlib’s upstream cache and skips publishing its outputs to R2. Existing
+R2 mappings still restore. Forks, local dependencies and the root package
+continue to publish their own outputs.
+
 Submitting an accepted Lean check to Tilda is a separate operation.
 
 ## Prepare a paper’s Lake package in AGY

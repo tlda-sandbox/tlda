@@ -245,6 +245,74 @@ class LeanCacheTest(unittest.TestCase):
             CACHE['hydrate_mathlib']('/tools/lake', root, manifest, ['build', '--no-build'], {})
             run.assert_not_called()
 
+    def test_build_restores_old_mathlib_maps_without_republishing_upstream(self):
+        def git_dependency(name, url):
+            return {'name': name, 'type': 'git', 'rev': 'a' * 40, 'url': url}
+
+        cases = [
+            ('public HTTPS dependency', 'Paper',
+             [git_dependency('mathlib', 'https://github.com/leanprover-community/mathlib4.git')], False),
+            ('public SSH dependency', 'Paper',
+             [git_dependency('mathlib', 'git@github.com:leanprover-community/mathlib4.git')], False),
+            ('private fork', 'Paper',
+             [git_dependency('mathlib', 'https://github.com/example/mathlib4.git')], True),
+            ('local path dependency', 'Paper', [{'name': 'mathlib', 'type': 'path', 'dir': 'mathlib'}], True),
+            ('standalone root', 'mathlib', [], True),
+        ]
+        sdk = {'boto3': SimpleNamespace(client=lambda *args, **kwargs: None),
+               'botocore': SimpleNamespace(),
+               'botocore.config': SimpleNamespace(Config=lambda **kwargs: None),
+               'botocore.exceptions': SimpleNamespace(BotoCoreError=RuntimeError, ClientError=RuntimeError)}
+        for case, project, dependencies, publishes_mathlib in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                manifest = {'name': project, 'packages': [*dependencies,
+                    {'name': 'Bounds', 'type': 'path', 'dir': 'bounds'},
+                    git_dependency('Tooling', 'https://github.com/example/tooling.git')]}
+                (root / 'lake-manifest.json').write_text(json.dumps(manifest))
+                for item in manifest['packages']:
+                    if item['type'] == 'path':
+                        dependency = root / item['dir']
+                        dependency.mkdir()
+                        (dependency / 'lakefile.toml').write_text(f'name = "{item["name"]}"\n')
+                storage = Storage()
+                runtime = CACHE['key_hash'](['test version', 'test version', 'test ABI'])
+                prefixes = CACHE['scopes_for'](manifest, project, runtime)
+                producer, transfer = root / 'producer', root / 'transfer'
+                transfer.mkdir()
+                old_artifact, old_mapping = make_output(producer, '0123456789abcdef', b'retained mathlib', 'mathlib')
+                CACHE['publish'](storage, producer, prefixes, {}, transfer)
+                old_key = prefixes['mathlib'] + old_mapping.name
+                retained = storage.objects[old_key]
+                storage.writes.clear()
+
+                def lake_build(args, *, env):
+                    cache = Path(env['LAKE_CACHE_DIR'])
+                    self.assertEqual((cache / old_artifact.relative_to(producer)).read_bytes(), old_artifact.read_bytes())
+                    if args == ['/tools/lake', 'build']:
+                        for package in prefixes:
+                            make_output(cache, 'fedcba9876543210', f'warm output for {package}'.encode(), package)
+                    return SimpleNamespace(returncode=0)
+
+                env = {'TLDA_LEAN_CACHE_BUCKET': 'example-bucket', 'AWS_ENDPOINT_URL_S3': 'https://example.invalid',
+                       'R2_LEAN_KEY_ID': 'unused', 'R2_LEAN_ACCESS_KEY': 'unused', 'TLDA_LEAN_CACHE_ABI': 'test ABI',
+                       'LAKE_CACHE_DIR': str(root / 'cache')}
+                build = CACHE['build']
+                with (patch.object(Path, 'cwd', return_value=root), patch.dict('os.environ', env, clear=True),
+                      patch.dict('sys.modules', sdk), patch.dict(build.__globals__,
+                          {'R2': lambda *args: storage, 'check_git_dependencies': lambda *args, **kwargs: None}),
+                      patch('subprocess.check_output', return_value='test version'),
+                      patch('subprocess.run', side_effect=lake_build) as run):
+                    self.assertEqual(build('/tools/lake', ['build']), 0)
+                commands = [['/tools/lake', 'build']]
+                if dependencies:
+                    commands.insert(0, ['/tools/lake', 'build', '--no-build', 'mathlib/+Mathlib:olean'])
+                self.assertEqual([call.args[0] for call in run.call_args_list], commands)
+                self.assertEqual(storage.objects[old_key], retained)
+                expected = set(prefixes) if publishes_mathlib else set(prefixes) - {'mathlib'}
+                self.assertEqual({key for key in storage.writes if key.startswith('outputs/')},
+                                 {prefixes[package] + 'fedcba9876543210.json' for package in expected})
+
 
 if __name__ == '__main__':
     unittest.main()
