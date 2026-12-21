@@ -53,6 +53,7 @@ export class ServerTimerScheduler {
     this.setTimeoutFn = setTimeoutFn
     this.clearTimeoutFn = clearTimeoutFn
     this.timer = null
+    this.refreshGeneration = 0
   }
 
   // start/refresh/fire/cancel are async because each reads or claims through
@@ -62,12 +63,14 @@ export class ServerTimerScheduler {
   }
 
   stop() {
+    this.refreshGeneration++
     if (this.timer) this.clearTimeoutFn(this.timer)
     this.timer = null
   }
 
   async refresh() {
     this.stop()
+    const generation = this.refreshGeneration
     const pending = (await this.store.listPendingTimerEvents()) || []
     const nowMs = this.now()
     const overdue = []
@@ -79,9 +82,11 @@ export class ServerTimerScheduler {
       else future.push({ event, fireAtMs })
     }
     for (const event of overdue.sort((a, b) => Date.parse(a.metadata.fire_at) - Date.parse(b.metadata.fire_at) || a.id - b.id)) {
-      await this.fire(event.id)
+      await this.fire(event.id, { scheduledFireAt: event.metadata.fire_at })
     }
-    if (future.length) {
+    // An overdue fire can refresh again after rearming its row. Only the
+    // latest refresh can install a timeout from its snapshot.
+    if (future.length && generation === this.refreshGeneration) {
       future.sort((a, b) => a.fireAtMs - b.fireAtMs || a.event.id - b.event.id)
       const delay = Math.max(0, future[0].fireAtMs - this.now())
       // A refresh that throws is reported rather than becoming an unhandled
@@ -90,35 +95,42 @@ export class ServerTimerScheduler {
       // the callback — a test harness with a fake clock, in practice — can wait
       // for the refresh instead of racing it.
       this.timer = this.setTimeoutFn(
-        () => this.refresh().catch(e => console.error(`[timer-scheduler] refresh failed: ${e?.message || e}`)),
+        () => {
+          if (generation !== this.refreshGeneration) return
+          return this.refresh().catch(e => console.error(`[timer-scheduler] refresh failed: ${e?.message || e}`))
+        },
         delay,
       )
       this.timer?.unref?.()
     }
   }
 
-  async fire(eventId, { message } = {}) {
+  async fire(eventId, { message, scheduledFireAt = null } = {}) {
     const event = await this.store.getEventById(Number(eventId))
     if (!event) return { ok: false, error: `timer fired event ${eventId} not found` }
     const to = timerTarget(event)
     if (!to) return { ok: false, error: `timer fired event ${eventId} has no target` }
+    if (scheduledFireAt !== null && (!event.metadata?.pending || event.metadata.fire_at !== scheduledFireAt)) {
+      return { ok: true, to, notified: false, duplicate: true }
+    }
     const nowMs = this.now()
     const taskId = event.metadata?.task_id
     if (event.metadata?.task_expiry && taskId) {
       await this.store.retractTask?.(taskId, { retractedBy: 'timer' })
-      return this.cancel(eventId)
+      return this.cancel(eventId, { scheduledFireAt })
     }
     const expiresAtMs = Date.parse(event.metadata?.expires_at || '')
-    if (Number.isFinite(expiresAtMs) && expiresAtMs <= nowMs) return this.cancel(eventId)
+    if (Number.isFinite(expiresAtMs) && expiresAtMs <= nowMs) return this.cancel(eventId, { scheduledFireAt })
     if (taskId) {
       const task = await this.store.getTask?.(taskId)
-      if (!task || ['done', 'retracted'].includes(task.status)) return this.cancel(eventId)
+      if (!task || ['done', 'retracted'].includes(task.status)) return this.cancel(eventId, { scheduledFireAt })
     }
     const metadataPatch = timerFirePatch({ to, now: new Date(nowMs).toISOString() })
     const claimed = await this.store.claimTimerTerminal(Number(eventId), {
       to,
       metadataPatch,
       unread: true,
+      scheduledFireAt,
     })
     if (!claimed) return { ok: true, to, notified: false, duplicate: true }
     this.broadcast?.('event-update', timerFireBroadcast({ event, to, metadataPatch, message }))
@@ -181,7 +193,7 @@ export class ServerTimerScheduler {
     return { ok: true, to, notified, recurring: false }
   }
 
-  async cancel(eventId) {
+  async cancel(eventId, { scheduledFireAt = null } = {}) {
     const event = await this.store.getEventById(Number(eventId))
     if (!event) return { ok: false, error: `timer cancelled event ${eventId} not found` }
     const to = timerTarget(event)
@@ -190,6 +202,7 @@ export class ServerTimerScheduler {
       to,
       metadataPatch,
       unread: false,
+      scheduledFireAt,
     })
     if (!claimed) return { ok: true, to, notified: false, duplicate: true }
     this.broadcast?.('event-update', {

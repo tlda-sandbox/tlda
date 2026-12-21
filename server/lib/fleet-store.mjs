@@ -7293,7 +7293,8 @@ export class FleetStore {
     return result.changes === 1 ? patch : null;
   }
 
-  claimTimerTerminal(eventId, { to, metadataPatch, unread = false } = {}) {
+  claimTimerTerminal(eventId, { to, metadataPatch, unread = false, scheduledFireAt = null } = {}) {
+    // Recurrences reuse the row. A scheduled claim must match the firing it observed.
     const claim = this.db.transaction(() => {
       const result = this.db.prepare(`
         UPDATE events
@@ -7301,7 +7302,8 @@ export class FleetStore {
         WHERE id = ?
           AND type = 'timer'
           AND json_extract(COALESCE(metadata, '{}'), '$.pending') = 1
-      `).run(JSON.stringify(metadataPatch), eventId);
+          AND (? IS NULL OR json_extract(metadata, '$.fire_at') = ?)
+      `).run(JSON.stringify(metadataPatch), eventId, scheduledFireAt, scheduledFireAt);
       if (result.changes === 0) return false;
       if (unread && to) {
         const ts = this.db.prepare('SELECT timestamp FROM events WHERE id = ?').get(eventId)?.timestamp || null;
