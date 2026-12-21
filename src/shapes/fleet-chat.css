@@ -5511,6 +5511,9 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
 .fleet-chat-shape .fleet-composer-traffic-toggle svg {
   display: block;
   flex: 0 0 auto;
+  /* Scale the mark inside its button, in addition to the phone rail transform. */
+  scale: 1.5;
+  pointer-events: none;
 }
 .fleet-chat-shape .fleet-composer-clear-toggle {
   order: 4;

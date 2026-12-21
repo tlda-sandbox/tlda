@@ -107,7 +107,6 @@ import {
   quietTrafficSuppressesActivity,
 } from '../../shared/filter-semantics.mjs'
 import { openTerminalTransport, type TerminalTransport } from '../fleet/terminal-transport'
-import { TERMINAL_GLYPH_PATHS, TERMINAL_GLYPH_UNAVAILABLE_PATH, TERMINAL_GLYPH_VIEWBOX } from '../fleet/terminal-glyph.mjs'
 import { labelsForAgent } from '../../shared/fleet-labels.mjs'
 import { chatTargetsInView } from '../fleet/chat-targets-in-view.mjs'
 import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
@@ -388,6 +387,16 @@ const anchoredGeometryFromEntry = (
 }
 type ChatTrafficMode = 'normal' | 'quiet' | 'chat'
 type ComposerTrafficFilterMode = 'dm-chat' | 'dm-quiet' | 'dm' | 'agent' | 'custom'
+
+function ComposerIconFrame({ children }: { children: React.ReactNode }) {
+  return (
+    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+      strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+      {children}
+    </svg>
+  )
+}
 
 // Two nodes and a wire between them. The wire is flat and *carries* a spike
 // where there is activity — Skip: "a wire that is flat and carries one spike /
@@ -10364,11 +10373,10 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
               title="Choose image"
               aria-label="Choose image"
             >
-              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-                <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+              <ComposerIconFrame>
                 <circle cx="5.5" cy="6" r="1.3" fill="currentColor" stroke="none" />
-                <path d="M2 12 L6 8 L9 11 L11 9 L14 12" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
+                <path d="M2 12 L6 8 L9 11 L11 9 L14 12" />
+              </ComposerIconFrame>
             </button>
             {!atBottom && (
               <button
@@ -10424,14 +10432,11 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
                 title={unavailableReason || `${control.label} terminal`}
                 aria-label={unavailableReason || `${control.label} terminal`}
               >
-                <svg
-                  width="10" height="10" viewBox={TERMINAL_GLYPH_VIEWBOX}
-                  fill="none" stroke="currentColor" strokeWidth="0.82"
-                  strokeLinecap="round" strokeLinejoin="round"
-                  dangerouslySetInnerHTML={{
-                    __html: TERMINAL_GLYPH_PATHS + (isUnavailable ? TERMINAL_GLYPH_UNAVAILABLE_PATH : ''),
-                  }}
-                />
+                <ComposerIconFrame>
+                  <polyline points="4,5 7,8 4,11" />
+                  <line x1="8.75" y1="11" x2="12" y2="11" />
+                  {isUnavailable && <line x1="2" y1="13" x2="14" y2="3" strokeWidth="2.7" />}
+                </ComposerIconFrame>
               </button>
               )
             })}
