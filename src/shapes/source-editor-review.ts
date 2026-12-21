@@ -4,7 +4,7 @@ import { highlightComments, highlightExcerpt, type HighlightComment } from '../h
 import { react, unsafe__withoutCapture } from '@tldraw/state'
 import type { Editor, TLHighlightShape, TLShapeId } from 'tldraw'
 import { normalizeSourceFile, type SourceLineMeta } from '../sourceLocation'
-import type { PaperRow, SourceJump } from '../sourceEditorJump'
+import type { PaperRow, PendingPaperReview, SourceJump } from '../sourceEditorJump'
 import { textDigest } from '../historyPageProof'
 import { getCameraLinked, subscribeCameraLinked } from '../cameraLink'
 import { onReviewHighlight, reviewLocation } from '../useYjsSync'
@@ -38,8 +38,10 @@ function ranges(doc: Text, mark: Mark): Passage[] {
 export const reviewMarks = StateEffect.define<Mark[]>()
 export const reviewTarget = StateEffect.define<string | undefined>()
 export const reviewing = StateEffect.define<boolean>()
-type Suggestion = { from: number; to: number; reason: string; component: string; gutter: boolean; paper?: PaperRow[] }
+type SourceRange = { from: number; to: number }
+type Suggestion = SourceRange & { reason: string; component: string; gutter: boolean; paper?: PaperRow[] }
 export const proseResults = StateEffect.define<Suggestion[]>()
+export const prosePaperRows = StateEffect.define<(SourceRange & { paper: PaperRow[] })[]>()
 export const dismissProse = StateEffect.define<null>()
 // Suggestions belong only to this editor. They never enter the annotation
 // store, the shared text, or the undo history.
@@ -61,6 +63,15 @@ const suggestions = StateField.define<{ visible: Suggestion[]; dismissed: Sugges
       if (effect.is(proseResults)) {
         visible = effect.value.filter(s => !dismissed.some(d =>
           d.from === s.from && d.to === s.to && d.reason === s.reason))
+      }
+      if (effect.is(prosePaperRows)) {
+        visible = visible.map(s => {
+          const rows = effect.value.filter(row => row.from === s.from && row.to === s.to).flatMap(row => row.paper)
+          if (!rows.length) return s
+          const all = [...(s.paper ?? []), ...rows]
+          const unique = new Map(all.map(row => [JSON.stringify([row.filename, row.sha256, row.y, row.xStart, row.xEnd]), row]))
+          return { ...s, paper: [...unique.values()] }
+        })
       }
       if (effect.is(dismissProse)) {
         const cursor = tr.newSelection.main.head
@@ -90,10 +101,14 @@ export function paperSuggestions(state: EditorState) {
     (s.paper ?? []).map(row => ({ ...row, color: suggestionColor(s), gutter: s.gutter })))
 }
 
-export async function checkEditorProse(view: EditorView, url: string, signal: AbortSignal) {
+type ProseResponse<T> = { revision: string; sha256: string; paperBuild?: number; spans: T[] }
+type CheckedSuggestion = Suggestion & { pendingPaper?: (SourceRange & { filename: string })[] }
+
+export async function checkEditorProse(view: EditorView, url: string, signal: AbortSignal,
+  onPending?: (pending: PendingPaperReview) => void) {
   const snapshot = view.state.doc
   const response = await fetch(url, { signal, cache: 'no-store' })
-  const result = await response.json()
+  const result: ProseResponse<CheckedSuggestion> & { error?: string; paperError?: string } = await response.json()
   if (!response.ok) throw new Error(result.error || 'Prose check returned HTTP ' + response.status)
   const digest = await textDigest(snapshot.toString())
   if (signal.aborted || snapshot !== view.state.doc) return
@@ -102,6 +117,44 @@ export async function checkEditorProse(view: EditorView, url: string, signal: Ab
   }
   view.dispatch({ effects: proseResults.of(result.spans) })
   if (result.paperError) throw new Error(result.paperError)
+  if (onPending && result.paperBuild) {
+    const missing = new Map<string, { range: SourceRange; suggestion: Suggestion }[]>()
+    for (const suggestion of result.spans) {
+      for (const { filename, from, to } of suggestion.pendingPaper ?? []) {
+        if (!missing.has(filename)) missing.set(filename, [])
+        missing.get(filename)!.push({ range: { from, to }, suggestion })
+      }
+    }
+    const requested = new Set<string>()
+    if (missing.size) onPending({
+      pages: new Set(missing.keys()),
+      async place(filename, pageSha256) {
+        const key = `${filename}:${pageSha256}`
+        if (signal.aborted || view.state.doc !== snapshot || requested.has(key)) return
+        const visible = view.state.field(suggestions).visible
+        const pending = missing.get(filename)?.filter(({ suggestion }) => visible.some(s =>
+          s.from === suggestion.from && s.to === suggestion.to && s.reason === suggestion.reason))
+        if (!pending?.length) return
+        requested.add(key)
+        const { revision, sha256, paperBuild } = result
+        try {
+          const response = await fetch(url, { method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ filename, pageSha256, revision, sha256, paperBuild, spans: pending.map(s => s.range) }) })
+          if (!response.ok) return
+          const placed: ProseResponse<SourceRange & { paper?: PaperRow[] }> = await response.json()
+          if (signal.aborted || view.state.doc !== snapshot || placed.revision !== revision ||
+              placed.sha256 !== sha256 || placed.paperBuild !== paperBuild || placed.spans.length !== pending.length) return
+          const rows = pending.flatMap(({ range, suggestion: { from, to } }, index) => {
+            const part = placed.spans[index]
+            return part.from === range.from && part.to === range.to && part.paper?.length ? [{ from, to, paper: part.paper }] : []
+          })
+          if (rows.length) view.dispatch({ effects: prosePaperRows.of(rows) })
+        } catch (error) {
+          if (!signal.aborted) console.warn('Could not refresh paper Review for ' + filename, error)
+        }
+      },
+    })
+  }
   return view.state.field(suggestions).visible.length
 }
 const field = StateField.define<{ marks: Mark[]; spans: Passage[]; enabled: boolean; active?: string }>({

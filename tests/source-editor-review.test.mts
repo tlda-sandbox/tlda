@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { EditorState } from '@codemirror/state'
 import { EditorView, showTooltip } from '@codemirror/view'
 import { atom } from '@tldraw/state'
+import type { PendingPaperReview } from '../src/sourceEditorJump.ts'
 
 // The camera preference reads the per-tab URL at import.
 Object.assign(globalThis, { window: { location: { href: 'https://example.org/?cameraLink=1' } } })
@@ -54,6 +55,40 @@ test('a late detector response cannot paint a changed editor buffer', async () =
   state = state.update({ changes: { from: 0, insert: 'Changed ' } }).state
   await pending
   await assert.rejects(checkEditorProse(view, 'data:application/json,{}', new AbortController().signal), /differs/)
+})
+
+test('loading a pending paper page requests placement only and keeps the source selection', async t => {
+  const { checkEditorProse, paperSuggestions } = await import('../src/shapes/source-editor-review.ts')
+  const { textDigest } = await import('../src/historyPageProof.ts')
+  let state = start.update({ selection: { anchor: 13 }, effects: reviewing.of(true) }).state
+  const view = { get state() { return state }, dispatch(spec) { state = state.update(spec).state } }
+  const filename = 'article-page-6.svg'
+  const pageSha256 = 'b'.repeat(64)
+  const proof = { revision: 'a'.repeat(40), sha256: await textDigest(state.doc.toString()), paperBuild: 7 }
+  const row = { filename, sha256: pageSha256, xStart: 70, xEnd: 90, y: 140 }
+  const range = { from: 13, to: 21 }
+  const suggestion = { ...range, component: 'expo:chatty', reason: 'Aside', gutter: false,
+    pendingPaper: [{ ...range, filename }] }
+  const requests: string[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    requests.push(init.method ?? 'GET')
+    if (init.method !== 'POST') return Response.json({ ...proof, spans: [suggestion] })
+    assert.deepEqual(JSON.parse(String(init.body)), { ...proof, filename, pageSha256, spans: [range] })
+    return Response.json({ ...proof, spans: [{ ...range, paper: [row] }] })
+  })
+  let pending: PendingPaperReview | undefined
+  const controller = new AbortController()
+  await checkEditorProse(view, '/prose-review', controller.signal, value => { pending = value })
+  assert.ok(pending)
+  assert.deepEqual([...pending.pages], [filename])
+  assert.deepEqual(paperSuggestions(state), [])
+  await pending.place('article-page-5.svg', pageSha256)
+  await pending.place(filename, pageSha256)
+  await pending.place(filename, pageSha256)
+  assert.deepEqual(requests, ['GET', 'POST'])
+  assert.equal(state.selection.main.head, 13)
+  assert.equal(reviewFeedback(state)?.total, 1)
+  assert.deepEqual(paperSuggestions(state), [{ ...row, color: '#edac23', gutter: false }])
 })
 
 function glows(state: EditorState) {

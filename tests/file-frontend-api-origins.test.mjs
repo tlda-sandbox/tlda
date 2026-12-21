@@ -128,6 +128,7 @@ test('single-page HTML TOC waits for its iframe outline instead of probing priva
   let outline
   const env = {
     doc: { projectName: 'private-project', format: 'html', projectPageNumber: 2, pages: [{ shapeId: 'page' }] },
+    paperHeadings: undefined,
     singlePageOutline: true, setTocLoaded() {}, setHeadings() {}, setHtmlToc: value => outlines.push(value), setCollapsed() {},
     getHtmlHeadingOutline: () => outline, computeRealLevelFolded: () => new Set(),
     loadLookup: async () => { requests.push('lookup.json'); return null },
@@ -187,7 +188,7 @@ test('student sync diagnostics and private-page copy probe stay inactive; operat
 test('TOC metadata comes from the store for private submissions even in a files-mode StudentWork shell', async () => {
   const calls = []
   effect('panels/TocTab.tsx', 'setFetchedPageFiles({', {
-    STORE_HTTP: store, tocProjectName: 'submission-a', pageFilesOverride: undefined, EMPTY_PAGE_FILES: [],
+    STORE_HTTP: store, tocProjectName: 'submission-a', pageFilesOverride: undefined, paperHeadings: undefined, EMPTY_PAGE_FILES: [],
     fetch: async url => { calls.push(url); return { ok: true, json: async () => ({ pageFiles: ['homework.html'] }) } },
     setFetchedPageFiles() {},
   })

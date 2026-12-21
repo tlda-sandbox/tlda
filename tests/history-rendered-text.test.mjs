@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import test from 'node:test'
 import { changedLineRecords, positionedPage, renderedSpan } from '../server/lib/history-rendered-text.mjs'
+import { placeProse } from '../server/lib/prose-placement.mjs'
 
 // Synthetic one-rectangle font, 500-unit advances in a 1000-unit em.
 // No paper fonts or text are needed to exercise real WOFF2 metrics.
@@ -128,6 +130,33 @@ test('a split source line keeps each measured fragment on its own page', async (
   const repeat = [1,2].map(page => positionedPage(svg([[10,8,'amber'],[39,8,'box']]),page))
   const atEight = [1,2].map(page => ({page,y:8*72.27/72}))
   assert.throws(() => renderedSpanOnPages(repeat,'amber box','amber box',{colStart:0,colEnd:5},atEight), /unique/)
+})
+
+test('paper Review retries only the source ranges whose measured page was missing', async () => {
+  const text = 'amber\nsilver\ncopper'
+  const spans = [{ from: 0, to: 12 }, { from: 13, to: 19 }]
+  const records = [1, 2, 3].map(line => ({ page: line, line, x: 0, y: 24 * 72.27 / 72 }))
+  const page = word => Buffer.from(svg([[10, 24, word]]))
+  const silver = page('silver')
+  const sha256 = createHash('sha256').update(silver).digest('hex')
+  const first = await placeProse(text, spans, records, async number => {
+    if (number === 1) return page('amber')
+    if (number === 2) throw Object.assign(new Error('missing SVG'), { code: 'ENOENT' })
+    return Buffer.from('unsupported layout')
+  })
+  assert.deepEqual(first[0].rows.map(row => row.page), [1])
+  assert.deepEqual(first[0].pending, [{ page: 2, from: 6, to: 12 }])
+  assert.deepEqual(first[1], { rows: [], pending: [] })
+
+  const reads = []
+  const readPage = async number => { reads.push(number); return silver }
+  const retry = { page: 2, sha256 }
+  const placed = await placeProse(text, spans, records, readPage, retry)
+  assert.deepEqual(reads, [2])
+  assert.deepEqual(placed[0].rows, [{ page: 2, y: 24, xStart: 10, xEnd: 40, sha256 }])
+  assert.deepEqual(placed[1].rows, [])
+  const changed = await placeProse(text, spans, records, readPage, { ...retry, sha256: 'a'.repeat(64) })
+  assert.deepEqual(changed[0], { rows: [], pending: [] })
 })
 
 test('ordinary whole-document request uses the published source and each pane’s cached bytes', async t => {

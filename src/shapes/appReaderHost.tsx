@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { Box, createShapeId, useValue } from 'tldraw'
-import { paperSuggestionsFor } from '../sourceEditorJump'
+import { paperSuggestionsFor, pendingPaperFor } from '../sourceEditorJump'
 import { textDigest } from '../historyPageProof'
 import type { Editor, TLPageId, TLShape, TLShapeId } from 'tldraw'
 import { PAGES_FROM } from '../activeConfig'
@@ -1286,8 +1286,9 @@ function readSvgBuild(editor: Editor) {
 
 function PaperProse({ project, filename, text }: { project: string; filename: string; text: string }) {
   const rows = useValue('paper prose', () => paperSuggestionsFor(project, filename), [project, filename])
+  const pending = useValue('pending paper prose', () => pendingPaperFor(project, filename), [project, filename])
   const [page, setPage] = useState<{ text: string; digest: string }>()
-  const needed = !!rows.length
+  const needed = !!rows.length || !!pending.length
   useEffect(() => {
     if (!needed) return
     let cancelled = false
@@ -1296,7 +1297,11 @@ function PaperProse({ project, filename, text }: { project: string; filename: st
     })
     return () => { cancelled = true }
   }, [needed, text])
-  if (!needed || page?.text !== text) return null
+  useEffect(() => {
+    if (page?.text !== text) return
+    for (const request of pending) void request.place(filename, page.digest)
+  }, [filename, page, pending, text])
+  if (!rows.length || page?.text !== text) return null
   const visible = rows.filter(row => row.sha256 === page.digest)
   if (!visible.length) return null
   return (

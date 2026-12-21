@@ -33,12 +33,15 @@ export function SpatialWorldMap({ projectName, projectTitle }: { projectName: st
     [editor, projectName, projectTitle],
   )
   const documentRefs = useMemo(
-    () => nodes.map(node => node.documentRef),
+    () => nodes.length < 2 ? null : nodes.map(node => node.documentRef),
     [nodes],
   )
   const [associations, setAssociations] = useState<Array<{ source: string; target: string; weight: number }>>([])
   useEffect(() => {
-    if (!workshopEffects) { setAssociations([]); return }
+    if (!workshopEffects || !documentRefs) {
+      setAssociations(current => current.length ? [] : current)
+      return
+    }
     const controller = new AbortController()
     fetch(`${STORE_HTTP}/api/projects/${encodeURIComponent(projectName)}/document-associations`, {
       method: 'POST',

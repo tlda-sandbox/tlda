@@ -286,9 +286,9 @@ import {
 } from '../synctexAnchor'
 import { classifyCanvasPointerForSourceTrack, createSourceCameraTrackScheduler, editorWheelLineDelta, htmlShapeForSourceFile, shouldReuseTrackedSourceAnchor, shouldScrollEditorForAnchor } from '../sourceCursorTracking'
 import { getVimMode, setVimMode, subscribeVimMode } from '../vimMode'
-import { registerBrowserSourceEditor, type SourceJump } from '../sourceEditorJump'
+import { registerBrowserSourceEditor, type PendingPaperReview, type SourceJump } from '../sourceEditorJump'
 import { reviewPosition, reviewTarget, reviewing, sourceReview, stepReview, trackReviewMarks, followReview,
-  checkEditorProse, reviewFeedback, reviewMarks, dismissProse, proseResults, paperSuggestions } from './source-editor-review'
+  checkEditorProse, reviewFeedback, reviewMarks, dismissProse, proseResults, prosePaperRows, paperSuggestions } from './source-editor-review'
 import { deckFragmentsKey, hideSlide, hideSlideUnlessIntoViewer, showAnySlidePreview, showSlide, slideForSourceLine } from '../sourceSlideHover'
 import { cameraIsAppMade, cameraKeyOf } from '../appCameraMoves'
 import { clearVoiceAccumulator, notifyAccumulatorCursorMoved, setVoiceAccumulator } from '../voice.mjs'
@@ -996,6 +996,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   const [review, setReview] = useState(false)
   const [prose, setProse] = useState(false)
   const [paper] = useState(() => atom<ReturnType<typeof paperSuggestions>>('paper suggestions', []))
+  const [pendingPaper] = useState(() => atom<PendingPaperReview | null>('pending paper suggestions', null))
   const [proseStatus, setProseStatus] = useState('')
   const [checkedRevision, setCheckedRevision] = useState('')
   const [feedback, setFeedback] = useState<ReturnType<typeof reviewFeedback>>(null)
@@ -1522,7 +1523,8 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     jump: jumpToSource,
     follow: followMarks ? (id, location) => linkedReview.current?.local(id, location) : undefined,
     paper: followMarks ? () => paper.get() : undefined,
-  }), [doc?.projectName, jumpToSource, shape.id, followMarks, paper])
+    pendingPaper: followMarks && prose ? () => pendingPaper.get() : undefined,
+  }), [doc?.projectName, jumpToSource, shape.id, followMarks, paper, pendingPaper, prose])
 
   useEffect(() => {
     if (!followMarks) return
@@ -2399,7 +2401,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             sourceReview,
             EditorView.updateListener.of(update => {
               if (update.docChanged || update.transactions.some(tr =>
-                tr.effects.some(e => e.is(reviewing) || e.is(proseResults) || e.is(dismissProse)))) {
+                tr.effects.some(e => e.is(reviewing) || e.is(proseResults) || e.is(prosePaperRows) || e.is(dismissProse)))) {
                 const rows = paperSuggestions(update.state)
                 if (rows.length || paper.get().length) paper.set(rows)
               }
@@ -3321,14 +3323,14 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         if (abort.signal.aborted) return
         const url = projectApiPath(project, '/history/prose-review?file=' + encodeURIComponent(path)
           + (/\.tex$/i.test(path) ? '&paper=1' : ''))
-        const count = await checkEditorProse(view, url, abort.signal)
+        const count = await checkEditorProse(view, url, abort.signal, pending => pendingPaper.set(pending))
         if (count != null && !abort.signal.aborted) setProseStatus(count === 1 ? '1 suggestion' : count + ' suggestions')
       } catch (error) {
         if (!abort.signal.aborted) setProseStatus(error instanceof Error ? error.message : 'Prose check unavailable')
       }
     }, 500)
-    return () => { clearTimeout(timer); abort.abort() }
-  }, [canCheck, prose, doc?.projectName, file, status, checkedRevision, useVim])
+    return () => { clearTimeout(timer); abort.abort(); pendingPaper.set(null) }
+  }, [canCheck, prose, doc?.projectName, file, status, checkedRevision, useVim, pendingPaper])
 
   useEffect(() => {
     if (!canCheck || !prose) return

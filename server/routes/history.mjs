@@ -1384,24 +1384,26 @@ async function verifiedPassage(name, q, sendDaemon) {
 
 // Bind the layout to the accepted build here and to the displayed SVG
 // bytes in the reader. A pending build still permits source-only review.
-async function addPaperSuggestions(name, project, lifecycle, git, file, bytes, result, res) {
+async function addPaperSuggestions(name, project, lifecycle, git, file, bytes, result, res, retry) {
   const dir = outputDir(name)
   const stamp = readPublishedAcceptSeq(dir)
+  if (retry && retry.build !== stamp) return
   if (!await reviewMatchesBuild({
     git, lifecycles: lifecycle.listRevisionLifecycles(name), stamp, file, revision: result.revision, bytes,
   })) return
   const targets = []
   for (const target of project.targets?.length ? project.targets : [defaultTexTarget(project)]) {
     if (!target?.mainFile || !target.texBase || /[/\\]/.test(target.texBase)) continue
+    if (retry && target.texBase !== retry.texBase) continue
     const map = await loadSynctex(name, target.texBase)
     const id = exactInputId(map, file, getSourceDir(name), name)
     if (id != null) targets.push({ texBase: target.texBase, records: map.records.filter(r => r.inputId === id) })
   }
   if (!targets.length || res.destroyed) return
   const text = bytes.toString('utf8').replace(/\r\n?/g, '\n')
-  const rows = await new Promise((resolve, reject) => {
+  const groups = await new Promise((resolve, reject) => {
     const worker = new Worker(new URL('../lib/prose-placement-worker.mjs', import.meta.url), {
-      workerData: { dir, targets, text, spans: result.spans },
+      workerData: { dir, targets, text, spans: result.spans, retry },
     })
     const stop = () => { void worker.terminate() }
     const timer = setTimeout(stop, 30_000)
@@ -1414,11 +1416,16 @@ async function addPaperSuggestions(name, project, lifecycle, git, file, bytes, r
       reject(new Error('Prose placement worker exited without results, code ' + code))
     })
   })
-  if (readPublishedAcceptSeq(dir) !== stamp) return
-  for (const [i, span] of result.spans.entries()) span.paper = rows[i]
+  if (await git.head(name) !== result.revision || readPublishedAcceptSeq(dir) !== stamp) return
+  result.paperBuild = stamp
+  for (const [i, span] of result.spans.entries()) {
+    const { paper, pendingPaper } = groups[i]
+    span.paper = paper
+    if (pendingPaper.length) span.pendingPaper = pendingPaper
+  }
 }
 
-router.get('/prose-review', requireRead, async (req, res) => {
+async function proseReview(req, res) {
   res.set('Cache-Control', 'no-store')
   const { name } = req.params
   const { file } = req.query
@@ -1436,6 +1443,27 @@ router.get('/prose-review', requireRead, async (req, res) => {
     const bytes = revision && (await git.readRevisionFiles(revision, [file])).get(file)
     if (!bytes) return res.status(404).json({ error: file + ' is absent from the accepted source' })
     if (bytes.length > 2 << 20) return res.status(413).json({ error: file + ' exceeds the 2 MiB prose check limit' })
+    if (req.method === 'POST') {
+      const { filename, pageSha256, paperBuild, spans } = req.body ?? {}
+      const match = typeof filename === 'string' && /^([^/\\]+)-page-([1-9]\d*)\.svg$/.exec(filename)
+      const page = match ? Number(match[2]) : NaN
+      const text = bytes.toString('utf8').replace(/\r\n?/g, '\n')
+      const sha256 = createHash('sha256').update(text).digest('hex')
+      if (!/\.tex$/i.test(file) || !match || !Number.isSafeInteger(page) || !Number.isSafeInteger(paperBuild) ||
+          typeof pageSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(pageSha256) || !Array.isArray(spans) || !spans.length ||
+          !spans.every(span => span && Number.isSafeInteger(span.from) && Number.isSafeInteger(span.to) &&
+            span.from >= 0 && span.to > span.from && span.to <= text.length)) {
+        return res.status(400).json({ error: 'Expected a TeX page, build, SVG digest, and suggestion ranges' })
+      }
+      if (req.body.revision !== revision || req.body.sha256 !== sha256) {
+        return res.status(409).json({ error: 'The accepted source changed since Check prose ran' })
+      }
+      const result = { revision, sha256, spans: spans.map(({ from, to }) => ({ from, to })) }
+      await addPaperSuggestions(name, project, lifecycle, git, file, bytes, result, res,
+        { texBase: match[1], page, build: paperBuild, sha256: pageSha256 })
+      if (!result.paperBuild) return res.status(409).json({ error: 'The checked paper build is no longer available' })
+      return res.json(result)
+    }
     const result = await checkProse({ git, revision, file, bytes, fleet: req.app.locals.fleetStore })
     if (req.query.paper === '1' && /\.tex$/i.test(file) && result.spans.length) {
       try {
@@ -1448,7 +1476,9 @@ router.get('/prose-review', requireRead, async (req, res) => {
   } catch (error) {
     res.status(503).json({ error: 'Prose check unavailable for ' + file + '. ' + error.message })
   }
-})
+}
+
+router.route('/prose-review').get(requireRead, proseReview).post(requireRead, proseReview)
 
 router.get('/passage', requireRead, async (req, res) => {
   res.set('Cache-Control', 'no-store')

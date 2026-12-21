@@ -9,6 +9,10 @@ import { atom } from '@tldraw/state'
 export type SourceJump = { file: string; line: number; column?: number; highlightId?: string; linked?: boolean }
 export type PaperRow = { filename: string; sha256: string; xStart: number; xEnd: number; y: number }
 export type PaperSuggestion = PaperRow & { color: string; gutter: boolean }
+export type PendingPaperReview = {
+  pages: ReadonlySet<string>
+  place: (filename: string, sha256: string) => Promise<void>
+}
 
 type BrowserEditor = {
   shapeId?: string
@@ -17,6 +21,7 @@ type BrowserEditor = {
   jump: (target: SourceJump) => void
   follow?: (id: string, location: string) => void
   paper?: () => PaperSuggestion[]
+  pendingPaper?: () => PendingPaperReview | null
 }
 
 const editors = atom<BrowserEditor[]>('mounted source editors', [])
@@ -24,6 +29,13 @@ const editors = atom<BrowserEditor[]>('mounted source editors', [])
 export function paperSuggestionsFor(project: string, filename: string) {
   return editors.get().flatMap(e => e.paper && e.projectName() === project
     ? e.paper().filter(row => row.filename === filename) : [])
+}
+
+export function pendingPaperFor(project: string, filename: string) {
+  return editors.get().flatMap(editor => {
+    const pending = editor.projectName() === project ? editor.pendingPaper?.() : null
+    return pending?.pages.has(filename) ? [pending] : []
+  })
 }
 
 const launchers = new Map<string, (target: SourceJump) => void>()
