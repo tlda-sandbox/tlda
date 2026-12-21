@@ -58,6 +58,103 @@ test('fenceLaunchEnv points Git at the generated config and puts the gh shim fir
   assert.equal(env.TLDA_FENCED_SHELL, '1')
 })
 
+function installCredentialTestRelease(release, githubToken) {
+  for (const file of [
+    'bin/git-credential-overleaf.mjs', 'bin/git-credential-github-app.mjs',
+    'agent-launch/fence-bin/gh', 'agent-launch/gh-shim.mjs',
+  ]) {
+    const target = path.join(release, file)
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.copyFileSync(path.join(root, file), target)
+  }
+  const shared = path.join(release, 'shared')
+  fs.mkdirSync(shared)
+  fs.symlinkSync(path.join(root, 'shared', 'overleaf-approval.mjs'), path.join(shared, 'overleaf-approval.mjs'))
+  fs.writeFileSync(path.join(shared, 'github-app.mjs'), `
+    export { appForOwner, githubOwner, OWNER_APPS } from ${JSON.stringify(new URL('../shared/github-app.mjs', import.meta.url).href)}
+    export async function installationToken() { return { token: ${JSON.stringify(githubToken)} } }
+  `)
+}
+
+test('a fenced shell keeps both Git helpers and gh after its launch release is pruned', t => {
+  const dir = fs.realpathSync(tmp())
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const releaseRoot = path.join(dir, 'first release')
+  const next = path.join(dir, 'next release')
+  const current = path.join(dir, 'testing-current')
+  const runtime = { runtimeRoot: current, declared: true }
+  installCredentialTestRelease(releaseRoot, 'dummy-github-first')
+  installCredentialTestRelease(next, 'dummy-github-next')
+  fs.symlinkSync(releaseRoot, current)
+
+  const home = path.join(dir, 'home')
+  const tokenDir = path.join(home, '.config', 'tlda', 'credentials', 'overleaf')
+  fs.mkdirSync(tokenDir, { recursive: true })
+  fs.writeFileSync(path.join(tokenDir, 'git-token'), `${dummy}\n`, { mode: 0o600 })
+  const gitConfig = fenceGitConfig({ node: process.execPath, home, releaseRoot, runtime })
+  const testBin = path.join(dir, 'bin')
+  fs.mkdirSync(testBin)
+  fs.writeFileSync(path.join(testBin, 'gh'), '#!/bin/sh\nprintf "%s\\n" "${GH_TOKEN:-no-token}"\n', { mode: 0o755 })
+  const launch = fenceLaunchEnv({
+    env: { PATH: `${testBin}:${path.dirname(process.execPath)}:/usr/bin:/bin` },
+    existsSync: () => false, gitConfig, releaseRoot, runtime,
+  })
+  t.after(() => fs.rmSync(launch.GIT_CONFIG_GLOBAL, { force: true }))
+  assert.equal(launch.PATH.split(':')[0], path.join(current, 'agent-launch', 'fence-bin'))
+  const env = { ...launch, HOME: home, TLDA_GITHUB_CREDENTIAL_DIR: home, GIT_TERMINAL_PROMPT: '0' }
+  const fill = (host, repo) => spawnSync('git', ['credential', 'fill'], {
+    cwd: dir, env, encoding: 'utf8', input: `protocol=https\nhost=${host}\npath=${repo}\n\n`,
+  })
+
+  const first = fill('github.com', 'tlda-sandbox/example.git')
+  assert.equal(first.status, 0, first.stderr)
+  assert.match(first.stdout, /password=dummy-github-first\n/)
+  const replacement = `${current}.new`
+  fs.symlinkSync(next, replacement)
+  fs.renameSync(replacement, current)
+  fs.rmSync(releaseRoot, { recursive: true })
+
+  const github = fill('github.com', 'tlda-sandbox/example.git')
+  assert.equal(github.status, 0, github.stderr)
+  assert.match(github.stdout, /password=dummy-github-next\n/)
+  const overleaf = fill('git.overleaf.com', 'example')
+  assert.equal(overleaf.status, 0, overleaf.stderr)
+  assert.ok(overleaf.stdout.includes(`password=${dummy}\n`))
+
+  const gh = owner => spawnSync('gh', ['api', `/repos/${owner}/example`], { cwd: dir, env, encoding: 'utf8' })
+  const allowed = gh('tlda-sandbox')
+  assert.equal(allowed.status, 0, allowed.stderr)
+  assert.equal(allowed.stdout, 'dummy-github-next\n')
+  const denied = gh('qtm285')
+  assert.equal(denied.status, 0, denied.stderr)
+  assert.equal(denied.stdout, 'no-token\n')
+  assert.match(denied.stderr, /owner qtm285 has no agent GitHub App/)
+  const unassigned = fill('github.com', 'qtm285/example.git')
+  assert.equal(unassigned.status, 128, unassigned.stderr)
+  assert.equal(unassigned.stdout, '')
+
+  // Simulate push ancestry without starting a network transport.
+  fs.writeFileSync(path.join(testBin, 'ps'), '#!/bin/sh\necho "1 git push"\n', { mode: 0o755 })
+  const push = fill('git.overleaf.com', 'example')
+  assert.equal(push.status, 128, push.stderr)
+  assert.match(push.stderr, /agents may not run raw `git push`/)
+  assert.equal(push.stdout, '')
+})
+
+test('credential paths stay local to explicit roots and checkouts outside the declared runtime', t => {
+  const dir = fs.realpathSync(tmp())
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const current = path.join(dir, 'testing-current')
+  fs.symlinkSync(root, current)
+  const runtime = { runtimeRoot: current, declared: true }
+  const development = fenceGitConfig({ runtime: { ...runtime, declared: false } })
+  const differentRuntime = fenceGitConfig({ runtime: { runtimeRoot: dir, declared: true } })
+  assert.equal(fenceGitConfig({ root, runtime }), development)
+  assert.equal(differentRuntime, development)
+  assert.ok(development.includes(path.join(root, 'bin', 'git-credential-overleaf.mjs')))
+  assert.doesNotMatch(development, /preserve-symlinks-main/)
+})
+
 test('the GitHub helper chooses the App from the repository owner and answers nothing else', async () => {
   const minted = []
   const mint = async owner => { minted.push(owner); return { token: dummy } }

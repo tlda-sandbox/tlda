@@ -4,9 +4,10 @@ import path from 'path'
 import { createHash, randomUUID } from 'crypto'
 import { execFileSync } from 'child_process'
 import { fileURLToPath } from 'url'
+import { getRuntimeRoot } from '../shared/config.mjs'
 import { harnessStateWriteRoots } from './harness-state-roots.mjs'
 import { stripRunner } from './permissions.mjs'
-import { SHIM_DIR } from './gh-shim.mjs'
+import { stableRuntimePath } from './stable-runtime-path.mjs'
 
 const FENCE_TEMP_ROOTS = [
   '/tmp',
@@ -352,12 +353,20 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 // The global Git configuration of a fenced shell. It carries no personal
 // settings, only the agent credential helpers: Overleaf from the machine's
 // token file (fetch only; the helper withholds it from an unapproved push) and
-// github.com from the agent App assigned to each repository owner. Helpers
-// are named by absolute path into the launching release, like every other
-// launch-time hook.
-export function fenceGitConfig({ root = REPO_ROOT, node = 'node', home = os.homedir() } = {}) {
+// github.com from the agent App assigned to each repository owner. Deployed
+// shells use the stable runtime path so their config survives release GC.
+export function fenceGitConfig({
+  root, node = 'node', home = os.homedir(), releaseRoot = REPO_ROOT,
+  runtime = root === undefined ? getRuntimeRoot() : null,
+} = {}) {
+  const helperRoot = root === undefined ? releaseRoot : root
+  const options = { releaseRoot, runtime: root === undefined ? runtime : null }
   const helper = (script, ...args) => {
-    const command = `!${[node, path.join(root, 'bin', script), ...args].map(sq).join(' ')}`
+    const releasePath = path.join(helperRoot, 'bin', script)
+    const entry = stableRuntimePath(releasePath, options)
+    // The helpers compare import.meta.url with argv[1] before reading stdin.
+    const nodeArgs = entry === releasePath ? [] : ['--preserve-symlinks-main']
+    const command = `!${[node, ...nodeArgs, entry, ...args].map(sq).join(' ')}`
     return `"${command.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
   }
   return [
@@ -386,7 +395,10 @@ function writeFenceGitConfig(content) {
   return file
 }
 
-export function fenceLaunchEnv({ env = process.env, existsSync = fs.existsSync, gitConfig = fenceGitConfig() } = {}) {
+export function fenceLaunchEnv({
+  env = process.env, existsSync = fs.existsSync, releaseRoot = REPO_ROOT,
+  runtime = getRuntimeRoot(), gitConfig = fenceGitConfig({ releaseRoot, runtime }),
+} = {}) {
   const xdgConfig = path.join(TLDA_FENCE_TMP_ROOT, 'xdg')
   fs.mkdirSync(path.join(xdgConfig, 'git'), { recursive: true })
   fs.closeSync(fs.openSync(path.join(xdgConfig, 'git', 'ignore'), 'a'))
@@ -401,8 +413,9 @@ export function fenceLaunchEnv({ env = process.env, existsSync = fs.existsSync, 
     TLDA_FENCED_SHELL: '1',
   }
   // The gh shim goes first so `gh` gets an agent App token.
+  const shimDir = stableRuntimePath(path.join(releaseRoot, 'agent-launch', 'fence-bin'), { releaseRoot, runtime })
   const homebrewGit = '/opt/homebrew/bin/git'
-  launchEnv.PATH = [SHIM_DIR, ...(existsSync(homebrewGit) ? ['/opt/homebrew/bin'] : []), env.PATH || ''].join(':')
+  launchEnv.PATH = [shimDir, ...(existsSync(homebrewGit) ? ['/opt/homebrew/bin'] : []), env.PATH || ''].join(':')
   return launchEnv
 }
 
