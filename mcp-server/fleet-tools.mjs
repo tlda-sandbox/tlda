@@ -139,6 +139,7 @@ import { brokerSocketUrl, createBrokerInbox } from './lib/broker-inbox.mjs';
 import { createChannelDiagnostics } from './lib/channel-diagnostics.mjs';
 import { createTerminalNoticeGate, isInboxNoticeText, isOrdinaryAgyMail } from './lib/terminal-notice-gate.mjs';
 import { enqueueCodexInboxNotice, findPendingCodexInboxDoorbell, isOrdinaryCodexInboxNotice } from './lib/codex-inbox-queue.mjs';
+import { recurringTimerFiring, timerFiringNoticeId } from '../shared/timer-firing.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BIN = path.join(__dirname, 'bin');
@@ -5178,6 +5179,24 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
     if (!activeAgentId()) return { content: [{ type: 'text', text: 'No session ID detected.' }], isError: true };
     const view = inboxViewForArgs(args);
 
+    async function acknowledgeInboxPage(agent, messages) {
+      const firings = new Map(messages.map(message => [Number(message.id), recurringTimerFiring(message)]));
+      const timerFirings = [...firings.values()].filter(Boolean);
+      const ack = await mcpFleetTransport.ephemeral('ack-inbox', {
+        agent,
+        event_ids: messages.map(message => message.id),
+        ...(timerFirings.length ? { timer_firings: timerFirings } : {}),
+      });
+      const readIds = new Set(ack?.ok === true && Array.isArray(ack.event_ids) ? ack.event_ids.map(Number) : []);
+      const noticeIds = messages.flatMap(message => {
+        const id = Number(message.id);
+        const firing = firings.get(id);
+        if (!firing) return [message.id];
+        return readIds.has(id) ? [message.id, timerFiringNoticeId(firing)] : [];
+      });
+      return { readIds, noticeIds };
+    }
+
     // The "oh fuck" view is a query, not a delivery, so it returns before any
     // of the delivery machinery below and NEVER acks. That is not a courtesy:
     // the other six views are exhaustive over the rows they were sent because
@@ -5287,15 +5306,12 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         }));
 
         try {
-          await mcpFleetTransport.ephemeral('ack-inbox', {
-            agent: agentId,
-            event_ids: pageMessages.map(m => m.id),
-          });
+          const { noticeIds } = await acknowledgeInboxPage(agentId, pageMessages);
+          ackedEventIds.push(...noticeIds);
         } catch (e) {
           stopped = `acknowledgement failed on page ${pages}: ${e.message}`;
           break;
         }
-        for (const m of pageMessages) ackedEventIds.push(m.id);
         drained += pageMessages.length;
       }
       if (pages >= 500 && !stopped) stopped = 'page limit (500) reached; run drain again to continue';
@@ -5371,16 +5387,14 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
     if (delivered) for (const [id, brief] of briefUpdates) _inboxBriefSeen.set(id, brief);
     if (delivered) text = '';
     let ackFailed = false;
+    let noticeEventIds = [];
     let publicationsDrained = Array.isArray(data.messages) && data.counts?.messages_truncated === false;
     if (!args?.peek && data.messages?.length) {
       try {
-        const ack = await mcpFleetTransport.ephemeral('ack-inbox', {
-          agent: activeAgentId(),
-          event_ids: data.messages.map(message => message.id),
-        });
+        const { readIds, noticeIds } = await acknowledgeInboxPage(activeAgentId(), data.messages);
+        noticeEventIds = noticeIds;
         if (publicationsAtRead.length && publicationsDrained) {
-          const readIds = new Set(ack?.ok === true && Array.isArray(ack.event_ids) ? ack.event_ids : []);
-          publicationsDrained = data.messages.every(message => readIds.has(message.id));
+          publicationsDrained = data.messages.every(message => readIds.has(Number(message.id)));
         }
       } catch (e) {
         ackFailed = true;
@@ -5389,7 +5403,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
     }
     if (!args?.peek && !ackFailed && typeof recordInboxNoticeRead === 'function') {
       recordInboxNoticeRead({
-        eventIds: (data.messages || []).map(message => message.id),
+        eventIds: noticeEventIds,
         drainedAll: view !== 'recent' && !data.counts?.messages_truncated,
         publicationsAtRead: publicationsDrained ? publicationsAtRead : [],
       });
@@ -8082,7 +8096,7 @@ async function deliverTerminalNotice(harness, content, hold, meta = {}) {
         catch { return 'hold'; }
       }
       // inbox() may have consumed this source during the async pane checks.
-      if (ordinaryAgy && sourceRead(meta.eventIds, meta.publication)) return true;
+      if ((ordinaryAgy || meta.timerFiring) && sourceRead(meta.eventIds, meta.publication)) return true;
       if (ordinaryAgy && hold.seq != null) {
         // The durable can replace an ordinary offer while this write is parked.
         // Identical preview text on a new sequence still belongs to the old write.
@@ -8474,12 +8488,21 @@ let _channelDiagnostics = null;
 const TERMINAL_NOTICE_DELIVERIES = { agy: AGY_NOTIFY_DELIVERIES, codex: CODEX_NOTIFY_DELIVERIES };
 
 // What the broker inbox hands each notification to.
-export function surfaceBrokerNotice(payload, hold = {}, info = null) {
-  const eventIds = payload.event_ids ?? payload.eventIds;
+export async function surfaceBrokerNotice(payload, hold = {}, info = null) {
+  const timerFiring = payload.timer_firing;
+  if (timerFiring) {
+    const verdict = await mcpFleetTransport.ephemeral('unread-count', {
+      agent: activeAgentId(), timer_firing: timerFiring,
+    }, { deadlineMs: 2000 }).catch(() => null);
+    if (verdict?.timer_firing_unread === false) return true;
+    if (verdict?.timer_firing_unread !== true) return 'hold';
+  }
+  const eventIds = timerFiring ? [timerFiringNoticeId(timerFiring)] : payload.event_ids ?? payload.eventIds;
   return deliverChannelNotice(payload.text, {
     event_type: 'notification',
     priority: payload.priority,
     eventIds,
+    timerFiring,
     // An ID-less envelope can still be identified on JetStream redelivery.
     publication: !eventIds?.length && info?.stream && info.streamSequence > 0 && info.timestampNanos > 0
       ? `${info.stream}/${info.streamSequence}/${info.timestampNanos}` : null,

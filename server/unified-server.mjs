@@ -261,6 +261,7 @@ import { createServerPerfHistory } from './lib/server-perf-history.mjs'
 import { proxyDeepgramVoice } from './lib/deepgram-voice-proxy.mjs'
 import { resolveTimerParticipants, timerDeliveryFailureResult, timerTerminalInputFailureResult } from './lib/timer-routing.mjs'
 import { ServerTimerScheduler } from './lib/timer-scheduler.mjs'
+import { recurringTimerFiring, timerFiringNoticeId } from '../shared/timer-firing.mjs'
 import { clearTrustedHeartbeatProbes, shouldSkipHeartbeatSweepForLag, shouldTerminateForMissedPong } from '../shared/fleet-ws-flow.mjs'
 import {
   DELIVERY_CHANNELS,
@@ -2106,7 +2107,8 @@ serverTimerScheduler = new ServerTimerScheduler({
       : `${NOTIFICATION_MARKER} Check your inbox(). You have a timer: ${taskWakePreview(message || event?.metadata?.message || event?.text || 'Timer fired')}`,
     event?.from || null,
     event?.metadata?.trace_id || null,
-    { sourceEventId: event?.id || null, sourceTaskId: event?.metadata?.task_id || null, priority: 'urgent' },
+    { sourceEventId: event?.id || null, sourceTaskId: event?.metadata?.task_id || null,
+      timerFiring: recurringTimerFiring(event), priority: 'urgent' },
   ),
 })
 // Not awaited: this is module top level, where there is no async context to
@@ -8854,6 +8856,7 @@ function sendFleetResponseFrame(ws, frame) {
 // count; urgent mail keeps every one. Repeats of one notification (a retried
 // send, the same batch) carry the same msg id and are stored once.
 function notificationMsgId(agentId, source = {}) {
+  if (source.timerFiring) return `${timerFiringNoticeId(source.timerFiring)}:${agentId}`
   if (source.sourceEventId) return `${source.sourceEventId}:${agentId}`
   if (source.sourceEventIds?.length) return `batch:${Math.max(...source.sourceEventIds.map(Number))}:${source.sourceEventIds.length}:${agentId}`
   if (source.sourceTaskId) return `task:${source.sourceTaskId}:${agentId}`
@@ -8870,6 +8873,7 @@ async function publishAgentNotification(agent, text, traceId, source = {}) {
       priority: source.priority || 'normal',
       unread: await fleetStore.getInboxDeliveryCount?.(agent.id),
       eventIds,
+      timerFiring: source.timerFiring,
       traceId,
       msgId: notificationMsgId(agent.id, source),
     })
@@ -9039,6 +9043,9 @@ async function requestWake(agentId, nudgeText = null, asker = null, traceId = nu
   if (!agent) return { ok: false, delivered: false, skipped: true, reason: 'missing-agent' }
   if (agent.dead) return { ok: false, delivered: false, skipped: true, reason: 'dead-agent' }
   if (agent.human) return { ok: false, delivered: false, skipped: true, reason: 'human-agent' }
+  if (source.timerFiring && !await fleetStore.isUnreadTimerFiring(agentId, source.timerFiring)) {
+    return { ok: false, delivered: false, skipped: true, reason: 'timer-firing-not-unread' }
+  }
   // An explicit hosted route selects one transport. The platform owns its
   // session lifecycle; no daemon presence or fabricated process state is used.
   if (hostedEvents?.configured(agentId)) {
@@ -12002,6 +12009,11 @@ async function dispatchFleetWsMessage(ws, msg) {
   if (type === 'unread-count') {
     const agentId = msg.agent
     if (!agentId) { error('missing agent'); return }
+    if (msg.timer_firing) {
+      const unread = await fleetStore.isUnreadTimerFiring(agentId, msg.timer_firing)
+      reply({ timer_firing_unread: unread })
+      return
+    }
     const UNREAD_BADGE_WINDOW_DAYS = 14
     let since = null
     let windowDays = null
@@ -12036,7 +12048,8 @@ async function dispatchFleetWsMessage(ws, msg) {
     const agentId = msg.agent
     if (!agentId) { error('missing agent'); return }
     const eventIds = Array.isArray(msg.event_ids) ? msg.event_ids : []
-    const readIds = await fleetStore.markEventsRead?.(agentId, eventIds) || []
+    const timerFirings = Array.isArray(msg.timer_firings) ? msg.timer_firings : []
+    const readIds = await fleetStore.markEventsRead?.(agentId, eventIds, timerFirings) || []
     await fleetStore.updateHeartbeat?.(agentId)
     if (readIds.length) broadcastEvent('read-receipt', { event_ids: readIds, agent: agentId })
     reply({ ok: true, event_ids: readIds })

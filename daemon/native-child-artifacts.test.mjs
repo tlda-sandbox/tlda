@@ -65,11 +65,12 @@ test('native report upload resolves the observed child cwd, preserves authorship
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(async () => { ingestor.shutdown(); await new Promise(resolve => server.close(resolve)); fs.rmSync(root, { recursive: true, force: true }) })
   const url = `http://127.0.0.1:${server.address().port}`
-  const artifacts = new Function('createLocalArtifacts', 'permissionLedger', 'jsonlIngestor', 'getDaemonStoreUrl', 'getDaemonFleetServerUrl', `${wiring}; return localArtifacts`)(createLocalArtifacts, permissionLedger, ingestor, () => url, () => url)
+  const agySupervisor = { nativeSubagentCwd: id => id === 'fleet:agy-child' ? childCwd : null }
+  const artifacts = new Function('createLocalArtifacts', 'permissionLedger', 'jsonlIngestor', 'agySupervisor', 'getDaemonStoreUrl', 'getDaemonFleetServerUrl', `${wiring}; return localArtifacts`)(createLocalArtifacts, permissionLedger, ingestor, agySupervisor, () => url, () => url)
   const rechat = artifacts.handlers.rechat
   await assert.rejects(rechat({ agent_id: 'fleet:own', text: '[report](report.txt)', cwd: childCwd }), /cwd unavailable/, 'unobserved children cannot select a directory')
   await ingestor.sync([])
-  for (const id of ['own', 'isolated']) {
+  for (const id of ['own', 'isolated', 'agy-child']) {
     const event = await resolveActivityFileLinks({ agent_id: `fleet:${id}`, tool: '_text', arg: '[report](./report.txt) finished.', cwd: parentCwd }, rechat)
     assert.equal(uploads.at(-1), 'child report bytes')
     assert.equal(event.inlineAttachments[0].path, path.join(childCwd, 'report.txt'))

@@ -34,7 +34,8 @@ if(process.argv[2]!=='capture-pane') { console.error('terminal writes forbidden'
 console.log('• Working (7s • esc to interrupt)\\n\\n› retained attached draft\\n\\n  tab to queue message                                    95% context left');
 `, { mode: 0o755 })
 
-const { deliverChannelNotice, recordInboxNoticeRead, __resetTerminalNoticeGateForTest, __setFleetTransportForTest, CODEX_NOTIFY_DELIVERIES } = await import('./fleet-tools.mjs')
+const { deliverChannelNotice, handleFleetTool, recordInboxNoticeRead, surfaceBrokerNotice,
+  __resetTerminalNoticeGateForTest, __setFleetTransportForTest, CODEX_NOTIFY_DELIVERIES } = await import('./fleet-tools.mjs')
 const notice = '📬 Check your inbox(). You have a message from a: change a document'
 const meta = { fromBroker: true, priority: 'normal', unread: 1, eventIds: [100] }
 const calls = () => readFileSync(join(root, 'calls'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse)
@@ -117,6 +118,41 @@ test('urgent inbox and non-inbox controls retain the existing terminal route', a
   }
   assert.equal(calls().length, 0)
   assert.ok(readFileSync(join(root, 'tmux-calls'), 'utf8').includes('capture-pane'))
+})
+
+test('Codex acknowledges and replays recurring notices by the firing it received', async () => {
+  const first = { event_id: 100, fired_at: '2026-12-21T10:00:00.000Z' }
+  const second = { event_id: 100, fired_at: '2026-12-21T10:00:01.000Z' }
+  const inbox = {
+    inbox_view: 'default', counts: { messages_truncated: false },
+    messages: [{ id: 100, type: 'timer', text: 'Resume the task', metadata: {
+      task_id: 'fleet:task', repeat_seconds: 1, timer_fire_notified_at: first.fired_at,
+    } }],
+    tasks: [{ id: 'fleet:task', message: 'Do the next check.' }],
+  }
+  const acknowledgments = []
+  __setFleetTransportForTest({ ephemeral: async (op, payload) => {
+    if (op === 'my-task') return inbox
+    if (op === 'ack-inbox') {
+      acknowledgments.push(payload)
+      return { ok: true, event_ids: [100] }
+    }
+    if (op === 'unread-count' && payload.timer_firing) {
+      return { timer_firing_unread: payload.timer_firing.fired_at === second.fired_at }
+    }
+    assert.equal(op, 'unread-count')
+    return { count: 1 }
+  } })
+  const result = await handleFleetTool('inbox', {})
+  assert.match(result.content[0].text, /Do the next check\./)
+  assert.deepEqual(acknowledgments, [{ agent: process.env.FLEET_ID, event_ids: [100], timer_firings: [first] }])
+
+  const payload = timer_firing => ({ text: notice, priority: 'urgent', unread: 1, event_ids: [100], timer_firing })
+  assert.equal(await surfaceBrokerNotice(payload(first)), true)
+  assert.equal(readFileSync(join(root, 'tmux-calls'), 'utf8'), '', 'an acknowledged firing never reaches the pane')
+  assert.equal(await surfaceBrokerNotice(payload(second)), 'hold', 'the new firing reaches the existing active-draft guard')
+  assert.ok(readFileSync(join(root, 'tmux-calls'), 'utf8').includes('capture-pane'))
+  assert.equal(calls().length, 0)
 })
 
 test('actual broker handling NAKs uncertainty, ACKs acceptance and retains its failure budget', { timeout: 15_000 }, async () => {

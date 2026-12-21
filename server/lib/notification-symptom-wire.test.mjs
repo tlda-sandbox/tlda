@@ -23,6 +23,8 @@ import { jetstream } from '@nats-io/jetstream'
 
 import { FleetStore } from './fleet-store.mjs'
 import { NOTIFY_STREAM, notifyDurable } from '../../shared/fleet-notify-subjects.mjs'
+import { createTerminalNoticeGate } from '../../mcp-server/lib/terminal-notice-gate.mjs'
+import { recurringTimerFiring, timerFiringNoticeId } from '../../shared/timer-firing.mjs'
 import { openBrokerDaemon } from './test-support/broker-daemon.mjs'
 
 const NATS_SERVER = process.env.NATS_SERVER || 'nats-server'
@@ -318,6 +320,89 @@ test('THE GATE: a delegate to a hibernating agent reaches its daemon as no-chann
     assert.equal(hit.params.action, undefined, 'a symptom report must not carry a remedy')
     // Delegates are urgent: the notification waits on the control stream.
     assert.ok((await held('fleet:recipient', 'ctl')).some(n => n.text.includes('the gate')), 'the task notification waits for the agent')
+  })
+})
+
+test('successive task reminders stay deliverable after reading the same inbox row', NEED_NATS, async () => {
+  await withFleet({ withReader: true }, async (senderWs, _rpcs, { held }) => {
+    const agentId = 'fleet:recipient'
+    await request(senderWs, 'unrelated-inbox-backlog', 'chat', {
+      from: 'fleet:sender', to: 'recipient', message: 'x'.repeat(24_000),
+    })
+    const delegated = await request(senderWs, 'recurring-task', 'delegate', {
+      from: 'fleet:sender', agent: 'recipient', description: 'Recurring wire task',
+      message: 'Resume the recurring wire task.',
+      at: new Date(Date.now() + 1000).toISOString(), notify_every: 3,
+    })
+    const readReminderNotice = async () => {
+      const deadline = Date.now() + 8000
+      while (Date.now() < deadline) {
+        const items = await held(agentId, 'ctl')
+        const notice = items.find(item => item.text.includes(`Task reminder [${delegated.task_id}]`))
+        if (notice) return notice
+        await sleep(25)
+      }
+      assert.fail(`no recurring reminder notification for ${delegated.task_id}`)
+    }
+    const gate = createTerminalNoticeGate({ stateDir: null })
+    const evaluate = (notice, eventIds = [timerFiringNoticeId(notice.timer_firing)]) => gate.evaluateNotice({
+      agentId, harness: 'codex', fromBroker: true, priority: notice.priority,
+      text: notice.text, eventIds,
+    })
+    const readInbox = (id, view) => request(senderWs, id, 'my-task', { agent: agentId, view })
+    const firingUnread = async (id, timerFiring) => (await request(senderWs, id, 'unread-count', {
+      agent: agentId, timer_firing: timerFiring,
+    })).timer_firing_unread
+    const ackFiring = (id, timerFiring) => request(senderWs, id, 'ack-inbox', {
+      agent: agentId, event_ids: [timerFiring.event_id], timer_firings: [timerFiring],
+    })
+    const isReminder = row => row.type === 'timer' && row.metadata?.task_id === delegated.task_id
+
+    const first = await readReminderNotice()
+    const partial = await readInbox('partial-task-inbox')
+    assert.equal(partial.counts.messages_truncated, true)
+    assert.equal(partial.messages.some(isReminder), false)
+    const partialIds = partial.messages.map(row => row.id)
+    await request(senderWs, 'ack-partial-inbox', 'ack-inbox', { agent: agentId, event_ids: partialIds })
+    gate.noteInboxRead({ agentId, harness: 'codex', eventIds: partialIds })
+    assert.equal(await firingUnread('first-firing-unread', first.timer_firing), true)
+    assert.equal((await evaluate(first)).action, 'deliver')
+    const firstInbox = await readInbox('first-task-inbox', 'recent')
+    const timer = firstInbox.messages.find(isReminder)
+    assert.ok(timer)
+    assert.equal(firstInbox.tasks.find(task => task.id === delegated.task_id)?.message, 'Resume the recurring wire task.')
+    const firstFiring = recurringTimerFiring(timer)
+    assert.deepEqual(firstFiring, first.timer_firing)
+    assert.deepEqual(first.event_ids, [timer.id])
+    assert.deepEqual((await ackFiring('ack-first-reminder', firstFiring)).event_ids, [timer.id])
+    gate.noteInboxRead({ agentId, harness: 'codex', eventIds: [timer.id, timerFiringNoticeId(firstFiring)] })
+    assert.equal(await firingUnread('first-firing-acknowledged', firstFiring), false)
+    assert.equal((await evaluate(first)).reason, 'events-already-acked')
+
+    const second = await readReminderNotice()
+    const secondFiring = second.timer_firing
+    assert.equal(secondFiring.event_id, firstFiring.event_id)
+    assert.notEqual(secondFiring.fired_at, firstFiring.fired_at)
+    assert.equal((await evaluate(second)).action, 'deliver')
+    assert.equal((await evaluate(second, [timer.id])).reason, 'events-already-acked')
+    assert.deepEqual((await ackFiring('delayed-first-ack', firstFiring)).event_ids, [])
+    assert.equal(await firingUnread('first-firing-superseded', firstFiring), false)
+    assert.equal(await firingUnread('second-firing-still-unread', secondFiring), true)
+    const secondInbox = await readInbox('second-task-inbox', 'recent')
+    assert.deepEqual(secondInbox.messages.filter(isReminder).map(recurringTimerFiring), [secondFiring])
+    assert.deepEqual((await ackFiring('ack-second-reminder', secondFiring)).event_ids, [timer.id])
+    assert.equal(await firingUnread('second-firing-acknowledged', secondFiring), false)
+
+    await request(senderWs, 'cancel-recurring-timer', 'timer-cancel', { event_id: timer.id })
+    const oneShot = await request(senderWs, 'set-one-shot', 'timer-set', {
+      agent: 'fleet:sender', to: 'recipient', message: 'One-shot wire control',
+      fire_at: new Date(Date.now() + 60_000).toISOString(),
+    })
+    const fired = await request(senderWs, 'fire-one-shot', 'timer-fire', { event_id: oneShot.id })
+    assert.equal(fired.notified, true)
+    const oneShotNotice = (await held(agentId, 'ctl')).find(item => item.text.includes('One-shot wire control'))
+    assert.deepEqual(oneShotNotice?.event_ids, [oneShot.id])
+    assert.equal(oneShotNotice?.timer_firing, undefined)
   })
 })
 

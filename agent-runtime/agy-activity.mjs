@@ -15,6 +15,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { pathToFileURL } from 'node:url'
 import Database from 'better-sqlite3'
 import { setImmediate as yieldToLoop } from 'node:timers/promises'
 import { truncatePrettyResult } from '../shared/activity-pretty-result.mjs'
@@ -1029,6 +1030,35 @@ const agyInFlightEmittedByLastSeen = new WeakMap()
 
 function activityBinding(agent, convId) {
   return JSON.stringify([agent.id, agent.tmux_session, agent.session_id, agent.cwd, convId])
+}
+
+// Only a child observed in this exact launch can use its parent's directory.
+// Check the child's own database at artifact time, independent of activity text.
+export function agyNativeSubagentCwd(agentId, agents, nativeChildren, { home, transcriptPathAllowed } = {}) {
+  for (const parent of agents) {
+    if (parent.metadata?.kind !== 'agy' || !isObservableDaemonProcessBinding(parent) ||
+        !parent.session_id || !path.isAbsolute(parent.cwd || '')) continue
+    const children = nativeChildren.get(activityBinding(parent, parent.session_id))
+    if (!children) continue
+    for (const child of children.values()) {
+      if (child.id !== agentId) continue
+      const file = path.join(agyConversationsDir(home), child.convId + '.db')
+      if (transcriptPathAllowed && !transcriptPathAllowed(file)) return null
+      const db = new Database(file, { readonly: true, timeout: 0 })
+      try {
+        const row = db.prepare(`SELECT data FROM trajectory_metadata_blob
+          WHERE id = 'main' AND EXISTS (SELECT 1 FROM trajectory_meta WHERE cascade_id = ?)`).get(child.convId)
+        if (!row) return null
+        // For direct AGY children, both conversation references (5 and 6)
+        // identify the parent. Field 7 repeats for additional mounted folders.
+        const fields = protoFields(row.data)
+        const first = n => fields.find(f => f.field === n)?.bytes?.toString('utf8')
+        return first(5) === parent.session_id && first(6) === parent.session_id &&
+          first(7) === pathToFileURL(parent.cwd).href ? parent.cwd : null
+      } finally { db.close() }
+    }
+  }
+  return null
 }
 
 function agyDbFileSignature(dbPath) {

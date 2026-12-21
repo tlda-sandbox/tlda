@@ -198,7 +198,7 @@ export async function createFleetBroker(config, { connectImpl = connect, log = c
      * Publish one notification to one agent and wait for the PubAck. `msgId`
      * makes a repeat of the same notification (a retried send) a duplicate.
      */
-    async publishNotification({ agentId, text, priority, unread, eventIds = [], traceId = null, msgId = null }) {
+    async publishNotification({ agentId, text, priority, unread, eventIds = [], traceId = null, msgId = null, timerFiring = null }) {
       if (!connected || nc.isClosed()) throw new BrokerUnavailableError(`broker ${config.url} unreachable since ${disconnectedAt || 'its connection closed'}`)
       await ensureConsumers(agentId)
       const cls = notifyClass(priority)
@@ -210,6 +210,7 @@ export async function createFleetBroker(config, { connectImpl = connect, log = c
         unread: Number.isInteger(unread) ? unread : null,
         event_ids: eventIds,
         trace_id: traceId,
+        ...(timerFiring ? { timer_firing: timerFiring } : {}),
       }
       const ack = await js.publish(notifySubject(agentId, cls), JSON.stringify(payload), msgId ? { msgID: msgId } : undefined)
       return { stream: ack.stream, seq: ack.seq, duplicate: ack.duplicate, class: cls }

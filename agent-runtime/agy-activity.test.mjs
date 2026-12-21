@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import Database from 'better-sqlite3'
 import { execFile as execFileCb } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { editOperation, snippetChange, textChange } from './edit-operation.mjs'
 import { createJsonlIngestor } from '../daemon/jsonl-ingestor.mjs'
@@ -237,13 +237,20 @@ test('a confirmed AGY invocation binds just its child DB and records received me
   const write = db.prepare('INSERT INTO steps VALUES (?, ?, 3, ?)')
   write.run(0, 101, notice('initial', parent, child, 'Full brief'))
   write.run(1, 132, tool('send_message', { Recipient: parent, Message: 'An interim reply' }, 'Message sent'))
-  const parentAgent = { id: 'fleet:parent', session_id: parent, tmux_session: 'test', metadata: { kind: 'agy' } }
+  const parentAgent = { id: 'fleet:parent', session_id: parent, tmux_session: 'test', cwd: home, metadata: { kind: 'agy' } }
   const links = [], events = [], cards = []
-  const deps = { home, lastSeen: new Map(), nativeChildren: new Map(), log: { warn: assert.fail },
+  const supervisor = createAgySupervisor({ home, getAgents: () => [parentAgent], log: { warn: assert.fail },
     observeChild: async (id, conv) => { links.push([id, conv]); return 'fleet:child' },
-    sendNativeEvent: e => { events.push(e); return true }, bufferActivity: id => cards.push(id) }
-  const tick = () => agyActivityTick([parentAgent], deps)
+    sendNativeEvent: e => { events.push(e); return true }, bufferActivity: id => cards.push(id) })
+  const tick = supervisor.flushActivity
+  const resolve = () => supervisor.nativeSubagentCwd('fleet:child')
+  db.exec("CREATE TABLE trajectory_meta (cascade_id text); CREATE TABLE trajectory_metadata_blob (id text, data blob)")
+  db.prepare('INSERT INTO trajectory_meta VALUES (?)').run(child)
+  const metadata = (owner, primary, secondOwner = owner) => db.prepare("INSERT OR REPLACE INTO trajectory_metadata_blob (rowid, id, data) VALUES (1, 'main', ?)").run(
+    Buffer.concat([lenField(5, owner), lenField(6, secondOwner), lenField(7, primary), lenField(7, pathToFileURL(home).href)]))
+  metadata(parent, pathToFileURL(home).href)
   await tick()
+  assert.equal(resolve(), null, 'a child DB without a confirmed invocation is insufficient')
   append(0, 132, tool('invoke_subagent', { Prompt: 'Full brief', TypeName: 'research', Role: 'Critic' },
     `Created the following subagent:\n{"conversationId": "${child}"}`))
   append(1, 101, notice('reply', child, parent, 'An interim reply'))
@@ -254,6 +261,27 @@ test('a confirmed AGY invocation binds just its child DB and records received me
     ['spawn', 'to_child', 'Full brief'], ['message', 'to_parent', 'An interim reply'],
   ])
   assert.ok(cards.includes('fleet:child'))
+  assert.equal(resolve(), home)
+  metadata(child, pathToFileURL(home).href)
+  assert.equal(resolve(), null, 'different parent conversation')
+  metadata(parent, pathToFileURL(home).href, child)
+  assert.equal(resolve(), null, 'only the first parent reference matches')
+  metadata(child, pathToFileURL(home).href, parent)
+  assert.equal(resolve(), null, 'only the second parent reference matches')
+  metadata(parent, 'file://remote.example' + pathToFileURL(home).pathname)
+  assert.equal(resolve(), null, 'a remote workspace with the same path is not local')
+  metadata(parent, pathToFileURL(dir).href)
+  assert.equal(resolve(), null, 'a matching secondary workspace is insufficient')
+  metadata(parent, '')
+  assert.equal(resolve(), null, 'no local workspace')
+  metadata(parent, pathToFileURL(home).href)
+  parentAgent.cwd = dir
+  assert.equal(resolve(), null, 'changed parent binding')
+  parentAgent.cwd = home
+  db.prepare('UPDATE trajectory_meta SET cascade_id = ?').run(parent)
+  assert.equal(resolve(), null, 'wrong child database')
+  db.prepare('UPDATE trajectory_meta SET cascade_id = ?').run(child)
+  assert.equal(resolve(), home)
   write.run(2, 101, notice('followup', parent, child, 'Next detail'))
   write.run(3, 15, assistantStep(seconds + 4, 'Private final prose'))
   await tick()

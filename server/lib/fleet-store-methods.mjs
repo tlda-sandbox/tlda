@@ -177,6 +177,7 @@ export const FLEET_STORE_METHODS = Object.freeze([
   'markEventRead',
   'markEventUnread',
   'markEventsRead',
+  'isUnreadTimerFiring',
   'markRead',
   'migrateExistingAgentLabelsToEvents',
   'mutateAgentLabels',

@@ -7161,14 +7161,26 @@ export class FleetStore {
     return ids;
   }
 
-  markEventsRead(agentId, eventIds = []) {
+  isUnreadTimerFiring(agentId, { event_id, fired_at } = {}) {
+    if (!Number.isSafeInteger(event_id) || event_id <= 0 || typeof fired_at !== 'string' || !fired_at) return false;
+    return Boolean(this.db.prepare(`
+      SELECT 1 FROM recipients r JOIN events e ON e.id = r.event_id
+      WHERE r.agent_id = ? AND r.event_id = ? AND r.read = 0 AND e.type = 'timer'
+        AND json_extract(e.metadata, '$.repeat_seconds') > 0
+        AND json_extract(e.metadata, '$.timer_fire_notified_at') = ?
+    `).get(agentId, event_id, fired_at));
+  }
+
+  markEventsRead(agentId, eventIds = [], timerFirings = []) {
     const ids = [...new Set((eventIds || []).map(id => Number(id)).filter(Number.isFinite))];
     if (!ids.length) return [];
+    const firings = new Map(timerFirings.filter(firing => firing && typeof firing === 'object').map(firing => [Number(firing.event_id), firing]));
     const markOne = this.db.transaction((rows) => {
       const marked = [];
       for (const eventId of rows) {
         const before = this._getUnreadForEvent.get(eventId, agentId);
         if (!before || before.read) continue;
+        if (firings.has(eventId) && !this.isUnreadTimerFiring(agentId, firings.get(eventId))) continue;
         this._markEventRead.run(eventId, agentId);
         marked.push(eventId);
       }

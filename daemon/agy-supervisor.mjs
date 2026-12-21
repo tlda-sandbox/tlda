@@ -1,4 +1,4 @@
-import { agyActivityTick, agyIdleEvidence, agyPendingBackgroundWork } from '../agent-runtime/agy-activity.mjs'
+import { agyActivityTick, agyIdleEvidence, agyNativeSubagentCwd, agyPendingBackgroundWork } from '../agent-runtime/agy-activity.mjs'
 import { BACKGROUND_TASK_CAP_MS } from './harness-background-work.mjs'
 
 export function createAgySupervisor({
@@ -165,6 +165,7 @@ export function createAgySupervisor({
   return {
     startActivityPolling,
     stopActivityPolling,
+    nativeSubagentCwd: id => agyNativeSubagentCwd(id, getAgents(), nativeChildren, { home, transcriptPathAllowed }),
     flushActivity: () => stopping || runActivityTick(),
     inspectIdleEvidence,
     inspectBackgroundWork,

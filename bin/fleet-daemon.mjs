@@ -1266,7 +1266,8 @@ const leanBuilds = createLeanBuilds({ appRoot: DAEMON_ROOT, sourceSync, api: dae
 const localArtifacts = createLocalArtifacts({
   getServerUrl: () => getDaemonStoreUrl(),
   getFleetServerUrl: () => getDaemonFleetServerUrl(),
-  resolveAgentCwd: agentId => permissionLedger.get(agentId)?.cwd || jsonlIngestor.nativeSubagentCwd(agentId),
+  resolveAgentCwd: agentId => permissionLedger.get(agentId)?.cwd || jsonlIngestor.nativeSubagentCwd(agentId)
+    || agySupervisor?.nativeSubagentCwd(agentId),
   resolveCheckout: file => sourceSync.sourceFileForAbsolutePath(file, { forClick: true }),
 })
 

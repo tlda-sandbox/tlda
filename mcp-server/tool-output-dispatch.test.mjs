@@ -11,6 +11,8 @@ import { createDocumentReader } from './lib/document-reader.mjs'
 import { pendingViewsFor } from './lib/view-result.mjs'
 import * as deck from './lib/deck-capture.mjs'
 import { operationMailboxStartedResult } from '../shared/operation-mailbox.mjs'
+import { leanBuildTool, validateLeanBuild } from '../shared/lean-build.mjs'
+import { recurringTimerFiring, timerFiringNoticeId } from '../shared/timer-firing.mjs'
 import { resolveMarkdownSelectorBody } from './lib/markdown-selector-body.mjs'
 
 const dir = mkdtempSync(path.join(tmpdir(), 'output-dispatch-'))
@@ -77,6 +79,7 @@ let dispatch
 const reader = createDocumentReader({ serverFetch: async url => url.includes('/source/') ? event.text : { mainFile: 'paper.md', documentRoots: ['paper.md'] } })
 const states = [1, 2].map(frame => ({ slideIndex: 1, frame, totalFrames: 2, title: 'Accepted text', slideId: 'accepted', text: event.text }))
 const context = vm.createContext({
+  leanBuildTool, validateLeanBuild,
   withOutputOption, withToolOutput, SOURCE_TOOL, TEX_OUTLINE_TOOL, READING_CAPTURE_TOOL, VIEW_TOOL, REHEARSE_TOOL, ATTEND_TOOL, getFleetTools,
   requestTexOutline, _tldaFetch: async () => ({ markdown: '# Example {#h1 .locked}\n' }), TLDA_SERVER: 'http://example.test', TLDA_TOKEN: null,
   CallToolRequestSchema: {}, server: { setRequestHandler: (_, handler) => { dispatch = handler } },
@@ -120,6 +123,7 @@ test('every advertised local tool exposes the shared output option', () => {
 })
 
 const toolCases = [
+  ['lean_build', { project: 'paper', file: 'checks/Main.lean' }],
   ['thread', { message_id: 12 }], ['search', { query: 'Accepted' }], ['inbox', { peek: true }],
   ['tasks', {}], ['ref', { project: 'paper' }], ['annotations', { project: 'paper' }],
   ['tex_outline', { action: 'open', project: 'paper', file: 'main.tex' }],
@@ -237,6 +241,7 @@ test('native-child inbox persists before both ordinary and parent notification A
   const destination = path.join(dir, 'native-inbox.md')
   const nativeContext = vm.createContext({
     process: { env: { FLEET_HARNESS: 'codex' } },
+    recurringTimerFiring, timerFiringNoticeId,
     inboxViewForArgs, formatInboxText, formatInboxContent, _inboxBriefSeen: new Map(),
     activeAgentId: () => 'fleet:child', activeNativeBinding: () => ({ child_agent_id: 'fleet:child' }), PARENT_AGENT_ID: 'fleet:parent',
     resolveInboxMessage: async message => ({ ...message, line: message.text }),
