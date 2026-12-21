@@ -1,5 +1,5 @@
 /**
- * Regression tests for AnchoredChatList bottom-scroll measurement and down-arrow
+ * Regression tests for MessageList bottom-scroll measurement and down-arrow
  * (`onAtBottomChange`) synchronization:
  *   1. Unfolding / acted growth at the bottom disengages follow AND reports
  *      `onAtBottomChange(false)` so the down-arrow appears; scrolling down reaches
@@ -18,16 +18,13 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
+import { isChatRowAction } from '../src/shapes/chatControlTouch.mjs'
 
 // The reader's wheel moved the list: recorded the way CanvasClipPanel records a
 // wheel it routes into the list, so the scroll that follows is the reader's.
 const noteReaderWheel = (el: Element) => (el as HTMLElement & { __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX?: number) => void }).__tldaNoteWheelIntent?.(0, 0, 0)
 
 registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === 'xterm') return { url: 'data:text/javascript,export class Terminal {}', shortCircuit: true }
-    return nextResolve(specifier, context)
-  },
   load(url, context, nextLoad) {
     if (url.endsWith('.css')) return { format: 'module', shortCircuit: true, source: 'export default {}' }
     return nextLoad(url, context)
@@ -41,14 +38,6 @@ const ROWS = 30
 async function setupAnchoredHarness() {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
-  Object.assign(dom.window, {
-    __TLDA_CONFIG__: {
-      name: 'testing',
-      database: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
-      store: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
-      licenseKey: '',
-    },
-  })
 
   let viewportH = 600
   let rowObserverCb: ResizeObserverCallback | null = null
@@ -90,21 +79,6 @@ async function setupAnchoredHarness() {
     value: { userAgent: 'Mozilla/5.0 Chrome/125 Safari/537.36', maxTouchPoints: 0, sendBeacon: () => true },
   })
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: dom.window.localStorage })
-  const realSetInterval = globalThis.setInterval
-  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
-    const timer = realSetInterval(...args)
-    if (typeof (timer as { unref?: () => void }).unref === 'function') (timer as { unref: () => void }).unref()
-    return timer
-  }) as typeof setInterval
-  const RealBroadcastChannel = globalThis.BroadcastChannel
-  if (RealBroadcastChannel) {
-    globalThis.BroadcastChannel = class extends RealBroadcastChannel {
-      constructor(name: string) {
-        super(name)
-        if (typeof (this as { unref?: () => void }).unref === 'function') (this as { unref: () => void }).unref()
-      }
-    }
-  }
 
   const keys = [...Array.from({ length: ROWS }, (_, i) => `m${i}`), '__status__']
   const html = new Map<string, string>(keys.map(k => [k, k === '__status__' ? '' : `msg ${k}`]))
@@ -166,7 +140,7 @@ async function setupAnchoredHarness() {
   Object.assign(globalThis, { React })
   const { act, createElement, createRef } = React
   const { createRoot } = await import('react-dom/client')
-  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+  const { MessageList } = await import('../src/MessageList.tsx')
 
   const atBottomEvents: boolean[] = []
   let latestAtBottom = true
@@ -175,12 +149,13 @@ async function setupAnchoredHarness() {
 
   const root = createRoot(document.getElementById('root')!)
   const listRef = createRef<{ scrollToTail: () => void; isAtTail: () => boolean }>()
-  const ListComponent = AnchoredChatList as unknown as React.ComponentType<Record<string, unknown>>
+  const ListComponent = MessageList as unknown as React.ComponentType<Record<string, unknown>>
 
   const render = () => root.render(createElement(ListComponent, {
     ref: listRef,
     items: buildItems(),
     resetKey: 'bottom-measurement',
+    isRowAction: isChatRowAction,
     onAtBottomChange: (atBottom: boolean) => {
       latestAtBottom = atBottom
       atBottomEvents.push(atBottom)

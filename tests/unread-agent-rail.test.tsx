@@ -393,7 +393,9 @@ test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup,
   // Mount site gates on showUnreadRail and passes no onSelectAgent (drag-only)
   const mountStart = chatSource.indexOf('{showUnreadRail && (')
   assert.ok(mountStart > 0, 'mount site gates FleetUnreadAgentRail on showUnreadRail')
-  const mountBlock = chatSource.slice(mountStart, chatSource.indexOf('<AnchoredChatList', mountStart))
+  const listStart = chatSource.indexOf('<MessageList', mountStart)
+  assert.ok(listStart > mountStart)
+  const mountBlock = chatSource.slice(mountStart, listStart)
   assert.match(mountBlock, /<FleetUnreadAgentRail/)
   assert.doesNotMatch(mountBlock, /onSelectAgent/, 'unread rail mount site must not pass a tap-to-filter handler')
 

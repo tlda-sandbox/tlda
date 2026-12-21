@@ -12,7 +12,7 @@
  * silently cancelling the departure. Under a steady stream of arrivals
  * follow-off could never commit, so scrolling up felt like fighting the list.
  *
- * Renders the real AnchoredChatList in jsdom and drives real scroll events and
+ * Renders the real MessageList in jsdom and drives real scroll events and
  * real item appends through it: an arrival inside the window holds position
  * and follow-off still commits; a bounce back to the bottom keeps following
  * with no transition; an arrival while sitting at the tail still follows.
@@ -27,11 +27,6 @@
  * below the newest message.
  *
  * Run explicitly: `node --import tsx --test tests/chat-arrival-settle.test.tsx`.
- * Like tests/chat-anchored-flow-layout.test.tsx this file is .tsx, which the
- * suite runner does not discover: importing FleetChatShape's module graph
- * leaves sockets and message ports open that keep the test process alive after
- * the assertions pass, so a suite run would hang to timeout. The assertions
- * print before the hang; read the ✔/✖ lines rather than the exit.
  */
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
@@ -41,18 +36,6 @@ import test from 'node:test'
 // no loader for that, so stand one in: the test is about scroll behaviour,
 // not styling, and without this the import fails before any assertion.
 registerHooks({
-  resolve(specifier, context, nextResolve) {
-    // AnchoredChatList never touches the terminal; its module graph imports
-    // xterm, whose node subpath exports nothing usable here. Stand in a stub
-    // so the import succeeds and the list under test is the real one.
-    if (specifier === 'xterm') {
-      return {
-        url: 'data:text/javascript,export class Terminal {}',
-        shortCircuit: true,
-      }
-    }
-    return nextResolve(specifier, context)
-  },
   load(url, context, nextLoad) {
     if (url.endsWith('.css')) return { format: 'module', shortCircuit: true, source: 'export default {}' }
     return nextLoad(url, context)
@@ -67,12 +50,6 @@ const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 async function mountList({ rowCount = 50 } = {}) {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
-  dom.window.__TLDA_CONFIG__ = {
-    name: 'testing',
-    database: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
-    store: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
-    licenseKey: '',
-  }
   // Row-size observer callbacks, captured so resizeRowAndFlush can drive the
   // same-items-resize path the browser takes when a row settles (thinking
   // line clearing, card collapsing). Identified by what they observe: only
@@ -107,23 +84,6 @@ async function mountList({ rowCount = 50 } = {}) {
     value: { userAgent: 'Mozilla/5.0 Chrome/125 Safari/537.36', maxTouchPoints: 0, sendBeacon: () => true },
   })
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: dom.window.localStorage })
-  // The component's module graph starts polling intervals; without this the
-  // test process never drains its event loop after the assertions pass.
-  const realSetInterval = globalThis.setInterval
-  globalThis.setInterval = ((...args) => {
-    const timer = realSetInterval(...args)
-    timer.unref?.()
-    return timer
-  })
-  const RealBroadcastChannel = globalThis.BroadcastChannel
-  if (RealBroadcastChannel) {
-    globalThis.BroadcastChannel = class extends RealBroadcastChannel {
-      constructor(name) {
-        super(name)
-        this.unref?.()
-      }
-    }
-  }
 
   let items = Array.from({ length: rowCount }, (_, i) => ({ key: `m${i}` }))
   const indexOf = (key) => items.findIndex(item => item.key === key)
@@ -171,13 +131,13 @@ async function mountList({ rowCount = 50 } = {}) {
   globalThis.React = React
   const { act, createElement, createRef } = React
   const { createRoot } = await import('react-dom/client')
-  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+  const { MessageList } = await import('../src/MessageList.tsx')
 
   const listRef = createRef()
   const transitions = []
   const root = createRoot(document.getElementById('root'))
   let resetKey = 'arrival-settle-test'
-  const renderList = () => createElement(AnchoredChatList, {
+  const renderList = () => createElement(MessageList, {
     ref: listRef,
     items,
     resetKey,

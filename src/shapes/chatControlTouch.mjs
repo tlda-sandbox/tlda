@@ -14,6 +14,18 @@
 export const CHAT_CONTROL_SELECTOR =
   'button, a[href], select, [role="button"], textarea, input, [contenteditable="true"], .fleet-chat-input-area'
 
+// Only a control that changes a row's height should hold its top in place.
+export function isChatRowAction(element, followingTail) {
+  const control = element.closest(
+    '.semantic-operation-collapse, .code-block-toggle, .reasoning-expand, .activity-header, .schedule-loop-toggle, '
+    + '.pretty-expand-btn, .lc-expand-btn, .build-result-header, .fleet-search-group-more, .tool-line-expandable',
+  )
+  if (!control) return false
+  if (control.matches('.tool-line-expandable') && element.closest('.fold-collapse-shell, .ref-chip')) return false
+  const togglesActivity = control.matches('.activity-header, .activity-prose-fold > .fold-collapse-shell > .semantic-operation-collapse')
+  return !togglesActivity || !followingTail
+}
+
 export function isSingleTouchOnControl(target, touchesLength, changedTouchesLength, phase) {
   if (!target || typeof target.closest !== 'function' || !target.closest(CHAT_CONTROL_SELECTOR)) {
     return false

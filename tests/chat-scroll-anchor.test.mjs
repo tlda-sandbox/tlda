@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const css = readFileSync(join(here, '..', 'src', 'shapes', 'fleet-chat.css'), 'utf8')
+const css = readFileSync(join(here, '..', 'src', 'MessageList.css'), 'utf8')
 
 test('anchored chat scroller disables browser scroll anchoring', () => {
   const start = css.indexOf('.fleet-chat-log-anchored {')

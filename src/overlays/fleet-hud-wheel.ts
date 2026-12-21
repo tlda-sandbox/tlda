@@ -1,4 +1,5 @@
 import { tlenv, Vec, type Editor } from 'tldraw'
+import type { MessageListWheelIntent } from '../MessageList'
 import { markdownFenceWheelX, overflowingCodeFence } from '../../shared/markdown-fence-wheel.mjs'
 
 const WHEEL_GESTURE_GAP_MS = 250
@@ -24,16 +25,12 @@ export function dispatchMainCanvasWheel(mainEditor: Editor, e: Pick<WheelEvent,
   })
 }
 
-export type FleetChatWheelIntent = (
-  deltaY: number, deltaMode: number, deltaX: number, owner?: 'chat', clampedDown?: boolean
-) => void
-
 export function scrollFleetChatWheel(log: HTMLElement, e: WheelEvent, owner?: 'chat') {
   const previousTop = log.scrollTop
   log.scrollTop = previousTop + e.deltaY
   const clampedDown = e.deltaY > 0 && Math.abs(e.deltaX) <= e.deltaY && log.scrollTop === previousTop
   const scroller = log as HTMLElement & {
-    __tldaNoteWheelIntent?: FleetChatWheelIntent
+    __tldaNoteWheelIntent?: MessageListWheelIntent
   }
   scroller.__tldaNoteWheelIntent?.(e.deltaY, e.deltaMode, e.deltaX, owner, clampedDown)
 }

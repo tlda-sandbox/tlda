@@ -9,14 +9,11 @@
 // re-measured and re-fitted on every items change, forever. The per-row
 // ResizeObserver already reports a row when it becomes measurable.
 import assert from 'node:assert/strict'
+import { fitKatexDisplayEquations } from '../shared/katex-shrink-to-fit.mjs'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 
 registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === 'xterm') return { url: 'data:text/javascript,export class Terminal {}', shortCircuit: true }
-    return nextResolve(specifier, context)
-  },
   load(url, context, nextLoad) {
     if (url.endsWith('.css')) return { format: 'module', shortCircuit: true, source: 'export default {}' }
     return nextLoad(url, context)
@@ -30,12 +27,6 @@ const ROWS = 400
 test('unmeasurable rows are not re-measured on every items change', async () => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
-  ;(dom.window as any).__TLDA_CONFIG__ = {
-    name: 'testing',
-    database: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
-    store: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
-    licenseKey: '',
-  }
 
   // Initial observations are delivered on the next turn, the way the browser
   // reports a newly observed element at its next rendering opportunity.
@@ -86,12 +77,6 @@ test('unmeasurable rows are not re-measured on every items change', async () => 
     value: { userAgent: 'Mozilla/5.0 Chrome/125 Safari/537.36', maxTouchPoints: 0, sendBeacon: () => true },
   })
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: dom.window.localStorage })
-  const realSetInterval = globalThis.setInterval
-  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
-    const timer = realSetInterval(...args)
-    ;(timer as any).unref?.()
-    return timer
-  }) as typeof setInterval
 
   const keys = Array.from({ length: ROWS }, (_, i) => `m${i}`)
   const html = new Map<string, string>(keys.map(key => [key, `body ${key}`]))
@@ -131,12 +116,13 @@ test('unmeasurable rows are not re-measured on every items change', async () => 
   ;(globalThis as any).React = React
   const { act, createElement, createRef } = React
   const { createRoot } = await import('react-dom/client')
-  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+  const { MessageList } = await import('../src/MessageList.tsx')
 
   const root = createRoot(document.getElementById('root')!)
   const listRef = createRef<any>()
-  const render = () => root.render(createElement(AnchoredChatList as any, {
+  const render = () => root.render(createElement(MessageList as any, {
     ref: listRef,
+    prepareRow: fitKatexDisplayEquations,
     items: buildItems(),
     resetKey: 'unmeasurable-rows',
     // 25 KaTeX displays per row, as the inbox rows on his tab carried.

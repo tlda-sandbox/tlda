@@ -20,18 +20,6 @@ const noteReaderWheel = (el: Element) => (el as HTMLElement & { __tldaNoteWheelI
 // no loader for that, so stand one in: the test is about the rendered DOM,
 // not the styling, and without this the import fails before any assertion.
 registerHooks({
-  resolve(specifier, context, nextResolve) {
-    // AnchoredChatList never touches the terminal; its module graph imports
-    // xterm, whose node subpath exports nothing usable here. Stand in a stub
-    // so the import succeeds and the list under test is the real one.
-    if (specifier === 'xterm') {
-      return {
-        url: 'data:text/javascript,export class Terminal {}',
-        shortCircuit: true,
-      }
-    }
-    return nextResolve(specifier, context)
-  },
   load(url, context, nextLoad) {
     if (url.endsWith('.css')) return { format: 'module', shortCircuit: true, source: 'export default {}' }
     return nextLoad(url, context)
@@ -44,12 +32,6 @@ const VIEWPORT_H = 600
 test('an older page that renders nothing new still lets a reader at the top ask for more', async () => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
-  ;(dom.window as any).__TLDA_CONFIG__ = {
-    name: 'testing',
-    database: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
-    store: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
-    licenseKey: '',
-  }
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
@@ -68,12 +50,6 @@ test('an older page that renders nothing new still lets a reader at the top ask 
     value: { userAgent: 'Mozilla/5.0 Chrome/125 Safari/537.36', maxTouchPoints: 0, sendBeacon: () => true },
   })
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: dom.window.localStorage })
-  const realSetInterval = globalThis.setInterval
-  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
-    const timer = realSetInterval(...args)
-    ;(timer as any).unref?.()
-    return timer
-  }) as typeof setInterval
 
   // Few short rows: the list is shorter than the viewport, so the mount lands
   // at the top and the first request fires there.
@@ -105,7 +81,7 @@ test('an older page that renders nothing new still lets a reader at the top ask 
   ;(globalThis as any).React = React
   const { act, createElement } = React
   const { createRoot } = await import('react-dom/client')
-  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+  const { MessageList } = await import('../src/MessageList.tsx')
 
   const requests: number[] = []
   const props = (historyBoundary: string) => ({
@@ -117,21 +93,21 @@ test('an older page that renders nothing new still lets a reader at the top ask 
     historyBoundary,
   })
   const root = createRoot(document.getElementById('root')!)
-  await act(async () => { root.render(createElement(AnchoredChatList as any, props('2026-11-13T10:00:00.000Z'))) })
+  await act(async () => { root.render(createElement(MessageList as any, props('2026-11-13T10:00:00.000Z'))) })
   // The list is shorter than the panel, so the reader sits at the hard top,
   // where a further upward gesture moves nothing and re-evaluates nothing.
   const afterMount = requests.length
 
   // An older page arrives holding only unrendered events: same rows, older boundary.
-  await act(async () => { root.render(createElement(AnchoredChatList as any, props('2026-11-13T09:00:00.000Z'))) })
+  await act(async () => { root.render(createElement(MessageList as any, props('2026-11-13T09:00:00.000Z'))) })
   assert.equal(requests.length, afterMount + 1, 'the arrival of an older page lets the reader at the top ask for the next one')
 
   // And again for the page after that: each older page re-arms exactly once.
-  await act(async () => { root.render(createElement(AnchoredChatList as any, props('2026-11-13T08:00:00.000Z'))) })
+  await act(async () => { root.render(createElement(MessageList as any, props('2026-11-13T08:00:00.000Z'))) })
   assert.equal(requests.length, afterMount + 2, 'every older page re-arms the request')
 
   // A rerender with the boundary unchanged asks for nothing: no request storm.
-  await act(async () => { root.render(createElement(AnchoredChatList as any, props('2026-11-13T08:00:00.000Z'))) })
+  await act(async () => { root.render(createElement(MessageList as any, props('2026-11-13T08:00:00.000Z'))) })
   assert.equal(requests.length, afterMount + 2, 'an unchanged boundary does not ask again')
 
   await act(async () => root.unmount())
@@ -141,7 +117,7 @@ test('a panel opened on an empty buffer pages from the first boundary it is give
   const React = await import('react')
   const { act, createElement } = React
   const { createRoot } = await import('react-dom/client')
-  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+  const { MessageList } = await import('../src/MessageList.tsx')
 
   // Filtering to a DM clears the buffer: no rows, no boundary. The mount-time
   // request has nothing to ask from, so it issues nothing.
@@ -156,18 +132,18 @@ test('a panel opened on an empty buffer pages from the first boundary it is give
     historyBoundary: boundary,
   })
   const root = createRoot(document.getElementById('root')!)
-  await act(async () => { root.render(createElement(AnchoredChatList as any, props([]))) })
+  await act(async () => { root.render(createElement(MessageList as any, props([]))) })
   const afterMount = requests.length
 
   // The first page arrives and does not fill the viewport — here it held
   // nothing renderable, only the server's cursor. Nobody can scroll a list
   // with nothing in it, so the panel must ask for the next page by itself.
   boundary = '2026-11-13T10:00:00.000Z'
-  await act(async () => { root.render(createElement(AnchoredChatList as any, props([]))) })
+  await act(async () => { root.render(createElement(MessageList as any, props([]))) })
   assert.equal(requests.length, afterMount + 1, 'the first boundary re-arms the request')
 
   // A genuinely empty conversation ends: no boundary change, no request.
-  await act(async () => { root.render(createElement(AnchoredChatList as any, props([]))) })
+  await act(async () => { root.render(createElement(MessageList as any, props([]))) })
   assert.equal(requests.length, afterMount + 1, 'nothing more is asked once the boundary stops moving')
 
   await act(async () => root.unmount())
@@ -176,11 +152,11 @@ test('a panel opened on an empty buffer pages from the first boundary it is give
 test('pushing upward when all visible rows fit can page past a full pinned buffer', async () => {
   const { act, createElement } = await import('react')
   const { createRoot } = await import('react-dom/client')
-  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+  const { MessageList } = await import('../src/MessageList.tsx')
   const root = createRoot(document.getElementById('root')!)
   let pinned = true
   let pulls = 0
-  await act(async () => root.render(createElement(AnchoredChatList, {
+  await act(async () => root.render(createElement(MessageList, {
     items: [{ key: 'short' }],
     resetKey: 'short',
     renderItem: () => createElement('div', null, 'short'),
@@ -208,7 +184,7 @@ test('pushing upward when all visible rows fit can page past a full pinned buffe
 test('departing the tail requests older rows only after the buffer stops trimming them', async () => {
   const { act, createElement, createRef } = await import('react')
   const { createRoot } = await import('react-dom/client')
-  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+  const { MessageList } = await import('../src/MessageList.tsx')
   const items = Array.from({ length: 100 }, (_, i) => ({ key: `departure-${i}` }))
   Object.defineProperty(window.HTMLElement.prototype, 'offsetTop', {
     configurable: true,
@@ -224,7 +200,7 @@ test('departing the tail requests older rows only after the buffer stops trimmin
   const requests: boolean[] = []
   const ref = createRef<any>()
   const root = createRoot(document.getElementById('root')!)
-  await act(async () => root.render(createElement(AnchoredChatList as any, {
+  await act(async () => root.render(createElement(MessageList as any, {
     ref, items, resetKey: 'departure-test',
     renderItem: (item: { key: string }) => createElement('div', null, item.key),
     historyBoundary: '2026-11-18T03:10:37.274Z',

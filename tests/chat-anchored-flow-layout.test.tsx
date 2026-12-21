@@ -14,7 +14,7 @@
  * instead of warping rows against each other, and measurement corrects it
  * without moving any visible row.
  *
- * This test renders AnchoredChatList and reads the resulting DOM: no inline
+ * This test renders MessageList and reads the resulting DOM: no inline
  * transform on any row, spacers present carrying exactly the model sums. Both
  * fail against the hand-positioned layout.
  */
@@ -31,16 +31,10 @@ const noteReaderWheel = (el: Element) => (el as HTMLElement & { __tldaNoteWheelI
 // not the styling, and without this the import fails before any assertion.
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    // AnchoredChatList never touches the terminal; its module graph imports
-    // xterm, whose node subpath exports nothing usable here. Stand in a stub
-    // so the import succeeds and the list under test is the real one.
-    if (specifier === 'xterm') {
-      return {
-        url: 'data:text/javascript,export class Terminal {}',
-        shortCircuit: true,
-      }
-    }
-    return nextResolve(specifier, context)
+    const result = nextResolve(specifier, context)
+    assert.doesNotMatch(result.url, /\/(?:node_modules\/(?:@tldraw|tldraw)|src\/(?:fleet(?:\/|-data)|shapes\/Fleet|wm\/))/,
+      'MessageList must mount without importing the editor, window manager or Fleet')
+    return result
   },
   load(url, context, nextLoad) {
     if (url.endsWith('.css')) return { format: 'module', shortCircuit: true, source: 'export default {}' }
@@ -54,12 +48,6 @@ const VIEWPORT_H = 600
 test('anchored chat rows render in flow with model sums confined to spacers', async () => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
-  ;(dom.window as any).__TLDA_CONFIG__ = {
-    name: 'testing',
-    database: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
-    store: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
-    licenseKey: '',
-  }
   type RowResize = (entries: { target: Element }[]) => void
   let onRowResize: RowResize
   Object.assign(globalThis, {
@@ -88,21 +76,6 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
     value: { userAgent: 'Mozilla/5.0 Chrome/125 Safari/537.36', maxTouchPoints: 0, sendBeacon: () => true },
   })
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: dom.window.localStorage })
-  const realSetInterval = globalThis.setInterval
-  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
-    const timer = realSetInterval(...args)
-    ;(timer as any).unref?.()
-    return timer
-  }) as typeof setInterval
-  const RealBroadcastChannel = globalThis.BroadcastChannel
-  if (RealBroadcastChannel) {
-    globalThis.BroadcastChannel = class extends RealBroadcastChannel {
-      constructor(name: string) {
-        super(name)
-        ;(this as any).unref?.()
-      }
-    }
-  }
 
   // Thirty short rows, one tall thread, five more shorts. Shorts are 26px of
   // real content against the 80px default — the overestimate that used to push
@@ -176,7 +149,7 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
   ;(globalThis as any).React = React
   const { act, createElement } = React
   const { createRoot } = await import('react-dom/client')
-  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+  const { MessageList } = await import('../src/MessageList.tsx')
 
   const expectedSpacers = () => {
     const rendered = [...document.querySelectorAll('.fleet-chat-anchored-slice .chat-row-wrap')]
@@ -211,10 +184,10 @@ test('anchored chat rows render in flow with model sums confined to spacers', as
 
   let followingTail = true
   const root = createRoot(document.getElementById('root')!)
-  const renderList = (listItems: { key: string }[]) => createElement(AnchoredChatList as any, {
+  const renderList = (listItems: { key: string }[]) => createElement(MessageList, {
     items: listItems,
     resetKey: 'flow-test',
-    renderItem: (item: { key: string }) => createElement('div', { className: 'test-row-body' }, item.key),
+    renderItem: item => createElement('div', { className: 'test-row-body' }, item.key),
     onStartReached: () => false,
     onTailModeChange: (next: boolean) => { followingTail = next },
     initialHistoryWindow: 5,

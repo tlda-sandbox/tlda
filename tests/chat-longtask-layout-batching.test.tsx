@@ -5,11 +5,11 @@
  *      ResizeObservers, zero scroll listeners, and trigger zero layout reads;
  *      open folds batch reads per scroller in one rAF with zero offsetParent
  *      reads and skip offscreen folds.
- *   2. FleetChatShape.reconcileRowHeights (83s) — commit measurements run
+ *   2. MessageList.reconcileRowHeights (83s) — commit measurements run
  *      strictly before DOM writes (no read-after-write thrash), and
  *      ResizeObserver uses borderBoxSize directly while skipping no-op initial
  *      observations.
- *   3. FleetChatShape.tailTop (68s) — last-row flow geometry is cached across
+ *   3. MessageList.tailTop (68s) — last-row flow geometry is cached across
  *      repeated reads in a commit, during scroll, and across unchanged
  *      re-renders, and .fleet-chat-log-anchored isolates layout via CSS
  *      containment.
@@ -36,7 +36,7 @@ const ROW_H = 100
 const ROWS = 60
 
 test('.fleet-chat-log-anchored isolates layout invalidation with contain: size layout style', () => {
-  const css = readFileSync(new URL('../src/shapes/fleet-chat.css', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('../src/MessageList.css', import.meta.url), 'utf8')
   const root = postcss.parse(css)
   let contain = ''
   root.walkRules(rule => {
@@ -229,7 +229,7 @@ test('closed folds incur zero layout reads and zero ResizeObservers; opening one
   dom.window.close()
 })
 
-test('AnchoredChatList batches reads before writes, caches tailTop, skips no-op ResizeObserver callbacks, and avoids scroll-down layout reads', async () => {
+test('MessageList batches reads before writes, caches tailTop, skips no-op ResizeObserver callbacks, and avoids scroll-down layout reads', async () => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
   Object.assign(dom.window, {
@@ -349,11 +349,11 @@ test('AnchoredChatList batches reads before writes, caches tailTop, skips no-op 
   Object.assign(globalThis, { React })
   const { act, createElement, createRef } = React
   const { createRoot } = await import('react-dom/client')
-  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+  const { MessageList } = await import('../src/MessageList.tsx')
 
   const root = createRoot(document.getElementById('root')!)
   const listRef = createRef<{ scrollToTail: () => void; isAtTail: () => boolean }>()
-  const ListComponent = AnchoredChatList as unknown as React.ComponentType<Record<string, unknown>>
+  const ListComponent = MessageList as unknown as React.ComponentType<Record<string, unknown>>
   const render = () => root.render(createElement(ListComponent, {
     ref: listRef,
     items: buildItems(),
@@ -465,7 +465,7 @@ test('AnchoredChatList batches reads before writes, caches tailTop, skips no-op 
   dom.window.close()
 })
 
-test('AnchoredChatList keeps trailing __status__ flush across arrivals, in-place growth, ResizeObserver oscillation, and bottom scroll without snap-back', async () => {
+test('MessageList keeps trailing __status__ flush across arrivals, in-place growth, ResizeObserver oscillation, and bottom scroll without snap-back', async () => {
   const { JSDOM } = await import('jsdom')
   // A visible tab: jsdom reports document.hidden unless it pretends to paint.
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'https://tlda.test/?project=testing', pretendToBeVisual: true })
@@ -559,7 +559,7 @@ test('AnchoredChatList keeps trailing __status__ flush across arrivals, in-place
   const React = await import('react')
   const { act } = React
   const { createRoot } = await import('react-dom/client')
-  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+  const { MessageList } = await import('../src/MessageList.tsx')
 
   const keys: string[] = []
   const htmlByKey = new Map<string, string>()
@@ -578,7 +578,7 @@ test('AnchoredChatList keeps trailing __status__ flush across arrivals, in-place
   const render = () => {
     const items = keys.map(k => ({ key: k, html: htmlByKey.get(k) || '', ...(k === '__status__' ? { _status: true } : {}) }))
     root.render(
-      React.createElement(AnchoredChatList, {
+      React.createElement(MessageList, {
         ref: listRef,
         items,
         resetKey: 'tail-pin',

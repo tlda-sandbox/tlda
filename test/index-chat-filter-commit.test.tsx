@@ -73,9 +73,12 @@ test('mounted standalone chat commits through the latest parent callback and sur
     await act(async () => {
       root.render(<StandaloneChatPanel filter={parentA} onFilterCommit={filter => { parentA = filter }} />)
     })
+    const log = container.querySelector('.fleet-chat-log-anchored')
+    assert.ok(log?.querySelector('[data-chat-item-key="__status__"]'), 'the panel renders its status row in the list')
     await act(async () => {
       root.render(<StandaloneChatPanel filter={parentB} onFilterCommit={filter => { parentB = filter }} />)
     })
+    assert.equal(container.querySelector('.fleet-chat-log-anchored'), log, 'changing conversation keeps the same scroller')
     await act(async () => {
       container.querySelector<HTMLElement>('.fleet-filter-btn')!
         .dispatchEvent(new Event('pointerup', { bubbles: true }))

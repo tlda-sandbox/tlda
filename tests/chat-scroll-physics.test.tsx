@@ -1,10 +1,10 @@
 /**
- * Principled AnchoredChatList scroll physics & semantic-card retention tests:
+ * Principled MessageList scroll physics & semantic-card retention tests:
  *   1. Pure 3-case physical law (`anchoredScrollPhysics.mjs`): above grows/shrinks,
  *      below grows/shrinks, straddling row bottom append = 0px, above-viewport
  *      growth = +delta, zero-net-height internal shift (+80 above / -80 below),
  *      CSS-scale normalization, iOS touch/momentum attribution, and clamping.
- *   2. Mounted AnchoredChatList inside a tall straddling live activity row:
+ *   2. Mounted MessageList inside a tall straddling live activity row:
  *      bottom appends, below-marker shrinks, above-marker growth (commit +
  *      ResizeObserver), zero-net-height internal shift (+80 / -80), and
  *      hidden display:none descendants — asserting <= 0.5 CSS px marker drift.
@@ -326,7 +326,8 @@ async function setupStraddleDomHarness(initialZoom = 1) {
   Object.assign(globalThis, { React })
   const { act, createElement, createRef } = React
   const { createRoot } = await import('react-dom/client')
-  const { AnchoredChatList, ChatMessageRow } = await import('../src/shapes/FleetChatShape.tsx')
+  const { MessageList } = await import('../src/MessageList.tsx')
+  const { ChatMessageRow } = await import('../src/shapes/FleetChatShape.tsx')
 
   return {
     dom,
@@ -335,7 +336,7 @@ async function setupStraddleDomHarness(initialZoom = 1) {
     createElement,
     createRef,
     createRoot,
-    AnchoredChatList: AnchoredChatList as unknown as React.ComponentType<Record<string, unknown>>,
+    MessageList: MessageList as unknown as React.ComponentType<Record<string, unknown>>,
     ChatMessageRow: ChatMessageRow as unknown as React.ComponentType<Record<string, unknown>>,
     VIEWPORT_H,
     setZoom: (z: number) => { zoom = z },
@@ -412,7 +413,7 @@ test('straddling live activity row holds visible sub-block at 0px across bottom 
       const render = () => {
         const items = makeItems()
         h.setItems(items)
-        root.render(h.createElement(h.AnchoredChatList, {
+        root.render(h.createElement(h.MessageList, {
           ref: listRef,
           items,
           resetKey: `straddle-zoom-${zoom}`,
@@ -604,7 +605,7 @@ test('iOS touch scroll survives pointercancel, arrival never writes scrollTop wh
     for (const it of items) h.rowSimpleHeights.set(it.key, 120)
     const render = () => {
       h.setItems([...items])
-      root.render(h.createElement(h.AnchoredChatList, {
+      root.render(h.createElement(h.MessageList, {
         ref: listRef,
         items: [...items],
         resetKey: 'ios-touch',
@@ -692,7 +693,7 @@ test('a downward HUD wheel at the native limit follows a shortened chat without 
     for (const item of items) h.rowSimpleHeights.set(item.key, 120)
     h.rowSimpleHeights.set('__status__', 30)
     h.setItems(items)
-    await h.act(async () => root.render(h.createElement(h.AnchoredChatList, {
+    await h.act(async () => root.render(h.createElement(h.MessageList, {
       ref: listRef,
       items,
       resetKey: 'clamped-hud-wheel',

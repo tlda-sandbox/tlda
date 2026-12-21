@@ -11,14 +11,11 @@
 // does for a new observation, so a component that re-observes its rows on
 // every render is caught re-measuring them here too.
 import assert from 'node:assert/strict'
+import { isChatRowAction } from '../src/shapes/chatControlTouch.mjs'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 
 registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === 'xterm') return { url: 'data:text/javascript,export class Terminal {}', shortCircuit: true }
-    return nextResolve(specifier, context)
-  },
   load(url, context, nextLoad) {
     if (url.endsWith('.css')) return { format: 'module', shortCircuit: true, source: 'export default {}' }
     return nextLoad(url, context)
@@ -32,12 +29,6 @@ const ROWS = 400
 test('a long chat re-measures only the rows whose content changed', async () => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
-  ;(dom.window as any).__TLDA_CONFIG__ = {
-    name: 'testing',
-    database: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
-    store: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
-    licenseKey: '',
-  }
 
   // Initial observations are delivered on the next turn, the way the browser
   // reports a newly observed element at its next rendering opportunity.
@@ -78,12 +69,6 @@ test('a long chat re-measures only the rows whose content changed', async () => 
     value: { userAgent: 'Mozilla/5.0 Chrome/125 Safari/537.36', maxTouchPoints: 0, sendBeacon: () => true },
   })
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: dom.window.localStorage })
-  const realSetInterval = globalThis.setInterval
-  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
-    const timer = realSetInterval(...args)
-    ;(timer as any).unref?.()
-    return timer
-  }) as typeof setInterval
 
   const keys = Array.from({ length: ROWS }, (_, i) => `m${i}`)
   const html = new Map<string, string>(keys.map(key => [key, `body ${key}`]))
@@ -123,13 +108,14 @@ test('a long chat re-measures only the rows whose content changed', async () => 
   ;(globalThis as any).React = React
   const { act, createElement, createRef } = React
   const { createRoot } = await import('react-dom/client')
-  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+  const { MessageList } = await import('../src/MessageList.tsx')
 
   const root = createRoot(document.getElementById('root')!)
   const listRef = createRef<any>()
   const last = keys[keys.length - 1]
-  const render = () => root.render(createElement(AnchoredChatList as any, {
+  const render = () => root.render(createElement(MessageList as any, {
     ref: listRef,
+    isRowAction: isChatRowAction,
     items: buildItems(),
     resetKey: 'reconcile-count',
     // A new function each render, as FleetChat passes one.

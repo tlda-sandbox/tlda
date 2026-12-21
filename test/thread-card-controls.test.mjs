@@ -221,7 +221,9 @@ test('a search card renders neither an expand nor a collapse control', () => {
   // And the collapse is a SECOND control with its own condition, so it goes
   // separately rather than being left to a rule that can no longer fire.
   const start = source.indexOf('function SemanticChatOperationView(')
-  const searchView = source.slice(start, source.indexOf('\ntype AnchoredChatListProps', start))
+  const end = source.indexOf('\nexport const ChatMessageRow', start)
+  assert.ok(start >= 0 && end > start)
+  const searchView = source.slice(start, end)
   assert.match(searchView, /<FleetSearchResultsView/)
   assert.equal((searchView.match(/semantic-operation-collapse/g) || []).length, 0)
 })

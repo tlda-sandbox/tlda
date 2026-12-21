@@ -5,7 +5,7 @@
 // replaces what i'm reading ... that's fkign broken behavior for offscreen shit
 // to displace onscreen no matter what". The card in question is a fleet search
 // results card — "Session Logs" is one of the fixed group labels. The nested
-// search root can change height without a render of AnchoredChatList.
+// search root can change height without a render of MessageList.
 //
 // THE OBSERVER IS REAL HERE, DELIBERATELY. The sibling harness
 // (chat-anchored-flow-layout.test.tsx) stubs ResizeObserver as a no-op, which
@@ -24,16 +24,7 @@ const noteReaderWheel = (el: Element) => (el as HTMLElement & { __tldaNoteWheelI
 
 const VIEWPORT_H = 600
 
-// Same loader stand-ins as the sibling flow-layout harness: the component
-// imports a stylesheet and its module graph reaches xterm, neither of which
-// Node can load here, and neither of which this test is about.
 registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === 'xterm') {
-      return { url: 'data:text/javascript,export class Terminal {}', shortCircuit: true }
-    }
-    return nextResolve(specifier, context)
-  },
   load(url, context, nextLoad) {
     if (url.endsWith('.css')) return { format: 'module', shortCircuit: true, source: 'export default {}' }
     return nextLoad(url, context)
@@ -67,14 +58,6 @@ test('offscreen resizes hold the message during departure and history reading, p
     }
   }
 
-  // The component's module graph reads the server-injected config at import
-  // time and refuses a fallback by design, so the page must carry one.
-  ;(dom.window as any).__TLDA_CONFIG__ = {
-    name: 'testing',
-    database: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
-    store: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
-    licenseKey: '',
-  }
 
   Object.assign(globalThis, {
     window: dom.window,
@@ -94,12 +77,6 @@ test('offscreen resizes hold the message during departure and history reading, p
     value: { userAgent: 'Mozilla/5.0 Chrome/125 Safari/537.36', maxTouchPoints: 0, sendBeacon: () => true },
   })
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: dom.window.localStorage })
-  const realSetInterval = globalThis.setInterval
-  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
-    const timer = realSetInterval(...args)
-    ;(timer as any).unref?.()
-    return timer
-  }) as typeof setInterval
 
   // A long history with one card early in it — his search card — then plenty
   // below it to read.
@@ -148,13 +125,13 @@ test('offscreen resizes hold the message during departure and history reading, p
   ;(globalThis as any).React = React
   const { act, createElement, createRef } = React
   const { createRoot } = await import('react-dom/client')
-  const { AnchoredChatList } = await import('../src/shapes/FleetChatShape.tsx')
+  const { MessageList } = await import('../src/MessageList.tsx')
 
   const root = createRoot(document.getElementById('root')!)
   const listRef = createRef<any>()
   const transitions: boolean[] = []
   await act(async () => {
-    root.render(createElement(AnchoredChatList as any, {
+    root.render(createElement(MessageList as any, {
       ref: listRef,
       items,
       resetKey: 'offscreen-growth',
