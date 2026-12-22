@@ -19,7 +19,7 @@ import { registerSourceEditorLauncher } from '../sourceEditorJump'
 import { setPendingSourceEditorPlacement } from '../tools/FleetSourceEditorTool'
 import { isFleetHudHidden, writeFleetHudExpanded } from '../wm/fleet-hud-state'
 import { dispatchFleetHudToggle } from '../wm/editor-host-bridge'
-import { mergeWheelPage, mergeWheelRows } from './versionWheelHistory.mjs'
+import { mergeWheelPage, mergeWheelRows, recordedWheelRows } from './versionWheelHistory.mjs'
 
 /**
  * VersionStamp — shows a small stack of recent build timestamps with
@@ -128,9 +128,7 @@ function VersionStamp({ document }: { document: SvgDocument }) {
   const display: WheelRow[] = builtRows
     ? mergeWheelRows(builtRows, history.filter(row =>
       oldestRecentSave == null || row.acceptSeq == null || row.acceptSeq < oldestRecentSave))
-    : (history.length > 0
-      ? history.map((v, i) => ({ ...v, timestamp: i === 0 && sentinel ? sentinel.buildReadyAt || v.timestamp : v.timestamp }))
-      : sentinel ? [{ key: sentinel.commitHash, hash: sentinel.commitHash, timestamp: sentinel.buildReadyAt }] : [])
+    : recordedWheelRows(history, sentinel)
 
   const activeIdx = wheelActiveRow(display, selected)
   const handleClick = useCallback((idx: number) => {

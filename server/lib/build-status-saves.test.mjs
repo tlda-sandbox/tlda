@@ -52,6 +52,39 @@ test('wheel pages continue below five by save identity even when renders repeat'
   assert.equal(wheelActiveRow(wheel, null), 0)
 })
 
+test('wheel keeps a distinct current render ahead of every recorded build', async () => {
+  const { recordedWheelRows, mergeWheelPage } = await import('../../src/workspace/versionWheelHistory.mjs')
+  const { wheelActiveRow } = await import('../../src/pills/build-currency.mjs')
+  const currentHash = 'abcdef0' + '0'.repeat(33)
+  const headHash = 'abcdef0' + '1'.repeat(33)
+  const head = { key: headHash, hash: headHash, timestamp: 2000 }
+  const older = { key: 'b'.repeat(40), hash: 'b'.repeat(40), timestamp: 1000 }
+  const sentinel = { commitHash: currentHash, buildReadyAt: 3000 }
+  const current = { key: currentHash, hash: currentHash, timestamp: 3000 }
+  const firstPage = { source: 'shadow', rows: [head], nextBefore: head.key }
+  const nextPage = { source: 'shadow', rows: [older], nextBefore: null }
+  assert.deepEqual(recordedWheelRows(firstPage.rows, sentinel), [current, head])
+  const history = mergeWheelPage(firstPage, nextPage, firstPage.nextBefore)
+  const wheel = recordedWheelRows(history.rows, sentinel)
+  assert.deepEqual(wheel, [current, head, older])
+  assert.equal(wheelActiveRow(wheel, head), 1)
+  assert.equal(wheelActiveRow(wheel, null), 0)
+})
+
+test('wheel reuses the recorded time only for the current hash when build time is missing', async () => {
+  const { recordedWheelRows } = await import('../../src/workspace/versionWheelHistory.mjs')
+  const head = { key: 'a'.repeat(40), hash: 'a'.repeat(40), timestamp: 2000 }
+  const older = { key: 'b'.repeat(40), hash: 'b'.repeat(40), timestamp: 1000 }
+  const history = [head, older]
+  const sentinel = { commitHash: head.hash, buildReadyAt: 3000 }
+  assert.deepEqual(recordedWheelRows(history, sentinel), [{ ...head, timestamp: 3000 }, older])
+  assert.deepEqual(recordedWheelRows(history, { ...sentinel, buildReadyAt: 0 }), history)
+  assert.deepEqual(recordedWheelRows(history, { commitHash: older.hash, buildReadyAt: 0 }), [older, head])
+  assert.deepEqual(recordedWheelRows([], sentinel), [{ ...head, timestamp: 3000 }])
+  assert.deepEqual(recordedWheelRows([older], { ...sentinel, buildReadyAt: 0 }), [{ ...head, timestamp: 0 }, older])
+  assert.deepEqual(recordedWheelRows(history, null), history)
+})
+
 test('wheel history fills gaps beyond a refreshed head without discarding cached older rows', async () => {
   const { mergeWheelPage } = await import('../../src/workspace/versionWheelHistory.mjs')
   const repeatedRender = 'render-shared'

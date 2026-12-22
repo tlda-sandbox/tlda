@@ -9,6 +9,18 @@ export function mergeWheelRows(newest, older) {
 }
 
 /**
+ * Row zero returns to the current render. The other rows open their recorded builds.
+ * @param {{ key: string, hash: string, timestamp: number }[]} history
+ * @param {{ commitHash: string, buildReadyAt: number } | null} sentinel
+ */
+export function recordedWheelRows(history, sentinel) {
+  if (!sentinel) return history
+  const hash = sentinel.commitHash
+  const timestamp = sentinel.buildReadyAt || history.find(row => row.hash === hash)?.timestamp || 0
+  return mergeWheelRows([{ key: hash, hash, timestamp }], history)
+}
+
+/**
  * @template {{ key: string }} Row
  * @template {string} Source
  * @typedef {{ source: Source, rows: Row[], nextBefore: string | null }} WheelPage
