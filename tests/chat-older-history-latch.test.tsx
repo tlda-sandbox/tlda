@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
-import test from 'node:test'
+import test, { before } from 'node:test'
 
 // The reader's wheel moved the list: recorded the way CanvasClipPanel records a
 // wheel it routes into the list, so the scroll that follows is the reader's.
@@ -29,7 +29,10 @@ registerHooks({
 const ESTIMATE = 80
 const VIEWPORT_H = 600
 
-test('an older page that renders nothing new still lets a reader at the top ask for more', async () => {
+// Few short rows: the mount lands at the top and the first request fires there.
+const items = Array.from({ length: 4 }, (_, i) => ({ key: `r${i}` }))
+
+before(async () => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
   Object.assign(globalThis, {
@@ -50,10 +53,6 @@ test('an older page that renders nothing new still lets a reader at the top ask 
     value: { userAgent: 'Mozilla/5.0 Chrome/125 Safari/537.36', maxTouchPoints: 0, sendBeacon: () => true },
   })
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: dom.window.localStorage })
-
-  // Few short rows: the list is shorter than the viewport, so the mount lands
-  // at the top and the first request fires there.
-  const items = Array.from({ length: 4 }, (_, i) => ({ key: `r${i}` }))
   Object.defineProperty(dom.window.Element.prototype, 'getBoundingClientRect', {
     configurable: true,
     value(this: Element) {
@@ -79,7 +78,10 @@ test('an older page that renders nothing new still lets a reader at the top ask 
 
   const React = await import('react')
   ;(globalThis as any).React = React
-  const { act, createElement } = React
+})
+
+test('an older page that renders nothing new still lets a reader at the top ask for more', async () => {
+  const { act, createElement } = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { MessageList } = await import('../src/MessageList.tsx')
 
@@ -252,4 +254,47 @@ test('departing the tail requests older rows only after the buffer stops trimmin
   assert.equal(pinned, false, 'a directed jump can leave follow during the settle')
   assert.deepEqual(requests, [false], 'the directed jump also fetches after unpinning')
   await act(async () => root.unmount())
+})
+
+test('returning to a measured chat keeps the rows above a long folded activity', async () => {
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { MessageList } = await import('../src/MessageList.tsx')
+  // The buffer reads the server config and starts a census interval at import.
+  Object.assign(window, { __TLDA_CONFIG__: {
+    name: 'test', database: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
+    store: { http: 'https://tlda.test', ws: 'wss://tlda.test' }, licenseKey: '',
+  } })
+  const nativeSetInterval = globalThis.setInterval
+  globalThis.setInterval = (() => ({})) as unknown as typeof setInterval
+  const { applyFilterEvents, getFilteredFleetEvents, setFleetEventBufferPinned, clearFleetEventBuffer, chatTailWindowHandler } =
+    await import('../src/fleet/fleet-data.ts').finally(() => { globalThis.setInterval = nativeSetInterval })
+  const bufferKey = 'chat:measured-fold'
+  const onTailWindowChange = chatTailWindowHandler(bufferKey)
+  const read = () => getFilteredFleetEvents(null, { bufferKey, matchesFilter: () => true })
+  read()
+  const events = Array.from({ length: 535 }, (_, i) => ({
+    _dbId: i + 1, type: i < 35 ? 'chat' : 'activity', timestamp: '2026-01-01T00:00:00Z',
+  }))
+  applyFilterEvents(bufferKey, events.slice(35))
+  const items = [...events.slice(0, 35).map(e => ({ key: e._dbId })), { key: 'activity:db36' }, { key: '__status__' }]
+  const root = createRoot(document.getElementById('root')!)
+  try {
+    const render = (rows: typeof items) => act(async () => root.render(createElement(MessageList, {
+      items: rows, resetKey: bufferKey, onTailWindowChange,
+      renderItem: item => createElement('div', null, item.key),
+    })))
+    await render(items.slice(35))
+    applyFilterEvents(bufferKey, events.slice(0, 35))
+    assert.equal(read().length, 535, 'the short list can receive history while pinned')
+    await render(items)
+    assert.equal(read().length, 535, 'estimated heights cannot evict an incoming page before measurement')
+    setFleetEventBufferPinned(bufferKey, false)
+    setFleetEventBufferPinned(bufferKey, true)
+    assert.equal(read().filter(e => e.type === 'chat').length, 35, '37 short rows occupy less than two screens')
+    await act(async () => root.unmount())
+    assert.equal(read().length, 500, 'unmount releases the measured window')
+  } finally {
+    clearFleetEventBuffer(bufferKey)
+  }
 })

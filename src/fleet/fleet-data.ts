@@ -39,6 +39,7 @@ type EventBuffer = {
   matchesFilter: FleetEventMatcher
   pinned: boolean
   maxEvents: number
+  tailWindow?: { first: string; shortRows: number; requestedRows: number }
   // A server-fed buffer takes its rows from its own filter subscription and
   // NOTHING else — not the global store, not the client-side matcher. That is
   // the whole change: the panel's data source is the query for its filter,
@@ -217,6 +218,7 @@ function eventBuffer(
       // Rename-only: every row still belongs. The resubscription's history
       // page merges by id over the kept rows and converges without the wipe.
     } else {
+      delete buffer.tailWindow
       buffer.store.bulk(store => { for (const e of store.all()) store.remove(e.id) })
     }
   }
@@ -291,7 +293,9 @@ export function applyFilterEvents(
       store.upsert(event)
     }
   })
-  if (buffer.pinned) trimEventBuffer(buffer)
+  // A short list must get to measure the incoming page before it can trim.
+  const tail = buffer.tailWindow
+  if (buffer.pinned && !(tail?.shortRows && buffer.store.has(tail.first))) trimEventBuffer(buffer)
   return added
 }
 
@@ -436,8 +440,36 @@ function trimEventBuffer(buffer: EventBuffer): void {
     .sort(buffer.serverFed ? compareChatMessagesChronologically : compareFleetEvents)
     .slice(0, overflow)
   buffer.store.bulk((store) => {
-    for (const event of oldest) store.remove(event.id)
+    for (const event of oldest) {
+      if (event.id === buffer.tailWindow?.first) break
+      store.remove(event.id)
+    }
   })
+}
+
+// Hundreds of events can fold into a single row. Keep the chronological
+// suffix needed by the measured list, even when that exceeds the raw cap.
+export function chatTailWindowHandler(bufferKey: string | null) {
+  if (!bufferKey) return undefined
+  return (keys: readonly string[] | null, start: number) => {
+    const buffer = eventBuffers.get(bufferKey)
+    if (!buffer?.serverFed) return
+    let first: string | undefined
+    let shortRows = 0
+    // The group's key identifies its first event. Skip placeholders and
+    // references rendered alongside the subscription but absent from it.
+    for (let i = start < 0 ? (keys?.length ?? 0) - 1 : start; keys && i >= 0; i--) {
+      const id = /^(?:activity:db)?(\d+)$/.exec(keys[i])?.[1]
+      if (!id || !buffer.store.has('db:' + id)) continue
+      first = 'db:' + id
+      if (start >= 0) break
+      shortRows++
+    }
+    buffer.tailWindow = first ? { first, shortRows, requestedRows: buffer.tailWindow?.requestedRows ?? 0 } : undefined
+    // Layout can report several estimates before a page finishes measuring.
+    // Trim on delivery, re-pinning or unmount, never during measurement.
+    if (!keys && buffer.pinned) trimEventBuffer(buffer)
+  }
 }
 
 export function setFleetEventBufferPinned(bufferKey: string | null | undefined, pinned: boolean): void {
@@ -498,7 +530,15 @@ export function requestEarlierBufferedChatHistory(bufferKey: string | null, wind
   // A jump to the tail trims before the viewport has moved. The old visible
   // top can still trigger prefetch, but this buffer cannot keep the reply.
   // An explicit pull leaves the tail as soon as the request is issued.
-  if (!readerPull && buffer?.pinned && buffer.store.size >= buffer.maxEvents) return false
+  if (!readerPull && buffer?.pinned && buffer.store.size >= buffer.maxEvents) {
+    const tail = buffer.tailWindow
+    // At the raw cap try one more page for a short, nonempty list. Require
+    // more rendered rows before continuing. Rekeying one fold is not progress.
+    if (!tail || !buffer.store.has(tail.first) || tail.shortRows <= tail.requestedRows) return false
+    const issued = requestEarlierChatHistory(bufferKey, oldestBufferedEventCursor(bufferKey), window)
+    if (issued) tail.requestedRows = tail.shortRows
+    return issued
+  }
   return requestEarlierChatHistory(bufferKey, oldestBufferedEventCursor(bufferKey), window)
 }
 

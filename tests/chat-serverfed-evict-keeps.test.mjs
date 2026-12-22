@@ -31,6 +31,7 @@ const {
   replaceFleetEvents,
   requestEarlierBufferedChatHistory,
   setFleetEventBufferPinned,
+  chatTailWindowHandler,
 } = await import('../src/fleet/fleet-data.ts')
 globalThis.setInterval = realSetInterval
 
@@ -91,6 +92,84 @@ test('non-server-fed buffers still reconcile on replace', () => {
   replaceFleetEvents([{ _dbId: 999, type: 'chat', from: 'x', text: 'global stranger' }])
   const after = getFilteredFleetEvents(filter, { matchesFilter: () => true, bufferKey })
   assert.ok(after.some((e) => e._dbId === 999), 'client-matched buffer re-seeds from global')
+})
+
+test('a folded tail can fill the viewport and retains its measured history across re-pinning', async t => {
+  const { subscribeChat, setChatSubscriptionTransport, dispatchFilterEvents } = await import('../src/fleet/chat-subscription.mjs')
+  const bufferKey = 'chat:folded-tail'
+  const timestamp = '2026-01-02T12:34:56.000Z'
+  const sent = []
+  setChatSubscriptionTransport((op, payload) => sent.push(payload))
+  const dispose = subscribeChat(filter, 100, () => {}, { correlationKey: bufferKey })
+  t.after(() => { dispose(); setChatSubscriptionTransport(null) })
+  dispatchFilterEvents({ subId: sent[0].subId, events: [], hasMore: true, requestBeforeId: null })
+  const read = () => getFilteredFleetEvents(filter, { matchesFilter: () => true, bufferKey })
+  const page = (start, length, type = 'chat') => Array.from({ length }, (_, i) => ({
+    _dbId: start + i, timestamp, type, text: String(i),
+  }))
+  read()
+  applyFilterEvents(bufferKey, page(101, 500, 'activity'))
+  const measure = chatTailWindowHandler(bufferKey)
+  measure(['activity:db101', '__status__'], -1)
+  assert.equal(requestEarlierBufferedChatHistory(bufferKey, 100), true)
+  assert.equal(sent[1].beforeId, 101)
+  applyFilterEvents(bufferKey, page(1, 100))
+  assert.equal(read().length, 600, 'the earlier page survives until measured')
+  setFleetEventBufferPinned(bufferKey, false)
+  measure(['79', '80', 'activity:db101', '__status__'], 1)
+  assert.equal(read().length, 600, 'reading older messages holds the whole buffer')
+  setFleetEventBufferPinned(bufferKey, true)
+  assert.equal(read().length, 521)
+  applyFilterEvents(bufferKey, page(601, 1))
+  assert.ok(read().some(e => e._dbId === 80))
+  measure(['activity:db590', '__status__'], 0)
+  applyFilterEvents(bufferKey, page(602, 1))
+  assert.equal(read().length, 500, 'surplus scrollback is released')
+})
+
+test('a short list cannot page indefinitely through hidden events while pinned', async t => {
+  const { subscribeChat, setChatSubscriptionTransport, dispatchFilterEvents } = await import('../src/fleet/chat-subscription.mjs')
+  const bufferKey = 'chat:short-activity'
+  const timestamp = '2026-01-02T12:34:56.000Z'
+  const sent = []
+  setChatSubscriptionTransport((op, payload) => sent.push(payload))
+  const dispose = subscribeChat(filter, 100, () => {}, { correlationKey: bufferKey })
+  t.after(() => { dispose(); setChatSubscriptionTransport(null) })
+  dispatchFilterEvents({ subId: sent[0].subId, events: [], hasMore: true, requestBeforeId: null })
+  const read = () => getFilteredFleetEvents(filter, { matchesFilter: () => true, bufferKey })
+  const measure = chatTailWindowHandler(bufferKey)
+  read()
+  applyFilterEvents(bufferKey, Array.from({ length: 500 }, (_, i) => ({ _dbId: i + 101, timestamp })))
+  const keys = ['activity:db101', '__status__']
+  measure(keys, -1)
+  assert.equal(requestEarlierBufferedChatHistory(bufferKey, 100), true)
+  applyFilterEvents(bufferKey, [{ _dbId: 100, timestamp }])
+  measure(keys, -1)
+  assert.equal(requestEarlierBufferedChatHistory(bufferKey, 100), false, 'the raw boundary moved but the visible head did not')
+  measure(['activity:db100', '__status__'], -1)
+  assert.equal(requestEarlierBufferedChatHistory(bufferKey, 100), false, 'rekeying a single folded row is not progress')
+  assert.equal(requestEarlierBufferedChatHistory(bufferKey, 100, true), true, 'the reader can still pull')
+})
+
+test('a placeholder or stale reference cannot disable the pinned event cap', () => {
+  const bufferKey = 'chat:no-rendered-history'
+  const options = { matchesFilter: () => true, bufferKey }
+  const read = () => getFilteredFleetEvents(filter, options)
+  const measure = chatTailWindowHandler(bufferKey)
+  read()
+  const page = (start) => Array.from({ length: 500 }, (_, i) => ({ _dbId: start + i, timestamp: '2026-01-02T12:34:56.000Z' }))
+  applyFilterEvents(bufferKey, page(1))
+  measure(['__empty__', '__status__'], -1)
+  applyFilterEvents(bufferKey, page(501))
+  assert.equal(read().length, 500)
+  measure(['activity:db1', '__status__'], -1)
+  applyFilterEvents(bufferKey, page(1001))
+  assert.equal(read().length, 500)
+  measure(['activity:db1001'], -1)
+  const other = [[['from', 'someone-else']]]
+  getFilteredFleetEvents(other, options)
+  applyFilterEvents(bufferKey, [...page(1), ...page(501)])
+  assert.equal(getFilteredFleetEvents(other, options).length, 500, 'changing chat clears the measured window')
 })
 
 test('a full pinned chat blocks automatic prefetch but allows a pull at its oldest retained numeric ID', async t => {

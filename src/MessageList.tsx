@@ -234,6 +234,7 @@ type MessageListProps<T extends MessageListItem> = {
   // Where the held scrollback ends (the oldest event the buffer holds, whether
   // or not it renders). A change means an older page arrived.
   historyBoundary?: string | null
+  onTailWindowChange?: (keys: readonly string[] | null, start: number) => void
   onTailModeChange?: (followingTail: boolean, detail: Record<string, unknown>) => void
   onAtBottomChange?: (atBottom: boolean) => void
   setScroller?: (el: HTMLDivElement | null) => void
@@ -272,6 +273,7 @@ export function MessageList<T extends MessageListItem>({
   onStartReached,
   initialHistoryWindow = 100,
   historyBoundary = null,
+  onTailWindowChange,
   onTailModeChange,
   onAtBottomChange,
   setScroller,
@@ -385,6 +387,15 @@ export function MessageList<T extends MessageListItem>({
   // Using that DOM position to choose rows would unmount the footer, pin
   // to the estimate, mount the footer again and repeat before paint.
   const tailWindowTop = Math.max(0, geometry.total - viewportHeight)
+  // Protect the tail and the screen above it, matching the prefetch threshold.
+  useLayoutEffect(() => {
+    if (!onTailWindowChange || viewportHeight <= 0) return
+    const cutoff = tailWindowTop - viewportHeight
+    let start = itemKeys.length - 1
+    while (start >= 0 && (geometry.starts.get(itemKeys[start]) ?? Infinity) >= cutoff) start--
+    onTailWindowChange(itemKeys, start)
+  }, [geometry, onTailWindowChange, itemKeys, tailWindowTop, viewportHeight])
+  useLayoutEffect(() => () => onTailWindowChange?.(null, -1), [onTailWindowChange])
   const effectiveWindowTop = tailModeRef.current && !pendingDepartureRef.current
     ? tailWindowTop
     : Math.min(modelTopRef.current, tailWindowTop)
