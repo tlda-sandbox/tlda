@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ANCHORED_BOTTOM_TOLERANCE_PX, ANCHORED_FOLLOW_OFF_TOLERANCE_PX } from './shapes/anchoredBottomEps.mjs'
 import {
   anchorChatScrollPosition,
@@ -25,6 +25,7 @@ import {
   resolveStraddleSubBlockDelta,
   rowHasTrackableSubBlocks,
   shouldClampOffTailViewportResize,
+  uniquePassage,
 } from './shapes/anchoredScrollPhysics.mjs'
 import { createReversalDetector, createEngageWatcher } from './shapes/chatScrollDetectors.mjs'
 import { decideGestureFollowIntent } from './shapes/chatGestureFollowIntent.mjs'
@@ -313,7 +314,7 @@ export function MessageList<T extends MessageListItem>({
   // modelTop while off-tail. Used so bottom appends to a tall live activity
   // card shift modelTop by 0px while growth above the reader's eyes shifts
   // modelTop by the exact pixel movement of the visible sub-block.
-  const straddleAnchorRef = useRef<{ rowKey: string; modelTop: number; entries: unknown[] } | null>(null)
+  const straddleAnchorRef = useRef<{ rowKey: string; modelTop: number; entries: unknown[]; rekeyed?: boolean } | null>(null)
   // What the last upward native scroll saw, and the copy kept when one arms a
   // departure. A follow-off snapshot is taken after the settle, when the sensor
   // extent has been re-synced, so it cannot show a clamp; this keeps the
@@ -711,7 +712,7 @@ export function MessageList<T extends MessageListItem>({
       if (engageEvt) emitChatScrollDetector('tail-engage-failure', { ...engageEvt, tailEpsPx: tailEpsRef.current })
     }
     syncAtBottom(tail)
-    prefetchEarlierHistory(modelTopRef.current)
+    if (!straddleAnchorRef.current?.rekeyed) prefetchEarlierHistory(modelTopRef.current)
     setScrollVersion(version => version + 1)
   }, [clampTop, emitChatScrollDetector, engageWatcher, prefetchEarlierHistory, reversalDetector, scrollSnapshot, setTailMode, syncAtBottom, tailTop, viewportHeight])
 
@@ -728,13 +729,17 @@ export function MessageList<T extends MessageListItem>({
   // panel must keep paging from there rather than wait for a gesture that a
   // list with nothing to scroll can never produce.
   const previousHistoryBoundaryRef = useRef(historyBoundary)
+  const isHistoryArrival = useEffectEvent(() => historyBoundary && historyBoundary !== previousHistoryBoundaryRef.current)
   useEffect(() => {
+    // A replacement beyond overscan mounts on the scroll render. Wait for
+    // its measured position before deciding whether another page is needed.
+    if (straddleAnchorRef.current?.rekeyed) return
     const previous = previousHistoryBoundaryRef.current
     previousHistoryBoundaryRef.current = historyBoundary
     if (!historyBoundary || previous === historyBoundary) return
     didStartReachRef.current = false
     prefetchEarlierHistory(modelTopRef.current)
-  }, [historyBoundary, prefetchEarlierHistory])
+  }, [historyBoundary, prefetchEarlierHistory, scrollVersion])
 
   // The sensor ends where the model reaches the tail, so the reader's own
   // scrolling stops at the newest message natively: the browser's ordinary
@@ -1205,11 +1210,24 @@ export function MessageList<T extends MessageListItem>({
         const prevNeighborKey = anchorIndex > 0 ? prevStarts[anchorIndex - 1].key : null
         const prevNeighborIdx = prevNeighborKey !== null ? itemKeys.indexOf(prevNeighborKey) : -1
         const candidateIdx = anchorIndex === 0 ? 0 : (prevNeighborIdx >= 0 ? prevNeighborIdx + 1 : -1)
-        const candidateKey = candidateIdx >= 0 && candidateIdx < itemKeys.length ? itemKeys[candidateIdx] : null
+        let candidateKey = candidateIdx >= 0 && candidateIdx < itemKeys.length ? itemKeys[candidateIdx] : null
+        const passage = straddleAnchorRef.current
+        if (anchorIndex === 0 && passage?.rowKey === anchorKey && isHistoryArrival()) {
+          // Older rows can precede the expanded group. Temporarily aim at
+          // the end of the new prefix so even a distant group gets measured.
+          const survivor = itemKeys.findIndex(key => previousKeySet.has(key))
+          const key = itemKeys[(survivor < 0 ? itemKeys.length : survivor) - 1]
+          if (key) {
+            candidateKey = key
+            straddleAnchorRef.current = { ...passage, rowKey: key, rekeyed: true }
+          }
+        }
         const replacementStart = candidateKey && !previousKeySet.has(candidateKey)
           ? geometry.starts.get(candidateKey)
           : undefined
-        if (candidateKey && replacementStart !== undefined) {
+        if (replacementStart !== undefined && straddleAnchorRef.current?.rekeyed) {
+          nextAnchoredTop = replacementStart
+        } else if (candidateKey && replacementStart !== undefined) {
           // In-place re-key (e.g. optimistic tmp row bound to its db id): carry
           // the measured height onto the replacement key so geometry and
           // reconcileRowHeights never double-adjust or flash an 80px estimate.
@@ -1348,6 +1366,7 @@ export function MessageList<T extends MessageListItem>({
     dirty.clear()
     let topAdjustment = 0
     let strictlyAboveAdjustment = 0
+    let fallbackTop: number | undefined
     let changed = false
     let actedGrowth = false
     let reconciledStraddle: { key: string; oldRowTop: number } | null = null
@@ -1390,20 +1409,31 @@ export function MessageList<T extends MessageListItem>({
         const rowBottom = rowTop + previousHeight
         const straddles = rowTop < modelTop - 0.5 && rowBottom > modelTop + 0.5
         let straddleDelta = 0
-        if (straddles) {
+        const anchor = straddleAnchorRef.current?.rowKey === key ? straddleAnchorRef.current : null
+        if (straddles || anchor?.rekeyed) {
           reconciledStraddle = { key, oldRowTop: rowTop }
-          const anchor = straddleAnchorRef.current?.rowKey === key ? straddleAnchorRef.current : null
           const rowEl = rowElsRef.current.get(key)
           if (anchor && rowEl) {
-            straddleDelta = resolveStraddleSubBlockDelta(
+            const delta = resolveStraddleSubBlockDelta(
               rowEl,
               anchor.entries,
               getDetectedScale() ?? 1,
               preReadRects.get(key) ?? null,
+              anchor.rekeyed ? sliceRef.current : null,
             )
+            if (delta === null) {
+              fallbackTop = anchor.modelTop
+              reconciledStraddle = null
+            } else straddleDelta = delta
           }
         }
-        rowAdj = classifyRowHeightDelta({
+        if (anchor?.rekeyed) {
+          // We aimed at the row start. Restore the old offset inside it plus
+          // only the displacement of the passage, even at offset zero.
+          rowAdj = anchor.modelTop + straddleDelta
+          straddleAnchorRef.current = null
+          changed = true
+        } else rowAdj = classifyRowHeightDelta({
           rowTop,
           previousHeight,
           nextHeight,
@@ -1452,7 +1482,7 @@ export function MessageList<T extends MessageListItem>({
       }
     }
     else {
-      modelTopRef.current = Math.max(0, modelTopRef.current + topAdjustment)
+      modelTopRef.current = fallbackTop ?? Math.max(0, modelTopRef.current + topAdjustment)
       // Refresh the straddling row's sub-block anchor immediately from clean
       // post-reconcile layout so consecutive updates inside the same row stay
       // locked to the exact same visible sub-block.
@@ -1695,6 +1725,7 @@ export function MessageList<T extends MessageListItem>({
       straddleAnchorRef.current = null
       return
     }
+    if (straddleAnchorRef.current?.rekeyed) return
     const curTop = modelTopRef.current
     let found: { key: string; rowTop: number; rowEl: HTMLDivElement } | null = null
     for (const [key, rowEl] of rowElsRef.current) {
@@ -1733,6 +1764,19 @@ export function MessageList<T extends MessageListItem>({
     rowSizeObserverRef.current?.observe(el, { box: 'border-box' })
     return () => {
       if (rowElsRef.current.get(key) === el) {
+        // The first row can disappear when an older page joins its group.
+        // Keep only the unique passage under the reader, never a sibling or
+        // a line number that could identify something else after a rekey.
+        const top = modelTopRef.current
+        if ((!tailModeRef.current || pendingDepartureRef.current) && key === previousKeysRef.current[0]
+          && top < (heightByKeyRef.current.get(key) ?? 0)) {
+          const cached = straddleAnchorRef.current
+          const entry = cached?.rowKey === key && Math.abs(cached.modelTop - top) <= 0.5
+            ? cached.entries[0]
+            : captureStraddleSubBlockAnchor(el, Math.max(1, top), measureCssScale(scrollerRef.current))?.[0]
+          straddleAnchorRef.current = el.contains(uniquePassage(sliceRef.current, entry))
+            ? { rowKey: key, modelTop: top, entries: [entry] } : null
+        }
         rowElsRef.current.delete(key)
         lastRowBoxCacheRef.current = null
       }

@@ -249,7 +249,7 @@ async function setupStraddleDomHarness(initialZoom = 1) {
           width: 400 * zoom, height: hCss * zoom, toJSON: () => ({}),
         }
       }
-      const toolId = this.getAttribute?.('data-tool-id')
+      const toolId = this.getAttribute?.('data-tool-id') ?? this.getAttribute?.('data-block-id')
       if (toolId) {
         const parentRow = this.closest('[data-chat-item-key]')
         const pKey = parentRow?.getAttribute('data-chat-item-key') ?? ''
@@ -509,6 +509,103 @@ test('straddling live activity row holds visible sub-block at 0px across bottom 
       await h.cleanup(root)
     }
   }
+})
+
+test('older history joining the first activity group preserves the visible passage across a new group key', async t => {
+  const h = await setupStraddleDomHarness(0.75)
+  const { renderActivityGroup } = await import('../src/fleet/activity-render.mjs')
+  const ctx = { agentLabel: () => 'Agent', getNickClass: () => '', getAgents: () => [] }
+  const group = (blocks: SubBlock[], tool = false) => {
+    const events = blocks.map(({ id }) => ({
+      from: 'fleet:agent', _activity: true, _dbId: Number(id.slice(2)),
+      ...(tool ? { _toolCallId: id, _toolName: 'Bash', _toolArg: 'echo ' + id } : { _isText: true, _text: 'Repeated text' }),
+    }))
+    return { key: 'activity:db' + events[0]._dbId, html: renderActivityGroup(events, ctx), blocks }
+  }
+  const passage = { id: 't:30', height: 220 }
+  const rest = { id: 't:40', height: 1600 }
+  const older = { id: 't:20', height: 900 }
+  for (const scenario of ['merged', 'separate row then merged', 'beyond overscan', 'held touch', 'tool',
+    'at head', 'short page', 'missing', 'missing beyond overscan', 'ambiguous', 'ambiguous before', 'pinned']) {
+    await t.test(scenario, async () => {
+      const root = h.createRoot(document.getElementById('root')!)
+      const requests: number[] = []
+      const render = (items: ReturnType<typeof group>[], historyBoundary: string) => {
+        root.render(h.createElement(h.MessageList, {
+          items, historyBoundary, resetKey: 'same-conversation',
+          onStartReached: (size: number) => { requests.push(size); return true },
+          renderItem: (item: { html: string }) => h.createElement('div', {
+            // Change the mock layout with the DOM, after the old row detaches.
+            ref: (el: HTMLDivElement | null) => { if (el) h.setItems(items) },
+            dangerouslySetInnerHTML: { __html: item.html },
+          }),
+        }))
+      }
+      try {
+        const tool = scenario === 'tool'
+        const before = scenario === 'ambiguous before' ? [passage, rest, passage] : [passage, rest]
+        await h.act(async () => render([group(before, tool)], '30'))
+        const log = document.querySelector<HTMLElement>('.fleet-chat-log-anchored')!
+        const marker = tool ? '[data-tool-id="t:30"]' : '[data-block-id="t:30"]'
+        const offset = scenario === 'at head' ? 0 : 170
+        if (scenario !== 'pinned') {
+          await h.act(async () => {
+            noteReaderWheel(log)
+            log.scrollTop += offset - h.readModelTop()
+            log.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
+          })
+          if (scenario === 'held touch') {
+            log.dispatchEvent(new h.dom.window.Event('touchstart', { bubbles: true }))
+          } else {
+            await h.act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+            assert.equal(log.hasAttribute('data-chat-tail-pinned'), false)
+          }
+          assert.equal(h.paintedCssY(marker), 0 - offset)
+        }
+        const sensor = log.scrollTop
+        requests.length = 0
+        // Growth below the passage must not count toward the correction.
+        const blocks = [scenario === 'short page' ? { ...older, height: 90 } : older, passage, { ...rest, height: rest.height + 115 }]
+        if (scenario.startsWith('missing')) blocks.splice(1, 1)
+        if (scenario === 'ambiguous') blocks.push(passage)
+        const next = [group(blocks, tool)]
+        if (scenario === 'separate row then merged') next.unshift(group([{ id: 't:10', height: 125 }]))
+        if (scenario.endsWith('beyond overscan')) {
+          for (let id = 19; id >= 1; id--) {
+            next.unshift(group([{ id: 't:' + id, height: 80 }]), { key: String(id), html: 'Separate message', blocks: [{ id: 'm:' + id, height: 80 }] })
+          }
+        }
+        await h.act(async () => render(next, '20'))
+        if (scenario === 'pinned') {
+          assert.equal(log.hasAttribute('data-chat-tail-pinned'), true)
+          assert.equal(h.readModelTop(), 220 + 1600 + 900 + 115 - h.VIEWPORT_H)
+          return
+        }
+        assert.equal(log.scrollTop, sensor)
+        if (scenario.startsWith('missing') || scenario.startsWith('ambiguous')) {
+          assert.equal(h.readModelTop(), 170, 'keep the replacement offset without a unique passage')
+          if (scenario === 'missing beyond overscan') {
+            assert.equal(h.paintedCssY('[data-block-id="t:2"]'), -10, 'remount the fallback window')
+          }
+          return
+        }
+        assert.equal(h.paintedCssY(marker), 0 - offset)
+        assert.equal(requests.length, scenario === 'short page' ? 1 : 0, 'prefetch once only if the reader is still near the head')
+        await h.fireRowResize('activity:db20')
+        assert.equal(h.paintedCssY(marker), 0 - offset, 'remeasurement must not apply the correction twice')
+        if (scenario === 'held touch') {
+          await h.act(async () => {
+            log.scrollTop -= 60
+            log.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
+          })
+          assert.equal(h.paintedCssY(marker), -110)
+        }
+      } finally {
+        await h.act(async () => root.unmount())
+      }
+    })
+  }
+  h.dom.window.close()
 })
 
 test('ChatMessageRow retains merged semantic thread card by semanticKey without unmounting or collapsing', async () => {

@@ -362,6 +362,14 @@ export function captureStraddleSubBlockAnchor(row, offsetInRow, scale = 1, confi
   return entries.length > 0 ? entries : null
 }
 
+// Positions, line numbers and fold controls can repeat when a group is rebuilt.
+// Only the passage itself can establish continuity across two different keys.
+export function uniquePassage(slice, entry) {
+  if (!slice || (entry?.attr !== 'data-block-id' && entry?.attr !== 'data-tool-id')) return null
+  const matches = slice.querySelectorAll(`[${entry.attr}="${escapeAttrValue(entry.value)}"]`)
+  return matches.length === 1 ? matches[0] : null
+}
+
 function locateSubBlockElement(row, entry) {
   if (!row || !entry) return null
   if (entry.attr && entry.value != null) {
@@ -388,25 +396,28 @@ function locateSubBlockElement(row, entry) {
  * Given a previously captured straddle anchor list and the row's current DOM
  * (after mutation/resize), return how many CSS pixels the visible sub-block
  * moved inside the row (`newTopInRow - oldTopInRow`), or 0 if no anchored
- * sub-block survived.
+ * sub-block survived. Across a rekey the passage must be unique within the
+ * slice. Return null for a missing match so the list can restore its offset.
  *
  * @param {Element | null} row
  * @param {Array<any> | null} entries
  * @param {number} [scale]
  * @param {DOMRect | null} [preReadRowRect]
+ * @param {Element | null} [rekeyedSlice]
  */
-export function resolveStraddleSubBlockDelta(row, entries, scale = 1, preReadRowRect = null) {
-  if (!row || !Array.isArray(entries) || entries.length === 0) return 0
+export function resolveStraddleSubBlockDelta(row, entries, scale = 1, preReadRowRect = null, rekeyedSlice = null) {
+  const missing = rekeyedSlice ? null : 0
+  if (!row || !Array.isArray(entries) || entries.length === 0) return missing
   const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
   const rowRect = preReadRowRect ?? row.getBoundingClientRect()
-  if (!Number.isFinite(rowRect.height) || rowRect.height <= 0) return 0
+  if (!Number.isFinite(rowRect.height) || rowRect.height <= 0) return missing
   for (const entry of entries) {
-    const el = locateSubBlockElement(row, entry)
-    if (!el) continue
+    const el = rekeyedSlice ? uniquePassage(rekeyedSlice, entry) : locateSubBlockElement(row, entry)
+    if (!el || (rekeyedSlice && !row.contains(el))) continue
     const rect = el.getBoundingClientRect()
     if (!Number.isFinite(rect.height) || rect.height <= 0.5) continue
     const newTopInRow = (rect.top - rowRect.top) / safeScale
     if (Number.isFinite(newTopInRow)) return newTopInRow - entry.topInRow
   }
-  return 0
+  return missing
 }
