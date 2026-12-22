@@ -16,17 +16,17 @@ import {
   DEFAULT_INPUT_ATTRIBUTION_MS,
   DEFAULT_MOMENTUM_CONTINUATION_MS,
   captureStraddleSubBlockAnchor,
+  captureVisiblePassages,
   clampScrollGestureTop,
   classifyRowHeightDelta,
   cssHeightFromRowRect,
   detectCssScale,
   isScrollInputAttributed,
   measureCssScale,
+  resolveRekeyedPassage,
   resolveStraddleSubBlock,
   rowHasTrackableSubBlocks,
   shouldClampOffTailViewportResize,
-  uniquePassage,
-  visiblePassage,
 } from './shapes/anchoredScrollPhysics.mjs'
 import { createReversalDetector, createEngageWatcher } from './shapes/chatScrollDetectors.mjs'
 import { decideGestureFollowIntent } from './shapes/chatGestureFollowIntent.mjs'
@@ -1402,10 +1402,9 @@ export function MessageList<T extends MessageListItem>({
     // an earlier row across intervening activity. Base all height deltas on
     // the actual owner's start, including changes to rows before it.
     const pending = straddleAnchorRef.current
-    let rekeyedPassage: Element | null = null
-    if (offTail && pending?.rekeyed) {
-      rekeyedPassage = uniquePassage(sliceRef.current, pending.entries[0])
-      const owner = rekeyedPassage?.closest('[data-chat-item-key]')
+    const rekeyedPassage = offTail && pending?.rekeyed ? resolveRekeyedPassage(sliceRef.current, pending.entries) : null
+    if (pending && rekeyedPassage) {
+      const owner = rekeyedPassage.element.closest('[data-chat-item-key]')
       const key = owner?.getAttribute('data-chat-item-key')
       if (key && key !== pending.rowKey && rowElsRef.current.get(key) === owner && measured.some(([k]) => k === key)) {
         pending.rowKey = key
@@ -1816,9 +1815,8 @@ export function MessageList<T extends MessageListItem>({
           const entries = cached?.rowKey === key && Math.abs(cached.modelTop - top) <= 0.5
             ? cached.entries
             : captureStraddleSubBlockAnchor(el, Math.max(1, top), measureCssScale(sensorRef.current))
-          const entry = visiblePassage(entries, top, lastViewportHeightRef.current ?? 0)
-          straddleAnchorRef.current = el.contains(uniquePassage(sliceRef.current, entry))
-            ? { rowKey: key, modelTop: top, entries: [entry] } : null
+          const visible = captureVisiblePassages(sliceRef.current, el, entries, top, lastViewportHeightRef.current ?? 0)
+          straddleAnchorRef.current = visible ? { rowKey: key, modelTop: top, entries: visible } : null
         }
         rowElsRef.current.delete(key)
         lastRowBoxCacheRef.current = null

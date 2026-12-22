@@ -366,28 +366,54 @@ function isPassage(entry) {
   return entry?.attr === 'data-block-id' || entry?.attr === 'data-tool-id'
 }
 
-// An unkeyed result can cover the edge while the next tool is in view.
-// Choose once from the boxes already measured. A duplicate or missing key
-// must not make a different sibling stand in for that passage.
-export function visiblePassage(entries, offsetInRow, viewportHeight) {
-  if (!(viewportHeight > 0)) return null
-  return entries?.find(entry => isPassage(entry)
-    && entry.bottomInRow > offsetInRow && entry.topInRow < offsetInRow + viewportHeight)
+function attributeSelector(entry) {
+  return `[${entry.attr}="${escapeAttrValue(entry.value)}"]`
 }
 
-export function uniquePassage(slice, entry) {
-  if (!slice || !isPassage(entry)) return null
-  const matches = slice.querySelectorAll(`[${entry.attr}="${escapeAttrValue(entry.value)}"]`)
+function uniqueTopLevel(matches) {
   if (matches.length !== 1) return null
   // A result can quote an activity after the original has left the slice.
   const match = matches[0]
   return match.closest('.pretty-thread-activity, .tool-pretty-thread, .semantic-operation-body:not(.task-call-operation), .tool-pretty-result:not(.tool-line)') ? null : match
 }
 
+// One slice query. A node may carry both identifiers, so count each
+// independently and distinguish absence from an ambiguous or quoted match.
+function passageMatches(slice, entries) {
+  const nodes = Array.from(slice.querySelectorAll(entries.map(attributeSelector).join(',')))
+  return entries.map(entry => {
+    const matches = entries.length === 1 ? nodes : nodes.filter(node => node.getAttribute(entry.attr) === entry.value)
+    return { entry, count: matches.length, element: uniqueTopLevel(matches) }
+  })
+}
+
+// Only consider the visible boxes already measured at the viewport edge.
+export function captureVisiblePassages(slice, row, entries, offsetInRow, viewportHeight) {
+  if (!slice || !entries || !(viewportHeight > 0)) return null
+  const visible = entries.filter(entry => isPassage(entry)
+    && entry.bottomInRow > offsetInRow && entry.topInRow < offsetInRow + viewportHeight)
+  if (!visible.length) return null
+  const [first, second] = passageMatches(slice, visible.slice(0, 2))
+  if (!row.contains(first.element)) return null
+  if (second && row.contains(second.element)
+    && !first.element.contains(second.element) && !second.element.contains(first.element)) {
+    return [first.entry, second.entry]
+  }
+  return [first.entry]
+}
+
+export function resolveRekeyedPassage(slice, entries) {
+  if (!slice || !entries.length) return null
+  const [first, second] = passageMatches(slice, entries)
+  const match = first.count === 0 ? second : first
+  return match?.element ? match : null
+}
+
 function locateSubBlockElement(row, entry) {
   if (!row || !entry) return null
   if (entry.attr && entry.value != null) {
-    return row.querySelector(`[${entry.attr}="${escapeAttrValue(entry.value)}"]`)
+    const selector = attributeSelector(entry)
+    return entry.held ? uniqueTopLevel(row.querySelectorAll(selector)) : row.querySelector(selector)
   }
   if (entry.kind === 'after' && entry.ownerAttr && entry.ownerValue != null) {
     const owner = row.querySelector(`[${entry.ownerAttr}="${escapeAttrValue(entry.ownerValue)}"]`)
@@ -416,16 +442,16 @@ function locateSubBlockElement(row, entry) {
  * @param {Array<any> | null} entries
  * @param {number} [scale]
  * @param {DOMRect | null} [preReadRowRect]
- * @param {Element | null} [rekeyedPassage] Unique match already located in the slice.
+ * @param {{entry: any, element: Element} | null} [rekeyedPassage] Unique match already located in the slice.
  */
 export function resolveStraddleSubBlock(row, entries, scale = 1, preReadRowRect = null, rekeyedPassage = null) {
   if (!row || !Array.isArray(entries) || entries.length === 0) return null
   const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
   const rowRect = preReadRowRect ?? row.getBoundingClientRect()
   if (!Number.isFinite(rowRect.height) || rowRect.height <= 0) return null
-  for (const entry of entries) {
+  for (const entry of rekeyedPassage ? [rekeyedPassage.entry] : entries) {
     const hold = !!rekeyedPassage || entry.held
-    const el = rekeyedPassage ?? (entry.held ? uniquePassage(row, entry) : locateSubBlockElement(row, entry))
+    const el = rekeyedPassage?.element ?? locateSubBlockElement(row, entry)
     if (!el || (rekeyedPassage && !row.contains(el))) continue
     const rect = el.getBoundingClientRect()
     if (!Number.isFinite(rect.height) || rect.height <= 0.5) continue

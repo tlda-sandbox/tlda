@@ -558,11 +558,16 @@ test('older history joining a tool completion to its start across another sender
     }))
   }
   const page = [event(30), event(40)]
-  for (const scenario of ['earlier owner', 'nested only', 'duplicate', 'hidden']) {
+  for (const scenario of ['earlier owner', 'nested only', 'duplicate', 'hidden',
+    'second tool', 'second offscreen', 'second duplicate before', 'second duplicate after', 'second quoted', 'second hidden']) {
     await t.test(scenario, async () => {
       const { root, requests, render } = mountHistory(h)
       try {
-        await h.act(async () => render(rows(page), '30'))
+        const original = rows(page)
+        const quote = renderThreadRows([{ activity: page[1] }], ctx)
+        if (scenario === 'second offscreen') original[0].blocks[0].height = 800
+        if (scenario === 'second duplicate before') original[0].html += quote
+        await h.act(async () => render(original, '30'))
         const log = document.querySelector<HTMLElement>('.fleet-chat-log-anchored')!
         const marker = '[data-tool-id="t:30"]'
         await h.act(async () => {
@@ -572,9 +577,17 @@ test('older history joining a tool completion to its start across another sender
         })
         const sensor = log.scrollTop
         assert.equal(h.paintedCssY(marker), -170)
+        const second = '[data-tool-id="t:40"]'
+        if (scenario.startsWith('second')) assert.equal(h.paintedCssY(second), scenario === 'second offscreen' ? 630 : 50)
         const next = rows([event(5, 'b'), event(10), event(20, 'a', 30), event(25, 'b'), ...page])
         assert.deepEqual(next.map(row => row.key), ['activity:db5', 'activity:db10', 'activity:db25', 'activity:db40'])
-        if (scenario === 'nested only') next[1] = rows([event(10)])[0]
+        if (scenario === 'nested only' || scenario.startsWith('second')) next[1] = rows([event(10)])[0]
+        if (scenario === 'second duplicate after') next[3].html += quote
+        if (scenario === 'second quoted') next[3].html = quote
+        if (scenario === 'second hidden') {
+          next[3] = rows([event(40), event(50)])[0]
+          next[3].blocks[0].height = 0
+        }
         if (scenario === 'duplicate' || scenario === 'nested only') {
           next[3].html += renderThreadRows([{ activity: page[0] }], ctx)
           next[3].blocks.unshift({ id: 't:30', height: 220 })
@@ -590,6 +603,9 @@ test('older history joining a tool completion to its start across another sender
           h.blockHeights.set('t:10', 300)
           await h.fireRowResize('activity:db10')
           assert.equal(h.paintedCssY(marker), -170)
+        } else if (scenario === 'second tool') {
+          assert.equal(h.paintedCssY(second), 50)
+          assert.equal(requests.length, 0)
         } else {
           assert.equal(h.readModelTop(), 170)
         }
@@ -620,7 +636,8 @@ test('older history joining the first activity group preserves the visible passa
   for (const scenario of ['merged', 'separate row then merged', 'beyond overscan', 'held touch', 'tool',
     'at head', 'delayed growth at head', 'delayed growth near head', 'delayed growth after tall prefix',
     'fractional viewport', 'fractional viewport zoomed',
-    'short page', 'missing', 'missing beyond overscan', 'ambiguous', 'ambiguous before', 'pinned']) {
+    'short page', 'missing', 'missing beyond overscan', 'no survivor', 'no survivor beyond overscan',
+    'ambiguous', 'ambiguous before', 'pinned']) {
     await t.test(scenario, async () => {
       const { root, requests, render } = mountHistory(h)
       try {
@@ -661,12 +678,17 @@ test('older history joining the first activity group preserves the visible passa
           checkPosition('before prepend')
         }
         const sensor = log.scrollTop
+        const survivor = '[data-block-id="t:40"]'
+        const missing = scenario.startsWith('missing')
+        const survivorY = missing ? h.paintedCssY(survivor) : null
+        if (missing) assert.equal(survivorY, 50, 'the next passage is already in view')
         requests.length = 0
         // Growth below the passage must not count toward the correction.
         const olderHeight = scenario === 'short page' ? 90 : fractional ? 59_704.83 : older.height
         const first = delayed ? { id: 's:20', height: 24 } : { ...older, height: olderHeight }
         const blocks = [first, passage, { ...rest, height: rest.height + 115 }]
-        if (scenario.startsWith('missing')) blocks.splice(1, 1)
+        if (missing) blocks.splice(1, 1)
+        if (scenario.startsWith('no survivor')) blocks.splice(1, 2, { ...rest, id: 't:50' })
         if (scenario === 'ambiguous') blocks.push(passage)
         const next = [group(blocks, tool)]
         if (delayed) next[0].blocks.splice(0, 1, header, first, results)
@@ -685,9 +707,16 @@ test('older history joining the first activity group preserves the visible passa
           return
         }
         assert.equal(log.scrollTop, sensor)
-        if (scenario.startsWith('missing') || scenario.startsWith('ambiguous')) {
+        if (missing) {
+          const position = () => log.querySelector(survivor) ? h.paintedCssY(survivor) : null
+          assert.deepEqual({ y: position(), requests }, { y: survivorY, requests: [] })
+          await h.fireRowResize('activity:db20')
+          assert.equal(position(), survivorY)
+          return
+        }
+        if (scenario.startsWith('ambiguous') || scenario.startsWith('no survivor')) {
           assert.equal(h.readModelTop(), 170, 'keep the replacement offset without a unique passage')
-          if (scenario === 'missing beyond overscan') {
+          if (scenario === 'no survivor beyond overscan') {
             assert.equal(h.paintedCssY('[data-block-id="t:2"]'), -10, 'remount the fallback window')
           }
           return
