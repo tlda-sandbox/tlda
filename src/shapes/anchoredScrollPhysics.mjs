@@ -328,7 +328,7 @@ export function captureStraddleSubBlockAnchor(row, offsetInRow, scale = 1, confi
     const ident = subBlockIdentityForChild(el, children, index, containerTag, config)
     if (!ident || seen.has(ident.id)) return
     seen.add(ident.id)
-    entries.push({ ...ident, topInRow: box.top })
+    entries.push({ ...ident, topInRow: box.top, bottomInRow: box.bottom })
   }
 
   const chain = []
@@ -362,10 +362,21 @@ export function captureStraddleSubBlockAnchor(row, offsetInRow, scale = 1, confi
   return entries.length > 0 ? entries : null
 }
 
-// Positions, line numbers and fold controls can repeat when a group is rebuilt.
-// Only the passage itself can establish continuity across two different keys.
+function isPassage(entry) {
+  return entry?.attr === 'data-block-id' || entry?.attr === 'data-tool-id'
+}
+
+// An unkeyed result can cover the edge while the next tool is in view.
+// Choose once from the boxes already measured. A duplicate or missing key
+// must not make a different sibling stand in for that passage.
+export function visiblePassage(entries, offsetInRow, viewportHeight) {
+  if (!(viewportHeight > 0)) return null
+  return entries?.find(entry => isPassage(entry)
+    && entry.bottomInRow > offsetInRow && entry.topInRow < offsetInRow + viewportHeight)
+}
+
 export function uniquePassage(slice, entry) {
-  if (!slice || (entry?.attr !== 'data-block-id' && entry?.attr !== 'data-tool-id')) return null
+  if (!slice || !isPassage(entry)) return null
   const matches = slice.querySelectorAll(`[${entry.attr}="${escapeAttrValue(entry.value)}"]`)
   return matches.length === 1 ? matches[0] : null
 }
@@ -394,10 +405,9 @@ function locateSubBlockElement(row, entry) {
 
 /**
  * Given a previously captured straddle anchor list and the row's current DOM
- * (after mutation/resize), return how many CSS pixels the visible sub-block
- * moved inside the row (`newTopInRow - oldTopInRow`), or 0 if no anchored
- * sub-block survived. Across a rekey the passage must be unique within the
- * slice. Return null for a missing match so the list can restore its offset.
+ * (after mutation/resize), return the displacement in CSS pixels or null if
+ * no anchored sub-block survived. Across a rekey the passage must be unique
+ * within the slice. Carry that match forward at its newly measured position.
  *
  * @param {Element | null} row
  * @param {Array<any> | null} entries
@@ -405,19 +415,24 @@ function locateSubBlockElement(row, entry) {
  * @param {DOMRect | null} [preReadRowRect]
  * @param {Element | null} [rekeyedSlice]
  */
-export function resolveStraddleSubBlockDelta(row, entries, scale = 1, preReadRowRect = null, rekeyedSlice = null) {
-  const missing = rekeyedSlice ? null : 0
-  if (!row || !Array.isArray(entries) || entries.length === 0) return missing
+export function resolveStraddleSubBlock(row, entries, scale = 1, preReadRowRect = null, rekeyedSlice = null) {
+  if (!row || !Array.isArray(entries) || entries.length === 0) return null
   const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
   const rowRect = preReadRowRect ?? row.getBoundingClientRect()
-  if (!Number.isFinite(rowRect.height) || rowRect.height <= 0) return missing
+  if (!Number.isFinite(rowRect.height) || rowRect.height <= 0) return null
   for (const entry of entries) {
-    const el = rekeyedSlice ? uniquePassage(rekeyedSlice, entry) : locateSubBlockElement(row, entry)
+    const hold = !!rekeyedSlice || entry.held
+    const el = hold ? uniquePassage(rekeyedSlice ?? row, entry) : locateSubBlockElement(row, entry)
     if (!el || (rekeyedSlice && !row.contains(el))) continue
     const rect = el.getBoundingClientRect()
     if (!Number.isFinite(rect.height) || rect.height <= 0.5) continue
     const newTopInRow = (rect.top - rowRect.top) / safeScale
-    if (Number.isFinite(newTopInRow)) return newTopInRow - entry.topInRow
+    if (Number.isFinite(newTopInRow)) return {
+      delta: newTopInRow - entry.topInRow,
+      passage: hold ? {
+        ...entry, held: true, topInRow: newTopInRow, bottomInRow: (rect.bottom - rowRect.top) / safeScale,
+      } : null,
+    }
   }
-  return missing
+  return null
 }

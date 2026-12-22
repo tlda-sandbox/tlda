@@ -20,6 +20,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import {
+  captureStraddleSubBlockAnchor,
   classifyRowHeightDelta,
   clampScrollGestureTop,
   cssHeightFromRowRect,
@@ -99,7 +100,7 @@ async function setupStraddleDomHarness(initialZoom = 1) {
     },
   })
 
-  const VIEWPORT_H = 600
+  let viewportHeight = 600
   let zoom = initialZoom
   let rowObserverCb: ResizeObserverCallback | null = null
   const observedRows = new Set<Element>()
@@ -233,8 +234,10 @@ async function setupStraddleDomHarness(initialZoom = 1) {
   Object.defineProperty(dom.window.Element.prototype, 'getBoundingClientRect', {
     configurable: true,
     value(this: Element) {
-      if (this.classList?.contains('fleet-chat-log-anchored')) {
-        return { x: 0, y: 0, top: 0, left: 0, bottom: VIEWPORT_H * zoom, right: 400 * zoom, width: 400 * zoom, height: VIEWPORT_H * zoom, toJSON: () => ({}) }
+      if (this.classList?.contains('fleet-chat-log-anchored') || this.classList?.contains('fleet-chat-scroll-sensor')) {
+        const height = (this.classList.contains('fleet-chat-log-anchored')
+          ? viewportHeight : parseFloat((this as HTMLElement).style.height)) * zoom
+        return { x: 0, y: 0, top: 0, left: 0, bottom: height, right: 400 * zoom, width: 400 * zoom, height, toJSON: () => ({}) }
       }
       const scroller = scrollerEl()
       const scrollTop = scroller?.scrollTop ?? 0
@@ -249,7 +252,9 @@ async function setupStraddleDomHarness(initialZoom = 1) {
           width: 400 * zoom, height: hCss * zoom, toJSON: () => ({}),
         }
       }
-      const toolId = this.getAttribute?.('data-tool-id') ?? this.getAttribute?.('data-block-id')
+      const toolId = this.classList?.contains('semantic-search-operation') ? 'results'
+        : this.classList?.contains('code-card-bash') ? 'code'
+        : this.getAttribute?.('data-tool-id') ?? this.getAttribute?.('data-block-id')
       if (toolId) {
         const parentRow = this.closest('[data-chat-item-key]')
         const pKey = parentRow?.getAttribute('data-chat-item-key') ?? ''
@@ -289,12 +294,13 @@ async function setupStraddleDomHarness(initialZoom = 1) {
 
   Object.defineProperty(dom.window.HTMLElement.prototype, 'clientHeight', {
     configurable: true,
-    get(this: HTMLElement) { return this.classList?.contains('fleet-chat-log-anchored') ? VIEWPORT_H : 0 },
+    get(this: HTMLElement) { return this.classList?.contains('fleet-chat-log-anchored') ? Math.round(viewportHeight) : 0 },
   })
   Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetHeight', {
     configurable: true,
     get(this: HTMLElement) {
-      if (this.classList?.contains('fleet-chat-log-anchored')) return VIEWPORT_H
+      if (this.classList?.contains('fleet-chat-log-anchored')) return Math.round(viewportHeight)
+      if (this.classList?.contains('fleet-chat-scroll-sensor')) return Math.round(parseFloat(this.style.height))
       const key = this.getAttribute?.('data-chat-item-key')
       return key ? rowCssHeight(key) : 0
     },
@@ -338,7 +344,8 @@ async function setupStraddleDomHarness(initialZoom = 1) {
     createRoot,
     MessageList: MessageList as unknown as React.ComponentType<Record<string, unknown>>,
     ChatMessageRow: ChatMessageRow as unknown as React.ComponentType<Record<string, unknown>>,
-    VIEWPORT_H,
+    get VIEWPORT_H() { return Math.round(viewportHeight) },
+    setViewportHeight: (height: number) => { viewportHeight = height },
     setZoom: (z: number) => { zoom = z },
     getZoom: () => zoom,
     setMockSearchResults: (rows: Array<Record<string, unknown>>) => { mockSearchResults = rows },
@@ -518,7 +525,8 @@ test('older history joining the first activity group preserves the visible passa
   const group = (blocks: SubBlock[], tool = false) => {
     const events = blocks.map(({ id }) => ({
       from: 'fleet:agent', _activity: true, _dbId: Number(id.slice(2)),
-      ...(tool ? { _toolCallId: id, _toolName: 'Bash', _toolArg: 'echo ' + id } : { _isText: true, _text: 'Repeated text' }),
+      ...(id === 's:20' ? { _toolCallId: id, _toolName: 'tlda/search', _toolInput: { query: 'match' } }
+        : tool ? { _toolCallId: id, _toolName: 'Bash', _toolArg: 'echo ' + id } : { _isText: true, _text: 'Repeated text' }),
     }))
     return { key: 'activity:db' + events[0]._dbId, html: renderActivityGroup(events, ctx), blocks }
   }
@@ -526,7 +534,8 @@ test('older history joining the first activity group preserves the visible passa
   const rest = { id: 't:40', height: 1600 }
   const older = { id: 't:20', height: 900 }
   for (const scenario of ['merged', 'separate row then merged', 'beyond overscan', 'held touch', 'tool',
-    'at head', 'short page', 'missing', 'missing beyond overscan', 'ambiguous', 'ambiguous before', 'pinned']) {
+    'at head', 'delayed growth at head', 'delayed growth near head', 'fractional viewport', 'fractional viewport zoomed',
+    'short page', 'missing', 'missing beyond overscan', 'ambiguous', 'ambiguous before', 'pinned']) {
     await t.test(scenario, async () => {
       const root = h.createRoot(document.getElementById('root')!)
       const requests: number[] = []
@@ -542,12 +551,28 @@ test('older history joining the first activity group preserves the visible passa
         }))
       }
       try {
-        const tool = scenario === 'tool'
+        const fractional = scenario.startsWith('fractional')
+        h.setViewportHeight(fractional ? 554.890625 : 600)
+        h.setZoom(scenario === 'fractional viewport' ? 1 : 0.75)
+        const delayed = scenario.startsWith('delayed')
+        const tool = scenario === 'tool' || delayed
         const before = scenario === 'ambiguous before' ? [passage, rest, passage] : [passage, rest]
-        await h.act(async () => render([group(before, tool)], '30'))
+        // The first passage starts below the card header. Once older activity
+        // joins it, a different block covers the viewport's top edge.
+        const inset = delayed ? 39.61 : 0
+        const header = { id: 'header', height: inset }
+        const results = { id: 'results', height: 676 }
+        const original = group(before, tool)
+        if (delayed) original.blocks.unshift(header)
+        await h.act(async () => render([original], '30'))
         const log = document.querySelector<HTMLElement>('.fleet-chat-log-anchored')!
         const marker = tool ? '[data-tool-id="t:30"]' : '[data-block-id="t:30"]'
-        const offset = scenario === 'at head' ? 0 : 170
+        const offset = scenario.endsWith('at head') ? 0 : delayed ? 20 : 170
+        const expectedY = inset - offset
+        const checkPosition = (phase: string) => {
+          const drift = h.paintedCssY(marker) - expectedY
+          assert.ok(Math.abs(drift) < 0.01, `passage drifted ${drift}px ${phase}`)
+        }
         if (scenario !== 'pinned') {
           await h.act(async () => {
             noteReaderWheel(log)
@@ -560,16 +585,20 @@ test('older history joining the first activity group preserves the visible passa
             await h.act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
             assert.equal(log.hasAttribute('data-chat-tail-pinned'), false)
           }
-          assert.equal(h.paintedCssY(marker), 0 - offset)
+          checkPosition('before prepend')
         }
         const sensor = log.scrollTop
         requests.length = 0
         // Growth below the passage must not count toward the correction.
-        const blocks = [scenario === 'short page' ? { ...older, height: 90 } : older, passage, { ...rest, height: rest.height + 115 }]
+        const olderHeight = scenario === 'short page' ? 90 : fractional ? 59_704.83 : older.height
+        const first = delayed ? { id: 's:20', height: 24 } : { ...older, height: olderHeight }
+        const blocks = [first, passage, { ...rest, height: rest.height + 115 }]
         if (scenario.startsWith('missing')) blocks.splice(1, 1)
         if (scenario === 'ambiguous') blocks.push(passage)
         const next = [group(blocks, tool)]
-        if (scenario === 'separate row then merged') next.unshift(group([{ id: 't:10', height: 125 }]))
+        if (delayed) next[0].blocks.splice(0, 1, header, first, results)
+        const separate = scenario === 'separate row then merged' || scenario === 'delayed growth near head'
+        if (separate) next.unshift(group([{ id: 't:10', height: 125 }]))
         if (scenario.endsWith('beyond overscan')) {
           for (let id = 19; id >= 1; id--) {
             next.unshift(group([{ id: 't:' + id, height: 80 }]), { key: String(id), html: 'Separate message', blocks: [{ id: 'm:' + id, height: 80 }] })
@@ -589,16 +618,103 @@ test('older history joining the first activity group preserves the visible passa
           }
           return
         }
-        assert.equal(h.paintedCssY(marker), 0 - offset)
+        checkPosition('after prepend')
         assert.equal(requests.length, scenario === 'short page' ? 1 : 0, 'prefetch once only if the reader is still near the head')
         await h.fireRowResize('activity:db20')
-        assert.equal(h.paintedCssY(marker), 0 - offset, 'remeasurement must not apply the correction twice')
+        checkPosition('after remeasurement')
+        if (delayed) {
+          const result = log.querySelector(marker)!.previousElementSibling!
+          assert.ok(result.matches('.semantic-search-operation') && result.querySelector('.semantic-operation-body'))
+          const row = result.closest('[data-chat-item-key]')
+          const edge = captureStraddleSubBlockAnchor(row, h.readModelTop() - (separate ? 125 : 0), h.getZoom())
+          assert.equal(edge?.[0].value, result.getAttribute('data-semantic-key'), 'the search result now covers the edge')
+          if (separate) {
+            h.blockHeights.set('t:10', 185)
+            await h.fireRowResize('activity:db10')
+            checkPosition('after a separate row above grew')
+          }
+          for (const growth of [1466.03, 2932.07]) {
+            h.blockHeights.set(results.id, results.height + growth)
+            h.blockHeights.set(rest.id, rest.height + growth / 2)
+            await h.fireRowResize('activity:db20')
+            assert.equal(log.scrollTop, sensor)
+            checkPosition(`after ${growth}px of delayed growth above it`)
+          }
+          await h.act(async () => {
+            noteReaderWheel(log)
+            log.scrollTop -= 100
+            log.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
+          })
+          const newTop = h.readModelTop()
+          h.blockHeights.set(results.id, results.height + 3200)
+          await h.fireRowResize('activity:db20')
+          assert.equal(h.readModelTop(), newTop, 'reader moved into the earlier block so its bottom grows downward')
+        }
         if (scenario === 'held touch') {
           await h.act(async () => {
             log.scrollTop -= 60
             log.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
           })
           assert.equal(h.paintedCssY(marker), -110)
+        }
+      } finally {
+        h.blockHeights.clear()
+        await h.act(async () => root.unmount())
+      }
+    })
+  }
+  h.dom.window.close()
+})
+
+test('older history joining a code card uses only a visible keyed tool below the edge', async t => {
+  const h = await setupStraddleDomHarness()
+  const { renderActivityGroup } = await import('../src/fleet/activity-render.mjs')
+  const ctx = { agentLabel: () => 'Agent', getNickClass: () => '', getAgents: () => [], highlightSyntax: (s: string) => s }
+  for (const scenario of ['visible', 'below viewport', 'hidden on arrival']) {
+    await t.test(scenario, async () => {
+      const root = h.createRoot(document.getElementById('root')!)
+      const offset = 238.19
+      const render = (prepend: boolean) => {
+        const line = { id: 't:25', height: 22.39 }
+        const code = { id: 'code', height: scenario === 'below viewport' ? 1000 : 400.08 }
+        const tool = { id: 't:30', height: 22.39, hidden: prepend && scenario === 'hidden on arrival' }
+        const blocks = [line, code, tool, { id: 't:40', height: 1600 }]
+        if (prepend) blocks.unshift({ id: 't:20', height: 60_971.11 })
+        const events = blocks.filter(b => b !== code).map(({ id }) => ({
+          from: 'fleet:agent', _activity: true, _dbId: Number(id.slice(2)), _toolCallId: id,
+          _toolName: 'Bash', _toolArg: 'echo ' + id,
+          _toolInput: id === line.id ? { command: 'echo ' + 'output '.repeat(100) } : undefined,
+        }))
+        const items = [{ key: 'activity:db' + events[0]._dbId, blocks }]
+        root.render(h.createElement(h.MessageList, {
+          items, historyBoundary: String(events[0]._dbId), resetKey: 'same-conversation',
+          renderItem: () => h.createElement('div', {
+            ref: (el: HTMLDivElement | null) => { if (el) h.setItems(items) },
+            dangerouslySetInnerHTML: { __html: renderActivityGroup(events, ctx) },
+          }),
+        }))
+      }
+      try {
+        await h.act(async () => render(false))
+        const log = document.querySelector<HTMLElement>('.fleet-chat-log-anchored')!
+        await h.act(async () => {
+          noteReaderWheel(log)
+          log.scrollTop += offset - h.readModelTop()
+          log.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
+        })
+        await h.act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+        const marker = '[data-tool-id="t:30"]'
+        const edge = captureStraddleSubBlockAnchor(log.querySelector('[data-chat-item-key]'), offset)
+        assert.equal(edge?.[0].kind, 'after')
+        assert.equal(edge?.[1].value, 't:30')
+        const initialY = h.paintedCssY(marker)
+        assert.equal(initialY < h.VIEWPORT_H, scenario !== 'below viewport')
+        await h.act(async () => render(true))
+        if (scenario === 'visible') {
+          const drift = h.paintedCssY(marker) - initialY
+          assert.ok(Math.abs(drift) < 0.01, `the tool below the code moved ${drift}px`)
+        } else {
+          assert.ok(Math.abs(h.readModelTop() - offset) < 0.01, 'keep the offset without a visible match')
         }
       } finally {
         await h.act(async () => root.unmount())

@@ -22,10 +22,11 @@ import {
   detectCssScale,
   isScrollInputAttributed,
   measureCssScale,
-  resolveStraddleSubBlockDelta,
+  resolveStraddleSubBlock,
   rowHasTrackableSubBlocks,
   shouldClampOffTailViewportResize,
   uniquePassage,
+  visiblePassage,
 } from './shapes/anchoredScrollPhysics.mjs'
 import { createReversalDetector, createEngageWatcher } from './shapes/chatScrollDetectors.mjs'
 import { decideGestureFollowIntent } from './shapes/chatGestureFollowIntent.mjs'
@@ -281,6 +282,8 @@ export function MessageList<T extends MessageListItem>({
 }: MessageListProps<T>) {
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const sliceRef = useRef<HTMLDivElement | null>(null)
+  // Use the tall sensor for zoom measurements. offsetHeight rounds to whole
+  // CSS pixels, so a fractional viewport can skew a long prepend by many px.
   const sensorRef = useRef<HTMLDivElement | null>(null)
   // The sensor's native bottom, in sensor scrollTop: where the model reaches
   // the tail. See syncSensorExtent.
@@ -459,7 +462,7 @@ export function MessageList<T extends MessageListItem>({
           if (!existing || existing.rowKey !== key || Math.abs(existing.modelTop - curTop) > 0.5) {
             const rowEl = rowElsRef.current.get(key)
             if (rowEl && rowHasTrackableSubBlocks(rowEl)) {
-              const entries = captureStraddleSubBlockAnchor(rowEl, curTop - rowTop, measureCssScale(scrollerRef.current))
+              const entries = captureStraddleSubBlockAnchor(rowEl, curTop - rowTop, measureCssScale(sensorRef.current))
               straddleAnchorRef.current = entries ? { rowKey: key, modelTop: curTop, entries } : null
             }
           }
@@ -1345,7 +1348,7 @@ export function MessageList<T extends MessageListItem>({
     const preReadRects = new Map<string, DOMRect>()
     let detectedScale: number | null | undefined
     const getDetectedScale = () => {
-      if (detectedScale === undefined) detectedScale = detectCssScale(scrollerRef.current)
+      if (detectedScale === undefined) detectedScale = detectCssScale(sensorRef.current)
       return detectedScale
     }
     const rows: Iterable<[string, HTMLDivElement]> = measureAll
@@ -1380,7 +1383,7 @@ export function MessageList<T extends MessageListItem>({
     let fallbackTop: number | undefined
     let changed = false
     let actedGrowth = false
-    let reconciledStraddle: { key: string; oldRowTop: number } | null = null
+    let reconciledStraddle: { key: string; oldRowTop: number; passage?: unknown } | null = null
     const modelTop = modelTopRef.current
     const offTail = !tailModeRef.current || pendingDepartureRef.current
     let liveStarts: Map<string, number> | null = null
@@ -1425,17 +1428,20 @@ export function MessageList<T extends MessageListItem>({
           reconciledStraddle = { key, oldRowTop: rowTop }
           const rowEl = rowElsRef.current.get(key)
           if (anchor && rowEl) {
-            const delta = resolveStraddleSubBlockDelta(
+            const match = resolveStraddleSubBlock(
               rowEl,
               anchor.entries,
               getDetectedScale() ?? 1,
               preReadRects.get(key) ?? null,
               anchor.rekeyed ? sliceRef.current : null,
             )
-            if (delta === null) {
+            if (match) {
+              straddleDelta = match.delta
+              reconciledStraddle.passage = match.passage
+            } else if (anchor.rekeyed) {
               fallbackTop = anchor.modelTop
               reconciledStraddle = null
-            } else straddleDelta = delta
+            }
           }
         }
         if (anchor?.rekeyed) {
@@ -1494,14 +1500,18 @@ export function MessageList<T extends MessageListItem>({
     }
     else {
       modelTopRef.current = fallbackTop ?? Math.max(0, modelTopRef.current + topAdjustment)
-      // Refresh the straddling row's sub-block anchor immediately from clean
-      // post-reconcile layout so consecutive updates inside the same row stay
-      // locked to the exact same visible sub-block.
+      // After a prepend the viewport edge can intersect an older sibling just
+      // above the passage. Keep the match across delayed card resizes until the
+      // reader scrolls. Otherwise refresh from the current edge as usual.
       if (reconciledStraddle) {
         const sRow = rowElsRef.current.get(reconciledStraddle.key)
         const nextRowTop = reconciledStraddle.oldRowTop + strictlyAboveAdjustment
         const nextOffsetInRow = modelTopRef.current - nextRowTop
-        if (sRow && nextOffsetInRow > 0.5 && rowHasTrackableSubBlocks(sRow)) {
+        if (reconciledStraddle.passage) {
+          straddleAnchorRef.current = {
+            rowKey: reconciledStraddle.key, modelTop: modelTopRef.current, entries: [reconciledStraddle.passage],
+          }
+        } else if (sRow && nextOffsetInRow > 0.5 && rowHasTrackableSubBlocks(sRow)) {
           const refreshed = captureStraddleSubBlockAnchor(sRow, nextOffsetInRow, getDetectedScale() ?? 1)
           straddleAnchorRef.current = refreshed
             ? { rowKey: reconciledStraddle.key, modelTop: modelTopRef.current, entries: refreshed }
@@ -1509,6 +1519,10 @@ export function MessageList<T extends MessageListItem>({
         } else {
           straddleAnchorRef.current = null
         }
+      } else if (strictlyAboveAdjustment && straddleAnchorRef.current?.modelTop === modelTop) {
+        // A separate row changed the model origin, not the reader's position
+        // within this row. Don't let the scroll effect replace the passage.
+        straddleAnchorRef.current.modelTop = modelTopRef.current
       }
     }
     // The frame that grew the row is the frame that must show the correction.
@@ -1754,7 +1768,7 @@ export function MessageList<T extends MessageListItem>({
     }
     const existing = straddleAnchorRef.current
     if (existing && existing.rowKey === found.key && Math.abs(existing.modelTop - curTop) <= 0.5) return
-    const entries = captureStraddleSubBlockAnchor(found.rowEl, curTop - found.rowTop, measureCssScale(scrollerRef.current))
+    const entries = captureStraddleSubBlockAnchor(found.rowEl, curTop - found.rowTop, measureCssScale(sensorRef.current))
     straddleAnchorRef.current = entries ? { rowKey: found.key, modelTop: curTop, entries } : null
   }, [scrollVersion, heightVersion, itemKeySignature, viewportHeight])
 
@@ -1776,15 +1790,15 @@ export function MessageList<T extends MessageListItem>({
     return () => {
       if (rowElsRef.current.get(key) === el) {
         // The first row can disappear when an older page joins its group.
-        // Keep only the unique passage under the reader, never a sibling or
-        // a line number that could identify something else after a rekey.
+        // Only a visible passage with a unique identity can cross that rekey.
         const top = modelTopRef.current
         if ((!tailModeRef.current || pendingDepartureRef.current) && key === previousKeysRef.current[0]
           && top < (heightByKeyRef.current.get(key) ?? 0)) {
           const cached = straddleAnchorRef.current
-          const entry = cached?.rowKey === key && Math.abs(cached.modelTop - top) <= 0.5
-            ? cached.entries[0]
-            : captureStraddleSubBlockAnchor(el, Math.max(1, top), measureCssScale(scrollerRef.current))?.[0]
+          const entries = cached?.rowKey === key && Math.abs(cached.modelTop - top) <= 0.5
+            ? cached.entries
+            : captureStraddleSubBlockAnchor(el, Math.max(1, top), measureCssScale(sensorRef.current))
+          const entry = visiblePassage(entries, top, lastViewportHeightRef.current ?? 0)
           straddleAnchorRef.current = el.contains(uniquePassage(sliceRef.current, entry))
             ? { rowKey: key, modelTop: top, entries: [entry] } : null
         }
