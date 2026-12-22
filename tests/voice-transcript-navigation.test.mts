@@ -36,7 +36,9 @@ test.after(() => {
   ownershipHook.deregister()
 })
 
-async function reader(t: TestContext, startY = -100) {
+async function reader(t: TestContext, startY = -100, {
+  origin = 100, zoom = 0.5, viewportHeight = 100, initialHeight = 140, paragraphHeight = 60,
+} = {}) {
   const top = new JSDOM('<!doctype html>', { url: 'https://example.invalid/', pretendToBeVisual: true })
   Object.assign(top.window, { __TLDA_CONFIG__: {
     name: 'test', database: { http: 'https://example.invalid', ws: 'wss://example.invalid' },
@@ -61,10 +63,9 @@ async function reader(t: TestContext, startY = -100) {
   }
 
   const events = new EventEmitter()
-  const camera = atom('test transcript camera', { x: 0, y: startY, z: 0.5 })
+  const camera = atom('test transcript camera', { x: 0, y: startY, z: zoom })
   const cameraState = atom<'idle' | 'moving'>('test transcript camera state', 'idle')
-  const height = atom('test transcript height', 140)
-  const origin = 100
+  const height = atom('test transcript height', initialHeight)
   const cameraWrites: number[] = []
   const editor = Object.assign(events, {
     getCamera: () => camera.get(),
@@ -79,7 +80,7 @@ async function reader(t: TestContext, startY = -100) {
     getShapePageBounds: () => ({ x: 0, y: origin, w: 800, maxX: 800, maxY: origin + height.get() }),
     getViewportPageBounds: () => {
       const { y, z } = camera.get()
-      const viewHeight = 100 / z
+      const viewHeight = viewportHeight / z
       return { y: -y, maxY: -y + viewHeight, center: { x: 400 } }
     },
     inputs: { getIsPointing: () => false },
@@ -91,10 +92,10 @@ async function reader(t: TestContext, startY = -100) {
   } as unknown as HTMLIFrameElement
   const anchor = (line: number) => `<p id="line-${line}" data-source-end-line="${line}">Turn ${line}</p>`
   doc.body.innerHTML = [1, 2, 3, 4].map(anchor).join('')
-  Object.defineProperty(doc.body, 'offsetHeight', { get: () => doc.body.querySelectorAll('p').length * 60 })
+  Object.defineProperty(doc.body, 'offsetHeight', { get: () => doc.body.querySelectorAll('p').length * paragraphHeight })
   function lineRect(this: HTMLElement) {
     const slot = Array.from(doc.body.children).indexOf(this)
-    return { top: slot * 60, bottom: (slot + 1) * 60 } as DOMRect
+    return { top: slot * paragraphHeight, bottom: (slot + 1) * paragraphHeight } as DOMRect
   }
   page.window.HTMLElement.prototype.getBoundingClientRect = lineRect
   top.window.HTMLElement.prototype.getBoundingClientRect = lineRect
@@ -123,6 +124,12 @@ async function reader(t: TestContext, startY = -100) {
   return {
     editor, events, camera, cameraState, cameraWrites, doc, height, ...navigation,
     paragraphY: (element: Element) => origin + element.getBoundingClientRect().top,
+    reportHeight: (nextHeight: number) => {
+      // The height handler retains the incoming camera across the shape update.
+      const incomingCamera = camera.get()
+      height.set(nextHeight)
+      if (camera.get() !== incomingCamera) editor.setCamera(incomingCamera)
+    },
     open: async () => {
       noteHtmlIframeLoaded(shapeId, frame)
       detach = navigation.attachVoiceTranscript({ editor, shapeId, frame: () => frame }, doc, project)
@@ -147,11 +154,41 @@ test('End waits for both the frame and canvas height, then leaves later speech i
   r.height.set(600)
   assert.deepEqual(r.cameraWrites, [], 'the opening camera is still moving')
   r.cameraState.set('idle')
+  await Promise.resolve()
   assert.deepEqual(r.cameraWrites, [-140])
   assert.equal(r.isFollowingVoiceTranscript(r.editor, project), false)
   await r.append(5)
   assert.equal(r.doc.body.lastElementChild?.id, 'line-5')
   assert.deepEqual(r.cameraWrites, [-140])
+})
+
+test('cold End lands after the height report restores the camera', async t => {
+  const incomingY = 43.63636363636363
+  const r = await reader(t, incomingY, {
+    origin: 0, zoom: 1.1, viewportHeight: 832, initialHeight: 1200, paragraphHeight: 4704.26953125,
+  })
+  r.navigateVoiceTranscript(r.editor, project, shapeId, 'end')
+  await r.open()
+  assert.deepEqual(r.cameraWrites, [])
+
+  // Match the geometry and timing of the observed WebKit height report.
+  r.reportHeight(18_911)
+  assert.equal(r.camera.get().y, incomingY)
+  await Promise.resolve()
+
+  assert.equal(r.camera.get().y, -18060.714488636364)
+  assert.deepEqual(r.cameraWrites, [-18060.714488636364])
+})
+
+test('panning after the height report cancels a queued End', async t => {
+  const r = await reader(t)
+  r.navigateVoiceTranscript(r.editor, project, shapeId, 'end')
+  await r.open()
+  r.height.set(600)
+  r.editor.setCamera({ x: 0, y: -122, z: 0.5 })
+  await Promise.resolve()
+
+  assert.deepEqual(r.cameraWrites, [-122])
 })
 
 test('Follow moves only the camera by the overflow at non-1 zoom, and panning away ends it', async t => {
@@ -170,7 +207,9 @@ test('Follow moves only the camera by the overflow at non-1 zoom, and panning aw
   assert.equal(r.isFollowingVoiceTranscript(r.editor, project), true)
   await r.append(6) // Bottom 460, overflow 50 page px at zoom 0.5.
   assert.deepEqual(r.cameraWrites, [], 'wait for the new canvas extent before following')
-  r.height.set(360)
+  r.reportHeight(360)
+  assert.equal(r.camera.get().y, -210)
+  await Promise.resolve()
   assert.deepEqual(r.camera.get(), { x: 0, y: -260, z: 0.5 })
   assert.equal(r.doc.getElementById('line-1'), first)
   assert.equal(r.paragraphY(first), firstY)
@@ -179,6 +218,7 @@ test('Follow moves only the camera by the overflow at non-1 zoom, and panning aw
   r.editor.setCamera({ x: 0, y: -130, z: 0.5 })
   assert.equal(r.isFollowingVoiceTranscript(r.editor, project), false)
   r.height.set(440)
+  await Promise.resolve()
   assert.equal(r.camera.get().y, -130)
   assert.equal(r.paragraphY(first), firstY)
 })
@@ -192,6 +232,7 @@ test('Turning Follow off cancels a cold jump, and selecting speech ends a runnin
   assert.deepEqual(r.cameraWrites, [])
 
   r.navigateVoiceTranscript(r.editor, project, shapeId, 'follow')
+  await Promise.resolve()
   assert.equal(r.camera.get().y, -140)
   const selection = r.doc.getSelection()!
   selection.selectAllChildren(r.doc.getElementById('line-1')!)
@@ -220,6 +261,7 @@ test('Panning during a cold jump and interacting with a highlight cancel automat
   assert.equal(r.isFollowingVoiceTranscript(r.editor, project), false)
 
   r.navigateVoiceTranscript(r.editor, project, shapeId, 'follow')
+  await Promise.resolve()
   assert.equal(r.camera.get().y, -140)
   r.events.emit('before-event', { type: 'pointer', name: 'pointer_down', target: 'shape', shape: { type: 'highlight' } })
   await r.append(5)

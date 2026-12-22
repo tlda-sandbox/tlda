@@ -80,6 +80,7 @@ export function navigateVoiceTranscript(editor: Editor, project: string, shapeId
   let expectedCamera = cameraKeyOf(editor.getCamera())
   let movingForTranscript = false
   let pending: 'initial' | 'append' | null = 'initial'
+  let landingQueued = false
   let stopWatch: (() => void) | undefined
   let stopFrame: (() => void) | undefined
 
@@ -101,7 +102,7 @@ export function navigateVoiceTranscript(editor: Editor, project: string, shapeId
         (event.type === 'pointer' && event.name === 'pointer_down' && event.target === 'shape' && event.shape.type === 'highlight')) cancel()
   }
 
-  const moveWhenReady = () => {
+  const moveWhenReady = (afterLayout = false) => {
     if (navigation.active !== active) return
     const camera = editor.getCamera()
     const box = editor.getShapePageBounds(shapeId)
@@ -130,6 +131,18 @@ export function navigateVoiceTranscript(editor: Editor, project: string, shapeId
     // The frame can finish loading before its height report reaches the
     // canvas. Landing early can cull the still-short shape under the reader.
     if (bottom !== null && bottom > box.maxY + 1) return
+    // A height report can wake this watcher before the same handler finishes
+    // updating the camera constraints and restoring its incoming camera.
+    if (!afterLayout) {
+      if (!landingQueued) {
+        landingQueued = true
+        queueMicrotask(() => {
+          landingQueued = false
+          moveWhenReady(true)
+        })
+      }
+      return
+    }
     const initial = pending === 'initial'
     pending = null
     if (bottom !== null && (bottom > view.maxY || (initial && bottom <= view.y))) {
@@ -163,7 +176,7 @@ export function navigateVoiceTranscript(editor: Editor, project: string, shapeId
       cancel()
     } else moveWhenReady()
   })
-  stopWatch = react('voice transcript navigation', moveWhenReady)
+  stopWatch = react('voice transcript navigation', () => moveWhenReady())
   if (navigation.active !== active) stopWatch()
 }
 
