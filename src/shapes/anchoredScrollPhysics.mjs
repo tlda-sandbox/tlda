@@ -378,7 +378,10 @@ export function visiblePassage(entries, offsetInRow, viewportHeight) {
 export function uniquePassage(slice, entry) {
   if (!slice || !isPassage(entry)) return null
   const matches = slice.querySelectorAll(`[${entry.attr}="${escapeAttrValue(entry.value)}"]`)
-  return matches.length === 1 ? matches[0] : null
+  if (matches.length !== 1) return null
+  // A result can quote an activity after the original has left the slice.
+  const match = matches[0]
+  return match.closest('.pretty-thread-activity, .tool-pretty-thread, .semantic-operation-body:not(.task-call-operation), .tool-pretty-result:not(.tool-line)') ? null : match
 }
 
 function locateSubBlockElement(row, entry) {
@@ -413,17 +416,17 @@ function locateSubBlockElement(row, entry) {
  * @param {Array<any> | null} entries
  * @param {number} [scale]
  * @param {DOMRect | null} [preReadRowRect]
- * @param {Element | null} [rekeyedSlice]
+ * @param {Element | null} [rekeyedPassage] Unique match already located in the slice.
  */
-export function resolveStraddleSubBlock(row, entries, scale = 1, preReadRowRect = null, rekeyedSlice = null) {
+export function resolveStraddleSubBlock(row, entries, scale = 1, preReadRowRect = null, rekeyedPassage = null) {
   if (!row || !Array.isArray(entries) || entries.length === 0) return null
   const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
   const rowRect = preReadRowRect ?? row.getBoundingClientRect()
   if (!Number.isFinite(rowRect.height) || rowRect.height <= 0) return null
   for (const entry of entries) {
-    const hold = !!rekeyedSlice || entry.held
-    const el = hold ? uniquePassage(rekeyedSlice ?? row, entry) : locateSubBlockElement(row, entry)
-    if (!el || (rekeyedSlice && !row.contains(el))) continue
+    const hold = !!rekeyedPassage || entry.held
+    const el = rekeyedPassage ?? (entry.held ? uniquePassage(row, entry) : locateSubBlockElement(row, entry))
+    if (!el || (rekeyedPassage && !row.contains(el))) continue
     const rect = el.getBoundingClientRect()
     if (!Number.isFinite(rect.height) || rect.height <= 0.5) continue
     const newTopInRow = (rect.top - rowRect.top) / safeScale

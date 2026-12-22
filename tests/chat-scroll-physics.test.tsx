@@ -518,6 +518,90 @@ test('straddling live activity row holds visible sub-block at 0px across bottom 
   }
 })
 
+type HistoryItem = { key: string; html: string; blocks: SubBlock[] }
+
+function mountHistory(h: Awaited<ReturnType<typeof setupStraddleDomHarness>>) {
+  const root = h.createRoot(document.getElementById('root')!)
+  const requests: number[] = []
+  const render = (items: HistoryItem[], historyBoundary: string) => {
+    root.render(h.createElement(h.MessageList, {
+      items, historyBoundary, resetKey: 'same-conversation',
+      onStartReached: (size: number) => { requests.push(size); return true },
+      renderItem: (item: HistoryItem) => h.createElement('div', {
+        // Change the mock layout with the DOM, after the old row detaches.
+        ref: (el: HTMLDivElement | null) => { if (el) h.setItems(items) },
+        dangerouslySetInnerHTML: { __html: item.html },
+      }),
+    }))
+  }
+  return { root, requests, render }
+}
+
+test('older history joining a tool completion to its start across another sender', async t => {
+  const h = await setupStraddleDomHarness(0.75)
+  const { foldToolCompletions } = await import('../src/fleet/activity-duplicate.mjs')
+  const { renderActivityGroup, renderThreadRows } = await import('../src/fleet/activity-render.mjs')
+  const ctx = { agentLabel: () => 'Agent', getNickClass: () => '', getAgents: () => [] }
+  const event = (_dbId: number, from = 'a', call = _dbId) => ({
+    from, _activity: true, _dbId, _toolCallId: 't:' + call, _toolName: 'Bash', _toolArg: 'echo ' + call,
+    _toolStatus: _dbId === 30 ? 'completed' : 'started',
+  })
+  const rows = (events: ReturnType<typeof event>[]) => {
+    const groups: (typeof events)[] = []
+    for (const e of foldToolCompletions(events)) {
+      if (groups.at(-1)?.[0].from !== e.from) groups.push([])
+      groups.at(-1)!.push(e)
+    }
+    return groups.map(group => ({
+      key: 'activity:db' + group[0]._dbId, html: renderActivityGroup(group, ctx),
+      blocks: group.map(e => ({ id: e._toolCallId, height: e._dbId === 5 ? 900 : e._dbId === 40 ? 1600 : 220 })),
+    }))
+  }
+  const page = [event(30), event(40)]
+  for (const scenario of ['earlier owner', 'nested only', 'duplicate', 'hidden']) {
+    await t.test(scenario, async () => {
+      const { root, requests, render } = mountHistory(h)
+      try {
+        await h.act(async () => render(rows(page), '30'))
+        const log = document.querySelector<HTMLElement>('.fleet-chat-log-anchored')!
+        const marker = '[data-tool-id="t:30"]'
+        await h.act(async () => {
+          noteReaderWheel(log)
+          log.scrollTop += 170 - h.readModelTop()
+          log.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
+        })
+        const sensor = log.scrollTop
+        assert.equal(h.paintedCssY(marker), -170)
+        const next = rows([event(5, 'b'), event(10), event(20, 'a', 30), event(25, 'b'), ...page])
+        assert.deepEqual(next.map(row => row.key), ['activity:db5', 'activity:db10', 'activity:db25', 'activity:db40'])
+        if (scenario === 'nested only') next[1] = rows([event(10)])[0]
+        if (scenario === 'duplicate' || scenario === 'nested only') {
+          next[3].html += renderThreadRows([{ activity: page[0] }], ctx)
+          next[3].blocks.unshift({ id: 't:30', height: 220 })
+        }
+        if (scenario === 'hidden') next[1].blocks[1].height = 0
+        requests.length = 0
+        await h.act(async () => render(next, '5'))
+        assert.equal(log.scrollTop, sensor)
+        if (scenario === 'earlier owner') {
+          assert.equal(h.readModelTop(), 900 + 220 + 170)
+          assert.equal(h.paintedCssY(marker), -170)
+          assert.equal(requests.length, 0)
+          h.blockHeights.set('t:10', 300)
+          await h.fireRowResize('activity:db10')
+          assert.equal(h.paintedCssY(marker), -170)
+        } else {
+          assert.equal(h.readModelTop(), 170)
+        }
+      } finally {
+        h.blockHeights.clear()
+        await h.act(async () => root.unmount())
+      }
+    })
+  }
+  h.dom.window.close()
+})
+
 test('older history joining the first activity group preserves the visible passage across a new group key', async t => {
   const h = await setupStraddleDomHarness(0.75)
   const { renderActivityGroup } = await import('../src/fleet/activity-render.mjs')
@@ -534,22 +618,11 @@ test('older history joining the first activity group preserves the visible passa
   const rest = { id: 't:40', height: 1600 }
   const older = { id: 't:20', height: 900 }
   for (const scenario of ['merged', 'separate row then merged', 'beyond overscan', 'held touch', 'tool',
-    'at head', 'delayed growth at head', 'delayed growth near head', 'fractional viewport', 'fractional viewport zoomed',
+    'at head', 'delayed growth at head', 'delayed growth near head', 'delayed growth after tall prefix',
+    'fractional viewport', 'fractional viewport zoomed',
     'short page', 'missing', 'missing beyond overscan', 'ambiguous', 'ambiguous before', 'pinned']) {
     await t.test(scenario, async () => {
-      const root = h.createRoot(document.getElementById('root')!)
-      const requests: number[] = []
-      const render = (items: ReturnType<typeof group>[], historyBoundary: string) => {
-        root.render(h.createElement(h.MessageList, {
-          items, historyBoundary, resetKey: 'same-conversation',
-          onStartReached: (size: number) => { requests.push(size); return true },
-          renderItem: (item: { html: string }) => h.createElement('div', {
-            // Change the mock layout with the DOM, after the old row detaches.
-            ref: (el: HTMLDivElement | null) => { if (el) h.setItems(items) },
-            dangerouslySetInnerHTML: { __html: item.html },
-          }),
-        }))
-      }
+      const { root, requests, render } = mountHistory(h)
       try {
         const fractional = scenario.startsWith('fractional')
         h.setViewportHeight(fractional ? 554.890625 : 600)
@@ -597,8 +670,9 @@ test('older history joining the first activity group preserves the visible passa
         if (scenario === 'ambiguous') blocks.push(passage)
         const next = [group(blocks, tool)]
         if (delayed) next[0].blocks.splice(0, 1, header, first, results)
-        const separate = scenario === 'separate row then merged' || scenario === 'delayed growth near head'
-        if (separate) next.unshift(group([{ id: 't:10', height: 125 }]))
+        const prefix = scenario === 'delayed growth after tall prefix' ? 13_218.95
+          : scenario === 'separate row then merged' || scenario === 'delayed growth near head' ? 125 : 0
+        if (prefix) next.unshift(group([{ id: 't:10', height: prefix }]))
         if (scenario.endsWith('beyond overscan')) {
           for (let id = 19; id >= 1; id--) {
             next.unshift(group([{ id: 't:' + id, height: 80 }]), { key: String(id), html: 'Separate message', blocks: [{ id: 'm:' + id, height: 80 }] })
@@ -626,14 +700,14 @@ test('older history joining the first activity group preserves the visible passa
           const result = log.querySelector(marker)!.previousElementSibling!
           assert.ok(result.matches('.semantic-search-operation') && result.querySelector('.semantic-operation-body'))
           const row = result.closest('[data-chat-item-key]')
-          const edge = captureStraddleSubBlockAnchor(row, h.readModelTop() - (separate ? 125 : 0), h.getZoom())
+          const edge = captureStraddleSubBlockAnchor(row, h.readModelTop() - prefix, h.getZoom())
           assert.equal(edge?.[0].value, result.getAttribute('data-semantic-key'), 'the search result now covers the edge')
-          if (separate) {
-            h.blockHeights.set('t:10', 185)
+          if (prefix) {
+            h.blockHeights.set('t:10', prefix + 60)
             await h.fireRowResize('activity:db10')
             checkPosition('after a separate row above grew')
           }
-          for (const growth of [1466.03, 2932.07]) {
+          for (const growth of [52.86, 1466.03, 2932.07]) {
             h.blockHeights.set(results.id, results.height + growth)
             h.blockHeights.set(rest.id, rest.height + growth / 2)
             await h.fireRowResize('activity:db20')

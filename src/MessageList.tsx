@@ -319,7 +319,7 @@ export function MessageList<T extends MessageListItem>({
   // modelTop while off-tail. Used so bottom appends to a tall live activity
   // card shift modelTop by 0px while growth above the reader's eyes shifts
   // modelTop by the exact pixel movement of the visible sub-block.
-  const straddleAnchorRef = useRef<{ rowKey: string; modelTop: number; entries: unknown[]; rekeyed?: boolean } | null>(null)
+  const straddleAnchorRef = useRef<{ rowKey: string; modelTop: number; entries: { held?: boolean }[]; rekeyed?: boolean } | null>(null)
   // What the last upward native scroll saw, and the copy kept when one arms a
   // departure. A follow-off snapshot is taken after the settle, when the sensor
   // extent has been re-synced, so it cannot show a clamp; this keeps the
@@ -1383,8 +1383,8 @@ export function MessageList<T extends MessageListItem>({
     let fallbackTop: number | undefined
     let changed = false
     let actedGrowth = false
-    let reconciledStraddle: { key: string; oldRowTop: number; passage?: unknown } | null = null
-    const modelTop = modelTopRef.current
+    let reconciledStraddle: { key: string; oldRowTop: number; passage?: { held?: boolean } } | null = null
+    let modelTop = modelTopRef.current
     const offTail = !tailModeRef.current || pendingDepartureRef.current
     let liveStarts: Map<string, number> | null = null
     const getLiveStarts = () => {
@@ -1397,6 +1397,20 @@ export function MessageList<T extends MessageListItem>({
         }
       }
       return liveStarts
+    }
+    // The prefix end is only a mounting hint. A completion can fold into
+    // an earlier row across intervening activity. Base all height deltas on
+    // the actual owner's start, including changes to rows before it.
+    const pending = straddleAnchorRef.current
+    let rekeyedPassage: Element | null = null
+    if (offTail && pending?.rekeyed) {
+      rekeyedPassage = uniquePassage(sliceRef.current, pending.entries[0])
+      const owner = rekeyedPassage?.closest('[data-chat-item-key]')
+      const key = owner?.getAttribute('data-chat-item-key')
+      if (key && key !== pending.rowKey && rowElsRef.current.get(key) === owner && measured.some(([k]) => k === key)) {
+        pending.rowKey = key
+        modelTop = getLiveStarts().get(key) ?? modelTop
+      }
     }
     for (const [key, nextHeight] of measured) {
       const previousHeight = heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
@@ -1428,12 +1442,12 @@ export function MessageList<T extends MessageListItem>({
           reconciledStraddle = { key, oldRowTop: rowTop }
           const rowEl = rowElsRef.current.get(key)
           if (anchor && rowEl) {
-            const match = resolveStraddleSubBlock(
+            const match = anchor.rekeyed && !rekeyedPassage ? null : resolveStraddleSubBlock(
               rowEl,
               anchor.entries,
               getDetectedScale() ?? 1,
               preReadRects.get(key) ?? null,
-              anchor.rekeyed ? sliceRef.current : null,
+              anchor.rekeyed ? rekeyedPassage : null,
             )
             if (match) {
               straddleDelta = match.delta
@@ -1499,7 +1513,7 @@ export function MessageList<T extends MessageListItem>({
       }
     }
     else {
-      modelTopRef.current = fallbackTop ?? Math.max(0, modelTopRef.current + topAdjustment)
+      modelTopRef.current = fallbackTop ?? Math.max(0, modelTop + topAdjustment)
       // After a prepend the viewport edge can intersect an older sibling just
       // above the passage. Keep the match across delayed card resizes until the
       // reader scrolls. Otherwise refresh from the current edge as usual.
@@ -1750,8 +1764,13 @@ export function MessageList<T extends MessageListItem>({
       straddleAnchorRef.current = null
       return
     }
-    if (straddleAnchorRef.current?.rekeyed) return
+    const existing = straddleAnchorRef.current
+    if (existing?.rekeyed) return
     const curTop = modelTopRef.current
+    // A layout measurement can move the model before this render's estimated
+    // row starts catch up. Keep its measured passage until the reader moves.
+    if (existing?.entries[0]?.held && rowElsRef.current.has(existing.rowKey)
+      && Math.abs(existing.modelTop - curTop) <= 0.5) return
     let found: { key: string; rowTop: number; rowEl: HTMLDivElement } | null = null
     for (const [key, rowEl] of rowElsRef.current) {
       const rowTop = geometryStartsRef.current.get(key)
@@ -1766,7 +1785,6 @@ export function MessageList<T extends MessageListItem>({
       straddleAnchorRef.current = null
       return
     }
-    const existing = straddleAnchorRef.current
     if (existing && existing.rowKey === found.key && Math.abs(existing.modelTop - curTop) <= 0.5) return
     const entries = captureStraddleSubBlockAnchor(found.rowEl, curTop - found.rowTop, measureCssScale(sensorRef.current))
     straddleAnchorRef.current = entries ? { rowKey: found.key, modelTop: curTop, entries } : null
