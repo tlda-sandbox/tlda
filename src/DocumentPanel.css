@@ -1885,6 +1885,32 @@ html[data-theme="dark"] .toc-row-center--alarm { color: #a855f7; }
   outline: none;
 }
 
+.project-transcript-row {
+  display: flex;
+  align-items: center;
+}
+
+.project-transcript-row .project-document-row {
+  min-width: 0;
+  flex: 1;
+}
+
+.project-transcript-action {
+  flex: none;
+  min-height: 30px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.project-transcript-action[aria-pressed="true"] {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .search-group-label {
   padding: 5px 8px 1px;
   font-size: 9px;

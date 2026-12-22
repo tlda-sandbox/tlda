@@ -1,9 +1,10 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
-import { useEditor, useValue } from 'tldraw'
+import { useEditor, useValue, type TLShapeId } from 'tldraw'
 import { ProjectContext, PanelContext } from '../PanelContext'
 import { recordPlaceDeparture } from '../placeStack'
 import {
   SPATIAL_MAP_ZOOM,
+  SPATIAL_MID_ZOOM,
   clearSavedSpatialMapView,
   currentSpatialDocument,
   getSavedSpatialMapView,
@@ -23,6 +24,8 @@ import { htmlDocHealth } from '../document-pages/htmlPageRegistries'
 import type { DocHealthReport } from '../document-pages/htmlPageRegistries'
 import { placeProjectDocument, placedProjectPaths, unplacedProjectDocuments, type ProjectDocument } from '../projectDocumentPlacement'
 import { VOICE_TITLE, VOICE_TRANSCRIPT } from '../../shared/voice-transcript.mjs'
+import { setCameraForApp } from '../appCameraMoves'
+import { isFollowingVoiceTranscript, navigateVoiceTranscript, stopVoiceTranscriptFollow } from '../shapes/voiceTranscriptPage'
 
 const transcript = { title: VOICE_TITLE, format: 'markdown', sourceFile: VOICE_TRANSCRIPT, outputFile: VOICE_TRANSCRIPT }
 
@@ -36,6 +39,8 @@ export function ProjectTab({ query = '' }: { query?: string }) {
     [editor, project?.projectName, project?.title],
   )
   const zoom = useValue('project-tab-zoom', () => editor.getZoomLevel(), [editor])
+  const followingVoice = useValue('project-tab-voice-follow',
+    () => isFollowingVoiceTranscript(editor, project?.projectName), [editor, project?.projectName])
   const [projectDocuments, setProjectDocuments] = useState<ProjectDocument[]>([])
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   useEffect(() => {
@@ -131,6 +136,7 @@ export function ProjectTab({ query = '' }: { query?: string }) {
       readingPositionStore(project?.projectName ?? 'document'),
       saved?.presentation,
     )
+    return node
   }, [editor, nodes, project?.projectName])
 
   const openUnplaced = useCallback((document: ProjectDocument) => {
@@ -146,7 +152,37 @@ export function ProjectTab({ query = '' }: { query?: string }) {
     suppressFleetHudCameraTracking()
     if (source) openSpatialDocument(editor, source, target, editor.getCamera(), readingPositionStore(project.projectName))
     else editor.centerOnPoint({ x: target.bounds.x + target.bounds.w / 2, y: target.bounds.y + editor.getViewportPageBounds().h / 2 })
+    return target
   }, [editor, nodes, project?.projectName, project?.title])
+
+  const handleVoiceControl = (action: 'end' | 'follow') => {
+    const name = project?.projectName
+    if (!name) return
+    if (action === 'follow' && followingVoice) {
+      stopVoiceTranscriptFollow(editor)
+      return
+    }
+    const target = voice ? activate(voice.id) : openUnplaced(transcript)
+    if (!target) return
+    const camera = editor.getCamera()
+    const view = editor.getViewportPageBounds()
+    const { x, y, w, h } = target.bounds
+    if (camera.z <= SPATIAL_MAP_ZOOM) {
+      const { w: width } = editor.getViewportScreenBounds()
+      const z = Math.max(SPATIAL_MID_ZOOM, Math.min(1, (width - 96) / w))
+      setCameraForApp(editor, { x: width / (2 * z) - (x + w / 2), y: 48 / z - y, z })
+    } else {
+      const offToSide = view.center.x <= x || view.center.x >= x + w
+      const offVertically = view.maxY <= y || view.y >= y + h
+      if (offToSide || offVertically) {
+        editor.centerOnPoint({
+          x: offToSide ? x + w / 2 : view.center.x,
+          y: offVertically ? y + view.h / 2 : view.center.y,
+        })
+      }
+    }
+    navigateVoiceTranscript(editor, name, target.id as TLShapeId, followingVoice ? 'follow' : action)
+  }
 
   return (
     <div className="doc-panel-content project-tab">
@@ -175,13 +211,19 @@ export function ProjectTab({ query = '' }: { query?: string }) {
         />
       )}
       {showVoice && (
-        <button
-          type="button"
-          className={`project-document-row${selectedNodeId === voice?.id ? ' active' : ''}`}
-          onClick={() => voice ? activate(voice.id) : openUnplaced(transcript)}
-        >
-          {VOICE_TITLE}
-        </button>
+        <div className="project-transcript-row">
+          <button
+            type="button"
+            className={`project-document-row${selectedNodeId === voice?.id ? ' active' : ''}`}
+            onClick={() => voice ? activate(voice.id) : openUnplaced(transcript)}
+          >
+            {VOICE_TITLE}
+          </button>
+          <button type="button" className="project-transcript-action" aria-label="Go to end of Voice transcript"
+            onClick={() => handleVoiceControl('end')}>End</button>
+          <button type="button" className="project-transcript-action" aria-label="Follow Voice transcript"
+            aria-pressed={followingVoice} onClick={() => handleVoiceControl('follow')}>Follow</button>
+        </div>
       )}
       {!showVoice && visibleProjectRows.length === 0 && unplacedDocuments.length === 0 && <div className="panel-empty">No documents found</div>}
       {visibleProjectRows.map(row => (
