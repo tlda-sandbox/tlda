@@ -2056,7 +2056,7 @@ export function activeBuildRevisionsOf(project, queue = activeDispatcher) {
  * @param {string} project
  * @param {Array<any>} lifecycles the project's lifecycle rows, as listRevisionLifecycles returns them
  */
-export function builtSavesOf(project, lifecycles, { limit = 5, queue = activeDispatcher } = {}) {
+export function builtSavesOf(project, lifecycles, { limit = 5, beforeRevision = null, queue = activeDispatcher } = {}) {
   if (!queue?.store || !project || !Array.isArray(lifecycles)) return []
   const ascending = [...lifecycles].sort((a, b) => (a.acceptSeq ?? 0) - (b.acceptSeq ?? 0))
   const finished = []
@@ -2067,7 +2067,10 @@ export function builtSavesOf(project, lifecycles, { limit = 5, queue = activeDis
     if (versioned || (row?.build?.state === 'not_required' && shown)) finished.push({ row, shadowVersion: shown })
   }
   const saves = []
-  for (let i = finished.length - 1; i >= 0 && saves.length < limit; i -= 1) {
+  const end = beforeRevision === null
+    ? finished.length
+    : finished.findIndex(({ row }) => row.sourceRevision === beforeRevision)
+  for (let i = end - 1; i >= 0 && saves.length < limit; i -= 1) {
     const { row, shadowVersion } = finished[i]
     const acceptedAt = revisionAcceptedAt(project, row.sourceRevision, queue)
     if (acceptedAt) saves.push({ sourceRevision: row.sourceRevision, acceptSeq: row.acceptSeq ?? null, acceptedAt, shadowVersion })

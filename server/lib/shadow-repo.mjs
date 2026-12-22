@@ -810,15 +810,20 @@ export async function adjacentVersion(name, hash, dir) {
 /**
  * List recent commits. Returns [{hash, timestamp, message}].
  */
-export async function listVersions(name, { limit = 20 } = {}) {
+export async function listVersions(name, { limit = 20, before = null } = {}) {
   const repoDir = shadowRepoDir(name)
   if (!existsSync(join(repoDir, '.git'))) return []
 
   try {
-    const { stdout } = await execAsync(
-      `git log --format="%H %at %s" -n ${limit}`,
-      { cwd: repoDir, timeout: 10000 },
-    )
+    const args = ['log', '--format=%H %at %s', '-n', String(limit)]
+    if (before !== null) {
+      if (typeof before !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(before)) return []
+      await execFileAsync('git', ['merge-base', '--is-ancestor', before, 'HEAD'], { cwd: repoDir, timeout: 5000 })
+      args.push(`${before}^`, '--')
+    }
+    const { stdout } = await execFileAsync('git', args, {
+      cwd: repoDir, timeout: 10000,
+    })
     return stdout.trim().split('\n').filter(Boolean).map(line => {
       const [hash, unixTime, ...msgParts] = line.split(' ')
       return {
@@ -855,9 +860,8 @@ export async function versionTimestamp(name, ref) {
  * List the builds between two refs, oldest first, with the files each changed.
  *
  * This is the bridge's range question, and it is a different question from
- * `listVersions`: that one walks back from the tip by a count and deliberately
- * has no cursor, so it cannot answer "what happened between these two
- * versions" at all. Hence a second function rather than a wider first one.
+ * `listVersions`: that one walks back by count and returns version identities,
+ * without the file changes between two versions.
  *
  * `from` is exclusive and `to` is inclusive -- the same convention as
  * `git log from..to` -- because `from` is a version the reader already has in

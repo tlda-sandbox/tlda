@@ -34,6 +34,7 @@ import { summarizeChange } from '../lib/edit-bridge-change.mjs'
 import { loadProofInfo, dryRunInvalidation } from '../lib/invalidation-graph.mjs'
 import { loadSynctex, sourceTextSpanToPdfSpans } from '../lib/synctex-query.mjs'
 import { readPublishedAcceptSeq } from '../lib/build-runner.mjs'
+import { builtSavesOf } from '../lib/build-dispatch.mjs'
 import { retainedBuildFile } from '../lib/retained-build-file.mjs'
 
 async function pathExists(path) {
@@ -804,8 +805,32 @@ router.get('/shadow/:hash7/meta', requireRead, async (req, res) => {
   res.json({ pages: null, hash7 })
 })
 
+const BUILT_SAVES_PAGE_SIZE = 24
+
+router.get('/built-saves', requireRead, async (req, res) => {
+  const { name } = req.params
+  const beforeRevision = req.query.before ?? null
+  if (beforeRevision !== null && (typeof beforeRevision !== 'string' || !/^[a-f0-9]{7,64}$/i.test(beforeRevision))) {
+    return res.status(400).json({ error: 'The save cursor must be a source revision' })
+  }
+  const project = await readProject(name)
+  if (!project) return res.status(404).json({ error: 'Project not found' })
+  try {
+    const lifecycle = await sourceLifecycleStore(name, { existingProject: project })
+    const saves = builtSavesOf(name, lifecycle.listRevisionLifecycles(name), {
+      beforeRevision,
+      limit: BUILT_SAVES_PAGE_SIZE + 1,
+    })
+    const nextBefore = saves.length > BUILT_SAVES_PAGE_SIZE ? saves[BUILT_SAVES_PAGE_SIZE - 1].sourceRevision : null
+    res.set('Cache-Control', 'no-store')
+    res.json({ builtSaves: saves.slice(0, BUILT_SAVES_PAGE_SIZE), nextBefore })
+  } catch (error) {
+    res.status(503).json({ error: `Accepted save history unavailable for ${name}: ${error.message}` })
+  }
+})
+
 /**
- * GET /shadow — List recent shadow repo versions.
+ * GET /shadow — List shadow repo versions, optionally before a known version.
  * ?timestamp=<unix_ms> — find the version active at that time.
  * ?limit=<n> — max entries (default 20).
  */
@@ -816,6 +841,10 @@ router.get('/shadow', requireRead, async (req, res) => {
 
   const ts = req.query.timestamp ? parseInt(req.query.timestamp, 10) : null
   const limit = parseInt(req.query.limit, 10) || 20
+  const before = req.query.before ?? null
+  if (before !== null && (typeof before !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(before))) {
+    return res.status(400).json({ error: 'The version cursor must be a full shadow hash' })
+  }
 
   try {
     if (ts) {
@@ -827,24 +856,20 @@ router.get('/shadow', requireRead, async (req, res) => {
       // Length alone cannot prove exhaustion, because listVersions filters the
       // init commit out after its own limit, so only a strict overshoot is
       // treated as "there is more".
-      const probed = await listVersions(name, { limit: limit + 1 })
+      const probed = await listVersions(name, { limit: limit + 1, before })
       const paged = probed.length > limit
       const versions = paged ? probed.slice(0, limit) : probed
+      const nextBefore = paged ? versions.at(-1)?.hash ?? null : null
       res.json({
         versions,
         page_limited: paged,
-        // No cursor exists on this surface: listVersions takes a limit and
-        // nothing else, so there is no way to ask for the page after this one.
-        // Saying that is the honest announcement; printing a cursor parameter
-        // that does not exist would be a call the reader cannot make.
+        nextBefore,
         pagination: announcePageJson({
           shown: versions.length,
           total: paged ? null : versions.length,
           noun: 'version',
-          nextCursor: paged ? 'more' : null,
-          nextCall: paged
-            ? `GET ?limit=${limit * 2} — this surface has no cursor, so a larger limit is the only continuation.`
-            : null,
+          nextCursor: nextBefore,
+          nextCall: nextBefore ? `GET ?limit=${limit}&before=${nextBefore}` : null,
         }),
       })
     }

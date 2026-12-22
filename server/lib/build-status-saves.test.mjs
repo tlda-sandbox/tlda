@@ -17,6 +17,80 @@ import * as dispatch from './build-dispatch.mjs'
 const settle = () => new Promise(resolve => setTimeout(resolve, 60))
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 
+test('wheel pages continue below five by save identity even when renders repeat', async () => {
+  const { wheelActiveRow, wheelBuiltRows } = await import('../../src/pills/build-currency.mjs')
+  const acceptedAt = index => new Date(Date.UTC(2026, 11, 12, 0, index)).toISOString()
+  const rows = Array.from({ length: 8 }, (_, index) => ({
+    sourceRevision: `save-${index + 1}`,
+    acceptSeq: index + 1,
+    ...(index === 2
+      ? { build: { state: 'not_required' } }
+      : { version: { state: 'versioned', result: { shadowVersion: `render-${index + 1}` } } }),
+  }))
+  const queue = { store: { get: (_project, revision) => ({
+    created_at: acceptedAt(Number(revision.slice('save-'.length))),
+  }) } }
+  const recent = dispatch.builtSavesOf('paper', rows, { queue })
+  assert.deepEqual(recent.map(s => s.sourceRevision), ['save-8', 'save-7', 'save-6', 'save-5', 'save-4'])
+
+  const beforeRevision = recent.at(-1).sourceRevision
+  const older = dispatch.builtSavesOf('paper', [...rows, {
+    sourceRevision: 'save-9',
+    acceptSeq: 9,
+    version: { state: 'versioned', result: { shadowVersion: 'render-9' } },
+  }], { beforeRevision, queue })
+  assert.deepEqual(older.map(s => [s.sourceRevision, s.acceptedAt, s.shadowVersion]), [
+    ['save-3', acceptedAt(3), 'render-2'],
+    ['save-2', acceptedAt(2), 'render-2'],
+    ['save-1', acceptedAt(1), 'render-1'],
+  ])
+  assert.deepEqual(dispatch.builtSavesOf('paper', rows, { beforeRevision: 'save-1', queue }), [])
+
+  const wheel = wheelBuiltRows(older)
+  assert.equal(wheelActiveRow(wheel, { hash: 'render-2', timestamp: Date.parse(acceptedAt(2)) }), 1)
+  assert.equal(wheelActiveRow(wheel, { hash: 'render-2', timestamp: 0 }), 0)
+  assert.equal(wheelActiveRow(wheel, null), 0)
+})
+
+test('wheel history fills gaps beyond a refreshed head without discarding cached older rows', async () => {
+  const { mergeWheelPage } = await import('../../src/workspace/versionWheelHistory.mjs')
+  const repeatedRender = 'render-shared'
+  const rows = Array.from({ length: 98 }, (_, index) => {
+    const id = 98 - index
+    return { key: String(id), hash: id === 75 || id === 73 ? repeatedRender : `render-${id}` }
+  })
+  const saveIds = rows.map(row => row.key)
+  const page = start => ({
+    source: 'built-saves',
+    rows: rows.slice(start, start + 24),
+    nextBefore: start + 24 < rows.length ? rows[start + 23].key : null,
+  })
+  const refreshed = page(0)
+  const disjoint = page(25)
+  assert.ok(disjoint.rows.every(row => !refreshed.rows.some(fresh => fresh.key === row.key)))
+  assert.deepEqual([refreshed.rows.at(-1), disjoint.rows[0]], [
+    { key: '75', hash: repeatedRender },
+    { key: '73', hash: repeatedRender },
+  ])
+
+  for (const jump of [10, 24, 25, 49]) {
+    const previous = page(jump)
+    let history = mergeWheelPage(previous, refreshed, null)
+    assert.ok(previous.rows.every(row => history.rows.includes(row)), `hold the cached rows at jump ${jump}`)
+    assert.equal(history.nextBefore, jump < 24 ? previous.nextBefore : refreshed.nextBefore)
+    let requests = 0
+    while (history.nextBefore !== null) {
+      assert.ok(++requests <= 4, `cursor moves toward exhaustion at jump ${jump}`)
+      const before = history.nextBefore
+      history = mergeWheelPage(history, page(rows.findIndex(row => row.key === before) + 1), before)
+      const displayed = history.rows.map(row => Number(row.key))
+      assert.deepEqual(displayed, [...new Set(displayed)].sort((a, b) => b - a))
+    }
+    assert.deepEqual(history.rows.map(row => row.key), saveIds, `ordered save IDs after jump ${jump}`)
+    assert.deepEqual(history.rows.filter(row => row.hash === repeatedRender).map(row => row.key), ['75', '73'])
+  }
+})
+
 async function withQueue(t, projects) {
   const root = mkdtempSync(join(tmpdir(), 'tlda-build-saves-'))
   await initProjectStore(root)

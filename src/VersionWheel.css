@@ -9,6 +9,24 @@
   pointer-events: all;
   user-select: none;
 }
+.version-stamp-history {
+  font-size: 9px;
+  line-height: 1.4;
+  max-height: 63px;
+  max-height: 5lh;
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+.version-stamp-history.with-pending-at-top {
+  max-height: 75.6px;
+  max-height: 6lh;
+}
+.version-stamp-history::-webkit-scrollbar {
+  display: none;
+}
 .version-stamp-entry {
   font-size: 9px;
   font-family: 'SF Mono', Menlo, monospace;

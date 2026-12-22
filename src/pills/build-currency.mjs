@@ -61,14 +61,29 @@ export function wheelSaveEntryText({ state, savedHash, savedTime = null }) {
  * that shows it. Null when the server does not send the saves, so the wheel
  * keeps listing recorded versions.
  * @param {unknown} builtSaves
- * @returns {Array<{ key: string, hash: string, timestamp: number }> | null}
+ * @returns {Array<{ key: string, hash: string, timestamp: number, acceptSeq: number | null }> | null}
  */
 export function wheelBuiltRows(builtSaves) {
   if (!Array.isArray(builtSaves) || builtSaves.length === 0) return null
   const rows = builtSaves
-    .map(save => ({ key: String(save?.sourceRevision ?? ''), hash: String(save?.shadowVersion ?? ''), timestamp: Date.parse(save?.acceptedAt) }))
+    .map(save => ({
+      key: String(save?.sourceRevision ?? ''),
+      hash: String(save?.shadowVersion ?? ''),
+      timestamp: Date.parse(save?.acceptedAt),
+      acceptSeq: Number.isInteger(save?.acceptSeq) ? save.acceptSeq : null,
+    }))
     .filter(row => row.key && row.hash && Number.isFinite(row.timestamp))
   return rows.length ? rows : null
+}
+
+/**
+ * @param {Array<{ hash: string, timestamp: number }>} rows
+ * @param {{ hash: string, timestamp: number } | null | undefined} selected
+ */
+export function wheelActiveRow(rows, selected) {
+  if (!selected) return 0
+  const exact = rows.findIndex(row => row.hash === selected.hash && row.timestamp === selected.timestamp)
+  return exact >= 0 ? exact : rows.findIndex(row => row.hash === selected.hash)
 }
 
 /**
