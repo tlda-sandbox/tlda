@@ -10,6 +10,7 @@ const CONTEXT = { tabId: 'tab-fixed', sessionId: 'session-fixed', viewer: { id: 
 registerHooks({
   resolve(specifier, context, next) {
     const mocks: Record<string, string> = {
+      'web-vitals': 'export const onINP=cb=>{globalThis.reportTestINP=cb}',
       'web-vitals/attribution': 'export const onCLS=()=>{},onFCP=()=>{},onINP=()=>{},onLCP=()=>{},onTTFB=()=>{}',
       './fleet/fleet-data.mjs': 'export const getFleetRuntimeSummary=()=>({})',
       './voice.mjs': 'export const getVoiceRuntimeSummary=()=>({})',
@@ -64,6 +65,31 @@ async function install() {
     'synthetic',
   )!
 }
+
+test('INP reports panel timing without long tasks or the target text', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  supportedEntryTypes = []
+  t.after(() => { supportedEntryTypes = ['longtask'] })
+  const handle = await install()
+  t.after(() => handle.stop())
+  const report = (globalThis as any).reportTestINP
+  const entry = { name: 'click', interactionId: 37, startTime: 500, processingStart: 650, processingEnd: 670 }
+  for (const [selector, panel] of [
+    ['.fleet-agents-shape', 'agents'], ['.fleet-chat-shape', 'chat'], ['.fleet-hud-wrap', 'hud'],
+    ['.unrelated', null], [null, null],
+  ]) {
+    const target = selector && { nodeType: 1, textContent: 'private name', closest: (s: string) => s === selector }
+    posts.length = 0
+    report({ name: 'INP', value: 200, entries: [{ ...entry, target }] })
+    t.mock.timers.tick(1000); await settle()
+    const uploaded = livePerf(posts.at(-1)!).find(row => row.source === 'web-vitals')!
+    assert.deepEqual(uploaded.metric.interaction, {
+      event: 'click', id: 37, startTime: 500, processingStart: 650, processingEnd: 670,
+      panel,
+    })
+    assert.ok(!JSON.stringify(uploaded).includes('private name'))
+  }
+})
 
 test('long tasks remain observable after 60 events without uploading on the busy callback', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -124,6 +150,6 @@ test('a browser without longtask entries reports long tasks as unsupported, not 
   t.after(() => { supportedEntryTypes = ['longtask'] })
   const handle = await install()
   const sample = handle.sample()
-  assert.equal(sample?.longTasks.supported, false)
+  assert.partialDeepStrictEqual(sample?.longTasks, { supported: false })
   handle.stop()
 })

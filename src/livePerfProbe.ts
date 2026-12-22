@@ -251,6 +251,10 @@ function safeCollect<T>(fn: () => T): T | { error: string } {
 }
 
 function postWebVital(metric: MetricWithAttribution | Metric, context: () => Record<string, unknown>) {
+  // Plain INP already includes the event that set the measured duration.
+  // Keep just timing and a fixed panel name, never a selector or DOM content.
+  const event = metric.name === 'INP' ? metric.entries[0] as PerformanceEventTiming | undefined : undefined
+  const target = event?.target?.nodeType === 1 ? event.target as Element : null
   postLivePerf({
     version: LIVE_PERF_VERSION,
     source: 'web-vitals',
@@ -261,6 +265,16 @@ function postWebVital(metric: MetricWithAttribution | Metric, context: () => Rec
       rating: metric.rating,
       delta: metric.delta,
       navigationType: metric.navigationType,
+      interaction: event && {
+        event: event.name,
+        id: 'interactionId' in event ? event.interactionId : undefined,
+        startTime: event.startTime,
+        processingStart: event.processingStart,
+        processingEnd: event.processingEnd,
+        panel: target?.closest('.fleet-agents-shape') ? 'agents'
+          : target?.closest('.fleet-chat-shape') ? 'chat'
+          : target?.closest('.fleet-hud-wrap') ? 'hud' : null,
+      },
       attribution: 'attribution' in metric ? metric.attribution : undefined,
     },
     ...context(),
