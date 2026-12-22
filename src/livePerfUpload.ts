@@ -1,5 +1,5 @@
 import { stringifyPerfTelemetry } from './perfTelemetry.ts'
-import { log, perfLogDeliverySnapshot } from './logger'
+import { log, perfLogDeliverySnapshot } from './logger.ts'
 
 export function postLivePerf(data: Record<string, unknown>) {
   try {

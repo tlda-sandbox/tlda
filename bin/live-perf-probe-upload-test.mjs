@@ -21,7 +21,7 @@ function installBrowserGlobals() {
     configurable: true,
     value: {
       onLine: true,
-      sendBeacon: () => false,
+      sendBeacon() { throw new Error('performance samples require an acknowledged POST') },
       userAgent: 'live-perf-probe-upload-test',
     },
   })
@@ -30,57 +30,51 @@ function installBrowserGlobals() {
 installBrowserGlobals()
 const { postLivePerf } = await import('../src/livePerfUpload.ts')
 
-function waitForRejectedFetchTurn() {
-  return new Promise(resolve => {
-    setImmediate(() => setImmediate(resolve))
-  })
+async function flush(t, ms = 250) {
+  t.mock.timers.tick(ms)
+  await new Promise(resolve => setImmediate(resolve))
 }
 
-test('postLivePerf contains rejected fallback fetches', async () => {
-  const unhandled = []
-  const onUnhandled = reason => unhandled.push(reason)
-  process.on('unhandledRejection', onUnhandled)
-  try {
-    navigator.sendBeacon = () => false
-    globalThis.fetch = () => Promise.reject(new TypeError('Failed to fetch'))
-
-    postLivePerf({ sample: 'rejecting-fallback' })
-    await waitForRejectedFetchTurn()
-
-    assert.equal(unhandled.length, 0, 'fallback fetch rejection escaped as an unhandled rejection')
-  } finally {
-    process.off('unhandledRejection', onUnhandled)
-  }
+test('postLivePerf contains a rejected fetch and retries the same batch', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const bodies = []
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    bodies.push(init.body)
+    if (bodies.length === 1) throw new TypeError('Failed to fetch')
+    return new Response('{"ok":true}')
+  })
+  postLivePerf({ sample: 'retry' })
+  await flush(t)
+  assert.equal(bodies.length, 1)
+  await flush(t, 500)
+  assert.equal(bodies.length, 2)
+  assert.equal(bodies[1], bodies[0])
+  assert.equal(JSON.parse(bodies[1]).entries[0].data.sample, 'retry')
 })
 
-test('both existing upload transports sanitize nested URL canaries before sending', async () => {
+test('postLivePerf sanitizes nested URL canaries in the acknowledged batch', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const payload = { href: 'https://USER_CANARY:PASS_CANARY@example.test/?token=QUERY_CANARY#HASH_CANARY', trace: { resources: ['/script.js?q=RESOURCE_CANARY'] } }
-  let beaconBody
-  navigator.sendBeacon = (_url, body) => { beaconBody = body; return true }
-  postLivePerf(payload)
-  const beaconText = await beaconBody.text()
   let fetchBody
-  navigator.sendBeacon = () => false
-  globalThis.fetch = async (_url, init) => { fetchBody = init.body; return new Response('{}') }
+  t.mock.method(globalThis, 'fetch', async (_url, init) => { fetchBody = init.body; return new Response('{"ok":true}') })
   postLivePerf(payload)
-  await waitForRejectedFetchTurn()
-  for (const body of [beaconText, fetchBody]) {
-    assert.doesNotMatch(body, /USER_CANARY|PASS_CANARY|QUERY_CANARY|HASH_CANARY|RESOURCE_CANARY/)
-    assert.equal(JSON.parse(body).data.href, 'https://example.test/')
-    assert.deepEqual(JSON.parse(body).data.trace.resources, ['/script.js'])
-  }
+  await flush(t)
+  assert.doesNotMatch(fetchBody, /USER_CANARY|PASS_CANARY|QUERY_CANARY|HASH_CANARY|RESOURCE_CANARY/)
+  const { data } = JSON.parse(fetchBody).entries[0]
+  assert.equal(data.href, 'https://example.test/')
+  assert.deepEqual(data.trace.resources, ['/script.js'])
 })
 
-test('postLivePerf preserves successful fallback POST shape', async () => {
+test('postLivePerf sends a delivery ID and the sample in a log batch', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const calls = []
-  navigator.sendBeacon = () => false
-  globalThis.fetch = async (...args) => {
+  t.mock.method(globalThis, 'fetch', async (...args) => {
     calls.push(args)
     return new Response('{"ok":true}', { status: 200 })
-  }
+  })
 
-  postLivePerf({ sample: 'successful-fallback' })
-  await waitForRejectedFetchTurn()
+  postLivePerf({ sample: 'successful' })
+  await flush(t)
 
   assert.equal(calls.length, 1)
   const [url, init] = calls[0]
@@ -89,10 +83,14 @@ test('postLivePerf preserves successful fallback POST shape', async () => {
   assert.deepEqual(init.headers, { 'Content-Type': 'application/json' })
   assert.equal(init.keepalive, true)
 
-  const body = JSON.parse(init.body)
+  const { deliveryId, entries } = JSON.parse(init.body)
+  assert.match(deliveryId, /.+:\d+$/)
+  assert.equal(entries.length, 1)
+  const [body] = entries
   assert.equal(body.level, 'info')
   assert.equal(body.ns, 'live-perf')
   assert.equal(body.msg, 'live perf sample')
-  assert.deepEqual(body.data, { sample: 'successful-fallback' })
+  assert.equal(body.data.sample, 'successful')
+  assert.equal(body.data.logDelivery.pending, 0)
   assert.match(body.ts, /^\d{4}-\d{2}-\d{2}T/)
 })
