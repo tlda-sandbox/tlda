@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { launchMintProcess } from '../agent-launch/index.mjs'
+import { injectCodexPrompt } from '../agent-launch/tmux.mjs'
 
 // disk-triage (2026-12-05): its Codex kickoff was never delivered, the mint was
 // reported failed, and the Codex it started kept running for six hours, holding
@@ -44,6 +45,39 @@ test('a fresh mint whose kickoff never landed stops the session it started', asy
     return true
   })
   assert.deepEqual(terminated, ['fleet-undelivered'])
+})
+
+test('only a confirmed Codex exit rejecting this resume ID ends retries for a missing session', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mint-resume-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const resumeId = '01a24504-2465-71f2-bfd1-be3673482c9c'
+  const terminated = []
+  for (const [reported, status, permanent] of [[resumeId, 1, true], ['other', 1, false], [resumeId, 0, false]]) {
+    const params = mintParams(dir, { resumeId, terminated })
+    params._deps.spawnTmux = async (_session, _cwd, _cmd, { report }) => {
+      report.paneId = '%21'
+      return true
+    }
+    const pane = `ERROR: No saved session found with ID ${reported}. Run codex resume\n`
+      + '\n'.repeat(30) + `Pane is dead (status ${status}, today)`
+    params._deps.injectCodexPrompt = (session, prompt, options) => injectCodexPrompt(session, prompt, {
+      ...options, timeoutMs: 1000,
+      tmuxExec: async (_, command, ...args) => {
+        assert.equal(args[args.indexOf('-t') + 1], '%21')
+        if (command === 'capture-pane') return { stdout: pane }
+        assert.equal(command, 'display-message')
+        return { stdout: `1 ${status} \n` }
+      },
+    })
+    await assert.rejects(launchMintProcess(params), error => {
+      assert.equal(error.code, 'launch-runtime-exited')
+      assert.equal(Boolean(error.permanent), permanent)
+      if (permanent) assert.ok(error.message.includes(resumeId))
+      else assert.match(error.message, /pane-exited/)
+      return true
+    })
+  }
+  assert.deepEqual(terminated, [])
 })
 
 test('a wake whose kickoff never landed leaves the resumed session alone', async t => {

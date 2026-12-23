@@ -6,6 +6,7 @@ import { injectCodexPrompt } from './tmux.mjs'
 test('Codex prompt injection ignores startup warnings in a resumed transcript', async () => {
   const prompt = 'Call login() and check your inbox.'
   let pane = [
+    'Pane is dead (status 1, earlier session)',
     'Warning: MCP startup interrupted. The following servers were not initialized: tlda',
     '',
     '› Summarize recent commits',
@@ -13,6 +14,7 @@ test('Codex prompt injection ignores startup warnings in a resumed transcript', 
   const sent = []
   const tmuxExec = async (_socket, command, ...args) => {
     if (command === 'capture-pane') return { stdout: pane }
+    if (command === 'display-message') return { stdout: '0  \n' }
     assert.equal(command, 'send-keys')
     sent.push(args)
     if (args.at(-1) === 'C-u') pane = pane.replace(/›[^\n]*$/, '› ')
@@ -30,6 +32,56 @@ test('Codex prompt injection ignores startup warnings in a resumed transcript', 
 
   assert.equal(delivered, true)
   assert.equal(sent.some(args => args.at(-1) === 'Enter'), true)
+})
+
+test('a confirmed exit ends kickoff polling before paste, after paste or after Enter', async () => {
+  const prompt = 'Call login() and check your inbox.'
+  for (const exitAt of [1, 2, 3]) {
+    let captures = 0
+    const sentAfterExit = []
+    const report = {}
+    const tmuxExec = async (_socket, command, ...args) => {
+      if (command === 'capture-pane') {
+        if (++captures >= exitAt) return { stdout: 'Pane is dead (status 1, today)' }
+        return { stdout: captures === 1 ? '› Ask Codex' : `› ${prompt}` }
+      }
+      if (command === 'display-message') return { stdout: '1 1 \n' }
+      if (captures >= exitAt) sentAfterExit.push(args)
+      return { stdout: '' }
+    }
+    const delivered = await injectCodexPrompt('fleet-agent', prompt, {
+      timeoutMs: 1000, tmuxExec, report, sleep: async () => {},
+    })
+    assert.equal(delivered, false)
+    assert.equal(report.stage, 'pane-exited (status 1)')
+    assert.equal(captures, exitAt)
+    assert.deepEqual(sentAfterExit, [])
+  }
+})
+
+test('a pinned Codex receipt requires live pane metadata even with an empty composer', async () => {
+  const prompt = 'Call login() and check your inbox.'
+  for (const [metadata, delivered] of [['1 9 \n', false], ['', false], ['0  \n', true]]) {
+    let captures = 0
+    let enters = 0
+    const report = {}
+    const result = await injectCodexPrompt('fleet-resume', prompt, {
+      paneId: '%21', timeoutMs: 40, report, sleep: async () => {},
+      tmuxExec: async (_socket, command, ...args) => {
+        assert.equal(args[args.indexOf('-t') + 1], '%21')
+        if (command === 'capture-pane') return { stdout: ++captures === 2 ? `› ${prompt}` : '› Ask Codex' }
+        if (command === 'display-message') return { stdout: metadata }
+        assert.equal(command, 'send-keys')
+        if (args.at(-1) === 'Enter') enters++
+        return { stdout: '' }
+      },
+    })
+    assert.equal(result, delivered)
+    assert.equal(enters, 1)
+    assert.equal(!!report.paneExited, metadata.startsWith('1'))
+    if (metadata.startsWith('1')) assert.equal(report.stage, 'pane-exited (status 9)')
+    if (!metadata) assert.equal(report.stage, 'pane-state-unverified')
+  }
 })
 
 test('Codex prompt injection dismisses the update dialog before kickoff', async () => {

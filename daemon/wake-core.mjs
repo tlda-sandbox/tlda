@@ -10,6 +10,11 @@
 // A wake now says nothing about messages. The agent comes up, calls `login()`,
 // and the server hands over the mail — which is what makes it impossible for a
 // notification to be lost in two places instead of one.
+function terminalWakeError(error) {
+  return error?.permanent || error?.code === 'cap-refused'
+    || error?.code === 'launch-runtime-unobserved' || error?.code === 'launch-runtime-exited'
+}
+
 export function createDaemonWakeCore({
   store,
   processAlive,
@@ -230,8 +235,7 @@ export function createDaemonWakeCore({
       // `cap-refused`. The runtime gate has already exhausted its observation
       // deadline when it gives up; retrying that verdict forever hides failure
       // from the CLI and its supervisor. Other errors keep retrying as before.
-      if (resumeError?.permanent || resumeError?.code === 'cap-refused'
-        || resumeError?.code === 'launch-runtime-unobserved') break
+      if (terminalWakeError(resumeError)) break
       runtimeConfirmed = await confirmRuntime(latestProcess === facts.processState ? facts : { ...facts, processState: latestProcess })
       if (runtimeConfirmed) break
       if (retry.confirmExisting && !resumeError && attempt + 1 >= retryAttempts) {
@@ -258,8 +262,7 @@ export function createDaemonWakeCore({
       // bases searched, and a cap refusal already names its count and
       // ceiling; wrapping either in the generic runtime sentence would bury
       // the diagnosis it carries. Re-raise it as the wake's verdict.
-      if (resumeError?.permanent || resumeError?.code === 'cap-refused'
-        || resumeError?.code === 'launch-runtime-unobserved') throw resumeError
+      if (terminalWakeError(resumeError)) throw resumeError
       const detail = resumeError?.message ? `: ${resumeError.message}` : ''
       throw new Error(`wake did not produce a live runtime for ${facts.mintId}${detail}`)
     }

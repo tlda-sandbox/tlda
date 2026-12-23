@@ -120,15 +120,19 @@ export function createAgentCapGate({
     checking = attempt.catch(() => {}) // A refusal must not poison later admission.
     return attempt
   }
+  const hasLaunchedRuntime = (state, slot) => slot.paneId
+    ? !!state.runtimePanes?.some(pane => pane.session === slot.session && pane.paneId === slot.paneId)
+    : !!state.names?.includes(slot.session)
   // Called only while holding the admission mutex. A census and all removals
   // based on it must precede the next admission's census as one operation.
   async function observeRuntimesLocked() {
     const state = await probe()
-    const names = new Set(state.names || [])
     for (const slot of inFlight) {
-      if (!slot.stopping && slot.session && names.has(slot.session)) {
+      if (!slot.stopping && !slot.retained && slot.session && hasLaunchedRuntime(state, slot)) {
         slot.observed = true
-        inFlight.delete(slot)
+        // Keep ownership of a named pane through the callback. A later
+        // observation can still see its exit before wake returns.
+        if (!slot.starting) inFlight.delete(slot)
       } else if (slot.retained && state.panesProbed && (slot.paneId
         ? !(state.paneIds || []).includes(slot.paneId)
         : !(state.sessionNames || []).includes(slot.session))) {
@@ -145,18 +149,19 @@ export function createAgentCapGate({
     const timeoutMs = typeof runtimeTimeoutMs === 'function' ? runtimeTimeoutMs() : runtimeTimeoutMs
     const slot = { operation, name: launch.name || null, session: null, paneId: null, starting: false, observed: false, retained: false, terminated: false, deadline: now() + timeoutMs }
     inFlight.add(slot)
-    async function stopAndVerify(reason, force = false) {
+    async function stopAndVerify(reason, { deadOnly = false } = {}) {
       const stopping = await underAdmissionLock(() => {
-        if (slot.terminated || !slot.starting || (!force && slot.observed)) return false
+        // Once this runtime has been observed, an inconclusive census cannot
+        // authorize cleanup of a live pane. Only an observed exit can proceed.
+        if (slot.terminated || !slot.starting || (!deadOnly && slot.observed)) return false
         slot.stopping = true
-        slot.observed = false
         inFlight.add(slot)
         return true
       })
       if (!stopping) return
       let outcome
       try {
-        outcome = await terminate?.({ session: slot.session, paneId: slot.paneId })
+        outcome = await terminate?.({ session: slot.session, paneId: slot.paneId, ...(deadOnly ? { deadOnly } : {}) })
       } catch (error) {
         outcome = { confirmedGone: false, reason: error.message }
       }
@@ -176,13 +181,14 @@ export function createAgentCapGate({
         inFlight.delete(slot)
       })
     }
-    async function accountForFailure() {
-      if (slot.observed || slot.terminated || !slot.starting) return
+    async function accountForFailure(deadOnly = false) {
+      if ((!deadOnly && slot.observed) || slot.terminated || !slot.starting) return
+      let state = null
       let probeError = null
-      try { await observeRuntimes() } catch (error) { probeError = error.message }
-      if (!slot.observed && !slot.terminated) {
-        await stopAndVerify(`${operation} failed before its harness was observed.${probeError ? ` Census failed: ${probeError}.` : ''}`)
-      }
+      try { state = await observeRuntimes() } catch (error) { probeError = error.message }
+      if (deadOnly && state && hasLaunchedRuntime(state, slot)) return
+      const reason = deadOnly ? `${operation} observed its launched pane exit.` : `${operation} failed before its harness was observed.`
+      await stopAndVerify(`${reason}${probeError ? ` Census failed: ${probeError}.` : ''}`, { deadOnly })
     }
     // One session holds at most one starting or retained reservation. A
     // retained slot names a session whose cleanup could not be verified; a
@@ -204,18 +210,25 @@ export function createAgentCapGate({
     }
     return {
       setSession: claimSession,
-      markStarting: session => { claimSession(session); slot.starting = true },
+      markStarting: session => {
+        claimSession(session)
+        slot.starting = true
+        slot.observed = false
+        inFlight.add(slot)
+      },
       // The launcher declined without creating or respawning a pane, so this
       // launch owns nothing in the session and has nothing to terminate.
       markNotStarted: () => { if (!slot.paneId) slot.starting = false },
-      setPane: paneId => { slot.paneId = paneId; slot.starting = true },
+      setPane: paneId => { slot.paneId = paneId; slot.starting = true; slot.observed = false },
       release: () => underAdmissionLock(() => { if (!slot.retained) inFlight.delete(slot) }),
       accountForFailure,
       async fail(error) {
         if (error?.reservationRetained) throw error
-        try { await accountForFailure() } catch (cleanupError) {
+        const deadOnly = error?.code === 'launch-runtime-exited'
+        try { await accountForFailure(deadOnly) } catch (cleanupError) {
           cleanupError.message = `${error.message} ${cleanupError.message}`
           cleanupError.cause = error
+          if (deadOnly) cleanupError.code = error.code
           throw cleanupError
         }
         throw error
@@ -223,12 +236,21 @@ export function createAgentCapGate({
       async waitForRuntime() {
         if (readCap() === NO_CAP) return // Unlimited launches retain their existing return behavior.
         if (!slot.session) return // No process was created (for example an already-live legacy spawn).
-        while (!slot.observed) {
+        while (slot.paneId || !slot.observed) {
           const state = await observeRuntimes()
-          if (slot.observed) return
+          const exit = state.panesProbed && slot.paneId && state.deadPanes?.find(pane =>
+            pane.session === slot.session && pane.paneId === slot.paneId)
+          if (exit) {
+            const outcome = exit.signal ? `signal ${exit.signal}` : `status ${exit.status ?? 'unknown'}`
+            throw Object.assign(new Error(
+              `${operation} observed its launched pane ${slot.paneId} in ${slot.session} exit (${outcome}). `
+              + `Observed at ${state.observedAt || new Date(now()).toISOString()}.`,
+            ), { code: 'launch-runtime-exited' })
+          }
+          if (slot.paneId ? hasLaunchedRuntime(state, slot) : slot.observed) return
           const remaining = slot.deadline - now()
           if (remaining <= 0) {
-            await stopAndVerify(`${operation} exceeded its ${timeoutMs}ms runtime-observation deadline.`, true)
+            await stopAndVerify(`${operation} exceeded its ${timeoutMs}ms runtime-observation deadline.`)
             throw Object.assign(new Error(
               `${operation} gave up waiting for a verified harness runtime in ${slot.session} after ${timeoutMs}ms. `
               + `Runtime sessions: ${(state.names || []).join(', ') || '(none)'}. `
@@ -266,7 +288,7 @@ export function createAgentCapGate({
       if (!isBotLaunch(launch)) {
         const state = await observeRuntimesLocked()
         const runtimes = new Set(state.names || [])
-        const pending = [...inFlight].filter(slot => !slot.session || !runtimes.has(slot.session))
+        const pending = [...inFlight].filter(slot => !hasLaunchedRuntime(state, slot))
         const refusal = agentCapRefusal(operation, {
           cap,
           awake: state.probed ? runtimes.size + pending.length : null,
@@ -298,7 +320,7 @@ export function createAgentCapGate({
     return underAdmissionLock(async () => {
       const state = await observeRuntimesLocked()
       const names = new Set(state.names || [])
-      const pending = [...inFlight].filter(slot => !slot.session || !names.has(slot.session))
+      const pending = [...inFlight].filter(slot => !hasLaunchedRuntime(state, slot))
       return { probed: !!state.probed, names: [...names], awake: names.size + pending.length, cap: readCap() }
     })
   }

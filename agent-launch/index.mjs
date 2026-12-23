@@ -801,6 +801,7 @@ export async function launchMintProcess(params) {
     botWaitChannel: params.botWaitChannel || params.bot_wait_channel || declaredLaunch?.botWaitChannel || null,
     botEnv: params.botEnv || params.bot_env || declaredLaunch?.botEnv || null,
   })
+  const launchReport = {}
   const launched = await spawnPreparedCommand(params, params._deps?.spawnTmux || spawnTmux, cleanupCommand,
     tmuxSession,
     cwd,
@@ -810,6 +811,7 @@ export async function launchMintProcess(params) {
       sendKeys,
       tmuxSocket: params.tmuxSocket,
       crashLogPath: params.crashLogPath,
+      report: launchReport,
     },
   )
   if (!launched) {
@@ -824,12 +826,13 @@ export async function launchMintProcess(params) {
     const delivered = await (params._deps?.injectCodexPrompt || injectCodexPrompt)(
       tmuxSession,
       codex.kickoffPrompt(name),
-      { tmuxSocket: params.tmuxSocket, report: kickoffReport },
+      { tmuxSocket: params.tmuxSocket, report: kickoffReport, resumeId, paneId: resumeId ? launchReport.paneId : null },
     )
     await stopUndeliveredMint(() => assertCodexKickoffDelivered(delivered, tmuxSession, {
       crashLogPath: params.kickoffLogPath || params.crashLogPath,
       detail: { name, mint_id: mintId, fleet_id: fleetId, path: 'mint', stage: kickoffReport.stage || null,
-        elapsedMs: kickoffReport.elapsedMs ?? null, paneTail: kickoffReport.pane || null },
+        elapsedMs: kickoffReport.elapsedMs ?? null, paneTail: kickoffReport.pane || null,
+        missingResumeId: kickoffReport.missingResumeId, paneExited: kickoffReport.paneExited },
     }), { tmuxSession, resumeId, params })
   }
   if (requestedKind === 'agy') {

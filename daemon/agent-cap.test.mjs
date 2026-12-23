@@ -11,6 +11,7 @@ import {
   createAgentCapGate,
 } from './agent-cap.mjs'
 import { runtimeSessionsFromProcessList } from '../agent-launch/tmux.mjs'
+import { createDaemonWakeCore } from './wake-core.mjs'
 
 // Shaped after the live mini ledger: `fleet-dev` is a stable bot seat that seven
 // bindings have held, six of them last seen weeks ago. One process is running in
@@ -409,6 +410,103 @@ test('giving up before exec releases the slot and reports the missing runtime in
   assert.deepEqual(stopped, [{ session: 'fleet-never-exec', paneId: '%42' }])
   const after = await gate.reserve('wake')
   after.release()
+})
+
+for (const callbackFails of [true, false]) {
+  const outcome = callbackFails ? 'a callback failure' : 'a runtime deadline'
+  test(`failed probes after a verified runtime do not authorize cleanup on ${outcome}`, async () => {
+    let clock = 0
+    let state = runtimeSessionsFromProcessList('', '')
+    const pane = 'fleet-resume\t0\t10\t%42'
+    const failure = new Error('launch callback failed')
+    const cleanup = []
+    const gate = createAgentCapGate({
+      readCap: () => 2, probe: async () => state, now: () => clock,
+      runtimeTimeoutMs: 4, sleep: async ms => { clock += ms },
+      terminate: async target => { cleanup.push(target); return { confirmedGone: true } },
+    })
+    await assert.rejects(gate.run('wake', { name: 'resume' }, async slot => {
+      slot.markStarting('fleet-resume')
+      slot.setPane('%42')
+      state = runtimeSessionsFromProcessList(pane, '10 1 codex')
+      assert.equal((await gate.census()).awake, 1)
+      state = runtimeSessionsFromProcessList(pane, '')
+      assert.equal((await gate.census()).probed, false)
+      if (callbackFails) throw failure
+      return { tmux_session: 'fleet-resume' }
+    }), error => callbackFails ? error === failure : error.code === 'launch-runtime-unobserved')
+    assert.deepEqual(cleanup, [])
+    assert.equal(clock, callbackFails ? 0 : 4)
+  })
+}
+
+test('wake reports the observed exit after a launch receipt without retrying or cleaning up the replacement', async () => {
+  const facts = { mintId: 'mint', fleetId: 'fleet:resume', sessionId: 'session', joinedAt: 'joined' }
+  const own = 'fleet-resume\t0\t10\t%42'
+  const replacement = 'fleet-resume\t0\t11\t%43'
+  const processes = '10 1 codex\n11 1 codex'
+  const at = '2026-01-01T00:00:00Z'
+  for (const confirmedGone of [true, false]) {
+    let state = runtimeSessionsFromProcessList('', '')
+    let attempts = 0
+    const cleanup = []
+    const cap = createAgentCapGate({
+      readCap: () => 2, probe: async () => ({ ...state, observedAt: at }),
+      terminate: async target => {
+        cleanup.push(target)
+        if (confirmedGone) state = runtimeSessionsFromProcessList(replacement, processes)
+        return { confirmedGone, reason: 'cleanup could not be verified' }
+      },
+      sleep: async () => assert.fail('observed exit must not wait for the runtime deadline'),
+    })
+    const wake = createDaemonWakeCore({
+      store: { resolve: () => facts },
+      processAlive: async () => attempts > 0,
+      sleep: async () => assert.fail('observed exit must not retry'),
+      resumeSession: () => cap.run('wake', { name: 'resume' }, async slot => {
+        attempts++
+        slot.markStarting('fleet-resume')
+        slot.setPane('%42')
+        state = runtimeSessionsFromProcessList(own, processes)
+        assert.equal((await cap.census()).awake, 1)
+        state = runtimeSessionsFromProcessList(`fleet-resume\t1\t10\t%42\t9\t\n${replacement}`, processes)
+        return { tmux_session: 'fleet-resume' }
+      }),
+    })
+    await assert.rejects(wake({ fleet_id: facts.fleetId, wait_until_complete: true }), error => {
+      assert.equal(error.code, 'launch-runtime-exited')
+      assert.match(error.message, /pane %42 in fleet-resume exit \(status 9\)/)
+      assert.ok(error.message.includes(at))
+      assert.equal(!!error.reservationRetained, !confirmedGone)
+      return true
+    })
+    assert.equal(attempts, 1)
+    assert.deepEqual(cleanup, [{ session: 'fleet-resume', paneId: '%42', deadOnly: true }])
+    assert.equal((await cap.census()).awake, confirmedGone ? 1 : 2)
+  }
+})
+
+test('a replacement and an uncertain pane observation are not proof the launched pane exited', async () => {
+  let state = runtimeSessionsFromProcessList('', '')
+  let polls = 0
+  const cap = createAgentCapGate({
+    readCap: () => 3, probe: async () => state,
+    sleep: async () => {
+      polls++
+      state = polls === 1
+        ? { ...state, panesProbed: false, deadPanes: [{ session: 'fleet-resume', paneId: '%42', status: '9' }] }
+        : runtimeSessionsFromProcessList('fleet-resume\t0\t10\t%42', '10 1 codex')
+    },
+    terminate: async () => assert.fail('a later positive observation should keep the launch'),
+  })
+  const result = await cap.run('wake', { name: 'resume' }, async slot => {
+    slot.markStarting('fleet-resume')
+    slot.setPane('%42')
+    state = runtimeSessionsFromProcessList('fleet-resume\t0\t11\t%43\nfleet-resume\t1\t12\t%44\t1', '11 1 codex')
+    return { tmux_session: 'fleet-resume' }
+  })
+  assert.equal(polls, 2)
+  assert.equal(result.tmux_session, 'fleet-resume')
 })
 
 test('unverified termination retains capacity until a later census verifies that owned pane is gone', async () => {

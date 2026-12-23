@@ -717,35 +717,41 @@ export function runtimeSessionsFromProcessList(paneText, psText) {
   const panes = new Map()
   const sessionNames = new Set()
   const paneIds = []
+  const deadPanes = []
   for (const line of String(paneText || '').split('\n')) {
-    const [name, dead, pid, paneId] = line.split('\t')
+    const [name, dead, pid, paneId, status, signal] = line.split('\t')
     if (name) sessionNames.add(name)
     if (paneId) paneIds.push(paneId)
-    if (!name || dead === '1') continue
+    if (!name) continue
+    if (dead === '1') {
+      if (paneId) deadPanes.push({ session: name, paneId, status: status || null, signal: signal || null })
+      continue
+    }
     if (!panes.has(name)) panes.set(name, [])
-    panes.get(name).push(pid)
+    panes.get(name).push({ pid, paneId })
   }
   const { children, argsByPid } = parseProcessTree(psText)
   const names = []
+  const runtimePanes = []
   const uncertain = []
-  for (const [session, pids] of panes) {
+  for (const [session, entries] of panes) {
     // Match the executable, not a harness name mentioned in a shell command.
-    const runtime = walkSubtree(pids, children).some(pid => {
-      const args = argsByPid.get(pid) || ''
-      return isHarnessRuntime(args)
-    })
-    if (runtime) names.push(session)
-    else if (pids.some(pid => !argsByPid.has(pid))) {
+    const running = entries.filter(({ pid }) => walkSubtree([pid], children)
+      .some(child => isHarnessRuntime(argsByPid.get(child) || '')))
+    if (running.length) {
+      names.push(session)
+      for (const { paneId } of running) if (paneId) runtimePanes.push({ session, paneId })
+    } else if (entries.some(({ pid }) => !argsByPid.has(pid))) {
       uncertain.push(`${session}: pane process absent from ps snapshot`)
     }
   }
-  return { names, uncertain, probed: uncertain.length === 0, sessionNames: [...sessionNames], paneIds, panesProbed: true }
+  return { names, uncertain, probed: uncertain.length === 0, sessionNames: [...sessionNames], paneIds, runtimePanes, deadPanes, panesProbed: true }
 }
 
 export async function listRuntimeSessionNames({ tmuxSocket = process.env.TMUX_SOCKET || null, snapshot = readProcessSnapshot } = {}) {
   let paneText
   try {
-    const panes = await tmux(tmuxSocket, 'list-panes', '-a', '-F', '#{session_name}\t#{pane_dead}\t#{pane_pid}\t#{pane_id}')
+    const panes = await tmux(tmuxSocket, 'list-panes', '-a', '-F', '#{session_name}\t#{pane_dead}\t#{pane_pid}\t#{pane_id}\t#{pane_dead_status}\t#{pane_dead_signal}')
     paneText = panes.stdout
   } catch (error) {
     const detail = `${error?.stderr || ''} ${error?.message || ''}`.trim()
@@ -775,7 +781,9 @@ export async function listRuntimeSessionNames({ tmuxSocket = process.env.TMUX_SO
         return line
       }).join('\n')
       const retryPs = await snapshot()
-      result = runtimeSessionsFromProcessList(filteredPaneLines, `${ps}\n${retryPs}`)
+      // ESRCH excludes a vanished PID from the runtime count. Only tmux's
+      // original pane records establish a positively observed pane exit.
+      result = { ...runtimeSessionsFromProcessList(filteredPaneLines, `${ps}\n${retryPs}`), deadPanes: result.deadPanes }
     }
     return { ...result, observedAt: new Date().toISOString() }
   } catch (error) {
@@ -786,7 +794,7 @@ export async function listRuntimeSessionNames({ tmuxSocket = process.env.TMUX_SO
 
 // A launch may stop only the pane spawnTmux actually reported creating. A
 // successful kill command is insufficient: confirm that exact pane is gone.
-export async function terminateOwnedTmuxPane({ session, paneId }, { tmuxSocket = process.env.TMUX_SOCKET || null, tmuxExec = tmux } = {}) {
+export async function terminateOwnedTmuxPane({ session, paneId, deadOnly = false }, { tmuxSocket = process.env.TMUX_SOCKET || null, tmuxExec = tmux } = {}) {
   async function inspect() {
     try {
       const { stdout } = await tmuxExec(tmuxSocket, 'list-panes', '-a', '-F', '#{pane_id}\t#{session_name}')
@@ -810,10 +818,18 @@ export async function terminateOwnedTmuxPane({ session, paneId }, { tmuxSocket =
     return { confirmedGone: false, reason: `pane ${paneId} is not owned by launch session ${session}` }
   }
   let stopError = null
-  try { await tmuxExec(tmuxSocket, 'kill-pane', '-t', paneId) } catch (error) { stopError = error.message }
+  try {
+    if (deadOnly) {
+      // Evaluate the condition inside tmux so a respawn of this pane cannot
+      // become the target between a separate death check and the kill.
+      await tmuxExec(tmuxSocket, 'if-shell', '-F', '-t', paneId, '#{pane_dead}', `kill-pane -t ${paneId}`)
+    } else {
+      await tmuxExec(tmuxSocket, 'kill-pane', '-t', paneId)
+    }
+  } catch (error) { stopError = error.message }
   const after = await inspect()
   if (after.probed && !after.rows.some(([id]) => id === paneId)) return { confirmedGone: true }
-  return { confirmedGone: false, reason: after.reason || stopError || `pane ${paneId} remains after kill-pane` }
+  return { confirmedGone: false, reason: after.reason || stopError || `pane ${paneId} remains after ${deadOnly ? 'conditional cleanup of the dead pane' : 'kill-pane'}` }
 }
 
 // Did we observe that nothing is running, as opposed to failing to observe?
@@ -1183,6 +1199,8 @@ export async function submitParkedKickoff(session, harnessKind, prompt, {
 
 export async function injectCodexPrompt(session, prompt, {
   timeoutMs = 60_000,
+  resumeId = null,
+  paneId = null,
   tmuxSocket = process.env.TMUX_SOCKET || null,
   tmuxExec = tmux,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -1193,6 +1211,8 @@ export async function injectCodexPrompt(session, prompt, {
 } = {}) {
   const deadline = Date.now() + timeoutMs
   const startedAt = Date.now()
+  const target = paneId || exactTmuxWindowTarget(session)
+  const refusedResume = pane => !!resumeId && pane.trimStart().startsWith(`ERROR: No saved session found with ID ${resumeId}.`)
   const saw = (stage, pane = '') => {
     if (!report) return
     report.stage = stage
@@ -1201,6 +1221,24 @@ export async function injectCodexPrompt(session, prompt, {
     // or the recorded tail is twelve empty lines (every report on 2026-12-05).
     report.pane = String(pane).trimEnd().split('\n').slice(-12).join('\n')
   }
+  // An exited pane retained by tmux can tie up the deferred wake queue for
+  // the entire startup timeout. Text in a resumed transcript is only a hint.
+  const paneState = async pane => {
+    const { stdout } = await tmuxExec(tmuxSocket, 'display-message', '-p', '-t', target,
+      '#{pane_dead} #{pane_dead_status} #{pane_dead_signal}')
+    const [dead, status, signal] = stdout.trimEnd().split(' ')
+    if (dead !== '1') return dead === '0' ? 'live' : 'unknown'
+    saw(signal ? `pane-exited (signal ${signal})` : `pane-exited (status ${status || 'unknown'})`, pane)
+    if (report && paneId) report.paneExited = true
+    // The startup error is at the top, often outside the recorded pane tail.
+    // A warning in scrollback or a different session cannot veto a retry.
+    if (report && !pasted && !signal && status === '1' && refusedResume(pane)) {
+      report.missingResumeId = resumeId
+    }
+    return 'dead'
+  }
+  const paneExited = async pane => (pane.includes('Pane is dead') || refusedResume(pane))
+    && await paneState(pane) === 'dead'
   const promptMarker = kickoffMarker(prompt)
   const composerState = (pane = '') => paneComposerState('codex', pane, promptMarker)
   // The status line says `model: loading` until the model is up. Read the LAST
@@ -1239,20 +1277,21 @@ export async function injectCodexPrompt(session, prompt, {
   let pasted = false
   const abandonAfterPaste = async () => {
     if (!pasted) return false
-    await tmuxExec(tmuxSocket, 'send-keys', '-t', exactTmuxWindowTarget(session), 'C-u').catch(() => {})
+    await tmuxExec(tmuxSocket, 'send-keys', '-t', target, 'C-u').catch(() => {})
     return false
   }
   while (Date.now() < deadline) {
     try {
-      const { stdout } = await tmuxExec(tmuxSocket, 'capture-pane', '-t', exactTmuxWindowTarget(session), '-p')
+      const { stdout } = await tmuxExec(tmuxSocket, 'capture-pane', '-t', target, '-p')
+      if (await paneExited(stdout)) return false
       const visibleTail = stdout.split('\n').slice(-20).join('\n')
       const updateDialog = visibleTail.includes('Update available!')
         && visibleTail.includes('Skip until next version')
         && visibleTail.includes('Press enter to continue')
       if (updateDialog) {
-        await tmuxExec(tmuxSocket, 'send-keys', '-t', exactTmuxWindowTarget(session), '2')
+        await tmuxExec(tmuxSocket, 'send-keys', '-t', target, '2')
         await sleep(200)
-        await tmuxExec(tmuxSocket, 'send-keys', '-t', exactTmuxWindowTarget(session), 'Enter')
+        await tmuxExec(tmuxSocket, 'send-keys', '-t', target, 'Enter')
         await sleep(500)
         continue
       }
@@ -1284,35 +1323,42 @@ export async function injectCodexPrompt(session, prompt, {
       } else {
         // Escape cancels Codex MCP startup even after the prompt first appears.
         // A directly observed ready prompt is cleared with C-u; Escape is never a startup action.
-        await tmuxExec(tmuxSocket, 'send-keys', '-t', exactTmuxWindowTarget(session), 'C-u')
+        await tmuxExec(tmuxSocket, 'send-keys', '-t', target, 'C-u')
         await sleep(200)
         pasted = true
         for (let offset = 0; offset < prompt.length; offset += 800) {
-          await tmuxExec(tmuxSocket, 'send-keys', '-t', exactTmuxWindowTarget(session), '-l', prompt.slice(offset, offset + 800))
+          await tmuxExec(tmuxSocket, 'send-keys', '-t', target, '-l', prompt.slice(offset, offset + 800))
           await sleep(25)
         }
         await sleep(500)
-        const shown = await tmuxExec(tmuxSocket, 'capture-pane', '-t', exactTmuxWindowTarget(session), '-p').catch(() => ({ stdout: '' }))
+        const shown = await tmuxExec(tmuxSocket, 'capture-pane', '-t', target, '-p').catch(() => ({ stdout: '' }))
+        if (await paneExited(shown.stdout)) return false
         // Not visible yet. Retrying is safe -- the next attempt opens with C-u --
         // but the text is already in there, so the exit below has to clear it.
         if (!composerState(shown.stdout).containsMarker) { saw('paste-not-shown', shown.stdout); continue }
-        await tmuxExec(tmuxSocket, 'send-keys', '-t', exactTmuxWindowTarget(session), 'Enter')
+        await tmuxExec(tmuxSocket, 'send-keys', '-t', target, 'Enter')
         while (Date.now() < deadline) {
           await sleep(500)
           let submitted
           try {
-            submitted = await tmuxExec(tmuxSocket, 'capture-pane', '-t', exactTmuxWindowTarget(session), '-p')
+            submitted = await tmuxExec(tmuxSocket, 'capture-pane', '-t', target, '-p')
+            if (await paneExited(submitted.stdout)) return false
+            const state = composerState(submitted.stdout)
+            if (state.busyAfter || (state.promptIndex >= 0 && !state.containsMarker)) {
+              const status = paneId ? await paneState(submitted.stdout) : 'live'
+              if (status === 'live') return true
+              if (status === 'dead') return false
+              saw('pane-state-unverified', submitted.stdout)
+              continue
+            }
           } catch {
             continue
           }
-          const state = composerState(submitted.stdout)
-          if (state.busyAfter) return true
-          if (state.promptIndex >= 0 && !state.containsMarker) return true
           saw('not-submitted', submitted.stdout)
           // Still in the composer. Re-send Enter rather than waiting it out: a
           // submitted prompt has already left the composer, so Enter on an empty
           // one does nothing, which makes the retry safe to repeat.
-          await tmuxExec(tmuxSocket, 'send-keys', '-t', exactTmuxWindowTarget(session), 'Enter').catch(() => {})
+          await tmuxExec(tmuxSocket, 'send-keys', '-t', target, 'Enter').catch(() => {})
         }
         return await abandonAfterPaste()
       }

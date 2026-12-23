@@ -43,7 +43,11 @@ export function assertCodexKickoffDelivered(delivered, tmuxSession, { crashLogPa
     ? ` (last seen after ${detail.elapsedMs ?? '?'}ms: ${detail.stage})` : ''
   const error = new Error(`Codex fleet kickoff was not delivered in tmux session ${tmuxSession}${seen}`)
   error.name = 'SpawnError'
-  error.code = 'launch-failed'
+  if (detail.missingResumeId) {
+    error.message += `. Codex found no saved session ${detail.missingResumeId} in its launch environment.`
+    error.permanent = true
+  }
+  error.code = detail.paneExited ? 'launch-runtime-exited' : 'launch-failed'
   error.reason = 'launch-failed'
   error.detail = { tmuxSession }
   throw error
