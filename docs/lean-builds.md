@@ -92,6 +92,16 @@ the shared cache untouched. A conflicting writer cannot replace an existing
 mapping. Warm workspaces list for new mapping keys and reuse the immutable
 metadata they already have.
 
+Projects run by the same user on one machine can reuse dependency downloads
+under the same `LAKE_CACHE_DIR`. The default is `tlda-lean` under
+`XDG_CACHE_HOME` or `~/.cache`. Each project still reads its own R2 inventory.
+For each listed dependency, the launcher checks the storage location, runtime,
+package and Git revision or path input digest before reusing local bytes.
+It verifies their size and SHA-256 against the inventory and installs
+independent files in the project's Lake cache. Allow space for one extra
+copy of each shared object per dependency scope in `.r2-dependency-objects`
+alongside the project caches. Restore staging is released before Lake starts.
+
 For a pinned Git dependency on `leanprover-community/mathlib4`, the launcher
 uses Mathlib’s upstream cache and skips publishing its outputs to R2. Existing
 R2 mappings still restore. Forks, local dependencies and the root package

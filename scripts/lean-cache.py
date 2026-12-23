@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run ordinary Lake builds with an optional private R2 artifact cache."""
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -8,6 +8,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -219,7 +220,7 @@ def scopes_for(manifest, project, runtime):
 
 
 def cache_directory(location, endpoint, bucket, prefix, prefixes):
-    return (location / key_hash([endpoint, bucket, prefix, prefixes])).resolve()
+    return checked_path(location.resolve(), key_hash([endpoint, bucket, prefix, prefixes]))
 
 
 def check_git_dependencies(root, manifest, env, *, allow_missing=False):
@@ -286,27 +287,126 @@ def inventory(storage, prefixes, cache):
     return files
 
 
-def restore(storage, cache, files, temporary):
-    matches, objects = cached_objects(cache, files)
+def dependency_objects(files, scopes):
+    # Only the current, validated R2 inventory can authorize a local hit.
+    objects = {}
     for path, entry in files.items():
-        digest = entry['sha256']
-        if digest not in objects:
-            source = temporary / digest
-            read_object(storage, entry, source)
-            objects[digest] = source
-        if 'artifacts' in entry:
-            require(references(objects[digest]) == entry['artifacts'], f'{path}: artifact list differs from the native Lake mapping')
+        if 'artifacts' not in entry:
+            continue
+        scope = scopes.get(path.split('/')[1])
+        if scope:
+            for member in [path, *entry['artifacts']]:
+                digest = files[member]['sha256']
+                objects.setdefault(digest, set()).add(f'{scope}-{digest}')
+    return objects
+
+
+@contextmanager
+def dependency_pool(location):
+    # Anchor operations to the directory itself, even if its name is replaced.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open(location, flags)
+    try:
+        try:
+            os.mkdir('.r2-dependency-objects', 0o700, dir_fd=parent)
+        except FileExistsError:
+            pass
+        pool = os.open('.r2-dependency-objects', flags, dir_fd=parent)
+        try:
+            info = os.fstat(pool)
+            require(info.st_uid == os.geteuid() and not info.st_mode & 0o077,
+                    'Lean dependency object store must be private to the current user')
+            yield pool
+        finally:
+            os.close(pool)
+    finally:
+        os.close(parent)
+
+
+def pool_has(pool, name):
+    try:
+        info = os.stat(name, dir_fd=pool, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    require(stat.S_ISREG(info.st_mode), f'Unsafe dependency cache object {name}')
+    return True
+
+
+def snapshot_object(source, target, entry, *, dir_fd=None):
+    try:
+        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return False
+    with os.fdopen(fd, 'rb') as stream:
+        require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), f'Unsafe dependency cache object {source}')
+        with target.open('wb') as output:
+            shutil.copyfileobj(stream, output)
+    return measure(target) == integrity(entry)
+
+
+def save_dependency_object(pool, name, source):
+    temporary = '.incoming-' + os.urandom(12).hex()
+    with source.open('rb') as stream:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=pool)
+        try:
+            with os.fdopen(fd, 'wb') as output:
+                shutil.copyfileobj(stream, output)
+                os.fchmod(output.fileno(), 0o400)
+            os.replace(temporary, name, src_dir_fd=pool, dst_dir_fd=pool)
+        finally:
+            try:
+                os.unlink(temporary, dir_fd=pool)
+            except FileNotFoundError:
+                pass
+
+
+def restore(storage, cache, files, temporary, dependency_scopes=None):
+    matches, objects = cached_objects(cache, files)
+    shared = dependency_objects(files, dependency_scopes or {})
+    resolved = set()
+    downloads = 0
+    with (dependency_pool(cache.parent) if shared else nullcontext()) as pool:
+        for path, entry in files.items():
+            digest = entry['sha256']
+            if digest not in resolved:
+                names = sorted(shared.get(digest, ()))
+                missing = [name for name in names if not pool_has(pool, name)]
+                local = objects.get(digest)
+                if local is None or missing:
+                    source = temporary / digest
+                    relative = local.relative_to(cache).as_posix() if local is not None else None
+                    hit = relative is not None and snapshot_object(checked_path(cache, relative), source, entry)
+                    if not hit:
+                        if relative is not None:
+                            matches.discard(relative)
+                        for name in names:
+                            if name not in missing:
+                                if snapshot_object(name, source, entry, dir_fd=pool):
+                                    hit = True
+                                    break
+                                missing.append(name)
+                    if not hit:
+                        read_object(storage, entry, source)
+                        downloads += 1
+                    for name in missing:
+                        save_dependency_object(pool, name, source)
+                    objects[digest] = source
+                resolved.add(digest)
+            if 'artifacts' in entry:
+                require(references(objects[digest]) == entry['artifacts'], f'{path}: artifact list differs from the native Lake mapping')
     missing = files.keys() - matches
     for path in sorted(missing):
         target = checked_path(cache, path)
         install(objects[files[path]['sha256']], target, mode=0o400 if path.startswith('artifacts/') else 0o600)
-    print(f'Lake cache restored {len(missing)} of {len(files)} files from {len(list(temporary.iterdir()))} R2 objects', file=sys.stderr)
+    print(f'Lake cache restored {len(missing)} of {len(files)} files from {downloads} R2 objects', file=sys.stderr)
 
 
-def publish(storage, cache, prefixes, files, temporary):
+def publish(storage, cache, prefixes, files, temporary, *, pool=None, dependency_scopes=None):
+    dependency_scopes = dependency_scopes or {}
     known = {entry['sha256'] for entry in files.values()}
     count = 0
     for scope, prefix in prefixes.items():
+        dependency_scope = dependency_scopes.get(scope)
         directory = checked_path(cache, f'outputs/{scope}')
         for candidate in sorted(directory.glob('*.json')):
             path = candidate.relative_to(cache).as_posix()
@@ -331,15 +431,24 @@ def publish(storage, cache, prefixes, files, temporary):
             validate(delta, prefixes, files)
             for relative, entry in delta.items():
                 digest = entry['sha256']
-                if digest in known:
+                name = f'{dependency_scope}-{digest}' if dependency_scope else None
+                share = name is not None and not pool_has(pool, name)
+                source = temporary / digest
+                if digest not in known:
+                    key = object_key(entry)
+                    if not storage.has(key):
+                        with checked_path(cache, relative).open('rb') as stream:
+                            storage.put_new(key, stream)
+                    read_object(storage, entry, source)
+                    known.add(digest)
+                elif share:
+                    if not snapshot_object(checked_path(cache, relative), source, entry):
+                        read_object(storage, entry, source)
+                else:
                     continue
-                key = object_key(entry)
-                if not storage.has(key):
-                    with checked_path(cache, relative).open('rb') as stream:
-                        storage.put_new(key, stream)
-                read_object(storage, entry, temporary / digest)
-                (temporary / digest).unlink()
-                known.add(digest)
+                if share:
+                    save_dependency_object(pool, name, source)
+                source.unlink()
             value = {'mapping': mapping, 'artifacts': artifacts}
             key = prefix + candidate.name
             etag = storage.put_new(key, canonical(value))
@@ -411,31 +520,38 @@ def build(lake, args):
     check_git_dependencies(root, manifest, env, allow_missing=True)
     location = Path(os.environ.get('LAKE_CACHE_DIR') or Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'tlda-lean')
     cache = cache_directory(location, endpoint, bucket, prefix, prefixes)
+    dependency_scopes = {
+        name: key_hash([endpoint, bucket, prefix.strip('/'), dependency_prefix, path_inputs_before.get(name)])
+        for name, dependency_prefix in prefixes.items() if name != manifest['name']
+    }
     cache.mkdir(parents=True, mode=0o700, exist_ok=True)
     env.update(LAKE_CACHE_DIR=str(cache), LAKE_ARTIFACT_CACHE='true', LAKE_RESTORE_ARTIFACTS='true')
     try:
         files = inventory(storage, prefixes, cache)
         with tempfile.TemporaryDirectory() as directory:
-            temporary = Path(directory).resolve()
-            restore(storage, cache, files, temporary)
-            hydrate_mathlib(lake, root, manifest, args, env)
-            result = subprocess.run([lake, *args], env=env)
-            if result.returncode:
-                return result.returncode
-            require(read_json(root, 'lake-manifest.json') == manifest, 'Lake manifest changed during the shared build')
-            require(path_dependency_inputs(root, manifest) == path_inputs_before,
-                    'Lake path dependency inputs changed during the shared build')
-            check_git_dependencies(root, manifest, env)
-            if '--no-build' not in args:
-                # Lake can register warm Mathlib outputs as local mappings.
-                # Keep the upstream cache as their publishing source.
-                upstream_mathlib = any(
-                    package['name'] == 'mathlib' and package['type'] == 'git'
-                    and UPSTREAM_MATHLIB_URL.fullmatch(package.get('url') or '')
-                    for package in manifest['packages']
-                )
-                publication = {scope: key for scope, key in prefixes.items() if scope != 'mathlib' or not upstream_mathlib}
-                publish(storage, cache, publication, files, temporary)
+            restore(storage, cache, files, Path(directory).resolve(), dependency_scopes)
+        hydrate_mathlib(lake, root, manifest, args, env)
+        result = subprocess.run([lake, *args], env=env)
+        if result.returncode:
+            return result.returncode
+        require(read_json(root, 'lake-manifest.json') == manifest, 'Lake manifest changed during the shared build')
+        require(path_dependency_inputs(root, manifest) == path_inputs_before,
+                'Lake path dependency inputs changed during the shared build')
+        check_git_dependencies(root, manifest, env)
+        if '--no-build' not in args:
+            # Lake can register warm Mathlib outputs as local mappings.
+            # Keep the upstream cache as their publishing source.
+            upstream_mathlib = any(
+                package['name'] == 'mathlib' and package['type'] == 'git'
+                and UPSTREAM_MATHLIB_URL.fullmatch(package.get('url') or '')
+                for package in manifest['packages']
+            )
+            publication = {scope: key for scope, key in prefixes.items() if scope != 'mathlib' or not upstream_mathlib}
+            published_dependencies = dependency_scopes.keys() & publication.keys()
+            with (tempfile.TemporaryDirectory() as directory,
+                  dependency_pool(cache.parent) if published_dependencies else nullcontext() as pool):
+                publish(storage, cache, publication, files, Path(directory).resolve(),
+                        pool=pool, dependency_scopes=dependency_scopes)
     except ClientError as error:
         status = error.response.get('ResponseMetadata', {}).get('HTTPStatusCode')
         raise ValueError(f'R2 {error.operation_name} failed with HTTP status {status}') from None

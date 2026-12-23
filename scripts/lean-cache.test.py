@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import shutil
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -52,6 +53,165 @@ def make_output(cache, input_hash, content, package='Paper'):
 
 
 class LeanCacheTest(unittest.TestCase):
+    def restore_project(self, root, manifest, location, storage, *, abi='test ABI', lake_build=None):
+        root.mkdir(exist_ok=True)
+        (root / 'lake-manifest.json').write_text(json.dumps(manifest))
+        env = {'TLDA_LEAN_CACHE_BUCKET': 'example-bucket', 'AWS_ENDPOINT_URL_S3': 'https://example.invalid',
+               'R2_LEAN_KEY_ID': 'unused', 'R2_LEAN_ACCESS_KEY': 'unused', 'TLDA_LEAN_CACHE_ABI': abi,
+               'LAKE_CACHE_DIR': str(location)}
+        sdk = {'boto3': SimpleNamespace(client=lambda *args, **kwargs: None),
+               'botocore': SimpleNamespace(),
+               'botocore.config': SimpleNamespace(Config=lambda **kwargs: None),
+               'botocore.exceptions': SimpleNamespace(BotoCoreError=RuntimeError, ClientError=RuntimeError)}
+        build = CACHE['build']
+        with (patch.object(Path, 'cwd', return_value=root), patch.dict('os.environ', env, clear=True),
+              patch.dict('sys.modules', sdk), patch.dict(build.__globals__,
+                  {'R2': lambda *args: storage, 'check_git_dependencies': lambda *args, **kwargs: None}),
+              patch('subprocess.check_output', return_value='test version'),
+              patch('subprocess.run', side_effect=lake_build, return_value=SimpleNamespace(returncode=0)) as run):
+            self.assertEqual(build('/tools/lake', ['build']), 0)
+        return Path(run.call_args.kwargs['env']['LAKE_CACHE_DIR'])
+
+    def test_second_project_restores_dependency_without_payload_gets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            storage = Storage()
+            manifest = {'name': 'First', 'packages': [{'name': 'Bounds', 'type': 'git', 'rev': 'a' * 40}]}
+            runtime = CACHE['key_hash'](['test version', 'test version', 'test ABI'])
+            prefixes = CACHE['scopes_for'](manifest, 'First', runtime)
+            producer, transfer, location = (root / name for name in ('producer', 'transfer', 'cache'))
+            transfer.mkdir()
+            content = b'compiled dependency\n' * 4096
+            artifact, mapping = make_output(producer, '0123456789abcdef', content, 'Bounds')
+            private, _ = make_output(producer, 'fedcba9876543210', b'first project only', 'First')
+            CACHE['publish'](storage, producer, prefixes, {}, transfer)
+            storage.reads.clear()
+            left = self.restore_project(root / 'left', manifest, location, storage)
+            self.assertEqual(sum(key.startswith('objects/') for key in storage.reads), 4)
+            storage.reads.clear()
+            right = self.restore_project(root / 'right', {**manifest, 'name': 'Second'}, location, storage)
+            self.assertEqual([key for key in storage.reads if key.startswith('objects/')], [])
+            self.assertFalse((right / private.relative_to(producer)).exists())
+            for source in (artifact, mapping):
+                relative = source.relative_to(producer)
+                first, second = left / relative, right / relative
+                self.assertFalse(first.samefile(second))
+                self.assertEqual(second.read_bytes(), source.read_bytes())
+                first.chmod(0o600)
+                first.write_bytes(b'changed by Lake')
+                self.assertEqual(second.read_bytes(), source.read_bytes())
+
+    def test_published_dependency_is_reused_and_restore_scratch_is_released(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            scratch, location = root / 'scratch', root / 'cache'
+            scratch.mkdir()
+            storage = Storage()
+            manifest = {'name': 'First', 'packages': [{'name': 'Bounds', 'type': 'git', 'rev': 'a' * 40}]}
+
+            def lake_build(args, *, env):
+                self.assertEqual(list(scratch.iterdir()), [])
+                cache = Path(env['LAKE_CACHE_DIR'])
+                make_output(cache, '0123456789abcdef', b'fresh dependency', 'Bounds')
+                make_output(cache, 'fedcba9876543210', b'root-only result', 'First')
+                return SimpleNamespace(returncode=0)
+
+            with patch.object(tempfile, 'tempdir', str(scratch)):
+                left = self.restore_project(root / 'left', manifest, location, storage, lake_build=lake_build)
+            self.assertEqual(sum(key.startswith('objects/') for key in storage.reads), 4)
+            pool = location / '.r2-dependency-objects'
+            self.assertEqual(len(list(pool.iterdir())), 2)
+            storage.reads.clear()
+            right = self.restore_project(root / 'right', {**manifest, 'name': 'Second'}, location, storage)
+            self.assertEqual([key for key in storage.reads if key.startswith('objects/')], [])
+            mapping = Path('outputs/Bounds/0123456789abcdef.json')
+            self.assertEqual((right / mapping).read_bytes(), (left / mapping).read_bytes())
+            self.assertFalse((right / 'outputs/First').exists())
+
+    def test_dependency_reuse_requires_the_requesting_pin_runtime_and_path_inputs(self):
+        for change in ('git pin', 'runtime', 'path inputs'):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                storage = Storage()
+                old = {'name': 'Bounds', 'type': 'git', 'rev': 'a' * 40}
+                if change == 'path inputs':
+                    old = {'name': 'Bounds', 'type': 'path', 'dir': 'library'}
+                    for name in ('first', 'second'):
+                        library = root / name / 'library'
+                        library.mkdir(parents=True)
+                        (library / 'Proof.lean').write_text(f'-- {name}\n')
+                new = {**old, 'rev': 'b' * 40} if change == 'git pin' else old
+                next_abi = 'other ABI' if change == 'runtime' else 'test ABI'
+                first = {'name': 'First', 'packages': [old]}
+                second = {'name': 'Second', 'packages': [new]}
+                producer, transfer, location = (root / name for name in ('producer', 'transfer', 'cache'))
+                transfer.mkdir()
+                make_output(producer, '0123456789abcdef', b'identical payload, different scope', 'Bounds')
+                for manifest, abi in ((first, 'test ABI'), (second, next_abi)):
+                    runtime = CACHE['key_hash'](['test version', 'test version', abi])
+                    prefixes = CACHE['scopes_for'](manifest, manifest['name'], runtime)
+                    CACHE['publish'](storage, producer, prefixes, {}, transfer)
+                self.restore_project(root / 'first', first, location, storage)
+                storage.reads.clear()
+                self.restore_project(root / 'second', second, location, storage, abi=next_abi)
+                self.assertEqual(sum(key.startswith('objects/') for key in storage.reads), 2)
+
+    def test_dependency_restore_refetches_corruption_and_requires_inventory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            storage = Storage()
+            manifest = {'name': 'First', 'packages': [{'name': 'Bounds', 'type': 'git', 'rev': 'a' * 40}]}
+            runtime = CACHE['key_hash'](['test version', 'test version', 'test ABI'])
+            prefixes = CACHE['scopes_for'](manifest, 'First', runtime)
+            producer, transfer, location = (root / name for name in ('producer', 'transfer', 'cache'))
+            transfer.mkdir()
+            artifact, mapping = make_output(producer, '0123456789abcdef', b'initial dependency', 'Bounds')
+            CACHE['publish'](storage, producer, prefixes, {}, transfer)
+            self.restore_project(root / 'first', manifest, location, storage)
+            digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+            shared, = (location / '.r2-dependency-objects').glob('*-' + digest)
+            shared.chmod(0o600)
+            shared.write_bytes(b'X' * artifact.stat().st_size)
+            changed, changed_map = make_output(producer, 'fedcba9876543210', b'changed dependency', 'Bounds')
+            CACHE['publish'](storage, producer, prefixes, {}, transfer)
+            storage.reads.clear()
+            second = self.restore_project(root / 'second', {**manifest, 'name': 'Second'}, location, storage)
+            expected = [artifact, changed, changed_map]
+            self.assertEqual(set(key for key in storage.reads if key.startswith('objects/')),
+                             {'objects/' + hashlib.sha256(path.read_bytes()).hexdigest() for path in expected})
+            self.assertEqual((second / artifact.relative_to(producer)).read_bytes(), artifact.read_bytes())
+            self.assertEqual(shared.read_bytes(), artifact.read_bytes())
+
+            shared.unlink()
+            shared.symlink_to(artifact)
+            with self.assertRaisesRegex(ValueError, 'Unsafe dependency cache object'):
+                self.restore_project(root / 'linked', {**manifest, 'name': 'Linked'}, location, storage)
+            shared.unlink()
+            del storage.objects[prefixes['Bounds'] + mapping.name]
+            storage.reads.clear()
+            third = self.restore_project(root / 'third', {**manifest, 'name': 'Third'}, location, storage)
+            self.assertEqual([key for key in storage.reads if key.startswith('objects/')], [])
+            self.assertFalse((third / artifact.relative_to(producer)).exists())
+            self.assertTrue((third / changed.relative_to(producer)).is_file())
+
+    def test_dependency_snapshot_rejects_an_in_place_change_while_copying(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            original, snapshot = root / 'cached-object', root / 'snapshot'
+            original.write_bytes(b'A' * 65536 + b'B' * 65536)
+            expected = CACHE['measure'](original)
+            copy = shutil.copyfileobj
+
+            def changed_copy(source, target):
+                with original.open('r+b') as stream:
+                    stream.seek(65536)
+                    stream.write(b'C' * 65536)
+                copy(source, target)
+
+            with patch('shutil.copyfileobj', side_effect=changed_copy):
+                self.assertFalse(CACHE['snapshot_object'](original, snapshot, expected))
+            self.assertEqual(snapshot.stat().st_size, expected['size'])
+
     def test_no_build_restores_without_publishing_new_local_mappings(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
