@@ -115,7 +115,7 @@ import { runtimeStatusName } from '../shared/fleet-runtime-status.mjs';
 import { normalizeRefNumber as _normalizeRefNumber, refTypeForName as _refTypeForName, buildTheoremRefRegex as _buildTheoremRefRegex } from '../shared/doc-refs.mjs';
 import { harnessFromEnv, harnessHydratesMcpImages, harnessKindFromEnv } from './lib/harness-adapters.mjs';
 import { acquirePaneInputLock, readParkedWake, writeParkedWake, clearParkedWake } from '../shared/pane-input-lock.mjs';
-import { agyComposerRegion } from '../shared/agy-composer.mjs';
+import { agyComposerRegion, stripAgyComposerHint } from '../shared/agy-composer.mjs';
 import { AGY_CLOUD_MODELS, DEFAULT_AGY_CLOUD_MODEL } from '../shared/agy-cloud-model.mjs';
 import { seatUsageLinesFromSeats } from '../shared/spawn-model-options.mjs';
 import { timerSetEventIdFromAck, timerSetMessage } from './lib/timer-protocol.mjs';
@@ -8492,7 +8492,7 @@ export function agyComposerEmpty(styledPane) {
 
 function agyComposerText(styledPane) {
   if (dialogAwaitingKeypress(styledPane)) return null;
-  const region = agyComposerRegion(String(styledPane || '').split('\n').map(line => stripGhostSpans(line)).join('\n'));
+  const region = agyComposerRegion(stripAgyComposerHint(styledPane).split('\n').map(line => stripGhostSpans(line)).join('\n'));
   return region === null ? null : region.replace(/^> ?/, '');
 }
 

@@ -32,6 +32,7 @@ import {
   dialogAwaitingKeypress,
   paneAllowsCompletedTurn,
 } from '../../agent-runtime/status-classifier.mjs'
+import { stripAgyComposerHint } from '../../shared/agy-composer.mjs'
 import { paneInputLockDir } from '../../shared/pane-input-lock.mjs'
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
@@ -481,6 +482,7 @@ export function createTerminalNoticeGate({
         let paneText = null
         try {
           paneText = await getPaneText()
+          if (harness === 'agy') paneText = stripAgyComposerHint(paneText)
         } catch {
           paneText = null
         }

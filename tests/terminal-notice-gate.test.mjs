@@ -302,6 +302,15 @@ test('idle recovery allows one fresh notice if compaction dropped the queued tur
   assert.equal(recovery.action, 'deliver')
   assert.equal(recovery.reason, 'idle-recovery-after-unconsumed')
 
+  const hint = 'Auto mode: edits & safe commands auto-approved (shift+tab to cycle)'
+  const secondOffer = pane => gate.evaluateNotice({
+    ...scope, text: '📬 Check your inbox(). msg 12', eventIds: [12], unread: 2, fromBroker: true,
+    getPaneText: async () => pane, queryUnreadCount: async () => 2,
+  })
+  const styledHint = `\x1b[94m>\x1b[39m \x1b[90m${hint}\x1b[39m`
+  assert.equal((await secondOffer(AGY_IDLE_PANE.replace('> ', styledHint))).reason, 'idle-recovery-after-unconsumed')
+  assert.equal((await secondOffer(AGY_IDLE_PANE.replace('> ', `> ${hint}`))).action, 'hold')
+
   // If server unread is 0 (e.g. another sidecar drained inbox), suppress instead of poking empty inbox;
   // but a zero-unread wiretap (`unread: 0`, fresh eventIds `[13]`) still delivers!
   const drained = await gate.evaluateNotice({

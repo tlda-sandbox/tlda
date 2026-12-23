@@ -1,5 +1,13 @@
 // agy's composer, read off a captured pane with ANSI already removed.
 
+// AGY paints this empty-composer hint in SGR 90. The same words in a draft
+// lack that styling and must remain visible to the input guard.
+const AUTO_MODE_HINT = /^(\x1b\[94m>\x1b\[39m) \x1b\[90mAuto mode: edits & safe commands auto-approved \(shift\+tab to cycle\)\x1b\[39m$/gm
+
+export function stripAgyComposerHint(styledPane) {
+  return String(styledPane ?? '').replace(AUTO_MODE_HINT, '$1')
+}
+
 // agy's composer is the last `>`-led line plus its wrapped continuation,
 // down to the rule beneath it; submitted text scrolls above it as
 // `>`-led transcript, so the probe must be read off this region, not the

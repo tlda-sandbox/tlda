@@ -36,6 +36,18 @@ test('an agy composer reads empty with nothing after its prompt, and not with ty
   assert.equal(agyComposerEmpty('> DRAFT\n  >\n──────────────'), false)
 })
 
+test('the styled AGY auto-mode hint is empty but the same words typed as a draft are held', async () => {
+  const hint = 'Auto mode: edits & safe commands auto-approved (shift+tab to cycle)'
+  const frame = input => `──────────────\n\x1b[94m>\x1b[39m ${input}\n──────────────\n? for shortcuts  auto · Gemini Neon · xhigh`
+  const empty = frame(`\x1b[90m${hint}\x1b[39m`)
+  const draft = frame(hint)
+  assert.equal(agyComposerEmpty(empty), true)
+  assert.equal(agyComposerEmpty(draft), false)
+  assert.equal(agyComposerEmpty(frame(`\x1b[90m${hint}\x1b[39m additional text`)), false)
+  assert.equal(await waitingForTypist('agy', agyComposerEmpty, {}, { ...deps({ clients: 0, pane: empty }).opts, inspectDetached: true }), false)
+  assert.equal(await waitingForTypist('agy', agyComposerEmpty, {}, { ...deps({ clients: 0, pane: draft }).opts, inspectDetached: true }), true)
+})
+
 test('human additions before or after the first notice capture are never submitted', async () => {
   const text = '📬 Check your inbox().'
   const pane = body => `> ${body}\n──────────────`
