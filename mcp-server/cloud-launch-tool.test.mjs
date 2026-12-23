@@ -63,14 +63,16 @@ function captureChannel(t, answer = () => undefined) {
 }
 
 test('a buffered launch waits for its own login and keeps its envelope during a concurrent env call', async t => {
-  const meta = { name: 'worker', agentId: 'fleet:abc', cloudProvider: 'agy' }
+  const meta = { name: 'worker', agentId: 'fleet:abc', cloudProvider: 'agy', account: 'author.one' }
   const mailbox = { id: 'mailbox:trial', kind: 'spawn', status: 'pending', meta }
   const { messages, open, reply } = captureChannel(t, message => {
-    if (message.type === 'cloud-launch') return { ok: true, pending: true, agent_id: meta.agentId, mailbox_id: mailbox.id, name: meta.name, model: message.model }
+    if (message.type === 'cloud-launch') return { ok: true, pending: true, status: 'pending', agent_id: meta.agentId,
+      mailbox_id: mailbox.id, name: meta.name, model: message.model, account: message.machine.account }
     if (message.type === 'spawn-mailbox') return buildSpawnMailboxStatus(mailbox)
   })
   const schema = getFleetTools().find(tool => tool.name === 'cloud_launch').inputSchema
   assert.deepEqual(schema.required, ['machine', 'name'])
+  assert.equal(schema.properties.account.type, 'string')
   const model = 'gemini-helium-xhigh'
   const expected = ['gemini-4-neon', 'gemini-helium', 'gemini-4-hydrogen', 'gemini-4-carbon'].flatMap(family =>
     ['low', 'medium', 'high', ...(family === 'gemini-4-carbon' ? [] : ['xhigh'])].map(effort => `${family}-${effort}`))
@@ -80,7 +82,7 @@ test('a buffered launch waits for its own login and keeps its envelope during a 
   const viewer = handleFleetTool('viewer', { env: process.env.TLDA_ENV })
   await turn()
   assert.equal(get.mock.callCount(), 1)
-  const pending = handleFleetTool('cloud_launch', { machine: 'agy-test', name: meta.name, model })
+  const pending = handleFleetTool('cloud_launch', { machine: 'agy-test', name: meta.name, model, account: meta.account })
   await turn()
   assert.equal(messages.length, 0)
   open()
@@ -94,13 +96,17 @@ test('a buffered launch waits for its own login and keeps its envelope during a 
   assert.match((await viewer).content[0].text, /^Environment: cloud-launch-tool-test/)
   assert.match(launched.content[0].text, /pending.*mailbox:trial/)
   assert.match(launched.content[0].text, /gemini-helium-xhigh/)
+  assert.match(launched.content[0].text, /author\.one/)
   const poll = await handleFleetTool('mint-mailbox', { mailbox_id: mailbox.id })
   assert.match(poll.content[0].text, /Fleet can store work now/)
+  assert.match(poll.content[0].text, /author\.one/)
   assert.deepEqual(messages.map(m => m.type), ['login', 'cloud-launch', 'spawn-mailbox'])
   const [, request, status] = messages
   assert.ok(request.operation_id)
   assert.equal(request.operation_id, request.fleet_operation.operation_id)
   assert.equal(request.fleet_operation.delivery_class, 'ephemeral')
+  assert.deepEqual(request.machine, { name: 'agy-test', account: meta.account })
+  assert.equal(Object.hasOwn(request, 'account'), false)
   assert.equal(request.prompt, undefined)
   assert.equal(request.model, model)
   assert.equal(status.mailbox_id, mailbox.id)
@@ -189,11 +195,38 @@ test('AGY reports the server-selected default without inventing a provider URL o
     mailbox_id: 'mailbox:trial', model: 'gemini-4-neon-low' }))
   const result = await handleFleetTool('cloud_launch', { machine: 'agy-test', name: 'worker' })
   assert.equal(calls.length, 1)
+  assert.equal(calls[0].payload.machine, 'agy-test')
   assert.equal(calls[0].payload.prompt, undefined)
   assert.equal(Object.hasOwn(calls[0].payload, 'model'), false)
   assert.match(result.content[0].text, /gemini-4-neon-low/)
   assert.match(result.content[0].text, /fleet:abc.*pending.*mint-mailbox mailbox:trial/)
   assert.doesNotMatch(result.content[0].text, /undefined|Launched/)
+})
+
+test('invalid AGY handles are never sent. An explicit choice cannot silently default or retry', async () => {
+  const args = { machine: 'agy-test', name: 'worker' }
+  const pending = { ok: true, pending: true, status: 'pending', agent_id: 'fleet:abc', name: 'worker',
+    mailbox_id: 'mailbox:trial', model: 'gemini-4-neon-low' }
+  const calls = transport(() => ({ ...pending, account: 'author.one' }))
+  for (const account of ['', 'Author', 'author@example.org', 'bad..handle', null, ['author.one']]) {
+    const result = await handleFleetTool('cloud_launch', { ...args, account })
+    assert.equal(result.isError, true)
+    assert.doesNotMatch(result.content[0].text, /@/)
+  }
+  assert.equal(calls.length, 0)
+  const omitted = await handleFleetTool('cloud_launch', args)
+  assert.match(omitted.content[0].text, /author\.one/)
+  assert.equal(calls[0].payload.machine, args.machine)
+  for (const mismatch of [{ account: undefined }, { account: 'author.two' }, { status: undefined }, { ok: false },
+    { queued: true }, { name: 'other' }, { model: 'gemini-helium-high' }]) {
+    const sent = transport(() => ({ ...pending, account: 'author.one', ...mismatch }))
+    const result = await handleFleetTool('cloud_launch', { ...args, account: 'author.one', model: pending.model })
+    assert.equal(result.isError, true)
+    assert.match(result.content[0].text, /unknown-outcome.*mint-mailbox mailbox:trial/)
+    assert.doesNotMatch(result.content[0].text, /Reserved|author\./)
+    assert.equal(sent.length, 1)
+    assert.deepEqual(sent[0].payload.machine, { name: args.machine, account: 'author.one' })
+  }
 })
 
 test('the receipt does not echo an unconfirmed model when the server omits it', async () => {

@@ -1,5 +1,17 @@
 import { createClaudeCloudDispatcher, newestUnreadEvent } from './claude-cloud-dispatch.mjs'
-import { isAgyCloudSessionId, isCloudSessionId, matchesAgyLaunchRoute } from '../../shared/cloud-session-identity.mjs'
+import { agyAccountProblem, isAgyCloudSessionId, isCloudSessionId, matchesAgyLaunchRoute } from '../../shared/cloud-session-identity.mjs'
+
+// A pre-account launch can resume under a named configuration only by its
+// original daemon and project. The default applies exclusively to new starts.
+function agyResumeRoute(configured, launch) {
+  const matches = route => route && route.daemonKey === launch.daemonKey && route.projectId === launch.projectId
+  if (!configured.accounts) return launch.account === undefined && matches(configured) ? launch : null
+  const routes = Object.entries(configured.accounts).filter(([, route]) => matches(route))
+  if (routes.length !== 1) return null
+  const [account] = routes[0]
+  if (launch.account !== undefined && launch.account !== account) return null
+  return { ...launch, account }
+}
 
 // Claude cloud agents that joined as ordinary agents. Their daemon route names a
 // configured cloud machine and their row carries the session they joined from.
@@ -21,13 +33,14 @@ export function createCloudMachineWake({ machines = {}, fleetStore, queueCli, st
       const launch = metadata?.agy_launch
       // Independent web starts do not have a trusted launcher association.
       if (!launch) return null
-      const problem = !configured || !startAgy ? `AGY launch disabled for ${machine}`
-        : launch.daemonKey !== configured.daemonKey || launch.projectId !== configured.projectId ||
-          !matchesAgyLaunchRoute(metadata, daemonRoute.daemon_key)
-          ? `AGY launch association changed for ${agentId}`
-          : !isAgyCloudSessionId(launch.conversationId)
-            ? `No verified AGY conversation for ${agentId}` : null
-      return { machine, launch, problem, channel: 'agy-cloud-cli' }
+      const resume = configured && agyResumeRoute(configured, launch)
+      const blocked = problem => ({ machine, launch, resume: null, problem, channel: 'agy-cloud-cli' })
+      if (!configured || !startAgy) return blocked(`AGY launch disabled for ${machine}`)
+      if (!resume || !matchesAgyLaunchRoute(metadata, daemonRoute.daemon_key)) return blocked(`AGY launch association changed for ${agentId}`)
+      const problem = resume.account && agyAccountProblem(configured.accounts[resume.account])
+      if (problem) return blocked(`AGY account ${resume.account} is ${problem}`)
+      if (!isAgyCloudSessionId(launch.conversationId)) return blocked(`No verified AGY conversation for ${agentId}`)
+      return { machine, launch, resume, problem: null, channel: 'agy-cloud-cli' }
     }
     if ((machines[machine]?.provider || 'claude') !== 'claude') return null
     const metadata = (await fleetStore.getAgent(agentId))?.metadata || {}
@@ -54,7 +67,9 @@ export function createCloudMachineWake({ machines = {}, fleetStore, queueCli, st
           mode: 'cli', agyLaunch: target.launch, timerFiring: source.timerFiring })
         if (!claim.claimed) dispatch = { ...claim.dispatch, duplicate: true }
         else {
-          const result = await startAgy(target.launch, claim.dispatch.id)
+          // Claim against the unmodified stored launch, including for a
+          // legacy worker whose RPC must now verify a named account.
+          const result = await startAgy(target.resume, claim.dispatch.id)
           dispatch = await fleetStore.finishHostedDispatch({ ...key, dispatchId: claim.dispatch.id,
             result: result.state === 'started' ? { state: 'started' } : result })
         }

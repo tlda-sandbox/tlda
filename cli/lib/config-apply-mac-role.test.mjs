@@ -960,6 +960,32 @@ test('after an apply the testing server must have the broker its config names', 
 const launchBlock = { routineId: 'trig_launchowner', tokenEnv: 'TLDA_LAUNCH_TOKEN' }
 const withLaunch = (launch = launchBlock) => { const value = cloudDesired(); value.cloudMachines['claude-cloud-owner'].launch = structuredClone(launch); return value }
 
+test('AGY launch plans identify the default, available launchers and unavailable accounts', async t => {
+  const route = { daemonKey: 'launcher:testing', projectId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' }
+  const paused = { ...route, projectId: 'bbbbbbbb-aaaa-4ccc-8ddd-eeeeeeeeeeee', enabled: false }
+  const config = { tokenGating: true, cloudMachines: { worker: { provider: 'agy', launch: route } } }
+  const { apply, target } = bootRole(t, { config })
+  const next = structuredClone(config)
+  next.cloudMachines.worker.launch = {
+    defaultAccount: 'author.one',
+    accounts: { 'author.one': route, 'author.two': null, 'author.three': paused },
+  }
+  const plan = await apply(next, { dryRun: true })
+  assert.ifError(plan.error)
+  assert.match(plan.output, /worker with default account author\.one/)
+  assert.match(plan.output, /author\.one through launcher:testing/)
+  assert.match(plan.output, /author\.two is unavailable/)
+  assert.match(plan.output, /author\.three is disabled on launcher:testing/)
+  assert.doesNotMatch(plan.output, /Launch author\.three/)
+  assert.doesNotMatch(plan.output, /undefined|routine|token file/)
+  assert.equal(plan.output.includes(route.projectId), false)
+  assert.equal(plan.output.includes(paused.projectId), false)
+  assert.deepEqual(YAML.parse(readFileSync(target.installed, 'utf8')), config)
+  const change = await apply(next)
+  assert.ifError(change.error)
+  assert.deepEqual(YAML.parse(readFileSync(target.installed, 'utf8')), next)
+})
+
 test('AGY launch configuration uses the local daemon and needs no routine token', async t => {
   const config = { tokenGating: true, cloudMachines: { worker: { provider: 'agy' } } }
   const { role, apply, target } = bootRole(t, { config })

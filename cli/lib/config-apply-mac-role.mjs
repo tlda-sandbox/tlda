@@ -9,6 +9,7 @@ import { createConnection } from 'node:net'
 import YAML from 'yaml'
 import { voiceRouteReachesBridge } from './voice-route-probe.mjs'
 import { requireTeachingOperation } from '../../shared/teaching-guard.mjs'
+import { agyAccountProblem } from '../../shared/cloud-session-identity.mjs'
 import { validateServerConfigTopLevel } from '../../shared/daemon-config-schema.mjs'
 import { PAPER_ASSISTANT_TOKEN } from '../../shared/hosted-events-config.mjs'
 import { cliEnvironment } from '../../server/lib/claude-cloud-executors.mjs'
@@ -949,6 +950,15 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   for (const name of launchChanged) {
     const { provider, launch } = newConfig.cloudMachines[name]
     if (provider === 'agy') {
+      if (launch?.accounts) {
+        console.log(`  Set AGY launch for ${name} with default account ${launch.defaultAccount}.`)
+        for (const [account, route] of Object.entries(launch.accounts)) {
+          const problem = agyAccountProblem(route)
+          if (problem) console.log(`    ${account} is ${problem}${route ? ' on ' + route.daemonKey : ' without a configured launcher'}.`)
+          else console.log(`    Launch ${account} through ${route.daemonKey}.`)
+        }
+        continue
+      }
       console.log(launch
         ? `  Set AGY launch for ${name} through ${launch.daemonKey} in project ${launch.projectId}.`
         : `  Remove AGY launch for ${name}.`)

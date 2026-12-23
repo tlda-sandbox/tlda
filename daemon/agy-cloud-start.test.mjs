@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -13,6 +13,9 @@ const conversationId = '47b411b0-cea0-4faa-9e0b-c48372ad2052'
 const otherId = '47b411b0-cea0-4faa-9e0b-c48372ad2053'
 const projectFile = configDir => join(configDir, 'secrets', 'TLDA_AGY_CLOUD_PROJECT_ID_TESTING')
 const resumeFooter = id => `agy --remote-agent --conversation=${id}`
+const emptyComposer = 'remote workspace\r\n> \r\n? for shortcuts\r\n'
+const projectHelp = (project = projectId, thread) => `Version 1.6.1\r\nRemote project: CLI Project (test) (${project})\r\n` +
+  (thread ? `Conversation: ${thread}\r\n` : '')
 
 function configDirectory(t, content = `${projectId}\n`) {
   const configDir = mkdtempSync(join(tmpdir(), 'agy-config-'))
@@ -36,6 +39,9 @@ test('the daemon refuses calls outside its opt-in project and rejects caller-sup
     { projectId, workspaceId: workspaceId.toUpperCase() }]) {
     assert.equal((await start(params)).state, 'refused')
   }
+  for (const account of ['author.one@gmail.com', 'author..one', 'Author.One', null]) {
+    assert.deepEqual(await start({ projectId, workspaceId, account }), { state: 'refused', reason: 'invalid-launch-request' })
+  }
   assert.equal((await release({ projectId, workspaceId })).state, 'refused')
   assert.equal(launches, 0)
 })
@@ -45,35 +51,251 @@ function recordLaunch(t, {
   footer = resumeFooter(conversationId),
   states = ['working', 'idle'],
   exitCode = 0,
+  executable = 'agy',
+  initial = emptyComposer,
+  help = thread => [projectHelp(projectId, thread)],
+  beforePrompt,
+  statusDelay = 0,
 } = {}) {
-  const observed = { args: [], signal: undefined }
-  const spawnClient = (executable, args, { cwd }) => {
-    assert.equal(executable, 'agy')
+  const observed = { args: [], writes: [], signal: undefined }
+  const spawnClient = (command, args, { cwd, env }) => {
+    assert.equal(command, executable)
+    observed.executable = command
     observed.args = args
     observed.cwd = cwd
+    observed.env = env
     observed.settings = JSON.parse(args[args.indexOf('--settings') + 1])
     const { statusLine } = observed.settings
-    for (const state of states) {
+    const thread = args.find(arg => arg.startsWith('--conversation='))?.slice('--conversation='.length)
+    const recordStatus = (id, state) => {
       execFileSync('/bin/sh', ['-c', statusLine.command], {
-        input: JSON.stringify({ conversation_id: statusId, agent_state: state, pending_input_count: 0,
+        input: JSON.stringify({ conversation_id: id, agent_state: state, pending_input_count: 0,
           tool_confirmation_pending: false }),
       })
     }
-    let data, exit
+    if (beforePrompt) recordStatus(beforePrompt.id, beforePrompt.state)
+    let data, exit, statusTimer
     return {
-      onData: handler => { data = handler },
+      onData(handler) {
+        data = handler
+        queueMicrotask(() => data(initial))
+      },
       onExit: handler => { exit = handler },
+      write(input) {
+        observed.writes.push(input)
+        if (input === '/help\r') {
+          for (const chunk of help(thread)) data(chunk)
+        } else if (input === '\x1b') {
+          data(emptyComposer)
+        } else if (input === '\r') {
+          const record = () => { for (const state of states) recordStatus(statusId, state) }
+          if (statusDelay) statusTimer = setTimeout(record, statusDelay)
+          else record()
+        } else {
+          assert.match(input, /^\x1b\[200~[^\r\n]+\x1b\[201~$/)
+          observed.prompt = input.slice(6, -6)
+          data(`> ${observed.prompt}\r\n`)
+        }
+      },
       kill(signal) {
         observed.signal = signal
         data(`\x1b[36m${footer}\x1b[0m\r\n`)
         exit({ exitCode, signal: 0 })
       },
-      destroy() { exit({ exitCode: 0, signal: 0 }) },
+      destroy() {
+        clearTimeout(statusTimer)
+        exit({ exitCode: 0, signal: 0 })
+      },
     }
   }
   const options = { envName: 'testing', configDir: configDirectory(t), spawnClient }
   return { observed, options }
 }
+
+function statusCli(t) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agy-status-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const executable = join(dir, 'agy')
+  const observed = join(dir, 'observed.jsonl')
+  const status = join(dir, 'status.json')
+  writeFileSync(observed, '')
+  writeFileSync(executable, `#!${process.execPath}
+const { appendFileSync, readFileSync } = require('node:fs')
+// macOS can inject its own text encoding, outside of the launcher's environment.
+const { __CF_USER_TEXT_ENCODING, ...env } = process.env
+appendFileSync(${JSON.stringify(observed)}, JSON.stringify({
+  executable: __filename, args: process.argv.slice(2), cwd: process.cwd(), env,
+}) + '\\n')
+const status = JSON.parse(readFileSync(${JSON.stringify(status)}, 'utf8'))
+process.stdout.write(status.stdout)
+process.stderr.write(status.stderr)
+process.exitCode = status.exitCode
+`, { mode: 0o700 })
+  return {
+    executable,
+    env: { PATH: dir, LANG: 'C', TLDA_TEST_UNUSED: 'filtered' },
+    calls: () => readFileSync(observed, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)),
+    respond(stdout, { stderr = '', exitCode = 0 } = {}) {
+      writeFileSync(status, JSON.stringify({ stdout, stderr, exitCode }))
+    },
+  }
+}
+
+test('named start and resume verify the same executable, cwd and environment just before spawning', async t => {
+  const cli = statusCli(t)
+  const { options, observed } = recordLaunch(t, { executable: cli.executable })
+  const replies = []
+  const rpc = createMachineRpc({ sendMsg: result => replies.push(result) })
+  const spawnClient = (...args) => {
+    assert.equal(cli.calls().length, replies.length + 1)
+    return options.spawnClient(...args)
+  }
+  rpc.register(agyCloudStartHandlers({ ...options, env: cli.env, spawnClient }))
+  const request = { type: 'rpc', op: 'agy-cloud-start', projectId, workspaceId, account: 'author.one' }
+  cli.respond('Signed in as AUTHORONE@GMAIL.COM (Google OAuth).\n')
+  await rpc.handleRpc({ ...request, id: 'new' })
+  const success = { state: 'started', projectId, conversationId, verified: true, account: request.account }
+  assert.deepEqual(replies[0].result, success)
+  const probe = {
+    executable: observed.executable, args: ['login', '--status'], cwd: observed.cwd, env: observed.env,
+  }
+  assert.deepEqual(cli.calls()[0], probe)
+  assert.equal(observed.env.TLDA_TEST_UNUSED, undefined)
+  assert.equal(observed.settings.useG1Credits, false)
+  assert.equal(observed.args.includes(`--project=${projectId}`), true)
+  assert.equal(observed.args.some(arg => arg.includes(request.account)), false)
+  assert.equal(observed.args.includes('--prompt-interactive'), false)
+
+  cli.respond('Signed in as other.author@gmail.com (Google OAuth).\n')
+  await rpc.handleRpc({ ...request, id: 'wrong-account', conversationId })
+  assert.deepEqual(replies[1].result, { state: 'refused', reason: 'account-mismatch' })
+  assert.equal(observed.args.includes(`--conversation=${conversationId}`), false)
+
+  cli.respond('Signed in as a.u.thorone@gmail.com (Google OAuth).\n')
+  await rpc.handleRpc({ ...request, id: 'resume', conversationId })
+  assert.deepEqual(replies[2].result, success)
+  assert.equal(observed.args.includes(`--conversation=${conversationId}`), true)
+  assert.deepEqual(cli.calls(), [probe, probe, probe])
+})
+
+test('a named approval requires the exact account and project on every start and resume', async t => {
+  const cli = statusCli(t)
+  const otherWorkspace = '47b411b0-cea0-4faa-9e0b-c48372ad2054'
+  const otherConversation = '47b411b0-cea0-4faa-9e0b-c48372ad2055'
+  const first = recordLaunch(t, { executable: cli.executable })
+  const second = recordLaunch(t, { executable: cli.executable, statusId: otherConversation,
+    footer: resumeFooter(otherConversation), help: thread => [projectHelp(otherId, thread)] })
+  writeFileSync(projectFile(first.options.configDir), `author.one=${projectId}\r\nother.author=${otherId}\r\n`)
+  let launches = 0
+  const start = agyCloudStartHandlers({ ...first.options, env: cli.env, spawnClient: (command, args, options) => {
+    launches++
+    const launch = args.includes(`--project=${otherId}`) ? second : first
+    return launch.options.spawnClient(command, args, options)
+  } })['agy-cloud-start']
+
+  for (const saved of [undefined, conversationId]) {
+    for (const account of [undefined, 'other.author', 'authorone', 'unlisted']) {
+      assert.deepEqual(await start({ projectId, workspaceId, conversationId: saved, account }),
+        { state: 'refused', reason: 'project-not-approved' })
+    }
+  }
+  assert.deepEqual(cli.calls(), [])
+  assert.equal(launches, 0)
+
+  for (const route of [
+    { account: 'author.one', project: projectId, workspace: workspaceId, conversation: conversationId, launch: first },
+    { account: 'other.author', project: otherId, workspace: otherWorkspace, conversation: otherConversation, launch: second },
+  ]) {
+    cli.respond(`Signed in as ${route.account.replaceAll('.', '')}@gmail.com (Google OAuth).\n`)
+    for (const saved of [undefined, route.conversation]) {
+      assert.deepEqual(await start({ projectId: route.project, workspaceId: route.workspace, conversationId: saved, account: route.account }),
+        { state: 'started', projectId: route.project, conversationId: route.conversation, verified: true, account: route.account })
+      assert.equal(route.launch.observed.args.includes(`--project=${route.project}`), true)
+      assert.equal(route.launch.observed.args.includes(`--conversation=${route.conversation}`), saved !== undefined)
+    }
+  }
+  // The second login still cannot use the first approved route.
+  assert.deepEqual(await start({ projectId, workspaceId, conversationId, account: 'author.one' }),
+    { state: 'refused', reason: 'account-mismatch' })
+  assert.equal(launches, 4)
+  assert.deepEqual(cli.calls().map(call => call.args), Array.from({ length: 5 }, () => ['login', '--status']))
+})
+
+test('unverified account status refuses before spawning and keeps diagnostics private', async t => {
+  const cli = statusCli(t)
+  let launches = 0
+  const start = agyCloudStartHandlers({ envName: 'testing', configDir: configDirectory(t), env: cli.env,
+    spawnClient() { launches++ } })['agy-cloud-start']
+  const signedOut = "Error: not signed in; run 'agy login' to sign in\n"
+  const cases = [
+    { stdout: '', stderr: signedOut, exitCode: 1, reason: 'account-signed-out' },
+    { stdout: '', stderr: signedOut, exitCode: 0, reason: 'account-unverified' },
+    { stdout: 'Unexpected status output\n', stderr: signedOut, exitCode: 1, reason: 'account-unverified' },
+    { stdout: 'Signed in as author.one@example.invalid (Google OAuth).\n', reason: 'account-mismatch' },
+    { stdout: 'Signed in as author.one@googlemail.com (Google OAuth).\n', reason: 'account-mismatch' },
+    { stdout: 'Signed in as author..one@gmail.com (Google OAuth).\n', reason: 'account-unverified' },
+    { stdout: 'Signed in as author.one@gmail.com (Google OAuth).\nAdditional output\n', reason: 'account-unverified' },
+    { stdout: 'Signed in as author.one@gmail.com (Google OAuth).\n', exitCode: 1, reason: 'account-unverified' },
+    { stdout: '', stderr: 'status probe failed', exitCode: 1, reason: 'account-unverified' },
+    { stdout: '', exitCode: 0, reason: 'account-unverified' },
+  ]
+  for (const { stdout, stderr, exitCode, reason } of cases) {
+    cli.respond(stdout, { stderr, exitCode })
+    assert.deepEqual(await start({ projectId, workspaceId, account: 'author.one' }), { state: 'refused', reason })
+  }
+  assert.equal(cli.calls().length, cases.length)
+  assert.equal(launches, 0)
+})
+
+test('legacy requests skip the account probe and keep their original reply', async t => {
+  const cli = statusCli(t)
+  const { options } = recordLaunch(t)
+  const start = agyCloudStartHandlers({ ...options, env: cli.env })['agy-cloud-start']
+  assert.deepEqual(await start({ projectId, workspaceId }), { state: 'started', projectId, conversationId, verified: true })
+  assert.deepEqual(cli.calls(), [])
+})
+
+test('project readback fails closed for missing, ambiguous, stale or mismatched output', async t => {
+  for (const { initial, help, thread, reason } of [
+    { help: () => ['Version 1.6.1\r\nRemote project: display name only\r\n'], reason: 'provider-project-unverified' },
+    { help: () => [projectHelp(), `Remote project: ${otherId}\r\n`], reason: 'provider-project-unverified' },
+    { help: () => [projectHelp(), projectHelp()], reason: 'provider-project-unverified' },
+    { initial: projectHelp() + emptyComposer, help: () => ['Version 1.6.1\r\n'], reason: 'provider-project-unverified' },
+    { help: () => [`Remote project: ${projectId}\r\n`, 'Version 1.6.1\r\n'], reason: 'provider-project-unverified' },
+    { help: () => [projectHelp(otherId)], reason: 'provider-project-mismatch' },
+    { help: () => [projectHelp(otherId, conversationId)], thread: conversationId, reason: 'provider-project-mismatch' },
+    { help: () => [projectHelp(projectId, otherId)], thread: conversationId, reason: 'provider-conversation-mismatch' },
+  ]) {
+    const { options, observed } = recordLaunch(t, { initial, help })
+    const start = agyCloudStartHandlers(options)['agy-cloud-start']
+    assert.deepEqual(await start({ projectId, workspaceId, conversationId: thread }), { state: 'unknown', reason })
+    assert.deepEqual(observed.writes, ['/help\r'])
+    assert.equal(observed.signal, undefined)
+  }
+})
+
+test('a verified account still cannot submit a resume in a different provider project', async t => {
+  const cli = statusCli(t)
+  cli.respond('Signed in as author.one@gmail.com (Google OAuth).\n')
+  const { options, observed } = recordLaunch(t, { executable: cli.executable, help: thread => [projectHelp(otherId, thread)] })
+  const start = agyCloudStartHandlers({ ...options, env: cli.env })['agy-cloud-start']
+  assert.deepEqual(await start({ projectId, workspaceId, conversationId, account: 'author.one' }),
+    { state: 'unknown', reason: 'provider-project-mismatch' })
+  assert.equal(cli.calls().length, 1)
+  assert.deepEqual(observed.writes, ['/help\r'])
+})
+
+test('split help output completes the project check before kickoff, ignoring status recorded before submission', async t => {
+  const { options, observed } = recordLaunch(t, {
+    help: thread => projectHelp(projectId, thread).match(/.{1,11}|\r\n/g),
+    beforePrompt: { id: otherId, state: 'working' },
+    statusDelay: 150,
+  })
+  const start = agyCloudStartHandlers(options)['agy-cloud-start']
+  assert.deepEqual(await start({ projectId, workspaceId, conversationId }),
+    { state: 'started', projectId, conversationId, verified: true })
+  assert.deepEqual(observed.writes, ['/help\r', '\x1b', `\x1b[200~${observed.prompt}\x1b[201~`, '\r'])
+})
 
 test('a fixed first turn sets the reservation and returns the native resume ID even when local status differs', async t => {
   const { options, observed } = recordLaunch(t, { statusId: otherId })
@@ -81,15 +303,15 @@ test('a fixed first turn sets the reservation and returns the native resume ID e
   const launched = start({ projectId, workspaceId })
   assert.deepEqual(await start({ projectId, workspaceId }), { state: 'refused', reason: 'workspace-start-in-progress' })
   assert.deepEqual(await launched, { state: 'started', projectId, conversationId, verified: true })
-  const { args, cwd, settings, signal } = observed
+  const { args, cwd, settings, signal, prompt } = observed
   assert.equal(args.includes(`--project=${projectId}`), true)
   assert.equal(args.some(arg => arg.startsWith('--conversation=')), false)
   assert.equal(args[args.indexOf('--model') + 1], 'gemini-4-neon')
   assert.equal(args[args.indexOf('--effort') + 1], 'low')
   assert.equal(settings.useG1Credits, false)
   assert.deepEqual(settings.trustedWorkspaces, [realpathSync(cwd)])
-  assert.match(args.at(-1), new RegExp(`TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login`))
-  assert.match(args.at(-1), /tlda-fleet call inbox/)
+  assert.match(prompt, new RegExp(`TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login`))
+  assert.match(prompt, /tlda-fleet call inbox/)
   assert.equal(signal, 'SIGHUP')
 })
 
@@ -126,8 +348,8 @@ test('a resume checks the same inbox and rejects an inconsistent provider footer
   assert.deepEqual(await start({ projectId, workspaceId, conversationId }),
     { state: 'unknown', reason: 'provider-release-unverified' })
   assert.equal(observed.args.includes(`--conversation=${conversationId}`), true)
-  assert.equal(observed.args.at(-1).includes('TLDA_AGY_WORKSPACE_ID'), false)
-  assert.match(observed.args.at(-1), /tlda-fleet call login.*tlda-fleet call inbox/)
+  assert.equal(observed.prompt.includes('TLDA_AGY_WORKSPACE_ID'), false)
+  assert.match(observed.prompt, /tlda-fleet call login.*tlda-fleet call inbox/)
 })
 
 test('a resume refuses to verify a different status ID even when the footer would match', async t => {
@@ -222,4 +444,30 @@ test('an invalid private project file disables only the testing launcher', async
     assert.equal(warnings.at(-1).includes(projectId), false)
   }
   assert.equal(launches, 0)
+})
+
+test('malformed or oversized named approvals disable the entire launcher without exposing entries', async t => {
+  const configDir = configDirectory(t)
+  const cli = statusCli(t)
+  const entry = `author.one=${projectId}`
+  const warnings = []
+  let launches = 0
+  const options = { envName: 'testing', configDir, env: cli.env, log: { warn: warning => warnings.push(warning) },
+    spawnClient() { launches++ } }
+  for (const content of [
+    '', `${entry}\n\n`, `${entry}\n${projectId}`, `${projectId}\n${entry}`,
+    `${entry}\nauthor.one=${otherId}`, `${entry}\nauthorone=${otherId}`, `${entry}\nother.author=${projectId}`,
+    `${entry}\nother.author=${otherId.toUpperCase()}`, `${entry}\nother.author@domain.invalid=${otherId}`,
+    `${entry}\n other.author=${otherId}`, `${entry}\nother.author=${otherId}=`, `${entry}\nother.author=${otherId} `,
+    `${entry}\n${'a'.repeat(4096)}=${otherId}`,
+  ]) {
+    writeFileSync(projectFile(configDir), content)
+    const start = agyCloudStartHandlers(options)['agy-cloud-start']
+    assert.deepEqual(await start({ projectId, workspaceId, account: 'author.one' }),
+      { state: 'refused', reason: 'launcher-disabled' })
+    assert.match(warnings.at(-1), /must contain one lowercase project UUID or distinct account=UUID lines|exceeds the 4096-byte project approval limit/)
+    assert.doesNotMatch(warnings.at(-1), /author\.one|other\.author|47b411b0/)
+  }
+  assert.equal(launches, 0)
+  assert.deepEqual(cli.calls(), [])
 })

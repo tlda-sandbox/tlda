@@ -116,7 +116,7 @@ import { normalizeRefNumber as _normalizeRefNumber, refTypeForName as _refTypeFo
 import { harnessFromEnv, harnessHydratesMcpImages, harnessKindFromEnv } from './lib/harness-adapters.mjs';
 import { acquirePaneInputLock, readParkedWake, writeParkedWake, clearParkedWake } from '../shared/pane-input-lock.mjs';
 import { agyComposerRegion, stripAgyComposerHint } from '../shared/agy-composer.mjs';
-import { AGY_CLOUD_MODELS, DEFAULT_AGY_CLOUD_MODEL } from '../shared/agy-cloud-model.mjs';
+import { AGY_CLOUD_MODELS, DEFAULT_AGY_CLOUD_MODEL, isAgyAccount } from '../shared/agy-cloud-model.mjs';
 import { seatUsageLinesFromSeats } from '../shared/spawn-model-options.mjs';
 import { timerSetEventIdFromAck, timerSetMessage } from './lib/timer-protocol.mjs';
 import WebSocket from 'ws';
@@ -2584,6 +2584,7 @@ export function getFleetTools() {
         type: 'object',
         properties: {
           machine: { type: 'string', description: 'Cloud machine name, e.g. claude-cloud-example.' },
+          account: { type: 'string', description: 'AGY only. Configured Gmail username with dots, without a domain. Omit to use the configured default.' },
           name: { type: 'string', description: 'Friendly name for the new agent.' },
           prompt: { type: 'string', description: 'Required first turn for Claude. Omit for AGY.' },
           model: { type: 'string', enum: AGY_CLOUD_MODELS, description: `AGY only. Exact model and effort ID for launch and all inbox turns. Defaults to ${DEFAULT_AGY_CLOUD_MODEL}.` },
@@ -7084,16 +7085,32 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
   if (name === 'cloud_launch') {
     const deadlineMs = 90_000;
     try {
+      if (typeof args.machine !== 'string') throw new Error('refused: a cloud machine name is required');
+      if (args.account !== undefined && !isAgyAccount(args.account)) {
+        throw new Error('refused: AGY account must be a lowercase Gmail username without a domain');
+      }
+      // A string-only server must refuse an explicit account, never ignore it.
+      const machine = args.account === undefined ? args.machine : { name: args.machine, account: args.account };
       const launched = await mcpFleetTransport.ephemeral('cloud-launch', {
-        machine: args.machine, name: args.name, prompt: args.prompt,
+        machine, name: args.name, prompt: args.prompt,
         ...(args.model !== undefined && { model: args.model }),
       }, {
         deadlineMs,
         makeDeadlineError: () => new Error(`unknown-outcome: no answer by the ${deadlineMs / 1000}s deadline. A session may have been created. The launch was not retried.`),
       });
+      if (args.account !== undefined || launched.account !== undefined) {
+        if (launched.ok !== true || launched.queued || launched.pending !== true || launched.status !== 'pending' ||
+            !launched.mailbox_id || !launched.agent_id || launched.name !== args.name ||
+            !AGY_CLOUD_MODELS.includes(launched.model) || (args.model !== undefined && launched.model !== args.model) ||
+            !isAgyAccount(launched.account) || (args.account !== undefined && launched.account !== args.account)) {
+          const poll = launched.mailbox_id ? ` Poll mint-mailbox ${launched.mailbox_id}.` : '';
+          throw new Error(`unknown-outcome: AGY did not confirm the requested reservation. No retry.${poll}`);
+        }
+      }
       if (launched.pending) {
         const selection = launched.model ? `Selected ${launched.model}.` : 'Model selection is unconfirmed.';
-        return { content: [{ type: 'text', text: `Reserved ${launched.name} as ${launched.agent_id}. ${selection} AGY startup and login are pending. Follow the result with mint-mailbox ${launched.mailbox_id}.` }] };
+        const account = launched.account ? ` on ${launched.account}` : '';
+        return { content: [{ type: 'text', text: `Reserved ${launched.name} as ${launched.agent_id}${account}. ${selection} AGY startup and login are pending. Follow the result with mint-mailbox ${launched.mailbox_id}.` }] };
       }
       return { content: [{ type: 'text', text: `Launched ${launched.name} as ${launched.agent_id} in ${launched.session_url}. It joins the fleet when the session starts.` }] };
     } catch (e) {
@@ -7649,7 +7666,8 @@ export function formatTaskAppendResult(data, { taskId = null, operationId = null
 }
 
 export function formatSpawnMailboxStatus(data) {
-  const label = spawnMailboxLabel(data);
+  const account = data.cloud_provider === 'agy' && isAgyAccount(data.account) ? ` on ${data.account}` : '';
+  const label = spawnMailboxLabel(data) + account;
   if (data.cloud_provider === 'agy') {
     if (data.status === 'pending') return `AGY startup for ${label} is pending. Fleet can store work now. Poll mint-mailbox ${data.mailbox_id} for the join result.`;
     if (data.status === 'expired') return `AGY startup for ${label} had no verdict by ${data.deadline_at}. The launch may still finish. Poll mint-mailbox ${data.mailbox_id} again.`;

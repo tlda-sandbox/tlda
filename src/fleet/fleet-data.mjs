@@ -868,8 +868,17 @@ export function spawnAgent(model, project, name, options = {}, { force = false, 
   return browserFleetTransport.durable('spawn', { fresh: true, model, ...(project ? { project } : {}), ...(name ? { name } : {}), ...modelOptions, ...(force ? { force: true } : {}), ...(machine ? { machine } : {}), ...(claudeCenter ? { claudeCenter } : {}) })
 }
 
-export function getSpawnMailbox(mailboxId) {
-  return browserFleetTransport.ephemeral('spawn-mailbox', { mailbox_id: mailboxId })
+// A cloud launch spends a provider session. Never queue it, wait for a
+// different socket, or let unrelated traffic prolong a lost acknowledgement.
+export async function launchAgyCloud(humanId, { machine, name, model }) {
+  if (!humanId || humanId !== _humanId || humanId !== _socketHumanId || _ws?.readyState !== 1) {
+    throw new Error('AGY Cloud requires the selected person to be logged in on this connection.')
+  }
+  return browserFleetTransport.ephemeral('cloud-launch', { machine, name, model }, { deadlineMs: WS_REQUEST_IDLE_MS })
+}
+
+export function getSpawnMailbox(mailboxId, cloud = false) {
+  return browserFleetTransport.ephemeral('spawn-mailbox', { mailbox_id: mailboxId }, cloud ? { deadlineMs: WS_REQUEST_IDLE_MS } : {})
 }
 
 export function renameAgent(id, name) {

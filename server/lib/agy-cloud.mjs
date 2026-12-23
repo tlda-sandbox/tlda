@@ -1,19 +1,37 @@
 import { randomUUID } from 'node:crypto'
 import { DEFAULT_AGY_CLOUD_MODEL } from '../../shared/agy-cloud-model.mjs'
-import { cloudSessionFleetId, isAgyCloudSessionId } from '../../shared/cloud-session-identity.mjs'
+import { agyAccountProblem, cloudSessionFleetId, isAgyCloudSessionId } from '../../shared/cloud-session-identity.mjs'
 import { NoDaemonError } from './spawn-launch-rpc.mjs'
 
 const reasons = new Set([
   'launcher-disabled', 'invalid-launch-request', 'project-not-approved', 'workspace-start-in-progress',
+  'account-signed-out', 'account-mismatch', 'account-unverified',
+  'provider-project-mismatch', 'provider-project-unverified',
   'provider-conversation-mismatch', 'provider-release-unverified', 'provider-exited-before-confirmation',
   'provider-turn-unconfirmed', 'client-spawn-failed', 'launcher-failed',
 ])
 
-// The Mini starts a process. Its fixed prompt gets the work through Fleet.
+// Only offer a picker when the deployment identifies a single named AGY
+// machine. A connection is observable here. Login is verified at start.
+export function agyCloudAvailability(machines, daemonConnections) {
+  const named = Object.entries(machines).filter(([, entry]) => entry.provider === 'agy' && entry.launch?.accounts)
+  if (named.length !== 1) return { machine: null, defaultAccount: null, accounts: [] }
+  const [machine, { launch }] = named[0]
+  const accounts = Object.entries(launch.accounts).map(([name, route]) => {
+    const problem = agyAccountProblem(route)
+    if (problem) return { name, available: false, reason: `Account ${problem}` }
+    if (daemonConnections.get(route.daemonKey)?.readyState !== 1) return { name, available: false, reason: 'Launcher disconnected' }
+    return { name, available: true }
+  })
+  return { machine, defaultAccount: launch.defaultAccount, accounts }
+}
+
+// The launcher starts a process. Its fixed prompt gets the work through Fleet.
 // Never forward caller options, mail, credentials or raw terminal output.
 export function agyProcessStart(send) {
-  return async ({ daemonKey, projectId, workspaceId, conversationId, model }, requestId) => {
-    const params = { projectId, workspaceId, ...(conversationId && { conversationId }), ...(model !== undefined && { model }) }
+  return async ({ daemonKey, projectId, workspaceId, conversationId, model, account }, requestId) => {
+    const params = { projectId, workspaceId, ...(conversationId && { conversationId }),
+      ...(model !== undefined && { model }), ...(account !== undefined && { account }) }
     let result
     try {
       result = await send(daemonKey, 'agy-cloud-start', params, { requestId, timeoutMs: 300_000 })
@@ -26,10 +44,11 @@ export function agyProcessStart(send) {
     const detail = reasons.has(result?.reason) ? ` (${result.reason})` : ''
     if (result?.state === 'refused') return { state: 'refused', reason: `AGY launcher on ${daemonKey} refused the start${detail}` }
     if (result?.state !== 'started' || result.verified !== true || result.projectId !== projectId ||
+        (account !== undefined && result.account !== account) ||
         !isAgyCloudSessionId(result.conversationId) || result.conversationId !== result.conversationId.toLowerCase() ||
         result.conversationId === workspaceId || result.conversationId === projectId ||
         (conversationId && result.conversationId !== conversationId)) {
-      return { state: 'unknown', reason: `AGY launcher on ${daemonKey} did not verify the exact conversation and project${detail}. No retry.` }
+      return { state: 'unknown', reason: `AGY launcher on ${daemonKey} did not verify the exact conversation and project${account ? ' for the selected account' : ''}${detail}. No retry.` }
     }
     return { state: 'started', conversationId: result.conversationId }
   }
@@ -42,13 +61,18 @@ export function createAgyCloudLaunch({ cloudJoin, fleetStore, start, mailboxes, 
   return async ({ machine, name, model, launchedBy, operationId, launch }) => {
     const workspaceId = randomUUID()
     const agentId = cloudSessionFleetId(workspaceId, 'agy')
-    const { daemonKey, projectId } = launch
+    const { daemonKey, projectId, account } = launch
+    // Pin the model for named launches even when the caller used the default.
+    if (account && model === undefined) model = DEFAULT_AGY_CLOUD_MODEL
     try {
-      await cloudJoin.claim(agentId, workspaceId, machine, { name, model, launchedBy, operationId, daemonKey, projectId })
+      await cloudJoin.claim(agentId, workspaceId, machine, { name, model, launchedBy, operationId, daemonKey, projectId, account })
     } catch (error) {
-      throw new Error(`refused: AGY reservation failed for ${name}: ${error.message}`)
+      // Keep the specific Fleet conflict without the private IDs passed to claim.
+      const reason = error.message.replaceAll(workspaceId, '[workspace]').replaceAll(projectId, '[project]')
+      throw new Error(`refused: AGY reservation failed for ${name}: ${reason}`)
     }
-    const mailbox = mailboxes.start({ kind: 'spawn', ownerId: launchedBy, meta: { name, agentId, machineId: daemonKey, cloudProvider: 'agy' } })
+    const mailbox = mailboxes.start({ kind: 'spawn', ownerId: launchedBy,
+      meta: { name, agentId, machineId: daemonKey, cloudProvider: 'agy', ...(account && { account }) } })
     const login = spawns.awaitLogin({ id: agentId, name })
     function settle(status, reason) {
       const detail = { agentId, label: name, ...(reason ? { reason } : {}) }
@@ -58,7 +82,7 @@ export function createAgyCloudLaunch({ cloudJoin, fleetStore, start, mailboxes, 
       if (entry) report(entry, status, detail)
     }
     async function finish() {
-      const result = await start({ daemonKey, projectId, workspaceId, model }, randomUUID())
+      const result = await start({ daemonKey, projectId, workspaceId, model, account }, randomUUID())
       if (result.state === 'refused') {
         await failShell(agentId, 'agy-start-refused', { cause: result.reason })
         settle('failed', result.reason)
@@ -86,7 +110,7 @@ export function createAgyCloudLaunch({ cloudJoin, fleetStore, start, mailboxes, 
       spawns.failPending(agentId, 'launch-failed')
       settle('indeterminate', error.message)
     })
-    return { pending: true, mailbox_id: mailbox.id, agent_id: agentId, name, launched_by: launchedBy,
-      model: model ?? DEFAULT_AGY_CLOUD_MODEL }
+    return { pending: true, status: 'pending', mailbox_id: mailbox.id, agent_id: agentId, name, launched_by: launchedBy,
+      model: model ?? DEFAULT_AGY_CLOUD_MODEL, ...(account && { account }) }
   }
 }

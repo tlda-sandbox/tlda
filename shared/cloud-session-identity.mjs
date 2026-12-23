@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isAgyAccount } from './agy-cloud-model.mjs'
 
 // A cloud session joins the fleet under an identity derived from its own
 // session id, so every join of one session — a restart, a second MCP process, a
@@ -34,6 +35,40 @@ export function cloudSessionFleetId(session, provider = 'claude') {
   return `fleet:${createHash('sha256').update(`tlda-cloud-session:${canonicalCloudSession(session)}`).digest('hex').slice(0, 8)}`
 }
 
+const isMap = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+// A disabled account still owns its route. Only null leaves it unassigned.
+export function agyAccountProblem(route) {
+  if (!route) return 'unavailable'
+  return route.enabled === false ? 'disabled' : null
+}
+
+function validateAgyLaunch(launch, key, config) {
+  function validateRoute(route, named = false) {
+    const fields = named ? ['daemonKey', 'projectId', 'enabled'] : ['daemonKey', 'projectId']
+    if (!isMap(route) || Object.keys(route).some(k => !fields.includes(k))) throw new Error(`${key} routes support only ${fields.join(', ')} for AGY`)
+    if (Object.hasOwn(route, 'enabled') && typeof route.enabled !== 'boolean') throw new Error(`${key} account route enabled must be a boolean`)
+    if (typeof route.daemonKey !== 'string' || !/^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/.test(route.daemonKey) || Object.hasOwn(config, route.daemonKey.split(':')[0])) throw new Error(`${key}.daemonKey must identify a local daemon (machine:env)`)
+    if (!isAgyCloudSessionId(route.projectId) || route.projectId !== route.projectId.toLowerCase()) throw new Error(`${key}.projectId must be a lowercase AGY project UUID`)
+  }
+  if (!isMap(launch) || !Object.hasOwn(launch, 'accounts')) return validateRoute(launch)
+  const { defaultAccount, accounts } = launch
+  if (Object.keys(launch).some(k => !['defaultAccount', 'accounts'].includes(k)) ||
+      !isMap(accounts) || !isAgyAccount(defaultAccount) || !Object.hasOwn(accounts, defaultAccount)) {
+    throw new Error(`${key} requires accounts and a defaultAccount in that map`)
+  }
+  const handles = new Set(), projects = new Set()
+  for (const [name, route] of Object.entries(accounts)) {
+    const handle = name.replaceAll('.', '')
+    if (!isAgyAccount(name) || handles.has(handle)) throw new Error(`${key}.accounts requires distinct Gmail usernames without a domain`)
+    handles.add(handle)
+    if (route === null) continue // Explicitly unavailable, including when selected by default.
+    validateRoute(route, true)
+    if (projects.has(route.projectId)) throw new Error(`${key}.accounts requires a distinct AGY project per account`)
+    projects.add(route.projectId)
+  }
+}
+
 // Deployment-owned: which daemon machine names are cloud accounts, and (for
 // Claude) the configuration directory the server uses to queue turns into their
 // sessions. Muse cloud workers receive notices over /nats inside the worker VM.
@@ -60,11 +95,7 @@ export function validateCloudMachinesConfig(config, label = 'server.yaml') {
       throw new Error(`${label}: cloudMachines.${machine}.appSurfaceDaemon must be a daemon key, machine:env (e.g. mini:testing); got ${JSON.stringify(entry.appSurfaceDaemon)}`)
     }
     if (entry.provider === 'agy' && entry.launch !== undefined) {
-      const { launch } = entry
-      const key = `${label}: cloudMachines.${machine}.launch`
-      if (!launch || typeof launch !== 'object' || Array.isArray(launch) || Object.keys(launch).some(k => !['daemonKey', 'projectId'].includes(k))) throw new Error(`${key} supports only daemonKey and projectId for AGY`)
-      if (typeof launch.daemonKey !== 'string' || !/^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/.test(launch.daemonKey) || Object.hasOwn(config, launch.daemonKey.split(':')[0])) throw new Error(`${key}.daemonKey must identify a local daemon (machine:env)`)
-      if (!isAgyCloudSessionId(launch.projectId) || launch.projectId !== launch.projectId.toLowerCase()) throw new Error(`${key}.projectId must be a lowercase AGY project UUID`)
+      validateAgyLaunch(entry.launch, `${label}: cloudMachines.${machine}.launch`, config)
       continue
     }
     // Optional: the routine a launch fires to start a new session, and the

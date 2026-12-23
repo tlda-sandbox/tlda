@@ -109,6 +109,14 @@ The supported IDs in `agy models` have the prefix `gemini-4-neon`,
 `gemini-helium`, `gemini-4-hydrogen` or `gemini-4-carbon` followed by
 `-low`, `-medium` or `-high`. Neon, Helium and Hydrogen also support `-xhigh`.
 
+When the server offers named accounts, choose **AGY Cloud** in Mint's project
+picker, then choose a name, model and account. The agent starts in the
+account's Antigravity project. Give it its paper or other work through Fleet.
+Local Mint still opens a local checkout. From MCP, the equivalent request is
+`cloud_launch(machine="agy-example", account="author.one", name="proof-reader")`.
+Omitting `account` uses the configured default. An unavailable account never
+falls back to another login.
+
 To enable this on testing, install the
 [project setup script](../scripts/agy-cloud-worker/environment-setup.sh)
 in the remote project. Set `TLDA_FLEET_SERVER` to the private HTTPS origin,
@@ -131,6 +139,43 @@ cloudMachines:
       daemonKey: launcher:testing
       projectId: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 ```
+
+For account selection, keep the same `TLDA_CLOUD_MACHINE` in each provider
+project. Install the account-aware launcher on each participating machine
+and the updated server before enabling the following form of `launch`.
+Use Gmail usernames without the domain in the private deployment configuration.
+To keep two assignments on one launcher, put one `account=uuid` pair per
+line in the same private project file. Each pair must match the server.
+A named file requires an account on every launcher request. Only one
+account can use the launcher's current sign-in. Set `enabled: false` on
+the other route to keep its assignment while blocking starts and resumes.
+Use `null` for an account that has no assigned project.
+
+```yaml
+cloudMachines:
+  agy-example:
+    provider: agy
+    launch:
+      defaultAccount: author.one
+      accounts:
+        author.one:
+          daemonKey: launcher:testing
+          projectId: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+        author.two:
+          daemonKey: launcher:testing
+          projectId: bbbbbbbb-aaaa-4ccc-8ddd-eeeeeeeeeeee
+          enabled: false
+```
+
+On each named start and resume the launcher checks `agy login --status`
+under its own user. A browser sign-in alone does not sign in that CLI.
+Before submitting a prompt, Fleet checks the selected remote project and,
+on resume, the saved conversation ID in that same CLI session.
+Fleet keeps each agent on its original launcher and project. Re-enable a
+paused route with the original sign-in and project to resume those agents.
+Changing the default only affects new launches. When converting
+an existing route to named accounts, keep its daemon and project together
+under the original account so earlier agents can resume.
 
 In a conversation started from the web, run `tlda-fleet call login` and
 `tlda-fleet call inbox`. That workspace has its own Fleet identity. Its

@@ -1,20 +1,25 @@
-import { appendFileSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { accessSync, appendFileSync, closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { stripVTControlCharacters } from 'node:util'
+import { promisify, stripVTControlCharacters } from 'node:util'
 import { isAgyCloudSessionId } from '../shared/cloud-session-identity.mjs'
-import { AGY_CLOUD_MODELS } from '../shared/agy-cloud-model.mjs'
+import { AGY_CLOUD_MODELS, isAgyAccount } from '../shared/agy-cloud-model.mjs'
 
-const allowedFields = new Set(['projectId', 'workspaceId', 'conversationId', 'model'])
+const allowedFields = new Set(['projectId', 'workspaceId', 'conversationId', 'model', 'account'])
 const activeStates = new Set(['working', 'tool_use'])
+const execFileAsync = promisify(execFile)
 const canonicalUuid = value => isAgyCloudSessionId(value) && value === value.toLowerCase()
+const gmailHandle = account => account.replaceAll('.', '')
 const shellQuote = value => `'${value.replaceAll("'", "'\\''")}'`
 const refused = reason => ({ state: 'refused', reason })
 const unknown = reason => ({ state: 'unknown', reason })
 const root = fileURLToPath(new URL('../', import.meta.url))
+const helpVersion = /^Version \d+\.\d+\.\d+(?:[-+][\w.-]+)?$/
+const promptLine = /^[>❯›⟩](?:[ \t]|$)/u
 
 // AGY invokes the status command locally with JSON on stdin. Persist only
 // the provider ID and the state needed to release this particular client.
@@ -32,13 +37,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   recordStatus(process.argv[2], input)
 }
 
-async function conversationReadyForRelease(file, resuming) {
+async function conversationReadyForRelease(file, resuming, offset) {
   let contents
   try { contents = await readFile(file, 'utf8') } catch (error) {
     if (error.code === 'ENOENT') return null
     throw error
   }
-  const observations = contents.split('\n').slice(0, -1).map(line => JSON.parse(line))
+  const observations = contents.slice(offset).split('\n').slice(0, -1).map(line => JSON.parse(line))
   const last = observations.at(-1)
   if (!last?.id) return null
   if (resuming && activeStates.has(last.state)) return last.id
@@ -53,7 +58,21 @@ function nativeResumeIdFromExit(output) {
   return canonicalUuid(id) ? id : null
 }
 
-function readApprovedProjectId(configDir) {
+function helpIdentity(lines, projectId, conversationId) {
+  const projects = lines.filter(line => line.startsWith('Remote project:'))
+  const value = projects.length === 1 ? projects[0].slice('Remote project:'.length).trim() : ''
+  const actual = canonicalUuid(value) ? value : / \(([0-9a-f-]{36})\)$/.exec(value)?.[1]
+  if (!canonicalUuid(actual)) return { reason: 'provider-project-unverified' }
+  if (actual !== projectId) return { reason: 'provider-project-mismatch' }
+  const conversations = lines.filter(line => line.startsWith('Conversation:'))
+  if (conversationId === undefined ? conversations.length !== 0
+    : conversations.length !== 1 || conversations[0].slice('Conversation:'.length).trim() !== conversationId) {
+    return { reason: 'provider-conversation-mismatch' }
+  }
+  return { projectId: actual }
+}
+
+function readProjectApproval(configDir) {
   const dir = join(configDir, 'secrets')
   const file = join(dir, 'TLDA_AGY_CLOUD_PROJECT_ID_TESTING')
   const uid = process.getuid?.()
@@ -76,27 +95,78 @@ function readApprovedProjectId(configDir) {
     if (!stat.isFile() || (stat.mode & 0o777) !== 0o600 || (uid !== undefined && stat.uid !== uid)) {
       throw new Error(`${file} must be a mode-600 regular file owned by the daemon user`)
     }
-    const id = stat.size <= 38 ? readFileSync(fd, 'utf8').replace(/\r?\n$/, '') : ''
-    if (id.length !== 36 || !canonicalUuid(id)) throw new Error(`${file} must contain one lowercase project UUID`)
-    return id
+    const maxBytes = 4096
+    if (stat.size > maxBytes) throw new Error(`${file} exceeds the ${maxBytes}-byte project approval limit`)
+    const buffer = Buffer.alloc(stat.size + 1)
+    const bytes = readSync(fd, buffer, 0, buffer.length, 0)
+    if (bytes !== stat.size) throw new Error(`${file} changed while reading project approval`)
+    const content = buffer.toString('utf8', 0, bytes).replace(/\r?\n$/, '')
+    if (content.length === 36 && canonicalUuid(content)) return { projectId: content }
+
+    const projectsByAccount = new Map()
+    const handles = new Set(), projects = new Set()
+    for (const line of content.split(/\r?\n/)) {
+      const [account, projectId, extra] = line.split('=')
+      if (!isAgyAccount(account) || projectId?.length !== 36 || !canonicalUuid(projectId) || extra !== undefined ||
+          handles.has(gmailHandle(account)) || projects.has(projectId)) {
+        throw new Error(`${file} must contain one lowercase project UUID or distinct account=UUID lines`)
+      }
+      projectsByAccount.set(account, projectId)
+      handles.add(gmailHandle(account))
+      projects.add(projectId)
+    }
+    return { projectsByAccount }
   } finally {
     closeSync(fd)
   }
 }
 
-function createAgyCloudStarter({ approvedProjectId, env = process.env, spawnClient }) {
+function resolveAgyExecutable(cwd, pathValue = '/usr/bin:/bin') {
+  for (const directory of pathValue.split(delimiter)) {
+    const candidate = resolve(cwd, directory, 'agy')
+    try {
+      if (!statSync(candidate).isFile()) continue
+      accessSync(candidate, constants.X_OK)
+      return realpathSync(candidate)
+    } catch { /* continue searching the launcher's PATH */ }
+  }
+  return null
+}
+
+async function agyAccountRefusal(executable, account, options) {
+  let stdout, stderr
+  try {
+    ({ stdout, stderr } = await execFileAsync(executable, ['login', '--status'], {
+      ...options, timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: 4096,
+    }))
+  } catch (error) {
+    const signedOut = error.code === 1 && !error.signal && !error.killed && !error.stdout?.trim() &&
+      error.stderr?.trim() === "Error: not signed in; run 'agy login' to sign in"
+    return signedOut ? 'account-signed-out' : 'account-unverified'
+  }
+  const signedIn = /^Signed in as ([a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*)@([a-z0-9-]+(?:\.[a-z0-9-]+)+) \(Google OAuth\)\.$/i.exec(stdout.trim())
+  if (stderr.trim() || !signedIn) return 'account-unverified'
+  const [, local, domain] = signedIn
+  const handle = local.toLowerCase()
+  return domain.toLowerCase() === 'gmail.com' && isAgyAccount(handle) &&
+    gmailHandle(handle) === gmailHandle(account) ? null : 'account-mismatch'
+}
+
+function createAgyCloudStarter({ approval, env = process.env, spawnClient }) {
   const activeWorkspaces = new Set()
   return async params => {
-    if (!approvedProjectId) return refused('launcher-disabled')
+    if (!approval) return refused('launcher-disabled')
     if (!params || typeof params !== 'object' || Array.isArray(params) ||
         Object.keys(params).some(key => !allowedFields.has(key))) return refused('invalid-launch-request')
-    const { projectId, workspaceId, conversationId, model } = params
+    const { projectId, workspaceId, conversationId, model, account } = params
     if (!canonicalUuid(projectId) || !canonicalUuid(workspaceId) ||
         (model !== undefined && !AGY_CLOUD_MODELS.includes(model)) ||
+        (account !== undefined && !isAgyAccount(account)) ||
         (conversationId !== undefined && !canonicalUuid(conversationId)) ||
         workspaceId === projectId || conversationId === workspaceId || conversationId === projectId) {
       return refused('invalid-launch-request')
     }
+    const approvedProjectId = approval.projectsByAccount ? approval.projectsByAccount.get(account) : approval.projectId
     if (projectId !== approvedProjectId) return refused('project-not-approved')
     if (activeWorkspaces.has(workspaceId)) return refused('workspace-start-in-progress')
 
@@ -114,26 +184,73 @@ function createAgyCloudStarter({ approvedProjectId, env = process.env, spawnClie
       })
       const login = conversationId ? 'tlda-fleet call login' : `TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login`
       const prompt = `Run \`${login}\`. If login succeeds, run \`tlda-fleet call inbox\` and handle assigned work there. To send a file, put a Markdown link to its absolute path outside backticks in the chat message and check the sent thread for the attachment.`
-      const clientEnv = { TERM: 'xterm-256color' }
+      const clientEnv = { TERM: 'xterm-256color', PWD: cwd }
       for (const key of ['HOME', 'PATH', 'LANG', 'TMPDIR']) {
         if (env[key]) clientEnv[key] = env[key]
       }
       const spawn = spawnClient ?? (await import('node-pty')).spawn
       // A suffixed model already selects effort. Keep the original flags for older workers.
       const selection = model === undefined ? ['--model', 'gemini-4-neon', '--effort', 'low'] : ['--model', model]
+      let executable = 'agy'
+      if (account !== undefined) {
+        // Resolve once so the status subprocess and the PTY cannot search different PATHs.
+        executable = resolveAgyExecutable(cwd, clientEnv.PATH)
+        if (!executable) return refused('account-unverified')
+        const reason = await agyAccountRefusal(executable, account, { cwd, env: clientEnv })
+        if (reason) return refused(reason)
+      }
       spawnInvoked = true
-      client = spawn('agy', ['--no-server', '--remote-agent', `--project=${projectId}`,
+      client = spawn(executable, ['--no-server', '--remote-agent', `--project=${projectId}`,
         ...(conversationId ? [`--conversation=${conversationId}`] : []),
-        ...selection, '--settings', settings, '--prompt-interactive', prompt],
-      { cwd, cols: 256, rows: 40, env: clientEnv })
+        ...selection, '--settings', settings],
+      { cwd, cols: 512, rows: 40, env: clientEnv })
+      let stage = 'startup', output = '', lastOutput = 0, observedProject, statusOffset
+      const write = (nextStage, input) => {
+        stage = nextStage
+        output = ''
+        client.write(input)
+      }
       client.onData(chunk => {
         if (releaseRequested) closeOutput = (closeOutput + chunk).slice(-16_384)
+        else if (stage !== 'submitted' && output.length <= 2_000_000) {
+          output += chunk
+          lastOutput = Date.now()
+        }
       })
       client.onExit(result => { exit = result })
 
       const deadline = Date.now() + 240_000
+      while (stage !== 'submitted' && !exit && Date.now() < deadline) {
+        if (output.length > 2_000_000) return unknown('provider-project-unverified')
+        const screen = stripVTControlCharacters(output)
+        const lines = screen.split(/\r?\n/).map(line => line.trim())
+        const composerIndex = lines.findLastIndex(line => promptLine.test(line))
+        const composer = lines[composerIndex]
+        const shortcuts = screen.includes('? for shortcuts')
+        const helpIndex = lines.findLastIndex(line => helpVersion.test(line))
+        const emptyComposer = shortcuts && composer?.length === 1 && composerIndex > helpIndex
+        const quiet = Date.now() - lastOutput >= 350
+        if (stage === 'startup' && emptyComposer && screen.includes('remote workspace')) {
+          write('help', '/help\r')
+        } else if (stage === 'help' && quiet && helpIndex >= 0) {
+          if (lines.findIndex(line => helpVersion.test(line)) !== helpIndex) return unknown('provider-project-unverified')
+          const identity = helpIdentity(lines.slice(helpIndex + 1), projectId, conversationId)
+          if (identity.reason) return unknown(identity.reason)
+          observedProject = identity.projectId
+          write('composer', '\x1b')
+        } else if (stage === 'composer' && emptyComposer) {
+          write('prompt', `\x1b[200~${prompt}\x1b[201~`)
+        } else if (stage === 'prompt' && quiet && composer?.slice(1).trimStart() === prompt) {
+          // The status hook can report activity while a resumed conversation loads.
+          statusOffset = lstatSync(statusFile, { throwIfNoEntry: false })?.size ?? 0
+          write('submitted', '\r')
+        }
+        if (stage !== 'submitted' && !exit) await delay(100)
+      }
+      if (stage !== 'submitted') return unknown(observedProject ? 'provider-turn-unconfirmed' : 'provider-project-unverified')
+
       while (!exit && Date.now() < deadline) {
-        const id = await conversationReadyForRelease(statusFile, Boolean(conversationId))
+        const id = await conversationReadyForRelease(statusFile, Boolean(conversationId), statusOffset)
         if (id === projectId || id === workspaceId || (id && conversationId && id !== conversationId)) {
           return unknown('provider-conversation-mismatch')
         }
@@ -150,7 +267,8 @@ function createAgyCloudStarter({ approvedProjectId, env = process.env, spawnClie
               (conversationId && resumeId !== conversationId)) {
             return unknown('provider-release-unverified')
           }
-          return { state: 'started', projectId, conversationId: resumeId, verified: true }
+          return { state: 'started', projectId: observedProject, conversationId: resumeId, verified: true,
+            ...(account === undefined ? {} : { account }) }
         }
         await delay(250)
       }
@@ -170,14 +288,14 @@ function createAgyCloudStarter({ approvedProjectId, env = process.env, spawnClie
 }
 
 export function agyCloudStartHandlers({ envName, configDir, log = console, env, spawnClient }) {
-  let approvedProjectId
+  let approval
   if (envName === 'testing') {
-    try { approvedProjectId = readApprovedProjectId(configDir) } catch (error) {
+    try { approval = readProjectApproval(configDir) } catch (error) {
       log.warn(`AGY testing launcher is disabled because ${error.message}`)
       return { 'agy-cloud-start': () => refused('launcher-disabled') }
     }
   }
-  const start = createAgyCloudStarter({ approvedProjectId, env, spawnClient })
+  const start = createAgyCloudStarter({ approval, env, spawnClient })
   return {
     'agy-cloud-start': ({ type, id, op, operation_id, fleet_operation, ...params }) => start(params),
   }

@@ -1,5 +1,5 @@
-import { canonicalCloudSession, cloudSessionFleetId, isCloudSessionId } from '../../shared/cloud-session-identity.mjs'
-import { AGY_CLOUD_MODELS } from '../../shared/agy-cloud-model.mjs'
+import { agyAccountProblem, canonicalCloudSession, cloudSessionFleetId, isCloudSessionId } from '../../shared/cloud-session-identity.mjs'
+import { AGY_CLOUD_MODELS, isAgyAccount } from '../../shared/agy-cloud-model.mjs'
 
 // The routine fire API's documented limit on `text`.
 const MAX_PROMPT_CHARS = 65536
@@ -41,23 +41,40 @@ export function createCloudLaunch({ machines = {}, fleetStore, fireRoutine, clou
   // pass the availability check and each start a session.
   const launching = new Set()
 
-  return async function launch({ machine, name, prompt, model, launchedBy, operationId }) {
+  return async function launch({ machine: target, name, prompt, model, launchedBy, operationId }) {
     if (typeof launchedBy !== 'string' || !launchedBy) throw failure('refused', 'a launch needs the logged-in identity that asked for it')
-    if (typeof machine !== 'string' || !Object.hasOwn(machines, machine)) throw failure('refused', `${JSON.stringify(machine ?? null)} is not a configured cloud machine (server.yaml cloudMachines: ${Object.keys(machines).join(', ') || 'none'})`)
+    // Older servers reject a non-string machine. A separate account option
+    // would be silently dropped there and could start the wrong account.
+    const explicit = typeof target !== 'string'
+    if (explicit && (typeof target?.name !== 'string' || !isAgyAccount(target.account) ||
+        Object.keys(target).some(k => !['name', 'account'].includes(k)))) {
+      throw failure('refused', 'expected a cloud machine name or a machine with an AGY account handle')
+    }
+    const machine = explicit ? target.name : target
+    if (!Object.hasOwn(machines, machine)) throw failure('refused', `${JSON.stringify(machine)} is not a configured cloud machine (server.yaml cloudMachines: ${Object.keys(machines).join(', ') || 'none'})`)
     const agy = machines[machine].provider === 'agy'
+    if (explicit && !agy) throw failure('refused', 'account selection is only available for AGY cloud machines')
     if (model !== undefined) {
       if (!agy) throw failure('refused', `model selection is only available for AGY cloud machines. ${machine} uses ${machines[machine].provider || 'claude'}.`)
-      if (!AGY_CLOUD_MODELS.includes(model)) throw failure('refused', `unsupported AGY model ${JSON.stringify(model)}. Expected an exact Gemini model and effort ID.`)
+      if (!AGY_CLOUD_MODELS.includes(model)) throw failure('refused', 'unsupported AGY model. Expected an exact Gemini model and effort ID.')
     }
     if (!agy && (machines[machine]?.provider || 'claude') !== 'claude') {
       throw failure('refused', `cloud machine ${machine} uses provider "${machines[machine].provider}"; cloud_launch routines are only supported for provider "claude"`)
     }
-    const routine = machines[machine].launch
+    let routine = machines[machine].launch
     if (!routine) throw failure('refused', `cloud machine ${machine} has no launch routine (server.yaml cloudMachines.${machine}.launch)`)
     if (typeof name !== 'string' || !name.trim()) throw failure('refused', 'a name is required')
     if (agy) {
       if (prompt != null) throw failure('refused', 'AGY starts with a fixed Fleet login. Send work to the named agent through Fleet.')
       if (!launchAgy || !operationId) throw failure('refused', 'AGY requires a configured launcher and a Fleet operation ID')
+      if (explicit || routine.accounts) {
+        const account = explicit ? target.account : routine.defaultAccount
+        if (!routine.accounts || !Object.hasOwn(routine.accounts, account)) throw failure('refused', 'AGY account is not configured on this machine')
+        const route = routine.accounts[account]
+        const problem = agyAccountProblem(route)
+        if (problem) throw failure('refused', `AGY account ${account} is ${problem}`)
+        routine = { daemonKey: route.daemonKey, projectId: route.projectId, account }
+      }
     } else {
       if (typeof prompt !== 'string' || !prompt.trim()) throw failure('refused', 'a first prompt is required: a launched session runs it as its first turn')
       if (prompt.length > MAX_PROMPT_CHARS) throw failure('refused', `the first prompt is ${prompt.length} characters; the routine fire API accepts at most ${MAX_PROMPT_CHARS}`)

@@ -9,10 +9,11 @@ import { MailboxLibrarian } from '../../shared/mailbox-librarian.ts'
 import { SpawnLibrarian } from '../../shared/spawn-librarian.ts'
 import { validateCloudMachinesConfig } from '../../shared/cloud-session-identity.mjs'
 import { rejectMatchingWsRequests } from '../../shared/fleet-transport.mjs'
-import { agyProcessStart, createAgyCloudLaunch } from './agy-cloud.mjs'
+import { agyCloudAvailability, agyProcessStart, createAgyCloudLaunch } from './agy-cloud.mjs'
 import { createCloudJoin } from './cloud-join.mjs'
 import { createCloudLaunch } from './cloud-launch.mjs'
 import { createCloudMachineWake } from './cloud-machine-wake.mjs'
+import { buildSpawnMailboxStatus } from './spawn-mailbox-status.mjs'
 import { createDaemonRpcSender } from './spawn-launch-rpc.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'tlda-agy-cloud-'))
@@ -24,11 +25,16 @@ const conversationId = randomUUID()
 const machine = 'cloud-test'
 const daemonKey = 'launcher:testing'
 const config = { daemonKey, projectId }
-const machines = { [machine]: { provider: 'agy', launch: config } }
+const machinesFor = launch => ({ [machine]: { provider: 'agy', launch } })
+const legacy = machinesFor(config)
+const account = 'author.one'
+const other = { daemonKey: 'alternate:testing', projectId: randomUUID() }
+const named = { defaultAccount: 'author.two', accounts: { [account]: config, 'author.two': other, 'author.three': null } }
+const selected = { name: machine, account }
 const started = { state: 'started', verified: true, projectId, conversationId }
 const args = { machine, name: 'cloud-worker', operationId: randomUUID(), launchedBy: 'fleet:author' }
 
-function setup(t, run = () => started) {
+function setup(t, run = () => started, machines = legacy) {
   const store = new FleetStore(join(root, randomUUID() + '.db'), { taskDoc: false })
   t.after(() => store.close())
   const calls = [], reports = [], warnings = []
@@ -58,12 +64,13 @@ function setup(t, run = () => started) {
 }
 
 test('AGY launch is opt-in, project-specific, and cannot forward instructions or choose its own daemon', async t => {
-  assert.equal(validateCloudMachinesConfig(machines), machines)
+  assert.equal(validateCloudMachinesConfig(legacy), legacy)
   for (const launch of [{}, { ...config, model: 'other' }, { ...config, projectId: 'name' },
     { ...config, daemonKey: machine + ':cloud' }, { ...config, daemonKey: 'host' }]) {
     assert.throws(() => validateCloudMachinesConfig({ [machine]: { provider: 'agy', launch } }), /launch/)
   }
   const { launch, calls, store, cloudJoin, wake } = setup(t)
+  await assert.rejects(launch({ ...args, machine: selected }), /account is not configured/)
   await assert.rejects(launch({ ...args, prompt: 'do this' }), /fixed Fleet login/)
   await assert.rejects(launch({ ...args, launchedBy: '' }), /logged-in/)
   await assert.rejects(launch({ ...args, operationId: null }), /operation ID/)
@@ -79,6 +86,134 @@ test('AGY launch is opt-in, project-specific, and cannot forward instructions or
   store.setAgentDaemonRoute(id, machine + ':testing')
   assert.equal(await wake.route(id), null)
   await assert.rejects(launch(args), /unavailable/)
+  assert.equal(calls.length, 0)
+})
+
+test('named AGY routes are closed and distinct. The picker exposes only unambiguous handles and connectivity', () => {
+  const machines = machinesFor(named)
+  assert.equal(validateCloudMachinesConfig(machines), machines)
+  for (const invalid of [
+    { ...config, enabled: true }, { ...config, enabled: false }, { ...named, enabled: false },
+    { accounts: named.accounts }, { ...named, defaultAccount: 'missing' }, { ...named, ...config },
+    { ...named, accounts: [] }, { ...named, accounts: null },
+    ...['authorone', '.author', 'author..two', 'author.', 'Author', 'author@example.org'].map(key =>
+      ({ ...named, accounts: { ...named.accounts, [key]: null } })),
+    ...[{ ...config, token: 'secret' }, { ...config, daemonKey: machine + ':testing' },
+      { ...config, enabled: 'false' }, { ...config, enabled: null }, { ...config, enabled: 0 },
+      { ...other, enabled: false }, { enabled: false },
+      { ...config, projectId: other.projectId }, { daemonKey }, false].map(route =>
+      ({ ...named, accounts: { ...named.accounts, [account]: route } })),
+  ]) assert.throws(() => validateCloudMachinesConfig(machinesFor(invalid)), /launch/)
+  const connections = new Map([[daemonKey, { readyState: 1 }], [other.daemonKey, { readyState: 3 }]])
+  assert.deepEqual(agyCloudAvailability(machines, connections), {
+    machine, defaultAccount: named.defaultAccount, accounts: [
+      { name: account, available: true },
+      { name: 'author.two', available: false, reason: 'Launcher disconnected' },
+      { name: 'author.three', available: false, reason: 'Account unavailable' },
+    ],
+  })
+  for (const ambiguous of [{}, legacy, { ...machines, second: machines[machine] }]) {
+    assert.deepEqual(agyCloudAvailability(ambiguous, connections), { machine: null, defaultAccount: null, accounts: [] })
+  }
+})
+
+function sharedLauncherAccounts(enabled) {
+  return {
+    [account]: { ...config, enabled },
+    [named.defaultAccount]: { daemonKey, projectId: other.projectId, enabled: !enabled },
+    'author.three': null,
+  }
+}
+
+test('a disabled account on a shared daemon cannot reserve a launch explicitly or by default', async t => {
+  const routes = { defaultAccount: account, accounts: sharedLauncherAccounts(false) }
+  const machines = validateCloudMachinesConfig(machinesFor(routes))
+  const { launch, login, cloudJoin, calls, store, mailboxes } = setup(t,
+    () => ({ ...started, projectId: other.projectId, account: named.defaultAccount }), machines)
+  const claim = t.mock.method(cloudJoin, 'claim')
+  assert.deepEqual(agyCloudAvailability(machines, new Map([[daemonKey, { readyState: 1 }]])).accounts, [
+    { name: account, available: false, reason: 'Account disabled' },
+    { name: named.defaultAccount, available: true },
+    { name: 'author.three', available: false, reason: 'Account unavailable' },
+  ])
+  const disabled = { message: `refused: AGY account ${account} is disabled` }
+  await assert.rejects(launch(args), disabled)
+  routes.defaultAccount = named.defaultAccount
+  await assert.rejects(launch({ ...args, machine: selected }), disabled)
+  assert.equal(claim.mock.callCount(), 0)
+  assert.equal(calls.length, 0)
+  assert.deepEqual(store.getLiveAgentsByFriendlyName(args.name), [])
+  const { agent_id: id, mailbox_id: box } = await launch(args)
+  login(id)
+  await tick()
+  assert.equal(mailboxes.get(box).status, 'completed')
+  assert.equal(claim.mock.callCount(), 1)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][0], daemonKey)
+  assert.equal(calls[0][2].projectId, other.projectId)
+  assert.equal(calls[0][2].account, named.defaultAccount)
+  assert.equal(Object.hasOwn(store.getAgent(id).metadata.agy_launch, 'enabled'), false)
+})
+
+test('disabled legacy and named resumes keep the original conversation and leave the same mail unclaimed', async t => {
+  for (const legacyStart of [true, false]) {
+    const routes = { defaultAccount: named.defaultAccount, accounts: sharedLauncherAccounts(true) }
+    const machines = machinesFor(legacyStart ? config : routes)
+    const { launch, login, store, mail, calls, wake } = setup(t,
+      n => legacyStart && n === 1 ? started : { ...started, account }, machines)
+    const model = 'gemini-helium-high'
+    const { agent_id: id } = await launch({ ...args, machine: legacyStart ? machine : selected, model })
+    login(id)
+    await tick()
+    const original = store.getAgent(id).metadata.agy_launch
+    assert.equal(original.conversationId, conversationId)
+    assert.equal(original.account, legacyStart ? undefined : account)
+    const event = { sourceEventId: await mail(id) }
+    const claim = t.mock.method(store, 'claimHostedDispatch')
+    machines[machine].launch = routes
+    routes.accounts = sharedLauncherAccounts(false)
+    assert.equal((await wake.notify(id, event)).reason, `AGY account ${account} is disabled`)
+    assert.equal((await wake.route(id)).resume, null)
+    routes.accounts[account] = { ...config, projectId: randomUUID(), enabled: false }
+    assert.match((await wake.notify(id, event)).reason, /association changed/)
+    assert.equal(claim.mock.callCount(), 0)
+    assert.equal(store.isUnreadPending(event.sourceEventId, id), true)
+    assert.equal(calls.length, 1)
+    assert.deepEqual(store.getAgent(id).metadata.agy_launch, original)
+    routes.accounts = sharedLauncherAccounts(true)
+    assert.equal((await wake.notify(id, event)).status, 'started')
+    assert.equal(claim.mock.callCount(), 1)
+    assert.equal(calls.length, 2)
+    assert.deepEqual(calls[1].slice(0, 3), [daemonKey, 'agy-cloud-start', {
+      projectId, workspaceId: original.workspaceId, conversationId, model, account,
+    }])
+    assert.deepEqual(store.getAgent(id).metadata.agy_launch, original)
+  }
+})
+
+test('invalid, absent and unavailable AGY accounts never fall through to another route', async t => {
+  const machines = { ...machinesFor(named), unrelated: { provider: 'muse' } }
+  const { launch, calls, store } = setup(t, undefined, machines)
+  for (const target of [{ name: machine }, { ...selected, account: null }, { ...selected, account: 'author@example.org' },
+    { ...selected, daemonKey }, { ...selected, projectId }, { ...selected, account: 'constructor' },
+    { ...selected, name: 'unrelated' }, { ...selected, account: 'authorone' }, { ...selected, account: 'author.three' }]) {
+    await assert.rejects(launch({ ...args, machine: target }), error => {
+      assert.match(error.message, /^refused: .*account/)
+      assert.doesNotMatch(error.message, /@|launcher:|[0-9a-f]{8}-/)
+      return true
+    })
+  }
+  machines[machine].launch = { ...named, defaultAccount: 'author.three' }
+  await assert.rejects(launch(args), /unavailable/)
+  assert.deepEqual(store.getLiveAgentsByFriendlyName(args.name), [])
+  assert.equal(calls.length, 0)
+})
+
+test('a reservation collision reports the Fleet conflict without the private workspace ID', async t => {
+  const { launch, calls, store } = setup(t, undefined, machinesFor(named))
+  t.mock.method(store, 'getAgentsByCloudSession', () => ['a', 'b'].map(id =>
+    ({ id: 'fleet:' + id, metadata: { cloud_session_provider: 'agy' } })))
+  await assert.rejects(launch({ ...args, machine: selected }), /cloud session \[workspace\] is recorded on 2 agents/)
   assert.equal(calls.length, 0)
 })
 
@@ -145,6 +280,120 @@ test('the protected AGY model survives login and is used for the next inbox turn
   assert.deepEqual(calls[1][2], { projectId, workspaceId, conversationId, model })
 })
 
+test('each reservation pins the explicit or default account, project, daemon and model through login and wake', async t => {
+  for (const [request, handle, route, model] of [
+    [{ ...args, machine: selected, model: 'gemini-helium-high' }, account, config, 'gemini-helium-high'],
+    [args, named.defaultAccount, other, 'gemini-4-neon-low'],
+  ]) {
+    const machines = machinesFor(named)
+    const receipt = { ...started, projectId: route.projectId, account: handle }
+    const { launch, login, store, calls, mail, wake, mailboxes } = setup(t, () => receipt, machines)
+    const pending = await launch(request)
+    const { agent_id: id, mailbox_id: box } = pending
+    const { workspaceId } = store.getAgent(id).metadata.agy_launch
+    const params = { projectId: route.projectId, workspaceId, model, account: handle }
+    assert.deepEqual(calls[0].slice(0, 3), [route.daemonKey, 'agy-cloud-start', params])
+    assert.deepEqual(pending, { pending: true, status: 'pending', mailbox_id: box, agent_id: id, name: args.name,
+      launched_by: args.launchedBy, model, account: handle })
+    assert.equal((await buildSpawnMailboxStatus(mailboxes.get(box))).account, handle)
+    const stale = login(id)
+    await tick()
+    const status = await buildSpawnMailboxStatus(mailboxes.get(box))
+    assert.equal(status.status, 'completed')
+    assert.equal(status.account, handle)
+    assert.doesNotMatch(JSON.stringify(status), new RegExp([projectId, other.projectId, workspaceId, conversationId].join('|')))
+    store.commitCloudAgentLogin({
+      agent: { ...stale, metadata: { ...stale.metadata, agy_launch: { account: 'replacement', ...other } } },
+      expectedSession: workspaceId, expectedMachine: machine, daemonKey: machine + ':testing',
+    })
+    assert.deepEqual(store.getAgent(id).metadata.agy_launch, {
+      ...params, machine, daemonKey: route.daemonKey, conversationId, operationId: args.operationId,
+    })
+    machines[machine].launch = { ...named, defaultAccount: 'author.three' }
+    assert.equal((await wake.notify(id, { sourceEventId: await mail(id) })).status, 'started')
+    assert.deepEqual(calls[1].slice(0, 3), [route.daemonKey, 'agy-cloud-start', { ...params, conversationId }])
+    const event = { sourceEventId: await mail(id) }
+    for (const changed of [undefined, route, { ...named, accounts: { [handle]: null } },
+      { ...named, accounts: { replacement: route } }, { ...named, accounts: { [handle]: { ...route, projectId: randomUUID() } } },
+      { ...named, accounts: { [handle]: { ...route, daemonKey: 'moved:testing' } } }]) {
+      machines[machine].launch = changed
+      assert.match((await wake.notify(id, event)).reason, /disabled|association changed/)
+    }
+    assert.equal(calls.length, 2)
+  }
+})
+
+test('only an exact legacy route with a verified conversation gains a named RPC. No record is relabeled', async t => {
+  const machines = machinesFor(config)
+  const { launch, login, mail, wake, store, calls, cloudJoin } = setup(t, n =>
+    n === 1 ? started : n === 2 ? { state: 'unknown' } : { ...started, account }, machines)
+  const { agent_id: id } = await launch(args)
+  login(id)
+  const { agent_id: unverified } = await launch({ ...args, name: 'unverified', operationId: randomUUID() })
+  login(unverified)
+  const webSession = randomUUID()
+  const { agent_id: web } = await cloudJoin.identity(webSession, machine)
+  await cloudJoin.claim(web, webSession, machine)
+  login(web)
+  await tick()
+  const original = store.getAgent(id).metadata.agy_launch
+  assert.equal(Object.hasOwn(original, 'account'), false)
+  assert.equal(original.conversationId, conversationId)
+  for (const launch of [config, named]) {
+    machines[machine].launch = launch
+    assert.equal((await wake.route(id)).problem, null)
+    assert.match((await wake.notify(unverified)).reason, /No verified AGY conversation/)
+    assert.equal(await wake.route(web), null)
+  }
+  const event = { sourceEventId: await mail(id) }
+  for (const mismatch of [null, { ...config, projectId: randomUUID() }, { ...config, daemonKey: 'other:testing' }]) {
+    machines[machine].launch = { ...named, accounts: { ...named.accounts, [account]: mismatch } }
+    assert.match((await wake.notify(id, event)).reason, /association changed/)
+  }
+  machines[machine].launch = named
+  assert.equal((await wake.notify(id, event)).status, 'started')
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls[2].slice(0, 3), [daemonKey, 'agy-cloud-start', {
+    projectId, conversationId, workspaceId: original.workspaceId, account,
+  }])
+  assert.deepEqual(store.getAgent(id).metadata.agy_launch, original)
+  assert.equal(store.getAgent(web).metadata.agy_launch, undefined)
+})
+
+test('only a matching named confirmation can bind. Refusal is final, missing proof is indeterminate', async t => {
+  for (const result of [started, { ...started, account: 'authorone' }, { ...started, account: 'private@example.org' },
+    ...['invalid-launch-request', 'account-signed-out', 'account-mismatch', 'account-unverified'].map(reason => ({ state: 'refused', reason }))]) {
+    const { launch, login, store, calls, mailboxes } = setup(t, () => result, machinesFor(named))
+    const { agent_id: id, mailbox_id: box } = await launch({ ...args, machine: selected })
+    const refused = result.state === 'refused'
+    if (!refused) login(id)
+    await tick()
+    const status = await buildSpawnMailboxStatus(mailboxes.get(box))
+    assert.equal(status.account, account)
+    assert.equal(status.status, refused ? 'failed' : 'indeterminate')
+    if (refused) assert.ok(status.reason.includes(result.reason))
+    assert.doesNotMatch(JSON.stringify(status), /private|@/)
+    assert.doesNotMatch(status.reason, /[0-9a-f]{8}-[0-9a-f]{4}-/)
+    assert.equal(!!store.getAgent(id).dead, refused)
+    assert.equal(store.getAgent(id).metadata.agy_launch.conversationId, undefined)
+    assert.equal(calls.length, 1)
+  }
+})
+
+test('a wrong account confirmation on resume leaves mail unread and cannot trigger another attempt', async t => {
+  const { launch, login, wake, mail, store, calls } = setup(t, n =>
+    ({ ...started, account: n === 1 ? account : named.defaultAccount }), machinesFor(named))
+  const { agent_id: id } = await launch({ ...args, machine: selected })
+  login(id)
+  await tick()
+  const event = { sourceEventId: await mail(id) }
+  assert.equal((await wake.notify(id, event)).status, 'unknown')
+  assert.equal((await wake.notify(id, event)).dispatch.duplicate, true)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1][2].account, account)
+  assert.equal(store.isUnreadPending(event.sourceEventId, id), true)
+})
+
 test('mail committed after the login inbox check and a repeated wake share a single dispatch, even on a mismatch', async t => {
   const { launch, login, store, mail, calls, wake } = setup(t, n => n === 1 ? started : { ...started, conversationId: randomUUID() })
   const { agent_id: id } = await launch(args)
@@ -177,7 +426,9 @@ test('only a pre-send failure or explicit refusal frees the name. A disconnect a
     refusal: { state: 'refused', reason: 'project-not-approved' },
     preSpawn: { state: 'refused', reason: 'client-spawn-failed' },
     withClient: { state: 'unknown', reason: 'launcher-failed' },
-    unrecognized: { state: 'unknown', reason: 'private-provider-output' },
+    projectMismatch: { state: 'unknown', reason: 'provider-project-mismatch', output: 'private-provider-output' },
+    projectUnverified: { state: 'unknown', reason: 'provider-project-unverified', output: 'private-provider-output' },
+    unrecognized: { state: 'unknown', reason: 'provider-project-mismatch: private-provider-output' },
   }
   for (const scenario of ['offline', ...Object.keys(receipts), 'disconnect', 'timeout']) {
     const pendingRpcs = new Map(), daemonConnections = new Map(), sent = []
@@ -195,8 +446,11 @@ test('only a pre-send failure or explicit refusal frees the name. A disconnect a
     assert.equal(sent.length, scenario === 'offline' ? 0 : 1)
     const refused = scenario === 'offline' || receipt?.state === 'refused'
     assert.equal(reports[0].status, refused ? 'failed' : 'indeterminate')
+    const status = await buildSpawnMailboxStatus(reports[0])
+    assert.equal(status.reason, reports[0].error)
     if (receipt && scenario !== 'unrecognized') assert.ok(reports[0].error.includes(`(${receipt.reason})`))
-    assert.doesNotMatch(reports[0].error, /secret|private-provider-output/)
+    if (scenario === 'unrecognized') assert.doesNotMatch(status.reason, /provider-project-mismatch/)
+    assert.doesNotMatch(JSON.stringify([reports[0], status]), /secret|private-provider-output/)
     assert.equal(!!store.getAgent(id).dead, refused)
     assert.equal(store.checkNameAvailable([args.name], { asFriendlyName: true }).length, refused ? 0 : 1)
     await assert.rejects(launch(args), /unavailable|already reserved/)

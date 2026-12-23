@@ -6,3 +6,7 @@ export const AGY_CLOUD_MODELS = Object.freeze([
   'gemini-helium-low', 'gemini-helium-medium', 'gemini-helium-high', 'gemini-helium-xhigh',
   'gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh',
 ])
+
+// Keep dots in the configured handle and on the wire. Only Gmail identity
+// comparisons ignore them.
+export const isAgyAccount = value => typeof value === 'string' && /^[a-z0-9]+(?:\.[a-z0-9]+)*$/.test(value)

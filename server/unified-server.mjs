@@ -187,7 +187,7 @@ import { createCloudJoin } from './lib/cloud-join.mjs'
 import { createCloudSessionReader, createCloudSessionStateReader } from './lib/claude-cloud-session-access.mjs'
 import { createCloudLaunchWatch } from './lib/cloud-launch-watch.mjs'
 import { createCloudLaunch } from './lib/cloud-launch.mjs'
-import { agyProcessStart, createAgyCloudLaunch } from './lib/agy-cloud.mjs'
+import { agyCloudAvailability, agyProcessStart, createAgyCloudLaunch } from './lib/agy-cloud.mjs'
 import { createHostedDocuments } from './lib/hosted-documents.mjs'
 import { hostedCompletionOwner, needsLocalAttachmentCopy, ownMailboxCompletionOwner } from './lib/hosted-completion-delivery.mjs'
 import { readerFetchRefRecord } from './lib/reader-fetch-ref.mjs'
@@ -5655,6 +5655,10 @@ app.get('/api/fleet/seat-usage', requireRead, async (req, res) => {
   res.json(result)
 })
 
+app.get('/api/fleet/agy-cloud', requireRead, (req, res) => {
+  res.set('Cache-Control', 'no-store').json(agyCloudAvailability(serverRuntimeConfig.cloudMachines || {}, daemonConnections))
+})
+
 app.get('/api/fleet/spawn-availability', requireRead, async (req, res) => {
   const context = await resolveSpawnModelContext({ project: req.query.project, cwd: req.query.cwd })
   if (context.error) {
@@ -9712,6 +9716,7 @@ async function dispatchFleetWsMessage(ws, msg) {
   if (type === 'cloud-launch') {
     const launchedBy = ws._tldaLaunchPrincipal || null
     if (!launchedBy) { error('refused: cloud-launch requires a connection logged in as a fleet agent or person; this one is not'); return }
+    if (Object.hasOwn(msg, 'account')) { error('refused: account selection must be part of the cloud machine'); return }
     let launched
     try {
       launched = await coalesceInflight(_cloudLaunchInflight, clientOperationId, () => cloudLaunch({
