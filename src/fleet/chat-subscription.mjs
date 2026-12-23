@@ -20,7 +20,7 @@ import { noteServerDelivery } from './filter-equivalence.mjs'
 
 const NS = 'chat-subscription'
 
-/** @type {Map<string, {filter: unknown, window: number, onEvents: (events: readonly object[], meta: {subId: string, reason: string, browserReceivedAtMs?: number, hasMore?: boolean, nextCursor?: string|null, truncated?: boolean, error?: string|null}) => void, humanId: string|null, humanName: string|null, correlationKey: string|null, newestHeld: (() => string|null)|null, filterKey: string, supportsHistoryIds: boolean, pendingBefore: string|null, retryFirst: boolean, exhaustedBefore: string|null, continuation: {anchor: string|null, cursor: string}|null}>} */
+/** @type {Map<string, {filter: unknown, window: number, onEvents: (events: readonly object[], meta: {subId: string, reason: string, browserReceivedAtMs?: number, hasMore?: boolean, nextCursor?: string|null, truncated?: boolean, error?: string|null}) => void, humanId: string|null, humanName: string|null, correlationKey: string|null, newestHeld: (() => string|null)|null, filterKey: string, supportsHistoryIds: boolean, pendingBefore: string|null, retryFirst: boolean, historyStatus: string, exhaustedBefore: string|null, continuation: {anchor: string|null, cursor: string}|null}>} */
 const _subs = new Map()
 let _nextSubId = 1
 
@@ -132,6 +132,7 @@ export function subscribeChat(filter, window, onEvents, { humanId = null, humanN
     supportsHistoryIds: false,
     pendingBefore: null,
     retryFirst: false,
+    historyStatus: 'loading',
     exhaustedBefore: null,
     continuation: null,
   })
@@ -146,7 +147,13 @@ export function subscribeChat(filter, window, onEvents, { humanId = null, humanN
     ).then(ok => {
       if (!ok && window > 0) {
         const sub = _subs.get(subId)
-        if (sub) sub.retryFirst = true
+        if (sub) {
+          sub.retryFirst = true
+          if (sub.historyStatus === 'loading') {
+            sub.historyStatus = 'error'
+            notifyHistoryChange()
+          }
+        }
       }
     })
   } else {
@@ -263,7 +270,17 @@ export function dispatchFilterEvents(data) {
   }
   // A catch-up stands in for the full newest page a reconnect used to fetch,
   // and that page always reset the continuation, so this one does too.
-  if (!data.error) data.catchUp ? resetHistoryContinuation(sub) : noteHistoryContinuation(sub, data)
+  if (data.error) {
+    sub.historyStatus = 'error'
+    notifyHistoryChange()
+  } else if (data.catchUp) {
+    // A catch-up only covers new arrivals. It cannot exhaust older history.
+    if (sub.historyStatus === 'loading' || sub.historyStatus === 'error') sub.historyStatus = 'more'
+    resetHistoryContinuation(sub)
+  } else {
+    sub.historyStatus = data.hasMore || data.truncated ? 'more' : 'end'
+    noteHistoryContinuation(sub, data)
+  }
   for (const event of events) noteServerDelivery(sub.correlationKey || data.subId, event.id ?? event._dbId, sub.filterKey)
   sub.onEvents(events, {
     subId: data.subId,
@@ -326,7 +343,11 @@ export function requestEarlierChatHistory(correlationKey, bufferBoundary, window
   ).then(ok => {
     if (ok) return
     if (!boundary) sub.retryFirst = true
-    else if (sub.pendingBefore === boundary) sub.pendingBefore = null
+    else if (sub.pendingBefore === boundary) {
+      sub.pendingBefore = null
+      sub.historyStatus = 'error'
+      notifyHistoryChange()
+    }
   })
   return true
 }
@@ -362,14 +383,31 @@ function noteHistoryContinuation(sub, data) {
   } else if (delivered || asked != null) {
     sub.continuation = null
   }
-  _continuationVersion++
-  for (const listener of _continuationListeners) listener()
+  notifyHistoryChange()
 }
 
 function resetHistoryContinuation(sub) {
   sub.continuation = null
+  notifyHistoryChange()
+}
+
+function notifyHistoryChange() {
   _continuationVersion++
   for (const listener of _continuationListeners) listener()
+}
+
+export function chatHistoryStatus(correlationKey, boundary) {
+  for (const sub of _subs.values()) {
+    if (sub.correlationKey !== correlationKey) continue
+    if (sub.pendingBefore) return 'loading'
+    // A newest-page replay cannot reopen an exhausted cursor. Trimming
+    // the retained history can, just as in requestEarlierChatHistory.
+    if (boundary && sub.exhaustedBefore && sub.historyStatus !== 'error') {
+      return boundary <= sub.exhaustedBefore ? 'end' : 'more'
+    }
+    return sub.historyStatus
+  }
+  return 'loading'
 }
 
 function continuationBoundary(sub, bufferBoundary) {

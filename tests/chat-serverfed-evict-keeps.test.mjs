@@ -29,6 +29,8 @@ const {
   applyFilterEvents,
   getFilteredFleetEvents,
   replaceFleetEvents,
+  clearFleetEventBuffer,
+  emptyChatOnlyState,
   requestEarlierBufferedChatHistory,
   setFleetEventBufferPinned,
   chatTailWindowHandler,
@@ -194,4 +196,76 @@ test('a full pinned chat blocks automatic prefetch but allows a pull at its olde
   assert.equal(requestEarlierBufferedChatHistory(bufferKey, 100), false, 'the page is already pending')
   assert.equal(sent[1].before, timestamp)
   assert.equal(sent[1].beforeId, 10)
+})
+
+test('empty Chat only bounds automatic reads even when only the cursor advances', async t => {
+  const { subscribeChat, setChatSubscriptionTransport, dispatchFilterEvents, chatHistoryCursor } = await import('../src/fleet/chat-subscription.mjs')
+  const bufferKey = 'chat:empty-activity'
+  const sent = []
+  const dm = [[['dm', 'worker']]]
+  getFilteredFleetEvents(dm, { matchesFilter: () => true, bufferKey })
+  setChatSubscriptionTransport((op, payload) => sent.push(payload))
+  const dispose = subscribeChat(dm, 100, () => {}, { correlationKey: bufferKey })
+  t.after(() => { dispose(); setChatSubscriptionTransport(null); clearFleetEventBuffer(bufferKey) })
+  const timestamp = '2026-01-01T00:00:00Z'
+  const page = data => {
+    const { subId, before, beforeId } = sent.at(-1)
+    dispatchFilterEvents({ subId, requestBefore: before ?? null, requestBeforeId: beforeId ?? null, events: [], ...data })
+  }
+  const request = (pull = false) => requestEarlierBufferedChatHistory(bufferKey, 500, pull, true)
+  assert.equal(emptyChatOnlyState(bufferKey).status, 'loading')
+  for (let i = 0; i <= 6; i++) {
+    page({ hasMore: true, truncated: true, nextCursor: timestamp, nextCursorId: 100 - i })
+    assert.equal(request(), i < 6)
+    assert.equal(request(), false, 'a pending page cannot cost a second request')
+  }
+  assert.equal(sent.length, 7)
+  assert.equal(emptyChatOnlyState(bufferKey).status, 'limit')
+  assert.equal(request(true), true)
+  assert.equal(sent.at(-1).beforeId, 94)
+  page({ error: 'query failed' })
+  assert.equal(emptyChatOnlyState(bufferKey).status, 'error')
+  assert.equal(request(true), true)
+  page({ hasMore: false })
+  assert.equal(emptyChatOnlyState(bufferKey).status, 'end')
+  assert.equal(request(true), false)
+  page({ requestBefore: null, requestBeforeId: null, hasMore: true })
+  assert.equal(emptyChatOnlyState(bufferKey, chatHistoryCursor(timestamp, 94)).status, 'end')
+  assert.equal(emptyChatOnlyState(bufferKey, chatHistoryCursor(timestamp, 95)).status, 'limit')
+})
+
+test('switching to Chat only can look behind an existing large fold without affecting the next DM', async t => {
+  const { subscribeChat, setChatSubscriptionTransport, dispatchFilterEvents } = await import('../src/fleet/chat-subscription.mjs')
+  const bufferKey = 'chat:mode-switch'
+  const dm = [[['dm', 'worker']]]
+  const read = (filter = dm) => getFilteredFleetEvents(filter, { matchesFilter: () => true, bufferKey })
+  const measure = chatTailWindowHandler(bufferKey)
+  const sent = []
+  setChatSubscriptionTransport((op, payload) => sent.push(payload))
+  const receive = events => applyFilterEvents(bufferKey, events)
+  let dispose = subscribeChat(dm, 100, receive, { correlationKey: bufferKey })
+  t.after(() => { dispose(); setChatSubscriptionTransport(null); clearFleetEventBuffer(bufferKey) })
+  dispatchFilterEvents({ subId: sent[0].subId, events: [], hasMore: true, requestBeforeId: null })
+  const timestamp = '2026-01-01T00:00:00Z'
+  const activity = Array.from({ length: 1200 }, (_, i) => ({ _dbId: i + 2, type: 'activity', timestamp }))
+  read()
+  setFleetEventBufferPinned(bufferKey, false)
+  applyFilterEvents(bufferKey, activity)
+  measure(['activity:db2', '__status__'], -1)
+  setFleetEventBufferPinned(bufferKey, true)
+  measure(['__empty__', '__status__'], -1)
+  assert.equal(requestEarlierBufferedChatHistory(bufferKey, 100), false, 'ordinary DM stays capped')
+  assert.equal(requestEarlierBufferedChatHistory(bufferKey, 100, false, true), true)
+  assert.equal(sent.at(-1).beforeId, 2)
+  applyFilterEvents(bufferKey, [{ _dbId: 1, type: 'chat', timestamp }])
+  assert.equal(read().length, 1201)
+  const other = [[['dm', 'other']]]
+  const oldRequest = sent.at(-1)
+  dispose()
+  assert.equal(read(other).length, 0)
+  dispose = subscribeChat(other, 100, receive, { correlationKey: bufferKey })
+  assert.equal(dispatchFilterEvents({ subId: oldRequest.subId, events: [{ _dbId: 1, type: 'chat', timestamp }] }), false)
+  assert.equal(read(other).length, 0)
+  applyFilterEvents(bufferKey, activity)
+  assert.equal(read(other).length, 500, 'the next filter gets the ordinary cap')
 })

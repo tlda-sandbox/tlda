@@ -52,7 +52,7 @@ import { fitKatexDisplayEquations } from '../../shared/katex-shrink-to-fit.mjs'
 // @ts-ignore — vanilla JS module
 import { initVoice, setVoiceTarget, resetTranscript, restartRecording, toggleRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus } from '../voice.mjs'
 // @ts-ignore — vanilla JS module
-import { getAgents, getHumanId, getHumanName, getDeviceId, getLastViewingContext, isDeviceReady, updateEventById, sendViewingContext, setViewingEnrichFn, setFleetEventsLiveTailPinned, clearFleetEventsLiveTailPinned, oldestBufferedEventCursor, requestEarlierBufferedChatHistory, chatTailWindowHandler, recordBrowserActivityRendered, fleetDurable, fleetEphemeral, sendKey, getLastEventId, convertChatEvent, noteRenameFilterRewrite } from '../fleet/fleet-data.mjs'
+import { getAgents, getHumanId, getHumanName, getDeviceId, getLastViewingContext, isDeviceReady, updateEventById, sendViewingContext, setViewingEnrichFn, setFleetEventsLiveTailPinned, clearFleetEventsLiveTailPinned, oldestBufferedEventCursor, requestEarlierBufferedChatHistory, chatTailWindowHandler, emptyChatOnlyState, recordBrowserActivityRendered, fleetDurable, fleetEphemeral, sendKey, getLastEventId, convertChatEvent, noteRenameFilterRewrite } from '../fleet/fleet-data.mjs'
 import { openOutlineLink } from '../outlineLink'
 // Deliberately NOT calling forgetPanel() on unmount: a panel's tail state
 // surviving a remount is informative — the viewport-driven unmount at the bottom
@@ -7075,6 +7075,8 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
   // Detect impossible filter: filter is set but no AND group can match any known agent
   const filterHasMatchingAgent = useFleetFilterHasMatchingAgent(dnfFilter, frameId)
   const isImpossibleFilter = filter.length > 0 && !filterHasMatchingAgent
+  const emptyChatOnly = chatOnlyDmTraffic && !rawItems.length && !isImpossibleFilter
+  const emptyState = emptyChatOnly && chatEventBufferKey ? emptyChatOnlyState(chatEventBufferKey, historyBoundary) : null
 
   // Attach click/tap handlers to the chat scroll container.
   // Listener-based (not JSX prop) because the handlers need delegated access to
@@ -8168,9 +8170,9 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
                 style={{ flex: 1, minHeight: 0 }}
                 setScroller={setAnchoredChatScroller}
                 initialHistoryWindow={CHAT_FIRST_PAGE}
-                historyBoundary={historyBoundary}
+                historyBoundary={emptyState ? emptyState.historyBoundary : historyBoundary}
                 onTailWindowChange={onTailWindowChange}
-                onStartReached={(window, readerPull) => requestEarlierBufferedChatHistory(chatEventBufferKey, window, readerPull)}
+                onStartReached={(window, readerPull) => requestEarlierBufferedChatHistory(chatEventBufferKey, window, readerPull, emptyChatOnly)}
                 onAtBottomChange={setAtBottom}
                 onTailModeChange={(followingTail, detail) => {
                   userScrolledUpRef.current = !followingTail
@@ -8195,6 +8197,9 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
                   >
                     {isImpossibleFilter
                       ? '⚠ Filter matches no known agents'
+                      : emptyState?.status === 'loading' ? 'Loading messages…'
+                      : emptyState?.status === 'limit' ? 'Scroll up for older messages'
+                      : emptyState?.status === 'error' ? 'Could not load messages'
                       : filter.length > 0 ? 'No messages' : 'No filter set'}
                   </div>
                 ) : item?._status ? (

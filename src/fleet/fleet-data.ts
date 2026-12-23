@@ -6,7 +6,7 @@ import { isRuntimeAwake } from '../../shared/fleet-runtime-status.mjs'
 import { setLiveStoreObserver } from '../../shared/live-store.ts'
 import { noteBufferDrop, noteDisposedViewTouched, noteViewRef, startFreezeCensus, filterNameIds, noteBufferMatch, isRenderableInPanel } from './chat-freeze-probe.mjs'
 import { noteClientVerdict } from './filter-equivalence.mjs'
-import { chatHistoryCursor, hasChatSubscription, requestEarlierChatHistory } from './chat-subscription.mjs'
+import { chatHistoryCursor, chatHistoryStatus, hasChatSubscription, requestEarlierChatHistory } from './chat-subscription.mjs'
 import { compareChatMessagesChronologically } from './chat-ordering.mjs'
 import { getLastEventId } from './fleet-data.mjs'
 
@@ -39,6 +39,7 @@ type EventBuffer = {
   matchesFilter: FleetEventMatcher
   pinned: boolean
   maxEvents: number
+  emptyChatSearch?: { pages: number; limit: number }
   tailWindow?: { first: string; shortRows: number; requestedRows: number }
   // A server-fed buffer takes its rows from its own filter subscription and
   // NOTHING else — not the global store, not the client-side matcher. That is
@@ -55,6 +56,9 @@ type EventBuffer = {
 }
 const eventBuffers = new Map<string, EventBuffer>()
 const DEFAULT_BUFFER_MAX_EVENTS = 500
+// With the normal growing windows this reaches 2,300 events, including the
+// first 100. Count requests, not rows: even an empty page can move the cursor.
+const MAX_EMPTY_CHAT_PAGES = 6
 
 export type FleetAgent = Record<string, unknown> & {
   id: string
@@ -219,6 +223,7 @@ function eventBuffer(
       // page merges by id over the kept rows and converges without the wipe.
     } else {
       delete buffer.tailWindow
+      delete buffer.emptyChatSearch
       buffer.store.bulk(store => { for (const e of store.all()) store.remove(e.id) })
     }
   }
@@ -433,7 +438,9 @@ function fanoutEventToBuffers(event: FleetEvent): void {
 }
 
 function trimEventBuffer(buffer: EventBuffer): void {
-  const overflow = buffer.store.size - buffer.maxEvents
+  // Keep a contiguous suffix while looking for the first visible chat. The
+  // hidden activity must still be there if the reader changes traffic mode.
+  const overflow = buffer.store.size - (buffer.emptyChatSearch?.limit ?? buffer.maxEvents)
   if (overflow <= 0) return
   // Dropping a prefix in the paging order keeps every evicted row refillable.
   const oldest = [...buffer.store.all()]
@@ -466,6 +473,7 @@ export function chatTailWindowHandler(bufferKey: string | null) {
       shortRows++
     }
     buffer.tailWindow = first ? { first, shortRows, requestedRows: buffer.tailWindow?.requestedRows ?? 0 } : undefined
+    if (first || !keys) delete buffer.emptyChatSearch
     // Layout can report several estimates before a page finishes measuring.
     // Trim on delivery, re-pinning or unmount, never during measurement.
     if (!keys && buffer.pinned) trimEventBuffer(buffer)
@@ -524,9 +532,33 @@ export function newestBufferedEventTimestamp(bufferKey: string | null | undefine
   return newest
 }
 
-export function requestEarlierBufferedChatHistory(bufferKey: string | null, window: number, readerPull = false): boolean {
+export function emptyChatOnlyState(bufferKey: string, boundary: string | null = null) {
+  const status = chatHistoryStatus(bufferKey, boundary)
+  const pages = eventBuffers.get(bufferKey)?.emptyChatSearch?.pages ?? 0
+  const more = status === 'more' && pages < MAX_EMPTY_CHAT_PAGES
+  // Remount, switching modes and reconnecting after an interrupted read
+  // can all leave the cursor unchanged. Re-arm once per available page.
+  return {
+    status: status === 'more' ? (more ? 'loading' : 'limit') : status,
+    historyBoundary: more && boundary ? `chat-only:${pages}:${boundary}` : null,
+  }
+}
+
+export function requestEarlierBufferedChatHistory(bufferKey: string | null, window: number, readerPull = false, emptyChatOnly = false): boolean {
   if (!bufferKey) return false
   const buffer = eventBuffers.get(bufferKey)
+  if (emptyChatOnly && buffer && !readerPull) {
+    const search = buffer.emptyChatSearch
+    if (search && search.pages >= MAX_EMPTY_CHAT_PAGES) return false
+    const issued = requestEarlierChatHistory(bufferKey, oldestBufferedEventCursor(bufferKey), window)
+    if (issued) {
+      // A mode switch can start from a measured fold already larger than
+      // the raw cap. Reserve only the requested pages beyond that window.
+      const limit = search?.limit ?? Math.max(buffer.maxEvents, buffer.store.size)
+      buffer.emptyChatSearch = { pages: (search?.pages ?? 0) + 1, limit: limit + window }
+    }
+    return issued
+  }
   // A jump to the tail trims before the viewport has moved. The old visible
   // top can still trigger prefetch, but this buffer cannot keep the reply.
   // An explicit pull leaves the tail as soon as the request is issued.

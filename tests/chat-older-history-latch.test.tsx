@@ -55,8 +55,8 @@ before(async () => {
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: dom.window.localStorage })
   Object.defineProperty(dom.window.Element.prototype, 'getBoundingClientRect', {
     configurable: true,
-    value(this: Element) {
-      const h = this.getAttribute?.('data-chat-item-key') ? 26 : 0
+    value(this: HTMLElement) {
+      const h = this.offsetHeight
       return { x: 0, y: 0, top: 0, left: 0, bottom: h, right: 400, width: 400, height: h, toJSON: () => ({}) }
     },
   })
@@ -66,13 +66,19 @@ before(async () => {
   })
   Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetHeight', {
     configurable: true,
-    get(this: HTMLElement) { return this.getAttribute?.('data-chat-item-key') ? 26 : 0 },
+    get(this: HTMLElement) {
+      if (this.classList.contains('long-message')) return 675
+      return this.hasAttribute('data-chat-item-key') ? 26 : 0
+    },
   })
   Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetTop', {
     configurable: true,
     get(this: HTMLElement) {
-      const at = items.findIndex(item => item.key === this.getAttribute?.('data-chat-item-key'))
-      return at < 0 ? 0 : at * 26
+      let top = 0
+      for (let el = this.previousElementSibling as HTMLElement | null; el; el = el.previousElementSibling as HTMLElement | null) {
+        top += el.offsetHeight || Number.parseFloat(el.style.height) || 0
+      }
+      return top
     },
   })
 
@@ -188,16 +194,6 @@ test('departing the tail requests older rows only after the buffer stops trimmin
   const { createRoot } = await import('react-dom/client')
   const { MessageList } = await import('../src/MessageList.tsx')
   const items = Array.from({ length: 100 }, (_, i) => ({ key: `departure-${i}` }))
-  Object.defineProperty(window.HTMLElement.prototype, 'offsetTop', {
-    configurable: true,
-    get(this: HTMLElement) {
-      let top = 0
-      for (let el = this.previousElementSibling as HTMLElement | null; el; el = el.previousElementSibling as HTMLElement | null) {
-        top += el.hasAttribute('data-chat-item-key') ? 26 : Number.parseFloat(el.style.height) || 0
-      }
-      return top
-    },
-  })
   let pinned = true
   const requests: boolean[] = []
   const ref = createRef<any>()
@@ -218,7 +214,8 @@ test('departing the tail requests older rows only after the buffer stops trimmin
   assert.equal(ref.current.isAtTail(), true, 'control starts at the tail')
   requests.length = 0
   const scroller = document.querySelector('.fleet-chat-log-anchored') as HTMLElement
-  await act(async () => {
+  // Assert the immediate state in the same turn, before the departure timer can fire.
+  act(() => {
     noteReaderWheel(scroller)
     scroller.scrollTop -= 100_000
     scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
@@ -256,10 +253,7 @@ test('departing the tail requests older rows only after the buffer stops trimmin
   await act(async () => root.unmount())
 })
 
-test('returning to a measured chat keeps the rows above a long folded activity', async () => {
-  const { act, createElement } = await import('react')
-  const { createRoot } = await import('react-dom/client')
-  const { MessageList } = await import('../src/MessageList.tsx')
+async function loadFleetData() {
   // The buffer reads the server config and starts a census interval at import.
   Object.assign(window, { __TLDA_CONFIG__: {
     name: 'test', database: { http: 'https://tlda.test', ws: 'wss://tlda.test' },
@@ -267,8 +261,15 @@ test('returning to a measured chat keeps the rows above a long folded activity',
   } })
   const nativeSetInterval = globalThis.setInterval
   globalThis.setInterval = (() => ({})) as unknown as typeof setInterval
+  return import('../src/fleet/fleet-data.ts').finally(() => { globalThis.setInterval = nativeSetInterval })
+}
+
+test('returning to a measured chat keeps the rows above a long folded activity', async () => {
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { MessageList } = await import('../src/MessageList.tsx')
   const { applyFilterEvents, getFilteredFleetEvents, setFleetEventBufferPinned, clearFleetEventBuffer, chatTailWindowHandler } =
-    await import('../src/fleet/fleet-data.ts').finally(() => { globalThis.setInterval = nativeSetInterval })
+    await loadFleetData()
   const bufferKey = 'chat:measured-fold'
   const onTailWindowChange = chatTailWindowHandler(bufferKey)
   const read = () => getFilteredFleetEvents(null, { bufferKey, matchesFilter: () => true })
@@ -297,4 +298,184 @@ test('returning to a measured chat keeps the rows above a long folded activity',
   } finally {
     clearFleetEventBuffer(bufferKey)
   }
+})
+
+test('scrolling back to the bottom of a chat-only DM keeps messages older than 500 hidden events', async () => {
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { MessageList } = await import('../src/MessageList.tsx')
+  const { chatOnlyTrafficHidesEvent } = await import('../shared/filter-semantics.mjs')
+  const { applyFilterEvents, getFilteredFleetEvents, setFleetEventBufferPinned, clearFleetEventBuffer, chatTailWindowHandler } =
+    await loadFleetData()
+  const bufferKey = 'chat:hidden-tail'
+  const filter = [[['dm', 'agent']]]
+  const read = () => getFilteredFleetEvents(filter, { bufferKey, matchesFilter: () => true })
+  const messageIds = () => read().filter(e => !chatOnlyTrafficHidesEvent(e)).map(e => e._dbId!)
+  const onTailWindowChange = chatTailWindowHandler(bufferKey)
+  const events = Array.from({ length: 514 }, (_, i) => ({
+    _dbId: i + 1, type: i < 12 ? 'chat' : 'activity', timestamp: new Date(i * 1000).toISOString(),
+  }))
+  const root = createRoot(document.getElementById('root')!)
+  const modes: boolean[] = []
+  const render = () => act(async () => {
+    const rows = messageIds().map(key => ({ key }))
+    if (!rows.length) rows.push({ key: '__empty__' })
+    root.render(createElement(MessageList, {
+      items: [...rows, { key: '__status__' }], resetKey: JSON.stringify(filter), onTailWindowChange,
+      itemClassName: item => typeof item.key === 'number' ? 'long-message' : '',
+      renderItem: item => createElement('div', null, item.key),
+      onStartReached: (_size, readerPull) => !!readerPull,
+      onTailModeChange: pinned => {
+        modes.push(pinned)
+        setFleetEventBufferPinned(bufferKey, pinned)
+      },
+    }))
+  })
+  const scroll = (delta: number) => act(async () => {
+    const scroller = document.querySelector('.fleet-chat-log-anchored') as HTMLElement
+    noteReaderWheel(scroller)
+    scroller.scrollTop += delta
+    scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
+  })
+  const passage = () => {
+    const slice = document.querySelector<HTMLElement>('.fleet-chat-anchored-slice')!
+    const scroller = slice.closest<HTMLElement>('.fleet-chat-log-anchored')!
+    const shift = Number.parseFloat(slice.style.transform.slice('translateY('.length)) - scroller.scrollTop
+    const row = Array.from(slice.querySelectorAll<HTMLElement>('[data-chat-item-key]'))
+      .find(el => shift + el.offsetTop + el.offsetHeight > 0)
+    assert.ok(row && shift + row.offsetTop < VIEWPORT_H && Number(row.dataset.chatItemKey))
+    return { key: row.dataset.chatItemKey, top: shift + row.offsetTop }
+  }
+  try {
+    assert.equal(read().length, 0)
+    applyFilterEvents(bufferKey, events.slice(12, 512))
+    await render()
+    assert.ok(document.querySelector('[data-chat-item-key="__empty__"]'))
+    await scroll(-200)
+    assert.deepEqual(modes, [false])
+    applyFilterEvents(bufferKey, events.slice(9, 12))
+    await render()
+    assert.ok(document.querySelector('[data-chat-item-key="12"]'))
+    await scroll(-900)
+    const before = passage()
+    applyFilterEvents(bufferKey, events.slice(0, 9))
+    await render()
+    assert.deepEqual(passage(), before)
+    applyFilterEvents(bufferKey, [events[512]])
+    await render()
+    assert.deepEqual(passage(), before)
+    assert.equal(read().length, 513)
+    await scroll(10_000)
+    assert.deepEqual(modes, [false, true])
+    // Two long messages cover the last two screens. Older ones can be refetched.
+    assert.deepEqual(messageIds(), [11, 12])
+    applyFilterEvents(bufferKey, [events[513]])
+    await render()
+    assert.equal(document.querySelector('[data-chat-item-key="__empty__"]'), null)
+    assert.ok(document.querySelector('[data-chat-item-key="12"]'))
+  } finally {
+    await act(async () => root.unmount())
+    clearFleetEventBuffer(bufferKey)
+  }
+})
+
+test('Chat only reaches an older DM on open and retains its hidden activity on switching back', async t => {
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { MessageList } = await import('../src/MessageList.tsx')
+  const { chatOnlyTrafficHidesEvent } = await import('../shared/filter-semantics.mjs')
+  const {
+    getFilteredFleetEvents, oldestBufferedEventCursor, chatTailWindowHandler, clearFleetEventBuffer,
+    requestEarlierBufferedChatHistory, emptyChatOnlyState,
+  } = await loadFleetData()
+  const { receiveFilterEvents } = await import('../src/fleet/fleet-data.mjs')
+  const { subscribeChat, setChatSubscriptionTransport, dispatchFilterEvents, chatHistoryBoundary, resubscribeAll } = await import('../src/fleet/chat-subscription.mjs')
+  const bufferKey = 'chat:first-open'
+  const filter = [[['dm', 'worker']]]
+  const read = () => getFilteredFleetEvents(filter, { bufferKey, matchesFilter: () => true })
+  const requests: { subId: string, before?: string, beforeId?: number, window: number }[] = []
+  setChatSubscriptionTransport((_op, payload) => requests.push(payload))
+  const subscribe = () => subscribeChat(filter, 100, (rows, meta) => receiveFilterEvents(bufferKey, rows, meta), { correlationKey: bufferKey })
+  let dispose = subscribe()
+  const onTailWindowChange = chatTailWindowHandler(bufferKey)
+  let root = createRoot(document.getElementById('root')!)
+  t.after(async () => {
+    await act(async () => root.unmount())
+    dispose()
+    setChatSubscriptionTransport(null)
+    clearFleetEventBuffer(bufferKey)
+  })
+  const modes: boolean[] = []
+  const render = (chatOnly: boolean) => act(async () => {
+    const events = read()
+    const rows = events.filter(e => !chatOnlyTrafficHidesEvent(e)).map(e => ({ key: e._dbId! }))
+    if (!chatOnly && events.some(e => e._activity)) rows.push({ key: 'activity:db3' })
+    const empty = chatOnly && rows.length === 0
+    if (empty) rows.push({ key: '__empty__' })
+    const boundary = chatHistoryBoundary(bufferKey, oldestBufferedEventCursor(bufferKey))
+    root.render(createElement(MessageList, {
+      items: [...rows, { key: '__status__' }], resetKey: JSON.stringify(filter), onTailWindowChange,
+      historyBoundary: empty ? emptyChatOnlyState(bufferKey, boundary).historyBoundary : boundary,
+      initialHistoryWindow: 100, renderItem: item => createElement('div', null, item.key),
+      onStartReached: (window, pull) => requestEarlierBufferedChatHistory(bufferKey, window, pull, empty),
+      onTailModeChange: pinned => modes.push(pinned),
+    }))
+  })
+  await render(true)
+  let bytes = 0
+  for (let i = 0; i < requests.length; i++) {
+    assert.ok(i < 10, 'automatic loading stops')
+    assert.equal(emptyChatOnlyState(bufferKey).status, 'loading')
+    const { subId, before, beforeId, window } = requests[i]
+    const last = (beforeId ?? 2141) - 1
+    const first = Math.max(1, last - window + 1)
+    const events = Array.from({ length: last - first + 1 }, (_, n) => ({
+      id: first + n, timestamp: new Date((first + n) * 1000).toISOString(),
+      type: first + n > 2 ? 'activity' : 'chat', from_id: 'worker', text: 'progress',
+    }))
+    const data = {
+      subId, events, reason: 'history', requestBefore: before ?? null, requestBeforeId: beforeId ?? null,
+      hasMore: first > 1, nextCursor: first > 1 ? events[0].timestamp : null, nextCursorId: first > 1 ? first : null, truncated: false,
+    }
+    bytes += Buffer.byteLength(JSON.stringify({ event: 'filter-events', data }))
+    dispatchFilterEvents(data)
+    await render(true)
+  }
+  t.diagnostic(`${requests.length} history requests, ${bytes} serialized response bytes`)
+  assert.ok(document.querySelector('[data-chat-item-key="2"]'))
+  assert.equal(document.querySelector('[data-chat-item-key="__empty__"]'), null)
+  assert.deepEqual(requests.map(r => r.window), [100, 100, 200, 400, 500, 500, 500])
+  await render(false)
+  assert.ok(document.querySelector('[data-chat-item-key="activity:db3"]'))
+  assert.deepEqual(read().map(e => e._dbId), Array.from({ length: 2140 }, (_, i) => i + 1))
+  await render(true)
+  assert.equal(document.querySelector('[data-chat-item-key="activity:db3"]'), null)
+  assert.ok(document.querySelector('[data-chat-item-key="2"]'))
+  assert.deepEqual(modes, [], 'loading history never leaves follow')
+  assert.equal(requests.length, 7)
+
+  // Mounting again can start with a full retained buffer, before the
+  // subscription is active. Its newest page does not move the oldest key.
+  await act(async () => root.unmount())
+  dispose()
+  assert.equal(read().length, 500)
+  root = createRoot(document.getElementById('root')!)
+  await render(true)
+  dispose = subscribe()
+  const subId = requests.at(-1)!.subId
+  dispatchFilterEvents({ subId, events: [], requestBeforeId: null, hasMore: true, bootId: 1 })
+  await render(true)
+  assert.equal(requests.at(-1)!.beforeId, 1641)
+
+  // Lose that request to a restart. The catch-up has no newer events and
+  // says nothing about the older page that was in flight.
+  await resubscribeAll({ newestHeld: () => new Date(2140000).toISOString() })
+  dispatchFilterEvents({ subId, catchUp: true, events: [], requestBeforeId: null, hasMore: false, bootId: 2 })
+  await render(true)
+  const resumed = requests.at(-1)!
+  assert.equal(resumed.beforeId, 1641)
+  dispatchFilterEvents({ subId, events: [], requestBefore: resumed.before, requestBeforeId: resumed.beforeId, hasMore: false })
+  await render(true)
+  assert.equal(emptyChatOnlyState(bufferKey).status, 'end')
+  assert.equal(requests.at(-1), resumed)
 })
