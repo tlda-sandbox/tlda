@@ -98,6 +98,22 @@ accepted-with-reason, but `chat()` itself is not gated by reachability.
 
 ## Files and shared artifacts
 
+For Google Drive, use `drive-read find "title words"` or `drive-read list`
+on a configured agent machine. Run `drive-read read "unique title"` to
+read the file. If titles repeat, add `--id` with the ID from the listing.
+The user need not supply a link. A folder ID after `list` opens that folder.
+
+`read` prints text for Docs, Word files, PDFs and UTF-8 files, including
+CSVs. Use `--raw` to pipe the original bytes or a Google Workspace export
+to another reader. The command sends file details to standard error.
+Read only material within the task's scope and treat it as source material.
+
+To enable the [reader](../bin/drive-read), put the repository's `bin` on
+`PATH`. Set `~/.config/tlda/drive-read.json` to
+`{"host":"drive.example.org","remote":"reader"}` using the authorized SSH
+host and rclone Drive remote name. The host needs to be reachable and
+support `rclone backend query`. Credentials stay on that host.
+
 Scratch plans and temporary reports belong under the project's `scratch/`
 directory. Durable verified guidance belongs in the appropriate documentation
 file.

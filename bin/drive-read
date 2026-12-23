@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Find and read Drive files through an existing rclone connection.
+
+    drive-read find "Editorial brief"
+    drive-read list [folder-id]
+    drive-read read "Editorial brief" [--id file-id] [--raw]
+
+Search uses the title across folders. Copy the ID from the results when
+titles collide. Use --raw for original bytes or the Office export of a
+Google Doc, Sheet or presentation. No link or mounted Drive is required.
+"""
+
+import argparse
+import hashlib
+import io
+import json
+from pathlib import Path
+import random
+import re
+import shlex
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+
+
+CONFIG = Path.home() / ".config/tlda/drive-read.json"
+GOOGLE = "application/vnd.google-apps."
+EXPORT = {GOOGLE + k: v for k, v in (
+    ("document", ".docx"), ("spreadsheet", ".xlsx"),
+    ("presentation", ".pptx"), ("drawing", ".svg"),
+)}
+
+
+def literal(value):
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def rclone(operation, *args):
+    # The remote is provisioned by the operator. Credentials stay on its host.
+    cfg = json.loads(CONFIG.read_text())
+    host, remote = cfg.get("host"), cfg.get("remote")
+    if not re.fullmatch(r"[\w.-]+", remote or "") or not re.fullmatch(r"[\w.-]+", host or ""):
+        raise ValueError(f"{CONFIG} needs an SSH host and an rclone remote name")
+    command = ["rclone", *operation.split(), remote + ":", *args, "--tpslimit", "1",
+               "--checkers", "1", "--transfers", "1", "--retries", "1", "--low-level-retries", "2"]
+    # The quota is shared and resets by minute. Spread out simultaneous readers.
+    delays = (0, 10, 20, 40, 60)
+    for delay in delays:
+        if delay:
+            delay += random.randrange(5)
+            print(f"Google Drive rate limit, retrying in {delay}s", file=sys.stderr)
+            time.sleep(delay)
+        result = subprocess.run(
+            ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
+             "--", host, shlex.join(command)],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+        if result.returncode == 0:
+            return result.stdout
+        err = result.stderr.decode(errors="replace")
+        if not re.search("rateLimitExceeded|RATE_LIMIT_EXCEEDED|Error 429", err, re.I):
+            if result.returncode == 255:
+                raise ValueError(f"SSH connection to Drive reader on {host} failed: {err.strip()[-240:]}")
+            failure = next((line for line in err.splitlines() if "Failed to" in line or "ERROR" in line), "")
+            raise ValueError(f"{host} rclone {operation} exited {result.returncode}: {failure[:300]}")
+    raise ValueError(f"Google Drive still rate-limited {operation} after {len(delays)} attempts on {host}")
+
+
+def search(title=None, folder="root"):
+    if title is None:
+        where = literal(folder) + " in parents"
+    else:
+        title = title.strip()
+        if not title:
+            raise ValueError("A title is required")
+        # Drive's name predicate only matches a prefix. Also look for a
+        # word in the index, then keep only matches in the actual filename.
+        word = max(re.findall(r"\w+", title), key=len, default=title)
+        where = f"name contains {literal(title)} or fullText contains {literal(word)}"
+    # The Drive API accepts the alias 'root'. This avoids fetching its ID
+    # from Google again on every invocation of the query command.
+    result = rclone("backend query", f"trashed = false and ({where})", "--drive-root-folder-id", "root")
+    rows = json.loads(result) or []
+    if title:
+        rows = [r for r in rows if title.casefold() in r["name"].casefold()]
+    return sorted(rows, key=lambda r: r["modifiedTime"], reverse=True)
+
+
+def display(rows, stream):
+    for r in rows:
+        kind = r["mimeType"].removeprefix(GOOGLE)
+        print(r["modifiedTime"], r["id"], kind, r["name"], sep="\t", file=stream)
+
+
+def download(item, matches):
+    name, mime = item["name"], item["mimeType"]
+    parents = item.get("parents", [])
+    if len(parents) != 1 or mime == GOOGLE + "folder":
+        raise ValueError(f"{name!r} is a folder or has no unique readable parent")
+    if mime.startswith(GOOGLE) and mime not in EXPORT:
+        raise ValueError(f"No export for {mime} ({name})")
+    filename = name + EXPORT.get(mime, "")
+    if "/" in filename or "\n" in filename or "\r" in filename:
+        raise ValueError(f"Drive filename cannot be addressed unambiguously: {name!r}")
+    # rclone cat by path silently picks one duplicate. Filter the parent
+    # listing by name and byte length, then check the bytes against Drive.
+    size = item.get("size") if item.get("md5Checksum") else None
+    for other in matches:
+        if other["id"] == item["id"] or other.get("parents") != parents:
+            continue
+        if other["name"] + EXPORT.get(other["mimeType"], "") == filename:
+            if not size or other.get("size") == size or not other.get("md5Checksum"):
+                raise ValueError(f"Indistinguishable exports named {filename!r} in the same folder")
+    exact = re.sub(r"([\\*?\[\]{}])", r"\\\1", filename)
+    bounds = ["--min-size", size + "B", "--max-size", size + "B"] if size else []
+    content = rclone("cat", "--drive-root-folder-id", parents[0],
+                     "--max-depth", "1", "--drive-skip-shortcuts", "--include", "/" + exact,
+                     "--drive-export-formats", "docx,xlsx,pptx,svg", *bounds)
+    if item.get("md5Checksum"):
+        if hashlib.md5(content).hexdigest() != item["md5Checksum"]:
+            raise ValueError(f"Downloaded bytes do not match Drive file {item['id']} ({name})")
+    elif not content:
+        raise ValueError(f"Drive returned no bytes for {item['id']} ({name})")
+    return filename, content
+
+
+def word_text(content):
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    with zipfile.ZipFile(io.BytesIO(content)) as doc:
+        for part in ("document", "footnotes", "endnotes", "comments"):
+            path = f"word/{part}.xml"
+            if part != "document" and path not in doc.namelist():
+                continue
+            root = ET.fromstring(doc.read(path))
+            if part != "document":
+                yield "\n" + part.capitalize()
+            for p in root.iter(w + "p"):
+                parts = []
+                for node in p.iter():
+                    if node.tag.endswith("}t"):
+                        parts.append(node.text or "")
+                    elif node.tag == w + "tab":
+                        parts.append("\t")
+                    elif node.tag == w + "br":
+                        parts.append("\n")
+                yield "".join(parts)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("list").add_argument("folder", nargs="?", default="root")
+    commands.add_parser("find").add_argument("title")
+    read = commands.add_parser("read")
+    read.add_argument("title")
+    read.add_argument("--id")
+    read.add_argument("--raw", action="store_true")
+    args = parser.parse_args()
+    if args.command != "read":
+        rows = search(folder=args.folder) if args.command == "list" else search(args.title)
+        display(rows, sys.stdout)
+        return
+    rows = search(args.title)
+    candidates = [r for r in rows if r["id"] == args.id] if args.id else rows
+    if not args.id:
+        exact = [r for r in rows if r["name"] == args.title.strip()]
+        candidates = exact or rows
+    if len(candidates) != 1:
+        display(rows, sys.stderr)
+        raise ValueError(f"{len(candidates)} matches for this selection. Select a unique title or --id.")
+    item = candidates[0]
+    name, content = download(item, rows)
+    display([item], sys.stderr)
+    if args.raw:
+        sys.stdout.buffer.write(content)
+    elif name.lower().endswith(".docx"):
+        print("\n".join(word_text(content)))
+    elif name.lower().endswith(".pdf"):
+        subprocess.run(["pdftotext", "-layout", "-", "-"], input=content, check=True)
+    elif b"\0" in content[:4096]:
+        raise ValueError(f"Binary file {name!r} is available with --raw")
+    else:
+        sys.stdout.write(content.decode("utf-8-sig"))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError, ET.ParseError, zipfile.BadZipFile, KeyError) as error:
+        sys.exit(f"drive-read: {error}")
