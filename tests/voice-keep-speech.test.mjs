@@ -146,6 +146,142 @@ function recordingWithRelay() {
 
 const pending = () => document.getElementById('voice-pending')
 
+function recognize(text, final = false, epoch = __test.state().speechEpoch) {
+  __test.deepgramMessage({ type: 'transcript', epoch, text, is_final: final, speech_final: final })
+}
+
+test('an unreadable relay message leaves the draft and next transcript intact', () => {
+  recordingWithRelay()
+  const ta = __test.state().activeTextarea
+  recognize('Start.', true)
+  __test.deepgramMessage(undefined)
+  assert.match(__test.causeDetails(), /Unreadable recognizer message/)
+  assert.equal(ta.value, 'Start.')
+  recognize('next', true)
+  assert.equal(ta.value, 'Start. next')
+  __test.resetForVoiceTest()
+})
+
+test('editing successive live words keeps the whole edited prefix out of later hypotheses', () => {
+  for (const space of ['', ' ']) {
+    recordingWithRelay()
+    const ta = __test.state().activeTextarea
+    recognize('Start.', true)
+    recognize('one')
+    ta.value = 'Start.'
+    __test.enterEdit({ type: 'input', isTrusted: true, inputType: 'deleteContentBackward' })
+    if (space) {
+      ta.value += space
+      __test.enterEdit({ type: 'input', isTrusted: true, inputType: 'insertText', data: space })
+    }
+    recognize('one')
+    assert.equal(ta.value, 'Start.' + space)
+    recognize('one two')
+    assert.equal(ta.value, 'Start. two')
+    ta.value = 'Start. edited'
+    __test.enterEdit({ type: 'input', isTrusted: true, inputType: 'insertText' })
+    recognize('one two three')
+    assert.equal(ta.value, 'Start. edited three')
+    recognize('One two three.', true)
+    recognize('one one.', true)
+    assert.equal(ta.value, 'Start. edited three. one one.')
+    __test.resetForVoiceTest()
+  }
+})
+
+test('a carried final can retract the last live word without reviving deleted words', () => {
+  recordingWithRelay()
+  const ta = __test.state().activeTextarea
+  recognize('one')
+  ta.value = ''
+  __test.enterEdit({ type: 'input', isTrusted: true })
+  recognize('one two')
+  assert.equal(ta.value, 'two')
+  recognize('one', true)
+  assert.equal(ta.value, '')
+  recognize('one one', true)
+  assert.equal(ta.value, 'one one')
+  __test.resetForVoiceTest()
+})
+
+test('a growing browser composition can overlap both the last committed word and the live word', () => {
+  recordingWithRelay()
+  const ta = __test.state().activeTextarea
+  recognize('And', true)
+  recognize('you')
+  ta.dispatchEvent(new window.CompositionEvent('compositionstart'))
+  ta.value += 'and '
+  recognize('you know,', true)
+  assert.equal(ta.value, 'And youand ')
+  ta.value += 'you '
+  ta.dispatchEvent(new window.CompositionEvent('compositionend', { data: 'and you ' }))
+  assert.equal(ta.value, 'And you know,')
+  __test.resetForVoiceTest()
+})
+
+test('an independent composition may repeat a dictated word, even when the final arrives during the edit', () => {
+  for (const [typed, final, continuation] of [
+    [' go', null, ''],
+    [' go', 'go', ''],
+    [' go home', 'go now', ' now'],
+    [' go home', 'go home', ''],
+    ['go', 'go', ''],
+    ['go home', null, ''],
+    ['go home', 'go now', ' now'],
+  ]) {
+    recordingWithRelay()
+    const ta = __test.state().activeTextarea
+    recognize('And', true)
+    recognize('go')
+    ta.dispatchEvent(new window.CompositionEvent('compositionstart'))
+    ta.value += typed
+    if (final) recognize(final, true)
+    ta.dispatchEvent(new window.CompositionEvent('compositionend', { data: typed }))
+    assert.equal(ta.value, 'And go' + typed + continuation, JSON.stringify({ typed, final }))
+    __test.resetForVoiceTest()
+  }
+})
+
+test('independent IME text survives and a deferred final cannot cross a send or retarget', () => {
+  for (const boundary of ['commit', 'send', 'retarget']) {
+    recordingWithRelay()
+    const ta = __test.state().activeTextarea
+    recognize('Here', true)
+    ta.dispatchEvent(new window.CompositionEvent('compositionstart'))
+    ta.value += ' 日本'
+    recognize('separate words', true)
+    if (boundary === 'send') {
+      ta.value = ''
+      voice.completeMessageSend('Here 日本')
+    }
+    if (boundary === 'retarget') attachTarget()
+    ta.dispatchEvent(new window.CompositionEvent('compositionend', { data: ' 日本' }))
+    assert.equal(ta.value, boundary === 'send' ? '' : boundary === 'commit' ? 'Here 日本 separate words' : 'Here 日本')
+    if (boundary === 'retarget') assert.equal(__test.state().activeTextarea.value, '')
+    __test.resetForVoiceTest()
+  }
+})
+
+test('browser composition owns its live range until commit, including overlapping dictation', () => {
+  recordingWithRelay()
+  const ta = __test.state().activeTextarea
+  recognize('Start.', true)
+  recognize('And')
+  ta.dispatchEvent(new window.CompositionEvent('compositionstart'))
+  const start = ta.value.length
+  ta.value += 'and you'
+  recognize('And', true)
+  recognize('you know')
+  assert.equal(ta.value.slice(start), 'and you')
+  ta.value = ta.value.slice(0, start) + 'and you know'
+  ta.dispatchEvent(new window.CompositionEvent('compositionend', { data: 'and you know' }))
+  recognize('you know what.', true)
+  assert.equal(ta.value, 'Start. and you know what.')
+  recognize('Next.', true)
+  assert.equal(ta.value, 'Start. and you know what. Next.')
+  __test.resetForVoiceTest()
+})
+
 test('a tap in the composer keeps queued speech, and its text lands at the cursor the tap set', async () => {
   __test.resetForVoiceTest()
   __test.forceDeepgram()

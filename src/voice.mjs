@@ -596,7 +596,8 @@ Object.defineProperty(globalThis, '__voiceCompat', { value: true })
 
 let _filling = false
 let _editStopped = false  // true after enterEdit() calls stop(), false after onend
-let _inputListeners = null // { input, click, keydown } handlers for cleanup
+let _removeInputListeners = null
+let _nativeComposition = null
 let _fadeTimer = null
 let _lastTapTime = 0
 let _singleTapTimer = null
@@ -620,8 +621,8 @@ let _speechEpoch = 0
 // told the advance is an edit). Its text was spoken before the edit, so it is
 // delivered at the cursor even inside the edit-suppress window.
 let _carriedSpeechEpoch = null
-// The interim that was showing when he tapped. It stays in the composer as text,
-// so the same words at the start of the carried utterance are not written again.
+// Words already shown before an edit. Even if the user removed them, a
+// continuation of this utterance must not insert them again.
 let _editShownInterim = ''
 // A tap or keystroke in the composer, or an interim arriving while he edits.
 // These are normal user actions, not message boundaries.
@@ -642,9 +643,12 @@ function advanceSpeechEpoch(reason) {
   if (!keep) {
     _carriedSpeechEpoch = null
     _editShownInterim = ''
+    _nativeComposition = null
   } else {
     _carriedSpeechEpoch = _speechEpoch
-    if (_interim) _editShownInterim = _interim
+    // After a second edit the visible interim is only the continuation.
+    // The recognizer still sends the whole utterance, including deleted words.
+    if (_interim) _editShownInterim = [_editShownInterim, _interim].filter(Boolean).join(' ')
     const { frames, bytes } = _deepgramAudioBacklog.retag(_speechEpoch)
     if (frames) {
       vlog('carried queued speech into new epoch', {
@@ -2425,6 +2429,8 @@ function enterEdit(trigger = 'unknown') {
       origin,
       guardHolds: isDownstreamInputDuringSpeech(trigger),
       inputTrusted,
+      inputType: trigger?.inputType,
+      composing: trigger?.isComposing,
       valueMatchesComposition: value === composition,
       valueTail: vtail(value),
       compositionTail: vtail(composition),
@@ -2471,6 +2477,49 @@ function enterEdit(trigger = 'unknown') {
   if (_recording && _recognition) {
     _editStopped = true
     try { _recognition.stop() } catch {}
+  }
+}
+
+// Assigning textarea.value during a browser composition commits its provisional
+// text. The next browser revision then appends the whole phrase again. Hold
+// Deepgram's finals and only its latest partial until the browser releases it.
+function beginNativeComposition(event) {
+  if (!_recording || _backend !== 'deepgram' || event.target !== _activeTextarea) return
+  const ta = event.target
+  const adjacent = ta.selectionStart === ta.selectionEnd && ta.selectionStart === ta.value.length - _right.length &&
+    ta.value === currentVoiceCompositionText()
+  const interim = adjacent ? _interim : ''
+  enterEdit(event)
+  _nativeComposition = { start: ta.selectionStart, interim, results: [] }
+}
+
+function endNativeComposition(event) {
+  const composition = _nativeComposition
+  if (!composition || event.target !== _activeTextarea) return
+  _nativeComposition = null
+  if (!_recording || _backend !== 'deepgram') return
+  const { start, interim, results } = composition
+  const ta = event.target
+  const text = event.data
+  // "And youand you" can span both committed and live words. A typed
+  // separator or a single repeated word is not evidence of that overlap.
+  if (results.length && interim && /^\p{L}/u.test(text) && normalizeDeepgramText(text).includes(' ') &&
+      ta.value.slice(start, start + text.length) === text) {
+    const from = start - interim.length
+    const tail = stripCommittedEchoPrefix(interim, text) !== null
+      ? trimSubmittedPrefixFromDeepgramText(text, ta.value.slice(0, from)).text
+      : text
+    const heard = results.map(result => result.text).join(' ')
+    if (tail && text.endsWith(tail) && ta.value.slice(from, start) === interim &&
+        stripCommittedEchoPrefix(interim, tail) === null && stripCommittedEchoPrefix(tail, heard) === null) {
+      ta.setRangeText('', from, start + text.length - tail.length, 'preserve')
+      ta.dispatchEvent(new Event('input', { bubbles: true }))
+      _editShownInterim = tail
+    }
+  }
+  if (results.length) _carriedSpeechEpoch = _speechEpoch
+  for (const result of results) {
+    if (result.epoch === _speechEpoch && _recording) deliverDeepgramTranscript(result)
   }
 }
 
@@ -2548,15 +2597,7 @@ export function setVoiceTarget(textarea, targetHandle) {
       ...(sameTextareaTargetSwitch ? { prevTargets: _activeTargetTargetsKey, nextTargets: nextTargetsKey } : {}),
     })
     if (!_documentRecording && _backend === 'whisper-stream') flushWhisperBridge()
-    if (textarea !== _activeTextarea) {
-      // Remove old listeners
-      if (_inputListeners && _activeTextarea) {
-        _activeTextarea.removeEventListener('input', _inputListeners.input)
-        _activeTextarea.removeEventListener('click', _inputListeners.click)
-        _activeTextarea.removeEventListener('keydown', _inputListeners.keydown, true)
-        _inputListeners = null
-      }
-    }
+    if (textarea !== _activeTextarea) _removeInputListeners?.()
     if (!_documentRecording) {
       _state = 'edit'
       _lastUserEditAt = 0
@@ -2617,7 +2658,17 @@ export function setVoiceTarget(textarea, targetHandle) {
       textarea.addEventListener('input', onEdit)
       textarea.addEventListener('click', onEdit)
       textarea.addEventListener('keydown', onKeydown, true)
-      _inputListeners = { input: onEdit, click: onEdit, keydown: onKeydown }
+      textarea.addEventListener('compositionstart', beginNativeComposition)
+      textarea.addEventListener('compositionend', endNativeComposition)
+      _removeInputListeners = () => {
+        textarea.removeEventListener('input', onEdit)
+        textarea.removeEventListener('click', onEdit)
+        textarea.removeEventListener('keydown', onKeydown, true)
+        textarea.removeEventListener('compositionstart', beginNativeComposition)
+        textarea.removeEventListener('compositionend', endNativeComposition)
+        _nativeComposition = null
+        _removeInputListeners = null
+      }
     }
   }
   setActiveTextarea(textarea)
@@ -2636,12 +2687,7 @@ export function setVoiceTarget(textarea, targetHandle) {
 export function clearVoiceTarget(textarea) {
   if (_activeTextarea === textarea) {
     if (!_documentRecording) showPendingTrickleWords({ allowDisconnectedTextarea: true })
-    if (_inputListeners && _activeTextarea) {
-      _activeTextarea.removeEventListener('input', _inputListeners.input)
-      _activeTextarea.removeEventListener('click', _inputListeners.click)
-      _activeTextarea.removeEventListener('keydown', _inputListeners.keydown, true)
-      _inputListeners = null
-    }
+    _removeInputListeners?.()
     _voiceDumping = false
     setActiveTextarea(null)
     _activeTargetHandle = null
@@ -2695,12 +2741,7 @@ export function setVoiceAccumulator(sink) {
   }
   if (!keepRecording) setRecordingFlag(false)
   // Clear textarea target if one is set
-  if (_inputListeners && _activeTextarea) {
-    _activeTextarea.removeEventListener('input', _inputListeners.input)
-    _activeTextarea.removeEventListener('click', _inputListeners.click)
-    _activeTextarea.removeEventListener('keydown', _inputListeners.keydown, true)
-    _inputListeners = null
-  }
+  _removeInputListeners?.()
   setActiveTextarea(null)
   _activeTargetHandle = null
   _activeTargetTargetsKey = ''
@@ -2791,12 +2832,7 @@ export function setRecordingDocumentTarget({ append, label }) {
   if (typeof append !== 'function') throw new Error('recording document target requires append(text)')
   if (!_documentRecording) showPendingTrickleWords()
   keepTranscriptTail()
-  if (_inputListeners && _activeTextarea) {
-    _activeTextarea.removeEventListener('input', _inputListeners.input)
-    _activeTextarea.removeEventListener('click', _inputListeners.click)
-    _activeTextarea.removeEventListener('keydown', _inputListeners.keydown, true)
-    _inputListeners = null
-  }
+  _removeInputListeners?.()
   _voiceDumping = false
   _accumulator = null
   const target = { append, label: label || 'transcript.md' }
@@ -3007,12 +3043,7 @@ export function enterVoiceSink() {
   _sinkPrevLeft = _left
   _sinkPrevRight = _right
   _sinkPrevSpan = _span
-  if (_inputListeners && _activeTextarea) {
-    _activeTextarea.removeEventListener('input', _inputListeners.input)
-    _activeTextarea.removeEventListener('click', _inputListeners.click)
-    _activeTextarea.removeEventListener('keydown', _inputListeners.keydown, true)
-    _inputListeners = null
-  }
+  _removeInputListeners?.()
   setActiveTextarea(null)
   _activeTargetHandle = null
   _activeTargetTargetsKey = ''
@@ -4124,8 +4155,9 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
     } catch {}
     return
   }
+  let msg
   try {
-    const msg = JSON.parse(event.data)
+    msg = JSON.parse(event.data)
     if (msg.type === 'transcript' && msg.is_final && msg.text && !transcriptOrHighlightOnly()) recordVoiceEvidenceFinal(msg)
 
     // Before composer epoch/content guards: these words belong to captured
@@ -4478,23 +4510,52 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
       }
     }
 
+    markVoiceResult()
+    if (_nativeComposition) {
+      const { results } = _nativeComposition
+      if (results.length && !results.at(-1).is_final) results.pop()
+      results.push(msg)
+      return
+    }
+    deliverDeepgramTranscript(msg)
+  } catch (err) {
+    if (msg !== undefined || !(err instanceof SyntaxError)) throw err
+    noteVoiceEvent('Unreadable recognizer message')
+    console.warn('voice: invalid JSON from the recognizer', err)
+  }
+}
+
+function deliverDeepgramTranscript(msg) {
+  try {
     if (_editShownInterim && msg.epoch === _carriedSpeechEpoch) {
       const trimmed = trimShownInterimFromDeepgramText(msg.text, _editShownInterim)
-      if (msg.is_final) _editShownInterim = ''
+      // A segment final can close only part of what was edited. Retain
+      // the remaining words until the recognizer finishes that part too.
+      if (msg.is_final) {
+        _editShownInterim = trimmed.droppedWords && !trimmed.text
+          ? normalizeDeepgramText(_editShownInterim).split(' ').slice(trimmed.droppedWords).join(' ')
+          : ''
+      }
       if (trimmed.droppedWords > 0) {
         vlog('trimmed interim already in the composer from carried transcript', {
           final: !!msg.is_final, droppedWords: trimmed.droppedWords,
           original: msg.text.slice(0, 60), trimmed: trimmed.text.slice(0, 60),
         })
         if (!trimmed.text) {
-          markVoiceResult()
+          // A revision can retract the entire continuation. Its earlier
+          // partial is still replaceable, even when replacement is empty.
+          if (_state === 'speech' && _interim) {
+            resetDeepgramTextState({ preserveSubmittedCarry: true })
+            _interim = ''
+            fillTextarea(_left + _right)
+          }
+          if (msg.is_final) resolvePendingVoiceSend('final')
           return
         }
         msg.text = trimmed.text
       }
     }
 
-    markVoiceResult()
     dotAudioFlowing()
 
     // ASSEMBLY INSTRUMENT — every transcript, before any buffer is touched. `speech_final`
@@ -6362,6 +6423,7 @@ export const __test = {
     stopVoiceLivenessWatchdog()
     _recording = false
     _backend = 'none'
+    _removeInputListeners?.()
     _state = 'edit'
     _left = _interim = _right = ''
     _span = null
