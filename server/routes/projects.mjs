@@ -25,7 +25,8 @@ import { access, mkdir, readFile, readdir, rename, rm, stat, unlink, utimes, wri
 import { existsSync, readFileSync, readdirSync, mkdirSync, statSync, writeFileSync } from 'fs'
 import { join, basename, dirname, resolve, sep, isAbsolute } from 'path'
 import { promisify, isDeepStrictEqual } from 'util'
-import { configuredReadToken, requireRead, requireOperatorWrite } from '../lib/auth.mjs'
+import { configuredReadToken, requireRead as authenticateRead, requireOperatorWrite as authenticateWrite } from '../lib/auth.mjs'
+import { assertProjectRestored, isOffloadedProject, sendProjectRestoreRequired } from '../lib/project-offload.mjs'
 import { requireTeachingOperation, teachingOverrideFromRequest } from '../../shared/teaching-guard.mjs'
 import { RESOLVED_UPLOAD_DIR, bareUploadLinks, resolveUploadPath } from './fleet.mjs'
 import { roomAccessFor } from '../lib/room-access.mjs'
@@ -33,7 +34,7 @@ import { VOICE_TITLE } from '../../shared/voice-transcript.mjs'
 import { appendVoiceTurns, readVoiceTranscript, validVoiceTurns } from '../lib/voice-transcript.mjs'
 import {
   createProject, readProject, updateProject, listProjects, addProjectDocumentRoot,
-  readProjectMeta,
+  readProjectMeta, readRequestProject,
   listSourceFiles, hashSourceFiles, readSourceFileAsync, readSourceFileBytesAsync, writeSourceFileAsync, deleteSourceFileAsync, readBuildLogAsync, buildLogModifiedAsync, sourceDir as getSourceDir, outputDir as getOutputDir,
   extractBuildErrors, extractPipelineWarningsAsync, getProjectsDir, projectDir as getProjectDir,
   projectPartsRoot, readProjectPartsManifest, writeProjectPartsManifest, referencedSourcePaths,
@@ -109,6 +110,20 @@ import { readDocumentSummaries, readOriginManifestFrom } from '../lib/root-manif
 
 const router = Router()
 const execFileAsync = promisify(execFile)
+
+async function requireRestoredProject(req, res, next) {
+  try {
+    if (req.params.name && isOffloadedProject(await readRequestProject(req, req.params.name))) return sendProjectRestoreRequired(res)
+    next()
+  } catch (error) {
+    next(error)
+  }
+}
+
+const projectAccess = authenticate => (req, res, next) =>
+  authenticate(req, res, () => requireRestoredProject(req, res, next))
+const requireRead = projectAccess(authenticateRead)
+const requireOperatorWrite = projectAccess(authenticateWrite)
 
 const teachingGate = operation => async (req, res, next) => {
   try { await requireTeachingOperation(operation, { ...teachingOverrideFromRequest(req), target: req.params.name }); next() }
@@ -231,7 +246,7 @@ async function taskDocFleetSource(localFleetStore, { boundedTasksLimit = null } 
 // 200 to the shared class read token while the same token was refused the
 // document. A history route reads the same student's work through its
 // revisions.
-router.use('/:name/history', requireRead, requireClassroomDocumentAccess, historyRoutes)
+router.use('/:name/history', authenticateRead, requireClassroomDocumentAccess, requireRestoredProject, historyRoutes)
 
 // List all projects
 // Each status is read from its project's journal and the build queue when the
@@ -240,6 +255,7 @@ router.use('/:name/history', requireRead, requireClassroomDocumentAccess, histor
 // testing: 77 rows for 225 projects, 76 of them `unknown`.
 export async function listProjectsWithLifecycleStatus() {
   return Promise.all((await listProjects()).map(async project => {
+    if (isOffloadedProject(project)) return project
     const durableStatus = projectRevisionStatus((await sourceLifecycleStore(project.name, { existingProject: project }))
       .listRevisionLifecycles(project.name))
     return {
@@ -317,13 +333,13 @@ router.get('/', requireRead, async (req, res) => {
     return {
       ...project,
       ...(parent !== undefined ? { pickerParent: names.has(parent) ? parent : null } : {}),
-      ...(withDocuments ? await documentSummaryFields(project.name) : {}),
+      ...(withDocuments && !isOffloadedProject(project) ? await documentSummaryFields(project.name) : {}),
     }
   })) })
 })
 
 // Also declared before `router.use('/:name', …)`, so it carries the gate too.
-router.post('/:name/document-associations', requireRead, requireClassroomDocumentAccess, async (req, res) => {
+router.post('/:name/document-associations', authenticateRead, requireClassroomDocumentAccess, requireRestoredProject, async (req, res) => {
   const requested = Array.isArray(req.body?.documents) ? req.body.documents : []
   const documents = []
   for (const document of requested) {
@@ -383,6 +399,7 @@ router.post('/history/shadow/changelog/batch', requireRead, async (req, res) => 
   try {
     const projects = await mapWithConcurrency(names, 4, async name => {
       try {
+        assertProjectRestored(await readProject(name))
         return await readShadowChangelog(name, { limit: null, signal: controller.signal })
       } catch (error) {
         if (error.name === 'AbortError') throw error
@@ -420,6 +437,7 @@ router.post('/history/shadow/index', requireRead, async (req, res) => {
   try {
     scanned = await mapWithConcurrency(names, 8, async name => {
       try {
+        assertProjectRestored(await readProject(name))
         return await readShadowIndexInfo(name, { signal: controller.signal })
       } catch (error) {
         if (error.name === 'AbortError') throw error
@@ -458,6 +476,7 @@ router.get('/health', requireRead, async (req, res) => {
   const dir = getProjectsDir()
   const projects = []
   for (const project of await listProjects()) {
+    if (isOffloadedProject(project)) continue
     if (await pathExists(join(dir, project.name, 'sync-snapshot.json'))) projects.push(project.name)
   }
   const syncing = Promise.resolve(req.query?.only === 'rooms' ? {} : req.app?.locals?.projectsSyncHealth?.(projects) ?? {})
@@ -505,7 +524,7 @@ router.get('/events/stream', requireRead, async (req, res) => {
 
 // List archived projects
 router.get('/archived', requireRead, async (req, res) => {
-  const projects = (await listProjects()).filter(p => p.archived)
+  const projects = readableProjects(req, (await listProjects()).filter(p => p.archived))
   res.json({ projects })
 })
 
@@ -588,6 +607,7 @@ router.post('/', requireOperatorWrite, async (req, res) => {
     // with. Only a caller that says it is relinking gets this; a plain create
     // of a taken name is still refused.
     const existing = await readProject(name)
+    if (isOffloadedProject(existing)) return sendProjectRestoreRequired(res)
     if (existing && relink !== true && restore !== true) return res.status(409).json({ error: `Project ${name} already exists` })
     if (restore === true) {
       if (!existing) return res.status(404).json({ error: `Project ${name} does not exist; restore does not create projects` })
@@ -635,7 +655,7 @@ router.post('/', requireOperatorWrite, async (req, res) => {
 
 // The exact issued archive is read by another configured tlda environment
 // through the existing server-to-server authentication boundary.
-router.get('/:name/issued-template/:revision', requirePromotionExport, async (req, res) => {
+router.get('/:name/issued-template/:revision', requirePromotionExport, requireRestoredProject, async (req, res) => {
   try {
     validatePromotionName(req.params.name)
     if (!await readProject(req.params.name)) return res.status(404).json({ error: `Issued template source project ${req.params.name} is absent` })
@@ -654,7 +674,7 @@ router.get('/:name/issued-template/:revision', requirePromotionExport, async (re
 // A promotion source is read by another configured tlda environment, never by
 // a client-provided archive. Publication serialization makes metadata,
 // lifecycle identity, and output one coherent snapshot.
-router.get('/:name/promotion-export/:revision', requirePromotionExport, async (req, res) => {
+router.get('/:name/promotion-export/:revision', requirePromotionExport, requireRestoredProject, async (req, res) => {
   try {
     validatePromotionName(req.params.name)
     const project = await readProject(req.params.name)
@@ -741,12 +761,12 @@ router.use('/:name', async (req, res, next) => {
   if ((req.method === 'GET' || req.method === 'HEAD') && req.path === '/') {
     // Check the exact page lists this response will expose, not a different
     // project read after admission. Existing submission admission is unchanged.
-    const project = await measureProjectInfoWait(res, 'projectStoreWorkerWaitMs', () => readProject(req.params.name))
+    const project = await measureProjectInfoWait(res, 'projectStoreWorkerWaitMs', () => readRequestProject(req, req.params.name))
     const includePageInfo = req.query.include === 'page-info'
     const storedPageLists = [project?.pageFiles, project?.pageInfo]
     const needsPageWitness = storedPageLists.every(pages => pages == null || (Array.isArray(pages) && !pages.length))
     let pageInfo
-    if ((includePageInfo || needsPageWitness) && FORMATS_WITH_OWN_PAGE_INFO.has(owningFormat(project))) {
+    if (!isOffloadedProject(project) && (includePageInfo || needsPageWitness) && FORMATS_WITH_OWN_PAGE_INFO.has(owningFormat(project))) {
       try {
         pageInfo = await measureProjectInfoWait(res, 'pageInfoReadMs', async () =>
           JSON.parse(await readFile(join(getOutputDir(req.params.name), 'page-info.json'), 'utf8')))
@@ -764,7 +784,7 @@ router.use('/:name', async (req, res, next) => {
     return measureProjectInfoSync(res, 'classroomAdmissionMs', () =>
       requireClassroomDocumentReader(req, res, admitted, req.params.name, { solutionPages, metadata: true }))
   }
-  return requireRead(req, res, admitted)
+  return authenticateRead(req, res, admitted)
 })
 
 // This document belongs to the project, outside its synchronized source.
@@ -813,10 +833,11 @@ router.post('/:name/voice-transcript.md', requireOperatorWrite, async (req, res)
 router.get('/:name', async (req, res) => {
   const project = req.classroomReaderProject
   if (!project) return res.status(404).json({ error: 'Project not found' })
+  if (isOffloadedProject(project)) return sendProjectRestoreRequired(res)
 
   const pageInfo = req.classroomReaderPageInfo
 
-  const lifecycle = await measureProjectInfoWait(res, 'lifecycleStoreWaitMs', () => sourceLifecycleStore(req.params.name))
+  const lifecycle = await measureProjectInfoWait(res, 'lifecycleStoreWaitMs', () => sourceLifecycleStore(req.params.name, { existingProject: project }))
   const { lifecycles, durableStatus } = measureProjectInfoSync(res, 'lifecycleJournalReadMs', () => {
     const lifecycles = lifecycle.listRevisionLifecycles(req.params.name)
     return { lifecycles, durableStatus: projectRevisionStatus(lifecycles) }
@@ -2060,7 +2081,7 @@ router.delete('/:name', requireOperatorWrite, async (req, res) => {
  * before it is deleted.
  */
 router.get('/:name/document-roots', requireRead, async (req, res) => {
-  const project = await readProject(req.params.name)
+  const project = await readRequestProject(req, req.params.name)
   if (!project) return res.status(404).json({ error: `No project "${req.params.name}"` })
   try {
     res.json({ documentRoots: await projectDocumentRoots(req.params.name) })
@@ -2108,7 +2129,7 @@ router.patch('/:name/source-owner', requireOperatorWrite, teachingGate('relink')
 // which can be empty for a project held by the revision store, or wider than
 // what the revision holds. `files` is null when the project has no revision.
 router.get('/:name/source-files', requireRead, async (req, res) => {
-  const project = await readProject(req.params.name)
+  const project = await readRequestProject(req, req.params.name)
   if (!project) return res.status(404).json({ error: 'Project not found' })
   const lifecycle = await sourceLifecycleStore(req.params.name)
   const head = await (await lifecycle.gitRepository()).head(req.params.name)
@@ -2118,7 +2139,7 @@ router.get('/:name/source-files', requireRead, async (req, res) => {
 
 // List source files
 router.get('/:name/files', requireRead, async (req, res) => {
-  const project = await readProject(req.params.name)
+  const project = await readRequestProject(req, req.params.name)
   if (!project) return res.status(404).json({ error: 'Project not found' })
   const files = await listSourceFiles(req.params.name)
   const output = req.query.markdownOutput
@@ -2504,7 +2525,7 @@ export function sourceBinaryContentType(filePath) {
 }
 
 router.get('/:name/source/:file', requireRead, async (req, res) => {
-  const project = await readProject(req.params.name)
+  const project = await readRequestProject(req, req.params.name)
   if (!project) return res.status(404).json({ error: 'Project not found' })
   try {
     const binaryType = sourceBinaryContentType(req.params.file)
@@ -3587,7 +3608,7 @@ router.get('/:name/build/accepted-revision', requireOperatorWrite, async (req, r
 })
 
 router.get('/:name/build/status', requireRead, async (req, res) => {
-  const project = await readProject(req.params.name)
+  const project = await readRequestProject(req, req.params.name)
   if (!project) return res.status(404).json({ error: 'Project not found' })
 
   const durableStatus = projectRevisionStatus((await sourceLifecycleStore(req.params.name)).listRevisionLifecycles(req.params.name))
@@ -3623,7 +3644,7 @@ router.get('/:name/build/status', requireRead, async (req, res) => {
 
 // LaTeX errors from the build log
 router.get('/:name/build/errors', requireRead, async (req, res) => {
-  const project = await readProject(req.params.name)
+  const project = await readRequestProject(req, req.params.name)
   if (!project) return res.status(404).json({ error: 'Project not found' })
 
   const durableStatus = projectRevisionStatus((await sourceLifecycleStore(req.params.name)).listRevisionLifecycles(req.params.name))

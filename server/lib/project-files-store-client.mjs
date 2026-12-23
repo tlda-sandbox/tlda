@@ -123,6 +123,8 @@ export class ProjectFilesStoreClient {
       if (message.error) {
         const error = new Error(message.error.message)
         error.workerStack = message.error.stack
+        if (message.error.code) error.code = message.error.code
+        if (message.error.status) error.status = message.error.status
         pending.reject(error)
       } else {
         pending.resolve(message.result)

@@ -27,6 +27,7 @@ import { boundPreviewIntegrationOptions, refreshPreviewFromIntegration } from '.
 import { broadcastSignal, putShape, updateShape, emitGlobalEvent, getOrCreateRoom } from './sync-rooms.mjs'
 import { parse as parseYaml } from 'yaml'
 import { updateProject, getProjectsDir, listProjects, sourceLifecycleStore, projectDir, deleteProject, readProject, STALE_LATEX_LOG_ERROR_PREFIX } from './project-store.mjs'
+import { assertProjectRestored, isOffloadedProject } from './project-offload.mjs'
 import { configuredArtifactStoreRoot, listArtifactCacheMisses } from './build-artifacts.mjs'
 import { writeSentinel } from './sentinel.mjs'
 import { atomicWrite } from '../../shared/atomic-write.mjs'
@@ -1588,6 +1589,7 @@ export async function publishBuildInstance(name, sourceRevision, acceptSeq, inst
 
 export async function recoverBuildPublications() {
   for (const project of await listProjects()) {
+    if (isOffloadedProject(project)) continue
     const liveProject = projectDir(project.name)
     for (const entry of readdirSync(liveProject, { withFileTypes: true })) {
       if (!entry.isDirectory() || !entry.name.startsWith('.build-publish-')) continue
@@ -2382,8 +2384,10 @@ export async function liveRootsDeclaredAt(project, revision) {
 }
 
 async function refuseConflictingLiveRoots(project, { revision, liveRoots }) {
+  const existingProject = await readProject(project)
+  assertProjectRestored(existingProject)
   if (!Array.isArray(liveRoots) || !revision) return
-  const lifecycle = await sourceLifecycleStore(project)
+  const lifecycle = await sourceLifecycleStore(project, { existingProject })
   const held = lifecycle.listRevisionLifecycles(project).find(item => item.sourceRevision === revision)
   if (!Array.isArray(held?.liveRoots)) return
   const normalize = roots => [...new Set(roots.map(root => String(root).replace(/\\/g, '/').replace(/^\.?\/+/, '')))].sort()
@@ -2450,6 +2454,7 @@ async function recordAdmission(job, { liveRoots = null } = {}) {
  * whole-project record exactly as before.
  */
 async function recordDisposition(job, state, result = null, sinks = SINKS) {
+  if ((state === 'killed' || state === 'failed') && isOffloadedProject(await readProject(job.name))) return
   if (state === 'killed' && result?.reason === 'cancelled') {
     const lifecycle = await sourceLifecycleStore(job.name)
     const actor = await readRevisionActor(await lifecycle.gitRepository(), job.sourceRevision)
@@ -2736,6 +2741,7 @@ export async function rerunFailedRevision(project, expectedRevision) {
 export async function rebuildMissingArtifacts(project, { branch = 'main', storeRoot = configuredArtifactStoreRoot(), queue: providedQueue = null } = {}) {
   const record = await readProject(project)
   if (!record) return { ok: false, reason: 'no-project' }
+  assertProjectRestored(record)
   // Declared Quarto roots that predate `.build-artifacts` have no selection at
   // all yet; pass them so `listArtifactCacheMisses` classifies them alongside
   // lost selections while leaving non-Quarto formats untouched.
@@ -2889,6 +2895,7 @@ export async function recoverProposalBuilds() {
   const queue = dispatcher()
   try {
     for (const project of await listProjects()) {
+      if (isOffloadedProject(project)) continue
       try {
         const git = await (await sourceLifecycleStore(project.name)).gitRepository()
         for (const proposal of await listProposalRefs(git.gitDir)) {
@@ -2988,8 +2995,10 @@ export async function reconcileStrandedLifecycles({
       + ' journal it would touch is written before the first write. Refusing an irreversible run.',
     )
   }
-  const names = project ? [project] : (await listProjects()).map(entry => entry.name).sort()
-  if (project && !await readProject(project)) return { ok: false, reason: 'project-not-found', project }
+  const records = project ? [await readProject(project)] : await listProjects()
+  if (project && !records[0]) return { ok: false, reason: 'project-not-found', project }
+  if (project) assertProjectRestored(records[0])
+  const names = records.filter(entry => !isOffloadedProject(entry)).map(entry => entry.name).sort()
 
   const runningRevisions = () => {
     const { running = [] } = queue.inspect()

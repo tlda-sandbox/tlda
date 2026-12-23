@@ -1,4 +1,4 @@
-import { readProject } from './project-store.mjs'
+import { readRequestProject } from './project-store.mjs'
 import { privateClassroomDocs as createPrivateDocs } from './private-classroom-docs.mjs'
 
 export function restrictCourseContent(app, { serveCourseContent, store, projectsDir }) {
@@ -8,5 +8,5 @@ export function restrictCourseContent(app, { serveCourseContent, store, projects
 }
 
 export function privateClassroomDocs(options) {
-  return createPrivateDocs({ readProject, ...options })
+  return createPrivateDocs({ readProject: (name, req) => readRequestProject(req, name), ...options })
 }

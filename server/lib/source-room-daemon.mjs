@@ -10,6 +10,7 @@ import { diff } from '@codemirror/merge'
 import { sourceTextDiff } from './source-text-diff.mjs'
 import { parseGuardedSourcePinTrailer } from '../../shared/guarded-source-pin-trailers.mjs'
 import { buildAsQueued } from './project-revision-status.mjs'
+import { assertProjectRestored } from './project-offload.mjs'
 import { checkSectionFiles, isPassagePreview } from './tex-section-locks.mjs'
 
 const execFileAsync = promisify(execFileCb)
@@ -565,7 +566,9 @@ export function createSourceRoomDaemon({
     const needsRetry = room => room?.writeError && room.writeErrorKind === 'transport'
     if (rooms.has(key) && !needsRetry(rooms.get(key))) return rooms.get(key)
     return serializedPublication(project, async () => {
-      if (!await readProject(project)) throw new Error(`Project "${project}" not found`)
+      const record = await readProject(project)
+      if (!record) throw new Error(`Project "${project}" not found`)
+      assertProjectRestored(record)
       const existing = rooms.get(key)
       if (existing && !needsRetry(existing)) return existing
       const room = await createRoom(project, filePath, existing)
@@ -1333,6 +1336,7 @@ export function createSourceRoomDaemon({
       ws.close()
       return
     }
+    assertProjectRestored(projectRecord)
     const room = await getRoom(project, filePath)
     if (room.closed) { ws.close(); return }
     room.clients.add(ws)
@@ -1495,6 +1499,7 @@ export function createSourceRoomDaemon({
   async function submitFiles(project, payload = {}) {
     const projectRecord = await readProject(project)
     if (!projectRecord) return { status: 404, body: { ok: false, error: 'Project not found' } }
+    assertProjectRestored(projectRecord)
     // Validate the complete request before any file write. Invalid paths throw
     // (the route maps them to 400); a malformed pin returns 400 directly.
     // Omitted means the existing unguarded caller contract; explicit null

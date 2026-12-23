@@ -5,6 +5,7 @@ import { createGunzip, createInflate } from 'node:zlib'
 import { installProposalHooks, listProposalRefs } from './git-proposals.mjs'
 import { quietWindowOverrideHeader, requireSourceOperation, teachingOverrideFromRequest } from '../../shared/teaching-guard.mjs'
 import { renamedToMessage } from '../../shared/project-renamed.mjs'
+import { PROJECT_RESTORE_REQUIRED } from './project-offload.mjs'
 
 // git compresses the upload-pack request body and says so, but not the
 // receive-pack one. Piping the raw stream therefore fed gzip bytes to
@@ -269,7 +270,10 @@ export function createGitHttpHandler({ resolveIdentity, repositoryForProject, ad
     try {
       repository = await repositoryForProject(project)
     } catch (error) {
-      res.status(404).end(error.message)
+      if (error.code === PROJECT_RESTORE_REQUIRED && endpoint === 'info/refs' && ['git-receive-pack', 'git-upload-pack'].includes(service)) {
+        res.setHeader('Content-Type', `application/x-${service}-advertisement`)
+        res.end(Buffer.from(pktLine(`# service=${service}\n`) + '0000' + pktLine(`ERR ${error.message}\n`)))
+      } else res.status(error.code === PROJECT_RESTORE_REQUIRED ? 409 : 404).end(error.message)
       return
     }
     const gitDir = repository.gitDir

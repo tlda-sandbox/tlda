@@ -48,6 +48,8 @@ contributor architecture notes (see `.github/workflows/release.yml`).
   authority, conflict handling, and `tlda project merge`
 - [Live deploy](live-deploy.md) — guarded deployment procedure, quiet windows, and
   role deploys
+- [Offloading a closed project](project-offload.md) — archive verification,
+  keeping a closed project visible, and explicit restoration
 - [Document formats](document-formats.md) — LaTeX, Markdown, Quarto, and PDF inputs;
   chosen-depth TeX editing routes and their offset contract
 - [Drawable grids](drawable-grids.md) — figures readers enter data onto by drawing,

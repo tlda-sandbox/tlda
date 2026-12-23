@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { collectHtmlArtifactPaths, isSupportedRenderDependency } from '../../cli/lib/html-artifact-files.mjs'
 import { resolvePublishedAssetPath } from './site-lib-asset.mjs'
+import { isOffloadedProject, sendProjectRestoreRequired } from './project-offload.mjs'
 import { classroomPrincipal, requireClassroomDocumentAccess, requireClassroomDocumentReader } from '../routes/classroom-api.mjs'
 
 const RENDERED_PAGE = /\.(?:html?|svg|png|jpe?g|webp|pdf)$/i
@@ -22,10 +23,7 @@ export function privateClassroomDocs({ store, projectsDir, readProject, allowRea
     const assignments = store.assignmentsForSolutionBearingDoc(name).filter(assignment => assignment.solutionsDocKey === name)
     if (!submission && !handouts.length && !assignments.length) return refuse()
     try {
-      const outputRoot = path.join(projectsDir, name, 'output')
-      const pages = JSON.parse(await fs.readFile(path.join(outputRoot, 'page-info.json'), 'utf8'))
-      if (!Array.isArray(pages)) return refuse()
-      const project = handouts.length ? await readProject(name) : null
+      const project = await readProject(name, req)
       const roots = project?.documentRoots
       // Setup records one HTML handout as the project's sole root. A portable
       // QMD template is a different artifact, not an alias for this rendered root.
@@ -33,6 +31,30 @@ export function privateClassroomDocs({ store, projectsDir, readProject, allowRea
       const handoutMain = handouts.length === 1 && typeof sole === 'string'
         && sole === path.posix.normalize(sole) && !sole.startsWith('/') && !sole.startsWith('../') && !sole.includes('\\')
         ? sole : null
+      const principal = (req.app?.locals?.resolveClassroomPrincipal || classroomPrincipal)(req, store)
+      const metadata = filePath === 'page-info.json' || filePath === 'document-manifest.json'
+      const admit = (owners, send = () => next()) => {
+        const entitled = owners.filter(owner => !owner.assignments.length || owner.assignments.some(assignment => store.maySeeSolutionsFor(assignment, principal)))
+        if (!entitled.length) return res.status(403).json({ error: 'Classroom solution access requires instructor access or a submitted assignment' })
+        const readerPages = [...new Set(entitled.flatMap(owner => owner.readerPages))]
+        req.params = { ...req.params, name }
+        return requireClassroomDocumentReader(req, res, () => requireClassroomDocumentAccess(req, res, () => {
+          req.classroomPrivateOutputPages = readerPages
+          send(entitled)
+        }), name, { solutionPages: readerPages, metadata })
+      }
+      if (isOffloadedProject(project)) {
+        // The assignment and declared handout root can still prove who may
+        // open a recorded page while its output manifest is offline.
+        const matches = file => file && (metadata || outputPage(file) === outputPage(filePath))
+        const owners = assignments.filter(assignment => matches(assignment.bookPageFile))
+          .map(assignment => ({ assignments: [assignment], readerPages: [assignment.bookPageFile] }))
+        if (submission || matches(handoutMain)) owners.push({ assignments: [], readerPages: handoutMain ? [handoutMain] : [] })
+        return owners.length ? admit(owners, () => sendProjectRestoreRequired(res)) : refuse()
+      }
+      const outputRoot = path.join(projectsDir, name, 'output')
+      const pages = JSON.parse(await fs.readFile(path.join(outputRoot, 'page-info.json'), 'utf8'))
+      if (!Array.isArray(pages)) return refuse()
       const privatePages = pages.flatMap(page => {
         if (!RENDERED_PAGE.test(page?.file || '')) return []
         if (submission) return [{ page, assignments: [], readerPages: [page.file] }]
@@ -46,17 +68,6 @@ export function privateClassroomDocs({ store, projectsDir, readProject, allowRea
         return [{ page, assignments: solutions, readerPages: solutions.length ? solutions.map(assignment => assignment.bookPageFile) : [page.file] }]
       })
       if (!privatePages.length) return refuse()
-      const principal = (req.app?.locals?.resolveClassroomPrincipal || classroomPrincipal)(req, store)
-      const admit = (owners, send = () => next()) => {
-        const entitled = owners.filter(owner => !owner.assignments.length || owner.assignments.some(assignment => store.maySeeSolutionsFor(assignment, principal)))
-        if (!entitled.length) return res.status(403).json({ error: 'Classroom solution access requires instructor access or a submitted assignment' })
-        const readerPages = [...new Set(entitled.flatMap(owner => owner.readerPages))]
-        req.params = { ...req.params, name }
-        return requireClassroomDocumentReader(req, res, () => requireClassroomDocumentAccess(req, res, () => {
-          req.classroomPrivateOutputPages = readerPages
-          send(entitled)
-        }), name, { solutionPages: readerPages, metadata: filePath === 'page-info.json' || filePath === 'document-manifest.json' })
-      }
       if (filePath === 'document-manifest.json') return admit(privatePages, entitled => {
         res.set('Cache-Control', 'private, no-store')
         return sendManifest(req, res, entitled.map(owner => owner.page))

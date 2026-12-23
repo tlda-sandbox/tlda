@@ -10,6 +10,7 @@ import { CONFIG_DIR } from '../../shared/config.mjs'
 import { readDaemonConfig } from '../../agent-launch/permission-ledger.mjs'
 import { createProjectPartRecord } from '../../shared/project-parts.mjs'
 import { listProjects, projectPartsRoot } from './project-store.mjs'
+import { isOffloadedProject } from './project-offload.mjs'
 import { readProjectPartsManifest, upsertProjectPartsManifest } from './project-parts-scanner.mjs'
 import {
   checkpointProjectPartWriteback,
@@ -118,7 +119,7 @@ export async function materializeTaskDocs({
   // store — and it answered a bounded lookup with the entire roster.
   const agents = await fleetStore.getAgentsByIds([...agentIds])
   const agentById = new Map(agents.map(agent => [agent.id, agent]))
-  const projects = (await projectsProvider()).map(project => ({
+  const projects = (await projectsProvider()).filter(project => !isOffloadedProject(project)).map(project => ({
     ...project,
     taskDocRoot:
       explicitTaskDocRoot(project) ||

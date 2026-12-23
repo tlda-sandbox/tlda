@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import https from 'node:https'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -53,7 +53,7 @@ function wsRequest(ws, id, type, payload = {}) {
       if (message.id !== id) return
       clearTimeout(timer)
       ws.off('message', onMessage)
-      if (message.error) reject(new Error(message.error.message || message.error))
+      if (message.error) reject(Object.assign(new Error(message.error.message || message.error), { code: message.error.code }))
       else resolve(message.result)
     }
     ws.on('message', onMessage)
@@ -173,10 +173,11 @@ test('lecture proposal crosses authenticated fleet wire; admitted HTTP can edit 
   let unauthenticated
   try {
     await waitForServer(child)
-    assert.equal((await httpRequest(port, 'POST', '/api/projects', {
+    const created = await httpRequest(port, 'POST', '/api/projects', {
       token: rwToken,
-      json: { name: 'wire-class', title: 'Wire class', format: 'svg', actor: 'fleet:skip' },
-    })).status, 201)
+      json: { name: 'wire-class', title: 'Wire class', documentRoots: [{ path: 'lecture.md', format: 'markdown' }], actor: 'fleet:skip' },
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
     assert.equal((await httpRequest(port, 'POST', '/api/projects/wire-class/recording', {
       token: rwToken,
       json: { id: 'lecture-1', title: 'Lecture 1', created: now, duration_ms: 2_000, audioMime: 'audio/webm', events: [] },
@@ -260,6 +261,21 @@ test('lecture proposal crosses authenticated fleet wire; admitted HTTP can edit 
     })
     assert.equal(replayedAck.startMs, 200)
     assert.equal(replayedAck.endMs, 1_800)
+
+    const closed = join(projectsDir, 'wire-closed-class')
+    mkdirSync(closed)
+    writeFileSync(join(closed, 'project.json'), JSON.stringify({
+      name: 'wire-closed-class', archived: true,
+      offloaded: {
+        archiveId: 'wire-private-receipt', driveFileId: 'wire-private-object',
+        webViewLink: 'https://drive.google.com/file/d/wire-private-object/view',
+        format: 'tlda-project-v1.tar.gz', sha256: 'a1'.repeat(32), bytes: 42, manifestSha256: 'b2'.repeat(32),
+      },
+    }))
+    await assert.rejects(wsRequest(authenticated, 'closed-proposal', 'lecture-recording-proposal', {
+      project: 'wire-closed-class', recording_id: 'lecture-1', start_ms: 200, end_ms: 1_800,
+    }), { code: 'PROJECT_RESTORE_REQUIRED', message: 'This project is archived offline. Restore it before trying again.' })
+    assert.deepEqual(readdirSync(closed), ['project.json'])
 
     const publicationPath = join(projectsDir, 'wire-class', 'recordings', 'publication', 'lecture-1.json')
     const persistedCandidate = JSON.parse(readFileSync(publicationPath, 'utf8'))

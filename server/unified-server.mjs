@@ -117,7 +117,8 @@ import { documentProjectFilter, documentResultFilter, resultKindFilter, SEARCH_R
 const MODEL_PREFILTER_MAX_AGENTS = 50
 import { daemonHelloDecision } from '../shared/daemon-identity.mjs'
 import { resolveServerIsolation } from '../shared/server-identity.mjs'
-import { initProjectStore, listProjects, readProject, updateProject, getProjectsDir, projectDir as getProjectDir, liveProjectDir, readProjectPartsManifest, readClientSourceManifest, searchProjectContent, sourceLifecycleStore, resolveProjectName, renameProjectFiles, serializeProjectStoreOperation } from './lib/project-store.mjs'
+import { initProjectStore, listProjects, readProject, readRequestProject, updateProject, getProjectsDir, projectDir as getProjectDir, liveProjectDir, readProjectPartsManifest, readClientSourceManifest, searchProjectContent, sourceLifecycleStore, resolveProjectName, renameProjectFiles, serializeProjectStoreOperation } from './lib/project-store.mjs'
+import { assertProjectRestored, isOffloadedProject, PROJECT_RESTORE_REQUIRED, projectRestoreRequiredMessage, sendProjectRestoreRequired } from './lib/project-offload.mjs'
 import { createFormerNameRoutes } from './lib/former-name-routes.mjs'
 import { createProjectRenameOperation } from './lib/project-rename-operation.mjs'
 import { installCourseSitePostRoutes } from './routes/course-site-post.mjs'
@@ -528,13 +529,16 @@ const classroomStore = new ClassroomStore()
 // Initialize stores
 await traceStartupPhase('init-project-store', () => initProjectStore(PROJECTS_DIR))
 // The source-Part reverse index is the inverse of every parts manifest.
-for (const { name } of await listProjects()) {
+for (const project of await listProjects()) {
+  if (isOffloadedProject(project)) continue
+  const { name } = project
   try { sourcePartsIndex.load(name, (await readProjectPartsManifest(name)).parts) }
   catch (error) { console.error(`[source-parts] ${name}: parts manifest unreadable; its source windows will not live-update: ${error.message}`) }
 }
 initSyncRooms(PROJECTS_DIR, {
   onSignalFailure: reportSyncSignalFailure,
   onShapeChanged: emitShapeChangedDebounced,
+  assertRoomAvailable: assertProjectRoomRestored,
 })
 initBuildDispatcher()
 
@@ -6409,6 +6413,7 @@ const renameProjectOperation = createProjectRenameOperation({
 })
 app.post('/api/projects/:name/rename', requireOperatorWrite, express.json(), async (req, res) => {
   const from = docsProjectName(req.params.name)
+  if (await refuseOffloadedProject(req, res, from)) return
   const to = req.body?.newName
   if (typeof to !== 'string' || !to) return res.status(400).json({ error: 'newName is required' })
   try {
@@ -6419,6 +6424,7 @@ app.post('/api/projects/:name/rename', requireOperatorWrite, express.json(), asy
 })
 
 app.post('/api/projects/:name/lean-build', requireOperatorWrite, express.json(), async (req, res) => {
+  if (await refuseOffloadedProject(req, res, req.params.name)) return
   try {
     res.json(await requestLeanBuild({ ...req.body, project: req.params.name }, 'operator'))
   } catch (error) {
@@ -6428,7 +6434,11 @@ app.post('/api/projects/:name/lean-build', requireOperatorWrite, express.json(),
 
 // An operator posts the item they are viewing to the class site (routes/course-site-post.mjs).
 installCourseSitePostRoutes(app, {
-  requireOperatorWrite,
+  requireOperatorWrite: (req, res, next) => requireOperatorWrite(req, res, () => {
+    refuseOffloadedProject(req, res, docsProjectName(req.params.name)).then(refused => {
+      if (!refused) next()
+    }, next)
+  }),
   projectName: name => docsProjectName(name),
   bindingsFor: name => sourceBindingsForProject(name),
   isConnected: daemonKey => daemonConnections.has(daemonKey),
@@ -6453,6 +6463,7 @@ app.use('/docs', serveReceivedClassroomSubmission)
 restrictCourseContent(app, { serveCourseContent, store: classroomStore, projectsDir: PROJECTS_DIR })
 app.use('/docs', createClassroomOutputAssetGate({
   store: classroomStore, projectsDir: PROJECTS_DIR, resolvePrincipal: classroomPrincipal,
+  readProject: (name, req) => readRequestProject(req, name),
 }))
 
 async function docPathExists(path) {
@@ -6653,6 +6664,7 @@ async function serveSourcePart(req, res, name, column) {
   const gated = await runDocsAccessCheck(req, res, source)
   if (gated) return gated === 'sent' ? undefined : refuse(403, `Reading ${source} is not permitted: ${gated.message || gated}`)
   if (await runSolutionPageAccessCheck(req, res, source, page)) return undefined
+  if (isOffloadedProject(sourceRecord)) return sendProjectRestoreRequired(res)
   const git = await (await sourceLifecycleStore(source)).gitRepository()
   const head = await git.head(source)
   const bytes = head ? (await git.readRevisionFiles(head, [path])).get(path) : null
@@ -6685,6 +6697,21 @@ async function runDocsAccessCheck(req, res, name) {
     requireClassroomDocumentAccess(req, res, error => resolve(error || null))
     if (res.headersSent) resolve('sent')
   })
+}
+
+async function refuseOffloadedProject(req, res, name) {
+  if (!isOffloadedProject(await readRequestProject(req, name))) return false
+  sendProjectRestoreRequired(res)
+  return true
+}
+
+async function assertProjectRoomRestored(docName) {
+  const project = docsProjectName(docName.replace(/^doc-/, ''))
+  assertProjectRestored(await readProject(project))
+}
+
+function refuseOffloadedSocket(socket) {
+  socket.end(`HTTP/1.1 409 Conflict\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n${projectRestoreRequiredMessage}\n`)
 }
 
 /**
@@ -6829,6 +6856,7 @@ if (serveCourseContent) app.get('/static/:project{/*sourcePath}', requireRead, a
   // redirect target names a rendered file, and for a gated project that filename
   // is itself something the reader may not have.
   if (gated) return gated === 'sent' ? undefined : res.status(404).json({ error: 'Not found' })
+  if (await refuseOffloadedProject(req, res, name)) return
 
   const pageInfoPath = join(PROJECTS_DIR, name, 'output', 'page-info.json')
   if (!await docPathExists(pageInfoPath)) {
@@ -6966,7 +6994,7 @@ async function classroomSolutionOutputPages(req, name, filePath) {
     const assetPath = await resolvePublishedAssetPath(outputRoot, filePath)
     if (!assetPath) return []
     if (isPage) {
-      const project = await readProject(name)
+      const project = await readRequestProject(req, name)
       const { listLazyMarkdownColumns, markdownDocumentColumnForOutputFile } = await import('./lib/document-columns.mjs')
       const srcDir = join(PROJECTS_DIR, name, 'source')
       const columns = await listLazyMarkdownColumns(name, { project, srcDir, outputFile: filePath })
@@ -7038,6 +7066,7 @@ app.get('/docs/:project/app{/*coursePath}', async (req, res, next) => {
       const served = ['app', ...(req.params.coursePath || []).filter(Boolean)].join('/')
       if (await runSolutionPageAccessCheck(req, res, name, req.path.endsWith('/') ? `${served}/index.html` : served)) return
     }
+    if (await refuseOffloadedProject(req, res, name)) return
     if (await servePublishRawApp(req, res, { outputRoot: join(PROJECTS_DIR, name, 'output') })) return
   }
 
@@ -7099,7 +7128,8 @@ app.use('/docs', async (req, res, next) => {
   // (CSS, JS, fonts, figures — loaded by iframes that can't pass auth headers)
   if (!filePath.endsWith('.html')) {
     try {
-      const project = await readProject(name)
+      const project = await readRequestProject(req, name)
+      if (isOffloadedProject(project)) return next()
       if (owningFormat(project) === 'html') {
         const access = classroomStore.documentAccess(name, null)
         if (access.restricted) {
@@ -7152,19 +7182,36 @@ app.use('/docs', async (req, res, next) => {
 
   // Extract name from /docs/{name}/rest-of-path
   const parts = req.path.slice(1).split('/')
-  if (parts.length < 2) return next()
   const name = docsProjectName(parts[0])
+  if (parts.length < 2) {
+    if (!name || !isOffloadedProject(await readRequestProject(req, name))) return next()
+    const gated = await runDocsAccessCheck(req, res, name)
+    if (gated) return gated === 'sent' ? undefined : next(gated)
+    return sendProjectRestoreRequired(res)
+  }
   const filePath = req.docsAsset?.filePath || parts.slice(1).join('/')
   const gated = await runDocsAccessCheck(req, res, name)
   if (gated) return gated === 'sent' ? undefined : next(gated)
   const solutionGated = await runSolutionPageAccessCheck(req, res, name, filePath)
   if (solutionGated) return undefined
+  // An old Quarto render: history/shadow-{hash7}/quarto/<page>. The page is
+  // the same document as its current self, so the classroom's solution gate
+  // applies to it under its current path, and a missing render is made on
+  // demand the way an old TeX page is.
+  const quartoMatch = filePath.match(/^history\/shadow-([a-f0-9]{7,40})\/quarto\/(.+)$/)
+  if (quartoMatch && await runSolutionPageAccessCheck(req, res, name, quartoMatch[2], { diskPath: join(PROJECTS_DIR, name, filePath) })) return
+  const project = await readRequestProject(req, name)
+  if (isOffloadedProject(project)) {
+    if (req.docsAsset && isPublicFrameworkAsset(filePath) && !resolveIdentity(extractToken(req)) && !classroomPrincipal(req, classroomStore)) {
+      return res.status(404).json({ error: 'Not found' })
+    }
+    return sendProjectRestoreRequired(res)
+  }
   if (req.classroomSolutionMetadata?.filePath === filePath) {
     res.set('Cache-Control', 'no-cache')
     return res.type('json').send(req.classroomSolutionMetadata.bytes)
   }
   if (filePath === '__tlda-deck-r-context') {
-    const project = await readProject(name)
     const servedFile = typeof req.query?.file === 'string' ? req.query.file : ''
     const ctx = await resolveProjectDeckRContext({
       projectDir: join(PROJECTS_DIR, name),
@@ -7180,16 +7227,6 @@ app.use('/docs', async (req, res, next) => {
   if (filePath.startsWith('history/')) {
     if (!filePath.startsWith('history/shadow-')) {
       return res.status(404).json({ error: 'Not found' })
-    }
-
-    // An old Quarto render: history/shadow-{hash7}/quarto/<page>. The page is
-    // the same document as its current self, so the classroom's solution gate
-    // applies to it under its current path, and a missing render is made on
-    // demand the way an old TeX page is.
-    const quartoMatch = filePath.match(/^history\/shadow-([a-f0-9]{7,40})\/quarto\/(.+)$/)
-    if (quartoMatch) {
-      const innerGated = await runSolutionPageAccessCheck(req, res, name, quartoMatch[2], { diskPath: join(PROJECTS_DIR, name, filePath) })
-      if (innerGated) return undefined
     }
 
     const histPath = join(PROJECTS_DIR, name, filePath)
@@ -7300,7 +7337,6 @@ app.use('/docs', async (req, res, next) => {
     try {
       const outputDir = join(PROJECTS_DIR, name, 'output')
       const pageInfoPath = join(outputDir, 'page-info.json')
-      const project = await readProject(name)
       if (project && await docPathExists(pageInfoPath)) {
         if (owningFormat(project) === 'html') {
           const pageInfo = JSON.parse(await fs.promises.readFile(pageInfoPath, 'utf8'))
@@ -7359,7 +7395,6 @@ app.use('/docs', async (req, res, next) => {
   if (livePageMatch) {
     const texBase = livePageMatch[1]
     const pageNum = parseInt(livePageMatch[2], 10)
-    const project = await readProject(name)
     // No fallback target. A project's documents are its `targets`; inventing one
     // from a single "main file" is wrong the moment a project has more than one
     // document root, and `link` takes several.
@@ -7443,7 +7478,6 @@ app.use('/docs', async (req, res, next) => {
   const livePdfMatch = filePath.match(/^([^/]+)\.pdf$/)
   if (livePdfMatch) {
     const texBase = livePdfMatch[1]
-    const project = await readProject(name)
     if (hasSourceMapping(project)) {
       const targets = Array.isArray(project?.targets) ? project.targets : []
       if (targets.length > 0 && !targets.some(t => t?.texBase === texBase)) {
@@ -7478,7 +7512,6 @@ app.use('/docs', async (req, res, next) => {
   if (filePath.endsWith('.html')) {
     const markdownTiming = markdownResponseTiming(res)
     try {
-      const project = await readProject(name)
       if (project) {
         const { renderMarkdownColumnHtml } = await import('./lib/build-markdown.mjs')
         // project lookup and renderer imports are marked inside the lookup
@@ -7636,7 +7669,6 @@ app.use('/docs', async (req, res, next) => {
     // For HTML files in html-format projects, inject the tlda bridge script
     if (servedFilePath.endsWith('.html')) {
       try {
-        const project = await readProject(name)
         if (project) {
           // A .qmd is served as whatever quarto rendered it to, which is the
           // difference between the reveal bridge and the html one.
@@ -7786,7 +7818,6 @@ app.use('/docs', async (req, res, next) => {
     try {
       const { resolveHandoutDerivative } = await import('./lib/handout-archive.mjs')
       const { classroomDeliveryCache } = await import('./lib/classroom-delivery.mjs')
-      const project = await readProject(name)
       const staticDir = app.locals.classroomPublicationDir || process.env.TLDA_STATIC_DIR || null
       const outcome = await resolveHandoutDerivative({
         name,
@@ -8521,8 +8552,10 @@ server.on('upgrade', async (req, socket, head) => {
 
     let room
     try {
+      await assertProjectRoomRestored(decodedRoom)
       room = await getOrCreateRoom(docName)
     } catch (error) {
+      if (error.code === PROJECT_RESTORE_REQUIRED) return refuseOffloadedSocket(socket)
       console.error(`[sync] Could not open ${docName}: ${error.message}`)
       socket.end(`HTTP/1.1 ${error.status === 404 ? '404 Not Found' : '503 Service Unavailable'}\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n${error.message}\n`)
       return
@@ -8575,6 +8608,7 @@ server.on('upgrade', async (req, socket, head) => {
         return
       }
     }
+    if (isOffloadedProject(await readProject(project))) return refuseOffloadedSocket(socket)
     const remoteAddr = req.socket.remoteAddress
     const remotePort = req.socket.remotePort
     sourceRoomWss.handleUpgrade(req, socket, head, (ws) => {
@@ -9353,12 +9387,14 @@ async function dispatchFleetWsMessage(ws, msg) {
     if (!actor) { error('lecture recording proposal requires an authenticated fleet-agent connection'); return }
     const projectName = typeof msg.project === 'string' ? msg.project.trim() : ''
     const recordingId = typeof msg.recording_id === 'string' ? msg.recording_id.trim() : ''
-    if (!projectName || !await readProject(projectName)) { error('lecture recording proposal requires an existing project'); return }
-    if (!/^[A-Za-z0-9._-]+$/.test(recordingId)) { error('lecture recording proposal has an invalid recording id'); return }
-    const dir = join(getProjectDir(projectName), 'recordings')
-    const metaPath = join(dir, `${recordingId}.json`)
-    if (!existsSync(metaPath)) { error('recording not found'); return }
     try {
+      const project = projectName && await readProject(projectName)
+      if (!project) { error('lecture recording proposal requires an existing project'); return }
+      if (!/^[A-Za-z0-9._-]+$/.test(recordingId)) { error('lecture recording proposal has an invalid recording id'); return }
+      assertProjectRestored(project)
+      const dir = join(getProjectDir(projectName), 'recordings')
+      const metaPath = join(dir, `${recordingId}.json`)
+      if (!existsSync(metaPath)) { error('recording not found'); return }
       const recording = JSON.parse(readFileSync(metaPath, 'utf8'))
       reply(writeCandidateClip(dir, recording, { startMs: msg.start_ms, endMs: msg.end_ms }, actor))
     } catch (e) {
@@ -13542,7 +13578,7 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     })
     let projectRows
     try {
-      projectRows = await listProjects()
+      projectRows = (await listProjects()).filter(project => !isOffloadedProject(project))
     } finally {
       projectListTimer?.({ project_count: projectRows?.length ?? null })
     }
@@ -14471,6 +14507,7 @@ server.listen(PORT, HOST, () => {
     const { shadowRepoDir } = await import('./lib/shadow-repo.mjs')
     const { feedVersionCommitted } = await import('./lib/doc-history-index.mjs')
     for (const project of await listProjects()) {
+      if (isOffloadedProject(project)) continue
       const repoDir = shadowRepoDir(project.name)
       try { await fs.promises.access(join(repoDir, '.git')) } catch (error) {
         if (error.code === 'ENOENT') continue

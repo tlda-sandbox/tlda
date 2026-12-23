@@ -9,6 +9,7 @@ import model from 'wink-eng-lite-web-model'
 import BM25Vectorizer from 'wink-nlp/utilities/bm25-vectorizer.js'
 import winkIts from 'wink-nlp/src/its.js'
 import { resolveFromProjects } from './project-former-names.mjs'
+import { assertProjectRestored, isOffloadedProject, PROJECT_RESTORE_REQUIRED } from './project-offload.mjs'
 import { renameProjectFilesRows } from './project-rename-references.mjs'
 
 import { normalizeSourceManifest, sourceManifestContext } from '../../shared/source-manifest.mjs'
@@ -59,6 +60,7 @@ if (!searchOnly) {
   insert = db.prepare('INSERT INTO project_files (project, path) VALUES (?, ?)')
   seedInsert = db.prepare('INSERT OR IGNORE INTO project_files (project, path) VALUES (?, ?)')
   replace = db.transaction((project, paths) => {
+    assertProjectRestored(readProject(project))
     remove.run(project)
     for (const filePath of paths) insert.run(project, filePath)
   })
@@ -609,6 +611,7 @@ function migrateLegacyProjectMetadata() {
     } catch {
       continue
     }
+    if (isOffloadedProject(project)) continue
     if (Array.isArray(project.clientSourceManifest) && count.get(name).count === 0) {
       seed(name, normalizeSourceManifest(project.clientSourceManifest, sourceManifestContext(project)))
     }
@@ -671,6 +674,7 @@ function projectMeta() {
 function updateProject(projectName, updates, condition = null) {
   const project = readProject(projectName)
   if (!project) throw new Error(`Project "${projectName}" not found`)
+  assertProjectRestored(project)
   // This worker handles one message at a time, so the comparison and the
   // write below cannot be split by another metadata update.
   for (const [field, expected] of Object.entries(condition?.expected || {})) {
@@ -736,7 +740,8 @@ parentPort.on('message', (message) => {
   } catch (error) {
     parentPort.postMessage({
       id: message.id,
-      error: { message: error?.message || String(error), stack: error?.stack },
+      error: { message: error?.message || String(error), stack: error?.stack,
+        ...(error?.code === PROJECT_RESTORE_REQUIRED && { code: error.code, status: error.status }) },
     })
   }
 })

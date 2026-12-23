@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { collectHtmlArtifactPaths } from '../../cli/lib/html-artifact-files.mjs'
 import { resolvePublishedAssetPath } from './site-lib-asset.mjs'
+import { isOffloadedProject, sendProjectRestoreRequired } from './project-offload.mjs'
 import { isSolutionPage, mayReadUnregisteredSolutions, solutionGateFailsClosed } from '../../shared/solution-pages.mjs'
 
 // Run before any /docs route. Authorization and disk lookup use the same
@@ -133,7 +134,7 @@ async function unregisteredSolutionAssetAccess({ store, principal, filePath, out
   }
 }
 
-export function createClassroomOutputAssetGate({ store, projectsDir, resolvePrincipal }) {
+export function createClassroomOutputAssetGate({ store, projectsDir, resolvePrincipal, readProject }) {
   return async (req, res, next) => {
     const asset = req.docsAsset
     if (!asset || (req.method !== 'GET' && req.method !== 'HEAD') || /\.html$/i.test(asset.filePath)
@@ -148,6 +149,7 @@ export function createClassroomOutputAssetGate({ store, projectsDir, resolvePrin
     if (access.public) return next()
     // Historical reads still require operator admission in the existing route.
     if (filePath.startsWith('history/')) return next()
+    if (isOffloadedProject(await readProject?.(name, req))) return sendProjectRestoreRequired(res)
     let resolved
     try { resolved = await resolvePublishedAssetPath(outputRoot, filePath) } catch {
       return res.status(404).json({ error: 'Not found' })

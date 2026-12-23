@@ -8,6 +8,7 @@ import { threadAuthorBelongsToAnswer, threadLayerAuthor } from '../../shared/thr
 import { classroomPrincipal } from './classroom-api.mjs'
 import { clipRecordingData, readRecordingPublication, writeCandidateClip, writeOwnerInterval, writePublishedRecording } from '../lib/recording-publication.mjs'
 import { classroomRecordingAccess } from '../lib/classroom-recording-access.mjs'
+import { isOffloadedProject, sendProjectRestoreRequired } from '../lib/project-offload.mjs'
 
 export function recordingDecidesByRoom(req) {
   if (req.method === 'POST') return /^\/recording(\/[^/]+\/audio)?$/.test(req.path)
@@ -205,9 +206,15 @@ export function createRecordingRouter({ projectDir, readProject, materializeAudi
     return allowRwOrAnswerThread(req, answer) ? next() : notAParticipant(res)
   }
 
-  router.post('/:name/recording', requireRecordingCreate, (req, res) => {
-    const project = readProject(req.params.name)
-    if (!project && !standaloneClassroom) return res.status(404).json({ error: 'Not found' })
+  async function requireRecordingProject(req, res, next) {
+    if (standaloneClassroom) return next()
+    const project = await readProject(req.params.name)
+    if (!project) return res.status(404).json({ error: 'Not found' })
+    if (isOffloadedProject(project)) return sendProjectRestoreRequired(res)
+    next()
+  }
+
+  router.post('/:name/recording', requireRecordingCreate, requireRecordingProject, (req, res) => {
     const meta = req.body
     if (standaloneClassroom && meta?.doc !== req.params.name) return res.status(409).json({ error: 'The recording document does not match its storage path' })
     if (!meta?.id || !Array.isArray(meta.events)) {
@@ -266,9 +273,7 @@ export function createRecordingRouter({ projectDir, readProject, materializeAudi
   })
 
   // POST /:name/recording/:id/audio — store the raw audio blob (binary body)
-  router.post('/:name/recording/:id/audio', requireRecordingAccess, express.raw({ type: () => true, limit: '500mb' }), (req, res) => {
-    const project = readProject(req.params.name)
-    if (!project && !standaloneClassroom) return res.status(404).json({ error: 'Not found' })
+  router.post('/:name/recording/:id/audio', requireRecordingAccess, requireRecordingProject, express.raw({ type: () => true, limit: '500mb' }), (req, res) => {
     const dir = recordingsDir(req.params.name)
     const metaPath = join(dir, `${req.params.id}.json`)
     if (!existsSync(metaPath)) return res.status(404).json({ error: 'Record metadata first' })
@@ -409,7 +414,7 @@ export function createRecordingRouter({ projectDir, readProject, materializeAudi
   // records which actor proposed, so an owner self-proposal and an agent proposal
   // stay distinguishable in the record. No new lifecycle state, because nothing
   // consumes a distinction beyond that actor.
-  router.post('/:name/recording/:id/propose-interval', publicationWrite, (req, res) => {
+  router.post('/:name/recording/:id/propose-interval', publicationWrite, requireRecordingProject, (req, res) => {
     const dir = recordingsDir(req.params.name)
     const metaPath = join(dir, `${req.params.id}.json`)
     if (!existsSync(metaPath)) return res.status(404).json({ error: 'Recording not found' })
@@ -421,7 +426,7 @@ export function createRecordingRouter({ projectDir, readProject, materializeAudi
     }
   })
 
-  router.put('/:name/recording/:id/owner-interval', publicationWrite, (req, res) => {
+  router.put('/:name/recording/:id/owner-interval', publicationWrite, requireRecordingProject, (req, res) => {
     const dir = recordingsDir(req.params.name)
     const metaPath = join(dir, `${req.params.id}.json`)
     if (!existsSync(metaPath)) return res.status(404).json({ error: 'Recording not found' })
@@ -433,7 +438,7 @@ export function createRecordingRouter({ projectDir, readProject, materializeAudi
     }
   })
 
-  if (materializeAudioClip) router.post('/:name/recording/:id/publish', publicationWrite, async (req, res) => {
+  if (materializeAudioClip) router.post('/:name/recording/:id/publish', publicationWrite, requireRecordingProject, async (req, res) => {
     const dir = recordingsDir(req.params.name)
     const metaPath = join(dir, `${req.params.id}.json`)
     if (!existsSync(metaPath)) return res.status(404).json({ error: 'Recording not found' })

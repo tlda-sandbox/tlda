@@ -24,6 +24,7 @@ import { resolveContainedPath } from './path-containment.mjs'
 import { createSourceLifecycleStore } from './source-lifecycle.mjs'
 import { createSourceGitStore } from './source-git-store.mjs'
 import { ProjectFilesStoreClient } from './project-files-store-client.mjs'
+import { assertProjectRestored, isOffloadedProject } from './project-offload.mjs'
 import { resolveFromProjects } from './project-former-names.mjs'
 import { buildFormatOf, defaultTexTarget, formatForDocumentPath } from '../../shared/document-roots.mjs'
 import { documentAxes } from '../../shared/document-formats.mjs'
@@ -45,6 +46,7 @@ const sourceReplacementLocks = new Map()
 const projectStoreLocks = new Map()
 const projectStoreReservations = new Set()
 const documentRootScans = new Map()
+const requestProjectMetadata = Symbol('requestProjectMetadata')
 
 export function serializeProjectStoreOperation(name, operation) {
   projectStoreReservations.add(name)
@@ -84,7 +86,7 @@ export async function closeProjectStore() {
 }
 export async function listProjects() {
   if (!projectFilesDb) throw new Error('project store is not initialized')
-  return (await projectFilesDb.listProjects()).map(({ sourceDir: _sourceDir, ...project }) => withoutRetiredFields(project))
+  return (await projectFilesDb.listProjects()).map(projectMetadata)
 }
 
 export async function readProjectMeta() {
@@ -98,17 +100,30 @@ export async function readProjectMeta() {
 export const RETIRED_PROJECT_FIELDS = ['format', 'mainFile', 'sourceFormat', 'renderer', 'documentFormat', 'renderedFormat']
 const withoutRetiredFields = record => Object.fromEntries(Object.entries(record).filter(([key]) => !RETIRED_PROJECT_FIELDS.includes(key)))
 
+function projectMetadata(record) {
+  const { sourceDir: _sourceDir, offloaded: _receipt, ...project } = record
+  if (isOffloadedProject(record)) project.offloaded = true
+  return withoutRetiredFields(project)
+}
+
 export async function readProject(name) {
   if (!projectFilesDb) throw new Error('project store is not initialized')
   const project = await projectFilesDb.readProject(name)
   if (!project) return project
-  const { sourceDir: _sourceDir, ...stored } = project
-  const sharedProject = withoutRetiredFields(stored)
+  const sharedProject = projectMetadata(project)
   // The source format and renderer are computed from the roots on every read,
   // never stored. What the pages are (paged, html or slides) is a fact of each
   // root's last build, read from its output, not a field of the project.
   const { sourceFormat, renderer } = documentAxes(sharedProject)
   return { ...sharedProject, sourceFormat, renderer }
+}
+
+export function readRequestProject(req, name) {
+  const remembered = req[requestProjectMetadata]
+  if (!remembered || remembered.name !== name) {
+    req[requestProjectMetadata] = { name, project: readProject(name) }
+  }
+  return req[requestProjectMetadata].project
 }
 
 // The project a name refers to now: `{ current, former }`, or null for a name
@@ -245,8 +260,7 @@ export async function updateProject(name, updates, condition = null) {
   if (!projectFilesDb) throw new Error('project store is not initialized')
   const project = await projectFilesDb.updateProject(name, { ...updates, sourceDir: undefined }, condition)
   if (!project) return project
-  const { sourceDir: _sourceDir, ...sharedProject } = project
-  return withoutRetiredFields(sharedProject)
+  return projectMetadata(project)
 }
 
 // Clicked checkout documents and filed uploads add one member to the current
@@ -362,6 +376,7 @@ async function writeRecoveryJournal(snapshotRoot, journal, durabilityProbe) {
 }
 
 export async function beginProjectSourceTransaction(name, { originalLocalHead = null, failJournalWrite = false, durabilityProbe = null } = {}) {
+  assertProjectRestored(await readProject(name))
   const dir = projectDir(name)
   const id = randomUUID()
   const transactionRoot = join(dir, '.source-transactions')
@@ -445,6 +460,7 @@ export async function listProjectSourceRecoveries(name) {
 }
 
 export async function rollbackProjectSourceRecovery(name, id) {
+  assertProjectRestored(await readProject(name))
   const dir = projectDir(name)
   const snapshotRoot = join(dir, '.source-transactions', id)
   const source = sourceDir(name)
@@ -464,6 +480,7 @@ export async function removeProjectSourceRecovery(name, id) {
 
 
 export async function deleteProject(name) {
+  assertProjectRestored(await readProject(name))
   const dir = resolveContainedPath(projectsDir, name)
   if (!existsSync(dir) || !statSync(dir).isDirectory()) {
     throw new Error(`Project "${name}" not found`)
@@ -525,6 +542,7 @@ export async function projectRevisionActors(name) {
 export async function sourceLifecycleStore(name, { existingProject = null, ...options } = {}) {
   const project = existingProject || await readProject(name)
   if (!project) throw new Error(`Project "${name}" not found`)
+  assertProjectRestored(project)
   return createSourceLifecycleStore({
     // liveProjectDir, not projectDir: this store is the durable revision git and
     // the operations journal. During a build projectDir is the instance, whose
@@ -940,6 +958,7 @@ export async function writeSourceFileAsync(name, filePath, content) {
 
 export async function replaceSourceFilesAsync(name, files) {
   const replace = async () => {
+    assertProjectRestored(await readProject(name))
     const source = sourceDir(name)
     const transaction = join(projectDir(name), `.source-replace-${randomUUID()}`)
     const replacement = join(transaction, 'source')

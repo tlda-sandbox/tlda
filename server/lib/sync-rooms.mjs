@@ -205,6 +205,7 @@ let signalFailureReporter = null
 
 /** @type {((docName: string, changes: object[]) => void) | null} */
 let shapeChangeReporter = null
+let assertRoomAvailable = null
 
 
 /** @type {Map<string, Set<(event: object) => void>>} */
@@ -213,12 +214,13 @@ const changeListeners = new Map()
 /**
  * Initialize the sync rooms module with the projects directory.
  * @param {string} dir - Path to server/projects/ directory
- * @param {{ onSignalFailure?: (failure: object) => void | Promise<void>, onShapeChanged?: (docName: string, changes: object[]) => void }} options
+ * @param {{ onSignalFailure?: (failure: object) => void | Promise<void>, onShapeChanged?: (docName: string, changes: object[]) => void, assertRoomAvailable?: (docName: string) => void | Promise<void> }} options
  */
 export function initSyncRooms(dir, options = {}) {
   projectsDir = dir
   signalFailureReporter = typeof options.onSignalFailure === 'function' ? options.onSignalFailure : null
   shapeChangeReporter = typeof options.onShapeChanged === 'function' ? options.onShapeChanged : null
+  assertRoomAvailable = options.assertRoomAvailable || null
   // Unref'd, so a test that forgets to stop it still exits.
   if (options.evictIdleRooms !== false) startRoomEvictionSweep()
 }
@@ -259,6 +261,7 @@ async function loadSnapshot(docName) {
 function saveSnapshot(docName, room) {
   if (room.isClosed() || deletingRooms.has(docName)) return Promise.resolve()
   return trackRoomWrite(docName, (async () => {
+  await assertRoomAvailable?.(docName)
   const path = snapshotPath(docName)
   const dir = dirname(path)
   await mkdir(dir, { recursive: true })
@@ -559,6 +562,7 @@ export async function getOrCreateRoom(docName) {
     // Re-check: another caller may have created it while we waited for a slot.
     if (rooms.has(docName)) return rooms.get(docName)
 
+    await assertRoomAvailable?.(docName)
     const snapshot = await loadSnapshot(docName)
     if (deletingRooms.has(docName)) throw new Error(`Room ${docName} is being deleted`)
     // Re-check after await — another concurrent caller may have already created it
