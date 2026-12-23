@@ -9,7 +9,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile as execFileCb } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -46,13 +46,9 @@ async function roomSave(editedBy) {
     quietMs: 10,
     watch: () => watcher,
     log: quiet,
-    // The same resolver unified-server.mjs gives the source-room manager.
-    resolveProposalActor: ({ project, members }) => {
-      const actor = daemon.editorFor(project, members)
-      return actor ? { actor } : { unknown: 'browser-actor-unwired' }
-    },
   })
   daemon = createSourceRoomDaemon({
+    resolveEditorActor: id => id === 'fleet:dan' ? id : null,
     projectDir: project => join(projectsDir, project),
     readProject: async name => ({ name, mainFile: 'main.md' }),
     sourceLifecycleStore: async () => ({
@@ -85,6 +81,7 @@ async function roomSave(editedBy) {
   } finally {
     await manager.closeAll()
     daemon.closeAll()
+    rmSync(root, { recursive: true, force: true })
   }
 }
 
@@ -97,4 +94,10 @@ test('a save that names nobody still stamps the gap', async () => {
   const trailers = await roomSave(null)
   assert.equal(trailers.actor ?? null, null, JSON.stringify(trailers))
   assert.equal(trailers.unknown, 'browser-actor-unwired')
+})
+
+test('an unresolved browser label stamps an unknown actor', async () => {
+  const trailers = await roomSave('unregistered-device')
+  assert.equal(trailers.actor, null)
+  assert.equal(trailers.unknown, 'actor-unresolved')
 })

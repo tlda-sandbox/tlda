@@ -89,7 +89,8 @@ import { createRecordingRouter, recordingDecidesByRoom as decidesByRoom } from '
 export { sendRecordingAudio } from './recordings.mjs'
 import { materializeRecordingAudioClip } from '../lib/recording-audio-clip.mjs'
 import { isManagedSourcePath, normalizeSourceManifest, referencedRootsFromPaths, sourceManifestContext } from '../../shared/source-manifest.mjs'
-import historyRoutes from './history.mjs'
+import historyRoutes, { proseOriginReader } from './history.mjs'
+import { verifyRestoredProse } from '../lib/prose-review.mjs'
 import { getRoomRecords, getRecord, putShape, updateShape, deleteShape, onShapeChange, getOrCreateRoom, broadcastSignal, getLastSignal, onSignal, replaceRoomSnapshot, getShapesAt, emitGlobalEvent, onGlobalEvent, UntypedRoomRecordError, LockedSourceCardError } from '../lib/sync-rooms.mjs'
 import { getActiveEnvName, getFleetServerUrl, getServerUrl } from '../../shared/config.mjs'
 import { FORMATS_WITH_OWN_PAGE_INFO, owningFormat } from '../../shared/document-formats.mjs'
@@ -3017,10 +3018,12 @@ async function readOutlineSource(git, name, revision, file) {
   }
 }
 
-async function submitOpenedFile(req, name, path, content, expectedRevision, editedBy) {
+async function submitOpenedFile(req, name, path, content, expectedRevision, editedBy, restoredProse = null) {
   const daemon = req.app?.locals?.sourceRoomDaemon
   if (!daemon?.submitFiles) throw Object.assign(new Error('source-room Git submission is not configured'), { status: 503 })
-  return daemon.submitFiles(name, { files: [{ path, content, encoding: 'utf8' }], expectedRevision, ...(editedBy && { editedBy }) })
+  return daemon.submitFiles(name, {
+    files: [{ path, content, encoding: 'utf8' }], expectedRevision, ...(editedBy && { editedBy }),
+  }, { restoredProse })
 }
 
 // The outline of one accepted source file. A .tex outline is an editable
@@ -3064,7 +3067,7 @@ function texOutlineEdit(commit) {
   return async (req, res) => {
     const { name } = req.params
     try {
-      const { markdown: draft, allowLockedEdit = false, editedBy } = req.body || {}
+      const { markdown: draft, allowLockedEdit = false, editedBy, restoredProse: citation } = req.body || {}
       if (typeof draft !== 'string' || typeof allowLockedEdit !== 'boolean') throw new Error('Expected outline Markdown and a boolean allowLockedEdit')
       const { meta, markdown } = readTexOutlineFile(draft)
       if (meta.project !== name) throw new Error('Draft belongs to project ' + meta.project + ', request names ' + name)
@@ -3074,7 +3077,18 @@ function texOutlineEdit(commit) {
       const answer = { ...preview, expectedRevision: meta.expectedRevision }
       if (!preview.ok) return res.status(422).json({ ...answer, written: false, error: [...preview.errors, ...preview.lockViolations.map(c => 'Locked text changed on #' + c.id)].join('\n') })
       if (!commit) return res.json({ ...answer, written: false })
-      const submitted = await submitOpenedFile(req, name, meta.file, nextSource, meta.expectedRevision, editedBy)
+      let restoredProse = null
+      if (citation !== undefined) {
+        try {
+          restoredProse = await verifyRestoredProse({
+            citation, file: meta.file, before: source, after: nextSource,
+            openOrigin: proseOriginReader(req), fleet: req.app.locals.fleetStore,
+          })
+        } catch (error) {
+          answer.restoredProseWarning = 'Review will check the restored passage. ' + error.message
+        }
+      }
+      const submitted = await submitOpenedFile(req, name, meta.file, nextSource, meta.expectedRevision, editedBy, restoredProse)
       return res.status(submitted.status).json({ ...answer, ...submitted.body })
     } catch (error) {
       return res.status(error.status || 400).json({ error: error.message, written: false })

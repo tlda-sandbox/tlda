@@ -1624,14 +1624,14 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
    * pin check and this call. No watcher settle is scheduled here: the submit
    * is synchronous and its revision is recorded, so the watcher's echo dedups.
    */
-  async function submitRoomFiles(project, { files = [], deletedFiles = [], expectedRevision = undefined, hasExpectedRevision = false, canMaterialize = null, onMaterialized = null, materialize = true } = {}) {
+  async function submitRoomFiles(project, options = {}) {
     const item = record(project)
     if (!item) throw new Error(`project ${project} is not bound on this daemon`)
     if (item.sourceOwner) throw new Error(`projection ${project} has no room files; source owner ${item.sourceOwner} owns the checkout`)
     const startedAt = Date.now()
     const runtime = await start(item)
     const startedMs = Date.now() - startedAt
-    const result = await runtime.sync.submitRoomFiles({ files, deletedFiles, expectedRevision, hasExpectedRevision, canMaterialize, onMaterialized, materialize })
+    const result = await runtime.sync.submitRoomFiles(options)
     const submittedAt = Date.now()
     await runtime.refreshWatchedMembers()
     log.info?.(`[room-submit] ${project}: start ${startedMs}ms, submit ${submittedAt - startedAt - startedMs}ms, refresh watched members ${Date.now() - submittedAt}ms`)

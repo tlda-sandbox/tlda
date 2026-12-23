@@ -430,13 +430,6 @@ function sourceRoomGitManager(project) {
     // This manager owns only persisted source-room edit transactions. Machine
     // daemon recovery has no such origin evidence and stays unknown.
     recoveryOperation: 'edit',
-    // The editor names itself on its socket and on a whole-file submission;
-    // the room keeps the latest name per file. A save with no name (an older
-    // client, an upload filing, a history restore) still stamps the gap.
-    resolveProposalActor: ({ project: eventProject, members }) => {
-      const actor = sourceRoomDaemon.editorFor(eventProject, members)
-      return actor ? { actor } : { unknown: 'browser-actor-unwired' }
-    },
     // The scheme has to be the LISTENER'S. These were hardcoded `http://`, so on
     // a TLS preview -- which is what `tlda-dev serve` stands up -- the server
     // talked to itself over a scheme it was not listening on. The push does not
@@ -477,6 +470,7 @@ function sourceRoomGitManager(project) {
 
 const sourceRoomDaemon = createSourceRoomDaemon({
   checkAgentEdits: args => checkAgentDeckEdits({ ...args, fleetStore }),
+  resolveEditorActor: async id => (await fleetStore.findAgent(id))?.id ?? null,
   projectDir: getProjectDir,
   readProject,
   sourceLifecycleStore,

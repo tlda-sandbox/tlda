@@ -19,6 +19,7 @@ import {
 } from 'tldraw'
 import { normalizeSourceManifest, referencedRootsFromPaths } from '../../shared/source-manifest.mjs'
 import { resolveBrowserEditorActor } from '../../shared/browser-editor-actor.mjs'
+import { getHumanId } from '../fleet/fleet-data.mjs'
 import { selectionOutlineSpan, outlineSpanLines, type OutlineSelectionSpan } from './source-editor-extract-outline'
 import { extractToOutline } from '../highlighterSnap'
 import { remoteEditsStayOutOfHistory, undoPreservingRedoSelection as undo, viewSelectionGuard, vimEscapeBeforeCompletion, vimUndoRedoKeepingMode } from './source-editor-history'
@@ -479,22 +480,18 @@ function projectApiPath(projectName: string, path: string) {
   return `${STORE_API}/api/projects/${encodeURIComponent(projectName)}${path}`
 }
 
-function browserEditedBy(fallback: string) {
+function browserEditedBy() {
   return resolveBrowserEditorActor({
     search: typeof window !== 'undefined' ? window.location.search : '',
-    fallback,
+    fallback: getHumanId(),
   })
 }
 
-function sourceSyncPath(projectName: string, sourceFile: string, editedBy: string) {
+function sourceSyncPath(projectName: string, sourceFile: string) {
   const base = new URL(STORE_API)
   base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:'
   base.pathname = `/source-sync/${encodeURIComponent(projectName)}/${encodeURIComponent(sourceFile)}`
   base.search = ''
-  // Names the editor on the revisions its typing produces. Not `name=`, which
-  // sets the opener's identity.
-  const actor = browserEditedBy(editedBy)
-  if (actor) base.searchParams.set('editedBy', actor)
   return appendToken(base.toString())
 }
 
@@ -506,6 +503,13 @@ function uint8ToBase64(update: Uint8Array) {
 
 function base64ToUint8(value: string) {
   return Uint8Array.from(atob(value), char => char.charCodeAt(0))
+}
+
+function sourceRoomSnapshotCovers(snapshot: Y.Snapshot, prior: Y.Snapshot) {
+  for (const [client, clock] of prior.sv) {
+    if ((snapshot.sv.get(client) ?? 0) < clock) return false
+  }
+  return Y.equalDeleteSets(snapshot.ds, Y.mergeDeleteSets([snapshot.ds, prior.ds]))
 }
 
 function getFleetStyleVars(): CSSProperties {
@@ -1823,7 +1827,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       body: JSON.stringify({
         files: [{ path: sourcePath, content: nextFullText }],
         sourceManifest,
-        editedBy: browserEditedBy(shape.props.userId || shape.props.deviceId || 'fleet-source-editor'),
+        editedBy: browserEditedBy(),
         expectedRevision,
         ...(resolveHeld ? { resolveHeld } : {}),
       }),
@@ -2133,6 +2137,13 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         let synced = false
         let initialized = false
         let initialBlocked = false
+        let serverSnapshot = Y.createSnapshot(Y.createDeleteSet(), new Map())
+        let replayEditor: string | null | undefined
+        const settleReplayEditor = () => {
+          // Pending Yjs data is outside the integrated state vector.
+          if (ydoc.store.pendingStructs || ydoc.store.pendingDs) replayEditor = null
+          else if (Y.equalSnapshots(serverSnapshot, Y.snapshot(ydoc))) replayEditor = undefined
+        }
         const handleRoomMessage = (event: MessageEvent) => {
           let message: any
           try { message = JSON.parse(String(event.data)) } catch { return }
@@ -2140,9 +2151,19 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             setStatus('error')
             setStatusText(message.message)
           } else if (message?.type === 'update' && typeof message.update === 'string') {
+            const update = base64ToUint8(message.update)
+            const { structs, ds } = Y.decodeUpdate(update)
+            // The room broadcasts its integrated transactions, including
+            // echoes of this editor's updates. Keep their clocks and deletes.
+            for (const struct of structs) {
+              if (struct instanceof Y.Skip) continue
+              const { client, clock } = struct.id
+              serverSnapshot.sv.set(client, Math.max(serverSnapshot.sv.get(client) ?? 0, clock + struct.length))
+            }
+            if (ds.clients.size) serverSnapshot = Y.createSnapshot(Y.mergeDeleteSets([serverSnapshot.ds, ds]), serverSnapshot.sv)
             sourceRoomRemoteUpdateRef.current = true
             try {
-              Y.applyUpdate(ydoc, base64ToUint8(message.update), 'source-room')
+              Y.applyUpdate(ydoc, update, 'source-room')
             } finally {
               sourceRoomRemoteUpdateRef.current = false
             }
@@ -2197,6 +2218,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
           if (!cancelled && !initialized) setStatusText(`Waiting for source room: ${file}...`)
         }, 10000)
         const disconnected = (reason: string) => {
+          settleReplayEditor()
           synced = false
           sourceRoomDisconnectReasonRef.current = `${reason} at ${new Date().toLocaleTimeString()}`
         }
@@ -2278,6 +2300,11 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
               window.clearTimeout(timeout)
               const update = base64ToUint8(message.update)
               const serverVector = Y.encodeStateVectorFromUpdate(update)
+              const incoming = Y.createSnapshot(Y.decodeUpdate(update).ds, Y.decodeStateVector(serverVector))
+              // After a rollback, replay can include edits from the old room
+              // state as well as this tab's own unpublished updates.
+              if (!sourceRoomSnapshotCovers(incoming, serverSnapshot)) replayEditor = null
+              serverSnapshot = incoming
               sourceRoomRemoteUpdateRef.current = true
               try { Y.applyUpdate(ydoc, update, 'source-room') } finally {
                 sourceRoomRemoteUpdateRef.current = false
@@ -2295,7 +2322,8 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
                 // The same Y.Doc retains offline edits, including deletions.
                 // Exchange its missing state after merging the room snapshot;
                 // replacing the buffer here would lose local work and undo.
-                socket.send(JSON.stringify({ type: 'update', update: uint8ToBase64(Y.encodeStateAsUpdate(ydoc, serverVector)) }))
+                settleReplayEditor()
+                socket.send(JSON.stringify({ type: 'update', update: uint8ToBase64(Y.encodeStateAsUpdate(ydoc, serverVector)), editedBy: replayEditor ?? null }))
                 // Reconnecting is not a request to build. Send only the flush
                 // the person asked of this room while it was down; a send owed
                 // to a file the editor has left went with that file's room.
@@ -2304,7 +2332,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             })
           },
         }
-        const reconnect = new ReconnectManager(socket, () => sourceSyncPath(doc!.projectName, sourcePath, shape.props.userId || shape.props.deviceId || ''))
+        const reconnect = new ReconnectManager(socket, () => sourceSyncPath(doc!.projectName, sourcePath))
         const unsubscribeRecovery = onBackendRecovered(() => {
           if (!cancelled) reconnect.maybeReconnected()
         })
@@ -2336,7 +2364,11 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         sourceRoomSocketRef.current = socket
         ydoc.on('update', (update: Uint8Array, origin: unknown) => {
           if (origin === 'source-room') return
-          if (!socket.send(JSON.stringify({ type: 'update', update: uint8ToBase64(update) }))) showSourceRoomDisconnected()
+          const editedBy = origin === 'recovery-draft' ? null : browserEditedBy() || null
+          // The batch retains a name only when its edits agree on the login.
+          if (replayEditor === undefined) replayEditor = editedBy
+          else if (replayEditor !== editedBy) replayEditor = null
+          if (!socket.send(JSON.stringify({ type: 'update', update: uint8ToBase64(update), editedBy }))) showSourceRoomDisconnected()
         })
         const sourceRevision = await initialSync
         const retainedDraft = doc?.projectName ? recoverySnapshotStore.getSourceEditorDraft(doc.projectName, file) : null
@@ -3369,7 +3401,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             // (./introduction.tex); the outline is read by its source path.
             void resolveSourceFilePath(file).then(path => openTexOutline({
               endpoint: projectApiPath(doc.projectName, '/tex-outline'), file: path,
-              editedBy: browserEditedBy(shape.props.userId || shape.props.deviceId || 'fleet-source-editor') }))
+              editedBy: browserEditedBy() }))
           }}
         >¶</button>}
         <button

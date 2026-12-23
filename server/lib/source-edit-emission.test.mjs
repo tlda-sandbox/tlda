@@ -110,10 +110,6 @@ test('an accepted browser save emits exactly one source-edit with files, regions
     quietMs: 10,
     watch: () => watcher,
     log: quiet,
-    resolveProposalActor: ({ project, members }) => {
-      const actor = daemon.editorFor(project, members)
-      return actor ? { actor } : { unknown: 'browser-actor-unwired' }
-    },
   })
   daemon = createSourceRoomDaemon({
     projectDir: project => join(root, project),
@@ -142,8 +138,8 @@ test('an accepted browser save emits exactly one source-edit with files, regions
   const clientDoc = new Y.Doc()
   Y.applyUpdate(clientDoc, Buffer.from(syncMsg.update, 'base64'))
   clientDoc.getText('source').insert(0, '## Slide\n\nBody, it runs on.\n')
-  ws.emit('message', JSON.stringify({ type: 'update', update: Buffer.from(Y.encodeStateAsUpdate(clientDoc)).toString('base64') }))
-  ws.emit('message', JSON.stringify({ type: 'flush', editedBy: 'fleet:browser-writer' }))
+  ws.emit('message', JSON.stringify({ type: 'update', update: Buffer.from(Y.encodeStateAsUpdate(clientDoc)).toString('base64'), editedBy: 'fleet:browser-writer' }))
+  ws.emit('message', JSON.stringify({ type: 'flush' }))
 
   let proposals = []
   const deadline = Date.now() + 15_000

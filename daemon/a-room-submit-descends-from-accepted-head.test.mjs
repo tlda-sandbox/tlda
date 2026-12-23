@@ -12,10 +12,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile as execFileCb } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createGitProjectSync } from './git-project-sync.mjs'
+import { createSourceGitStore } from '../server/lib/source-git-store.mjs'
+import { parseBuildTreeTrailer, parseSourceCommitTrailer } from '../shared/build-tree-trailers.mjs'
+import { validateProposalUpdates } from '../server/lib/git-proposals.mjs'
 
 const execFile = promisify(execFileCb)
 
@@ -64,6 +67,8 @@ test('submitRoomFiles parents the room revision on the pinned accepted head afte
     hasExpectedRevision: true,
   })
   assert.equal(first.ok, true, JSON.stringify(first))
+  assert.equal(await rgit('rev-parse', first.revision + '^1'), rev1,
+    'first-parent history must follow the accepted source, not the identical build input')
 
   // Daemon now advances refs/tlda/source/paper to R2 with a new closure build tree,
   // leaving the room's localRef behind R2 (on first.revision).
@@ -83,8 +88,134 @@ test('submitRoomFiles parents the room revision on the pinned accepted head afte
   })
   assert.equal(second.ok, true, JSON.stringify(second))
   assert.ok(second.revision, 'room submission must return a revision')
+  assert.equal(await rgit('rev-parse', second.revision + '^1'), rev2,
+    'first-parent history must follow the new pin even with a stale local revision')
+  const blame = await rgit('blame', '--first-parent', '--root', '--porcelain', second.revision, '--', 'second-note.md')
+  assert.equal(blame.split(' ')[0], second.revision, 'the authoring revision owns the new line')
 
   // The submitted revision MUST have rev2 as an ancestor (the check
   // server/lib/git-proposals.mjs enforces on proposal admission).
   await rgit('merge-base', '--is-ancestor', rev2, second.revision)
 })
+
+for (const { localDraft, acceptedOnly, competingHead, label } of [
+  { localDraft: false, acceptedOnly: false, label: 'from a clean room' },
+  { localDraft: true, acceptedOnly: false, label: 'with a non-requested local draft' },
+  { localDraft: true, acceptedOnly: true, label: 'through an accepted-only overlay' },
+  { competingHead: true, label: 'only if no other initial head wins' },
+]) {
+  test(`a fresh room can save again against its first accepted revision ${label}`, async t => {
+    const root = mkdtempSync(join(tmpdir(), 'tlda-room-second-save-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const room = join(root, 'room')
+    const remote = join(root, 'server.git')
+    await execFile('git', ['init', '--bare', remote])
+    await execFile('git', ['init', '-b', 'tlda/paper', room])
+    const git = async (...args) => (await execFile('git', args, { cwd: room, encoding: 'utf8' })).stdout.trimEnd()
+    await git('config', 'user.name', 'Room')
+    await git('config', 'user.email', 'room@example.test')
+    const store = createSourceGitStore({ gitDir: remote })
+    let winner
+    const sync = createGitProjectSync({
+      sourceDir: room, project: 'paper', daemonId: 'source-room:paper', bindingId: 'paper',
+      remote, documentRoots: ['main.tex'], preserveAcceptedBuildTree: true,
+      log: { info() {}, warn() {}, error() {} },
+      onSubmitted: async ({ revision, proposalRef }) => {
+        if (competingHead) {
+          winner = await store.acceptRevision({
+            project: 'paper', files: [{ path: 'main.tex', content: 'Competing first source.\n' }],
+          })
+          assert.equal((await store.fastForward('paper', winner)).ok, true)
+          await validateProposalUpdates({
+            gitDir: remote, project: 'paper', daemonId: 'source-room:paper',
+            input: `${'0'.repeat(40)} ${revision} ${proposalRef}`,
+          })
+        }
+        const accepted = await store.fastForward('paper', revision)
+        assert.equal(accepted.ok, true, JSON.stringify(accepted))
+      },
+    })
+    const main = '\\documentclass{article}\n\\begin{document}\nFirst save.\n\\input{part}\n\\end{document}\n'
+    const part = 'The accepted dependency.\n'
+    const first = await sync.submitRoomFiles({
+      expectedRevision: null, hasExpectedRevision: true,
+      files: [{ path: 'main.tex', content: main }, { path: 'part.tex', content: part }],
+    })
+    if (competingHead) {
+      assert.equal(first.status, 'WrongHead', JSON.stringify(first))
+      assert.equal(first.head, winner)
+      assert.equal(await store.head('paper'), winner)
+      assert.equal(readFileSync(join(room, 'main.tex'), 'utf8'), main)
+      return
+    }
+    assert.equal(first.ok, true, JSON.stringify(first))
+    assert.equal(await store.head('paper'), first.revision)
+    const firstWorking = await git('rev-parse', 'refs/heads/tlda/paper')
+    await git('merge-base', '--is-ancestor', first.revision, firstWorking)
+    assert.equal(parseSourceCommitTrailer((await store.readCommitMeta(first.revision)).message), null)
+    assert.equal(await store.isAncestor(firstWorking, first.revision), false, 'the accepted history excludes the working commit')
+    const draft = localDraft ? 'A non-requested local draft.\n' : part
+    if (localDraft) writeFileSync(join(room, 'part.tex'), draft)
+
+    const next = main.replace('First save.', 'Second save.')
+    const stale = await sync.submitRoomFiles({
+      expectedRevision: null, hasExpectedRevision: true, files: [{ path: 'main.tex', content: next }],
+    })
+    assert.equal(stale.status, 'WrongHead', JSON.stringify(stale))
+    assert.equal(await git('rev-parse', 'refs/heads/tlda/paper'), firstWorking)
+
+    const second = await sync.submitRoomFiles({
+      expectedRevision: first.revision, hasExpectedRevision: true, acceptedOnly,
+      files: [{ path: 'main.tex', content: next }],
+    })
+    assert.equal(second.ok, true, JSON.stringify(second))
+    assert.equal(await store.head('paper'), second.revision)
+    assert.equal(await store.isAncestor(first.revision, second.revision), true)
+    assert.equal(await store.isAncestor(firstWorking, second.revision), false)
+    assert.equal((await store.readRevisionFile(second.revision, 'main.tex')).toString(), next)
+    assert.equal((await store.readRevisionFile(second.revision, 'part.tex')).toString(), part)
+    const buildTree = parseBuildTreeTrailer((await store.readCommitMeta(second.revision)).message)
+    assert.equal((await store.readRevisionFile(buildTree, 'main.tex')).toString(), next)
+    assert.equal((await store.readRevisionFile(buildTree, 'part.tex')).toString(), part)
+    assert.equal(readFileSync(join(room, 'main.tex'), 'utf8'), acceptedOnly ? main : next)
+    assert.equal(readFileSync(join(room, 'part.tex'), 'utf8'), draft)
+
+    if (acceptedOnly) return
+    const inline = next.replace('\\input{part}', part.trimEnd())
+    const replace = { expectedRevision: second.revision, hasExpectedRevision: true, files: [{ path: 'main.tex', content: inline }] }
+    if (localDraft) {
+      // The exact endpoint cannot change membership. A regular save may drop
+      // an unused input, but must not lose a file the caller also edited.
+      const strict = await sync.submitRoomFiles({ ...replace, acceptedOnly: true })
+      assert.equal(strict.status, 'closure-changed')
+      const both = await sync.submitRoomFiles({ ...replace, files: [...replace.files, { path: 'part.tex', content: 'New text.\n' }] })
+      assert.equal(both.status, 'closure-changed')
+      assert.equal(await store.head('paper'), second.revision)
+      assert.equal(readFileSync(join(room, 'main.tex'), 'utf8'), next)
+      assert.equal(readFileSync(join(room, 'part.tex'), 'utf8'), draft)
+    }
+
+    const third = await sync.submitRoomFiles(replace)
+    assert.equal(third.ok, true, JSON.stringify(third))
+    const files = await store.readRevisionFiles(third.revision, ['main.tex', 'part.tex'])
+    assert.equal(files.get('main.tex').toString(), inline)
+    assert.equal(files.get('part.tex'), null)
+    assert.equal(readFileSync(join(room, 'part.tex'), 'utf8'), draft)
+
+    // A private edit conflicting with the removal still needs resolution.
+    const fourth = await sync.submitRoomFiles({
+      expectedRevision: third.revision, hasExpectedRevision: true, files: [{ path: 'main.tex', content: next }],
+    })
+    if (localDraft) {
+      assert.equal(fourth.status, 'conflicted')
+      assert.equal(await store.head('paper'), third.revision)
+      assert.equal(readFileSync(join(room, 'part.tex'), 'utf8'), draft)
+      return
+    }
+    assert.equal(fourth.ok, true, JSON.stringify(fourth))
+    const restored = await store.readRevisionFiles(fourth.revision, ['part.tex'])
+    const inputs = parseBuildTreeTrailer((await store.readCommitMeta(fourth.revision)).message)
+    assert.equal((await store.readRevisionFile(inputs, 'part.tex')).toString(), part)
+    assert.equal(restored.get('part.tex')?.toString(), part)
+  })
+}

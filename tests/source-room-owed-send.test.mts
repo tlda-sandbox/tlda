@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
 import ts from 'typescript'
+import { formatActorTrailers, parseActorTrailers } from '../shared/revision-actor-trailers.mjs'
 
 const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://example.test' })
 for (const key of ['window', 'document', 'navigator'] as const) {
@@ -68,12 +69,13 @@ function fixture() {
     readBlobBytes: async (sha: string) => execFileSync('git', ['cat-file', 'blob', sha], { cwd: working }),
   }
   const published: Array<{ path: string; text: string }> = []
+  let signedInEditor = 'fleet:writer'
   const refused: string[] = []
   const manager = {
     bindSource() {}, sync: async () => {}, headChanged: async () => ({ ok: true }),
     standOnWorkBranch: async () => ({ ok: true }),
     // The real publisher's contract: the pin must be the accepted head.
-    submitRoomFiles: async (_project: string, operation: { files: Array<{ path: string; content: Buffer }>; expectedRevision: string | null }) => {
+    submitRoomFiles: async (_project: string, operation: { files: Array<{ path: string; content: Buffer }>; expectedRevision: string | null; revisionActor: { actor?: string; unknown?: string } }) => {
       if (operation.expectedRevision !== head) {
         refused.push(`${operation.files[0]?.path} pinned ${operation.expectedRevision}, head ${head}`)
         return { ok: false, status: 409, reason: 'stale base' }
@@ -84,7 +86,7 @@ function fixture() {
         tree.set(file.path, git(['hash-object', '-w', '--stdin'], file.content.toString()))
       }
       const treeSha = git(['mktree'], [...tree].map(([path, blob]) => `100644 blob ${blob}\t${path}\n`).join(''))
-      head = git(['commit-tree', treeSha, '-p', head, '-m', 'room publish'])
+      head = git(['commit-tree', treeSha, '-p', head, '-m', 'room publish', '-m', formatActorTrailers(operation.revisionActor)])
       return { ok: true, revision: head }
     },
   }
@@ -149,10 +151,10 @@ function fixture() {
     const scope = { cancelled: false }
     const bindings: Record<string, unknown> = {
       Y, ReconnectManager, WebSocket: RoomSocket, requestAnimationFrame: (fn: () => void) => setTimeout(fn, 0),
-      window: { setTimeout, clearTimeout },
+      window: dom.window, document: dom.window.document,
       setStatus: (value: string) => statuses.push(value), setStatusText: (value: string) => statuses.push(value),
       setSourceConnectionNotice: (value: string) => statuses.push(value),
-      setHeldConflictFile: () => {}, setServerConflictFiles: () => {}, normalizeFile: (f: string) => f,
+      setHeldConflictFile: () => {}, setServerConflictFiles: () => {}, setCheckedRevision: () => {}, normalizeFile: (f: string) => f,
       loadedSourceRevisionRef: { current: null }, savedTextRef: { current: '' },
       sourceRoomApplyingRemoteRef: { current: false }, sourceRoomRemoteUpdateRef: { current: false },
       sourceRoomDisconnectReasonRef: { current: '' },
@@ -162,13 +164,16 @@ function fixture() {
       saveTriggerRef: { current: 'manual' }, idleWriteMs: () => 10000, HELD_WRITE: -1,
       queueWriteRef: { current: null }, flushWriteRef: { current: null },
       sourceSyncPath: (_project: string, path: string) => `ws://example.test/source-sync/${PROJECT}/${encodeURIComponent(path)}`,
+      onBackendRecovered: () => () => {}, browserEditedBy: () => signedInEditor,
+      recoverySnapshotStore: { clearSourceEditorDraft() {}, saveSourceEditorDraft() {} },
       doc: { projectName: PROJECT }, sourcePath: file, file, shape: { props: { userId: 'tester' } }, scope,
     }
     const body = `${encoding}\n${handlers}\nlet roomDoc = null, roomSocket = null\nconst cancelledNow = () => scope.cancelled\n${
       connection.replace(/\bcancelled\b/g, 'cancelledNow()')
     }\nreturn { ydoc, ytext, socket, initialSync, flushSourceRoom, close() { scope.cancelled = true; if (sourceRoomSocketRef.current === roomSocket) sourceRoomSocketRef.current = null; roomSocket?.close(); roomDoc?.destroy() } }`
     const room = new Function(...Object.keys(bindings), body)(...Object.values(bindings)) as {
-      ytext: { insert: (at: number, text: string) => void; toString: () => string }
+      ydoc: { transact: (operation: () => void, origin: string) => void }
+      ytext: { insert: (at: number, text: string) => void; delete: (at: number, count: number) => void; toString: () => string }
       initialSync: Promise<unknown>
       flushSourceRoom: () => void
       close: () => void
@@ -178,6 +183,9 @@ function fixture() {
 
   return {
     openFile, published, refused, statuses,
+    setEditor(id: string) { signedInEditor = id },
+    acceptedHeadChanged: () => daemon.headChanged(PROJECT, head),
+    get revisionActor() { return parseActorTrailers(git(['show', '-s', '--format=%B', head])) },
     drop: (file: string) => sockets.filter(s => s.file === file).forEach(s => s.drop()),
     cleanup() { daemon.closeAll(); rmSync(root, { recursive: true, force: true }) },
   }
@@ -191,14 +199,78 @@ test('a send owed while disconnected goes to its own room when it reconnects, on
     f.drop('a.qmd')
     await settle(50)
     a.ytext.insert(0, 'offline ')
+    f.setEditor('fleet:viewer')
     f.statuses.length = 0
     a.flushSourceRoom()
     assert.match(f.statuses[0], /Not connected.*new edits remain/, 'not connected: the editor says so and the send is owed')
     assert.deepEqual(f.published, [])
     await settle(4500)
     assert.deepEqual(f.published.map(p => p.text), ['offline A1\nA2\nA3\n'], 'the owed send went to A, with the offline typing, once')
+    assert.equal(f.revisionActor.actor, 'fleet:writer', 'the login when typing gets credit after a login switch')
     assert.ok(f.statuses.includes('syncing'), `the replayed send put the editor in syncing; it said ${JSON.stringify(f.statuses)}`)
     assert.ok(f.statuses.indexOf('syncing') > f.statuses.findLastIndex(status => status.startsWith('Not connected')), 'syncing came after the disconnected notice')
+    a.close()
+  } finally { f.cleanup() }
+})
+
+test('a reconnect carrying both a recovered draft and signed typing has no verified writer', async () => {
+  const f = fixture()
+  try {
+    const a = f.openFile('a.qmd')
+    await a.initialSync
+    f.drop('a.qmd')
+    a.ydoc.transact(() => a.ytext.insert(0, 'recovered '), 'recovery-draft')
+    a.ytext.insert(0, 'signed ')
+    a.flushSourceRoom()
+    const deadline = Date.now() + 9000
+    while (!f.published.length && Date.now() < deadline) await settle(50)
+    assert.deepEqual(f.published.map(save => save.text), ['signed recovered A1\nA2\nA3\n'])
+    assert.equal(f.revisionActor.actor, null)
+    assert.equal(f.revisionActor.unknown, 'browser-actor-unwired')
+    a.close()
+  } finally { f.cleanup() }
+})
+
+test('a reconnect carrying edits from two Fleet logins has no verified writer', async () => {
+  const f = fixture()
+  try {
+    const a = f.openFile('a.qmd')
+    await a.initialSync
+    f.drop('a.qmd')
+    a.ytext.insert(0, 'first ')
+    f.setEditor('fleet:coauthor')
+    a.ytext.insert(0, 'second ')
+    a.flushSourceRoom()
+    const deadline = Date.now() + 9000
+    while (!f.published.length && Date.now() < deadline) await settle(50)
+    assert.deepEqual(f.published.map(save => save.text), ['second first A1\nA2\nA3\n'])
+    assert.equal(f.revisionActor.actor, null)
+    assert.equal(f.revisionActor.unknown, 'browser-actor-unwired')
+    a.close()
+  } finally { f.cleanup() }
+})
+
+test('an acknowledged deletion does not carry its old editor into a later offline deletion', async () => {
+  const f = fixture()
+  try {
+    const a = f.openFile('a.qmd')
+    await a.initialSync
+    a.ytext.delete(0, 2)
+    a.flushSourceRoom()
+    let deadline = Date.now() + 9000
+    while (!f.published.length && Date.now() < deadline) await settle(50)
+    assert.equal(f.revisionActor.actor, 'fleet:writer')
+    await f.acceptedHeadChanged()
+    while (!f.statuses.includes('Synced') && Date.now() < deadline) await settle(50)
+    assert.ok(f.statuses.includes('Synced'), 'the client received the accepted status after the edit echo')
+    f.drop('a.qmd')
+    f.setEditor('fleet:coauthor')
+    a.ytext.delete(1, 2)
+    a.flushSourceRoom()
+    deadline = Date.now() + 9000
+    while (f.published.length < 2 && Date.now() < deadline) await settle(50)
+    assert.deepEqual(f.published.map(save => save.text), ['\nA2\nA3\n', '\n\nA3\n'])
+    assert.equal(f.revisionActor.actor, 'fleet:coauthor')
     a.close()
   } finally { f.cleanup() }
 })

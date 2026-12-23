@@ -41,6 +41,17 @@ export const TEX_OUTLINE_TOOL = {
     draft: { type: 'string', description: 'Local outline file to preview or commit.' },
     markdown: { type: 'string', description: 'Complete draft including frontmatter, as an alternative to a file path.' },
     allowLockedEdit: { type: 'boolean', description: 'Explicitly allow text edits on lines still marked .locked.' },
+    restoredProse: {
+      type: 'object', additionalProperties: false, required: ['project', 'revision', 'file', 'from', 'to'],
+      description: 'Optional on commit. Cite one exact passage from already accepted human-authored source. Offsets count UTF-16 units in the LF-normalized original.',
+      properties: {
+        project: { type: 'string' },
+        revision: { type: 'string', pattern: '^[0-9a-f]{40}$' },
+        file: { type: 'string' },
+        from: { type: 'integer', minimum: 0 },
+        to: { type: 'integer', minimum: 1 },
+      },
+    },
   } },
 }
 export const READING_CAPTURE_TOOL = {

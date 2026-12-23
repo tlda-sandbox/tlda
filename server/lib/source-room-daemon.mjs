@@ -16,7 +16,6 @@ import { checkSectionFiles, isPassagePreview } from './tex-section-locks.mjs'
 const execFileAsync = promisify(execFileCb)
 
 const SERVER_ORIGIN = Symbol('tlda-source-room-server')
-const CLIENT_ORIGIN = Symbol('tlda-source-room-client')
 const SOURCE_ROOM_DAEMON_PREFIX = 'source-room'
 const MAX_RETRY_DELAY_MS = 30_000
 // Several saves can be in flight before the room hears an acceptance. Keep
@@ -238,6 +237,7 @@ export function createSourceRoomDaemon({
   // recorder would write these into a different store than the one under test
   // and report nothing while looking wired.
   recordHeldEdit = null,
+  resolveEditorActor = id => id,
   clearHeldEdit = null,
   pushDelayMs = 250,
   log = console,
@@ -262,23 +262,27 @@ export function createSourceRoomDaemon({
     return `${project}\0${filePath}`
   }
 
-  // Who last edited each file through the room: the editor's own id from its
-  // socket, or `editedBy` on a whole-file submission. The commit that carries
-  // the edit is stamped from this, so the revision names its editor instead of
-  // `browser-actor-unwired`. One name per file, the latest: a revision answers
-  // "whose push", never "whose line".
-  const editors = new Map()
-  function noteEditor(project, filePath, editedBy) {
+  function editorId(editedBy) {
     const id = typeof editedBy === 'string' ? editedBy.trim() : ''
-    if (!id || id.length > 200 || /\s/.test(id)) return
-    editors.set(roomKey(project, filePath), id)
+    return id && id.length <= 200 && !/\s/.test(id) ? id : null
   }
-  function editorFor(project, members = []) {
-    for (const filePath of members) {
-      const id = editors.get(roomKey(project, filePath))
-      if (id) return id
+
+  function attributeEdit(prior, editedBy) {
+    if (!prior) return { editedBy }
+    if (prior.editedBy === editedBy || prior.unknown === 'mixed-editors') return prior
+    return { editedBy: null, unknown: 'mixed-editors' }
+  }
+
+  async function revisionActor(editedBy, unknown = 'browser-actor-unwired') {
+    const id = editorId(editedBy)
+    if (!id) return { unknown }
+    try {
+      const actor = await resolveEditorActor(id)
+      return actor ? { actor } : { unknown: 'actor-unresolved' }
+    } catch (error) {
+      log.warn?.(`[source-room] revision actor lookup failed: ${error?.message || error}`)
+      return { unknown: 'lookup-failed' }
     }
-    return null
   }
 
   function roomPaths(project, filePath) {
@@ -413,6 +417,7 @@ export function createSourceRoomDaemon({
         workingRevision: workingRevision || null,
         sourceManifest: Array.isArray(state.sourceManifest) ? state.sourceManifest : null,
         submission: state.submission || null, queued: state.submission?.state === 'dirty',
+        editAttribution: state.editAttribution ?? (state.submission ? { editedBy: null } : null),
         // Older snapshots retain the last queued submission's exact identity.
         // Their historical content hashes cannot identify a returning save.
         publishedSubmissions: Array.isArray(state.publishedSubmissions)
@@ -539,6 +544,20 @@ export function createSourceRoomDaemon({
       if (!existing) ydoc.on('update', (update, origin) => {
         broadcast(room, { type: 'update', update: Buffer.from(update).toString('base64') })
         if (origin === SERVER_ORIGIN) return
+        if (origin?.before !== room.ytext.toString()) {
+          const editedBy = origin?.editedBy ?? null
+          // One Git trailer describes the complete save. Credit a single
+          // editor only when all observed changes agree on the editor.
+          room.editAttribution = attributeEdit(room.editAttribution, editedBy)
+          if (room.submission && Object.hasOwn(room.submission, 'editsAfterCapture')) {
+            room.submission.editsAfterCapture = attributeEdit(room.submission.editsAfterCapture, editedBy)
+          }
+          for (const published of room.publishedSubmissions) {
+            if (Object.hasOwn(published, 'editsAfterCapture')) {
+              published.editsAfterCapture = attributeEdit(published.editsAfterCapture, editedBy)
+            }
+          }
+        }
         room.workingPresent = true
         // A new ordinary edit supersedes a guarded pending proposal; it does
         // not make the same choice for a genuine reconciliation conflict.
@@ -596,7 +615,8 @@ export function createSourceRoomDaemon({
       // Only the exact save this room submitted can be the base of typing
       // that continued while it built. Another write can restore the same
       // bytes, including a whole-file request carried by this same daemon.
-      const authored = room.publishedSubmissions.some(item => item.revision === revision)
+      const published = room.publishedSubmissions.find(item => item.revision === revision)
+      const authored = Boolean(published)
       const unprovenFingerprint = isSourceFingerprint(room.workingRevision)
       const base = authored || unprovenFingerprint ? incoming : await workingRevisionValue(room, room.workingRevision)
       const guard = await workingGuard(room)
@@ -618,6 +638,19 @@ export function createSourceRoomDaemon({
           (!room.baseVerified || !sameValue(disk, incoming) && !sameValue(disk, headValue) ||
            sameValue(disk, headValue) && !sameValue(disk, incoming) && room.workingRevision !== guard.revision)) {
         throw new Error(`${room.project}:${room.filePath}: working file and retained room text differ without a common materialized base; both values are retained`)
+      }
+      // Once the exact snapshot reaches the accepted head, later typing is
+      // the only local contribution still waiting to be published.
+      if (published && Object.hasOwn(published, 'editsAfterCapture') && published.contentHash === contentHash(incoming.text)) {
+        room.editAttribution = published.editsAfterCapture
+        if (room.submission && room.submission.expectedRevision !== revision) {
+          room.submission.editAttribution = room.editAttribution
+          delete room.submission.revisionActor
+        }
+        for (const item of room.publishedSubmissions) {
+          delete item.editsAfterCapture
+          if (item === published) break
+        }
       }
       if (retryTransport) {
         // Git preparation succeeded and the same materialized-base guard as
@@ -727,6 +760,7 @@ export function createSourceRoomDaemon({
       heldRevision: room.heldRevision,
       ...(room.baseVerified ? { workingRevision: room.workingRevision } : {}),
       sourceManifest: room.sourceManifest,
+      editAttribution: room.editAttribution,
       blocked: room.blocked,
       submission: room.submission,
       publishedSubmissions: room.publishedSubmissions,
@@ -904,6 +938,7 @@ export function createSourceRoomDaemon({
       if (room.timer) clearTimeout(room.timer)
       room.timer = null
       room.submission = null
+      room.editAttribution = null
       room.queued = false
       room.blocked = false
       room.writeError = null
@@ -997,10 +1032,10 @@ export function createSourceRoomDaemon({
     return createHash('sha256').update(content).digest('hex')
   }
 
-  function rememberPublishedSubmission(room, revision, hash) {
+  function rememberPublishedSubmission(room, revision, hash, editsAfterCapture) {
     if (!revision || !hash) throw new Error('a published room submission needs its revision and content hash')
     if (room.publishedSubmissions.some(item => item.revision === revision)) return
-    room.publishedSubmissions = [...room.publishedSubmissions, { revision, contentHash: hash }].slice(-PUBLISHED_REVISION_MEMORY)
+    room.publishedSubmissions = [...room.publishedSubmissions, { revision, contentHash: hash, editsAfterCapture }].slice(-PUBLISHED_REVISION_MEMORY)
   }
 
   /**
@@ -1035,6 +1070,7 @@ export function createSourceRoomDaemon({
       workingPresent: room.workingPresent,
       contentHash: contentHash(content),
       content,
+      editAttribution: room.editAttribution,
       sourceManifest: room.sourceManifest,
       state: 'dirty',
       attempts: 0,
@@ -1196,6 +1232,7 @@ export function createSourceRoomDaemon({
       return
     }
     submission.state = 'submitting'
+    submission.editsAfterCapture = null
     submission.attempts += 1
     submission.nextAttemptAt = null
     persistRoom(room)
@@ -1207,6 +1244,7 @@ export function createSourceRoomDaemon({
       const stageManifest = Date.now() - stageManifestStart
       submission.sourceManifest = sourceManifest
       room.sourceManifest = sourceManifest
+      submission.revisionActor ??= await revisionActor(submission.editAttribution?.editedBy, submission.editAttribution?.unknown)
       persistRoom(room)
       const gitSync = gitSyncManagerForProject(room.project)
       const submitStart = Date.now()
@@ -1216,12 +1254,13 @@ export function createSourceRoomDaemon({
         expectedRevision: accepted || null,
         hasExpectedRevision: true,
         materialize: false,
+        revisionActor: submission.revisionActor,
       })
       const submitMs = Date.now() - submitStart
       if (!submitted?.ok) throw new Error(submitted?.reason || `${room.project}: save was refused (${submitted?.status || 'unknown'})`)
       submission.state = 'queued'
       submission.submittedRevision = submitted.revision
-      rememberPublishedSubmission(room, submitted.revision, submission.contentHash)
+      rememberPublishedSubmission(room, submitted.revision, submission.contentHash, submission.editsAfterCapture)
       // Socket edits can continue while Git is constructing the snapshot.
       // Keep them dirty and arm their own ordinary save, rather than treating
       // the older submitted bytes as the current buffer.
@@ -1352,13 +1391,12 @@ export function createSourceRoomDaemon({
       let message
       try { message = JSON.parse(String(data)) } catch { return }
       if (message?.type === 'update' && typeof message.update === 'string') {
-        // A reconnecting viewer sends its catch-up state too; only an update
-        // that changes the text names an editor.
-        const before = Y.encodeStateVector(room.ydoc)
-        Y.applyUpdate(room.ydoc, new Uint8Array(Buffer.from(message.update, 'base64')), CLIENT_ORIGIN)
-        if (!Buffer.from(before).equals(Buffer.from(Y.encodeStateVector(room.ydoc)))) noteEditor(project, filePath, message.editedBy || editedBy)
+        // Deletions can change text without advancing a Yjs state vector.
+        Y.applyUpdate(room.ydoc, new Uint8Array(Buffer.from(message.update, 'base64')), {
+          before: room.ytext.toString(),
+          editedBy: editorId(Object.hasOwn(message, 'editedBy') ? message.editedBy : editedBy),
+        })
       } else if (message?.type === 'flush') {
-        if (message.editedBy) noteEditor(project, filePath, message.editedBy)
         log.info?.(`[source-room] ${room.project}:${room.filePath} flush received ${new Date().toISOString()}`)
         room.flushWanted = true
         void flushRoom(room)
@@ -1452,6 +1490,7 @@ export function createSourceRoomDaemon({
   async function clearAlignedRoom(room, incoming, revision) {
     if (!sameValue(roomValue(room), incoming) || !sameValue(workingValue(room.paths.working), incoming) || room.blocked || room.writeError || room.guardedPending) return false
     room.submission = null
+    room.editAttribution = null
     room.queued = false
     if (room.timer) clearTimeout(room.timer)
     room.timer = null
@@ -1496,7 +1535,7 @@ export function createSourceRoomDaemon({
     }
   }
 
-  async function submitFiles(project, payload = {}) {
+  async function submitFiles(project, payload = {}, { acceptedOnly = false, restoredProse = null } = {}) {
     const projectRecord = await readProject(project)
     if (!projectRecord) return { status: 404, body: { ok: false, error: 'Project not found' } }
     assertProjectRestored(projectRecord)
@@ -1526,11 +1565,9 @@ export function createSourceRoomDaemon({
       }
     }
     const filePaths = new Set(files.map(file => file.path))
+    const requestedPaths = [...filePaths, ...deletedFiles]
+    const workingPaths = acceptedOnly ? [] : requestedPaths
     const preview = isPassagePreview(project)
-    const noteSubmissionEditor = () => {
-      for (const filePath of [...filePaths, ...deletedFiles]) noteEditor(project, filePath, payload.editedBy)
-    }
-    if (!preview) noteSubmissionEditor()
     for (const filePath of deletedFiles) {
       if (filePaths.has(filePath)) throw new Error(`source-room path is both written and deleted: ${filePath}`)
     }
@@ -1538,7 +1575,7 @@ export function createSourceRoomDaemon({
     // old atomicWrite/rmSync failures were, before anything is touched. Best
     // effort against live-room races; the sync resolves the rest loudly.
     const root = join(projectDir(project), '.source-room', 'working')
-    for (const filePath of [...filePaths, ...deletedFiles]) {
+    for (const filePath of workingPaths) {
       let stat = null
       try { stat = lstatSync(join(root, filePath)) } catch { stat = null }
       if (stat?.isDirectory()) throw new Error(`source-room path is a directory: ${filePath}`)
@@ -1559,6 +1596,9 @@ export function createSourceRoomDaemon({
       } else {
         return { status: 400, body: { ok: false, error: 'expectedRevision must be a 40-character Git SHA, explicit null, or omitted' } }
       }
+    }
+    if (acceptedOnly && (!normalizedPin || resolveHeld)) {
+      return { status: 400, body: { ok: false, error: 'An accepted-only submission requires a source revision and cannot resolve a held room' } }
     }
     return serializedPublication(project, async () => {
       // Check the caller pin first, under the publication serialization and
@@ -1604,7 +1644,6 @@ export function createSourceRoomDaemon({
           return { status: error.status || 400, body: { ok: false, error: error.message } }
         }
       }
-      if (preview) noteSubmissionEditor()
       const gitSync = gitSyncManagerForProject(project)
       // Same tree, same rule as createRoom: a normal checkout on the project
       // branch. This path writes whole files rather than editing one through a
@@ -1619,8 +1658,10 @@ export function createSourceRoomDaemon({
       // cannot publish its stale tree ahead of the requested edit. Ordinary
       // daemon startup (no options) keeps both.
       await gitSync.sync([projectRecord], { prepareOnly: true })
-      const stood = await standRoomOnProjectBranch(project, root)
-      if (!stood?.ok) return { status: 409, body: { ok: false, error: `${project} is not syncing: ${stood.reason || stood.status}` } }
+      if (!acceptedOnly) {
+        const stood = await standRoomOnProjectBranch(project, root)
+        if (!stood?.ok) return { status: 409, body: { ok: false, error: `${project} is not syncing: ${stood.reason || stood.status}` } }
+      }
       // One path: the atomic baseline/candidate/submit transaction. A manager
       // without it is a missing dependency, not a fallback.
       if (typeof gitSync.submitRoomFiles !== 'function') {
@@ -1635,12 +1676,16 @@ export function createSourceRoomDaemon({
         deletedFiles,
         expectedRevision: normalizedPin,
         hasExpectedRevision,
-        canMaterialize: change => canMaterialize(project, change),
-        onMaterialized: change => adoptMaterialized(project, { ...change, resolveHeld }),
+        ...(restoredProse && { restoredProse }),
+        revisionActor: await revisionActor(payload.editedBy),
+        ...(acceptedOnly ? { acceptedOnly } : {
+          canMaterialize: change => canMaterialize(project, change),
+          onMaterialized: change => adoptMaterialized(project, { ...change, resolveHeld }),
+        }),
       })
       // A room that kept its own text over this write waits for the write's
       // revision before it publishes (flushCurrentRoom).
-      for (const filePath of [...filePaths, ...deletedFiles]) {
+      for (const filePath of workingPaths) {
         const room = rooms.get(roomKey(project, filePath))
         if (!room?.keptOverRequest) continue
         room.keptOverRequest = false
@@ -1656,10 +1701,10 @@ export function createSourceRoomDaemon({
             ok: false,
             error: `${project}: source-room submission was not accepted (${submitted?.status || 'unknown'})${submitted?.reason ? `: ${submitted.reason}` : ''}`,
           }
-        log.warn?.(`[source-room] ${project}:${[...filePaths, ...deletedFiles].join(', ') || '<no files>'}: ${body.error}`)
+        log.warn?.(`[source-room] ${project}:${requestedPaths.join(', ') || '<no files>'}: ${body.error}`)
         return { status: 409, body }
       }
-      for (const filePath of [...filePaths, ...deletedFiles]) {
+      for (const filePath of workingPaths) {
         const room = rooms.get(roomKey(project, filePath))
         if (!room) continue
         const file = decoded.find(item => item.path === filePath)
@@ -1697,7 +1742,6 @@ export function createSourceRoomDaemon({
     submitFiles,
     flushRoom,
     noteSyncRefused,
-    editorFor,
     // Called inside the project's publication serialization, after any active
     // source flush and before its directory is removed.
     async closeProject(project) {

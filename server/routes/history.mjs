@@ -21,7 +21,8 @@ import { promisify } from 'util'
 import { createHash } from 'crypto'
 const execAsync = promisify(execCb)
 const execFileAsync = promisify(execFileCb)
-import { requireRead, requireOperatorWrite } from '../lib/auth.mjs'
+import { may, requireRead, requireOperatorWrite } from '../lib/auth.mjs'
+import { classroomPrincipal } from './classroom-api.mjs'
 import { readProject, updateProject, outputDir, projectDir, sourceDir as getSourceDir, sourceLifecycleStore, validateSourceFilePath } from '../lib/project-store.mjs'
 import { isPassagePreview, passageSection } from '../lib/tex-section-locks.mjs'
 import { listVersions, listVersionRange, versionAt, versionTimestamp, checkoutSource, getShadowRepoDir, historicalRenderInput, getTimeBounds, adjacentVersion, ensureShadowDvi } from '../lib/shadow-repo.mjs'
@@ -1450,6 +1451,22 @@ async function addPaperSuggestions(name, project, lifecycle, git, file, bytes, r
   }
 }
 
+export function proseOriginReader(req) {
+  return async (project, revision) => {
+    if (!may(req.identity, { type: 'project', name: project }, 'read')) return null
+    const store = req.app.locals.classroomStore
+    if (store) {
+      const resolvePrincipal = req.app.locals.resolveClassroomPrincipal || classroomPrincipal
+      const access = store.documentAccess(project, resolvePrincipal(req, store))
+      if (access.restricted && !access.allowed) return null
+    }
+    const lifecycle = await sourceLifecycleStore(project)
+    if (!lifecycle.listRevisionLifecycles(project).some(row => row.sourceRevision === revision)) return null
+    const git = await lifecycle.gitRepository()
+    return await git.isAncestor(revision, await git.head(project)) ? git : null
+  }
+}
+
 async function proseReview(req, res) {
   res.set('Cache-Control', 'no-store')
   const { name } = req.params
@@ -1489,7 +1506,9 @@ async function proseReview(req, res) {
       if (!result.paperBuild) return res.status(409).json({ error: 'The checked paper build is no longer available' })
       return res.json(result)
     }
-    const result = await checkProse({ git, revision, file, bytes, fleet: req.app.locals.fleetStore })
+    const result = await checkProse({
+      git, revision, file, bytes, fleet: req.app.locals.fleetStore, openOrigin: proseOriginReader(req),
+    })
     if (req.query.paper === '1' && /\.tex$/i.test(file) && result.spans.length) {
       try {
         await addPaperSuggestions(name, project, lifecycle, git, file, bytes, result, res)

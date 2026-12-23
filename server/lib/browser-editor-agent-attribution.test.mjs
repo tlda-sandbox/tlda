@@ -53,7 +53,7 @@ test('pwSetupUrl and resolveBrowserEditorActor preserve the real editing agent w
   )
 })
 
-test('source-room WebSocket edit/flush stamps the resolved agent and publishBuildCompletion normalizes friendly names to canonical fleet IDs', async () => {
+test('a source-room edit stamps its canonical writer when a different browser flushes', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tlda-browser-agent-edit-')))
   const remote = join(root, 'server.git')
   const projectsDir = join(root, 'projects')
@@ -69,6 +69,20 @@ test('source-room WebSocket edit/flush stamps the resolved agent and publishBuil
   watcher.unwatch = async () => {}
   watcher.close = async () => {}
   const quiet = { info() {}, warn() {}, error() {} }
+  // The pool uses a disposable human identity and a separate Fleet agent actor.
+  const rows = [
+    { id: 'fleet:app-lead-astra', friendly_name: 'app-lead-astra-2', human: true },
+    { id: 'fleet:eedef970', friendly_name: 'app-lead-astra', human: false },
+    { id: 'fleet:reader', friendly_name: 'deck-reader', human: true },
+  ]
+  const store = {
+    async findAgent(query) {
+      return rows.find(row => row.id === query) || rows.find(row => row.friendly_name === query) || null
+    },
+    async insertEventRecord(record) {
+      return { ...record, id: 99, timestamp: '2026-11-20T19:30:00.000Z' }
+    },
+  }
   let daemon = null
   const manager = createGitSyncManager({
     bindingsFile: join(root, 'bindings.json'),
@@ -78,12 +92,9 @@ test('source-room WebSocket edit/flush stamps the resolved agent and publishBuil
     quietMs: 10,
     watch: () => watcher,
     log: quiet,
-    resolveProposalActor: ({ project, members }) => {
-      const actor = daemon.editorFor(project, members)
-      return actor ? { actor } : { unknown: 'browser-actor-unwired' }
-    },
   })
   daemon = createSourceRoomDaemon({
+    resolveEditorActor: async id => (await store.findAgent(id))?.id ?? null,
     projectDir: project => join(projectsDir, project),
     readProject: async name => ({ name, mainFile: 'decks/topic.qmd' }),
     sourceLifecycleStore: async () => ({
@@ -123,9 +134,14 @@ test('source-room WebSocket edit/flush stamps the resolved agent and publishBuil
     clientDoc.getText('source').insert(0, '## Slide\n\nBody\n')
     const update = Buffer.from(Y.encodeStateAsUpdate(clientDoc)).toString('base64')
 
-    ws.emit('message', JSON.stringify({ type: 'update', update }))
-    // Flush carries editedBy (matching transcriptDocument and post-login flushes).
-    ws.emit('message', JSON.stringify({ type: 'flush', editedBy }))
+    ws.emit('message', JSON.stringify({ type: 'update', update, editedBy }))
+    const reader = new EventEmitter()
+    reader.readyState = 1
+    reader.send = () => {}
+    reader.close = () => { reader.readyState = 3 }
+    await daemon.handleSocket('deck', 'decks/topic.qmd', reader, { editedBy: 'fleet:reader' })
+    reader.emit('message', JSON.stringify({ type: 'update', update, editedBy: 'fleet:reader' }))
+    reader.emit('message', JSON.stringify({ type: 'flush', editedBy: 'fleet:reader' }))
 
     const deadline = Date.now() + 15_000
     let proposals = []
@@ -138,26 +154,13 @@ test('source-room WebSocket edit/flush stamps the resolved agent and publishBuil
     assert.ok(proposals.length, 'the WebSocket browser save reached the remote as a proposal')
     const revisionSha = proposals[0]
     const trailers = parseActorTrailers((await git(remote, ['log', '-1', '--format=%B', revisionSha])).stdout)
-    assert.equal(trailers.actor, 'app-lead-astra')
+    assert.equal(trailers.actor, 'fleet:eedef970')
     assert.equal(trailers.daemon, 'source-room:deck')
+    await daemon.flushRoom(await daemon.getRoom('deck', 'decks/topic.qmd'))
+    const unchanged = (await git(remote, ['for-each-ref', '--format=%(objectname)', 'refs/tlda/proposals/'])).stdout.trim()
+    assert.equal(unchanged, revisionSha, 'an unchanged flush creates no proposal')
 
-    // Store holds both the synthetic human tab row (id: fleet:app-lead-astra)
-    // and the real editing agent (id: fleet:eedef970, friendly_name: app-lead-astra),
-    // plus a concurrent reader (id: fleet:reader).
-    const rows = [
-      { id: 'fleet:app-lead-astra', friendly_name: 'app-lead-astra-2', human: true, dead: false },
-      { id: 'fleet:eedef970', friendly_name: 'app-lead-astra', human: false, dead: false },
-      { id: 'fleet:reader', friendly_name: 'deck-reader', human: false, dead: false },
-    ]
     const pushed = []
-    const store = {
-      async findAgent(query) {
-        return rows.find(r => r.id === query) || rows.find(r => !r.dead && r.friendly_name === query) || null
-      },
-      async insertEventRecord(record) {
-        return { ...record, id: 99, timestamp: '2026-11-20T19:30:00.000Z' }
-      },
-    }
     const buildHash = 'b'.repeat(40)
     const event = completedBuildEvent({
       name: 'deck',

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { execFile as execFileCb } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -31,6 +31,7 @@ async function harness(t) {
   await git(checkout, ['config', 'user.name', 'fixture'])
   await git(checkout, ['config', 'user.email', 'fixture@example.test'])
   writeFileSync(join(checkout, 'main.tex'), 'base\n')
+  writeFileSync(join(checkout, 'peer.tex'), 'unchanged peer\n')
   await git(checkout, ['add', '.'])
   await git(checkout, ['commit', '-m', 'base'])
   const store = new EditOperationStore(join(root, 'edit-operations.sqlite'))
@@ -60,7 +61,10 @@ async function harness(t) {
       return agent ? { actor: agent } : { unknown: 'no-observed-edit' }
     },
     settleActor: (members, readContent, revision) => ingestor.settleCommittedEdits(checkout, members, readContent, revision),
-    onSubmitted: async event => { admitted.push(event) },
+    onSubmitted: async event => {
+      await git(remote, ['show-ref', '--verify', event.proposalRef])
+      admitted.push(event)
+    },
   })
   const file = join(checkout, 'main.tex')
   const edit = (agentId, id, before, after) => {
@@ -73,7 +77,7 @@ async function harness(t) {
     const trailers = parseActorTrailers((await git(checkout, ['log', '-1', '--format=%B', result.revision])).stdout)
     return { revision: result.revision, actor: trailers.actor, unknown: trailers.unknown }
   }
-  return { checkout, file, store, ingestor, admitted, edit, settle }
+  return { checkout, remote, file, store, ingestor, admitted, edit, settle }
 }
 
 test('two agents edit one file and settle separately: each settle names only its own editor', async t => {
@@ -105,6 +109,38 @@ test('an unrecorded edit settled after a recorded one is unknown, not the earlie
   const later = await h.settle()
   assert.equal(later.actor, null)
   assert.equal(later.unknown, 'no-observed-edit')
+})
+
+test('an observation on an unchanged project member cannot credit or be consumed by another file’s settle', async t => {
+  const h = await harness(t)
+  await h.settle()
+  const peer = join(h.checkout, 'peer.tex')
+  h.ingestor.recordEdit('fleet:agent-b', peer, editOperation('edit', 'fleet:agent-b:peer', [peer],
+    [textChange(peer, '', 'unchanged peer\n')]))
+  const closureActor = await h.ingestor.resolveCommittedEditor(h.checkout, ['main.tex', 'peer.tex'], member => readFileSync(join(h.checkout, member), 'utf8'))
+  assert.equal(closureActor, 'fleet:agent-b', 'the observation would match in a lookup over the full closure')
+  writeFileSync(h.file, 'write without a matching observation\n')
+  const settled = await h.settle()
+  assert.equal(settled.actor, null)
+  assert.equal(settled.unknown, 'no-observed-edit')
+  assert.equal(h.store.state('fleet:agent-b:peer').state, 'pending')
+  assert.equal(h.admitted.at(-1).actor, null)
+})
+
+test('a failed push retries the same actor and consumes the observation after admission', async t => {
+  const h = await harness(t)
+  await h.settle()
+  const hook = join(h.remote, 'hooks', 'pre-receive')
+  writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  h.edit('fleet:agent-a', 'retry', 'base\n', 'writer text\n')
+  await assert.rejects(h.settle(), /admission unconfirmed/)
+  const { stdout } = await git(h.checkout, ['rev-parse', 'refs/tlda/project/paper'])
+  assert.equal(h.store.state('fleet:agent-a:retry').state, 'pending')
+  rmSync(hook)
+  const retried = await h.settle()
+  assert.equal(retried.revision, stdout.trim())
+  assert.equal(retried.actor, 'fleet:agent-a')
+  assert.equal(h.store.state('fleet:agent-a:retry').disposition_key, retried.revision)
 })
 
 test('of two records on one file, the settle credits and consumes only the one whose content it committed', async t => {

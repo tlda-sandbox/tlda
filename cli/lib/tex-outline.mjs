@@ -14,7 +14,7 @@ export const outlineUsage = [
 ].join('\n')
 
 // Both local clients use the same materialized file and server transaction.
-export async function requestTexOutline({ action, project, file, section, depth, lock, draft, markdown, allowLockedEdit, editedBy }, api) {
+export async function requestTexOutline({ action, project, file, section, depth, lock, draft, markdown, allowLockedEdit, editedBy, restoredProse }, api) {
   const endpoint = p => '/api/projects/' + encodeURIComponent(p) + '/tex-outline'
   if (action === 'open') {
     if (!project || !file) throw new Error('Opening an outline requires project and file')
@@ -28,7 +28,10 @@ export async function requestTexOutline({ action, project, file, section, depth,
   const { meta } = readTexOutlineFile(content)
   if (project && project !== meta.project) throw new Error('Draft belongs to ' + meta.project + ', request names ' + project)
   try {
-    return await api('POST', endpoint(meta.project) + '/' + action, { markdown: content, allowLockedEdit, editedBy })
+    return await api('POST', endpoint(meta.project) + '/' + action, {
+      markdown: content, allowLockedEdit, editedBy,
+      ...(action === 'commit' && restoredProse !== undefined && { restoredProse }),
+    })
   } catch (error) {
     if (error.body && typeof error.body === 'object') return { ...error.body, ok: false, httpStatus: error.status }
     throw error

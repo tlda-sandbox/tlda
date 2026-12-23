@@ -16,6 +16,7 @@ import {
   sameDocumentRoots,
   sourceCommitMessageBody,
 } from '../shared/build-tree-trailers.mjs'
+import { formatRestoredProseTrailer } from '../shared/restored-prose-trailer.mjs'
 import { documentRootsIn } from '../shared/document-roots.mjs'
 import { redactProcessError, redactUrlCredentials } from '../shared/redact-url-credentials.mjs'
 import { isGeneratedSourceHistoryPath, isQuartoRenderOutput, isSourceFilePath } from '../shared/source-manifest.mjs'
@@ -209,6 +210,7 @@ export function createGitProjectSync({
   // recovery settle can both be queued for one save and both run through this
   // chain; the second yields the same revision and must not push it again.
   let lastSubmittedRevision = null
+  let pendingRevisionActors = null
   // Phase marks of the room submit in flight (see the submitRoomFiles export).
   let roomSubmitPhases = null
   const markRoomSubmit = name => { roomSubmitPhases?.marks.push([name, Date.now()]) }
@@ -403,10 +405,11 @@ export function createGitProjectSync({
       try { return (await git(['cat-file', 'blob', `${treeish}:${member}`])).stdout } catch { return null }
     }
   }
-  async function actorMessageBody(members, treeish) {
+  async function actorMessageBody(members, treeish, revisionActor = null) {
     try {
-      if (typeof resolveActor !== 'function') return formatActorTrailers({ daemon: daemonId, unknown: 'actor-unresolved' })
-      const resolved = await resolveActor(Array.isArray(members) ? members : [], committedReader(treeish))
+      const resolved = revisionActor || (typeof resolveActor === 'function'
+        ? await resolveActor(Array.isArray(members) ? members : [], committedReader(treeish))
+        : { unknown: 'actor-unresolved' })
       if (resolved?.actor) return formatActorTrailers({ actor: resolved.actor, daemon: daemonId })
       if (resolved?.unknown) return formatActorTrailers({ daemon: daemonId, unknown: resolved.unknown })
       return formatActorTrailers({ daemon: daemonId, unknown: 'no-observed-edit' })
@@ -421,13 +424,14 @@ export function createGitProjectSync({
   // submitted, or deliberately not pushed because it is already the answer;
   // a refused or failed push leaves them for the settle that retries. Never
   // throws: consuming is bookkeeping on top of a revision that already exists.
-  async function settleActorRecords(revision, members) {
+  async function settleActorRecords(revision, members, treeish = revision) {
     if (typeof settleActor !== 'function' || !revision || !Array.isArray(members) || !members.length) return
     try {
-      await settleActor(members, committedReader(revision), revision)
+      await settleActor(members, committedReader(treeish), revision)
     } catch (error) {
       log.warn?.(`${project}: revision actor settle failed for ${String(revision).slice(0, 12)}: ${error?.message || error}`)
     }
+    if (pendingRevisionActors?.revision === revision) pendingRevisionActors = null
   }
 
   /** The full ref HEAD is on, or null when HEAD is detached. */
@@ -883,6 +887,8 @@ export function createGitProjectSync({
   // absent from both the base and B_new and are never treated as deleted by `merge-tree`.
   async function buildSyntheticClosureBase(sourceCommit, allowedPaths) {
     const sourceEntries = await fileEntriesOf(sourceCommit)
+    // No filtering is needed when the base already contains only allowed files.
+    if ([...sourceEntries.keys()].every(file => allowedPaths.has(file))) return sourceCommit
     const tmpIndex = path.join(os.tmpdir(), `tlda-closure-base-${projectPart}-${process.pid}-${randomUUID()}.index`)
     const env = { ...process.env, GIT_INDEX_FILE: tmpIndex }
     try {
@@ -915,7 +921,13 @@ export function createGitProjectSync({
     return (await git(['diff', '--name-only', '--diff-filter=U', '-z'])).stdout.split('\0').filter(Boolean)
   }
 
-  async function filteredProjectCommit(workingCommit, { acceptedParent = null, namesBuildTree = false, extraTrailers = null, buildTreeCommit = null, baseTreeCommit = null, sourceOperation = null } = {}) {
+  async function filteredProjectCommit(workingCommit, { acceptedParent = null, namesBuildTree = false, extraTrailers = null, buildTreeCommit = null, baseTreeCommit = null, sourceOperation = null, acceptedOverlayPaths = null, revisionActor = null } = {}) {
+    // A pinned overlay changes files within the accepted project. Reuse its
+    // recorded roots so a dependency on disk cannot become a new document.
+    const pinnedRoots = acceptedOverlayPaths
+      ? parseDocumentRootsTrailer((await git(['log', '-1', '--format=%B', acceptedParent])).stdout)
+      : null
+    const projectionRoots = pinnedRoots ?? configuredRoots
     // Selective population is eligible when every configured root is qmd, html
     // or Markdown: the qmd branch runs only the markdown walker over fixed
     // config files, the html branch reads no bytes at all, and a Markdown root
@@ -923,11 +935,11 @@ export function createGitProjectSync({
     // never reaches a TeX document (the markdown walker's allowlist has no
     // .tex), so only a TeX root keeps bulk extraction and TeX resolution is
     // unchanged.
-    // Checked on configuredRoots rather than post-filter candidates: the filter
+    // Checked on projectionRoots rather than post-filter candidates: the filter
     // only removes html render-outputs, so the two predicates are equivalent,
-    // and configuredRoots is known before anything is extracted.
-    const selectiveEligible = configuredRoots.length > 0
-      && configuredRoots.every(file => /\.(?:qmd|html?|md|markdown)$/i.test(file))
+    // and projectionRoots is known before anything is extracted.
+    const selectiveEligible = projectionRoots.length > 0
+      && projectionRoots.every(file => /\.(?:qmd|html?|md|markdown)$/i.test(file))
     const archiveDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'tlda-project-tree-'))
     const archive = path.join(archiveDir, 'tree.tar')
     const extracted = path.join(archiveDir, 'tree')
@@ -992,15 +1004,16 @@ export function createGitProjectSync({
       // revision: it is dropped from this settle, and the rest keep syncing.
       // Refusing the whole settle over it stopped every later save of the
       // project from reaching the server.
-      const absentRoots = configuredRoots.filter(root => !treeEntries.has(root))
-      const inferredRoots = configuredRoots.length
-        ? configuredRoots.filter(root => treeEntries.has(root))
+      const absentRoots = projectionRoots.filter(root => !treeEntries.has(root))
+      if (pinnedRoots && absentRoots.length) throw new Error(`${project}: accepted overlay removes pinned document roots ${absentRoots.join(', ')}`)
+      const inferredRoots = projectionRoots.length
+        ? projectionRoots.filter(root => treeEntries.has(root))
         : (await documentRootsIn(paths, async file => {
             try { return await fs.promises.readFile(path.join(extracted, file), 'utf8') } catch { return null }
           })).map(root => root.path)
       // A declared-only root counts when this tree holds it as a regular file.
       const regularFile = entry => entry?.type === 'blob' && (entry.mode === '100644' || entry.mode === '100755')
-      const computedRoots = configuredRoots.length
+      const computedRoots = projectionRoots.length
         ? inferredRoots
         : [...inferredRoots, ...addedRoots.filter(root => regularFile(treeEntries.get(root)) && !inferredRoots.includes(root))]
       if (absentRoots.length) log.warn?.(`${project}: configured document roots not in the settled tree, left out of this revision: ${absentRoots.join(', ')}`)
@@ -1017,7 +1030,7 @@ export function createGitProjectSync({
       // `isQuartoRenderOutput` already keeps it out of the qmd closure; this is the
       // same rule applied one step earlier, to roothood. A project with no qmd root
       // has an empty `qmdRoots` and is untouched.
-      const candidates = computedRoots.filter(file => configuredRoots.includes(file)
+      const candidates = computedRoots.filter(file => projectionRoots.includes(file)
         || !(/\.html?$/i.test(file) && qmdRoots.some(root => isQuartoRenderOutput(file, root))))
       const htmlRoots = candidates.filter(file => /\.html?$/i.test(file))
       const htmlFiles = htmlRoots.length
@@ -1487,7 +1500,7 @@ export function createGitProjectSync({
       // on the server's revision, with no merge involved anywhere. A first
       // revision with no local ancestor is a root commit instead; the person's
       // own workingCommit is already a parent candidate below.
-      const parent = await rev(localRef)
+      const parent = acceptedOverlayPaths ? acceptedParent : await rev(localRef)
       const parentMessage = parent ? (await git(['log', '-1', '--format=%B', parent])).stdout : null
       const parentBuildTree = parent ? parseBuildTreeTrailer(parentMessage) : null
       // A parent formed for other document roots is not this revision, even over
@@ -1657,7 +1670,8 @@ export function createGitProjectSync({
           && (!parentRoots || sameDocumentRoots(parentRoots, candidates))
           && (!acceptedParent || await isAncestor(acceptedParent, parent))
           && (await git(['rev-parse', `${parent}^{tree}`])).stdout.trim() === tree) {
-        return { commit: parent, tree, buildTree: parentBuildTree, roots, members: [...members], dropped, changed: false }
+        const actorMembers = pendingRevisionActors?.revision === parent ? pendingRevisionActors.paths : []
+        return { commit: parent, tree, buildTree: parentBuildTree, roots, members: [...members], actorMembers, dropped, changed: false }
       }
 
       if (namesBuildTree && !buildTreeCommit) {
@@ -1694,7 +1708,22 @@ export function createGitProjectSync({
       // paragraph of its own above the operation read to git as carrying only
       // `Tlda-Source-Operation`, and no actor or unknown at all. The parsers here are line-wise
       // and read either layout.
-      const trailers = [await actorMessageBody([...members], tree)]
+      // Match against the change in the published inputs, including build-only
+      // dependencies and deletions. A pending observation on an unchanged
+      // member neither credits this revision nor gets consumed by it.
+      const actorTree = namedBuildTree || tree
+      let actorMembers = []
+      let attribution = revisionActor
+      if (!attribution && typeof resolveActor === 'function') {
+        try {
+          const { stdout } = await git(['diff-tree', '-r', '--no-renames', '--name-only', '-z', parentBuildTree || parent || EMPTY_TREE, actorTree])
+          actorMembers = stdout.split('\0').filter(Boolean)
+        } catch (error) {
+          log.warn?.(`${project}: revision actor path lookup failed: ${error?.message || error}`)
+          attribution = { unknown: 'record-failed' }
+        }
+      }
+      const trailers = [await actorMessageBody(actorMembers, actorTree, attribution)]
       if (buildTreeTrailer) trailers.push(buildTreeTrailer)
       if (sourceCommitTrailer) trailers.push(sourceCommitTrailer)
       // The document roots this revision was formed for, beside the build tree
@@ -1713,14 +1742,16 @@ export function createGitProjectSync({
       // proposal is still reused above rather than rewritten with a new stamp.
       if (SOURCE_OPERATIONS.has(sourceOperation)) trailers.push(`${SOURCE_OPERATION_TRAILER}: ${sourceOperation}`)
       const args = ['commit-tree', tree, '-m', REVISION_COMMIT_SUBJECT, '-m', trailers.join('\n')]
-      const remoteParent = await rev('refs/tlda/remote/observed')
+      const remoteParent = acceptedOverlayPaths ? null : await rev('refs/tlda/remote/observed')
       const parents = []
       // When naming a build tree, parent the revision on `namedBuildTree` (the
       // closure-only build tree or room overlay) and NEVER on `workingCommit`,
       // so proposal pushes transfer only closure objects instead of the full
       // repository history.
+      // History and prose review follow the first parent. Prefer the accepted
+      // source over a stale proposal or a build tree with the same text and no actor.
       const parentCandidates = namesBuildTree
-        ? [parent, namedBuildTree, remoteParent, acceptedParent]
+        ? [acceptedParent, parent, namedBuildTree, remoteParent]
         : [parent, workingCommit, buildTreeCommit, remoteParent, acceptedParent]
       for (const candidate of parentCandidates) {
         if (!candidate || parents.includes(candidate)) continue
@@ -1736,7 +1767,7 @@ export function createGitProjectSync({
       }
       for (const commit of parents) args.push('-p', commit)
       const commit = (await git(args)).stdout.trim()
-      return { commit, tree, buildTree: namedBuildTree, roots, members: [...members], dropped, changed: true }
+      return { commit, tree, buildTree: namedBuildTree, roots, members: [...members], actorMembers, dropped, changed: true }
     } finally {
       await walks.close()
       await fs.promises.rm(archiveDir, { recursive: true, force: true })
@@ -2070,6 +2101,9 @@ export function createGitProjectSync({
         indexPublished = true
       }
       await git(['update-ref', localRef, filtered.commit])
+      if (filtered.changed) pendingRevisionActors = filtered.actorMembers.length
+        ? { revision: filtered.commit, paths: filtered.actorMembers }
+        : null
     } finally {
       if (indexLock) {
         await indexLock.close()
@@ -2086,6 +2120,7 @@ export function createGitProjectSync({
       changed: true,
       roots: filtered.roots || configuredRoots,
       members: filtered.members || members,
+      actorMembers: filtered.actorMembers,
       dropped: filtered.dropped || [],
       settled,
     }
@@ -2176,7 +2211,7 @@ export function createGitProjectSync({
    * `commit-tree`, no recursion. The caller learns the named revision is not
    * publishable and decides what to do, which is not this function's call.
    */
-  async function pushRevision(revision, { forceRebuild = false, members = null, exact = false, pushTarget = null, buildTree = null, afterHead = false, explicitOperation = undefined, teaching = undefined } = {}) {
+  async function pushRevision(revision, { forceRebuild = false, members = null, actorMembers = [], exact = false, pushTarget = null, buildTree = null, afterHead = false, explicitOperation = undefined, teaching = undefined } = {}) {
     // A per-call push target is one-shot: the proposal push carries it as the
     // remote argument, never as a stored remote. The boundary is that the
     // sync's `remote` is fixed at `initialize` from the daemon's values, so
@@ -2236,7 +2271,7 @@ export function createGitProjectSync({
       // a proposal push may only write the authenticated daemon namespace.
       const submitted = { status: 'SubmittedToBuildQueue', revision, proposalRef, buildTree, output: `${result.stdout || ''}${result.stderr || ''}` }
       if (onSubmitted) await onSubmitted({ ...submitted, forceRebuild, members, actor: parseActorTrailers(commitMessage).actor, ...(explicitOperation ? { explicitOperation, teaching } : {}) })
-      await settleActorRecords(revision, members)
+      await settleActorRecords(revision, actorMembers, buildTree || revision)
       return { ok: true, ...submitted }
     } catch (error) {
       const output = `${error.stdout || ''}\n${error.stderr || ''}\n${error.message || ''}`
@@ -2257,7 +2292,7 @@ export function createGitProjectSync({
         try {
           if (!onSubmitted) throw new Error(`${project}: proposal push failed and no admission confirmation callback is wired`)
           await onSubmitted({ status: 'SubmittedToBuildQueue', revision, proposalRef, output, forceRebuild, members, actor: parseActorTrailers(commitMessage).actor, ...(explicitOperation ? { explicitOperation, teaching } : {}) })
-          await settleActorRecords(revision, members)
+          await settleActorRecords(revision, actorMembers, buildTree || revision)
           log.warn?.(`${project}: proposal push reported failure but revision ${revision.slice(0, 12)} is admitted; continuing`)
           return { ok: true, status: 'SubmittedToBuildQueue', revision, proposalRef, output }
         } catch (reconcileError) {
@@ -2297,7 +2332,7 @@ export function createGitProjectSync({
         // refusals on a deck.
         const resettled = await commitSettledTree({ sourceOperation: explicitOperation })
         if (resettled.ok) {
-          return pushRevision(resettled.revision, { forceRebuild, members: resettled.members, pushTarget, buildTree: resettled.buildTree, afterHead: true, explicitOperation, teaching })
+          return pushRevision(resettled.revision, { forceRebuild, members: resettled.members, actorMembers: resettled.actorMembers, pushTarget, buildTree: resettled.buildTree, afterHead: true, explicitOperation, teaching })
         }
         return { ...resettled, head: match[1] }
       }
@@ -2378,7 +2413,6 @@ export function createGitProjectSync({
     // or a WrongHead-derived refusal still retries on the next settle.
     if (committed.revision === lastSubmittedRevision) {
       outcome('already-submitted', committed.revision)
-      await settleActorRecords(committed.revision, committed.members)
       return { ok: true, status: 'already-submitted', revision: committed.revision, dropped: committed.dropped }
     }
     const shared = await rev(fetchedRef) || await rev(appliedRef)
@@ -2407,7 +2441,7 @@ export function createGitProjectSync({
           // Only an unchanged proposal is a no-op; an undo must reach the queue.
           if (!previousTree || previousTree === oursTree.stdout.trim()) {
             outcome('equal-tree', committed.revision)
-            await settleActorRecords(committed.revision, committed.members)
+            await settleActorRecords(committed.revision, committed.actorMembers, committed.buildTree)
             return { ok: true, status: 'equal-tree', revision: committed.revision, dropped: committed.dropped }
           }
         }
@@ -2419,7 +2453,7 @@ export function createGitProjectSync({
     // an unchanged checkout can land on a refused rebuild or relink, and
     // sending that as an edit would carry it past the teaching guard.
     const recorded = recordedSourceOperation((await git(['log', '-1', '--format=%B', committed.revision])).stdout)
-    const submitted = await pushRevision(committed.revision, { members: committed.members, buildTree: committed.buildTree, explicitOperation: recorded || explicitOperation })
+    const submitted = await pushRevision(committed.revision, { members: committed.members, actorMembers: committed.actorMembers, buildTree: committed.buildTree, explicitOperation: recorded || explicitOperation })
     // The revision that was PUSHED. Normally the settled one; on the WrongHead
     // path it is the re-settle of the merged tree, and that is also what the
     // next settle of this unchanged checkout yields (filteredProjectCommit
@@ -2472,6 +2506,10 @@ export function createGitProjectSync({
     if (!baseRevision) return { commit: null, base: null }
     const base = parseBuildTreeTrailer((await git(['log', '-1', '--format=%B', baseRevision])).stdout)
     if (!base) return { commit: null, base: null }
+    return overlayRoomTree(base, files, deletedFiles, { entries, buildInputs: true })
+  }
+
+  async function overlayRoomTree(base, files, deletedFiles, { entries = [], buildInputs = false } = {}) {
     const tmpIndex = path.join(os.tmpdir(), `tlda-room-build-tree-${projectPart}-${process.pid}-${Date.now()}.index`)
     const env = { ...process.env, GIT_INDEX_FILE: tmpIndex }
     try {
@@ -2493,22 +2531,28 @@ export function createGitProjectSync({
         }
       }
       for (const filePath of deletedFiles) await git(['update-index', '--force-remove', '--', filePath], { env })
-      await discardGeneratedOutputs(env)
+      if (buildInputs) await discardGeneratedOutputs(env)
       const tree = (await git(['write-tree'], { env })).stdout.trim()
-      if (tree === (await git(['rev-parse', `${base}^{tree}`])).stdout.trim()) return { commit: base, base }
-      const baseIsClosure = await isClosureBuildTree(base)
-      const commitArgs = ['commit-tree', tree, '-p', base, '-m', 'tlda build tree for a room submission']
-      if (baseIsClosure) commitArgs.push('-m', BUILD_TREE_SCOPE_CLOSURE_TRAILER)
+      if (tree === (await git(['rev-parse', `${base}^{tree}`])).stdout.trim()) return { commit: base, base, tree }
+      const subject = buildInputs ? 'tlda build tree for a room submission' : 'tlda accepted files for a room replacement'
+      const commitArgs = ['commit-tree', tree, '-p', base, '-m', subject]
+      if (buildInputs && await isClosureBuildTree(base)) commitArgs.push('-m', BUILD_TREE_SCOPE_CLOSURE_TRAILER)
       return {
         commit: (await git(commitArgs)).stdout.trim(),
         base,
+        tree,
       }
     } finally {
       await fs.promises.rm(tmpIndex, { force: true })
     }
   }
 
-  async function submitRoomFiles({ files = [], deletedFiles = [], expectedRevision = undefined, hasExpectedRevision = false, canMaterialize = null, onMaterialized = null, materialize = true } = {}) {
+  async function submitRoomFiles({ files = [], deletedFiles = [], expectedRevision = undefined, hasExpectedRevision = false, canMaterialize = null, onMaterialized = null, materialize: materializeRoom = true, acceptedOnly = false, restoredProse = null, revisionActor = { unknown: 'browser-actor-unwired' } } = {}) {
+    if (acceptedOnly && (!hasExpectedRevision || !/^[0-9a-f]{40}$/i.test(expectedRevision || ''))) {
+      throw new Error('an accepted-only submission requires a fixed accepted revision')
+    }
+    const materialize = materializeRoom && !acceptedOnly
+    const guarded = hasExpectedRevision && (materialize || acceptedOnly)
     if (!materialize && !hasExpectedRevision) throw new Error('a room snapshot requires a fixed accepted revision')
     if (canMaterialize !== null && typeof canMaterialize !== 'function') throw new Error('canMaterialize must be a synchronous function')
     if (onMaterialized !== null && typeof onMaterialized !== 'function') throw new Error('onMaterialized must be a synchronous function')
@@ -2523,17 +2567,19 @@ export function createGitProjectSync({
       if (result && typeof result.then === 'function') throw new Error('onMaterialized must not return a promise')
     }
     markRoomSubmit('entered')
-    await adoptWorkBranch()
-    // The room tree stands on its work branch like any other checkout. The
-    // internal stand runs directly because this function already holds the
-    // serialization — the public wrapper would deadlock on it.
-    if (await currentBranchRef() !== workBranchRef) {
-      const stood = await standOnWorkBranch({})
-      if (!stood?.ok) return { ok: false, status: stood.status || 'not-on-work-branch', reason: stood.reason || `could not stand on ${workBranchRef}` }
+    if (!acceptedOnly) {
+      await adoptWorkBranch()
+      // The room tree stands on its work branch like any other checkout. The
+      // internal stand runs directly because this function already holds the
+      // serialization — the public wrapper would deadlock on it.
+      if (await currentBranchRef() !== workBranchRef) {
+        const stood = await standOnWorkBranch({})
+        if (!stood?.ok) return { ok: false, status: stood.status || 'not-on-work-branch', reason: stood.reason || `could not stand on ${workBranchRef}` }
+      }
+      if (await rev('MERGE_HEAD')) return { ok: false, status: 'merge-in-progress' }
+      const conflicts = await unresolved()
+      if (conflicts.length) return { ok: false, status: 'conflicted', conflicted: conflicts }
     }
-    if (await rev('MERGE_HEAD')) return { ok: false, status: 'merge-in-progress' }
-    const conflicts = await unresolved()
-    if (conflicts.length) return { ok: false, status: 'conflicted', conflicted: conflicts }
     let pin = undefined
     if (hasExpectedRevision) {
       if (expectedRevision !== null && !/^[0-9a-f]{40}$/i.test(expectedRevision || '')) {
@@ -2544,13 +2590,17 @@ export function createGitProjectSync({
     // The accepted head for guarded decisions. Absence is a value here (the
     // explicit-null case, returned as null), not an error — but a failed fetch
     // refuses loudly instead of submitting against a head that was never read.
+    let fetched
     try {
-      await fetchHead()
+      fetched = await fetchHead()
       markRoomSubmit('fetched')
     } catch (error) {
       return { ok: false, status: 'fetch-failed', reason: `cannot fetch the accepted head: ${error?.message || error}` }
     }
+    const firstRoomSubmission = preserveAcceptedBuildTree && guarded && materialize && pin === null
+    if ((acceptedOnly || firstRoomSubmission) && fetched !== pin) return { ok: false, status: 'WrongHead', head: fetched }
     let adoptingAccepted = false
+    let publishReplacement = false
     const acceptedEntries = new Map()
     const requestedWorkingAligned = () => {
       for (const file of files) {
@@ -2581,6 +2631,12 @@ export function createGitProjectSync({
           const [mode, type, sha] = record.slice(0, tab).split(/\s+/)
           entries.set(record.slice(tab + 1), { mode, type, sha })
         }
+        publishReplacement = preserveAcceptedBuildTree && files.length > 0 && deletedFiles.length === 0
+          && files.every(file => {
+            const entry = entries.get(file.path)
+            return entry?.type === 'blob' && ['100644', '100755'].includes(entry.mode)
+          })
+        if (publishReplacement && fetched !== pin) return { ok: false, status: 'WrongHead', head: fetched }
         let pinMatches = true
         for (const file of files) {
           const entry = entries.get(file.path)
@@ -2613,14 +2669,14 @@ export function createGitProjectSync({
     // requested delete lands — would fail mid-materialization, after the refs
     // moved. Refusing here leaves HEAD, index, and workdir as the stand left
     // them.
-    for (const file of files) {
+    for (const file of acceptedOnly ? [] : files) {
       let stat = null
       try { stat = fs.lstatSync(path.join(sourceDir, file.path)) } catch { stat = null }
       if (stat?.isDirectory()) {
         return { ok: false, status: 'conflicted', reason: `requested file ${file.path} collides structurally with a directory on disk; rebase the request onto the current head explicitly` }
       }
     }
-    for (const filePath of deletedFiles) {
+    for (const filePath of acceptedOnly ? [] : deletedFiles) {
       let stat = null
       try { stat = fs.lstatSync(path.join(sourceDir, filePath)) } catch { stat = null }
       if (stat?.isDirectory()) {
@@ -2635,14 +2691,15 @@ export function createGitProjectSync({
     // the stand left them (the stand's and migration's own effects persist),
     // plus unreachable baseline objects, and recovery can never push this
     // baseline as an unguarded revision.
-    const preserve = [...files.map(file => file.path), ...deletedFiles]
+    const requestedPaths = [...files.map(file => file.path), ...deletedFiles]
+    const preserve = (acceptedOnly ? [] : requestedPaths)
       .filter(filePath => {
         try { fs.lstatSync(path.join(sourceDir, filePath)); return true } catch (error) {
           if (error.code === 'ENOENT') return false
           throw error
         }
       })
-    const baselineState = await settledCommit({ extraAdd: preserve, keepAbsent: true, deletions: deletedFiles })
+    const baselineState = acceptedOnly ? null : await settledCommit({ extraAdd: preserve, keepAbsent: true, deletions: deletedFiles })
     markRoomSubmit('baseline')
     const baseline = baselineState ? baselineState.commit : null
     // Candidate base. A guarded SHA reuses the existing fixed-pin merge
@@ -2652,7 +2709,7 @@ export function createGitProjectSync({
     // request resolves its own paths from the request alone: conflicts the
     // request covers are carried through the request overlay, and anything
     // else refuses. Anything unguarded chains on the baseline.
-    const requested = new Set([...files.map(file => file.path), ...deletedFiles])
+    const requested = new Set(requestedPaths)
     const needMerge = Boolean(!adoptingAccepted && materialize && hasExpectedRevision && pin !== null && baseline && baseline !== pin)
     let seed = baseline
     let seedTree = null
@@ -2808,20 +2865,20 @@ export function createGitProjectSync({
       const tree = (await git(['write-tree'], { env })).stdout.trim()
       if (!/^[0-9a-f]{40}$/.test(tree || '')) throw new Error(`${project}: candidate tree was not written`)
       if (!baseline && !seed && tree === EMPTY_TREE) return { ok: false, status: 'empty-checkout' }
+      if (acceptedOnly && tree === seedTree) return { ok: true, status: 'unchanged', revision: null, dropped: [] }
       let candidate = null
+      let candidateBody = null
       // No-change candidate reuses its base commit — except guarded, which
       // always writes its own commit so the pin trailer is present on what is
       // pushed.
       if (tree === seedTree && seed && !hasExpectedRevision) {
         candidate = seed
       } else {
-        const members = [...files.map(file => file.path), ...deletedFiles]
-        let body = await actorMessageBody(members, tree)
-        // Only a materializing publication carries a guarded pin. A local
-        // adoption is already accepted and must follow later accepted saves.
-        // Automatic snapshots publish through ordinary ancestry checks.
-        if (hasExpectedRevision && materialize && !adoptingAccepted) body = `${body}\n${formatGuardedSourcePinTrailer(pin)}`
-        const args = ['commit-tree', tree, '-m', 'tlda settled edit cluster', '-m', body]
+        candidateBody = await actorMessageBody(requestedPaths, tree, revisionActor)
+        // A local adoption is already accepted and must follow later accepted
+        // saves. Ordinary snapshots still publish through ancestry checks.
+        if (guarded && !adoptingAccepted) candidateBody += `\n${formatGuardedSourcePinTrailer(pin)}`
+        const args = ['commit-tree', tree, '-m', 'tlda settled edit cluster', '-m', candidateBody]
         for (const parent of parents) args.push('-p', parent)
         candidate = (await git(args)).stdout.trim()
       }
@@ -2839,23 +2896,75 @@ export function createGitProjectSync({
       // The baseline stays reachable through the branch commit, as before, never through a ref of
       // its own.
       const acceptedHead = hasExpectedRevision && pin !== null ? pin : await rev(fetchedRef)
-      const { commit: buildTreeCommit, base: buildTreeBase } = adoptingAccepted ? { commit: null, base: null } : await overlayOnBuildTree(
+      const { commit: buildTreeCommit, base: buildTreeBase, tree: buildInputs } = adoptingAccepted ? { commit: null, base: null } : await overlayOnBuildTree(
         acceptedHead,
         files,
         deletedFiles,
       )
       markRoomSubmit('build-tree-overlay')
-      const roomRevision = adoptingAccepted ? null : await filteredProjectCommit(candidate, {
+      const extraTrailers = [
+        guarded && formatGuardedSourcePinTrailer(pin),
+        guarded && restoredProse && formatRestoredProseTrailer(restoredProse),
+      ].filter(Boolean).join('\n')
+      // The working candidate preserves the room's drafts. A pinned replacement
+      // publishes just the requested bytes over the accepted source.
+      const publishedSource = !adoptingAccepted && publishReplacement
+        ? await overlayRoomTree(pin, files, deletedFiles)
+        : null
+      const pinnedPublication = acceptedOnly || publishedSource !== null
+      // A restored reference can reach an input still present in the accepted
+      // build. Walk those inputs only for recorded roots and a closure tree
+      // containing the entire requested source unchanged.
+      const scanBuildInputs = publishedSource && buildInputs && buildInputs !== publishedSource.tree
+        && await isClosureBuildTree(buildTreeCommit)
+        && parseDocumentRootsTrailer((await git(['log', '-1', '--format=%B', pin])).stdout)?.length
+        && await headMatchesClosureBuildTree(buildTreeCommit, publishedSource.commit)
+      const projection = scanBuildInputs ? buildTreeCommit : publishedSource?.commit || candidate
+      const roomRevision = adoptingAccepted ? null : await filteredProjectCommit(projection, {
         acceptedParent: acceptedHead,
         namesBuildTree: true,
-        extraTrailers: hasExpectedRevision && materialize ? formatGuardedSourcePinTrailer(pin) : null,
+        extraTrailers,
         buildTreeCommit,
-        baseTreeCommit: buildTreeBase || baseline,
+        baseTreeCommit: pinnedPublication ? pin : buildTreeBase || baseline,
+        acceptedOverlayPaths: pinnedPublication ? requestedPaths : null,
+        revisionActor,
       })
       markRoomSubmit('room-commit')
+      if (acceptedOnly && roomRevision.tree !== tree) {
+        return {
+          ok: false, status: 'closure-changed',
+          reason: `the exact accepted overlay is tree ${tree}, but the project’s document closure produces ${roomRevision.tree}`,
+        }
+      }
+      if (publishedSource && roomRevision.tree !== publishedSource.tree) {
+        // Only membership may change. Every requested edit must survive.
+        const changes = (await git([
+          'diff-tree', '-r', '--no-commit-id', '--no-renames', '--name-status', '-z', publishedSource.tree, roomRevision.tree,
+        ])).stdout.split('\0').filter(Boolean)
+        for (let i = 0; i < changes.length; i += 2) {
+          const file = changes[i + 1]
+          if (!requested.has(file) && (changes[i] === 'D' || (scanBuildInputs && changes[i] === 'A'))) continue
+          return {
+            ok: false, status: 'closure-changed',
+            reason: changes[i] === 'D'
+              ? `the edited documents no longer include ${file}, so its requested edit would be lost`
+              : `${file} differs between the requested source ${publishedSource.tree} and its document closure ${roomRevision.tree}`,
+          }
+        }
+      }
+      if (firstRoomSubmission) {
+        // Record the relationship on the private branch after forming the
+        // proposal. Neither working commit is a parent of the publication.
+        candidate = (await git([
+          'commit-tree', tree, '-p', candidate, '-p', roomRevision.commit,
+          '-m', 'tlda settled edit cluster', '-m', candidateBody,
+        ])).stdout.trim()
+      }
       if (adoptingAccepted && await currentBranchRef() !== workBranchRef) return { ok: false, status: 'not-on-work-branch' }
-      await git(['update-ref', workBranchRef, candidate, ...(adoptingAccepted ? [baselineState?.previousHead || '0'.repeat(40)] : [])])
-      if (!adoptingAccepted) await git(['update-ref', localRef, roomRevision.commit])
+      if (!acceptedOnly) {
+        await git(['update-ref', workBranchRef, candidate, ...(adoptingAccepted ? [baselineState?.previousHead || '0'.repeat(40)] : [])])
+        if (!adoptingAccepted) await git(['update-ref', localRef, roomRevision.commit])
+      }
       // Materialize narrowly: requested paths unconditionally, plus genuine
       // merged pin-side changes only where the workdir still holds baseline
       // bytes. Every other active file — including edits that arrived after
@@ -3000,7 +3109,7 @@ export function createGitProjectSync({
         // status reports MM. Disk untouched.
         if (!adoptingAccepted) await git(['reset', '-q', '--mixed'])
       }
-      if (!materialize && await currentBranchRef() === workBranchRef) await git(['reset', '-q', '--mixed'])
+      if (!acceptedOnly && !materialize && await currentBranchRef() === workBranchRef) await git(['reset', '-q', '--mixed'])
       if (adoptingAccepted) {
         if (!requestedWorkingAligned()) return { ok: false, status: 'materialization-held', reason: 'the live room retained text that differs from the requested accepted source' }
         return { ok: true, status: 'unchanged', revision: null, dropped: [] }
@@ -3009,12 +3118,11 @@ export function createGitProjectSync({
       // pushes; this compared the candidate, so a watcher echo of a room submit could resubmit the
       // same revision under a different comparison.
       if (roomRevision.commit === lastSubmittedRevision) {
-        await settleActorRecords(roomRevision.commit, [...files.map(file => file.path), ...deletedFiles])
         // The identity actually compared, which is the revision. Reporting the candidate here
         // would name a commit the caller never submitted.
         return { ok: true, status: 'already-submitted', revision: roomRevision.commit, dropped: [] }
       }
-      const submitted = await pushRevision(roomRevision.commit, { members: [...files.map(file => file.path), ...deletedFiles], exact: hasExpectedRevision && materialize, buildTree: roomRevision.buildTree || buildTreeCommit || candidate, explicitOperation: 'edit' })
+      const submitted = await pushRevision(roomRevision.commit, { members: requestedPaths, exact: guarded, buildTree: roomRevision.buildTree || buildTreeCommit || candidate, explicitOperation: 'edit' })
       markRoomSubmit('pushed')
       if (submitted?.ok) lastSubmittedRevision = roomRevision.commit
       return { ...submitted, dropped: [] }
@@ -3031,12 +3139,9 @@ export function createGitProjectSync({
     // every explicit submit echo. An intentional rebuild is not an echo: it
     // re-pushes the same revision on purpose, so it never skips.
     if (!options.forceRebuild && committed.revision === lastSubmittedRevision) {
-      await settleActorRecords(committed.revision, committed.members)
       return { ok: true, status: 'already-submitted', revision: committed.revision, dropped: committed.dropped }
     }
-    const submitted = await pushRevision(committed.revision, { ...options, buildTree: committed.buildTree })
-    // A caller that named no members still committed some: consume by those.
-    if (submitted?.ok) await settleActorRecords(submitted.revision || committed.revision, committed.members)
+    const submitted = await pushRevision(committed.revision, { ...options, actorMembers: committed.actorMembers, buildTree: committed.buildTree })
     if (submitted?.ok) lastSubmittedRevision = committed.revision
     return { ...submitted, dropped: committed.dropped }
   }
@@ -3174,15 +3279,16 @@ export function createGitProjectSync({
     return { ok: false, status: 'unrelated-histories' }
   }
 
+  function unrelatedHistories(fetched, head) {
+    return {
+      ok: false, status: 'unrelated-histories', head: fetched, revision: head,
+      reason: `${project}: the accepted revision ${fetched.slice(0, 7)} shares no history with this checkout, so nothing saved here can be merged into it. Which lineage the project keeps is a decision, not a sync step: relink this checkout from the accepted revision, or republish from here deliberately.`,
+    }
+  }
+
   async function adoptClosureBuildTree(fetched, inputs, head, local, { fastForwardOnly = false } = {}) {
     const baseInfo = await resolveClosureMergeBase(fetched, inputs, head, local)
-    if (!baseInfo.ok) {
-      if (fastForwardOnly) return false
-      return {
-        ok: false, status: 'unrelated-histories', head: fetched, revision: head,
-        reason: `${project}: the accepted revision ${fetched.slice(0, 7)} shares no history with this checkout, so nothing saved here can be merged into it. Which lineage the project keeps is a decision, not a sync step: relink this checkout from the accepted revision, or republish from here deliberately.`,
-      }
-    }
+    if (!baseInfo.ok) return fastForwardOnly ? false : unrelatedHistories(fetched, head)
     if (fastForwardOnly) {
       if (!baseInfo.isStrictAdvance) return false
       // Only fast-forward when `head` has no local unmerged edits to closure
@@ -3208,6 +3314,7 @@ export function createGitProjectSync({
     const merge = await combineWithAcceptedHead(head, inputs, { mergeBase: baseInfo.base })
     if (!merge.ok) {
       if (fastForwardOnly) return false
+      if (merge.status === 'unrelated-histories') return unrelatedHistories(fetched, head)
       const files = merge.conflicted || []
       const shown = files.slice(0, 10).join(', ') + (files.length > 10 ? ', …' : '')
       return {
@@ -3399,12 +3506,7 @@ export function createGitProjectSync({
     if (held === inputs) return null
     const merge = await combineWithAcceptedHead(inputs, head, held ? { mergeBase: held } : {})
     if (!merge.ok) {
-      if (merge.status === 'unrelated-histories') {
-        return {
-          ok: false, status: 'unrelated-histories', head: fetched, revision: head,
-          reason: `${project}: the accepted revision ${fetched.slice(0, 7)} shares no history with this checkout, so nothing saved here can be merged into it. Which lineage the project keeps is a decision, not a sync step: relink this checkout from the accepted revision, or republish from here deliberately.`,
-        }
-      }
+      if (merge.status === 'unrelated-histories') return unrelatedHistories(fetched, head)
       const files = merge.conflicted || []
       const shown = files.slice(0, 10).join(', ') + (files.length > 10 ? ', …' : '')
       return {

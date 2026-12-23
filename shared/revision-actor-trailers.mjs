@@ -17,8 +17,9 @@
 //   no-observed-edit    members exist but no edit was seen in the window
 //   lookup-failed       the resolver threw; the commit was still written
 //   browser-actor-unwired  the browser leg has no observed identity (held work)
+//   mixed-editors      a browser snapshot combines edits by different writers
 //   projection-derived  a projection of another revision; the act is on the parent
-//   actor-unresolved    no resolver was wired at all (defensive default)
+//   actor-unresolved    the supplied identity could not be resolved, or no resolver was wired
 //   predates-recording  stamped by the reader, never the writer: a commit
 //                       from before trailers existed
 //   trailer-unreadable  stamped by the reader: the commit could not be read
