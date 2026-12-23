@@ -42,6 +42,7 @@ import { FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
 import { completeFleetAgentChatDrop } from '../fleet/fleet-onboarding'
 import { isPhoneViewport } from '../phoneViewport'
 import { pagePointToClient } from '../wm/viewport-coordinates'
+import { finishWMDrop } from '../wm/drop-targets'
 import { openProjectName as sharedOpenProjectName } from '../openProjectName'
 import {
   fleetShapesUnderPointer,
@@ -672,16 +673,10 @@ export async function dropPillOnTarget(
   // evaporate it (see the guard before the create branches).
   const overFleet = fleetShapesUnderPointer(hitEditor, dropFrame, targetPagePoint, panels).length > 0
 
-  if (hitShape && hitShape.type === 'fleet-chat') {
-
-    // Content pill → insert reference chip token into target chat's input
-    // Only triggers when dropped on the text input area (bottom 60px of chat)
-    const chatBoundsForContent = hitEditor.getShapePageBounds(hitShape.id)
-    const inTextInput = chatBoundsForContent &&
-      targetPagePoint.y >= chatBoundsForContent.y + chatBoundsForContent.h - 60
-    // Content pills that miss the text field area → do nothing (don't fall through to filter logic)
-    if (content && !inTextInput) return
-    if (content && inTextInput) {
+  if (content) {
+    // The composer grows with the draft. Its mounted drop target knows the
+    // visible input area and the destination chat, even across HUD viewports.
+    const commit = (chatId: string) => {
       const pill = editor.getShape(pillId) as any
       const displayName = pill?.props?.displayName || value
       const pillType = pill?.props?.pillType || 'ref'
@@ -696,13 +691,18 @@ export async function dropPillOnTarget(
       const token = pillType === 'task' ? pillValue
         : pillType === 'doc' && pillValue.startsWith('tlda:') ? pillValue.slice(5)
         : canonicalReference?.canonical || `«${pillType}:${displayName}#${uid}»`
-      if (content) chipContentStore.set(token, content)
+      chipContentStore.set(token, content)
       chatInsertBus.dispatchEvent(new CustomEvent('insert', {
-        detail: { chatId: hitShape.id, text: token },
+        detail: { chatId, text: token },
       }))
-      return
     }
+    const client = pagePointToClient(hitEditor, targetPagePoint, frame.viewportId)
+    if (finishWMDrop({ kind: 'chat-composer-item', data: { commit } }, client)) return
+    // A release on the message log must not change the chat filter.
+    if (hitShape) return
+  }
 
+  if (hitShape && hitShape.type === 'fleet-chat') {
     // Agent/label pill → modify filter
     // If the filter overlay is open and has a preview, use its computed filter.
     // Release point wins (see commitRegisteredChatFilterDrop): convert the

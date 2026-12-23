@@ -1217,13 +1217,13 @@ test('a chat opened from a reference renders its composer; a peeled message stay
   assert.equal(composerShown({ type: 'fleet-chat' }), true, 'an ordinary chat has its composer')
 })
 
-function dropHarness(value, pillType, onComposer, hit = null) {
-  const inserts = [], opened = []
+function dropHarness(value, pillType, overChat, hit = null) {
+  const inserts = [], destinations = [], opened = []
   const pill = { id: 'shape:pill', type: 'fleet-pill', props: { pillType, value, displayName: value }, meta: {} }
   const chat = { id: 'shape:chat', type: 'fleet-chat' }
   const editor = {
     getShape: () => pill, markHistoryStoppingPoint() {},
-    getCurrentPageShapes: () => onComposer ? [chat] : [],
+    getCurrentPageShapes: () => overChat ? [chat] : [],
     isShapeHidden: () => false,
     getShapeAtPoint: () => hit,
     getShapePageBounds: () => ({ x: 0, y: 0, w: 400, h: 600 }),
@@ -1232,11 +1232,19 @@ function dropHarness(value, pillType, onComposer, hit = null) {
   const globals = {
     window: {}, isFleetPillRecord: shape => shape === pill,
     filterDropPreview: {}, FLEET_TYPES: new Set(['fleet-chat']),
-    fleetShapesUnderPointer: () => onComposer ? [{ shape: chat }] : [],
+    fleetShapesUnderPointer: () => overChat ? [{ shape: chat }] : [],
     ...canonical, chipContentStore: new Map(),
-    chatInsertBus: { dispatchEvent: event => inserts.push(event.detail.text) },
+    chatInsertBus: { dispatchEvent: event => {
+      inserts.push(event.detail.text)
+      destinations.push(event.detail.chatId)
+    } },
     CustomEvent: class { constructor(_, options) { this.detail = options.detail } },
-    pagePointToClient: (_, point) => point,
+    pagePointToClient: (_, point, viewport) => viewport === 'hud' ? { x: point.x, y: point.y + 100 } : point,
+    finishWMDrop: (payload, point) => {
+      if (!overChat || payload.kind !== 'chat-composer-item' || point.y < composerTop || point.y > 695) return false
+      payload.data.commit(chat.id)
+      return true
+    },
     openChatRecordReference: async (...args) => opened.push(args),
   }
   globals.isChatCanvasDrop = evaluateFunction('FleetPillShape.tsx', 'isChatCanvasDrop', {
@@ -1244,8 +1252,23 @@ function dropHarness(value, pillType, onComposer, hit = null) {
     document: { elementFromPoint: () => ({ closest: selector => selector === '.tl-canvas' }) },
   })
   const drop = evaluateFunction('FleetPillShape.tsx', 'dropPillOnTarget', globals)
-  return { inserts, opened, run: () => drop(editor, pill.id, value, { x: 10, y: 590 }, { viewportId: 'hud' }, value) }
+  let composerTop = 665
+  return { inserts, destinations, opened, run: (y = 590, top = 665) => {
+    composerTop = top
+    return drop(editor, pill.id, value, { x: 10, y }, { viewportId: 'hud' }, value)
+  } }
 }
+
+test('timestamp drops follow the visible composer as a draft grows and shrinks', async () => {
+  const ref = 'chat#10000001'
+  const h = dropHarness(ref, 'msg', true)
+  await h.run(480, 570) // Upper line of the expanded field, 120 page units from the bottom.
+  assert.deepEqual(h.inserts, [ref])
+  assert.deepEqual(h.destinations, ['shape:chat'])
+  await h.run(555, 665) // Message log just above the collapsed field, within the last 60 units.
+  assert.deepEqual(h.inserts, [ref])
+  assert.deepEqual(h.opened, [])
+})
 
 test('composer drops insert canonical refs; canvas drops open records rather than file columns', async () => {
   for (const [value, type] of [['chat#10000001', 'msg'], ['#10000001', 'msg'], ['fleet:abcd-mw123456', 'task']]) {
