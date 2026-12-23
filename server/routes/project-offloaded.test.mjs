@@ -163,10 +163,10 @@ test('an offloaded record keeps its identity and source rows while its contents 
   assert.doesNotMatch(JSON.stringify(body), privateReceipt)
 
   const restoreRequired = { code: PROJECT_RESTORE_REQUIRED, status: 409 }
-  await assert.rejects(beginProjectSourceTransaction(closedName), restoreRequired)
-  await assert.rejects(rebuildMissingArtifacts(closedName, { storeRoot: root }), restoreRequired)
-  await assert.rejects(updateClientSourceManifest(closedName, []), restoreRequired)
-  await assert.rejects(updateProject(closedName, { archived: false }), restoreRequired)
+  await assert.rejects(() => beginProjectSourceTransaction(closedName), restoreRequired)
+  await assert.rejects(() => rebuildMissingArtifacts(closedName, { storeRoot: root }), restoreRequired)
+  await assert.rejects(() => updateClientSourceManifest(closedName, []), restoreRequired)
+  await assert.rejects(() => updateProject(closedName, { archived: false }), restoreRequired)
   assert.deepEqual(await readClientSourceManifest(closedName), ['main.md'])
   assert.deepEqual(await readdir(closed), ['project.json'])
   assert.equal(await readFile(metadata, 'utf8'), marker)
