@@ -14,6 +14,10 @@ const otherId = '47b411b0-cea0-4faa-9e0b-c48372ad2053'
 const projectFile = configDir => join(configDir, 'secrets', 'TLDA_AGY_CLOUD_PROJECT_ID_TESTING')
 const resumeFooter = id => `agy --remote-agent --conversation=${id}`
 const emptyComposer = 'remote workspace\r\n> \r\n? for shortcuts\r\n'
+const nativeEmptyComposer = `${emptyComposer}\r\x1b[2A\x1b[2C\x1b[?25h`
+const freshComposerTail = '\r\x1b[m\x1b[2A\x1b[2C\x1b[?25h' +
+  '\x1b[?25l\r\n\n\x1b[90m? for shortcuts\x1b[m\x1b[2A\x1b[13D\x1b[?25h'
+const nativeDraftEcho = prompt => `\x1b[?25l${prompt}\x1b[?25h`
 const projectHelp = (project = projectId, thread) => `Version 1.6.1\r\nRemote project: CLI Project (test) (${project})\r\n` +
   (thread ? `Conversation: ${thread}\r\n` : '')
 
@@ -54,6 +58,9 @@ function recordLaunch(t, {
   executable = 'agy',
   initial = emptyComposer,
   help = thread => [projectHelp(projectId, thread)],
+  composerRedraw = emptyComposer,
+  pasteRedraw = prompt => [`> ${prompt}\r\n`],
+  exitAfterRedraw,
   beforePrompt,
   statusDelay = 0,
 } = {}) {
@@ -74,7 +81,11 @@ function recordLaunch(t, {
       })
     }
     if (beforePrompt) recordStatus(beforePrompt.id, beforePrompt.state)
-    let data, exit, statusTimer
+    let data, exit, statusTimer, redrawTimer
+    const redraw = (stage, chunks) => {
+      for (const chunk of chunks) data(chunk)
+      if (exitAfterRedraw === stage) redrawTimer = setTimeout(() => exit({ exitCode: 0, signal: 0 }), 750)
+    }
     return {
       onData(handler) {
         data = handler
@@ -86,7 +97,7 @@ function recordLaunch(t, {
         if (input === '/help\r') {
           for (const chunk of help(thread)) data(chunk)
         } else if (input === '\x1b') {
-          data(emptyComposer)
+          redraw('composer', [composerRedraw])
         } else if (input === '\r') {
           const record = () => { for (const state of states) recordStatus(statusId, state) }
           if (statusDelay) statusTimer = setTimeout(record, statusDelay)
@@ -94,16 +105,18 @@ function recordLaunch(t, {
         } else {
           assert.match(input, /^\x1b\[200~[^\r\n]+\x1b\[201~$/)
           observed.prompt = input.slice(6, -6)
-          data(`> ${observed.prompt}\r\n`)
+          redraw('paste', pasteRedraw(observed.prompt))
         }
       },
       kill(signal) {
+        clearTimeout(redrawTimer)
         observed.signal = signal
         data(`\x1b[36m${footer}\x1b[0m\r\n`)
         exit({ exitCode, signal: 0 })
       },
       destroy() {
         clearTimeout(statusTimer)
+        clearTimeout(redrawTimer)
         exit({ exitCode: 0, signal: 0 })
       },
     }
@@ -295,6 +308,61 @@ test('split help output completes the project check before kickoff, ignoring sta
   assert.deepEqual(await start({ projectId, workspaceId, conversationId }),
     { state: 'started', projectId, conversationId, verified: true })
   assert.deepEqual(observed.writes, ['/help\r', '\x1b', `\x1b[200~${observed.prompt}\x1b[201~`, '\r'])
+})
+
+test('AGY 1.6.3 confirms the full production draft in split native echo and status frames', async t => {
+  let savedPrompt
+  for (const thread of [undefined, conversationId]) {
+    const { options, observed } = recordLaunch(t, {
+      composerRedraw: thread ? nativeEmptyComposer : emptyComposer + freshComposerTail,
+      pasteRedraw: prompt => thread
+        ? [`\x1b[?25l${prompt}\n\n\x1b[209C\x1b[1K \x1b[94mr\x1b[m\x1b[2A\x1b[211D\x1b[?25h`]
+        : ['\x1b[?25', `l${prompt.slice(0, 128)}`, `${prompt.slice(128)}\x1b[?25`, 'h', '\x1b[?25l\n', '\nstatus\x1b[?25h'],
+    })
+    const start = agyCloudStartHandlers(options)['agy-cloud-start']
+    assert.deepEqual(await start({ projectId, workspaceId, conversationId: thread }),
+      { state: 'started', projectId, conversationId, verified: true })
+    assert.equal(observed.prompt.length, thread ? 248 : 307)
+    assert.deepEqual(observed.writes, ['/help\r', '\x1b', `\x1b[200~${observed.prompt}\x1b[201~`, '\r'])
+    savedPrompt = observed.prompt
+  }
+
+  const { options, observed } = recordLaunch(t, {
+    composerRedraw: `${nativeDraftEcho(savedPrompt)}\r\n${nativeEmptyComposer}`,
+    pasteRedraw: () => [], exitAfterRedraw: 'paste',
+  })
+  const start = agyCloudStartHandlers(options)['agy-cloud-start']
+  assert.deepEqual(await start({ projectId, workspaceId, conversationId }),
+    { state: 'unknown', reason: 'provider-turn-unconfirmed' })
+  assert.equal(observed.prompt, savedPrompt)
+  assert.deepEqual(observed.writes, ['/help\r', '\x1b', `\x1b[200~${savedPrompt}\x1b[201~`])
+})
+
+test('an unanchored or altered native draft never submits', async t => {
+  const { options, observed } = recordLaunch(t, {
+    composerRedraw: `remote workspace\r\n? for shortcuts${freshComposerTail}`,
+    exitAfterRedraw: 'composer',
+  })
+  const start = agyCloudStartHandlers(options)['agy-cloud-start']
+  assert.deepEqual(await start({ projectId, workspaceId, conversationId }),
+    { state: 'unknown', reason: 'provider-turn-unconfirmed' })
+  assert.deepEqual(observed.writes, ['/help\r', '\x1b'])
+
+  for (const [label, composerRedraw, pasteRedraw] of [
+    ['extra bytes before frame', nativeEmptyComposer, prompt => ['stale\n', nativeDraftEcho(prompt)]],
+    ['draft prefix', nativeEmptyComposer, prompt => [nativeDraftEcho(`x${prompt}`)]],
+    ['draft suffix', nativeEmptyComposer, prompt => [nativeDraftEcho(`${prompt}x`)]],
+    ['extra bytes after frame', nativeEmptyComposer, prompt => [nativeDraftEcho(prompt), 'x']],
+    ['partial frame', nativeEmptyComposer, prompt => [nativeDraftEcho(prompt).slice(0, -1)]],
+    ['incomplete status', nativeEmptyComposer, prompt => [nativeDraftEcho(prompt), '\x1b[?25l\n\nstatus']],
+    ['newer altered draft', nativeEmptyComposer, prompt => [nativeDraftEcho(prompt), `\x1b[?25l\n\nstatus\r\n> ${prompt}x\r\n\x1b[?25h`]],
+  ]) {
+    const { options, observed } = recordLaunch(t, { composerRedraw, pasteRedraw, exitAfterRedraw: 'paste' })
+    const start = agyCloudStartHandlers(options)['agy-cloud-start']
+    assert.deepEqual(await start({ projectId, workspaceId, conversationId }),
+      { state: 'unknown', reason: 'provider-turn-unconfirmed' }, label)
+    assert.deepEqual(observed.writes, ['/help\r', '\x1b', `\x1b[200~${observed.prompt}\x1b[201~`], label)
+  }
 })
 
 test('a fixed first turn sets the reservation and returns the native resume ID even when local status differs', async t => {

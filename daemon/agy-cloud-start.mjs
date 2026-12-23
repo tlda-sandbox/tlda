@@ -20,6 +20,16 @@ const unknown = reason => ({ state: 'unknown', reason })
 const root = fileURLToPath(new URL('../', import.meta.url))
 const helpVersion = /^Version \d+\.\d+\.\d+(?:[-+][\w.-]+)?$/
 const promptLine = /^[>❯›⟩](?:[ \t]|$)/u
+const hideCursor = '\x1b[?25l'
+const showCursor = '\x1b[?25h'
+
+// After a verified empty composer, AGY may redraw just the pasted line.
+// The status two rows below can share that frame or arrive in the next one.
+function pastedLineMatches(output, prompt) {
+  if (!output.startsWith(hideCursor + prompt) || !output.endsWith(showCursor)) return false
+  const rest = output.slice(hideCursor.length + prompt.length)
+  return rest === showCursor || rest.startsWith('\n\n') || rest.startsWith(showCursor + hideCursor + '\n\n')
+}
 
 // AGY invokes the status command locally with JSON on stdin. Persist only
 // the provider ID and the state needed to release this particular client.
@@ -238,9 +248,11 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient }) {
           if (identity.reason) return unknown(identity.reason)
           observedProject = identity.projectId
           write('composer', '\x1b')
-        } else if (stage === 'composer' && emptyComposer) {
+        } else if (stage === 'composer' && emptyComposer && quiet) {
+          // Clear the verified empty composer redraw before capturing the paste echo.
           write('prompt', `\x1b[200~${prompt}\x1b[201~`)
-        } else if (stage === 'prompt' && quiet && composer?.slice(1).trimStart() === prompt) {
+        } else if (stage === 'prompt' && quiet &&
+            (composer ? composer.slice(1).trimStart() === prompt : pastedLineMatches(output, prompt))) {
           // The status hook can report activity while a resumed conversation loads.
           statusOffset = lstatSync(statusFile, { throwIfNoEntry: false })?.size ?? 0
           write('submitted', '\r')
