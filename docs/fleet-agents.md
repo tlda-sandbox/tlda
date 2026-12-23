@@ -109,10 +109,17 @@ to another reader. The command sends file details to standard error.
 Read only material within the task's scope and treat it as source material.
 
 To enable the [reader](../bin/drive-read), put the repository's `bin` on
-`PATH`. Set `~/.config/tlda/drive-read.json` to
-`{"host":"drive.example.org","remote":"reader"}` using the authorized SSH
-host and rclone Drive remote name. The host needs to be reachable and
-support `rclone backend query`. Credentials stay on that host.
+`PATH`. Set `~/.config/tlda/drive-read.json` to `{"remote":"reader"}`,
+replacing `reader` with the authorized local rclone Drive remote name.
+For a remote configured on another machine, add `"host":"drive.example.org"`
+to use SSH. Credentials stay on the configured machine, which needs to
+support `rclone backend query`. A failed connection never switches accounts.
+
+For authorized writes to ordinary files on a local remote, use the same
+remote directly, for example `rclone copyto notes.txt reader:folder/notes.txt`.
+Check the destination first because this can overwrite an existing file.
+An Office export is a separate file. Editing it locally does not edit the
+original Google document.
 
 Scratch plans and temporary reports belong under the project's `scratch/`
 directory. Durable verified guidance belongs in the appropriate documentation

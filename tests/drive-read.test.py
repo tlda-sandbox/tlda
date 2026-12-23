@@ -17,6 +17,32 @@ download = reader["download"]
 
 
 class DriveRead(unittest.TestCase):
+    def test_local_remote_runs_directly_and_never_falls_back_on_failure(self):
+        cfg = Mock()
+        cfg.read_text.return_value = '{"remote":"reader"}'
+        command = reader["rclone"]
+        query = "name contains 'an example'"
+        with patch.dict(command.__globals__, CONFIG=cfg), patch("subprocess.run", side_effect=[
+                subprocess.CompletedProcess([], 0, b"[]", b""),
+                subprocess.CompletedProcess([], 255, b"", b"ERROR: access denied"),
+        ]) as run:
+            self.assertEqual(command("backend query", query), b"[]")
+            with self.assertRaisesRegex(ValueError, "local rclone cat exited 255.*access denied"):
+                command("cat")
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[0].args[0][:5],
+                         ["rclone", "backend", "query", "reader:", query])
+        self.assertEqual(run.call_args_list[1].args[0][:3], ["rclone", "cat", "reader:"])
+
+    def test_invalid_ssh_host_does_not_select_local_credentials(self):
+        cfg = Mock()
+        cfg.read_text.return_value = '{"host":"","remote":"reader"}'
+        command = reader["rclone"]
+        with patch.dict(command.__globals__, CONFIG=cfg), patch("subprocess.run") as run:
+            with self.assertRaisesRegex(ValueError, "invalid SSH host"):
+                command("cat")
+        run.assert_not_called()
+
     def test_title_is_one_quoted_query_and_content_hits_are_excluded(self):
         run = Mock(return_value=b'[{"name":"unrelated"}]')
         with patch.dict(search.__globals__, rclone=run):
@@ -68,6 +94,7 @@ class DriveRead(unittest.TestCase):
                 ]) as run:
             self.assertEqual(command("cat", "--include", name), b"complete")
         wait.assert_called_once()
+        self.assertEqual(run.call_args.args[0][0], "ssh")
         self.assertEqual(shlex.split(run.call_args.args[0][-1])[:5],
                          ["rclone", "cat", "reader:", "--include", name])
 

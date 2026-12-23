@@ -41,10 +41,16 @@ def rclone(operation, *args):
     # The remote is provisioned by the operator. Credentials stay on its host.
     cfg = json.loads(CONFIG.read_text())
     host, remote = cfg.get("host"), cfg.get("remote")
-    if not re.fullmatch(r"[\w.-]+", remote or "") or not re.fullmatch(r"[\w.-]+", host or ""):
-        raise ValueError(f"{CONFIG} needs an SSH host and an rclone remote name")
+    if not re.fullmatch(r"[\w.][\w.-]*", remote or ""):
+        raise ValueError(f"{CONFIG} needs an rclone remote name")
     command = ["rclone", *operation.split(), remote + ":", *args, "--tpslimit", "1",
                "--checkers", "1", "--transfers", "1", "--retries", "1", "--low-level-retries", "2"]
+    if "host" in cfg:
+        if not re.fullmatch(r"[\w.][\w.-]*", host or ""):
+            raise ValueError(f"{CONFIG} specifies an invalid SSH host")
+        command = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
+                   "--", host, shlex.join(command)]
+    location = host or "local"
     # The quota is shared and resets by minute. Spread out simultaneous readers.
     delays = (0, 10, 20, 40, 60)
     for delay in delays:
@@ -52,19 +58,16 @@ def rclone(operation, *args):
             delay += random.randrange(5)
             print(f"Google Drive rate limit, retrying in {delay}s", file=sys.stderr)
             time.sleep(delay)
-        result = subprocess.run(
-            ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
-             "--", host, shlex.join(command)],
-            stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
         if result.returncode == 0:
             return result.stdout
         err = result.stderr.decode(errors="replace")
         if not re.search("rateLimitExceeded|RATE_LIMIT_EXCEEDED|Error 429", err, re.I):
-            if result.returncode == 255:
+            if host and result.returncode == 255:
                 raise ValueError(f"SSH connection to Drive reader on {host} failed: {err.strip()[-240:]}")
             failure = next((line for line in err.splitlines() if "Failed to" in line or "ERROR" in line), "")
-            raise ValueError(f"{host} rclone {operation} exited {result.returncode}: {failure[:300]}")
-    raise ValueError(f"Google Drive still rate-limited {operation} after {len(delays)} attempts on {host}")
+            raise ValueError(f"{location} rclone {operation} exited {result.returncode}: {failure[:300]}")
+    raise ValueError(f"Google Drive still rate-limited {operation} after {len(delays)} attempts on {location}")
 
 
 def search(title=None, folder="root"):
