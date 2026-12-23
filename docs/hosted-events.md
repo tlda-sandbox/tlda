@@ -102,6 +102,31 @@ discovery, catalog reads and the bound worker's existing tools work, but disable
 all callbacks, including previously stored subscriptions. It does not remove
 those stored records.
 
+### Current-paper assistant
+
+A dedicated local reader can use a binding with an explicit manuscript list.
+The keys under `paperAssistant.projects` are project names. Each maps exact,
+project-relative TeX roots to their manuscript titles.
+
+```yaml
+recipientId: fleet:example-paper-assistant
+hostedThreadId: example-paper-assistant-local
+tokenEnv: TLDA_PAPER_ASSISTANT_TOKEN
+paperAssistant:
+  projects:
+    example-paper:
+      revision/manuscript.tex: Example manuscript
+fleetChat:
+  mode: scoped
+  to: fleet:example-research-agent
+```
+
+`documents` lists approved manuscripts. `ref` takes the project and root from
+that list and expands the TeX at the current accepted source revision. The
+inbox contains canonical replies from approved agents to this binding's own
+messages. Ask agents to set `reply_to` to the original message ID. The binding
+requires its own credential and cannot be combined with broader grants.
+
 ### Optional document reading
 
 Document access is disabled unless the operator explicitly sets

@@ -13,7 +13,7 @@ import vm from 'node:vm'
 // role-stop.sh, whose pkill patterns are machine-wide.
 const checkout = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const start = join(checkout, 'scripts/imac-role/role-start.sh')
-const WATCHED = ['TLDA_ENV', 'QUARTO_R', 'TLDA_PREVIEW_INTEGRATION', 'TLDA_PREVIEW_ARTIFACT_STORE', 'TLDA_PREVIEW_COURSE_PROJECT', 'TLDA_PREVIEW_PROJECT', 'TLDA_BUILD_UTILITY_SMALL', 'TLDA_LAUNCH_TOKEN', 'TLDA_LAUNCH_TOKEN_X', 'IMAC_SNEAK', 'OWNER_TOKEN', 'TLDA_BROKER_PASSWORD', 'TLDA_CLASSROOM_DB', 'TLDA_CLASSROOM_FILES_DIR', 'TLDA_CLASSROOM_ROOMS_DIR', 'TLDA_CLASSROOM_READER_URLS', 'TLDA_FLEET_DB', 'PROJECTS_DIR']
+const WATCHED = ['TLDA_PAPER_ASSISTANT_TOKEN', 'TLDA_ENV', 'QUARTO_R', 'TLDA_PREVIEW_INTEGRATION', 'TLDA_PREVIEW_ARTIFACT_STORE', 'TLDA_PREVIEW_COURSE_PROJECT', 'TLDA_PREVIEW_PROJECT', 'TLDA_BUILD_UTILITY_SMALL', 'TLDA_LAUNCH_TOKEN', 'TLDA_LAUNCH_TOKEN_X', 'IMAC_SNEAK', 'OWNER_TOKEN', 'TLDA_BROKER_PASSWORD', 'TLDA_CLASSROOM_DB', 'TLDA_CLASSROOM_FILES_DIR', 'TLDA_CLASSROOM_ROOMS_DIR', 'TLDA_CLASSROOM_READER_URLS', 'TLDA_FLEET_DB', 'PROJECTS_DIR']
 
 function scratchRole(t, imacEnv) {
   const home = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'role-start-env-')))
@@ -155,17 +155,22 @@ test('a credential in config/secrets reaches the testing server alone, and never
   const token = 'sk-ant-oat01-' + 'w'.repeat(40)
   fs.mkdirSync(join(h.role, 'config/secrets'), { mode: 0o700 })
   fs.writeFileSync(join(h.role, 'config/secrets/TLDA_LAUNCH_TOKEN'), token, { mode: 0o600 })
-  // Only launch-token names are exported; anything else in the directory is not.
+  const paperToken = 'c'.repeat(64)
+  fs.writeFileSync(join(h.role, 'config/secrets/TLDA_PAPER_ASSISTANT_TOKEN'), paperToken, { mode: 0o600 })
+  // Unrecognized files must not be exported.
   for (const name of ['IMAC_SNEAK', 'OWNER_TOKEN', 'bad-name']) fs.writeFileSync(join(h.role, 'config/secrets', name), 'x', { mode: 0o600 })
   const result = run(h)
   assert.equal(result.status, 0, result.stderr)
   const lines = await seen(h, PROCESSES)
   assert.equal(value(lines.testing, 'TLDA_LAUNCH_TOKEN'), token)
+  assert.equal(value(lines.testing, 'TLDA_PAPER_ASSISTANT_TOKEN'), paperToken)
+  for (const name of ['preview', 'executor', 'watcher']) assert.equal(value(lines[name], 'TLDA_PAPER_ASSISTANT_TOKEN'), 'unset')
   assert.equal(value(lines.testing, 'IMAC_SNEAK'), 'unset')
   assert.equal(value(lines.testing, 'OWNER_TOKEN'), 'unset')
   for (const name of ['preview', 'executor', 'watcher']) assert.equal(value(lines[name], 'TLDA_LAUNCH_TOKEN'), 'unset', `the token does not reach ${name}`)
   const commandLines = spawnSync('ps', ['-eo', 'args'], { encoding: 'utf8' }).stdout
   assert.ok(!commandLines.includes(token), 'no process command line carries the token')
+  assert.ok(!commandLines.includes(paperToken), 'the paper credential stays off command lines')
 })
 
 test('the apply flow: a token installed by the apply and also present in its environment reaches the testing server alone', async t => {
@@ -177,12 +182,13 @@ test('the apply flow: a token installed by the apply and also present in its env
   const installed = 'sk-ant-oat01-' + 'i'.repeat(40)
   const dir = join(h.role, 'config/secrets')
   installRoleSecrets(dir, planRoleSecrets(dir, [{ name: 'TLDA_LAUNCH_TOKEN', value: installed }]))
-  const applyEnvironment = { PATH: process.env.PATH, HOME: h.home, TLDA_LAUNCH_TOKEN: installed, TLDA_LAUNCH_TOKEN_X: 'from-apply' }
+  const applyEnvironment = { PATH: process.env.PATH, HOME: h.home, TLDA_LAUNCH_TOKEN: installed, TLDA_LAUNCH_TOKEN_X: 'from-apply', TLDA_PAPER_ASSISTANT_TOKEN: 'from-apply' }
   await runScript(h.role, 'role-start.sh', applyEnvironment)
   const lines = await seen(h, PROCESSES)
   assert.equal(value(lines.testing, 'TLDA_LAUNCH_TOKEN'), installed, 'testing has the installed token')
   for (const [name, line] of Object.entries(lines)) {
     assert.equal(value(line, 'TLDA_LAUNCH_TOKEN_X'), 'unset', `${name}: no inherited or imac.env launch token`)
+    assert.equal(value(line, 'TLDA_PAPER_ASSISTANT_TOKEN'), 'unset', `${name}: no inherited paper credential`)
     if (name !== 'testing') assert.equal(value(line, 'TLDA_LAUNCH_TOKEN'), 'unset', `${name}: the token does not reach it`)
   }
 })

@@ -10,6 +10,7 @@ import YAML from 'yaml'
 import { voiceRouteReachesBridge } from './voice-route-probe.mjs'
 import { requireTeachingOperation } from '../../shared/teaching-guard.mjs'
 import { validateServerConfigTopLevel } from '../../shared/daemon-config-schema.mjs'
+import { PAPER_ASSISTANT_TOKEN } from '../../shared/hosted-events-config.mjs'
 import { cliEnvironment } from '../../server/lib/claude-cloud-executors.mjs'
 import { assertPublicationCourseDeclarationsUnchanged, publicationCourseDeclaration } from '../../server/lib/classroom-publication-course.mjs'
 
@@ -243,6 +244,23 @@ export function validateCloudLaunchChange(before, after) {
 export function validateMacRoleConfigChange(before, after) {
   if (isDeepStrictEqual(before, after)) { validateServerConfigTopLevel(after); return { added: [] } }
   const bindings = after.hostedEvents?.bindings || []
+  // A dedicated credential is installed or revoked with exactly one binding.
+  for (const [field, token, kind] of [
+    ['paperAssistant', PAPER_ASSISTANT_TOKEN, 'paper assistant'],
+  ]) {
+    const prior = before.hostedEvents?.bindings?.filter(row => row[field]) || []
+    const next = bindings.filter(row => row[field])
+    if (isDeepStrictEqual(prior, next)) continue
+    validateServerConfigTopLevel(before)
+    validateServerConfigTopLevel(after)
+    const expected = structuredClone(next.length ? after : before)
+    expected.hostedEvents.bindings = expected.hostedEvents.bindings.filter(row => !row[field])
+    if (prior.length + next.length !== 1 || (next[0] || prior[0]).tokenEnv !== token ||
+        !isDeepStrictEqual(expected, next.length ? before : after)) {
+      throw new Error(`Role apply can only add or remove one ${kind} using ${token} and must preserve all other settings`)
+    }
+    return { added: next, removed: prior, paperAssistantChanged: true }
+  }
   for (const [i, binding] of bindings.entries()) {
     const previous = before.hostedEvents?.bindings?.[i]
     if (previous?.recipientId !== binding.recipientId ||
@@ -498,6 +516,7 @@ export function installRoleBoot(plan, { exec = runText, scratch, interactive = !
 // server alone (not imac.env, which every role process inherits, the build
 // executor among them). Values are never printed; errors name the variable.
 const LAUNCH_TOKEN_NAME = /^TLDA_LAUNCH_TOKEN(?:_[A-Z0-9]+)*$/
+const isDedicatedHostedToken = name => name === PAPER_ASSISTANT_TOKEN
 export function checkLaunchToken(name, value) {
   if (typeof name !== 'string' || !LAUNCH_TOKEN_NAME.test(name)) throw new Error(`${name} is not a launch token variable (TLDA_LAUNCH_TOKEN or TLDA_LAUNCH_TOKEN_<NAME>)`)
   if (typeof value !== 'string' || !/^sk-ant-oat01-[A-Za-z0-9_-]{20,}$/.test(value)) throw new Error(`${name} in this apply's environment is not a routine fire token (sk-ant-oat01-…)`)
@@ -517,7 +536,9 @@ export function planRoleSecrets(secretsDir, wanted, roleEnvText = '', uid = proc
     owned(secretsDir, stat)
   }
   return wanted.map(({ name, value }) => {
-    checkLaunchToken(name, value)
+    if (isDedicatedHostedToken(name)) {
+      if (value !== null && (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value))) throw new Error(`${name} requires 32 random bytes encoded as lowercase hex`)
+    } else checkLaunchToken(name, value)
     if (new RegExp(`^\\s*(?:export\\s+)?${name}=`, 'm').test(roleEnvText)) throw new Error(`${name} is already set in the role environment (imac.env); it cannot also be a launch token file`)
     const target = join(secretsDir, name)
     let prior = null
@@ -526,6 +547,9 @@ export function planRoleSecrets(secretsDir, wanted, roleEnvText = '', uid = proc
       if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`${target} must be a regular file, not a symlink`)
       owned(target, stat)
       prior = readFileSync(target, 'utf8')
+    }
+    if (isDedicatedHostedToken(name) && (value === null ? !/^[a-f0-9]{64}$/.test(prior ?? '') : prior !== null)) {
+      throw new Error(`${name} must be absent for installation and present for removal`)
     }
     return { target, name, value, prior }
   })
@@ -562,6 +586,11 @@ export function installRoleSecrets(secretsDir, plan, uid = process.getuid?.()) {
       if (isSymlink(secret.target)) throw new Error(`${secret.target} must be a regular file, not a symlink`)
       const current = existsSync(secret.target) ? readFileSync(secret.target, 'utf8') : null
       if (current !== secret.prior) throw new Error(`${secret.target} changed after its plan was read`)
+      if (isDedicatedHostedToken(secret.name) && secret.value === null) {
+        unlinkSync(secret.target)
+        written.push(secret)
+        continue
+      }
       writePrivate(secret.target, secret.value)
       written.push(secret)
       const stat = lstatSync(secret.target)
@@ -571,7 +600,7 @@ export function installRoleSecrets(secretsDir, plan, uid = process.getuid?.()) {
     try { restoreRoleSecrets(written) } catch (rollback) { throw new Error(`${error.message}; secret rollback failed: ${rollback.message}`) }
     throw error
   }
-  for (const secret of plan) console.log(`  Installed ${secret.name}: read back, mode 600`)
+  for (const secret of plan) console.log(secret.value === null ? `  Removed ${secret.name}` : `  Installed ${secret.name}: read back, mode 600`)
 }
 
 // The apply's install step: secrets and the configuration land together or not
@@ -591,7 +620,8 @@ export function installRoleConfiguration(secretsDir, plan, publishConfiguration)
 export function restoreRoleSecrets(plan) {
   const changed = []
   for (const secret of plan) {
-    const current = existsSync(secret.target) && !isSymlink(secret.target) ? readFileSync(secret.target, 'utf8') : null
+    if (isSymlink(secret.target)) { changed.push(secret.name); continue }
+    const current = existsSync(secret.target) ? readFileSync(secret.target, 'utf8') : null
     if (current !== secret.value) { changed.push(secret.name); continue }
     if (secret.prior === null) unlinkSync(secret.target)
     else writePrivate(secret.target, secret.prior)
@@ -675,7 +705,8 @@ export async function transitionMacRoleConfig({ install, stop, start, verify, re
 // launcher hands the testing server its token from the secrets file, and
 // nothing else in the role may inherit it from here.
 export function runScript(role, name, environment = process.env, args = []) {
-  const env = Object.fromEntries(Object.entries(environment).filter(([key]) => !key.startsWith('TLDA_LAUNCH_TOKEN')))
+  const env = Object.fromEntries(Object.entries(environment).filter(([key]) =>
+    key !== PAPER_ASSISTANT_TOKEN && !key.startsWith('TLDA_LAUNCH_TOKEN')))
   return new Promise((accept, reject) => {
     const child = spawn('/bin/sh', [join(role, 'bin', name), ...args], { stdio: 'inherit', env })
     child.once('error', reject)
@@ -718,6 +749,10 @@ async function verifyBindings(origin, config, environment, requestJSON = fetchJS
     } } }) })
     const value = result.result?.structuredContent
     if (result.error || result.result?.isError || value?.recipient_id !== binding.recipientId || value?.hosted_thread_id !== binding.hostedThreadId) throw new Error(`Hosted binding not confirmed for ${binding.recipientId} / ${binding.hostedThreadId}`)
+    if (binding.paperAssistant && !isDeepStrictEqual(value.paper_assistant,
+      { projects: binding.paperAssistant.projects, fleet_chat: binding.fleetChat })) {
+      throw new Error(`Paper or chat scope differs from the requested binding for ${binding.recipientId}`)
+    }
     if (binding.openaiCloud && value.configured_conversation_fingerprint !== binding.openaiCloud.sessionHash) throw new Error(`Configured OpenAI conversation fingerprint not confirmed for ${binding.recipientId}`)
     console.log(`Verified hosted binding ${binding.recipientId} / ${binding.hostedThreadId}`)
     if (binding.openaiCloud) console.log('  Configuration loaded; native conversation selection and subsequent-turn acceptance require actual hosted client checks.')
@@ -791,10 +826,21 @@ export async function verifyRole(role, sha, configs, environment, priorPids = nu
     const { bootAtStartup: _installedBoot, ...installedConfig } = YAML.parse(readFileSync(target.installed, 'utf8'))
     const { bootAtStartup: _requestedBoot, ...requestedConfig } = config
     if (!isDeepStrictEqual(installedConfig, requestedConfig)) throw new Error(`Installed ${target.name} role configuration differs from the requested configuration`)
-    if (config.serverEntry !== 'classroom') await verifyBindings(origin, config, resolveRoleEnvironment(role, environment), requestJSON)
+    if (config.serverEntry !== 'classroom') await verifyBindings(origin, config, bindingEnvironment(role, config, environment), requestJSON)
   }
   console.log(`Verified role listeners ${listeners.join(', ')}, their loops and configured services at ${sha}`)
   return current
+}
+
+function bindingEnvironment(role, config, environment) {
+  const resolved = resolveRoleEnvironment(role, environment)
+  for (const { tokenEnv } of config.hostedEvents?.bindings || []) {
+    if (!isDedicatedHostedToken(tokenEnv)) continue
+    const file = join(role, 'config/secrets', tokenEnv)
+    if (isSymlink(file)) throw new Error(`${file} must not be a symlink`)
+    if (existsSync(file)) resolved[tokenEnv] = readFileSync(file, 'utf8')
+  }
+  return resolved
 }
 
 export async function applyMacRoleConfig({ role, envName = 'testing', file, dryRun, applyLog, environment = process.env, teaching = {}, authorizeAccount, readGit = null,
@@ -816,7 +862,9 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   const { source, installed } = target
   const before = readFileSync(source, 'utf8'), after = file ? readFileSync(file, 'utf8') : before
   const oldConfig = YAML.parse(before), newConfig = YAML.parse(after)
-  const { added, removed = [], addedMachines = [], launchChanged = [], leanBinding, diskHealthChanged = false, attendedBuildExecutorChanged = false, ownerLabelEnrollmentChanged = false, brokerChanged = false, bootChanged = false, voiceDirectCleared = false, voiceDirectSet = false, serverEntryChanged = false, publicationManifestChanged = false } = validateMacRoleConfigChange(oldConfig, newConfig)
+  const { added, removed = [], addedMachines = [], launchChanged = [], paperAssistantChanged, leanBinding, diskHealthChanged = false, attendedBuildExecutorChanged = false, ownerLabelEnrollmentChanged = false, brokerChanged = false, bootChanged = false, voiceDirectCleared = false, voiceDirectSet = false, serverEntryChanged = false, publicationManifestChanged = false } = validateMacRoleConfigChange(oldConfig, newConfig)
+  const hostedToken = paperAssistantChanged ? PAPER_ASSISTANT_TOKEN : null
+  if (hostedToken && target.name !== 'testing') throw new Error(`${hostedToken} is limited to the testing role`)
   if (leanBinding && target.name !== 'testing') throw new Error('Lean project grants are limited to the testing role')
   if (attendedBuildExecutorChanged && target.name !== 'testing') throw new Error('Attended executor apply is limited to the testing role')
   if (serverEntryChanged && target.name !== 'preview') throw new Error('Server entry apply is limited to the existing preview role; testing keeps its unified entry')
@@ -861,9 +909,9 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   // written to its own secret file; each file's prior content (or absence) is
   // held in memory for rollback.
   const secretsDir = join(role, 'config/secrets')
-  const secrets = planRoleSecrets(secretsDir,
-    launchChanged.map(name => newConfig.cloudMachines[name].launch).filter(launch => launch?.tokenEnv).map(launch => ({ name: launch.tokenEnv, value: environment[launch.tokenEnv] })),
-    launchChanged.length ? readFileSync(join(role, 'config/imac.env'), 'utf8') : '')
+  const wanted = launchChanged.map(name => newConfig.cloudMachines[name].launch).filter(launch => launch?.tokenEnv).map(launch => ({ name: launch.tokenEnv, value: environment[launch.tokenEnv] }))
+  if (hostedToken) wanted.push({ name: hostedToken, value: added.length ? (environment[hostedToken] ?? '') : null })
+  const secrets = planRoleSecrets(secretsDir, wanted, wanted.length ? readFileSync(join(role, 'config/imac.env'), 'utf8') : '')
   const liveConfig = YAML.parse(readFileSync(installed, 'utf8'))
   if (!isDeepStrictEqual(liveConfig.serverEntry, oldConfig.serverEntry)) throw new Error('Declared and installed server entries differ before apply')
   if (!isDeepStrictEqual(liveConfig.classroomPublicationManifest, oldConfig.classroomPublicationManifest)) throw new Error('Declared and installed publication manifest paths differ before apply')
@@ -879,7 +927,14 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   const bootPlan = planRoleBoot({ role, target, listeners, config: newConfig, user, home, directory: bootDirectory, exec: bootExec })
   const beforeConfigs = [[target.origin, oldConfig]]
   const afterConfigs = [[target.origin, newConfig]]
-  const roleEnvironment = resolveRoleEnvironment(role, environment)
+  const roleEnvironment = bindingEnvironment(role, newConfig, environment)
+  if (hostedToken && added.length) {
+    const others = oldConfig.hostedEvents.bindings.map(binding => binding.tokenEnv)
+    if ([...others, 'TLDA_TOKEN_READ', 'TLDA_TOKEN_RW', 'TLDA_TOKEN_AGENT'].some(name =>
+      roleEnvironment[name] === roleEnvironment[hostedToken])) {
+      throw new Error(`${hostedToken} requires a dedicated credential`)
+    }
+  }
   for (const binding of newConfig.hostedEvents?.bindings || []) {
     if (binding.recipientId === leanBinding) {
       if (binding.leanBuildProjects?.length && newConfig.hostedEvents.bindings.some(other =>
@@ -917,14 +972,22 @@ export async function applyMacRoleConfig({ role, envName = 'testing', file, dryR
   for (const binding of newConfig.hostedEvents?.bindings || []) {
     if (binding.openaiCloud && !oldConfig.hostedEvents?.bindings.find(row => row.recipientId === binding.recipientId)?.openaiCloud) console.log(`  Configure OpenAI conversation for ${binding.recipientId}`)
   }
-  for (const binding of added) console.log(`  Add hosted binding ${binding.recipientId} / ${binding.hostedThreadId}; credential variable ${binding.tokenEnv}`)
+  for (const binding of added) {
+    console.log(`  Add hosted binding ${binding.recipientId} / ${binding.hostedThreadId}; credential variable ${binding.tokenEnv}`)
+    if (binding.paperAssistant) {
+      const count = Object.values(binding.paperAssistant.projects).reduce((n, roots) => n + Object.keys(roots).length, 0)
+      console.log(`  Read ${count} current manuscripts and replies to this identity. Send to agents matching ${binding.fleetChat.to}.`)
+    }
+  }
   for (const name of addedMachines) {
     const provider = newConfig.cloudMachines[name].provider || 'claude'
     console.log(provider !== 'claude'
       ? `  Add cloud machine ${name} (provider: ${provider})`
       : `  Add cloud machine ${name} for its isolated Claude account`)
   }
-  for (const binding of removed) console.log(`  Remove hosted binding ${binding.recipientId} / ${binding.hostedThreadId}; its native cloud join must already be verified`)
+  for (const binding of removed) console.log(binding.paperAssistant
+    ? `  Remove paper assistant ${binding.recipientId} and its dedicated credential`
+    : `  Remove hosted binding ${binding.recipientId} / ${binding.hostedThreadId}; its native cloud join must already be verified`)
   console.log(describeRoleBootPlan(bootPlan))
   if (bootChanged) console.log(`  Change the boot daemon declaration only (bootAtStartup ${newConfig.bootAtStartup ?? 'absent'}); the server does not read it, so no role loop restarts.`)
   console.log(bootChanged || !rows.length

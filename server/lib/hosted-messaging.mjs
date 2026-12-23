@@ -7,10 +7,13 @@ import { announcePageJson } from '../../shared/pagination-announce.mjs'
 
 const schema = properties => ({ type: 'object', properties, additionalProperties: false })
 const annotations = { destructiveHint: false, openWorldHint: false }
+const paperChatProperties = Object.fromEntries(['to', 'message', 'max_recipients', 'request_id'].map(key => [key, CHAT_TEXT_PROPERTIES[key]]))
 export const HOSTED_MESSAGING_TOOLS = [
   { name: 'chat', description: 'Send canonical fleet chat with ordinary local recipient conventions, or amend your own message. Sender comes from your binding; references do not grant access. Reuse request_id and identical arguments after an uncertain send. Acceptance is not delivery or task completion.', inputSchema: schema(CHAT_TEXT_PROPERTIES), annotations: { ...annotations, readOnlyHint: false } },
   { name: 'roster', description: 'Discover fleet agents with the local roster filter and limit conventions, within the approved read and destination scope. Passive: no wake, heartbeat or mail acknowledgment.', inputSchema: schema(ROSTER_PROPERTIES), annotations: { ...annotations, readOnlyHint: true } },
 ]
+const paperChat = { ...HOSTED_MESSAGING_TOOLS[0], inputSchema: schema(paperChatProperties),
+  description: 'Send a text message to approved Fleet recipients. Ask the recipient to reply to the canonical message so the answer appears in inbox. Reuse request_id and identical arguments after an uncertain send.' }
 function invalid(message) { throw Object.assign(new Error(message), { code: -32602, status: 400 }) }
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 function exact(args, keys) {
@@ -27,6 +30,10 @@ export function createHostedMessaging({ fleetStore, sendChat, active, projectAge
     if (!await active(binding)) invalid('Recipient access was revoked')
     const allowed = await allowedIds(binding)
     if (allowed && recipients.some(id => !allowed.has(id))) invalid('Destination is outside the approved messaging scope')
+    if (binding.paperAssistant) {
+      const agents = await fleetStore.getAgentsByIds(recipients)
+      if (agents.length !== recipients.length || agents.some(agent => agent.human || agent.dead)) invalid('Destination is outside the approved messaging scope')
+    }
   }
   async function reference(binding, id) {
     if (!Number.isSafeInteger(id) || id < 1) invalid('reply_to must be a canonical message ID')
@@ -35,7 +42,7 @@ export function createHostedMessaging({ fleetStore, sendChat, active, projectAge
     return event
   }
   async function chat(binding, args) {
-    exact(args, Object.keys(CHAT_TEXT_PROPERTIES))
+    exact(args, Object.keys(binding.paperAssistant ? paperChatProperties : CHAT_TEXT_PROPERTIES))
     if (!binding.fleetChat) invalid('Direct messaging scope is not configured for this binding')
     if (typeof args.message !== 'string' || !args.message.trim() || args.message.length > 64000 || Buffer.byteLength(args.message) > 64000) invalid('Chat requires a message of at most 64000 UTF-8 bytes and characters')
     if (args.request_id !== undefined && (typeof args.request_id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(args.request_id))) invalid('Invalid request_id')
@@ -95,6 +102,10 @@ export function createHostedMessaging({ fleetStore, sendChat, active, projectAge
       : 'Narrow roster filter; limit is capped at 500.'
     return { ...result, has_more: more, pagination: announcePageJson({ shown: result.shown, total: result.matched, noun: 'agent row', nextCall }) }
   }
-  return { tool: (binding, name, args) => name === 'chat' ? chat(binding, args) : roster(binding, args),
-    tools: binding => HOSTED_MESSAGING_TOOLS.filter(tool => tool.name === 'chat' ? !!binding.fleetChat : !!binding.fleetChat && binding.fleetRead === true) }
+  async function paperReplies(binding, view, limit) {
+    const senderIds = await allowedIds(binding)
+    return fleetStore.getHostedReplies(binding.recipientId, { senderIds: [...senderIds], view, limit })
+  }
+  return { tool: (binding, name, args) => name === 'chat' ? chat(binding, args) : roster(binding, args), paperReplies,
+    tools: binding => binding.paperAssistant ? [paperChat] : HOSTED_MESSAGING_TOOLS.filter(tool => tool.name === 'chat' ? !!binding.fleetChat : !!binding.fleetChat && binding.fleetRead === true) }
 }

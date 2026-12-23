@@ -13,6 +13,8 @@ export const ownerLabelRecipientId = (namespace, owner, selector) => `fleet:chat
 export const hostedBindingOwner = binding => binding.claudeCloud ? `claude:${binding.claudeCloud.accountContext}`
   : binding.openaiCloud ? `openai:${binding.openaiCloud.owner}` : `binding:${binding.recipientId}`
 
+export const PAPER_ASSISTANT_TOKEN = 'TLDA_PAPER_ASSISTANT_TOKEN'
+
 // Deployment-owned routes. Event content can never choose a hosted thread.
 export function validateHostedEventsConfig(config) {
   if (config === undefined) return null
@@ -32,7 +34,24 @@ export function validateHostedEventsConfig(config) {
   if (!Array.isArray(config.bindings) || !config.bindings.length) throw new Error('hostedEvents.bindings must contain at least one explicit route')
   const recipients = new Set(), tokens = new Map(), threads = new Set(), conversations = new Set()
   for (const binding of config.bindings) {
-    exact(binding, ['recipientId', 'hostedThreadId', 'tokenEnv', 'documentRead', 'leanBuildProjects', 'fleetRead', 'fleetChat', 'claudeCloud', 'openaiCloud'], 'binding')
+    exact(binding, ['recipientId', 'hostedThreadId', 'tokenEnv', 'documentRead', 'leanBuildProjects', 'fleetRead', 'fleetChat', 'claudeCloud', 'openaiCloud', 'paperAssistant'], 'binding')
+    if ((binding.tokenEnv === PAPER_ASSISTANT_TOKEN) !== (binding.paperAssistant !== undefined)) {
+      throw new Error(`hostedEvents paperAssistant and its dedicated ${PAPER_ASSISTANT_TOKEN} tokenEnv must be configured together`)
+    }
+    if (binding.paperAssistant !== undefined) {
+      exact(binding, ['recipientId', 'hostedThreadId', 'tokenEnv', 'fleetChat', 'paperAssistant'], 'paper assistant binding')
+      exact(binding.paperAssistant, ['projects'], 'paper assistant scope')
+      const { projects } = binding.paperAssistant
+      if (!record(projects) || !Object.keys(projects).length) throw new Error('hostedEvents paperAssistant requires an explicit project and root map')
+      for (const [project, roots] of Object.entries(projects)) {
+        if (!leanProjectName(project) || !record(roots) || !Object.keys(roots).length) throw new Error('hostedEvents paperAssistant requires exact project names and TeX roots')
+        for (const [root, title] of Object.entries(roots)) {
+          if (!/\.tex$/i.test(root) || /[\\\0]/.test(root) || root.split('/').some(part => !part || part === '.' || part === '..') ||
+              typeof title !== 'string' || !title.trim()) throw new Error('hostedEvents paperAssistant requires project-relative TeX roots and their titles')
+        }
+      }
+      if (binding.fleetChat?.mode !== 'scoped') throw new Error('hostedEvents paperAssistant requires scoped Fleet chat')
+    }
     if (binding.leanBuildProjects !== undefined && (binding.documentRead !== true ||
         !Array.isArray(binding.leanBuildProjects) || !binding.leanBuildProjects.every(leanProjectName))) {
       throw new Error('hostedEvents leanBuildProjects requires documentRead and a list of exact project names')

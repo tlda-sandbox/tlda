@@ -7175,6 +7175,28 @@ export class FleetStore {
     return this._getInboxDeliveryCount.get(agentId).c;
   }
 
+  getHostedReplies(recipientId, { senderIds, view, limit }) {
+    const order = view === 'recent' ? 'DESC' : 'ASC'
+    const replies = this.db.prepare(`SELECT e.id, e.timestamp, e.from_id AS "from", e.text, sent.id AS reply_to
+      FROM recipients r JOIN events e ON e.id = r.event_id
+      JOIN agents author ON author.id = e.from_id AND author.human = 0 AND author.dead = 0
+      JOIN events sent ON sent.id = CASE WHEN json_valid(e.metadata) THEN
+        CASE WHEN json_type(e.metadata, '$.reply_to') = 'integer' THEN json_extract(e.metadata, '$.reply_to') END END
+      JOIN recipients original_recipient ON original_recipient.event_id = sent.id AND original_recipient.agent_id = e.from_id
+      WHERE r.agent_id = @recipient AND r.read = 0 AND e.type = 'chat' AND sent.type = 'chat'
+        AND sent.from_id = @recipient AND e.from_id IN (SELECT value FROM json_each(@senders))
+      ORDER BY r.timestamp ${order}, e.id ${order}`)
+    const messages = []
+    let unreadCount = 0, used = 0
+    for (const reply of replies.iterate({ recipient: recipientId, senders: JSON.stringify(senderIds) })) {
+      unreadCount++
+      used += reply.text?.length || 0
+      if (messages.length < limit && (messages.length === 0 || used <= 24000)) messages.push(reply)
+    }
+    if (view === 'recent') messages.reverse()
+    return { messages, unreadCount }
+  }
+
   getNewestUnreadAt(agentId) {
     return this._getNewestUnreadAt.get(agentId)?.t || null;
   }

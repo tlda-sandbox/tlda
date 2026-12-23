@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createDocumentReader } from '../../mcp-server/lib/document-reader.mjs'
+import { readWholeSource } from '../../mcp-server/lib/whole-source.mjs'
 import { SOURCE_TOOL, VIEW_TOOL } from '../../mcp-server/lib/document-tools.mjs'
 import { startViewPreparation } from '../../mcp-server/lib/view-result.mjs'
 import { createOperationMailbox, operationMailboxStartedResult, operationMailboxCompletion } from '../../shared/operation-mailbox.mjs'
@@ -27,6 +28,15 @@ export const HOSTED_DOCUMENT_TOOLS = [
     inputSchema: { type: 'object', additionalProperties: false, properties: { ...Object.fromEntries(sourceKeys.map(key => [key, SOURCE_TOOL.inputSchema.properties[key]])), query: { type: 'string', minLength: 2, maxLength: 200 } }, required: ['project', 'query'] }, annotations: readOnly },
 ]
 const toolKeys = new Map(HOSTED_DOCUMENT_TOOLS.map(tool => [tool.name, Object.keys(tool.inputSchema.properties)]))
+const paperTools = [
+  { name: 'documents', description: 'List approved paper titles, projects, and TeX roots.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: { project: { type: 'string' } } }, annotations: readOnly },
+  { name: 'ref', description: 'Read the current accepted TeX manuscript at an approved paper root from documents, expanding literal TeX inputs in reading order.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['project', 'file'], properties: {
+      project: { type: 'string' }, file: { type: 'string', description: 'The exact approved TeX root.' },
+    } }, annotations: readOnly },
+]
+const paperToolKeys = new Map(paperTools.map(tool => [tool.name, Object.keys(tool.inputSchema.properties)]))
 export const hasHostedDocumentScope = binding => binding.documentRead === true
 const relative = value => typeof value === 'string' && value.length > 0 && !path.posix.isAbsolute(value.replaceAll('\\', '/'))
   && !value.replaceAll('\\', '/').split('/').includes('..') && !value.includes('\0')
@@ -37,11 +47,38 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
   serverFetch = (url, options = {}) => tldaFetch(url, { ...options, server: serverUrl }),
   sendChat, upload = (bytes, name) => uploadBufferToServer(bytes, name, serverUrl),
 } = {}) {
+  async function readCurrentPaper(binding, name, args, active) {
+    const keys = paperToolKeys.get(name)
+    if (!keys || !args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(key => !keys.includes(key))) invalid('Only current paper reads are authorized')
+    const { project, file } = args
+    const { projects } = binding.paperAssistant
+    if (!await active()) invalid('Document access is not authorized')
+    if ((project !== undefined || name === 'ref') && (typeof project !== 'string' || !Object.hasOwn(projects, project))) invalid('Project is outside the approved paper set')
+    if (name === 'documents') {
+      const approved = project === undefined ? Object.entries(projects) : [[project, projects[project]]]
+      return { papers: approved.flatMap(([project, roots]) => Object.entries(roots).map(([root, title]) => ({ project, root, title }))) }
+    }
+    const approvedRoots = projects[project]
+    if (typeof file !== 'string' || !Object.hasOwn(approvedRoots, file)) invalid('File is outside the approved paper roots')
+    const base = `/api/projects/${encodeURIComponent(project)}`
+    const info = await serverFetch(base)
+    const declaredRoots = new Set(info.documentRoots?.map(root => typeof root === 'string' ? root : root.path))
+    if (info.archived || !declaredRoots.has(file)) invalid('The approved paper root is no longer declared in an active project')
+    const { sourceRevision, files } = await serverFetch(base + '/source-files')
+    if (!/^[a-f0-9]{40}$/.test(sourceRevision || '') || !Array.isArray(files)) invalid('Project has no current accepted source revision')
+    const readable = files.filter(name => !declaredRoots.has(name) || Object.hasOwn(approvedRoots, name))
+    let result
+    try { result = await readWholeSource({ project, file, sourceRevision, whole: 'paper' }, file, serverFetch, readable) }
+    catch (error) { invalid(error.message) }
+    if (!await active()) invalid('Document access is not authorized')
+    return result
+  }
   async function admit(binding, project, active) {
     if (!hasHostedDocumentScope(binding) || !await active()) invalid('Document access is not authorized')
     if (typeof project !== 'string' || !project || /[\/\\?#\0]/.test(project) || ['.', '..'].includes(project)) invalid('Invalid project name')
   }
   async function tool(binding, name, args, { active }) {
+    if (binding.paperAssistant) return readCurrentPaper(binding, name, args, active)
     const keys = toolKeys.get(name)
     if (!keys || !args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(key => !keys.includes(key))) invalid('Invalid document arguments')
     if (!hasHostedDocumentScope(binding)) invalid('Document access is not configured for this binding')
@@ -228,5 +265,5 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
     }
     return content
   }
-  return { tool, inboxImages, tools: binding => hasHostedDocumentScope(binding) ? HOSTED_DOCUMENT_TOOLS : [] }
+  return { tool, inboxImages, tools: binding => binding.paperAssistant ? paperTools : hasHostedDocumentScope(binding) ? HOSTED_DOCUMENT_TOOLS : [] }
 }

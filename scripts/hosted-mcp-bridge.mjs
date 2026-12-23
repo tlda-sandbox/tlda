@@ -5,7 +5,8 @@
 // no registration, subscription, polling or wake. See docs/claude-cloud-workers.md.
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
-import { pathToFileURL } from 'node:url'
+import { existsSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { checkRuntime, validateServer } from './cloud-fleet.mjs'
 import { IMAGE_DELIVERY_MAX_BYTES } from '../shared/image-attachments.mjs'
 
@@ -144,7 +145,8 @@ export function serveStdio(bridge, { input = process.stdin, output = process.std
   return new Promise(resolve => lines.on('close', () => Promise.allSettled([...pending]).then(resolve)))
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && existsSync(process.argv[1]) &&
+    realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
   try {
     checkRuntime(process.env)
     const ownSession = cloudSessionThread()

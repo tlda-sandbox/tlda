@@ -8,7 +8,7 @@ import express from 'express'
 import { createHostedDocuments } from './hosted-documents.mjs'
 import { createHostedEvents, MCP_VERSION } from './hosted-events.mjs'
 import { createHostedEventsRouter } from '../routes/hosted-events.mjs'
-import { validateHostedEventsConfig } from '../../shared/hosted-events-config.mjs'
+import { PAPER_ASSISTANT_TOKEN, validateHostedEventsConfig } from '../../shared/hosted-events-config.mjs'
 import { createCloudFleetClient } from '../../scripts/cloud-fleet.mjs'
 
 const source = ['---', 'title: Source identity check', '---', 'Current source bytes.', 'Last line.'].join('\n')
@@ -43,7 +43,7 @@ function setup(t, scopes = {}, options = {}) {
     sendChat: async body => events.push(body), ...options })
   const fleetStore = { getAgent: async () => ({ id: recipientId }), getInboxDeliveriesLimited: async () => events,
     getInboxDeliveryCount: async () => events.length }
-  const service = createHostedEvents(config, { fleetStore, environment: { DOC_TOKEN: token }, documents })
+  const service = createHostedEvents(config, { fleetStore, environment: { [config.bindings[0].tokenEnv]: token }, documents })
   return { root, calls, events, config, documents, service, binding: () => service.authenticate('Bearer ' + token) }
 }
 
@@ -55,6 +55,46 @@ test('document access is absent by default and requests cannot grant it', async 
   await assert.rejects(f.service.tool(binding, 'ref', { project, documentProjects: [project] }), /Invalid document arguments/)
   assert.deepEqual(f.calls, [])
   for (const bad of ['all', [], null]) assert.throws(() => validateHostedEventsConfig({ ...f.config, bindings: [{ ...f.config.bindings[0], documentRead: bad }] }))
+})
+
+test('the paper assistant reads only an approved nested root at the current accepted revision', async t => {
+  const root = 'revision/manuscript.tex', part = 'revision/results.tex', privateRoot = 'revision/private-notes.tex'
+  const paths = [], revision = 'a'.repeat(40)
+  const texts = { [root]: '\\input{results}\nEnd.', [part]: 'Accepted results.' }
+  const paperAssistant = { projects: { [project]: { [root]: 'Approved manuscript' } } }
+  const base = `/api/projects/${project}`
+  const f = setup(t, { paperAssistant, fleetChat: { mode: 'scoped', to: 'fleet:reader' }, tokenEnv: PAPER_ASSISTANT_TOKEN }, { serverFetch: async (url, request) => {
+    paths.push(url)
+    if (url === base) return { documentRoots: [root, privateRoot].map(path => ({ path })) }
+    if (url === base + '/source-files') return { sourceRevision: revision, files: [root, part, privateRoot] }
+    const file = decodeURIComponent(url.slice((base + '/source/').length).split('?')[0])
+    assert.equal(url, `${base}/source/${encodeURIComponent(file)}?revision=${revision}`)
+    assert.equal(request.raw, true)
+    assert.ok(Object.hasOwn(texts, file), `Unexpected source read of ${file}`)
+    return new Response(texts[file], { headers: { 'X-TLDA-Source-Revision': revision } })
+  } })
+  const binding = await f.binding()
+  const read = (name, args) => f.service.tool(binding, name, args)
+  assert.deepEqual(await read('documents', {}), { papers: [{ project, root, title: 'Approved manuscript' }] })
+  for (const [name, args] of [
+    ['documents', { project: 'unlisted' }], ['ref', { project: 'unlisted', file: root }],
+    ['ref', { project, file: privateRoot }], ['ref', { project, file: part }],
+    ['ref', { project, file: root, version: 'b'.repeat(40) }], ['ref', { project, file: root, sourceRevision: revision }],
+    ['view', { project, file: root }], ['annotations', { project }], ['document_search', { project, file: root, query: 'results' }],
+  ]) await assert.rejects(read(name, args))
+  assert.deepEqual(paths, [])
+  const result = await read('ref', { project, file: root })
+  assert.equal(result.structuredContent.sourceRevision, revision)
+  assert.equal(result.structuredContent.content, 'Accepted results.\nEnd.')
+  assert.deepEqual(result.structuredContent.files, [root, part])
+  texts[root] = '\\input{private-notes}'
+  await assert.rejects(read('ref', { project, file: root }), /Outside the readable project source files/)
+  assert.deepEqual(paths, [base, base + '/source-files', `${base}/source/${encodeURIComponent(root)}?revision=${revision}`,
+    `${base}/source/${encodeURIComponent(part)}?revision=${revision}`, base, base + '/source-files', `${base}/source/${encodeURIComponent(root)}?revision=${revision}`])
+  for (const patch of [{ documentRead: true }, { fleetRead: true }, { fleetChat: { mode: 'local' } }, { tokenEnv: 'DOC_TOKEN' }, { paperAssistant: undefined },
+    { paperAssistant: { projects: { [project]: { '../private.tex': 'Private' } } } }]) {
+    assert.throws(() => validateHostedEventsConfig({ ...f.config, bindings: [{ ...f.config.bindings[0], ...patch }] }))
+  }
 })
 
 test("all-project discovery preserves the existing API's file inventory and document refusals", async t => {

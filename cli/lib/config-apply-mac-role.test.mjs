@@ -1112,10 +1112,11 @@ test('the apply runs role scripts without any launch token from its own environm
   const seenFile = join(role, 'env.txt')
   const seenArgs = join(role, 'args.txt')
   writeFileSync(join(role, 'bin/print-env.sh'), `env > '${seenFile}'\nprintf '%s' "$1" > '${seenArgs}'\n`)
-  await runScript(role, 'print-env.sh', { PATH: process.env.PATH, KEEP: 'kept', TLDA_LAUNCH_TOKEN: TOKEN, TLDA_LAUNCH_TOKEN_B: TOKEN }, ['--keep-broker'])
+  await runScript(role, 'print-env.sh', { PATH: process.env.PATH, KEEP: 'kept', TLDA_LAUNCH_TOKEN: TOKEN,
+    TLDA_LAUNCH_TOKEN_B: TOKEN, TLDA_PAPER_ASSISTANT_TOKEN: '4'.repeat(64) }, ['--keep-broker'])
   const seen = readFileSync(seenFile, 'utf8')
   assert.match(seen, /^KEEP=kept$/m)
-  assert.doesNotMatch(seen, /TLDA_LAUNCH_TOKEN/)
+  assert.doesNotMatch(seen, /TLDA_LAUNCH_TOKEN|TLDA_PAPER_ASSISTANT_TOKEN/)
   assert.equal(readFileSync(seenArgs, 'utf8'), '--keep-broker')
 })
 
@@ -1323,14 +1324,14 @@ function bootRole(t, { config = { tokenGating: true }, listeners = 'testing stat
     },
   }
   let sequence = 0
-  const apply = async (wanted, { dryRun = false, interactive = true } = {}) => {
+  const apply = async (wanted, { dryRun = false, interactive = true, environment = {} } = {}) => {
     calls.length = 0; mac.calls.length = 0
     writeFileSync(file, YAML.stringify(wanted))
     const applyLog = { directory, id: String(++sequence) }
     const lines = [], log = console.log
     console.log = (...items) => lines.push(items.join(' '))
     try {
-      await applyMacRoleConfig({ role, envName: 'testing', file, dryRun, environment: {}, applyLog, operations,
+      await applyMacRoleConfig({ role, envName: 'testing', file, dryRun, environment, applyLog, operations,
         readGit: args => args[0] === 'symbolic-ref' ? 'main' : 'a'.repeat(40),
         boot: { directory: daemons, exec, user: 'operator', home, interactive } })
       return { output: lines.join('\n'), applyLog }
@@ -1342,6 +1343,65 @@ function bootRole(t, { config = { tokenGating: true }, listeners = 'testing stat
 }
 
 const sudoCalls = mac => mac.calls.filter(call => call.startsWith('sudo '))
+
+function verifyHostedScope(role, target, config, environment, describe) {
+  const sha = 'a'.repeat(40)
+  writeFileSync(join(role, 'config/deploy.json'), JSON.stringify({ testingOrigin: 'https://testing.example' }))
+  return verifyRole(role, sha, [[target.origin, config]], environment, null, {
+    readPids: () => ({ testing: 101, 'testing.child': 102 }),
+    readProcess: () => '/srv/checkout/server/unified-server.mjs',
+    requestJSON: async (url, options) => {
+      if (url.endsWith('/api/build-info')) return { gitSha: sha, branch: 'main' }
+      if (url.endsWith('/api/health')) return { ok: true, store: 'up', broker: 'off' }
+      const thread = options.headers['x-tlda-hosted-thread']
+      const binding = config.hostedEvents.bindings.find(row => row.hostedThreadId === thread)
+      return { result: { structuredContent: { recipient_id: binding.recipientId, hosted_thread_id: thread,
+        ...describe(binding, options.headers) } } }
+    },
+  })
+}
+
+test('paper assistant apply isolates the credential and verifies the exact manuscript and chat grant', async t => {
+  const { role, apply, target } = bootRole(t, { config: before, listeners: 'testing' })
+  const tokenEnv = 'TLDA_PAPER_ASSISTANT_TOKEN', token = '3'.repeat(64)
+  const projects = { paper: { 'revision/main.tex': 'Manuscript' } }
+  const fleetChat = { mode: 'scoped', to: '!human & !dead' }
+  const config = structuredClone(before)
+  config.hostedEvents.bindings.push({ recipientId: 'fleet:reader', hostedThreadId: 'local-reader',
+    tokenEnv, paperAssistant: { projects }, fleetChat })
+  const other = { OWNER_TOKEN: '2'.repeat(64) }
+  const environment = { ...other, [tokenEnv]: token }
+  const secret = join(role, 'config/secrets', tokenEnv)
+  const mixed = structuredClone(config)
+  mixed.hostedEvents.bindings[0].fleetRead = false
+  assert.throws(() => validateMacRoleConfigChange(before, mixed), /preserve all other settings/)
+  assert.throws(() => validateMacRoleConfigChange(mixed, before), /preserve all other settings/)
+  for (const key of ['OWNER_TOKEN', 'TLDA_TOKEN_RW', 'TLDA_TOKEN_READ', 'TLDA_TOKEN_AGENT']) {
+    const refused = await apply(config, { environment: { ...environment, [key]: token } })
+    assert.match(refused.error.message, /dedicated credential/)
+  }
+  const dry = await apply(config, { dryRun: true, environment })
+  assert.ifError(dry.error)
+  assert.equal(existsSync(secret), false)
+  const installed = await apply(config, { environment })
+  assert.ifError(installed.error)
+  assert.equal(mode(secret), 0o600)
+  assert.equal(readFileSync(secret, 'utf8'), token)
+  const verify = scope => verifyHostedScope(role, target, config, other, (binding, headers) => {
+    if (!binding.paperAssistant) return {}
+    assert.equal(headers.authorization, 'Bearer ' + token)
+    return { paper_assistant: scope }
+  })
+  for (const wrong of [undefined, { projects: {}, fleet_chat: fleetChat }, { projects, fleet_chat: { mode: 'local' } }]) {
+    await assert.rejects(verify(wrong), /Paper or chat scope differs/)
+  }
+  await verify({ projects, fleet_chat: fleetChat })
+  const removed = await apply(before, { environment: other })
+  assert.ifError(removed.error)
+  assert.equal(existsSync(secret), false)
+  assert.deepEqual(YAML.parse(readFileSync(target.installed, 'utf8')), before)
+  for (const { output } of [dry, installed, removed]) assert.ok(!output.includes(token))
+})
 
 test('a boot dry run from a non-interactive shell renders the plist into the apply log and changes nothing', async t => {
   const { home, role, target, config, daemons, plist, directory, mac, calls, apply } = bootRole(t)

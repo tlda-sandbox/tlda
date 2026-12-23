@@ -3,8 +3,9 @@
 // No hosted platform, callback or model turn is involved.
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { execFile, execFileSync, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -12,11 +13,29 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { ResilientWS, rejectWsRequests, startWsRequest } from '../shared/fleet-transport.mjs'
+import { validateHostedEventsConfig } from '../shared/hosted-events-config.mjs'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const sleep = ms => new Promise(done => setTimeout(done, ms))
 const WORKER = 'fleet:bridge-worker'
 const THREAD = 'session_bridgetest'
+
+test('the hosted stdio bridge starts through a deployed runtime symlink', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tlda-bridge-runtime-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const runtime = join(dir, 'testing-current')
+  symlinkSync(repo, runtime, 'dir')
+  const entry = join(runtime, 'scripts', 'hosted-mcp-bridge.mjs')
+  const launch = promisify(execFile)('/bin/sh', ['-c', 'exec "$1" "$2"', 'tlda-bridge', process.execPath, entry], {
+    env: { HOME: process.env.HOME, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }, timeout: 5000,
+  })
+  await assert.rejects(launch, error => {
+    assert.equal(error.code, 1)
+    assert.equal(error.stdout, '')
+    assert.match(error.stderr, /^tlda hosted bridge: Invalid URL\r?\n$/)
+    return true
+  })
+})
 
 function startBridge(env) {
   const child = spawn(process.execPath, [join(repo, 'scripts/hosted-mcp-bridge.mjs')], { env, stdio: ['pipe', 'pipe', 'pipe'] })
@@ -48,13 +67,26 @@ test('Claude-style stdio client reads, acknowledges and replies through the host
   const env = Object.fromEntries(['PATH', 'HOME', 'LANG'].filter(key => process.env[key]).map(key => [key, process.env[key]]))
   Object.assign(env, { NODE_ENV: 'test', HOST: '127.0.0.1', PORT: String(port), TLDA_CONFIG_DIR: configDir, TLDA_ENV: 'bridge-test', PROJECTS_DIR: join(state, 'projects'), TLDA_FLEET_DB: join(state, 'fleet.db'), TLDA_CLASSROOM_DB: join(state, 'classroom.db'), TLDA_TOKEN_RW: operator, TLDA_DEV_SERVER: '1', TLDA_TASK_DOC_STARTUP_FLUSH_DELAY_MS: '-1', TLDA_TLS_CERT: join(state, 'no-tls', 'cert.pem'), TLDA_TLS_KEY: join(state, 'no-tls', 'key.pem'), HOSTED_BRIDGE_TOKEN: token })
   // No callback origin: the bridge needs tools only, never a webhook.
-  writeFileSync(join(configDir, 'server.yaml'), JSON.stringify({ tokenGating: true, tokensFromEnvironmentOnly: true, uploadDir: join(state, 'uploads'), hostedEvents: { namespace: 'bridge-test', callbackOrigins: [], bindings: [{ recipientId: WORKER, hostedThreadId: THREAD, tokenEnv: 'HOSTED_BRIDGE_TOKEN' }] } }))
+  const paper = {
+    recipientId: 'fleet:paper-test', hostedThreadId: 'paper-test', tokenEnv: 'TLDA_PAPER_ASSISTANT_TOKEN',
+    paperAssistant: { projects: { 'paper-example': { 'revision/manuscript.tex': 'Approved manuscript' } } },
+    fleetChat: { mode: 'scoped', to: `${WORKER} | fleet:test-sender` },
+  }
+  env[paper.tokenEnv] = randomBytes(32).toString('hex')
+  const hostedEvents = { namespace: 'bridge-test', callbackOrigins: [], bindings: [
+    { recipientId: WORKER, hostedThreadId: THREAD, tokenEnv: 'HOSTED_BRIDGE_TOKEN' },
+    paper,
+  ] }
+  validateHostedEventsConfig(hostedEvents)
+  writeFileSync(join(configDir, 'server.yaml'), JSON.stringify({ tokenGating: true, tokensFromEnvironmentOnly: true,
+    uploadDir: join(state, 'uploads'), hostedEvents }))
   writeFileSync(join(configDir, 'daemon.yaml'), `environments:\n  default: bridge-test\n  values:\n    bridge-test:\n      database: ${base}\n      store: ${base}\n      licenseKey: ""\n      runtimeRoot: ${JSON.stringify(resolve(repo))}\nterminalInputAllowed: false\n`)
   const oldConfig = process.env.TLDA_CONFIG_DIR; process.env.TLDA_CONFIG_DIR = configDir
   const { FleetStore } = await import('../server/lib/fleet-store.mjs')
   const store = new FleetStore(env.TLDA_FLEET_DB, { taskDoc: false })
   await store.upsertAgent({ id: WORKER, friendly_name: 'bridge-worker', human: false, dead: false })
   await store.upsertAgent({ id: 'fleet:test-sender', friendly_name: 'test-sender', human: true })
+  await store.upsertAgent({ id: paper.recipientId, friendly_name: 'paper-test', human: false, dead: false })
   store.close()
   if (oldConfig === undefined) delete process.env.TLDA_CONFIG_DIR; else process.env.TLDA_CONFIG_DIR = oldConfig
 
@@ -122,6 +154,45 @@ test('Claude-style stdio client reads, acknowledges and replies through the host
     const reply = senderInbox.messages.find(row => row.id === replied.result.structuredContent.event_ids[0])
     assert.equal(reply?.from, WORKER); assert.equal(reply?.text, 'Computed result: 42')
 
+    {
+      const sender = 'fleet:test-sender'
+      const assistant = startBridge({ ...bridgeEnv, TLDA_HOSTED_RECIPIENT: paper.recipientId,
+        TLDA_HOSTED_THREAD_ID: paper.hostedThreadId, TLDA_HOSTED_TOKEN: env[paper.tokenEnv] })
+      bridges.push(assistant)
+      const registration = await assistant.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'paper-assistant-test', version: '1' } })
+      assert.equal(registration.result.serverInfo.name, 'tlda-hosted')
+      const catalog = await assistant.request('tools/list')
+      assert.deepEqual(catalog.result.tools.map(tool => tool.name).sort(), ['ack_inbox', 'chat', 'documents', 'hosted_binding', 'inbox', 'ref'])
+      const request = (name, args = {}) => assistant.request('tools/call', { name, arguments: args })
+      const call = async (name, args) => {
+        const response = await request(name, args)
+        assert.ok(response.result?.structuredContent && !response.result.isError, JSON.stringify(response.error ?? response.result?.content))
+        return response.result.structuredContent
+      }
+      assert.deepEqual(await call('hosted_binding'), { recipient_id: paper.recipientId, hosted_thread_id: paper.hostedThreadId,
+        paper_assistant: { projects: paper.paperAssistant.projects, fleet_chat: paper.fleetChat } })
+      assert.deepEqual((await call('documents')).papers, [{ project: 'paper-example', root: 'revision/manuscript.tex', title: 'Approved manuscript' }])
+      for (const to of [sender, 'test-sender', `${WORKER} | ${sender}`]) {
+        const refused = await request('chat', { to, message: 'Out of scope' })
+        assert.match(refused.result?.content?.[0]?.text ?? refused.error?.message, /outside the approved messaging scope/)
+      }
+      const sent = await call('chat', { to: WORKER, message: 'Please reply to this message', request_id: 'paper-check' })
+      const [outbound] = sent.event_ids
+      const unrelated = await rpc('chat', { from: WORKER, to: paper.recipientId, message: 'Unrelated, although addressed', _tempId: 'paper-unrelated' })
+      const response = await rpc('chat', { from: WORKER, to: paper.recipientId, message: 'An authorized reply', metadata: { reply_to: outbound }, _tempId: 'paper-reply' })
+      const inbox = await call('inbox')
+      assert.equal(inbox.unread_count, 1)
+      assert.deepEqual(inbox.messages.map(m => [m.id, m.from, m.text, m.reply_to]), [[response.event_ids[0], WORKER, 'An authorized reply', outbound]])
+      for (const name of ['reply', 'attachment', 'roster', 'thread', 'search', 'tasks', 'view', 'lean_build']) {
+        const refusal = await request(name, { event_id: unrelated.event_ids[0], request_id: 'legacy', message: 'Refuse' })
+        assert.match(refusal.result?.content?.[0]?.text ?? refusal.error?.message, /Tool unavailable for the paper assistant/)
+      }
+      const receipt = inbox.fetched_receipt
+      const invalidAck = await request('ack_inbox', { fetched_receipt: receipt, event_ids: unrelated.event_ids })
+      assert.match(invalidAck.result?.content?.[0]?.text ?? invalidAck.error?.message, /items in this unexpired fetched receipt/)
+      assert.deepEqual((await call('ack_inbox', { fetched_receipt: receipt, event_ids: response.event_ids })).event_ids, response.event_ids)
+      assert.deepEqual((await call('inbox')).messages, [])
+    }
     // Server refusals reach the client with their own wording.
     const badArgs = await bridge.request('tools/call', { name: 'ack_inbox', arguments: { fetched_receipt: 'forged.receipt', event_ids: [1] } })
     assert.match(badArgs.error.message, /refused.*Invalid fetched receipt/)

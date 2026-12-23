@@ -40,11 +40,12 @@ fi
 # The broker password is never taken from the environment this script was
 # started in, nor from imac.env: it is read from its own file below and handed
 # to each broker's config and its owning server alone.
-unset TLDA_BROKER_PASSWORD
+unset TLDA_BROKER_PASSWORD TLDA_PAPER_ASSISTANT_TOKEN
 # shellcheck disable=SC1091
 set -a
 . "$ROLE/config/imac.env"
 set +a
+unset TLDA_PAPER_ASSISTANT_TOKEN
 if [ -n "${TLDA_BROKER_PASSWORD+set}" ]; then
   echo "role-start: FATAL: $ROLE/config/imac.env sets TLDA_BROKER_PASSWORD, which would reach every role process; it belongs in $ROLE/config/secrets/TLDA_BROKER_PASSWORD (mode 600) instead. Move it there and remove it from imac.env." >&2
   exit 1
@@ -395,7 +396,7 @@ done
 # code. The server takes the broker password out of its own environment as it
 # starts, so what it spawns does not inherit it either (server/lib/broker-password.mjs).
 unset TLDA_ATTENDED_EXECUTOR_TOKEN TLDA_ATTENDED_EXECUTOR_GIT_TOKEN
-TESTING_SECRETS="for f in '$ROLE/config/secrets'/TLDA_LAUNCH_TOKEN* '$ROLE/config/secrets/TLDA_BROKER_PASSWORD' '$ROLE/config/secrets/TLDA_ATTENDED_EXECUTOR_TOKEN' '$ROLE/config/secrets/TLDA_ATTENDED_EXECUTOR_GIT_TOKEN'; do [ -f \"\$f\" ] && [ ! -L \"\$f\" ] || continue; case \"\${f##*/}\" in *[!A-Z0-9_]*) continue ;; TLDA_LAUNCH_TOKEN|TLDA_LAUNCH_TOKEN_?*|TLDA_BROKER_PASSWORD|TLDA_ATTENDED_EXECUTOR_TOKEN|TLDA_ATTENDED_EXECUTOR_GIT_TOKEN) export \"\${f##*/}=\$(cat \"\$f\")\" ;; esac; done;"
+TESTING_SECRETS="for f in '$ROLE/config/secrets'/TLDA_LAUNCH_TOKEN* '$ROLE/config/secrets/TLDA_PAPER_ASSISTANT_TOKEN' '$ROLE/config/secrets/TLDA_BROKER_PASSWORD' '$ROLE/config/secrets/TLDA_ATTENDED_EXECUTOR_TOKEN' '$ROLE/config/secrets/TLDA_ATTENDED_EXECUTOR_GIT_TOKEN'; do [ -f \"\$f\" ] && [ ! -L \"\$f\" ] || continue; case \"\${f##*/}\" in *[!A-Z0-9_]*) continue ;; TLDA_LAUNCH_TOKEN|TLDA_LAUNCH_TOKEN_?*|TLDA_PAPER_ASSISTANT_TOKEN|TLDA_BROKER_PASSWORD|TLDA_ATTENDED_EXECUTOR_TOKEN|TLDA_ATTENDED_EXECUTOR_GIT_TOKEN) export \"\${f##*/}=\$(cat \"\$f\")\" ;; esac; done;"
 
 PREVIEW_SECRETS=""
 if [ "$PREVIEW_BROKER" = 1 ]; then

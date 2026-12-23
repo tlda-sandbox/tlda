@@ -106,8 +106,10 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     const agent = await fleetStore.getAgent(binding.recipientId)
     return !!agent && !agent.dead && !agent.human
   }
+  const callbackOrigins = binding => binding.paperAssistant ? [] : config.callbackOrigins
+  const paperAssistantTools = new Set(['hosted_binding', 'documents', 'ref', 'chat', 'inbox', 'ack_inbox'])
   async function active(binding) {
-    if (!config.callbackOrigins.length || !await allowed(binding)) return []
+    if (!callbackOrigins(binding).length || !await allowed(binding)) return []
     return (await fleetStore.listHostedEventSubscriptions(binding.recipientId, binding.key)).filter(row => row.expires_at > now())
   }
   const messaging = createHostedMessaging({ fleetStore, sendChat, active: allowed, projectAgent })
@@ -234,7 +236,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
   function subscriptionIdentity(binding, params) {
     exact(params.arguments, ['recipient_id'])
     if (params.name !== HOSTED_EVENT_NAME || params.arguments.recipient_id !== binding.recipientId || params.delivery?.mode !== 'webhook') throw rpcError(-32602, 'Event, recipient, or delivery mode is not authorized')
-    try { callbackUrl(params.delivery.url, config.callbackOrigins) } catch (error) {
+    try { callbackUrl(params.delivery.url, callbackOrigins(binding)) } catch (error) {
       if (error.callbackOrigin) throw rpcError(-32602, 'Callback origin is not authorized; operator approval is required', {
         callback_origin: error.callbackOrigin, required_configuration: 'hostedEvents.callbackOrigins',
       })
@@ -264,12 +266,12 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
   // subscribe has always performed it. Resolves on success and throws
   // rpcError(-32015) with the reason otherwise, so the sweep and subscribe
   // cannot drift into proving different things.
-  async function proveCallback(row) {
+  async function proveCallback(binding, row) {
     const challenge = randomBytes(32).toString('base64url')
     const body = JSON.stringify({ type: 'verification', challenge })
     let response
     try {
-      response = await post(row.url, { origins: config.callbackOrigins, headers: webhookHeaders(row, `verify_${randomBytes(16).toString('hex')}`, body, now()), body, signal: AbortSignal.timeout(10000) })
+      response = await post(row.url, { origins: callbackOrigins(binding), headers: webhookHeaders(row, `verify_${randomBytes(16).toString('hex')}`, body, now()), body, signal: AbortSignal.timeout(10000) })
     } catch (error) { throw rpcError(-32015, 'Callback verification failed', { reason: /timeout/i.test(error.name) ? 'timeout' : 'connection_failed' }) }
     let echoed
     try { echoed = JSON.parse(response.body).challenge } catch { /* invalid response */ }
@@ -295,7 +297,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
         row.previous_secret = old.previous_secret; row.previous_until = old.previous_until
       }
       if (old?.verified_until > now() && old.secret === row.secret) row.verified_until = old.verified_until
-      else await proveCallback(row)
+      else await proveCallback(binding, row)
       if (!await allowed(binding)) throw rpcError(-32602, 'Recipient access was revoked')
       // One callback per binding, as an actual fact about the rows rather than
       // something that merely tends to hold. Choosing this destination
@@ -321,7 +323,13 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
   }
   async function tool(binding, name, args = {}) {
     if (!await allowed(binding)) throw rpcError(-32602, 'Recipient access was revoked')
-    if (name === 'hosted_binding') { exact(args, []); return publicBinding(binding) }
+    if (binding.paperAssistant && !paperAssistantTools.has(name)) throw rpcError(-32602, 'Tool unavailable for the paper assistant')
+    if (name === 'hosted_binding') {
+      exact(args, [])
+      const value = publicBinding(binding)
+      if (binding.paperAssistant) value.paper_assistant = { projects: binding.paperAssistant.projects, fleet_chat: binding.fleetChat }
+      return value
+    }
     if (name === 'lean_build') {
       if (!leanProjects(binding).includes(args?.project)) throw rpcError(-32602, 'This workspace has no Lean build grant for this project')
       try { return await requestLeanBuild(args, binding.recipientId) }
@@ -362,8 +370,9 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw rpcError(-32602, 'limit must be between 1 and 100')
       const view = args.view === undefined ? 'default' : args.view
       if (!['default', 'recent'].includes(view)) throw rpcError(-32602, 'view must be default or recent')
-      const messages = await fleetStore.getInboxDeliveriesLimited(binding.recipientId, limit, undefined, { view })
-      const unreadCount = await fleetStore.getInboxDeliveryCount(binding.recipientId)
+      const { messages, unreadCount } = binding.paperAssistant ? await messaging.paperReplies(binding, view, limit)
+        : { messages: await fleetStore.getInboxDeliveriesLimited(binding.recipientId, limit, undefined, { view }),
+          unreadCount: await fleetStore.getInboxDeliveryCount(binding.recipientId) }
       return { ...publicBinding(binding), messages, view, unread_count: unreadCount, has_more: unreadCount > messages.length, fetched_receipt: receipt(binding, messages.map(row => row.id)) }
     }
     if (name === 'ack_inbox') {
@@ -378,7 +387,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
       if (fetched.binding !== binding.key || fetched.expires <= now() || !Array.isArray(args.event_ids) || args.event_ids.length > 100 || args.event_ids.some(id => !Number.isSafeInteger(id) || !fetched.ids.includes(id))) throw rpcError(-32602, 'Acknowledgment must name only items in this unexpired fetched receipt')
       const readIds = await fleetStore.markEventsRead(binding.recipientId, args.event_ids)
       const agent = await fleetStore.getAgent(binding.recipientId)
-      if (agent?.parent_agent_id) await fleetStore.acknowledgeNativeSubagentNotifications(agent.parent_agent_id, binding.recipientId, args.event_ids)
+      if (!binding.paperAssistant && agent?.parent_agent_id) await fleetStore.acknowledgeNativeSubagentNotifications(agent.parent_agent_id, binding.recipientId, args.event_ids)
       if (readIds.length) await onRead(binding.recipientId, readIds)
       return { event_ids: readIds }
     }
@@ -446,7 +455,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
       if (!await allowed(binding) || !current || current.binding_key !== binding.key || current.expires_at <= now() || !await fleetStore.isUnreadPending(event.id, binding.recipientId)) return { accepted: false, reason: 'inactive-or-read' }
       let response
       try {
-        response = await post(current.url, { origins: config.callbackOrigins, headers: webhookHeaders(current, id, body, now()), body, signal: AbortSignal.timeout(10000), readResponseBody: false })
+        response = await post(current.url, { origins: callbackOrigins(binding), headers: webhookHeaders(current, id, body, now()), body, signal: AbortSignal.timeout(10000), readResponseBody: false })
       } catch (error) {
         if (error.code === 'CALLBACK_DESTINATION_FORBIDDEN') return { accepted: false, reason: 'callback-destination-forbidden' }
         status = null
@@ -536,12 +545,12 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
   // route at all, since renewing requires running and running requires being
   // notified.
   async function reproveExpiringCallbacks() {
-    if (!config.callbackOrigins.length) return { proved: 0, dropped: 0, skipped: 0 }
+    if (!config.bindings.some(binding => callbackOrigins(binding).length)) return { proved: 0, dropped: 0, skipped: 0 }
     let proved = 0, dropped = 0, skipped = 0
     const stored = await fleetStore.listAllHostedEventSubscriptions()
     for (const row of stored) {
       const binding = bindings.get(row.recipient_id)
-      if (!binding || binding.key !== row.binding_key || !await allowed(binding)) { skipped++; continue }
+      if (!binding || !callbackOrigins(binding).length || binding.key !== row.binding_key || !await allowed(binding)) { skipped++; continue }
       // A cheap skip for a destination that was already superseded when the
       // sweep started, so no challenge is spent on it. It is NOT the guard --
       // isCurrentCallback asks again after the challenge, under the lock.
@@ -549,7 +558,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
       if (siblings.some(other => other.expires_at >= row.expires_at)) { skipped++; continue }
       if (row.expires_at > now() + REFRESH_LEAD_MS) { skipped++; continue }
       try {
-        await proveCallback(row)
+        await proveCallback(binding, row)
       } catch (error) {
         await mutate(binding.key, async () => {
           const latest = await fleetStore.getHostedEventSubscription(row.id)
@@ -643,5 +652,11 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     request.params.name, request.params.arguments, request.context), { hosted: true })
   const toolResult = (binding, name, args, context) => outputHandler({ binding, context, params: { name, arguments: args } })
   return { authenticate, authenticateOwner, resolveRequest, configured: id => bindings.has(id), hasRoute: async id => bindings.has(id) && (bindings.get(id).claudeCloud ? await allowed(bindings.get(id)) : (await active(bindings.get(id))).length > 0), subscribe, unsubscribe, tool, toolResult, rehydrate, reproveExpiringCallbacks, startRenewalSweep, stopRenewalSweep,
-    tools: binding => [...HOSTED_TOOLS.filter(tool => tool.name !== 'reply' || !binding.fleetChat), ...(binding.claudeCloud ? [TURN_TOOL] : []), ...messaging.tools(binding), ...fleetReader.tools(binding), ...(documents?.tools(binding) || []), ...(leanProjects(binding).length ? [leanBuildTool] : [])].map(withOutputOption), notify, publicBinding }
+    tools: binding => [...HOSTED_TOOLS.filter(tool => tool.name !== 'reply' || !binding.fleetChat), ...(binding.claudeCloud ? [TURN_TOOL] : []), ...messaging.tools(binding), ...fleetReader.tools(binding), ...(documents?.tools(binding) || []), ...(leanProjects(binding).length ? [leanBuildTool] : [])]
+      .filter(tool => !binding.paperAssistant || paperAssistantTools.has(tool.name))
+      .map(tool => {
+        if (tool.name === 'inbox' && binding.paperAssistant) return withOutputOption({ ...tool,
+          description: 'Fetch unread replies from approved agents to this assistant’s own messages. Acknowledge the returned IDs with the fetched receipt.' })
+        return withOutputOption(tool)
+      }), notify, publicBinding }
 }

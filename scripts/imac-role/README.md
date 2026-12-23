@@ -22,10 +22,11 @@ which copies them into the preview store's config directory and touches no
 listener. The preview's promotion-source lookup rereads that config per
 request; settings read at startup take effect at the next boot, and a testing
 change always needs one. Preview delivery reads the
-private preview directory. Secrets remain in `config/imac.env`.
+private preview directory. Dedicated hosted credentials live in
+`config/secrets` and stay out of the shared `config/imac.env`.
 
-For an approved additional Claude session under an existing owner's credential,
-run the installed CLI from the role's canonical checkout:
+For a reviewed testing role change, run the installed CLI from the role's
+canonical checkout.
 
 ```sh
 tlda config apply --only imac-role --from /private/path/reviewed-server.yaml --dry-run
@@ -57,9 +58,24 @@ startup and rollback. It writes the
 authority inside the apply operation, retains its exact previous bytes in the
 private apply log directory, and uses the installed role stop/start scripts.
 All six service loops restart. Failed startup or verification restores the old
-authority before recovery startup and verifies recovery. It does not change
-code, secrets, network exposure or supervision. A dry run changes no role file
+authority before recovery startup and verifies recovery. A dry run changes no role file
 or process. Code deployment remains the existing guarded Git deployment.
+
+### Current manuscript access
+
+Add one `paperAssistant` binding to the existing testing configuration in
+isolation. Use a dedicated nonhuman recipient and thread, scoped `fleetChat`,
+and a `paperAssistant.projects` map from each approved project to its exact
+relative TeX roots and their display titles. Supply `TLDA_PAPER_ASSISTANT_TOKEN`
+to the dry run and apply through the private operator environment. Its value
+must be 32 random bytes encoded as 64 lowercase hex digits. Put only the
+variable name in `tokenEnv`.
+
+The apply installs the credential with mode 0600 for the testing server,
+then checks the recipient, thread, paper map and chat scope returned by
+`hosted_binding`. Remove that binding alone to revoke access and remove its
+credential. An unsuccessful transition restores the prior configuration
+and credential together.
 
 Notification acknowledgment uses `broker.ackWait`. The retired `notifications`
 section is no longer accepted by the server configuration schema.
