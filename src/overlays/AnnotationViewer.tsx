@@ -1,35 +1,18 @@
 /**
- * AnnotationViewer — hover/pinnable canvas viewer for annotation ref-chips.
+ * AnnotationViewer — a PreviewWindow on a page with a canvas.
  *
- * States:
- * 1. Hovering — preview shown, dismiss on mouseleave
- * 2. Pinned — faint forward arrow (top-left) + × (top-right) overlaid
- * 3. Navigated — Go hides the viewer. The main canvas owns the return trip.
+ * Adds what needs the editor: drawing a place live from the canvas, taking the
+ * reader there on Go, and removing a temporary Markdown column on close. After
+ * Go the main canvas owns the return trip.
  *
  * Rendered in bottomPanelsContent.
  * Triggered by custom DOM events from FleetChatShape ref-chip hover.
  */
-import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
-import { stopEventPropagation, useValue, type Editor, type TLShapeId } from 'tldraw'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useValue, type Editor, type TLShapeId } from 'tldraw'
 import { CanvasClipPanel, type ClipBounds } from '../CanvasClipPanel'
-import { JumpControls } from '../JumpControls'
 import { isDocumentClipContentShape } from '../canvas-clip-shape-predicate'
-import { SlideIframePreview } from './SlideIframePreview'
-import { PaperItemFrame } from './PaperItemFrame'
-import type {
-  AnnotationViewerDeckPlace,
-  AnnotationViewerFrame,
-  AnnotationViewerSurfaceKind,
-  AnnotationViewerSurfacePayload,
-} from '../wm/annotation-viewer-surface'
-import type {
-  ManagedSurfaceHitPolicy,
-  ManagedSurfaceOwner,
-  ManagedSurfacePlacement,
-  ManagedSurfaceRequest,
-} from '../wm/managed-surfaces'
-import { requestManagedSurface } from '../wm/managed-surfaces'
-import { ANNOTATION_VIEWER_CLOSED_EVENT, dispatchManagedAnnotationViewerHide } from '../wm/annotation-viewer-surface'
+import { PreviewWindow, type PreviewCanvas, type PreviewGo, type ViewerData } from './PreviewWindow'
 import { sendCanvasPageShapesToBack } from '../shapes/document-pages'
 import { suppressFleetHudCameraTracking } from '../wm/fleet-hud-state'
 import { recordPlaceDeparture } from '../placeStack'
@@ -40,22 +23,9 @@ import {
   recordSpatialTraversalToShape,
   spatialNavigationDocuments,
 } from '../spatialDocumentWorld'
-import { annotationViewerCanvasOwnsEvent } from './annotation-viewer-event-ownership'
 import { goToDeckPlace } from '../sourceSlideHover'
 import { openAnnotationFrame } from '../shapes/fleet-chat-markdown-open'
 import { getHudEditor } from '../wm/editor-host-bridge'
-import './AnnotationViewer.css'
-
-type ViewerState = 'hovering' | 'pinned' | 'navigated'
-
-/** The text field under a point, beneath whatever annotation viewer covers it. */
-function textFieldBeneath(x: number, y: number): HTMLElement | null {
-  const under = document.elementsFromPoint(x, y).find(el => !el.closest('.annotation-viewer'))
-  const field = under?.closest('textarea, input, [contenteditable="true"], [contenteditable=""]') as HTMLElement | null
-  if (!field || (field instanceof HTMLInputElement && ['button', 'checkbox', 'radio', 'submit', 'range', 'file', 'image', 'reset', 'color'].includes(field.type))) return null
-  return field
-}
-
 
 interface AnnotationViewerProps {
   mainEditor: Editor
@@ -64,347 +34,64 @@ interface AnnotationViewerProps {
   leanDocView?: EventTarget
 }
 
-interface ViewerData {
-  managedRequest: ManagedSurfaceRequest<AnnotationViewerSurfacePayload, AnnotationViewerSurfaceKind, ManagedSurfaceOwner, 'session'>
-  bounds: ClipBounds
-  shapeIds?: string[]
-  label?: string
-  color?: string
-  chipRect?: { left: number; top: number; right: number; bottom: number; width: number; height: number }
-  managedSurfaceId?: string
-  managedLayerId?: string
-  managedPlacement?: ManagedSurfacePlacement
-  managedHitPolicy: ManagedSurfaceHitPolicy
-  managedCleanup?: unknown
-  useFullBounds?: boolean
-  pinned?: boolean
-  bulletIdx?: number
-  deckPlace?: AnnotationViewerDeckPlace
-  frame?: AnnotationViewerFrame
+/** An HTML page can grow after its preview opens, so its bounds are read from the canvas. */
+function htmlPageBounds(mainEditor: Editor, data: ViewerData): ClipBounds | null {
+  if (!data.shapeIds?.length) return null
+  const shapeId = data.shapeIds[0] as TLShapeId
+  const shape = mainEditor.getShape(shapeId) as { type?: string } | undefined
+  if (shape?.type !== 'html-page') return null
+  const bounds = mainEditor.getShapePageBounds(shapeId)
+  return bounds ? { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h } : null
 }
 
 export function AnnotationViewer({
   mainEditor,
   leanDocView,
 }: AnnotationViewerProps) {
-  const [data, setData] = useState<ViewerData | null>(null)
-  const [state, setState] = useState<ViewerState>('hovering')
-  const [size, setSize] = useState({ w: 650, h: 450 })
-  // The width a viewer opened at, which sets a declaration viewer's reading
-  // scale. A resize shows more or less of the declaration at that scale:
-  // refitting the declaration to the new width changed the size of the text
-  // (0.813 → 1.125 on a real paper).
-  const [openedWidth, setOpenedWidth] = useState(650)
-  // Where the reader dragged the viewer, held until it closes. Skip, 2026-12-10:
-  // "To what extent would it be hard to make the annotation viewer repositionable?"
-  const [moved, setMoved] = useState<{ left: number; top: number } | null>(null)
-  useEffect(() => { if (!data) setMoved(null) }, [data])
-  const [opening, setOpening] = useState(false)
-  const [openError, setOpenError] = useState<string | null>(null)
-  const openingRef = useRef(false)
-  const paperOffset = useRef<number | null>(null)
-  const openSequenceRef = useRef(0)
-  const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const clickStartRef = useRef<{ x: number; y: number } | null>(null)
-  // Each definition keeps its viewer placement, size and last reading position.
-  type Hop = { data: ViewerData; size: { w: number; h: number }; openedWidth: number; moved: { left: number; top: number } | null; camera: { x: number; y: number; z: number } | null }
-  const hopsRef = useRef<{ back: Hop[]; forward: Hop[] }>({ back: [], forward: [] })
-  const [hopDepth, setHopDepth] = useState({ back: 0, forward: 0 })
-  const [cameraResetKey, resetCamera] = useState(0)
-  const [restoredCamera, setRestoredCamera] = useState<{ x: number; y: number; z: number } | null>(null)
-  const shownRef = useRef<{ data: ViewerData | null; size: { w: number; h: number }; openedWidth: number; moved: { left: number; top: number } | null; camera: { x: number; y: number; z: number } | null }>({ data: null, size: { w: 650, h: 450 }, openedWidth: 650, moved: null, camera: null })
-  shownRef.current = { ...shownRef.current, data, size, openedWidth, moved }
-  const onClipCamera = useCallback((camera: { x: number; y: number; z: number }) => { shownRef.current.camera = { x: camera.x, y: camera.y, z: camera.z } }, [])
-
-  // Listen for show/hide events from FleetChatShape
-  useEffect(() => {
-    function onManagedSurface(e: Event) {
-      const request = (e as CustomEvent).detail?.request as ManagedSurfaceRequest<AnnotationViewerSurfacePayload, AnnotationViewerSurfaceKind, ManagedSurfaceOwner, 'session'> | undefined
-      if (!request || request.kind !== 'annotation-viewer') return
-      openSequenceRef.current++
-      openingRef.current = false
-      setOpening(false)
-      setOpenError(null)
-      const payload = request.payload
-      // A click can replace a definition from inside the viewer or outside it.
-      // Pinning the same preview is not another visit.
-      const shown = shownRef.current
-      if (request.surfaceId !== shown.data?.managedSurfaceId) {
-        const previous = shown.data?.managedRequest.payload
-        if (shown.data && (previous?.leanDeclaration || previous?.leanNotation) &&
-          payload.pinned && (payload.hop || (previous.pinned && payload.leanDeclaration))) {
-          hopsRef.current.back.push({ ...shown, data: shown.data })
-        } else hopsRef.current.back = []
-        hopsRef.current.forward = []
-        setHopDepth({ back: hopsRef.current.back.length, forward: 0 })
-        setRestoredCamera(null)
-        shownRef.current.camera = null
-        resetCamera(key => key + 1)
-      }
-      setData({
-        managedRequest: request,
-        bounds: payload.bounds,
-        shapeIds: payload.shapeIds,
-        label: payload.label,
-        color: payload.color,
-        chipRect: payload.chipRect,
-        managedSurfaceId: request.surfaceId,
-        managedLayerId: request.layerId,
-        managedPlacement: request.placement,
-        managedHitPolicy: request.hitPolicy,
-        managedCleanup: request.cleanup,
-        useFullBounds: payload.useFullBounds,
-        pinned: payload.pinned,
-        bulletIdx: payload.bulletIdx,
-        deckPlace: payload.deckPlace,
-        frame: payload.frame,
-      })
-      if (!leanDocView || !shown.data) {
-        setSize({ w: request.extent.w, h: request.extent.h })
-        setOpenedWidth(request.extent.w)
-        if (leanDocView) {
-          // Leave the name readable when there is room on the other side.
-          const { left, right } = payload.chipRect
-          const { w, y } = request.extent
-          const x = left >= w + 16 ? 8 : right + w + 16 <= window.innerWidth ? window.innerWidth - w - 8 : request.extent.x
-          setMoved({ left: x, top: y })
-        }
-      }
-      setState(request.persistence.pinned ? 'pinned' : 'hovering')
-      if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current)
-      requestAnimationFrame(() => sendCanvasPageShapesToBack(mainEditor))
-    }
-	    function onHide() {
-	      // Only auto-hide when hovering (not pinned/navigated)
-	      dismissTimerRef.current = setTimeout(() => {
-	        setState(cur => {
-          if (cur === 'hovering') {
-            setData(null)
-            return 'hovering'
-          }
-          return cur
-	        })
-	      }, 200)
-	    }
-	    function onManagedDismiss(e: Event) {
-	      const detail = (e as CustomEvent).detail
-	      if (detail?.kind && detail.kind !== 'annotation-viewer') return
-	      onHide()
-	    }
-	    function onCancelHide() {
-	      if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current)
-	    }
-    const host = leanDocView ?? window
-    host.addEventListener('wm-managed-surface-request', onManagedSurface)
-    host.addEventListener('wm-managed-surface-dismiss', onManagedDismiss)
-    window.addEventListener('annotation-viewer-cancel-hide', onCancelHide)
-    return () => {
-      openSequenceRef.current++
-      host.removeEventListener('wm-managed-surface-request', onManagedSurface)
-      host.removeEventListener('wm-managed-surface-dismiss', onManagedDismiss)
-      window.removeEventListener('annotation-viewer-cancel-hide', onCancelHide)
-      if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current)
-    }
-  }, [mainEditor, leanDocView])
-
-  // Whoever opened something for this viewer (a fold in the column) is told
-  // when it closes or another viewer takes its place.
-  const shownSurfaceId = data?.managedSurfaceId ?? null
-  useEffect(() => {
-    if (!shownSurfaceId) return
-    return () => { window.dispatchEvent(new CustomEvent(ANNOTATION_VIEWER_CLOSED_EVENT, { detail: { surfaceId: shownSurfaceId } })) }
-  }, [shownSurfaceId])
-
-  const canvasWrapRef = useRef<HTMLDivElement>(null)
-  // A viewer opened on a Lean declaration is as tall as the reader makes it;
-  // its clip scrolls within the height its canvas is given, not a height
-  // read from the Lean.
-  const [canvasWrapHeight, setCanvasWrapHeight] = useState<number | undefined>(undefined)
-  const declarationView = !!(data?.managedRequest.payload.leanNotation || data?.managedRequest.payload.leanDeclaration)
-  useEffect(() => {
-    const el = canvasWrapRef.current
-    if (!declarationView || !el) { setCanvasWrapHeight(undefined); return }
-    const read = () => setCanvasWrapHeight(Math.max(1, Math.round(el.clientHeight)))
-    read()
-    const observer = new ResizeObserver(read)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [declarationView, data])
-
-  useEffect(() => {
-    if (data?.bulletIdx == null) return
-    const el = canvasWrapRef.current
-    if (!el) return
-    const timer = setTimeout(() => {
-      const shapeId = data.shapeIds?.[0]
-      if (!shapeId) return
-      const noteEl = el.querySelector(`[data-shape-id="${CSS.escape(shapeId)}"]`)
-      if (!noteEl) return
-      const lis = noteEl.querySelectorAll('.math-note-prose li')
-      const li = lis[data.bulletIdx!]
-      if (!li) return
-      ;(li as HTMLElement).style.background = 'rgba(124, 58, 237, 0.2)'
-      ;(li as HTMLElement).style.borderRadius = '4px'
-      li.scrollIntoView({ block: 'nearest' })
-    }, 600)
-    return () => clearTimeout(timer)
-  }, [data])
-  useEffect(() => {
-    if (!data) return
-    const onNavigationStart = (e: Event) => {
-      const shapeId = (e as CustomEvent).detail?.shapeId
-      if (shapeId && !data.shapeIds?.includes(shapeId)) return
-      setState('navigated')
-    }
-    window.addEventListener('annotation-viewer-navigation-start', onNavigationStart)
-    return () => {
-      window.removeEventListener('annotation-viewer-navigation-start', onNavigationStart)
-    }
-  }, [data])
-  const pinPreview = useCallback(() => {
-    if (!data || data.managedHitPolicy !== 'preview-readonly') return
-    requestManagedSurface(window, {
-      ...data.managedRequest,
-      hitPolicy: 'chrome-catches-content-pans',
-      persistence: { ...data.managedRequest.persistence, pinned: true },
-      payload: { ...data.managedRequest.payload, pinned: true },
+  const goToFrame = useCallback(async (data: ViewerData, view: PreviewGo) => {
+    const frame = data.frame!
+    mainEditor.markHistoryStoppingPoint()
+    const opened = await openAnnotationFrame(mainEditor, {
+      x: Math.max(8, (window.innerWidth - view.size.w) / 2),
+      y: Math.max(8, (window.innerHeight - view.size.h) / 2),
+    }, frame.mode === 'paper' ? { ...frame, offset: view.paperOffset } : frame, data.label || 'Document', () => {
+      if (!view.isCurrent()) throw new Error('The preview was closed or replaced before the document opened.')
     })
-  }, [data])
-  useEffect(() => {
-    const el = canvasWrapRef.current
-    if (!el || !data) return
-    const onDown = (e: PointerEvent) => {
-      clickStartRef.current = { x: e.clientX, y: e.clientY }
+    // Closing or replacing a preview must not let an old completion move
+    // the reader or replace the new preview's history.
+    if (!view.isCurrent()) return 'closed'
+    if (opened.externalUrl && !opened.shapeId) return 'closed'
+    const shapeId = opened.shapeId
+    const shape = shapeId ? mainEditor.getShape(shapeId) : undefined
+    const bounds = shape && shapeId ? mainEditor.getShapePageBounds(shapeId) : undefined
+    if (!shape || !bounds || !shapeId) throw new Error('The opened document has no visible canvas destination.')
+    if (frame.mode !== 'paper' && frame.reading) {
+      mainEditor.select(shapeId)
+      return 'closed'
     }
-    const onUp = (e: PointerEvent) => {
-      if (!clickStartRef.current) return
-      const dx = e.clientX - clickStartRef.current.x
-      const dy = e.clientY - clickStartRef.current.y
-      clickStartRef.current = null
-      if (Math.sqrt(dx * dx + dy * dy) < 5) {
-        pinPreview()
-      }
+    const cam = mainEditor.getCamera()
+    const documents = spatialNavigationDocuments(mainEditor)
+    const sourceDocument = currentSpatialDocument(mainEditor, documents)
+    const targetDocument = documents.find(document => document.id === shapeId)
+    recordPlaceDeparture(mainEditor)
+    const jump = beginJump(mainEditor, true)
+    sendCanvasPageShapesToBack(mainEditor)
+    suppressFleetHudCameraTracking()
+    if (sourceDocument && targetDocument) {
+      activateSpatialDocument(mainEditor, sourceDocument, targetDocument, cam)
     }
-    el.addEventListener('pointerdown', onDown, { capture: true })
-    el.addEventListener('pointerup', onUp, { capture: true })
-    return () => {
-      el.removeEventListener('pointerdown', onDown, { capture: true })
-      el.removeEventListener('pointerup', onUp, { capture: true })
-    }
-  }, [data, pinPreview])
+    // Markdown's existing panel placement uses the HUD when present.
+    // Moving the document camera cannot focus a HUD panel. Cards and
+    // panels without the HUD are ordinary canvas destinations.
+    if ((shape.type as string) !== 'fleet-docview' || !getHudEditor()) {
+      jump.centerOnPoint(bounds.center, { animation: { duration: 300 } })
+    } else jump.arrive()
+    mainEditor.select(shapeId)
+    return 'navigated'
+  }, [mainEditor])
 
-  // A preview closes on a press outside it, by mouse, touch or pen, and on Esc,
-  // whatever opened it: a touch screen sends no leave when the next tap lands
-  // elsewhere, and a keyboard has no pointer to move off. An eye's press is
-  // left to the eye's own binding (src/previewEye.ts), which opens or keeps
-  // its preview. A pinned or navigated viewer keeps its own close.
-  const hovering = !!data && state === 'hovering'
-  useEffect(() => {
-    if (!hovering) return
-    const onDown = (e: PointerEvent) => {
-      const target = e.target instanceof Element ? e.target : null
-      if (target?.closest('.annotation-viewer, .tlda-preview-eye')) return
-      dispatchManagedAnnotationViewerHide()
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') dispatchManagedAnnotationViewerHide()
-    }
-    document.addEventListener('pointerdown', onDown, true)
-    document.addEventListener('keydown', onKey, true)
-    return () => {
-      document.removeEventListener('pointerdown', onDown, true)
-      document.removeEventListener('keydown', onKey, true)
-    }
-  }, [hovering])
-
-  const shapeIdsKey = useMemo(() => (data?.shapeIds || []).join('\0'), [data?.shapeIds])
-  const liveHtmlPageBounds = useValue('annotation-viewer-live-html-page-bounds', () => {
-    if (!data?.useFullBounds || !data.shapeIds?.length) return null
-    const shapeId = data.shapeIds[0] as TLShapeId
-    const shape = mainEditor.getShape(shapeId) as { type?: string } | undefined
-    if (shape?.type !== 'html-page') return null
-    const bounds = mainEditor.getShapePageBounds(shapeId)
-    return bounds ? { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h } : null
-  }, [data?.useFullBounds, shapeIdsKey, mainEditor])
-  const targetBounds = liveHtmlPageBounds || data?.bounds || null
-  // A place in an HTML page off the paper's column (a Paper ⇄ Lean section, a
-  // document column) is clipped to that page's own width, not the paper's.
-  const htmlPageColumn = useValue('annotation-viewer-html-page-column', () => {
-    if (data?.useFullBounds || !data?.shapeIds?.length) return null
-    const shapeId = data.shapeIds[0] as TLShapeId
-    if ((mainEditor.getShape(shapeId) as { type?: string } | undefined)?.type !== 'html-page') return null
-    const bounds = mainEditor.getShapePageBounds(shapeId)
-    return bounds ? { x: bounds.x, w: bounds.w } : null
-  }, [data?.useFullBounds, shapeIdsKey, mainEditor])
-
-  const handleGo = useCallback(async (e: React.MouseEvent) => {
-    stopEventPropagation(e)
-    if (openingRef.current) return
-    if (data?.frame) {
-      const sequence = ++openSequenceRef.current
-      openingRef.current = true
-      setOpening(true)
-      setOpenError(null)
-      try {
-        mainEditor.markHistoryStoppingPoint()
-        const opened = await openAnnotationFrame(mainEditor, {
-          x: Math.max(8, (window.innerWidth - size.w) / 2),
-          y: Math.max(8, (window.innerHeight - size.h) / 2),
-        }, data.frame.mode === 'paper' ? { ...data.frame, offset: paperOffset.current } : data.frame, data.label || 'Document', () => {
-          if (sequence !== openSequenceRef.current) throw new Error('The preview was closed or replaced before the document opened.')
-        })
-        // Closing or replacing a preview must not let an old completion move
-        // the reader or replace the new preview's history.
-        if (sequence !== openSequenceRef.current) return
-        if (opened.externalUrl && !opened.shapeId) {
-          dispatchManagedAnnotationViewerHide()
-          setData(null)
-          setState('hovering')
-          return
-        }
-        const shapeId = opened.shapeId
-        const shape = shapeId ? mainEditor.getShape(shapeId) : undefined
-        const bounds = shape && shapeId ? mainEditor.getShapePageBounds(shapeId) : undefined
-        if (!shape || !bounds || !shapeId) throw new Error('The opened document has no visible canvas destination.')
-        if (data.frame.mode !== 'paper' && data.frame.reading) {
-          mainEditor.select(shapeId)
-          dispatchManagedAnnotationViewerHide()
-          setData(null)
-          setState('hovering')
-          return
-        }
-        const cam = mainEditor.getCamera()
-        const documents = spatialNavigationDocuments(mainEditor)
-        const sourceDocument = currentSpatialDocument(mainEditor, documents)
-        const targetDocument = documents.find(document => document.id === shapeId)
-        recordPlaceDeparture(mainEditor)
-        const jump = beginJump(mainEditor, true)
-        sendCanvasPageShapesToBack(mainEditor)
-        suppressFleetHudCameraTracking()
-        if (sourceDocument && targetDocument) {
-          activateSpatialDocument(mainEditor, sourceDocument, targetDocument, cam)
-        }
-        // Markdown's existing panel placement uses the HUD when present.
-        // Moving the document camera cannot focus a HUD panel. Cards and
-        // panels without the HUD are ordinary canvas destinations.
-        if ((shape.type as string) !== 'fleet-docview' || !getHudEditor()) {
-          jump.centerOnPoint(bounds.center, { animation: { duration: 300 } })
-        } else jump.arrive()
-        mainEditor.select(shapeId)
-        setState('navigated')
-      } catch (error) {
-        if (sequence === openSequenceRef.current) {
-          setOpenError(`Could not open ${data.label || 'this document'}: ${error instanceof Error ? error.message : String(error)}`)
-        }
-      } finally {
-        if (sequence === openSequenceRef.current) {
-          openingRef.current = false
-          setOpening(false)
-        }
-      }
-      return
-    }
-    if (!data || !targetBounds) return
+  const goToCanvas = useCallback((data: ViewerData, view: PreviewGo) => {
+    const targetBounds = (data.useFullBounds && htmlPageBounds(mainEditor, data)) || data.bounds
     const cam = mainEditor.getCamera()
     const targetShapeId = data.shapeIds?.[0] as TLShapeId | undefined
     if (targetShapeId) recordSpatialTraversalToShape(mainEditor, targetShapeId)
@@ -426,8 +113,8 @@ export function AnnotationViewer({
       // The Markdown shape spans the entire note. Carry the passage visible
       // through both the resized viewer and its height-limited clip.
       if (targetShapeId && mainEditor.getShape(targetShapeId)?.meta?.temporaryMarkdownColumn) {
-        const preview = shownRef.current.camera
-        const wrap = canvasWrapRef.current
+        const preview = view.camera
+        const wrap = view.canvas
         const clip = wrap?.querySelector<HTMLElement>('.clip-panel-canvas')
         if (preview && wrap && clip) {
           const visibleHeight = Math.min(wrap.clientHeight, clip.clientHeight) / preview.z
@@ -459,15 +146,12 @@ export function AnnotationViewer({
     // which the hover that opened the viewer never does.
     if (data.deckPlace) goToDeckPlace(data.deckPlace)
     window.setTimeout(() => sendCanvasPageShapesToBack(mainEditor), 350)
-    setState('navigated')
-  }, [data, mainEditor, targetBounds, size])
+  }, [mainEditor])
 
-  const closeViewer = useCallback(() => {
-    openSequenceRef.current++
-    openingRef.current = false
-    setOpening(false)
-    setOpenError(null)
-    if (data?.managedCleanup && typeof data.managedCleanup === 'object' && 'onClose' in data.managedCleanup) {
+  const onShow = useCallback(() => sendCanvasPageShapesToBack(mainEditor), [mainEditor])
+
+  const onClose = useCallback((data: ViewerData) => {
+    if (data.managedCleanup && typeof data.managedCleanup === 'object' && 'onClose' in data.managedCleanup) {
       const cleanup = data.managedCleanup as { onClose?: string }
       if (cleanup.onClose === 'remove-surface') {
         const removable = (data.shapeIds || [])
@@ -480,103 +164,74 @@ export function AnnotationViewer({
         }
       }
     }
-    setData(null)
-    setState('hovering')
-    hopsRef.current = { back: [], forward: [] }
-    setHopDepth({ back: 0, forward: 0 })
-    setRestoredCamera(null)
-  }, [data, mainEditor])
+  }, [mainEditor])
 
-  // Save the position on departure, so scrolling never adds a history entry.
-  const followHop = (direction: 'back' | 'forward') => {
-    const shown = shownRef.current
-    if (!shown.data) return
-    const hops = hopsRef.current
-    const hop = hops[direction].pop()
-    if (!hop) return
-    hops[direction === 'back' ? 'forward' : 'back'].push({ ...shown, data: shown.data })
-    setHopDepth({ back: hops.back.length, forward: hops.forward.length })
-    openSequenceRef.current++
-    openingRef.current = false
-    setOpening(false)
-    setOpenError(null)
-    setData(hop.data)
-    setSize(hop.size)
-    setOpenedWidth(hop.openedWidth)
-    setMoved(hop.moved)
-    setState('pinned')
-    setRestoredCamera(hop.camera)
-    shownRef.current.camera = hop.camera
-    resetCamera(key => key + 1)
-  }
+  return (
+    <PreviewWindow
+      leanDocView={leanDocView}
+      goToFrame={goToFrame}
+      goToCanvas={goToCanvas}
+      onShow={onShow}
+      onClose={onClose}
+      renderCanvas={view => <AnnotationCanvas mainEditor={mainEditor} {...view} />}
+    />
+  )
+}
 
-  const recenter = () => {
-    setRestoredCamera(null)
-    resetCamera(key => key + 1)
-  }
+/** The place itself, live from the canvas — read-only, full page width. */
+function AnnotationCanvas({
+  mainEditor, data, state, size, openedWidth, wrapRef, onCamera, cameraOverride, cameraResetKey,
+}: PreviewCanvas & { mainEditor: Editor }) {
+  const leanDeclaration = !!(data.managedRequest.payload.leanNotation || data.managedRequest.payload.leanDeclaration)
+  // A viewer opened on a Lean declaration is as tall as the reader makes it;
+  // its clip scrolls within the height its canvas is given, not a height
+  // read from the Lean.
+  const [canvasWrapHeight, setCanvasWrapHeight] = useState<number | undefined>(undefined)
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!leanDeclaration || !el) { setCanvasWrapHeight(undefined); return }
+    const read = () => setCanvasWrapHeight(Math.max(1, Math.round(el.clientHeight)))
+    read()
+    const observer = new ResizeObserver(read)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [leanDeclaration, data, wrapRef])
 
-  // Close
-  const handleClose = useCallback((e: React.MouseEvent) => {
-    stopEventPropagation(e)
-    closeViewer()
-  }, [closeViewer])
+  useEffect(() => {
+    if (data.bulletIdx == null) return
+    const el = wrapRef.current
+    if (!el) return
+    const timer = setTimeout(() => {
+      const shapeId = data.shapeIds?.[0]
+      if (!shapeId) return
+      const noteEl = el.querySelector(`[data-shape-id="${CSS.escape(shapeId)}"]`)
+      if (!noteEl) return
+      const lis = noteEl.querySelectorAll('.math-note-prose li')
+      const li = lis[data.bulletIdx!]
+      if (!li) return
+      ;(li as HTMLElement).style.background = 'rgba(124, 58, 237, 0.2)'
+      ;(li as HTMLElement).style.borderRadius = '4px'
+      li.scrollIntoView({ block: 'nearest' })
+    }, 600)
+    return () => clearTimeout(timer)
+  }, [data, wrapRef])
 
-  // A handle follows the pointer that pressed it until that pointer lets go.
-  // The handle captures the pointer: without that, a pointer off the thin
-  // strip or corner was over the viewer (which keeps its own pointer events)
-  // or over a frame (which keeps them all), so the drag stopped following and
-  // the release was never seen; the next press then dragged with the old one.
-  const followPointer = useCallback((e: React.PointerEvent<HTMLDivElement>, onMove: (ev: PointerEvent) => void) => {
-    e.preventDefault()
-    stopEventPropagation(e)
-    const handle = e.currentTarget
-    const pointerId = e.pointerId
-    try { handle.setPointerCapture(pointerId) } catch { /* the press already ended */ }
-    const move = (ev: PointerEvent) => { if (ev.pointerId === pointerId) onMove(ev) }
-    const end = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointerId) return
-      handle.removeEventListener('pointermove', move)
-      handle.removeEventListener('pointerup', end)
-      handle.removeEventListener('pointercancel', end)
-      handle.removeEventListener('lostpointercapture', end)
-      try { handle.releasePointerCapture(pointerId) } catch { /* already released */ }
-    }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', end)
-    handle.addEventListener('pointercancel', end)
-    handle.addEventListener('lostpointercapture', end)
-  }, [])
-
-  // Move drag: the strip along the top edge, between the corner buttons.
-  const handleMoveStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect()
-    const start = { x: e.clientX, y: e.clientY, left: box.left, top: box.top }
-    followPointer(e, ev => {
-      // Keep enough of the viewer on screen to grab it again.
-      setMoved({
-        left: Math.min(window.innerWidth - 120, Math.max(120 - box.width, start.left + ev.clientX - start.x)),
-        top: Math.min(window.innerHeight - 40, Math.max(0, start.top + ev.clientY - start.y)),
-      })
-    })
-  }, [followPointer])
-
-  // Resize drag: the corner at the bottom right.
-  const handleResizeStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const start = { x: e.clientX, y: e.clientY, w: size.w, h: size.h }
-    followPointer(e, ev => {
-      setSize({
-        w: Math.max(300, start.w + ev.clientX - start.x),
-        h: Math.max(200, start.h + ev.clientY - start.y),
-      })
-    })
-  }, [followPointer, size])
+  const shapeIdsKey = useMemo(() => (data.shapeIds || []).join('\0'), [data.shapeIds])
+  const liveHtmlPageBounds = useValue('annotation-viewer-live-html-page-bounds',
+    () => data.useFullBounds ? htmlPageBounds(mainEditor, data) : null,
+    [data.useFullBounds, shapeIdsKey, mainEditor])
+  const targetBounds = liveHtmlPageBounds || data.bounds
+  // A place in an HTML page off the paper's column (a Paper ⇄ Lean section, a
+  // document column) is clipped to that page's own width, not the paper's.
+  const htmlPageColumn = useValue('annotation-viewer-html-page-column',
+    () => data.useFullBounds ? null : htmlPageBounds(mainEditor, data),
+    [data.useFullBounds, shapeIdsKey, mainEditor])
 
   // Stable bounds reference for CanvasClipPanel. The inner clip panel has a
   // useEffect that resets its camera whenever `bounds` changes; with an inline
   // object literal the prop reference changes on every render, so any other
   // state update would snap the camera back and undo any pan the user did.
-  const clipBounds = useMemo<ClipBounds | null>(() => {
-    if (!data || !targetBounds) return null
+  const clipBounds = useMemo<ClipBounds>(() => {
     if (data.managedRequest.payload.leanNotation || data.managedRequest.payload.leanDeclaration) return {
       ...data.bounds,
       y: data.bounds.y - 12,
@@ -595,220 +250,31 @@ export function AnnotationViewer({
     }
   }, [data, targetBounds, htmlPageColumn?.x, htmlPageColumn?.w])
 
-  if (!data || !clipBounds) return null
-
-  if (state === 'navigated') return null
-  const isPinned = state === 'pinned'
-  const leanNotation = data.managedRequest.payload.leanNotation
-  const leanDeclaration = !!(leanNotation || data.managedRequest.payload.leanDeclaration)
-  // A frame naming no document (a file shown as text) has nowhere for Go to go.
-  const hasDestination = !data?.frame || data.frame.mode === 'paper' || Boolean(data.frame.reading || data.frame.markdownSource || data.frame.href)
-  const shouldLetCanvasOwnEvent = (event: { target: EventTarget | null }) =>
-    annotationViewerCanvasOwnsEvent(data.managedHitPolicy, event.target)
-  const shouldLetPreviewCanvasPan = (event: React.PointerEvent<HTMLDivElement>) =>
-    state === 'hovering' &&
-    (event.pointerType === 'touch' || event.pointerType === 'pen') &&
-    event.target instanceof Element &&
-    !!event.target.closest('.annotation-viewer-canvas')
-  const shouldLetResizeHandleOwnEvent = (event: React.PointerEvent<HTMLDivElement>) =>
-    event.target instanceof Element &&
-    !!event.target.closest('.annotation-viewer-resize, .annotation-viewer-move')
-  // Position on top of the chip — viewer overlaps, chip roughly centered vertically.
-  const vw = typeof window !== 'undefined' ? window.innerWidth : 1200
-  const vh = typeof window !== 'undefined' ? window.innerHeight : 800
-  const totalH = size.h
-  const chip = data.chipRect
-  let left: number
-  let top: number
-  if (moved) {
-    left = moved.left
-    top = moved.top
-  } else if (data.managedPlacement?.left != null && data.managedPlacement?.top != null) {
-    left = data.managedPlacement.left
-    top = data.managedPlacement.top
-  } else if (chip) {
-    // Horizontal: center the viewer in the viewport; vertical still follows the chip.
-    left = (vw - size.w) / 2
-    if (left + size.w > vw - 8) left = vw - size.w - 8
-    if (left < 8) left = 8
-    // Vertical: center viewer on chip, clamp to viewport
-    const chipMid = chip.top + chip.height / 2
-    top = chipMid - totalH / 2
-    if (top < 8) top = 8
-    if (top + totalH > vh - 8) top = vh - totalH - 8
-  } else {
-    // Fallback: center of viewport
-    left = (vw - size.w) / 2
-    top = (vh - totalH) / 2
-  }
-
   return (
-    <div
-      className={`annotation-viewer annotation-viewer--${state}`}
-      data-lean-verification={leanDocView ? true : undefined}
-      role={leanDocView ? 'region' : undefined}
-      aria-label={leanDocView ? 'Lean DocView' : undefined}
-      data-managed-surface-id={data.managedSurfaceId}
-      data-managed-layer-id={data.managedLayerId}
-      data-managed-hit-policy={data.managedHitPolicy}
-      style={{ width: size.w, height: leanNotation ? size.h : undefined, position: 'fixed', left, top, zIndex: 9999, pointerEvents: 'auto' }}
-      onMouseEnter={() => {
-        if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current)
-      }}
-      onMouseLeave={() => {
-        if (state === 'hovering') {
-          dismissTimerRef.current = setTimeout(() => {
-            setData(null)
-            setState('hovering')
-          }, 200)
-        }
-      }}
-      onPointerDownCapture={(e) => {
-        if (shouldLetCanvasOwnEvent(e)) return
-        // A preview never blocks typing: one that opened over a text field
-        // (the chat's composer, when the chip sits low) gives a press there to
-        // the field and closes, rather than pinning.
-        const field = state === 'hovering' ? textFieldBeneath(e.clientX, e.clientY) : null
-        if (field) {
-          e.preventDefault()
-          stopEventPropagation(e)
-          dispatchManagedAnnotationViewerHide()
-          field.focus()
-          return
-        }
-        if (shouldLetResizeHandleOwnEvent(e)) return
-        if (shouldLetPreviewCanvasPan(e)) {
-          clickStartRef.current = { x: e.clientX, y: e.clientY }
-          return
-        }
-        if (state === 'hovering' && e.target instanceof Element && e.target.closest('.annotation-viewer-canvas')) {
-          clickStartRef.current = { x: e.clientX, y: e.clientY }
-        }
-        stopEventPropagation(e)
-      }}
-      onPointerMoveCapture={(e) => {
-        if (shouldLetCanvasOwnEvent(e)) return
-        if (shouldLetResizeHandleOwnEvent(e)) return
-        if (shouldLetPreviewCanvasPan(e)) return
-        stopEventPropagation(e)
-      }}
-      onPointerUpCapture={(e) => {
-        if (shouldLetCanvasOwnEvent(e)) return
-        if (shouldLetResizeHandleOwnEvent(e)) return
-        if (state === 'hovering' && clickStartRef.current) {
-          const dx = e.clientX - clickStartRef.current.x
-          const dy = e.clientY - clickStartRef.current.y
-          clickStartRef.current = null
-          if (Math.sqrt(dx * dx + dy * dy) < 5) pinPreview()
-        }
-        if (shouldLetPreviewCanvasPan(e)) return
-        stopEventPropagation(e)
-      }}
-      onPointerCancelCapture={(e) => {
-        if (shouldLetCanvasOwnEvent(e)) return
-        if (shouldLetResizeHandleOwnEvent(e)) return
-        clickStartRef.current = null
-        if (shouldLetPreviewCanvasPan(e)) return
-        stopEventPropagation(e)
-      }}
-      onWheel={(e) => {
-        if (shouldLetCanvasOwnEvent(e)) return
-        stopEventPropagation(e)
-      }}
-    >
-      {leanNotation && <code className="annotation-viewer-lean-notation">{leanNotation}</code>}
-      {/* Canvas — read-only, full page width, click anywhere to pin */}
-      <div ref={canvasWrapRef} className="annotation-viewer-canvas" style={leanNotation ? { flex: 1, minHeight: 0 } : { height: size.h }}>
-        {data.frame?.mode === 'paper' ? (
-          <PaperItemFrame key={data.frame.href} href={data.frame.href} width={size.w} height={size.h}
-            offsetRef={paperOffset} onPin={hovering ? pinPreview : undefined} />
-        ) : data.frame ? (
-          <SlideIframePreview key={data.managedSurfaceId} frame={data.frame} width={size.w} height={size.h} />
-        ) : (
-        <CanvasClipPanel
-          mainEditor={mainEditor}
-          bounds={clipBounds}
-          panelWidth={size.w}
-          maxHeightFraction={0.5}
-          emphasizeShapeIds={data.shapeIds}
-          readOnly={state === 'hovering'}
-          // A click on a hovering preview pins it; it follows a link once pinned.
-          clickThrough={state !== 'hovering'}
-          // Keep Lean names clickable. The declaration sets the opening
-          // view and Recenter target, but never limits the camera's travel.
-          panInteraction={!leanDeclaration}
-          wheelScrollsClip={leanDeclaration}
-          height={leanDeclaration ? canvasWrapHeight : undefined}
-          zoom={leanDeclaration ? openedWidth / clipBounds.w : undefined}
-          className="annotation-viewer-clip"
-          requestedShapeIds={data.shapeIds}
-          shapePredicate={isDocumentClipContentShape}
-          interactionMode={state === 'hovering' ? 'preview' : 'pinned'}
-          unboundedPanning
-          softAxisLock
-          onCamera={onClipCamera}
-          cameraOverride={restoredCamera}
-          cameraResetKey={cameraResetKey}
-        />
-        )}
-      </div>
-
-      {opening && <div className="annotation-viewer-open-status" role="status">Opening document…</div>}
-      {openError && <div className="annotation-viewer-open-status" role="alert">{openError}</div>}
-
-      {/* Nav buttons — positioned on top of the canvas */}
-      {isPinned && (
-        <>
-          {hasDestination && <button
-            className="annotation-viewer-nav-btn annotation-viewer-nav-left"
-            aria-label="Open document"
-            disabled={opening}
-            aria-busy={opening}
-            onPointerDown={stopEventPropagation}
-            onClick={handleGo}
-          >
-            <svg width="250" height="250" viewBox="0 0 250 250">
-              <path d="M12 125 H238 M170 12 L238 125 L170 238" fill="none" stroke="currentColor"
-                strokeWidth="48" strokeLinecap="square" strokeLinejoin="miter" />
-            </svg>
-          </button>}
-
-          <JumpControls
-            onBack={hopDepth.back ? () => followHop('back') : undefined}
-            onCenter={data.frame ? undefined : recenter}
-            onForward={hopDepth.forward ? () => followHop('forward') : undefined}
-          />
-
-          <button
-            className="annotation-viewer-nav-btn annotation-viewer-nav-right"
-            aria-label="Close viewer"
-            onPointerDown={stopEventPropagation}
-            onClick={handleClose}
-          >
-            <svg width="250" height="250" viewBox="0 0 250 250">
-              <path d="M12 12 L238 238 M238 12 L12 238" fill="none" stroke="currentColor"
-                strokeWidth="48" strokeLinecap="square" />
-            </svg>
-          </button>
-        </>
-      )}
-
-      {/* Move strip */}
-      {isPinned && (
-        <div
-          className="annotation-viewer-move"
-          title="Drag to move"
-          onPointerDown={handleMoveStart}
-        />
-      )}
-
-      {/* Resize handle */}
-      {state === 'pinned' && (
-        <div
-          className="annotation-viewer-resize"
-          onPointerDown={handleResizeStart}
-        />
-      )}
-    </div>
+    <CanvasClipPanel
+      mainEditor={mainEditor}
+      bounds={clipBounds}
+      panelWidth={size.w}
+      maxHeightFraction={0.5}
+      emphasizeShapeIds={data.shapeIds}
+      readOnly={state === 'hovering'}
+      // A click on a hovering preview pins it; it follows a link once pinned.
+      clickThrough={state !== 'hovering'}
+      // Keep Lean names clickable. The declaration sets the opening
+      // view and Recenter target, but never limits the camera's travel.
+      panInteraction={!leanDeclaration}
+      wheelScrollsClip={leanDeclaration}
+      height={leanDeclaration ? canvasWrapHeight : undefined}
+      zoom={leanDeclaration ? openedWidth / clipBounds.w : undefined}
+      className="annotation-viewer-clip"
+      requestedShapeIds={data.shapeIds}
+      shapePredicate={isDocumentClipContentShape}
+      interactionMode={state === 'hovering' ? 'preview' : 'pinned'}
+      unboundedPanning
+      softAxisLock
+      onCamera={onCamera}
+      cameraOverride={cameraOverride}
+      cameraResetKey={cameraResetKey}
+    />
   )
 }
