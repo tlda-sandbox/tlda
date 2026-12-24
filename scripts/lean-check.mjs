@@ -183,7 +183,9 @@ function probe(endpoints, offset) {
   endpoints.forEach((endpoint, index) => {
     if (endpoint.provedBy) return
     push(`#check @${endpoint.name}`, { index, kind: 'statement' })
-    push(`#print axioms ${endpoint.name}`, { index, kind: 'axioms' })
+    // Keep `open Classical` from shortening Classical.choice to choice.
+    // Scope the option to this line so #check keeps the author's notation.
+    push(`set_option pp.fullNames true in #print axioms ${endpoint.name}`, { index, kind: 'axioms' })
   })
   if (endpoints.some(endpoint => endpoint.provedBy)) {
     for (const line of PROVED_BY_HELPER) push(line)

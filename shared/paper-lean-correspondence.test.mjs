@@ -147,6 +147,36 @@ test('pairing is kind to kind and a gap is named, not filled', () => {
   assert.equal(at(rows, 'lem:local').lean.pairing, 'kind-mismatch')
 })
 
+test('a reading edition sharing the same label attaches bare headers only to the defining paper', () => {
+  const pair = (edition, content = lean) => {
+    const lookup = file => file === 'paper/reading.tex' ? edition : read(file)
+    const { rows } = paperLeanCorrespondence({
+      targets: [
+        { target: 'reading', root: 'paper/reading.tex', read: lookup, body: true },
+        { target: 'main', root: 'paper/main.tex', read: lookup, theoremMap },
+      ],
+      companions: [{ ...companion, content }], records: new Map([[companion.file, record]]),
+    })
+    return (target, label) => rows.find(row => row.target === target && row.label === label).lean
+  }
+  const wrapper = '\\input{main}'
+  const shared = pair(wrapper)
+  assert.equal(shared('main', 'thm:main').blocks.find(block => block.kind === 'theorem')?.check?.status, 'checked')
+  assert.equal(shared('reading', 'thm:main').pairing, 'none')
+  // A section included by both roots has no document root of its own.
+  assert.equal(shared('main', 'as:b').pairing, 'none')
+  assert.equal(shared('reading', 'as:b').pairing, 'none')
+
+  const qualified = pair(wrapper, lean.replaceAll('\\ref{thm:main}', '\\ref{reading/thm:main}'))
+  assert.equal(qualified('reading', 'thm:main').pairing, 'paired')
+  assert.equal(qualified('main', 'thm:main').pairing, 'none')
+
+  // Even identical text in two independent files gives two definitions.
+  const distinct = pair(files['paper/main.tex'])
+  assert.equal(distinct('main', 'thm:main').pairing, 'none')
+  assert.equal(distinct('reading', 'thm:main').pairing, 'none')
+})
+
 test('a hypothesis Lean takes that no paper label heads is listed as assumed in Lean', () => {
   const main = at(run().rows, 'thm:main')
   assert.deepEqual(main.lean.leanOnly.map(item => [item.name, item.role]), [['Selection', 'hypothesis']])

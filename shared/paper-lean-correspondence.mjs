@@ -44,13 +44,17 @@ export function linearizeTex(root, read, { depth = 24 } = {}) {
   return { text, segments, appendix }
 }
 
-/** File and 1-based line of an offset in the linearized text. */
-export function sourcePosition({ segments }, offset, read) {
+function sourceOffset({ segments }, offset) {
   const segment = segments.find(s => offset >= s.textStart && offset < s.textStart + s.length)
-  if (!segment) return null
-  const fileOffset = segment.fileStart + offset - segment.textStart
-  const content = read(segment.file) || ''
-  return { file: segment.file, line: content.slice(0, fileOffset).split('\n').length }
+  return segment && { file: segment.file, offset: segment.fileStart + offset - segment.textStart }
+}
+
+/** File and 1-based line of an offset in the linearized text. */
+export function sourcePosition(linear, offset, read) {
+  const source = sourceOffset(linear, offset)
+  if (!source) return null
+  const content = read(source.file) || ''
+  return { file: source.file, line: content.slice(0, source.offset).split('\n').length }
 }
 
 const CLAIM = /^(theorem|lemma|proposition|corollary|claim|conjecture|thm|lem|prop|cor)s?\*?$/i
@@ -151,7 +155,7 @@ export function paperItems({ target, root, read, theoremMap = {}, body = false }
     const range = env ? { start: env.start, end: env.end } : { start: heading.start, end: heading.end }
     const position = sourcePosition(linear, range.start, read)
     const last = sourcePosition(linear, Math.max(range.start, (env ? env.end : heading.titleEnd) - 1), read)
-    items.push({ target, label, kind, environment: env?.name || null, offset: at, range,
+    items.push({ target, label, kind, environment: env?.name || null, offset: at, range, labelSource: sourceOffset(linear, at),
       body: body && (appendix === null || at < appendix),
       envName: mapped.envName || null, number: mapped.number || null, title: mapped.title || null, page: mapped.page || null,
       file: position?.file || null, line: position?.line || null, endLine: last?.line || null })
@@ -178,7 +182,7 @@ export function paperItems({ target, root, read, theoremMap = {}, body = false }
   // A section's members are what it contributes; what its prose cites is not.
   for (const item of items) item.cites = item.kind === 'section' ? []
     : citedLabels(text.slice(item.range.start, item.range.end)).filter(c => c.label !== item.label)
-  return { target, items, prefixes, foreignProofs: items.foreignProofs || [], skipped }
+  return { target, root, items, prefixes, foreignProofs: items.foreignProofs || [], skipped }
 }
 
 // ---------------------------------------------------------------- the Lean
@@ -317,7 +321,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     return null
   }
   // A companion header or field tag names a label of the project: `t/label`
-  // chooses a target; a bare label must be defined by one target only.
+  // chooses a target. A bare label needs a unique definition.
   const resolveWritten = written => {
     const slash = written.indexOf('/')
     if (slash > 0 && byTarget.has(written.slice(0, slash))) {
@@ -325,7 +329,14 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
       if (found) return found
     }
     const found = defined.get(written) || []
-    return found.length === 1 ? found[0] : null
+    if (found.length < 2) return found[0] ?? null
+    // A reading edition can input a complete paper. Attach the shared label
+    // to the root that defines it only if every target saw that exact token.
+    const source = found[0].labelSource
+    if (!source || found.some(({ labelSource: s }) => s?.file !== source.file || s.offset !== source.offset)) return null
+    if (new Set(found.map(item => item.target)).size !== found.length) return null
+    const owners = found.filter(item => byTarget.get(item.target).root === source.file)
+    return owners.length === 1 ? owners[0] : null
   }
   const expand = (fromTarget, cite) => {
     if (cite.label) {

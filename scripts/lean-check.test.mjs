@@ -187,7 +187,7 @@ test('a proved-by line on a theorem, a malformed one, or two of them is skipped,
   assert.match(reasons('-- ---- \\ref{thm:m} ----\n-- proved by: a\n-- proved by: b\ndef M : Prop := True\n'), /2 `-- proved by:` lines/)
 })
 
-test('the probe verifies the def in Lean; a companion of theorems only gets the probe it always had', () => {
+test('the probe verifies the def in Lean and only emits the helper for proved-by endpoints', () => {
   const endpoints = companionEndpoints(defCompanion)
   const source = probedSource(defCompanion, endpoints)
   assert.ok(source.startsWith(defCompanion), 'a same-file proof keeps the companion text')
@@ -201,7 +201,37 @@ test('the probe verifies the def in Lean; a companion of theorems only gets the 
   assert.equal(probeHeader(endpoints), null)
   const theorems = probedSource(companion, companionEndpoints(companion))
   assert.doesNotMatch(theorems, /tldaProvedBy|tlda-modules/)
-  assert.equal(theorems.split('\n').slice(14, 18).join('\n'), '#check @Claims.exact\n#print axioms Claims.exact\n#check @Claims.partial_claim\n#print axioms Claims.partial_claim')
+})
+
+test('under open Classical each theorem keeps its own fully qualified axiom names', () => {
+  const content = String.raw`import Lean
+open Classical
+axiom Paper.choice : True
+-- ---- \ref{thm:classical} ----
+theorem Paper.excluded (p : Prop) : p ∨ ¬ p := Classical.em p
+-- ---- \ref{thm:local} ----
+theorem Paper.localProof : True := Paper.choice
+`
+  const endpoints = companionEndpoints(content)
+  const lines = probedSource(content, endpoints).split('\n')
+  // Locate Lean's replies by the emitted commands, independently of probeLines.
+  const reply = (command, data) => {
+    const line = lines.indexOf(command) + 1
+    assert.ok(line, command)
+    return { severity: 'information', pos: { line, column: command.indexOf('#') }, data }
+  }
+  const messages = [
+    reply('#check @Paper.excluded', 'Paper.excluded : ∀ (p : Prop), p ∨ ¬p'),
+    reply('#check @Paper.localProof', 'Paper.localProof : True'),
+    reply('set_option pp.fullNames true in #print axioms Paper.localProof', "'Paper.localProof' depends on axioms: [Paper.choice]"),
+    reply('set_option pp.fullNames true in #print axioms Paper.excluded', "'Paper.excluded' depends on axioms: [propext, Classical.choice, Quot.sound]"),
+  ]
+  const record = checkRecord({ content, file: 'Claims.lean', endpoints, messages, toolchain: 'leanprover/lean4:v4.36.0' })
+  const status = label => leanCheckStatus({ record, label, currentSha256: record.sha256 })
+  assert.deepEqual(record.endpoints[0].axioms, ['propext', 'Classical.choice', 'Quot.sound'])
+  assert.equal(status('thm:classical').status, 'checked')
+  assert.deepEqual(status('thm:classical').assumes, [])
+  assert.deepEqual(status('thm:local').assumes, ['Paper.choice'])
 })
 
 test('a proof in another module makes the probe import it instead of carrying the companion', () => {
