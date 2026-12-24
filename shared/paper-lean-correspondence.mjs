@@ -8,6 +8,8 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { maskLeanNonCode, maskTexComments, matchReadingQuotes, parseSymbolicBlocks, readingsInHeader, texReadingScopes } from './symbolic-reading.mjs'
 import { leanBlockProvedBy, leanCheckRecordPath, leanCheckStatus, parseLeanCheckRecord } from './lean-check-record.mjs'
+import { readTexArgument } from './tex-outline-parser.mjs'
+import { paperHeading } from './paper-heading.mjs'
 import { leanDeclarationIndex, leanNotationsUsedBy, leanScopeAt, resolveLeanIdentifier } from './lean-identifiers.mjs'
 
 const digest = text => createHash('sha256').update(text).digest('hex')
@@ -86,8 +88,9 @@ function scanStructure(text) {
   const environments = [], stack = [], headings = []
   for (const match of text.matchAll(/\\(begin|end)\s*\{([^{}]+)\}/g)) {
     if (match[1] === 'begin') {
-      const title = /^\s*\[([^\]]*)\]/.exec(text.slice(match.index + match[0].length, match.index + match[0].length + 600))
-      stack.push({ name: match[2].trim(), start: match.index, bodyStart: match.index + match[0].length, title: title?.[1] ?? null })
+      const end = match.index + match[0].length
+      const title = readTexArgument(text, end, '[', ']')
+      stack.push({ name: match[2].trim(), start: match.index, bodyStart: title?.end ?? end, title: title?.text ?? null })
     } else {
       const at = stack.findLastIndex(item => item.name === match[2].trim())
       if (at < 0) continue
@@ -157,7 +160,8 @@ export function paperItems({ target, root, read, theoremMap = {}, body = false }
     const last = sourcePosition(linear, Math.max(range.start, (env ? env.end : heading.titleEnd) - 1), read)
     items.push({ target, label, kind, environment: env?.name || null, offset: at, range, labelSource: sourceOffset(linear, at),
       body: body && (appendix === null || at < appendix),
-      envName: mapped.envName || null, number: mapped.number || null, title: mapped.title || null, page: mapped.page || null,
+      envName: mapped.envName || null, number: mapped.number || null,
+      title: mapped.title ? paperHeading(mapped.title, { findLabel: label => theoremMap[label] }) : null, page: mapped.page || null,
       file: position?.file || null, line: position?.line || null, endLine: last?.line || null })
   }
   const byLabel = new Map(items.map(item => [item.label, item]))
@@ -171,7 +175,7 @@ export function paperItems({ target, root, read, theoremMap = {}, body = false }
     })()
     for (const owner of owners) {
       const ownerItem = byLabel.get(owner)
-      const proofText = text.slice(proof.bodyStart + (proof.title !== null ? proof.title.length + 2 : 0), proof.end)
+      const proofText = text.slice(proof.bodyStart, proof.end)
       const entry = { owner, ownerPrefix: null, cites: citedLabels(proofText) }
       // A title citing another document's label (`main:th:x`) attaches the
       // proof there.

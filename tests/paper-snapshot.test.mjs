@@ -419,6 +419,37 @@ test('a numbered heading printed after a running head supplies its own page and 
   ])
 })
 
+test('published headings use compiled reference numbers and the authored PDF title', async t => {
+  const distDir = dist()
+  t.after(() => rmSync(distDir, { recursive: true, force: true }))
+  const { fetchImpl } = server({ extra: {
+    '/docs/paper/main-lookup.json': JSON.stringify({ lines: {
+      10: { page: 1, y: 10, content: String.raw`\section{Proofs for Section~\ref{sec:phase}}` },
+      11: { page: 1, y: 20, content: String.raw`\subsection{Proof of Theorem~\ref{thm:smooth}}` },
+      12: { page: 1, y: 30, content: String.raw`\section{Root-\texorpdfstring{$\sqrt{n}$}{sqrt(n)} bounds and \texttt{near3}}` },
+      13: { page: 2, y: 10, content: String.raw`\section{Proofs for \texorpdfstring{Section 4}{Section \getrefnumber{sec:phase}}}` },
+      14: { page: 2, y: 20, content: String.raw`\section{Proof of \Cref{thm:smooth} via \eqref{eq:key}}` },
+      15: { page: 2, y: 30, content: String.raw`\section{After Section~\ref{sec:missing}}` },
+    } }),
+    '/docs/paper/main-theorem-map.json': JSON.stringify({
+      'sec:phase': { type: 'sec', number: '4', page: 1 },
+      'thm:smooth': { type: 'thm', envName: 'Theorem', number: '7.2', page: 1 },
+      'eq:key': { type: 'eq', number: '24', page: 1 },
+    }),
+  } })
+  const { staging } = await stagePaperSnapshot({ serverUrl: 'http://server', project: 'paper', revision,
+    target: 'main', basePath: '/p/', distDir, fetchImpl })
+  t.after(() => rmSync(staging, { recursive: true, force: true }))
+  assert.deepEqual(JSON.parse(readFileSync(join(staging, 'document-manifest.json'))).contents, [
+    { title: 'Proofs for Section 4', level: 'section', page: 1, y: 10 },
+    { title: 'Proof of Theorem 7.2', level: 'subsection', page: 1, y: 20 },
+    { title: 'Root-sqrt(n) bounds and near3', level: 'section', page: 1, y: 30 },
+    { title: 'Proofs for Section 4', level: 'section', page: 2, y: 10 },
+    { title: 'Proof of Theorem 7.2 via (24)', level: 'section', page: 2, y: 20 },
+    { title: 'After Section [unresolved reference]', level: 'section', page: 2, y: 30 },
+  ])
+})
+
 test('cross-document links retain the target and the entire compiled anchor', () => {
   for (const href of ['file:supp.dvi#equation.{1}.{2}', 'supp.pdf#equation.{1}.{2}', 'file:./supp.pdf#equation.{1}.{2}']) {
     assert.deepEqual(paperTargetLink(href), { target: 'supp', anchor: 'equation.{1}.{2}' })

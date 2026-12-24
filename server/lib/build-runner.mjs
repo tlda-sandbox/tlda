@@ -1756,19 +1756,12 @@ export async function generateTheoremMap(ctx) {
   // The paper's printed name for the theorem environment each label is in.
   const declaredNames = sourceLabelNames(ctx.texPath, srcDir)
 
-  // Parse \newlabel{LABEL}{{NUMBER}{PAGE}{TITLE}{...}} — skip @cref variants
-  // Include ALL labels (theorems, equations, sections, figures, etc.)
-  const re = /\\newlabel\{([^}@]+)\}\{\{([^}]*)\}\{([^}]*)\}\{([^}]*)\}/g
-  const entries = []
-  let m
-  while ((m = re.exec(auxText)) !== null) {
-    const [, label, number, page, title] = m
-    const pageNum = parseInt(page, 10)
-    if (isNaN(pageNum)) continue
+  // Use the same balanced aux fields as the source map, including all labels.
+  const entries = parseAuxLabels(auxText).map(({ label, number, page, title }) => {
     const type = labelIndexType(label, declaredTypes)
     const envName = declaredNames.get(label)
-    entries.push({ label, type, number: number.trim(), page: pageNum, title: title.trim(), ...(envName ? { envName } : {}) })
-  }
+    return { label, type, number, page, title, ...(envName ? { envName } : {}) }
+  })
 
   if (entries.length === 0) {
     addLog('Theorem map: no entries found')

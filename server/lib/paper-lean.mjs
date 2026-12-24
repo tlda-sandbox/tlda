@@ -1266,10 +1266,12 @@ function itemMarkdown(row, { resultsAbout = false, note = '', rootNamespace = nu
   }
   const where = row.page ? ` · p. ${row.page}` : ''
   const anchor = row.label ? `<span id="${paperLeanAnchor(row.label)}" data-lean-label="${escapeHtml(row.label)}" data-lean-target="${escapeHtml(row.target)}"></span>` : ''
+  const title = row.kind === 'equation' ? '' : row.title?.split(/(\$[^$]+\$)/g)
+    .map((part, i) => i % 2 ? part : escapeHtml(part)).join('')
   // Every item is a block, so a highlight inside it says which item it is
   // on; the empty mark is where your highlighter judgment of it is shown.
   out.push('<div class="lean-item">', '')
-  out.push(`### ${anchor}${itemName(row)}${row.title && row.kind !== 'equation' ? ` · ${row.title}` : ''}${note ? `${where} · ${note}` : ''} <span class="lean-accept"></span>`, '')
+  out.push(`### ${anchor}${itemName(row)}${title ? ` · ${title}` : ''}${note ? `${where} · ${note}` : ''} <span class="lean-accept"></span>`, '')
   if (plainMarks.length) out.push(plainMarks.join(' · '), '')
   for (const block of compared.filter(printStale)) out.push(...printChangesHtml(block, row.label))
   if (uses.length && !story) {
