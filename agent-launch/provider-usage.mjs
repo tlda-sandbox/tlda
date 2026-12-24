@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { claudeAccountTokens, codexHomeFor } from './launch-credentials.mjs'
+import { defaultClaudeAccount } from './claude-center.mjs'
 
 const DEFAULT_TIMEOUT_MS = 5_000
 // `muse usage --json` is a local process, not an HTTP call: measured on the
@@ -324,8 +325,9 @@ async function museSeat(ctx) {
 
 /**
  * Usage for each seat a launch from `config` can use, for the harnesses whose
- * binary is installed (`installed`, by harness kind). One entry per declared
- * Claude account plus the Claude login a launch uses when it selects none.
+ * binary is installed (`installed`, by harness kind). Claude includes the login
+ * in place and each declared account, or the launch default on daemons without
+ * an account declaration.
  */
 export async function collectSeatUsage({ config = {}, installed = {}, env = process.env, home = os.homedir(), museConfigHome = null, musePath = null, agyPath = null, deps = {} } = {}) {
   const ctx = {
@@ -339,9 +341,12 @@ export async function collectSeatUsage({ config = {}, installed = {}, env = proc
   const jobs = []
   if (installed.claude) {
     jobs.push(claudeDefaultToken(ctx).then(token => claudeSeat(ctx, { harness: 'claude', account: null, label: 'Claude (login in place)', source: 'api.anthropic.com oauth/usage' }, token)))
-    // Collect every configured Claude account even when the probe has no
-    // project cwd, so the shared daemon cache never drops lane seats.
-    for (const account of claudeAccountTokens(config, home, { includeWithoutLane: true }).accounts) jobs.push(claudeAccountSeat(ctx, account))
+    // The daemon can fill this cache before it has a project cwd. Without an
+    // account declaration, collect only the account the launch uses by default.
+    const accounts = config.accounts?.claude === undefined
+      ? [defaultClaudeAccount({ accounts: config.accounts, home })]
+      : claudeAccountTokens(config, home, { includeWithoutLane: true }).accounts
+    for (const account of accounts) jobs.push(claudeAccountSeat(ctx, account))
   }
   if (installed.codex) jobs.push(codexSeat(ctx))
   if (installed.agy) jobs.push(agySeat(ctx))

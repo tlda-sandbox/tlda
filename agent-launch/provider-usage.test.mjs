@@ -111,9 +111,10 @@ test('a rejected or rate-limited Claude usage read stays unknown even with heade
   assert.deepEqual(asked, Array.from({ length: 3 }, () => ['GET', '/api/oauth/usage']))
 })
 
-test('expired Claude login skips the usage request and partial evidence stays separate', async () => {
+test('expired Claude login skips the usage request and partial evidence stays separate', async t => {
+  const { root } = machine(t)
   let requests = 0
-  const collect = expiresAt => collectSeatUsage({ env: {}, installed: { claude: true }, deps: {
+  const collect = expiresAt => collectSeatUsage({ home: root, env: {}, installed: { claude: true }, deps: {
     run: async () => ({ ok: true, stdout: JSON.stringify({ claudeAiOauth: { accessToken: 'mock-login', expiresAt } }) }),
     fetchFn: async () => { requests += 1; return response(200, { extra_usage: { is_enabled: false } }) },
     now: () => NOW,

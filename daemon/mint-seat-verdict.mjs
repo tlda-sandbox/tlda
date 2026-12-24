@@ -1,10 +1,7 @@
 // Which seat a mint lands on, and what the seat-usage policy says about it, from
 // a daemon's held reading. rpcMint enforces this; the `seat-usage` RPC answers it
 // for a caller asking before it reserves anything. Same function, same answer.
-import { existsSync } from 'node:fs'
-import path from 'node:path'
-import { claudeAccountApplies, claudeAccountLaneDir, readClaudeCenter } from '../agent-launch/claude-center.mjs'
-import { claudeAccountTokens } from '../agent-launch/launch-credentials.mjs'
+import { claudeAccountApplies, defaultClaudeAccount, resolveClaudeCenterLaunch } from '../agent-launch/claude-center.mjs'
 import { claudeUsageMatchesTokenFile } from '../agent-launch/provider-usage.mjs'
 import { seatMintVerdict, seatUsageSummary } from '../shared/spawn-model-options.mjs'
 
@@ -21,15 +18,9 @@ function claudeMintAccount(plan, env) {
   const requested = plan.mintClaudeCenter
   if (requested !== undefined && !agentConfigDir) return null
   try {
-    const center = requested === undefined ? readClaudeCenter(undefined, accounts) : requested
-    const declared = claudeAccountTokens(config, undefined, { includeWithoutLane: true }).accounts
-      .find(account => account.name === center)
-    if (!declared) return null
-    if (agentConfigDir) {
-      const lane = claudeAccountLaneDir(agentConfigDir, { center, accounts })
-      if (!lane || (path.resolve(agentConfigDir) !== path.resolve(lane) && !existsSync(path.join(lane, 'claude')))) return null
-    }
-    return declared
+    if (!agentConfigDir) return defaultClaudeAccount({ accounts })
+    const selected = resolveClaudeCenterLaunch({ agentConfigDir, accounts, center: requested, tokenFileOnly: true })
+    return selected && { name: selected.center, token: selected.tokenFile }
   } catch { return null }
 }
 

@@ -237,21 +237,26 @@ export function claudeAccountLaneDir(agentConfigDir, { center, accounts, home = 
   return path.join(account.configRoot, lane.relative)
 }
 
+export function defaultClaudeAccount({ accounts, home = os.homedir() } = {}) {
+  const list = claudeAccounts({ accounts, home })
+  return accountNamed(list, defaultAccountName(list))
+}
+
 // The default account's token for a launch with no lane, which otherwise runs on
 // whatever token its launcher's environment carries (on the Mini, Max's, from
 // ~/.zshenv), whatever the account switch says. Null when the default cannot be
 // read or has no token: that launch is left as it was rather than refused.
 export function defaultClaudeAccountToken({ accounts, home = os.homedir() } = {}) {
   try {
-    const list = claudeAccounts({ accounts, home })
-    const account = accountNamed(list, defaultAccountName(list))
+    const account = defaultClaudeAccount({ accounts, home })
     return { center: account.name, oauthToken: accountToken(account) }
   } catch {
     return null
   }
 }
 
-export function resolveClaudeCenterLaunch({ agentConfigDir, home = os.homedir(), resume = false, center: requestedCenter, accounts } = {}) {
+// A preflight can resolve the credential source without opening the token file.
+export function resolveClaudeCenterLaunch({ agentConfigDir, home = os.homedir(), resume = false, center: requestedCenter, accounts, tokenFileOnly = false } = {}) {
   const list = claudeAccounts({ accounts, home })
   const explicit = requestedCenter !== undefined
   const account = accountNamed(list, explicit ? requestedCenter : defaultAccountName(list))
@@ -260,8 +265,9 @@ export function resolveClaudeCenterLaunch({ agentConfigDir, home = os.homedir(),
     if (explicit) throw Object.assign(new Error(`Claude account '${center}' requires a configured Claude lane; got ${agentConfigDir || '(none)'}`), { permanent: true })
     return null
   }
-  const selectedToken = () => {
-    try { return accountToken(account) } catch (error) {
+  const selectedLaunch = agentConfigDir => {
+    if (tokenFileOnly) return { center, agentConfigDir, tokenFile: account.token }
+    try { return { center, agentConfigDir, oauthToken: accountToken(account) } } catch (error) {
       if (explicit) error.permanent = true
       throw error
     }
@@ -270,7 +276,7 @@ export function resolveClaudeCenterLaunch({ agentConfigDir, home = os.homedir(),
   const lane = laneOf(agentConfigDir, list)
   if (resume) {
     if (!lane) return unsupported()
-    return { center, agentConfigDir, oauthToken: selectedToken() }
+    return selectedLaunch(agentConfigDir)
   }
   if (!lane) return null
   // A fresh launch already in the selected account's tree keeps its tree and
@@ -282,12 +288,12 @@ export function resolveClaudeCenterLaunch({ agentConfigDir, home = os.homedir(),
   // a fresh launch, a missing token leaves the launch as it was rather than
   // refusing it.
   if (lane.account === account) {
-    if (explicit) return { center, agentConfigDir, oauthToken: selectedToken() }
-    try { return { center, agentConfigDir, oauthToken: accountToken(account) } } catch { return null }
+    if (explicit) return selectedLaunch(agentConfigDir)
+    try { return selectedLaunch(agentConfigDir) } catch { return null }
   }
   const accountDir = path.join(account.configRoot, lane.relative)
   if (!fs.existsSync(path.join(accountDir, 'claude'))) {
     throw new Error(`Claude account is '${center}' but lane '${lane.relative}' has no copy for it at ${accountDir}; generate it or select another account`)
   }
-  return { center, agentConfigDir: accountDir, oauthToken: selectedToken() }
+  return selectedLaunch(accountDir)
 }

@@ -1,10 +1,11 @@
 // The seat a mint lands on is the one its policy reads: the harness its model
 // launches on, and for Claude the account the mint bills.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import os, { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { resolveClaudeCenterLaunch } from '../agent-launch/claude-center.mjs'
 import { collectSeatUsage } from '../agent-launch/provider-usage.mjs'
 import { mintSeatOf, mintSeatVerdictFrom } from './mint-seat-verdict.mjs'
 
@@ -80,6 +81,82 @@ test('Claude preflight matches the launch account and current credential source'
   }
   writeFileSync(values.team.token, 'a different fake team token')
   assert.equal(mintSeatVerdictFrom(explicit, seats, opts).usage.status, 'unknown')
+})
+
+test('a mint without an account declaration uses only the selected default Claude usage', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'mint-claude-default-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  t.mock.method(os, 'homedir', () => home)
+  const agentConfigDir = join(home, '.tlda', 'configs', 'staff-manager')
+  const maxToken = join(home, '.claude', '.fleet-oauth-token')
+  const teamToken = join(home, '.tlda', 'centers', 'team', 'oauth-token')
+  mkdirSync(join(agentConfigDir, 'claude'), { recursive: true })
+  mkdirSync(join(home, '.tlda', 'configs-team', 'staff-manager', 'claude'), { recursive: true })
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  mkdirSync(join(home, '.tlda', 'centers', 'team'), { recursive: true })
+  writeFileSync(maxToken, 'mock-default')
+  writeFileSync(teamToken, 'mock-unselected')
+  const launch = resolveClaudeCenterLaunch({ agentConfigDir, home })
+  assert.deepEqual(launch, { center: 'max', agentConfigDir, oauthToken: 'mock-default' })
+
+  const reads = []
+  const requests = []
+  // The daemon can fill its usage cache before it has a project cwd.
+  const collect = () => collectSeatUsage({ home, env: {}, installed: { claude: true }, deps: {
+    readFile: file => {
+      reads.push(file)
+      return readFileSync(file, 'utf8')
+    },
+    run: async () => ({ ok: true, stdout: JSON.stringify({ claudeAiOauth: { accessToken: 'mock-keychain' } }) }),
+    fetchFn: async (url, { method, headers }) => {
+      requests.push([new URL(url).pathname, method, headers.Authorization])
+      return { ok: true, status: 200, text: async () => JSON.stringify({
+        seven_day: { utilization: headers.Authorization === 'Bearer mock-default' ? 95 : 100 },
+        extra_usage: { is_enabled: false },
+      }) }
+    },
+    now: () => NOW,
+  } })
+  const seats = await collect()
+  const mint = { ...plan('claude', 'opus', launch.center), spawnConfig: { agentConfigDir } }
+  assert.deepEqual(mintSeatOf(mint), { harness: 'claude', account: 'max' })
+  assert.deepEqual(reads, [maxToken])
+  assert.deepEqual(requests, [
+    ['/api/oauth/usage', 'GET', 'Bearer mock-default'],
+    ['/api/oauth/usage', 'GET', 'Bearer mock-keychain'],
+  ])
+
+  const opts = { now: NOW, fresh: true, env: {} }
+  const matched = mintSeatVerdictFrom(mint, seats, opts)
+  assert.match(matched.verdict.warn, /seat is low/)
+  assert.deepEqual([matched.usage.signedIn, matched.usage.windows[0].remainingPercent, matched.usage.extraUsageEnabled], [true, 5, false])
+  const noLane = { ...plan('claude', 'opus'), spawnConfig: {} }
+  assert.deepEqual(mintSeatVerdictFrom(noLane, seats, opts), matched)
+
+  const expectUnknown = verdict => assert.deepEqual(
+    [verdict.verdict, verdict.usage.status, verdict.usage.signedIn, verdict.usage.windows, verdict.usage.extraUsageEnabled],
+    [null, 'unknown', null, [], null],
+  )
+  expectUnknown(mintSeatVerdictFrom({ ...mint, mintClaudeCenter: 'team' }, seats, opts))
+  expectUnknown(mintSeatVerdictFrom({ ...mint, spawnConfig: { agentConfigDir: join(home, 'unmatched') } }, seats, opts))
+  writeFileSync(maxToken, 'mock-rotated-credential')
+  expectUnknown(mintSeatVerdictFrom(mint, seats, opts))
+  rmSync(maxToken)
+  expectUnknown(mintSeatVerdictFrom(mint, seats, opts))
+  expectUnknown(mintSeatVerdictFrom(mint, await collect(), opts))
+  assert.deepEqual(reads, [maxToken, maxToken])
+  assert.deepEqual(requests.slice(2), [['/api/oauth/usage', 'GET', 'Bearer mock-keychain']])
+
+  writeFileSync(join(home, '.tlda', 'centers', 'current'), 'team')
+  const switched = resolveClaudeCenterLaunch({ agentConfigDir, home })
+  assert.equal(switched.center, 'team')
+  const nextMint = { ...mint, mintClaudeCenter: switched.center }
+  expectUnknown(mintSeatVerdictFrom(nextMint, seats, opts))
+  const current = mintSeatVerdictFrom(nextMint, await collect(), opts)
+  assert.equal(current.seat.account, 'team')
+  assert.equal(current.usage.signedIn, true)
+  assert.match(current.verdict.refuse, /seat is exhausted/)
+  assert.deepEqual(reads.slice(2), [teamToken])
 })
 
 test('unknown, unread, and bot mints are never refused', () => {
