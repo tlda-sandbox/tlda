@@ -4,18 +4,23 @@ import { runInNewContext } from 'node:vm'
 import test from 'node:test'
 import ts from 'typescript'
 
-const source = readFileSync(new URL('../src/overlays/AnnotationViewer.tsx', import.meta.url), 'utf8')
-const ast = ts.createSourceFile('AnnotationViewer.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+const source = readFileSync(new URL('../src/overlays/PreviewWindow.tsx', import.meta.url), 'utf8')
+const viewer = readFileSync(new URL('../src/overlays/AnnotationViewer.tsx', import.meta.url), 'utf8')
 const jumps = readFileSync(new URL('../src/canvasJump.ts', import.meta.url), 'utf8')
   .replace(/^import .*$/gm, '').replace(/^export /gm, '')
-const names = ['handleGo', 'closeViewer']
+const names = ['goToFrame', 'goToCanvas', 'onClose', 'handleGo', 'closeViewer']
 const callbacks = new Map()
-function visit(node) {
+let htmlPageBounds
+const visitIn = ast => function visit(node) {
+  if (ts.isFunctionDeclaration(node) && node.name?.text === 'htmlPageBounds') htmlPageBounds = node.getText(ast)
   if (ts.isVariableDeclaration(node) && names.includes(node.name.getText(ast))) callbacks.set(node.name.getText(ast), node.initializer.getText(ast))
   ts.forEachChild(node, visit)
 }
-visit(ast)
-const compiled = ts.transpileModule(jumps + '\n' + names.map(name => `const ${name} = ${callbacks.get(name)};`).join('\n')
+for (const text of [viewer, source]) {
+  const ast = ts.createSourceFile('viewer.tsx', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  visitIn(ast)(ast)
+}
+const compiled = ts.transpileModule(jumps + '\n' + htmlPageBounds + '\n' + names.map(name => `const ${name} = ${callbacks.get(name)};`).join('\n')
   + '\nexports.handlers = { handleGo, closeViewer, jumpHistory, followJump, beginJump, world: { currentSpatialDocument, spatialNavigationDocuments, activateSpatialDocument } };', {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
@@ -37,7 +42,7 @@ function harness({ frame = { href: '/docs/other/deck.html#claim:frame-2' }, hud 
     getPage: id => id === page,
     setCurrentPage: id => { page = id },
     getShape: id => shapes.get(id),
-    getShapePageBounds: () => ({ x: 400, y: 500, w: 520, h: 420, center: { x: 660, y: 710 } }),
+    getShapePageBounds: () => ({ x: 400, y: 500, w: 520, h: markdown ? 14000 : 420, center: { x: 660, y: 710 } }),
     getSelectedShapeIds: () => [...selection],
     setSelectedShapes: ids => { selection = ids },
     select: id => { selection = [id] },
@@ -55,7 +60,7 @@ function harness({ frame = { href: '/docs/other/deck.html#claim:frame-2' }, hud 
   runInNewContext(compiled, {
     shownRef: { current: { camera: markdown?.camera } },
     canvasWrapRef: { current: { clientHeight: 450, querySelector: () => ({ clientHeight: markdown?.clipHeight }) } },
-    exports, data, mainEditor: editor, targetBounds: data.bounds, size: { w: 650, h: 450 },
+    exports, data, mainEditor: editor, paperOffset: { current: null }, size: { w: 650, h: 450 },
     openingRef, openSequenceRef: sequence,
     atom: (_, initial) => {
       let current = initial

@@ -28,7 +28,7 @@ test('pinned annotation canvas owns pointer and wheel events', () => {
 })
 
 test('viewer capture handlers pin previews and yield pinned canvases', () => {
-  const source = readFileSync(new URL('../src/overlays/AnnotationViewer.tsx', import.meta.url), 'utf8')
+  const source = readFileSync(new URL('../src/overlays/PreviewWindow.tsx', import.meta.url), 'utf8')
   assert.match(source, /state === 'hovering'.*clickStartRef\.current = \{ x: e\.clientX, y: e\.clientY \}/s)
   assert.match(source, /Math\.sqrt\(dx \* dx \+ dy \* dy\) < 5\) pinPreview\(\)/)
   assert.match(source, /hitPolicy: 'chrome-catches-content-pans'/)
@@ -48,7 +48,8 @@ test('viewer capture handlers pin previews and yield pinned canvases', () => {
     assert.ok(body.includes('if (shouldLetPreviewCanvasPan(e))'))
     assert.ok(body.includes('if (shouldLetResizeHandleOwnEvent(e)) return'))
   }
-  assert.match(source, /readOnly=\{state === 'hovering'\}/)
+  const viewer = readFileSync(new URL('../src/overlays/AnnotationViewer.tsx', import.meta.url), 'utf8')
+  assert.match(viewer, /readOnly=\{state === 'hovering'\}/)
 })
 
 test('document traversal carries the fleet in both directions', () => {
@@ -57,7 +58,7 @@ test('document traversal carries the fleet in both directions', () => {
   const jumps = readFileSync(new URL('../src/canvasJump.ts', import.meta.url), 'utf8')
   assert.match(jumps, /spatialDocumentId: currentSpatialDocument/)
   assert.match(source, /if \(sourceDocument && targetDocument\) \{\s+activateSpatialDocument\(mainEditor, sourceDocument, targetDocument, cam\)\s+\}/)
-  const handleGo = source.slice(source.indexOf('const handleGo'), source.indexOf('const closeViewer'))
+  const handleGo = source.slice(source.indexOf('const goToFrame'), source.indexOf('const onShow'))
   const enterView = jumps.slice(jumps.indexOf('function followJump'))
   assert.doesNotMatch(handleGo, /isPhoneViewportSurface/)
   assert.match(handleGo, /activateSpatialDocument/)
@@ -65,7 +66,7 @@ test('document traversal carries the fleet in both directions', () => {
 })
 
 test('annotation viewer has one layout and interaction path at every viewport width', () => {
-  const source = readFileSync(new URL('../src/overlays/AnnotationViewer.tsx', import.meta.url), 'utf8')
+  const source = ['PreviewWindow', 'AnnotationViewer'].map(name => readFileSync(new URL(`../src/overlays/${name}.tsx`, import.meta.url), 'utf8')).join('\n')
   const css = readFileSync(new URL('../src/overlays/AnnotationViewer.css', import.meta.url), 'utf8')
   const documentSource = readFileSync(new URL('../src/SvgDocument.tsx', import.meta.url), 'utf8')
   const appCss = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8')
