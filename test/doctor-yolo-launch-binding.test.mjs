@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -10,8 +10,23 @@ import { MintStore, resolveLoginFleetId } from '../daemon/mint-store.mjs'
 import { activeEnvName } from '../agent-launch/identity.mjs'
 import { getMachineId } from '../shared/config.mjs'
 
+// Keep the launcher's interaction-mode record inside the test home.
+test.beforeEach(t => {
+  const home = process.env.HOME
+  const dir = mkdtempSync(join(tmpdir(), 'doctor-home-'))
+  process.env.HOME = dir
+  t.after(() => {
+    if (home === undefined) delete process.env.HOME
+    else process.env.HOME = home
+    rmSync(dir, { recursive: true, force: true })
+  })
+})
+
 function tempPaths() {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-doctor-yolo-launch-'))
+  writeFileSync(join(dir, '.tlda-daemon.yaml'), `agentConfigDir: ${JSON.stringify(dir)}\n`)
+  mkdirSync(join(dir, 'claude'))
+  writeFileSync(join(dir, 'claude', 'CLAUDE.md'), 'Test project instructions')
   return {
     dir,
     localAgentLedgerPath: join(dir, 'fleet-daemon.db'),
@@ -33,11 +48,29 @@ function baseParams(paths, deps = {}) {
     _deps: {
       resolveApi: () => 'http://localhost:3000',
       uniqueSessionName: async () => 'fleet-yolo-test',
-      spawnTmux: async () => true,
       ...deps,
+      async spawnTmux(session, cwd, command) {
+        // The test owns the private script because no shell sources it.
+        const script = /^source '([^']+)'$/.exec(command)?.[1]
+        try {
+          return deps.spawnTmux ? await deps.spawnTmux(session, cwd, script ? readFileSync(script, 'utf8') : command) : true
+        } finally {
+          if (script) rmSync(script, { force: true })
+        }
+      },
     },
   }
 }
+
+test('doctor yolo refuses a fresh unconfigured launch before allocating a session or mint', async t => {
+  const paths = tempPaths()
+  t.after(() => rmSync(paths.dir, { recursive: true, force: true }))
+  rmSync(join(paths.dir, '.tlda-daemon.yaml'))
+  const params = baseParams(paths, { uniqueSessionName: () => assert.fail('allocated a session') })
+  await assert.rejects(launchDoctorYolo(params), { code: 'missing-project-guidance' })
+  const store = new MintStore(paths.mintStorePath, { defaultEnvName: 'testing' })
+  try { assert.equal(store.get(params.localAgentId), null) } finally { store.close() }
+})
 
 test('doctor yolo binds the local mint to a fleet id when the server is reachable', async () => {
   const paths = tempPaths()
@@ -55,6 +88,7 @@ test('doctor yolo binds the local mint to a fleet id when the server is reachabl
 
     assert.equal(result.registrationDeferred, false)
     assert.equal(result.fleetId, 'fleet:doctor-yolo-launch-test')
+    assert.equal(result.model, 'test-model')
 
     const ledger = createLocalAgentLedger(paths.localAgentLedgerPath)
     try {
@@ -115,6 +149,7 @@ test('doctor yolo puts the daemon key in the launched process environment', asyn
     }
     assert.ok(cmd.includes(`FLEET_DAEMON_KEY='${expected}'`),
       `launched command carries no daemon key: expected FLEET_DAEMON_KEY='${expected}'`)
+    assert.ok(cmd.includes(join(paths.dir, 'claude')), 'the launched command uses the configured project guidance')
   } finally {
     rmSync(paths.dir, { recursive: true, force: true })
   }
@@ -166,6 +201,7 @@ test('doctor yolo asked twice for a running name launches once', async () => {
     assert.equal(first.reused, undefined)
     assert.equal(launches, 1)
 
+    rmSync(join(paths.dir, '.tlda-daemon.yaml'))
     const second = await launchDoctorYolo(baseParams(paths, deps))
     assert.equal(second.reused, true)
     assert.equal(launches, 1, 'the second call must not start a second process')

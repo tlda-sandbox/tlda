@@ -2441,6 +2441,8 @@ function mintLaneWarningFor(plan, params = {}) {
 async function rpcMint(params = {}) {
   const plan = resolveMintPlan(params)
   const { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter } = plan
+  const refusal = agentLauncher.mintGuidanceRefusal({ cwd, config: spawnConfig, kind: explicitKind || modelSpec.harness, claudeCenter: mintClaudeCenter })
+  if (refusal) return refusal
   const laneWarning = mintLaneWarningFor(plan, params)
   if (laneWarning) log.warn(laneWarning)
   const spawnerGrant = resolveSpawnerGrant({

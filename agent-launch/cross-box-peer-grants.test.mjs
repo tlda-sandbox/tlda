@@ -381,12 +381,14 @@ test('cross-box mapped peer grant clamps cleanly through resolveSpawnGrant and p
   assert.deepEqual(modelCapped.permissionGrant, { type: 'permission-intersection', profiles: ['app-dev', 'math'] })
 
   // 3. End-to-end createAgentLauncher path resolves peer grant and persists child grant in destination ledger.
+  fs.mkdirSync(path.join(dir, 'claude'))
+  fs.writeFileSync(path.join(dir, 'claude', 'CLAUDE.md'), 'Test project instructions')
   const launchedCalls = []
   const launcher = createAgentLauncher({
     activeEnvName: 'testing',
     configDir: dir,
     loadDaemonLaunchConfig: () => ({}),
-    loadDaemonConfigForCwd: () => daemonConfig,
+    loadDaemonConfigForCwd: () => ({ ...daemonConfig, agentConfigDir: dir }),
     log: { info() {}, warn() {} },
     machineId: 'box-b',
     permissionLedger: ledger,
