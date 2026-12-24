@@ -11,6 +11,10 @@ registerHooks({ load(url, context, next) {
   const stub = (source: string) => ({ format: 'module' as const, shortCircuit: true, source })
   if (url.endsWith('/src/overlays/SlideIframePreview.tsx')) return stub('export const SlideIframePreview = ({ frame }) => React.createElement("p", null, frame.mode)')
   if (url.endsWith('/src/overlays/PaperItemFrame.tsx')) return stub('export const PaperItemFrame = () => React.createElement("p", null, "paper")')
+  // The chat's own contents are not under test; its Maximize control is.
+  if (url.endsWith('/src/shapes/FleetChatShape.tsx')) return stub('export const FleetChatMounted = ({ maximize }) => React.createElement("button", { id: "maximize", onClick: maximize.toggle })')
+  if (url.endsWith('/src/fleet-data-adapter.ts')) return stub('export const useFleetIdentity = () => ({ id: null })')
+  if (url.endsWith('/src/livePerfUpload.ts')) return stub('export const postLivePerf = () => {}')
   if (/\.css(?:\?raw)?$/.test(url)) return stub('export default ""')
   return next(url, context)
 } })
@@ -19,6 +23,7 @@ const dom = new JSDOM('<!doctype html><button id="outside"></button><div id="roo
 Object.assign(globalThis, {
   window: dom.window, document: dom.window.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement,
   HTMLInputElement: dom.window.HTMLInputElement, CustomEvent: dom.window.CustomEvent, localStorage: dom.window.localStorage,
+  getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window), IS_REACT_ACT_ENVIRONMENT: true,
 })
 Object.assign(dom.window, { __TLDA_CONFIG__: {
@@ -97,6 +102,21 @@ test('a place on a canvas opens nothing, and leaves an open preview alone', asyn
   await request(undefined)
   assert.equal(shown(), 'slide')
   await click('[aria-label="Close viewer"]')
+})
+
+test('Escape over a maximized chat closes the preview, and the next Escape restores the chat', async () => {
+  const { IndexChatPanel } = await import('../src/fleet/StandaloneChatPanel')
+  await act(async () => root.render(<IndexChatPanel filter={[]} onFilterCommit={() => {}} />))
+  const escape = async () => {
+    await act(async () => { document.body.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    await settle()
+    return { preview: shown(), maximized: has('.index-chat-maximized') }
+  }
+  await click('#maximize')
+  await request(slide, false)
+  assert.equal(shown(), 'slide')
+  assert.deepEqual(await escape(), { preview: undefined, maximized: true })
+  assert.deepEqual(await escape(), { preview: undefined, maximized: false })
 })
 
 test('the window neither imports tldraw nor takes an editor', () => {
