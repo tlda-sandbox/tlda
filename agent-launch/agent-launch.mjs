@@ -5,6 +5,7 @@ import { detectSpawnStartupFailureTranscript } from '../agent-runtime/daemon-gua
 import { probeSpawnAvailability } from './availability.mjs'
 import { newFleetId } from './identity.mjs'
 import { readDaemonConfigForCwd, resolveSpawnerGrant, withDaemonModelAliases } from './permission-ledger.mjs'
+import { mintGuidanceRefusal } from './mint-guidance.mjs'
 import { resolveModelSpec } from './models.mjs'
 import { isIntentionalEmptyPermissionSet, permissionSetConfersNothing } from './permissions.mjs'
 import { bindAgentRoute } from './route-binding.mjs'
@@ -302,6 +303,10 @@ export function createAgentLauncher({
           : resolveModelSpec(model, { config: spawnConfig })
         launchModel = launchModelSpec.id
         launchKind = launchModelSpec.harness
+      }
+      if (!sessionId && !respawn && !refresh) {
+        const refusal = mintGuidanceRefusal({ cwd: resolvedCwd, config: daemonConfig, kind: launchKind })
+        if (refusal) return refusal
       }
       if (respawn) {
         const own = requestedAgentId ? permissionLedger.get(requestedAgentId) : null
@@ -746,6 +751,7 @@ export function createAgentLauncher({
   }
 
   return {
+    mintGuidanceRefusal,
     handlers: {
       spawn,
       wake,

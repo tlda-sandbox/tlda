@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -9,6 +9,18 @@ import { createLocalAgentLedger } from '../agent-launch/local-agent-ledger.mjs'
 import { MintStore, resolveLoginFleetId } from '../daemon/mint-store.mjs'
 import { activeEnvName } from '../agent-launch/identity.mjs'
 import { getMachineId } from '../shared/config.mjs'
+
+// Keep the launcher's interaction-mode record inside the test home.
+test.beforeEach(t => {
+  const home = process.env.HOME
+  const dir = mkdtempSync(join(tmpdir(), 'doctor-home-'))
+  process.env.HOME = dir
+  t.after(() => {
+    if (home === undefined) delete process.env.HOME
+    else process.env.HOME = home
+    rmSync(dir, { recursive: true, force: true })
+  })
+})
 
 function tempPaths() {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-doctor-yolo-launch-'))
@@ -33,11 +45,48 @@ function baseParams(paths, deps = {}) {
     _deps: {
       resolveApi: () => 'http://localhost:3000',
       uniqueSessionName: async () => 'fleet-yolo-test',
-      spawnTmux: async () => true,
+      // Not this machine's own daemon.yaml, whose settings these tests must not read.
+      daemonConfigFile: join(paths.dir, 'daemon.yaml'),
       ...deps,
+      async spawnTmux(session, cwd, command) {
+        // The test owns the private script because no shell sources it.
+        const script = /^source '([^']+)'$/.exec(command)?.[1]
+        try {
+          return deps.spawnTmux ? await deps.spawnTmux(session, cwd, script ? readFileSync(script, 'utf8') : command) : true
+        } finally {
+          if (script) rmSync(script, { force: true })
+        }
+      },
     },
   }
 }
+
+test('doctor yolo follows requireGuidance, and still launches when daemon.yaml cannot be read', async t => {
+  const paths = tempPaths()
+  t.after(() => rmSync(paths.dir, { recursive: true, force: true }))
+  const daemonConfig = join(paths.dir, 'daemon.yaml')
+  const guidance = join(paths.dir, 'guidance')
+  const launch = async () => {
+    let command
+    await launchDoctorYolo(baseParams(paths, {
+      ensureServer: async () => false,
+      sessionRuntimeState: async () => ({ runtime: null }),
+      spawnTmux: async (_session, _cwd, cmd) => { command = cmd; return true },
+    }))
+    return command
+  }
+  writeFileSync(join(paths.dir, '.tlda-daemon.yaml'), `agentConfigDir: ${JSON.stringify(guidance)}\n`)
+  assert.ok(!(await launch()).includes(guidance), 'with the setting off, project configuration does not change the launch')
+  writeFileSync(daemonConfig, 'requireGuidance: [\n')
+  assert.ok(await launch(), 'the repair command works while daemon.yaml is broken')
+
+  writeFileSync(daemonConfig, 'requireGuidance: true\n')
+  const refused = baseParams(paths, { sessionRuntimeState: async () => ({ runtime: null }), uniqueSessionName: () => assert.fail('allocated a session') })
+  await assert.rejects(launchDoctorYolo(refused), { code: 'missing-project-guidance' })
+  mkdirSync(join(guidance, 'claude'), { recursive: true })
+  writeFileSync(join(guidance, 'claude', 'CLAUDE.md'), 'Project guidance')
+  assert.ok((await launch()).includes(join(guidance, 'claude')), 'the session loads the guidance that let it start')
+})
 
 test('doctor yolo binds the local mint to a fleet id when the server is reachable', async () => {
   const paths = tempPaths()

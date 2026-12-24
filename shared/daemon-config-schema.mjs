@@ -52,6 +52,10 @@ export const DAEMON_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   'suggestRestartCooldown',
   'agentCap',
   'terminalInputAllowed',
+  // True refuses a new local agent whose folder configures no guidance for its
+  // harness (agent-launch/mint-guidance.mjs). Absent or false starts it as
+  // usual. The machine owner's rule, so a project override cannot carry it.
+  'requireGuidance',
   // Named subscription sets, in the `{ default, values }` form `models:` and
   // `environments:` use. Added to the ordinary direct/group slots at mint by
   // shared/subscriptions.mjs. Delivery matches persisted subscription rows;
@@ -281,6 +285,9 @@ export function validateDaemonConfigTopLevel(root, label = 'daemon config') {
   if (config.terminalInputAllowed !== undefined && typeof config.terminalInputAllowed !== 'boolean') {
     throw new Error(`${label}: "terminalInputAllowed" must be a boolean`)
   }
+  if (config.requireGuidance !== undefined && typeof config.requireGuidance !== 'boolean') {
+    throw new Error(`${label}: "requireGuidance" must be a boolean`)
+  }
   validateDaemonSubscriptions(config.subscriptions, label)
   validateLaunchdEnv(config.launchdEnv, label)
   validateDaemonPeerGrants(config.peerGrants, config.profiles, label)
@@ -382,6 +389,9 @@ export function validateDaemonSubscriptions(block, label = 'daemon config') {
 }
 
 export function validateProjectDaemonOverrideTopLevel(root, label = 'project daemon override') {
+  if (isRecord(root) && root.requireGuidance !== undefined) {
+    throw new Error(`${label}: "requireGuidance" applies to the whole machine. Set it in the machine's daemon.yaml, not in a project's .tlda-daemon.yaml`)
+  }
   return validateTopLevelKeys(root, PROJECT_DAEMON_OVERRIDE_TOP_LEVEL_KEYS, label)
 }
 
