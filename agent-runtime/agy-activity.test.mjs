@@ -1401,12 +1401,7 @@ async function agySettleHarness(t) {
   })
   const sync = createGitProjectSync({
     sourceDir: checkout, project: 'paper', daemonId: 'daemon-a', bindingId: 'binding-a', remote, log: quiet,
-    resolveActor: async (members, readContent) => {
-      if (!members.length) return { unknown: 'no-members' }
-      const found = await ingestor.resolveCommittedEditor(checkout, members, readContent)
-      return found ? { actor: found } : { unknown: 'no-observed-edit' }
-    },
-    settleActor: (members, readContent, revision) => ingestor.settleCommittedEdits(checkout, members, readContent, revision),
+    resolveActor: (members, readContent) => ingestor.resolveCommittedEditor(checkout, members, readContent),
     onSubmitted: async () => {},
   })
   const lastSeen = new Map()

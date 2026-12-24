@@ -721,17 +721,9 @@ const sourceSync = createGitSyncManager({
   fetchViewing: () => daemonApi('GET', '/api/fleet/viewing'),
   // Commit-time actor stamp, answered from the ingester's edit records: the
   // newest unconsumed record whose content this commit carries
-  // (`resolveCommittedEditor`). A failed lookup throws into the sync's
-  // `actorMessageBody`, which stamps `record-failed` and still commits.
-  resolveProposalActor: async ({ sourceDir, members, readContent }) => {
-    if (!Array.isArray(members) || members.length === 0) return { unknown: 'no-members' }
-    const agent = await jsonlIngestor.resolveCommittedEditor(sourceDir, members, readContent)
-    return agent ? { actor: agent } : { unknown: 'no-observed-edit' }
-  },
-  // Once the revision is submitted, the records it committed are consumed and
-  // credit no later settle.
-  settleProposalActor: ({ sourceDir, members, readContent, revision }) =>
-    jsonlIngestor.settleCommittedEdits(sourceDir, members, readContent, revision),
+  // (`resolveCommittedEditor`). This also selects what to consume on admission.
+  resolveProposalActor: ({ sourceDir, members, readContent }) =>
+    jsonlIngestor.resolveCommittedEditor(sourceDir, members, readContent),
   // The admission names the actor the revision's own trailer names, so the
   // chat message and the commit cannot disagree.
   onProposalSubmitted: async ({ project, revision, proposalRef, forceRebuild = false, explicitOperation, teaching, actor = null }) => {

@@ -1000,9 +1000,9 @@ export function createJsonlIngestor({
   // Edit/Write record first, then a shell command naming the file. Returns
   // matches oldest-first, or [] when none match.
   //
-  // A record credits exactly one settle. `settleEditors` consumes what a
-  // settle committed, and a consumed record is skipped here, so an earlier
-  // agent's edit never stamps a later settle of the same file. With nothing
+  // A record credits exactly one settle. Its selection is consumed when
+  // the revision is admitted or its inputs are already accepted. A consumed
+  // record is skipped on later settles of the same file. With nothing
   // unconsumed the answer is [] and the trailer says unknown.
   //
   // `contents` (absolute path -> committed text, or null for a path the
@@ -1043,14 +1043,6 @@ export function createJsonlIngestor({
     }
     return []
   }
-  // Mark every record `resolveEditor` would answer for this settle as
-  // consumed by `revision`. Returns the agents it consumed, oldest-first.
-  function settleEditors(absPaths, { contents = null, revision } = {}) {
-    if (!revision) return []
-    const found = unconsumedEditors(absPaths.map(canonPath), contents)
-    for (const rec of found) rec.consume(revision)
-    return found.map(rec => rec.agentId)
-  }
   // The absolute paths `resolveEditor` could answer for, so a caller reads
   // committed content only for files somebody has an unconsumed record on.
   function editedPaths(absPaths) {
@@ -1083,19 +1075,20 @@ export function createJsonlIngestor({
     return { paths: [...byAbsolute.keys()], contents }
   }
   async function resolveCommittedEditor(sourceDir, members, readContent) {
-    if (!sourceDir || !Array.isArray(members) || members.length === 0) return null
+    if (!sourceDir || !Array.isArray(members) || members.length === 0) return { unknown: 'no-members' }
     const { paths, contents } = await committedContents(sourceDir, members, readContent)
-    const found = resolveEditor(paths, { contents })
+    const found = unconsumedEditors(paths, contents)
+    if (!found.length) return { unknown: 'no-observed-edit' }
     // A record matched by its content outranks one matched only by file name
     // (no hashes, a deletion, or boilerplate-only lines); newest wins within.
     const credited = found.filter(rec => rec.match === 'content')
     const pick = credited.length ? credited : found
-    return pick.length ? pick[pick.length - 1].agentId : null
-  }
-  async function settleCommittedEdits(sourceDir, members, readContent, revision) {
-    if (!sourceDir || !Array.isArray(members) || members.length === 0 || !revision) return []
-    const { paths, contents } = await committedContents(sourceDir, members, readContent)
-    return settleEditors(paths, { contents, revision })
+    return {
+      actor: pick[pick.length - 1].agentId,
+      consume: revision => {
+        for (const record of found) record.consume(revision)
+      },
+    }
   }
 
   async function syncSessionWatchers(input) {
@@ -2327,9 +2320,7 @@ export function createJsonlIngestor({
     nativeSubagentCwd,
     nativeSubagentRouteForToolUse,
     resolveEditor,
-    settleEditors,
     resolveCommittedEditor,
-    settleCommittedEdits,
     recordEdit,
     recordCommand,
     hasWatcherForAgent,

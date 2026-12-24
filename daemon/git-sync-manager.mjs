@@ -170,7 +170,7 @@ export function describeRecoveryProbeFailure({ project, sourceDir, error, observ
     + `(recovery probe failed at ${when}): ${detail}`
 }
 
-export function createGitSyncManager({ bindingsFile, daemonId, server, token = null, log = console, watch = watchSourceTree, execFile: rawExecFile = defaultExecFile, createProjectSync = createGitProjectSync, remoteUrlFor = null, quietMs = 250, recoverySweepMs = 1500, recoveryBackoffBaseMs = RECOVERY_BACKOFF_BASE_MS, recoveryBackoffCapMs = RECOVERY_BACKOFF_CAP_MS, fetchViewing = null, ownsSourceDir = null, onProposalSubmitted = null, onDocumentsDropped = async () => {}, onSyncRefused = async () => {}, onSyncChanged = async () => {}, onSourceStartupWarning = async () => {}, onRemotePublishFailed = async () => {}, addDocumentRoot = null, resolveProposalActor = null, settleProposalActor = null, preserveAcceptedBuildTree = false, automaticEdits = true, followSandboxRename = launchSandboxRename, recoveryOperation = 'unknown', syncRefusalReminderMs = SYNC_REFUSAL_REMINDER_MS, branchRefusalAfterMs = 60_000 } = {}) {
+export function createGitSyncManager({ bindingsFile, daemonId, server, token = null, log = console, watch = watchSourceTree, execFile: rawExecFile = defaultExecFile, createProjectSync = createGitProjectSync, remoteUrlFor = null, quietMs = 250, recoverySweepMs = 1500, recoveryBackoffBaseMs = RECOVERY_BACKOFF_BASE_MS, recoveryBackoffCapMs = RECOVERY_BACKOFF_CAP_MS, fetchViewing = null, ownsSourceDir = null, onProposalSubmitted = null, onDocumentsDropped = async () => {}, onSyncRefused = async () => {}, onSyncChanged = async () => {}, onSourceStartupWarning = async () => {}, onRemotePublishFailed = async () => {}, addDocumentRoot = null, resolveProposalActor = null, preserveAcceptedBuildTree = false, automaticEdits = true, followSandboxRename = launchSandboxRename, recoveryOperation = 'unknown', syncRefusalReminderMs = SYNC_REFUSAL_REMINDER_MS, branchRefusalAfterMs = 60_000 } = {}) {
   if (!bindingsFile || !daemonId || !server) throw new Error('bindingsFile, daemonId, and server are required')
   const recordSourceTiming = createSourceTimingLog(log)
 
@@ -660,16 +660,9 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       // No callback, no confirmation: a failed push then stays failed
       // (git-project-sync refuses to read a missing callback as admission).
       onSubmitted: onProposalSubmitted ? event => onProposalSubmitted({ project: item.project, sourceDir: item.sourceDir, ...event }) : null,
-      // The commit-time actor stamp. Same lookup the post-push admission uses,
-      // moved to where the commit is written so the answer travels with the
-      // revision instead of beside it.
+      // Resolve the actor and select the observations together, at commit time.
       resolveActor: typeof resolveProposalActor === 'function'
         ? (members, readContent) => resolveProposalActor({ project: item.project, sourceDir: item.sourceDir, members, readContent })
-        : null,
-      // The same records, consumed once the revision that committed them is
-      // submitted, so they never credit another settle.
-      settleActor: typeof settleProposalActor === 'function'
-        ? (members, readContent, revision) => settleProposalActor({ project: item.project, sourceDir: item.sourceDir, members, readContent, revision })
         : null,
     })
     const watchedMembers = new Set()

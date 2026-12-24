@@ -52,11 +52,7 @@ async function harness(t) {
   })
   const sync = createGitProjectSync({
     sourceDir: checkout, project: 'paper', daemonId: 'daemon-a', bindingId: 'binding-a', remote, log: quiet,
-    resolveActor: async (members, readContent) => {
-      const agent = await ingestor.resolveCommittedEditor(checkout, members, readContent)
-      return agent ? { actor: agent } : { unknown: 'no-observed-edit' }
-    },
-    settleActor: (members, readContent, revision) => ingestor.settleCommittedEdits(checkout, members, readContent, revision),
+    resolveActor: (members, readContent) => ingestor.resolveCommittedEditor(checkout, members, readContent),
     onSubmitted: async () => {},
   })
   // A Claude transcript line for an Edit, parsed by the real extractor and
