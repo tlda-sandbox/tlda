@@ -295,6 +295,14 @@ const BINDER_HEAD = /\(\s*(?:[^\s:()]+\s+)*[^\s:()]+\s*:\s*(?:∀[^,]*,\s*)?\(*\
 const PREMISE_HEAD = /(?:→\s*|,\s*|^\s*)\(*\s*([A-Za-z_][A-Za-z0-9_'.₀-₉]*)/gmu
 const SECTION_MEMBERS = new Set(['assumption', 'definition'])
 
+// A remark can state a result as a Prop definition with a named proof.
+// An ordinary theorem under the same label is a result about the item.
+export function paperLeanStatementBlocks(kind, blocks) {
+  if (kind === 'claim') return blocks.filter(b => b.kind === 'theorem')
+  return blocks.filter(b => b.kind === 'structure' || b.kind === 'def'
+    || (kind === 'remark' && b.kind === 'theorem' && b.provedBy))
+}
+
 /**
  * @param targets [{ target, root, read, theoremMap, body }] — the body target first.
  * @param companions [{ file, content }] — Lean files under checks/.
@@ -403,7 +411,9 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
       const provedBy = main?.kind === 'def' && leanBlockProvedBy(companion.content, block).some(line => !line.error)
       const check = main?.kind === 'theorem' || provedBy
         ? (parsed?.error ? { status: 'check-failed', error: `${leanCheckRecordPath(companion.file)}: ${parsed.error}` }
-          : leanCheckStatus({ record: parsed?.record, label: block.label, part: block.part, currentSha256: sha256, declaration: main.name, uses: block.uses }))
+          : leanCheckStatus({ record: parsed?.record, label: block.label, part: block.part, currentSha256: sha256, declaration: main.name,
+            // A lone record for one of a remark's results cannot speak for its siblings.
+            requireDeclaration: provedBy && item.kind === 'remark', uses: block.uses }))
         : null
       // `-- differs: <label> — <reason>`: the author's account of a difference
       // between this theorem's statement and the paper's.
@@ -528,10 +538,8 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
   }
 
   const pairing = (item, lean, fields) => {
-    const want = item.kind === 'claim' ? 'theorem' : item.kind === 'section' ? null : 'definition'
-    const matches = lean.filter(b => want === 'theorem' ? b.kind === 'theorem' : (b.kind === 'structure' || b.kind === 'def'))
-    if (want === null) return lean.length ? 'paired' : 'none'
-    if (matches.length) return 'paired'
+    if (item.kind === 'section') return lean.length ? 'paired' : 'none'
+    if (paperLeanStatementBlocks(item.kind, lean).length) return 'paired'
     if (lean.some(b => b.kind !== 'none')) return 'kind-mismatch'
     if (fields.length) return 'fields'
     if (lean.length) return 'empty-header'

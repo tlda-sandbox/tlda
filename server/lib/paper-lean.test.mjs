@@ -565,6 +565,73 @@ test('"proved by" and "argument" open their declarations, each drawn with its pr
   assert.match(md, /data-lean-label="lean:P\.deepArgument"[^]*?<div class="lean-unfolded lean-proof">\n<p class="lean-unfolded-label">Proof · 2 lines/)
 })
 
+test('two proved definitions on one remark each show their own statement, status and proof', async () => {
+  const { createHash } = await import('node:crypto')
+  const { paperLeanCorrespondence } = await import('../../shared/paper-lean-correspondence.mjs')
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
+  const label = 'rem:pair'
+  const tex = [
+    '\\begin{lemma}\\label{lem:main}A result.\\end{lemma}',
+    '\\begin{proof}Use \\ref{rem:pair}.\\end{proof}',
+    '\\begin{remark}\\label{rem:pair}Two results.\\end{remark}',
+  ].join('\n')
+  const file = 'checks/Pair.lean'
+  const content = [
+    'namespace P',
+    'def Counts : Prop := True',
+    '-- ---- \\ref{rem:pair} ----',
+    '-- > Two results.',
+    '-- proved by: weightsProof',
+    'def weights : Prop :=',
+    '  Counts → True',
+    '-- ---- \\ref{rem:pair} ----',
+    '-- > Two results.',
+    '-- proved by: remainderProof',
+    'def remainder : Prop :=',
+    '  Counts → 1 = 1',
+    'end P',
+  ].join('\n')
+  const companions = [{ file, content }, { file: 'checks/Proof.lean', content: [
+    'namespace P', 'theorem weightsProof : weights := fun _ => trivial',
+    'theorem remainderProof : remainder := fun _ => rfl', 'end P',
+  ].join('\n') }]
+  const targets = [{ target: 'main', root: 'main.tex', read: () => tex, body: true }]
+  const leanIndex = leanDeclarationIndex(companions)
+  const weights = { label, name: 'P.weights', provedBy: 'P.weightsProof', statement: 'Counts → True' }
+  const remainder = { label, name: 'P.remainder', provedBy: 'P.remainderProof', statement: 'Counts → 1 = 1', sorry: true }
+  const render = endpoints => {
+    const records = new Map()
+    if (endpoints) records.set(file, JSON.stringify({ version: 1, toolchain: 'leanprover/lean4:v4.36.0', file,
+      sha256: createHash('sha256').update(content).digest('hex'), ok: true, endpoints }))
+    const { rows, reached } = paperLeanCorrespondence({ targets, companions, records })
+    const remark = rows.find(r => !r.repeat && r.label === label)
+    assert.equal(remark.via, 'proof')
+    assert.equal(remark.lean.pairing, 'paired')
+    const md = paperLeanSections({ revision: 'a'.repeat(40), targets, rows, reached }, { leanIndex }).map(s => s.markdown).join('\n')
+    assert.doesNotMatch(md, /kind mismatch|assumed in Lean, not proved/)
+    assert.match(md, /Lean hypothesis:[^]*?Counts/)
+    const first = md.indexOf('**weights**')
+    const second = md.indexOf('**remainder**')
+    assert.ok(first >= 0 && second > first)
+    return [md.slice(first, second), md.slice(second).split('</div>')[0]]
+  }
+  for (const item of render()) assert.match(item, /○ not checked/)
+  const [one, two] = render([remainder, weights])
+  assert.match(one, /✓ checked[^]*proved by [^]*data-lean-jump-label="lean:P\.weightsProof"/)
+  assert.doesNotMatch(one, /◐ partial|remainderProof/)
+  assert.match(two, /◐ partial[^]*proved by [^]*data-lean-jump-label="lean:P\.remainderProof"/)
+  assert.doesNotMatch(two, /✓ checked|weightsProof/)
+  const [missing, only] = render([remainder])
+  assert.match(missing, /○ not checked/)
+  assert.doesNotMatch(missing, /remainderProof|◐ partial/)
+  assert.match(only, /◐ partial/)
+  const ordinary = paperLeanCorrespondence({ targets, companions: [
+    { file, content: '-- ---- \\ref{rem:pair} ----\ntheorem about : True := trivial\n' },
+  ] })
+  assert.equal(ordinary.rows.find(r => r.label === label).lean.pairing, 'kind-mismatch')
+})
+
 test('a definition opened from the column shows its notation, each meaning linked through field access', async () => {
   const { paperLeanSections } = await import('./paper-lean.mjs')
   const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')

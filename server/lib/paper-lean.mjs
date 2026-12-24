@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
-import { paperLeanCorrespondence } from '../../shared/paper-lean-correspondence.mjs'
+import { paperLeanCorrespondence, paperLeanStatementBlocks } from '../../shared/paper-lean-correspondence.mjs'
 import { paperLeanAnchor } from '../../shared/paper-lean-anchor.mjs'
 import { maskLeanNonCode } from '../../shared/symbolic-reading.mjs'
 import { isCompanionPath } from '../../shared/tex-deps.mjs'
@@ -1206,15 +1206,17 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
 function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf = k => k.split('\u0000')[1], rowOf = () => null, chip = null, nextLink = null, defs = null, printedAt = null } = {}) {
   const out = []
   const lean = row.lean
+  const pairs = paperLeanStatementBlocks(row.kind, lean.blocks)
+  // A remark may contain independent results. Give each its own check and proof.
+  const separate = row.kind === 'remark' && pairs.some(b => b.provedBy)
   // An assumption's or definition's statement is its definition; a theorem
   // beside it is a result about it (a sufficient condition), which neither
   // gives the item its status nor counts in its mapping.
-  const theorem = lean.blocks.find(b => b.kind === 'theorem' && (row.kind === 'claim' || b.provedBy))
+  const theorem = separate ? null : lean.blocks.find(b => b.kind === 'theorem' && (row.kind === 'claim' || b.provedBy))
   const about = row.kind === 'claim' ? [] : lean.blocks.filter(b => b.kind === 'theorem' && !b.provedBy && b.qualified)
   // A theorem with Lean tells its mapping under its statement; the marks and
   // chips above the statement are for the rest.
   const story = chip && nextLink ? mappingStory(row, { rowOf, chip, nextLink, nameOf, defs }) : null
-  const pairs = row.kind === 'claim' ? lean.blocks.filter(b => b.kind === 'theorem') : lean.blocks.filter(b => b.kind === 'structure' || b.kind === 'def')
   // What proves the result, and where its argument is (`-- argument: <name>`
   // in the block): each opens its declaration, drawn with its proof.
   const proofLink = (qualified, title) => {
@@ -1222,29 +1224,34 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     const go = defs?.canvas.jump(qualified, itemName(row), { proof: true })
     return go ? `<span role="button" tabindex="0" class="lean-def"${go} title="${escapeHtml(title)}">${shown}</span>` : shown
   }
-  const argumentNames = defs ? [...new Set((theorem ? [theorem] : pairs).flatMap(block => [...String(block.source || '').matchAll(/^\s*--\s*argument:\s*(.+?)\s*$/gm)]
-    .flatMap(m => m[1].split(/[\s,]+/).filter(Boolean))
-    .map(name => resolveLeanIdentifier(defs.index, name, leanScopeAt(defs.index, block.path, block.declaration?.line || block.startLine)))
-    .filter(Boolean)))] : []
-  // A stale pairing never reads as a plain ✓: Lean's result stands, beside
-  // a statement the paper no longer prints.
-  const stale = printStale(theorem)
-  const checkMark = theorem?.check ? STATUS[theorem.check.status] || theorem.check.status : null
-  const plainMarks = [
-    checkMark && stale
-      ? `<span style="color: #9a5b00;">${checkMark.replace(/^✓ checked$/, '✓ Lean checked').replace(/^◐ partial$/, '◐ Lean partial')} · ⚠ ${stale}</span>`
-      : checkMark,
-    !theorem && pairs.some(printStale) ? `<span style="color: #9a5b00;">⚠ ${printStale(pairs.find(printStale))}</span>` : null,
-    theorem?.check?.provedBy ? `proved by ${proofLink(theorem.check.provedBy, 'Open the declaration that proves it, with its proof')}` : null,
-    argumentNames.length ? `argument: ${argumentNames.map(q => proofLink(q, 'Open the argument, with its proof')).join(', ')}` : null,
-    about.length ? `Lean result about it: ${about.map(b => `${proofLink(b.qualified, 'Open this result, with its proof')}${b.check ? ` (${STATUS[b.check.status] || b.check.status})` : ''}`).join(', ')}` : null,
-    theorem?.check?.assumes?.length ? `assumes ${theorem.check.assumes.join(', ')}` : null,
-    PAIRING[lean.pairing] || null,
-  ].filter(Boolean).map(mark => `**${mark}**`)
+  const statementMarks = (theorem, blocks, about = []) => {
+    const argumentNames = defs ? [...new Set(blocks.flatMap(block => [...String(block.source || '').matchAll(/^\s*--\s*argument:\s*(.+?)\s*$/gm)]
+      .flatMap(m => m[1].split(/[\s,]+/).filter(Boolean))
+      .map(name => resolveLeanIdentifier(defs.index, name, leanScopeAt(defs.index, block.path, block.declaration?.line || block.startLine)))
+      .filter(Boolean)))] : []
+    // A stale pairing never reads as a plain ✓: Lean's result stands, beside
+    // a statement the paper no longer prints.
+    const stale = printStale(theorem)
+    const checkMark = theorem?.check ? STATUS[theorem.check.status] || theorem.check.status : null
+    return [
+      checkMark && stale
+        ? `<span style="color: #9a5b00;">${checkMark.replace(/^✓ checked$/, '✓ Lean checked').replace(/^◐ partial$/, '◐ Lean partial')} · ⚠ ${stale}</span>`
+        : checkMark,
+      !theorem && blocks.some(printStale) ? `<span style="color: #9a5b00;">⚠ ${printStale(blocks.find(printStale))}</span>` : null,
+      theorem?.check?.provedBy ? `proved by ${proofLink(theorem.check.provedBy, 'Open the declaration that proves it, with its proof')}` : null,
+      argumentNames.length ? `argument: ${argumentNames.map(q => proofLink(q, 'Open the argument, with its proof')).join(', ')}` : null,
+      about.length ? `Lean result about it: ${about.map(b => `${proofLink(b.qualified, 'Open this result, with its proof')}${b.check ? ` (${STATUS[b.check.status] || b.check.status})` : ''}`).join(', ')}` : null,
+      theorem?.check?.assumes?.length ? `assumes ${theorem.check.assumes.join(', ')}` : null,
+    ].filter(Boolean).map(mark => `**${mark}**`)
+  }
+  const compared = separate ? pairs.filter(b => !b.provedBy) : theorem ? [theorem] : pairs
+  const plainMarks = statementMarks(theorem, compared, about)
+  if (PAIRING[lean.pairing]) plainMarks.push(`**${PAIRING[lean.pairing]}**`)
   const externalHyps = story ? [] : lean.leanOnly.filter(item => item.role === 'hypothesis')
   if (externalHyps.length) {
     const links = externalHyps.map(item => placedName(defs, item, itemName(row), 'color: #9a5b00; font-weight: 600; border-bottom: 1px dotted #9a5b00;')).join(', ')
-    plainMarks.push(`<span style="color: #9a5b00; font-weight: 600;">⚠ assumed in Lean, not proved:</span> ${links}`)
+    const label = separate ? (externalHyps.length === 1 ? 'Lean hypothesis' : 'Lean hypotheses') : '⚠ assumed in Lean, not proved'
+    plainMarks.push(`<span style="color: #9a5b00; font-weight: 600;">${label}:</span> ${links}`)
   }
   const conventions = story ? [] : lean.leanOnly.filter(item => item.role === 'convention')
   if (conventions.length) {
@@ -1253,8 +1260,8 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
   }
   if (!story) plainMarks.push(...edgeMarks(lean.edges, nameOf))
   // Quotes of no TeX: nothing compares the pairing with the print.
-  const compared = theorem ? [theorem] : pairs
-  if (compared.length && compared.every(block => block.print?.status === 'commentary')) {
+  const quoted = separate ? pairs : compared
+  if (quoted.length && quoted.every(block => block.print?.status === 'commentary')) {
     plainMarks.push('<span style="color: #6a737d; font-weight: normal;">pairing not compared with the print</span>')
   }
   const where = row.page ? ` · p. ${row.page}` : ''
@@ -1264,7 +1271,7 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
   out.push('<div class="lean-item">', '')
   out.push(`### ${anchor}${itemName(row)}${row.title && row.kind !== 'equation' ? ` · ${row.title}` : ''}${note ? `${where} · ${note}` : ''} <span class="lean-accept"></span>`, '')
   if (plainMarks.length) out.push(plainMarks.join(' · '), '')
-  for (const block of (theorem ? [theorem] : pairs).filter(printStale)) out.push(...printChangesHtml(block, row.label))
+  for (const block of compared.filter(printStale)) out.push(...printChangesHtml(block, row.label))
   if (uses.length && !story) {
     const chips = uses.map(entry => useChip(row, entry.target, entry)).join('')
     out.push(`<div class="lean-uses">Uses: ${chips}</div>`, '')
@@ -1278,6 +1285,11 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
       ? `<strong title="${escapeHtml(block.name)}">${escapeHtml(displayName)}</strong>`
       : `**${escapeHtml(displayName)}**`
     out.push(`${nameHtml} · ${block.kind}${block.part ? ` · ${block.part}` : ''} · ${fileLine(block.path, block.startLine)}`, '')
+    if (separate && block.provedBy) {
+      const marks = statementMarks(block, [block])
+      if (marks.length) out.push(marks.join(' · '), '')
+      if (printStale(block)) out.push(...printChangesHtml(block, row.label))
+    }
     if (block.kind === 'theorem' && block.check?.statement) {
       const doc = extractDocstring(block.declaration?.text)
       if (doc && !isRedundantDocstring(doc, row)) {
