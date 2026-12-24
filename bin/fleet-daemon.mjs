@@ -424,6 +424,25 @@ if (process.env.TLDA_DEV_DAEMON) {
   }
 }
 
+// The ingestor loads both shared progress files on construction and writes
+// the cursor map again on shutdown. Take the environment lock before either
+// read and hold it through the final save. Any interrupted maintenance must
+// be resolved under this same lock before opening the ingestor.
+const daemonLock = acquireSingletonLock({ lockPath: LOCK_FILE, installPath: INSTALL_PATH, origin: SERVER })
+if (!daemonLock.ok) {
+  const h = daemonLock.holder || {}
+  log.error(
+    `another fleet-daemon already holds the environment lock ${LOCK_FILE} for ${ACTIVE_ENV} (${SERVER}) ` +
+    `(holder pid=${h.pid ?? '?'} install=${h.installPath ?? '?'} origin=${h.origin ?? '?'}); ` +
+    `refusing to start this one (${INSTALL_PATH}). At most one daemon per environment.`,
+  )
+  process.stderr.write(
+    `fleet-daemon: refusing to start — environment lock for ${ACTIVE_ENV} (${SERVER}) held by pid=${h.pid ?? '?'} ` +
+    `(${h.installPath ?? 'unknown install'}). At most one daemon per environment.\n`,
+  )
+  process.exit(1)
+}
+
 const TOKEN = getRwToken()
 const daemonApi = createDaemonApi({ server: SERVER, token: TOKEN })
 const TMUX_SOCKET = config.tmuxSocket || null
@@ -3408,36 +3427,6 @@ async function handleServerMessage(msg) {
 }
 
 // ---------- lifecycle ----------
-
-if (!fs.existsSync(CONFIG_DIR)) fs.mkdirSync(CONFIG_DIR, { recursive: true })
-
-// INVARIANT: at most one fleet-daemon per active environment on this machine.
-// This is the PRIMARY, STRUCTURAL guard — an environment-keyed exclusive OS lock
-// that a second daemon targeting the same environment (from ANY install/worktree) fails to
-// acquire and so REFUSES to start BEFORE it opens any WS to the server. The old
-// check here was a racy PID-file existence test; the server-side machine_id lease
-// (still in place, see the 'daemon-evict' handler) is now only defense-in-depth,
-// because the loser never gets far enough to be evicted. The kernel releases the
-// lock automatically when the holder dies, so a crashed daemon's lock is
-// reclaimed with no stale-pid bookkeeping.
-const _ourInstallPath = fileURLToPath(import.meta.url)
-const _lock = acquireSingletonLock({ lockPath: LOCK_FILE, installPath: _ourInstallPath, origin: SERVER })
-if (!_lock.ok) {
-  const h = _lock.holder || {}
-  log.error(
-    `another fleet-daemon already holds the environment lock ${LOCK_FILE} for ${ACTIVE_ENV} (${SERVER}) ` +
-    `(holder pid=${h.pid ?? '?'} install=${h.installPath ?? '?'} origin=${h.origin ?? '?'}); ` +
-    `refusing to start this one (${_ourInstallPath}). At most one daemon per environment.`,
-  )
-  process.stderr.write(
-    `fleet-daemon: refusing to start — environment lock for ${ACTIVE_ENV} (${SERVER}) held by pid=${h.pid ?? '?'} ` +
-    `(${h.installPath ?? 'unknown install'}). At most one daemon per environment.\n`,
-  )
-  process.exit(1)
-}
-// Keep the lock fd referenced for the process lifetime; closing/exiting releases it.
-const _singletonLockFd = _lock.fd
-void _singletonLockFd
 
 try { fs.writeFileSync(PID_FILE, String(process.pid)) } catch (e) { log.warn(`failed to write PID file: ${e.message}`) }
 
