@@ -1081,6 +1081,11 @@ function dominantNamespace(record) {
 const isCompactEquationStub = (row, folded) =>
   row.kind === 'equation' && row.lean.pairing === 'none' && !(folded.get(row.key)?.length)
 
+// An equation whose only Lean is ordinary theorems: each is a result about it,
+// and none is its statement, so the equation itself has no status.
+const onlyResultsAbout = row => row.kind === 'equation' && row.lean?.pairing === 'kind-mismatch'
+  && row.lean.blocks.every(b => b.kind === 'theorem' && b.qualified && !b.provedBy)
+
 /** One item: what Lean states for it, its status and where the block is. */
 /** What the check record says about a theorem's edges against the paper's. */
 function edgeMarks(edges, nameOf) {
@@ -1203,7 +1208,7 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
   return { links, html: `<div class="lean-map">${style}<div class="lean-map-head">${escapeHtml(head + staleHead)}${edges.truncated ? ' · Lean graph truncated' : ''}</div><table>${cells.join('')}</table></div>` }
 }
 
-function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf = k => k.split('\u0000')[1], rowOf = () => null, chip = null, nextLink = null, defs = null, printedAt = null } = {}) {
+function itemMarkdown(row, { resultsAbout = false, note = '', rootNamespace = null, uses = [], nameOf = k => k.split('\u0000')[1], rowOf = () => null, chip = null, nextLink = null, defs = null, printedAt = null } = {}) {
   const out = []
   const lean = row.lean
   const pairs = paperLeanStatementBlocks(row.kind, lean.blocks)
@@ -1240,13 +1245,13 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
       !theorem && blocks.some(printStale) ? `<span style="color: #9a5b00;">⚠ ${printStale(blocks.find(printStale))}</span>` : null,
       theorem?.check?.provedBy ? `proved by ${proofLink(theorem.check.provedBy, 'Open the declaration that proves it, with its proof')}` : null,
       argumentNames.length ? `argument: ${argumentNames.map(q => proofLink(q, 'Open the argument, with its proof')).join(', ')}` : null,
-      about.length ? `Lean result about it: ${about.map(b => `${proofLink(b.qualified, 'Open this result, with its proof')}${b.check ? ` (${STATUS[b.check.status] || b.check.status})` : ''}`).join(', ')}` : null,
+      about.length ? `Lean result about it: ${about.map(b => `${proofLink(b.qualified, 'Open this result, with its proof')}${b.check && !resultsAbout ? ` (${STATUS[b.check.status] || b.check.status})` : ''}`).join(', ')}` : null,
       theorem?.check?.assumes?.length ? `assumes ${theorem.check.assumes.join(', ')}` : null,
     ].filter(Boolean).map(mark => `**${mark}**`)
   }
   const compared = separate ? pairs.filter(b => !b.provedBy) : theorem ? [theorem] : pairs
   const plainMarks = statementMarks(theorem, compared, about)
-  if (PAIRING[lean.pairing]) plainMarks.push(`**${PAIRING[lean.pairing]}**`)
+  if (PAIRING[lean.pairing] && !resultsAbout) plainMarks.push(`**${PAIRING[lean.pairing]}**`)
   const externalHyps = story ? [] : lean.leanOnly.filter(item => item.role === 'hypothesis')
   if (externalHyps.length) {
     const links = externalHyps.map(item => placedName(defs, item, itemName(row), 'color: #9a5b00; font-weight: 600; border-bottom: 1px dotted #9a5b00;')).join(', ')
@@ -1277,7 +1282,8 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
     out.push(`<div class="lean-uses">Uses: ${chips}</div>`, '')
   }
   const declared = new Set()
-  for (const block of pairs) {
+  // A result shown in full carries its own status, as a remark's results do.
+  for (const block of resultsAbout ? about : pairs) {
     const qualified = block.check?.name || block.name || ''
     const blockNs = qualified.includes('.') ? qualified.split('.')[0] : rootNamespace
     const displayName = block.name ? shortenLeanNamespaces(block.name, blockNs) : 'header only'
@@ -1285,12 +1291,12 @@ function itemMarkdown(row, { note = '', rootNamespace = null, uses = [], nameOf 
       ? `<strong title="${escapeHtml(block.name)}">${escapeHtml(displayName)}</strong>`
       : `**${escapeHtml(displayName)}**`
     out.push(`${nameHtml} · ${block.kind}${block.part ? ` · ${block.part}` : ''} · ${fileLine(block.path, block.startLine)}`, '')
-    if (separate && block.provedBy) {
+    if (resultsAbout || (separate && block.provedBy)) {
       const marks = statementMarks(block, [block])
       if (marks.length) out.push(marks.join(' · '), '')
       if (printStale(block)) out.push(...printChangesHtml(block, row.label))
     }
-    if (block.kind === 'theorem' && block.check?.statement) {
+    if (block.kind === 'theorem' && (block.check?.statement || block.check?.status === 'stale')) {
       const doc = extractDocstring(block.declaration?.text)
       if (doc && !isRedundantDocstring(doc, row)) {
         out.push(`<p class="lean-doc">${escapeHtml(doc)}</p>`, '')
@@ -1390,12 +1396,13 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
   // A result Lean states that no body result reaches (a supplement headline)
   // is shown beside its page too, never left out of the column; so is any
   // other item paired with Lean, such as an equation nothing cites (the
-  // estimator, the balancing problems), which is what a statement is about.
+  // estimator, the balancing problems), which is what a statement is about,
+  // and an equation with only a result about it, which is shown as that.
   const standalone = new Set()
   for (const row of record.rows.slice(record.reached)) {
     if (row.repeat || row.kind === 'section') continue
     const theorem = row.kind === 'claim' && row.lean?.blocks?.some(b => b.kind === 'theorem')
-    if (!theorem && !(row.lean?.pairing === 'paired' && row.lean.blocks?.length)) continue
+    if (!theorem && !onlyResultsAbout(row) && !(row.lean?.pairing === 'paired' && row.lean.blocks?.length)) continue
     standalone.add(row.key)
     shown.push(row)
   }
@@ -1533,7 +1540,7 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
       flushEqStubs()
       if (canvas) canvas.referrer = `row:${row.key}`
       if (local.has(row.key)) out.push(...localPreamble(defs, local.get(row.key), itemName(row)))
-      out.push(...itemMarkdown(row, { note: standalone.has(row.key) ? 'outside the main theorems’ closure' : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, defs, printedAt, chip: k => drawn.has(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
+      out.push(...itemMarkdown(row, { resultsAbout: standalone.has(row.key) && onlyResultsAbout(row), note: standalone.has(row.key) ? 'outside the main theorems’ closure' : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, defs, printedAt, chip: k => drawn.has(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
       const proof = folded.get(row.key)
       if (!proof?.length) continue
       out.push(...unfolded(`Used in the proof of ${itemName(row)} · ${proof.length} items`, 'lean-proof-uses'))
