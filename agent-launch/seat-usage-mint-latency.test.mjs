@@ -37,3 +37,32 @@ test('what the mint path reads now: the held reading at once, refreshed behind i
   assert.ok(Date.now() - t < 50)
   assert.equal(later.seats[0].status, 'exhausted', 'the refreshed reading is what the next mint reads')
 })
+
+test('only the automatic startup refresh suppresses harness updates', async () => {
+  let now = 0
+  const cache = createSeatUsageCache({ now: () => now })
+  const calls = []
+  const reading = { harness: 'muse', status: 'ok', observedAt: 0, windows: [] }
+  const probe = options => {
+    calls.push(options)
+    return cache(async () => [reading])
+  }
+  const startup = () => cachedSeatUsage({ startup: true, cache, probe })
+  assert.equal(startup().seats, null)
+  startup()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls.length, 1)
+  const { env, ...request } = calls[0]
+  assert.deepEqual(request, { cwd: null, usage: true, usageWaitMs: Infinity })
+  assert.ok(env !== process.env)
+  assert.equal(env?.AGY_CLI_DISABLE_AUTO_UPDATE, 'true')
+  assert.equal(env?.MUSE_NO_AUTO_UPDATE, '1')
+  assert.deepEqual(startup().seats, [reading])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls.length, 1)
+
+  now += 61_000
+  cachedSeatUsage({ cwd: '/project', cache, probe })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls.slice(1), [{ cwd: '/project', usage: true, usageWaitMs: Infinity }])
+})

@@ -172,15 +172,18 @@ const refreshing = new WeakSet()
  * one starts a background availability probe that refreshes it, so the next
  * read has it. Never waits on a provider or on the local probes.
  */
-export function cachedSeatUsage({ cwd = null, cache = seatUsage, probe = probeSpawnAvailability } = {}) {
+export function cachedSeatUsage({ cwd = null, cache = seatUsage, probe = probeSpawnAvailability, startup = false } = {}) {
   const held = cache.peek()
   if ((!held || !held.fresh) && !cache.refreshing() && !refreshing.has(cache)) {
     refreshing.add(cache)
     // After this turn, so the probe's synchronous start (config reads) never
     // delays the reply that asked.
     setImmediate(() => {
+      const request = { cwd, usage: true, usageWaitMs: Infinity }
+      // The automatic read on restart must not install a new harness.
+      if (startup) request.env = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true', MUSE_NO_AUTO_UPDATE: '1' }
       Promise.resolve()
-        .then(() => probe({ cwd, usage: true, usageWaitMs: Infinity }))
+        .then(() => probe(request))
         .catch(() => {})
         .finally(() => refreshing.delete(cache))
     })

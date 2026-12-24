@@ -3552,5 +3552,5 @@ setInterval(() => {
 }, 5 * 60 * 1000).unref?.()
 // The seat reading is read at startup, not on the first request: a mint right
 // after a restart then has one to refuse on. In the background; never awaited.
-cachedSeatUsage()
+cachedSeatUsage({ startup: true })
 connect()
