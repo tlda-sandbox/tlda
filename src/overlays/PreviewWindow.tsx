@@ -95,14 +95,17 @@ interface PreviewWindowProps {
   leanDocView?: EventTarget
   /** Open the place a frame shows. Says whether the reader was taken there or it only closed the preview. */
   goToFrame: (data: ViewerData, view: PreviewGo) => Promise<'navigated' | 'closed'>
-  /** Draw a place on the page's canvas, and go to it. */
-  renderCanvas: (view: PreviewCanvas) => ReactNode
-  goToCanvas: (data: ViewerData, view: PreviewGo) => void
+  /** Whether the place a frame shows can be opened from here. */
+  canGoToFrame?: (frame: AnnotationViewerFrame) => boolean
+  /** Draw a place on the page's canvas, and go to it. Without these the window shows only frames. */
+  renderCanvas?: (view: PreviewCanvas) => ReactNode
+  goToCanvas?: (data: ViewerData, view: PreviewGo) => void
   onShow?: () => void
   onClose?: (data: ViewerData) => void
 }
 
-export function PreviewWindow({ leanDocView, goToFrame, renderCanvas, goToCanvas, onShow, onClose }: PreviewWindowProps) {
+export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, renderCanvas, goToCanvas, onShow, onClose }: PreviewWindowProps) {
+  const hasCanvas = !!renderCanvas
   const [data, setData] = useState<ViewerData | null>(null)
   const [state, setState] = useState<ViewerState>('hovering')
   const [size, setSize] = useState({ w: 650, h: 450 })
@@ -137,6 +140,7 @@ export function PreviewWindow({ leanDocView, goToFrame, renderCanvas, goToCanvas
     function onManagedSurface(e: Event) {
       const request = (e as CustomEvent).detail?.request as ManagedSurfaceRequest<AnnotationViewerSurfacePayload, AnnotationViewerSurfaceKind, ManagedSurfaceOwner, 'session'> | undefined
       if (!request || request.kind !== 'annotation-viewer') return
+      if (!hasCanvas && !request.payload.frame) return
       openSequenceRef.current++
       openingRef.current = false
       setOpening(false)
@@ -221,7 +225,7 @@ export function PreviewWindow({ leanDocView, goToFrame, renderCanvas, goToCanvas
       window.removeEventListener('annotation-viewer-cancel-hide', onCancelHide)
       if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current)
     }
-  }, [onShow, leanDocView])
+  }, [hasCanvas, onShow, leanDocView])
 
   // Whoever opened something for this viewer (a fold in the column) is told
   // when it closes or another viewer takes its place.
@@ -309,7 +313,7 @@ export function PreviewWindow({ leanDocView, goToFrame, renderCanvas, goToCanvas
       isCurrent: () => sequence === openSequenceRef.current,
     }
     if (!data.frame) {
-      goToCanvas(data, view)
+      goToCanvas?.(data, view)
       setState('navigated')
       return
     }
@@ -440,6 +444,7 @@ export function PreviewWindow({ leanDocView, goToFrame, renderCanvas, goToCanvas
   const leanNotation = data.managedRequest.payload.leanNotation
   // A frame naming no document (a file shown as text) has nowhere for Go to go.
   const hasDestination = !data?.frame || data.frame.mode === 'paper' || Boolean(data.frame.reading || data.frame.markdownSource || data.frame.href)
+  const canGo = hasDestination && (!data.frame || !canGoToFrame || canGoToFrame(data.frame))
   const shouldLetCanvasOwnEvent = (event: { target: EventTarget | null }) =>
     annotationViewerCanvasOwnsEvent(data.managedHitPolicy, event.target)
   const shouldLetPreviewCanvasPan = (event: React.PointerEvent<HTMLDivElement>) =>
@@ -561,7 +566,7 @@ export function PreviewWindow({ leanDocView, goToFrame, renderCanvas, goToCanvas
             offsetRef={paperOffset} onPin={hovering ? pinPreview : undefined} />
         ) : data.frame ? (
           <SlideIframePreview key={data.managedSurfaceId} frame={data.frame} width={size.w} height={size.h} />
-        ) : renderCanvas({
+        ) : renderCanvas?.({
           data, state, size, openedWidth, wrapRef: canvasWrapRef,
           onCamera: onClipCamera, cameraOverride: restoredCamera, cameraResetKey,
         })}
@@ -573,7 +578,7 @@ export function PreviewWindow({ leanDocView, goToFrame, renderCanvas, goToCanvas
       {/* Nav buttons — positioned on top of the canvas */}
       {isPinned && (
         <>
-          {hasDestination && <button
+          {canGo && <button
             className="annotation-viewer-nav-btn annotation-viewer-nav-left"
             aria-label="Open document"
             disabled={opening}
@@ -587,11 +592,11 @@ export function PreviewWindow({ leanDocView, goToFrame, renderCanvas, goToCanvas
             </svg>
           </button>}
 
-          <JumpControls
+          {hasCanvas && <JumpControls
             onBack={hopDepth.back ? () => followHop('back') : undefined}
             onCenter={data.frame ? undefined : recenter}
             onForward={hopDepth.forward ? () => followHop('forward') : undefined}
-          />
+          />}
 
           <button
             className="annotation-viewer-nav-btn annotation-viewer-nav-right"

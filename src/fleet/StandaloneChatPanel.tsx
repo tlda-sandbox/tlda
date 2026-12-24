@@ -22,6 +22,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EditorContext, TldrawUiToastsProvider, useValue } from 'tldraw'
 import { FleetChatMounted, type FleetChatDragCanvas } from '../shapes/FleetChatShape'
+import { IndexPreviewWindow } from '../overlays/IndexPreviewWindow'
 import type { PanelMaximizeControl } from '../shapes/FleetPanelChrome'
 import { asEditorContextValue, createIndexEditor, type IndexEditorShape } from './index-editor'
 import { useFleetIdentity } from '../fleet-data-adapter'
@@ -137,6 +138,8 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
       if (log) root.setProperty('--index-chat-hud-top', Math.round(log.getBoundingClientRect().top) + 6 + 'px')
     }
     const escape = (event: KeyboardEvent) => {
+      // Esc closes an open preview first (PreviewWindow), and only that.
+      if (slot.current?.querySelector('.annotation-viewer--hovering')) return
       if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) setMaximized(false)
     }
     const readings: IndexViewportReading[] = []
@@ -190,6 +193,8 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
   // the page's scroll range. The editor and its chat stay mounted in place.
   return <div ref={slot} className={`index-top-chat${maximized ? ' index-chat-maximized' : ''}${phone ? ' index-chat-phone' : ''}`}>
     <StandaloneChatPanel {...props} panelKey="index" maximize={{ maximized, toggle: () => setMaximized(value => !value) }} />
+    {/* Inside the slot: a maximized chat hides everything on the index beside it. */}
+    <IndexPreviewWindow />
   </div>
 }
 
