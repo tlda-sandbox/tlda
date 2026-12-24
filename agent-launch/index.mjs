@@ -1,7 +1,8 @@
 import { SpawnLibrarian } from '../shared/spawn-librarian.ts'
 import { activeEnvName, mintSessionName, newLocalAgentId, repoRoot, resolveDnsAlias, resolveSpawnCwd, sanitizeSessionName } from './identity.mjs'
 import { botLaunchFromDeclaration } from '../shared/bot-declaration.mjs'
-import { readDaemonConfigForCwd, withDaemonModelAliases } from './permission-ledger.mjs'
+import { readDaemonConfig, readDaemonConfigForCwd, withDaemonModelAliases } from './permission-ledger.mjs'
+import { mintGuidanceRefusal } from './mint-guidance.mjs'
 import { createLocalAgentLedger } from './local-agent-ledger.mjs'
 import { MintStore, resolveMintFacts } from '../daemon/mint-store.mjs'
 import { existsSync } from 'node:fs'
@@ -1811,6 +1812,19 @@ export async function launchDoctorYolo(params = {}) {
     }
   }
 
+  // The machine's requireGuidance covers this launch too, and then the session
+  // loads the guidance that let it start.
+  let requireGuidance = false
+  try {
+    requireGuidance = readDaemonConfig(deps.daemonConfigFile).requireGuidance === true
+  } catch (error) {
+    // This command is how a machine with a broken daemon.yaml gets repaired,
+    // so a file that cannot be read must not stop it.
+    console.warn(`requireGuidance was not checked: ${error.message}`)
+  }
+  const guidedConfig = requireGuidance ? readDaemonConfigForCwd(cwd, deps.daemonConfigFile) : null
+  const refusal = guidedConfig && mintGuidanceRefusal({ cwd, config: guidedConfig, kind: requestedKind, claudeCenter: params.claudeCenter })
+  if (refusal) throw new SpawnError(refusal.reason, refusal.error)
   const localAgentId = params.localAgentId || params.local_agent_id || newLocalAgentId()
   const tmuxSession = await (deps.uniqueSessionName || uniqueSessionName)(`fleet-${sanitizeSessionName(name)}`, { tmuxSocket: params.tmuxSocket })
   const ownedLocalLedger = params.localAgentLedger ? null : createLocalAgentLedger(params.localAgentLedgerPath || undefined)
@@ -1848,7 +1862,7 @@ export async function launchDoctorYolo(params = {}) {
     // doctor yolo` never does. What made break-glass agents look routable
     // anyway is that spawnEnv copies process.env, so one launched from another
     // agent's shell inherited that agent's daemon key by accident.
-    env: spawnEnv({ ...params, machineId, activeEnvName: envName }, config, requestedKind),
+    env: spawnEnv({ ...params, machineId, activeEnvName: envName }, guidedConfig || config, requestedKind),
   })
   traceSpawnDecision('doctor-yolo-command', {
     name,

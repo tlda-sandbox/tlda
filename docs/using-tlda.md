@@ -827,6 +827,33 @@ to run — are a separate layer from all of the above. They are generated from
 is what the tlda daemon enforces (mint, fence, environments), and the harness
 settings are what the harness enforces (tool gates).
 
+#### Requiring project guidance
+
+By default an agent can start in any folder. To keep new agents out of folders
+that have no instructions for them, turn this on for the machine:
+
+```yaml
+# ~/.config/tlda/daemon.yaml
+requireGuidance: true
+```
+
+A new local agent then starts only where a `.tlda-daemon.yaml`, in that folder
+or one above it, sets `agentConfigDir`:
+
+```yaml
+# .tlda-daemon.yaml
+agentConfigDir: /path/to/guidance
+```
+
+That directory must hold a nonempty guidance file for the harness being started:
+`claude/CLAUDE.md` for Claude Code, or `<harness>/AGENTS.md` for the others
+(`codex/AGENTS.md`, for example). Anywhere else, the launch is refused with the
+folder and what it is missing.
+
+The setting belongs to the machine's owner, so a project's `.tlda-daemon.yaml`
+that contains `requireGuidance` is rejected. It applies to new local agents
+only: bots, cloud agents, and waking an existing agent are not checked.
+
 ### Bots and CLI preferences
 
 Managed bots live in `~/.config/tlda/bots.yaml`:
