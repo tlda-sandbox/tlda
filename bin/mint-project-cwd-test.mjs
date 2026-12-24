@@ -53,7 +53,7 @@ assert.deepEqual(
 )
 assert.deepEqual(
   await launcher([]).handlers.spawn({ name: 'synth-intro-framing' }),
-  { ok: false, error: 'spawn requires cwd or project' },
+  { ok: false, error: 'mint requires cwd or project' },
   'the Agents-panel spawn handler rejects a request with neither cwd nor project',
 )
 
