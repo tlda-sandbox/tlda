@@ -32,8 +32,8 @@ function machine(t) {
 test('each seat a launch can use reports what is left and when it resets, read with the launch\'s own login', async t => {
   const { root, config } = machine(t)
   const asked = []
-  const fetchFn = async (url, { headers }) => {
-    asked.push([url.split('?')[0], headers.Authorization])
+  const fetchFn = async (url, { headers, method, body }) => {
+    asked.push([url.split('?')[0], headers.Authorization, method, body])
     if (url.includes('wham/usage')) {
       return response(200, { plan_type: 'pro', rate_limit: {
         limit_reached: true,
@@ -41,17 +41,13 @@ test('each seat a launch can use reports what is left and when it resets, read w
         secondary_window: { used_percent: 62, limit_window_seconds: 604_800, reset_at: NOW / 1000 + 86_400 },
       } })
     }
-    if (url.includes('/v1/messages')) {
-      // Setup-token header fallback: returns unified rate-limit headers for team.
-      return response(200, { id: 'msg_1' }, {
-        'anthropic-ratelimit-unified-5h-utilization': '0.25',
-        'anthropic-ratelimit-unified-5h-reset': String(Math.floor((NOW + 7_200_000) / 1000)),
-        'anthropic-ratelimit-unified-7d-utilization': '0.62',
-        'anthropic-ratelimit-unified-7d-reset': String(Math.floor((NOW + 86_400_000) / 1000)),
-      })
+    if (headers.Authorization === 'Bearer setup-token-team') {
+      return response(200, { five_hour: { utilization: 25, resets_at: '2026-11-29T14:00:00Z' },
+        seven_day: { utilization: 62, resets_at: '2026-11-30T12:00:00Z' }, extra_usage: { is_enabled: false } })
     }
     if (headers.Authorization === 'Bearer default-login') {
-      return response(200, { five_hour: { utilization: 40, resets_at: '2026-11-29T14:00:00Z' }, seven_day: { utilization: 10, resets_at: '2026-12-02T00:00:00Z' } })
+      return response(200, { five_hour: { utilization: 40, resets_at: '2026-11-29T14:00:00Z' },
+        seven_day: { utilization: 10, resets_at: '2026-12-02T00:00:00Z' }, extra_usage: { is_enabled: true } })
     }
     // A setup-token login lacks user:profile scope on /api/oauth/usage.
     return response(403, { error: 'scope' })
@@ -68,62 +64,64 @@ test('each seat a launch can use reports what is left and when it resets, read w
     { name: 'weekly', usedPercent: 62, resetsAtMs: NOW + 86_400_000 },
   ])
   assert.equal(by.claude.status, 'ok')
-  assert.deepEqual(by.claude.windows[0], { name: '5h', usedPercent: 40, resetsAtMs: Date.parse('2026-11-29T14:00:00Z') })
+  assert.deepEqual(by.claude.windows[0], { name: '5h', usedPercent: 40, remainingPercent: 60, resetsAtMs: Date.parse('2026-11-29T14:00:00Z') })
+  assert.deepEqual([by.claude.signedIn, by.claude.extraUsageEnabled], [true, true])
   assert.equal(by['claude:team'].status, 'ok')
   assert.deepEqual(by['claude:team'].windows, [
-    { name: '5h', usedPercent: 25, resetsAtMs: NOW + 7_200_000 },
-    { name: 'weekly', usedPercent: 62, resetsAtMs: NOW + 86_400_000 },
+    { name: '5h', usedPercent: 25, remainingPercent: 75, resetsAtMs: NOW + 7_200_000 },
+    { name: 'weekly', usedPercent: 62, remainingPercent: 38, resetsAtMs: NOW + 86_400_000 },
   ])
+  assert.deepEqual([by['claude:team'].signedIn, by['claude:team'].extraUsageEnabled], [true, false])
   assert.deepEqual([by['claude:max'].status, by['claude:max'].reason], ['unknown', 'no Claude login found where a launch reads it'])
   assert.deepEqual([by.agy.status, by.agy.reason], ['unknown', 'no agy login found where a launch reads it'])
   assert.ok(asked.some(([url, auth]) => url.endsWith('wham/usage') && auth === 'Bearer codex-token'))
-  assert.ok(asked.some(([url, auth]) => url.endsWith('/v1/messages') && auth === 'Bearer setup-token-team'))
+  assert.ok(asked.some(([url, auth]) => url.endsWith('/api/oauth/usage') && auth === 'Bearer setup-token-team'))
+  assert.ok(asked.every(([, , method, body]) => method === 'GET' && body === undefined))
   assert.equal(JSON.stringify(seats).includes('codex-token'), false, 'no credential leaves the module')
   assert.equal(JSON.stringify(seats).includes('setup-token-team'), false, 'no credential leaves the module')
 })
 
-test('setup-token Haiku probe degrades to unknown without headers and is throttled by claudeProbeMinIntervalMs', async t => {
+test('a rejected or rate-limited Claude usage read stays unknown even with header or cached evidence', async t => {
   const { root, config } = machine(t)
-  // Without agentConfigDir (cwd=null), configured Claude accounts are STILL collected!
-  const laneLessConfig = { accounts: config.accounts }
-  let probeCalls = 0
+  const asked = []
   let clock = NOW
-  const fetchFn = async (url) => {
-    if (url.includes('/v1/messages')) {
-      probeCalls++
-      return response(200, { id: 'msg_1' }, {
-        'anthropic-ratelimit-unified-7d-utilization': '0.45',
-        'anthropic-ratelimit-unified-7d-reset': String(Math.floor((NOW + 86_400_000) / 1000)),
-      })
-    }
-    return response(403, { error: 'scope' })
+  let status = 200
+  const fetchFn = async (url, { method }) => {
+    asked.push([method, new URL(url).pathname])
+    return response(status, { seven_day: { utilization: 25 }, extra_usage: { is_enabled: false } }, {
+      'anthropic-ratelimit-unified-7d-utilization': '0.45',
+    })
   }
-  const cache = createSeatUsageCache({ ttlMs: 60_000, now: () => clock })
-  const first = await cache(prev => collectSeatUsage({
-    config: laneLessConfig, home: root, env: {}, installed: { claude: true }, previousByKey: prev,
+  const collect = () => collectSeatUsage({
+    config: { accounts: config.accounts }, home: root, env: {}, installed: { claude: true },
     deps: { fetchFn, run: async () => ({ ok: false }), now: () => clock },
-  }))
-  const team1 = first.find(s => s.harness === 'claude' && s.account === 'team')
-  assert.equal(team1.status, 'ok')
-  assert.equal(team1.windows[0].usedPercent, 45)
-  assert.equal(probeCalls, 1)
-
-  // After 2 minutes (past 60s TTL, within 5m probe throttle), /v1/messages is NOT re-probed.
-  clock += 120_000
-  await cache(prev => collectSeatUsage({
-    config: laneLessConfig, home: root, env: {}, installed: { claude: true }, previousByKey: prev,
-    deps: { fetchFn, run: async () => ({ ok: false }), now: () => clock },
-  }))
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(probeCalls, 1, 'Haiku fallback is throttled within 5m window')
-
-  // When /v1/messages returns no rate-limit headers, setup-token degrades to unknown.
-  const noHeaderSeats = await collectSeatUsage({
-    config: laneLessConfig, home: root, env: {}, installed: { claude: true },
-    deps: { fetchFn: async () => response(403, { error: 'scope' }), run: async () => ({ ok: false }), now: () => NOW },
   })
-  const teamUnknown = noHeaderSeats.find(s => s.harness === 'claude' && s.account === 'team')
-  assert.deepEqual([teamUnknown.status, teamUnknown.reason], ['unknown', 'this login cannot read usage (HTTP 403)'])
+  const team = seats => seats.find(s => s.harness === 'claude' && s.account === 'team')
+  const cache = createSeatUsageCache({ ttlMs: 60_000, now: () => clock })
+  assert.equal(team(await cache(collect)).status, 'ok')
+  for (const code of [403, 429]) {
+    status = code
+    clock += 120_000
+    assert.equal(team(await cache(collect)).status, 'unknown', 'even the held reading is unknown while refreshing')
+    await new Promise(resolve => setImmediate(resolve))
+    const current = team(await cache(collect))
+    assert.deepEqual([current.status, current.signedIn, current.windows, current.extraUsageEnabled], ['unknown', null, [], null])
+    assert.match(current.reason, new RegExp(`HTTP ${code}`))
+  }
+  assert.deepEqual(asked, Array.from({ length: 3 }, () => ['GET', '/api/oauth/usage']))
+})
+
+test('expired Claude login skips the usage request and partial evidence stays separate', async () => {
+  let requests = 0
+  const collect = expiresAt => collectSeatUsage({ env: {}, installed: { claude: true }, deps: {
+    run: async () => ({ ok: true, stdout: JSON.stringify({ claudeAiOauth: { accessToken: 'mock-login', expiresAt } }) }),
+    fetchFn: async () => { requests += 1; return response(200, { extra_usage: { is_enabled: false } }) },
+    now: () => NOW,
+  } }).then(seats => seats[0])
+  const expired = await collect(NOW)
+  assert.deepEqual([expired.status, expired.signedIn, expired.extraUsageEnabled, requests], ['unknown', null, null, 0])
+  const partial = await collect(NOW + 60_000)
+  assert.deepEqual([partial.status, partial.signedIn, partial.windows, partial.extraUsageEnabled, requests], ['unknown', true, [], false, 1])
 })
 
 test('agy usage never reads agy\'s token file or calls Google with it', async t => {

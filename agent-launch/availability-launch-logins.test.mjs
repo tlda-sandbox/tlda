@@ -82,7 +82,7 @@ test('asked for usage, each harness and each declared Claude account carries its
   assert.equal(plain.harnesses.codex.usage, undefined)
   const withUsage = await probeSpawnAvailability({ env: {}, usage: true, deps })
   assert.equal(withUsage.harnesses.codex.usage.reason, 'login expired')
-  assert.equal(withUsage.harnesses.claude.usage.status, 'ok')
+  assert.equal(withUsage.harnesses.claude.usage, undefined, 'the default account has no reading of its own')
   assert.deepEqual(withUsage.harnesses.claude.accounts.map(a => [a.name, a.usage?.status ?? null]), [['max', null], ['team', 'exhausted']])
 })
 

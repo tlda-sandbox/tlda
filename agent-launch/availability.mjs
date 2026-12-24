@@ -271,8 +271,8 @@ export async function probeSpawnAvailability({ cwd = null, env = process.env, no
     },
   }
   if (usage) {
-    const seats = await (deps.usageCache || seatUsage)((previousByKey) => (deps.collectSeatUsage || collectSeatUsage)({
-      config, env, museConfigHome, musePath, agyPath, previousByKey,
+    const seats = await (deps.usageCache || seatUsage)(() => (deps.collectSeatUsage || collectSeatUsage)({
+      config, env, museConfigHome, musePath, agyPath,
       installed: { claude: !!claudePath, codex: !!codexPath, agy: !!agyPath, muse: !!musePath },
       deps: { run: runner.run },
     }), { waitMs: usageWaitMs })
@@ -289,8 +289,8 @@ export async function probeSpawnAvailability({ cwd = null, env = process.env, no
     }
     // When a lane selects a default Claude account (e.g. team), a bare Claude
     // mint bills to that account rather than the Keychain login in place.
-    const defaultClaudeUsage = harnesses.claude.defaultAccount ? of('claude', harnesses.claude.defaultAccount) : null
-    if (defaultClaudeUsage || of('claude')) harnesses.claude.usage = defaultClaudeUsage || of('claude')
+    const defaultClaudeUsage = of('claude', harnesses.claude.defaultAccount)
+    if (defaultClaudeUsage) harnesses.claude.usage = defaultClaudeUsage
     harnesses.claude.accounts = harnesses.claude.accounts.map(account => (of('claude', account.name) ? { ...account, usage: of('claude', account.name) } : account))
   }
   return {

@@ -2405,8 +2405,8 @@ function resolveMintPlan(params = {}) {
 
 // The seat-usage policy for a planned mint, from the reading this daemon holds:
 // never a wait (daemon/mint-seat-verdict.mjs).
-function mintSeatVerdictFor(plan, { force = false } = {}) {
-  return mintSeatVerdictFrom(plan, cachedSeatUsage({ cwd: plan.cwd }).seats, { force })
+function mintSeatVerdictFor(plan, { force = false, held = cachedSeatUsage({ cwd: plan.cwd }) } = {}) {
+  return mintSeatVerdictFrom(plan, held.seats, { force, fresh: held.fresh === true })
 }
 
 // The base-lane warning for a planned mint (agent-launch/paper-lane.mjs), read
@@ -2945,15 +2945,15 @@ machineRpc.register({
   // mint's model, kind, cwd, account), also what that mint would do: the same
   // verdict rpcMint enforces, so a caller can refuse before reserving anything.
   'seat-usage': (params = {}) => {
-    const held = cachedSeatUsage({ cwd: params?.cwd || null })
-    if (!params?.mint || typeof params.mint !== 'object') return held
+    if (!params?.mint || typeof params.mint !== 'object') return cachedSeatUsage({ cwd: params?.cwd || null })
     try {
       const plan = resolveMintPlan({ ...params.mint, requester: params.mint.requester || undefined })
-      const { seat, verdict } = mintSeatVerdictFor(plan, { force: params.mint.force === true })
-      return { ...held, mint: { seat, verdict, lane_warning: mintLaneWarningFor(plan, params.mint) } }
+      const held = cachedSeatUsage({ cwd: plan.cwd })
+      const result = mintSeatVerdictFor(plan, { force: params.mint.force === true, held })
+      return { ...held, mint: { ...result, lane_warning: mintLaneWarningFor(plan, params.mint) } }
     } catch (e) {
       // A model this daemon cannot resolve is the mint's own error to report.
-      return { ...held, mint: { seat: null, verdict: null, error: e.message || String(e) } }
+      return { ...cachedSeatUsage({ cwd: params.cwd || null }), mint: { seat: null, verdict: null, error: e.message || String(e) } }
     }
   },
   'wake': params => rpcWake(params, { cause: `server request${params?.fleet_operation?.sender ? ` from ${params.fleet_operation.sender}` : ''}` }),
