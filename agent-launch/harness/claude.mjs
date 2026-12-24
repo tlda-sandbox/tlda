@@ -15,6 +15,7 @@ import { exactTmuxWindowTarget } from '../../shared/tmux-target.mjs'
 import { SYSTEM_MARKER } from '../../shared/terminal-system-markers.mjs'
 import { soleOwnedRuntime } from '../process-tree.mjs'
 import { managedMcpCommand } from '../../shared/managed-mcp.mjs'
+import { TLS_CA_PATH } from '../../shared/config.mjs'
 import { agentHookCommand, writeHookAuthHeader } from './agent-hook-command.mjs'
 import { agentModeHookPath, hookNodePath, nativeSpawnHookCommand } from './lane-hooks.mjs'
 import { stableRuntimePath } from '../stable-runtime-path.mjs'
@@ -150,20 +151,19 @@ export function buildCmd({
   // Fresh spawn names can still be tentative before server confirm/rename;
   // GIT_AUTHOR_EMAIL carries the stable fleet id for authoritative attribution.
   parts.push(...gitAuthorEnv(fleetId || localAgentId, name).map(v => sqEnv(v)))
-  const readableLocalCert = path.join(process.env.HOME || '', '.config', 'tlda', 'localhost+2.pem')
-  if (fs.existsSync(readableLocalCert)) {
+  // A local server on an mkcert certificate is trusted by its root, copied to
+  // where a fenced agent can read it. Every other connection the agent makes
+  // carries a credential too, so checking stays on for all of them; '1' also
+  // overrides a '0' inherited from the launching process (shared/config.mjs).
+  if (fs.existsSync(TLS_CA_PATH)) {
     const fenceCert = path.join(FENCE_TMP_ROOT, 'localhost-ca.crt')
     try {
       fs.mkdirSync(FENCE_TMP_ROOT, { recursive: true })
-      fs.copyFileSync(readableLocalCert, fenceCert)
+      fs.copyFileSync(TLS_CA_PATH, fenceCert)
       parts.push(`NODE_EXTRA_CA_CERTS=${sq(fenceCert)}`)
-    } catch {
-      // The fence may deliberately deny *.pem secrets. TLS validation is already
-      // disabled for this local/tailscale dev path below, so do not point Node
-      // at an unreadable cert and turn startup into an EPERM loop.
-    }
+    } catch { /* No readable root: only a local mkcert server is out of reach. */ }
   }
-  parts.push('NODE_TLS_REJECT_UNAUTHORIZED=0')
+  parts.push('NODE_TLS_REJECT_UNAUTHORIZED=1')
   if (name) parts.push(`FLEET_NAME=${sq(name)}`)
   if (env.TLDA_MACHINE_ID) parts.push(`TLDA_MACHINE_ID=${sq(env.TLDA_MACHINE_ID)}`)
   const configName = activeEnvName(config, env)

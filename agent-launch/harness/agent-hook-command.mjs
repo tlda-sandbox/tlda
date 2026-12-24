@@ -10,10 +10,10 @@ import { CONFIG_DIR, getRwToken } from '../../shared/config.mjs'
 //
 // curl -f prints nothing on an HTTP error, `|| true` keeps the exit status 0,
 // and -s with stderr discarded keeps curl's own messages (-s does not silence
-// an unreadable header file) out of the agent's terminal. -k matches the
-// agents' NODE_TLS_REJECT_UNAUTHORIZED=0 for the tailnet server. The token
-// is read from a header file rather than the command line, so it does not
-// appear in process listings.
+// an unreadable header file) out of the agent's terminal. The certificate is
+// checked except on this machine's own server, whose mkcert root curl may not
+// know. The token is read from a header file rather than the command line, so
+// it does not appear in process listings.
 
 function sh(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`
@@ -36,7 +36,8 @@ export function agentHookCommand({ api, fleetId, dnsAlias = null, headerFile = n
   const url = new URL('/api/fleet/agent-hook', api)
   url.searchParams.set('agent', fleetId)
   if (presenceOnly) url.searchParams.set('mode', 'presence-only')
-  const parts = ['curl', '-sfk', '--max-time', '2', '-H', sh('content-type: application/json')]
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  const parts = ['curl', loopback ? '-sfk' : '-sf', '--max-time', '2', '-H', sh('content-type: application/json')]
   if (headerFile) parts.push('-H', sh(`@${headerFile}`))
   if (dnsAlias?.host && dnsAlias?.address && url.hostname === dnsAlias.host) {
     const port = url.port || (url.protocol === 'https:' ? '443' : '80')

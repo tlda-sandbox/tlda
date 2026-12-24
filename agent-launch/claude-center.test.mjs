@@ -131,6 +131,15 @@ test('buildCmd leaves the shell-provided token alone when no center token is sel
   assert.ok(!cmd.includes('CLAUDE_CODE_OAUTH_TOKEN='))
 })
 
+// An agent's sign-in tokens go out over the connections this governs.
+test('buildCmd keeps certificate checks on, whatever the launching process has set', () => {
+  const cmd = buildCmd({
+    model: 'claude-opus-4-1', tmuxSession: 'fleet-test', config: {}, fleetId: 'fleet:example',
+    env: { NODE_TLS_REJECT_UNAUTHORIZED: '0' },
+  })
+  assert.deepEqual(cmd.match(/NODE_TLS_REJECT_UNAUTHORIZED=\S+/g), ['NODE_TLS_REJECT_UNAUTHORIZED=1'])
+})
+
 // daemon.yaml's `accounts.claude`, in the `{ default, values }` shape.
 function declared(home, { defaultName = 'team', extra = {} } = {}) {
   return { claude: { default: defaultName, values: {

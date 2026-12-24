@@ -70,6 +70,13 @@ test('presence-only adds the mode', () => {
   assert.match(command, /agent-hook\?agent=fleet%3Aa&mode=presence-only/)
 })
 
+test('the certificate is checked everywhere but on this machine', () => {
+  const flags = api => agentHookCommand({ api, fleetId: 'fleet:a' }).split(' ')[1]
+  assert.equal(flags('https://tlda.example.ts.net'), '-sf')
+  assert.equal(flags('https://localhost.example.net'), '-sf')
+  for (const api of ['https://localhost:5176', 'https://127.0.0.1:5176', 'https://[::1]:5176']) assert.equal(flags(api), '-sfk')
+})
+
 test('a server error or an unreachable server prints nothing and exits 0', async () => {
   await withServer((req, res) => { res.statusCode = 502; res.end('{"ok":false,"error":"owning daemon unreachable"}') }, async api => {
     const { code, stdout, stderr } = await runCommand(agentHookCommand({ api, fleetId: 'fleet:a' }), '{}')
