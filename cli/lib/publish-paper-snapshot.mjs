@@ -25,6 +25,7 @@ import { parseFragment } from 'parse5'
 import { renderPublishedShell } from '../../server/lib/publish-copy.mjs'
 import { buildInlineKatexCss } from '../../server/lib/katex-inline-css.mjs'
 import { crefDisplay } from '../../shared/cref-display.mjs'
+import { paperHeading } from '../../shared/paper-heading.mjs'
 import { leadingTexHeading } from '../../shared/tex-outline-parser.mjs'
 import { readOriginManifest } from '../../shared/origin-document.mjs'
 import { paperTargetLink } from '../../shared/paper-target-link.mjs'
@@ -196,11 +197,7 @@ async function paperContents({ lines, target, theoremMap, readMain, svgAt }) {
       heading = leadingTexHeading(line)
     }
     if (!heading) continue
-    const title = heading.title
-      .replace(/\\label\s*\{[^{}]*\}/g, '')
-      .replace(/\\textcolor\{[^{}]*\}\{([^{}]*)\}/g, '$1')
-      .replace(LEAN_REFERENCE, (_, label) => referenceName(theoremMap[label]) || 'reference')
-      .replace(/~/g, ' ').trim()
+    const title = paperHeading(heading.title, { findLabel: label => theoremMap?.[label], pdfText: true })
     if (!title) continue
     const row = { title, level: heading.level, page, y }
     const [file, lineNumber] = key.includes(':') ? key.split(':') : [target.mainFile, key]
