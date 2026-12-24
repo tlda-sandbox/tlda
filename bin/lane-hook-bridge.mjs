@@ -15,6 +15,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { resolveLaneArtifacts } from '../agent-launch/harness/lane-hooks.mjs'
+import { matcherMatches } from './policy-hook.mjs'
 
 export function matcherMatchesTool(matcher, toolName) {
   const m = String(matcher ?? '').trim()
@@ -47,6 +48,19 @@ export function extractPatchTargetFile(patchText = '') {
 
 function coerceObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+}
+
+function normalizeEdit(edit, defaultReplaceAll) {
+  if (!edit || typeof edit !== 'object') return edit
+  const before = edit.old_string ?? edit.TargetContent ?? edit.Target ?? edit.find
+  const after = edit.new_string ?? edit.ReplacementContent ?? edit.Replacement ?? edit.replace
+  const all = edit.replace_all ?? edit.AllowMultiple ?? defaultReplaceAll
+  return {
+    ...edit,
+    ...(before !== undefined ? { old_string: before } : {}),
+    ...(after !== undefined ? { new_string: after } : {}),
+    ...(all !== undefined ? { replace_all: all } : {}),
+  }
 }
 
 /**
@@ -155,36 +169,21 @@ export function normalizeBridgeInput(raw = {}) {
     }
   }
 
-  // 6. Edit tools (`Edit`, `edit_file`)
-  if (['Edit', 'edit_file'].includes(rawToolName)) {
-    const filePath = argsObj.file_path ?? argsObj.Path ?? argsObj.path ?? ''
-    const oldString = argsObj.old_string ?? argsObj.Target ?? undefined
-    const newString = argsObj.new_string ?? argsObj.Replacement ?? undefined
-    const isAgyEditFile = rawToolName === 'edit_file'
-    const normalizedEdits = Array.isArray(argsObj.Edits)
-      ? argsObj.Edits.map(entry => {
-        if (!entry || typeof entry !== 'object') return entry
-        const entryOld = entry.old_string ?? entry.Target ?? undefined
-        const entryNew = entry.new_string ?? entry.Replacement ?? undefined
-        return {
-          ...entry,
-          ...(entryOld !== undefined ? { old_string: entryOld } : {}),
-          ...(entryNew !== undefined ? { new_string: entryNew } : {}),
-          ...(isAgyEditFile && entry.replace_all === undefined ? { replace_all: true } : {}),
-        }
-      })
-      : undefined
+  // 6. Only Agy's older edit_file defaults to replacing every occurrence.
+  if (['Edit', 'edit_file', 'replace_file_content', 'multi_replace_file_content'].includes(rawToolName)) {
+    const filePath = argsObj.file_path ?? argsObj.TargetFile ?? argsObj.Path ?? argsObj.path ?? ''
+    const multi = rawToolName === 'multi_replace_file_content'
+    const chunks = multi ? argsObj.ReplacementChunks : argsObj.Edits
+    const defaultAll = rawToolName === 'edit_file' && (isAgyShape || argsObj.Path != null || argsObj.Edits)
+      ? true : undefined
     return {
       rawToolName,
-      canonicalToolName: 'Edit',
-      fallbackToolName: null,
+      canonicalToolName: multi ? 'MultiEdit' : 'Edit',
+      fallbackToolName: multi ? 'Edit' : null,
       toolInput: {
-        ...argsObj,
+        ...normalizeEdit(argsObj, defaultAll),
         file_path: String(filePath || ''),
-        ...(oldString !== undefined ? { old_string: oldString } : {}),
-        ...(newString !== undefined ? { new_string: newString } : {}),
-        ...(normalizedEdits !== undefined ? { edits: normalizedEdits } : {}),
-        ...(isAgyEditFile && argsObj.replace_all === undefined ? { replace_all: true } : {}),
+        ...(Array.isArray(chunks) ? { edits: chunks.map(chunk => normalizeEdit(chunk, defaultAll)) } : {}),
       },
       cwd,
       sessionId,
@@ -192,10 +191,10 @@ export function normalizeBridgeInput(raw = {}) {
     }
   }
 
-  // 7. Write tools (`Write`, `write_file`)
-  if (['Write', 'write_file'].includes(rawToolName)) {
-    const filePath = argsObj.file_path ?? argsObj.Path ?? argsObj.path ?? ''
-    const content = argsObj.content ?? argsObj.Content ?? undefined
+  // 7. Write tools
+  if (['Write', 'write_file', 'write_to_file'].includes(rawToolName)) {
+    const filePath = argsObj.file_path ?? argsObj.TargetFile ?? argsObj.Path ?? argsObj.path ?? ''
+    const content = argsObj.content ?? argsObj.CodeContent ?? argsObj.Content
     return {
       rawToolName,
       canonicalToolName: 'Write',
@@ -384,6 +383,21 @@ export function drainAgyPostHookContext(sessionId) {
   }
 }
 
+// Generated policies differ across harnesses even when they select the same
+// guard for Bash. Compare only this generator's plain single-quoted JSON form.
+// Leave other commands and policies with additional checks untouched.
+function bashGuardKey({ command, timeout }) {
+  const match = command.match(/^((?:\S+\/)?hook-node (?:\S+\/)?policy-hook\.mjs PreToolUse) '(\[[^']*\])'$/)
+  if (!match) return null
+  try {
+    const selected = JSON.parse(match[2]).filter(hook => matcherMatches(hook.matcher, 'Bash'))
+    if (selected.length !== 1 || !/^bash-guard(?:-|$)/.test(selected[0].id)) return null
+    return JSON.stringify([match[1], timeout, selected[0]])
+  } catch {
+    return null
+  }
+}
+
 function runChildHookCommand(command, childPayload, timeoutSeconds = 15) {
   try {
     const res = spawnSync('/bin/sh', ['-c', command], {
@@ -441,6 +455,7 @@ export function executeBridge({
 
   const contexts = []
   let pendingAsk = null
+  const bashGuards = new Set()
 
   for (const entry of entries) {
     if (codexAlreadyRan.has(entry.command)) continue
@@ -451,6 +466,11 @@ export function executeBridge({
       toolNameForHook = norm.fallbackToolName
     }
     if (!toolNameForHook) continue
+    if ((h === 'agy' || h === 'muse') && event === 'PreToolUse' && toolNameForHook === 'Bash') {
+      const key = bashGuardKey(entry)
+      if (key && bashGuards.has(key)) continue
+      if (key) bashGuards.add(key)
+    }
 
     const childPayload = {
       hook_event_name: event,
