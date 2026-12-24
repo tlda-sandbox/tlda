@@ -205,3 +205,15 @@ test('the card reads the reset from the refusal itself, in one paragraph', async
     assert.equal(view.host.querySelectorAll('br, p, li').length, 0, 'one paragraph, no forced lines')
   } finally { await view.unmount() }
 })
+
+test('a Codex refusal shows when Codex says to try again, and no account move', async () => {
+  const view = await mount({
+    target: { id: 'fleet:chief', name: 'codex-chief', at: '2026-12-24T21:08:04.000Z',
+      text: 'You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 29th, 2026 4:36 PM.' },
+    loadOffer: async () => ({ ok: true, accounts: [], usage_limit_move: null }) as Reply,
+    move: async () => ({ ok: true }),
+  })
+  try {
+    assert.match(view.host.textContent || '', /^codex-chief hit its usage limit at \S.*; Codex says to try again at Dec 29th, 2026 4:36 PM\.$/)
+  } finally { await view.unmount() }
+})

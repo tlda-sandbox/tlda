@@ -79,7 +79,9 @@ export function FleetUsageLimitNotice({ target, loadOffer, move }: FleetUsageLim
             ? <>; it resets at <time dateTime={new Date(reset.atMs).toISOString()}>{localTime(reset.atMs, observed)}</time>.</>
             : reset?.kind === 'stated'
               ? <>; Claude says it resets {reset.text}.</>
-              : <>; its reset time was not stated.</>}
+              : reset?.kind === 'retry'
+                ? <>; Codex says to try again {reset.text}.</>
+                : <>; its reset time was not stated.</>}
         </>
       )}
       {account && (!activeMove || activeMove.state === 'error') && (

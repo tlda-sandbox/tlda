@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import { extractRecordOutputs } from './fleet-jsonl-ingester.mjs'
 import { createClaudeStatusState } from '../agent-runtime/claude-status.mjs'
+import { isUsageLimitRefusal } from '../server/lib/fleet-event-activity.mjs'
 
 const TS = '2026-09-28T04:00:25.907Z'
 const opts = {
@@ -44,6 +45,19 @@ test('a task_complete record emits one codexStatus turn-close', () => {
   })
   assert.equal(outputs.length, 1)
   assert.equal(outputs[0].facts.turn, 'close')
+})
+
+test('a turn refused at the usage limit reports the refusal as text; other task_completes report none', () => {
+  const activity = payload => extractRecordOutputs(opts, { timestamp: TS, type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-1', ...payload } })
+    .filter(output => output.type === 'activity').flatMap(output => output.events)
+  const message = 'You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 29th, 2026 4:36 PM.'
+  const [refusal, ...rest] = activity({ last_agent_message: null, error: { message, codex_error_info: 'usage_limit_exceeded' } })
+  assert.equal(rest.length, 0)
+  assert.equal(refusal.tool, '_text')
+  assert.equal(refusal.synthetic, true)
+  assert.equal(isUsageLimitRefusal('activity', { tool: refusal.tool }, refusal.arg), true)
+  assert.deepEqual(activity({ last_agent_message: 'done' }), [])
+  assert.deepEqual(activity({ error: { message: 'Selected model is at capacity.', codex_error_info: 'server_overloaded' } }), [])
 })
 
 test('a tool call emits one codexStatus tool-open; other records emit none', () => {

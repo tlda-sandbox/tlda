@@ -34,3 +34,9 @@ test('the limit period is read from the refusal', () => {
   assert.equal(usageLimitPeriod("You've hit your weekly limit"), 'weekly')
   assert.equal(usageLimitPeriod("You've hit your usage limit"), null)
 })
+
+test('a Codex refusal keeps its own retry time, which names no zone', () => {
+  const refusal = 'You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 29th, 2026 4:36 PM.'
+  assert.deepEqual(usageLimitReset(refusal, '2026-12-24T21:08:04Z'), { kind: 'retry', text: 'at Dec 29th, 2026 4:36 PM' })
+  assert.equal(usageLimitPeriod(refusal), null)
+})

@@ -5,7 +5,7 @@ function parsedMetadata(metadata) {
   try { return JSON.parse(metadata) } catch { return null }
 }
 
-/** Claude Code's usage-limit refusal, recorded as the agent's own text. */
+/** Claude Code's or Codex's usage-limit refusal, recorded as the agent's own text. */
 export function isUsageLimitRefusal(type, metadata, text) {
   return type === 'activity'
     && parsedMetadata(metadata)?.tool === '_text'

@@ -671,8 +671,15 @@ export function parseCodexRecord(o) {
           ...(p.info.model_context_window > 0 ? { contextWindow: p.info.model_context_window } : {}) },
       }
     }
+    // A turn refused at the usage limit has no response_item: its only record is
+    // the error on task_complete. Emit it as Claude's refusal is, the harness's
+    // own text, which is what marks the agent usage-limited.
+    if (p.type === 'task_complete' && p.error?.codex_error_info === 'usage_limit_exceeded' && p.error.message) {
+      return { type: 'assistant', timestamp: ts, synthetic: true, blocks: [{ type: 'text', text: p.error.message }] }
+    }
     // agent_message duplicates the response_item assistant text (same turn) — skip
-    // to avoid double-counting. task_started / task_complete carry no activity.
+    // to avoid double-counting. task_started and any other task_complete carry
+    // no activity.
     return null
   }
 

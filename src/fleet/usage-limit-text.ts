@@ -1,16 +1,19 @@
-// What Claude Code's usage-limit refusal says, read from its own words:
+// What a usage-limit refusal says, read from its own words. Claude Code:
 // "You've hit your 5-hour limit · resets 5:10am (America/New_York)".
 // The reset clock is in the zone it names, on the first such time after the
 // refusal was observed. A reset given in any other form is kept as written;
-// none is invented.
+// none is invented. Codex: "You’ve hit your usage limit. Visit … or try again
+// at Dec 29th, 2026 4:36 PM." names no zone, so it is always kept as written.
 
 export type UsageLimitReset =
   | { kind: 'time'; atMs: number }
   | { kind: 'stated'; text: string }
+  | { kind: 'retry'; text: string }
   | null
 
 const LIMIT_RE = /hit your (session|usage|weekly|\d+-hour) limit/i
 const RESET_RE = /·\s*resets\s+(.+?)\s*$/i
+const CODEX_RETRY_RE = /\btry again ((?:at|in) .+?)\.?\s*$/i
 const CLOCK_RE = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^()\s]+)\)$/i
 
 /** "5-hour", "weekly" or "session"; null for the generic "usage" limit. */
@@ -21,7 +24,10 @@ export function usageLimitPeriod(text: string | null | undefined): string | null
 
 export function usageLimitReset(text: string | null | undefined, observedAt: string): UsageLimitReset {
   const stated = RESET_RE.exec(String(text || '').trim())?.[1]
-  if (!stated) return null
+  if (!stated) {
+    const retry = CODEX_RETRY_RE.exec(String(text || ''))?.[1]
+    return retry ? { kind: 'retry', text: retry } : null
+  }
   const clock = CLOCK_RE.exec(stated)
   const observedMs = Date.parse(observedAt)
   if (!clock || !Number.isFinite(observedMs)) return { kind: 'stated', text: stated }
