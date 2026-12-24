@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import runpy
 import shutil
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -53,6 +55,38 @@ def make_output(cache, input_hash, content, package='Paper'):
 
 
 class LeanCacheTest(unittest.TestCase):
+    def test_managed_build_requires_configuration_before_invoking_lake(self):
+        with tempfile.TemporaryDirectory() as directory:
+            launcher = Path(__file__).with_name('lean-cache.py').resolve()
+            lake = Path(directory) / 'lake'
+            lake.write_text('#!/bin/sh\nprintf "delegated: %s\\n" "$*"\n')
+            lake.chmod(0o700)
+            env = {'TLDA_REAL_LAKE': str(lake)}
+
+            def run(*args, **config):
+                return subprocess.run([sys.executable, str(launcher), *args], cwd=directory,
+                                      env=env | config, capture_output=True, text=True)
+
+            managed = {'TLDA_LEAN_CACHE_REQUIRED': '1'}
+            missing = run('build', '--no-build', **managed)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertEqual(missing.stdout, '')
+            self.assertIn('TLDA_LEAN_CACHE_BUCKET, AWS_ENDPOINT_URL_S3, R2_LEAN_KEY_ID, R2_LEAN_ACCESS_KEY',
+                          missing.stderr)
+
+            missing_credentials = run('build', '--no-build', **managed,
+                                      TLDA_LEAN_CACHE_BUCKET='example', AWS_ENDPOINT_URL_S3='https://example.invalid')
+            self.assertNotEqual(missing_credentials.returncode, 0)
+            self.assertEqual(missing_credentials.stdout, '')
+            self.assertIn('R2_LEAN_KEY_ID, R2_LEAN_ACCESS_KEY', missing_credentials.stderr)
+            self.assertNotIn('TLDA_LEAN_CACHE_BUCKET', missing_credentials.stderr)
+
+            for args, config in [(('build',), {}), (('--version',), managed), (('build', '--help'), managed)]:
+                with self.subTest(args=args):
+                    result = run(*args, **config)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, f"delegated: {' '.join(args)}\n")
+
     def restore_project(self, root, manifest, location, storage, *, abi='test ABI', lake_build=None):
         root.mkdir(exist_ok=True)
         (root / 'lake-manifest.json').write_text(json.dumps(manifest))

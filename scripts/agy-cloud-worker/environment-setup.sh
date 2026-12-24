@@ -39,7 +39,9 @@ else
 fi
 
 elan_home=${ELAN_HOME:-$HOME/.elan}
-if [[ -n ${TLDA_LEAN_CACHE_BUCKET:-} ]]; then
+managed_lean=$fleet_configured
+if [[ -n ${TLDA_LEAN_CACHE_BUCKET:-} ]]; then managed_lean=true; fi
+if $managed_lean; then
   lean_setup="$repo/scripts/cloud-lean-toolchain.sh"
   if [[ ! -f $lean_setup || ! -f $repo/scripts/lean-cache.py ]]; then
     printf 'AGY Tilda setup: sandbox main %s did not ship the shared Lean cache installer and launcher\n' \
@@ -121,7 +123,7 @@ install_workspace_command() (
 
 commands=(tlda tlda-dev)
 if $fleet_configured; then commands+=(tlda-fleet); fi
-if [[ -n ${TLDA_LEAN_CACHE_BUCKET:-} ]]; then commands+=(lean lake); fi
+if $managed_lean; then commands+=(lean lake); fi
 for command in "${commands[@]}"; do
   link="$bin/$command"
   settings=
@@ -133,8 +135,15 @@ for command in "${commands[@]}"; do
       ;;
     lake)
       entry="$elan_home/tlda/bin/lake"
-      printf -v settings 'export TLDA_LEAN_CACHE_BUCKET=%q AWS_ENDPOINT_URL_S3=%q' \
-        "$TLDA_LEAN_CACHE_BUCKET" "${AWS_ENDPOINT_URL_S3:-${AWS_ENDPOINT_URL:-}}"
+      endpoint=${AWS_ENDPOINT_URL_S3:-${AWS_ENDPOINT_URL:-}}
+      if [[ -n ${TLDA_LEAN_CACHE_BUCKET:-} && -n $endpoint ]]; then
+        printf -v settings 'export TLDA_LEAN_CACHE_BUCKET=%q AWS_ENDPOINT_URL_S3=%q' \
+          "$TLDA_LEAN_CACHE_BUCKET" "$endpoint"
+      elif [[ -n ${TLDA_LEAN_CACHE_BUCKET:-} ]]; then
+        printf -v settings 'export TLDA_LEAN_CACHE_BUCKET=%q' "$TLDA_LEAN_CACHE_BUCKET"
+      elif [[ -n $endpoint ]]; then
+        printf -v settings 'export AWS_ENDPOINT_URL_S3=%q' "$endpoint"
+      fi
       ;;
     lean) entry="$elan_home/bin/lean" ;;
     *) entry="$repo/cli/$command.mjs" ;;
@@ -152,18 +161,23 @@ for command in "${commands[@]}"; do
     exit 1
   fi
 done
-if [[ :$PATH: != *":$bin:"* ]]; then
+if $managed_lean || [[ :$PATH: != *":$bin:"* ]]; then
   path_entry='export PATH="$HOME/.local/bin:$PATH"'
   grep -Fqx -- "$path_entry" "$HOME/.profile" 2>/dev/null ||
     printf '\n%s\n' "$path_entry" >> "$HOME/.profile"
-  export PATH="$bin:$PATH"
+  if [[ $PATH != "$bin" && $PATH != "$bin:"* ]]; then export PATH="$bin:$PATH"; fi
 fi
 
 # Check the installed CLI and MCP modules locally.
 tlda --help >/dev/null
-if [[ -n ${TLDA_LEAN_CACHE_BUCKET:-} ]]; then
+if $managed_lean; then
   "$bin/lean" --version
-  "$bin/lake" --version
+  lake_path=$(command -v lake || true)
+  if [[ $lake_path != "$bin/lake" ]]; then
+    printf 'AGY Tilda setup: PATH resolved lake to %s, expected %s\n' "${lake_path:-nothing}" "$bin/lake" >&2
+    exit 1
+  fi
+  lake --version
 fi
 (
   cd -- "$repo"

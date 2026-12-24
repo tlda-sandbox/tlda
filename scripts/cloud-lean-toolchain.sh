@@ -35,7 +35,7 @@ if [[ ${1:-} != --check ]]; then
   (
     wrapper=$(mktemp "$cache_tools/bin/lake.XXXXXX")
     trap 'rm -f -- "$wrapper"' EXIT
-    printf '#!/bin/bash\nexport ELAN_HOME=%q TLDA_REAL_LAKE=%q\nexec %q %q "$@"\n' \
+    printf '#!/bin/bash\nexport ELAN_HOME=%q TLDA_REAL_LAKE=%q TLDA_LEAN_CACHE_REQUIRED=1\nexec %q %q "$@"\n' \
       "$ELAN_HOME" "$ELAN_HOME/bin/lake" "$cache_python" "$scripts/lean-cache.py" > "$wrapper"
     chmod 0755 "$wrapper"
     mv -f -- "$wrapper" "$cache_tools/bin/lake"

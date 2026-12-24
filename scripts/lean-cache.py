@@ -491,22 +491,29 @@ def hydrate_mathlib(lake, root, manifest, args, env):
 
 
 def build(lake, args):
+    bucket = os.environ.get('TLDA_LEAN_CACHE_BUCKET')
+    endpoint = os.environ.get('AWS_ENDPOINT_URL_S3') or os.environ.get('AWS_ENDPOINT_URL')
+    access_key = os.environ.get('R2_LEAN_KEY_ID')
+    secret_key = os.environ.get('R2_LEAN_ACCESS_KEY')
+    missing = [name for name, value in (
+        ('TLDA_LEAN_CACHE_BUCKET', bucket),
+        ('AWS_ENDPOINT_URL_S3', endpoint),
+        ('R2_LEAN_KEY_ID', access_key),
+        ('R2_LEAN_ACCESS_KEY', secret_key),
+    ) if not value]
+    require(not missing, 'missing workspace environment variables: ' + ', '.join(missing))
+    require(endpoint.startswith('https://'), 'Lean cache needs an HTTPS R2 endpoint in AWS_ENDPOINT_URL_S3')
+
     import boto3
     from botocore.config import Config
     from botocore.exceptions import BotoCoreError, ClientError
 
-    bucket = os.environ['TLDA_LEAN_CACHE_BUCKET']
     root = Path.cwd()
     manifest = read_json(root, 'lake-manifest.json')
     project = os.environ.get('TLDA_LEAN_CACHE_SCOPE') or manifest['name']
     abi = os.environ.get('TLDA_LEAN_CACHE_ABI') or [sys.platform, platform.machine(), *platform.libc_ver()]
     prefix = os.environ.get('TLDA_LEAN_CACHE_PREFIX', 'lake-v1')
-    endpoint = os.environ.get('AWS_ENDPOINT_URL_S3') or os.environ.get('AWS_ENDPOINT_URL')
-    require(endpoint and endpoint.startswith('https://'), 'Lean cache needs an HTTPS R2 endpoint in AWS_ENDPOINT_URL_S3')
-    require(bucket and project and abi and prefix.strip('/'), 'Lean cache needs its bucket, project scope and native ABI')
-    access_key = os.environ.get('R2_LEAN_KEY_ID')
-    secret_key = os.environ.get('R2_LEAN_ACCESS_KEY')
-    require(access_key and secret_key, 'Lean cache needs R2_LEAN_KEY_ID and R2_LEAN_ACCESS_KEY in the workspace environment')
+    require(project and abi and prefix.strip('/'), 'Lean cache needs its project scope, native ABI and key prefix')
     storage = R2(boto3.client('s3', endpoint_url=endpoint, region_name='auto', aws_access_key_id=access_key,
                               aws_secret_access_key=secret_key, config=Config(s3={'addressing_style': 'path'})),
                  bucket, prefix.strip('/'), ClientError)
@@ -562,7 +569,8 @@ def build(lake, args):
 
 def main(args):
     lake = real_lake()
-    if not args or args[0] != 'build' or '--help' in args or '-h' in args or not os.environ.get('TLDA_LEAN_CACHE_BUCKET'):
+    cache_enabled = os.environ.get('TLDA_LEAN_CACHE_REQUIRED') == '1' or bool(os.environ.get('TLDA_LEAN_CACHE_BUCKET'))
+    if not cache_enabled or not args or args[0] != 'build' or '--help' in args or '-h' in args:
         os.execve(lake, [lake, *args], {key: value for key, value in os.environ.items() if key not in CACHE_SECRETS})
     return build(lake, args)
 
