@@ -536,6 +536,22 @@ export function playwrightCliInvocation(bin, args) {
   return { command: bin, args }
 }
 
+/**
+ * The Chromium the pool opens: the build the repo's own `playwright` installs.
+ * playwright-cli carries a second Playwright pinned to another build, so left
+ * to itself it needs a second browser download, which a cache cleanup removes.
+ */
+export function poolChromiumPath({ load = createRequire(import.meta.url) } = {}) {
+  const path = load('playwright').chromium.executablePath()
+  if (existsSync(path)) return path
+  throw new Error(`the pool's Chromium is not installed: the repo's playwright ${load('playwright/package.json').version} expects it at ${path}. Install it with \`npx playwright install chromium\` in ${REPO_ROOT}, or set PLAYWRIGHT_MCP_EXECUTABLE_PATH to another Chromium`)
+}
+
+function openEnv() {
+  if (PW_BROWSER !== 'chromium' || process.env.PLAYWRIGHT_MCP_EXECUTABLE_PATH) return process.env
+  return { ...process.env, PLAYWRIGHT_MCP_EXECUTABLE_PATH: poolChromiumPath() }
+}
+
 function pw(args, opts = {}) {
   return runPlaywrightCli([`-s=${SESSION}`, ...args], opts)
 }
@@ -1183,9 +1199,10 @@ function ensureOpen(repoRoot) {
   // after it has killed the zombie holding the profile.
   const preDir = sessionUserDataDir() || sessionUserDataDirDeterministic(SESSION, { clobberLive: false })
   if (preDir) clearCrashFlag(preDir, { warn: (m) => console.error(m) })
-  if (pw(openArgs(repoRoot), { stdio: 'inherit' }).status === 0) { renewSessionLease(); return true }
+  const env = openEnv()
+  if (pw(openArgs(repoRoot), { stdio: 'inherit', env }).status === 0) { renewSessionLease(); return true }
   recoverStaleSharedBrowser()
-  if (pw(openArgs(repoRoot), { stdio: 'inherit' }).status !== 0) {
+  if (pw(openArgs(repoRoot), { stdio: 'inherit', env }).status !== 0) {
     throw new Error('failed to open pooled browser (even after clearing a stale profile lock)')
   }
   renewSessionLease()

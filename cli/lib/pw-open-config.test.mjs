@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
-import { poolBrowserConfigPath, openArgs } from './pw.mjs'
+import { poolBrowserConfigPath, openArgs, poolChromiumPath } from './pw.mjs'
 
 // Pins the pool browser's --config resolution: the cli.config.json that carries
 // --no-sandbox/--disable-gpu lives with the canonical workspace, NOT the code
@@ -143,4 +143,13 @@ test('openArgs with browser webkit opens WebKit with a config that has no Chromi
   const body = JSON.parse(readFileSync(cfg, 'utf8'))
   assert.equal(body.browser.launchOptions, undefined)
   assert.equal(body.browser.contextOptions.ignoreHTTPSErrors, true)
+})
+
+test("the pool opens the Chromium the repo's own playwright installs, and says what is missing when it is not there", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pw-chromium-'))
+  const path = join(dir, 'chromium')
+  const load = name => name === 'playwright' ? { chromium: { executablePath: () => path } } : { version: '9.9.9' }
+  assert.throws(() => poolChromiumPath({ load }), error => error.message.includes(path) && /9\.9\.9.*npx playwright install chromium/.test(error.message))
+  writeFileSync(path, '')
+  assert.equal(poolChromiumPath({ load }), path)
 })
