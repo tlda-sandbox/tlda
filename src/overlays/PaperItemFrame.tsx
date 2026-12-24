@@ -6,21 +6,32 @@ import { PAGE_GAP, TARGET_WIDTH } from '../layoutConstants'
 import { fetchDocumentManifest } from '../loaders/documentFormatLoader'
 import type { DocConfig } from '../pageSource'
 import { useProjectRecord } from '../pills/project-record'
-import { handleSvgPageLinkClick, openPaperWebLink, rewriteSvgPageLinks } from '../shapes/svgPageLinks'
+import { handleSvgPageLinkClick, openPaperWebLink } from '../shapes/svgPageLinks'
 import { fetchSourceMap, resolveMapReference, type Label } from '../sourceMap'
 import { scaleSvgPage, scopeSvgPageFonts } from '../svgPageSurface'
 import { SYNCTEX_VIEWBOX_OFFSET } from '../synctexAnchor'
 import { dispatchManagedAnnotationViewerHide } from '../wm/annotation-viewer-surface'
+import { addLinkHitAreas, paperPageLink, sealPaperPage } from './paperFramePage'
 
 // No workspace, editor or sync connection inside the frame. The parent reads
 // built pages with the reader's credentials. Only the item address and the
 // reader's position go on the local card.
-const frameDocument = `<!doctype html><meta http-equiv="Content-Security-Policy"
-  content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">
+// WebKit runs no listener inside a frame without allow-scripts, not even the
+// parent's own scroll and click handlers below. With allow-same-origin a page's
+// script could then reach the app, so this policy is what keeps every script in
+// a built page from running.
+const framePolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:"
+const frameDocument = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${framePolicy}">
   <style>html{overscroll-behavior:contain;overflow-anchor:none;overflow-x:hidden}
   body{margin:0;font:14px system-ui;color:var(--text-bright)}section{position:absolute;width:100%}
   [role=alert]{position:sticky;top:0;padding:12px}</style>
   <body></body>`
+
+// Checked on the loaded frame, before any page goes into it.
+function hasFramePolicy(doc: Document | null) {
+  const first = doc?.head.firstElementChild
+  return first?.getAttribute('http-equiv') === 'Content-Security-Policy' && first.getAttribute('content') === framePolicy
+}
 
 type Page = { url: string; target: string; number: number; width: number; top: number; height: number }
 type Paper = Awaited<ReturnType<typeof readPaper>>
@@ -91,11 +102,12 @@ function PaperPage({ page, paper }: { page: Page; paper: Paper }) {
       const parsed = new DOMParser().parseFromString(await response.text(), 'image/svg+xml')
       abort.signal.throwIfAborted()
       if (parsed.documentElement.localName !== 'svg' || parsed.querySelector('parsererror')) throw new Error('Invalid SVG')
-      const svg = el.ownerDocument.importNode(parsed.documentElement, true) as unknown as SVGSVGElement
+      sealPaperPage(parsed, paper.names, `${page.target} page ${page.number}`)
+      const svg = el.ownerDocument.adoptNode(parsed.documentElement) as unknown as SVGSVGElement
       scopeSvgPageFonts(svg)
       scaleSvgPage(svg)
       el.replaceChildren(svg)
-      rewriteSvgPageLinks(el, el.ownerDocument, paper.names)
+      addLinkHitAreas(svg)
     }
     void load().catch(error => {
       if (abort.signal.aborted) return
@@ -138,6 +150,7 @@ function LivePaper({ project, item, target, width, height, onPin, offsetRef, ini
   const [paper, setPaper] = useState<Paper | null>(null)
   const [failure, setFailure] = useState('')
   const [doc, setDoc] = useState<Document | null>(null)
+  const [unprotected, setUnprotected] = useState(false)
   const [visible, setVisible] = useState<Page[]>([])
   const localOffset = useRef<number | null>(initialOffset ?? null)
   const offset = offsetRef ?? localOffset
@@ -199,12 +212,16 @@ function LivePaper({ project, item, target, width, height, onPin, offsetRef, ini
   useEffect(() => {
     if (!doc) return
     let active = true
-    const click = (event: MouseEvent) => {
+    const click = (event: MouseEvent | KeyboardEvent) => {
       event.preventDefault()
       if (onPin) { onPin(); return }
-      const page = (event.target as Element)?.closest?.('section')?.dataset.target
-      if (!page || !paper) return
-      handleSvgPageLinkClick(event, (id, title, name = page) => {
+      const target = event.target as Element | null
+      const page = target?.closest?.('section')?.dataset.target
+      const link = paperPageLink(target)
+      if (!page || !paper || !link) return
+      // The app's own link handling, given the link this group stands for.
+      const press = { target: link, metaKey: event.metaKey, preventDefault() {}, stopPropagation() {} } as unknown as MouseEvent
+      handleSvgPageLinkClick(press, (id, title, name = page) => {
         void paper.follow(name, id, title).then(position => {
           if (!active) return
           if (position == null) { setFailure(`No destination for ${title} in ${name}.`); return }
@@ -214,7 +231,10 @@ function LivePaper({ project, item, target, width, height, onPin, offsetRef, ini
         return true
       }, openPaperWebLink)
     }
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && onPin) dispatchManagedAnnotationViewerHide() }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && onPin) dispatchManagedAnnotationViewerHide()
+      if (e.key === 'Enter' && paperPageLink(e.target as Element | null)) click(e)
+    }
     // The canvas card stops bubbling events at the portal's body.
     doc.addEventListener('click', click, true)
     doc.addEventListener('keydown', key)
@@ -225,16 +245,22 @@ function LivePaper({ project, item, target, width, height, onPin, offsetRef, ini
     }
   }, [doc, paper, onPin])
 
+  const error = (unprotected && `${project} was not opened: the preview frame loaded without its content policy.`) || problem || failure
   return <div style={{ width, height, color: 'var(--text)' }}>
     <div style={{ font: '12px/24px system-ui', textAlign: 'center', paddingInline: 28, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 'var(--ui-tone-rest)' }}>
       {project} · Live · Read-only
     </div>
-    {(problem || failure || !paper) && <div role={problem || failure ? 'alert' : 'status'}
+    {(error || !paper) && <div role={error ? 'alert' : 'status'}
       style={{ position: 'absolute', inset: '32px 16px auto', padding: 8, zIndex: 1, background: 'var(--tlda-canvas-background)' }}>
-      {problem || failure || `Opening ${item}…`}
+      {error || `Opening ${item}…`}
     </div>}
-    <iframe title={`${project} · ${item}`} sandbox="allow-same-origin" srcDoc={frameDocument}
-      onLoad={e => setDoc(e.currentTarget.contentDocument)}
+    <iframe title={`${project} · ${item}`} sandbox="allow-same-origin allow-scripts" srcDoc={frameDocument}
+      onLoad={e => {
+        const loaded = e.currentTarget.contentDocument
+        const safe = hasFramePolicy(loaded)
+        setUnprotected(!safe)
+        setDoc(safe ? loaded : null)
+      }}
       style={{ display: 'block', border: 0, width, height: Math.max(1, height - 24), pointerEvents: drawing ? 'none' : 'auto' }} />
     {doc && paper && createPortal(
       <main style={{ position: 'relative', aspectRatio: `1 / ${paper.height}` }}>
