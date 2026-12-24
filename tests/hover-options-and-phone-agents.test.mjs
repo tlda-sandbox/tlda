@@ -231,6 +231,11 @@ test('phone agents panel and chat filter choices support tap-to-switch, pan-y sc
   assert.match(filterMode, /loadNextAgentsPage\(\)/)
   assert.match(filterMode, /fleet-filter-choices-search/)
   assert.match(filterMode, /updateChatProps\(defaultAgentChatTarget\(agentRow\.exactName\)\)/)
+  assert.match(filterMode, /startDrag\(e, 'team', row\.id, [^\n]+row\.color, cycle\)/)
+  assert.match(filterMode, /startDrag\(e, 'label', label, label, fleetAgentLabelColor\(label\), [\s\S]*?fleetFilterForPillDrop\('label', label\)/)
+  assert.match(filterMode, /startDrag\(e, 'agent', agentRow\.exactName,[\s\S]*?'focus-input'/)
+  assert.match(css, /@container chat-choices \(width < 360px\)[^{]*\{[^{]*\.fleet-agents-col-labels\s*\{\s*display: none/)
+  assert.match(css, /\.fleet-filter-choices \.fleet-agents-row-main > \.fleet-agents-col-seen\s*\{[^}]*touch-action: pan-y/)
 
   // Phone scrolling has an explicit lane; names remain flexible and draggable.
   const phoneCss = css.slice(css.indexOf('body.phone-mode .fleet-agents-body,'), css.indexOf('/* --- Section headers (dead) --- */'))

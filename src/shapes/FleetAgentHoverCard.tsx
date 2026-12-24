@@ -120,22 +120,27 @@ function extractNickLabel(nick: HTMLElement): string {
 
 // ---- Shared single-instance hover controller ----
 
+type DirectoryMetadata = {
+  projects: readonly string[]
+  spawnModels: readonly SpawnModelCatalogEntry[]
+}
+
 type HoverStoreSnapshot = {
   hover: FleetAgentHoverState | null
   primaryHostId: symbol | null
-  spawnModels: readonly SpawnModelCatalogEntry[]
+  directory: DirectoryMetadata
 }
 
 let activeHoverState: FleetAgentHoverState | null = null
 let pendingShowTimer: ReturnType<typeof setTimeout> | null = null
 let pendingHideTimer: ReturnType<typeof setTimeout> | null = null
-let sharedSpawnModels: readonly SpawnModelCatalogEntry[] = []
+let sharedDirectory: DirectoryMetadata = { projects: [], spawnModels: [] }
 const stateListeners = new Set<() => void>()
 const portalHosts: symbol[] = []
 let cachedStoreSnapshot: HoverStoreSnapshot = {
   hover: null,
   primaryHostId: null,
-  spawnModels: sharedSpawnModels,
+  directory: sharedDirectory,
 }
 
 function updateStoreSnapshot() {
@@ -143,14 +148,14 @@ function updateStoreSnapshot() {
   if (
     cachedStoreSnapshot.hover === activeHoverState &&
     cachedStoreSnapshot.primaryHostId === nextPrimary &&
-    cachedStoreSnapshot.spawnModels === sharedSpawnModels
+    cachedStoreSnapshot.directory === sharedDirectory
   ) {
     return
   }
   cachedStoreSnapshot = {
     hover: activeHoverState,
     primaryHostId: nextPrimary,
-    spawnModels: sharedSpawnModels,
+    directory: sharedDirectory,
   }
   for (const listener of stateListeners) listener()
 }
@@ -234,9 +239,9 @@ function cancelHoverHide() {
   clearPendingHide()
 }
 
-function setHoverSpawnModels(models: readonly SpawnModelCatalogEntry[]) {
-  if (sharedSpawnModels === models) return
-  sharedSpawnModels = models
+function setHoverSpawnModels(spawnModels: readonly SpawnModelCatalogEntry[], projects = sharedDirectory.projects) {
+  if (sharedDirectory.spawnModels === spawnModels && sharedDirectory.projects === projects) return
+  sharedDirectory = { projects, spawnModels }
   updateStoreSnapshot()
 }
 
@@ -264,6 +269,8 @@ const FLEET_AGENT_HOVER_ACTIONS = {
   cancelHide: cancelHoverHide,
   dismiss: dismissHover,
   setSpawnModels: setHoverSpawnModels,
+  subscribe: subscribeHoverStore,
+  getDirectoryMetadata: () => sharedDirectory,
   extractNickLabel,
 } as const
 
@@ -273,7 +280,7 @@ export function useFleetAgentHoverActions() {
 
 export function FleetAgentHoverHost() {
   const [hostId] = useState(() => Symbol('fleet-agent-hover-host'))
-  const { hover, primaryHostId, spawnModels } = useSyncExternalStore(
+  const { hover, primaryHostId, directory: { spawnModels } } = useSyncExternalStore(
     subscribeHoverStore,
     getHoverStoreSnapshot,
     getHoverStoreSnapshot,
@@ -450,7 +457,7 @@ export function FleetAgentHoverCard({
       )
     : []
 
-  const effectiveSpawnModels = spawnModels ?? sharedSpawnModels
+  const effectiveSpawnModels = spawnModels ?? sharedDirectory.spawnModels
   const model = !isHuman
     ? fleetAgentModelLabel(
         {

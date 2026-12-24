@@ -923,6 +923,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
   opacity: var(--ui-tone-rest);
 }
 .fleet-chat-shape .fleet-filter-choices {
+  container: chat-choices / inline-size;
   display: flex;
   flex-direction: column;
   margin-top: 8px;
@@ -969,6 +970,7 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
   flex: 1;
   touch-action: pan-y;
 }
+.fleet-chat-shape .fleet-filter-choices .fleet-agents-header,
 .fleet-chat-shape .fleet-filter-choices .fleet-agents-row-main {
   position: relative;
   height: 28px;
@@ -976,10 +978,23 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
 }
 .fleet-chat-shape .fleet-filter-choices .fleet-agents-unread-dot,
 .fleet-chat-shape .fleet-filter-choices .fleet-agents-kill-btn,
-.fleet-chat-shape .fleet-filter-choices .fleet-agents-col-model,
-.fleet-chat-shape .fleet-filter-choices .fleet-agents-col-task,
-.fleet-chat-shape .fleet-filter-choices .fleet-agents-col-labels {
+.fleet-chat-shape .fleet-filter-choices .fleet-agents-col-task {
   display: none;
+}
+.fleet-chat-shape .fleet-filter-choices .fleet-agents-detail-top,
+.fleet-chat-shape .fleet-filter-choices .fleet-agents-detail-task-row {
+  display: block;
+}
+/* The same two leading chips move into details when the picker narrows. */
+@container chat-choices (width < 360px) {
+  .fleet-chat-shape .fleet-filter-choices .fleet-agents-col-labels {
+    display: none;
+  }
+}
+@container chat-choices (width >= 360px) {
+  .fleet-chat-shape .fleet-filter-choices .fleet-agents-detail-labels > :nth-child(-n+2) {
+    display: none;
+  }
 }
 .fleet-chat-shape .fleet-filter-choices .fleet-agents-col-name {
   flex: 1;
@@ -988,9 +1003,9 @@ body.phone-mode .fleet-chat-shape:has(.fleet-filter-mode) .fleet-btn-group .flee
   touch-action: none;
 }
 .fleet-chat-shape .fleet-filter-choices .fleet-agents-col-seen {
-  width: 4.5ch;
-  min-width: 4.5ch;
-  margin-right: 0;
+  width: 44px;
+  min-width: 44px;
+  margin-right: 6px;
   flex-shrink: 0;
   border-radius: 2px;
   background: var(--fleet-filter-scroll-column-bg);
@@ -3535,6 +3550,7 @@ body.phone-mode .fleet-agents-body .fleet-agents-label-chip {
    On phone the 9px/8px rows are too small to grab with a thumb, and the list
    only had a hairline `thin` scrollbar. Scoped to .phone-mode so tablets/desktop
    (which use normal layouts) are untouched. */
+body.phone-mode .fleet-filter-choices .fleet-agents-header,
 body.phone-mode .fleet-agents-shape .fleet-agents-row-main {
   padding: 0 12px;
 }
@@ -3600,6 +3616,9 @@ body.phone-mode .fleet-agents-shape .fleet-agents-col-name {
   width: auto;
   min-width: 132px;
   font-size: var(--fleet-font-body);
+}
+body.phone-mode .fleet-filter-choices .fleet-agents-col-name {
+  min-width: 0;
 }
 body.phone-mode .fleet-agents-shape .fleet-agents-col-task {
   display: none;
@@ -4972,6 +4991,7 @@ body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card {
 .fleet-drag-mode .tl-html-container .fleet-chat-shape .fleet-filter-choices-toolbar,
 .fleet-drag-mode .tl-html-container .fleet-chat-shape .fleet-filter-choices-toolbar *,
 .fleet-drag-mode .tl-html-container .fleet-chat-shape .fleet-filter-choices .fleet-agents-body,
+.fleet-drag-mode .tl-html-container .fleet-chat-shape .fleet-filter-choices :is(.fleet-agents-sort-header, .fleet-agents-fold-btn, .fleet-agents-col-seen, .fleet-agents-detail-label-chip),
 .fleet-drag-mode .tl-html-container .fleet-chat-shape .fleet-filter-choices .fleet-agents-col-name,
 .fleet-drag-mode .tl-html-container .fleet-chat-shape .fleet-filter-choices .fleet-agents-col-name * {
   pointer-events: auto !important;

@@ -94,7 +94,8 @@ import { labelsForAgent } from '../../shared/fleet-labels.mjs'
 import { chatTargetsInView } from '../fleet/chat-targets-in-view.mjs'
 import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
 import { ACTIVITY_DELIVERY_STAGES } from '../../shared/activity-delivery-counters.mjs'
-import { chatFilterAgentRows, fleetAgentExactName, formatFleetAgentSpawnOptions, getFleetAgentNickColor, orderChatFilterAgentRows } from './FleetAgentDirectoryModel'
+import { chatFilterAgentRows, fleetAgentExactName, fleetAgentListed, formatFleetAgentSpawnOptions, getFleetAgentNickColor } from './FleetAgentDirectoryModel'
+import { clickColumn, normalizeAgentsView } from './fleet-agent-panel-order'
 import { choiceTaskChips } from './fleet-task-inbox.mjs'
 import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
 import { rankSearchResults } from '../fleet/search-query'
@@ -123,10 +124,9 @@ import {
   type FleetFilterDropRole,
 } from './fleet-filter-drop-preview'
 import { agentDisplayLabel, agentExactName, consumePendingVoiceClaim, createFleetShape, isFleetShapeForOwnerKey, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
-import { usePillDrag, type FleetPillDropData } from './FleetAgentsShape'
+import { useAgentDirectoryFamilies, useAgentDirectoryOrder, usePillDrag, type FleetPillDropData } from './FleetAgentsShape'
 import { useHeldOrder } from './held-order'
 
-const filterRowId = (row: { id: string }) => row.id
 import { FleetPanelButtonGroup, type PanelMaximizeControl } from './FleetPanelChrome'
 import { ChatToFile } from './ChatToFile'
 import { ChatComposer, type VoiceTargetHandle } from './ChatComposer'
@@ -186,11 +186,11 @@ import { getPref, subscribePref } from '../preferences'
 import { beginUiIntent, hashUiIntentState } from '../uiIntentTelemetry'
 import { DATABASE_HTTP } from '../activeConfig'
 import {
+  FleetAgentDirectoryHeader,
   FleetAgentDirectoryList,
   FleetAgentDirectoryNameColumn,
   getFleetAgentDirectoryRows,
   fleetAgentLabelColor,
-  sortFleetAgentDirectoryRowsByRecency,
 } from './FleetAgentDirectoryRow'
 import {
   clearChatDisplayedUnreadSenders,
@@ -8221,6 +8221,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
           {filterOpen && (
             <div className="fleet-filter-mode-overlay" style={{ flexDirection: 'column' }}>
               <FleetChatFilterMode
+                tasks={tasks}
                 filter={filter}
                 sendTargets={sendTargets}
                 shapeId={shape.id}
@@ -9437,6 +9438,7 @@ function FleetUnreadAgentRail({
 
 /** Filter mode — uses native click listeners to bypass tldraw event interception */
 export function FleetChatFilterMode({
+  tasks,
   filter,
   sendTargets,
   shapeId,
@@ -9445,6 +9447,7 @@ export function FleetChatFilterMode({
   surface = 'body',
   onClose,
 }: {
+  tasks: ReturnType<typeof useFleetTasks>
   filter: [string, string][][]
   sendTargets: string[]
   shapeId: any
@@ -9468,14 +9471,22 @@ export function FleetChatFilterMode({
       /* offline or playback session without live fleet server */
     })
   }, [])
-  const groupedFilterRows = useMemo(() => orderChatFilterAgentRows(
-    sortFleetAgentDirectoryRowsByRecency(getFleetAgentDirectoryRows(choiceAgents)),
-  ), [choiceAgents])
-  // Open is hovering, for the picker's whole lifetime and on touch screens too:
-  // append new choices below the held roster so existing targets stay put.
-  const filterRows = useHeldOrder(groupedFilterRows, true, 'picker', filterRowId, 'append')
+  // Open with the Agents order. A header click here belongs to this picker only.
+  const [view, setView] = useState(() => normalizeAgentsView(getPref('fleet-agents-view')))
+  // Use the panel's existing metadata without fetching projects or accounts on open.
+  const { subscribe, getDirectoryMetadata } = useFleetAgentHoverActions()
+  const { projects, spawnModels } = useSyncExternalStore(subscribe, getDirectoryMetadata, getDirectoryMetadata)
+  const choices = useMemo(() => ({ agents: choiceAgents.filter(agent => fleetAgentListed(agent)) }), [choiceAgents])
+  // Hold the full roster while open, including on touch. Only a sort click
+  // resets positions. Append newcomers so the current targets stay still.
+  const { shownAgents: heldAgents, getTasksForAgent } = useAgentDirectoryOrder(
+    choices, view, tasks, projects, spawnModels, true, 'append',
+  )
+  const filterRows = useMemo(() => getFleetAgentDirectoryRows(heldAgents, { spawnModels }), [heldAgents, spawnModels])
   const awakeChoiceCount = useMemo(() => filterRows.filter(row => !row.dimmed).length, [filterRows])
   const visibleFilterRows = useMemo(() => chatFilterAgentRows(filterRows, choiceQuery, choiceScope), [filterRows, choiceQuery, choiceScope])
+  const matchingAgents = useMemo(() => visibleFilterRows.map(row => row.agent), [visibleFilterRows])
+  const families = useAgentDirectoryFamilies(matchingAgents, view, tasks, choiceQuery.trim())
   const { startDrag } = usePillDrag()
 
   useEffect(() => {
@@ -9991,7 +10002,7 @@ export function FleetChatFilterMode({
                 type="search"
                 className="fleet-filter-choices-search"
                 value={choiceQuery}
-                onChange={(e) => setChoiceQuery(e.target.value)}
+                onChange={(e) => { setChoiceQuery(e.target.value); families.clearSearchFolds() }}
                 onKeyDown={(e) => e.stopPropagation()}
                 placeholder="Find agent or label…"
                 aria-label="Filter agent choices"
@@ -10015,6 +10026,7 @@ export function FleetChatFilterMode({
                 >all</button>
               </span>
             </div>
+            <FleetAgentDirectoryHeader compact view={view} sortBy={sort => setView(current => clickColumn(current, sort))} />
             <div
               className="fleet-agents-body"
               onScroll={(e) => {
@@ -10026,6 +10038,10 @@ export function FleetChatFilterMode({
             >
               <FleetAgentDirectoryList
                 rows={visibleFilterRows}
+                families={families}
+                knownProjects={projects}
+                getTasksForAgent={getTasksForAgent}
+                onTeamPointerDown={(e, row, cycle) => startDrag(e, 'team', row.id, `${row.displayName} + team`, row.color, cycle)}
                 onAgentPointerDown={(e, agentRow) => startDrag(e, 'agent', agentRow.exactName, agentRow.displayName, agentRow.color, () => {
                   updateChatProps(defaultAgentChatTarget(agentRow.exactName))
                   onClose?.()

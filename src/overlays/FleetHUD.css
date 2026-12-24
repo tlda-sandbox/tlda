@@ -159,6 +159,7 @@ body.fleet-hud-open .fleet-hud-wrap {
 .fleet-hud-wrap .clip-panel-fullvp .tl-shape.fleet-drag-mode .fleet-shape.fleet-chat-shape .fleet-filter-choices-toolbar,
 .fleet-hud-wrap .clip-panel-fullvp .tl-shape.fleet-drag-mode .fleet-shape.fleet-chat-shape .fleet-filter-choices-toolbar *,
 .fleet-hud-wrap .clip-panel-fullvp .tl-shape.fleet-drag-mode .fleet-shape.fleet-chat-shape .fleet-filter-choices .fleet-agents-body,
+.fleet-hud-wrap .clip-panel-fullvp .tl-shape.fleet-drag-mode .fleet-shape.fleet-chat-shape .fleet-filter-choices :is(.fleet-agents-sort-header, .fleet-agents-fold-btn, .fleet-agents-col-seen, .fleet-agents-detail-label-chip),
 .fleet-hud-wrap .clip-panel-fullvp .tl-shape.fleet-drag-mode .fleet-shape.fleet-chat-shape .fleet-filter-choices .fleet-agents-col-name,
 .fleet-hud-wrap .clip-panel-fullvp .tl-shape.fleet-drag-mode .fleet-shape.fleet-chat-shape .fleet-filter-choices .fleet-agents-col-name * {
   pointer-events: auto !important;

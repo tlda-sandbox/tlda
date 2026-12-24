@@ -21,17 +21,17 @@ import {
 import { fleetAgentsProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 // @ts-ignore — shared vanilla module used by server + frontend.
 import { seatMintVerdict, seatUsageSummary } from '../../shared/spawn-model-options.mjs'
-import { Fragment, useState, useCallback, useMemo, useRef, useEffect, useLayoutEffect, memo, forwardRef, useContext, type CSSProperties } from 'react'
+import { useState, useCallback, useMemo, useRef, useEffect, useLayoutEffect, memo, forwardRef, useContext, type CSSProperties } from 'react'
 import { sameListItemProps, sortableAgent } from './fleet-agent-list-item'
 import { useHeldOrder } from './held-order'
 
-const agentId = (agent: any) => String(agent.id)
+const agentId = (agent: { id: string }) => String(agent.id)
 // @ts-ignore — vanilla JS module
 import { daemonCapabilityFor } from '../fleet/daemon-capabilities.mjs'
 import { Virtuoso } from 'react-virtuoso'
 import { useFleetAgents, useFleetAgentTotals, useFleetTasks, useFleetProjectChoices, useFleetMintProjects, useFleetBookCollections, useFleetIdentity, resolveFleetAgentLabelIds, fleetEphemeral, fleetDurable, hibernateSession, spawnAgent, loadNextAgentsPage, loadAwakeFleetAgents } from '../fleet-data-adapter'
 import { useFleetChatAgents, useFleetConnection } from '../fleet-data-adapter'
-import { agentPanelSortDescription, clickColumn, fleetAgentProject, normalizeAgentsView, shouldPageMoreAgentRows, type AgentPanelSort, type AgentPanelView } from './fleet-agent-panel-order'
+import { clickColumn, fleetAgentProject, normalizeAgentsView, shouldPageMoreAgentRows, type AgentPanelSort, type AgentPanelView } from './fleet-agent-panel-order'
 import { bookPickerRows, currentProjectFirst } from '../../shared/project-picker.mjs'
 import { dropPillOnTarget, focusExistingAgentChat } from './FleetPillShape'
 import { deleteFleetPill } from './fleet-pill-forensics'
@@ -52,6 +52,7 @@ import { activeMintToken, applyMintCandidate, focusMintOption, mintCandidateDisp
 import { getPref, setPref, subscribePref } from '../preferences'
 import { readabilityStyleVars } from '../readabilityProfile'
 import {
+  FleetAgentDirectoryHeader,
   FleetAgentDirectoryRow,
   fleetAgentCategory,
   fleetAgentLabelColor,
@@ -61,7 +62,7 @@ import {
   projectFleetAgentDirectoryFolding,
   toFleetAgentDirectoryRow,
 } from './FleetAgentDirectoryRow'
-import { familyPlacementLeads, fleetAgentModelLabel, fleetAgentModelCatalogOrder, fleetAgentVisibleName, fleetTableDeadRowToAgent, orderFleetAgentDirectory, placedActivityCell, projectFleetAgentDirectoryContext } from './FleetAgentDirectoryModel'
+import { type SpawnModelCatalogEntry, familyPlacementLeads, fleetAgentModelLabel, fleetAgentModelCatalogOrder, fleetAgentVisibleName, fleetTableDeadRowToAgent, orderFleetAgentDirectory, placedActivityCell, projectFleetAgentDirectoryContext } from './FleetAgentDirectoryModel'
 import { FleetAgentHoverHost, useFleetAgentHoverActions } from './FleetAgentHoverCard'
 import { getFleetHttpBase, getSpawnMailbox, ensureFleetAgentsHeld, launchAgyCloud } from '../fleet/fleet-data.mjs'
 import {
@@ -74,14 +75,6 @@ import { EMPTY_AGENT_PANEL_FILTER, agentPanelFilterSummary, awakeCountLabel, ini
 import { useAgentPanelFilter } from './useAgentPanelFilter'
 import { useOutsidePointerDown, within } from '../outside-pointerdown'
 
-
-const SORT_COLUMNS: ReadonlyArray<readonly [AgentPanelSort, string, string]> = [
-  ['name', 'fleet-agents-col-name', 'Agent'],
-  ['model', 'fleet-agents-col-model', 'Model'],
-  ['active', 'fleet-agents-col-seen', 'Active'],
-  ['task', 'fleet-agents-col-task', 'Task'],
-  ['project', 'fleet-agents-col-labels', 'Label'],
-]
 
 const DEFAULT_W = 340
 const DEFAULT_H = 400
@@ -638,6 +631,177 @@ export function usePillDrag() {
 }
 
 
+export function useAgentDirectoryOrder(
+  directoryContext: { agents: ReturnType<typeof useFleetAgents> }, view: AgentPanelView, tasks: ReturnType<typeof useFleetTasks>,
+  projectContextNames: readonly string[], spawnModels: readonly SpawnModelCatalogEntry[],
+  holding: boolean, arrivals: 'sorted' | 'append' = 'sorted',
+) {
+  const listedAgents = directoryContext.agents
+  const orderKeyCacheRef = useRef<{
+    knownProjects: readonly string[]
+    spawnModels: typeof spawnModels
+    byAgent: WeakMap<object, { project: string; name: string; model: string; modelCatalog: ReturnType<typeof fleetAgentModelCatalogOrder> }>
+  }>({ knownProjects: [], spawnModels: [], byAgent: new WeakMap() })
+  const orderKeys = useMemo(() => {
+    if (orderKeyCacheRef.current.knownProjects !== projectContextNames || orderKeyCacheRef.current.spawnModels !== spawnModels) {
+      orderKeyCacheRef.current = { knownProjects: projectContextNames, spawnModels: spawnModels, byAgent: new WeakMap() }
+    }
+    const cache = orderKeyCacheRef.current.byAgent
+    const projects = new Map<string, string>()
+    const names = new Map<string, string>()
+    const models = new Map<string, string>()
+    const modelCatalog = new Map<string, ReturnType<typeof fleetAgentModelCatalogOrder>>()
+    for (const agent of listedAgents) {
+      let entry = cache.get(agent)
+      if (!entry) {
+        entry = {
+          project: fleetAgentProject(agent, projectContextNames),
+          name: agentDisplayLabel(agent),
+          model: fleetAgentModelLabel(agent, { spawnModels }),
+          modelCatalog: fleetAgentModelCatalogOrder(agent, { spawnModels }),
+        }
+        cache.set(agent, entry)
+      }
+      projects.set(agent.id, entry.project)
+      names.set(agent.id, entry.name)
+      models.set(agent.id, entry.model)
+      modelCatalog.set(agent.id, entry.modelCatalog)
+    }
+    return { projects, names, models, modelCatalog }
+  }, [listedAgents, projectContextNames, spawnModels])
+  // Build task lookup: agent id → active task (indexed once per activeTasks change,
+  // avoiding an O(N_agents * log N * N_tasks) filter scan during directory sorting).
+  const activeTasks = useMemo(() => {
+    return tasks.filter(t => t.status === 'pending' || t.status === 'in_progress')
+  }, [tasks])
+
+  const activeTasksByShortId = useMemo(() => {
+    const byExact = new Map<string, typeof activeTasks>()
+    const byShort = new Map<string, typeof activeTasks>()
+    for (const t of activeTasks) {
+      const assignee = String(t.agent || t.assignee || '')
+      if (!assignee) continue
+      let exactList = byExact.get(assignee)
+      if (!exactList) { exactList = []; byExact.set(assignee, exactList) }
+      exactList.push(t)
+      const dash = assignee.indexOf('-')
+      const shortId = dash === -1 ? assignee : assignee.slice(0, dash)
+      let shortList = byShort.get(shortId)
+      if (!shortList) { shortList = []; byShort.set(shortId, shortList) }
+      shortList.push(t)
+    }
+    return { byExact, byShort }
+  }, [activeTasks])
+
+  const getTasksForAgent = useCallback((agentId: string) => {
+    const dash = agentId.indexOf('-')
+    const shortId = dash === -1 ? agentId : agentId.slice(0, dash)
+    const byShort = activeTasksByShortId.byShort.get(shortId)
+    if (byShort && byShort.length > 0) return byShort
+    const byExact = activeTasksByShortId.byExact.get(agentId)
+    return byExact && byExact.length > 0 ? byExact : []
+  }, [activeTasksByShortId])
+
+  // Each agent's sortable copy, kept while its row object and bucket are the same.
+  const sortableRef = useRef<Parameters<typeof sortableAgent>[0]>(new WeakMap())
+  const previousRenderedOrder = useRef<{ sort: AgentPanelView['sort']; asc: boolean; ranks: Map<string, number> } | null>(null)
+
+  // Rows are memoized (FleetAgentListItem), so they no longer re-render on every
+  // agents update; their relative times ("now", "3m", "activity unavailable:45s")
+  // advance on this clock instead.
+  const [rowClock, setRowClock] = useState(() => Date.now())
+  useEffect(() => {
+    const id = window.setInterval(() => setRowClock(Date.now()), ROW_CLOCK_MS)
+    return () => window.clearInterval(id)
+  }, [])
+
+  const sortedAgents = useMemo(() => {
+    const now = Date.now()
+    const previous = previousRenderedOrder.current
+    const prevOrder = previous?.sort === view.sort && previous.asc === view.asc ? previous.ranks : undefined
+    const list: typeof listedAgents = []
+    for (const a of directoryContext.agents) {
+      // The same time the Active column shows (toFleetAgentDirectoryRow).
+      const raw = a.last_active || a.last_seen || a.registered_at
+      const parsed = raw ? new Date(raw).getTime() : 0
+      const ts = Number.isFinite(parsed) ? parsed : 0
+      const band = formatFleetAgentRelativeTime(ts, now)
+      list.push(sortableAgent(sortableRef.current, a, ts, band, ts))
+    }
+    const taskOf = (agent: { id: string }) => {
+      const task = getTasksForAgent(agent.id)[0]
+      if (!task) return null
+      return { rank: fleetAgentCategory(agent) === 'awake' ? 0 : 1, text: String(task.title || task.description || '') }
+    }
+    return orderFleetAgentDirectory(list, view, {
+      name: agent => orderKeys.names.get(agent.id) || '',
+      model: agent => orderKeys.models.get(agent.id) || '',
+      modelCatalog: agent => orderKeys.modelCatalog.get(agent.id) || null,
+      task: taskOf,
+      project: agent => orderKeys.projects.get(agent.id) || '',
+    }, { tasks, activity: { now, prevOrder } })
+  }, [directoryContext, view, orderKeys, tasks, getTasksForAgent, rowClock])
+  // Remember the order actually shown, including positions held during a grab.
+  const shownAgents = useHeldOrder(sortedAgents, holding, `${view.sort}:${view.asc}`, agentId, arrivals)
+  useLayoutEffect(() => {
+    previousRenderedOrder.current = { sort: view.sort, asc: view.asc, ranks: new Map(shownAgents.map((agent, index) => [agent.id, index])) }
+  }, [shownAgents, view.sort, view.asc])
+  return { shownAgents, rowClock, getTasksForAgent }
+}
+
+export function useAgentDirectoryFamilies(
+  shownAgents: ReturnType<typeof useFleetAgents>, view: AgentPanelView, tasks: ReturnType<typeof useFleetTasks>, query = '',
+) {
+  const [browseExpandedId, setBrowseExpandedId] = useState<string | null>(null)
+  const [browseFolds, setBrowseFolds] = useState<Record<string, boolean>>({})
+  // A search starts with all matches visible, including sleeping children.
+  // Folding a result should never change the unfiltered directory.
+  const [searchFolds, setSearchFolds] = useState<Record<string, boolean>>({})
+  const [searchExpandedId, setSearchExpandedId] = useState<string | null>(null)
+  const expandedId = query ? searchExpandedId : browseExpandedId
+  const setExpandedId = query ? setSearchExpandedId : setBrowseExpandedId
+  const childFoldOverrides = useMemo(() => query
+    ? { ...Object.fromEntries(shownAgents.map(agent => [agent.id, false])), ...searchFolds }
+    : browseFolds, [shownAgents, query, searchFolds, browseFolds])
+  const setChildFoldOverrides = query ? setSearchFolds : setBrowseFolds
+  const childFolding = useMemo(
+    () => projectFleetAgentDirectoryFolding(shownAgents, childFoldOverrides, { tasks }),
+    [shownAgents, childFoldOverrides, tasks],
+  )
+  // Under the Active sort a family sorts at its most recent member; the parent
+  // row then shows that member's time (FleetAgentListItem).
+  const placementLeads = useMemo(
+    () => view.sort === 'active' ? familyPlacementLeads(shownAgents, childFolding.parentByChildId, view.asc) : new Map(),
+    [view.sort, view.asc, shownAgents, childFolding.parentByChildId],
+  )
+
+  // One stable handler for every row's expand/fold control; each row passes its
+  // own state.
+  const cycleAgentState = useCallback((agentId: string, expanded: boolean, childCount: number, childrenFolded: boolean) => {
+    if (expanded) {
+      if (childCount > 0) {
+        setChildFoldOverrides(current => ({ ...current, [agentId]: true }))
+      }
+      setExpandedId(null)
+      return
+    }
+    if (childCount > 0 && childrenFolded) {
+      setChildFoldOverrides(current => ({ ...current, [agentId]: false }))
+      setExpandedId(null)
+      return
+    }
+    if (childCount > 0) {
+      setChildFoldOverrides(current => ({ ...current, [agentId]: false }))
+    }
+    setExpandedId(agentId)
+  }, [setChildFoldOverrides, setExpandedId])
+  function clearSearchFolds() {
+    setSearchFolds({})
+    setSearchExpandedId(null)
+  }
+  return { childFolding, placementLeads, expandedId, cycleAgentState, clearSearchFolds }
+}
+
 function FleetAgentsInner({ shape }: { shape: any }) {
   const editor = useEditor()
   const { w, h } = shape.props
@@ -684,7 +848,6 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   const { startDrag, grabbing } = usePillDrag()
   // Pointer over the panel: the rows hold their places while it is.
   const [panelHovered, setPanelHovered] = useState(false)
-  const [expandedId, setExpandedId] = useState<string | null>(null)
 
   // Optimistic spawn cards — transient per-device state, not shared.
   const [optimisticAgents, setOptimisticAgents] = useState<OptimisticAgent[]>([])
@@ -909,42 +1072,10 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     if (!mintMachine && !spawnModelInfo.loading) setUsualMintMachine(spawnModelInfo.daemonKey)
   }, [mintMachine, spawnModelInfo.loading, spawnModelInfo.daemonKey])
   const shownMintMachine = mintMachine || usualMintMachine
-  const orderKeyCacheRef = useRef<{
-    knownProjects: readonly string[]
-    spawnModels: typeof spawnModelInfo.models
-    byAgent: WeakMap<object, { project: string; name: string; model: string; modelCatalog: ReturnType<typeof fleetAgentModelCatalogOrder> }>
-  }>({ knownProjects: [], spawnModels: [], byAgent: new WeakMap() })
-  const orderKeys = useMemo(() => {
-    if (orderKeyCacheRef.current.knownProjects !== projectContextNames || orderKeyCacheRef.current.spawnModels !== spawnModelInfo.models) {
-      orderKeyCacheRef.current = { knownProjects: projectContextNames, spawnModels: spawnModelInfo.models, byAgent: new WeakMap() }
-    }
-    const cache = orderKeyCacheRef.current.byAgent
-    const projects = new Map<string, string>()
-    const names = new Map<string, string>()
-    const models = new Map<string, string>()
-    const modelCatalog = new Map<string, ReturnType<typeof fleetAgentModelCatalogOrder>>()
-    for (const agent of listedAgents) {
-      let entry = cache.get(agent)
-      if (!entry) {
-        entry = {
-          project: fleetAgentProject(agent, projectContextNames),
-          name: agentDisplayLabel(agent),
-          model: fleetAgentModelLabel(agent, { spawnModels: spawnModelInfo.models }),
-          modelCatalog: fleetAgentModelCatalogOrder(agent, { spawnModels: spawnModelInfo.models }),
-        }
-        cache.set(agent, entry)
-      }
-      projects.set(agent.id, entry.project)
-      names.set(agent.id, entry.name)
-      models.set(agent.id, entry.model)
-      modelCatalog.set(agent.id, entry.modelCatalog)
-    }
-    return { projects, names, models, modelCatalog }
-  }, [listedAgents, projectContextNames, spawnModelInfo.models])
   const agentHover = useFleetAgentHoverActions()
   useEffect(() => {
-    agentHover.setSpawnModels(spawnModelInfo.models)
-  }, [agentHover, spawnModelInfo.models])
+    agentHover.setSpawnModels(spawnModelInfo.models, projectContextNames)
+  }, [agentHover, spawnModelInfo.models, projectContextNames])
   const spawnModels = cloud ? cloudModels : spawnModelInfo.aliases
   const primarySpawnModels = useMemo(() => {
     if (cloud) return cloudModels
@@ -1146,119 +1277,11 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     spawnInputRef.current?.focus()
   }
 
-  // Build task lookup: agent id → active task (indexed once per activeTasks change,
-  // avoiding an O(N_agents * log N * N_tasks) filter scan during directory sorting).
-  const activeTasks = useMemo(() => {
-    return tasks.filter((t: any) => t.status === 'pending' || t.status === 'in_progress')
-  }, [tasks])
-
-  const activeTasksByShortId = useMemo(() => {
-    const byExact = new Map<string, any[]>()
-    const byShort = new Map<string, any[]>()
-    for (const t of activeTasks) {
-      const assignee = String(t.agent || t.assignee || '')
-      if (!assignee) continue
-      let exactList = byExact.get(assignee)
-      if (!exactList) { exactList = []; byExact.set(assignee, exactList) }
-      exactList.push(t)
-      const dash = assignee.indexOf('-')
-      const shortId = dash === -1 ? assignee : assignee.slice(0, dash)
-      let shortList = byShort.get(shortId)
-      if (!shortList) { shortList = []; byShort.set(shortId, shortList) }
-      shortList.push(t)
-    }
-    return { byExact, byShort }
-  }, [activeTasks])
-
-  const getTasksForAgent = useCallback((agentId: string): any[] => {
-    const dash = agentId.indexOf('-')
-    const shortId = dash === -1 ? agentId : agentId.slice(0, dash)
-    const byShort = activeTasksByShortId.byShort.get(shortId)
-    if (byShort && byShort.length > 0) return byShort
-    const byExact = activeTasksByShortId.byExact.get(agentId)
-    return byExact && byExact.length > 0 ? byExact : []
-  }, [activeTasksByShortId])
-
-  // Each agent's sortable copy, kept while its row object and bucket are the same.
-  const sortableRef = useRef<WeakMap<object, any>>(new WeakMap())
-  const previousRenderedOrder = useRef<{ sort: AgentPanelView['sort']; asc: boolean; ranks: Map<string, number> } | null>(null)
-
-  // Rows are memoized (FleetAgentListItem), so they no longer re-render on every
-  // agents update; their relative times ("now", "3m", "activity unavailable:45s")
-  // advance on this clock instead.
-  const [rowClock, setRowClock] = useState(() => Date.now())
-  useEffect(() => {
-    const id = window.setInterval(() => setRowClock(Date.now()), ROW_CLOCK_MS)
-    return () => window.clearInterval(id)
-  }, [])
-
-  const sortedAgents = useMemo(() => {
-    const now = Date.now()
-    const previous = previousRenderedOrder.current
-    const prevOrder = previous?.sort === view.sort && previous.asc === view.asc ? previous.ranks : undefined
-    const list: any[] = []
-    for (const a of directoryContext.agents) {
-      // The same time the Active column shows (toFleetAgentDirectoryRow).
-      const raw = a.last_active || a.last_seen || a.registered_at
-      const parsed = raw ? new Date(raw).getTime() : 0
-      const ts = Number.isFinite(parsed) ? parsed : 0
-      const band = formatFleetAgentRelativeTime(ts, now)
-      list.push(sortableAgent(sortableRef.current, a, ts, band, ts))
-    }
-    const taskOf = (agent: any) => {
-      const task = getTasksForAgent(agent.id)[0]
-      if (!task) return null
-      return { rank: fleetAgentCategory(agent) === 'awake' ? 0 : 1, text: String(task.title || task.description || '') }
-    }
-    return orderFleetAgentDirectory(list, view, {
-      name: agent => orderKeys.names.get(agent.id) || '',
-      model: agent => orderKeys.models.get(agent.id) || '',
-      modelCatalog: agent => orderKeys.modelCatalog.get(agent.id) || null,
-      task: taskOf,
-      project: agent => orderKeys.projects.get(agent.id) || '',
-    }, { tasks, activity: { now, prevOrder } })
-  }, [directoryContext, view, orderKeys, tasks, getTasksForAgent, rowClock])
-
-  const [childFoldOverrides, setChildFoldOverrides] = useState<Record<string, boolean>>({})
-  // While the panel is hovered or a name is held, rows keep their places and
-  // their values refresh in place; an explicit sort still reorders at once, and
-  // rows a filter edit adds take their sorted slot. Passive order resumes when
-  // the interaction ends.
-  const shownAgents = useHeldOrder(sortedAgents, panelHovered || grabbing, `${view.sort}:${view.asc}`, agentId)
-  useLayoutEffect(() => {
-    previousRenderedOrder.current = { sort: view.sort, asc: view.asc, ranks: new Map(shownAgents.map((agent, index) => [agent.id, index])) }
-  }, [shownAgents, view.sort, view.asc])
-  const childFolding = useMemo(
-    () => projectFleetAgentDirectoryFolding(shownAgents, childFoldOverrides, { tasks }),
-    [shownAgents, childFoldOverrides, tasks],
+  // Hold while hovered or grabbing. A filter edit adds rows in their sorted slots.
+  const { shownAgents, rowClock, getTasksForAgent } = useAgentDirectoryOrder(
+    directoryContext, view, tasks, projectContextNames, spawnModelInfo.models, panelHovered || grabbing,
   )
-  // Under the Active sort a family sorts at its most recent member; the parent
-  // row then shows that member's time (FleetAgentListItem).
-  const placementLeads = useMemo(
-    () => view.sort === 'active' ? familyPlacementLeads(shownAgents, childFolding.parentByChildId, view.asc) : new Map<string, any>(),
-    [view.sort, view.asc, shownAgents, childFolding.parentByChildId],
-  )
-
-  // One stable handler for every row's expand/fold control; each row passes its
-  // own state.
-  const cycleAgentState = useCallback((agentId: string, expanded: boolean, childCount: number, childrenFolded: boolean) => {
-    if (expanded) {
-      if (childCount > 0) {
-        setChildFoldOverrides(current => ({ ...current, [agentId]: true }))
-      }
-      setExpandedId(null)
-      return
-    }
-    if (childCount > 0 && childrenFolded) {
-      setChildFoldOverrides(current => ({ ...current, [agentId]: false }))
-      setExpandedId(null)
-      return
-    }
-    if (childCount > 0) {
-      setChildFoldOverrides(current => ({ ...current, [agentId]: false }))
-    }
-    setExpandedId(agentId)
-  }, [])
+  const { childFolding, placementLeads, expandedId, cycleAgentState } = useAgentDirectoryFamilies(shownAgents, view, tasks)
   // Reconcile: drop an optimistic card when a matching real agent arrives.
   // Runs on every agents update and when optimistic rows change. Only writes
   // state when at least one row reconciles, so the effect settles after one pass.
@@ -1345,30 +1368,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
         <FleetPanelButtonGroup editor={editor} shape={shape} />
 
         <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-        {/* Column headers select the order; a second click reverses it. */}
-        <div
-          className="fleet-agents-header"
-          onPointerDown={(e) => stopEventPropagation(e)}
-        >
-          <span className="fleet-agents-unread-dot" />
-          <span className="fleet-agents-row-controls" />
-          {SORT_COLUMNS.map(([sort, className, label]) => (
-            <Fragment key={sort}>
-            {sort === 'active' && <span className="fleet-directory-scroll-blank" aria-hidden="true" />}
-            <button
-              key={sort}
-              type="button"
-              className={`${className} fleet-agents-sort-header${view.sort === sort ? ' is-sorted' : ''}`}
-              aria-sort={view.sort === sort ? (view.asc ? 'ascending' : 'descending') : 'none'}
-              title={(view.sort === sort ? `Sorted by ${agentPanelSortDescription(view)}. ` : '')
-                + `Click to sort by ${agentPanelSortDescription(clickColumn(view, sort))}.`
-                + (filteredRoster.hasMore ? ' Sorts loaded matches; more agents remain to search.' : '')}
-              aria-label={view.sort === sort ? `Sorted by ${agentPanelSortDescription(view)}` : `Sort by ${label}`}
-              onClick={(e) => { e.stopPropagation(); sortBy(sort) }}
-            >{label}{view.sort === sort ? (view.asc ? ' ▴' : ' ▾') : ''}</button>
-            </Fragment>
-          ))}
-        </div>
+        <FleetAgentDirectoryHeader view={view} sortBy={sortBy} hasMore={filteredRoster.hasMore} />
 
         {/* Agent rows — scrollable flat list */}
         {rowItems.length === 0 ? (

@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { PrettyName } from './PrettyName'
 import { useFleetAgentHoverActions } from './FleetAgentHoverCard'
+import type { useAgentDirectoryFamilies } from './FleetAgentsShape'
 import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
-import { fleetAgentProject } from './fleet-agent-panel-order.ts'
+import { agentPanelSortDescription, clickColumn, fleetAgentProject, type AgentPanelSort, type AgentPanelView } from './fleet-agent-panel-order.ts'
 import {
   fleetAgentLabelColor,
+  fleetAgentVisibleName,
+  placedActivityCell,
   isNativeFleetSubagent,
   projectFleetAgentAccountLoadResult,
   type FleetAgentAccounts,
@@ -229,6 +232,7 @@ function FleetAgentAccountChips({ row, accounts, pending = false, onMove }: {
 
 export function FleetAgentDirectoryRow({
   row,
+  compact = false,
   taskDesc = '',
   taskTitle = '',
   tasks = [],
@@ -249,6 +253,7 @@ export function FleetAgentDirectoryRow({
   onLabelPointerUp,
 }: {
   row: FleetAgentDirectoryRowModel
+  compact?: boolean
   taskDesc?: string
   taskTitle?: string
   tasks?: readonly FleetAgentDirectoryTask[]
@@ -363,7 +368,8 @@ export function FleetAgentDirectoryRow({
     ...ordinaryLabels.map((label) => ({ label, ...prettyFleetAgentLabel(label) })),
   ]
   const compactLabels = salientLabels.slice(0, 2)
-  const detailLabels = salientLabels.slice(2)
+  const detailLabels = compact ? salientLabels : salientLabels.slice(2)
+  const firstDetailTask = compact ? 0 : 2
   return (
     <div
       className={`fleet-agents-row${isChildRow ? ' native-child' : ''}${row.dimmed ? ' dimmed' : ''}${expanded ? ' expanded' : ''}`}
@@ -472,7 +478,7 @@ export function FleetAgentDirectoryRow({
               {metadataChips.map((chip, index) => <FleetAgentMetadataChipView key={`${chip.kind}:${chip.value}:${index}`} chip={chip} />)}
               {canChooseAccount && accounts && <FleetAgentAccountChips row={row} accounts={accounts} pending={movePending} onMove={moveAccount} />}
             </div>
-            {tasks[1] && (
+            {!compact && tasks[1] && (
               <FleetAgentTaskRow task={tasks[1]} index={1} />
             )}
             {canHibernate && (
@@ -500,9 +506,9 @@ export function FleetAgentDirectoryRow({
               {accountMessage}
             </div>
           )}
-          {tasks.slice(2).map((task, index) => (
-            <div className="fleet-agents-detail-task-row" key={task.id || `${task.title || task.description}:${index + 2}`}>
-              <FleetAgentTaskRow task={task} index={index + 2} />
+          {tasks.slice(firstDetailTask).map((task, index) => (
+            <div className="fleet-agents-detail-task-row" key={task.id || `${task.title || task.description}:${index + firstDetailTask}`}>
+              <FleetAgentTaskRow task={task} index={index + firstDetailTask} />
             </div>
           ))}
           {detailLabels.length > 0 && (
@@ -583,32 +589,99 @@ export function FleetAgentDirectoryNameColumn({
   )
 }
 
+const SORT_COLUMNS: ReadonlyArray<readonly [AgentPanelSort, string, string]> = [
+  ['name', 'fleet-agents-col-name', 'Agent'],
+  ['model', 'fleet-agents-col-model', 'Model'],
+  ['active', 'fleet-agents-col-seen', 'Active'],
+  ['task', 'fleet-agents-col-task', 'Task'],
+  ['project', 'fleet-agents-col-labels', 'Label'],
+]
+
+export function FleetAgentDirectoryHeader({ view, sortBy, hasMore = false, compact = false }: {
+  view: AgentPanelView
+  sortBy: (sort: AgentPanelSort) => void
+  hasMore?: boolean
+  compact?: boolean
+}) {
+  return (
+    <div
+      className="fleet-agents-header"
+      onPointerDown={(e) => stopEventPropagation(e)}
+    >
+      <span className="fleet-agents-unread-dot" />
+      <span className="fleet-agents-row-controls" />
+      {SORT_COLUMNS.filter(([sort]) => !compact || sort !== 'task').map(([sort, className, label]) => (
+        <React.Fragment key={sort}>
+          {sort === 'active' && <span className="fleet-directory-scroll-blank" aria-hidden="true" />}
+          <button
+            type="button"
+            className={`${className} fleet-agents-sort-header${view.sort === sort ? ' is-sorted' : ''}`}
+            aria-sort={view.sort === sort ? (view.asc ? 'ascending' : 'descending') : 'none'}
+            title={(view.sort === sort || (compact && sort === 'active') ? `Sorted by ${agentPanelSortDescription(view)}. ` : '')
+              + `Click to sort by ${agentPanelSortDescription(clickColumn(view, sort))}.`
+              + (hasMore ? ' Sorts loaded matches; more agents remain to search.' : '')}
+            aria-label={view.sort === sort ? `Sorted by ${agentPanelSortDescription(view)}` : `Sort by ${label}`}
+            onClick={(e) => { e.stopPropagation(); sortBy(sort) }}
+          >{label}{view.sort === sort ? (view.asc ? ' ▴' : ' ▾') : ''}</button>
+        </React.Fragment>
+      ))}
+    </div>
+  )
+}
+
 export function FleetAgentDirectoryList({
   rows,
+  families: { childFolding, placementLeads, expandedId, cycleAgentState },
+  knownProjects,
+  getTasksForAgent,
+  onTeamPointerDown,
   onAgentPointerDown,
   onAgentPointerUp,
   onLabelPointerDown,
   onLabelPointerUp,
 }: {
   rows: FleetAgentDirectoryRowModel[]
+  families: ReturnType<typeof useAgentDirectoryFamilies>
+  knownProjects: readonly string[]
+  getTasksForAgent: (id: string) => FleetAgentDirectoryTask[]
+  onTeamPointerDown: (e: React.PointerEvent, row: FleetAgentDirectoryRowModel, cycle: () => void) => void
   onAgentPointerDown?: (e: React.PointerEvent, row: FleetAgentDirectoryRowModel) => void
   onAgentPointerUp?: (e: React.PointerEvent, row: FleetAgentDirectoryRowModel) => void
   onLabelPointerDown?: (e: React.PointerEvent, label: string, row: FleetAgentDirectoryRowModel) => void
   onLabelPointerUp?: (e: React.PointerEvent, label: string, row: FleetAgentDirectoryRowModel) => void
 }) {
-  if (rows.length === 0) return <div className="fleet-agents-empty">No agents</div>
+  if (!childFolding.visibleAgents.length) return <div className="fleet-agents-empty">No agents</div>
+  const rowsById = new Map(rows.map(row => [row.id, row]))
   return (
     <>
-      {rows.map((row) => (
-        <FleetAgentDirectoryRow
-          key={row.id || row.exactName}
-          row={row}
-          onAgentPointerDown={onAgentPointerDown}
-          onAgentPointerUp={onAgentPointerUp}
-          onLabelPointerDown={onLabelPointerDown}
-          onLabelPointerUp={onLabelPointerUp}
-        />
-      ))}
+      {childFolding.visibleAgents.map(({ id }) => {
+        const row = rowsById.get(id)!
+        const expanded = expandedId === id
+        const childCount = childFolding.childCounts.get(id) || 0
+        const folded = childFolding.foldedParentIds.has(id)
+        const cycle = () => cycleAgentState(id, expanded, childCount, folded)
+        const lead = placementLeads.get(id)
+        const placed = lead?._ts ? placedActivityCell(row.ago, lead._ts, fleetAgentVisibleName(lead)) : null
+        return (
+          <FleetAgentDirectoryRow
+            compact
+            key={id}
+            row={placed ? { ...row, ago: placed.text, agoStarred: placed.starred, agoTitle: placed.title } : row}
+            knownProjects={knownProjects}
+            tasks={getTasksForAgent(id)}
+            expanded={expanded}
+            isChild={childFolding.parentByChildId.has(id)}
+            childCount={childCount}
+            childrenFolded={folded}
+            onCycleState={cycle}
+            onControlPointerDown={childCount ? e => onTeamPointerDown(e, row, cycle) : undefined}
+            onAgentPointerDown={onAgentPointerDown}
+            onAgentPointerUp={onAgentPointerUp}
+            onLabelPointerDown={onLabelPointerDown}
+            onLabelPointerUp={onLabelPointerUp}
+          />
+        )
+      })}
     </>
   )
 }
