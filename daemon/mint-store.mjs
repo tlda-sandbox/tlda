@@ -66,19 +66,55 @@ export function resolveLoginFleetId({ explicitFleetId = null, mintId = null, sto
   return explicitFleetId || readMintFacts(storeFile, mintId)?.fleetId || null
 }
 
+function exactMint(db, identifier) {
+  return db.prepare('SELECT * FROM daemon_mints WHERE mint_id = ?').get(identifier)
+    || db.prepare('SELECT * FROM daemon_mints WHERE fleet_id = ?').get(identifier)
+}
+
 export function resolveMintFacts(file, identifier, { envName = null } = {}) {
   if (!file || !identifier || !fs.existsSync(file)) return null
   const db = new Database(file, { readonly: true, fileMustExist: true })
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'daemon_mints'").get()) return null
     return mintRow(
-      db.prepare('SELECT * FROM daemon_mints WHERE mint_id = ?').get(identifier)
-      || db.prepare('SELECT * FROM daemon_mints WHERE fleet_id = ?').get(identifier)
+      exactMint(db, identifier)
       || (envName ? db.prepare('SELECT * FROM daemon_mints WHERE friendly_name = ? AND env_name = ? ORDER BY created_at DESC LIMIT 1').get(identifier, envName) : null)
     )
   } finally {
     db.close()
   }
+}
+
+export function openAttachMintLedger(file, { envName } = {}) {
+  if (!fs.existsSync(file)) return null
+  const db = new Database(file, { readonly: true, fileMustExist: true })
+  try {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'daemon_mints'").get()) {
+      // Read the environment of older rows without the writer's metadata backfill.
+      const attachRow = row => {
+        const agent = mintRow(row)
+        agent.envName ??= agent.metadata?.envName ?? null
+        return agent
+      }
+      const sameName = db.prepare('SELECT * FROM daemon_mints WHERE friendly_name = ? ORDER BY created_at DESC')
+      const getAllByFriendlyName = name => sameName.all(name).map(attachRow)
+      return {
+        resolve(identifier) {
+          const exact = exactMint(db, identifier)
+          if (exact) return attachRow(exact)
+          if (!envName) return null
+          return getAllByFriendlyName(identifier).find(agent => agent.envName === envName) ?? null
+        },
+        getAllByFriendlyName,
+        close: () => db.close(),
+      }
+    }
+  } catch (error) {
+    db.close()
+    throw error
+  }
+  db.close()
+  return null
 }
 
 export class MintStore {

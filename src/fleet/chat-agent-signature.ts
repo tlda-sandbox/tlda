@@ -14,6 +14,7 @@ export function chatAgentRowSignature(a: any): string {
     a.name,
     !!a.human,
     !!a.dead,
+    !!a.metadata?.shell,
     a.is_manager,
     a.labels || [],
     // The participant resolver matches status labels (awake, hibernating, ...)

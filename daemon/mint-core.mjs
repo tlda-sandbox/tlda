@@ -87,6 +87,7 @@ export function createDaemonMintCore({
   // and take a rotated session name for it. See partial-mint-runtime-recovery.
   recoverExistingRuntime = null,
   onBeforeLaunch = null,
+  onWorkspaceTrustRequired = null,
   // Stops a session a launch produced after its identity was retired. Without
   // it the retired flag is still kept, and the launch still fails.
   terminateRetiredLaunch = null,
@@ -329,6 +330,7 @@ export function createDaemonMintCore({
     // Admit before starting either parallel action: a cap refusal must not
     // launch a process or send a seat request that continues after refusal.
     const slot = reuseExistingProcess ? null : await acquireSlot({ ...launch, name })
+    let boundFleetId = null
     const processPromise = reuseExistingProcess
       ? Promise.resolve(existing)
       : Promise.resolve().then(() => launchProcess({
@@ -349,6 +351,11 @@ export function createDaemonMintCore({
         onBeforeProcessStart: ({ tmuxSession }) => slot?.markStarting?.(tmuxSession),
         onProcessCreated: ({ paneId }) => slot?.setPane?.(paneId),
         onProcessNotStarted: () => slot?.markNotStarted?.(),
+        // Only the notice needs a route. The process and seat still start
+        // concurrently, and a trust prompt may precede the first transcript.
+        onWorkspaceTrustRequired: frame => boundFleetId
+          ? onWorkspaceTrustRequired?.(boundFleetId, frame)
+          : false,
       }).catch(async error => {
         // A launch whose session was killed under it fails on its own terms
         // (an agy kickoff reports wake-settle-timeout against the vanished
@@ -462,6 +469,7 @@ export function createDaemonMintCore({
         let facts
         try {
           facts = await join(id)
+          boundFleetId = facts?.fleetId
         } catch (error) {
           // A bind failure is a bind failure. It used to reject out of
           // recordSeat into the seat-request handler, which answered a failed

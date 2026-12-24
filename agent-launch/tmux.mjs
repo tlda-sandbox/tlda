@@ -9,6 +9,7 @@ import { exactTmuxTarget, exactTmuxTargets, exactTmuxWindowTarget } from '../sha
 import { AGY_APPROVAL_RE, AGY_TRUST_DIALOG_RE, composerState as paneComposerState, dialogAwaitingKeypress, kickoffMarker } from '../agent-runtime/status-classifier.mjs'
 import { AGY_STANDBY_MARKER, AGY_WAKE_LOGIN_TEXT } from './harness/agy.mjs'
 import { parseProcessTree, walkSubtree } from './process-tree.mjs'
+import { acquirePaneInputLock } from '../shared/pane-input-lock.mjs'
 
 const execFileP = promisify(execFile)
 const AGENT_NICE_INCREMENT = 5
@@ -859,7 +860,9 @@ export async function terminateTmuxSession(session, { tmuxSocket = process.env.T
 // `report.paneId` is the pane the launch ran in: the dead seat respawned, or
 // the pane tmux created with the session. The launch script is typed into that
 // pane by id, so a pane or window made current meanwhile cannot receive it.
-export async function spawnTmux(session, cwd, cmd, { autoDismiss = true, sendKeys = false, tmuxSocket = process.env.TMUX_SOCKET || null, crashLogPath = null, report = {}, tmuxExec = tmux } = {}) {
+export const claudePaneIdentityFormat = '#{pid}/#{session_id}/#{pane_id}/#{pane_pid}/#{pane_dead}'
+
+export async function spawnTmux(session, cwd, cmd, { autoDismiss = true, sendKeys = false, tmuxSocket = process.env.TMUX_SOCKET || null, crashLogPath = null, report = {}, onWorkspaceTrustRequired = null, tmuxExec = tmux } = {}) {
   const launchViaShell = sendKeys || !!crashLogPath
   const launchCommand = nicedAgentCommand(cmd)
   let seat = null
@@ -892,6 +895,10 @@ export async function spawnTmux(session, cwd, cmd, { autoDismiss = true, sendKey
     report.paneId = paneId
   }
   const paneId = report.paneId
+  const claudePaneIdentity = autoDismiss
+    ? await tmuxExec(tmuxSocket, 'display-message', '-p', '-t', paneId, claudePaneIdentityFormat)
+      .then(({ stdout }) => stdout.trim(), () => null)
+    : null
   await enableCrashCapture(session, crashLogPath, { tmuxSocket, paneId })
   await tmux(tmuxSocket, 'set-option', '-t', exactTmuxTarget(session), 'window-size', 'manual')
   await tmux(tmuxSocket, 'resize-window', '-t', exactTmuxTarget(session), '-x', '120', '-y', '40')
@@ -901,15 +908,16 @@ export async function spawnTmux(session, cwd, cmd, { autoDismiss = true, sendKey
     await tmuxExec(tmuxSocket, 'send-keys', '-t', report.paneId, '--', `source ${script}`)
     await tmuxExec(tmuxSocket, 'send-keys', '-t', report.paneId, 'Enter')
   }
-  if (autoDismiss) {
+  if (validClaudePaneIdentity(claudePaneIdentity, paneId)) {
     // Startup polling remains asynchronous so the daemon can persist the
     // process/grant before the MCP joins. A refused workspace is terminal:
     // preserve its named reason and stop only the pane this launch created.
-    dismissDevchannels(session, { tmuxSocket, cwd, paneId }).catch(async error => {
+    dismissDevchannels(session, { tmuxSocket, tmuxExec, cwd, paneId, paneIdentity: claudePaneIdentity, onWorkspaceTrustRequired }).catch(async error => {
       recordKickoffFailure(session, crashLogPath, { reason: error.message }, 'claude-startup-refused')
       console.error(`[claude-startup-refused] ${error.message}`)
       try {
-        await tmuxExec(tmuxSocket, 'kill-pane', '-t', paneId)
+        await tmuxExec(tmuxSocket, 'if-shell', '-F', '-t', paneId,
+          `#{==:${claudePaneIdentityFormat},${claudePaneIdentity}}`, `kill-pane -t ${paneId}`)
       } catch (stopError) {
         // The trust question remains unanswered, so a failed stop cannot
         // authorize the foreign workspace; login still fails. Preserve this
@@ -921,25 +929,36 @@ export async function spawnTmux(session, cwd, cmd, { autoDismiss = true, sendKey
   return true
 }
 
-function claudeWorkspaceTrustDialog(pane = '') {
+export function claudeWorkspaceTrustDialog(pane = '') {
   const lines = pane.split('\n')
   const start = lines.findLastIndex(line => line.trim() === 'Accessing workspace:')
   if (start < 0) return null
   // Only the last contiguous, complete dialog block on the current screen.
   // Text after its footer means this is scrollback, not the live question.
   const blocks = lines.slice(start).join('\n').trim().split(/\n[ \t]*\n/).map(block => block.trim())
-  if (blocks.length !== 7 || blocks[0] !== 'Accessing workspace:' || !path.isAbsolute(blocks[1])) return null
+  if (blocks.length < 7 || !path.isAbsolute(blocks[1]) || blocks[1].includes('\n')) return null
   const question = blocks[2].replace(/\s+/g, ' ')
   if (question !== "Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first."
-    || blocks[3] !== "Claude Code'll be able to read, edit, and execute files here."
-    || blocks[4] !== 'Security guide' || blocks[6] !== 'Enter to confirm · Esc to cancel') return null
-  const choices = blocks[5].split('\n').map(line => line.trim())
+    || blocks[3] !== "Claude Code'll be able to read, edit, and execute files here.") return null
+  const footer = blocks.at(-1)
+  const guidance = blocks.at(-3).replace(/\s+/g, ' ')
+  const currentGuidance = 'Files here can run code and change settings without asking. Security guide'
+  const original = blocks.length === 7 && guidance === 'Security guide' && footer === 'Enter to confirm · Esc to cancel'
+  const settingsWarning = guidance.endsWith(` ${currentGuidance}`)
+    ? guidance.slice(0, -currentGuidance.length - 1)
+    : null
+  const current = (guidance === currentGuidance || /^Trusting this folder loads .+ here or above \(MCP servers\)\.$/.test(settingsWarning || ''))
+    && footer === 'enter to confirm · esc to cancel'
+  if (!original && !current) return null
+  const warnings = blocks.slice(4, -3).map(block => block.replace(/\s+/g, ' '))
+  if (warnings.length > 1 || warnings.some(block => !/^⚠\uFE0F? This folder pre-approves \d+ tool permissions? in \.claude\/settings\.local\.json: .+ These will apply without asking\. Only proceed if you trust this configuration\.$/.test(block))) return null
+  const choices = blocks.at(-2).split('\n').map(line => line.trim())
   if (choices.length !== 2 || !/^(?:❯\s*)?(?:1\.\s*)?No, exit$/.test(choices[0])
     || !/^(?:❯\s*)?(?:2\.\s*)?Yes, I trust this folder$/.test(choices[1])) return null
   if (choices.filter(choice => choice.startsWith('❯')).length !== 1) return null
   const selected = choices[0].startsWith('❯') ? 'No' : choices[1].startsWith('❯') ? 'Yes' : null
   if (!selected) return null
-  return { workspace: blocks[1], selected }
+  return { workspace: blocks[1], selected, question: JSON.stringify([blocks[1], question, guidance, warnings, footer]) }
 }
 
 export function claudeWorkspaceTrustPath(pane = '') {
@@ -947,16 +966,39 @@ export function claudeWorkspaceTrustPath(pane = '') {
 }
 
 function checkClaudeWorkspace(pane, cwd) {
-  const workspace = claudeWorkspaceTrustPath(pane)
-  if (!workspace) return false
-  let same = false, reason = ''
-  try { same = !!cwd && fs.realpathSync(workspace) === fs.realpathSync(cwd) } catch (error) { reason = `; realpath failed: ${error.message}` }
-  if (!same) {
+  const dialog = claudeWorkspaceTrustDialog(pane)
+  if (!dialog) return null
+  const { workspace } = dialog
+  let realWorkspace, expected, reason = ''
+  try {
+    realWorkspace = fs.realpathSync(workspace)
+    expected = cwd && fs.realpathSync(cwd)
+  } catch (error) { reason = `; realpath failed: ${error.message}` }
+  if (!realWorkspace || realWorkspace !== expected) {
     const error = new Error(`Claude workspace trust refused: displayed ${JSON.stringify(workspace)}, expected mint cwd ${JSON.stringify(cwd || null)}${reason}`)
     error.code = 'claude-workspace-mismatch'
     throw error
   }
-  return true
+  return { ...dialog, realWorkspace }
+}
+
+function validClaudePaneIdentity(identity, paneId) {
+  return /^\d+\/\$\d+\/%\d+\/\d+\/0$/.test(identity || '') && identity.split('/')[2] === paneId
+}
+
+const CLAUDE_DEVELOPMENT_CHANNELS = 'WARNING: Loading development channels'
+function claudeTldaDevelopmentDialog(pane) {
+  const lines = pane.split('\n').map(line => line.trim())
+  const start = lines.findLastIndex(line => line === CLAUDE_DEVELOPMENT_CHANNELS)
+  if (start < 0) return null
+  const blocks = lines.slice(start).join('\n').trim().split(/\n{2,}/)
+  if (blocks.length !== 6
+    || blocks[1].replace(/\s+/g, ' ') !== '--dangerously-load-development-channels is for local channel development only. Do not use this option to run channels you have downloaded off the internet.'
+    || blocks[2] !== 'Please use --channels to run a list of approved channels.'
+    || blocks[3] !== 'Channels: server:tlda'
+    || !/^❯\s+1\. I am using this for local development\n2\. Exit$/.test(blocks[4])
+    || blocks[5] !== 'enter to confirm · esc to cancel') return null
+  return blocks.join('\n\n')
 }
 
 export function claudeStartupDialogAction(pane = '', { cwd } = {}) {
@@ -964,75 +1006,11 @@ export function claudeStartupDialogAction(pane = '', { cwd } = {}) {
   // An incomplete or stale workspace block must not let phrases elsewhere
   // on the screen classify it as another dialog and send unrelated keys.
   if (pane.split('\n').some(line => line.trim() === 'Accessing workspace:')) return null
-  // The dev-channels dialog has two measured wordings: one carrying
-  // 'Enter to confirm', one showing only the numbered choice
-  // ('I am using this for local development' / 'Exit') with no footer.
-  // Match both — the choice text alone identifies it. Anything else showing
-  // 'Enter to confirm' is NOT dismissed (see agent-experience.md): pressing
-  // Enter at an unread dialog answers an unknown question.
-  if (/development[- ]channels/i.test(pane) && /I am using this for local development/i.test(pane)) return 'devchannels'
+  if (claudeTldaDevelopmentDialog(pane)) return 'devchannels'
+  if (pane.includes(CLAUDE_DEVELOPMENT_CHANNELS)) return null
   if (pane.includes('Resume from summary')) return 'resume-full'
   if (pane.includes('Allow external CLAUDE.md file imports') && pane.includes('Enter to confirm')) return 'allow-external-imports'
   return null
-}
-
-async function dismissClaudeStartupDialog(session, action, {
-  tmuxSocket = process.env.TMUX_SOCKET || null,
-  tmuxExec = tmux,
-  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  cwd = null,
-  paneId = null,
-} = {}) {
-  const target = paneId || exactTmuxTarget(session)
-  if (action === 'devchannels' || action === 'allow-external-imports') {
-    await tmuxExec(tmuxSocket, 'send-keys', '-t', target, '1')
-  } else if (action === 'resume-full') {
-    await tmuxExec(tmuxSocket, 'send-keys', '-t', target, '2')
-  } else if (action === 'workspace-trust') {
-    if (!paneId) throw new Error('Claude workspace trust requires the launched pane ID')
-    const read = async () => (await tmuxExec(tmuxSocket, 'capture-pane', '-t', target, '-p', '-J')).stdout
-    const pane = await read()
-    if (!checkClaudeWorkspace(pane, cwd)) return false
-    if (claudeWorkspaceTrustDialog(pane)?.selected === 'No') {
-      await tmuxExec(tmuxSocket, 'send-keys', '-t', target, 'Down')
-      await sleep(500)
-    }
-    // Re-read the path AND selection before confirming. Retrying after an
-    // ignored Enter must not toggle a selected Yes back to No.
-    const selected = await read()
-    if (!checkClaudeWorkspace(selected, cwd) || claudeWorkspaceTrustDialog(selected)?.selected !== 'Yes') return false
-    // No sleep or other await between the final observed path/selection and
-    // confirmation, and every operation names this launch's immutable pane.
-    await tmuxExec(tmuxSocket, 'send-keys', '-t', target, 'Enter')
-  } else {
-    return false
-  }
-  if (action !== 'workspace-trust') await sleep(500)
-  // The dev-channels dialog is submitted with C-m (carriage return), not
-  // Enter: measured on five wedged panes, Enter only moved the selection or
-  // added a checkmark while the dialog stayed, and one C-m cleared each
-  // (1, 1, 2, 2, 3 presses). Scope is this dialog path only — Enter submits
-  // composer prompts fine and every injection path keeps it.
-  const submitKey = action === 'devchannels' ? 'C-m' : 'Enter'
-  if (action !== 'workspace-trust') await tmuxExec(tmuxSocket, 'send-keys', '-t', target, submitKey)
-  // The stop condition is the dialog being gone, never a count: one dismissal
-  // may not take (measured: drag-and-hud wedged 70 minutes after a single
-  // send that something swallowed; marking-v2 needed two C-m; publish-state
-  // needed three). Re-read immediately and confirm.
-  // A loaded agent answers slower than the wait: toc-panel at 16.7% CPU took
-  // eight C-m at four seconds apart before one landed, and a later re-wedge
-  // took ten presses over 80 seconds at load 60 — past this loop's old
-  // 60-second deadline, which gave up before the dialog answered. So the
-  // settle here is generous and the outer loop's deadline must clear 80s.
-  await sleep(4000)
-  try {
-    const { stdout } = await tmuxExec(tmuxSocket, 'capture-pane', '-t', target, '-p', '-J')
-    if (claudeStartupDialogAction(stdout, { cwd }) === action) return false
-  } catch (error) {
-    if (error.code === 'claude-workspace-mismatch') throw error
-    // A failed re-read proves nothing; report the attempt, not the outcome.
-  }
-  return true
 }
 
 export async function dismissDevchannels(session, {
@@ -1044,62 +1022,104 @@ export async function dismissDevchannels(session, {
   tmuxSocket = process.env.TMUX_SOCKET || null,
   tmuxExec = tmux,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  now = Date.now,
+  acquireInputLock = acquirePaneInputLock,
   noDialogGraceMs = 8000,
   cwd = null,
   paneId = null,
+  paneIdentity = null,
+  onWorkspaceTrustRequired = null,
 } = {}) {
-  const target = paneId || exactTmuxTarget(session)
-  const deadline = Date.now() + timeoutMs
-  let noDialogOkAt = Date.now() + noDialogGraceMs
-  // Once an attempt has gone out, a dialog-gone read is the dismissal
-  // working, not an agent that never showed a dialog: the no-dialog exit
-  // below exists for clean startup, where no dialog yet may mean the agent
-  // is still booting. After an attempt has gone out, the loop can only exit
-  // while the same dialog persists (keep trying) or when it is gone (done).
-  // Still no count: the stop condition is the dialog being gone, however
-  // many attempts that took.
-  let attempted = false
-  while (Date.now() < deadline) {
+  if (!validClaudePaneIdentity(paneIdentity, paneId)) return false
+  const read = async () => {
+    const { stdout } = await tmuxExec(tmuxSocket, 'display-message', '-p', '-t', paneId, claudePaneIdentityFormat,
+      ';', 'capture-pane', '-t', paneId, '-p', '-J')
+    const newline = stdout.indexOf('\n')
+    return stdout.slice(0, newline) === paneIdentity ? stdout.slice(newline + 1) : null
+  }
+  const send = async key => {
+    const { stdout } = await tmuxExec(tmuxSocket, 'if-shell', '-F', '-t', paneId,
+      `#{==:${claudePaneIdentityFormat},${paneIdentity}}`, `send-keys -t ${paneId} ${key}`, 'display-message -p pane-changed')
+    return stdout.trim() !== 'pane-changed'
+  }
+  let deadline = now() + timeoutMs
+  let noDialogOkAt = now() + noDialogGraceMs
+  let pendingWorkspace = null
+  let continuedWorkspace = null
+  let attempted = null
+  while (pendingWorkspace || now() < deadline) {
     try {
-      const { stdout } = await tmuxExec(tmuxSocket, 'capture-pane', '-t', target, '-p', '-J')
-      const action = claudeStartupDialogAction(stdout, { cwd })
-      if (action) {
-        // The stop condition is the dialog being gone, never the attempt:
-        // keep dismissing while the SAME dialog persists, give up the loop
-        // (not the agent) when it clears, and never report a dismissal that
-        // did not take. Dismissing a DIFFERENT action than the one matched
-        // above is answering a new question — re-read instead of acting.
-        attempted = true
-        const dismissed = await dismissClaudeStartupDialog(session, action, { tmuxSocket, tmuxExec, sleep, cwd, paneId })
-        if (!dismissed) continue
-        if (action === 'workspace-trust') {
-          // The development-channels warning can appear only AFTER trust is
-          // accepted. Keep the existing startup watcher for that next screen.
-          attempted = false
-          noDialogOkAt = Date.now() + noDialogGraceMs
-          continue
+      const pane = await read()
+      if (pane == null) return false
+      const workspace = checkClaudeWorkspace(pane, cwd)
+      if (workspace) {
+        if (continuedWorkspace || attempted) return false
+        if (pendingWorkspace) {
+          if (workspace.workspace !== pendingWorkspace.workspace || workspace.realWorkspace !== pendingWorkspace.realWorkspace
+            || workspace.question !== pendingWorkspace.question) return false
+        } else {
+          pendingWorkspace = workspace
         }
-        return true
-      }
-      // No dialog on this read. After an attempt went out, the dialog we saw
-      // may just have cleared between reads — confirm with one more read
-      // rather than trusting a single glance or waiting out the deadline.
-      if (attempted) {
-        await sleep(500)
-        try {
-          const { stdout: again } = await tmuxExec(tmuxSocket, 'capture-pane', '-t', target, '-p', '-J')
-          if (!claudeStartupDialogAction(again, { cwd })) return true
-        } catch (error) {
-          if (error.code === 'claude-workspace-mismatch') throw error
-          // A failed confirm proves nothing; fall through and keep polling.
+        // A local mint starts before its Fleet route exists. A false result
+        // defers the notice until another observation of this same question.
+        if (!pendingWorkspace.announced) {
+          const sent = await onWorkspaceTrustRequired?.({
+            paneId,
+            paneIdentity,
+            workspace: workspace.workspace,
+            realWorkspace: workspace.realWorkspace,
+            question: workspace.question,
+          })
+          pendingWorkspace.announced = sent !== false
         }
+        // The owner answers in the native terminal. Allow time for that
+        // decision while this exact question remains current.
+        await sleep(5000)
         continue
       }
-      const promptReady = stdout.split('\n').slice(-3).some((line) => line.includes('❯'))
-      if (Date.now() > noDialogOkAt && promptReady && !stdout.includes('Enter to confirm')) return false
+      if (pendingWorkspace) {
+        if (pane.split('\n').some(line => line.trim() === 'Accessing workspace:')) return false
+        continuedWorkspace = pendingWorkspace.realWorkspace
+        pendingWorkspace = null
+        deadline = now() + timeoutMs
+        noDialogOkAt = now() + noDialogGraceMs
+      }
+      const action = claudeStartupDialogAction(pane, { cwd })
+      if (!action && pane.includes(CLAUDE_DEVELOPMENT_CHANNELS)) return false
+      if (attempted && action !== attempted) {
+        return !action && !dialogAwaitingKeypress(pane)
+      }
+      if (continuedWorkspace && action !== 'devchannels' && (action || dialogAwaitingKeypress(pane))) return false
+      if (action) {
+        let lock
+        try {
+          lock = await acquireInputLock(session, { timeoutMs: 0, op: 'claude-startup' })
+          const current = await read()
+          if (current == null || current.trimEnd() !== pane.trimEnd()) return false
+          if (action === 'devchannels') {
+            if (continuedWorkspace && fs.realpathSync(cwd) !== continuedWorkspace) return false
+            // The exact question already selects local development. C-m
+            // submits it without moving the owner's selection.
+            if (!await send('C-m')) return false
+          } else {
+            if (!await send(action === 'resume-full' ? '2' : '1')) return false
+            await sleep(500)
+            const selected = await read()
+            if (selected == null || claudeStartupDialogAction(selected, { cwd }) !== action) return false
+            if (!await send('Enter')) return false
+          }
+          attempted = action
+        } finally {
+          lock?.release()
+        }
+        await sleep(4000)
+        continue
+      }
+      const promptReady = pane.split('\n').slice(-3).some(line => line.includes('❯'))
+      if (now() > noDialogOkAt && promptReady && !dialogAwaitingKeypress(pane)) return false
     } catch (error) {
-      if (error.code === 'claude-workspace-mismatch') throw error
-      // Dialog polling tolerates transient tmux capture failures until timeout.
+      if (error.code === 'claude-workspace-mismatch' && !pendingWorkspace && !continuedWorkspace) throw error
+      if ((pendingWorkspace || continuedWorkspace) && error.code !== 'PANE_INPUT_LOCK_TIMEOUT') return false
     }
     await sleep(500)
   }

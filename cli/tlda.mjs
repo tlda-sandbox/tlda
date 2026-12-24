@@ -86,7 +86,7 @@ import {
 } from '../agent-launch/permission-ledger.mjs'
 import { createLocalAgentLedger } from '../agent-launch/local-agent-ledger.mjs'
 import { bindLinkedProjectLane } from '../agent-launch/paper-lane.mjs'
-import { MintStore } from '../daemon/mint-store.mjs'
+import { MintStore, openAttachMintLedger } from '../daemon/mint-store.mjs'
 import { resolveWakeModelOverride } from '../daemon/wake-model.mjs'
 import { restartMcpTarget, restartMcpErrorDisposition, RESTART_MCP_MAX_ATTEMPTS, RESTART_MCP_CALL_TIMEOUT_MS } from './lib/restart-mcp-target.mjs'
 import { listRuntimeSessionNames, sessionRuntimeState, terminateTmuxSession } from '../agent-launch/tmux.mjs'
@@ -5799,7 +5799,7 @@ export async function attachToAgent(name, {
   spawnSyncImpl = null,
   log = console,
   exitImpl = code => process.exit(code),
-  openLedger = () => new MintStore(resolve(CONFIG_DIR, 'daemon-mints.sqlite'), { defaultEnvName: localDaemonEnvName() }),
+  openLedger = () => openAttachMintLedger(resolve(CONFIG_DIR, 'daemon-mints.sqlite'), { envName: localDaemonEnvName() }),
 } = {}) {
   if (!name) {
     log.error('Usage: tlda agent attach <name>')
@@ -5810,13 +5810,13 @@ export async function attachToAgent(name, {
   let agent = null
   let sameNameAgents = []
   try {
-    agent = ledger.resolve(name)
-    if (agent && name !== agent.mintId && name !== agent.fleetId) {
+    agent = ledger?.resolve(name)
+    if (agent && !agent.processState?.tmux_session && name !== agent.mintId && name !== agent.fleetId) {
       sameNameAgents = (ledger.getAllByFriendlyName(name) || [])
         .filter(row => row.envName === agent.envName && row.fleetId && !row.processState?.retired)
     }
   } finally {
-    ledger.close()
+    ledger?.close()
   }
   if (!agent) {
     log.error(`No local agent found for "${name}".`)
@@ -5885,8 +5885,8 @@ export async function attachToAgent(name, {
  *   chat(to: "fleet:8a7763d5") -> queued
  *
  * A name needed the roster; an id did not. This resolves out of the daemon's own
- * ledger — the same `MintStore` lookup `attach` uses — so it keeps working with the
- * server gone. **If this ever makes a server call to resolve a name, it has failed
+ * ledger so it keeps working with the server gone.
+ * **If this ever makes a server call to resolve a name, it has failed
  * at the one thing it exists for.**
  *
  * Break-glass and deliberately small: this machine, one agent, one message. No

@@ -89,6 +89,7 @@ import {
   checkRuntimeRoot, readCheckoutSha, runtimeStampLine,
 } from '../shared/runtime-root.mjs'
 import { terminalInputAllowedFromConfig } from '../shared/terminal-input-policy.mjs'
+import { workspaceAttention } from '../daemon/claude-workspace-review.mjs'
 const VERSION = '0.1.1'
 import { createLogger } from '../shared/logger.mjs'
 import { daemonInstallIdentity, resolveDaemonIsolation } from '../shared/daemon-identity.mjs'
@@ -2146,6 +2147,7 @@ async function recoverPartialMintRuntime(facts) {
 daemonMintCore = createDaemonMintCore({
   store: mintStore,
   onBeforeLaunch: launch => launchCap.reserve('mint', launch),
+  onWorkspaceTrustRequired: (agentId, frame) => sendMsg(workspaceAttention(agentId, frame)),
   envName: ACTIVE_ENV,
   recoverExistingRuntime: recoverPartialMintRuntime,
   // The session is this mint's own launch, named by its pre-spawn record.

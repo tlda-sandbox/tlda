@@ -1573,6 +1573,21 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 .fleet-chat-shape .lifecycle-card.lc-attention .lc-icon {
   color: #ffaa00;
 }
+.fleet-chat-shape .lifecycle-card.lc-workspace-trust {
+  box-sizing: border-box;
+  font-family: inherit;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.fleet-chat-shape button.lc-workspace-trust {
+  min-height: 44px;
+  cursor: pointer;
+}
+.fleet-chat-shape .lc-workspace-trust .lc-routing {
+  display: inline-block;
+  text-decoration: underline;
+}
 .fleet-chat-shape .lifecycle-card .lc-prompt-body {
   margin-top: 4px;
   padding-top: 4px;
@@ -5646,6 +5661,46 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   background: transparent;
   border-top: 1px solid rgba(128, 128, 128, 0.15);
   flex-shrink: 0;
+}
+.fleet-chat-shape .fleet-workspace-terminal {
+  box-sizing: border-box;
+  z-index: 100000;
+  color: #c8c8d8;
+  font-size: 14px;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+}
+.fleet-chat-shape .fleet-workspace-terminal .fleet-terminal-hover-header {
+  min-height: 44px;
+  padding: 0 48px 0 10px;
+  overflow-wrap: anywhere;
+}
+.fleet-chat-shape .fleet-workspace-terminal .fleet-terminal-hover-body {
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+}
+.fleet-chat-shape .fleet-workspace-terminal .fleet-terminal-hover-input-bar {
+  min-height: 44px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+}
+.fleet-chat-shape .fleet-workspace-terminal button {
+  min-width: 44px;
+  min-height: 44px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.fleet-chat-shape .fleet-workspace-terminal .fleet-terminal-hover-input-bar button {
+  flex: 0 0 25%;
+  background: transparent;
+  border: 1px solid rgba(168, 168, 192, 0.4);
+  border-radius: 4px;
+}
+.fleet-chat-shape .fleet-workspace-terminal button:disabled {
+  opacity: 0.5;
+  cursor: wait;
 }
 
 .fleet-chat-shape .fleet-terminal-hover-prompt {
