@@ -267,6 +267,34 @@ test('an item paired with Lean that nothing cites, such as an equation, is shown
   assert.doesNotMatch(paperLeanMarkdown(unpaired), /Eq\. \(U\)/)
 })
 
+test('an equation nothing cites, with only a theorem about it, shows that theorem with its own status and added assumptions', () => {
+  const doc = 'The identity on one sample. Beyond the page, it assumes that the average is finite.'
+  const text = `/-- ${doc} -/\ntheorem identity (finite : Finite average) : a = b := proof`
+  const column = (check, extra = {}, rowExtra = {}) => paperLeanMarkdown({ ...record, rows: record.rows.map(r => r.key === 'U'
+    ? { ...r, kind: 'equation', envName: null, number: 'S4', page: 3, clip: { page: 3, yTop: 0, yBottom: 5 }, ...rowExtra,
+      lean: { pairing: 'kind-mismatch', fields: [], leanOnly: [], hiddenFields: [], edges: null, blocks: [{ kind: 'theorem', name: 'identity', qualified: 'P.identity',
+        path: 'checks/I.lean', startLine: 3, part: null, source: text, declaration: { line: 4, text }, check, ...extra }] } } : r) })
+  const item = md => /<div class="lean-item">\n\n### [^\n]*Eq\. \(S4\)[^]*?\n<\/div>/.exec(md)?.[0] || ''
+  const plain = md => item(md).replace(/<[^>]+>/g, '')
+  const checked = { status: 'checked', statement: 'a = b', assumes: [] }
+  const shown = plain(column(checked))
+  assert.match(shown, /outside the main theorems’ closure[^]*\*\*Lean result about it: P\.identity\*\*\n[^]*identity[^\n]*theorem · checks\/I\.lean:3\n\n\*\*✓ checked\*\*/)
+  assert.doesNotMatch(shown, /kind mismatch/)
+  // What the theorem adds to the printed equation is visible whatever its check says.
+  for (const check of [checked, { status: 'partial', statement: 'a = b', assumes: ['someAxiom'] }, { status: 'stale', statement: 'OLD', assumes: [] }, { status: 'stale', assumes: [] }, { status: 'not-checked', assumes: [] }]) {
+    const text = plain(column(check))
+    assert.match(text, /Beyond the page, it assumes that the average is finite/, check.status)
+    assert.match(text, /\(finite : Finite average\)/, check.status)
+  }
+  assert.match(plain(column({ status: 'partial', statement: 'a = b', assumes: ['someAxiom'] })), /◐ partial[^]*assumes someAxiom/)
+  // The check never vouches for an equation the paper has since changed.
+  const changed = plain(column(checked, { print: { status: 'differs', changes: [] } }))
+  assert.match(changed, /✓ Lean checked · ⚠ the printed statement changed/)
+  assert.doesNotMatch(changed, /✓ checked/)
+  // A remark in the same position, and an equation a proof reaches, are as before.
+  assert.equal(item(column(checked, {}, { kind: 'remark', envName: 'Eq.', number: '(S4)' })), '')
+})
+
 test("a project identifier in a block's Lean opens its declaration's card and goes to its definition", async () => {
   const { paperLeanSections, estimateSectionHeight } = await import('./paper-lean.mjs')
   const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')
