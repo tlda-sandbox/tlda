@@ -418,6 +418,59 @@ class LeanCacheTest(unittest.TestCase):
             self.assertFalse((new / leftover.relative_to(old)).exists())
             self.assertTrue(leftover.exists())
 
+    def test_docs_manifest_uses_native_package_names_and_the_parent_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            docs = root / 'docbuild'
+            docs.mkdir()
+            parent = {'name': 'Library', 'packages': [], 'packagesDir': '.lake/packages'}
+            (root / 'lake-manifest.json').write_text(json.dumps(parent))
+            pin = 'a' * 40
+            dep = {'name': '«doc-gen4»', 'type': 'git', 'rev': pin}
+            manifest = {'name': 'docbuild', 'packagesDir': '../.lake/packages', 'packages': [
+                {'name': 'Library', 'type': 'path', 'dir': '../', 'copy': False}, dep]}
+            native = CACHE['scopes_for'](manifest, 'docbuild', 'runtime')
+            plain = CACHE['scopes_for']({'name': 'Library', 'packages': [dict(dep, name='doc-gen4')]},
+                                        'Library', 'runtime')
+            self.assertEqual(native['Library'], plain['Library'])
+            self.assertEqual(native['doc-gen4'], plain['doc-gen4'])
+            self.assertEqual(set(CACHE['path_dependency_inputs'](docs, manifest)), {'Library'})
+            checkout = root / '.lake/packages/doc-gen4'
+            checkout.mkdir(parents=True)
+            with patch('subprocess.check_output', side_effect=[f'{checkout}\n{pin}\n', '']) as git:
+                CACHE['check_git_dependencies'](docs, manifest, {})
+                self.assertEqual(git.call_args_list[0].args[0][2], str(checkout))
+            with patch('subprocess.check_output', return_value=f'{checkout}\n{"b" * 40}\n'):
+                with self.assertRaisesRegex(ValueError, 'expected ' + pin):
+                    CACHE['check_git_dependencies'](docs, manifest, {})
+            checkout.rmdir()
+            checkout.symlink_to(docs)
+            with self.assertRaisesRegex(ValueError, 'Unsafe shared'):
+                CACHE['check_git_dependencies'](docs, manifest, {}, allow_missing=True)
+
+    def test_escaped_package_names_still_reject_unsafe_and_duplicate_paths(self):
+        for name in ['«../other»', '«/absolute»', '«..»', '«»', '«open', 'close»', '««double»»', '«Library»']:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                CACHE['scopes_for']({'name': 'Library', 'packages': [
+                    {'name': name, 'type': 'git', 'rev': 'a' * 40}]}, 'Library', 'runtime')
+
+    def test_shared_packages_require_the_declared_parent_and_its_own_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory).resolve()
+            docs = parent / 'docs'
+            docs.mkdir()
+            (parent / 'lake-manifest.json').write_text(json.dumps({'name': 'Library'}))
+            dep = {'name': 'Library', 'type': 'path', 'dir': '../'}
+            shared = '../.lake/packages'
+            for path, dependencies in [(shared, []), (shared, [dict(dep, copy=True)]),
+                                       (shared, [dict(dep, name='Other')]), ('../../.lake/packages', [dep]),
+                                       ('../other/packages', [dep]), ('/absolute', [dep])]:
+                with self.subTest(path=path, dependencies=dependencies), self.assertRaises(ValueError):
+                    CACHE['packages_directory'](docs, {'packagesDir': path, 'packages': dependencies})
+            (parent / '.lake').symlink_to(docs)
+            with self.assertRaisesRegex(ValueError, 'Unsafe cache path'):
+                CACHE['packages_directory'](docs, {'packagesDir': shared, 'packages': [dep]})
+
     def test_create_only_header_is_given_to_the_sdk_before_signing(self):
         handlers = {}
         client = SimpleNamespace(meta=SimpleNamespace(events=SimpleNamespace(register=handlers.__setitem__)))

@@ -196,18 +196,27 @@ def path_inputs(directory):
     return key_hash(files)
 
 
+def package_name(entry):
+    # Lake uses Name.toString (escape := false) for both PackageEntry.dirName
+    # and Package.cacheScope. The manifest can spell doc-gen4 as «doc-gen4».
+    name = entry['name']
+    if isinstance(name, str) and name.startswith('«') and name.endswith('»'):
+        name = name[1:-1]
+    require(isinstance(name, str) and re.fullmatch(SCOPE, name), f'Invalid Lake package {entry["name"]!r}')
+    return name
+
+
 def path_dependency_inputs(root, manifest):
-    return {dependency['name']: path_inputs((root / dependency['dir']).resolve(strict=True))
+    return {package_name(dependency): path_inputs((root / dependency['dir']).resolve(strict=True))
             for dependency in manifest['packages'] if dependency['type'] == 'path'}
 
 
 def scopes_for(manifest, project, runtime):
-    name = manifest['name']
-    require(isinstance(name, str) and re.fullmatch(SCOPE, name), 'Lake manifest has no supported root package name')
+    name = package_name(manifest)
     identities = {name: ['project', project, name]}
     for dependency in manifest['packages']:
-        package = dependency['name']
-        require(re.fullmatch(SCOPE, package) and package not in identities, f'Invalid or duplicate Lake package {package}')
+        package = package_name(dependency)
+        require(package not in identities, f'Duplicate Lake package {package}')
         if dependency['type'] == 'git':
             pin = dependency['rev']
             require(re.fullmatch('[0-9a-f]{40}', pin), f'Unpinned Lake dependency {package}')
@@ -223,14 +232,31 @@ def cache_directory(location, endpoint, bucket, prefix, prefixes):
     return checked_path(location.resolve(), key_hash([endpoint, bucket, prefix, prefixes]))
 
 
-def check_git_dependencies(root, manifest, env, *, allow_missing=False):
+def packages_directory(root, manifest):
     packages = Path(manifest.get('packagesDir') or '.lake/packages')
-    require(not packages.is_absolute() and '..' not in packages.parts, 'Invalid Lake packagesDir')
+    if not packages.is_absolute() and '..' not in packages.parts:
+        return root / packages
+    # A nested docs package may use its declared parent project's packages.
+    # Verify that the parent owns this directory before reading any checkout.
+    parent = next((dep for dep in manifest['packages'] if dep['type'] == 'path'
+                   and not dep.get('copy') and Path(dep['dir']) == Path('..')), None)
+    require(packages == Path('../.lake/packages') and parent, f'Invalid Lake packagesDir {packages}')
+    owner = read_json(root.parent, 'lake-manifest.json')
+    require(package_name(owner) == package_name(parent)
+            and Path(owner.get('packagesDir') or '.lake/packages') == Path('.lake/packages'),
+            f'Lake packagesDir {packages} does not belong to the declared parent {parent["name"]}')
+    return checked_path(root.parent, '.lake/packages')
+
+
+def check_git_dependencies(root, manifest, env, *, allow_missing=False):
+    packages = packages_directory(root, manifest)
     for dependency in manifest['packages']:
         if dependency['type'] != 'git':
             continue
-        name, expected = dependency['name'], dependency['rev']
-        directory = root / packages / name
+        name, expected = package_name(dependency), dependency['rev']
+        directory = packages / name
+        if not packages.is_relative_to(root):
+            require(not directory.is_symlink(), f'Unsafe shared Lake dependency path {directory}')
         if allow_missing and not directory.exists():
             continue
         directory = directory.resolve(strict=True)
@@ -477,10 +503,10 @@ def real_lake():
 
 
 def hydrate_mathlib(lake, root, manifest, args, env):
-    if '--no-build' in args or not any(item['name'] == 'mathlib' for item in manifest['packages']):
+    if '--no-build' in args or not any(package_name(item) == 'mathlib' for item in manifest['packages']):
         return
-    packages = manifest.get('packagesDir') or '.lake/packages'
-    if (root / packages / 'mathlib/.lake/build/lib/lean/Mathlib.olean').is_file():
+    packages = packages_directory(root, manifest)
+    if (packages / 'mathlib/.lake/build/lib/lean/Mathlib.olean').is_file():
         return
     probe = [lake, 'build', '--no-build', 'mathlib/+Mathlib:olean']
     result = subprocess.run(probe, env=env)
@@ -510,7 +536,8 @@ def build(lake, args):
 
     root = Path.cwd()
     manifest = read_json(root, 'lake-manifest.json')
-    project = os.environ.get('TLDA_LEAN_CACHE_SCOPE') or manifest['name']
+    root_name = package_name(manifest)
+    project = os.environ.get('TLDA_LEAN_CACHE_SCOPE') or root_name
     abi = os.environ.get('TLDA_LEAN_CACHE_ABI') or [sys.platform, platform.machine(), *platform.libc_ver()]
     prefix = os.environ.get('TLDA_LEAN_CACHE_PREFIX', 'lake-v1')
     require(project and abi and prefix.strip('/'), 'Lean cache needs its project scope, native ABI and key prefix')
@@ -523,13 +550,13 @@ def build(lake, args):
     version = subprocess.check_output([lake, '--version'], env=env, text=True).strip()
     runtime = key_hash([lean, version, abi])
     prefixes = scopes_for(manifest, project, runtime)
-    path_inputs_before = path_dependency_inputs(root, manifest)
     check_git_dependencies(root, manifest, env, allow_missing=True)
+    path_inputs_before = path_dependency_inputs(root, manifest)
     location = Path(os.environ.get('LAKE_CACHE_DIR') or Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'tlda-lean')
     cache = cache_directory(location, endpoint, bucket, prefix, prefixes)
     dependency_scopes = {
         name: key_hash([endpoint, bucket, prefix.strip('/'), dependency_prefix, path_inputs_before.get(name)])
-        for name, dependency_prefix in prefixes.items() if name != manifest['name']
+        for name, dependency_prefix in prefixes.items() if name != root_name
     }
     cache.mkdir(parents=True, mode=0o700, exist_ok=True)
     env.update(LAKE_CACHE_DIR=str(cache), LAKE_ARTIFACT_CACHE='true', LAKE_RESTORE_ARTIFACTS='true')
@@ -549,7 +576,7 @@ def build(lake, args):
             # Lake can register warm Mathlib outputs as local mappings.
             # Keep the upstream cache as their publishing source.
             upstream_mathlib = any(
-                package['name'] == 'mathlib' and package['type'] == 'git'
+                package_name(package) == 'mathlib' and package['type'] == 'git'
                 and UPSTREAM_MATHLIB_URL.fullmatch(package.get('url') or '')
                 for package in manifest['packages']
             )
