@@ -15,12 +15,22 @@ import { dispatchManagedAnnotationViewerHide } from '../wm/annotation-viewer-sur
 // No workspace, editor or sync connection inside the frame. The parent reads
 // built pages with the reader's credentials. Only the item address and the
 // reader's position go on the local card.
-const frameDocument = `<!doctype html><meta http-equiv="Content-Security-Policy"
-  content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">
+// WebKit runs no listener inside a frame without allow-scripts, not even the
+// parent's own scroll and click handlers below. With allow-same-origin a page's
+// script could then reach the app, so this policy is what keeps every script in
+// a built page from running.
+const framePolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:"
+const frameDocument = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${framePolicy}">
   <style>html{overscroll-behavior:contain;overflow-anchor:none;overflow-x:hidden}
   body{margin:0;font:14px system-ui;color:var(--text-bright)}section{position:absolute;width:100%}
   [role=alert]{position:sticky;top:0;padding:12px}</style>
   <body></body>`
+
+// Checked on the loaded frame, before any page goes into it.
+function hasFramePolicy(doc: Document | null) {
+  const first = doc?.head.firstElementChild
+  return first?.getAttribute('http-equiv') === 'Content-Security-Policy' && first.getAttribute('content') === framePolicy
+}
 
 type Page = { url: string; target: string; number: number; width: number; top: number; height: number }
 type Paper = Awaited<ReturnType<typeof readPaper>>
@@ -138,6 +148,7 @@ function LivePaper({ project, item, target, width, height, onPin, offsetRef, ini
   const [paper, setPaper] = useState<Paper | null>(null)
   const [failure, setFailure] = useState('')
   const [doc, setDoc] = useState<Document | null>(null)
+  const [unprotected, setUnprotected] = useState(false)
   const [visible, setVisible] = useState<Page[]>([])
   const localOffset = useRef<number | null>(initialOffset ?? null)
   const offset = offsetRef ?? localOffset
@@ -225,16 +236,22 @@ function LivePaper({ project, item, target, width, height, onPin, offsetRef, ini
     }
   }, [doc, paper, onPin])
 
+  const error = (unprotected && `${project} was not opened: the preview frame loaded without its content policy.`) || problem || failure
   return <div style={{ width, height, color: 'var(--text)' }}>
     <div style={{ font: '12px/24px system-ui', textAlign: 'center', paddingInline: 28, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 'var(--ui-tone-rest)' }}>
       {project} · Live · Read-only
     </div>
-    {(problem || failure || !paper) && <div role={problem || failure ? 'alert' : 'status'}
+    {(error || !paper) && <div role={error ? 'alert' : 'status'}
       style={{ position: 'absolute', inset: '32px 16px auto', padding: 8, zIndex: 1, background: 'var(--tlda-canvas-background)' }}>
-      {problem || failure || `Opening ${item}…`}
+      {error || `Opening ${item}…`}
     </div>}
-    <iframe title={`${project} · ${item}`} sandbox="allow-same-origin" srcDoc={frameDocument}
-      onLoad={e => setDoc(e.currentTarget.contentDocument)}
+    <iframe title={`${project} · ${item}`} sandbox="allow-same-origin allow-scripts" srcDoc={frameDocument}
+      onLoad={e => {
+        const loaded = e.currentTarget.contentDocument
+        const safe = hasFramePolicy(loaded)
+        setUnprotected(!safe)
+        setDoc(safe ? loaded : null)
+      }}
       style={{ display: 'block', border: 0, width, height: Math.max(1, height - 24), pointerEvents: drawing ? 'none' : 'auto' }} />
     {doc && paper && createPortal(
       <main style={{ position: 'relative', aspectRatio: `1 / ${paper.height}` }}>
