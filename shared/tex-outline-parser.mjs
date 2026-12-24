@@ -20,20 +20,26 @@ function group(source, i, open, close) {
     const c = source[j]
     if (c === '\\') j++
     else if (c === '%') j = commentEnd(source, j) - 1
-    else if (c === '{' && open === '[') j = group(source, j, '{', '}') - 1
+    else if (c === '{' && open === '[') {
+      const end = group(source, j, '{', '}')
+      if (end < 0) return -1
+      j = end - 1
+    }
     else if (c === open) level++
     else if (c === close && --level === 0) return j + 1
   }
-  return source.length
+  return -1
 }
 
 function argument(source, i, open, close) {
   const start = at(/\s*/y, source, i)[0].length + i
   if (source[start] !== open) return null
   const end = group(source, start, open, close)
-  if (source[end - 1] !== close) return null
+  if (end < 0) return null
   return { start, end, text: source.slice(start + 1, end - 1) }
 }
+
+export { argument as readTexArgument }
 
 function delimitedEnd(source, i, delimiter) {
   while (i < source.length) {
@@ -79,7 +85,8 @@ function* tokens(source) {
       i = commentEnd(source, start)
       kind = 'comment'
     } else if (c === '{') {
-      i = group(source, start, '{', '}')
+      const end = group(source, start, '{', '}')
+      i = end < 0 ? source.length : end
     } else if (c === '$') {
       const delimiter = source[i] === '$' ? '$$' : '$'
       if (delimiter === '$$') kind = 'display'
