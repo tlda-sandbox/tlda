@@ -30,10 +30,12 @@ const FAIL_ONCE = new Response('{}', { status: 500 })
 const RECOVERED = Response.json({ shapeIds: [], shapes: [], pageProofs: [] })
 const pages = [{ shapeId: 'shape:test-page' as TLShapeId }]
 
-async function setup(fetchImpl: (url: string, init?: RequestInit) => Promise<Response>) {
+async function setup(fetchImpl: (url: string, init?: RequestInit) => Promise<Response>, paper = pages, viewportY = () => 0) {
   const published: unknown[] = []
+  const positions = new Map<string, number>(paper.map(({ shapeId }, i) => [shapeId, i * 1000]))
   const editor = {
-    getShape: (id: string) => id === pages[0].shapeId ? { id, type: 'svg-page' } : undefined,
+    getShape: (id: string) => positions.has(id) ? { id, type: 'svg-page', y: positions.get(id) } : undefined,
+    getViewportPageBounds: () => ({ y: viewportY() }),
     // A filed note is present on the canvas but has no row in the paper.
     getCurrentPageShapes: () => [{ id: 'shape:note', type: 'html-page', props: { source: 'note.md' } }],
     createShapes: (shapes: unknown[]) => published.push(...shapes),
@@ -59,7 +61,7 @@ async function setup(fetchImpl: (url: string, init?: RequestInit) => Promise<Res
       wholeDocumentDiffLoading,
       wholeDocumentDiffError,
       toggleWholeDocumentDiff,
-    } = useWholeDocumentDiff(editorRef, 'test-proj', 'abcdef123456', pages, 500, 0)
+    } = useWholeDocumentDiff(editorRef, 'test-proj', 'abcdef123456', paper, 500, 0)
     // Same expression as the scrubber button in src/panels/TocTab.tsx.
     const label = wholeDocumentDiffLoading
       ? 'Diffing…'
@@ -87,6 +89,23 @@ async function setup(fetchImpl: (url: string, init?: RequestInit) => Promise<Res
   }
   return { button, click, flush, published, cleanup: () => { act(() => root.unmount()); dom.window.close() } }
 }
+
+test('moving during comparison prioritizes the new location without repeating or skipping pages', async () => {
+  const paper = Array.from({ length: 7 }, (_, i) => ({ shapeId: `shape:p${i}` as TLShapeId }))
+  let y = 1950
+  const requests: number[] = []
+  const ui = await setup(async (_, init) => {
+    requests.push(JSON.parse(String(init?.body)).page)
+    if (requests.length === 2) y = 5950
+    if (requests.length === 4) y = 0
+    return Response.json({ shapes: [], pageProofs: [] })
+  }, paper, () => y)
+  try {
+    await ui.click()
+    assert.deepEqual(requests, [3, 2, 7, 6, 1, 4, 5])
+    assert.equal(ui.button().textContent, 'Hide diff')
+  } finally { ui.cleanup() }
+})
 
 test('toggling the diff off after a failure clears the scrubber error', async () => {
   let calls = 0
