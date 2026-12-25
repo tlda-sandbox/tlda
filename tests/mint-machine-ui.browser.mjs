@@ -7,6 +7,8 @@
 // 2. Ambiguous multi-env daemons (`mini:testing`, `mini:stable`, `air:testing`)
 //    preserve full `machine:env` values intact in the choice list and keep the
 //    `machine:` key prefix when applied.
+// 3. Someone with no usual machine is asked to choose one, and can then change
+//    the project without losing it.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
@@ -34,6 +36,8 @@ async function openMintPanel(t, { machines, defaultDaemonKey }) {
   const entry = { name: project, pages: 1, format: 'svg', buildStatus: 'success', mainFile: 'example.tex', targets: [{ texBase: 'example', pages: 1 }] }
   const availabilityMachines = []
   const projectMachines = []
+  const launches = []
+  const noMachine = { status: 400, json: { error: 'spawn machine is not configured for fleet:control and 2 daemons are connected' } }
 
   await page.addInitScript(() => {
     localStorage.setItem('tlda-device-id', 'device-control')
@@ -50,6 +54,7 @@ async function openMintPanel(t, { machines, defaultDaemonKey }) {
       ws.onMessage(raw => {
         const msg = JSON.parse(raw)
         if (!msg.id) return
+        if (msg.type === 'spawn') launches.push(msg)
         const actor = { id: 'fleet:control', name: 'control' }
         const replies = {
           login: actor,
@@ -74,6 +79,7 @@ async function openMintPanel(t, { machines, defaultDaemonKey }) {
       const requestedMachine = url.searchParams.get('machine')
       availabilityMachines.push(requestedMachine)
       const resolvedKey = requestedMachine || defaultDaemonKey
+      if (!resolvedKey) return route.fulfill(noMachine)
       return route.fulfill({
         json: {
           ok: true,
@@ -97,6 +103,7 @@ async function openMintPanel(t, { machines, defaultDaemonKey }) {
     if (path === '/api/projects/' + project) return route.fulfill({ json: entry })
     if (path === '/api/projects') {
       projectMachines.push(url.searchParams.get('machine'))
+      if (url.searchParams.get('purpose') === 'mint' && !url.searchParams.get('machine') && !defaultDaemonKey) return route.fulfill(noMachine)
       return route.fulfill({ json: { projects: [{ name: project }] } })
     }
     if (path === '/api/fleet-table') {
@@ -150,7 +157,7 @@ async function openMintPanel(t, { machines, defaultDaemonKey }) {
     }, { dx: 120 - box.x, dy: 240 - box.y })
     await page.waitForTimeout(150)
   }
-  return { page, panel, availabilityMachines, projectMachines }
+  return { page, panel, availabilityMachines, projectMachines, launches }
 }
 
 test('unambiguous daemons show air/mini under machine: and route to full daemon keys', async t => {
@@ -210,4 +217,31 @@ test('ambiguous multi-env daemons keep full machine:env values intact in choices
   assert.equal(await field.inputValue(), 'paper kitty opus machine:mini:stable')
   await page.waitForTimeout(150)
   assert.ok(availabilityMachines.includes('mini:stable'), `expected availability lookup for mini:stable, got ${JSON.stringify(availabilityMachines)}`)
+})
+
+test('someone new chooses a machine, changes the project and starts an agent with the buttons alone', async t => {
+  const { page, panel, launches } = await openMintPanel(t, { machines: ['air:testing', 'mini:testing'], defaultDaemonKey: null })
+  await panel.getByRole('button', { name: 'Mint', exact: true }).click()
+  const field = panel.locator('.fleet-agents-spawn-search')
+  const mint = panel.getByRole('button', { name: 'Mint agent ↵' })
+  await panel.getByText('Choose a machine first: air or mini').first().waitFor({ state: 'visible' })
+  assert.equal(await panel.getByText('spawn machine is not configured').count(), 0)
+  assert.equal(await mint.isDisabled(), true)
+  if (process.env.TLDA_TEST_SHOT) await page.screenshot({ path: `${process.env.TLDA_TEST_SHOT}-1.png` })
+
+  await panel.locator('.fleet-agents-mint-option', { hasText: /^machine:/ }).click()
+  await panel.locator('.fleet-agents-mint-choice', { hasText: /^mini$/ }).click()
+  assert.equal(await field.inputValue(), 'machine:mini', 'the suggested name is not written where the project goes')
+  await page.waitForFunction(button => !button.disabled, await mint.elementHandle())
+  if (process.env.TLDA_TEST_SHOT) await page.screenshot({ path: `${process.env.TLDA_TEST_SHOT}-2.png` })
+
+  await panel.locator('.fleet-agents-mint-field', { hasText: /^project$/ }).click()
+  await panel.locator('[aria-label="project choices"] .fleet-agents-mint-choice', { hasText: /^paper$/ }).click()
+  assert.equal(await field.inputValue(), 'machine:mini paper')
+  if (process.env.TLDA_TEST_SHOT) await page.screenshot({ path: `${process.env.TLDA_TEST_SHOT}-3.png` })
+  await mint.click()
+  await page.waitForTimeout(300)
+  assert.equal(launches.length, 1)
+  assert.equal(launches[0].machine, 'mini:testing')
+  assert.equal(launches[0].project, 'paper')
 })

@@ -11,6 +11,7 @@ import {
   mintOptionCandidates,
   mintOptionLabels,
   mintOptionSpecs,
+  moveToMintField,
   parseMintInput,
   resolveMintMachineKey,
   splitMintOptions,
@@ -114,4 +115,28 @@ test('a bare word after the model is an option name; accepting its completion re
   assert.equal(applyMintCandidate('tlda kitty opus effort:low effort:h', 'high'), 'tlda kitty opus effort:high')
   assert.equal(applyMintCandidate('tlda kitty opus effort:low ', 'seat:team'), 'tlda kitty opus effort:low seat:team')
   assert.deepEqual(activeMintToken('tlda kit'), { pos: 2, prefix: 'kit' })
+})
+
+test('choosing a machine with no project yet leaves the project empty, not the suggested name', () => {
+  const defaults = ['', 'rumble', '']
+  const picked = applyMintCandidate(focusMintOption('', 'machine', defaults), 'mini')
+  assert.equal(picked, 'machine:mini')
+  assert.equal(parseMintInput(picked).project, '')
+  assert.equal(moveToMintField(picked, 2, defaults), 'machine:mini ', 'a name cannot come before a project, so this asks for the project')
+  // With a project to suggest, the same choice still fills all three.
+  assert.equal(applyMintCandidate(focusMintOption('', 'machine', ['deck', 'rumble', 'opus']), 'mini'), 'deck rumble opus machine:mini')
+})
+
+test('going back to a field keeps the machine and the other options', () => {
+  const defaults = ['deck', 'rumble', 'opus']
+  const typed = 'paper kitty sonnet machine:mini effort:low'
+  for (const [pos, active, field] of [[1, 'paper', 'project'], [2, 'kitty', 'name'], [3, 'sonnet', 'model']]) {
+    const text = moveToMintField(typed, pos, defaults)
+    assert.deepEqual(parseMintInput(text).options, { machine: 'mini', effort: 'low' }, field)
+    assert.deepEqual(activeMintToken(text), { pos, prefix: active }, `${field} is what the next key edits`)
+  }
+  assert.equal(applyMintCandidate(moveToMintField('machine:mini', 1, defaults), 'deck'), 'machine:mini deck')
+  assert.deepEqual(activeMintToken(moveToMintField('machine:mini', 1, defaults)), { pos: 1, prefix: '' }, 'every project is offered')
+  assert.deepEqual(parseMintInput(moveToMintField(typed, 4, defaults)).options, { machine: 'mini', effort: 'low' })
+  assert.equal(moveToMintField('', 4, defaults), 'deck rumble opus effort:')
 })

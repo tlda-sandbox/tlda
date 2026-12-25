@@ -48,7 +48,7 @@ import { cancelWMDrop, finishWMDrop, updateWMDrop } from '../wm/drop-targets'
 import { useAvailableSpawnModels } from '../fleet/useAvailableSpawnModels'
 import { useConnectedDaemons } from '../fleet/useConnectedDaemons'
 import { ProjectContext } from '../PanelContext'
-import { activeMintToken, applyMintCandidate, focusMintOption, mintCandidateDisplayLabel, mintOptionCandidates, mintOptionLabels, mintOptionSpecs, parseMintInput, resolveMintMachineKey, splitMintOptions } from '../fleet/mint-input'
+import { activeMintToken, applyMintCandidate, focusMintOption, mintCandidateDisplayLabel, mintMachineDisplayNames, mintOptionCandidates, mintOptionLabels, mintOptionSpecs, moveToMintField, parseMintInput, resolveMintMachineKey, splitMintOptions } from '../fleet/mint-input'
 import { getPref, setPref, subscribePref } from '../preferences'
 import { readabilityStyleVars } from '../readabilityProfile'
 import {
@@ -169,19 +169,6 @@ function getSegmentCandidates(input: string, projects: string[], models: string[
     ? pool.filter(c => c.toLowerCase().startsWith(lower) && (pos === 1 || c !== typed))
     : pool
   return { pos, prefix, candidates }
-}
-
-function moveToSpawnSegment(
-  input: string,
-  pos: number,
-  defaults: [string, string, string],
-): string {
-  const parsed = parseMintInput(input)
-  const positional = [parsed.project, parsed.name || '', parsed.model || '']
-  for (let i = 0; i < pos - 1 && i < 3; i++) positional[i] ||= defaults[i] || ''
-  if (pos <= 3) return positional.slice(0, pos).join(' ')
-  const [optionName, optionValue] = Object.entries(parsed.options)[0] || ['effort', '']
-  return `${positional.slice(0, 3).join(' ')} ${optionName}:${optionValue || ''}`
 }
 
 // The project that will actually be used: the typed first token, or — when
@@ -1072,6 +1059,11 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     if (!mintMachine && !spawnModelInfo.loading) setUsualMintMachine(spawnModelInfo.daemonKey)
   }, [mintMachine, spawnModelInfo.loading, spawnModelInfo.daemonKey])
   const shownMintMachine = mintMachine || usualMintMachine
+  // Someone new has no usual machine, so with several connected the server
+  // cannot list projects until they pick one.
+  const mintListError = mintProjectsError && !cloud && !shownMintMachine && connectedDaemons.length > 1
+    ? `Choose a machine first: ${[...mintMachineDisplayNames(connectedDaemons).values()].join(' or ')}`
+    : mintProjectsError
   const agentHover = useFleetAgentHoverActions()
   useEffect(() => {
     agentHover.setSpawnModels(spawnModelInfo.models, projectContextNames)
@@ -1193,7 +1185,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   const cloudDraft = cloudMint(spawnDoc, cloud, offer, userId)
   const spawnInvalid = cloudDraft ? !!cloudDraft.error : projectInvalid || !!spawnError || mintProjectsLoading || !!mintProjectsError || !projectList.length
   const spawnTooltip = cloudDraft ? cloudDraft.error || 'Mint in the AGY Cloud workspace' :
-    spawnError || mintProjectsError || spawnValidationError || (mintProjectsLoading ? 'Loading mint projects' : !projectList.length ? 'No active projects bound on the mint machine' : 'Mint agent')
+    spawnError || mintListError || spawnValidationError || (mintProjectsLoading ? 'Loading mint projects' : !projectList.length ? 'No active projects bound on the mint machine' : 'Mint agent')
   const submitSpawn = useCallback((opts?: { force?: boolean }) => {
     const force = opts?.force === true
     if (selectedSeatVerdict?.refuse && !force) {
@@ -1246,7 +1238,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   const chooseSpawnField = useCallback((pos: number) => {
     setSpawnDoc(current => cloud && pos === 1 ? ''
       : cloud && pos === 4 ? focusMintOption(current, 'account', spawnDefaults)
-        : moveToSpawnSegment(current, pos, spawnDefaults))
+        : moveToMintField(current, pos, spawnDefaults))
     setDropdownChoice(undefined)
     setDropdownDismissed(false)
     requestAnimationFrame(() => spawnInputRef.current?.focus())
@@ -1516,7 +1508,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                     >AGY Cloud</button>
                   )}
                   {segPos === 1 && (mintProjectsLoading || mintProjectsError) ? (
-                    <span className="fleet-agents-mint-empty">{mintProjectsError || 'Loading mint projects…'}</span>
+                    <span className="fleet-agents-mint-empty">{mintListError || 'Loading mint projects…'}</span>
                   ) : !cloud && spawnModelInfo.loading && segPos === 3 ? (
                     <span className="fleet-agents-mint-empty">asking daemon…</span>
                   ) : !cloud && spawnModelInfo.error && segPos === 3 ? (

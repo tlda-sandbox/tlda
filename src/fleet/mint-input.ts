@@ -192,7 +192,32 @@ export function mintOptionCandidates(prefix: string, specs: MintOptionSpecs): st
 /** Put the cursor on one option: its token moves to the end, emptied, so its values are offered. */
 export function focusMintOption(input: string, key: string, defaults: [string, string, string]): string {
   const parsed = parseMintInput(input)
-  const positional = [parsed.project || defaults[0], parsed.name || defaults[1], parsed.model || defaults[2]]
-  const kept = Object.entries(parsed.options).filter(([k]) => k !== key).map(([k, v]) => `${k}:${v}`)
-  return [...positional, ...kept, `${key}:`].join(' ')
+  const kept = optionTokens(parsed).filter(token => !token.startsWith(`${key}:`))
+  return [...filledPositional(parsed, 3, defaults), ...kept, `${key}:`].join(' ')
+}
+
+/**
+ * Put the cursor on one field (1 project, 2 name, 3 model, 4 options). The
+ * cursor is always at the end of the text, so the options typed so far go
+ * before a field being edited.
+ */
+export function moveToMintField(input: string, pos: number, defaults: [string, string, string]): string {
+  const parsed = parseMintInput(input)
+  const options = optionTokens(parsed)
+  if (pos > 3) return [...filledPositional(parsed, 3, defaults), ...(options.length ? options : ['effort:'])].join(' ')
+  const typed = [parsed.project, parsed.name || '', parsed.model || ''][pos - 1]
+  return [...options, ...filledPositional(parsed, pos - 1, defaults), typed].join(' ')
+}
+
+function optionTokens(parsed: MintInput): string[] {
+  return Object.entries(parsed.options).map(([key, value]) => `${key}:${value}`)
+}
+
+// The first `count` fields, typed or default. A field is known only by its
+// place, so nothing may follow one that is still empty: a name without a
+// project before it would be read as the project.
+function filledPositional(parsed: MintInput, count: number, defaults: [string, string, string]): string[] {
+  const fields = [parsed.project || defaults[0], parsed.name || defaults[1], parsed.model || defaults[2]].slice(0, count)
+  const empty = fields.indexOf('')
+  return empty < 0 ? fields : fields.slice(0, empty)
 }
