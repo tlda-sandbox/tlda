@@ -1,3 +1,15 @@
+// Runs `run` once after the current turn, however many times it was asked for
+// in it. A directory move changes every agent in the directory in one turn,
+// and each pass below reads every agent there is.
+export function oncePerTurn(run) {
+  let asked = false
+  return () => {
+    if (asked) return
+    asked = true
+    queueMicrotask(() => { asked = false; run() })
+  }
+}
+
 export function projectJsonlAgentsFromProcessBindings(rows = [], { daemonKey } = {}) {
   return rows
     .filter(row =>

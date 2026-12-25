@@ -11,6 +11,7 @@ import { MintStore } from './mint-store.mjs'
 import { PermissionLedger } from '../agent-launch/permission-ledger.mjs'
 import { prepareProjectAgentDirectoryMove } from './project-agent-directory-move.mjs'
 import { createDaemonWakeCore } from './wake-core.mjs'
+import { oncePerTurn } from './jsonl-local-bindings.mjs'
 
 const execFile = promisify(callbackExecFile)
 const git = async (cwd, ...args) => (await execFile('git', args, { cwd, encoding: 'utf8' })).stdout.trim()
@@ -442,4 +443,39 @@ test('finding the agents in a directory decodes no launch payload and leaves the
   assert.equal(mints.get('m40').launchRecipe.payload.length, 60_000)
   restore()
   assert.deepEqual(['m0', 'm40'].map(at), [paper, path.join(paper, 'inner')])
+})
+
+test('moving a directory of agents, and putting it back, each reads the agent list once', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'tlda-agents-together-')))
+  const paper = path.join(root, 'paper')
+  await mkdir(paper)
+  const mints = new MintStore(path.join(root, 'mints.sqlite'), { defaultEnvName: 'testing' })
+  let changes = 0
+  const seen = []
+  const read = oncePerTurn(() => { seen.push(ledger.listProcessBindingSummaries().filter(row => row.cwd !== paper).length) })
+  const ledger = new PermissionLedger(path.join(root, 'permissions.sqlite'), { onProcessBindingChange: () => { changes++; read() } })
+  t.after(async () => { mints.close(); await ledger.close(); await rm(root, { recursive: true, force: true }) })
+  for (let i = 0; i < 12; i++) {
+    ledger.setSyncForTest(`fleet:${i}`, { permissionGrant: 'app-dev', source: 'test' })
+    ledger.setSessionSync(`fleet:${i}`, { cwd: paper, envName: 'testing', sessionId: `s${i}`, sessionKind: 'codex', tmuxSession: `t${i}`, daemonKey: 'machine:testing', machineId: 'machine' })
+  }
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  await settle()
+  const move = await prepareProjectAgentDirectoryMove({ sourceDir: paper, directoryName: 'renamed', envName: 'testing', mintStore: mints, permissionLedger: ledger })
+  changes = 0; seen.length = 0
+  const restore = move()
+  assert.equal(changes, 12, 'positive control: every agent announced its change')
+  await settle()
+  assert.deepEqual(seen, [12], 'one read, after all of them had moved')
+  restore()
+  await settle()
+  assert.deepEqual(seen, [12, 0], 'one more read, after all of them were back')
+  ledger.setWorkingDirectorySync('fleet:3', root)
+  await settle()
+  assert.deepEqual(seen, [12, 0, 1], 'a later change is read too')
+})
+
+test('the daemon reads its agent list once per turn when agents change', () => {
+  const daemon = fs.readFileSync(new URL('../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
+  assert.match(daemon, /_onPermissionLedgerProcessBindingChange = oncePerTurn\(\(\) => \{\s+if \(!_serverReady\) return\s+reconcileJsonlProcessBindings\(/)
 })
