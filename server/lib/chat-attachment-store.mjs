@@ -9,6 +9,7 @@
 // dir means Fly wipes the copies on every redeploy and the URLs 404 afterward.
 import fs from 'fs'
 import path from 'path'
+import { copyIntoUploads } from './upload-store.mjs'
 
 // Copy each attachment whose `path` exists on disk into `uploadDir`, returning a
 // new array with copied entries' `path` rewritten to the destination (and the
@@ -19,10 +20,7 @@ export function copyAttachmentsToUploadDir(attachments, uploadDir) {
   return attachments.map(a => {
     if (a.path && fs.existsSync(a.path)) {
       try {
-        fs.mkdirSync(uploadDir, { recursive: true })
-        const name = `${Date.now()}-${path.basename(a.path)}`
-        const dest = path.join(uploadDir, name)
-        fs.copyFileSync(a.path, dest)
+        const { path: dest } = copyIntoUploads({ uploadDir, fileName: path.basename(a.path), from: a.path })
         return { ...a, path: dest, originalPath: a.path }
       } catch { /* keep original */ }
     }

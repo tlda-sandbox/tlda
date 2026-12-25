@@ -65,6 +65,10 @@ that markdown and rewrites image URLs to fleet-server URLs, and
 `{ name, path, url }`, where `url` is
 `/api/file?path=<server-side-upload-path>`.
 
+Every upload gets its own name and URL, and a stored upload is never changed, so
+a link keeps opening the bytes it was sent with. Uploads with the same bytes
+share one copy on disk (`server/lib/upload-store.mjs`).
+
 ### Unquote Path
 
 `POST /api/unquote-file` is a second-tier repair path. When a previously
