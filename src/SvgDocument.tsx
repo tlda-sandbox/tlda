@@ -1,6 +1,6 @@
 import { ReaderLoadingScreen } from './ReaderLoadingScreen'
 import { ReaderPills, readerComponents } from './document-pages/ReaderControls'
-import { PAGE_SVG } from './pageSvg'
+import { PAGE_SVG, pageTextColumn } from './pageSvg'
 import { useMemo, useEffect, useRef, useState, useCallback, useContext, createContext, useSyncExternalStore, Component } from 'react'
 import type { ReactNode, ErrorInfo } from 'react'
 import { createPortal } from 'react-dom'
@@ -1889,25 +1889,11 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
                     const el = window.document.querySelector(`[data-shape-id="${first.id}"]:not(.tl-shape-background)`)
                     const svg = el?.querySelector<SVGSVGElement>(PAGE_SVG)
                     const vp = editor.getViewportScreenBounds()
-                    if (svg?.viewBox?.baseVal?.width) {
-                      const vb = svg.viewBox.baseVal
-                      const texts = svg.querySelectorAll('text')
-                      let minX = Infinity, maxX = -Infinity
-                      for (const t of texts) {
-                        if (t.closest('defs')) continue
-                        const x = parseFloat(t.getAttribute('x') || '0')
-                        const len = (t as SVGTextContentElement).getComputedTextLength?.() || 0
-                        if (x < minX) minX = x
-                        if (x + len > maxX) maxX = x + len
-                      }
-                      if (minX < maxX) {
-                        const sx = b.width / vb.width
-                        const colMinX = b.minX + minX * sx
-                        const colW = (maxX - minX) * sx
-                        const z = vp.width / colW
-                        editor.setCamera({ x: -colMinX, y: -b.minY, z })
-                        return
-                      }
+                    const column = svg && pageTextColumn(svg)
+                    if (column) {
+                      const z = vp.width / ((column.right - column.left) * b.width)
+                      editor.setCamera({ x: -(b.minX + column.left * b.width), y: -b.minY, z })
+                      return
                     }
                     // Fallback: full page width
                     const z = vp.width / b.width

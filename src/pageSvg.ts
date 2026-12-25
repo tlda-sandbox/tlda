@@ -3,6 +3,28 @@
 // which comes first in the DOM: `querySelector('svg')` finds the icon.
 export const PAGE_SVG = '.svg-page-content svg'
 
+/**
+ * The left and right edges of a page's text, as fractions of the page's width.
+ *
+ * Both are read from the screen. A paragraph is one <text> with a <tspan> per
+ * line, so its getComputedTextLength() is all its lines end to end. And the
+ * viewBox is not the page: a cropped one is centered inside it, at whatever
+ * scale fits.
+ */
+export function pageTextColumn(svg: SVGSVGElement): { left: number; right: number } | null {
+  const page = svg.getBoundingClientRect()
+  if (!(page.width > 0)) return null
+  let left = Infinity, right = -Infinity
+  for (const text of svg.querySelectorAll('text')) {
+    if (text.closest('defs')) continue
+    const drawn = text.getBoundingClientRect()
+    if (!(drawn.width > 0)) continue // empty, or not rendered
+    left = Math.min(left, drawn.left)
+    right = Math.max(right, drawn.right)
+  }
+  return left < right ? { left: (left - page.left) / page.width, right: (right - page.left) / page.width } : null
+}
+
 // A mounted page container can still be waiting for its SVG. Count the
 // artwork separately from controls, and exclude replicas in clip panels.
 // DOM presence alone cannot tell us whether the browser painted the ink.
