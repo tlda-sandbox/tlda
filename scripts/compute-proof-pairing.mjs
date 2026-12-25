@@ -645,6 +645,30 @@ for (const [label, info] of globalLabels) {
 
 const texParsedCount = Object.keys(labelRegions).length
 
+/**
+ * Where a label is, when nothing is printed for its own line: \label under a
+ * \section or a \caption names what the nearest printed line above it set. A
+ * figure or table is printed apart from the text around it, so its label never
+ * looks outside it; what is printed there may all be recorded further down.
+ */
+function labelledEntry(labelLine, page) {
+  const own = line => {
+    const entry = lookup.lines[lineToKey[line - 1]]
+    return entry && !entry.borrowed ? entry : null
+  }
+  for (let line = labelLine; line > 0; line--) {
+    const entry = own(line)
+    if (entry) return entry.page === page ? entry : null
+    const float = texLines[line - 1].match(/\\begin\{((?:figure|table)\*?)\}/)
+    if (!float) continue
+    for (let below = labelLine + 1; below <= texLines.length; below++) {
+      if (own(below)?.page === page) return own(below)
+      if (texLines[below - 1].includes(`\\end{${float[1]}}`)) return null
+    }
+  }
+  return null
+}
+
 // Backfill labelRegions from .aux for labels not captured by tex parsing.
 // Custom environments like \begin{scratch}{label}{...} emit \label via macros
 // that aren't visible in the raw source — the .aux file is the only authority.
@@ -653,28 +677,15 @@ for (const [label, auxInfo] of auxPages) {
   const type = label.includes(':') ? label.split(':')[0] : 'label'
   if (excludeRefTypes.has(type)) continue
 
-  // Try to find y-coordinates by scanning the lookup for this label's page.
-  // Search for the label text in lookup content (may appear as \label{X} or
-  // as an environment argument like \begin{scratch}{X}).
-  let yTop = 0, yBottom = 50
+  // The label's own place in the source, else the label text in the lookup's
+  // content (as an environment argument like \begin{scratch}{X}), else the first
+  // line on the label's page.
   const page = auxInfo.page
-
-  for (const [key, entry] of Object.entries(lookup.lines)) {
-    if (entry.page === page && entry.content && entry.content.includes(label)) {
-      yTop = entry.y - 10
-      yBottom = entry.y + 20
-      break
-    }
-  }
-  if (yTop === 0) {
-    for (const [key, entry] of Object.entries(lookup.lines)) {
-      if (entry.page === page) {
-        yTop = entry.y - 10
-        yBottom = entry.y + 20
-        break
-      }
-    }
-  }
+  const onPage = Object.values(lookup.lines).filter(entry => entry.page === page)
+  const at = labelledEntry(globalLabels.get(label)?.startLine, page)
+    ?? onPage.find(entry => entry.content?.includes(label)) ?? onPage[0]
+  const yTop = at ? at.y - 10 : 0
+  const yBottom = at ? at.y + 20 : 50
 
   labelRegions[label] = {
     page,
