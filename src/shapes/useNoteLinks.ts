@@ -4,6 +4,7 @@ import type { AnchorDocument } from '../annotationSourceAnchor'
 import { ProjectContext } from '../PanelContext'
 import { linkifyArrowRefs, linkifyAtRefs, linkifyLeanPairs, type LabelRegionInfo } from '../docLinks'
 import { PDF_HEIGHT } from '../layoutConstants'
+import { SYNCTEX_VIEWBOX_OFFSET } from '../synctexAnchor'
 import { SPATIAL_MAP_ZOOM, SPATIAL_MID_ZOOM } from '../spatialDocumentWorld'
 // @ts-ignore — vanilla JS module
 import { getHumanId, getDeviceId, isDeviceReady } from '../fleet/fleet-data.mjs'
@@ -94,7 +95,8 @@ export function useNoteLinks(editor: Editor, shape: Note, contentEl: HTMLDivElem
         let cy: number
         if (!isNaN(yTop)) {
           const scale = pageBounds.height / PDF_HEIGHT
-          cy = pageBounds.y + yTop * scale
+          // The build measures from inside the page's top margin.
+          cy = pageBounds.y + (yTop + SYNCTEX_VIEWBOX_OFFSET) * scale
         } else {
           cy = pageBounds.y + pageBounds.height / 2
         }
