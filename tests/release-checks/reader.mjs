@@ -139,7 +139,9 @@ async function placePanel(page, { panel, mode, mine }) {
   await page.evaluate(({ size, mode, mine }) => {
     const editor = window.__tldraw_editor__
     const own = editor.getCurrentPageShapes().filter(shape => shape.type.startsWith('fleet-') && shape.props.deviceId === mine)
-    const chat = own.find(shape => shape.type === 'fleet-chat')
+    // One opened from a reference stays at the message it was opened for.
+    const chats = own.filter(shape => shape.type === 'fleet-chat')
+    const chat = chats.find(shape => !shape.meta?.homeMessage) || chats[0]
     editor.deleteShapes(own.filter(shape => shape !== chat).map(shape => shape.id))
     editor.updateShape({ id: chat.id, type: chat.type, props: { ...size, filter: [[['dm', 'gardener']]], trafficMode: mode } })
     window.__checksPanel = { id: chat.id }
