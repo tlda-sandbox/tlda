@@ -35,3 +35,30 @@ x = y
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('an equation written on one line ends there, not at the next equation', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proof-one-line-equation-'))
+  try {
+    const source = join(dir, 'paper.tex')
+    const lookup = join(dir, 'lookup.json')
+    const output = join(dir, 'proof-info.json')
+    writeFileSync(source, String.raw`\begin{equation}\label{eq:first} x = y \end{equation}
+A long paragraph comes between the two.
+\begin{equation}\label{eq:second}
+y = z
+\end{equation}
+`)
+    writeFileSync(lookup, JSON.stringify({ lines: {
+      1: { page: 1, y: 100 }, 2: { page: 1, y: 300 }, 3: { page: 1, y: 500 }, 4: { page: 1, y: 510 }, 5: { page: 1, y: 520 },
+    } }))
+    const run = spawnSync(process.execPath, [
+      new URL('../scripts/compute-proof-pairing.mjs', import.meta.url).pathname, source, lookup, output,
+    ], { encoding: 'utf8' })
+    assert.equal(run.status, 0, run.stderr)
+    const regions = JSON.parse(readFileSync(output, 'utf8')).labelRegions
+    assert.deepEqual([regions['eq:first'].yTop, regions['eq:first'].yBottom], [90, 120])
+    assert.deepEqual([regions['eq:second'].yTop, regions['eq:second'].yBottom], [490, 540])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

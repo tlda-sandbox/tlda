@@ -253,7 +253,8 @@ function buildGlobalLabelMap(statements) {
       const endRe = new RegExp(`\\\\end\\{${envType}\\*?\\}`)
       let endLine = startLine
       for (let j = i; j < texLines.length; j++) {
-        if (j > i && texLines[j].match(endRe)) {
+        // An equation can close on the line that opens it.
+        if ((j === i ? line.slice(m.index) : texLines[j]).match(endRe)) {
           endLine = j + 1
           break
         }
