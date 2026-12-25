@@ -45,6 +45,10 @@ Each screen gets its own copy, with two made-up agents, `gardener` and
 `examples/paper` are projects to start from; the top of `try.mjs` lists what a
 script is given.
 
+`examples/links.mjs` writes down what every kind of link in chat does when it's
+clicked, tapped, previewed or dragged. It judges nothing: run it on two commits
+and compare the files it brings back. Allow half an hour for all three screens.
+
 Other people use the check machine. Send only made-up or already public work,
 and no messages, keys or tokens.
 
