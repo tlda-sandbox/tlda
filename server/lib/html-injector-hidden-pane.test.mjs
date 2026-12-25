@@ -7,6 +7,7 @@ import vm from 'node:vm'
 import { JSDOM } from '../../node_modules/jsdom/lib/api.js'
 import { EMBEDDED_PAGE_CHROME_CSS } from '../../shared/html-snapshot-resources.mjs'
 import { PREVIEW_EYE_BRIDGE } from './html-injector.mjs'
+import { markdownFenceWheelX } from '../../shared/markdown-fence-wheel.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const INJECTOR = join(here, 'html-injector.mjs')
@@ -23,7 +24,7 @@ function measureHelper() {
     const end = src.indexOf('\n`\n', open)
     if (end === -1) continue
     if (m[1] !== 'BRIDGE_SCRIPT') continue
-    bridge = new vm.Script('`' + src.slice(open + 1, end) + '`').runInNewContext({ RENDERED_LINE_MEASUREMENT_BRIDGE: '', PREVIEW_EYE_BRIDGE, EMBEDDED_PAGE_CHROME_CSS })
+    bridge = new vm.Script('`' + src.slice(open + 1, end) + '`').runInNewContext({ RENDERED_LINE_MEASUREMENT_BRIDGE: '', PREVIEW_EYE_BRIDGE, markdownFenceWheelX, EMBEDDED_PAGE_CHROME_CSS })
   }
   assert.ok(bridge, 'BRIDGE_SCRIPT not found')
   const text = bridge.replace(/^\s*<script>/, '').replace(/<\/script>\s*$/, '')
