@@ -80,7 +80,8 @@ export function createAgyCloudLaunch({ cloudJoin, fleetStore, start, mailboxes, 
       const reason = error.message.replaceAll(workspaceId, '[workspace]').replaceAll(projectId, '[project]')
       throw new Error(`refused: AGY reservation failed for ${name}: ${reason}`)
     }
-    const mailbox = mailboxes.start({ kind: 'spawn', ownerId: launchedBy,
+    // The launcher's answer, or its time-out, comes before the mailbox gives up.
+    const mailbox = mailboxes.start({ kind: 'spawn', ownerId: launchedBy, timeoutMs: NEW_LAUNCH_TIMEOUT_MS + 30_000,
       meta: { name, agentId, machineId: daemonKey, cloudProvider: 'agy', ...(account && { account }) } })
     const login = spawns.awaitLogin({ id: agentId, name, deadlineMs: LOGIN_DEADLINE_MS })
     function settle(status, reason) {

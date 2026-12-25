@@ -272,6 +272,7 @@ test('a new launch is waited for past ten minutes, a resume for five', async t =
     report: () => {}, failShell: async () => {}, notify: async () => ({ ok: true }) })
   const { agent_id: id, mailbox_id: box } = await launch({ ...args, launch: config })
   t.mock.timers.tick(11 * 60_000)
+  assert.equal(mailboxes.get(box).status, 'pending')
   // The worker's login and its launcher's answer both come as late as allowed.
   spawns.observeLogin({ id })
   proof.resolve(started)
