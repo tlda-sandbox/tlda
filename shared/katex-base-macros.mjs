@@ -108,8 +108,7 @@ export const baseMacros = {
   // no \DeclareMathOperator and fails silently on it -- literal text, no console
   // error -- so the operators have to live here instead.
   //
-  // Skip, 2026-09-12: "um just define \E to be \operatorname{E} no? ... like
-  // it's not that hard?" It is not. The alarming 2,577-call-site number came
+  // Defining each one here is enough. The alarming 2,577-call-site number came
   // from costing a TeX-level rewrite, where \newcommand vs \renewcommand is
   // fragile -- one line changed there killed eight working operators while the
   // error count went from 1 to 0. Here each declaration is one string and no
@@ -132,10 +131,10 @@ export const baseMacros = {
   "\\texttip": keepArg(0, 2),
   "\\mathtip": keepArg(0, 2),
 
-  // Paired delimiters. Skip, 2026-09-12: "i said \p \cb \sb".
+  // Paired delimiters: \p, \cb and \sb.
   //
-  // Bare is fixed, starred stretches -- he uses * for tacit \left\right
-  // consistently. KaTeX has no \DeclarePairedDelimiter and no \@ifstar, so the
+  // Bare is fixed, starred stretches -- the course uses * for tacit
+  // \left\right consistently. KaTeX has no \DeclarePairedDelimiter and no \@ifstar, so the
   // star is read by a function macro peeking at the next token. Verified
   // against KaTeX 0.16.47, including the counterfactual that a BARE macro on
   // tall content stays fixed, so the check is not merely detecting \frac.
