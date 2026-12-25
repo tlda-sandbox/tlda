@@ -15,6 +15,7 @@ import {
 } from './classroom-delivery.mjs'
 import { createSourceLifecycleStore } from './source-lifecycle.mjs'
 import {
+  handoutDeliveryPage,
   parseHandoutArchivePath,
   resolveHandoutArchive,
   resolveHandoutDerivative,
@@ -538,4 +539,70 @@ test('filterDeliveryBookMetadata keeps only declared absent members for a newer 
   assert.equal(sawStub, true)
   assert.equal(existsSync(join(base, 'chapters/still-absent.qmd')), false)
   assert.equal(readFileSync(join(base, 'chapters/present-in-newer-tree.qmd'), 'utf8'), '# Real Chapter\n')
+})
+
+test('opening a missing homework makes it once, remembers a failure per revision, and never starts for solutions', async t => {
+  resetClassroomDeliveryStatusForTests()
+  const base = mkdtempSync(join(tmpdir(), 'tlda-handout-on-open-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const storeRoot = join(base, 'store'), staticDir = join(base, 'static-site'), cacheRoot = classroomDeliveryCache(staticDir)
+  const name = 'homework-calibration', root = `homework/${name}.qmd`
+  const project = { name, documentRoots: [{ path: root, format: 'qmd' }] }
+  makeRetainedArtifact(storeRoot, name, root, { sourceRevision: REV_A })
+  let free = DEFAULT_MIN_FREE_BYTES + 1, work, jobs = []
+  const runs = []
+  const makeMissing = async () => {
+    const result = await scheduleHomeworkHandoutDelivery(name, null, {
+      staticDir, storeRoot, projectsDir: join(base, 'projects'), readProjectRecord: async () => project,
+      measureFreeBytes: async () => free, log: () => {}, readLifecycles: async () => [],
+      startDelivery: (request, log) => startClassroomDelivery({ ...request, runWorker: async r => { runs.push(r.sourceRevision); return work(r) } }, log),
+    })
+    jobs.push(...(result.started || []).map(s => s.promise))
+  }
+  const open = filePath => resolveHandoutDerivative({ name, filePath, project, cacheRoot, storeRoot, readLifecycles: async () => [], makeMissing })
+  const settle = async () => { await Promise.all(jobs); jobs = [] }
+  const page = `homework/${name}.html`, zip = `homework/handouts/${name}-handout.zip`
+
+  // Never for solutions, another homework, an asset or an unrelated path.
+  for (const path of [`homework/${name}-solutions.html`, `homework/handouts/${name}-solutions.zip`, 'homework/homework-other.html', `homework/${name}_files/a.css`, 'notes.html']) await open(path)
+  assert.deepEqual([runs, jobs], [[], []])
+
+  // Two readers at once, on the page and the download, share one run.
+  const gate = Promise.withResolvers()
+  work = async () => { await gate.promise; makeCheckedDelivery(cacheRoot, { project: name, root, sourceRevision: REV_A, stem: name }); return {} }
+  const both = await Promise.all([open(page), open(zip)])
+  assert.deepEqual(both.map(o => o.state), ['pending', 'pending'])
+  assert.match(handoutDeliveryPage(both[0]), /Preparing this homework/)
+  assert.match(handoutDeliveryPage(both[0]), /http-equiv="refresh"/)
+  gate.resolve(); await settle()
+  assert.deepEqual(runs, [REV_A])
+  assert.equal((await open(zip)).status, 200)
+  assert.equal(handoutDeliveryPage(await open(zip)), null)
+
+  // A failure shows its own error, stays put, and is retried for a new revision only.
+  makeRetainedArtifact(storeRoot, name, root, { buildId: 'build-2', sourceRevision: REV_B })
+  work = async () => { throw new Error('there is no package called <lme4>') }
+  assert.equal((await open(page)).state, 'pending')
+  await settle()
+  for (let i = 0; i < 3; i++) assert.equal((await open(page)).state, 'failed')
+  assert.deepEqual(runs, [REV_A, REV_B])
+  const failed = handoutDeliveryPage(await open(page))
+  assert.match(failed, /there is no package called &lt;lme4&gt;/)
+  assert.doesNotMatch(failed, /http-equiv="refresh"/)
+  makeRetainedArtifact(storeRoot, name, root, { buildId: 'build-3', sourceRevision: REV_REF })
+
+  // A low disk refuses without a run, and is measured again later.
+  free = DEFAULT_MIN_FREE_BYTES - 1
+  await open(page)
+  await settle()
+  assert.equal((await open(page)).state, 'skipped')
+  assert.match(handoutDeliveryPage(await open(page)), /requires at least 15\.0 GiB/)
+  assert.deepEqual(runs, [REV_A, REV_B])
+  free = DEFAULT_MIN_FREE_BYTES + 1
+  assert.equal((await open(page)).state, 'skipped')
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now + 61_000)
+  assert.equal((await open(page)).state, 'pending')
+  await settle()
+  assert.deepEqual(runs, [REV_A, REV_B, REV_REF])
 })

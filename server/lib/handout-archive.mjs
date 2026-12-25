@@ -22,7 +22,10 @@
 //   - Solutions files are never looked up and never served from this path.
 //   - All served files are strictly contained within `checked.output`.
 //   - When pending, failed, skipped, or stale, the 404 says what state it is in.
-//   - Post-build delivery runs at utility priority, one at a time, and skips
+//   - A reader opening a missing page or handout starts the same delivery a
+//     build does (`makeMissing`), once per revision: a failure is kept until the
+//     revision changes or the server restarts, so a visit never repeats it.
+//   - Delivery runs at utility priority, one at a time, and skips
 //     when free disk space on the delivery cache volume is under 15 GiB.
 
 import { readdir, readFile, stat } from 'node:fs/promises'
@@ -151,6 +154,29 @@ export function parseHandoutDerivativePath(filePath, project = null) {
   return null
 }
 
+// A disk that was low is measured again once this has passed. The wait keeps a
+// page that reloads itself from turning a skip into an endless "preparing".
+const SKIPPED_RETRY_MS = 60_000
+
+const escapeHtml = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/**
+ * What a person sees while a homework's student version is being made, or when
+ * it could not be, or null for every other outcome. Only the first reloads.
+ */
+export function handoutDeliveryPage(outcome) {
+  const preparing = outcome?.state === 'pending'
+  if (!preparing && outcome?.state !== 'failed' && outcome?.state !== 'skipped') return null
+  const title = preparing ? 'Preparing this homework' : "This homework couldn't be prepared"
+  const body = preparing
+    ? '<p>It usually takes a few minutes. This page opens it when it’s ready.</p>'
+    : `<pre>${escapeHtml(outcome.error)}</pre>`
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">`
+    + `${preparing ? '<meta http-equiv="refresh" content="5">' : ''}<title>${title}</title>`
+    + '<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>'
+    + `</head><body><h1>${title}</h1>${body}</body></html>`
+}
+
 async function findOtherCachedRevision(request) {
   const target = classroomDeliveryPath(request)
   const itemDir = dirname(target)
@@ -180,6 +206,9 @@ async function findOtherCachedRevision(request) {
  * Returns null if `filePath` is not a handout derivative path. Otherwise
  * returns either `{ status: 200, kind, filePath, project, root, sourceRevision, buildId }`
  * or `{ status: 404, state, error }` stating what state the delivery is in.
+ *
+ * With `makeMissing`, a page or handout with no delivery for the current
+ * revision has one started, and the outcome is then `pending`.
  */
 export async function resolveHandoutDerivative({
   name,
@@ -193,6 +222,7 @@ export async function resolveHandoutDerivative({
   getDeliveryStatus = classroomDeliveryStatus,
   readDelivery = readClassroomDelivery,
   readArtifact = readIntegrationArtifact,
+  makeMissing = null,
 }) {
   const parsed = parseHandoutDerivativePath(filePath, project)
   if (!parsed) return null
@@ -310,7 +340,12 @@ export async function resolveHandoutDerivative({
     }
   }
 
-  const status = getDeliveryStatus(request)
+  let status = getDeliveryStatus(request)
+  const retrySkipped = status?.state === 'skipped' && Date.now() - Date.parse(status.skippedAt) >= SKIPPED_RETRY_MS
+  if (makeMissing && (!status || retrySkipped) && (parsed.kind === 'student-page' || parsed.kind === 'handout-archive')) {
+    await makeMissing()
+    status = getDeliveryStatus(request)
+  }
   if (status?.state === 'pending') {
     return {
       status: 404,

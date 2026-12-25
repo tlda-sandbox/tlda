@@ -7847,7 +7847,7 @@ app.use('/docs', async (req, res, next) => {
   // cache (for the current retained build only; never solutions, never stale).
   if (req.method === 'GET' && (servedFilePath.startsWith('homework/') || servedFilePath.startsWith('_assets/'))) {
     try {
-      const { resolveHandoutDerivative } = await import('./lib/handout-archive.mjs')
+      const { resolveHandoutDerivative, scheduleHomeworkHandoutDelivery, handoutDeliveryPage } = await import('./lib/handout-archive.mjs')
       const { classroomDeliveryCache } = await import('./lib/classroom-delivery.mjs')
       const staticDir = app.locals.classroomPublicationDir || process.env.TLDA_STATIC_DIR || null
       const outcome = await resolveHandoutDerivative({
@@ -7858,6 +7858,9 @@ app.use('/docs', async (req, res, next) => {
         storeRoot: configuredArtifactStoreRoot(),
         projectsDir: PROJECTS_DIR,
         readLifecycles: async projectName => (await sourceLifecycleStore(projectName)).listRevisionLifecycles(projectName),
+        // The publisher reads raw pages and makes its own student version.
+        makeMissing: staticDir && req.query?._tldaPublishRaw !== '1'
+          ? () => scheduleHomeworkHandoutDelivery(name, null, { staticDir }) : null,
       })
       if (outcome) {
         if (outcome.status === 200) {
@@ -7870,6 +7873,9 @@ app.use('/docs', async (req, res, next) => {
           }
           return sendArtifactFile(res, outcome.filePath, { dotfiles: 'allow' })
         }
+        res.set('Cache-Control', 'no-store')
+        const page = req.accepts(['json', 'html']) === 'html' ? handoutDeliveryPage(outcome) : null
+        if (page) return res.status(outcome.status).type('html').send(page)
         return res.status(outcome.status).json({ error: outcome.error, state: outcome.state })
       }
     } catch (e) {
