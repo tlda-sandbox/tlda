@@ -12,6 +12,22 @@ function displayedPublication(editor: Editor | null) {
   return shape?.props as { commitHash?: string; sourceRevision?: string; acceptSeq?: number; buildReadyAt?: number } | undefined
 }
 
+// Sample the viewport between requests. Scrolling never cancels a page
+// already in flight or repeats a page whose result we have checked.
+function* comparisonPages(editor: Editor, pages: readonly { shapeId: TLShapeId }[]) {
+  const remaining = pages.map(({ shapeId }, index) => ({ page: index + 1, y: editor.getShape(shapeId)?.y }))
+  let lastY: number | undefined
+  while (remaining.length) {
+    const top = editor.getViewportPageBounds?.()?.y ?? 0
+    if (top !== lastY) {
+      const distance = (y?: number) => Math.abs((y ?? top) - top)
+      remaining.sort((a, b) => distance(b.y) - distance(a.y) || b.page - a.page)
+      lastY = top
+    }
+    yield remaining.pop()!.page
+  }
+}
+
 export function useWholeDocumentDiff(
   editorRef: React.MutableRefObject<Editor | null>,
   projectName: string,
@@ -82,11 +98,6 @@ export function useWholeDocumentDiff(
       }
       try {
         if (!editorNow) throw new Error('Editor unavailable for comparison')
-        const vp = editorNow.getViewportPageBounds?.()
-        const order = pages.map(({ shapeId }, index) => {
-          const y = editorNow.getShape(shapeId)?.y
-          return { page: index + 1, distance: vp && y != null ? Math.abs(y - vp.y) : 0 }
-        }).sort((a, b) => a.distance - b.distance)
         let watcher: ReturnType<typeof watchDiffPages> | undefined
         function fail(error: unknown) {
           if (cancelled) return
@@ -122,10 +133,10 @@ export function useWholeDocumentDiff(
               await new Promise(resolve => setTimeout(resolve, 1000))
             }
           }
-        } else for (const [index, { page }] of order.entries()) {
+        } else for (const page of comparisonPages(editorNow, pages)) {
           if (cancelled) return
           checkOccurrence()
-          setProgress(index + 1)
+          setProgress(count => count + 1)
           const response = await fetch(`/api/projects/${projectName}/history/diff-region`, {
             method: 'POST', signal: controller.signal,
             headers: { 'Content-Type': 'application/json' },
