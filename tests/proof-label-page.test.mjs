@@ -62,3 +62,47 @@ y = z
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('a label on its own line is where its heading, caption or table is', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'proof-label-own-line-'))
+  try {
+    const [source, lookup, output, aux] = ['paper.tex', 'lookup.json', 'proof-info.json', 'paper.aux'].map(name => join(dir, name))
+    writeFileSync(source, String.raw`The page begins with a paragraph.
+\section{Beds}
+\label{sec:beds}
+A paragraph under the heading.
+\begin{table}
+\caption{Depths}
+\label{tab:depths}
+\begin{tabular}{l}
+\end{tabular}
+\end{table}
+\begin{figure}
+\caption{A bed}
+\label{fig:bed}
+\end{figure}
+\label{sec:after}
+\begin{table}
+\label{tab:open}
+`)
+    writeFileSync(lookup, JSON.stringify({ lines: {
+      1: { page: 1, y: 11 }, 2: { page: 1, y: 300 }, 4: { page: 1, y: 320 }, 9: { page: 1, y: 60 }, 12: { page: 1, y: 500 },
+    } }))
+    writeFileSync(aux, String.raw`\newlabel{sec:beds}{{1}{1}{Beds}{section.1}{}}
+\newlabel{tab:depths}{{1}{1}{Depths}{table.1}{}}
+\newlabel{fig:bed}{{1}{1}{A bed}{figure.1}{}}
+\newlabel{sec:after}{{1}{1}{}{section.1}{}}
+\newlabel{tab:open}{{2}{1}{}{table.2}{}}
+`)
+    const run = spawnSync(process.execPath, [
+      new URL('../scripts/compute-proof-pairing.mjs', import.meta.url).pathname, source, lookup, output, aux,
+    ], { encoding: 'utf8' })
+    assert.equal(run.status, 0, run.stderr)
+    const regions = JSON.parse(readFileSync(output, 'utf8')).labelRegions
+    assert.deepEqual(['sec:beds', 'tab:depths', 'fig:bed'].map(label => regions[label].yTop + 10), [300, 60, 500])
+    // Neither climbs into the figure above it: they fall back to the page's first line.
+    assert.deepEqual(['sec:after', 'tab:open'].map(label => regions[label].yTop + 10), [11, 11])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
