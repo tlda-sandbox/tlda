@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { commitSnapshot, shadowRepoDir } from './shadow-repo.mjs'
+import { adjacentVersion, commitSnapshot, getTimeBounds, listVersions, shadowRepoDir } from './shadow-repo.mjs'
 import { closeProjectStore, createProject, initProjectStore, liveProjectDir, setProjectPathOverride, sourceLifecycleStore } from './project-store.mjs'
 
 // Two builds of one project can snapshot together — nothing serializes
@@ -113,6 +113,16 @@ test('concurrent snapshots of one project serialize instead of racing EEXIST', a
     assert.equal(readFileSync(join(repoDir, 'figs', 'f3.txt'), 'utf8'), 'figure 3\n')
     assert.equal(readFileSync(join(repoDir, 'chapters', 'data', 'd7.csv'), 'utf8'), 'row 7\n')
     const logCount = Number(git(shadowGit, ['rev-list', '--count', 'HEAD'], null, repoDir).trim())
+    // A burst can put both builds in the same second. Stepping must still
+    // visit both in list order, without offering the empty init commit.
+    const versions = await listVersions(name)
+    assert.equal(versions.length, 2)
+    const [newest, oldest] = versions.map(({ hash, timestamp }) => ({ hash, timestamp }))
+    assert.deepEqual(await getTimeBounds(name), { newest, oldest })
+    assert.deepEqual(await adjacentVersion(name, newest.hash, 'older'), oldest)
+    assert.deepEqual(await adjacentVersion(name, oldest.hash.slice(0, 7), 'newer'), newest)
+    assert.equal(await adjacentVersion(name, oldest.hash, 'older'), null)
+    assert.equal(await adjacentVersion(name, newest.hash, 'newer'), null)
     assert.ok(logCount >= 3, `expected init plus two versions, saw ${logCount} commits`)
   } finally {
     unfixture(fx)

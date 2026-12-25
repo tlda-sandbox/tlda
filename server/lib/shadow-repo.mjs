@@ -729,82 +729,30 @@ export async function versionAt(name, time) {
  * range for the history scrubber without transferring the full version list.
  */
 export async function getTimeBounds(name) {
-  const repoDir = shadowRepoDir(name)
-  if (!existsSync(join(repoDir, '.git'))) return null
+  // The repository root can be an empty init commit, which the list omits.
+  const versions = await listVersions(name, { limit: null })
+  if (!versions.length) return null
+  return { newest: versionRef(versions[0]), oldest: versionRef(versions.at(-1)) }
+}
 
-  try {
-    // Newest: most recent commit (default git log order)
-    // Oldest: root commit — use rev-list with --max-parents=0 to find the
-    // initial commit, since `git log --reverse -n 1` selects before reversing
-    // and still returns the newest commit.
-    const newestResult = await execAsync(
-      `git log --format="%H %at" -n 1`,
-      { cwd: repoDir, timeout: 10000 },
-    )
-    const rootHashResult = await execAsync(
-      `git rev-list --max-parents=0 HEAD`,
-      { cwd: repoDir, timeout: 10000 },
-    )
-    const rootHash = rootHashResult.stdout.trim().split('\n')[0]
-    const oldestResult = rootHash
-      ? await execAsync(`git log --format="%H %at" -n 1 "${rootHash}"`, { cwd: repoDir, timeout: 10000 })
-      : newestResult
-
-    const parseEntry = (stdout) => {
-      const line = stdout.trim()
-      if (!line) return null
-      const [hash, unixTime] = line.split(' ')
-      return { hash, timestamp: parseInt(unixTime, 10) * 1000 }
-    }
-    const newest = parseEntry(newestResult.stdout)
-    const oldest = parseEntry(oldestResult.stdout)
-    if (!newest || !oldest) return null
-    return { newest, oldest }
-  } catch {
-    return null
-  }
+function versionRef(version) {
+  return version ? { hash: version.hash, timestamp: version.timestamp } : null
 }
 
 /**
  * Get the build immediately adjacent to a known hash.
- * dir='older' → the build just before this one in time.
- * dir='newer' → the build just after this one in time.
+ * Follow the same newest-first order as the history list. Build times can
+ * coincide or run backwards, so a timestamp cannot identify a neighbor.
  * Returns null if already at the boundary.
  */
 export async function adjacentVersion(name, hash, dir) {
-  const repoDir = shadowRepoDir(name)
-  if (!existsSync(join(repoDir, '.git'))) return null
-
-  try {
-    const { stdout: tsOut } = await execAsync(
-      `git log --format="%at" -n 1 "${hash}"`,
-      { cwd: repoDir, timeout: 10000 },
-    )
-    const ts = parseInt(tsOut.trim(), 10)
-    if (isNaN(ts)) return null
-
-    let result
-    if (dir === 'older') {
-      const before = new Date((ts - 1) * 1000).toISOString()
-      result = await execAsync(
-        `git log --format="%H %at" --before="${before}" -n 1`,
-        { cwd: repoDir, timeout: 10000 },
-      )
-    } else {
-      const after = new Date((ts + 1) * 1000).toISOString()
-      result = await execAsync(
-        `git log --format="%H %at" --after="${after}" --reverse -n 1`,
-        { cwd: repoDir, timeout: 10000 },
-      )
-    }
-
-    const line = result.stdout.trim()
-    if (!line) return null
-    const [adjHash, adjTs] = line.split(' ')
-    return { hash: adjHash, timestamp: parseInt(adjTs, 10) * 1000 }
-  } catch {
-    return null
-  }
+  if (typeof hash !== 'string' || !/^[0-9a-f]{7,40}$/i.test(hash)) return null
+  const versions = await listVersions(name, { limit: null })
+  const prefix = hash.toLowerCase()
+  const matches = v => v.hash.startsWith(prefix)
+  const index = versions.findIndex(matches)
+  if (index < 0 || (prefix.length < 40 && versions.findLastIndex(matches) !== index)) return null
+  return versionRef(versions[index + (dir === 'older' ? 1 : -1)])
 }
 
 /**
@@ -815,14 +763,15 @@ export async function listVersions(name, { limit = 20, before = null } = {}) {
   if (!existsSync(join(repoDir, '.git'))) return []
 
   try {
-    const args = ['log', '--format=%H %at %s', '-n', String(limit)]
+    const args = ['log', '--format=%H %at %s']
+    if (limit !== null) args.push('-n', String(limit))
     if (before !== null) {
       if (typeof before !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(before)) return []
       await execFileAsync('git', ['merge-base', '--is-ancestor', before, 'HEAD'], { cwd: repoDir, timeout: 5000 })
       args.push(`${before}^`, '--')
     }
     const { stdout } = await execFileAsync('git', args, {
-      cwd: repoDir, timeout: 10000,
+      cwd: repoDir, timeout: 10000, maxBuffer: 50 * 1024 * 1024,
     })
     return stdout.trim().split('\n').filter(Boolean).map(line => {
       const [hash, unixTime, ...msgParts] = line.split(' ')
