@@ -200,7 +200,7 @@ export function subscribeRecordingTranscript(sink) {
         sink.error('Transcription was unavailable; the recording is still available.')
         return false
       }
-      _deepgramWs.send(JSON.stringify({ type: 'finalize' }))
+      requestDeepgramFinalize()
       _collaboratorTranscriptCapture?.flush()
       return true
     },
@@ -1451,9 +1451,44 @@ function reconcileUpstream() {
   }
 }
 
+// Ask Deepgram to commit the utterance now. The last word may still be in the
+// worklet's unposted chunk, and a Finalize sent ahead of it would cut the word
+// off, so the worklet empties first. It answers within a few ms; a worklet that
+// doesn't (closed, or cached from before it knew how) must not hold up a send.
+const MIC_CHUNK_MS = 20
+const MIC_FLUSH_WAIT_MS = 50
+let _micFlushId = 0
+const _micFlushes = new Map()
+
+function requestDeepgramFinalize() {
+  const relay = _deepgramWs
+  if (relay?.readyState !== WebSocket.OPEN) return false
+  const finalize = () => {
+    if (relay.readyState !== WebSocket.OPEN) return false
+    try { relay.send(JSON.stringify({ type: 'finalize' })); return true } catch (err) {
+      console.warn('voice: finalize request failed', err)
+      return false
+    }
+  }
+  if (!_deepgramWorklet) return finalize()
+  const id = ++_micFlushId
+  const timer = setTimeout(() => micFlushed(id), MIC_FLUSH_WAIT_MS)
+  _micFlushes.set(id, () => { clearTimeout(timer); finalize() })
+  _deepgramWorklet.port.postMessage({ type: 'flush', id })
+  return true
+}
+
+function micFlushed(id) {
+  const done = _micFlushes.get(id)
+  _micFlushes.delete(id)
+  done?.()
+}
+
 function sendDeepgramAudioChunk(data, capturedAt = performance.now()) {
   if (_backend !== 'deepgram' || !_recording) return false
-  if (_transcriptOnly && ![..._recordingTranscripts].some(sink => sink.active(capturedAt - data.byteLength / 32))) return false
+  // Either end: a chunk that straddles the start of the recording holds its first sound.
+  if (_transcriptOnly && ![..._recordingTranscripts].some(sink =>
+    sink.active(capturedAt - data.byteLength / 32) || sink.active(capturedAt))) return false
   if (_recordingTranscripts.size) _pcmClocks.set(data, capturedAt)
   if (!voiceHasRoute() || (typeof document !== 'undefined' && document.hidden)) return false
   if (_deepgramWs?.readyState === WebSocket.OPEN && _deepgramRelayConnected) reconcileUpstream()
@@ -3871,17 +3906,9 @@ export function submitWhenVoiceFinal(submit) {
   // Ask Deepgram to commit the utterance now. Without this the wait ran to the
   // backstop: 4 of 5 pending sends in his log resolved at ~1502 ms by timeout
   // rather than in the ~50-150 ms a Finalize takes.
-  let finalizeRequested = false
-  if (_deepgramWs?.readyState === WebSocket.OPEN) {
-    try {
-      _deepgramWs.send(JSON.stringify({ type: 'finalize' }))
-      finalizeRequested = true
-    } catch (err) {
-      // The send is still armed: the backstop below submits if no final comes, and
-      // finalizeRequested=false in the log records that this wait has no Finalize behind it.
-      console.warn('voice: finalize request for pending send failed', err)
-    }
-  }
+  // The send is armed either way: the backstop below submits if no final comes, and
+  // finalizeRequested=false in the log records that this wait has no Finalize behind it.
+  const finalizeRequested = requestDeepgramFinalize()
   vlog('send pending on final', { interimLen: (_interim || '').length, waitMs, finalizeRequested })
   _pendingVoiceSend = {
     submit,
@@ -5421,9 +5448,10 @@ async function startDeepgramMic() {
 
   micStartPhase('audio-worklet-node-create')
   _deepgramWorklet = new AudioWorkletNode(_deepgramContext, 'deepgram-capture')
-  _deepgramWorklet.port.postMessage({ type: 'capture-clock' })
+  _deepgramWorklet.port.postMessage({ type: 'capture-clock', chunkMs: MIC_CHUNK_MS })
   micStartPhase('audio-worklet-node-created')
   _deepgramWorklet.port.onmessage = (e) => {
+    if (e.data?.flushed) { micFlushed(e.data.flushed); return }
     const now = Date.now()
     _micFrameCadenceMs = _lastMicFrameTime ? now - _lastMicFrameTime : null
     _lastMicFrameTime = now   // raw mic delivery — stamped BEFORE the route/idle gate so a paused-but-live mic still reads as live
