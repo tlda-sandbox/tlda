@@ -219,7 +219,6 @@ test('phone agents panel and chat filter choices support tap-to-switch, pan-y sc
 
   // Keep the index and phone chat in place. A tap cannot create a panel.
   const openFn = pillSource.slice(pillSource.indexOf('function retargetOwnedFleetChat'), pillSource.indexOf('function annotationCardTarget'))
-  assert.match(openFn, /shape:index-chat/)
   assert.match(openFn, /phone-mode/)
   assert.match(openFn, /isPhoneViewport\(\)/)
   assert.match(openFn, /retargetOwnedFleetChat\(editor,\s*primaryChat,\s*target\)/)

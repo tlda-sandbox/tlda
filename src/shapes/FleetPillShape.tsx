@@ -970,14 +970,16 @@ function retargetOwnedFleetChat(editor: Editor, chat: TLShape, target: FleetFilt
   return chat.id
 }
 
+/** Point this chat at an agent, for a page whose one chat is the only place to show one. */
+export function showAgentInChat(editor: Editor, chatId: TLShapeId, agentName: string) {
+  const chat = editor.getShape(chatId)
+  if (chat) retargetOwnedFleetChat(editor, chat, defaultAgentChatTarget(agentName))
+}
+
 /** Taps can switch conversations. Only a drop on open canvas creates a panel. */
 export function focusExistingAgentChat(editor: Editor, agentName: string): string | null {
   const target = defaultAgentChatTarget(agentName)
   const agentFilter = fleetFilterForPillDrop('agent', agentName)
-  const indexChat = editor.getShape('shape:index-chat' as TLShapeId)
-  if (indexChat && (indexChat.type as string) === 'fleet-chat') {
-    return retargetOwnedFleetChat(editor, indexChat, target)
-  }
   const ownedChats = editor.getCurrentPageShapes().filter(s => (s.type as string) === 'fleet-chat' && isMyFleetShape(s))
   const existing = chatWithFilter(ownedChats, target.filter) || chatWithFilter(ownedChats, agentFilter)
   if (existing) {

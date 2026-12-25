@@ -53,14 +53,32 @@ export function controlBoundaryViolations(file, source) {
   return errors
 }
 
+// The library every frontend shares. It may use its own files, shared/ and
+// packages; a frontend hands it whatever else it needs.
+const SHARED_UI = 'src/tlda-ui'
+export function sharedUiBoundaryViolations(file, source) {
+  return ts.preProcessFile(source, true, true).importedFiles.flatMap(({ fileName }) => {
+    const local = fileName.startsWith('.') || fileName.startsWith('/') || /^(?:src|server|shared|mcp-server)\//.test(fileName)
+    if (!local) return []
+    const target = fileName.startsWith('.') ? path.posix.join(path.posix.dirname(file), fileName) : fileName
+    return target.startsWith(`${SHARED_UI}/`) || target.startsWith('shared/') ? [] : [`${file}: ${SHARED_UI} imports ${fileName}, which belongs to a frontend`]
+  })
+}
+
+export function checkSharedUiBoundary() {
+  const files = fs.readdirSync(path.join(ROOT, SHARED_UI), { recursive: true }).filter(name => /\.(?:tsx?|mjs|js)$/.test(name)).map(name => `${SHARED_UI}/${name}`)
+  return { files, errors: files.flatMap(file => sharedUiBoundaryViolations(file, fs.readFileSync(path.join(ROOT, file), 'utf8'))) }
+}
+
 export function checkSharedControlBoundary() {
   return SHARED_CONTROL_FILES.flatMap(file => controlBoundaryViolations(file, fs.readFileSync(path.join(ROOT, file), 'utf8')))
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const errors = checkSharedControlBoundary()
+  const sharedUi = checkSharedUiBoundary()
+  const errors = [...checkSharedControlBoundary(), ...sharedUi.errors]
   if (errors.length) {
     console.error(errors.join('\n'))
     process.exitCode = 1
-  } else console.log(`frontend-boundary-guard: ${SHARED_CONTROL_FILES.length} shared control files checked`)
+  } else console.log(`frontend-boundary-guard: ${SHARED_CONTROL_FILES.length} shared control files and ${sharedUi.files.length} in ${SHARED_UI} checked`)
 }

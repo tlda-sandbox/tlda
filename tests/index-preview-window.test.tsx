@@ -13,6 +13,8 @@ registerHooks({ load(url, context, next) {
   if (url.endsWith('/src/overlays/PaperItemFrame.tsx')) return stub('export const PaperItemFrame = () => React.createElement("p", null, "paper")')
   // The chat's own contents are not under test; its Maximize control is.
   if (url.endsWith('/src/shapes/FleetChatShape.tsx')) return stub('export const FleetChatMounted = ({ maximize }) => React.createElement("button", { id: "maximize", onClick: maximize.toggle })')
+  // What its links do is tested in svg-and-index-link-navigation.test.ts.
+  if (url.endsWith('/src/fleet/index-chat-links.ts')) return stub('export const indexChatLinks = () => ({})')
   if (url.endsWith('/src/fleet-data-adapter.ts')) return stub('export const useFleetIdentity = () => ({ id: null })')
   if (url.endsWith('/src/livePerfUpload.ts')) return stub('export const postLivePerf = () => {}')
   if (/\.css(?:\?raw)?$/.test(url)) return stub('export default ""')

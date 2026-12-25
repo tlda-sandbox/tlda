@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
-import { SHARED_CONTROL_FILES, controlBoundaryViolations, checkSharedControlBoundary } from '../bin/frontend-boundary-guard.mjs'
+import { SHARED_CONTROL_FILES, controlBoundaryViolations, checkSharedControlBoundary, checkSharedUiBoundary, sharedUiBoundaryViolations } from '../bin/frontend-boundary-guard.mjs'
 import { composerMicAppearance } from '../src/composerMicAppearance.ts'
 
 const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
@@ -26,6 +26,23 @@ test('the extraction has an explicit, enforced shared-control boundary', () => {
   ]) assert.ok(controlBoundaryViolations('src/panels/TocTab.tsx', statement).length, statement)
   assert.deepEqual(controlBoundaryViolations('src/SvgDocument.tsx', "import { BookLayersSlot } from './classroom/BookLayersSlot'"), [])
   assert.ok(controlBoundaryViolations('src/panels/PrefsTab.tsx', "import { BookLayersSlot } from '../classroom/BookLayersSlot'").length)
+})
+
+test('the shared library imports nothing from a frontend', () => {
+  const { files, errors } = checkSharedUiBoundary()
+  assert.ok(files.includes('src/tlda-ui/chatLinks.ts'))
+  assert.deepEqual(errors, [])
+  const violations = statement => sharedUiBoundaryViolations('src/tlda-ui/chatLinks.ts', statement).length
+  for (const statement of [
+    "import { appendToken } from '../authToken'",
+    "import type { IndexEditor } from '../fleet/index-editor'",
+    "export * from '../shapes/FleetChatShape'",
+    "const api = import('../classroom/api')",
+    "import { log } from 'src/logger'",
+  ]) assert.equal(violations(statement), 1, statement)
+  for (const statement of ["import { parseDocPlace } from '../../shared/doc-place.mjs'", "import { x } from './other'", "import React from 'react'"]) {
+    assert.equal(violations(statement), 0, statement)
+  }
 })
 
 test('route controls retain the independent course, transport and app-route predicates', () => {
