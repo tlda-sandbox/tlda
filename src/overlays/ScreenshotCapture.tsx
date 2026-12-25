@@ -6,9 +6,10 @@
  * Reuses the RefViewer visual style (same panel chrome, Go/dismiss buttons).
  */
 import { useEffect, useRef, useState, useCallback } from 'react'
-import type { Editor } from 'tldraw'
+import { Box, type Editor } from 'tldraw'
 import { CanvasClipPanel, type ClipBounds } from '../CanvasClipPanel'
 import { writeSignal } from '../useYjsSync'
+import { screenshotShapes } from './screenshotShapes'
 import type { ScreenshotCaptureState } from '../hooks/useYjsSignals'
 interface ScreenshotCaptureProps {
   mainEditor: Editor
@@ -39,13 +40,22 @@ export function ScreenshotCapture({
       await new Promise(r => setTimeout(r, 800))
 
       try {
-        const vp = panelEditor.getViewportPageBounds()
-        const result = await panelEditor.toImage([], {
-          bounds: vp,
+        // The panel shares the main editor, whose own view is wherever the reader
+        // is, and an empty list exports every shape on the canvas.
+        const { x, y, w, h } = capture.bounds
+        const area = new Box(x, y, w, h)
+        const shapes = screenshotShapes(panelEditor, area, capture)
+        if (!shapes.length) throw new Error('nothing on the canvas is in the requested area')
+        const started = performance.now()
+        const result = await panelEditor.toImage(shapes, {
+          bounds: area,
+          padding: 0,
           background: true,
           scale: 1,
           pixelRatio: 1,
         })
+        // tldraw only logs an export it gave up on, and returns it part drawn.
+        if (performance.now() - started >= panelEditor.options.maxExportDelayMs) throw new Error('the tab was too busy to finish the picture')
         const buf = await result.blob.arrayBuffer()
         const reader = new FileReader()
         const base64 = await new Promise<string>((resolve) => {
@@ -63,6 +73,7 @@ export function ScreenshotCapture({
         })
       } catch (e) {
         console.warn('[ScreenshotCapture] Capture failed:', e)
+        writeSignal('signal:screenshot', { error: e instanceof Error ? e.message : String(e) })
       }
 
       // Fade out after capture

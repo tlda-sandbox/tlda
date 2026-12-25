@@ -1412,7 +1412,9 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
         licenseKey={LICENSE_KEY}
         shapeUtils={shapeUtils}
         tools={tools}
-        options={{ maxPages: documentPageLimit }}
+        // An export that runs out of time returns whatever it has drawn, often a
+        // blank picture; tldraw's own 5 s is short for a tab still loading.
+        options={{ maxPages: documentPageLimit, maxExportDelayMs: 20_000 }}
         overrides={overrides}
         getShapeVisibility={getShapeVisibility}
         onMount={(editor) => {
