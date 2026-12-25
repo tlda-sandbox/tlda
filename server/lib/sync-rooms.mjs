@@ -141,6 +141,12 @@ export function roomResidency() {
 // live room without re-baselining, so the next edit re-baselines instead of diffing
 // and never reaches the changelog.
 const roomEmptySince = new Map()
+// A touch during an asynchronous flush cancels eviction, even within the
+// same millisecond. Compare the mark itself as well as its age.
+function markRoomIdle(docName) {
+  roomEmptySince.set(docName, { since: Date.now() })
+}
+
 const ROOM_IDLE_EVICT_MS = parseInt(process.env.SYNC_ROOM_IDLE_EVICT_MS, 10) || 15 * 60 * 1000
 const ROOM_EVICT_SWEEP_MS = parseInt(process.env.SYNC_ROOM_EVICT_SWEEP_MS, 10) || 60 * 1000
 let roomEvictTimer = null
@@ -153,19 +159,25 @@ let roomEvictTimer = null
  */
 export async function evictIdleRooms({ now = Date.now(), idleMs = ROOM_IDLE_EVICT_MS } = {}) {
   const evicted = []
-  for (const [docName, emptyAt] of [...roomEmptySince]) {
-    if (now - emptyAt < idleMs) continue
+  for (const [docName, mark] of [...roomEmptySince]) {
+    if (now - mark.since < idleMs || roomEmptySince.get(docName) !== mark) continue
     const room = rooms.get(docName)
     if (!room) { roomEmptySince.delete(docName); continue }
+    if (room.isClosed() || deletingRooms.has(docName) || roomWrites.has(docName)) continue
     // Someone reconnected without going through getOrCreateRoom. The room is in
     // use; leave it and let the next onSessionRemoved re-mark it.
     if (room.getSessions?.().length) { roomEmptySince.delete(docName); continue }
     try {
+      const clock = room.getCurrentDocumentClock()
+      const stillIdle = () => rooms.get(docName) === room && roomEmptySince.get(docName) === mark &&
+        !deletingRooms.has(docName) && !room.isClosed() && !room.getSessions().length &&
+        !saveTimers.has(docName) && room.getCurrentDocumentClock() === clock
       // Take over any debounced save rather than racing it, so the close below
       // cannot land between a change and its write.
       const pending = saveTimers.get(docName)
       if (pending) { clearTimeout(pending); saveTimers.delete(docName) }
-      await saveSnapshot(docName, room)
+      await saveSnapshot(docName, room, pending ? null : stillIdle)
+      if (!stillIdle()) continue
       room.close()
       rooms.delete(docName)
       prevSnapshots.delete(docName)
@@ -255,21 +267,46 @@ async function loadSnapshot(docName) {
   }
 }
 
+// Only a known archive is eligible. Missing metadata and missing snapshots
+// retain the normal save path. Other snapshot read errors leave the room
+// resident for the next sweep.
+async function readArchivedSnapshot(docName) {
+  let project
+  try {
+    project = JSON.parse(await readFile(projectFilePath(docName, 'project.json'), 'utf8'))
+  } catch {
+    return null
+  }
+  if (project?.archived !== true) return null
+  try {
+    return await readFile(snapshotPath(docName))
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    return null
+  }
+}
+
 /**
  * Save a room snapshot to disk (atomic write, async to avoid blocking event loop).
  */
-function saveSnapshot(docName, room) {
+function saveSnapshot(docName, room, stillIdle = null) {
   if (room.isClosed() || deletingRooms.has(docName)) return Promise.resolve()
   return trackRoomWrite(docName, (async () => {
-  await assertRoomAvailable?.(docName)
-  const path = snapshotPath(docName)
-  const dir = dirname(path)
-  await mkdir(dir, { recursive: true })
-
-  const snapshot = room.getCurrentSnapshot()
-  const tmp = path + '.tmp'
-  await writeFile(tmp, JSON.stringify(snapshot))
-  await rename(tmp, path)
+    await assertRoomAvailable?.(docName)
+    const path = snapshotPath(docName)
+    // Changelog clocks can advance before a save succeeds. Only the exact
+    // bytes on disk prove that an idle flush would just change timestamps.
+    const saved = stillIdle && await readArchivedSnapshot(docName)
+    if (stillIdle && !stillIdle()) return
+    if (!saved) {
+      await mkdir(dirname(path), { recursive: true })
+      if (stillIdle && !stillIdle()) return
+    }
+    const data = JSON.stringify(room.getCurrentSnapshot())
+    if (saved && saved.equals(Buffer.from(data))) return
+    const tmp = path + '.tmp'
+    await writeFile(tmp, data)
+    await rename(tmp, path)
   })())
 }
 
@@ -551,7 +588,7 @@ export async function getOrCreateRoom(docName) {
     // mark here would leave exactly those rooms resident forever — the gap this
     // eviction exists to close. Idle means "no sessions and untouched", and the
     // sweep still refuses to evict anything holding a live session.
-    roomEmptySince.set(docName, Date.now())
+    markRoomIdle(docName)
     return rooms.get(docName)
   }
 
@@ -576,7 +613,7 @@ export async function getOrCreateRoom(docName) {
       },
       onSessionRemoved: (_room, { sessionId, numSessionsRemaining }) => {
         console.log(`[sync] Session removed from "${docName}": ${sessionId} (${numSessionsRemaining} remaining)`)
-        if (numSessionsRemaining === 0) roomEmptySince.set(docName, Date.now())
+        if (numSessionsRemaining === 0) markRoomIdle(docName)
         else roomEmptySince.delete(docName)
       },
       onDataChange: () => {
@@ -604,7 +641,7 @@ export async function getOrCreateRoom(docName) {
     // that never open a session, so waiting for onSessionRemoved would leave
     // exactly those resident forever. If a session does connect, the sweep sees
     // it and un-marks; when the last one leaves, onSessionRemoved re-marks.
-    roomEmptySince.set(docName, Date.now())
+    markRoomIdle(docName)
     // Yield so /health and other requests can run before the next queued load.
     await new Promise(r => setImmediate(r))
     return room
