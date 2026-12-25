@@ -377,8 +377,7 @@ const DECK_NAV_CSS = `
   .slides-navigator .slides-nav-button:hover {
     opacity: 0.6 !important;
   }
-  /* Skip: "just text plz--no background. and place lower so it's under
-     the voicehud---we no bg it should fit". #voice-hud is fixed at
+  /* Only text, with no background, below the voice HUD. #voice-hud is fixed at
      bottom: 20px and is 19px tall, so 3px clears it with the counter in
      the strip underneath. Same offset at every width -- the voice HUD it
      sits under has one too. */

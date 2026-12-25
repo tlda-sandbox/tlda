@@ -1988,10 +1988,9 @@ ${PREVIEW_EYE_BRIDGE}
     //
     // This used to post the centroid delta as a WHEEL event, and that was the
     // judder: a wheel carries translation and nothing else, so a pinch inside a
-    // page could only ever pan. Skip: "the slide seemed to refuse pinch
-    // gestures, and they comply with drag gestures but they vibrate while you
-    // do them." Pan arrived by one mechanism with its own timing while the
-    // scale it implied was thrown away.
+    // page could only ever pan, and it vibrated while it did. Pan arrived by
+    // one mechanism with its own timing while the scale it implied was thrown
+    // away.
     //
     // The parent already converts this frame's CSS pixels to screen pixels for
     // the wheel path, and it owns the same pan/zoom classifier the canvas uses.
@@ -2788,8 +2787,7 @@ ${PREVIEW_EYE_BRIDGE}
   // image figure was hidden here and redrawn over the page on a plate, and an
   // inline SVG got a transparent pane over it that turned the wheel into a
   // zoom of that figure. The plates trailed the text after every reflow and the
-  // panes took the wheel away from the canvas (Skip: "some images take scroll",
-  // "misplaced white plate scrolling svgs"; "ZOOM WORKS ON THE FULL CANVAS").
+  // panes took the wheel away from the canvas, where zoom belongs.
   //
   // What remains: inline SVGs are made to scale with their container, and the
   // page still says it has no figures to lift. That empty report, under a key,
@@ -3551,10 +3549,9 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
   // Late arrivals are not only images and fonts. A webR or OJS cell adds its
   // output (editor, plots, tables) by script seconds after the deck loads,
   // and reveal's own lazy loading and fragment steps add and resize nodes
-  // too. None of those fire a load event. On 2026-11-10 Skip's slide 13
-  // ("Exercise: CausalDoku Again") kept its authored height while the two
-  // plots its code drew landed below the frame, where the next slide painted
-  // over them: "MY SLIDE 13 CLIPS ... SLIDES ARE NEVER TO CLIP". So every
+  // too. None of those fire a load event. On 2026-11-10 a taught slide kept
+  // its authored height while the two plots its code drew landed below the
+  // frame, where the next slide painted over them. So every
   // mutation under .slides is a candidate: the debounce coalesces bursts and
   // heightsMoved() drops the ones that changed nothing, which is what keeps
   // this from chattering during reveal's own layout passes.
@@ -3614,10 +3611,10 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
       document.head.appendChild(deckLayoutStyle);
     }
     // =========================================================================
-    // DO NOT CHANGE — SLIDE UNCLIPPING INVARIANT (Skip, 2026-11-05):
+    // DO NOT CHANGE — SLIDE UNCLIPPING INVARIANT (2026-11-05):
     //
-    // Skip's rule, in his words minus the swearing (this script ships inside
-    // every served and published page, so his exact quote cannot live here):
+    // The owner's standing rule (this script ships inside every served and
+    // published page, so nobody is named or quoted here):
     // slide rects must not clip; if content overflows, let it, and a faint
     // line through it does not matter. Make it less brittle rather than
     // designing around correct measurement. This was done once and then
@@ -3683,8 +3680,8 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
       // Reveal's scroll-snap markers. They are siblings of the slide inside
       // .scroll-page, they inherit the strip's height the same way the boxes
       // above did -- measured at 1290 x 31000, 39 of them -- and being later in
-      // DOM order they paint over the slide and take every pointer. That is
-      // Skip's report that the browse tool doesn't interact with anything: a real click landed on
+      // DOM order they paint over the slide and take every pointer. Browse then
+      // could not interact with anything: a real click landed on
       // .scroll-snap-point and never reached the code cell underneath.
       //
       // We drive navigation from the canvas, so reveal's snapping has nothing
@@ -4532,8 +4529,6 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
     // sweep decides what is near FROM SCROLL POSITION. The strip never scrolls
     // (see the deck CSS above), so the sweep always answers with the same few
     // slides and every other figure stays unloaded for the life of the deck.
-    // Skip: "the picture on the Friday's Lab slide is there. From then on, I
-    // don't see pictures."
     //
     // This is the third symptom of that one cause, after navigation and
     // fragments. The next person will meet a fourth.
@@ -4877,7 +4872,7 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
         // address. The walk publishes the frame for a native screenshot as
         // soon as this report arrives, and a lazily loaded figure that is
         // still in flight screenshots as an empty body under its bullets.
-        // Measured 2026-10-21 on Skip's quality-assurance deck: the 1 MB
+        // Measured 2026-10-21 on the quality-assurance deck: the 1 MB
         // coverage figure (sb-5-3, 9,608 points) came back empty in capture
         // after capture while the 11 KB one beside it rendered; both are
         // complete on disk and served. Bounded: a figure that never loads
