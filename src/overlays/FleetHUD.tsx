@@ -1520,21 +1520,21 @@ export function FleetHUD({
       } else if (hudAnchorRef.current !== null) {
         const t0 = probe.isEnabled('hud') ? performance.now() : 0
         const flowAxis = marginScene ? 'y' : fleetHudLayoutAxis(mainEditor)
-        if (!marginScene && cam.z !== lastCam.z) {
-          const currentAnchor = readHudCameraAnchor()
-          if (currentAnchor) {
-            const docBounds = getDocumentPageBounds(mainEditor)
-            const marginAxis = crossAxis(flowAxis)
-            const docNear = docBounds ? (marginAxis === 'x' ? docBounds.minLeft : docBounds.minTop) : null
-            hudAnchorRef.current = rebaseFleetHudAnchorOnZoom({
-              flowAxis,
-              currentAnchor,
-              cam,
-              lastCam,
-              docNear: docNear !== null && Number.isFinite(docNear) ? docNear : null,
-            })
-            hudBaseCameraRef.current = cam
-          }
+        if (!marginScene && cam.z !== hudBaseCameraRef.current.z) {
+          const docBounds = getDocumentPageBounds(mainEditor)
+          const marginAxis = crossAxis(flowAxis)
+          const docNear = docBounds ? (marginAxis === 'x' ? docBounds.minLeft : docBounds.minTop) : null
+          // Start from the held anchor and the camera it was taken at. The
+          // overlay may already have been drawn at the new camera, and adding
+          // the document's motion to that counts it twice.
+          hudAnchorRef.current = rebaseFleetHudAnchorOnZoom({
+            flowAxis,
+            anchor: hudAnchorRef.current,
+            baseCam: hudBaseCameraRef.current,
+            cam,
+            docNear: docNear !== null && Number.isFinite(docNear) ? docNear : null,
+          })
+          hudBaseCameraRef.current = cam
         }
         // Hold hudAnchorRef across same-zoom camera updates and rebase across
         // zoom via rebaseFleetHudAnchorOnZoom above. Do not re-derive from

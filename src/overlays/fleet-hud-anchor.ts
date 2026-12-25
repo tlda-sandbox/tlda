@@ -208,35 +208,32 @@ export function computeFleetHudDefaultAnchor({
 }
 
 /**
- * When `cam.z !== lastCam.z` resets `hudBaseCameraRef.current = cam`, zeroing
- * `(mainCamera - baseCamera)` in `WMCore` would otherwise discard any simultaneous
- * across-flow camera pan (`cam[marginAxis] - lastCam[marginAxis]`) and freeze the
- * HUD at `lastCam`'s screen position (e.g. stranding all panels on top of the slide
- * when a reload snaps a user-panned camera `y = 2133.61, z = 0.9869` back to
- * `y = 12, z = 1`). Translate the across-flow anchor coordinate by the screen-space
- * motion of the document's near edge so `panelEdgeScreen - docNearScreen` is
- * preserved across the zoom change.
+ * Carry a held anchor to a camera at another zoom, keeping the panels the same
+ * distance from the document's near edge on screen.
+ *
+ * `anchor` is where the HUD sits when the main camera is `baseCam`, so the
+ * document's motion is measured from `baseCam` to `cam`, including any pan
+ * since then. The caller then makes `cam` the base.
  */
 export function rebaseFleetHudAnchorOnZoom({
   flowAxis,
-  currentAnchor,
+  anchor,
+  baseCam,
   cam,
-  lastCam,
   docNear,
 }: {
   flowAxis: Axis
-  currentAnchor: FleetHudDefaultAnchor
+  anchor: FleetHudDefaultAnchor
+  baseCam: { x: number; y: number; z: number }
   cam: { x: number; y: number; z: number }
-  lastCam: { x: number; y: number; z: number }
   docNear: number | null
 }): FleetHudDefaultAnchor {
-  if (cam.z === lastCam.z) return currentAnchor
   const marginAxis = crossAxis(flowAxis)
   const deltaAcross =
     docNear !== null && Number.isFinite(docNear)
-      ? (docNear + cam[marginAxis]) * cam.z - (docNear + lastCam[marginAxis]) * lastCam.z
-      : (cam[marginAxis] - lastCam[marginAxis]) * cam.z
+      ? (docNear + cam[marginAxis]) * cam.z - (docNear + baseCam[marginAxis]) * baseCam.z
+      : (cam[marginAxis] - baseCam[marginAxis]) * cam.z
   return flowAxis === 'x'
-    ? { panOffset: currentAnchor.panOffset, cameraY: currentAnchor.cameraY + deltaAcross }
-    : { panOffset: currentAnchor.panOffset + deltaAcross, cameraY: currentAnchor.cameraY }
+    ? { panOffset: anchor.panOffset, cameraY: anchor.cameraY + deltaAcross }
+    : { panOffset: anchor.panOffset + deltaAcross, cameraY: anchor.cameraY }
 }
