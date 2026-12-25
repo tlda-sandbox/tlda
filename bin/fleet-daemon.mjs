@@ -89,7 +89,6 @@ import {
   checkRuntimeRoot, readCheckoutSha, runtimeStampLine,
 } from '../shared/runtime-root.mjs'
 import { terminalInputAllowedFromConfig } from '../shared/terminal-input-policy.mjs'
-import { workspaceAttention } from '../daemon/claude-workspace-review.mjs'
 const VERSION = '0.1.1'
 import { createLogger } from '../shared/logger.mjs'
 import { daemonInstallIdentity, resolveDaemonIsolation } from '../shared/daemon-identity.mjs'
@@ -2167,10 +2166,12 @@ async function recoverPartialMintRuntime(facts) {
   }
 }
 
+const sendStartupProblem = (agentId, problem) => sendMsg({ type: 'agent-startup-problem', agent_id: agentId, ...problem })
+
 daemonMintCore = createDaemonMintCore({
   store: mintStore,
   onBeforeLaunch: launch => launchCap.reserve('mint', launch),
-  onWorkspaceTrustRequired: (agentId, frame) => sendMsg(workspaceAttention(agentId, frame)),
+  onStartupProblem: sendStartupProblem,
   envName: ACTIVE_ENV,
   recoverExistingRuntime: recoverPartialMintRuntime,
   // The session is this mint's own launch, named by its pre-spawn record.
@@ -2347,11 +2348,6 @@ const wakeMint = createDaemonWakeCore({
       machineId: MACHINE_ID,
       tmuxSocket: TMUX_SOCKET,
       exactTmuxSession: true,
-      // Claude asks about a folder it has not seen, which a wake meets when
-      // the agent's folder was renamed.
-      onWorkspaceTrustRequired: frame => facts.fleetId
-        ? sendMsg(workspaceAttention(facts.fleetId, frame, { waking: facts.sessionId != null }))
-        : false,
       // F2 record-at-creation, same invariant as mint: a relaunched process
       // names its session before spawning (no-op when unchanged).
       recordPreSpawnSession: ({ tmuxSession, daemonKey }) => {
@@ -2361,6 +2357,7 @@ const wakeMint = createDaemonWakeCore({
       onBeforeProcessStart: ({ tmuxSession }) => slot?.markStarting(tmuxSession),
       onProcessCreated: ({ paneId }) => slot?.setPane(paneId),
       onProcessNotStarted: () => slot?.markNotStarted(),
+      onStartupProblem: problem => facts.fleetId && sendStartupProblem(facts.fleetId, problem),
     })
     facts = {
       ...facts,

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { PrettyName } from './PrettyName'
 import { useFleetAgentHoverActions } from './FleetAgentHoverCard'
 import type { useAgentDirectoryFamilies } from './FleetAgentsShape'
-import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
+import { runtimeStatusName, sleepingStatusName } from '../../shared/fleet-runtime-status.mjs'
 import { agentPanelSortDescription, clickColumn, fleetAgentProject, type AgentPanelSort, type AgentPanelView } from './fleet-agent-panel-order.ts'
 import {
   fleetAgentLabelColor,
@@ -450,7 +450,7 @@ export function FleetAgentDirectoryRow({
           {row.agoStarred && <span className="fleet-agents-seen-star" aria-hidden="true">*</span>}
         </span>
         <span className="fleet-agents-col-task" title={taskTitle}>
-          {row.dimmed && <span className="fleet-agents-health">{row.agent?.dead ? 'dead' : row.human ? 'away' : 'hibernating'} </span>}
+          {row.dimmed && <span className="fleet-agents-health">{sleepingStatusName(row.agent)} </span>}
           {row.activityHealth && <span className="fleet-agents-health">{row.activityHealth}</span>}
           <span>{taskDesc ? taskDesc.substring(0, 50) : ''}</span>
         </span>

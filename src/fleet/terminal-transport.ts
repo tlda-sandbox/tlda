@@ -2,7 +2,7 @@ import { appendToken } from '../authToken'
 import { getFleetWsBase } from './fleet-data.mjs'
 import { createFleetOperationTransport } from '../../shared/fleet-operation-transport.mjs'
 import { rejectWsRequests, startWsRequest } from '../../shared/ws-request-policy.mjs'
-import { isWorkspaceDecisionKey, TERMINAL_RECEIPT_TIMEOUT_MS } from '../../shared/terminal-input-policy.mjs'
+import { TERMINAL_RECEIPT_TIMEOUT_MS } from '../../shared/terminal-input-policy.mjs'
 
 type TerminalCapabilities = { terminalInputAllowed?: boolean; submitReceipts?: boolean; inputReceipts?: boolean }
 
@@ -24,17 +24,10 @@ export interface TerminalTransport {
 
 interface TerminalTransportOptions {
   agentId: string
-  workspaceEventId?: number
   onOpen?: () => void
   onFrame?: (frame: TerminalTransportFrame) => void
   onError?: () => void
   onClose?: (event: CloseEvent) => void
-}
-
-export function workspaceTerminalAccess(capabilities?: TerminalCapabilities) {
-  if (capabilities?.terminalInputAllowed !== true) return 'read-only'
-  // The initial capabilities frame precedes the daemon watch and receipt handler.
-  return capabilities.inputReceipts === true ? 'writable' : 'connecting'
 }
 
 /**
@@ -43,10 +36,8 @@ export function workspaceTerminalAccess(capabilities?: TerminalCapabilities) {
  * reconnect. This adapter is the sole owner of its WebSocket wire format.
  */
 export function openTerminalTransport(options: TerminalTransportOptions): TerminalTransport {
-  const review = options.workspaceEventId !== undefined
-  const reviewQuery = review ? `&workspaceEventId=${encodeURIComponent(String(options.workspaceEventId))}` : ''
   const socket = new WebSocket(appendToken(
-    `${getFleetWsBase()}/ws/terminal?agent=${encodeURIComponent(options.agentId)}${reviewQuery}`,
+    `${getFleetWsBase()}/ws/terminal?agent=${encodeURIComponent(options.agentId)}`,
   ))
   let capabilities: TerminalCapabilities = {}
   const pending = new Map<string, { resolve(value: boolean): void; reject(error: Error): void }>()
@@ -134,21 +125,15 @@ export function openTerminalTransport(options: TerminalTransportOptions): Termin
       socket.close()
     },
     input(data) {
-      if (review) return false
       return operationTransport.ephemeral('terminal-input', { type: 'input', data })
     },
     async inputWithReceipt(data) {
-      if (review && (workspaceTerminalAccess(capabilities) !== 'writable' || !isWorkspaceDecisionKey(data))) {
-        throw new Error('Workspace review requires a writable terminal and an Up, Down or Enter key.')
-      }
       return operationTransport.ephemeral('terminal-input', { type: 'input', data, receipt: true })
     },
     resize(cols, rows) {
-      if (review) return false
       return operationTransport.ephemeral('terminal-resize', { type: 'resize', cols, rows })
     },
     async submit(text) {
-      if (review) throw new Error('Workspace review does not accept terminal text.')
       return operationTransport.ephemeral('terminal-submit', { type: 'submit', text })
     },
     isOpen() {

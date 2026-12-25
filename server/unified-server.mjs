@@ -228,6 +228,7 @@ import { createAgentRuntimeStatusStore, RUNTIME_KIND, RUNTIME_STATUS } from './l
 import { createHumanPresenceTracker } from './lib/human-presence.mjs'
 import { createIdentitySocketPresence } from './lib/identity-socket-presence.mjs'
 import { createMintProgressNotice } from './lib/mint-owner-notice.mjs'
+import { startupProblemText, whoStarted } from './lib/agent-startup-problem.mjs'
 import { createViewingPresence } from './lib/viewing-presence.mjs'
 import { createPresenceContext } from './lib/presence-context.mjs'
 import { createAgentHookHandler, PRESENCE_HOOK_EVENTS, PRESENCE_FORCED_HOOK_EVENTS } from './lib/agent-hook.mjs'
@@ -262,8 +263,8 @@ import { isPlanModeResponse, planModeResponseKey } from './lib/plan-mode-respons
 import { SpawnBounceError, SpawnLibrarian, resolveSpawnCollision } from '../shared/spawn-librarian.ts'
 import { MailboxLibrarian } from '../shared/mailbox-librarian.ts'
 import { trimTerminalSeedBlankRows } from '../shared/terminal-seed.mjs'
-import { pendingWorkspaceReview, terminalSubmitReply, workspaceReviewSource } from './lib/terminal-submit.mjs'
-import { CLAUDE_WORKSPACE_ATTENTION, isWorkspaceDecisionKey, TERMINAL_RECEIPT_TIMEOUT_MS } from '../shared/terminal-input-policy.mjs'
+import { terminalSubmitReply } from './lib/terminal-submit.mjs'
+import { TERMINAL_RECEIPT_TIMEOUT_MS } from '../shared/terminal-input-policy.mjs'
 import { partialSkillReadSummaries, recordPartialSkillReads, skillReadRanges } from '../shared/partial-skill-reads.mjs'
 import { daemonAddress } from '../shared/agent-move-target.mjs'
 import { buildInlineKatexCss } from './lib/katex-inline-css.mjs'
@@ -8660,22 +8661,11 @@ server.on('upgrade', async (req, socket, head) => {
     if (!agentId || !fleetStore) { socket.destroy(); return }
     const agent = await fleetStore.findAgent(agentId)
     const seat = agent ? await processRoute(agent.id) : null
-    const reviewEvent = url.searchParams.get('workspaceEventId')
-    const review = {}
-    const needsReview = reviewEvent !== null || agent?.metadata?.shell
-    if (needsReview) {
-      const id = Number(reviewEvent)
-      const event = Number.isSafeInteger(id) && id > 0 ? await fleetStore.getEventById(id) : null
-      review.workspaceReview = agentId === agent?.id && pendingWorkspaceReview({
-        identity: resolveIdentity(extractToken(req)), ownerId: SERVER_OWNER_ID, event, agent, seat,
-      })
-    }
-    if (!seat || (needsReview && !review.workspaceReview)) {
+    if (!agent || !seat) {
       // Decline cleanly with a JSON message before close so the UI shows
       // a useful error instead of "WebSocket error".
       terminalWss.handleUpgrade(req, socket, head, (ws) => {
-        const message = !seat ? 'agent has no daemon route; terminal routing unavailable' : 'This workspace review is no longer available.'
-        sendTerminalFrame(ws, { type: 'error', message }, { agentId, operation: 'terminal-open' })
+        sendTerminalFrame(ws, { type: 'error', message: 'agent has no daemon route; terminal routing unavailable' }, { agentId, operation: 'terminal-open' })
         try { ws.close() } catch {
           // Socket already closed by peer; no server-side recovery remains.
         }
@@ -8706,18 +8696,11 @@ server.on('upgrade', async (req, socket, head) => {
 
       try {
         const res = await sendDaemonEphemeral(seat.daemon_key, 'start-terminal-watch', {
-          agent_id: agent.id, poll_ms: 500, ...review,
+          agent_id: agent.id, poll_ms: 500,
         })
-        if (review.workspaceReview && res?.ok !== true) throw new Error(res?.reason || 'The workspace terminal did not open.')
         if (res && res.cols && res.rows) terminalSizes.set(agent.id, { cols: res.cols, rows: res.rows })
       } catch (e) {
         sendTerminalFrame(ws, { type: 'error', message: e.message }, { agentId: agent.id, operation: 'start-terminal-watch' })
-        if (review.workspaceReview) {
-          set.delete(ws)
-          if (!set.size) terminalWatchers.delete(agent.id)
-          ws.close()
-          return
-        }
       }
 
       // Tell the viewer the agent's real tmux window size BEFORE seeding content,
@@ -8733,9 +8716,7 @@ server.on('upgrade', async (req, socket, head) => {
       // idle awake agent shows nothing. capture-pane takes `lines` and returns
       // the screen as `pane` (see rpcCapturePane in fleet-daemon.mjs).
       try {
-        // Reviews already receive the verified watch snapshot. The generic
-        // capture path also runs the daemon's automatic prompt handlers.
-        const { pane } = review.workspaceReview ? {} : await sendDaemonEphemeral(seat.daemon_key, 'capture-pane', {
+        const { pane } = await sendDaemonEphemeral(seat.daemon_key, 'capture-pane', {
           agent_id: agent.id, visible: true,
         })
         if (pane && ws.readyState === 1) {
@@ -8762,17 +8743,11 @@ server.on('upgrade', async (req, socket, head) => {
         let msg
         try { msg = JSON.parse(raw.toString()) } catch { return }
         await fleetOperationContext.run(msg.fleet_operation || null, async () => {
-          if (review.workspaceReview &&
-              !(msg.type === 'input' && msg.receipt === true && terminalInputAllowed && isWorkspaceDecisionKey(msg.data))) {
-            const message = 'Workspace review accepts only Up, Down and Enter from a writable terminal.'
-            sendTerminalFrame(ws, { id: msg.operation_id, type: 'error', message, error: message }, { agentId: agent.id, operation: 'terminal-input' })
-            return
-          }
           if (msg.type === 'input' && typeof msg.data === 'string') {
             if (msg.receipt === true) {
               const reply = await terminalSubmitReply(msg.operation_id, () =>
                 sendDaemonEphemeral(seat.daemon_key, 'terminal-input', {
-                  agent_id: agent.id, data: msg.data, ...review,
+                  agent_id: agent.id, data: msg.data,
                 }, { timeoutMs: TERMINAL_RECEIPT_TIMEOUT_MS }))
               sendTerminalFrame(ws, reply, { agentId: agent.id, operation: 'terminal-input' })
               return
@@ -14202,29 +14177,38 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     return
   }
 
+  if (type === 'agent-startup-problem') {
+    if (!fleetStore) return
+    const agent = await fleetStore.getAgent(msg.agent_id)
+    if (!agent || agent.dead || agent.human || typeof msg.text !== 'string') return
+    const daemonKey = (await processRoute(agent.id))?.daemon_key || agent.metadata?.spawn_daemon_key
+    if (daemonKey !== ws._daemonKey) return
+    const problem = { stopped: msg.stopped === true, text: msg.text }
+    const to = await whoStarted(agent, { getAgent: id => fleetStore.getAgent(id), fallback: SERVER_OWNER_ID })
+    if (problem.stopped) await failServerMintShell(agent.id, 'startup-refused', { cause: msg.text })
+    await fleetStore.chat('fleet:tlda', to, startupProblemText(agent.friendly_name || agent.id, problem),
+      { type: 'agent_startup_problem', agent_id: agent.id, stopped: problem.stopped })
+    return
+  }
+
   if (type === 'terminal_attention') {
     if (!fleetStore) return
     const { agent_id, text, reason, snippet } = msg
     if (!agent_id) return
-    const dedupKey = `${agent_id}:${reason === CLAUDE_WORKSPACE_ATTENTION ? msg.workspaceReview : reason || text}`
+    const dedupKey = `${agent_id}:${reason || text}`
     const now = Date.now()
     if (!globalThis._termAttentionDedup) globalThis._termAttentionDedup = new Map()
-    const agent = await fleetStore.getAgent(agent_id)
-    const workspace = reason === CLAUDE_WORKSPACE_ATTENTION
-    if (workspace && (!/^[a-f0-9]{64}$/.test(msg.workspaceReview) ||
-      !workspaceReviewSource(agent, await processRoute(agent_id), ws._daemonKey, { waking: msg.waking === true }))) return
     const lastTs = globalThis._termAttentionDedup.get(dedupKey)
     if (lastTs && now - lastTs < 30_000) return
     globalThis._termAttentionDedup.set(dedupKey, now)
+    const agent = await fleetStore.getAgent(agent_id)
     const label = agent?.friendly_name || agent_id.slice(0, 12)
     await fleetStore.share({
       type: 'terminal_attention',
       from: agent_id,
       to: SERVER_OWNER_ID,
       text: text || `${label}: needs attention`,
-      metadata: { agentId: agent_id, agentLabel: label, reason: reason || null, snippet: snippet || null,
-        ...(workspace && { workspaceReview: msg.workspaceReview, workspaceDaemonKey: ws._daemonKey,
-          ...(msg.waking === true && { workspaceWaking: true }) }) },
+      metadata: { agentId: agent_id, agentLabel: label, reason: reason || null, snippet: snippet || null },
     })
     return
   }

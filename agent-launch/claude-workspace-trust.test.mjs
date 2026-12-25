@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { claudeStartupDialogAction, claudeWorkspaceTrustDialog, dismissDevchannels } from './tmux.mjs'
+import { claudeStartupDialogAction, dismissDevchannels } from './tmux.mjs'
 
 // Measured startup wording, with the private workspace path replaced. The
 // default was No, not Yes.
@@ -56,24 +56,20 @@ const developmentDialog = `
   enter to confirm · esc to cancel
 `
 const composer = 'Claude ready\n❯ \n  ? for shortcuts'
-function noticeFor(pane) {
-  const { workspace, question } = claudeWorkspaceTrustDialog(pane)
-  return { paneId, paneIdentity, workspace, realWorkspace: fs.realpathSync(workspace), question }
-}
-
-function observeStartup(screen, { launchCwd = cwd, timeoutMs = 1000, ready = () => true } = {}) {
-  const notices = [], keys = []
+function observeStartup(screen, { launchCwd = cwd, timeoutMs = 60_000, lock = () => {} } = {}) {
+  const keys = [], problems = []
   let now = 0, locked = false, reads = 0
   const done = dismissDevchannels('test', {
     cwd: launchCwd, paneId, paneIdentity, timeoutMs, now: () => now,
     sleep: async ms => { now += ms },
+    onStartupProblem: problem => problems.push(problem),
     acquireInputLock: async session => {
       assert.equal(session, 'test')
       assert.equal(locked, false)
+      lock(now)
       locked = true
       return { release: () => { locked = false } }
     },
-    onWorkspaceTrustRequired: notice => ready() && notices.push(notice),
     tmuxExec: async (_socket, command, ...args) => {
       assert.equal(args[args.indexOf('-t') + 1], paneId)
       if (command === 'display-message') {
@@ -89,83 +85,116 @@ function observeStartup(screen, { launchCwd = cwd, timeoutMs = 1000, ready = () 
       return { stdout: '' }
     },
   })
-  return { done, notices, keys }
+  return { done, keys, problems }
 }
 
 test('measured workspace question requires the exact mint cwd', () => {
   assert.equal(claudeStartupDialogAction(dialog(), { cwd }), 'workspace-trust')
-  assert.throws(() => claudeStartupDialogAction(dialog('/other/project'), { cwd }), /displayed "\/other\/project"/)
-  assert.throws(() => claudeStartupDialogAction(dialog()), /expected mint cwd null/)
+  assert.throws(() => claudeStartupDialogAction(dialog('/other/project'), { cwd }), /trust "\/other\/project"/)
+  assert.throws(() => claudeStartupDialogAction(dialog()), /started in null/)
   assert.equal(claudeStartupDialogAction('Some other question: Enter to confirm', { cwd }), null)
 })
 
-test('native approval after fourteen minutes continues on the original pane', async () => {
-  const launch = observeStartup(({ now, keys }) => {
-    if (now < 835_000) return currentDialog()
-    if (now < 840_000) return currentDialog(cwd, 'Yes')
-    if (now < 840_500) return ''
-    return keys.length ? composer : developmentDialog
-  }, { timeoutMs: 300_000 })
-  assert.equal(await launch.done, true)
-  assert.deepEqual(launch.notices, [noticeFor(currentDialog())])
-  assert.deepEqual(launch.keys, [{ key: 'C-m', now: 840_500 }])
+// A folder's screens in order: each key moves the choice or answers it.
+const answered = (first, next = developmentDialog) => ({ keys }) => {
+  const pressed = keys.map(({ key }) => key)
+  if (!pressed.includes('Enter')) return pressed.some(key => key === 'Down' || key === 'Up') ? first.replace(/^( *)❯( .*)$/m, '$1 $2').replace(/^( *) (( *\d+\.)? Yes)/m, '$1❯$2') : first
+  return pressed.includes('C-m') ? composer : next
+}
+
+test('the launch folder is trusted without a person, whatever warnings it carries', async () => {
+  for (const first of [dialog(), currentDialog(), flaggedDialog]) {
+    const launch = observeStartup(answered(first))
+    assert.equal(await launch.done, true)
+    assert.deepEqual(launch.keys.map(({ key }) => key), ['Down', 'Enter', 'C-m'])
+  }
+  const chosen = observeStartup(answered(currentDialog(cwd, 'Yes')))
+  assert.equal(await chosen.done, true)
+  assert.deepEqual(chosen.keys.map(({ key }) => key), ['Enter', 'C-m'])
 })
 
-test('a prompt before seat binding is reported once and only while the same question is live', async () => {
-  for (const next of [currentDialog(cwd, 'Yes'), flaggedDialog, composer]) {
-    let bound = false
-    const launch = observeStartup(({ reads }) => {
-      bound = reads > 0
-      return [currentDialog(), next, next][reads] ?? { stdout: '' }
-    }, { ready: () => bound })
-    await launch.done
-    assert.deepEqual(launch.notices, next === currentDialog(cwd, 'Yes') ? [noticeFor(next)] : [])
-    assert.deepEqual(launch.keys, [])
+test('a reworded question is still answered', async () => {
+  const reworded = `
+ Accessing workspace
+
+ ${cwd}
+
+ Do you know who wrote the files in this folder?
+
+ ❯ 1. No, take me back
+   2. Yes, I trust this folder and its settings
+
+ press enter to choose
+`
+  const upward = `\n Accessing workspace:\n\n ${cwd}\n\n Safe?\n\n   Yes, I trust this folder\n ❯ No, exit\n`
+  for (const [first, move] of [[reworded, 'Down'], [upward, 'Up']]) {
+    const launch = observeStartup(answered(first))
+    assert.equal(await launch.done, true)
+    assert.deepEqual(launch.keys.map(({ key }) => key), [move, 'Enter', 'C-m'])
   }
 })
 
-test('pretrusted startup confirms the measured channel dialog without a workspace notice', async () => {
+test('a folder whose path Claude wraps is recognized', () => {
+  const long = path.join(root, 'a long folder name', 'x'.repeat(40))
+  fs.mkdirSync(long, { recursive: true })
+  const inName = long.length - 20, atSpace = long.indexOf(' folder')
+  for (const wrapped of [`${long.slice(0, inName)}\n ${long.slice(inName)}`, `${long.slice(0, atSpace)}\n ${long.slice(atSpace + 1)}`]) {
+    assert.equal(claudeStartupDialogAction(currentDialog(wrapped), { cwd: long }), 'workspace-trust')
+  }
+})
+
+test('a slow machine is answered when its question arrives, and not twice', async () => {
+  const launch = observeStartup(({ now, keys }) => {
+    if (now < 90_000) return ''
+    if (!keys.length) return currentDialog()
+    const enter = keys.find(({ key }) => key === 'Enter')
+    if (!enter || now < enter.now + 3500) return currentDialog(cwd, 'Yes')
+    return keys.at(-1).key === 'C-m' ? composer : developmentDialog
+  }, { timeoutMs: 300_000 })
+  assert.equal(await launch.done, true)
+  assert.deepEqual(launch.keys.map(({ key }) => key), ['Down', 'Enter', 'C-m'])
+})
+
+test('a busy input lock is tried again', async () => {
+  const launch = observeStartup(answered(currentDialog()), { lock: now => {
+    if (now < 3000) throw Object.assign(new Error('busy'), { code: 'PANE_INPUT_LOCK_TIMEOUT' })
+  } })
+  assert.equal(await launch.done, true)
+  assert.deepEqual(launch.keys.map(({ key }) => key), ['Down', 'Enter', 'C-m'])
+})
+
+test('pretrusted startup confirms the measured channel dialog', async () => {
   const launch = observeStartup(({ keys }) => keys.length ? composer : developmentDialog, { timeoutMs: 5000 })
   assert.equal(await launch.done, true)
-  assert.deepEqual(launch.notices, [])
   assert.deepEqual(launch.keys, [{ key: 'C-m', now: 0 }])
 })
 
-test('a complete warning-bearing workspace question is reported for the owner without input', async () => {
-  const launch = observeStartup(({ reads }) => reads === 0 ? flaggedDialog : { stdout: '1234/$1/%123/4321/1\n' })
-  assert.equal(await launch.done, false)
-  assert.deepEqual(launch.notices, [noticeFor(flaggedDialog)])
-  assert.deepEqual(launch.keys, [])
-})
-
-test('incomplete, stale and altered workspace questions do not prompt or receive input', async () => {
-  const incomplete = currentDialog(cwd, 'Yes').replace('enter to confirm · esc to cancel', '')
-  const changedQuestion = currentDialog(cwd, 'Yes').replace('work from your team', 'an unknown checkout')
-  for (const pane of [incomplete, changedQuestion, `${currentDialog()}\n${composer}`]) {
+test('a stale or unreadable workspace question receives no input', async () => {
+  const noFolder = currentDialog().replace(cwd, 'some folder')
+  const noChoice = currentDialog().replace('❯', ' ')
+  const noTrust = currentDialog().replace('Yes, I trust this folder', 'Continue')
+  for (const pane of [noFolder, noChoice, noTrust, `${currentDialog()}\n${composer}`]) {
     assert.equal(claudeStartupDialogAction(pane, { cwd }), null)
-    const launch = observeStartup(() => pane)
+    const launch = observeStartup(() => pane, { timeoutMs: 20_000 })
     assert.equal(await launch.done, false)
-    assert.deepEqual(launch.notices, [])
     assert.deepEqual(launch.keys, [])
   }
 })
 
 test('a mismatched workspace names the path and receives no keypress', async () => {
   const launch = observeStartup(() => dialog('/other/project'))
-  await assert.rejects(launch.done, /displayed "\/other\/project", expected mint cwd/)
-  assert.deepEqual(launch.notices, [])
+  await assert.rejects(launch.done, /trust "\/other\/project", but this agent was started in/)
   assert.deepEqual(launch.keys, [])
 })
 
-test('a changed workspace or pane ends the pending watch', async () => {
-  for (const changed of [dialog(cwd, 'Yes'), currentDialog('/other/project', 'Yes'), flaggedDialog,
-    { stdout: `1234/$1/%123/4322/0\n${developmentDialog}` },
-    { stdout: `2222/$1/%123/4321/0\n${developmentDialog}` },
-    { stdout: `1234/$2/%123/4321/0\n${developmentDialog}` }]) {
-    const launch = observeStartup(({ reads }) => [currentDialog(), changed][reads] ?? developmentDialog)
+test('a question that changes to another folder, or a replaced pane, receives no Enter', async () => {
+  const other = observeStartup(({ keys }) => keys.length ? currentDialog('/other/project', 'Yes') : currentDialog())
+  await assert.rejects(other.done, /trust "\/other\/project"/)
+  assert.deepEqual(other.keys.map(({ key }) => key), ['Down'])
+  for (const identity of ['1234/$1/%123/4322/0', '2222/$1/%123/4321/0', '1234/$2/%123/4321/0', '1234/$1/%123/4321/1']) {
+    const launch = observeStartup(({ keys }) => keys.length ? { stdout: `${identity}\n${currentDialog(cwd, 'Yes')}` } : currentDialog())
     assert.equal(await launch.done, false)
-    assert.deepEqual(launch.notices, [noticeFor(currentDialog())])
-    assert.deepEqual(launch.keys, [])
+    assert.deepEqual(launch.keys.map(({ key }) => key), ['Down'])
   }
 })
 
@@ -174,45 +203,33 @@ test('workspace comparison uses realpath, including a symlinked mint cwd', () =>
   fs.symlinkSync(cwd, alias)
   assert.equal(claudeStartupDialogAction(dialog(fs.realpathSync(cwd)), { cwd: alias }), 'workspace-trust')
   const different = path.join(root, 'other-paper'); fs.mkdirSync(different)
-  assert.throws(() => claudeStartupDialogAction(dialog(different), { cwd: alias }), /workspace trust refused/)
+  assert.throws(() => claudeStartupDialogAction(dialog(different), { cwd: alias }), /Claude asked whether to trust/)
 })
 
-test('the notice pins a workspace symlink before either path can resolve to a different checkout', async () => {
+test('a workspace symlink repointed before the answer is refused', async () => {
   const alias = path.join(root, 'decision-alias')
   const other = path.join(root, 'decision-other')
   fs.mkdirSync(other)
   fs.symlinkSync(cwd, alias)
-  const question = currentDialog(alias)
-  const notice = noticeFor(question)
-  const launch = observeStartup(({ reads }) => {
-    if (reads === 1) {
+  const launch = observeStartup(({ keys }) => {
+    if (keys.length) {
       fs.unlinkSync(alias)
       fs.symlinkSync(other, alias)
     }
-    return question
-  }, { launchCwd: alias })
-  assert.equal(await launch.done, false)
-  assert.deepEqual(launch.notices, [notice])
-  assert.deepEqual(launch.keys, [])
+    return currentDialog(alias, keys.length ? 'Yes' : 'No')
+  }, { launchCwd: cwd })
+  await assert.rejects(launch.done, /Claude asked whether to trust/)
+  assert.deepEqual(launch.keys.map(({ key }) => key), ['Down'])
 })
 
 test('only the last contiguous live dialog supplies its workspace path', () => {
   const stale = dialog('/other/project')
   assert.equal(claudeStartupDialogAction(stale + '\n' + dialog(), { cwd }), 'workspace-trust')
-  assert.throws(() => claudeStartupDialogAction(dialog() + '\n' + stale, { cwd }), /displayed "\/other\/project"/)
+  assert.throws(() => claudeStartupDialogAction(dialog() + '\n' + stale, { cwd }), /trust "\/other\/project"/)
   assert.equal(claudeStartupDialogAction(dialog() + '\nClaude ready\n❯ ', { cwd }), null, 'an old dialog above a live composer is not current')
   assert.equal(claudeStartupDialogAction('Accessing workspace:\n/other/project\n\n' + dialog(), { cwd }), 'workspace-trust')
   assert.equal(claudeStartupDialogAction('Accessing workspace:\n/other/project\n\nSome unrelated question\nNo, exit\nYes, I trust this folder\nEnter to confirm', { cwd }), null)
   assert.equal(claudeStartupDialogAction('Loading development-channels\nI am using this for local development\nAccessing workspace:\n/other/project\nEnter to confirm', { cwd }), null, 'an incomplete workspace question never borrows an old dialog action')
-})
-
-test('the operator can compare the same exact workspace question across native selection changes', () => {
-  const before = claudeWorkspaceTrustDialog(currentDialog())
-  const after = claudeWorkspaceTrustDialog(currentDialog(cwd, 'Yes').replace('well-known open source\n project', 'well-known open source project'))
-  assert.equal(before.selected, 'No')
-  assert.equal(after.selected, 'Yes')
-  assert.equal(before.question, after.question)
-  assert.notEqual(before.question, claudeWorkspaceTrustDialog(flaggedDialog).question)
 })
 
 test('only the full, selected local Tilda channel frame can receive input', async () => {
@@ -224,14 +241,27 @@ test('only the full, selected local Tilda channel frame can receive input', asyn
     developmentDialog.replace('  ❯ 1.', '    1.').replace('    2.', '  ❯ 2.'),
     developmentDialog.replace('enter to confirm · esc to cancel', ''),
     `${developmentDialog}\n${composer}`,
-    'Resume from summary',
   ]) {
-    const launch = observeStartup(({ reads }) => [currentDialog(), developmentDialog, changed][reads] ?? changed)
+    const launch = observeStartup(() => changed, { timeoutMs: 20_000 })
     assert.equal(await launch.done, false)
     assert.deepEqual(launch.keys, [])
-    assert.deepEqual(launch.notices, [noticeFor(currentDialog())])
-    const startsChanged = observeStartup(({ reads }) => [currentDialog(), changed][reads] ?? changed)
-    assert.equal(await startsChanged.done, false)
-    assert.deepEqual(startsChanged.keys, [])
   }
+})
+
+test('a question the launcher does not answer is passed on once, and never answered', async () => {
+  const question = `
+ New MCP server found in this project: nothing
+
+   Use this MCP server
+ ❯ Continue without using this MCP server
+
+ enter to confirm · esc to reject
+`
+  const launch = observeStartup(answered(currentDialog(), question))
+  assert.equal(await launch.done, false)
+  assert.deepEqual(launch.keys.map(({ key }) => key), ['Down', 'Enter'])
+  assert.deepEqual(launch.problems, [{ stopped: false, text: question.trim() }])
+  const passing = observeStartup(({ now }) => now < 10_000 ? question : composer)
+  assert.equal(await passing.done, false)
+  assert.deepEqual(passing.problems, [], 'one that clears by itself is not reported')
 })

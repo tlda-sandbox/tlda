@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import { createAgentRuntimeStatusStore, HOSTED_TURN_AWAKE_MS } from '../server/lib/agent-runtime-status.mjs'
 import { summarizeFleetRosterTruth } from '../server/lib/fleet-roster-truth.mjs'
-import { fleetRosterCategory, runtimeStatusForAgent } from '../shared/fleet-runtime-status.mjs'
+import { fleetRosterCategory, runtimeStatusForAgent, sleepingStatusName } from '../shared/fleet-runtime-status.mjs'
 
 test('hosted turns renew the 30-minute deadline, ignore an older Stop, expire and preserve local daemon evidence', () => {
   let clock = 1000000
@@ -164,4 +164,15 @@ test('fleetRosterCategory counts a dead human as dead, not hibernating', () => {
   )
   assert.equal(fleetRosterCategory({ id: 'fleet:skip', human: true }), 'hibernating')
   assert.equal(fleetRosterCategory({ id: 'fleet:ai', runtime_status: { kind: 'ai', status: 'awake', activity: 'unknown' } }), 'awake')
+})
+
+test('an agent that never logged in is starting, then not started, but never hibernating', () => {
+  const now = Date.parse('2026-12-25T08:30:00Z')
+  const shell = registered_at => ({ id: 'fleet:new', registered_at, metadata: { shell: true } })
+  assert.equal(sleepingStatusName(shell('2026-12-25T08:25:00Z'), now), 'starting')
+  assert.equal(sleepingStatusName(shell('2026-12-25T08:10:00Z'), now), 'not started')
+  assert.equal(sleepingStatusName(shell(undefined), now), 'starting')
+  assert.equal(sleepingStatusName({ id: 'fleet:ai', metadata: {} }, now), 'hibernating')
+  assert.equal(sleepingStatusName({ ...shell('2026-12-25T08:25:00Z'), dead: true }, now), 'dead')
+  assert.equal(sleepingStatusName({ id: 'fleet:ann', human: true }, now), 'away')
 })

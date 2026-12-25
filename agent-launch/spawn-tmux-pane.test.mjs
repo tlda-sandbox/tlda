@@ -91,17 +91,19 @@ test('a workspace mismatch is logged by name and terminates only its launch pane
   const { writeFileSync } = await import('node:fs')
   writeFileSync(script, pane)
   tmux('new-session', '-d', '-s', 'unrelated', 'sleep 600')
-  const report = {}
-  await spawnTmux('agent', dir, `cat '${script}'; sleep 600`, { tmuxSocket: socket, crashLogPath: log, report })
+  const report = {}, problems = []
+  await spawnTmux('agent', dir, `cat '${script}'; sleep 600`, { tmuxSocket: socket, crashLogPath: log, report, onStartupProblem: problem => problems.push(problem) })
   for (const deadline = Date.now() + 5000; Date.now() < deadline; await sleep(50)) {
     if (existsSync(log) && readFileSync(log, 'utf8').includes('claude-startup-refused')) {
-      assert.match(readFileSync(log, 'utf8'), /displayed \\\"\/other\/project\\\"/)
+      assert.match(readFileSync(log, 'utf8'), /whether to trust \\\"\/other\/project\\\"/)
       for (let i = 0; i < 20; i++) {
         if (!tmux('list-panes', '-a', '-F', '#{pane_id}').split('\n').includes(report.paneId)) break
         await sleep(50)
       }
       assert.ok(!tmux('list-panes', '-a', '-F', '#{pane_id}').split('\n').includes(report.paneId), 'the refused launch pane is gone')
       assert.equal(tmux('has-session', '-t', '=unrelated:'), '')
+      assert.equal(problems.length, 1)
+      assert.equal(problems[0].stopped, true)
       return
     }
   }

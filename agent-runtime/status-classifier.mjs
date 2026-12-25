@@ -279,7 +279,7 @@ export function stripGhostSpans(text = '') {
 // since been reverted**, so stripping no longer eats it and the raw-pane rule is
 // now belt-and-braces rather than load-bearing. Kept, because the filter above
 // may grow again and this check must not depend on what it currently removes.
-const DIALOG_KEYPRESS_RE = /Enter to confirm|Esc to cancel|❯\s*\d\.\s|Press enter to continue|Run this command\?|Allow access to this file\?/
+const DIALOG_KEYPRESS_RE = /[Ee]nter to confirm|Esc to cancel|❯\s*\d\.\s|Press enter to continue|Run this command\?|Allow access to this file\?/
 export function dialogAwaitingKeypress(pane = '', tailLines = 25) {
   const tail = String(pane).split('\n').slice(-tailLines).join('\n')
   return DIALOG_KEYPRESS_RE.test(tail.replace(ANSI_RE, ''))

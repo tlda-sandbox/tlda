@@ -7,6 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { WebSocket } from 'ws'
 import Database from 'better-sqlite3'
 import { MintStore } from '../daemon/mint-store.mjs'
+import { natsServerBinary, startPreviewBroker, stopPreviewBroker } from '../cli/lib/preview-broker.mjs'
 import { createPermissionLedger } from '../agent-launch/permission-ledger.mjs'
 
 const PORT = Number(process.env.PORT || (6607 + (process.pid % 1000)))
@@ -21,6 +22,8 @@ const REQUESTER_NAME = 'real-claude-mint-requester'
 const MINT_NAME = `real-claude-mint-gate-${process.pid}`
 const PHRASE = `real-claude-mint-proof-${process.pid}`
 const MINT_MODEL = process.env.TLDA_REAL_MINT_MODEL || 'sonnet'
+// Name a folder Claude has not seen to include its folder question in the run.
+const MINT_CWD = process.env.TLDA_REAL_MINT_CWD || process.cwd()
 const LOGIN_TIMEOUT_MS = Number(process.env.TLDA_REAL_MINT_LOGIN_TIMEOUT_MS || 180_000)
 const OVERALL_TIMEOUT_MS = Number(process.env.TLDA_REAL_MINT_OVERALL_TIMEOUT_MS || 360_000)
 const DURABLE_SEND_DEADLINE_MS = Number(process.env.TLDA_REAL_MINT_DURABLE_SEND_DEADLINE_MS || 15_000)
@@ -37,6 +40,7 @@ const base = `${proto}://localhost:${PORT}`
 
 let srv = null
 let daemon = null
+let broker = null
 let mcpClient = null
 let mcpTransport = null
 let serverLog = ''
@@ -88,6 +92,7 @@ function cleanup(code) {
     bestEffortCleanup('tmux session kill', () => spawnSync('tmux', ['kill-session', '-t', `fleet-${MINT_NAME}`], { stdio: 'ignore' }))
     reap(daemon, 'fleet daemon')
     reap(srv, 'server')
+    if (broker) bestEffortCleanup('broker stop', () => stopPreviewBroker(`${CONFIG_DIR}/broker`))
     for (const suffix of ['', '-wal', '-shm']) {
       bestEffortCleanup(`db cleanup ${suffix || 'main'}`, () => rmSync(`${DB}${suffix}`, { force: true }))
     }
@@ -322,7 +327,10 @@ async function run() {
   mkdirSync(PROJECTS_DIR, { recursive: true })
   mkdirSync(`${HOME_DIR}/.codex/sessions`, { recursive: true })
   mkdirSync(`${HOME_DIR}/.claude/sessions`, { recursive: true })
-  writeFileSync(`${CONFIG_DIR}/server.yaml`, '')
+  const nats = natsServerBinary()
+  if (!nats.path) fail(`no nats-server (tried ${nats.tried}: ${nats.error}); set NATS_SERVER`)
+  broker = await startPreviewBroker({ dir: `${CONFIG_DIR}/broker`, worktreeDir: process.cwd(), binary: nats.path })
+  writeFileSync(`${CONFIG_DIR}/server.yaml`, `${broker.serverYaml.join('\n')}\n`)
   writeFileSync(`${CONFIG_DIR}/daemon.yaml`, `machineId: ${MACHINE_ID}
 models:
   default: sonnet
@@ -361,6 +369,9 @@ environments:
   default: ${ENV_NAME}
   values:
     ${ENV_NAME}:
+      # Agents run tlda's tools only from a release: a detached worktree the
+      # environment names. Run this test from one.
+      runtimeRoot: ${process.cwd()}
       database: ${base}
       store: ${base}
       licenseKey: ""
@@ -391,6 +402,7 @@ jsonlTailIdleSeconds: 600
       PROJECTS_DIR,
       TLDA_ENV: ENV_NAME,
       TLDA_DEV_SERVER: '1',
+      TLDA_BROKER_PASSWORD: broker.password,
       TLDA_SPAWN_LOGIN_DEADLINE_MS: '180000',
       TLDA_SPAWN_MAILBOX_DEADLINE_MS: '240000',
     },
@@ -424,7 +436,7 @@ jsonlTailIdleSeconds: 600
     arguments: {
       mint: {
         name: MINT_NAME,
-        cwd: process.cwd(),
+        cwd: MINT_CWD,
         model: MINT_MODEL,
         effort: 'low',
         permissionRequest: 'ops',

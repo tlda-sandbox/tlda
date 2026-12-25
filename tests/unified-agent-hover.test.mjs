@@ -19,7 +19,7 @@ const LIST_HOVER_MS = Number(readFileSync(new URL('../src/shapes/FleetAgentDirec
 import { autoDereferenceChatHtml, loadTaskReferencePreview } from '../src/fleet/reference-preview.mjs'
 import { effectiveAgentMetadata } from '../src/fleet/daemon-capabilities.mjs'
 import { labelsForAgent } from '../shared/fleet-labels.mjs'
-import { runtimeStatusName } from '../shared/fleet-runtime-status.mjs'
+import { isRuntimeHibernating, runtimeStatusName, sleepingStatusName } from '../shared/fleet-runtime-status.mjs'
 import { machineOfDaemonKey } from '../shared/agent-move-target.mjs'
 import * as directoryModel from '../src/shapes/FleetAgentDirectoryModel.ts'
 import * as panelOrder from '../src/shapes/fleet-agent-panel-order.ts'
@@ -211,7 +211,7 @@ function createHoverTestEnv({
     },
     '../fleet/reference-preview.mjs': { loadTaskReferencePreview },
     '../../shared/fleet-labels.mjs': { labelsForAgent },
-    '../../shared/fleet-runtime-status.mjs': { runtimeStatusName },
+    '../../shared/fleet-runtime-status.mjs': { isRuntimeHibernating, runtimeStatusName, sleepingStatusName },
     '../../shared/agent-move-target.mjs': { machineOfDaemonKey },
     '../wm/viewport-coordinates': {
       clientPointToPage: (ed, pt) => ed.screenToPage(pt),

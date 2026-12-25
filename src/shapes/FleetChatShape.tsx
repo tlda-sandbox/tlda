@@ -35,8 +35,7 @@ import { composerFontSize, focusSilencesTickers, getReadabilityProfile, readabil
 import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
 
 // @ts-ignore — vanilla JS module
-import { chatMessageVersion, renderChatLine, reconcileTaskAndReportCards, resolveInlineAttachments, esc, chatLineAttachmentRenderSignature, agentNameTitle, agentLaunchWarningIcon, workspaceTerminalTarget } from '../fleet/chat-render.mjs'
-import { getPlaybackData } from '../playback-context'
+import { chatMessageVersion, renderChatLine, reconcileTaskAndReportCards, resolveInlineAttachments, esc, chatLineAttachmentRenderSignature, agentNameTitle, agentLaunchWarningIcon } from '../fleet/chat-render.mjs'
 // @ts-ignore — vanilla JS module
 import { sortChatMessagesChronologically } from '../fleet/chat-ordering.mjs'
 // @ts-ignore — vanilla JS module
@@ -89,7 +88,7 @@ import {
   quietTrafficHidesEvent,
   quietTrafficSuppressesActivity,
 } from '../../shared/filter-semantics.mjs'
-import { openTerminalTransport, workspaceTerminalAccess, type TerminalTransport } from '../fleet/terminal-transport'
+import { openTerminalTransport, type TerminalTransport } from '../fleet/terminal-transport'
 import { labelsForAgent } from '../../shared/fleet-labels.mjs'
 import { chatTargetsInView } from '../fleet/chat-targets-in-view.mjs'
 import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
@@ -611,7 +610,6 @@ type TerminalOutputFrame = {
 type TerminalHoverPaneProps = {
   agentId: string
   agentName: string
-  workspaceEventId?: number
   pinned: boolean
   terminalInputAllowed: boolean
   anchorRef: React.RefObject<HTMLElement | null>
@@ -624,9 +622,9 @@ type TerminalHoverPaneProps = {
 // A failed load is shown where the pane would open, with a retry.
 function TerminalHoverPane(props: TerminalHoverPaneProps) {
   const { xterm, error, retry } = useXterm()
-  if (xterm) return <TerminalHoverPaneLoaded key={`${props.agentId}:${props.workspaceEventId ?? ''}`} {...props} Terminal={xterm.Terminal} />
+  if (xterm) return <TerminalHoverPaneLoaded key={props.agentId} {...props} Terminal={xterm.Terminal} />
   if (!error) return null
-  const rect = props.workspaceEventId ? null : props.anchorRef.current?.getBoundingClientRect()
+  const rect = props.anchorRef.current?.getBoundingClientRect()
   return createPortal(
     <div
       className="fleet-terminal-load-failed"
@@ -642,24 +640,14 @@ function TerminalHoverPane(props: TerminalHoverPaneProps) {
   )
 }
 
-function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned, terminalInputAllowed: advertisedTerminalInputAllowed, anchorRef, onDismiss, onMouseEnter, onMouseLeave, Terminal }: TerminalHoverPaneProps & { Terminal: typeof import('xterm').Terminal }) {
+function TerminalHoverPaneLoaded({ agentId, agentName, pinned, terminalInputAllowed: advertisedTerminalInputAllowed, anchorRef, onDismiss, onMouseEnter, onMouseLeave, Terminal }: TerminalHoverPaneProps & { Terminal: typeof import('xterm').Terminal }) {
   // The pane is portaled to <body> so it's OUTSIDE the chat shape's opacity group
   // (the chat sits at a semi-transparent resting opacity; a child can't be more
   // opaque than its parent). Rendered fixed, anchored to the chat input's bottom
   // edge, re-measured each frame so it tracks the panel as the canvas pans/zooms.
-  const [anchor, setAnchor] = useState<{ left: number; top: number; width: number; height?: number } | null>(null)
+  const [anchor, setAnchor] = useState<{ left: number; top: number; width: number } | null>(null)
   useEffect(() => {
-    const vv = window.visualViewport
     const remeasure = () => {
-      if (workspaceEventId) {
-        // A pane below the composer can land entirely offscreen on a phone.
-        const w = vv?.width ?? window.innerWidth
-        const h = vv?.height ?? window.innerHeight
-        const width = Math.min(1040, w)
-        const height = Math.min(800, h)
-        setAnchor({ left: (vv?.offsetLeft ?? 0) + (w - width) / 2, top: (vv?.offsetTop ?? 0) + (h - height) / 2, width, height })
-        return
-      }
       const el = anchorRef.current
       if (el) {
         const r = el.getBoundingClientRect()
@@ -673,8 +661,7 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
       remeasure()
       raf = requestAnimationFrame(measure)
     }
-    if (workspaceEventId) remeasure()
-    else raf = requestAnimationFrame(measure)
+    raf = requestAnimationFrame(measure)
     // Raising the on-screen keyboard shifts visualViewport without moving the
     // anchor element's layout box, so a rAF-only loop observes the pane drag a
     // frame late (or never, while the keyboard animates). Re-pin synchronously
@@ -682,10 +669,11 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
     // with the keyboard raised. This is what lets the terminal field converge
     // on the recording-gated keyboard policy without reopening the a52619b59
     // pane-drag bug.
+    const vv = (window as any)?.visualViewport as VisualViewport | undefined
     vv?.addEventListener('resize', remeasure)
     vv?.addEventListener('scroll', remeasure)
     window.addEventListener('resize', remeasure)
-    if (!workspaceEventId) window.addEventListener('scroll', remeasure, true)
+    window.addEventListener('scroll', remeasure, true)
     return () => {
       cancelAnimationFrame(raf)
       vv?.removeEventListener('resize', remeasure)
@@ -693,7 +681,7 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
       window.removeEventListener('resize', remeasure)
       window.removeEventListener('scroll', remeasure, true)
     }
-  }, [anchorRef, workspaceEventId])
+  }, [anchorRef])
   const containerRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
@@ -705,7 +693,6 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
   const [status, setStatus] = useState<'connecting' | 'connected' | 'error'>('connecting')
   const [height, setHeight] = useState(210)
   const [terminalInputAllowed, setTerminalInputAllowed] = useState(advertisedTerminalInputAllowed === true)
-  const [workspaceAccess, setWorkspaceAccess] = useState<ReturnType<typeof workspaceTerminalAccess>>('connecting')
   const [scale, setScale] = useState(1)
   // The peek renders a fixed grid sized to the agent's REAL tmux window width
   // (reported by the daemon via a 'size' message), then CSS-scales it to fit the
@@ -752,7 +739,6 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
 
   // Scale the fixed-grid terminal to fit the pane width (no horizontal scroll).
   useEffect(() => {
-    if (workspaceEventId) return // Pan the original grid at readable size.
     let raf = 0
     const measure = () => {
       const inner = containerRef.current?.querySelector('.xterm') as HTMLElement | null
@@ -766,7 +752,7 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
     const ro = new ResizeObserver(() => measure())
     if (bodyRef.current) ro.observe(bodyRef.current)
     return () => { cancelAnimationFrame(raf); ro.disconnect() }
-  }, [height, status, gridCols, workspaceEventId])
+  }, [height, status, gridCols])
 
   useEffect(() => {
     if (!agentId) return
@@ -784,7 +770,6 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
     const writeOutput = (msg: TerminalOutputFrame) => {
       const term = termRef.current
       if (!term) return
-      if (workspaceEventId) setStatus(prev => prev === 'error' ? prev : 'connected')
       if (msg.encoding === 'base64') {
         const bytes = Uint8Array.from(atob(msg.data), c => c.charCodeAt(0))
         term.write(bytes)
@@ -820,10 +805,9 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
       // the daemon talks to Fly, so the page-origin socket had no daemon behind it.
       const terminalTransport = openTerminalTransport({
         agentId,
-        workspaceEventId,
         onOpen: () => {
           if (cancelled) { terminalTransport.close(); return }
-          if (!workspaceEventId) setStatus('connected')
+          setStatus('connected')
         },
         onFrame: (msg) => {
           if (cancelled) return
@@ -852,14 +836,9 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
               if (fallbackFlushed) writeOutput(output)
             }
           } else if (msg.type === 'capabilities') {
-            if (workspaceEventId) setWorkspaceAccess(workspaceTerminalAccess(msg.capabilities))
-            else setTerminalInputAllowed(msg.terminalInputAllowed === true || msg.capabilities?.terminalInputAllowed === true)
+            setTerminalInputAllowed(msg.terminalInputAllowed === true || msg.capabilities?.terminalInputAllowed === true)
           } else if (msg.type === 'error') {
             setStatus('error')
-            if (workspaceEventId) {
-              setSubmitNotice(msg.message || 'The terminal closed without a reason.')
-              terminalTransport.close()
-            }
           }
         },
         onError: () => {
@@ -869,12 +848,6 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
           if (cancelled) return
           if (terminalTransportRef.current !== terminalTransport) return
           clearActiveFallbackTimer()
-          if (workspaceEventId) {
-            // A review belongs to a single launch. Never follow a reconnect
-            // into another session or retry a key whose outcome is unknown.
-            setStatus('error')
-            return
-          }
           const delay = Math.min(5000, 500 * Math.max(1, attempt + 1))
           setStatus('connecting')
           retryTimer = setTimeout(() => connect(attempt + 1), delay)
@@ -891,21 +864,7 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
       terminalTransportRef.current?.close()
       terminalTransportRef.current = null
     }
-  }, [agentId, workspaceEventId])
-
-  const sendWorkspaceKey = async (data: string) => {
-    const transport = terminalTransportRef.current
-    if (!workspaceEventId || !transport || status !== 'connected' || workspaceAccess !== 'writable' || submitNotice) return
-    setSubmitNotice('Waiting for terminal confirmation…')
-    try {
-      await transport.inputWithReceipt(data)
-      setSubmitNotice('')
-    } catch (error) {
-      setSubmitNotice(error instanceof Error ? error.message : 'Key delivery unconfirmed.')
-      setStatus('error')
-      transport.close()
-    }
-  }
+  }, [agentId])
 
   const sendInput = (data: string) => {
     if (!terminalInputAllowed) return
@@ -975,13 +934,12 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
     <div className="fleet-chat-shape" style={{ display: 'contents' }}>
     <div
       ref={paneRef}
-      className={`fleet-terminal-hover-pane${pinned ? ' fleet-terminal-hover-pane-pinned' : ''}${workspaceEventId ? ' fleet-workspace-terminal' : ''}`}
+      className={`fleet-terminal-hover-pane${pinned ? ' fleet-terminal-hover-pane-pinned' : ''}`}
       style={{
         position: 'fixed',
         left: anchor?.left ?? 0,
         top: anchor?.top ?? 0,
         width: anchor?.width ?? 0,
-        height: anchor?.height,
         right: 'auto',
         visibility: anchor ? 'visible' : 'hidden',
       }}
@@ -990,16 +948,14 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
       onPointerDown={stopEventPropagation}
       onPointerMove={stopEventPropagation}
     >
-      {workspaceEventId && <div className="fleet-terminal-hover-header">
-        <span className="fleet-terminal-hover-title">{agentName} · Workspace trust</span>
-      </div>}
+      {/* No header bar — wasted space. Pinned peeks keep a tiny floating close. */}
       {pinned && (
         <button
           className="fleet-terminal-hover-close"
           title="Close terminal"
           onPointerDown={stopEventPropagation}
           onClick={(e) => { stopEventPropagation(e as any); onDismiss() }}
-          style={{ position: 'absolute', top: workspaceEventId ? 'env(safe-area-inset-top)' : 2, right: 4, zIndex: 3 }}
+          style={{ position: 'absolute', top: 2, right: 4, zIndex: 3 }}
         >
           ×
         </button>
@@ -1007,29 +963,17 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
       <div
         ref={bodyRef}
         className="fleet-terminal-hover-body"
-        style={workspaceEventId ? { overflow: 'auto', visibility: status === 'error' ? 'hidden' : undefined } : { height, flex: 'none' }}
+        style={{ height, flex: 'none' }}
       >
         {/* Live scaled screen for the hover/pinned peek. */}
         <div
           className="fleet-terminal-hover-scale"
-          style={workspaceEventId ? { pointerEvents: 'none' } : { transform: `scale(${scale})`, transformOrigin: 'bottom left', position: 'absolute', left: 0, bottom: 0 }}
+          style={{ transform: `scale(${scale})`, transformOrigin: 'bottom left', position: 'absolute', left: 0, bottom: 0 }}
         >
           <div ref={containerRef} />
         </div>
       </div>
-      {workspaceEventId && (
-        <div className="fleet-terminal-hover-input-bar" role="status" aria-busy={status === 'connected' && !!submitNotice}>
-          {status === 'error' ? `Workspace terminal unavailable. ${submitNotice}`
-            : status !== 'connected' || workspaceAccess === 'connecting' ? 'Connecting to the original terminal…'
-            : workspaceAccess === 'read-only' ? 'Read-only terminal'
-            : <>
-              <button type="button" disabled={!!submitNotice} onClick={() => sendWorkspaceKey('\x1b[A')}>Up</button>
-              <button type="button" disabled={!!submitNotice} onClick={() => sendWorkspaceKey('\x1b[B')}>Down</button>
-              <button type="button" disabled={!!submitNotice} onClick={() => sendWorkspaceKey('\r')}>Enter</button>
-            </>}
-        </div>
-      )}
-      {pinned && !workspaceEventId && (
+      {pinned && (
         // Pinned read-only terminals keep dedicated controls but no text field.
         <div className="fleet-terminal-hover-input-bar"
           onPointerDown={stopEventPropagation}
@@ -1100,7 +1044,7 @@ function TerminalHoverPaneLoaded({ agentId, agentName, workspaceEventId, pinned,
           </button>
         </div>
       )}
-      {pinned && !workspaceEventId && (
+      {pinned && (
         <div
           className="fleet-terminal-hover-resize-handle"
           onPointerDown={handleResizePointerDown}
@@ -1810,7 +1754,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
           if (escConfirmed >= tier) return 1
           return 0.55
         }
-        const statusText = status === 'hibernating' ? 'is hibernating'
+        const statusText = status === 'hibernating' ? (ctx.agentNotStarted(agentId) ? 'has not started yet' : 'is hibernating')
           : status === 'waking' ? 'waking up…'
           : status === 'compacting' ? 'compacting…'
           : status === 'thinking' ? 'thinking…'
@@ -2016,18 +1960,20 @@ function makeCtx(agents: any[], tasks: any[], preambleMacros: Record<string, str
     return a?.pretty_name ?? null
   }
   const agentSpawnOptions = (id: string) => formatFleetAgentSpawnOptions(agentById(id)?.metadata)
+  // Reserved, but it has never logged in.
+  const agentNotStarted = (id: string) => !!agentById(id)?.metadata?.shell
   const agentLaunchWarnings = (id: string) => {
     const warnings = agentById(id)?.metadata?.launchWarnings
     return Array.isArray(warnings) ? warnings : []
   }
   return {
     viewerIsHuman,
-    agentById,
     agentLabel,
     agentFullName,
     agentPrettyName,
     agentSpawnOptions,
     agentLaunchWarnings,
+    agentNotStarted,
     getNickClass,
     getAgentColor,
     isHumanId: (id: string) => {
@@ -2076,8 +2022,6 @@ function agentRenderSignature(agent: any) {
     agent.friendly_name,
     agent.name,
     !!agent.human,
-    !!agent.dead,
-    !!agent.metadata?.shell,
     agent.metadata?.inPlanMode,
     agent.metadata?.permission_mode,
     agent.metadata?.planModeType,
@@ -2087,6 +2031,7 @@ function agentRenderSignature(agent: any) {
     agent.metadata?.permissionGrant,
     agent.metadata?.optionsRecorded,
     agent.metadata?.launchWarnings,
+    !!agent.metadata?.shell,
     // The mode glyph on the name reads these two.
     agent.metadata?.kind,
     agent.metadata?.interactionMode?.mode,
@@ -3491,8 +3436,6 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
   const agentById = useMemo(() => new Map(agents.map((agent: any) => [agent.id, agent])), [agents])
   const viewer = railIdentity.id ? agentById.get(railIdentity.id) : null
   const viewerIsHuman = !viewer || !!viewer.human
-  const workspaceViewerId = railIdentity.identityResolved && viewerIsHuman && !(frameId && getPlaybackData(frameId))
-    ? railIdentity.id : null
   // Effective send targets: an explicitly configured list wins verbatim;
   // legacy shapes without one keep derived routing from the read filter.
   // Declared here, above the render memos, because the chat line renderer
@@ -4058,7 +4001,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     // Extend ctx with thinking state so renderChatLine can apply queued styling
     // sendTargets goes in so a line can tell whether its recipients ARE this
     // panel's default target — the set whose printing is omitted.
-    const renderCtx = { ...ctx, thinkingAgents, sendTargets, workspaceViewerId }
+    const renderCtx = { ...ctx, thinkingAgents, sendTargets }
     const thinkingKey = [...(thinkingAgents?.entries?.() ?? [])]
       .map(([id, since]: any[]) => `${id}:${since}`)
       .join('|')
@@ -4354,8 +4297,6 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
           renderM._reviewedAction?.digest || '',
           renderM._reviewedAction?.result?.at || '',
           renderM._promptResponse || '',
-          renderM._evType === 'terminal_attention'
-            ? JSON.stringify([workspaceViewerId, renderM.addressed_to, renderM._reason, renderM._agentLabel]) : '',
           senderPreambleDoc || '',
           lineMacros === preambleMacros ? 'viewer' : senderPreambleDoc || 'sender',
           previousChatLineTimestamp || '',
@@ -4438,7 +4379,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     }
     return items
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, activityAutoFoldSeconds, workspaceViewerId])
+  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, activityAutoFoldSeconds])
 
   // Per-item post-processing: applies chip replacement, URL linkification, and
   // doc-link resolution to a single item's HTML. Called by ChatMessageRow only
@@ -5634,21 +5575,13 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
   // derived from it further down and falls back to the filter's own terminal
   // target, which is what makes the hover follow the filter instead of holding
   // whoever happened to be picked first.
-  const [termHoverPick, setTermHoverPick] = useState<{
-    agentId: string; filterKey: string; workspaceEvent?: (typeof liveEvents)[number]
-  } | null>(null)
+  const [termHoverPick, setTermHoverPick] = useState<{ agentId: string; filterKey: string } | null>(null)
   // The transcript listeners are attached once per chatLogEl, so they read the
   // live filter key from a ref rather than a closure that would go stale.
   const filterKeyRef = useRef(filterKey)
   filterKeyRef.current = filterKey
   const pickTerminalHover = useCallback((agentId: string | null) => {
     setTermHoverPick(agentId ? { agentId, filterKey: filterKeyRef.current } : null)
-  }, [])
-  const previewTerminal = useCallback((agentId: string) => {
-    // A passing pointer must never replace the restricted pane with a general terminal.
-    const filterKey = filterKeyRef.current
-    setTermHoverPick(prev => prev?.workspaceEvent ? prev : { agentId, filterKey })
-    setTermHoverVisible(true)
   }, [])
   // Which agent the hover is currently PINNED to, readable from the delegated
   // transcript click listener. That listener is attached once per chatLogEl, so
@@ -5908,7 +5841,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
         termCardShowTimerRef.current = null
         // Only open if the cursor is still resting on this same card.
         const overId = (document.querySelector('.lc-terminal-card:hover') as HTMLElement | null)?.dataset.agentId
-        if (overId === agentId) previewTerminal(agentId)
+        if (overId === agentId) { pickTerminalHover(agentId); setTermHoverVisible(true) }
       }, 600)
     }
     const onOut = (e: MouseEvent) => {
@@ -6178,18 +6111,6 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
               }, 400)
             }
           }
-        }
-        return
-      }
-      const workspaceCard = (e.target as HTMLElement).closest('button.lc-workspace-trust')
-      if (workspaceCard) {
-        e.stopPropagation()
-        const id = workspaceCard.closest<HTMLElement>('.chat-line')?.dataset.msgId
-        const workspaceEvent = liveEventsRef.current.find(event => String(event._dbId) === id)
-        const target = workspaceTerminalTarget(workspaceEvent, getHumanId(), ctxRef.current.agentById(workspaceEvent?.from))
-        if (target) {
-          setTermHoverPick({ agentId: target.agentId, filterKey: filterKeyRef.current, workspaceEvent })
-          setTermHoverPinned(true)
         }
         return
       }
@@ -7014,14 +6935,10 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
   // the filter it was made under is still in force, and otherwise the target is
   // the filter's own terminal target. So re-filtering the chat re-aims the
   // terminal hover, the same way it re-aims the composer's send targets.
-  const workspaceEvent = termHoverPick?.workspaceEvent
-  const workspaceTarget = workspaceEvent && termHoverPick?.filterKey === filterKey
-    ? workspaceTerminalTarget(workspaceEvent, workspaceViewerId, agentById.get(workspaceEvent.from)) : null
   const termHoverAgentId = useMemo(() => {
-    if (workspaceEvent) return workspaceTarget?.agentId ?? null
     if (termHoverPick && termHoverPick.filterKey === filterKey) return termHoverPick.agentId
     return terminalComposerControls.find(control => control.agent && !control.unavailableReason)?.agent?.id ?? null
-  }, [termHoverPick, filterKey, terminalComposerControls, workspaceEvent, workspaceTarget?.agentId])
+  }, [termHoverPick, filterKey, terminalComposerControls])
   useEffect(() => {
     termHoverPinnedIdRef.current = termHoverPinned ? termHoverAgentId : null
   }, [termHoverPinned, termHoverAgentId])
@@ -7185,16 +7102,16 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
   }, [agents, termHoverAgentId])
 
   // Narrowed once here so the pane and its dismiss handler share one id.
-  const activeTerminalHoverId = workspaceTarget?.agentId ?? selectedTerminalHoverAgent?.id
+  const activeTerminalHoverId = selectedTerminalHoverAgent?.id
 
   // Close the pane when its agent stops offering a terminal at all — the reason
   // the old scoped check existed, kept without the send-target coupling.
   useEffect(() => {
-    if (activeTerminalHoverId || (!workspaceEvent && !termHoverAgentId)) return
+    if (!termHoverAgentId || selectedTerminalHoverAgent) return
     pickTerminalHover(null)
     setTermHoverPinned(false)
     setTermHoverVisible(false)
-  }, [termHoverAgentId, activeTerminalHoverId, workspaceEvent])
+  }, [termHoverAgentId, selectedTerminalHoverAgent])
 
   // Reset auto-pin tracking when the selected terminal agent changes
   useEffect(() => {
@@ -8401,10 +8318,9 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
           {(termHoverVisible || termHoverPinned) && activeTerminalHoverId && (
             <TerminalHoverPane
               agentId={activeTerminalHoverId}
-              agentName={workspaceTarget?.label || agentNames[activeTerminalHoverId] || activeTerminalHoverId.replace('fleet:', '')}
-              workspaceEventId={workspaceTarget?.workspaceEventId}
+              agentName={agentNames[activeTerminalHoverId] || activeTerminalHoverId.replace('fleet:', '')}
               pinned={termHoverPinned}
-              terminalInputAllowed={!workspaceTarget && effectiveTerminalInputAllowed(selectedTerminalHoverAgent)}
+              terminalInputAllowed={effectiveTerminalInputAllowed(selectedTerminalHoverAgent)}
               anchorRef={maximize?.maximized ? terminalTopRef : inputAreaRef}
               onDismiss={() => dismissTerminalNotification(activeTerminalHoverId)}
               onMouseEnter={() => {
@@ -8587,7 +8503,8 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
                   // it reads data-composer-rail-label off this button. The bespoke
                   // rail preview state this used to set no longer exists.
                   if (!agent?.id || unavailableReason) return
-                  previewTerminal(agent.id)
+                  pickTerminalHover(agent.id)
+                  setTermHoverVisible(true)
                 }}
                 onMouseLeave={() => {
                   if (!termHoverPinned) {

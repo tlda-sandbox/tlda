@@ -74,6 +74,20 @@ export function fleetRosterCategory(agent) {
   return runtime.status === RUNTIME_STATUS.AWAKE ? 'awake' : 'hibernating'
 }
 
+const STARTING_MS = 10 * 60_000
+
+/**
+ * What to call an agent that is not awake. One that has never logged in is not
+ * asleep, and no message can wake it: it is starting, or it never started.
+ */
+export function sleepingStatusName(agent, now = Date.now()) {
+  if (agent?.dead) return 'dead'
+  if (agent?.human) return 'away'
+  if (!agent?.metadata?.shell) return 'hibernating'
+  const age = now - Date.parse(agent.registered_at || '')
+  return age > STARTING_MS ? 'not started' : 'starting'
+}
+
 export function isRuntimeHibernating(agent) {
   const runtime = runtimeStatusForAgent(agent)
   return runtime.kind === RUNTIME_KIND.AI

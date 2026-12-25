@@ -809,7 +809,7 @@ export async function launchMintProcess(params) {
     cmd,
     {
       autoDismiss: requestedKind === 'claude',
-      onWorkspaceTrustRequired: params.onWorkspaceTrustRequired,
+      onStartupProblem: params.onStartupProblem,
       sendKeys,
       tmuxSocket: params.tmuxSocket,
       crashLogPath: params.crashLogPath,

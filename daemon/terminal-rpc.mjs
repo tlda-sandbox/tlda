@@ -13,8 +13,7 @@ import {
 import { acquirePaneInputLock } from '../shared/pane-input-lock.mjs'
 import { agyComposerHoldsExactly, agyComposerRegion } from '../shared/agy-composer.mjs'
 import { createTerminalNoticeGate } from '../mcp-server/lib/terminal-notice-gate.mjs'
-import { assertTerminalTextInputAllowed, isWorkspaceDecisionKey } from '../shared/terminal-input-policy.mjs'
-import { checkWorkspaceReview } from './claude-workspace-review.mjs'
+import { assertTerminalTextInputAllowed } from '../shared/terminal-input-policy.mjs'
 import { systemMessage } from '../shared/terminal-system-markers.mjs'
 import { exactTmuxTarget, exactTmuxTargets, exactTmuxWindowTarget } from '../shared/tmux-target.mjs'
 import { mspInterruptSession, readMuseServeSessionState } from '../agent-runtime/muse-serve-ops.mjs'
@@ -166,18 +165,6 @@ export function createTerminalRpc({
       throw new Error(`terminal unavailable for ${fleetId}`)
     }
     return { tmuxSession: row.tmuxSession, sessionId: row.sessionId, agentId: row.id, sessionKind: row.sessionKind || null }
-  }
-
-  // A mint binds its process location before the first turn yields a session
-  // id. Only a scoped workspace review can use that location interactively.
-  function watchEndpoint(args) {
-    if (!args.workspaceReview) return resolveTerminalEndpoint(args)
-    const row = resolveTerminalAgent({ agentId: args.agent_id })
-    if (!row?.id || row.id !== args.agent_id || !row.tmuxSession || !row.cwd || row.sessionKind !== 'claude') {
-      throw new Error('The original Claude launch is no longer available.')
-    }
-    checkSession(row.tmuxSession)
-    return { agentId: row.id, tmuxSession: row.tmuxSession, cwd: row.cwd }
   }
 
   async function tmux(...args) {
@@ -816,9 +803,6 @@ export function createTerminalRpc({
   }
 
   function detectPromptFromPty(agentId, tmuxSession, state) {
-    // This watch exists solely for a human decision. Even an incidental
-    // match in the displayed directory or settings must never send input.
-    if (state.workspaceReview) return
     const result = detectPrompt(state.recentOutput)
     if (result.type === 'auto-accept') {
       const lastAccept = promptCooldowns.get(tmuxSession)
@@ -890,16 +874,11 @@ export function createTerminalRpc({
   }
 
   async function rpcStartTerminalWatch(args = {}) {
-    const endpoint = watchEndpoint(args)
-    const { tmuxSession, agentId } = endpoint
+    const { tmuxSession, agentId } = resolveTerminalEndpoint(args)
     checkSession(tmuxSession)
-    if (args.workspaceReview) await checkWorkspaceReview(tmux, endpoint, args.workspaceReview)
     {
       const existing = terminalWatchPtys.get(tmuxSession)
       if (existing) {
-        if (existing.agentId !== agentId || (args.workspaceReview && existing.workspaceReview !== args.workspaceReview)) {
-          throw new Error('The terminal belongs to a different launch or review.')
-        }
         sendMsg({ type: 'terminal-size', agent_id: agentId, cols: existing.cols, rows: existing.rows })
         await sendTerminalSnapshot(agentId, tmuxSession, existing)
         return { ok: true, already: true, cols: existing.cols, rows: existing.rows }
@@ -929,7 +908,6 @@ export function createTerminalRpc({
     })
 
     const state = { agentId, pty, alive: true, recentOutput: '', lastPromptSurfaced: '', cols: size.cols, rows: size.rows, sizePoll: null }
-    if (args.workspaceReview) state.workspaceReview = args.workspaceReview
     terminalWatchPtys.set(tmuxSession, state)
 
     sendMsg({ type: 'terminal-size', agent_id: agentId, cols: size.cols, rows: size.rows })
@@ -1014,28 +992,7 @@ export function createTerminalRpc({
     return { ok: true, cols: target.cols, rows: target.rows }
   }
 
-  async function workspaceDecisionInput(args) {
-    assertTerminalTextInputAllowed(terminalInputAllowed, 'terminal-input')
-    if (!isWorkspaceDecisionKey(args.data)) return { ok: false, reason: 'Expected Up, Down or Enter.' }
-    const endpoint = watchEndpoint(args)
-    const { tmuxSession, agentId } = endpoint
-    const lock = await acquirePaneInputLock(tmuxSession, { timeoutMs: 5000, op: 'workspace-review', log })
-    try {
-      await checkWorkspaceReview(tmux, endpoint, args.workspaceReview)
-      const state = terminalWatchPtys.get(tmuxSession)
-      if (!state?.alive || state.agentId !== agentId || state.workspaceReview !== args.workspaceReview ||
-          watchEndpoint(args).tmuxSession !== tmuxSession) {
-        return { ok: false, reason: 'The original terminal is no longer attached.' }
-      }
-      state.pty.write(args.data)
-      return { ok: true }
-    } finally {
-      lock.release()
-    }
-  }
-
   function rpcTerminalInput(args = {}) {
-    if (args.workspaceReview) return workspaceDecisionInput(args)
     const { tmuxSession } = resolveTerminalEndpoint(args)
     const { data } = args
     checkSession(tmuxSession)

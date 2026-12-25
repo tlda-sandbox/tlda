@@ -1,6 +1,5 @@
 import { toolContentDetail } from './activity-render.mjs'
 import { isAgentDiagnosticEvent } from './fleet-chat-visibility.mjs'
-import { CLAUDE_WORKSPACE_ATTENTION } from '../../shared/terminal-input-policy.mjs'
 
 export function convertChatEvent(e) {
   // metadata may be a JSON string (from DB) or an object (from SSE)
@@ -60,13 +59,7 @@ export function convertChatEvent(e) {
     if (e.metadata?.reviewedAction) msg._reviewedAction = e.metadata.reviewedAction
     msg._reason = e.metadata?.reason || ''
     msg._agentLabel = e.metadata?.agentLabel || ''
-    if (msg._reason === CLAUDE_WORKSPACE_ATTENTION) {
-      // Subscribers can be recipients without being the addressed owner.
-      msg.addressed_to = e.metadata?.addressed_to ?? e.addressed_to ?? []
-      msg._workspaceWaking = e.metadata?.workspaceWaking === true
-    } else {
-      msg._snippet = e.metadata?.snippet || ''
-    }
+    msg._snippet = e.metadata?.snippet || ''
     msg._promptResponse = e.metadata?.approvedAt ? 'approved' : e.metadata?.rejectedAt ? 'rejected' : ''
   } else if (type === 'plan_approval') {
     msg._evType = 'plan_approval'

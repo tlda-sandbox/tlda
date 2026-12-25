@@ -1,6 +1,5 @@
 import { leanSourceLocation, missingLiteralLeanReference, sourceLineLocation } from '../../shared/lean-line-reference.mjs'
 import { renderReviewedAction } from './reviewed-action-card.mjs'
-import { CLAUDE_WORKSPACE_ATTENTION } from '../../shared/terminal-input-policy.mjs'
 // chat-render.mjs — Standalone chat line renderer.
 //
 // Extracted from chat.mjs for use in tldraw FleetChatShape
@@ -499,19 +498,6 @@ function recipientNicksHtml(recipients, ctx, m) {
     .join('<span class="recipient-separator">,</span>')
 }
 
-// An absent roster entry is normal before first login. The socket validates
-// the original event and pending launch, even if the held row is out of date.
-export function workspaceTerminalTarget(m, viewerId, agent) {
-  const eventId = Number(m?._dbId)
-  if (m?._evType !== 'terminal_attention' || m._reason !== CLAUDE_WORKSPACE_ATTENTION ||
-      m._reviewedAction || m._promptResponse || !viewerId ||
-      !Array.isArray(m.addressed_to) || m.addressed_to.length !== 1 || m.addressed_to[0] !== viewerId ||
-      typeof m.from !== 'string' || !m.from.startsWith('fleet:') ||
-      !Number.isSafeInteger(eventId) || eventId <= 0 || String(eventId) !== String(m._dbId)) return null
-  if (agent && (agent.id !== m.from || agent.dead || agent.human || !(agent.metadata?.shell || m._workspaceWaking))) return null
-  return { agentId: m.from, workspaceEventId: eventId, label: m._agentLabel || m.from }
-}
-
 export function renderChatLine(m, ctx) {
   if (!isChatEventVisible(m, ctx.viewerIsHuman)) return ''
   const { agentLabel, getNickClass, isHumanId, getAgents, getTasks, tldaToken, renderMarkdown } = ctx
@@ -664,14 +650,6 @@ export function renderChatLine(m, ctx) {
   if (m._evType === 'terminal_attention') {
     if (m._reviewedAction) return renderReviewedAction(m, esc, timeShort(m.timestamp), ctx.viewerIsHuman)
     const ts = timeShort(m.timestamp)
-    if (m._reason === CLAUDE_WORKSPACE_ATTENTION) {
-      const target = ctx.viewerIsHuman && workspaceTerminalTarget(m, ctx.workspaceViewerId, ctx.agentById?.(m.from))
-      const observation = `<span class="lc-icon">⚠</span> <span class="lc-title">${esc(m._agentLabel || m.from)} · Claude asked about workspace trust</span>`
-      const card = target
-        ? `<button type="button" class="lifecycle-card lc-attention lc-workspace-trust">${observation} <span class="lc-routing">Open terminal</span></button>`
-        : `<div class="lifecycle-card lc-attention lc-workspace-trust">${observation}</div>`
-      return `<div class="chat-line" data-msg-id="${esc(String(m._dbId || ''))}"><span class="chat-ts">${ts}</span> ${card}</div>`
-    }
     const label = esc(m._agentLabel || agentLabel(m.from))
     const reason = esc(m._reason || 'needs attention')
     const agentCls = getNickClass(m.from)
