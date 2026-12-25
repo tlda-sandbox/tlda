@@ -8,7 +8,7 @@ import { HARNESS } from '../../shared/harness.ts'
 import { buildArgs, buildCmd, capabilities, launchEnvHasApiKey, prepareFleetConfig, resolveLiveSessionIdentity, resolveModelSelection, resumeId } from './muse.mjs'
 import { museAdapter, museSessionIdFromPath, museTranscriptPathForSession } from '../../agent-runtime/resolve-transcript.mjs'
 import { repoRoot } from '../identity.mjs'
-import { playwrightMcpConfigPath } from '../playwright-mcp-browser.mjs'
+import { playwrightMcpBrowserArgs } from '../playwright-mcp-browser.mjs'
 import { runtimeStateFromProcessList } from '../tmux.mjs'
 import { probeSpawnAvailability } from '../availability.mjs'
 import { readDaemonConfig, withDaemonModelAliases } from '../permission-ledger.mjs'
@@ -108,7 +108,19 @@ test('fleet MCP configuration isolates identity and references native auth witho
   assert.equal(settings.mcpServers.tlda.env.FLEET_HARNESS, 'muse')
   assert.equal(settings.mcpServers.tlda.env.FLEET_DAEMON_KEY, 'test-machine:testing')
   assert.equal(settings.mcpServers.tlda.framing, 'line_delimited_json')
-  assert.deepEqual(settings.mcpServers.playwright, { transport: 'stdio', command: process.execPath, args: [path.join(repoRoot(), 'node_modules', '@playwright', 'mcp', 'cli.js'), '--browser', 'chromium', '--isolated', '--no-sandbox', '--executable-path', stubBin, '--config', playwrightMcpConfigPath()] })
+  // The flag set comes from playwrightMcpBrowserArgs, which is what muse.mjs
+  // spreads here, rather than being re-listed: this assertion used to carry its
+  // own copy of the flags and went stale on 2026-10-10, when 7564bd96c added
+  // `--idle-timeout` to bound an MCP browser's lifetime. That commit updated
+  // agent-launch/playwright-mcp-browser.test.mjs and could not update this one,
+  // because `agent-launch/` was outside the test runner's directory allowlist,
+  // so nothing ran this file and nothing reported it broken for three weeks.
+  assert.deepEqual(settings.mcpServers.playwright, {
+    transport: 'stdio',
+    command: process.execPath,
+    args: [path.join(repoRoot(), 'node_modules', '@playwright', 'mcp', 'cli.js'), ...playwrightMcpBrowserArgs({ env })],
+  })
+  assert.ok(settings.mcpServers.playwright.args.includes(stubBin), 'the isolated browser executable must still be the one under this test')
   assert.equal(settings.endpoint_transport, undefined)
   assert.equal(settings.model_catalog, undefined)
   assert.equal(settings.tui.theme, 'dark')
