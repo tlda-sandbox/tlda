@@ -83,11 +83,9 @@ function markdownApiFileLink(href) {
 
 // A reference with a URL is a real link: right-click gives the browser's link
 // menu (open in a new tab, copy the address, download) and the address is
-// real. Skip, 2026-11-11 (chat#10332347): "i want them as links with fking
-// working right click behavior"; 2026-10-23 (chat#9749564): references
-// "chipified and then ... not usable". Left-click is unchanged: the chat's
-// click handler keeps the open it always did and cancels the navigation.
-// Not draggable: the chat's own pointer drag carries a reference.
+// real. Left-click is unchanged: the chat's click handler keeps the open it
+// always did and cancels the navigation. Not draggable: the chat's own
+// pointer drag carries a reference.
 function referenceTag(url) {
   return url
     ? { open: `<a href="${esc(url)}" draggable="false"`, close: '</a>' }
@@ -227,11 +225,11 @@ export function attachmentTokenHtml(message, inlineAttachments, idx) {
     // render as "⚠ <path> unavailable: upload failed or file not found",
     // replacing the message.
     //
-    // Skip, 2026-08-23: "THIS SHIT NEVER HAPPENS AGAIN". He was handed that
-    // warning where an outline should have been, and the file was there the
-    // whole time. Whatever went wrong upstream, the app must not substitute its
-    // own error for what was sent -- the reader can act on a path and cannot act
-    // on our failure notice. The reason stays in the title.
+    // A reader was once handed that warning where an outline should have
+    // been, and the file was there the whole time. Whatever went wrong upstream,
+    // the app must not substitute its own error for what was sent -- the reader
+    // can act on a path and cannot act on our failure notice. The reason stays
+    // in the title.
     if (att.broken) {
       return {
         html: `<span class="att-upload-failed" title="Not uploaded: ${esc(reason)}">${filePath || name}</span>`,
@@ -485,10 +483,10 @@ function recipientNicksHtml(recipients, ctx, m) {
       // A stamped `at` of null is not "no answer" — it means the recipient was
       // NAMELESS at that timestamp, which is a fact about the message. Rendering
       // its current name there invents a name it did not have; rendering nothing
-      // is a blank. Both are what Skip ruled out, and the form that says so is
-      // still an open notation decision, so this keeps the existing fallback and
-      // does not invent one. Absent stamp (a live row the server has not
-      // stamped) legitimately falls back — "now" is the right answer there.
+      // is a blank. Both are wrong, and the form that says so is still an open
+      // notation decision, so this keeps the existing fallback and does not
+      // invent one. Absent stamp (a live row the server has not stamped)
+      // legitimately falls back — "now" is the right answer there.
       const nick = period && period.at != null
         ? period.at
         : agentNameTextOnly(id, getAgents, agentLabel(id))
@@ -724,9 +722,9 @@ export function renderChatLine(m, ctx) {
       : ''
     // The full delegation message lives behind the expand toggle: the header
     // (description + routing + schedule) is the readable summary, and the
-    // toggle reveals what was actually asked. Skip, 2026-09-26: the always-
-    // open card wrapped its title a letter per line on his phone, and the
-    // old tap-the-message toggle did nothing (its class had no CSS at all).
+    // toggle reveals what was actually asked. An always-open card wrapped
+    // its title a letter per line on a phone, and the old tap-the-message
+    // toggle did nothing (its class had no CSS at all).
     const messageHtml = message
       ? `<div class="lc-message">${linkifyCodeUrls(renderMarkdown(message))}</div>`
       : taskId
@@ -739,8 +737,8 @@ export function renderChatLine(m, ctx) {
     // Mount shell for the borrowed thread collapse control: while the card is
     // open, a React root here renders the same floating edge control threads
     // use (same hook, same CSS), so collapse stays reachable without
-    // scrolling. Skip, 2026-09-27: a collapse at the top of a giant expanded
-    // card "sucks", which is why the thread control rides the left edge.
+    // scrolling. A collapse at the top of a giant expanded card is out of
+    // reach, which is why the thread control rides the left edge.
     const collapseShellHtml = hasBody
       ? `<div class="semantic-operation-expanded-shell lc-collapse-shell"></div>`
       : ''
@@ -909,17 +907,16 @@ export function renderChatLine(m, ctx) {
       ? '<span class="chat-receipt chat-read" title="read">☑</span>'
       : '<span class="chat-receipt chat-delivered" title="delivered">☐</span>'
   }
-  // Recipient display. Skip's rule: the recipient is printed only when it is NOT
-  // the set this panel would send to anyway — "if the target is just whoever I
-  // would speak to if I spoke, that's omitted". `sendTargets` are the panel's
-  // default target LABELS (the same ones the composer shows as its send hint);
-  // resolve each to its agent id before comparing, since recipients are ids. A
-  // label that does not uniquely resolve (a broadcast selector) stays as itself
-  // and simply won't match, so the recipients are printed.
-  // Both sides go through the SAME resolver, so a recipient recorded as an id
-  // and a target written as a name compare equal — and an optimistic row, which
-  // carries the composer's labels until the server reply replaces them with ids,
-  // compares equal to itself either way.
+  // Recipient display. The recipient is printed only when it is NOT the set this
+  // panel would send to anyway. `sendTargets` are the panel's default target
+  // LABELS (the same ones the composer shows as its send hint); resolve each to
+  // its agent id before comparing, since recipients are ids. A label that does
+  // not uniquely resolve (a broadcast selector) stays as itself and simply won't
+  // match, so the recipients are printed. Both sides go through the SAME
+  // resolver, so a recipient recorded as an id and a target written as a name
+  // compare equal — and an optimistic row, which carries the composer's labels
+  // until the server reply replaces them with ids, compares equal to itself
+  // either way.
   const resolveTarget = (value) => uniqueLiveAgentForLabel(value, getAgents())?.id || value
   const defaultTargetIds = new Set((ctx.sendTargets || []).map(resolveTarget))
   const recipientKeys = new Set(recipients.map(resolveTarget))
@@ -928,7 +925,7 @@ export function renderChatLine(m, ctx) {
     [...recipientKeys].every(id => defaultTargetIds.has(id))
   // The other half of the same rule, for messages addressed TO the reader: a
   // reply to the person reading is the expected target in their own panel, so it
-  // reads like a play with no arrows — the two-party behaviour Skip keeps.
+  // reads like a play with no arrows.
   const isAddressedToHumanOnly = recipients.length === 1 && isHumanId(recipients[0])
   const showRecipients = recipients.length > 0 && !isDefaultTarget && !isAddressedToHumanOnly
   const toHtml = recipientNicksHtml(recipients, ctx, m)

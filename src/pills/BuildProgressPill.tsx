@@ -96,10 +96,9 @@ export function BuildProgressPill({ document }: { document: SvgDocument }) {
   }, [document, editor])
 
   // The source file of the page being viewed. Reactive to camera and page
-  // changes through useValue: the camera is not store state, so a store
-  // Who is editing this file, and who last changed it -- read off the events the
-  // client already receives. Skip: "you can just push to the pill like we push
-  // to chat", "it's just a different filter on events".
+  // changes through useValue: the camera is not store state, so a store Who is
+  // editing this file, and who last changed it -- read off the events the client
+  // already receives. It is a different filter on the same events chat uses.
   //
   // This replaced a /:name/source-activity route polled every 1000ms per open
   // file, and then a bespoke signal:source-activity broadcast that was a second

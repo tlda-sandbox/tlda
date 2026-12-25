@@ -49,10 +49,10 @@ export function chatHistoryCursor(timestamp, id) {
  * were dead code: `_send` is `browserFleetTransport.ephemeral`, whose adapter
  * (`sendBrowserRequestAttempt`) is `async`, so it returns a pending promise and
  * throws nothing a synchronous `catch` can see. The catches had never fired
- * once. On 2026-08-12 three real `subscribe-filter` failures occurred in two of
- * Skip's tabs — `WS request idle timeout after 45000ms`, each paired with an
- * `unsubscribe-filter` failure a millisecond earlier, so a refilter — and the
- * branch that exists to say `subscribe-filter send failed` said nothing.
+ * once. Three real `subscribe-filter` failures once occurred in two tabs — `WS
+ * request idle timeout after 45000ms`, each paired with an `unsubscribe-filter`
+ * failure a millisecond earlier, so a refilter — and the branch that exists to
+ * say `subscribe-filter send failed` said nothing.
  *
  * `async` here is load-bearing rather than decorative: it funnels BOTH modes
  * into one catch. `_send` can still throw synchronously (the transport rejects
@@ -361,8 +361,7 @@ export function requestEarlierChatHistory(correlationKey, bufferBoundary, window
  * and rejected. When such a page holds nothing — a DM buried under thousands of
  * the viewer's other rows — the buffer's boundary does not move, and asking
  * again from it re-reads the same rows forever. With an empty buffer there was
- * no boundary at all, so the panel showed nothing and could not page: Skip's
- * "no content and I can't scroll".
+ * no boundary at all, so the panel showed nothing and could not page.
  *
  * So the cursor is kept, together with the boundary its chain of pages started
  * from (`anchor`), and is used only while the buffer still ends at that anchor.

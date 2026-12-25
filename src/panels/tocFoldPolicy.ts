@@ -19,16 +19,16 @@ export const TOC_CHILDREN: Record<string, string[]> = {
   subsection: ['subsubsection'],
 }
 
-// Skip, 2026-10-02: "2 real levels, starting from the first level that has
-// more than one thing, open" — no matter what the root is. A real level is a
-// rank with more than one row; lone wrapper ranks never consume the budget.
-// Ranks at or above the last open real level start expanded (their children
-// show); parents below it start folded. With fewer real levels than the
-// budget there is no multiplicity worth folding, so everything starts open.
+// Two real levels are open, starting from the first level that has more than
+// one thing — no matter what the root is. A real level is a rank with more
+// than one row; lone wrapper ranks never consume the budget. Ranks at or
+// above the last open real level start expanded (their children show);
+// parents below it start folded. With fewer real levels than the budget
+// there is no multiplicity worth folding, so everything starts open.
 //
-// The budget is 2 on single-document paths, his rule where he stated it. A
-// whole-book TOC carries three real levels (part/chapter/section), so two
-// open shows every section of every chapter; the book path passes 1.
+// The budget is 2 on single-document paths. A whole-book TOC carries three
+// real levels (part/chapter/section), so two open shows every section of
+// every chapter; the book path passes 1.
 export function computeRealLevelFolded(items: Array<{ level: string }>, levelsOpen = 2): Set<number> {
   const counts = [0, 0, 0, 0, 0]
   for (const item of items) {

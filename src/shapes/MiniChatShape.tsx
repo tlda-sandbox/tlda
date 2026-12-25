@@ -1,7 +1,7 @@
 /**
  * A mini chat: a conversation peeled out of a chat onto the canvas, in the
- * margin by the line it is about (Skip, 2026-10-11: "peel off like minimal chat
- * that has sort of like a home button, which is the location of the thing").
+ * margin by the line it is about with something like a home button that leads
+ * back to that place.
  *
  * It is the chat's history -- the same component and filter, no composer --
  * placed in the document, so it scrolls with the page and everyone in the room

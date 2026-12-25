@@ -3,10 +3,10 @@ import { BookLayersControl } from './BookLayersControl'
 
 // The layer control, where the ordinary controls are.
 //
-// Skip, 2026-08-27: "where was the layer selector?" — presenting a deck, it was
-// nowhere it could be. It was mounted inside BookViewer, fixed to the top-left
-// corner, and rendered only for `identity?.role === 'student'`, so an instructor
-// never had it on any surface and nobody had it on the presentation surface.
+// While presenting a deck there was no layer selector. It was mounted inside
+// BookViewer, fixed to the top-left corner, and rendered only for
+// `identity?.role === 'student'`, so an instructor never had it on any surface
+// and nobody had it on the presentation surface.
 //
 // Two of those three were conditions on the reader rather than on the layers.
 // The rule is the one BookLayersControl's own header states: it appears for a

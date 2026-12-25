@@ -51,7 +51,7 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
 
 // The languages only tag tokens; this is what colors them. Without it the
-// editor showed every file as plain text (Skip, chat#9257369).
+// editor showed every file as plain text.
 const sourceHighlightStyle = HighlightStyle.define([
   { tag: tags.heading, fontWeight: 'bold', color: '#6aa0e0' },
   { tag: [tags.emphasis], fontStyle: 'italic' },
@@ -65,9 +65,9 @@ const sourceHighlightStyle = HighlightStyle.define([
 ])
 
 // The LaTeX language (and its checker) only for LaTeX files. It was loaded for
-// every file, so a .qmd was parsed as broken LaTeX and every line carried an
-// orange squiggle (Skip's screenshot, 2026-10-10). Quarto and Markdown files
-// get the Markdown language; anything else stays plain text.
+// every file, so a.qmd was parsed as broken LaTeX and every line carried an
+// orange squiggle. Quarto and Markdown files get the Markdown language;
+// anything else stays plain text.
 function sourceLanguageFor(file: string | null | undefined) {
   const name = String(file || '')
   if (/\.(tex|sty|cls|bib|ltx)$/i.test(name)) return [latex(), syntaxHighlighting(sourceHighlightStyle)]
@@ -3552,11 +3552,11 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             <div>{notice.choice}</div>
           </div>
           {/* Enabled in the held state too, where there are no markers to split
-              and 'ours' means "publish what is in front of me" — the same
-              condition 'theirs' already uses. Measured on 2026-10-22 in the real
-              editor, held on a real collision: ours:disabled, theirs:enabled,
-              resolved:enabled. Skip, the same morning: "the 'ours' button is
-              unresponsive". */}
+              and 'ours' means "publish what is in front of me" — the
+              same condition 'theirs' already uses. Measured on 2026-10-22 in the
+              real editor, held on a real collision: ours:disabled,
+              theirs:enabled, resolved:enabled. The 'ours' button looked
+              unresponsive. */}
           <button type="button" onClick={() => applyConflictSide('ours')} disabled={choosingIncoming || (!sourceHasConflictMarkers && !conflictMergeActive && !currentFileConflicted)}>{conflictMode === 'held' ? 'keep' : 'use'} {notice.yoursName}</button>
           <button type="button" onClick={() => applyConflictSide('theirs')} disabled={choosingIncoming || (!sourceHasConflictMarkers && !conflictMergeActive && !currentFileConflicted)}>{conflictMode === 'held' ? 'take' : 'use'} {notice.theirsName}</button>
           <button type="button" onClick={resolveConflict} disabled={choosingIncoming || !canResolveConflict}>resolved</button>

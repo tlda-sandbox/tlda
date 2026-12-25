@@ -11,7 +11,7 @@ export type PanelMaximizeControl = { maximized: boolean; toggle: () => void }
 // Batch all HUD panel chrome measures into one shared animation frame: every
 // queued panel runs its DOM/style reads first, then every panel runs its DOM
 // writes. Interleaving reads and writes across N mounted panels forced up to
-// 3*N synchronous layouts per frame during canvas pans in Skip's profiles.
+// 3*N synchronous layouts per frame during canvas pans in real profiles.
 // Shared HUD ancestors (fleet-hud-wrap, tl-canvas__in-front, etc.) are also
 // cached per frame so N panels do not repeat identical getComputedStyle calls.
 type ComputedStyleReader = (el: Element) => CSSStyleDeclaration
@@ -401,7 +401,7 @@ function useHudPanelChrome(editor: Editor) {
     // Only a scroll of the document or of a box that contains the anchor can
     // move it. Every chat log's scroll reaches this capture listener, and
     // measuring every panel's chrome for each of them was a forced layout per
-    // open panel per scrolled frame in Skip's tab (23 panels).
+    // open panel per scrolled frame in one tab (23 panels).
     const scrolled = (event: Event) => {
       const target = event.target
       if (target instanceof Node && !target.contains(anchor)) return

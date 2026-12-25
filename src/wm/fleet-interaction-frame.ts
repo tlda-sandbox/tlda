@@ -8,11 +8,11 @@ import type { LayerHit, LayerId } from './wm-core'
  * The frame a gesture is happening in: which viewport projected it, and — the
  * part that was missing — **which layer that viewport draws into.**
  *
- * Skip, 2026-08-13 04:17:59 EDT: *"Obviously, the React context and the window
- * manager's registry have to agree"*. This is where they meet. The viewport id
- * comes from React, the layer comes from the WM registry, and the resolution
- * is carried on the frame so that every consumer of the gesture is working from
- * the same answer rather than each deciding for itself.
+ * The React context and the window manager's registry have to agree. This is
+ * where they meet. The viewport id comes from React, the layer comes from the WM
+ * registry, and the resolution is carried on the frame so that every consumer of
+ * the gesture is working from the same answer rather than each deciding for
+ * itself.
  *
  * `resolution` is kept rather than reduced to a layer id, because *no layer* and
  * *a layer we could not resolve* are different facts and a consumer has to be
@@ -68,13 +68,13 @@ export function fleetPointerEventPagePoint(
 /**
  * The shapes under a gesture's point, decided in each shape's own layer.
  *
- * This is the interaction half of "shit in a layer stays in the layer". A hit
- * test that compares one page point against every candidate's page bounds is
- * asking whether two numbers match; when the candidates are in different layers
- * those numbers are measurements of different things, and the comparison
- * succeeds without meaning anything. `wm.hitTest` converts the probe point into
- * each candidate's layer first, so the hit is decided in the frame the shape
- * actually lives in.
+ * This is the interaction half of the rule that what is in a layer stays in
+ * that layer. A hit test that compares one page point against every candidate's
+ * page bounds is asking whether two numbers match; when the candidates are in
+ * different layers those numbers are measurements of different things, and the
+ * comparison succeeds without meaning anything. `wm.hitTest` converts the probe
+ * point into each candidate's layer first, so the hit is decided in the frame
+ * the shape actually lives in.
  *
  * Returns nothing when the gesture's own layer is unresolved — an unregistered
  * viewport has no frame to probe from, and probing from the document layer
@@ -92,8 +92,8 @@ export function fleetShapesUnderPointer(
   // defines (installTldaShapeLayers). The index page's editor and a standalone
   // chat's deliberately have no document layer: every shape in them resolves to
   // their core's root, so that is where their document is, and probing from it
-  // is exact. Asking such a core for `document-page` threw
-  // `Layer "document-page" is not defined` from a pill drop (Skip, 2026-12-02).
+  // is exact. Asking such a core for `document-page` threw `Layer
+  // "document-page" is not defined` from a pill drop.
   const probeLayerId = frame.resolution.kind === 'document' && !wm.hasLayer(frame.layerId) ? wm.rootLayerId : frame.layerId
   return wm.hitTest(pagePoint, probeLayerId, candidates, shape => {
     const bounds = editor.getShapePageBounds(shape.id)

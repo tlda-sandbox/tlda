@@ -23,10 +23,10 @@ import { deckPositionKey, fragmentKeyForSlide, nextSlideAction, prevSlideAction,
  * navigator does: the page view keeps a claimed deck live at any zoom, and
  * draws an unclaimed one as its mid-zoom sketch on a small screen.
  *
- * The camera is testing's (slideCamera), by Skip's rule that slides never clip
- * and never rescale (2026-11-11): the zoom comes from the deck's AUTHORED slide
- * size, never from a slide's measured height. A slide that fits is centred; a
- * taller one opens at its top at the same zoom and the reader pans down it.
+ * The camera is testing's (slideCamera), and slides never clip and never
+ * rescale: the zoom comes from the deck's AUTHORED slide size, never from a
+ * slide's measured height. A slide that fits is centred; a taller one opens at
+ * its top at the same zoom and the reader pans down it.
  *
  * Mounted for every Classroom page. A page that is not a deck never reports an
  * extent, so this renders nothing for it.

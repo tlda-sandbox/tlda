@@ -310,18 +310,17 @@ function takeHeaderToggle(solution: HTMLElement): (() => void) | null {
 /**
  * Open the solution callout, if it is a collapsible one and it is closed.
  *
- * Skip, 9/18: "hitting fwd/back like shoudld open the fking callout if it's
- * closed like; you don't see a sudent solution with the fking callout closed".
- * An answer beside a closed solution is marking against work he cannot see,
- * so showing a student opens what they are shown against.
+ * Moving between students opens the solution callout if it is closed. An
+ * answer beside a closed solution is marking against work the instructor
+ * cannot see, so showing a student opens what they are shown against.
  *
  * The classes are Bootstrap's, set directly rather than by clicking the
  * header: a header click toggles, which opens a closed callout and closes an
  * open one. Only the open direction is ever wanted here.
  *
  * Open-only, deliberately. Hiding the picked student unpairs but never closes:
- * closing would destroy state he may have set deliberately, including the
- * open state picking itself made.
+ * closing would destroy state the instructor may have set deliberately,
+ * including the open state picking itself made.
  */
 function openSolution(solution: HTMLElement) {
   const details = solution.matches('details') ? solution : solution.querySelector(':scope > details')
@@ -420,18 +419,17 @@ export function answerMarkup(answer: HTMLElement, displayName: string, doc: Docu
   for (const image of copy.querySelectorAll('img')) image.classList.add('darkmode-invariant')
   // AN ANSWER ARRIVES COLLAPSED, AND NOTHING IN THE PANE CAN OPEN IT.
   //
-  // The submission is Quarto-rendered, so an answer callout carries Bootstrap's
-  // collapse state: the body is `callout-collapse collapse` without `show`, the
-  // header is `collapsed`, `aria-expanded="false"`. That is inert markup here —
-  // the pane renders the clone as a document of its own and has no Bootstrap to
-  // toggle it — so the body is present in the DOM and hidden by CSS. Measured
-  // on his course: the pane's whole text was the header line, and the student's
-  // counts were in the element underneath it.
+  // The submission is Quarto-rendered, so an answer callout carries
+  // Bootstrap's collapse state: the body is `callout-collapse collapse` without
+  // `show`, the header is `collapsed`, `aria-expanded="false"`. That is inert
+  // markup here — the pane renders the clone as a document of its own and has
+  // no Bootstrap to toggle it — so the body is present in the DOM and hidden by
+  // CSS. Measured on a real course: the pane's whole text was the header line,
+  // and the student's counts were in the element underneath it.
   //
-  // Skip, on the shot that showed it: "it shows the answer next to a collapsed
-  // solution callout / that shouldnt be possible". Beyond looking wrong it is a
-  // trap — marking what is in front of you draws on the template while their
-  // work sits hidden below.
+  // An answer must never show next to a collapsed solution callout. Beyond
+  // looking wrong it is a trap — marking what is in front of you draws on the
+  // template while their work sits hidden below.
   //
   // Expanded on the clone, beside the header strip that is already happening
   // here, rather than with a stylesheet rule. A CSS override would be a second
@@ -563,8 +561,7 @@ export function installSolutionMarking(doc: Document, options: SolutionMarkingOp
     const list = doc.createElement('div')
     // `tlda-scroll`: the page's bridge hands every wheel to the canvas unless
     // it lands inside an element with this class, so without it a class of
-    // forty-four names could never be scrolled through. Skip, 2026-10-14, on
-    // the list: "there is no way to select or scroll within it".
+    // forty-four names could never be scrolled through.
     list.className = `${PICK_CLASS}-list tlda-scroll`
     list.setAttribute('role', 'listbox')
     list.setAttribute('aria-label', `Students' answers for ${exerciseId}`)
@@ -882,8 +879,8 @@ export function installSolutionMarking(doc: Document, options: SolutionMarkingOp
     solution.addEventListener('shown.bs.collapse', onNativeOpen)
     solution.addEventListener('click', onPlainSolutionClick)
     host.append(chrome)
-    // Nobody picked, and nothing fetched: a chapter he is only reading does not
-    // ask for the class. Skip: "it shouldnt autoopen shit".
+    // Nobody picked, and nothing fetched: a chapter someone is only reading
+    // does not ask for the class.
     void renderSelection()
 
     cleanups.push(() => {

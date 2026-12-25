@@ -1,12 +1,12 @@
 /**
  * Canvas-marks core (v1): pure data functions with ZERO runtime imports.
  *
- * v1 redesign (Skip, 2026-09-28): a mark counts by WHERE it sits, not by
- * which target it hits. Position in plot coordinates is the observation;
- * the hollow guide dots are a hint for the eye, used here only as
- * calibration — circles at known data positions, fit to an affine map
- * that converts any mark centroid to (x, y). Units, claiming radii and
- * nearest-dot votes are gone; what remains is geometry plus storage.
+ * v1 redesign: a mark counts by WHERE it sits, not by which target it
+ * hits. Position in plot coordinates is the observation; the hollow
+ * guide dots are a hint for the eye, used here only as calibration —
+ * circles at known data positions, fit to an affine map that converts
+ * any mark centroid to (x, y). Units, claiming radii and nearest-dot
+ * votes are gone; what remains is geometry plus storage.
  *
  * Kept dependency-free so node can test it without importing tldraw
  * (whose package entry hangs under node) or Plot. Everything here is
@@ -59,9 +59,9 @@ export const GUIDE_DATA_ROWS: VPoint[] = [
  * and 1. Declared BY THE FIGURE, next to its other declarations — the
  * resolver snaps to whatever lattice it is given and assumes nothing
  * about binary. A continuous axis declares null and passes values
- * through untouched (Skip's "numeric axis · position → number"). Note
- * the guides jitter around the lattice (±.05) while the ticks are
- * exact: calibration and snapping are different declarations.
+ * through untouched. Note the guides jitter around the lattice (±.05)
+ * while the ticks are exact: calibration and snapping are different
+ * declarations.
  */
 export const BERKELEY_WARMUP_LATTICE: { x: number[] | null; y: number[] | null } = {
   x: [0, 1],
@@ -186,17 +186,17 @@ export const DOT_TINY_VB = 2
 export const DOT_BOUNDS_MARGIN_VB = 20
 
 /**
- * Is this mark a dot at all — Skip's "recognize a dot", as a shape
- * judgement on decoded geometry, explicitly not recognition: a short
- * compact mark inside the plot area is a dot; a long thin stroke, a
- * scribble sprawling across the figure, or ink outside the plot is not
- * and must never become a data row. Points in viewBox coordinates.
+ * Is this mark a dot at all — a shape judgement on decoded geometry,
+ * explicitly not recognition: a short compact mark inside the plot
+ * area is a dot; a long thin stroke, a scribble sprawling across the
+ * figure, or ink outside the plot is not and must never become a data
+ * row. Points in viewBox coordinates.
  *
- * The floor is his requirement, not a tuning knob: "that way we can
- * draw annotations without getting dots." The classroom canvas will
+ * The floor is a requirement, not a tuning knob: it lets people draw
+ * annotations without getting dots. The classroom canvas will
  * routinely carry pen marks — underlines, crossings-out, arrows, notes
  * — that must stay invisible to the table. Widening this gate to catch
- * an edge case breaks that requirement and needs his word, not ours.
+ * an edge case breaks that requirement and needs a product decision.
  */
 export function isDot(
   points: VPoint[],
@@ -480,7 +480,7 @@ export function compactJ(current: Map<string, number>): Map<string, number> | nu
   return out
 }
 
-/** Dots as OJS rows, in j order: Skip's j | x_j | y_j plus the group. */
+/** Dots as OJS rows, in j order: j | x_j | y_j plus the group. */
 export function dotRows(
   dots: { id: string; x: number | null; y: number | null; w: number | null; j: number }[],
 ): DotRow[] {
@@ -694,12 +694,12 @@ export const BERKELEY_FIGURE: FigureDescriptor = {
 }
 
 /**
- * The Candy-day population grid, declared by candy-writer (chat#9787729).
- * x is the person j, y is the preference (0 prefers A, 1 prefers B), and
- * the ink colour is the prime that person chose — red 0, green 1. The
- * group is NOT on the x axis deliberately: if the column were the prime,
- * the colour would only repeat it and colouring a circle would stop being
- * the student's elective choice.
+ * The Candy-day population grid, declared by candy-writer. x is the
+ * person j, y is the preference (0 prefers A, 1 prefers B), and the ink
+ * colour is the prime that person chose — red 0, green 1. The group is
+ * NOT on the x axis deliberately: if the column were the prime, the
+ * colour would only repeat it and colouring a circle would stop being the
+ * student's elective choice.
 
  */
 export const CANDY_FIGURE: FigureDescriptor = {

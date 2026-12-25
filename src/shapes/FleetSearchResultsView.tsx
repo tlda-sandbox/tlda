@@ -196,12 +196,10 @@ export function FleetSearchResultsView({
     0,
   )
   const showLoadMore = hasMore || locallyHidden > 0
-  // His word is "messages", so the button says messages. It cannot come from the
+  // People say "messages", so the button says messages. It cannot come from the
   // group label: those are fixed in shared/fleet-search-query.mjs as Agents,
   // Conversation, Documents, Session Logs and Activity, so a label-derived noun
-  // can say "Show more conversation" but never his sentence. Caught by
-  // search-pm exercising this branch, and it was my claim to have used his
-  // words while deriving the noun from the label instead.
+  // can say "Show more conversation" but never "Show more messages".
   const hasConversation = resultGroups.some(group => group.id === 'conversation' && group.results.length > 0)
   const loadMoreNoun = hasConversation ? 'messages' : 'results'
   const renderResult = (r: any, i: number, groupId: string) => {
@@ -344,11 +342,8 @@ export function FleetSearchResultsView({
         )
       })}
       {/* One control, and it does the thing it is named after.
-          Skip, 2026-08-27: "it says more. you click more and you see 'show ore
-          messages' which you click and then get more messages ... like, just
-          show 'show more messages' in the first place. why the indirection"
-          The indirection was two controls in series: `More` fetched the next
-          page, and the page's extra rows landed BEHIND each group's own
+          The indirection was two controls in series: `More` fetched the
+          next page, and the page's extra rows landed BEHIND each group's own
           "Show N more" -- so fetching more messages produced another button
           rather than messages. This expands every group and fetches in the same
           click, and it is the only control on the card, so there is nothing left

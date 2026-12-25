@@ -2,7 +2,7 @@
 //
 // `ErrorBoundary` (App.tsx, SvgDocument.tsx) catches render-path errors only, and
 // `logger.ts` batches for 250ms before POSTing — so a page that dies takes its
-// buffer with it. Everything we knew about these came from Skip telling us.
+// buffer with it. Everything we knew about these came from people telling us.
 //
 // `navigator.sendBeacon` is the one transport that survives a dying page: the
 // browser owns the request after the document is gone. So this is a handler and a

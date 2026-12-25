@@ -44,13 +44,13 @@
  * by the iframe's screen position and the gate rejects the world — again
  * zero rows, zero errors. Both silent-zero modes now log.
  *
- * J LABELS. Each dot gets a small grey index label beside it on the
- * canvas (Skip's solution.grid(numbered=TRUE) style), a real tldraw text
- * shape with a deterministic id (`shape:cdl-<strokeId>`) so two sessions
- * converge on one label instead of racing duplicates. `j` is display
- * position only: lowest-free gap-fill on arrival, compaction to 1..n
- * after 60s of mark-write quiet, and a renumber never moves a key. Named
- * card grids label by their snapped x coordinate while keeping those slots.
+ * J LABELS. Each dot gets a small grey index label beside it on the canvas
+ * (the solution.grid(numbered=TRUE) style), a real tldraw text shape with a
+ * deterministic id (`shape:cdl-<strokeId>`) so two sessions converge on one
+ * label instead of racing duplicates. `j` is display position only:
+ * lowest-free gap-fill on arrival, compaction to 1..n after 60s of
+ * mark-write quiet, and a renumber never moves a key. Named card grids
+ * label by their snapped x coordinate while keeping those slots.
  *
  * HONEST LIMITATIONS (v1):
  * - The No Solution tab must be visible for a mark to resolve. Strokes made
@@ -170,7 +170,7 @@ export function readDots(
 
 /**
  * Every red/green draw or highlight stroke on the current page, in page
- * coordinates. Highlight included: it is the tool Skip reaches for, and
+ * coordinates. Highlight included: it is the tool people reach for, and
  * its segments share the draw path+dim format. Color families claim;
  * anything else is ink.
  */
@@ -212,13 +212,13 @@ function collectStrokes(editor: Editor): PlacedStroke[] {
 
 
 /**
- * The live population table: Skip's own columns — one row per dot,
- * `j | x_j | y_j`, the row rendered in the mark's color so the group
- * stays legible without a fourth column. An erased dot empties its row
- * in place (j stays, cells blank, row faded) rather than vanishing.
- * This is the "the marks are data" half of the panel. Plain inline
- * styles, no framework classes: it renders inside the quarto iframe
- * and must not depend on the host page's CSS.
+ * The live population table: one row per dot, `j | x_j | y_j`, the row
+ * rendered in the mark's color so the group stays legible without a
+ * fourth column. An erased dot empties its row in place (j stays,
+ * cells blank, row faded) rather than vanishing. This is the "the
+ * marks are data" half of the panel. Plain inline styles, no framework
+ * classes: it renders inside the quarto iframe and must not depend on
+ * the host page's CSS.
  */
 export function buildLiveTable(
   rows: DotRow[],
@@ -589,8 +589,8 @@ function attachResolvedFigure(
   let pushMarks: (() => void) | null = null
   let livePanel: HTMLDivElement | null = null
   // The overlay the R toggle opens. The live table lives in it, off the
-  // slide's flow: anything that takes space on a slide is a slide element
-  // (Skip, chat#10435605).
+  // slide's flow: anything that takes space on a slide is a slide
+  // element.
   let rPanel: HTMLDivElement | null = null
   let liveTableVariable: { delete?: () => void } | null = null
   // Manual WebR fallback override: when non-null, its rows replace canvas-drawn

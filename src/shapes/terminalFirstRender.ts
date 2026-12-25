@@ -5,8 +5,8 @@ import { log } from '../logger'
  * One client-log line (`terminal-first-render`) when a terminal first draws
  * written content: which surface it is, and whether its Terminal is fresh.
  *
- * xterm's DOM renderer measures every new glyph once per Terminal instance
- * (a forced layout per glyph, ~390 for a Claude Code screen), and in Skip's
+ * xterm's DOM renderer measures every new glyph once per Terminal instance (a
+ * forced layout per glyph, ~390 for a Claude Code screen), and in real
  * browser profiles that work ran with no app frame on the stack, so the
  * profile cannot say which terminal paid it. This line can: a fresh Terminal
  * pays the measuring, a reused one does not.

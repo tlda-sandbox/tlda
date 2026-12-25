@@ -5,8 +5,7 @@ import { STORE_HTTP } from './activeConfig'
  * "Post" in the document panel's tab row: an operator posts the item they are
  * viewing to the class site (server/routes/course-site-post.mjs).
  *
- * Quiet by design (Skip, 2026-12-02: "please don't create something
- * disruptive"): one small item that renders only when the server says this
+ * Quiet by design: one small item that renders only when the server says this
  * viewer may post this project. The first click only asks — "Post to course
  * site?" for five seconds — and only a second click on the same item posts. It
  * then reads Posting…, and its outcome shows in the same place for half a

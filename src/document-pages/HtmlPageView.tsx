@@ -166,11 +166,11 @@ export abstract class HtmlPageShapeUtilBase extends BaseBoxShapeUtil<any> {
    * Keep the pages near the viewport out of the cull, so their iframes are
    * already loaded when you reach them.
    *
-   * Skip: "right now, I change to a slide, and it's just not there." tldraw
-   * culls strictly to the viewport, which unmounts the neighbouring pages —
-   * and an unmounted shape has no component, so the near-viewport check inside
-   * it never runs. That check could not have prefetched anything; this is the
-   * gate above it, and `canCull` is where tldraw asks.
+   * Changing to a slide used to find nothing there. tldraw culls strictly to
+   * the viewport, which unmounts the neighbouring pages — and an unmounted
+   * shape has no component, so the near-viewport check inside it never runs.
+   * That check could not have prefetched anything; this is the gate above it,
+   * and `canCull` is where tldraw asks.
    *
    * Same rule as the component's, and for the same reason: a margin of whole
    * pages on each axis. It does not care which way the document runs, and it
@@ -396,9 +396,8 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shap
     editor.getCurrentToolId() === 'text-select', [editor])
   const isBrowseTool = useValue('browse-tool', () =>
     editor.getCurrentToolId() === 'select', [editor])
-  // A page can declare that it has nothing to interact with. Skip: "on a slide
-  // by slide basis, some slides are just inert, and we may as well have the
-  // ability to say so."
+  // A page can declare that it has nothing to interact with. Some slides are
+  // inert, and this lets a slide say so.
   //
   // It has to be honoured HERE, by the parent, and that is the whole point.
   // HTML's own `inert` makes a subtree non-interactive *within its document*, so
@@ -505,17 +504,16 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shap
   // Viewport gating: render the iframe when the page is near the viewport, on
   // both axes, with the margin measured in PAGES.
   //
-  // Skip: "I think you need to change the prefetch window or maybe prefetch
-  // doesn't run because of the direction. Because, like, right now, I change to
-  // a slide, and it's just not there."
+  // Changing to a slide used to find nothing there, and it could have been the
+  // prefetch window or the direction of travel.
   //
-  // Both of his candidates were the same mistake. This used to sniff `isSlide`
-  // out of the URL and then branch: a vertical gate that ran FIRST and returned
-  // early, plus a horizontal one only decks reached — so the axis a document
-  // runs along decided whether prefetch happened at all. And the margin was
-  // measured in viewport multiples, which means it silently shrinks when pages
-  // move further apart. Slides had just gone from 32 apart to half a slide, so
-  // the same multiple covered a third fewer of them.
+  // Both were the same mistake. This used to sniff `isSlide` out of the URL
+  // and then branch: a vertical gate that ran FIRST and returned early, plus a
+  // horizontal one only decks reached — so the axis a document runs along
+  // decided whether prefetch happened at all. And the margin was measured in
+  // viewport multiples, which means it silently shrinks when pages move further
+  // apart. Slides had just gone from 32 apart to half a slide, so the same
+  // multiple covered a third fewer of them.
   //
   // A page's own size is the unit that makes both go away: PREFETCH_PAGES pages
   // either side, on each axis, whichever way the document runs and however far
@@ -1181,13 +1179,9 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shap
       >
         {pageHost.pageHeader(shape, urlWithParams)}
         {/* =====================================================================
-            DO NOT CHANGE — SLIDE UNCLIPPING INVARIANT (Skip, 2026-11-05):
-            "slide rects shouldn't clip / like if content overflows fking let it.
-             if there's a faint line through it who gives a fuck / just make shit
-             less brittle plz like designing around correct measurement or wahtever
-             like not cool"
-            "re unclipping: like this fucking like it was done and then it wasn't.
-             so a comment is warranted imo / saying like don't change"
+            DO NOT CHANGE — SLIDE UNCLIPPING INVARIANT: slide rects do not
+            clip. Content that overflows just shows, even if a faint line runs
+            through it. This was fixed once and then undone, so leave it alone.
 
             A browser <iframe> clips its painted contents at the <iframe>'s own
             DOM width/height regardless of `overflow: visible` inside or outside

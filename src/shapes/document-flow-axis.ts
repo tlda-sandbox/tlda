@@ -6,9 +6,8 @@ import { isDeckWritingShape } from '../loaders/deckWriting'
  * The axis a document's pages run along, and the rule that everything about
  * HUD placement is stated in.
  *
- * Skip: "the shapes on the HUD are in a fixed position relative to the fucking
- * screen in one direction and the slides in the other. Right? Like so it's not
- * a hack. It's just the fucking rule."
+ * The HUD's shapes are fixed relative to the screen in one direction and
+ * relative to the slides in the other. That is the rule, not a hack.
  *
  * So: **screen-fixed along the flow axis, document-fixed across it.** A paper
  * runs down the canvas, so its HUD holds a height on screen and lives in the
@@ -66,8 +65,8 @@ export function documentFlowAxis(
   // strip shape is authored at single-slide size and only resizes to the
   // strip when the deck bridge reports the extent (htmlLoader), so an aspect
   // test reads 'y' until the bridge speaks and the fix goes inert exactly
-  // when the deck is still loading. Skip, 2026-09-28: the axis is part of
-  // the format. Both callers are HUD-context and want the viewed document.
+  // when the deck is still loading. The axis is part of the format. Both
+  // callers are HUD-context and want the viewed document.
   const viewedDeck = spatialDeckStripInView(editor)
   if (viewedDeck) return isDeckWritingShape(viewedDeck.shape) ? 'y' : 'x'
   const bounds = getPageBounds(editor)

@@ -8,7 +8,7 @@ const CLICK_SLOP_PX = 4
  * there. A selected fleet shape in the HUD is a drag handle (`fleet-drag-mode`
  * makes its content inert so tldraw can move it), and placing an editor leaves
  * it selected, so the first click into its text landed on the handle and the
- * editor never focused. Skip, 2026-12-01: plain file editing. A press that
+ * editor never focused. It should work like plain file editing. A press that
  * moves is left to tldraw exactly as before, and every other fleet shape keeps
  * the drag-handle rule.
  *

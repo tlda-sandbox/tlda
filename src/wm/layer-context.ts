@@ -1,9 +1,8 @@
 /**
  * Which layer am I on — asked once, answered from one place.
  *
- * Skip, 2026-08-13 04:17:59 EDT, naming this as the second of the two things
- * that make layers real: *"And b like, Obviously, the React context and the
- * window manager's registry have to agree"*.
+ * This is the second of the two things that make layers real: the React context
+ * and the window manager's registry have to agree.
  *
  * There were two answers to that question. React knows which viewport is
  * rendering a component — `VisibilityViewportContext` carries the id. The WM

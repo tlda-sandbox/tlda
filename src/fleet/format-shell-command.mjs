@@ -1,8 +1,7 @@
 /**
  * A shell one-liner, laid out so it can be read.
  *
- * Skip, 2026-08-25, looking at a Bash card in chat: "we gotta do a bash
- * formatter dude ... all scrolled offscreen."
+ * Without formatting, a long Bash command in a chat card runs off the screen.
  *
  * An agent writes a command as one line however long it is, and the card puts
  * that line in a `<pre>`, so everything past the panel's width is off the side

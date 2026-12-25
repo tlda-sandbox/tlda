@@ -956,8 +956,8 @@ export function SlidesNavigator({ editor, document, embedded = false, linked = f
   // Keyboard Left keeps its fragment-first behavior. The left edge button
   // jumps directly to the previous slide instead. Stepping back past this
   // slide's first fragment lands on the previous slide completed, as Reveal's
-  // own prev() does (Skip, chat#10867272): a published copy of the deck and
-  // the canvas presenter agree on reverse.
+  // own prev() does: a published copy of the deck and the canvas presenter
+  // agree on reverse.
   const handlePrev = useCallback(() => {
     const box = controlBoxes()[currentSlide]
     if (!box) return
@@ -1228,7 +1228,7 @@ export function SlidesNavigator({ editor, document, embedded = false, linked = f
 
   // Rendered directly: this mounts inside tldraw's InFrontOfTheCanvas chrome
   // (SlideNavSlot), where the layering and event handling are correct. A
-  // document.body portal does not work in tldraw — Skip's repair.
+  // document.body portal does not work in tldraw.
   return (
     <>
       {away ? null : nav}

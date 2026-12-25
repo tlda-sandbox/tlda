@@ -1,18 +1,16 @@
 // Every path that can delete a fleet pill, and what was true when it did.
 //
-// Skip: "WHAT ABOUT POPPING PILLS DUDE … IS THERE NO INSTRUMENTATION YOU CAN DO?"
-// There wasn't. Pills are deleted from four independent places and none of them
-// said so, which makes "it popped" unattributable and left reading the code as
-// the only tool — three fixes tonight came out of that and none of them was the
-// one he was hitting.
+// Pills are deleted from four independent places and none of them said so, which
+// makes "it popped" unattributable and left reading the code as the only tool —
+// three fixes came out of that and none of them was the one people were hitting.
 //
-// The instrument then claimed a coverage it did not have. On 2026-08-07 the live
-// box's 6.1 GB client.log held ZERO records from this module while pills were
-// popping under him, because only three deleters called it and none of them was
-// on the path a roster drag takes. The four pointer-handler surfaces — roster,
-// search, chat, highlighter — each carry their own copy of the same drop/cancel
-// pair, and all eight deleted silently. An instrument that is quiet on the busy
-// path is worse than none: it reads as "that deleter did not fire".
+// The instrument then claimed a coverage it did not have. The live box's 6.1 GB
+// client.log once held ZERO records from this module while pills were popping,
+// because only three deleters called it and none of them was on the path a roster
+// drag takes. The four pointer-handler surfaces — roster, search, chat,
+// highlighter — each carry their own copy of the same drop/cancel pair, and all
+// eight deleted silently. An instrument that is quiet on the busy path is worse
+// than none: it reads as "that deleter did not fire".
 //
 // So deleting a pill and recording it are now ONE call, deleteFleetPill. A new
 // delete site cannot be added without an entry in FleetPillDeleter, which is the

@@ -5,32 +5,29 @@ import './BookLayersControl.css'
 
 // The layers control: which layers are shown, and which one takes your marks.
 //
-// Skip, 02:08 EDT: "you select any number of layers to be visible and one to be
-// the current write target." Two selections with different cardinalities, so two
-// affordances per row — press the name to write there, tick the box to see it.
+// Any number of layers can be visible and one is the current write target. Two
+// selections with different cardinalities, so two affordances per row — press the
+// name to write there, tick the box to see it.
 //
-// Skip, 02:10 EDT: "btw there shlils be layer icons in the old presentation
-// mode" — and there are. `src/pills/AnnotationVisibilityPill.tsx` is a pill with
-// a stacked-layers glyph and a popup, so this is a pill with a stacked-layers
-// glyph and a popup. It is deliberately not that component: that one's "layers"
-// are own-versus-others' annotations inside a single room at three opacities,
-// which is a different thing wearing the same word. Sharing the look without
-// sharing the model is the point.
+// The layer icons come from the old presentation mode:
+// `src/pills/AnnotationVisibilityPill.tsx` is a pill with a stacked-layers glyph
+// and a popup, so this is a pill with a stacked-layers glyph and a popup. It is
+// deliberately not that component: that one's "layers" are own-versus-others'
+// annotations inside a single room at three opacities, which is a different thing
+// wearing the same word. Sharing the look without sharing the model is the point.
 //
 // It appears only for a reader who has more than one layer. Someone not enrolled
 // has the book's layer and nothing else, so there is no choice to make and no
 // control: the book is exactly what it was for them.
 //
-// Skip, 02:09 EDT: "and prob on selection the layer menu becomes a move-to-layer
-// menu", "like if you have selected an annotation". So it is one control with two
-// readings rather than two controls:
+// When an annotation is selected, the layer menu becomes a move-to-layer menu. So
+// it is one control with two readings rather than two controls:
 //
 //   nothing selected      where do my next marks go
 //   annotation selected   move these to layer X
 //
-// Which is what makes his opening question answerable — "so students cant submit
-// their stuff to the common layer?" Work privately on your own layer, select it,
-// move it to the class's.
+// This is how students put their work on the common layer. Work privately on your
+// own layer, select it, move it to the class's.
 
 /** Two stacked layers, with the named one filled and the other an outline. */
 function LayersIcon({ upper }: { upper: boolean }) {
@@ -141,11 +138,12 @@ export function BookLayersControl({
                   <LayersIcon upper={layer.id !== 'common'} />
                   <span>{layer.label}</span>
                 </button>
-                {/* Skip: "we can expose, like, move and copy." Two operations on
-                    one destination, so the destination is the row and the verb is
-                    the button — rather than a mode you set first and then forget
-                    you are in. His follow-on, "or will move always be a copy?",
-                    is unanswered, so both are offered and neither is assumed. */}
+                {/* Move and copy are two operations on
+                    one destination, so the destination is the
+                    row and the verb is the button — rather than a mode you set
+                    first and then forget you are in. Whether a move should always
+                    be a copy is undecided, so both are offered and neither is
+                    assumed. */}
                 {moving && (
                   <button
                     type="button"

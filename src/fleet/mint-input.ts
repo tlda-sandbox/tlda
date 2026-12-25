@@ -65,10 +65,10 @@ export function applyMintCandidate(input: string, candidate: string): string {
 
 // ---- Mint options: machine, the model's own options (effort, ...), seat ----
 //
-// Skip (chat#11015440): machine, effort and seat are each a labelled
-// `key: value` choice in one row, effort no longer a bare value. All three are
-// `key:value` tokens in the mint text; machine and seat route the launch and
-// never reach the daemon as model options.
+// Machine, effort and seat are each a labelled `key: value` choice in one row,
+// effort no longer a bare value. All three are `key:value` tokens in the mint
+// text; machine and seat route the launch and never reach the daemon as model
+// options.
 
 export type MintOptionSpec = { default: string; values: Record<string, { options?: Record<string, MintOptionSpec> }> }
 export type MintOptionSpecs = Record<string, MintOptionSpec>
@@ -173,8 +173,8 @@ export function mintOptionLabels(specs: MintOptionSpecs, options: Record<string,
 /**
  * Completion for an option token. Before the colon it offers option names; once
  * what is typed names exactly one option, that option's values unfold beneath
- * it (Skip, chat#11015457: typing `eff` unfolds the effort levels). After the
- * colon it offers that option's values.
+ * it (typing `eff` unfolds the effort levels). After the colon it offers that
+ * option's values.
  */
 export function mintOptionCandidates(prefix: string, specs: MintOptionSpecs): string[] {
   const colon = prefix.indexOf(':')

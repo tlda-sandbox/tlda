@@ -4,10 +4,10 @@ import { log } from './logger.ts'
  * webNotifications.ts — OS-level Web Notifications for fleet items.
  *
  * The in-canvas Notifications panel (FleetNotificationsShape) only exists
- * while Skip is looking at the tab. His ask: OS notifications "would make it
- * even more likely i'd see it". This module raises a real `Notification` for
- * each new item that lands in an attention panel — `hud` or `list` — and
- * nothing else: suggest chips and chat-only items are already where he looks.
+ * while someone is looking at the tab. OS notifications make it more likely
+ * that they see it. This module raises a real `Notification` for each new
+ * item that lands in an attention panel — `hud` or `list` — and nothing else:
+ * suggest chips and chat-only items are already where they look.
  *
  * No service worker: fleet events arrive over the page's own socket, so there
  * is nothing to deliver while the page is closed, and a worker would add no
@@ -36,7 +36,7 @@ export type NotificationCtor = new (
 /**
  * Placement wins, except suggest chips never notify: they render inline in
  * the chat they belong to, so an OS notification for each one is pure alarm
- * fatigue (Skip, 9/30: todd's "hand off" / "get qa" chips buzzing the iMac).
+ * fatigue.
  */
 export function shouldNotifyForItem(item: Pick<NotifiableItem, 'present' | 'kind'> | null | undefined): boolean {
   if (!item || item.kind === 'suggest') return false

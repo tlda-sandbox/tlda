@@ -155,8 +155,7 @@ export function paperCardPoint(editor: Editor) {
 /**
  * Put a card on the canvas at `pagePoint`: what a chip's hover viewer shows,
  * set down where it was dropped. Every drop of a reference that has a viewer
- * comes here (Skip, 2026-10-11: "anything that has a hover that is a viewer, I
- * should be able to drag onto the canvas").
+ * comes here.
  */
 export function createDocCard(
   editor: Editor,
@@ -465,7 +464,7 @@ function usePlaceOnAnchor(editor: Editor, shape: any) {
  * Another document, or another version of this one, open beside the work: a
  * live view onto its rendered page, scrolled to a place. Scroll it, zoom it,
  * draw on it with the pen. Where it comes from shows on hover; there is no bar
- * and no buttons (find-and-cards spec, Skip 2026-10-10).
+ * and no buttons.
  */
 function DocCard({ shape }: { shape: any }) {
   const editor = useEditor()

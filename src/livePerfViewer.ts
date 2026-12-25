@@ -1,4 +1,4 @@
-// The viewer tag every live-perf payload carries, so samples from Skip's
+// The viewer tag every live-perf payload carries, so samples from a person's
 // browser stay separable from agent browsers.
 //
 // The source is the fleet identity — the same `getHumanId`/`getHumanName` the

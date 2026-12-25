@@ -168,10 +168,10 @@ function CanvasControlsSlot() {
   return <>{content}</>
 }
 
-// Slots rendered inside InFrontOfTheCanvas — read content from context
-// so the memoized components callback doesn't need to close over changing state
-// Slide navigator slot: solo/routed and embedded-book navigators mount in
-// chrome, never through a body portal (Skip: portals do not work in tldraw).
+// Slots rendered inside InFrontOfTheCanvas — read content from context so the
+// memoized components callback doesn't need to close over changing state Slide
+// navigator slot: solo/routed and embedded-book navigators mount in chrome,
+// never through a body portal (portals do not work in tldraw).
 const SlideNavContext = createContext<React.ReactNode>(null)
 function SlideNavSlot() {
   const content = useContext(SlideNavContext)
@@ -609,12 +609,12 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
 
   // Presentation: broadcast presenter identity.
   //
-  // This used to put viewers into draft mode as well. Skip rejected draft mode
-  // itself — "not the fking mode itself" — and its controls have left this
-  // surface, so entering viewers into a mode they cannot see or leave would
-  // strand their marks: created as drafts, never publishable. `draftMode` is
-  // module state defaulting to false and is not persisted, so removing this
-  // leaves it off rather than leaving anyone in it.
+  // This used to put viewers into draft mode as well. Draft mode itself is
+  // gone and its controls have left this surface, so entering viewers into a
+  // mode they cannot see or leave would strand their marks: created as drafts,
+  // never publishable. `draftMode` is module state defaulting to false and is
+  // not persisted, so removing this leaves it off rather than leaving anyone
+  // in it.
   //
   // The mechanism is untouched. `annotationVisibility.ts` still tracks,
   // publishes and toggles drafts for whatever mounts a control for it.
@@ -1342,14 +1342,12 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
         <BookLayersSlot />
         {/* The draft-mode pills are gone from this row.
          *
-         * Skip, 2026-09-02 03:45:47 EDT: "yeah, the draft mode layer icons were
-         * suppsoed to be borrowed; not the fking mode itself." Both of these sat
-         * where the layers control now sits, and `AnnotationVisibilityPill` is a
-         * pill with a stacked-layers glyph whose "layers" are own-versus-others'
-         * annotations at three opacities — a different thing wearing the same
-         * word, and the thing he was looking at when he called the layers UI
-         * draft mode. Leaving them beside the real control would offer him two
-         * layer menus, one of which he has rejected.
+         * Only the draft mode layer icons were meant to be borrowed,
+         * not the mode. Both of these sat where the layers control now sits, and
+         * `AnnotationVisibilityPill` is a pill with a stacked-layers glyph whose
+         * "layers" are own-versus-others' annotations at three opacities — a
+         * different thing wearing the same word. Leaving them beside the real
+         * control would offer two layer menus, only one of which is wanted.
          *
          * The draft mechanism itself is untouched: `annotationVisibility.ts`
          * still tracks drafts, publishes them, and toggles the mode for whatever
@@ -1484,10 +1482,10 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             shapeCount: editor.getCurrentPageShapes().length,
           })
 
-          // Snapping is off, everywhere, always. Skip noticed a sticky jumping
-          // as he dragged it: "we should just disable snap to grid entirely."
-          // It is a tldraw user preference, so it persists per browser profile
-          // and would otherwise come back on a machine where it was ever on.
+          // Snapping is off, everywhere, always. It made a sticky jump as it
+          // was dragged. It is a tldraw user preference, so it persists per
+          // browser profile and would otherwise come back on a machine where
+          // it was ever on.
           editor.user.updateUserPreferences({ colorScheme: getStoredScheme(), isSnapMode: false })
 
           // Patch isInAny NARROWLY for SelectionFg only.

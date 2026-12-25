@@ -93,9 +93,8 @@ export function translateFleetHudAnchorForDocumentWrap({
 /**
  * Where the HUD's camera sits.
  *
- * Skip: "the shapes on the HUD are in a fixed position relative to the fucking
- * screen in one direction and the slides in the other. Right? Like so it's not
- * a hack. It's just the fucking rule."
+ * The HUD's shapes are fixed relative to the screen in one direction and relative
+ * to the slides in the other. That is the rule, not a hack.
  *
  * In one sentence with no document type in it: **screen-fixed along the axis the
  * pages flow, document-fixed across it.**
@@ -103,19 +102,18 @@ export function translateFleetHudAnchorForDocumentWrap({
  * - Along the flow: the layout's near edge sits `screenPad` from the edge of the
  *   screen and stays there while you move through the document. You travel on
  *   this axis, so the HUD has to hold still on it.
- * - Across the flow: the layout's far edge sits `marginGap` before the
- *   document's near edge, projected to screen — it lives in the margin and moves
- *   with the document. Skip: "the distance between nearest lines — the margin for
- *   the document and the near edge for the layout."
+ * - Across the flow: the layout's far edge sits `marginGap` before the document's
+ *   near edge, projected to screen — it lives in the margin and moves with the
+ *   document. The gap is the distance between nearest lines: the document's
+ *   margin and the layout's near edge.
  *
  * A paper flows down, so it is screen-fixed vertically and rides in the side
  * margin. A deck flows across, so it is screen-fixed horizontally and rides in
  * the margin above. Both are this function with a different axis; neither is a
  * case, and there is no branch on which kind of document it is. The rule holds
- * unconditionally: when the slides fill the viewport the margin is off screen
- * and the band goes with it. Skip chose that explicitly, 2026-09-28: "the pure
- * plz". An unpositioned band tracks back on its own as room returns; a
- * positioned one holds where it was saved.
+ * unconditionally: when the slides fill the viewport the margin is off screen and
+ * the band goes with it. That is deliberate. An unpositioned band tracks back on
+ * its own as room returns; a positioned one holds where it was saved.
  *
  * Every term is read off the layout's own bounds, which is what lets it place a
  * layout whose shapes are somewhere unexpected rather than trusting a stored
@@ -153,48 +151,41 @@ export function computeFleetHudDefaultAnchor({
   // far edge is on the FAR side — and anchoring that in the near margin drags
   // the entire arrangement, document-shaped gap and all, into the near margin.
   // Measured on a 13" at 1470x866: every panel 1347px left of where it belongs,
-  // which is what Skip saw as "a nice two column layout in the left margin of my
-  // document with a hole for my document to go in".
+  // a two-column layout in the left margin with a hole where the document should
+  // go.
   const layoutFarEdge = marginAxis === 'x' ? bounds.x + bounds.w : bounds.y + bounds.h
   const farEdge = nearMarginFarEdge ?? layoutFarEdge
   // One rule, both axes: the layout's FAR edge lands one marginGap BEFORE the
-  // document's near edge — beside a paper, above a deck. Skip, 2026-09-28:
-  // "bottom hud edge : top slide edge :: right hud edge : left chapter edge."
-  // The paper case is the reference and this is it rotated.
+  // document's near edge — beside a paper, above a deck. The HUD's bottom edge
+  // is to a slide's top edge as its right edge is to a chapter's left edge. The
+  // paper case is the reference and this is it rotated.
   //
   // This used to except decks: a slide fills the viewport, so above the top
   // edge was off screen and the band went invisible. Measured on pic-dev
   // ebacba1d3: deck top at screen 0, panels at bottom -55, 0 of 6 on screen.
-  // The exception put the band along the top, overlapping the slides — which is
-  // what Skip then read as wrong: "above the deck not on top". So the rule
-  // stands and the exception is gone, with nothing in its place: at deck top 0
-  // the band is off screen, exactly as ebacba1d3 measured, and Skip chose that
-  // explicitly ("the pure plz", 2026-09-28) over any fallback.
+  // The exception put the band along the top, overlapping the slides — but it
+  // belongs above the deck, not on top of it. So the rule stands and the
+  // exception is gone, with nothing in its place: at deck top 0 the band is off
+  // screen, exactly as ebacba1d3 measured, and that is deliberate, over any
+  // fallback.
   const acrossFlow = docNearScreen - marginGap - farEdge
 
-  // The margin is where the layout WANTS to be. Being on screen is NOT what it
-  // has to be: an off-screen band is a legitimate state, not something to
-  // recover from. Skip, 2026-09-28: "i can swipe up to the hud if i want to see
-  // it. that's the point. invisible unless you want it not to be." Zooming
-  // into a slide sends the band off the top and that is the feature — the HUD
-  // gets out of the way while he is presenting. So no clamping, no pinning, no
-  // rescue here, in any direction: if the geometry puts the band off screen,
-  // off screen is correct.
+  // The margin is where the layout WANTS to be. Being on screen is NOT what it has to be: an
+  // off-screen band is a legitimate state, not something to recover from. You can swipe up to the
+  // HUD when you want to see it, and otherwise it is out of sight. Zooming into a slide sends the
+  // band off the top and that is the feature — the HUD gets out of the way while someone is
+  // presenting. So no clamping, no pinning, no rescue here, in any direction: if the geometry
+  // puts the band off screen, off screen is correct.
   //
-  // A document only leaves a usable margin if it doesn't fill the viewport
-  // across its flow. A portrait page doesn't, so a paper's layout sits beside it
-  // and this changes nothing. A slide fills the screen, so the margin above it is
-  // off the top — measured on pic-dev ebacba1d3: deck top at screen 0, panels
-  // at bottom -55, 0 of 6 on screen. That measurement was once read as a defect
-  // and is now the documented behaviour.
-  // No clamp in any direction. I added a downward one to stop the layout going
-  // off screen and it did the opposite of what it was for: pushing the band
-  // toward the slide is what puts the panels ON it. A later least-move pin
-  // (band top to the viewport top) had the symmetric fault: it forced the band
-  // permanently visible and removed the property above. Skip: "what I'm currently experiencing is
-  // the fucking two chats being almost perfectly overlaid on my fucking slide...
-  // it is as if the bottom position of the chat is computed to be slightly above
-  // the bottom position of the slide."
+  // A document only leaves a usable margin if it doesn't fill the viewport across its flow. A
+  // portrait page doesn't, so a paper's layout sits beside it and this changes nothing. A slide
+  // fills the screen, so the margin above it is off the top — measured on pic-dev ebacba1d3: deck
+  // top at screen 0, panels at bottom -55, 0 of 6 on screen. That measurement was once read as a
+  // defect and is now the documented behaviour. No clamp in any direction. I added a downward one
+  // to stop the layout going off screen and it did the opposite of what it was for: pushing the
+  // band toward the slide is what puts the panels ON it. A later least-move pin (band top to the
+  // viewport top) had the symmetric fault: it forced the band permanently visible and removed the
+  // property above. Two chats laid almost exactly over a slide is the failure to avoid.
   //
   // The layout went off screen because it was 2.3x the size of the screen, not
   // because the rule was wrong. That cause is fixed — sized against the pinned

@@ -10,10 +10,8 @@ import './StudentAnnotationOverlay.css'
 
 // A student's own annotation layer, over the book.
 //
-// Skip, 9 August, on whether a shared "common annotation layer" was a thing to
-// build: "maybe that just is the normal layer... the normal layer for the book."
-// And: "each student can experience their class layer as, like, an overlay on
-// that."
+// The shared "common annotation layer" is just the book's normal layer. Each
+// student sees their class layer as an overlay on it.
 //
 // So this builds only the second half. The book's own sync room already IS the
 // layer the whole class sees — BookViewer gives each member doc its own room —
@@ -175,19 +173,16 @@ export function AnnotationLayerCanvas({
 
   // Capture only while drawing.
   //
-  // Skip, asked whether the marking layer should take every pointer or only the
-  // marking ones: "yea" — capture while drawing, otherwise let pointer,
-  // selection and scroll reach the surface underneath. And on the risk of
-  // getting the boundary wrong: "if we sont like it we'll change it."
+  // The marking layer captures the pointer while drawing and otherwise lets
+  // pointer, selection and scroll reach the surface underneath.
   //
   // Over the book this used to capture whenever the layer was the write
-  // target, whatever the tool. Measured by Skip on his marking page,
-  // 2026-10-14, with Mine as the target: "i can scroll freely but clicking on
-  // stuff doesnt do shit" — the chapter's own controls (the solution pick
-  // lists among them) were under a sheet that took every click. The sheet
-  // takes the pointer only while a mark-making tool is up; with the select
-  // tool, the shapes on it (stickies, copies) still take their own pointer
-  // through `.tl-html-container`, see the stylesheet.
+  // target, whatever the tool. With Mine as the target you could scroll but not
+  // click anything: the chapter's own controls (the solution pick lists among
+  // them) were under a sheet that took every click. The sheet takes the pointer
+  // only while a mark-making tool is up; with the select tool, the shapes on it
+  // (stickies, copies) still take their own pointer through
+  // `.tl-html-container`, see the stylesheet.
   const currentToolId = useValue('overlay tool', () => bookEditor?.getCurrentToolId() ?? 'select', [bookEditor])
   const capturing = isWriteTarget && markingLayerCaptures(currentToolId)
   const [overlayEditor, setOverlayEditor] = useState<Editor | null>(null)
@@ -280,10 +275,10 @@ export function AnnotationLayerCanvas({
 
   // Follow the book's tool selection, whatever it is.
   //
-  // Skip: "so like in photoshop or whatever, you select any number of layers to
-  // be visible and one to be the current write target." The tool never chooses
-  // the destination — pen, highlighter and eraser all act on the write target,
-  // and this canvas is that target or it is not.
+  // As in an image editor, any number of layers can be visible and one is the
+  // current write target. The tool never chooses the destination — pen,
+  // highlighter and eraser all act on the write target, and this canvas is that
+  // target or it is not.
   useEffect(() => {
     if (!bookEditor || !overlayEditor || !isWriteTarget) return
     const stopTool = mirror('follow book tool selection', () => bookEditor.getCurrentToolId(), () => {
@@ -406,8 +401,8 @@ export function AnnotationLayerCanvas({
           // none of which apply to a sheet of marks over somebody else's canvas.
           // So marking ink carried no time at all.
           //
-          // `t` is ON-RECORD MILLISECONDS, NOT WALL TIME. The recording is the
-          // timeline the marks sit in, and Skip chose relative time over
+          // `t` is ON-RECORD MILLISECONDS, NOT WALL TIME. The recording
+          // is the timeline the marks sit in, and relative time is used over
           // wallclock because wallclock can slip. The number comes from the
           // recorder rather than from a clock computed here, so there is exactly
           // one thing entitled to say when a mark happened.

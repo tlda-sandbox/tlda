@@ -5,8 +5,8 @@
  * is pure: the rule here is the part worth checking, and it should not need a
  * served page to run. `placeStack.ts` holds the state and does the moving.
  *
- * Skip, 2026-08-11 04:50 EDT: "we maintain a place stack … can go forward and
- * back in. Like, a browser has that. Where a place is a document."
+ * It is a stack of places you can go forward and back in, as a browser has,
+ * where a place is a document.
  */
 
 export type Place = {

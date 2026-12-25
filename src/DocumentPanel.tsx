@@ -137,11 +137,8 @@ export function DocumentPanel({ documentTab, projectTab, prefsTab, indexHref, he
 
   // Close on a pointer outside, WHATEVER KIND OF POINTER IT IS.
   //
-  // Skip, 2026-09-20: "they also apparently changed the fucking TOC behavior so
-  // there is an x button instead of clicking off closing it", and on how it got
-  // here: "it rode in on the restyle... it didn't borrow the one thing from the
-  // mobile version it was meant to". The one thing was dismissal: deleting
-  // `phone-toc-backdrop` took click-off-to-close with it.
+  // Clicking off the panel closes it; there is no x button. A restyle once
+  // broke that: deleting `phone-toc-backdrop` took click-off-to-close with it.
   //
   // This used to early-return on `pointerType === 'mouse'`, reasoning that
   // "desktop hover handles this". It does not. Hover-out only closes a panel
@@ -845,7 +842,7 @@ export function PhoneOverlay() {
       {/* Menu toggle — top right, rendered only while the panel is closed.
           There is no ✕ state: dismissal is click-off (see the
           close-on-outside effect in DocumentPanel), so a close glyph would
-          only sit on top of the tab bar it just opened. Skip, 2026-09-29. */}
+          only sit on top of the tab bar it just opened. */}
       {!menuOpen && (
         <button
           className="phone-toc-btn"
@@ -868,23 +865,20 @@ export function PhoneOverlay() {
           the highlighter and the mic are exactly the primary controls that have
           to work without a keyboard. Measured on the deployed talk: at 390px
           both are present at the bottom right, at 1920px neither exists. */}
-      {/* No gate. Skip: "I don't think we need any gating for this thing."
+      {/* No gate.
           The highlighter and the mic are primary controls that have to work
           without a keyboard, so there is no surface where the right answer is
           to hide them. They were gated on a phone-SIZED viewport, which is why
           a talk on an iPad had neither. */}
       {/* Mounted once, by SvgDocument, via the HighlighterButton /
-          VoiceNoteButton exports below -- NOT here as well. They used to be
-          rendered in both places: ungated here, and gated on `isPhone` there.
-          On a phone the export nulled out and on a desktop prose doc this panel
-          did, so each of those surfaces got exactly one. On an iPad, or any
-          slides document, BOTH rendered -- two React instances of the same
-          button, each with its own selected-mode state, stacked at the same
-          fixed position. One painted, the other took the tap, and they stopped
-          agreeing the moment a selection was made. Skip: "it seems like you
-          overlaid the fucking new voice slider component on the fucking old
-          one... there's a voice note state that shows a fucking voice and gives
-          you a fucking voice note." */}
+          VoiceNoteButton exports below -- NOT here as well. They used to
+          be rendered in both places: ungated here, and gated on `isPhone`
+          there. On a phone the export nulled out and on a desktop prose doc
+          this panel did, so each of those surfaces got exactly one. On an iPad,
+          or any slides document, BOTH rendered -- two React instances of the
+          same button, each with its own selected-mode state, stacked at the
+          same fixed position. One painted, the other took the tap, and they
+          stopped agreeing the moment a selection was made. */}
       {isPhone && (
         <>
           {/* Page number indicator — shows during scroll, fades out */}
@@ -1204,10 +1198,9 @@ function VoiceNoteButtonInner({ classroom, voiceNote }: {
       ),
     },
     {
-      // The whole of the opt-in. Skip: "just like we already have the like
-      // audio shit menu: voice note, toggle dictation. add toggle recording?"
-      // Outside a classroom nothing reaches for the microphone until this is
-      // pressed, and pressing it is the asking.
+      // The whole of the opt-in. It sits in the audio menu beside voice note
+      // and toggle dictation. Outside a classroom nothing reaches for the
+      // microphone until this is pressed, and pressing it is the asking.
       id: 'toggle-recording',
       label: lectureRecording ? 'stop recording' : 'toggle recording',
       color: '#d9342b',
@@ -1250,9 +1243,7 @@ function VoiceNoteButtonInner({ classroom, voiceNote }: {
   [triggerFromElement, doc?.projectName, classroom, lectureRecording, stickyOpen, dictating, dictateMic.slashed, micSlashMaskId])
 
   // A second instance of the highlighter's slider behaviour, with voice slots.
-  // Skip: "make the voice notes slider a second instance of that same
-  // component", and on what that means: "there are always two on the slider
-  // instead of one fucking replacing the other."
+  // There are always two on the slider; one never replaces the other.
   //
   // So the same contract the highlighter button has: the SELECTED slot is the
   // button's face, the slider offers only the others, drag selects and a plain

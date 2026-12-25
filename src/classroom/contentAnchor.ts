@@ -283,15 +283,14 @@ export function anchorAt(c: AnchorContext, pageY: number, pageX: number | null =
  * painting a diagonal onto a callout's title bar puts it somewhere it was never
  * drawn, which is the same loss of meaning the anchor exists to prevent.
  *
- * Skip settled the behaviour directly: "the marking stuff is only visible when
- * things are expanded".
+ * Marks are visible only when what they sit on is expanded.
  *
- * He settled a second half in the same breath — "we.can like badge them", a mark
- * on the collapsed solution so a student can see there is feedback inside
- * without opening it. **That half is NOT built.** As things stand a student's
- * feedback can be entirely invisible with nothing saying it exists, which is a
- * worse state than either end of his ruling. Said here rather than left implied,
- * because this comment used to cite the badge as though the code did it.
+ * There is a second half: a badge, a mark on the collapsed solution so a student
+ * can see there is feedback inside without opening it. **That half is NOT
+ * built.** As things stand a student's feedback can be entirely invisible with
+ * nothing saying it exists, which is a worse state than either alternative. Said
+ * here rather than left implied, because this comment used to cite the badge as
+ * though the code did it.
  */
 export function anchorPageY(c: AnchorContext, anchor: ContentAnchor): number | null {
   const el = resolveAnchorKey(anchor.key, c.doc)

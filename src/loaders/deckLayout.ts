@@ -1,11 +1,10 @@
 /**
  * Where a deck's slides sit on the canvas.
  *
- * Skip, 2026-09-01, working it out from the interface rather than the code:
+ * Slides are laid out spatially here, because
  *
- *   "I guess it's they're not spatially laid out. That's a good point. The
- *    controls are semantic ... time to fix fucking reveal's layout bullshit.
- *    And we can do it"
+ *   Reveal's own controls are semantic and its slides have no positions in
+ *    space.
  *
  * In reveal, `h`/`v` are navigation structure — addresses — and only the current
  * slide has a box. Nothing is spatially anywhere. So there is no reveal layout
@@ -21,8 +20,8 @@
  * means changing the layout does not touch the injector.
  *
  * The gap is a fraction of a slide rather than a constant, because what it
- * separates is slides — the same reasoning the old per-slide loader used, from
- * Skip: "maybe the slides should be half a slide. Apart."
+ * separates is slides — the same reasoning the old per-slide loader used: half a
+ * slide apart.
  */
 
 import type { SvgDocument } from './types'
@@ -71,8 +70,8 @@ export interface DeckLayoutOptions {
   width: number
   height: number
   /**
-   * Skip: "I'm happy to have fucking slide layout be, like, configurable, like,
-   * as an attribute of the deck." Horizontal is the default, not the only one.
+   * Slide layout is configurable, as an attribute of the deck. Horizontal is
+   * the default, not the only one.
    */
   mode?: DeckLayoutMode
   /** Gap between neighbours, as a fraction of a slide. */
@@ -125,10 +124,10 @@ export const DECK_FRAME_OUTSET = 12
 /**
  * Lay a deck's addresses out in the plane.
  *
- * `horizontal` is Skip's rule: horizontals across, verticals down under their
- * own column. It is the deck's own structure made spatial — a column per `h`,
- * and a slide per `v` beneath it — so a deck with no verticals is one row and
- * needs no special case.
+ * `horizontal`: horizontals across, verticals down under their own column. It
+ * is the deck's own structure made spatial — a column per `h`, and a slide
+ * per `v` beneath it — so a deck with no verticals is one row and needs no
+ * special case.
  */
 export function deckLayout(slides: DeckSlide[], options: DeckLayoutOptions): DeckLayout {
   const { width, height, mode = 'horizontal', gap = DEFAULT_DECK_GAP } = options
@@ -155,10 +154,10 @@ export function deckLayout(slides: DeckSlide[], options: DeckLayoutOptions): Dec
 
   // ONE LINE, in reading order. Not a grid.
   //
-  // Laying verticals DOWN made the deck a plane -- measured on his deck,
+  // Laying verticals DOWN made the deck a plane -- measured on a real deck,
   // 7095 x 31000 -- and a plane is what let the camera come to rest between
-  // slide boundaries, so a slide clipped vertically. Skip, on his own tab:
-  // slides must not clip, and that is why the layout has to be horizontal.
+  // slide boundaries, so a slide clipped vertically. Slides must not clip,
+  // and that is why the layout has to be horizontal.
   //
   // A single row cannot clip vertically: there is only ever one slide on the
   // vertical axis, so any camera that fits a slide's height fits every slide.
@@ -247,10 +246,10 @@ export function fitZoomForBox(
 /**
  * The camera that shows a slide. The zoom comes from the slide's authored
  * box, never from its measured height: a slide is not rescaled because its
- * content grew (Skip, 2026-11-11: slides have unbounded height and nothing
- * resizes to fit). A slide that fits its authored box is centred, as before;
- * a grown one is placed with its top at the top of the view and runs on
- * below it, for the reader to scroll down, as Classroom presents it.
+ * content grew (slides have unbounded height and nothing resizes to fit). A
+ * slide that fits its authored box is centred, as before; a grown one is
+ * placed with its top at the top of the view and runs on below it, for the
+ * reader to scroll down, as Classroom presents it.
  *
  * This used to fit the grown box, so every line added to a slide, and every
  * figure that finished loading on it, zoomed the whole slide out on screen.

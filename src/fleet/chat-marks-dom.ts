@@ -1,6 +1,6 @@
 /**
- * Draws highlighter marks on chat messages and turns Skip's corrections into
- * marks (shared/chat-marks.mjs holds the rules; the server stores them).
+ * Draws highlighter marks on chat messages and turns the owner's corrections
+ * into marks (shared/chat-marks.mjs holds the rules; the server stores them).
  *
  * A message body carries its marks as `data-chat-marks`. After the row
  * renders, each mark's quoted words are found in the body's text and wrapped

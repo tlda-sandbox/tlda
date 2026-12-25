@@ -1,9 +1,8 @@
 /**
  * Hover for type in the Paper ⇄ Lean column: resting the pointer on Lean code
  * shows the type Lean elaborated for the smallest term under it and tints that
- * term, as the Lean extension's hover does in VS Code (Skip, 2026-12-12: "This
- * tool should not be shittier than VS Code"). On `row` that is `row`; on the
- * space in `row n` it is `row n`.
+ * term, as the Lean extension's hover does in VS Code. On `row` that is `row`;
+ * on the space in `row n` it is `row n`.
  *
  * The types are Lean's: each code block names the terms Lean elaborated on
  * its lines, placed where the block draws them (`data-lean-terms="t3"`), and

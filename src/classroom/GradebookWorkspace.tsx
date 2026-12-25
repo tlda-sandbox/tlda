@@ -173,12 +173,11 @@ export function GradebookWorkspace() {
 
   // AN INSTRUCTOR OPENS THE HOMEWORK PAGE, NOT A MODE AND NOT A STUDENT.
   //
-  // Skip: "It's just supposed to look like the ordinary solution chapter — it
-  // is the solution chapter — and it's not a mode." And on a link that named
-  // the student: "THERE IS SUPPOSED TO BE A URL FOR A SINGLE HW WHERE I HAVE
-  // THE ABILITY TO MARK." Every cell of an assignment opens the same page;
-  // the student is picked there, on each solution callout. An assignment with
-  // no book page has nowhere to mark, and says so instead of linking.
+  // Marking happens on the ordinary solution chapter and not in a mode of
+  // its own, and one homework has one URL where it can be marked. Every cell
+  // of an assignment opens the same page; the student is picked there, on
+  // each solution callout. An assignment with no book page has nowhere to
+  // mark, and says so instead of linking.
   const markingHref = (assignmentId: string) => {
     const assignment = data.assignments.find(candidate => candidate.id === assignmentId)
     return assignment ? markingHomeworkHref(window.location.href, assignment, courseId, publicationBase, publication.pages) : null

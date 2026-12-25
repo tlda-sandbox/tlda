@@ -189,8 +189,7 @@ export function PersistentCornerButtonSlider({
   // lifts -- into the `gap: 3px` between buttons, into the coarse-pointer hit
   // slop band, or off the rail -- makes `pickButton` return null, so the whole
   // commit block was skipped while the highlight from the last move was still
-  // on screen. Skip: "It's not like it's missing what you're over. The hover is
-  // right. It isn't fucking doing it."
+  // on screen. The hover was right and the action did not happen.
   //
   // So the hover is now the record, and the commit reads it. One fact, one
   // encoding: whatever the rail last told you it would do is what it does.
@@ -205,9 +204,9 @@ export function PersistentCornerButtonSlider({
 
   return <div
     ref={railRef}
-    // `dragging` while a pointer is down on the rail, because :hover stops
-    // matching the moment a drag takes pointer capture — Skip: "it goes away
-    // once you click, which is not great. In a drag, the background goes away."
+    // `dragging` while a pointer is down on the rail, because:hover stops
+    // matching the moment a drag takes pointer capture, and the background
+    // would go away in a drag.
     className={`persistent-corner-button-slider ${className}${active ? ' rail-dragging' : ''}`}
     onPointerDownCapture={(e) => {
       stopEventPropagation(e)

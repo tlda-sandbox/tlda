@@ -490,7 +490,7 @@ export function useYjsSignals({
         // Find the most recent screenshot placeholder in any chat
         const placeholder = window.document.querySelector('.screenshot-placeholder') as HTMLElement | null
         if (!placeholder) {
-          // No placeholder visible — do not surface anything in Skip's viewer.
+          // No placeholder visible — do not surface anything in the person's viewer.
           // The agent gets the screenshot in their own chat; no floating panel here.
           return
         }

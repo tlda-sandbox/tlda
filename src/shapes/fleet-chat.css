@@ -243,12 +243,12 @@
 
    The HUD overlay (.fleet-hud-wrap) is deliberately EXCLUDED: it's a separate
    full-viewport layer that already sits above all canvas content and renders
-   ONLY fleet panels. Inside it, a flat per-type z-index would pin every panel
-   to the same layer and defeat TLDraw's bringToFront — so an overlapped panel
-   could never be raised and its move/close buttons stayed buried (the bug Skip
-   hit). By NOT overriding z-index there, TLDraw's own per-shape z-index governs
-   inter-panel stacking, so pointer-down → bringToFront actually surfaces the
-   panel you grab. (`:not(.fleet-hud-wrap *)` = "not inside the HUD overlay".) */
+   ONLY fleet panels. Inside it, a flat per-type z-index would pin every panel to
+   the same layer and defeat TLDraw's bringToFront — so an overlapped panel could
+   never be raised and its move/close buttons stayed buried. By NOT overriding
+   z-index there, TLDraw's own per-shape z-index governs inter-panel stacking, so
+   pointer-down → bringToFront actually surfaces the panel you grab.
+   (`:not(.fleet-hud-wrap *)` = "not inside the HUD overlay".) */
 [data-shape-type="fleet-docview"]:not(.fleet-hud-wrap *),
 [data-shape-type="fleet-agents"]:not(.fleet-hud-wrap *),
 [data-shape-type="fleet-search"]:not(.fleet-hud-wrap *),
@@ -1324,7 +1324,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   padding: 6px 8px;
   border-radius: 4px;
   margin: 4px 0;
-  /* overflow-x: auto with overflow-y: clip — Skip noticed wheel scroll
+  /* overflow-x: auto with overflow-y: clip — otherwise wheel scroll
      getting eaten by these inner pre blocks ("scroll within scroll").
      overflow-x:auto alone implicitly forces overflow-y to auto, creating
      a vertical scroll container that captures wheel events. overflow-y:
@@ -1444,10 +1444,10 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 /* --- Task cards (delegate / done / bounced) ---
    Shaped like the search/thread pretty cards: a left spine plus a faint wash,
    not a bordered box. The old inline-block + nowrap-routing flex squeezed the
-   title to a few px on a phone, wrapping it a letter per line (Skip,
-   2026-09-26). Block layout with a wrapping header: one line on desktop, the
-   routing drops below the title where it doesn't fit. Attention/terminal/
-   plan-approval cards keep the base .lifecycle-card box. */
+   title to a few px on a phone, wrapping it a letter per line. Block layout
+   with a wrapping header: one line on desktop, the routing drops below the
+   title where it doesn't fit. Attention/terminal/ plan-approval cards keep
+   the base.lifecycle-card box. */
 .fleet-chat-shape .lifecycle-card.lc-delegate,
 .fleet-chat-shape .lifecycle-card.lc-done,
 .fleet-chat-shape .lifecycle-card.lc-bounced {
@@ -1514,12 +1514,12 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 .fleet-chat-shape .lifecycle-card .lc-more .lc-criteria {
   border-top: none;
 }
-/* Delegate-card collapse borrows the thread floating control (Skip,
-   2026-09-27): a collapse at the top of a giant expanded card scrolls out of
-   reach, so the control rides the left edge tracking the viewport. The button
-   itself is thread's .semantic-operation-collapse, positioned by thread's
-   useFloatingCollapse; only this shell host, the open gating, and the gutter
-   strip are card-specific. Thread's own rules are untouched. */
+/* Delegate-card collapse borrows the thread floating control (
+   as threads do): a collapse at the top of a giant expanded card scrolls out
+   of reach, so the control rides the left edge tracking the viewport. The
+   button itself is thread's.semantic-operation-collapse, positioned by
+   thread's useFloatingCollapse; only this shell host, the open gating, and
+   the gutter strip are card-specific. Thread's own rules are untouched. */
 .fleet-chat-shape .lifecycle-card > .lc-collapse-shell {
   display: none;
   position: absolute;
@@ -2035,8 +2035,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 /* A shell command wraps rather than running off the side. format-shell-command
    breaks it at the joins between commands, but one command's own arguments can
    still be longer than the panel -- a path, a grep pattern, a long flag list --
-   and a line you have to scroll sideways for is a line you never read.
-   Skip, 2026-08-25: "all scrolled offscreen." */
+   and a line you have to scroll sideways for is a line you never read. */
 .fleet-chat-shape .code-block-wrap pre.code-bash {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -2300,11 +2299,10 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   opacity: var(--ui-tone-active);
 }
 /* Open, the marker is not a control any more -- it is the fold line, marking
-   where the card was folded. Skip: "the expand doesn't flip to collapse when
-   expanded but almost vanishes. perhaps just a faint line running from spine
-   [where collapse sits] across the card like a fold line." It reaches left into
-   the gutter so it starts at the spine, and it takes no clicks: collapsing is
-   the spine control's job once the middle is open. */
+   where the card was folded. It is a faint line running from the spine across
+   the card, like a fold line. It reaches left into the gutter so it starts at
+   the spine, and it takes no clicks: collapsing is the spine control's job once
+   the middle is open. */
 .fleet-chat-shape .pretty-expand-btn.thread-fold-open {
   /* The gutter width, so the line starts at the spine. Same variable, because
      -20px only reached the spine while the column was hard-coded to 20px. */
@@ -2326,10 +2324,8 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
 }
 /* A real gutter column for the collapse control. It used to escape the card with
    `margin-left: -58px`, but the chat log is a scroller -- outside the content
-   box is clipped, so the control was invisible and unhittable. Skip: "it needs
-   to be further out, maybe even outside the edge of the card", "you can't really
-   see it", "nor can you click it". Reserving the column puts it beyond the
-   card's edge while staying inside the scroller.
+   box is clipped, so the control was invisible and unhittable. Reserving the
+   column puts it beyond the card's edge while staying inside the scroller.
 
    The column's width and the control's painted width were two encodings of one
    quantity and they only agreed at an 11px base font. The control is rotated
@@ -2364,15 +2360,14 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   grid-template-columns: var(--chat-collapse-gutter) minmax(0, 1fr);
 }
 /* The column only ever reserved space against the thread rows beneath it. The
-   shell is nested inside `.tool-run-card > .tool-run-body`
+   shell is nested inside `.tool-run-card >.tool-run-body`
    (`activity-render.mjs:1213`), and the card's tool lines are siblings that span
    the full body width -- straight across the same strip. `useFloatingCollapse`
    then parks the control at the vertical middle of the VIEWPORT, which is where
    those lines and the message text are, so the control read as sitting in the
-   middle of the card behind text rather than in a gutter beside it. Skip: "It's
-   just, like, right in the middle, super awkwardly occluded by text."
-   Indenting the card's own lines by the same column makes the strip empty for
-   the card's whole height, which is the side gutter he asked for.
+   middle of the card behind text rather than in a gutter beside it. Indenting the
+   card's own lines by the same column makes the strip empty for the card's whole
+   height, which makes a side gutter.
 
    Gated on `.thread-shell`, NOT on `.thread-shell.thread-middle-open` -- i.e.
    on the card having a spine at all, not on the control currently being
@@ -2413,7 +2408,7 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   padding: var(--chat-collapse-pad) 0;
   text-align: center;
   cursor: pointer;
-  /* Skip: "you can't really see it is the problem." */
+  /* It has to be easy to see. */
   opacity: var(--ui-tone-full);
   z-index: 3;
   width: 52px;
@@ -2437,12 +2432,10 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   white-space: nowrap;
 }
 /* The collapse control exists only while there's something open to collapse --
-   that is the only state where it does anything. Skip: "your collapse button
-   should be invisible when the card is collapsed."
-   A thread card is the only card left with one: the search card's expand and
-   collapse were both deleted with the clipped preview they toggled, so it has
-   no collapsed state to hide from and no `.semantic-operation-expanded` to
-   check. */
+   that is the only state where it does anything. A thread card is the only
+   card left with one: the search card's expand and collapse were both deleted
+   with the clipped preview they toggled, so it has no collapsed state to hide
+   from and no `.semantic-operation-expanded` to check. */
 .fleet-chat-shape .thread-shell > .semantic-operation-collapse {
   display: none;
 }
@@ -3083,8 +3076,8 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 .fleet-agents-shape .fleet-agents-footer:has(.fleet-agents-spawn-btns.is-open) {
   opacity: 1;
   /* Clicked in, the field is the footer, edge to edge: no box inside the
-     footer's box (Skip, chat#10977293). The footer's top border and the
-     panel's sides are its edges. */
+     footer's box. The footer's top border and the panel's sides are
+     its edges. */
   padding: 0;
 }
 /* The whole footer is the field, at rest too, edge to edge with no box of its
@@ -3541,11 +3534,11 @@ body.phone-mode .fleet-agents-shape .fleet-agents-row-main {
 }
 /* The touch target is a readability-profile number stored per device, and it
    used to be read only inside `body.phone-mode` — so on a tablet, the one place
-   a thumb actually needs it, setting it did nothing. Skip: "it should be a
-   setting, and the settings that we have should actually fucking do something."
-   A touch target belongs to the pointer, not to the phone layout, so the height
-   is keyed on `any-pointer: coarse` and the phone keeps only its own padding. A
-   mouse-driven Mini is untouched and still reads 24px from the base rule. */
+   a thumb actually needs it, setting it did nothing. A setting has to have an
+   effect. A touch target belongs to the pointer, not to the phone layout, so
+   the height is keyed on `any-pointer: coarse` and the phone keeps only its own
+   padding. A mouse-driven Mini is untouched and still reads 24px from the base
+   rule. */
 @media (any-pointer: coarse) {
   .fleet-agents-shape .fleet-agents-row-main {
     min-height: var(--fleet-touch-target, 24px);
@@ -4481,9 +4474,9 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   position: relative;
 }
 /* A reference with an address is a plain web link, drawn like every other link
-   in chat: no box, the browser's own link style. Skip, 2026-11-11: "links not
-   [chips]" (chat#10331098); a small icon may mark it, "whatever. subtle"
-   (chat#10331454). The specificity beats the .ref-chip box rules above. */
+   in chat: no box, the browser's own link style. They are links and not chips;
+   a small, subtle icon may mark one. The specificity beats the.ref-chip box
+   rules above. */
 .fleet-chat-shape a.ref-chip,
 .fleet-chat-shape a.ref-chip.ref-chip-doc {
   display: inline;
@@ -5234,16 +5227,14 @@ body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card {
   position: absolute;
   left: 6px;
   /* Height of one line, not the whole composer. It used to stretch with
-     `bottom: -5px`, so on a multiline message the rail covered the entire left
-     edge and swallowed every click meant for the text -- Skip: "the whole left
-     side of the message can't click into, which is kinda bad because you can't
-     edit your message. I feel like this should stick to the top line of the
-     composer." Below the first line the text is now reachable. */
+     `bottom: -5px`, so on a multiline message the rail covered the entire
+     left edge and swallowed every click meant for the text, so nobody could
+     click there to edit. It sticks to the composer's top line. Below the first
+     line the text is now reachable. */
   /* The composer's own first-line box — same expression as the textarea's
-     min-height. It used to be 42px, taller than the composer itself, so the rail
-     and its hover background spilled past the field — Skip: "the background
-     should stay within the bounds of the composer... they no longer feel like
-     they're in the composer. They actually go outside a little bit." */
+     min-height. It used to be 42px, taller than the composer itself, so the
+     rail and its hover background spilled past the field. The background stays
+     within the bounds of the composer. */
   top: 0;
   font-size: var(--fleet-font-body);
   height: var(--composer-line-height, calc(1.4em + 10px));
@@ -5261,14 +5252,12 @@ body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card {
   transition: none;
 }
 /* The rail says so when you are on it. Without this the only feedback was the
-   one tool under the cursor, so the dead zone read as a broken text field --
-   Skip: "why can't I click in here... it should have a hover that highlights
-   the whole slider a bit in addition to the currently selected tool. To
-   indicate you're on a thing. That's why you can't click in." */
-/* A track through the middle rather than a filled block. Skip: "instead of being
-   actually the whole area, it could just be a strip, in the centre. That's
-   probably even better because it says, like, this is a slider." It also cannot
-   spill past the composer the way a filled background did. */
+   one tool under the cursor, so the dead zone read as a broken text field.
+   Hovering now highlights the whole slider a little as well as the selected
+   tool, to show that you are on something. */
+/* A track through the middle rather than a filled block. It is not
+   the whole area but a strip in the centre, which says that this is a slider. It
+   also cannot spill past the composer the way a filled background did. */
 :is(.fleet-chat-shape, .fleet-agents-shape) .fleet-composer-gutter::before {
   content: '';
   position: absolute;
@@ -5293,10 +5282,10 @@ body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card {
 :is(.fleet-chat-shape, .fleet-agents-shape) .fleet-composer-gutter.rail-dragging::before {
   opacity: var(--ui-tone-full);
 }
-/* Skip: "the hover would highlight a strip in the center and also all the tools.
-   And the current one would just be highlighted more." The tools sit at 0.05–0.22
-   at rest so they stay out of the way; touching the rail brings the whole set up
-   together, which is what says they are one control. */
+/* Hovering highlights a strip in the center and also all the tools.
+   The current one is highlighted more. The tools sit at 0.05–0.22 at rest so they
+   stay out of the way; touching the rail brings the whole set up together, which
+   is what says they are one control. */
 @media (hover: hover) {
   :is(.fleet-chat-shape, .fleet-agents-shape) .fleet-composer-gutter:hover [data-composer-rail-action] { opacity: var(--ui-tone-rest); }
   :is(.fleet-chat-shape, .fleet-agents-shape) .fleet-composer-gutter [data-composer-rail-action]:hover { opacity: var(--ui-tone-full); }
@@ -5304,12 +5293,11 @@ body[data-focus="discussion"] .fleet-chat-shape .chat-activity-card {
 :is(.fleet-chat-shape, .fleet-agents-shape) .fleet-composer-gutter.rail-dragging [data-composer-rail-action] {
   opacity: var(--ui-tone-rest);
 }
-/* Bigger marks are a phone want, not a desktop one. Skip, after seeing 1.5x and
-   then 1.25x on a desktop: "honestly, regarding making them bigger, I don't
-   really want them to be bigger. I just want them to be bigger on the phone. So
-   maybe that's a thing where we special case that." So the desktop rail is back
-   to its original size and only phone mode scales. Scaling rather than resizing
-   keeps them out of layout, so the composer's height is untouched either way. */
+/* Bigger marks are a phone want, not a desktop one. After trying 1.5x and
+   then 1.25x on a desktop, bigger marks turned out to be wanted only on the
+   phone. So the desktop rail is back to its original size and only phone mode
+   scales. Scaling rather than resizing keeps them out of layout, so the
+   composer's height is untouched either way. */
 body.phone-mode :is(.fleet-chat-shape, .fleet-agents-shape) :is(.fleet-composer-gutter, .fleet-composer-mic-toggle) svg {
   transform: scale(1.2);
   transform-origin: center;
@@ -5383,8 +5371,8 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
 .fleet-chat-shape .fleet-composer-image-toggle {
   /* Attach is a rare action, so it does not get an end slot. On touch the ends
      are the cheap positions — a slide lands there without aiming — and they
-     belong to the controls Skip uses constantly. Swapped inward with the
-     terminal icon on his instruction, 2026-08-09. */
+     belong to the controls people use constantly, so this one swapped inward
+     with the terminal icon. */
   order: 1;
   pointer-events: auto;
   height: 100%;
@@ -5424,10 +5412,11 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   opacity: var(--ui-tone-active);
 }
 .fleet-chat-shape .fleet-terminal-icon.unavailable {
-  /* No cursor change. Skip: "It gives me a fucking question mark. I don't want
-     the fucking pointer to change." A `help` cursor on a dimmed icon is a
-     developer affordance; it tells a reader nothing and changes the pointer
-     over a surface that is meant to be quiet. */
+  /* No cursor change. It would show a question mark, and nothing here should
+ * make
+     the pointer change. A `help` cursor on a dimmed icon is a developer
+     affordance; it tells a reader nothing and changes the pointer over a
+     surface that is meant to be quiet. */
   opacity: calc(0.08 * var(--fleet-chrome-alpha, 1));
 }
 .fleet-chat-shape .fleet-terminal-icon.unavailable:hover {
@@ -6466,10 +6455,9 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   opacity: 1;
 }
 /* The link preview eye (src/previewEye.ts), placed before a link. Empty, so it
-   adds no text; the glyph is drawn here. Always shown, gray: Skip, 2026-12-10,
-   "a subtler eye ... the eye like,of horus gray glyph ... instead of having it
-   appear/dissapear it could just always be there". shared/preview-eye-css.mjs
-   draws the same eye in frames that do not load this stylesheet. */
+   adds no text; the glyph is drawn here. Always shown, gray, instead of
+   appearing and disappearing. shared/preview-eye-css.mjs draws the same eye in
+   frames that do not load this stylesheet. */
 .tlda-preview-eye {
   appearance: none;
   border: 0;

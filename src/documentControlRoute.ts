@@ -13,8 +13,7 @@ export const IS_APP_DOCUMENT_ROUTE = presentationRoute(window.location.pathname,
 // the workshop chrome (Fleet + version stamp); it never mounts the classroom
 // playback/docview substitutes. A published or previewed copy is a class
 // surface by nature — there is no workshop use of one — so files mode mounts
-// the classroom controls whatever the URL carries. Skip, 2026-09-21: the fleet
-// layout selector and fleet onboarding toasts on the class surface "will
-// confuse my students"; gating on `?course=` alone lets any bookmark, bare URL
-// or mode switch defeat it.
+// the classroom controls whatever the URL carries. The fleet layout selector
+// and onboarding toasts on the class surface confuse students; gating on
+// `?course=` alone lets any bookmark, bare URL or mode switch defeat it.
 export const USES_DOCUMENT_ROUTE_CONTROLS = IS_CLASSROOM || PAGES_FROM === 'files'

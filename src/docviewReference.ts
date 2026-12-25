@@ -34,7 +34,7 @@ export async function showBuildErrorInReferenceDocviews(
   if (updateReferenceDocviews(editor, reference) > 0) return true
   // No ref docview is open: go to the place on the canvas instead, as a
   // reference clicked in chat does. A click on a located error must arrive
-  // somewhere (Skip, chat#9648324: "it doesn't do shit").
+  // somewhere.
   const at = entry ? pdfToEditorCanvas(editor, entry.page, entry.x, entry.y) : null
   if (!at) return false
   beginJump(editor).centerOnPoint({ x: at.canvasX, y: at.canvasY }, { animation: { duration: 300 } })

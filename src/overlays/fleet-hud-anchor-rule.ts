@@ -34,9 +34,9 @@ export function readFleetHudMarginOffsets(meta: unknown): FleetMargins | null {
  * This is the same reasoning `66d114efa` used when it added the per-anchor
  * `axis` tag rather than bumping: invalidate exactly the anchors whose rule
  * actually changed. A deck's placement moved from along the top edge to above
- * it (2026-09-28, Skip's proportion), so `x` gets a new name and `y` keeps
- * the one it had. Anchors written under the along-top rule (`deck-top-1`)
- * are not positions under the above rule.
+ * it, so `x` gets a new name and `y` keeps the one it had. Anchors written
+ * under the along-top rule (`deck-top-1`) are not positions under the above
+ * rule.
  *
  * Bump the name for an axis whenever that axis's placement rule changes.
  */
@@ -79,11 +79,11 @@ export function writeFleetHudAnchor(
  *
  * A chapter flows vertically and a deck horizontally, so moving between them
  * swaps what the anchor's two numbers mean — pinned and ride trade roles and
- * the held values are not a position on the new axis. Skip, 2026-09-28: the
- * axis is part of the format, so a move between formats is a declared axis
- * change. Adopt the stored anchor when it was written under the new axis,
- * else re-derive the default. Single record, so only the last-visited axis
- * keeps a hand position; per-axis records are a follow-up, not this change.
+ * the held values are not a position on the new axis. The axis is part of
+ * the format, so a move between formats is a declared axis change. Adopt the
+ * stored anchor when it was written under the new axis, else re-derive the
+ * default. Single record, so only the last-visited axis keeps a hand
+ * position; per-axis records are a follow-up, not this change.
  */
 export function resolveAnchorAfterFlowFlip({
   storedMeta,

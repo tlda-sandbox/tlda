@@ -522,8 +522,8 @@ export type HtmlSourceBlock = { file: string; startLine: number; endLine: number
 /**
  * What a reader would point at for a marked block: the slide for its title,
  * a callout for its title, a figure for its image, a list item or fragment,
- * or the block itself. "Shit isn't just lines" (Skip, chat#10448950): the
- * pointer names rendered things, not y-coordinates.
+ * or the block itself. The pointer names rendered things, not
+ * y-coordinates.
  */
 export type HtmlRenderedElementKind = 'slide' | 'callout' | 'figure' | 'item' | 'fragment' | 'block'
 

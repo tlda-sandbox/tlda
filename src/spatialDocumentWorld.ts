@@ -8,8 +8,7 @@ import { deckPresentation, keepDeckPresentation, releaseDeckPresentation, type D
 
 export const SPATIAL_MAP_ZOOM = 0.28
 /** Distance between neighbouring documents. One screen at reading zoom is about
- *  1500 page px, and a minute of sustained panning covers roughly sixty of them,
- *  which is the separation Skip asked for. */
+ *  1500 page px, and a minute of sustained panning covers roughly sixty of them. */
 const WORLD_GAP = 90_000
 /** Zoom-out steps below tldraw's own 0.05 floor. The Map has to frame a world
  *  scaled by WORLD_GAP, and tldraw clamps z to zoomSteps[0] — but when it
@@ -95,8 +94,8 @@ export function zoomToSpatialWorld(
     availableH / Math.max(1, bounds.h),
   ))
   // The world view frames the whole world, but it opens on the document you are
-  // at: "the map should go where the fucking document goes … certainly shouldn't
-  // be determined by where your fucking viewport is when you hit the button."
+  // at: the map goes where the document is, not where the viewport happens to be
+  // when you press the button.
   const anchor = anchorNode?.bounds || bounds
   editor.setCamera({
     x: viewport.w / (2 * z) - (anchor.x + anchor.w / 2),

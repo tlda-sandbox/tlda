@@ -6,10 +6,10 @@ import * as queueLabel from './build-queue-label.mjs'
 import { projectRevisionStatus } from '../../server/lib/project-revision-status.mjs'
 import { timeShort } from '../../shared/time-short.mjs'
 
-// The four approved states of the version wheel's top row and the build pill
-// (text mockups chat#10675767): idle, latest save building, a second save
-// queued behind it, failed. Each test reads the wheel row and the pill text
-// through the functions the two components call.
+// The four approved states of the version wheel's top row and the build pill:
+// idle, latest save building, a second save queued behind it, failed. Each
+// test reads the wheel row and the pill text through the functions the two
+// components call.
 //
 // Namespace imports so a function a revision lacks fails its own test instead
 // of the whole file.
@@ -115,9 +115,9 @@ test('without the save times the wheel names the revision and the pill keeps the
 })
 
 // The pill through a LaTeX build, which sends this document no compiler line:
-// the sequence the real-browser check ran on testing (report#10686192). The pill
-// text is the component's precedence -- queue summary, then the live label, then
-// the last result -- with the live label given no compiler phase at all.
+// the sequence the real-browser check ran on testing. The pill text is the
+// component's precedence -- queue summary, then the live label, then the last
+// result -- with the live label given no compiler phase at all.
 test('the pill says building the <time> save for the whole build, with no compiler output', () => {
   const REV_0815 = '0815dddd00000000000000000000000000000000'
   const REV_0816 = '0816eeee00000000000000000000000000000000'

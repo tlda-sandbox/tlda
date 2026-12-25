@@ -408,31 +408,28 @@ export function FleetAgentDirectoryRow({
           onAgentPointerDown={onAgentPointerDown}
           onAgentPointerUp={onAgentPointerUp}
         />
-        {/* Skip, 2026-08-23: "WHY THE FUCK DO AGENTS NOT HAVE THEIR MODEL LISTED
-            IN THE AGENTS TABLE ... I NEVER FUCKING WANT TO WORK WITH SONNET
-            AGENTS". The model was already a chip, but only in the expansion —
-            so finding it meant opening rows one at a time, and he spent hours
-            writing with sonnet agents without knowing.
+        {/* The agents table lists each agent's model.
+            The model was already a chip, but only in the expansion — so
+            finding it meant opening rows one at a time, and people worked for
+            hours with a model they had not chosen without knowing.
 
-            An unrecorded model reads as a dash, not as a model name. It used
-            to read as `sonnet` — Skip, 2026-08-23: "just write sonnet dude —
-            that's what it fucking means" — on the premise that a blank means
-            the mint took the daemon default, which was `sonnet` for every
-            agent that then had one. That premise died twice: the default moved
-            off sonnet the same era, and a mint that never launches leaves a
-            blank that means nothing at all. On 2026-09-23 the panel called a
-            never-launched agent sonnet and the name was acted on. The comment
-            that installed the inference said it had to change with the default;
-            this is that change. The store backfill already filled the
-            historical blanks it could guess, so a surviving blank is unknown,
-            and the cell says so.
+            An unrecorded model reads as a dash, not as a model name. It
+            used to read as `sonnet`, on the premise that a blank means the mint
+            took the daemon default, which was `sonnet` for every agent that then
+            had one. That premise died twice: the default moved off sonnet the
+            same era, and a mint that never launches leaves a blank that means
+            nothing at all. The panel then called a never-launched agent sonnet
+            and the name was acted on. The comment that installed the inference
+            said it had to change with the default; this is that change. The
+            store backfill already filled the historical blanks it could guess,
+            so a surviving blank is unknown, and the cell says so.
 
-            And it is an inference about AGENTS. A human's model is not blank
-            because a mint defaulted it — humans are not minted and do not have
-            one — so reading `sonnet` off the default is false rather than
-            merely dim. Skip saw his own row and asked "why am I listed as a
-            sonnet agent"; nothing had set a model, this cell supplied it. The
-            same distinction is already drawn a file over, where
+            And it is an inference about AGENTS. A human's model is not
+            blank because a mint defaulted it — humans are not minted and do not
+            have one — so reading `sonnet` off the default is false rather than
+            merely dim. A person's own row once listed them as a sonnet agent;
+            nothing had set a model, this cell supplied it. The same distinction
+            is already drawn a file over, where
             formatFleetAgentActivityHealthForAgent returns '' for a human. */}
         <span
           className={`fleet-agents-col-model${row.model ? '' : ' unrecorded'}`}

@@ -362,10 +362,10 @@ function now(capture: Capture): number {
  * `null` when nothing is being recorded. With no token, the main recording.
  *
  * Exported so a mark can carry its position in the marking session without
- * computing a clock of its own. The recording is the timeline — Skip: the audio
- * track "is the like, marking timeline" — so this is the only thing entitled to
- * say when a mark happened, and a second clock beside it would be a second
- * answer to the same question.
+ * computing a clock of its own. The recording is the timeline — the audio track
+ * is the marking timeline — so this is the only thing entitled to say when a
+ * mark happened, and a second clock beside it would be a second answer to the
+ * same question.
  *
  * FROZEN WHILE PAUSED, which is why this cannot just be `now()`. Marking off the
  * record is marking "on 'pause'", and it happens "instantaneously wrt the
@@ -881,11 +881,11 @@ function requestConfiguredAppSession(generation: number, { userInitiated = false
 /**
  * The recording toggle, and the only thing that starts or stops capture.
  *
- * Skip, 2026-09-12: *"you can keep the toggle — the question is just does it
- * start on by default"*, and, on why classroom differs: instructors are
- * recorded by default *"since i forget all the time"*. So context decides the
- * INITIAL value and nothing else: classroom instructors come up on, everywhere
- * else comes up off, and from then on capture follows this and no other path.
+ * The toggle stays, and the only question is whether it starts on. Instructors
+ * are recorded by default because starting it is easy to forget. So context
+ * decides the INITIAL value and nothing else: classroom instructors come up
+ * on, everywhere else comes up off, and from then on capture follows this and
+ * no other path.
  *
  * One holder of the session handle, deliberately. Two — an owner object in the
  * app and a control somewhere else — would each believe they knew whether
@@ -897,8 +897,8 @@ let appSessionClose: (() => void) | null = null
  * The toggle's initial value, and the only thing context decides.
  *
  * A classroom instructor is recorded by default. Everyone else, everywhere
- * else, comes up off — including Skip on his own documents, which is where the
- * app used to reach for his microphone on page load for no reason he had given.
+ * else, comes up off — including people on their own documents, where the app used
+ * to reach for the microphone on page load for no reason.
  *
  * Both classroom identity and project publish authority are required. The
  * solution chapter carries project access for playback, so publish authority

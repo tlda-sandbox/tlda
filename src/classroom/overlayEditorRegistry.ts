@@ -18,9 +18,8 @@
 // layer, and move and copy are unreachable with no error to show for it.
 //
 // Passing the editor to the release makes it idempotent and order-independent,
-// which is the property to have when you cannot order the two events. Skip, on
-// why that is the general rule: "it's like the key to having like ok behavior
-// is a messy environment."
+// which is the property to have when you cannot order the two events. That is
+// the key to behaving well in a messy environment.
 
 export type OverlayEditors<Id, Editor> = ReadonlyMap<Id, Editor>
 

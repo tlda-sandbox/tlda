@@ -137,9 +137,8 @@ export function BookViewer({ bookName, members, onEditorMount, collection, manif
     try {
       const manifest = await fetchDocumentManifest(member.basePath)
       let doc: SvgDocument
-      // Skip, 2026-08-27: "yes i want lecture decs to be like, added as like
-      // accessories to the book", and "think of like classrooom as an overlay?
-      // ... can apply to books, talks, etc."
+      // Lecture decks are accessories to the book, and classroom is an overlay
+      // that can apply to books, talks and so on.
       //
       // So a deck reaches the reader as a member, and the member is viewed by
       // the same question App.tsx asks of a standalone document. Before this,

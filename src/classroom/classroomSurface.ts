@@ -28,8 +28,8 @@ export function isClassroomSurface(): boolean {
  * The guide's whole subject is fleet layout and agent chat — "drag left on
  * the ship button", "in Agents, find the person you want" — and the classroom
  * has no agent chat, so there the prompts point at capabilities that do not
- * exist. Skip, 2026-09-28: gone or targeted to this use, and there is nothing
- * on this surface to target to.
+ * exist. The guide should be gone or targeted to this use, and there is
+ * nothing on this surface to target to.
  *
  * `?course=` alone does not name these routes. The standalone classroom
  * workspaces mount a document editor without it — the gradebook's "Open your

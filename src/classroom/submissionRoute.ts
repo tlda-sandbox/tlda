@@ -5,11 +5,10 @@
  * `submission-${assignmentId}-${studentId}` (server/routes/classroom.mjs) and
  * registers a project under that same name — so a submission resolves as a
  * project, with a build record, pages, and a build-failure screen. Opening one
- * as a document is the wrong path Skip had deleted on 2026-10-06, grading
- * night: "can we just not have... the wrong path, the wrong page? The thing
- * that confuses agents... that makes agents send me to a fucking page I don't
- * wanna be on." The gradebook cell into the solution chapter pane is the only
- * submission entry; this predicate is what the document route refuses.
+ * as a document is a wrong path that was removed, because it sent people to a
+ * page they did not want. The gradebook cell into the solution chapter pane is
+ * the only submission entry; this predicate is what the document route
+ * refuses.
  *
  * The prefix is the whole rule, and it is the codebase's own convention —
  * `SvgDocument` keys its "Copy live submission" control on the same prefix —

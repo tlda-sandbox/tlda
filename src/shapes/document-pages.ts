@@ -100,9 +100,9 @@ export function nonDeckDocumentInView(editor: Editor): boolean {
  * A deck inside a book is reached by panning, not by teleporting, so no wrap
  * ever re-points HUD geometry at it — while the chapter it sits beside keeps
  * the geometry (and the flow axis) to itself. The HUD then anchors to a
- * document edge 90k+ off screen with no recovery. Skip, 2026-09-28: a deck
- * flows horizontally and a chapter vertically; the axis is part of the format,
- * so the viewed deck is the geometry when it is viewed.
+ * document edge 90k+ off screen with no recovery. A deck flows horizontally
+ * and a chapter vertically; the axis is part of the format, so the viewed deck
+ * is the geometry when it is viewed.
  *
  * Identification is declarative, not geometric: the one-doc strip URL carries
  * `_tldaDeck=1` (written by the slides/book-deck loaders, read as deckMode by
@@ -110,12 +110,12 @@ export function nonDeckDocumentInView(editor: Editor): boolean {
  * on the same page carry `_tldaH/V`. No aspect test, so a one-slide deck
  * counts exactly like a thirty-slide one.
  *
- * Any viewport overlap resolves, not center containment: his working framing
- * parks the viewport center in the void with the strip at the frame edge
- * (2026-09-28 5:38 PM shot), and center containment answers nothing there.
- * The strip sits ~90k from the chapter, so overlap cannot dither between
- * them — the only shared view is fully zoomed out, where resolving the
- * strip is the acceptable answer and self-corrects on zoom-in.
+ * Any viewport overlap resolves, not center containment: a normal working
+ * framing parks the viewport center in the void with the strip at the frame
+ * edge, and center containment answers nothing there. The strip sits ~90k from
+ * the chapter, so overlap cannot dither between them — the only shared view is
+ * fully zoomed out, where resolving the strip is the acceptable answer and
+ * self-corrects on zoom-in.
  */
 export function spatialDeckStripInView(editor: Editor): {
   shape: TLShape

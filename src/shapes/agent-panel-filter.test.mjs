@@ -35,8 +35,8 @@ test('off-page compact matches preserve hibernating, awake, hidden and activity 
 })
 
 test('a filter the person cleared or set seeds the panel; with none stored, the default scope does', async () => {
-  // Skip, 2026-11-30: "I have hit clear filter like a million times". A clear
-  // lived only in component state, so every remount re-seeded project scope.
+  // A clear lived only in component state, so every remount re-seeded project
+  // scope.
   const { initialAgentPanelFilter } = await import('./agent-panel-filter.ts')
   assert.deepEqual(initialAgentPanelFilter({ ...EMPTY_AGENT_PANEL_FILTER }, 'validity-dec01', 'project'), EMPTY_AGENT_PANEL_FILTER, 'a cleared filter stays cleared')
   assert.deepEqual(initialAgentPanelFilter({ name: 'class-content-lead' }, 'validity-dec01', 'project'),

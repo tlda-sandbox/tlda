@@ -1,11 +1,8 @@
 /**
  * The place stack — forward and back over documents.
  *
- * Skip, 2026-08-11 04:50 EDT:
- *
- * > we maintain a place stack. Right? … there's a place stack can go forward
- * > and back in. Like, a browser has that.
- * > Where a place is a document.
+ * A place stack can go forward and back, as a browser does. A place is a
+ * document.
  *
  * So the unit is a DOCUMENT, not a camera position. That is the whole point:
  * the thing you want is to get back out of a Markdown document, and a stack of
@@ -13,7 +10,7 @@
  * a camera stack for its own popup; this is a different object with a different
  * unit, and it is deliberately not that one.
  *
- * `Like, a browser has that` settles the semantics we would otherwise have to
+ * Working like a browser settles the semantics we would otherwise have to
  * invent, and this file borrows them rather than deciding again:
  *
  * - going somewhere new pushes where you were, and abandons forward history;

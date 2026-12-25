@@ -5,9 +5,9 @@
 }
 
 /* Text and its dot at the intensity of the other corner controls (the build
-   warning badge): Skip, 2026-12-10, "no button boundaries or backgrounds",
-   and the same alpha as everything else in that area. The dot is filled while
-   the column shows and hollow while it is hidden. */
+   warning badge): no button boundaries or backgrounds, and the same alpha as
+   everything else in that area. The dot is filled while the column shows and
+   hollow while it is hidden. */
 .paper-lean-toggle {
   display: inline-flex;
   align-items: center;

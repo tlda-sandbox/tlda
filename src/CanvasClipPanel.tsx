@@ -172,8 +172,7 @@ interface CanvasClipPanelProps {
  * guides and interaction frames. A full-viewport panel (the HUD) is at the
  * origin by definition: reading its rect returned a number nobody used and
  * forced a layout whenever the page was dirty, which made this a top-5
- * main-thread hot spot in Skip's browser profiles (Dec 2: 19 s of long tasks,
- * led 259).
+ * main-thread hot spot in real browser profiles.
  */
 export function clipPanelFrame(panel: Element | null | undefined, fullViewport: boolean) {
   if (fullViewport) return { x: 0, y: 0, scale: 1 }

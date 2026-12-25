@@ -291,16 +291,15 @@ async function classifyMicFailure(err, source = 'capture') {
 // --- Backend selection ---
 const WHISPER_BRIDGE_URL = location.protocol === 'https:' ? 'wss://127.0.0.1:8179' : 'ws://127.0.0.1:8179'
 
-// Deepgram bridge URL. Deepgram is SDK-only — one implementation (Skip, 6/19:
-// "we're going with the SDK implementation, it is better") — and there is ONE
-// bridge, on its own machine. Either we are told its address and connect to it
-// directly, or we relay through the same-origin /voice/deepgram-sdk WS proxy on
-// the tlda server, reusing the page's TLS + token. There is no third route: the
-// "we happen to be on the server's own host, so try 127.0.0.1:8180" branch is
-// gone with the local bridge it reached (Skip: "strip. simplify").
-// The voice box's own address, handed to us by the server (TLDA_VOICE_DIRECT_URL)
-// in the /api/voice/deepgram-sdk/start reply, which every connect path awaits
-// before opening this socket. Empty means no voice box is configured.
+// Deepgram bridge URL. Deepgram is SDK-only — one implementation — and there is
+// ONE bridge, on its own machine. Either we are told its address and connect to
+// it directly, or we relay through the same-origin /voice/deepgram-sdk WS proxy
+// on the tlda server, reusing the page's TLS + token. There is no third route:
+// the "we happen to be on the server's own host, so try 127.0.0.1:8180" branch is
+// gone with the local bridge it reached. The voice box's own address, handed to
+// us by the server (TLDA_VOICE_DIRECT_URL) in the /api/voice/deepgram-sdk/start
+// reply, which every connect path awaits before opening this socket. Empty means
+// no voice box is configured.
 let _directBridgeUrl = ''
 
 // The voice box address, remembered across reloads.
@@ -346,7 +345,7 @@ function setDirectBridgeUrl(url) {
 function deepgramBridgeUrl() {
   // Prefer the voice box. Connecting to it directly is the entire point: the
   // socket then lives on a machine that app deploys do not restart, so deploying
-  // the app cannot cut Skip off mid-sentence. Reachability is by tailnet
+  // the app cannot cut anyone off mid-sentence. Reachability is by tailnet
   // membership, which is the whole auth posture - no token is appended.
   if (_directBridgeUrl) return _directBridgeUrl
   // The server did not tell us this session — typically because it is mid-deploy,
@@ -632,10 +631,9 @@ function isEditBoundary(reason) {
 function advanceSpeechEpoch(reason) {
   // Captured PCM belongs to one transcript/message epoch. A message boundary
   // (send, target switch, reset, restart) discards the old audio; the cleared
-  // amount is logged under the epoch the speech belonged to.
-  // An edit is not a boundary for speech. Skip, chat#11040210: never discard
-  // speech because of normal user actions ("blaming the tap is blaming the
-  // user"). Queued audio is carried into the new epoch and its text lands at
+  // amount is logged under the epoch the speech belonged to. An edit is not a
+  // boundary for speech. Speech is never discarded because of a normal user
+  // action. Queued audio is carried into the new epoch and its text lands at
   // the cursor the tap set.
   const keep = isEditBoundary(reason)
   if (!keep) clearDeepgramAudioBacklog(reason)
@@ -707,21 +705,21 @@ function notifyBridgeOfSpeechEpoch({ edit = false } = {}) {
 
 // --- The one behaviour, for every sink ---
 //
-// Skip: "The particular text field you're writing into should not change the
-// fucking behavior of anything. There should be one fucking behavior."
+// The text field being written into does not change how anything behaves. There
+// is one behavior.
 //
 // There is exactly one thing voice does to a piece of text: it APPENDS words
 // that have finalized, and it REPLACES the live interim tail. Finalized words
-// are his — they are never rewritten, whatever the recognizer or the buffers do
-// afterwards. Typing into a transcript is allowed; deleting finalized text is
-// not.
+// belong to the speaker — they are never rewritten, whatever the recognizer or
+// the buffers do afterwards. Typing into a transcript is allowed; deleting
+// finalized text is not.
 //
 // This used to be four separate answers. Each accumulator sink got `_left +
 // _interim` as one opaque blob and re-derived for itself how much of its own
 // document that blob was allowed to overwrite — and every one of them concluded
 // "all of it". Measured on the real surface, dictating into a note: ~20 rewrites
 // per 45 seconds, ten of them clobbering more than 25 characters that were
-// already on his screen, "the boundless deep" coming back as "the boundless".
+// already on the screen, "the boundless deep" coming back as "the boundless".
 //
 // So the sink is no longer told a blob and left to guess. voice.mjs owns the
 // span it has written and hands every sink the same primitive — replace
@@ -1030,12 +1028,12 @@ function ensureHud() {
     justifyContent: 'center',
     overflow: 'hidden',
   })
-  // Skip, phone: the mic button is a small target, so while recording is
-  // paused the banner itself resumes on tap — the same toggleRecording path
-  // the mic button takes, which is what lets iOS grant the mic from the
-  // tap. Capture phase, so this wins over the reason row's detail cycler.
-  // Real buttons inside the banner (radio target, radio transcript) keep
-  // their own taps, and outside the paused state the banner stays untappable.
+  // On a phone the mic button is a small target, so while recording is paused
+  // the banner itself resumes on tap — the same toggleRecording path the mic
+  // button takes, which is what lets iOS grant the mic from the tap. Capture
+  // phase, so this wins over the reason row's detail cycler. Real buttons
+  // inside the banner (radio target, radio transcript) keep their own taps,
+  // and outside the paused state the banner stays untappable.
   _hud.addEventListener('click', (event) => {
     if (!(_recording && _micPausedForBackground)) return
     const target = event.target
@@ -1308,7 +1306,7 @@ function runVoiceLivenessWatchdog() {
   else _backlogSince = null
   const cause = voiceCause(now)
   // Logged when the kind of cause changes, not as its seconds count up: the same
-  // "no text yet for N s" was written once a second (Skip's log, 2026-12-02).
+  // "no text yet for N s" was written once a second.
   const causeKind = cause && `${word}: ${cause.replace(/\d+/g, '#')}`
   if (causeKind && causeKind !== _lastLoggedCause) vlog('voice cause', { word, cause, details: voiceCauseDetails(now) })
   _lastLoggedCause = causeKind
@@ -1398,16 +1396,16 @@ function hideDontSpeak() {
 }
 
 // The `start` message carries the user-tunable conservation params (Preferences →
-// fleet_prefs) so Skip can adjust the feel from the panel without a rebuild; the
-// bridge applies them per-connection (falling back to its own defaults).
+// fleet_prefs) so a person can adjust the feel from the panel without a rebuild;
+// the bridge applies them per-connection (falling back to its own defaults).
 //
-// It also carries, as Deepgram keyterms, the handful of agents Skip is likely to
-// be talking about — the ones he has been chatting with, topped up from roster
-// recency. Read fresh on every `start`, and `start` is what makes the bridge
-// dial Deepgram, so each upstream connection is primed with the set as it stood
-// at that moment. An agent that appears mid-connection is boosted at the next
-// connect — the bridge redials on idle/resume, so the set refreshes on its own
-// without anyone restarting voice.
+// It also carries, as Deepgram keyterms, the handful of agents the person is
+// likely to be talking about — the ones they have been chatting with, topped up
+// from roster recency. Read fresh on every `start`, and `start` is what makes the
+// bridge dial Deepgram, so each upstream connection is primed with the set as it
+// stood at that moment. An agent that appears mid-connection is boosted at the
+// next connect — the bridge redials on idle/resume, so the set refreshes on its
+// own without anyone restarting voice.
 function dgStartMsg() {
   return JSON.stringify({
     type: 'start',
@@ -1424,8 +1422,8 @@ function dgStartMsg() {
 
 // Tell the bridge to drop/restore the upstream Deepgram session as routing and
 // tab visibility change, so we stream only while actively dictating in the active
-// tab (Skip's principle). The mic stays live throughout — only the upstream
-// routing toggles, so resume is instant.
+// tab. The mic stays live throughout — only the upstream routing toggles, so
+// resume is instant.
 function reconcileUpstream() {
   if (!_deepgramWs || _deepgramWs.readyState !== WebSocket.OPEN || !_deepgramRelayConnected || _backend !== 'deepgram') return
   const action = upstreamAction({
@@ -1934,8 +1932,8 @@ function receivingRecently(now = Date.now()) {
 // THE WORD HAS TO BE TRUE. It used to read only `_voiceHealthLabel`, which is a cached
 // string with several writers and no single recompute path — so when the chain died,
 // nothing refreshed it and the HUD kept saying `mic live`. Measured 2026-07-25: 133
-// Deepgram redials in 80 minutes, and the status word did not change once. Skip's own
-// rule — a cache is a second copy of the truth that drifts; compute it instead.
+// Deepgram redials in 80 minutes, and the status word did not change once. A cache is
+// a second copy of the truth that drifts; compute it instead.
 //
 // The lie only ran one way: the cache went stale *healthy* while the chain was down. A
 // cached UNHEALTHY value is a real event worth showing (transient things like
@@ -1954,7 +1952,7 @@ function voiceStatusLabel() {
   // The audio gate itself. This is the predicate the audio path already trusts to decide
   // whether to send or backlog (see sendDeepgramAudioChunk), and it is the term that was
   // false during every one of the 133 redials — `_deepgramReadyEpoch !== _speechEpoch`
-  // for the whole window his words were going into a buffer. Reusing it rather than
+  // for the whole window the words were going into a buffer. Reusing it rather than
   // inventing a second health notion that can disagree with the one the audio obeys.
   if (_backend === 'deepgram' && !voiceCanReportRawAudioFlowing()) return 'buffered'
   // Everything above is a readiness claim from our own side: socket up, bridge says
@@ -1972,13 +1970,12 @@ function voiceStatusLabel() {
 
 // --- Why voice is not live, and what has been said but not written ---
 //
-// Skip, 2026-12-02: "I have asked for more info than just 'dead'", and "a line
-// of underscores or whatever" while speech waits for text. Skip, chat#11042877:
-// the HUD keeps its two lines. The status word replaces "mic live"; the line
-// under it gives a short reason (voiceReasonShort), and a tap steps through the
-// details in that same line. Speech said but not yet
-// written shows under the composer as underscores that grow a second at a
-// time, and speech that was dropped stays there as "~N s not transcribed".
+// The HUD says more than "dead", and shows a line of underscores while speech
+// waits for text. The HUD keeps its two lines. The status word replaces "mic
+// live"; the line under it gives a short reason (voiceReasonShort), and a tap
+// steps through the details in that same line. Speech said but not yet written
+// shows under the composer as underscores that grow a second at a time, and
+// speech that was dropped stays there as "~N s not transcribed".
 const VOICE_EVENTS_MAX = 12
 const _voiceEvents = []
 let _trackEndedAt = null
@@ -2053,8 +2050,8 @@ function voiceCause(now = Date.now()) {
 
 // The reason on the HUD's second line: a few plain words, under 40 characters.
 // The full sentence (voiceCause) goes to the log and to the details behind a
-// tap. Skip, 2026-12-02: the HUD keeps its shape, one status line and one
-// short line under it; nothing wraps and nothing grows.
+// tap. The HUD keeps its shape, one status line and one short line under it;
+// nothing wraps and nothing grows.
 function voiceReasonShort(now = Date.now()) {
   if (!_recording) return null
   const word = voiceStatusLabel()
@@ -2117,16 +2114,13 @@ function pendingSpeechText() {
 const PENDING_MARK_AFTER_S = 3
 let _pendingMarkActive = false
 
-// Skip, 2026-12-02: "it only works if it's in the text field, where the text
-// should go." While captured speech waits to be sent, the interim slot (where
-// the words will land, and which the arriving transcript replaces) holds a
-// mark a block per second of queued speech, up to twelve. It is never sent (stripPendingSpeechMark) and goes
-// when text arrives or the utterance closes.
-// Only speech captured here and not yet sent counts: a delay that is certainly
-// real. Neither the mic level nor the recognizer's speech_started does; noise
-// (running water, 2026-12-02 08:45) moves both and never produces words or an
-// utterance end, so a mark started from them crept and never cleared. A
-// recognizer that is silent while he speaks is named in the cause line.
+// This only works in the text field, where the text will go. While captured speech waits to be sent, the
+// interim slot (where the words will land, and which the arriving transcript replaces) holds a mark a block
+// per second of queued speech, up to twelve. It is never sent (stripPendingSpeechMark) and goes when text
+// arrives or the utterance closes. Only speech captured here and not yet sent counts: a delay that is
+// certainly real. Neither the mic level nor the recognizer's speech_started does; noise (running water,
+// 2026-12-02 08:45) moves both and never produces words or an utterance end, so a mark started from them
+// crept and never cleared. A recognizer that is silent while someone speaks is named in the cause line.
 function syncPendingMarker() {
   const owed = _recording && _backend === 'deepgram' && _state === 'speech' ? queuedSpeechSeconds() : 0
   const isMark = text => !!text && /^▁+$/.test(text)
@@ -2146,9 +2140,9 @@ function syncPendingMarker() {
 
 export { stripPendingSpeechMark }
 
-// Skip, 2026-12-02: nothing outside the text field and the mic indicator. The
-// pending mark lives in the composer's text (syncPendingMarker); what was lost
-// goes to the log and to the mic indicator's details.
+// Nothing goes outside the text field and the mic indicator. The pending mark
+// lives in the composer's text (syncPendingMarker); what was lost goes to the
+// log and to the mic indicator's details.
 function renderPendingSpeech(now = Date.now()) {
   syncPendingMarker(now)
 }
@@ -2431,7 +2425,7 @@ function isEventlessVoiceEchoDuringSpeech(trigger) {
 let _asmPrevLeft = ''
 
 // Short tail of a string — enough to see a repeated segment without putting whole
-// sentences of Skip's dictation in the log.
+// sentences of someone's dictation in the log.
 function vtail(s, n = 48) {
   const str = String(s ?? '')
   return str.length > n ? '…' + str.slice(-n) : str
@@ -3151,8 +3145,8 @@ function maybeMarkFirstInterim(content) {
 // `field-sizing: content` (and the radio and placement targets are hidden 1px
 // fields). Voice used to set `height: auto` and read `scrollHeight` here, which
 // forced a layout on every interim word and pinned an inline height over the
-// field's own sizing: in Skip's browser profiles this function led 1,144 long
-// tasks on Dec 1, and on a real chat composer 300 interims cost ~300 extra
+// field's own sizing: in real browser profiles this function led 1,144 long
+// tasks in a day, and on a real chat composer 300 interims cost ~300 extra
 // layouts.
 function applyEditToTextarea(ta, { from, to, insert }) {
   const before = ta.value ?? ''
@@ -3186,8 +3180,8 @@ function fillTextarea(text, { allowDisconnectedTextarea = false } = {}) {
 
   // Until now the accumulator sinks — every voice note — delivered with no trace
   // at all: no record of what was handed over, and no COMMITTED TEXT LOST check,
-  // which is the one signal that says his words disappeared. A sink that cannot
-  // be observed is a sink whose failures get reported as "voice is broken" with
+  // which is the one signal that says words disappeared. A sink that cannot be
+  // observed is a sink whose failures get reported as "voice is broken" with
   // nothing to read. Both sinks keep both records now.
   const prevLeft = _asmPrevLeft
   _asmPrevLeft = _left || ''
@@ -3230,10 +3224,9 @@ function fillTextarea(text, { allowDisconnectedTextarea = false } = {}) {
   const receipt = applyEditToTextarea(ta, edit)
   _filling = false
 
-  // THE VANISHING. Skip: "I was just trying to talk, and it just kept vanishing on me."
-  // A shrinking DISPLAY is not automatically a fault — Deepgram revises an interim to
-  // something shorter routinely, and that is the trickle working. The committed half is
-  // reported above, off the buffers, for both sinks.
+  // THE VANISHING. A shrinking DISPLAY is not automatically a fault — Deepgram revises
+  // an interim to something shorter routinely, and that is the trickle working. The
+  // committed half is reported above, off the buffers, for both sinks.
   if (receipt.afterLength < receipt.beforeLength) {
     vdiscard('composer-shrank', 'composer text got shorter', {
       before: receipt.beforeLength, after: receipt.afterLength,
@@ -3744,11 +3737,10 @@ let _deepgramRecognizerStatus = null // authoritative connected|idle|error from 
 let _deepgramRecognizerRelay = null  // relay socket that delivered the status
 let _deepgramHardFailure = null      // explicit local nonrecoverable evidence only
 // Capture stopped because the page left the screen on a touch device, or the
-// platform refused a mic request the app made on its own: iOS ends a hidden
-// page's mic and grants it again only from a tap (Skip's iPhone, 2026-12-01:
-// an automatic restart on return was refused with NotAllowedError and read
-// "mic dead"). Recording stays on; the next tap on the mic or the HUD banner
-// resumes capture.
+// platform refused a mic request the app made on its own: iOS ends a hidden page's
+// mic and grants it again only from a tap (on an iPhone, an automatic restart on
+// return was refused with NotAllowedError and read "mic dead"). Recording stays
+// on; the next tap on the mic or the HUD banner resumes capture.
 let _micPausedForBackground = false
 const MIC_PAUSED_LABEL = 'paused — tap to resume'
 // Browser device IDs are origin-local. Pin the choice for one dictation so
@@ -3829,15 +3821,14 @@ let _dgIgnoreUntilUtteranceEnd = false // true after voice-send; drops trailing 
 let _dgIgnoredSubmittedText = null // normalized utterance submitted before waiting for utterance_end
 let _dgCarriedSubmittedText = null // submitted message tail that cannot contaminate the next message
 let _dgCarriedSubmittedAt = 0    // when that carry was armed; bounds how long it can eat text
-// THE BOUND THAT MAKES THE CARRY SAFE. `trimSubmittedPrefixFromDeepgramText`
-// drops a transcript ENTIRELY when its whole text is a suffix of the submitted
-// message (voice-indicator.mjs:75), so a carry left armed swallows any later
-// utterance that happens to end the same way. Skip's send word is "bro" and he
-// ends messages with it, so an unbounded carry ate his send word and locked him
-// out of his own app on 2026-08-08 04:12. The carry protects against ONE thing —
-// the pre-send tail Deepgram flushes after a Finalize — and that arrives inside
-// a second. `utterance_end_ms` is 1000 and the bridge's own carry backstop is
-// 800 (deepgram-sdk-bridge.mjs:85), so 1500 is past both.
+// THE BOUND THAT MAKES THE CARRY SAFE. `trimSubmittedPrefixFromDeepgramText` drops a
+// transcript ENTIRELY when its whole text is a suffix of the submitted message
+// (voice-indicator.mjs:75), so a carry left armed swallows any later utterance that happens
+// to end the same way. A send word ends every message, so an unbounded carry ate the send
+// word and nothing could be sent by voice. The carry protects against ONE thing — the
+// pre-send tail Deepgram flushes after a Finalize — and that arrives inside a second.
+// `utterance_end_ms` is 1000 and the bridge's own carry backstop is 800
+// (deepgram-sdk-bridge.mjs:85), so 1500 is past both.
 const DG_CARRY_WINDOW_MS = 1500
 function releaseSubmittedCarry(reason) {
   if (!_dgCarriedSubmittedText) return
@@ -3847,20 +3838,17 @@ function releaseSubmittedCarry(reason) {
 }
 // --- Enter waits for the transcript to finalize ---
 //
-// Skip, 2026-08-12 20:03:16 EDT: "I'm fine right, if voice takes a fucking minute. To
-// enter … if I hit enter and then it has to wait … for a fucking voice to, like, finalize
-// or whatever. This, like, playing back shit is fucking annoying."
+// Waiting a moment for voice to finalize after Enter is fine. Playing back old text is
+// not.
 //
 // "Playing back" was the previous message's un-finalized tail arriving after the send and
 // becoming the head of the next one. Enter used to submit `ta.value`, which holds `_left`
 // PLUS `_interim` — text Deepgram has not committed. The finalized version then arrived
 // behind it, and the three filters below (_dgIgnoreUntilUtteranceEnd, its submitted-text
 // twin, and _dgCarriedSubmittedText) tried to recognise it by string comparison against
-// what was sent. A final is a REVISION — repunctuated, recapitalized, re-segmented — so
-// it is by construction not that string, the comparison misses, and the words land in the
-// composer he just emptied. Specimen from his own session, 2026-08-12 20:02:18 → 20:02:26:
-// "…that'swhy the fuck is it there? It's not a readability op." then "why the fuck is it
-// there. It's not a readability option. …" — the same run sent twice, 8 seconds apart.
+// what was sent. A final is a REVISION — repunctuated, recapitalized, re-segmented — so it
+// is by construction not that string, the comparison misses, and the words land in the
+// composer that was just emptied, and the same run is sent twice.
 //
 // So: hold the send until the outstanding utterance finalizes, then send the final. There
 // is no post-send tail to filter because the tail already arrived.
@@ -3871,11 +3859,11 @@ function releaseSubmittedCarry(reason) {
 //    send that silently never fires is worse than the bug it fixes.
 //    `_pendingVoiceSend.timer` is the universal fail-open: whatever goes wrong upstream
 //    (no final, dead socket, stopped recording, backgrounded tab), it elapses and submits
-//    what he had. Every exit from this state SENDS.
-// 2. IT MUST NOT BLANK THE FIELD. He is fine waiting; he is not fine watching the composer
-//    empty and refill. Nothing here touches the textarea — the ordinary transcript path
-//    keeps painting his text where it already is, the final revises it in place, and the
-//    single clear happens when the send actually goes.
+//    what they had. Every exit from this state SENDS.
+// 2. IT MUST NOT BLANK THE FIELD. Waiting is fine; watching the composer empty and refill
+//    is not. Nothing here touches the textarea — the ordinary transcript path keeps
+//    painting the text where it already is, the final revises it in place, and the single
+//    clear happens when the send actually goes.
 let _pendingVoiceSend = null
 
 // Whether a dictated tail is on screen that Deepgram has not committed yet. Exactly the
@@ -4182,10 +4170,10 @@ function handleSendMagicWord(leftTrimmed) {
     return submitTextareaViaMagicWord(cleanText, leftTrimmed)
   }
 
-  // He finished a sentence and said the send word with nothing focused. afterSend()
-  // is about to erase _left/_interim/_right, so this line is the only surviving copy
-  // of what he said. Recording it is a stopgap, not the answer — the text still is not
-  // retrievable from the UI, which is the open proposal.
+  // The person finished a sentence and said the send word with nothing focused.
+  // afterSend() is about to erase _left/_interim/_right, so this line is the only
+  // surviving copy of what they said. Recording it is a stopgap, not the answer — the
+  // text still is not retrievable from the UI, which is the open proposal.
   vlog('DESTROYED speech (send word with no target)', { text: leftTrimmed })
   showHud('no chat focused', '#c8956a')
   fadeHud(2000)
@@ -4290,11 +4278,11 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
     if (msg.type === 'proxy_status') {
       if (relay !== _deepgramWs) return
       _lastProxyTelemetry = { ...(msg.proxy || {}), receivedAt: Date.now() }
-      // Skip's stored Fly session had no durable proxy records, even though
-      // live-perf ordinarily persists this snapshot. Logging receipt directly
-      // separates a missing sampler record from a missing proxy_status message.
-      // The relay reports only while it is BUFFERING (before upstream opens) and
-      // once on flush, so these are connect-window numbers, not steady state.
+      // One stored session had no durable proxy records, even though live-perf
+      // ordinarily persists this snapshot. Logging receipt directly separates a
+      // missing sampler record from a missing proxy_status message. The relay
+      // reports only while it is BUFFERING (before upstream opens) and once on
+      // flush, so these are connect-window numbers, not steady state.
       const proxy = msg.proxy || {}
       // The buffering path can fire per audio frame (~50/s); the flush report is
       // one-shot and carries what the connect window actually cost.
@@ -4353,11 +4341,11 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
     // it holds _dgIgnoredSubmittedText and drops any result matching the text it just
     // sent, releasing on the first result that doesn't match."
     //
-    // That content guard never gets to run. This epoch check sits above it and discards
-    // the carried result first — so the two halves of one design disagree, and the words
-    // he spoke just before hitting send are destroyed. Observed 2026-07-25: "Never
-    // finalized anything." came back stamped epoch 93 while the client was on 94, was
-    // dropped here, and was absent from the message he actually sent.
+    // That content guard never gets to run. This epoch check sits above it and
+    // discards the carried result first — so the two halves of one design disagree, and
+    // the words spoken just before the send are destroyed. A final once came back
+    // stamped epoch 93 while the client was on 94, was dropped here, and was missing
+    // from the message that was sent.
     //
     // So: at the send boundary only, let a final from the immediately-preceding epoch
     // reach the guard that was designed to judge it. The guard is content-based — it
@@ -4452,7 +4440,7 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
       _deepgramRecognizerRelay = relay
       // The bridge goes idle only after its own no-speech cutoff, so no text is owed
       // for what it heard before. Noise sets off speech_started with no words and no
-      // utterance_end, and "waiting" otherwise ran on for minutes (Skip, 2026-12-02).
+      // utterance_end, and "waiting" otherwise ran on for minutes.
       if (msg.status === 'idle') _speechHeardAt = null
       if (msg.status === 'connected') {
         hideDontSpeak()
@@ -4482,17 +4470,18 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
       _speechHeardAt = null
       _dgIgnoreUntilUtteranceEnd = false
       _dgIgnoredSubmittedText = null
-      // THE CARRY IS DELIBERATELY NOT RELEASED HERE, and this line is the bug
-      // Skip has hit on every send since 8/7. The bridge releases its OWN carry
-      // on this very signal and forwards this message in the same breath
+      // THE CARRY IS DELIBERATELY NOT RELEASED HERE, and this line was once a
+      // bug on every send. The bridge releases its OWN carry on this very signal
+      // and forwards this message in the same breath
       // (deepgram-sdk-bridge.mjs:546), which means the pre-send tail that
       // follows is stamped with the CURRENT epoch and sails past the epoch check
       // above. This branch used to disarm, in the same instant, the only filter
       // left that could recognise it — so the tail landed in a composer that had
       // just been emptied, and had to be deleted by hand.
       //
-      // Bounded by `speech_started` above and by DG_CARRY_WINDOW_MS at the trim
-      // site, so it cannot become the unbounded carry that ate his send word.
+      // Bounded by `speech_started` above and by DG_CARRY_WINDOW_MS at the
+      // trim site, so it cannot become the unbounded carry that ate the send
+      // word.
       _dgLastFinalNorm = ''
       _dgLastFinalAt = 0
       return
@@ -4544,11 +4533,11 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
             text: msg.text.slice(0, 60),
           })
           // LOUD, at warn, not vlog. This is the one operation in the voice path
-          // that destroys words he said, and on 2026-08-08 04:12 it destroyed his
-          // send word until he noticed and said so. vlog is gated below warn, so
-          // an unbounded carry was invisible in client.log while it was happening;
-          // the only instrument was Skip. Anything that can take his voice has to
-          // be greppable without him.
+          // that destroys words a person said, and it once destroyed the send word
+          // until they noticed. vlog is gated below warn, so an unbounded carry
+          // was invisible in client.log while it was happening; the only
+          // instrument was the person. Anything that can take a person's voice has
+          // to be greppable without them.
           console.warn('voice: dropped a whole transcript as submitted-tail carryover', {
             droppedWords: trimmed.droppedWords,
             sinceSendMs: Date.now() - _dgCarriedSubmittedAt,
@@ -4674,14 +4663,13 @@ function deliverDeepgramTranscript(msg) {
       // THE SUSPECTED DOUBLING ENGINE. _left is re-seeded from what is already on
       // screen — which includes the interim words just displayed — and a final carrying
       // those same words is about to be appended to it. If `absorbedTail` ends with the
-      // words in the incoming text, the next append duplicates them.
-      // rightLen is THE corrupting precondition and it was the one thing this
-      // record did not say. Voice re-partitions at the caret, so a caret that is
-      // not at the end leaves text to its right and the next insert lands in
-      // front of that text rather than after it. On 2026-08-08 at 17:26:04.121
-      // this partitioned 313 characters into left=290 and right=23, and
-      // "server." was inserted at 290 — the splice Skip read back as cascading
-      // garbage. rightLen === 0 is the ordinary case and says nothing.
+      // words in the incoming text, the next append duplicates them. rightLen is THE
+      // corrupting precondition and it was the one thing this record did not say. Voice
+      // re-partitions at the caret, so a caret that is not at the end leaves text to
+      // its right and the next insert lands in front of that text rather than after it.
+      // This once partitioned 313 characters into left=290 and right=23, and "server."
+      // was inserted at 290 — a splice that reads back as cascading garbage. rightLen
+      // === 0 is the ordinary case and says nothing.
       vlog('assembly: re-partitioned from textarea', {
         stateWas: _asmStateBefore,
         absorbedTail: vtail(_left),
@@ -4694,16 +4682,15 @@ function deliverDeepgramTranscript(msg) {
 
     let text = msg.text
 
-    // ⚠️ OPEN BUG LIVES HERE — read before patching. Skip, 2026-07-25: he received
-    // "Cool. Cool. Okay. So Cool. Cool. Okay. So so what do we do?" and said "I didn't
-    // say that shit twice." A segment repeats INSIDE one message.
+    // ⚠️ OPEN BUG LIVES HERE — read before patching. A segment repeats INSIDE one
+    // message.
     //
     // We commit on `is_final` alone. Deepgram also sends `speech_final`, and
     // `is_final=true, speech_final=false` means "this segment is closed, the utterance
-    // continues" — a mid-sentence commit, not the end of what he's saying. A
+    // continues" — a mid-sentence commit, not the end of what the person is saying. A
     // segment-final is committed exactly like a sentence-final. `speech_final` decides
-    // only two things after the commit: whether the rest of the interim already on
-    // screen stays there, and whether a send waiting on this utterance fires. Preserved
+    // only two things after the commit: whether the rest of the interim already on screen
+    // stays there, and whether a send waiting on this utterance fires. Preserved
     // specimen: bridge log, all at epoch=27.
     //
     // NOT the epoch carry — every line of the specimen is the same epoch, no advance —
@@ -5073,8 +5060,8 @@ function connectDeepgramBridge(generation) {
       recordingTranscriptError('The voice connection interrupted transcription; the recording is still available.')
       // WHICH KIND OF CLOSE. Every close logged `{recording}` and nothing else,
       // so a refused connection, an upstream drop after a working session and a
-      // clean shutdown were one indistinguishable line -- 41 of them in Skip's
-      // 2026-10-22 22:37-23:43 window, with no way to tell them apart.
+      // clean shutdown were one indistinguishable line -- 41 of them in about an
+      // hour, with no way to tell them apart.
       //
       // `code` and `wasClean` are the browser's own verdict; `openedMs` says
       // whether the socket ever reached OPEN and for how long, and `ageMs` how
@@ -5553,9 +5540,10 @@ async function startDeepgramMic() {
       speechEpoch: _speechEpoch,
       readyEpoch: _deepgramReadyEpoch,
       gateOpen: _deepgramReadyEpoch === _speechEpoch,
-      // Whether he is actually making noise. Without this, a high lastResultMs is
-      // ambiguous between "his words are late" and "he stopped talking", and the
-      // latency distribution has to be recovered via the `speech started` proxy.
+      // Whether the person is actually making noise. Without this, a high
+      // lastResultMs is ambiguous between "the words are late" and "the person
+      // stopped talking", and the latency distribution has to be recovered via
+      // the `speech started` proxy.
       micAudible: _micAudible,
       pcmPaused: _deepgramPcmPaused,
       upstreamPaused: _dgUpstreamPaused,
@@ -5588,10 +5576,9 @@ async function startDeepgramMic() {
       return
     }
 
-    // ROOT CAUSE of the intermittent cut-outs / false "stop talking" (the thing
-    // Skip said WAS the point, and questioned: "2s is a long time — is this even
-    // the problem?"). It is. The old code restarted the whole mic pipeline on any
-    // `ago > 2000`. But `_lastAudioChunkTime` is stamped on the MAIN thread (in
+    // ROOT CAUSE of the intermittent cut-outs / false "stop talking". The old code
+    // restarted the whole mic pipeline on any `ago > 2000`. But
+    // `_lastAudioChunkTime` is stamped on the MAIN thread (in
     // sendDeepgramAudioChunk, and ONLY while the bridge WS is open), and this
     // interval also runs on the main thread. So `ago` goes stale for reasons that
     // have NOTHING to do with the audio pipeline being dead:
@@ -5667,7 +5654,7 @@ function stopDeepgramMic() {
 
 // --- Voice evidence: one record per sent message ---
 //
-// When words go missing between what he said and what was sent, the question is
+// When words go missing between what was said and what was sent, the question is
 // whether Deepgram never returned them or this file dropped them. The record holds
 // the Deepgram finals in arrival order, with their audio `start`/`duration`, and the
 // composer text at send. It goes out as `voice-utterance` through /api/log, which
@@ -5857,10 +5844,10 @@ if (typeof window !== 'undefined') {
 // Every other voice diagnostic dies with the thing it is supposed to report on. The
 // audio heartbeat is created by startDeepgramMic and cleared by stopDeepgramMic, and
 // its callback opens with `if (!_recording) return`; runVoiceLivenessWatchdog is
-// started on record-start and stopped on record-stop. So in the state Skip actually
-// describes — "it'll just get locked up not recording, basically", with the HUD still
-// showing a target — every one of them is silent, and the gate terms that tell the
-// stuck states apart never get sampled.
+// started on record-start and stopped on record-stop. So in the state people actually
+// describe — locked up and not recording, with the HUD still showing a target — every
+// one of them is silent, and the gate terms that tell the stuck states apart never
+// get sampled.
 //
 // This interval is owned by the module, not by a recording session: it is never
 // cleared, so it keeps sampling across exactly the transitions we cannot currently

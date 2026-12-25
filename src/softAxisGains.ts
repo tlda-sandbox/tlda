@@ -1,5 +1,5 @@
 /**
- * Soft directional lock (Skip, "Soften pan mode axis lock", 2026-06-30).
+ * Soft directional lock.
  *
  * Feed each movement delta; the returned gains damp the off-axis component
  * once recent travel is clearly along one axis, and leave diagonal motion

@@ -1,15 +1,14 @@
 /**
  * Which student's marking is on screen, per exercise.
  *
- * Skip, 2026-10-14: "one thing this doesn't do is like, save your marked thing
- * and associate it with students so you can like, swap?" — and, asked what a
- * pick of a student who already has a wrapped sticky should do, "as-is with
- * option to continue". So the ✎ list on a solution callout drives what is
- * visible: picking a student shows that student's wrapped sticky for that
- * exercise and hides the others; picking one with no sticky starts a new one;
- * picking the shown student again hides it. Nothing is deleted, nothing is
- * moved: a hidden sticky is still on the marker's layer, it is just not drawn.
- * Continuing is the sticky's own Reply.
+ * An instructor can switch between students and get back what they marked for
+ * each one. Picking a student who already has a wrapped sticky shows it as it
+ * is, with the option to continue. So the ✎ list on a solution callout drives
+ * what is visible: picking a student shows that student's wrapped sticky for
+ * that exercise and hides the others; picking one with no sticky starts a new
+ * one; picking the shown student again hides it. Nothing is deleted, nothing
+ * is moved: a hidden sticky is still on the marker's layer, it is just not
+ * drawn. Continuing is the sticky's own Reply.
  *
  * Only on the instructor's marking page (`enable`). Elsewhere — a student's
  * page with a returned sticky in their layer, a lecture — every sticky draws.

@@ -50,7 +50,7 @@ export function registerWMDropTarget<T>(
 // changes nothing about what is returned.
 //
 // This exists because a drop that resolves to null is silent: no overlay, no
-// error, nothing in any log. When Skip's filter overlay stopped opening, the
+// error, nothing in any log. When the filter overlay once stopped opening, the
 // events that would have explained it were produced inside the page and thrown
 // away, so the cause could not be established after the fact.
 //

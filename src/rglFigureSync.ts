@@ -44,11 +44,9 @@
  * than managed. If you are about to move this to props, you are reintroducing
  * all three.
  *
- * WHO MAY DRIVE: whoever has joined the room. Skip's model, in his words: "there
- * is a set — you can either just do your own thing, or you can join the room
- * thing. Everyone who's joined the room thing has linked everything… and then you
- * can opt out whenever you feel like it, and then you're just doing your own thing
- * again. It's per person."
+ * WHO MAY DRIVE: whoever has joined the room. You can do your own thing, or join
+ * the room; everyone who has joined is linked. You can opt out whenever you like
+ * and go back to doing your own thing. It is per person.
  *
  * So this is NOT a second opt-in beside the camera one. Membership in the room is
  * one switch, and `getCameraLinked()` is how that switch is expressed today — the
@@ -139,7 +137,7 @@ function readPose(rgl: RglInstance): FigurePose | null {
 
 /**
  * Write a pose onto every subscene that listens to the root, which is what rgl's
- * own mouse handlers do. Skip's figures are single-subscene today; walking the
+ * own mouse handlers do. Today's figures are single-subscene; walking the
  * listeners means a multi-subscene figure updates as a whole instead of halfway.
  */
 function writePose(rgl: RglInstance, pose: FigurePose) {

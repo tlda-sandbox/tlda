@@ -446,8 +446,7 @@ export function FleetIconPill({ mainEditor }: FleetIconPillProps) {
       // A pooled-browser session (`pw=1`, which `tlda-dev pw goto` and
       // `pwSetupUrl` set on every URL the pool opens) is an automated session:
       // it gets the layout a phone gets at a phone viewport, and `3-col` at any
-      // other size, which a desktop person is not given by default (Skip,
-      // 2026-11-29: "the app obviously should give a test session a layout").
+      // other size, which a desktop person is not given by default.
       //
       // The layout writes fleet shapes into the project's synced room under a
       // fresh identity each launch (eleven launches once left sixty-six shapes

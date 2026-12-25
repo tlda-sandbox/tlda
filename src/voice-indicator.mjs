@@ -81,20 +81,18 @@ export function voiceIndicatorState(recording, healthLabel) {
       label.includes('recognizer idle') || label.includes('recognizer unavailable') ||
       label.includes('waiting for recognizer') ||
       label === 'starting voice') return 'reconnecting'
-  // These two strings are the steady states Skip sits in while dictating, and they are
+  // These two strings are the steady states a person sits in while dictating, and they are
   // rendered as visible text — showRecordingHud() builds `${voiceStatusLabel()} -> ${who}`
   // and centers it in a fixed-width row. So the WIDTH of these words is part of the
-  // design, not a cosmetic detail: the ordinary states are 8 characters, which
-  // is why the panel holds still while he works. "buffered" is the offline but
-  // still-recording state: mic is alive, raw PCM is queued, and the socket is not
-  // currently sending. "mic dead" is the same width, but means capture itself is
-  // broken and talking would be lost.
+  // design, not a cosmetic detail: the ordinary states are 8 characters, which is why the
+  // panel holds still while they work. "buffered" is the offline but still-recording
+  // state: mic is alive, raw PCM is queued, and the socket is not currently sending. "mic
+  // dead" is the same width, but means capture itself is broken and talking would be lost.
   //
   // They were renamed to 'receiving audio' (15) and 'listening' (9) in 9638c8d0 — a pure
-  // rename riding inside a real reliability fix, states and logic untouched. Centered
-  // text of different lengths shifts on every transition, so the panel strobed in his
-  // face while he read. His words: "the persistent flickering between receiving and
-  // listening, it's just nausea." 'listening' was invented; the app never had it.
+  // rename riding inside a real reliability fix, states and logic untouched. Centered text
+  // of different lengths shifts on every transition, so the panel flickered while someone
+  // was reading. 'listening' was invented; the app never had it.
   //
   // DO NOT "improve" this wording. If you change either string, match the other's
   // width, or the panel starts moving again.

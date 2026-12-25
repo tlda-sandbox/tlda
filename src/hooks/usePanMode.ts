@@ -11,7 +11,7 @@
  *   - Viewport edges (EDGE_ZONE_PX): continuous canvas pan while cursor stays
  *   - Hit-test priority: chat zone wins over canvas zone
  *   - Speed: shaped by the shared response-curve pref (same curve as foot cursor)
- *   - No visual affordance (invisible by design; Skip's preference)
+ *   - No visual affordance (invisible by design)
  *
  * The Logitech Lift side button can send either button 3 or 4 depending on
  * OS configuration, so both are handled.

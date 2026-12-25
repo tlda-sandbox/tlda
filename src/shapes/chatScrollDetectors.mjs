@@ -1,8 +1,8 @@
-// Pure step functions for the two chat-scroll detectors (Skip, 10/1: the tab
-// must name the bug itself). No DOM, no React, no clock — `now` is injected
-// so the units drive time deterministically. FleetChatShape owns the refs,
-// calls the note* hooks at the machinery sites, and emits log.metric on a
-// returned event. Nothing here is read for control flow, only for telemetry.
+// Pure step functions for the two chat-scroll detectors (the tab must name
+// the bug itself). No DOM, no React, no clock — `now` is injected so the
+// units drive time deterministically. FleetChatShape owns the refs, calls
+// the note* hooks at the machinery sites, and emits log.metric on a returned
+// event. Nothing here is read for control flow, only for telemetry.
 
 // Down-then-up while following: an arrival carries the view down and a later
 // list move pushes it back up. The down leg must be real (>= minDownPx), the

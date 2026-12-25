@@ -1,9 +1,7 @@
 // Whether a marking layer composited over a pane takes the pointer.
 //
-// Skip, asked whether the layer should capture everything or only marking:
-// "yea" — capture while drawing, otherwise let pointer, selection and scroll
-// reach the surface underneath. And on the boundary being wrong: "if we sont
-// like it we'll change it."
+// The layer captures while drawing and otherwise lets pointer, selection and
+// scroll reach the surface underneath.
 //
 // Its own module rather than a constant inside the overlay component, because
 // it is the rule that decides whether the surface underneath stays usable, and

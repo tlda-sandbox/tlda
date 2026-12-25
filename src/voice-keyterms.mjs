@@ -1,32 +1,29 @@
-// voice-keyterms.mjs — the agents Skip is likely to say out loud, as Deepgram
-// keyterms.
+// voice-keyterms.mjs — the agents a person is likely to say out loud, as
+// Deepgram keyterms.
 //
-// Skip, 2026-07-31: "I don't want all current and stale agent names. I want
-// just, like, all fucking agents I would be likely to be talking about — the
-// agent names I would remember. Which would be, like, the 20 most recently
-// active at a given time, or you could have this be project specific, or you
-// could have it be based on the fucking chats I have. […] Usually there would
-// be, like, five or six agents that would be relevant."
+// Not every current and stale agent name: only the ones a person would remember
+// and be likely to talk about. That is about the 20 most recently active, and
+// usually five or six matter.
 //
 // This seeds the recognizer; it never edits text. That distinction is the whole
-// point. On 2026-06-26 he rejected the find-replace approach outright ("Like why
-// are you building a fucking list"), and a rewrite list could not be made safe
-// here anyway: `brief`, `anger`, `dig`, `fix` and `helm` are all agent names and
-// all ordinary English words, so any rule matching them would clobber speech he
-// meant. Boosting biases what Deepgram hears and can rewrite nothing.
+// point. A rewrite list could not be made safe here anyway: `brief`, `anger`,
+// `dig`, `fix` and `helm` are all agent names and all ordinary English words, so
+// any rule matching them would clobber intended speech. Boosting biases what
+// Deepgram hears and can rewrite nothing.
 //
-// Selection is his conversation first, roster recency as the floor. Fleet-wide
-// activity alone is the wrong signal — a dozen agents can be busy in worktrees
-// he has never addressed, and those are exactly the names that would crowd out
-// the ones he says. But conversation alone is not enough either: the event store
-// is fed from live WS *and* DB history (fleet-data.mjs:65), so how much is
-// present depends on what panels have fetched, and right after a page load it
-// can be thin. That is the moment he opens the page and starts talking, so the
-// roster floor exists to guarantee the set is never empty then.
+// Selection is the person's conversation first, roster recency as the floor.
+// Fleet-wide activity alone is the wrong signal — a dozen agents can be busy in
+// worktrees the person has never addressed, and those are exactly the names that
+// would crowd out the ones they say. But conversation alone is not enough
+// either: the event store is fed from live WS *and* DB history
+// (fleet-data.mjs:65), so how much is present depends on what panels have
+// fetched, and right after a page load it can be thin. That is the moment
+// someone opens the page and starts talking, so the roster floor exists to
+// guarantee the set is never empty then.
 //
-// Of the three options he offered, project-specific is deliberately not
-// implemented: voice has no project context where dgStartMsg() runs, so
-// honouring it would mean inventing plumbing to carry one.
+// Project-specific keyterms are deliberately not implemented: voice has no
+// project context where dgStartMsg() runs, so honouring it would mean inventing
+// plumbing to carry one.
 
 // His five or six, with headroom. Not a budget limit — the budget stops binding
 // at this size. A list padded with names he never says makes recognition worse
@@ -38,7 +35,7 @@ function agentName(agent) {
   return typeof name === 'string' ? name.trim() : ''
 }
 
-// Agent names are hyphenated slugs; Skip speaks them as words. "opus-chief-
+// Agent names are hyphenated slugs; people speak them as words. "opus-chief-
 // successor" is said "opus chief successor", so that is what Deepgram is primed
 // for.
 function spokenForm(name) {
@@ -84,10 +81,10 @@ function conversationPartners(events, humanId, byId, byName) {
 }
 
 /**
- * Ordered keyterm candidates: the agents in Skip's attention, whole names and
- * name parts together.
+ * Ordered keyterm candidates: the agents in the person's attention, whole names
+ * and name parts together.
  *
- * Each agent contributes its whole name AND its parts. Skip says "the agent
+ * Each agent contributes its whole name AND its parts. People say "the agent
  * chief", not "opus chief successor" — the short form is the one that has to be
  * boosted.
  *

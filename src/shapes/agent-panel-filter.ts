@@ -90,10 +90,10 @@ export function agentPanelFilterQuery(filter: AgentPanelFilter, userId: string, 
 }
 
 /**
- * The footer's awake count (Skip, chat#10982610): "x/y awake" while a filter
- * is applied, x the awake agents matching it and y all awake agents, and plain
- * "y awake" with none. While more filtered rows remain to load, x counts only
- * the loaded ones and reads "x+".
+ * The footer's awake count: "x/y awake" while a filter is applied, x the awake
+ * agents matching it and y all awake agents, and plain "y awake" with none.
+ * While more filtered rows remain to load, x counts only the loaded ones and
+ * reads "x+".
  */
 export function awakeCountLabel(totalAwake: number, matchingAwake: number | null, moreToLoad = false): string {
   if (matchingAwake === null) return `${totalAwake} awake`

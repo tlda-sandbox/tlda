@@ -102,9 +102,8 @@ export function installTldaShapeLayers(editor: Editor): WMCore {
  *
  * This is the readout, and it is a DOM query rather than a rig: with the app
  * open, `window.__tlda_wm_core__.shapeLayerReport()` says which layer each
- * shape is in and how many are in each. AGENTS.md §"A browser is a last resort"
- * — "the question as to whether something is there can be satisfied by looking
- * at the fucking DOM".
+ * shape is in and how many are in each. AGENTS.md §"A browser is a last
+ * resort".
  */
 export function shapeLayerReport(editor: Editor) {
 	const wm = getEditorWMCore(editor)

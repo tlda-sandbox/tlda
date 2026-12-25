@@ -1,11 +1,10 @@
 /**
  * Capture follows the toggle and nothing else touches the microphone.
  *
- * Skip, 2026-09-12: *"you can keep the toggle — the question is just does it
- * start on by default"*. So there is one piece of state, one control, and one
- * initial value that depends on where you are: a classroom instructor is
- * recorded by default because he forgets to start it, and everywhere else comes
- * up off.
+ * The toggle stays, and the only question is whether it starts on. So there is
+ * one piece of state, one control, and one initial value that depends on where
+ * you are: a classroom instructor is recorded by default because starting it is
+ * easy to forget, and everywhere else comes up off.
  *
  * The half that is easy to ship wrong is turning it OFF. Default-on means the
  * first thing anyone ever does with this control is stop it, and a toggle that
@@ -116,8 +115,8 @@ async function run() {
 
   // 2. Importing the module, rendering a page, tapping the canvas: none of that
   //    is asking to be recorded, and none of it may reach the microphone. This
-  //    is the claim Skip cares about — "i dont like that", on capture starting
-  //    outside classroom — so it is asserted against the device, not the status.
+  //    is the claim that matters most, that capture never starts by itself
+  //    outside classroom, so it is asserted against the device, not the status.
   await tap()
   await settle()
   equal(mediaRequests, 0, 'nothing touched the microphone before the toggle was pressed')

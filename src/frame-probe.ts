@@ -1,7 +1,7 @@
 /**
  * frame-probe — real-session frame health during user interactions.
  *
- * Enable with `?perf=frame` / `?perf=1`, or persist for Skip's real session with:
+ * Enable with `?perf=frame` / `?perf=1`, or persist for a real session with:
  *   localStorage.setItem('tlda-perf', 'frame')
  *
  * Emits low-volume `perf-probe` reports to ~/.config/tlda/client.log via /api/log.

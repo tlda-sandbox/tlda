@@ -22,9 +22,9 @@
 }
 
 /* A marking sticky is the package handed back: a framed object resting beside
- * the solution it marks, not a sheet of ink the page shows through. Skip,
- * 2026-10-14, on the near-invisible version: "there is no fucking sticky",
- * then "maybe a slight frost". A quiet outline and a light frosted backing. */
+ * the solution it marks, not a sheet of ink the page shows through. A nearly
+ * invisible one reads as no sticky at all. A quiet outline and a light frosted
+ * backing. */
 .tlda-av-sticky[data-marking='true'] {
   outline: 1px solid rgba(128, 128, 128, 0.6);
   border-radius: 3px;

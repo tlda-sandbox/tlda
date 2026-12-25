@@ -1,10 +1,10 @@
 /**
  * Starting a reply: what a plus does.
  *
- * Skip: *"its a thread anyone can reply to anything"*, and every reply happens
- * on **a new layer, on top of the previous thing**. So a reply is not an
- * annotation of its parent — it is its own layer stacked over the one it
- * answers, and nothing composites down into the parent.
+ * In a thread anyone can reply to anything, and every reply happens on **a new
+ * layer, on top of the previous thing**. So a reply is not an annotation of its
+ * parent — it is its own layer stacked over the one it answers, and nothing
+ * composites down into the parent.
  *
  * The one decision here is what a plus replies *to*, and it is decided by what
  * you are looking at rather than by a picker: **press it while a layer is

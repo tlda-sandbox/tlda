@@ -25,8 +25,7 @@ interface SyncError { message?: string; file?: string; kind?: 'source-conflict' 
 /**
  * The sentence a person reads when a file is in conflict.
  *
- * Skip's rule, and it is the one that decides the wording: "what the options
- * are should dictate what we describe as the situation." A pill is an
+ * The options a person has decide how the situation is described. A pill is an
  * interface, not a status readout — a description a person cannot act on is
  * just a fact about their day.
  *

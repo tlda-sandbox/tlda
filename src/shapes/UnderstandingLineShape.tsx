@@ -337,7 +337,7 @@ export class UnderstandingLineShapeUtil extends BaseBoxShapeUtil<any> {
           const color = STATUS_COLORS[seg.status] || STATUS_COLORS.unchecked
           // Stale spans (source moved since vetted) render dimmed with a faint
           // diagonal hatch so they read as "weakened — needs revalidation".
-          // Provisional look, pending Skip's sign-off on the exact treatment.
+          // Provisional look.
           const staleStyle: React.CSSProperties = seg.stale
             ? { opacity: 0.3, backgroundImage: 'repeating-linear-gradient(45deg, rgba(130,130,130,0.5) 0, rgba(130,130,130,0.5) 1px, transparent 1px, transparent 3px)' }
             : { opacity: 0.5 }

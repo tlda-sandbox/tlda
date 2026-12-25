@@ -1,5 +1,5 @@
 /**
- * Client-side deck linearizer — the reader export Skip accepted 2026-09-29.
+ * Client-side deck linearizer — the reader export.
  *
  * The normal deck URL with `?linearize=1` walks the deck in a hidden cloned
  * iframe (so the reader never sees slides flip), collects measured text plus

@@ -124,9 +124,8 @@ export function deckFragmentsKey(shapeId: string): string {
 
 /**
  * Show the slide in the annotation viewer, beside `near` (the hovered text).
- * A hover never moves the live deck (Skip, chat#10448947: "show slide only").
- * The slide's address and fragment step travel with the viewer, so its Go
- * takes the deck there.
+ * A hover never moves the live deck. The slide's address and fragment step
+ * travel with the viewer, so its Go takes the deck there.
  */
 export function showSlide(found: FoundSlide, near: ClientRect, source: string) {
   const { box, step } = found

@@ -63,8 +63,8 @@ export function RecorderErrorPill() {
   // corner is a banner. A button (not a span with a handler) so a touch reaches
   // it; `onPointerDown` stops the canvas taking the tap first.
   //
-  // Both failures render through this, because Skip ruled they are the same
-  // kind of thing: "no recording perms is an error".
+  // Both failures render through this, because they are the same kind of
+  // thing: having no permission to record is an error.
   const errorBadge = (message: string, label: string) => (
     <div className="recorder-error-container" ref={containerRef}>
       <button
@@ -104,9 +104,8 @@ export function RecorderErrorPill() {
     return errorBadge('Not recording — this session has no recording permission', 'Not recording')
   }
 
-  // The affirmative: the filled dot and nothing else. Skip: "recording is a
-  // like standard glyph yes?" — it is not a warning and must not read as one,
-  // and the dot is the one mark everybody already knows.
+  // The affirmative: the filled dot and nothing else. It is not a warning and
+  // must not read as one, and the dot is the one mark everybody already knows.
   //
   // It follows the microphone, NOT the toggle. Requested-but-not-yet-capturing
   // is a real state — the platform can be waiting for a gesture — and a solid

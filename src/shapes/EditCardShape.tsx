@@ -69,10 +69,10 @@ function MarkedText({ parts, fallback }: { parts?: { text: string; changed: bool
 /**
  * How an edit reads in one line.
  *
- * A replacement leads with how much of his writing was displaced, because that
- * is the edit worth stopping on -- "a large pure addition is usually fine;
- * replacing prose he already wrote is where the subtlety dies." An addition
- * says so plainly so it can be skimmed past.
+ * A replacement leads with how much of the author's writing was displaced,
+ * because that is the edit worth stopping on. A large pure addition is usually
+ * fine; replacing prose the author already wrote is where the subtlety dies.
+ * An addition says so plainly so it can be skimmed past.
  */
 function changeHeadline(change: EditCardChange): string {
   const words = (n: number) => `${n} ${n === 1 ? 'word' : 'words'}`

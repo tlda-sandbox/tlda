@@ -35,9 +35,10 @@ export interface DocRef {
 }
 
 // Theorem-like env words (lemma, theorem, prop, …), shared with the server so
-// detection can't drift between Skip's chat view and the agent's. The number
-// sub-pattern (REF_NUMBER_SRC) accepts letter-prefixed appendix numbers —
-// "Lemma C5", "Lemma C.10" — which the old digit-only pattern dropped.
+// detection can't drift between the reader's chat view and the agent's. The
+// number sub-pattern (REF_NUMBER_SRC) accepts letter-prefixed appendix
+// numbers — "Lemma C5", "Lemma C.10" — which the old digit-only pattern
+// dropped.
 const THEOREM_NAMES = THEOREM_REF_TYPES.flatMap((t: { names: string[] }) => t.names)
 const THEOREM_RE = new RegExp(
   '\\b(' + THEOREM_NAMES.join('|') + ')\\s+(' + REF_NUMBER_SRC + ')',

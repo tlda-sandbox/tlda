@@ -9,13 +9,12 @@ import './DocumentWithLayers.css'
 /**
  * An ordinary document or deck, with the reader's layers over it.
  *
- * Skip, 2026-09-02: "ps the layers ui is complete bullshit… it's like 'draft
- * mode', an old fucking thing." He was right, and not about the control: on this
- * surface the real one could not render at all. It needs the layers, the layers
- * hung off the book context, and `App` renders anything whose format is not
- * `book` through `SvgDocumentEditor` directly — so `useLayers()` was null, the
- * control returned null, and the only things left in the pills row were the two
- * draft-mode pills. That is what he was looking at when he judged the layers UI.
+ * The layers UI looked like draft mode, and the control was not the cause: on
+ * this surface the real one could not render at all. It needs the layers, the
+ * layers hung off the book context, and `App` renders anything whose format is
+ * not `book` through `SvgDocumentEditor` directly — so `useLayers()` was null,
+ * the control returned null, and the only things left in the pills row were the
+ * two draft-mode pills.
  *
  * A book already had this. Everything here is the same call a book makes.
  */

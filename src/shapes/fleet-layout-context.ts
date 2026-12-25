@@ -37,12 +37,11 @@ function variantContentW(
   if (variant === 'single-chat') return singleChatViewportPanelSize(vp).w
   if (variant === 'two-chat') return columnW * 2 + gap
   // Every layout's document-adjacent column is THE inner column, and it is one
-  // width. Skip, 2026-08-25: "all inner column widths are supposed to be the
-  // same, calculated like in the 3col layout ... this is what makes shit work on
-  // laptops." That width is the adaptive one -- it is what shrinks so the layout
-  // and the document both fit the screen -- so a layout that laid its column out
-  // as columnW + innerColumnW was a full column wider than every other and the
-  // first to stop fitting.
+  // width. All inner column widths are the same, calculated as in the 3col
+  // layout, and this is what makes it work on laptops. That width is the
+  // adaptive one -- it is what shrinks so the layout and the document both fit
+  // the screen -- so a layout that laid its column out as columnW + innerColumnW
+  // was a full column wider than every other and the first to stop fitting.
   if (variant === 'big-chat') return leftW + gap + innerColumnW
   if (variant === 'both-margins' || variant === 'verification') return leftW + gap + innerColumnW
   return leftW + gap + columnW + gap + innerColumnW
@@ -102,18 +101,16 @@ export function buildFleetLayoutPlanInput({
   const marginAxis = crossAxis(flowAxis)
 
   // A layout is sized against the screen dimension on the axis it is PINNED to,
-  // because that is the one it has to live within — the other axis it shares
-  // with the document and can extend along. Skip: "you're not sizing the screen
-  // width, right? Normally we size the screen height. But when we are at fixed
-  // horizontal position, we need to size to screen width."
+  // because that is the one it has to live within — the other axis it shares with
+  // the document and can extend along. Normally that is the screen's height; with
+  // a fixed horizontal position it is the screen's width.
   //
-  // The HUD is pinned along the flow axis, so a document that runs down the page
-  // is sized to screen height, exactly as before — every column width still comes
-  // off totalH and nothing about a paper changes. A document that runs across is
-  // pinned horizontally, so it is sized to screen width instead. Its columns had
-  // been derived from height and their sum never checked against the screen,
-  // which is how 1430 of layout ended up on a 1194 screen. Skip: "right now, have
-  // shit off my fucking screen."
+  // The HUD is pinned along the flow axis, so a document that runs down the
+  // page is sized to screen height, exactly as before — every column width still
+  // comes off totalH and nothing about a paper changes. A document that runs
+  // across is pinned horizontally, so it is sized to screen width instead. Its
+  // columns had been derived from height and their sum never checked against the
+  // screen, which is how 1430 of layout ended up on a 1194 screen.
   const layoutSpanFrac = 0.8
   // two-chat has no rail hanging outside it, so its span is just its content.
   const railSpan = variant === 'two-chat' ? 0 : layoutTokens.leftW + gap
@@ -133,19 +130,16 @@ export function buildFleetLayoutPlanInput({
       ? layoutTokens.marginGap + twoMarginSourceEditorW(layoutTokens.columnW)
       : 0
   )
-  // Deriving column widths from viewport HEIGHT is deliberate, not a defect.
-  // Skip, 2026-08-18: "I don't really want to change the panel widths derived
-  // from viewport height thing. That's a natural thing to do because you can pan
-  // across but you can't move up and down. Right? That's how the HUD works."
-  // Height is the dimension that is actually fixed, so it is the sane one to
-  // derive from. Two of us read this as the bug; it is the design.
+  // Deriving column widths from viewport HEIGHT is deliberate, not a defect. You
+  // can pan across, but you can't move up and down. Height is the dimension that
+  // is actually fixed, so it is the sane one to derive from. It is easy to read
+  // this as a bug; it is the design.
   //
-  // The document and the layout do compete for one screen width — the panels sit
-  // in the document's margin at 1:1 screen px — but the lever for that is the
+  // The document and the layout do compete for one screen width — the panels
+  // sit in the document's margin at 1:1 screen px — but the lever for that is the
   // ASPECT, not a scale applied here. Narrower columns per unit of height give
   // the document the difference and leave this mechanism alone. See
-  // readabilityDefaults.ts. Skip: "Changing the aspect ratio is something you can
-  // for sure do."
+  // readabilityDefaults.ts.
   //
   // So this stays 1 for a down-flowing paper, as it always was.
   const columnScale = flowAxis === 'x' || variant === 'two-chat'
@@ -183,9 +177,8 @@ export function buildFleetLayoutPlanInput({
   // ACROSS its flow: a document that runs down the canvas leaves room beside it,
   // one that runs across leaves room above. Its far edge sits marginGap before
   // the document's near edge; along the flow axis it simply aligns with the
-  // document. Skip: "the default computation is based on the distance between
-  // nearest lines — the margin for the document and the near edge for the
-  // layout."
+  // document. The gap is the distance between nearest lines: the document's
+  // margin and the layout's near edge.
   //
   // One rule, stated on an axis. There is no paper case and no talk case here.
   const contentAcross = marginAxis === 'x' ? leftContentW : totalH

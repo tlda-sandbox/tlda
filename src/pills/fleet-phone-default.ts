@@ -29,8 +29,7 @@ export function selectAutoFleetDefaultLayout({
   if (ownedFleetShapeCount !== 0) return null
   // A phone viewport gets what a phone person gets, automated or not. An
   // automated session at any other size gets `3-col`, which a desktop person
-  // is not given by default (Skip, 2026-11-29: "the app obviously should give
-  // a test session a layout").
+  // is not given by default.
   if (phoneViewport) return 'single-chat'
   if (automatedSession) return '3-col'
   return null

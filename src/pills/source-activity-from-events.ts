@@ -1,8 +1,8 @@
 // Who is editing a source file, and who last changed it — derived from the
 // events the client already receives.
 //
-// Skip, 2026-08-18: "you can just push to the pill like we push to chat", and
-// "it's just a different filter on events". This is that filter.
+// The pill gets its data as chat does, through a different filter on events.
+// This is that filter.
 //
 // It replaces a bespoke `/:name/source-activity` route polled every 1000ms per
 // open file, which answered by reading an entire attribution log synchronously —
@@ -10,9 +10,8 @@
 // bespoke `signal:source-activity` broadcast that was a second push mechanism
 // beside the one the client already had.
 //
-// DISPLAY ONLY, and deliberately approximate. Skip, 2026-08-18: "our statuses
-// including thinking are garbage — display only", "not to be trusted", and on
-// whether to track turn ends for this: "who gives a fuck about turns".
+// DISPLAY ONLY, and deliberately approximate. Statuses, including thinking, are
+// not to be trusted, and turn ends are not worth tracking for this.
 //
 // So there is no turn tracking here and no status here. Recent activity on the
 // file means someone is editing it; that is the whole rule. It is a label, and

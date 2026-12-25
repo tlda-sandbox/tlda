@@ -3,11 +3,10 @@ import type { GradingStatus } from './api'
 // The words a person reads. The stored states stay `ungraded → graded →
 // returned`; these are the labels rendered over them.
 //
-// Skip retired the evaluation vocabulary on 2026-09-03 — "this is a teaching
-// app, not an evaluation app", "yes plz stop using the word grade". The states
-// are not renamed here because a rename in a live path is a real change; the
-// labels are, because a label is the only place that ruling is visible to the
-// person reading the page.
+// This is a teaching app and not an evaluation app, so labels do not use the
+// word grade. The states are not renamed here because a rename in a live path
+// is a real change; the labels are, because a label is the only place that
+// choice is visible to the person reading the page.
 //
 // Status only. Nothing here counts points, and there is nothing to add one to.
 

@@ -39,12 +39,11 @@ export function returnedHomeworkHref(currentHref: string, assignment: Assignment
 /**
  * The same book page, opened to mark it.
  *
- * The page is the homework, not a student: Skip, 2026-10-14, "THERE IS
- * SUPPOSED TO BE A URL FOR A SINGLE HW WHERE I HAVE THE ABILITY TO MARK".
- * Which student is chosen on the page, exercise by exercise, from the list on
- * each solution callout. `marking` says what he opened the page for, so the
- * lecture recorder that comes up on for an instructor in class stays off
- * (`recordsByDefault`).
+ * The page is the homework, not a student: one homework has one URL where it
+ * can be marked. Which student is chosen on the page, exercise by exercise,
+ * from the list on each solution callout. `marking` says what the page was
+ * opened for, so the lecture recorder that comes up on for an instructor in
+ * class stays off (`recordsByDefault`).
  */
 export function markingHomeworkHref(currentHref: string, assignment: Assignment, courseId: string, publicationBase?: string, publicationPages?: readonly PublishedAssignmentPage[] | null): string | null {
   const href = returnedHomeworkHref(currentHref, assignment, courseId, publicationBase, publicationPages)

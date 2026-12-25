@@ -1,9 +1,9 @@
 /**
  * The snap lines a layout made permanent, and how they are keyed.
  *
- * Skip, 2026-08-25: "the layout chooses which lines it makes permanent." So the
- * layout writes them when it runs, and choosing a layout replaces them — there
- * is no accumulation and nothing to clear.
+ * The layout chooses which lines it makes permanent. So the layout writes them
+ * when it runs, and choosing a layout replaces them — there is no accumulation
+ * and nothing to clear.
  *
  * They are page-space coordinates in one project's room, and a layout belongs to
  * one person on one device, so all three are in the key.

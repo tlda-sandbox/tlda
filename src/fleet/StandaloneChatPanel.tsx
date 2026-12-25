@@ -9,10 +9,8 @@
  * modes, the unread rail — neither had, because each was a different
  * implementation rather than a different configuration.
  *
- * Skip, 2026-08-25, on the inbox: "rn the like, inbox chat is kind of a lesser
- * thing ... let's just have a proper chat in the inbox. same exact thing; normal
- * chat when you click into a thread. normal chat composer, all that. that way
- * like, the inbox is kind of a reasonable stand-alone tool."
+ * The inbox uses the same chat as everywhere else, with the normal composer when
+ * you click into a thread, so the inbox works as a stand-alone tool.
  *
  * This renders `FleetChatMounted`, the same component the canvas shape renders,
  * inside an index editor. The chat asks its editor for the things a panel needs
@@ -233,13 +231,12 @@ export function StandaloneChatPanel({
   // shape's size and the chat lays out against its container the way it lays out
   // against its frame.
   //
-  // The element must also be a positioning context, which `.standalone-chat-panel`
-  // makes it. tldraw's HTMLContainer is `position: absolute; top: 0; left: 0`,
-  // and with a static wrapper it resolves against the page instead — measured on
-  // the deployed index page, the chat drew at viewport x=0 while its box sat
-  // centred at x=462, and `overflow: hidden` could not clip it because the
-  // containing block was outside. Skip: "index page chat is like, working great
-  // but not where the old shitty one was".
+  // The element must also be a positioning context, which
+  // `.standalone-chat-panel` makes it. tldraw's HTMLContainer is `position:
+  // absolute; top: 0; left: 0`, and with a static wrapper it resolves against the
+  // page instead — measured on the deployed index page, the chat drew at viewport
+  // x=0 while its box sat centred at x=462, and `overflow: hidden` could not clip
+  // it because the containing block was outside.
   useEffect(() => {
     const element = containerRef.current
     if (!element || typeof ResizeObserver === 'undefined') return

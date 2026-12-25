@@ -1,21 +1,20 @@
 // The index page's visual-viewport scale, recorded while the page is open.
 //
-// Skip, 2026-12-02 (chat#11032809): his phone got "stuck in some weird zoom
-// state" on the index and he had to close the app. Nothing on the index page
-// read the scale unless the chat was Maximized, so the logs could not say
-// whether iOS had zoomed the page or our layout had changed. One row when the
-// scale leaves 1 and one when it returns, each with the viewport's size and
-// place; nothing while it stays either way.
+// A phone once got stuck in a strange zoom state on the index and the app had to
+// be closed. Nothing on the index page read the scale unless the chat was
+// Maximized, so the logs could not say whether iOS had zoomed the page or our
+// layout had changed. One row when the scale leaves 1 and one when it returns,
+// each with the viewport's size and place; nothing while it stays either way.
 //
-// The same watch keeps the page at scroll 0. html, body and #root are
-// overflow: hidden, so the window is never meant to scroll, but after a
-// rotation or a Safari toolbar change Skip's phone was left at scrollY 50
-// (visualViewport.offsetTop 50) with the keyboard closed. In that state the
-// page hit-tests as scrolled while the screen shows it unscrolled, so every
-// touch lands about 50px above what is drawn: the Maximized chat's Restore
-// tap hit the filter button below it (index-chat-viewport rows, 2026-12-04).
-// The keyboard is the one legitimate scroll: iOS scrolls to the focused field,
-// so nothing is reset while an editable element has focus or the page is zoomed.
+// The same watch keeps the page at scroll 0. html, body and #root are overflow:
+// hidden, so the window is never meant to scroll, but after a rotation or a
+// Safari toolbar change a phone was left at scrollY 50 (visualViewport.offsetTop
+// 50) with the keyboard closed. In that state the page hit-tests as scrolled
+// while the screen shows it unscrolled, so every touch lands about 50px above
+// what is drawn: the Maximized chat's Restore tap hit the filter button below it
+// (index-chat-viewport rows, 2026-12-04). The keyboard is the one legitimate
+// scroll: iOS scrolls to the focused field, so nothing is reset while an
+// editable element has focus or the page is zoomed.
 
 export type ViewportScaleReading = {
   scale: number

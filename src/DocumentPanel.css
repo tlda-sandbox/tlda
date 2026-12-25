@@ -1100,9 +1100,8 @@ html[data-theme="dark"] .toc-deck-light--yellow { color: #f59e0b; }
 html[data-theme="dark"] .toc-deck-light--red { color: #ef4444; }
 
 /* Bipartite ToC correspondence badges & scrollable hover fan.
-   Ultra-subtle monochrome inline markers (chat#10430847: "subtle subtle subtle"):
-   borderless, low-opacity text at the right edge of the row so annotations never
-   overwhelm headings or slide titles. */
+   Ultra-subtle monochrome inline markers: borderless, low-opacity text at the
+   right edge of the row so annotations never overwhelm headings or slide titles. */
 .toc-bipartite-badges {
   margin-left: auto;
   display: inline-flex;
@@ -1404,7 +1403,7 @@ html[data-theme="dark"] .toc-drop-hint {
   opacity: var(--ui-tone-rest);
 }
 
-/* Two axes on the row, because Skip asked for two.
+/* Two axes on the row.
 
    THE TARGET CARRIES THE STAGE. Red here-only, yellow preview, green
    published. The glyph stays the target it already was — "the target thing is
@@ -1461,8 +1460,7 @@ html[data-theme="dark"] .toc-row-center--published { color: #4ade80; }
 
 /* The bad cases carry a caution glyph in place of the bullet, which is taller
    than a ⊙ at the same size and would otherwise sit larger than the rows around
-   it. Skip, 2026-09-19: "perhaps the bullet shape could be replaced with a
-   caution shape in the bad cases." */
+   it. In the bad cases a caution shape replaces the bullet. */
 .toc-row-center--caution {
   font-size: 10px;
 }
@@ -1510,12 +1508,13 @@ html[data-theme="dark"] .toc-row-error { color: #fbbf24; }
 
    A native `title` never appears on these rows — the table of contents lives
    inside the canvas and the hover that would raise a browser tooltip is
-   consumed on the way — so Skip had thirty-three marks in front of him and
-   could not read the sentence behind a single one. The `why` is the most
-   useful part, because it turns a colour into a reason, so it is rendered in
-   the DOM rather than asked of the browser. No native `title` on these
-   elements: it fired a second tooltip saying the same thing (2026-09-30), so
-   `aria-label` keeps the accessible name and this rule is the one tooltip. */
+   consumed on the way — so a reader could have thirty-three marks in front of
+   them and not be able to read the sentence behind a single one. The `why` is
+   the most useful part, because it turns a colour into a reason, so it is
+   rendered in the DOM rather than asked of the browser. No native `title` on
+   these elements: it fired a second tooltip saying the same thing
+   (2026-09-30), so `aria-label` keeps the accessible name and this rule is
+   the one tooltip. */
 .toc-row-center[data-why],
 .toc-row-error[data-why] {
   position: relative;
@@ -1644,12 +1643,12 @@ html[data-theme="dark"] .toc-drop-hint {
    already has. No badge, no column, no second glyph.
 
    A MARKED row draws a filled disc; an UNMARKED row keeps the dormant ⊙ it has
-   always had. The first version coloured the ⊙ itself, and Skip's reading of it
-   was "a tiny tiny rim on a weird background" — which is what a 9px ring is: a
-   thin outline with the panel showing through the middle, so the colour had
-   almost no area to be seen in. A disc at this size is the colour, not an edge
-   around it, and it is legible down the column without hovering, which is the
-   whole of what a traffic light is for.
+   always had. The first version coloured the ⊙ itself, which read as a tiny rim
+   on a strange background — and that is what a 9px ring is: a thin outline with
+   the panel showing through the middle, so the colour had almost no area to be
+   seen in. A disc at this size is the colour, not an edge around it, and it is
+   legible down the column without hovering, which is the whole of what a
+   traffic light is for.
 
    Keeping the unmarked ⊙ untouched is deliberate and load-bearing: "we could
    not compare this" and "there is no class site" have to look like nothing
@@ -1683,12 +1682,12 @@ html[data-theme="dark"] .toc-row-center--alarm { color: #a855f7; }
 /* The reason, drawn by the panel.
 
    A native `title` never appears on these rows — the table of contents lives
-   inside the canvas and the hover that would raise a browser tooltip is
-   consumed on the way — so Skip had thirty-three coloured marks in front of him
-   and could not read the sentence behind a single one. The `why` is the most
-   useful part of the mark, because it turns a colour into a reason, so it is
-   rendered in the DOM rather than asked of the browser. No native `title` on
-   this element: it fired a second tooltip saying the same thing (2026-09-30),
+   inside the canvas and the hover that would raise a browser tooltip is consumed
+   on the way — so a reader could have thirty-three coloured marks in front of
+   them and not be able to read the sentence behind a single one. The `why` is
+   the most useful part of the mark, because it turns a colour into a reason, so
+   it is rendered in the DOM rather than asked of the browser. No native `title`
+   on this element: it fired a second tooltip saying the same thing (2026-09-30),
    so `aria-label` keeps the accessible name and this rule is the one tooltip. */
 .toc-row-center[data-why] {
   position: relative;
@@ -2970,18 +2969,14 @@ body.phone-mode .phone-hl-btn {
   height: 44px;
 }
 
-/* Nothing about the corner controls belongs to touch-toc-mode. Skip: "I don't
-   want a difference in terms of touch TOC. The only thing that I want for
-   slides that's different from anything else is I don't want a fucking hover
-   table of contents. I'm good with the fucking button. Like, everything else we
-   did just fucks everything up."
-   So this mode hides the hover panel and shows the button, and stops there. The
-   size, resting opacity and repositioning of .phone-hl-btn, .voice-note-btn and
+/* Nothing about the corner controls belongs to touch-toc-mode. Slides differ
+   from everything else in one way only: there is no hover table of contents. So
+   this mode hides the hover panel and shows the button, and stops there. The
+   size, resting opacity and repositioning of.phone-hl-btn,.voice-note-btn and
    the fleet pill used to live here; they are gone, and those controls now look
-   and sit the same on a deck as on anything else.
-   The justification for the opacity part was wrong anyway — it assumed no touch
-   device fires :hover. Skip: "the stylus on an iPad Pro does have hover. So get
-   that straight." */
+   and sit the same on a deck as on anything else. The justification for the
+   opacity part was wrong anyway — it assumed no touch device fires:hover. The
+   stylus on an iPad Pro does hover. */
 
 /* Show selected color as subtle ring when inactive */
 /* Inactive button + tool slots (eraser, select, draw): ring style */
@@ -3010,7 +3005,7 @@ body.phone-mode .phone-hl-btn {
 
 /* Phone: the ring/fill filled the whole 44px tap target, so it dwarfed its own
    icon and the other corner controls. Keep the 44px touch area but draw the
-   ring/fill as a smaller, icon-proportionate circle. (Skip.) */
+   ring/fill as a smaller, icon-proportionate circle. */
 body.phone-mode .phone-hl-btn {
   box-shadow: none;
   background: none;

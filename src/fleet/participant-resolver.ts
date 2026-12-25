@@ -5,7 +5,7 @@ export type ParticipantResolver = (value: unknown) => string | null
 // Resolves a chat participant (id, friendly name or label) to the agent id it
 // names. The indexes are built once per agent list: resolving each event by
 // scanning every agent and rebuilding its label set was half of all JavaScript
-// time in Skip's tab (401 of 805 sampled seconds, 2026-10-25), because the
+// time in one tab (401 of 805 sampled seconds, 2026-10-25), because the
 // threads memo re-ran it per event and per recipient on every fleet update.
 export function fleetParticipantResolver(
   agents: any[],

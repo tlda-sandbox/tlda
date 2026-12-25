@@ -2,10 +2,10 @@ import type { Editor } from 'tldraw'
 import type { SvgDocument } from './svgDocumentLoader'
 import { onCLS, onFCP, onLCP, onTTFB } from 'web-vitals/attribution'
 import type { MetricWithAttribution } from 'web-vitals/attribution'
-// INP from the plain build. Its attribution build matches every event entry to
-// a frame and keeps long-animation-frame bookkeeping for the whole session: 23 s
-// of Skip's tab's 805 sampled JavaScript seconds (2026-10-25), and 211 ms inside
-// one 2.4 s stall. Nothing reads INP attribution; the value and rating remain.
+// INP from the plain build. Its attribution build matches every event entry to a
+// frame and keeps long-animation-frame bookkeeping for the whole session: 23 s
+// of one tab's 805 sampled JavaScript seconds, and 211 ms inside one 2.4 s
+// stall. Nothing reads INP attribution; the value and rating remain.
 import { onINP } from 'web-vitals'
 import type { Metric } from 'web-vitals'
 import { getFleetRuntimeSummary } from './fleet/fleet-data.mjs'

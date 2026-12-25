@@ -1,12 +1,11 @@
 /**
  * The preview eye: the only place a link's preview is triggered from.
  *
- * Skip, 2026-11-22: "have a little eye icon next to currently hoverable links
- * that we click instead of hovering the link. or like an option whether to
- * hover or click the eye in settings." And 2026-11-23: put the eye before the
- * link; nothing else about what happens changes. The eye opens exactly the
- * preview hovering the link used to open, in the same place; clicking the
- * link's words does what it always did.
+ * Links that show a preview have a small eye icon to click instead of hovering
+ * the link, and settings choose between hovering and clicking the eye. The eye
+ * sits before the link and nothing else about what happens changes. The eye
+ * opens exactly the preview hovering the link used to open, in the same place;
+ * clicking the link's words does what it always did.
  *
  * Each surface keeps its own open and close paths. This module only decides
  * when they run: resting on the eye (Hover) or clicking it (Click), chosen per

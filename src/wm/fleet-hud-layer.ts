@@ -113,8 +113,8 @@ export function configureFleetHudOverlayLayer(
 		z: mainCamera.z,
 	})
 	// Both axes of the main camera reach this layer; its policy says which one it
-	// rides. Skip's rule: "the shapes on the HUD are in a fixed position relative
-	// to the fucking screen in one direction and the slides in the other."
+	// rides. The HUD's shapes are fixed relative to the screen in one direction
+	// and relative to the slides in the other.
 	//
 	// 'pin' is screen-fixed, 'pan' is document-fixed, so the rule is one line:
 	// pin the axis the pages flow along, pan the one across it. A paper flows

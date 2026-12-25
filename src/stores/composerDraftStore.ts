@@ -5,15 +5,15 @@
  * was the DOM node's value. Anything that unmounts the composer destroyed it:
  * opening filter mode on a chat panel (which a filter pill merely hovering over
  * the panel does on its own), the viewport culling shell, switching threads in
- * the inbox. Skip's rule for this, 2026-04-06: "zero text should vanish."
+ * the inbox. No text should ever vanish.
  *
  * Two buffers, deliberately different lifetimes:
  *
- * - The DRAFT is what he has typed and not sent. Survives remount AND reload,
- *   so it is mirrored to localStorage.
- * - The CLEARED buffer backs the composer's ✕/↺ pair — state he explicitly threw
- *   away and may want back. Memory only: a ↺ button offering to restore state
- *   from a session two days ago is a surprise, not a rescue.
+ * - The DRAFT is what a person has typed and not sent. Survives remount AND
+ *   reload, so it is mirrored to localStorage.
+ * - The CLEARED buffer backs the composer's ✕/↺ pair — state a person explicitly
+ *   threw away and may want back. Memory only: a ↺ button offering to restore
+ *   state from a session two days ago is a surprise, not a rescue.
  */
 
 const STORAGE_KEY = 'tlda-chat-drafts'

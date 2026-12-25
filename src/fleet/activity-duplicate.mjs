@@ -1,14 +1,14 @@
 // One tool call, one row.
 //
-// Skip, 2026-11-10 (chat#10307688): every call in prec-scribe's card was listed
-// twice, and one run split into two groups repeating the same calls. A tool
-// call is recorded when it starts and again when its result lands, with one
-// call id. Calls interleave (report starts, Skill starts, report completes), so
-// the two records of one call are not adjacent, and the renderer, which merged
-// only adjacent pairs, drew both. When a non-activity line (the task-closed line
-// a report produces) landed between a start and its completion, the completion
-// opened a second group. Here each later record of a call is folded into the
-// first, wherever it lands, before rows are grouped.
+// Every call in one agent's card was listed twice, and one run split into two
+// groups repeating the same calls. A tool call is recorded when it starts and
+// again when its result lands, with one call id. Calls interleave (report
+// starts, Skill starts, report completes), so the two records of one call are
+// not adjacent, and the renderer, which merged only adjacent pairs, drew both.
+// When a non-activity line (the task-closed line a report produces) landed
+// between a start and its completion, the completion opened a second group. Here
+// each later record of a call is folded into the first, wherever it lands,
+// before rows are grouped.
 export function foldToolCompletions(messages) {
   const hosts = new Map()
   const out = []

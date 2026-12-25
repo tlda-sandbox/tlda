@@ -1,5 +1,4 @@
-// A test session gets a layout (Skip, 2026-11-29: "the app obviously should give
-// a test session a layout"): what a phone gets at a phone viewport, `3-col`
+// A test session gets a layout: what a phone gets at a phone viewport, `3-col`
 // otherwise. A person keeps their first view: single-chat on a phone, none on a
 // desktop. Any fleet shape already owned means no default at all.
 import assert from 'node:assert/strict'

@@ -2,10 +2,8 @@
  * A recording that continues another.
  *
  * Unwrapping a marking sticky at the scrubber starts a new take whose
- * recording names the old one and the cut: `prelude = { recordingId,
- * untilMs }`. The tail of the old take after the cut is dropped; the new take
- * follows. Skip, 2026-10-14: "it could discard the tail and continue from
- * where you are in the scrubber."
+ * recording names the old one and the cut: `prelude = { recordingId, untilMs
+ * }`. The tail of the old take after the cut is dropped; the new take follows.
  *
  * Nothing is spliced on disk. The two recordings stay as they were saved, and
  * the player splices them when it loads: the prelude's events up to the cut,

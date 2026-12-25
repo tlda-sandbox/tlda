@@ -205,10 +205,10 @@ function eventBuffer(
   //
   // It must NOT be emptied on a reconnect. That is the same filter being
   // re-answered, and clearing it makes the list empty and refill, which drops
-  // the reader wherever the scroller lands — Skip was at the bottom of his chat
-  // and got thrown to the top by a reconnect. Merging by id leaves his position
-  // alone and converges to the same contents. A rename-only rewrite is the
-  // same shape — same question, new labels — so it takes the same path.
+  // the reader wherever the scroller lands — a reader at the bottom of a chat
+  // was thrown to the top by a reconnect. Merging by id leaves the position
+  // alone and converges to the same contents. A rename-only rewrite is the same
+  // shape — same question, new labels — so it takes the same path.
   const prevKey = JSON.stringify(buffer.filter ?? null)
   const nextKey = JSON.stringify(filter ?? null)
   const filterChanged = prevKey !== nextKey

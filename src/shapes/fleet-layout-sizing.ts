@@ -102,7 +102,7 @@ export function adaptiveInnerColumnWidth({
  * visualViewport is read at all: when the on-screen keyboard shrinks the visible
  * area the scale is 1, so the shrunken height still comes through.
  *
- * Skip's iPad had a layout of 2722x1098 where the same code produces 1430x584 at
+ * One iPad had a layout of 2722x1098 where the same code produces 1430x584 at
  * scale 1 — 1.90 and 1.88 times too big, one factor on both axes, which is a
  * zoom rather than a different screen.
  */

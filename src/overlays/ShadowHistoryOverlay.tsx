@@ -250,9 +250,10 @@ export function ShadowHistoryOverlay({
 
         <span className="shadow-scrubber-label">{labelText}</span>
 
-        {/* Skip, 2026-09-12: the compare affordances "can just be on the same
-            control as the scrubber for versions". Choosing a source revision
-            is one of them, so it sits here rather than in a panel of its own. */}
+        {/* The compare affordances are on the same
+            control as the scrubber for versions. Choosing a source
+            revision is one of them, so it sits here rather than in a panel of
+            its own. */}
         {onSelectSourceRevision && (sourceRevisions?.length || sourceRevisionsError) && (
           <select
             className="shadow-scrubber-source-revision"

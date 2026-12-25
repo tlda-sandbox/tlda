@@ -2,9 +2,7 @@
  * One rule for every popup that closes when the person presses elsewhere.
  *
  * Each popup listened on `document` in the capture phase, and two kinds of
- * press never reached it (app-qc-reviewer on testing, 2026-11-11; the same
- * class as Skip's #10327932 on the Agents menu, "clicking off doesn't make it
- * go away"):
+ * press never reached it:
  *
  *  - a press on a slide or its transparent bleed lands inside a document
  *    iframe, whose events stay in that iframe's own document; the iframe's

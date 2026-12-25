@@ -4,8 +4,8 @@
  * Two axes reach a row. The publication axis (here-only / preview /
  * published) says where the page is on the way to the class site; the
  * build axis (the currency below, plus the project's build state) says
- * whether the render is what he wrote. This resolves the two into one
- * light, one sentence, and at most one span.
+ * whether the render is what the author wrote. This resolves the two
+ * into one light, one sentence, and at most one span.
  *
  * Pure: no editor, no fetch, tested directly.
  */
@@ -21,9 +21,9 @@ export type PageCurrency = 'current' | 'stale' | 'unrendered' | 'unknown'
 
 /**
  * The light a row wears. The stage rings say where the page is on the way to
- * the class; the flat colours say something is standing between what he wrote
- * and the page — a build that did not succeed, a page never rendered, a page
- * older than its source, or a build still running.
+ * the class; the flat colours say something is standing between what the
+ * author wrote and the page — a build that did not succeed, a page never
+ * rendered, a page older than its source, or a build still running.
  */
 export type TocRowLight =
   | 'here-only' | 'preview' | 'published'
@@ -97,12 +97,11 @@ export type TocRowState = {
  * The order is the order things go wrong in: a build that did not succeed, then
  * a page the build never wrote, then a page older than its source, then a build
  * still running, and only then the class site. A row stops at the first of
- * those that is true, because that is the thing standing between what he wrote
- * and what he is looking at.
+ * those that is true, because that is the thing standing between what the
+ * author wrote and what they are looking at.
  *
  * Every line names the condition and carries the clock times it was read from.
- * Skip, 2026-09-19: "tooltips explaining issues on the toc would be cool btw
- * like is red just timing or a build error; is yellow that deoloy" — so the
+ * A color alone does not say whether red is timing or a build error, so the
  * text answers that question rather than spelling out the colour.
  */
 /** The first meaningful line of a recorded failure, for a one-line affordance. */
@@ -117,9 +116,8 @@ export function rowState(row: TocTimingRow | undefined, build: TocBuildState, no
   // FROM WHICH BUILD, when the row carries it. This is where the producing
   // revision is knowable: a book's chapters come from different builds, so the
   // document-level stamp cannot name one and this row can name its own. The time
-  // alone was true but did not answer Skip's invariant — *"it should be possible
-  // to identify which source/build produced the artifact currently being
-  // displayed"* — and on a failed build the only revision on screen was the one
+  // alone was true but did not say which source and build produced the artifact
+  // on display, and on a failed build the only revision on screen was the one
   // that failed.
   const from = row?.build?.sourceRevision ? ` from ${row.build.sourceRevision.slice(0, 7)}` : ''
   const rendered = row?.renderedAt != null

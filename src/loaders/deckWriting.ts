@@ -88,9 +88,9 @@ export function deckArrangementPresented(editor: Editor, shape: PageBox): boolea
 /**
  * Canvas detail for a page.
  *
- * SLIDES DO NOT CLIP. EVER. That is Skip's rule, and this function is one of
- * only two places that can break it -- the other is `deckLayout`'s horizontal
- * mode, which carries the same instruction for the same reason.
+ * SLIDES DO NOT CLIP. EVER. This function is one of only two places that can
+ * break it -- the other is `deckLayout`'s horizontal mode, which carries the
+ * same instruction for the same reason.
  *
  * BOTH arrangements of the presented deck stay at FULL detail. Not the
  * presented shape alone. The chain that makes this load-bearing: a sketch does
@@ -101,11 +101,10 @@ export function deckArrangementPresented(editor: Editor, shape: PageBox): boolea
  * replaced said, of the presented deck AND its partner, "full detail at map
  * zoom (a tall slide's fit)".
  *
- * On 2026-11-03 this was narrowed to the presented shape alone, so that the
- * mid-zoom sketch would stay a sketch. Decks clipped within the hour and Skip
- * reported it himself: "SLIDES DO NOT FUCKING CLIP / EVER / FIX IT". This is
- * the second time clipping has been repaired; the first was laying the deck
- * out in one row (`557ef5dc5`, 2026-09-02).
+ * This was once narrowed to the presented shape alone, so that the mid-zoom
+ * sketch would stay a sketch. Decks clipped within the hour. This is the
+ * second time clipping has been repaired; the first was laying the deck out in
+ * one row (`557ef5dc5`, 2026-09-02).
  *
  * DO NOT NARROW THIS AGAIN. If the cost of two live frames has to be
  * addressed, the only acceptable direction is to make the sketch measure its

@@ -6,12 +6,12 @@ import type { BookLayer, BookLayerState, BookLayerId } from './bookLayers'
  * surface is drawing the chrome.
  *
  * This used to hang off `BookContext`, which meant the layers control could only
- * appear where there was a book. Skip presents and reads ordinary documents and
- * decks, and those are rendered without one — so on the surface he was looking
- * at, the control rendered nothing and the only thing left in that row was draft
- * mode. Layers are not a property of books; they are a property of a reader
- * looking at a document, so they get their own context and a book is just one of
- * the surfaces that can supply it.
+ * appear where there was a book. People present and read ordinary documents and
+ * decks, and those are rendered without one — so there the control rendered
+ * nothing and the only thing left in that row was draft mode. Layers are not a
+ * property of books; they are a property of a reader looking at a document, so
+ * they get their own context and a book is just one of the surfaces that can
+ * supply it.
  */
 export interface LayersValue {
   state: BookLayerState
@@ -20,7 +20,7 @@ export interface LayersValue {
   /** How many annotations are selected on the write target. */
   selectionCount: number
   moveSelection: (id: BookLayerId) => void
-  /** Skip named two operations: "we can expose, like, move and copy." */
+  /** Two operations: move and copy. */
   copySelection: (id: BookLayerId) => void
   /** Set when a move or copy could not be completed. Nothing was lost. */
   moveError?: string

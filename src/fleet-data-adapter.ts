@@ -1411,8 +1411,8 @@ export function installFleetWebNotifications(): void {
   if (typeof window === 'undefined' || webNotificationsInstalled) return
   webNotificationsInstalled = true
 
-  // Opt-in only (Skip, 2026-11-25): never prompt for OS notification permission
-  // on first click, and stay silent unless web-notifications-enabled is true.
+  // Opt-in only: never prompt for OS notification permission on first click,
+  // and stay silent unless web-notifications-enabled is true.
   const seen = new Set<string>()
   void ensureInit().then(() => {
     // Seed from current items so history never notifies — only arrivals do.

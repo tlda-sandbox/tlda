@@ -274,23 +274,19 @@ function renderSemanticOperationResult(toolName, text, ctx, input, ts, arg = '',
   if (!descriptor) return null
   const json = esc(JSON.stringify(descriptor))
   const key = esc(descriptor.semanticKey)
-  // A thread is drawn as the thread visualization and nothing else. Skip: "they
-  // were supposed to render literally the same thing out of the database... so
-  // they're not supposed to fucking have changed the UI." The search card's
-  // shell -- its open/collapse button and its "inspected" line -- was never part
-  // of that picture, so the mount point is bare and renderThreadRows draws the
-  // card. The one control the picture lacked is the floating collapse the view
-  // puts in the left gutter.
+  // A thread is drawn as the thread visualization and nothing else. Both come
+  // from the same database and draw the same thing. The search card's shell --
+  // its open/collapse button and its "inspected" line -- was never part of that
+  // picture, so the mount point is bare and renderThreadRows draws the card. The
+  // one control the picture lacked is the floating collapse the view puts in the
+  // left gutter.
   if (kind === 'thread') {
     return `<div class="semantic-operation-body" data-semantic-key="${key}" data-semantic-operation="${json}"></div>`
   }
   // No expand control. A search card shows every result it has: the clipped
-  // preview it used to expand FROM was deleted in b1c3c8a7b, on Skip's
-  // instruction that we were "over-truncating search results which are already
-  // truncated for us" -- and the button outlived its mechanism by two days,
-  // doing nothing but relabelling itself. Skip, 2026-08-19 05:37 EDT: "there are
-  // four results. It shows the four results. If there's nothing to expand, don't
-  // put a fucking expand button."
+  // preview it used to expand FROM was deleted in b1c3c8a7b, because the results
+  // are already truncated -- and the button outlived its mechanism by two days,
+  // doing nothing but relabelling itself.
   //
   // The controls for there being MORE are inside the view and are each already
   // conditional on having something to reveal: the per-group "Show N more" when
@@ -398,8 +394,9 @@ function renderMarkdownBlock(label, text, ctx, { fold = true } = {}) {
 /**
  * How long a wait has been going, as the only number worth showing for it.
  *
- * Not a count of polls: how often the harness checks is its business. Skip is
- * looking at this to know whether a thing is still going and for how long.
+ * Not a count of polls: how often the harness checks is its business. A
+ * person looks at this to know whether a thing is still going and for how
+ * long.
  */
 export function waitingElapsedLabel(sinceMs, nowMs = Date.now()) {
   const seconds = Math.max(0, Math.floor((nowMs - sinceMs) / 1000))
@@ -775,10 +772,9 @@ function renderScreenshotResult(text) {
   return `<div class="tool-pretty-result tool-pretty-screenshot"><div class="pretty-result-header" style="opacity:0.5">${esc(label)}</div></div>`
 }
 
-// The range view, in rows. Skip settled the unit after seeing five and three on
-// screen: "it can't be five messages, it's gotta be like three, two", and "not
-// the message scale, like, the thing scale" -- one row is one thing, message or
-// activity entry. Overridable per user; these are the defaults.
+// The range view, in rows. The unit is things, not messages, and two or three
+// is enough -- one row is one thing, message or activity entry. Overridable per
+// user; these are the defaults.
 const THREAD_FRONT = 3
 const THREAD_TAIL = 2
 
@@ -832,8 +828,8 @@ function renderThreadMsg(msg, ctx) {
 }
 
 // The thread visualization: first FRONT + gap marker + last TAIL, so both ends
-// are visible and Skip can see the time range of what was actually read. The
-// gap marker doubles as the expand button, and every hidden row is already
+// are visible and the reader can see the time range of what was actually read.
+// The gap marker doubles as the expand button, and every hidden row is already
 // here — the caller holds the messages the thread call returned, so expanding
 // reveals the middle instead of another ellipsis.
 export function renderThreadRows(msgs, ctx, headerText = '') {
@@ -851,13 +847,10 @@ export function renderThreadRows(msgs, ctx, headerText = '') {
   } else {
     rows = list.map(m => renderThreadMsg(m, ctx)).join('')
   }
-  // The card has no height bound of its own. Skip, after seeing one: "there's no
-  // fucking expand button, and you click it and just, like, I don't know what
-  // the fuck. It's literally click to expand to something you can expand. And
-  // the fucking first expand is invisible... just let me see the fucking
-  // [thread]." So the card is the picture and nothing else: front rows, the gap
-  // marker, tail rows. The marker is the one expand and it is visible where the
-  // picture puts it, in the middle.
+  // The card has no height bound of its own. Expanding a card only to reach
+  // another expand is no use. So the card is the picture and nothing else: front
+  // rows, the gap marker, tail rows. The marker is the one expand and it is
+  // visible where the picture puts it, in the middle.
   return `<div class="tool-pretty-result tool-pretty-thread">${header}${rows}</div>`
 }
 
@@ -1417,9 +1410,8 @@ export function toolArgSummary(input, toolName) {
 /**
  * Which files hold text a person reads, and which hold code.
  *
- * Skip, 2026-08-25: "gotta make sure we're using the same rendering code
- * throughout so everything works everywhere", after finding `\(` and `\[`
- * showing as literal delimiters "in, at least, like edit tool calls".
+ * The same rendering code is used throughout so everything works everywhere;
+ * `\(` and `\[` used to show as literal delimiters in edit tool calls.
  *
  * This is the whole decision, and it was written twice: the Write card asked
  * `/\.md$/` and `/\.tex$/`, and the Edit diff asked only `/\.tex$/` -- so a
@@ -2046,12 +2038,10 @@ export function dedupTools(toolItems) {
 // --- Main renderer ---
 
 // A delegation and a report each have their card, drawn from the delegate or
-// report event: the card Skip likes. The agent's own call that made it is the
-// same act a second time, and dee062c1d drew it with the whole brief, so every
-// Codex delegation showed twice (Skip, 2026-11-11, chat#10344028: "did they
-// ruin the thing I liked too or did they just build a second shitty version of
-// something that already existed and looked good?"). A call that succeeded
-// is left to its card; one that failed made no card and stays.
+// report event. The agent's own call that made it is the same act a second
+// time, and dee062c1d drew it with the whole brief, so every Codex delegation
+// showed twice. A call that succeeded is left to its card; one that failed
+// made no card and stays.
 function drawnByItsCard(t) {
   const { toolName, input } = unwrapToolCall(t._toolName, t._toolInput)
   const tool = humanizeToolName(toolName)
@@ -2161,12 +2151,12 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       if (isFullyMarked(fullText)) return ''
       // Render what the agent actually SAID/thought as markdown (code fences,
       // lists, math) — same renderer as every other rich block in this file —
-      // instead of raw escaped text. This is the agent-terminal rendering Skip
-      // relies on when an agent dumps code/thinking instead of chatting.
-      // KEEP the fixed-height `scrollable` cap on long blocks: removing it let a
-      // single block balloon to ~26000px, whose massive reflow destabilized the
-      // chat scroll. Long blocks scroll within their own box; markdown still
-      // renders. renderMarkdown expects esc()'d input.
+      // instead of raw escaped text. This is the agent-terminal rendering people
+      // rely on when an agent dumps code/thinking instead of chatting. KEEP the
+      // fixed-height `scrollable` cap on long blocks: removing it let a single
+      // block balloon to ~26000px, whose massive reflow destabilized the chat
+      // scroll. Long blocks scroll within their own box; markdown still renders.
+      // renderMarkdown expects esc()'d input.
       const long = foldsPastText(fullText, { lines: 12, chars: 800 })
       const body = resolveInlineAttachments(fullText, t._inlineAttachments || [], ctx.renderMarkdown || (text => text), t)
       if (!fullText) return ''
@@ -2237,12 +2227,11 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       // `arg` — one value off a first-hit chain (`file_path || command || pattern
       // || …`) with its parameter name dropped, so a Read lost its offset and
       // limit and a thread(), whose parameters that chain names none of, drew as
-      // the bare word `mcp__tlda__thread`. Skip: "them fucking saying in their
-      // fucking top row, like, what the fucking call was. Function, arguments,
-      // etcetera."
-      // `_mergedArgs` means dedupTools folded several reads into this row and
-      // rewrote `_toolArg` to their basenames; `_toolInput` is only the first
-      // one's, so the merged list is the truthful call there.
+      // the bare word `mcp__tlda__thread`. The top row says what the call was:
+      // function and arguments. `_mergedArgs` means dedupTools folded several
+      // reads into this row and rewrote `_toolArg` to their basenames;
+      // `_toolInput` is only the first one's, so the merged list is the truthful
+      // call there.
       let arg = t._mergedArgs ? esc(t._toolArg || '') : esc(toolCallArgs(t._toolInput, t._toolArg))
       const normTool = normalizedToolName(toolNameRaw)
       let displayName = (normTool === 'spawn-mailbox' || normTool === 'mint-mailbox' || normTool.endsWith('/spawn-mailbox') || normTool.endsWith('/mint-mailbox'))

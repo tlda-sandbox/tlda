@@ -850,7 +850,7 @@ export function updateEventById(dbId, updates) {
 export function reconcileOptimistic(tempId, serverEventId, recipients) {
   // The optimistic event was injected with the composer's target LABELS (e.g.
   // "awake"). reconcile() rewrites them to the concrete recipients the server
-  // resolved, so the line transitions from "Skip → awake" to the agents it
+  // resolved, so the line transitions from "you → awake" to the agents it
   // actually reached. One send is one event, so this is the whole recipient set.
   // Idempotent with the WS-echo path: whichever binds the tempId→dbId first wins.
   const ev = _store.reconcile(tempId, serverEventId, recipients)
@@ -954,18 +954,18 @@ const WS_CONNECT_TIMEOUT_MS = 5_000
 // no close and no error ever fire, and the reconnect path is never entered —
 // so the composer keeps working and no message ever arrives again.
 //
-// Measured on Skip's own session before this existed: 440 telemetry samples
-// with `connected: true` and no message for over 60s, 295 over two minutes,
-// 93 over five, the worst 10m25s. He has been reporting this as the app being
-// broken; there was nothing to see, because nothing errored.
+// Measured on one session before this existed: 440 telemetry samples with
+// `connected: true` and no message for over 60s, 295 over two minutes, 93 over
+// five, the worst 10m25s. It looked like the app being broken, and there was
+// nothing to see, because nothing errored.
 //
-// 45s is chosen against his own numbers rather than picked: healthy idle on
+// 45s is chosen against measured numbers rather than picked: healthy idle on
 // that session runs under ~20s between messages, so this is roughly 2.5x the
 // observed healthy maximum. That margin is what answers the objection in
 // _startHeartbeat — an overloaded server may delay replies while the socket is
 // still good, and a threshold well above normal jitter distinguishes slow from
-// gone without a second mechanism. tldraw's own sync client resets after
-// 2x its 5s ping (TLSyncClient.js); ours pings at 10s, so 45s is the same idea
+// gone without a second mechanism. tldraw's own sync client resets after 2x
+// its 5s ping (TLSyncClient.js); ours pings at 10s, so 45s is the same idea
 // with a wider margin, not a copied constant.
 const WS_SILENCE_TIMEOUT_MS = 45_000
 let _connectAttemptTimer = null

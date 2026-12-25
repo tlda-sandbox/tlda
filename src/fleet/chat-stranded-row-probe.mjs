@@ -2,15 +2,14 @@
 // exists to catch: the chat's virtualized item list keeping DOM rows React has
 // stopped owning.
 //
-// WHAT WAS MEASURED, so the next reader does not re-derive it. In Skip's live
-// session on 2026-08-12, one chat panel's item list held nine DOM children while
-// React owned four. The five extras carried duplicated `data-index` values and
-// 192px of height: `padding-top` 118971 plus the four owned rows came to 130926,
-// and the box measured 131118. Virtuoso positions every row from that model, so
-// each row below the strays sits 192px from where the scroller believes it is —
-// which is what "I scroll a little and shit pops into existence in the middle of
-// the screen" looks like from the inside. The sibling panel in the same tab
-// measured exact.
+// WHAT WAS MEASURED, so the next reader does not re-derive it. In one live
+// session, one chat panel's item list held nine DOM children while React owned
+// four. The five extras carried duplicated `data-index` values and 192px of
+// height: `padding-top` 118971 plus the four owned rows came to 130926, and the
+// box measured 131118. Virtuoso positions every row from that model, so each row
+// below the strays sits 192px from where the scroller believes it is — so
+// scrolling a little made things appear in the middle of the screen. The sibling
+// panel in the same tab measured exact.
 //
 // WHY THIS EXISTS AT ALL. Everything about those five nodes is after-the-fact.
 // They had been stranded for over an hour by the time anyone looked, and no

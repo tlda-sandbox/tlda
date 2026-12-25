@@ -156,15 +156,14 @@ function ReplyToSticky({ shape, thread }: { shape: AvStickyShape; thread: Sticky
 /**
  * Unwrap: continue a marking sticky from where the scrubber is.
  *
- * Skip, 2026-10-14: "making sure im able to swap between, unwrap, and revise
- * students comments", then "it could discard the tail and continue from where
- * you are in the scrubber." So: the strokes as they stood at the playhead come
- * back onto the marker's layer as editable strokes over the locked solution
- * and answer copies, under their recorded ids; a fresh take starts in the same
- * press, naming this recording and the cut as its prelude; the tail after the
- * cut is dropped. Wrap replaces this sticky with one whose playback runs the
- * old take to the cut and then the new one, ink and voice (`prelude.ts`),
- * with Return available again.
+ * An instructor can swap between students' marked work, unwrap it and revise
+ * it. So: the strokes as they stood at the playhead come back onto the
+ * marker's layer as editable strokes over the locked solution and answer
+ * copies, under their recorded ids; a fresh take starts in the same press,
+ * naming this recording and the cut as its prelude; the tail after the cut is
+ * dropped. Wrap replaces this sticky with one whose playback runs the old take
+ * to the cut and then the new one, ink and voice (`prelude.ts`), with Return
+ * available again.
  *
  * The old sticky stays on the layer, hidden, until Wrap replaces it
  * (`replaces` in the sticky session), so a refused microphone, a discarded

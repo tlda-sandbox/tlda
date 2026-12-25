@@ -23,11 +23,10 @@ interface ReadingOptions {
   onTrackFocus?: (focus: TrackFocus | null) => void
 }
 
-// Outline is the file, edited as text, laid out as an outline. Skip,
-// 2026-12-01: "this is supposed to just be editing a file"; "I expected it
-// would actually look like the headers"; "it's like quasi-rendered,
-// transforming all the time". Every character stays real, editable text and
-// nothing changes form under the caret or after a pause:
+// Outline is the file, edited as text, laid out as an outline. It is just
+// editing a file, though it looks like the headers, and it should not keep
+// transforming. Every character stays real, editable text and nothing changes
+// form under the caret or after a pause:
 //
 // - headings are styled as headings, their `#` markers dimmed;
 // - each line is indented for display by the heading it sits under (`#` at

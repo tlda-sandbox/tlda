@@ -295,8 +295,7 @@ export interface QuartoLockExtensionOptions {
  * CodeMirror extension for `.qmd` files:
  * - Gutter lock glyph (`🔒` on locked `#`/`##` headings, subtle `🔓` on hover for unlocked headings)
  *
- * A lock marks a heading; it never refuses a keystroke. Nothing may veto input
- * in the editor (Skip, 2026-11-30: Enter in a locked slide did nothing).
+ * A lock marks a heading; it never refuses a keystroke. Nothing may veto input in the editor.
  */
 export function quartoLockExtension(options: QuartoLockExtensionOptions = {}): Extension {
   const isEnabled = options.enabled ?? (() => true)

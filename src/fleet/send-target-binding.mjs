@@ -2,7 +2,7 @@
 // DISPLAY the recipient (the send hint) and to bind the payload's canonical id
 // (keyboard + voice send). Because display and delivery derive from the same
 // resolved agent object, the shown target and the delivered target can never be
-// different agents — the contract Skip requires.
+// different agents — the contract here.
 import { labelsForAgent } from '../../shared/fleet-labels.mjs'
 
 /**

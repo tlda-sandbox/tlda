@@ -27,9 +27,8 @@ export function fleetAgentLabelColor(name: string): string {
   return LABEL_COLORS[Math.abs(h) % LABEL_COLORS.length]
 }
 
-// Whether the agents panel lists this agent. Skip, 2026-09-01 23:21:45: "we
-// need to add an agent metadata field 'hidden' which hides agents from the
-// agent panel. use it for probes so they don't clutter the panel".
+// Whether the agents panel lists this agent. The metadata field `hidden` hides
+// an agent from the panel, so probes do not clutter it.
 //
 // `hidden` is a DISPLAY property and only that. A hidden agent is still
 // addressable, still receives mail, still resolves by name, and still appears
@@ -38,8 +37,8 @@ export function fleetAgentLabelColor(name: string): string {
 // also not death: see AGENTS.md "DEATH IS A FLAG IN THE DATABASE".
 //
 // It reads the metadata field rather than the `dev-probe` label the minters
-// already set, because that is what he asked for and because a label or name
-// pattern eventually catches something that is not a probe.
+// already set, because a label or name pattern eventually catches something
+// that is not a probe.
 //
 // Death hides the same way, but behind the panel's show-dead toggle
 // (tail-11: hiding is a panel option, default off, not the query). Only the

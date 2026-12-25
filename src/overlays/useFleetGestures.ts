@@ -2,7 +2,7 @@
  * useFleetGestures — touch gesture vocabulary for the fleet HUD.
  *
  * Special-case touch ONLY when the fingers are over a fleet shape; otherwise the
- * canvas behaves like standard TLDraw. The vocabulary (Skip's locked design):
+ * canvas behaves like standard TLDraw. The vocabulary (a settled design):
  *
  *   1 finger / stylus   → scroll the content under it (not intercepted here —
  *                         the shape's own scroll handling runs)
@@ -594,10 +594,10 @@ function clusterOf(overlay: Editor, seedIds: Set<string>, viewportId?: string): 
   })
 }
 
-// 3-finger pan soft axis lock (Skip's "soft/breakable" choice — cf. the hard-snap
-// variant in src/hooks/usePanMode.ts). Engage after a little travel, bias hard to
-// the dominant axis but leave a sliver of off-axis motion (soft, not rigid), and
-// let a decisive off-axis push re-pick the axis mid-drag (breakable — no pause
+// 3-finger pan soft axis lock (soft and breakable — cf. the hard-snap variant in
+// src/hooks/usePanMode.ts). Engage after a little travel, bias hard to the
+// dominant axis but leave a sliver of off-axis motion (soft, not rigid), and let
+// a decisive off-axis push re-pick the axis mid-drag (breakable — no pause
 // needed). The accumulators decay each move so the axis tracks RECENT travel.
 
 type GestureState =

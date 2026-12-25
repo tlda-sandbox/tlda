@@ -1,7 +1,7 @@
 // The layers of a book, and which one you are writing.
 //
-// Skip, 02:08 EDT: "so like in photoshop or whatever, you select any number of
-// layers to be visible and one to be the current write target."
+// As in an image editor, any number of layers can be visible and one is the
+// current write target.
 //
 // Two independent selections with different cardinalities, and that is the whole
 // model:
@@ -16,9 +16,8 @@
 // switching it is a selection rather than a mode; and the tool never changes the
 // destination, so pen, highlighter and eraser all act on the write target.
 //
-// There is no access model here. Skip, asked whether a student may write the
-// common layer: "yes", and "xommon means fucking common dude." Everyone who can
-// see the book can write its layer.
+// There is no access model here. A student may write the common layer. Everyone
+// who can see the book can write its layer.
 
 /** `common` is the book's own room — the layer everyone in the class shares. */
 export type BookLayerId = 'common' | 'mine'
@@ -60,7 +59,7 @@ export interface BookLayerState {
  *
  * Registration is the act that says a thing is shown to a person — which is why
  * the list is what has been registered rather than a set someone maintains.
- * Skip: *"the idea that we have static lists is fling stupid"*.
+ * There are no static lists.
  *
  * Position is preserved on replace so a re-register does not reorder the
  * control under someone's cursor, and neither the write target nor any other
@@ -100,7 +99,7 @@ export function registeredLayers(state: BookLayerState): BookLayer[] {
  * One layer is no choice, so the control that offers the choice does not appear
  * — which is a fact about the layers, not about who is reading. An instructor
  * reading the book alone is in this state for the same reason an unenrolled
- * reader is, and both may write the common layer: "xommon means fucking common."
+ * reader is, and both may write the common layer.
  */
 export function readerLayers(): BookLayerState {
   return {
@@ -114,10 +113,9 @@ export function readerLayers(): BookLayerState {
  *
  * Everyone who has an identity has a Mine. A student's holds what they write
  * and what is returned to them; an instructor's is where their stickies are
- * written, marking among them. Nobody's page carries anybody else's layer:
- * Skip, 2026-10-14, on an instructor page that mounted one layer per student
- * on the roll, "i frankly dont need to have student layers at all for this;
- * it's just packaging shit on a layer of mine and sending it".
+ * written, marking among them. Nobody's page carries anybody else's layer. An
+ * instructor page does not need a layer per student: marking puts something
+ * on a layer of the instructor's own and sends it.
  *
  * Default write target is the common layer, because that is the book's normal
  * layer and it is what a reader who never touches the control should get.

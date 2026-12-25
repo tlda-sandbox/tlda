@@ -1,10 +1,8 @@
 // Where a build error with no synctex table lives on screen.
 //
-// Skip, 2026-10-21 (chat#9648324): clicking an error's location should take
-// him there ("clickable shit, like the fucking line ranges"; "You click off
-// the fucking thing, and it doesn't do shit"). A TeX error is placed through
-// synctex into the open ref docview. A .qmd or .md error has no synctex
-// table, so that path found nothing and the click did nothing.
+// Clicking an error's location takes you there. A TeX error is placed
+// through synctex into the open ref docview. A.qmd or.md error has no
+// synctex table, so that path found nothing and the click did nothing.
 //
 // This resolves such an error to the source-place card chat already opens
 // for `/docs/<project>/<page>.html#L<line>`: the rendered page whose source

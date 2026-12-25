@@ -3,9 +3,9 @@
 //
 // This is the gate before anything is deleted. The server half is tested but
 // unproven: 27 green tests demonstrate a defect in a unit test and have never
-// once caught it happening to Skip. Deleting the client's spool on the strength
-// of that would be replacing a path that works badly with a path that is
-// untried.
+// once caught it happening to a person. Deleting the client's spool on the
+// strength of that would be replacing a path that works badly with a path that
+// is untried.
 //
 // The comparison costs nothing extra, because during the additive phase the
 // client receives BOTH streams for the same events:
@@ -22,9 +22,8 @@
 //   filter-event, client says not         → the client missed it (which is
 //                                           tonight's bug, caught in the act)
 //
-// Deliberately NOT a unit test. Skip: "a test you can apply to any data in real
-// time as, like, a just running test." It watches production and stays quiet
-// when the two agree.
+// Deliberately NOT a unit test. It watches production and stays quiet when the
+// two agree.
 
 import { log } from '../logger.ts'
 

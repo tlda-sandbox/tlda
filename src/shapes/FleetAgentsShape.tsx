@@ -918,8 +918,8 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     setPanelFilter(seedPanelFilter())
     return subscribePref(() => setPanelFilter(seedPanelFilter()))
   }, [currentDoc])
-  // The field is a filter, as Skip specified (chat#10975481): the mint button
-  // switches it to mint only until the mint is made or the field closes.
+  // The field is a filter: the mint button switches it to mint only until the
+  // mint is made or the field closes.
   const [fieldMode, setFieldMode] = useState<'mint' | 'filter'>('filter')
   const [fieldOpen, setFieldOpen] = useState(false)
   const filterOpen = fieldOpen && fieldMode === 'filter'
@@ -1629,7 +1629,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                   title="Filter agents" aria-label="Filter agents" aria-expanded={filterOpen}
                   onClick={e => { if (e.detail === 0) openFieldSelector('filter') }}><AgentFilterGlyph /></button>
               </PersistentCornerButtonSlider>
-              {/* The footer is the field (chat#10978782): the awake count sits inside it,
+              {/* The footer is the field: the awake count sits inside it,
                   on the right, and gives way when the field is clicked into. When a filter
                   is active, a 1-click × sits beside it so clearing never requires opening the picker. */}
               {!fieldOpen && (

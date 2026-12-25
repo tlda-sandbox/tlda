@@ -1,12 +1,12 @@
 /* RecorderErrorPill — same red, same calm and the same disclosure as
    BuildErrorPill: a badge, with the message behind a tap.
 
-   The affirmative is the standard record dot, and it IS red — Skip, 2026-09-12:
-   "recording is a like standard glyph yes?". The rule this replaces said the
-   affirmative must not be red, so that a confirmation could not be mistaken for
-   a warning at the one glance that matters. That distinction now lives in the
-   SHAPE — a warning triangle against a filled circle — which is the stronger
-   difference, and it leaves the record mark the colour everybody reads it as. */
+   The affirmative is the standard record dot, and it IS red, because that is the
+   standard glyph. The rule this replaces said the affirmative must not be red,
+   so that a confirmation could not be mistaken for a warning at the one glance
+   that matters. That distinction now lives in the SHAPE — a warning triangle
+   against a filled circle — which is the stronger difference, and it leaves the
+   record mark the colour everybody reads it as. */
 
 :root {
   --recorder-error-pill-color: #d9342b;

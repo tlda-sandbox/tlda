@@ -85,8 +85,8 @@ const DEFAULTS = {
   // itself is two jumps. See src/readingPosition.ts.
   'reading-positions': {} as Record<string, number>,
   'deck-display-depths': {} as Record<string, import('./deck-display-depth').DeckDepthChoice>,
-  // Quarto/Reveal speaker notes (`::: {.notes}` -> `<aside class="notes">`).
-  // Pure boolean toggle controlled from the deck toolbar (`chat#10410013`, `chat#10410015`).
+  // Quarto/Reveal speaker notes (`::: {.notes}` -> `<aside class="notes">`). Pure boolean
+  // toggle controlled from the deck toolbar.
   'deck-speaker-notes': false as boolean,
   // What steps a step cue for this viewer, one choice per format. Slides step
   // on a click; a chapter's own sequence script steps on hover. Each rendered
@@ -94,11 +94,11 @@ const DEFAULTS = {
   // (src/iframeCueTrigger.ts).
   'cue-trigger-slides': 'click' as 'click' | 'hover',
   'cue-trigger-chapters': 'hover' as 'click' | 'hover',
-  // Default OFF (Skip, 2026-06-21): voice is opt-in, so a fresh/anonymous client
-  // (incl. automated/Playwright tabs) never opens the paid Deepgram path on
-  // defaults — that default was the source of the Deepgram cost. The user selects
-  // a backend in Preferences; until then voice is silent. There is NO fallback:
-  // a selected backend that's unreachable goes quiet, it never switches.
+  // Default OFF: voice is opt-in, so a fresh/anonymous client (incl.
+  // automated/Playwright tabs) never opens the paid Deepgram path on defaults —
+  // that default was the source of the Deepgram cost. The user selects a backend
+  // in Preferences; until then voice is silent. There is NO fallback: a selected
+  // backend that's unreachable goes quiet, it never switches.
   'voice-backend': '' as string,
   'voice-toggle-key': 'ShiftRight' as string,
   'voice-hud-meter': 'background' as string,
@@ -113,10 +113,10 @@ const DEFAULTS = {
   // Holding the pen still for a second opens a circle of tools (eraser,
   // highlighter, Browse, pen). Default on; off removes the circle entirely.
   'pen-tool-wheel': true as boolean,
-  // Radio subtitle popup cards: opt-in by default (Skip, 2026-11-25).
+  // Radio subtitle popup cards: opt-in by default.
   'radio-subtitles-enabled': false as boolean,
   'radio-subtitle-dwell-sec': DEFAULT_RADIO_SUBTITLE_DWELL_SEC as number,
-  // Browser/OS web notifications: opt-in by default (Skip, 2026-11-25).
+  // Browser/OS web notifications: opt-in by default.
   'web-notifications-enabled': false as boolean,
   // Voice→Deepgram conservation feel (sent to the bridge on connect). Idle cutoff
   // = ms of no speech before the upstream session is torn down (stays warm across
@@ -149,16 +149,14 @@ const DEFAULTS = {
   'fleet-agents-default-scope': 'project' as 'project' | 'all',
   // The Agents panel filter a person set or cleared themselves. Null until they
   // do; from then on it seeds the panel on every mount, so a cleared filter
-  // stays cleared across reloads and document switches (Skip, 2026-11-30: "I
-  // have hit clear filter like a million times").
+  // stays cleared across reloads and document switches.
   'fleet-agents-filter': null as import('./shapes/agent-panel-filter').AgentPanelFilter | null,
   // Default Traffic mode when opening or seeding a new chat panel.
   // 'dm' shows DM messages + tools/terminal prose without cross-agent chatter.
   'fleet-chat-default-mode': 'dm' as 'dm-chat' | 'dm-quiet' | 'dm' | 'agent',
-  // Top-left unread-sender rail visibility in chat panels (Skip, chat#11223720 / #11223857):
-  // 'single' shows only on single-chat / phone layouts; 'all' shows on every owned
-  // chat with cross-panel deduplicated unread senders; 'off' disables the rail and
-  // skips its server subscription.
+  // Top-left unread-sender rail visibility in chat panels: 'single' shows only on
+  // single-chat / phone layouts; 'all' shows on every owned chat with cross-panel
+  // deduplicated unread senders; 'off' disables the rail and skips its server subscription.
   'fleet-unread-rail-mode': 'single' as 'single' | 'all' | 'off',
   'fleet-maximized-size': null as { w: number; h: number } | null,
   // The snap lines a layout made permanent, per project + person + device. Here
@@ -174,27 +172,24 @@ const DEFAULTS = {
   'fold-write-lines': 10 as number,
   'fold-md-lines': 0 as number,
   'fold-diff-lines': 0 as number,
-  // Agents' thinking rows, folded like everything else that folds (Skip,
-  // chat#11044877: "just add a fold limit for it like everything else").
+  // Agents' thinking rows, folded like everything else that folds.
   'fold-reasoning-lines': 3 as number,
   'activity-auto-fold-seconds': 0 as number,
-  // The thread card's range view, in messages. Skip: "it can't be five
-  // messages, it's gotta be like three, two", and on the unit: "not the message
-  // scale, like, the thing scale" -- a row, whether it's a message or an
-  // activity entry. Not lines: the card shows a range, and a line count would
-  // cut a message in half to hit it.
+  // The thread card's range view, in messages. Two or three is enough, and the
+  // unit is a thing -- a row, whether it's a message or an activity entry. Not
+  // lines: the card shows a range, and a line count would cut a message in half
+  // to hit it.
   'thread-front-messages': 3 as number,
   'thread-tail-messages': 2 as number,
   'semantic-operation-page-size': 40 as number,
   // Document panel hover trigger width. This is the same value the old ToC
-  // bottom thumb adjusted. Skip, 2026-08-18: "make th eTOC hover region as wide
-  // as possile" / "shit as visible as possible" — so the default is the widest
-  // the zone goes, which is the panel itself (ZONE_WIDTH_MAX in TocTab.tsx).
-  // This is THE default: getPref falls back to it, so a constant raised in
-  // TocTab alone would never have reached anyone.
-  // Must agree with ZONE_WIDTH_DEFAULT in panels/TocTab.tsx, which carries the
-  // decision and both of Skip's rulings on it. This is the value a reader
-  // actually gets, since getPref never reports a pref unset.
+  // bottom thumb adjusted. It should be as visible as possible, so the default
+  // is the widest the zone goes, which is the panel itself (ZONE_WIDTH_MAX in
+  // TocTab.tsx). This is THE default: getPref falls back to it, so a constant
+  // raised in TocTab alone would never have reached anyone. Must agree with
+  // ZONE_WIDTH_DEFAULT in panels/TocTab.tsx, which carries the decision and the
+  // reasons for it. This is the value a reader actually gets, since getPref
+  // never reports a pref unset.
   'toc-hover-zone-width': 50 as number,
   // The labelled TOC controls remain the discoverable default. Compact mode
   // keeps the same controls and actions, but presents their glyphs in one row.
@@ -205,7 +200,7 @@ const DEFAULTS = {
   'toc-button-mode': true as boolean,
   // Provenance/cascade surfacing mode. off = no surfacing (also hides the ribbon
   // hover tooltip). hover = ephemeral tooltip; panel = docked side panel; inline =
-  // click-to-pin card. Default off for a quieter reading surface (Skip, 2026-11-25).
+  // click-to-pin card. Default off for a quieter reading surface.
   'provenance-display-mode': 'off' as string,
   // Todd's optional automatic turn-end introspection poke. Read live over
   // /api/fleet/prefs. Default off: the routine automatic watchdog is task-kick
@@ -223,9 +218,9 @@ const DEFAULTS = {
   // Whether the source editor and the rendered document follow each other.
   // follow = each follows the other's scrolling (never while you type, never
   // on a rebuild); off = nothing moves on its own, and the editor names where
-  // the document is when the two drift apart, with a click to rejoin.
-  // Off by default: Skip, chat#10448947, "off is just elastic". A stored
-  // 'elastic' from before is read as off (loadPrefs).
+  // the document is when the two drift apart, with a click to rejoin. Off by
+  // default: off behaves as elastic did. A stored 'elastic' from before is
+  // read as off (loadPrefs).
   'source-editor-motion': 'off' as 'follow' | 'off',
   // What sends the editor's text to the app for a build: a typing pause (and
   // leaving the editor), leaving the editor only, or Cmd-S / the status click.
@@ -362,8 +357,8 @@ export async function loadPrefs(userId: string): Promise<void> {
       resolvedVoiceBackend = serverVoiceBackend
       writeLocalVoiceBackend(serverVoiceBackend)
     }
-    // Elastic and Off were folded into one Off (chat#10448947); a stored
-    // 'elastic' is rewritten once so it reads as the choice it now is.
+    // Elastic and Off were folded into one Off; a stored 'elastic' is
+    // rewritten once so it reads as the choice it now is.
     const motionMigrated = restData['source-editor-motion'] === 'elastic'
     if (motionMigrated) restData['source-editor-motion'] = 'off'
     traceFontSize('load', readability.profiles)

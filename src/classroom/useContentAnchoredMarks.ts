@@ -41,10 +41,9 @@ export function isOwnBadgeWrite(records: MutationRecord[]): boolean {
 /**
  * Say that a closed solution is hiding feedback.
  *
- * Skip settled both halves in one breath: "the markinf sruff is onky visible
- * when things are expanded" and "we.can like badge them". Hiding alone leaves a
- * student looking at work that appears unmarked, which is worse than either end
- * of what he asked for.
+ * Marks are visible only when what they sit on is expanded, and a collapsed one
+ * gets a badge. Hiding alone leaves a student looking at work that appears
+ * unmarked, which is worse than either alternative.
  *
  * Written into the document rather than drawn on the canvas because the thing it
  * labels — a collapsed callout — lives in the iframe, and it is per-view by
@@ -344,9 +343,8 @@ export function isDerivedPlacementOnly(from: any, to: any): boolean {
 /**
  * A mark sits on the student's work, not on the page.
  *
- * Skip specified this directly: *"It wouldn't be that it has a fixed position on
- * the page necessarily. It has a fixed position relative to the particular pair"*
- * and *"the actual position of the stuff would basically be computed"*.
+ * A mark has no fixed position on the page. Its position is fixed relative to the
+ * pair it belongs to, and where it lands on the page is computed.
  *
  * So the shape carries an anchor — the content under each of its two ends — and
  * every view that renders it computes where that content currently is. Two ends
@@ -485,7 +483,7 @@ export function useContentAnchoredMarks(
       const resolved: Array<{ id: any; ends: { top: number; bottom: number } }> = []
       // Collapsed solutions that are hiding at least one mark, and WHICH marks —
       // a Set per panel, so a mark whose two ends both land in the same solution
-      // counts once. Skip asked to "badge them"; he did not ask to count anchors.
+      // counts once. The badge counts marks, not anchors.
       //
       // Keyed by DOCUMENT first: a panel Element belongs to the mount it was
       // resolved in, so one flat map would hand a badge pass nodes from a
@@ -526,10 +524,10 @@ export function useContentAnchoredMarks(
         const ends = spanPageY(context, meta.contentAnchor)
 
         // The solution this mark is inside is collapsed in the governing view, so
-        // its content has no box. Skip settled what happens: "the marking stuff is
-        // only visible when things are expanded", with a badge on the collapsed
-        // solution. Hiding is also the only honest option — any fallback position
-        // paints the mark somewhere it was never drawn.
+        // its content has no box. Marks are visible only when what they sit on is
+        // expanded, with a badge on the collapsed solution. Hiding is also the
+        // only honest option — any fallback position paints the mark somewhere it
+        // was never drawn.
         if (!ends) {
           if (shape.opacity !== 0) updates.push({ ...shape, opacity: 0 })
           continue

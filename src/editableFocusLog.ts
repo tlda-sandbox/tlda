@@ -4,8 +4,8 @@ import { log } from './logger'
  * One client-log line each time a text field gains focus: which field, what the
  * last press landed on, with which pointer, how long before, and the stack of
  * whatever moved focus. A tablet's on-screen keyboard opens on exactly this
- * event, and nothing else records it (Skip's S11, 2026-12-02: the keyboard
- * "pops up on some but not all canvas taps").
+ * event, and nothing else records it (the keyboard used to pop up on some
+ * canvas taps and not others).
  */
 export function isTextEntry(el: Element | null): el is HTMLElement {
   if (!(el instanceof HTMLElement)) return false

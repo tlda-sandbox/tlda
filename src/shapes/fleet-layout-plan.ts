@@ -38,8 +38,7 @@ export type FleetLayoutPlan = {
   shapes: FleetLayoutShapePlan[]
   dispatchHudReset: boolean
   /**
-   * The lines this layout makes permanent. Skip, 2026-08-25: "the layout chooses
-   * which lines it makes permanent."
+   * The lines this layout makes permanent.
    *
    * They are not every edge the layout placed. A layout names the lines worth
    * keeping and the rest are just where its panels happened to start. The soft
@@ -175,9 +174,8 @@ function planFleetLayoutInOwnerLane(input: FleetLayoutPlanInput): FleetLayoutPla
   }
 
   if (variant === 'two-chat') {
-    // Skip: "I just want fucking two chats next to each other. Fucking sized
-    // horizontally to, like, 80% screen width or whatever." — "I don't need a
-    // fucking inbox. I don't need a fucking agents panel."
+    // Two chats next to each other, sized to about 80% of the screen's width,
+    // with no inbox and no agents panel.
     //
     // So: two chats, nothing else. The width they share is set by the sizing
     // rule above, which measures the screen dimension on the pinned axis; here
@@ -296,10 +294,9 @@ function planFleetLayoutInOwnerLane(input: FleetLayoutPlanInput): FleetLayoutPla
       }, myId, myDevice),
     )
   } else if (variant === 'verification') {
-    // Skip, 2026-12-10: "a two margin layout where the right margin is the
-    // verification margin and has ... a chat over a doc view. And the left
-    // margin has the same, and that has ... the agents panel and search and
-    // all that crap to the left of that." The left DocView follows paper
+    // A layout with two margins. The right one is for verification, with a
+    // chat over a doc view. The left one has the same, with the agents
+    // panel and search to the left of that. The left DocView follows paper
     // links; the right one, past the Lean column, follows Lean links.
     const rightX = flowAxis === 'x'
       ? anchorX + leftW + gap + innerColumnW + marginGap
@@ -376,9 +373,8 @@ function planFleetLayoutInOwnerLane(input: FleetLayoutPlanInput): FleetLayoutPla
       }, myId, myDevice),
     )
   }
-  // Skip, 2026-08-25, on which layouts declare lines: "for now like, just this
-  // one." Every other variant places more than one panel, so the panel-to-panel
-  // matcher already has a grid; add lines here when a layout wants a position
-  // its panels do not already describe.
+  // For now only this layout declares lines. Every other variant places more
+  // than one panel, so the panel-to-panel matcher already has a grid; add lines
+  // here when a layout wants a position its panels do not already describe.
   return { shapes, dispatchHudReset: false, permanentGuides: [] }
 }

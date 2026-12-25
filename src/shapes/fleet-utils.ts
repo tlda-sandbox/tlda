@@ -111,9 +111,8 @@ const ALL_FLEET_NUDGE_FEATURES: ReadonlySet<FleetNudgeFeature> = new Set<FleetNu
  * It used to move a fixed 35% of the way and never accumulate — every frame
  * recomputes the dragged rect from the pointer, so the partial is never fed
  * back. The panel therefore settled 65% short of the guide it had just been
- * shown, however long you held it: "the places the fucking shape jumps to are
- * not aligned with the fucking lines". A pull worth drawing a guide for is worth
- * completing.
+ * shown, however long you held it, and landed off the line. A pull worth drawing
+ * a guide for is worth completing.
  */
 function takenMatch(match: FleetNudgeMatch | null, threshold: number): FleetNudgeMatch | null {
   if (match === null || Math.abs(match.delta) > threshold) return null
@@ -152,10 +151,8 @@ function fleetNudgeRectForCurrentShape(shape: TLShape): FleetNudgeRect | null {
  * The panels a drag may align against: mine, not the one being dragged, not
  * something else in the selection — **and in the same layer as the drag.**
  *
- * Skip, 2026-08-12 20:05:12 EDT, on a nudge reaching across to the ribbon and
- * the document margin: *"it's not supposed to fucking cross layers, dude."* And
- * on math notes swept into panel snapping, 2026-08-13 03:49:21 EDT: *"That's
- * not even the right fucking layer, dude."*
+ * A nudge never crosses layers: it does not reach across to the ribbon or the
+ * document margin, and math notes are not swept into panel snapping.
  *
  * Ownership was doing the layer's job here. `isMyFleetShape` is a fact about
  * who made a shape, and two panels I own can be in different layers — a panel
@@ -211,13 +208,13 @@ function closestFleetPanelNudge(
   // An edge that lines up wins outright. Equal-gap spacing is only
   // consulted on an axis that has no alignment to offer.
   //
-  // These are not comparable by distance. Alignment gives at most four lines per
-  // panel; equal-gap gives two per panel per DISTINCT GAP IN THE SCENE, so with
-  // a screen of panels it is thousands of lines and one of them is nearly always
-  // nearer than the alignment you were reaching for. Taking the closest of the
-  // union means the obvious position loses to a spacing coincidence — which is
-  // "it doesn't wanna fucking snap there, despite everything being perfectly
-  // aligned" and "it wants to snap to a bunch of weird shit" in one behaviour.
+  // These are not comparable by distance. Alignment gives at most four lines
+  // per panel; equal-gap gives two per panel per DISTINCT GAP IN THE SCENE, so
+  // with a screen of panels it is thousands of lines and one of them is nearly
+  // always nearer than the alignment you were reaching for. Taking the closest
+  // of the union means the obvious position loses to a spacing coincidence. The
+  // panel then refuses to snap where everything is aligned and snaps to odd
+  // places instead.
   const alignedX = closestAlignmentX && Math.abs(closestAlignmentX.delta) <= threshold ? closestAlignmentX : null
   const alignedY = closestAlignmentY && Math.abs(closestAlignmentY.delta) <= threshold ? closestAlignmentY : null
   if (alignedX && alignedY) return { dx: alignedX, dy: alignedY }

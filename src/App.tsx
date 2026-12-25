@@ -80,13 +80,11 @@ function standaloneWorkspace() {
 }
 function isStandaloneWorkspaceRoute() {
   const workspace = standaloneWorkspace()
-  // `classroom-problems` IS NOT A ROUTE. Skip rejected that mode outright --
-  // "it's just supposed to look like the ordinary solution chapter, it IS the
-  // solution chapter, and it's not a mode" -- and then "just fucking make that
-  // useless". Links carrying it still work: they fall through to the document
-  // surface, where the handoff redeems and marking happens on the homework page
-  // itself. The param is inert rather than an error, so nothing minted earlier
-  // dead-ends.
+  // `classroom-problems` IS NOT A ROUTE. Marking happens on the ordinary
+  // solution chapter and not in a mode of its own. Links carrying it still
+  // work: they fall through to the document surface, where the handoff redeems
+  // and marking happens on the homework page itself. The param is inert rather
+  // than an error, so nothing minted earlier dead-ends.
   return workspace === 'classroom-gradebook' || workspace === 'classroom-work' || workspace === 'classroom-register' || workspace === 'classroom-transfer'
 }
 // Fetch auth level (presenter permission) — fire and forget, UI updates reactively.
@@ -314,9 +312,9 @@ function DocumentApp() {
   }, [])
 
   // The recording toggle's INITIAL value, and the only place context decides
-  // anything about recording. A classroom instructor comes up on — Skip relies
-  // on the class being captured without his having to remember — and everywhere
-  // else comes up off, so nothing reaches for the microphone until someone asks
+  // anything about recording. A classroom instructor comes up on — the class is
+  // captured without the instructor having to remember — and everywhere else
+  // comes up off, so nothing reaches for the microphone until someone asks
   // through the audio menu's `toggle recording`.
   //
   // `startedOnce` is what keeps this an INITIAL value rather than a policy: once
@@ -513,14 +511,12 @@ function DocumentApp() {
 
     // If project is missing or has no pages yet, poll until ready.
     //
-    // A build in flight is NOT an empty document. `pages === 0` means nothing
-    // has been rendered yet and there is genuinely nothing to show; `building`
-    // with pages > 0 means the previous render is still on disk and still being
-    // served, and blanking it for a spinner is the app lying about its own
-    // state. Skip writes continuously, so every save rebuilds an 87-page
-    // document and this gate caught most of his navigations:
-    // "it is really hard to work because your app doesnt display what is on
-    // the filesystem".
+    // A build in flight is NOT an empty document. `pages === 0` means
+    // nothing has been rendered yet and there is genuinely nothing to show;
+    // `building` with pages > 0 means the previous render is still on disk and
+    // still being served, and blanking it for a spinner is the app lying about
+    // its own state. For someone who writes continuously, every save rebuilds
+    // an 87-page document, and this gate caught most of their navigations.
     //
     // A build that failed is not a build to wait for. `emptyDocumentNotice`
     // owns which of the two this is; the poll below only ever ends on pages
@@ -880,10 +876,10 @@ function DocumentRadio() {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   // The roster is read when a message arrives, never when the subscription is
   // established. It is not in the dependency list: the fleet emits agents
-  // updates continuously (measured on Skip's tab, 103 agents-delta frames and
-  // 100 subscribe/unsubscribe pairs in the same 60 seconds), and each one tore
-  // down a live subscription for a byte-identical filter. Nor is it subscribed
-  // to: this component renders nothing from it, and re-rendered on every update.
+  // updates continuously (measured on one tab, 103 agents-delta frames and 100
+  // subscribe/unsubscribe pairs in the same 60 seconds), and each one tore down
+  // a live subscription for a byte-identical filter. Nor is it subscribed to:
+  // this component renders nothing from it, and re-rendered on every update.
 
   useEffect(() => {
     const target = identity.name || identity.id
@@ -1005,12 +1001,10 @@ function fleetChatFilterForAgent(
 }
 
 // The index chat opens on a real conversation rather than on an empty panel, so
-// there is no "no agent selected" state for a placeholder to stand for. Skip,
-// 2026-09-12: "I think we just fucking populate ... the agent the user most
-// recently spoke to. And if there's nobody, like a new user, the agent anybody
-// most recently spoke to?" — and on the end of the chain: "certainly, the agent
-// who is looking at the page exists as an agent". So the chain terminates and
-// there is no degenerate case to design for.
+// there is no "no agent selected" state for a placeholder to stand for. It is
+// the agent the user most recently spoke to; for a new user, the agent anybody
+// most recently spoke to; and at the end of the chain, any agent looking at the
+// page. So the chain terminates and there is no degenerate case to design for.
 //
 // One `fleet-search` per index mount, limit 1. The second call runs only for a
 // viewer with no chat history at all, so this is not a fleet-wide read on every
@@ -2076,10 +2070,10 @@ function DocumentPicker({
 
       <div className="project-index-search-row">
         {/* No autoFocus. Focus follows a deliberate action everywhere else in
-            the app — the search shape focuses on applying an autocomplete, the
-            agents panel on opening spawn — and never on mount. Focusing this on
-            arrival raised the on-screen keyboard over the index before Skip had
-            touched anything. */}
+            the app — the search shape focuses on applying an
+            autocomplete, the agents panel on opening spawn — and never on
+            mount. Focusing this on arrival raised the on-screen keyboard over
+            the index before anyone had touched anything. */}
         <input
           className="picker-search"
           type="text"
@@ -2201,14 +2195,14 @@ function App() {
     )
   }
 
-  // AN INSTRUCTOR OPENS THE SOLUTION CHAPTER, NOT A MODE. Skip: "I go to the
-  // fucking homework/solution page AND I FUCKING MARK." The handoff redeem was
+  // AN INSTRUCTOR OPENS THE SOLUTION CHAPTER, NOT A MODE. An instructor goes
+  // to the homework or solution page and marks there. The handoff redeem was
   // mounted only under `workspace=classroom-problems`, so the sole way to
-  // become an instructor was the surface he rejected: with the mode he got
-  // that surface, and without it `/api/classroom/me` answered 401 and the
-  // marking layer never mounted. Redeeming here makes a handoff link open the
-  // document as instructor. With no `handoff` param this wrapper is inert --
-  // `ready` starts true and children render immediately.
+  // become an instructor was that separate surface: with the mode you got it,
+  // and without it `/api/classroom/me` answered 401 and the marking layer
+  // never mounted. Redeeming here makes a handoff link open the document as
+  // instructor. With no `handoff` param this wrapper is inert -- `ready`
+  // starts true and children render immediately.
   return <ClassroomInstructorHandoff><DocumentApp /></ClassroomInstructorHandoff>
 }
 

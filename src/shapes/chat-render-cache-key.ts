@@ -4,7 +4,7 @@ import { activityRenderCacheIdentity } from '../fleet/view-result.mjs'
 // The object is replaced, never mutated, when a preamble loads (see
 // useProjectPreambleMacros and FleetChat's macrosByDoc), so its identity is its
 // content. Building it per activity group sorted every macro for every group on
-// every rebuild of the chat's items — 13% of the tab's JS in Skip's profile.
+// every rebuild of the chat's items — 13% of the tab's JS in one profile.
 const macrosCacheKeyByObject = new WeakMap<Record<string, string>, string>()
 
 export function macrosCacheKey(macros: Record<string, string>): string {

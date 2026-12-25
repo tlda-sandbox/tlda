@@ -651,16 +651,15 @@ export async function dropPillOnTarget(
   // Both hit tests below go through the WM rather than comparing the drop point
   // against page bounds directly.
   //
-  // Skip, 2026-08-13 03:42:21 EDT: "we can't have coordinate frame bugs if
-  // things are in the right fucking coordinate frames... shit in a layer stays
-  // in the fucking [layer], that's crucial." A page-bounds comparison asks
-  // whether two numbers overlap. When the candidates are in different layers
-  // those numbers measure different frames, so the comparison succeeds without
-  // meaning anything — and it succeeds silently, which is why the type filter
-  // (`fleet-chat`, `FLEET_TYPES`) looked like it was doing the job. It was
-  // standing in for membership, the same way ownership was in the nudge
-  // collector. `wm.hitTest` converts the probe point into each candidate's own
-  // layer first, so a hit is decided in the frame the shape actually lives in.
+  // Coordinate frame bugs cannot happen when everything is in the right frame, and
+  // what is in a layer stays in that layer. A page-bounds comparison asks whether two
+  // numbers overlap. When the candidates are in different layers those numbers measure
+  // different frames, so the comparison succeeds without meaning anything — and it
+  // succeeds silently, which is why the type filter (`fleet-chat`, `FLEET_TYPES`)
+  // looked like it was doing the job. It was standing in for membership, the same way
+  // ownership was in the nudge collector. `wm.hitTest` converts the probe point into
+  // each candidate's own layer first, so a hit is decided in the frame the shape
+  // actually lives in.
   const dropFrame = frame
   const panels = hitEditor.getCurrentPageShapes().filter(s => FLEET_TYPES.has(s.type) && !hitEditor.isShapeHidden(s.id))
   const allChats = panels.filter(s => (s.type as string) === 'fleet-chat')

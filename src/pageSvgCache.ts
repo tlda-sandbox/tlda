@@ -49,9 +49,9 @@ export async function fetchCachedSvgPage(
   // No version, no cache. `versionedSvgPageUrl` returns the URL unchanged when the
   // build hash is missing or 'unknown', so caching under that key stores a page
   // nothing can ever invalidate: the stamp moves, the key does not, and the tab
-  // serves its own stale copy forever. Skip hit exactly that within an hour of this
-  // shipping — "my pages are stale despite stamp". A page fetched before the version
-  // is known is fetched live every time.
+  // serves its own stale copy forever. Pages were then stale even though the stamp
+  // was current. A page fetched before the version is known is fetched live every
+  // time.
   const versioned = Boolean(buildHash) && buildHash !== 'unknown'
   const url = versionedSvgPageUrl(rawUrl, buildHash, init?.buildReadyAt)
   const signal = init?.signal

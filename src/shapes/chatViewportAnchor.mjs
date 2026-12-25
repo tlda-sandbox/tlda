@@ -1,11 +1,9 @@
 /**
  * Viewport preservation for chat reader mode.
  *
- * Skip's invariant: "it's not just, like, nothing changes on your screen when
- * new messages arrive. That includes when it's static. That includes when
- * you're scrolling. The feel of scrolling also doesn't change when new messages
- * arrive. It's just the distance you have to scroll changes. That's the fucking
- * rule."
+ * The invariant: when new messages arrive, nothing on the reader's screen
+ * changes, whether it is still or being scrolled, and scrolling feels the same.
+ * Only the distance there is to scroll changes.
  *
  * So input state is deliberately not part of this decision. A gesture decides
  * whether the reader is off the tail; it does not authorize message arrival or
@@ -17,7 +15,7 @@
  * ours while a gesture is in flight: a momentum glide is driven by the
  * compositor, and writing `scrollTop` mid-glide fights it frame by frame
  * instead of holding a position. Collapsing the two is what deleted the touch
- * guard in `2965d1dfd` and put a jitter under Skip's finger on his phone.
+ * guard in `2965d1dfd` and put a jitter under the reader's finger on a phone.
  */
 export function shouldPreserveChatViewport({ scrolledUp, hardLocked, hasAnchor }) {
   return scrolledUp === true && hardLocked !== true && hasAnchor === true
@@ -52,7 +50,7 @@ export function nextEarlierChatHistoryWindow(current, initial, maximum = 500) {
  * the momentum glide that outlives the release, until the scroller goes quiet.
  * That window, not "a pointer is currently down", is the one that matters: an
  * iOS glide runs with the finger already lifted, which is why a pointer-held
- * guard recorded one deferral against 211 corrections in Skip's session.
+ * guard recorded one deferral against 211 corrections in one session.
  *
  * One definition, so the reconcile path and the scroll path cannot drift into
  * two notions of "input in flight".
@@ -73,8 +71,8 @@ export function isReaderInputInFlight({
  * A reader scrolled up to a card who reloads lands at the tail: the list
  * mounts empty and its first population unconditionally scrolls there, so the
  * card they were looking at is gone from where they were looking. Live keeps
- * the reader where they were; reload did not, which is the asymmetry Skip
- * reported as delegate cards missing from history.
+ * the reader where they were; reload did not, which is an asymmetry that looks
+ * like delegate cards missing from history.
  *
  * The persisted state is an ANCHOR, not a pixel offset: the key of the topmost
  * visible item plus the offset into it. A raw modelTop is meaningless against
@@ -196,11 +194,10 @@ export function writeChatScrollState(storage, key, state) {
 // The floating collapse control sits at the gaze point by construction
 // (viewport middle, clamped to the card), so after the card shrinks the
 // collapsed remnant's top goes where the control was: the reader's eyes
-// stay still and some part of the acted-on card is on screen. Skip,
-// 2026-09-27: "when you hit collapse... you should wind up with the card
-// on your screen." Measured before this existed: collapsing a 479px card
-// from a control at viewport y=81 left scrollTop unchanged and the 73px
-// remnant spanning -346 to -273 -- entirely off-screen above.
+// stay still and some part of the acted-on card is on screen. Measured
+// before this existed: collapsing a 479px card from a control at viewport
+// y=81 left scrollTop unchanged and the 73px remnant spanning -346 to -273
+// -- entirely off-screen above.
 //
 // Null when the remnant is already fully visible: no gratuitous motion on
 // small cards. All rect inputs are viewport-relative (top - scroller.top).

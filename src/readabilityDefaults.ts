@@ -81,9 +81,8 @@ export function migrateReadabilityProfiles(value: unknown): {
 }
 
 export const DEFAULT_READABILITY_PROFILE: ReadabilityProfile = {
-  // Skip, 2026-08-18: "if 14 is standard, let's use 14" — "let's just do
-  // standard shit." He reads at 13 himself and did not want that to become the
-  // default; where a conventional value exists it wins over his personal one.
+  // 14 is the standard size, and where a conventional value exists it wins
+  // over anyone's personal one.
   fontSize: 14,
   activityTextScale: 1,
   lineHeight: 1.5,
@@ -93,27 +92,23 @@ export const DEFAULT_READABILITY_PROFILE: ReadabilityProfile = {
   contentOpacity: 0.8,
   backgroundOpacity: 0.25,
   layoutHeightFrac: 0.7,
-  // Column widths are a fraction of the layout's height, which is deliberate --
-  // you pan across, not up and down, so height is the fixed dimension. These
-  // aspects are what decides how much of the screen is left for the document,
-  // and they were set too wide: the layout occupies a rail plus columns and
-  // gaps at 1:1 screen px, so at 0.54/0.66 a 13" Air M2 was left 287px for the page and
-  // rendered it at 36% of its width, against 61% on Skip's own larger screen.
-  // The document is the point, so the aspects give it back the difference.
+  // Column widths are a fraction of the layout's height, which is deliberate -- you pan
+  // across, not up and down, so height is the fixed dimension. These aspects are what
+  // decides how much of the screen is left for the document, and they were set too
+  // wide: the layout occupies a rail plus columns and gaps at 1:1 screen px, so at
+  // 0.54/0.66 a 13" Air M2 was left 287px for the page and rendered it at 36% of its
+  // width, against 61% on a larger screen. The document is the point, so the aspects
+  // give it back the difference.
   //
-  // columnAspect is Skip's own setting, read off his settings panel on the M2 Air
-  // rather than derived: he runs 0.8 and has been doing so for long enough to
-  // call the default "too narrow". Skip, 2026-08-18: "what I'm using for my
-  // three column layout in my settings is 70% height, aspect ratio point eight."
-  // The other three here already match what he runs, so this is the one value
-  // between a first-time reader and the layout the expert user chose.
+  // columnAspect comes from settings that work well in daily use on a laptop: 70%
+  // height and an aspect of 0.8. The old default was too narrow. The other three here
+  // already match.
   railAspect: 0.40,
   columnAspect: 0.80,
   columnMinAspect: 0.25,
   marginAspect: 0.06,
   nudgeStrength: 1,
-  // Skip, 2026-11-22: "replace all this hover shit with clicks ... or like an
-  // option whether to hover or click the eye in settings." Click by default.
+  // Settings choose between hovering and clicking the eye. Click by default.
   linkPreview: 'click',
 }
 

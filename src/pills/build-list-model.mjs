@@ -1,7 +1,6 @@
 // The build pill's list: this project's documents first, then the other
-// projects that built recently. Skip, 2026-11-10 (chat#10328302, relayed):
-// "just have the thing pop up a list when you click it like 'This Project'
-// like project list frankly same style as agents panel". Each row names its
+// projects that built recently. Clicking it opens a list in the style of
+// the Agents panel, starting with this project. Each row names its
 // document, so a homework failure reads differently from a deck failure.
 
 const OTHER_PROJECT_WINDOW_MS = 24 * 60 * 60 * 1000
@@ -100,10 +99,10 @@ export function buildListModel({ projectName, projects = [], errors = [], buildi
   }
 }
 
-// The pill's line when no build signal is live and this project's latest
-// build failed, by the outcome the server records: Skip asked to be alerted to his own
-// project's failed builds (chat#10328178). A project whose last build
-// succeeded, or that never built, shows no pill.
+// The pill's line when no build signal is live and this project's latest build failed,
+// by the outcome the server records: an author is alerted to their own project's
+// failed builds. A project whose last build succeeded, or that never built, shows no
+// pill.
 /** @param {ReturnType<typeof buildListModel>} model @param {number} [now] */
 export function projectFailureLabel(model, now = Date.now()) {
   const project = model?.thisProject

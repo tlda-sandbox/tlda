@@ -1,13 +1,10 @@
 /**
  * The black highlighter yanks.
  *
- * Black is Skip's "cut" color (find-and-cards spec, 2026-10-10: "black
- * highlighter ... I use to signal 'cut' ... that could yank. no paste at
- * cursor; yank into register"). A black stroke over a rendered page takes the
- * source lines behind it -- the Quarto/Markdown he wrote, not the rendered
- * text -- into the editor's yank register and the clipboard, and he pastes
- * with `p` (or Cmd-V) where he wants it. It works on any rendered page on the canvas, including a card's
- * document and a past version, because the page's URL says which project and
+ * Black means "cut". A black stroke over a rendered page takes the source lines behind it -- the
+ * Quarto/Markdown the author wrote, not the rendered text -- into the editor's yank register and the
+ * clipboard, and they paste with `p` (or Cmd-V) where they want it. It works on any rendered page on the
+ * canvas, including a card's document and a past version, because the page's URL says which project and
  * version it is.
  *
  * The lines it took become the stroke's source lines, so hovering the stroke
@@ -90,8 +87,8 @@ export async function yankHighlightSource(editor: Editor, highlightId: TLShapeId
       error: e instanceof Error ? e.message : String(e),
     })
   }
-  // And the clipboard, for everyone not in vim mode (Skip: "most people
-  // probably don't want to be using Vim"). Paste with Cmd-V anywhere.
+  // And the clipboard, for everyone not in vim mode. Paste with Cmd-V
+  // anywhere.
   navigator.clipboard?.writeText(text).catch((e: unknown) => {
     log.warn('yank', 'clipboard refused the yank; it is in the vim register only', {
       error: e instanceof Error ? e.message : String(e),

@@ -1,8 +1,7 @@
 /**
  * An editor for a page with no canvas.
  *
- * Skip, 2026-08-25: "just create an 'index editor' with the same interface
- * used."
+ * It is an index editor with the same interface as the canvas one.
  *
  * The chat panel is a normal component wearing a canvas costume: the message
  * list, history paging, the scroll model, folds, refs, filters and the composer

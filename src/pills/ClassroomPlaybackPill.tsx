@@ -1,11 +1,11 @@
 /**
  * ClassroomPlaybackPill — the classroom's version of the fleet icon.
  *
- * Skip, 2026-09-18: the classroom's only fleet shape is the doc-view, so the
- * classroom gets no basestar and no fleet layouts — this button is the layout
- * chooser, with the recording indicator as its icon. Click toggles the owned
- * doc-view between here (pinned transport) and away (hidden); drag opens the
- * same CornerButtonSlider the fleet icon uses, with the doc-view placements.
+ * The classroom's only fleet shape is the doc-view, so the classroom gets no
+ * basestar and no fleet layouts — this button is the layout chooser, with the
+ * recording indicator as its icon. Click toggles the owned doc-view between
+ * here (pinned transport) and away (hidden); drag opens the same
+ * CornerButtonSlider the fleet icon uses, with the doc-view placements.
  *
  * Like FleetIconPill this writes real shapes, so it works where the editor is
  * writable. A read-only student cannot create shapes — that route stays open
