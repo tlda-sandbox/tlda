@@ -383,7 +383,21 @@ export async function stagePaperSnapshot({ serverUrl, project, revision, basePat
   if (index.status !== 404) {
     if (!index.ok) throw new Error(`Paper snapshot: the Lean column index returned HTTP ${index.status} at ${indexUrl}; nothing staged`)
     const available = await index.json()
-    const sections = order.flatMap(name => available.filter(section => section.target === name))
+    let sections = order.flatMap(name => available.filter(section => section.target === name))
+    // The column can contain only unpaired paper items. Hide it only when
+    // the same build confirms that for every selected section target.
+    // Page citations above open independently of the column.
+    if (sections.length) {
+      const bytes = await get(docs(`${primary}-paper-lean.json`), 'the Lean correspondence', true)
+      const record = bytes && JSON.parse(bytes)
+      if (record?.project === project && record.revision === revision && Array.isArray(record.rows)) {
+        const unpaired = name => {
+          const rows = record.rows.filter(row => !row.repeat && row.target === name)
+          return rows.length > 0 && rows.every(row => row.lean?.pairing === 'none')
+        }
+        if ([...new Set(sections.map(section => section.target))].every(unpaired)) sections = []
+      }
+    }
     if (sections.length) {
       const info = JSON.parse((await get(docs('page-info.json'), 'the column page information')).toString('utf8'))
       for (const section of sections) {
