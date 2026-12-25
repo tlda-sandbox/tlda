@@ -53,8 +53,15 @@ childProcess.execFile[promisify.custom] = (...args) => new Promise((resolve, rej
 })
 syncBuiltinESMExports()
 if (process.env.TEST_HOOK_RUN) process.on('exit', code => console.log('sandbox hook finished ' + code))
-globalThis.fetch = async url => {
+globalThis.fetch = async (url, options = {}) => {
   const route = new URL(url).pathname
+  if (route === '/repos/tlda-sandbox/example' && options.method === 'PATCH') {
+    if (process.env.TEST_REFUSE_DEFAULT) return { ok: false, status: 403, json: async () => ({ message: 'Resource not accessible' }) }
+    const { default_branch, ...rest } = JSON.parse(options.body)
+    if (Object.keys(rest).length || options.headers.Authorization !== 'Bearer fake-token') throw new Error('Unexpected repository change')
+    childProcess.execFileSync('git', ['--git-dir', process.env.TEST_BARE_REMOTE, 'symbolic-ref', 'HEAD', 'refs/heads/' + default_branch])
+    return { ok: true, status: 200, json: async () => ({ default_branch }) }
+  }
   if (route === '/app/installations') return { ok: true, json: async () => [{ id: 1, account: { login: 'tlda-sandbox' } }] }
   if (route === '/app/installations/1/access_tokens') return { ok: true, json: async () => ({ token: 'fake-token', permissions: { contents: 'write' } }) }
   throw new Error('Unexpected external request: ' + url)
@@ -84,8 +91,8 @@ async function setup(t) {
   const preload = path.join(root, 'transport.mjs')
   await fs.writeFile(preload, transport)
   const env = { ...process.env, GIT_ALLOW_PROTOCOL: 'file', TLDA_GITHUB_CREDENTIAL_DIR: credentials, TEST_BARE_REMOTE: bare }
-  const worker = async (operation, args, stdin = '') => {
-    const command = execFile(process.execPath, ['--import', preload, entry, operation, ...args], { cwd: repo, encoding: 'utf8', timeout: 30000, env })
+  const worker = async (operation, args, stdin = '', extra = {}) => {
+    const command = execFile(process.execPath, ['--import', preload, entry, operation, ...args], { cwd: repo, encoding: 'utf8', timeout: 30000, env: { ...env, ...extra } })
     command.child.stdin.end(stdin)
     const result = await command
     return result.stdout.trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
@@ -207,6 +214,33 @@ test('a remote restricted to the renamed branch follows it, and a re-run finishe
     assert.equal(await s.git(s.repo, 'config', '--get-all', 'remote.sandbox.push'), `${NEW}:${NEW}`)
     assert.deepEqual(await s.sandboxBranches(), [`${NEW} ${tip}`, unrelated])
   }
+})
+
+test('the new branch replaces the old one as the repository default, and a refusal leaves both as they were', async t => {
+  const s = await setup(t)
+  const tip = await renameLocally(s)
+  const head = () => s.git(s.root, '--git-dir', s.bare, 'symbolic-ref', 'HEAD')
+  await s.git(s.root, '--git-dir', s.bare, 'symbolic-ref', 'HEAD', OLD)
+  const refused = await s.worker('rename', [s.common, OLD, NEW], '', { TEST_REFUSE_DEFAULT: '1' })
+  assert.deepEqual(refused.map(report => report.state), ['pushing', 'pushed', 'failed'])
+  assert.match(refused.at(-1).detail, /^Kept: refs\/heads\/tlda\/alpha-item is the repository's default branch, .*HTTP 403: Resource not accessible$/)
+  assert.equal(await head(), OLD)
+  assert.ok((await s.sandboxBranches()).includes(`${OLD} ${tip}`))
+
+  const reports = await s.worker('rename', [s.common, OLD, NEW])
+  assert.deepEqual(reports.map(report => report.state), ['pushing', 'pushed', 'default-branch', 'deleted'])
+  assert.equal(await head(), NEW)
+  assert.ok(!(await s.sandboxBranches()).some(line => line.startsWith(`${OLD} `)))
+  assert.doesNotMatch(JSON.stringify([...refused, ...reports]), /fake-token/)
+})
+
+test('another default branch is left alone', async t => {
+  const s = await setup(t)
+  await renameLocally(s)
+  await s.git(s.root, '--git-dir', s.bare, 'symbolic-ref', 'HEAD', 'refs/heads/unrelated')
+  const reports = await s.worker('rename', [s.common, OLD, NEW])
+  assert.deepEqual(reports.map(report => report.state), ['pushing', 'pushed', 'deleted'])
+  assert.equal(await s.git(s.root, '--git-dir', s.bare, 'symbolic-ref', 'HEAD'), 'refs/heads/unrelated')
 })
 
 test('the old branch stays when the new one did not reach the remote', async t => {

@@ -67,7 +67,9 @@ legacy-owned ref is logged as skipped before authentication or network work.
 Diverged branches, including `main`, fail with Git's refusal inline: the worker
 never force-pushes branch tips, merges, or retries a failed push. A project
 rename can delete the old branch with a lease if the new branch is on the
-remote, holds the old remote tip, and both refs are eligible.
+remote, holds the old remote tip, and both refs are eligible. If the old branch
+is the repository's default, the new one is made the default first; if GitHub
+refuses that, the old branch stays and the log says why.
 After a rejected push, it reads the remote tip once. An exact match to the
 requested commit is recorded as pushed; a different or unreadable remote tip
 remains a failure with both observations inline.

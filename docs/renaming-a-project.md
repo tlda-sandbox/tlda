@@ -32,7 +32,8 @@ checkout's directory) are separate renames.
   the rename's report.
 - **A sandbox branch** `tlda/<old>` on a sandbox remote is replaced by
   `tlda/<new>`; the old branch is deleted only when everything on it is already
-  in the new one. This runs in the background; the command names the log that
+  in the new one. If the old branch was the repository's default on GitHub, the
+  new one becomes the default. This runs in the background; the command names the log that
   records what it did, including any remote it left alone.
 - **Open tabs** on the project move to the new name.
 

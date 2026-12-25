@@ -276,8 +276,20 @@ async function followRestriction(common, name, oldRef, newRef) {
 // pushed; this one is, because the rename made it. On each sandbox remote the
 // new branch is pushed first, then the old one is deleted, but only when the
 // new one is there and holds the old one's remote tip (so the deletion loses
-// nothing), leased on that tip, and not excluded for another pusher. Every
-// remote left as it is says so.
+// nothing), leased on that tip, and not excluded for another pusher. GitHub
+// does not delete a repository's default branch, so when the old branch is the
+// default, the new one takes its place first. Every remote left as it is says so.
+async function makeDefaultBranch(url, ref, token) {
+  const repository = new URL(url).pathname.replace(/^\/|\.git$/g, '')
+  if (!/^tlda-sandbox\/[^/]+$/i.test(repository)) throw new Error(`${repository} is not a tlda-sandbox repository`)
+  const response = await fetch(`https://api.github.com/repos/${repository}`, {
+    method: 'PATCH', signal: AbortSignal.timeout(30000),
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+    body: JSON.stringify({ default_branch: ref.slice('refs/heads/'.length) }),
+  })
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.json().catch(() => ({}))).message || response.statusText}`)
+}
+
 async function followRename(common, oldRef, newRef) {
   const report = (state, target, detail = '') => console.log(JSON.stringify({
     observedAt: new Date().toISOString(), state, repository: common, operation: 'rename', ...target, detail,
@@ -312,27 +324,34 @@ async function followRename(common, oldRef, newRef) {
     return renameRemotes.filter(remote => !ownsBranch(newRef, remote.excludes))
   })
   if (!deleteRemotes.length) return
-  let env
-  try { env = pushEnvironment(await installationToken()) } catch (error) {
+  let env, token
+  try { env = pushEnvironment(token = await installationToken()) } catch (error) {
     for (const remote of deleteRemotes) report('failed', { remote: remote.name, url: remote.url, oldRef, newRef }, `Authentication: ${error.message}`)
     return
   }
   for (const remote of deleteRemotes) {
     const target = { remote: remote.name, url: remote.url, oldRef, newRef }
     try {
-      const listed = (await execFile('git', ['--git-dir', common, 'ls-remote', '--refs', remote.url, oldRef, newRef], { env, encoding: 'utf8', timeout: 15000 })).stdout
-      const tips = new Map(listed.trim().split('\n').filter(Boolean).map(line => line.split('\t').reverse()))
+      const listed = (await execFile('git', ['--git-dir', common, 'ls-remote', '--symref', remote.url, 'HEAD', oldRef, newRef], { env, encoding: 'utf8', timeout: 15000 })).stdout.trim().split('\n')
+      const tips = new Map(listed.filter(line => line && !line.startsWith('ref: ')).map(line => line.split('\t').reverse()))
       const remoteTip = tips.get(oldRef) || null
       if (!remoteTip) { report('deleted', target, 'The remote has no old branch'); continue }
       if (!tips.has(newRef)) {
         report('failed', target, `Kept: ${newRef} is not on the remote, so its ${oldRef} (${remoteTip}) stays`)
         continue
       }
-      const contained = await execFile('git', ['--git-dir', common, 'merge-base', '--is-ancestor', remoteTip, newRef], { encoding: 'utf8' })
+      const contained = await execFile('git', ['--git-dir', common, 'merge-base', '--is-ancestor', remoteTip, tips.get(newRef)], { encoding: 'utf8' })
         .then(() => true, () => false)
       if (!contained) {
-        report('failed', target, `Kept: the remote's ${oldRef} is at ${remoteTip}, which ${newRef} (${newLocal}) does not contain`)
+        report('failed', target, `Kept: the remote's ${oldRef} is at ${remoteTip}, which ${newRef} (${tips.get(newRef)}) does not contain`)
         continue
+      }
+      if (listed.includes(`ref: ${oldRef}\tHEAD`)) {
+        try { await makeDefaultBranch(remote.url, newRef, token) } catch (error) {
+          report('failed', target, `Kept: ${oldRef} is the repository's default branch, and GitHub did not make ${newRef} the default: ${error.message}`)
+          continue
+        }
+        report('default-branch', target, `${newRef} is now the repository's default branch, in place of ${oldRef}`)
       }
       const result = await execFile('git', ['--git-dir', common, 'push', '--porcelain', `--force-with-lease=${oldRef}:${remoteTip}`, remote.url, `:${oldRef}`], { env, encoding: 'utf8', timeout: 60000 })
       report('deleted', target, result.stdout.trim())
