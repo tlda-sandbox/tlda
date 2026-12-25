@@ -1,0 +1,139 @@
+// The made-up people and agents in the checks' conversation. Chats go in over
+// the fleet connection agents use, and tool calls over the connection a
+// machine's daemon uses, so both take the app's normal path to the page.
+//
+// Every paragraph starts with its own word, q00001, q00002 and so on in the
+// order sent, so a check can follow one passage however often it is redrawn.
+import { createRequire } from 'node:module'
+import { randomUUID } from 'node:crypto'
+import { deflateSync, crc32 } from 'node:zlib'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+export const READER = { id: 'fleet:reader', name: 'reader' }
+export const HELPER = { id: 'fleet:0c4ec4e1', name: 'gardener' }
+const MACHINE = 'checks'
+const ENVIRONMENT = 'local'
+
+const SENTENCES = [
+  'The north bed dried out faster than the south one, so I moved the soaker hose and checked it again after lunch.',
+  'Two of the tomato labels were swapped.',
+  'I compared the seed list with last year’s order and found four varieties we never planted.',
+  'The compost is warm in the middle and cool at the edges, which means it needs turning before the weekend.',
+  'Nothing has come up in the third row yet, though the packet says ten to fourteen days and this is only day nine.',
+  'The gate latch sticks.',
+  'If the frost holds off we can put the squash out on Thursday; otherwise the cold frame has room for about half of them.',
+  'I left the measurements in the notebook so you can check them against yours.',
+]
+
+export async function openPeople({ origin, appDir, dir }) {
+  const requireFromApp = createRequire(join(appDir, 'package.json'))
+  const WebSocket = requireFromApp('ws')
+  const load = path => import(pathToFileURL(join(appDir, path)).href)
+  const { openBrokerDaemon } = await load('server/lib/test-support/broker-daemon.mjs')
+  const { sendActivityEvents } = await load('agent-runtime/activity-send.mjs')
+
+  let passages = 0
+  let sentence = 0
+  const passage = (sentences = 2, prefix = 'q') => {
+    const mark = `${prefix}${String(++passages).padStart(5, '0')}`
+    const text = Array.from({ length: sentences }, () => SENTENCES[sentence++ % SENTENCES.length]).join(' ')
+    return { mark, text: `${mark} ${text}` }
+  }
+  const passagesOf = (count, sentences = 2, prefix = 'q') => {
+    const list = Array.from({ length: count }, () => passage(sentences, prefix))
+    return { marks: list.map(item => item.mark), text: list.map(item => item.text).join('\n\n') }
+  }
+
+  const connect = () => new Promise((resolve, reject) => {
+    const socket = new WebSocket(`${origin.replace(/^http/, 'ws')}/ws/fleet`)
+    const waiting = new Map()
+    socket.once('error', reject)
+    socket.on('message', raw => {
+      const frame = JSON.parse(String(raw))
+      const pending = frame.id && waiting.get(frame.id)
+      if (!pending) return
+      waiting.delete(frame.id)
+      if (frame.error) pending.reject(new Error(typeof frame.error === 'string' ? frame.error : JSON.stringify(frame.error)))
+      else pending.resolve(frame.result)
+    })
+    socket.once('open', () => resolve({
+      close: () => socket.close(),
+      ask: (type, body) => new Promise((resolveAsk, rejectAsk) => {
+        const id = randomUUID()
+        const timer = setTimeout(() => { waiting.delete(id); rejectAsk(new Error(`no answer to "${type}" within 20 s`)) }, 20_000)
+        waiting.set(id, {
+          resolve: value => { clearTimeout(timer); resolveAsk(value) },
+          reject: error => { clearTimeout(timer); rejectAsk(error) },
+        })
+        socket.send(JSON.stringify({ ...body, type, id }))
+      }),
+    }))
+  })
+
+  const readerLine = await connect()
+  await readerLine.ask('register', { agent_id: READER.id, name: READER.name, human: true })
+  const daemon = await openBrokerDaemon({ brokerHttpUrl: origin, dir, machineId: MACHINE, envName: ENVIRONMENT })
+  const helperLine = await connect()
+  const seat = { agent_id: HELPER.id, machine_id: MACHINE, env_name: ENVIRONMENT }
+  await helperLine.ask('reserve-shell', { ...seat, name: HELPER.name })
+  await helperLine.ask('login', seat)
+
+  const chatFrom = async (line, from, to, message, extra = {}) => {
+    const result = await line.ask('chat', { from, to, message, ...extra })
+    const id = result?.event_ids?.[0]
+    if (!id) throw new Error(`The copy of tlda did not store a chat message: ${JSON.stringify(result).slice(0, 300)}`)
+    return id
+  }
+  let calls = 0
+  const activity = event => {
+    const sent = sendActivityEvents(HELPER.id, [{ ts: new Date().toISOString(), ...event }], message => { daemon.socket.send(message); return true })
+    if (!sent) throw new Error('The daemon connection did not take an activity event')
+  }
+
+  return {
+    passage, passagesOf,
+    helperSays: (message, extra) => chatFrom(helperLine, HELPER.id, READER.name, message, extra),
+    readerSays: message => chatFrom(readerLine, READER.id, HELPER.name, message),
+    amend: async (id, message) => {
+      const result = await helperLine.ask('amend', { from: HELPER.id, event_id: id, message })
+      if (!result?.ok) throw new Error(`The copy of tlda did not store the amendment: ${JSON.stringify(result).slice(0, 300)}`)
+    },
+    /** What the agent writes in its own terminal, between tool calls. */
+    helperWrites: text => activity({ tool: '_text', arg: text }),
+    startTool: (command, input = { command }) => {
+      const correlationId = `call-${++calls}`
+      activity({ tool: 'Bash', arg: command, input, status: 'started', correlationId })
+      return {
+        finish: result => activity({ tool: 'Bash', arg: command, input, status: 'completed', correlationId, result }),
+      }
+    },
+    sendImage: async (message, { width = 640, height = 420 } = {}) => {
+      const response = await fetch(`${origin}/api/upload`, { method: 'POST', headers: { 'x-filename': 'bed-plan.png' }, body: picture(width, height) })
+      if (!response.ok) throw new Error(`Uploading an image answered HTTP ${response.status}`)
+      const { url } = await response.json()
+      return chatFrom(helperLine, HELPER.id, READER.name, `${message}\n\n![bed plan](${url})`)
+    },
+    close: () => { readerLine.close(); helperLine.close(); daemon.close() },
+  }
+}
+
+/** A striped PNG, made here so the checks ship no image files. */
+function picture(width, height) {
+  const rows = Buffer.alloc((width * 3 + 1) * height)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const at = y * (width * 3 + 1) + 1 + x * 3
+      rows[at] = 90 + ((x >> 5) % 4) * 30; rows[at + 1] = 140 + ((y >> 5) % 3) * 30; rows[at + 2] = 90
+    }
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data])
+    const length = Buffer.alloc(4); length.writeUInt32BE(data.length)
+    const sum = Buffer.alloc(4); sum.writeUInt32BE(crc32(body))
+    return Buffer.concat([length, body, sum])
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
+}
