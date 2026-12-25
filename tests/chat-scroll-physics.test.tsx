@@ -1076,3 +1076,129 @@ test('a downward HUD wheel at the native limit follows a shortened chat without 
     await h.cleanup(root)
   }
 })
+
+// Skip, 2026-12-24: "it's the footer being like taller than it's meant to be."
+// The footer was blank space: a row near the end folded while the chat was
+// scrolled up, and nothing below it was left to fill the panel.
+async function mountCollapsibleChat(h: Awaited<ReturnType<typeof setupStraddleDomHarness>>, scrolledUp: number) {
+  const { isChatRowAction } = await import('../src/shapes/chatControlTouch.mjs')
+  const root = h.createRoot(document.getElementById('root')!)
+  const listRef = h.createRef<{ scrollToTail: () => void }>()
+  const items = [...Array.from({ length: 12 }, (_, i) => ({ key: `m${i}` })), { key: '__status__' }]
+  for (const item of items) h.rowSimpleHeights.set(item.key, 120)
+  h.rowSimpleHeights.set('m11', 500)
+  h.rowSimpleHeights.set('__status__', 30)
+  h.setItems(items)
+  await h.act(async () => root.render(h.createElement(h.MessageList, {
+    ref: listRef,
+    items,
+    resetKey: 'reader-collapse',
+    isRowAction: isChatRowAction,
+    renderItem: (item: { key: string }) => h.createElement('button', { className: 'semantic-operation-collapse' }, item.key),
+  })))
+  await h.act(async () => listRef.current!.scrollToTail())
+  const scroller = document.querySelector<HTMLElement>('.fleet-chat-log-anchored')!
+  await h.act(async () => {
+    noteReaderWheel(scroller)
+    scroller.scrollTop -= scrolledUp
+    scroller.dispatchEvent(new h.dom.window.Event('scroll'))
+    await new Promise(resolve => setTimeout(resolve, 300))
+  })
+  assert.equal(scroller.hasAttribute('data-chat-tail-pinned'), false, 'the reader has left the bottom')
+  return {
+    root,
+    scroller,
+    gap: () => h.VIEWPORT_H - document.querySelector('[data-chat-item-key="__status__"]')!.getBoundingClientRect().bottom,
+    collapse: async (key: string, height: number) => {
+      const button = document.querySelector(`[data-chat-item-key="${key}"] button`)!
+      await h.act(async () => {
+        button.dispatchEvent(new h.dom.window.MouseEvent('pointerdown', { bubbles: true }))
+        button.dispatchEvent(new h.dom.window.MouseEvent('pointerup', { bubbles: true }))
+      })
+      h.rowSimpleHeights.set(key, height)
+      await h.fireRowResize(key)
+    },
+  }
+}
+
+for (const [name, height] of [['a large', 40], ['a small', 340]] as const) {
+  test(`collapsing the last card while scrolled up leaves no gap below the last line: ${name} fold`, async () => {
+    const h = await setupStraddleDomHarness()
+    const chat = await mountCollapsibleChat(h, 100)
+    try {
+      await chat.collapse('m11', height)
+      assert.equal(chat.gap(), 0, 'the last line sits on the bottom of the panel')
+      assert.equal(chat.scroller.hasAttribute('data-chat-tail-pinned'), true, 'the last line is in view, so the chat follows again')
+    } finally {
+      await h.cleanup(chat.root)
+    }
+  })
+}
+
+test('collapsing a card with the last line still below the panel holds the reader\'s place', async () => {
+  const h = await setupStraddleDomHarness()
+  const chat = await mountCollapsibleChat(h, 500)
+  try {
+    const top = h.readModelTop()
+    await chat.collapse('m11', 440)
+    assert.equal(h.readModelTop(), top)
+    assert.ok(chat.gap() < 0, 'the last line is below the panel')
+    assert.equal(chat.scroller.hasAttribute('data-chat-tail-pinned'), false)
+  } finally {
+    await h.cleanup(chat.root)
+  }
+})
+
+for (const redrawOnReturn of [false, true]) test(`live activity due to auto-fold waits for a scrolled-up reader, then folds together${redrawOnReturn ? ' in a redraw' : ''}`, async () => {
+  const h = await setupStraddleDomHarness()
+  const { renderActivityGroup } = await import('../src/fleet/activity-render.mjs')
+  const root = h.createRoot(document.getElementById('root')!)
+  const expandedRowsRef = { current: new Set<string>() }
+  const ctx = {
+    agentLabel: (id: string) => id, getNickClass: () => '', getAgents: () => [], getTasks: () => [],
+    renderMarkdown: (text: string) => text, highlightSyntax: (text: string) => text, langFromFilePath: () => '',
+  }
+  const live = Date.now()
+  const card = (agent: string, foldId: string, extra: object[] = []) => renderActivityGroup([
+    ...extra,
+    { from: agent, _isText: true, _dbId: `${agent}-text`, _text: Array.from({ length: 10 }, (_, i) => `line ${i}`).join('\n'), _liveActivityReceivedAt: live },
+  ], ctx, { proseFoldId: foldId })
+  const postProcess = (s: string) => s
+  const editor = {}
+  let semanticRenderCtx = { viewerIsHuman: true }
+  const render = (pinned: boolean, firstCard: string) => h.act(async () => {
+    root.render(h.createElement('div', {
+      className: 'fleet-chat-log fleet-chat-log-anchored',
+      'data-chat-tail-pinned': pinned ? '' : undefined,
+    }, [firstCard, card('b', 'db2')].map((html, i) => h.createElement(h.ChatMessageRow, {
+      key: i, html, postProcess, itemKey: `row-${i}`, expandedRowsRef,
+      semanticRenderCtx, hostShapeId: 'shape:chat-1',
+      semanticOperationPageSize: 10, activityAutoFoldSeconds: 1, editor,
+    }))))
+  })
+  const collapsed = () => [...document.querySelectorAll('.activity-prose-fold')].map(el => el.classList.contains('collapsed'))
+  const buttons = () => document.querySelectorAll('.activity-fold-keep-open').length
+  try {
+    await render(false, card('a', 'db1'))
+    assert.deepEqual(collapsed(), [false, false])
+    await h.act(async () => { await new Promise(resolve => setTimeout(resolve, 1200)) })
+    assert.deepEqual(collapsed(), [false, false], 'nothing folds under the reader when the time is up')
+    assert.equal(buttons(), 2, 'the button beside the text stays, so the text does not wrap again')
+    const count = document.querySelector<HTMLElement>('.activity-fold-keep-open > span')!
+    assert.equal(count.style.visibility, 'hidden', 'the finished countdown is blank but keeps its width')
+
+    // Older history joins the first group: new content, new first event.
+    const older = { from: 'a', _isText: true, _dbId: 'a-older', _text: 'older' }
+    await render(false, card('a', 'db0', [older]))
+    assert.deepEqual(collapsed(), [false, false], 'a redraw after the deadline does not fold it either')
+
+    if (redrawOnReturn) semanticRenderCtx = { viewerIsHuman: true }
+    await render(true, card('a', 'db0', [older]))
+    await h.act(async () => {})
+    assert.deepEqual(collapsed(), [true, true], 'both fold as soon as the chat follows again')
+    await render(false, card('a', 'db0', [older, { ...older, _dbId: 'a-older-2' }]))
+    assert.deepEqual(collapsed(), [true, true], 'a folded card stays folded')
+  } finally {
+    await h.cleanup(root)
+  }
+})
