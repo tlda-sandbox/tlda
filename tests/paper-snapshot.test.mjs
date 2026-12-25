@@ -198,6 +198,32 @@ test('stages only the selected document’s indexed Lean sections', async t => {
   assert.ok(!requested.some(path => path.includes('supp-p1')))
 })
 
+test('a wholly unpaired Lean column stays closed without dropping the paper’s own source links', async t => {
+  const distDir = dist()
+  t.after(() => rmSync(distDir, { recursive: true, force: true }))
+  const file = 'main-paper-lean/main-p1.html'
+  for (const [pairing, at, visible] of [['none', revision, false], ['fields', revision, true], ['none', input, true]]) {
+    const extra = {
+      '/docs/paper/main-paper-lean-sections.json': JSON.stringify([{ target: 'main', page: 1, file: 'main-paper-lean/main-p1.md' }]),
+      '/docs/paper/main-paper-lean.json': JSON.stringify({ project: 'paper', revision: at, rows: [
+        { target: 'main', lean: { pairing: 'none' } }, { target: 'main', lean: { pairing } }, { repeat: true },
+        { target: 'supp', lean: { pairing: 'paired' } },
+      ] }),
+      '/docs/paper/page-info.json': JSON.stringify([{ file, tldaRole: 'paper-lean', width: 800, height: 900 }]),
+      [`/docs/paper/${file}`]: '<html><body>Lean section</body></html>',
+    }
+    const { fetchImpl, requested } = server({ extra, supplement: true })
+    const { staging } = await stagePaperSnapshot({ serverUrl: 'http://server', project: 'paper', revision,
+      target: 'main', basePath: '/p/', distDir, fetchImpl })
+    t.after(() => rmSync(staging, { recursive: true, force: true }))
+    const record = JSON.parse(readFileSync(join(staging, 'manifest.json'))).documents.paper
+    assert.equal(record.leanSections, visible ? 'paper-lean-sections.json' : undefined)
+    assert.equal(files(staging).includes('paper-lean-sections.json'), visible)
+    assert.equal(requested.includes('/docs/paper/' + file), visible)
+    assert.equal(readFileSync(join(staging, 'source/checks/main/reading.lean'), 'utf8'), lean)
+  }
+})
+
 test('includes the reader assets when the client was built for the publication subpath', async t => {
   const distDir = dist()
   t.after(() => rmSync(distDir, { recursive: true, force: true }))
