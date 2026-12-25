@@ -63,6 +63,7 @@ export function convertChatEvent(e) {
     if (msg._reason === CLAUDE_WORKSPACE_ATTENTION) {
       // Subscribers can be recipients without being the addressed owner.
       msg.addressed_to = e.metadata?.addressed_to ?? e.addressed_to ?? []
+      msg._workspaceWaking = e.metadata?.workspaceWaking === true
     } else {
       msg._snippet = e.metadata?.snippet || ''
     }

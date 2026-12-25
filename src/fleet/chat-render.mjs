@@ -508,7 +508,7 @@ export function workspaceTerminalTarget(m, viewerId, agent) {
       !Array.isArray(m.addressed_to) || m.addressed_to.length !== 1 || m.addressed_to[0] !== viewerId ||
       typeof m.from !== 'string' || !m.from.startsWith('fleet:') ||
       !Number.isSafeInteger(eventId) || eventId <= 0 || String(eventId) !== String(m._dbId)) return null
-  if (agent && (agent.id !== m.from || agent.dead || agent.human || !agent.metadata?.shell)) return null
+  if (agent && (agent.id !== m.from || agent.dead || agent.human || !(agent.metadata?.shell || m._workspaceWaking))) return null
   return { agentId: m.from, workspaceEventId: eventId, label: m._agentLabel || m.from }
 }
 

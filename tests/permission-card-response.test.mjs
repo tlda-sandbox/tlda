@@ -136,6 +136,15 @@ test('a late login or retirement leaves only the dated observation, even if the 
   }
 })
 
+test('a question met while waking opens for its owner though the agent had logged in', () => {
+  const waking = convertChatEvent({ ...launch, metadata: { ...launch.metadata, workspaceWaking: true } })
+  const agent = { id: waking.from, friendly_name: waking._agentLabel, metadata: {} }
+  assert.ok(workspaceTerminalTarget(waking, owner, agent))
+  assert.match(renderChatLine(waking, { ...makeCtx(), workspaceViewerId: owner, agentById: () => agent }), /<button .*Open terminal/)
+  assert.equal(workspaceTerminalTarget(waking, 'fleet:listener', agent), null)
+  assert.equal(workspaceTerminalTarget(waking, owner, { ...agent, dead: true }), null)
+})
+
 test('the workspace socket requires writable receipts and accepts only explicit navigation keys', async t => {
   const { openTerminalTransport, workspaceTerminalAccess } = await import('../src/fleet/terminal-transport.ts')
   const original = globalThis.WebSocket

@@ -10,7 +10,8 @@ function reviewId({ paneIdentity, workspace, realWorkspace, question }) {
   return createHash('sha256').update(JSON.stringify([paneIdentity, workspace, realWorkspace, question])).digest('hex')
 }
 
-export function workspaceAttention(agentId, frame) {
+// `waking` marks a question met while waking an agent that had already logged in.
+export function workspaceAttention(agentId, frame, { waking = false } = {}) {
   if (!agentId || !frame?.paneIdentity || !frame.workspace || !frame.realWorkspace || !frame.question) {
     throw new Error('Missing workspace prompt identity')
   }
@@ -18,6 +19,7 @@ export function workspaceAttention(agentId, frame) {
     type: 'terminal_attention', agent_id: agentId,
     text: CLAUDE_WORKSPACE_ATTENTION, reason: CLAUDE_WORKSPACE_ATTENTION,
     workspaceReview: reviewId(frame),
+    ...(waking && { waking: true }),
   }
 }
 

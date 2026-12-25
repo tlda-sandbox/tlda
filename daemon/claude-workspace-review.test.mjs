@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { realpathSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import test from 'node:test'
 import { claudePaneIdentityFormat, claudeWorkspaceTrustDialog } from '../agent-launch/tmux.mjs'
-import { pendingWorkspaceReview, terminalSubmitReply } from '../server/lib/terminal-submit.mjs'
+import { pendingWorkspaceReview, terminalSubmitReply, workspaceReviewSource } from '../server/lib/terminal-submit.mjs'
 import { workspaceAttention } from './claude-workspace-review.mjs'
 import { createDaemonMintCore } from './mint-core.mjs'
 import { MintStore } from './mint-store.mjs'
@@ -89,6 +89,36 @@ test('only the operator’s original pending agent, route and attention event op
       ({ event: { ...event, metadata: { ...event.metadata, addressed_to } } })),
     { event: { ...event, metadata: { ...event.metadata, workspaceReview: null } } },
   ]) assert.equal(pendingWorkspaceReview({ ...auth, ...other }), null)
+})
+
+test('an agent that had logged in is asked about its folder only while waking', () => {
+  const woken = { ...agent, metadata: { kind: 'claude', spawn_daemon_key: 'minted-elsewhere:testing' } }
+  const notice = workspaceAttention(woken.id, frame, { waking: true })
+  assert.equal(notice.waking, true)
+  assert.equal(Object.hasOwn(attention, 'waking'), false)
+  assert.equal(workspaceReviewSource(woken, auth.seat, 'local:testing', { waking: true }), true)
+  assert.equal(workspaceReviewSource(woken, auth.seat, 'local:testing'), false)
+  const asked = { ...auth, agent: woken, event: { ...event, metadata: { ...event.metadata, workspaceWaking: true } } }
+  assert.equal(pendingWorkspaceReview(asked), attention.workspaceReview)
+  for (const other of [
+    { event }, { identity: { kind: 'student' } }, { ownerId: 'fleet:elsewhere' }, { seat: { daemon_key: 'elsewhere:testing' } },
+    { agent: { ...woken, dead: true } }, { agent: { ...woken, human: true } },
+  ]) assert.equal(pendingWorkspaceReview({ ...asked, ...other }), null)
+})
+
+test('the daemon passes the trust question on when it wakes an agent', () => {
+  const daemon = readFileSync(new URL('../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
+  const wake = daemon.slice(daemon.indexOf('const wakeMint = createDaemonWakeCore('), daemon.indexOf('async function rpcWake('))
+  const passed = /onWorkspaceTrustRequired: (frame => facts\.fleetId\s+\? sendMsg\(.+?\)\s+: false),/s.exec(wake)
+  assert.ok(passed, 'the wake launch carries onWorkspaceTrustRequired')
+  const ask = facts => {
+    const sent = []
+    const result = new Function('facts', 'sendMsg', 'workspaceAttention', `return ${passed[1]}`)(facts, m => { sent.push(m) }, workspaceAttention)(frame)
+    return { sent, result }
+  }
+  assert.deepEqual(ask({ fleetId: agent.id, sessionId: 'known' }).sent, [workspaceAttention(agent.id, frame, { waking: true })])
+  assert.deepEqual(ask({ fleetId: agent.id, sessionId: null }).sent, [workspaceAttention(agent.id, frame)])
+  assert.deepEqual(ask({ fleetId: null, sessionId: null }), { sent: [], result: false })
 })
 
 function launch(t, writable = true) {
