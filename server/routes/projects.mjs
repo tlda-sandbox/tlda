@@ -34,7 +34,7 @@ import { VOICE_TITLE } from '../../shared/voice-transcript.mjs'
 import { appendVoiceTurns, readVoiceTranscript, validVoiceTurns } from '../lib/voice-transcript.mjs'
 import {
   createProject, readProject, updateProject, listProjects, addProjectDocumentRoot,
-  readProjectMeta, readRequestProject,
+  readProjectMeta, readRequestProject, resolveProjectName,
   listSourceFiles, hashSourceFiles, readSourceFileAsync, readSourceFileBytesAsync, writeSourceFileAsync, deleteSourceFileAsync, readBuildLogAsync, buildLogModifiedAsync, sourceDir as getSourceDir, outputDir as getOutputDir,
   extractBuildErrors, extractPipelineWarningsAsync, getProjectsDir, projectDir as getProjectDir,
   projectPartsRoot, readProjectPartsManifest, writeProjectPartsManifest, referencedSourcePaths,
@@ -400,8 +400,12 @@ router.post('/history/shadow/changelog/batch', requireRead, async (req, res) => 
   try {
     const projects = await mapWithConcurrency(names, 4, async name => {
       try {
-        assertProjectRestored(await readProject(name))
-        return await readShadowChangelog(name, { limit: null, signal: controller.signal })
+        // Names in a body reach no former-name redirect. A published paper
+        // asks under the name it was published with.
+        const current = (await resolveProjectName(name))?.current ?? name
+        if (current !== name && !mayRead(current)) throw new Error('Project not found')
+        assertProjectRestored(await readProject(current))
+        return await readShadowChangelog(current, { limit: null, signal: controller.signal })
       } catch (error) {
         if (error.name === 'AbortError') throw error
         return { commits: [], totalPages: 0, error: error.message }

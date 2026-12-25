@@ -86,6 +86,23 @@ test('reads under a former name are redirected, in one hop, keeping the rest of 
   assert.equal((await ask(base, '/docs/deck-a/app/slides.html', { method: 'HEAD' })).status, 308)
 })
 
+test('the edit histories asked for by name in a body are answered under a former name', async t => {
+  await store(t)
+  const { default: projectRoutes } = await import('../routes/projects.mjs')
+  const app = express()
+  app.use(express.json())
+  app.use('/api/projects', projectRoutes)
+  const base = await listen(t, app)
+  const response = await fetch(`${base}/api/projects/history/shadow/changelog/batch`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ projects: ['deck-a', 'deck-b', 'never-a-project'] }),
+  })
+  const { projects } = await response.json()
+  assert.equal(projects['deck-b'].error, undefined)
+  assert.deepEqual(projects['deck-a'], projects['deck-b'])
+  assert.equal(projects['never-a-project'].error, 'Project not found')
+})
+
 test('writes under a former name are refused with the current name, never redirected', async t => {
   const { base } = await routesApp(t)
   for (const method of ['POST', 'PATCH', 'PUT', 'DELETE']) {
