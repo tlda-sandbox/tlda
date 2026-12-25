@@ -2540,6 +2540,11 @@ function LcCollapseButton({ host, onCollapse }: {
     onClick={event => { if (event.detail === 0) onCollapse(event) }}>Collapse</button>
 }
 
+// A chat's log carries this mark while it follows its newest message.
+function readerIsAwayFromTail(log: HTMLElement | null) {
+  return !!log && !log.hasAttribute('data-chat-tail-pinned')
+}
+
 function ActivityFoldControls({ host, deadline, onCollapse, onExpire, onKeepOpen }: {
   host: HTMLElement
   deadline: number
@@ -2549,26 +2554,44 @@ function ActivityFoldControls({ host, deadline, onCollapse, onExpire, onKeepOpen
 }) {
   const badge = host.querySelector(':scope > .activity-detail > .activity-badge')
   const stop = useRef<() => void>(() => {})
-  const [seconds, setSeconds] = useState(0)
+  const [seconds, setSeconds] = useState<number | null>(null)
   useLayoutEffect(() => {
     let timer: ReturnType<typeof setTimeout>
-    stop.current = () => clearTimeout(timer)
+    let returned: MutationObserver | undefined
+    stop.current = () => {
+      clearTimeout(timer)
+      returned?.disconnect()
+    }
+    const expire = () => {
+      stop.current()
+      setSeconds(null)
+      onExpire()
+    }
     const tick = () => {
       const left = deadline - Date.now()
-      if (left <= 0) {
-        setSeconds(0)
-        onExpire()
-      } else {
+      if (left > 0) {
         setSeconds(Math.ceil(left / 1000))
         timer = setTimeout(tick, left % 1000 || 1000)
+        return
       }
+      // Folding under a reader who has scrolled up either moves the text they
+      // are reading or leaves blank space below the last line. Wait until the
+      // chat is following again, when the last line holds the bottom. Every
+      // waiting card hears that together, so they fold in one frame. The
+      // button keeps its width without the count: it floats beside the text,
+      // which would wrap again.
+      const log = host.closest<HTMLElement>('.fleet-chat-log-anchored')
+      if (!log || !readerIsAwayFromTail(log)) return expire()
+      setSeconds(0)
+      returned = new MutationObserver(() => { if (!readerIsAwayFromTail(log)) expire() })
+      returned.observe(log, { attributes: true, attributeFilter: ['data-chat-tail-pinned'] })
     }
     tick()
-    return stop.current
-  }, [deadline, onExpire])
+    return () => stop.current()
+  }, [deadline, host, onExpire])
   const finish = (action: () => void) => {
     stop.current()
-    setSeconds(0)
+    setSeconds(null)
     action()
   }
   const keepOpen = (event: React.SyntheticEvent) => {
@@ -2578,9 +2601,10 @@ function ActivityFoldControls({ host, deadline, onCollapse, onExpire, onKeepOpen
   }
   return <>
     <LcCollapseButton host={host} onCollapse={(event: React.SyntheticEvent) => finish(() => onCollapse(event))} />
-    {seconds > 0 && badge && createPortal(<button type="button" className="activity-fold-keep-open"
+    {seconds !== null && badge && createPortal(<button type="button" className="activity-fold-keep-open"
       aria-label="Cancel automatic collapse" title="Keep this activity open"
-      onPointerUp={keepOpen} onClick={event => { if (event.detail === 0) keepOpen(event) }}>Cancel · {seconds}s</button>, badge)}
+      onPointerUp={keepOpen} onClick={event => { if (event.detail === 0) keepOpen(event) }}>Cancel
+      <span style={seconds > 0 ? undefined : { visibility: 'hidden' }}> · {seconds || 1}s</span></button>, badge)}
   </>
 }
 
@@ -2721,13 +2745,27 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
     }
     let control: HTMLElement | null = null
     let deadline = 0
+    let autoOpenKey = ''
     let clicked: (event: MouseEvent) => void = () => remember(true)
     if (kind === 'activity-prose') {
       control = fold.querySelector(':scope > .activity-header')
       const liveAt = Number(fold.dataset.liveActivityAt)
       if (activityAutoFoldSeconds > 0 && liveAt > 0 && !expandedRows.has(key) && !expandedRows.has(closedKey)) {
         const proposed = liveAt + activityAutoFoldSeconds * 1000
-        if (proposed > Date.now()) deadline = proposed
+        // The row is drawn again on every arrival in its group. A card still
+        // open for its countdown stays open while the reader is scrolled up,
+        // even past the deadline. Older history joining the group changes its
+        // first event, so remember the card by its latest live one.
+        autoOpenKey = JSON.stringify(['auto-open', fold.dataset.agent, liveAt])
+        const waiting = expandedRows.has(autoOpenKey)
+          && readerIsAwayFromTail(fold.closest<HTMLElement>('.fleet-chat-log-anchored'))
+        if (proposed > Date.now() || waiting) {
+          deadline = proposed
+          expandedRows.add(autoOpenKey)
+        } else if (expandedRows.delete(autoOpenKey)) {
+          // This pass can keep the same open card. It is due, so fold it now.
+          setActivityProseExpanded(fold, false)
+        }
       }
       if (expandedRows.has(key) || deadline) setActivityProseExpanded(fold, true)
       clicked = event => {
@@ -2790,7 +2828,10 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       const keepTail = kind === 'activity-prose' && scroller?.hasAttribute('data-chat-tail-pinned')
       const controlY = keepTail ? null : collapseControlY(shell.querySelector('.semantic-operation-collapse') as HTMLElement | null)
       if (control) remember(false)
-      if (kind === 'activity-prose') expandedRows.add(closedKey)
+      if (kind === 'activity-prose') {
+        expandedRows.add(closedKey)
+        expandedRows.delete(autoOpenKey)
+      }
       closeFold(fold, kind)
       landCollapsedRemnant(scroller, fold, controlY)
       if (event.type === 'click') {
@@ -2800,19 +2841,23 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
         opener?.focus({ preventScroll: true })
       }
     }
+    const onExpire = () => {
+      expandedRows.delete(autoOpenKey)
+      closeFold(fold, kind)
+    }
     let reactRoot: ReturnType<typeof createRoot> | undefined
     let unmountNative: (() => void) | undefined
     if (resultPortals) {
       const button = deadline
         ? <ActivityFoldControls host={fold} deadline={deadline} onCollapse={onCollapse}
-            onExpire={() => closeFold(fold, kind)} onKeepOpen={() => remember(true)} />
+            onExpire={onExpire} onKeepOpen={() => remember(true)} />
         : <LcCollapseButton host={fold} onCollapse={onCollapse} />
       resultPortals.push(createPortal(button, shell, key))
     } else if (deadline) {
       reactRoot = createRoot(shell)
       reactRoot.render(
         <ActivityFoldControls host={fold} deadline={deadline} onCollapse={onCollapse}
-          onExpire={() => closeFold(fold, kind)} onKeepOpen={() => remember(true)} />,
+          onExpire={onExpire} onKeepOpen={() => remember(true)} />,
       )
     } else {
       // Plain DOM button avoids spawning a React root + microtask layout flush

@@ -339,6 +339,9 @@ export function MessageList<T extends MessageListItem>({
   // way it does on a page; everything else that changes size while following
   // keeps the newest message on the panel's bottom.
   const rowActedRef = useRef<{ key: string, at: number } | null>(null)
+  // When the reader last shortened a row while scrolled up, until
+  // landReaderShrink has checked whether that left the last line too high.
+  const readerShrankAtRef = useRef(0)
   // The two scroll-failure detectors (Skip, 10/1: the tab must name the bug
   // itself). useState initializers hold the pure step machines from
   // chatScrollDetectors.mjs — stable per mount, never set, never rendered;
@@ -1104,6 +1107,7 @@ export function MessageList<T extends MessageListItem>({
       departureScrollRef.current = null
       collapseLandingTopRef.current = null
       rowActedRef.current = null
+      readerShrankAtRef.current = 0
     }
     if (previousKeys.length && itemKeys[0] !== previousKeys[0]) didStartReachRef.current = false
     // A persisted scroll anchor is adopted once per mount and stays pending
@@ -1321,6 +1325,28 @@ export function MessageList<T extends MessageListItem>({
     return () => window.removeEventListener('pagehide', flush)
   }, [persistKey])
 
+  // Collapsing a row near the end can leave too little below it to fill the
+  // panel. The reader asked for that, so bring the last line down to the
+  // panel's bottom and follow again. If the last line is still below the
+  // bottom, their place holds. Content that shrinks by itself never comes here.
+  const landReaderShrink = useCallback(() => {
+    if (!readerShrankAtRef.current) return false
+    if (Date.now() - readerShrankAtRef.current > ROW_ACTED_WINDOW_MS) {
+      readerShrankAtRef.current = 0
+      return false
+    }
+    // The collapse's own scroll is still to come, or the last row is about to
+    // mount: keep the request for the pass that follows.
+    if (collapseLandingTopRef.current !== null) return false
+    if (!lastItemKey || !rowElsRef.current.has(lastItemKey)) return false
+    readerShrankAtRef.current = 0
+    if (tailModeRef.current && !pendingDepartureRef.current) return false
+    const tail = tailTop()
+    if (modelTopRef.current < tail - 0.5) return false
+    setModelTop(tail, { forceTail: true })
+    return true
+  }, [lastItemKey, setModelTop, tailTop])
+
   // Re-measure the rendered rows that may have changed and absorb the difference.
   //
   // Called from two places, and it must be both. The layout effect below covers
@@ -1423,6 +1449,7 @@ export function MessageList<T extends MessageListItem>({
       const acted = rowActedRef.current
       const pressed = !!acted && acted.key === key && Date.now() - acted.at < ROW_ACTED_WINDOW_MS
       if (pressed && nextHeight > previousHeight) actedGrowth = true
+      if (pressed && offTail && nextHeight < previousHeight - 0.5) readerShrankAtRef.current = Date.now()
       // Physical law ("sheet of paper behind a fixed window"):
       //   1. Strictly above viewport top: grows/shrinks upward (+delta).
       //   2. Starts at or below viewport top: grows/shrinks downward (0).
@@ -1537,6 +1564,8 @@ export function MessageList<T extends MessageListItem>({
         // within this row. Don't let the scroll effect replace the passage.
         straddleAnchorRef.current.modelTop = modelTopRef.current
       }
+      // Inside a commit the layout effect below does this, after measurement.
+      if (!deferDomWrites) landReaderShrink()
     }
     // The frame that grew the row is the frame that must show the correction.
     // Inside a commit, defer the slice transform write to the commit's single
@@ -1558,7 +1587,7 @@ export function MessageList<T extends MessageListItem>({
     setHeightVersion(version => version + 1)
     // clampTop is deliberately no longer a dependency: this path no longer
     // clamps. It is still the right thing on scroll and on viewport resize.
-  }, [tailTop, viewportHeight, setTailMode, scrollSnapshot, itemKeys, syncAtBottom, syncSensorExtent, onLayoutChange])
+  }, [tailTop, viewportHeight, setTailMode, scrollSnapshot, itemKeys, syncAtBottom, syncSensorExtent, onLayoutChange, landReaderShrink])
 
   // A render changes a row's height only through a row that is new (marked in
   // its ref callback), an item that changed, or a new viewport height. Items
@@ -1616,6 +1645,7 @@ export function MessageList<T extends MessageListItem>({
   // or removal left the entire list above the viewport.
   useLayoutEffect(() => {
     if (actedGrowthInCommitRef.current) return
+    if (landReaderShrink()) pendingSliceSyncRef.current = true
     const following = tailModeRef.current && !pendingDepartureRef.current
     if (!following && (document.hidden || viewportHeight <= 0 || !lastItemKey || !rowElsRef.current.has(lastItemKey))) return
     const previousTop = modelTopRef.current
@@ -1952,6 +1982,7 @@ export function MessageList<T extends MessageListItem>({
       const wheel = lastWheelRef.current
       const horizontalPan = !!wheel && Date.now() - wheel.at < ANCHORED_WHEEL_ATTRIBUTION_MS
         && Math.abs(wheel.deltaX) > Math.abs(wheel.deltaY)
+      if (gestureUp && !fromCollapse) readerShrankAtRef.current = 0
       if (Math.abs(nextTop - previousTop) > 0.5) {
         setModelTop(nextTop, { fromGesture: true, gestureDown, gestureUp, horizontalPan, clampToTail: !gestureUp })
         // The native scroll only moved by delta. Apply the remaining
@@ -1991,8 +2022,12 @@ export function MessageList<T extends MessageListItem>({
       // the push, and it re-engages as a clamped downward gesture did.
       setModelTop(modelTopRef.current, { fromGesture: true, gestureDown: true, gestureUp: false })
     }
+    if (fromCollapse && landReaderShrink()) {
+      syncSlice()
+      syncSensorExtent()
+    }
     if (nextSensorTop < ANCHORED_SENSOR_EDGE || nextSensorTop > ANCHORED_SENSOR_HEIGHT - ANCHORED_SENSOR_EDGE) recenterSensor(el)
-  }, [initialHistoryWindow, onStartReached, recenterSensor, scrollSnapshot, setModelTop, setTailMode, syncSensorExtent, syncSlice, tailTop])
+  }, [initialHistoryWindow, landReaderShrink, onStartReached, recenterSensor, scrollSnapshot, setModelTop, setTailMode, syncSensorExtent, syncSlice, tailTop])
 
   function noteRowAction(target: EventTarget | null) {
     const element = target as Element | null
