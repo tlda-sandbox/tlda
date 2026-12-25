@@ -3601,6 +3601,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-row-main {
     width: 44px;
     min-width: 44px;
     align-self: stretch;
+    align-content: center;
     background: var(--fleet-filter-scroll-column-bg);
     border-radius: 2px;
     touch-action: pan-y;
