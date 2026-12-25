@@ -125,17 +125,20 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server', withD
   }
 }
 
-/** A one-page document, so the app opens the way it does for a reader. */
-export async function createDocument(origin, name = 'garden-notes') {
+/**
+ * A project made of `files`, each a path and its text, built and ready to open.
+ * `roots` are its documents, when some of the files only support them.
+ */
+export async function createProject(origin, { name, title, files, roots = files.map(([path]) => path) }) {
   const post = async (path, body) => {
     const response = await fetch(origin + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     if (!response.ok) throw new Error(`${path} answered HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`)
     return response.json()
   }
-  await post('/api/projects', { name, title: 'Garden notes', documentRoots: [{ path: 'main.md', format: 'markdown' }] })
+  await post('/api/projects', { name, title, documentRoots: roots.map(path => ({ path })) })
   await post(`/api/projects/${name}/source-room/files`, {
-    sourceManifest: ['main.md'], expectedRevision: null, editedBy: 'release-checks',
-    files: [{ path: 'main.md', content: '# Garden notes\n\nA short page for the release checks to open.\n\n## Beds\n\nThe north bed gets the morning sun.\n' }],
+    sourceManifest: files.map(([path]) => path), expectedRevision: null, editedBy: 'release-checks',
+    files: files.map(([path, content]) => ({ path, content })),
   })
   const deadline = Date.now() + 120_000
   let status
@@ -146,8 +149,14 @@ export async function createDocument(origin, name = 'garden-notes') {
     if (status === 'failed' || status === 'error') break
     await sleep(500)
   }
-  throw new Error(`The one-page document did not build; its build status is ${status}.`)
+  throw new Error(`The project ${name} did not build; its build status is ${status}.`)
 }
+
+/** A one-page document, so the app opens the way it does for a reader. */
+export const createDocument = (origin, name = 'garden-notes') => createProject(origin, {
+  name, title: 'Garden notes',
+  files: [['main.md', '# Garden notes\n\nA short page for the release checks to open.\n\n## Beds\n\nThe north bed gets the morning sun.\n']],
+})
 
 export async function saveSettings(origin, user, settings) {
   for (const [key, value] of Object.entries(settings)) {
