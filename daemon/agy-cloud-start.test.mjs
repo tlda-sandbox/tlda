@@ -322,7 +322,7 @@ test('AGY 1.6.3 confirms the full production draft in split native echo and stat
     const start = agyCloudStartHandlers(options)['agy-cloud-start']
     assert.deepEqual(await start({ projectId, workspaceId, conversationId: thread }),
       { state: 'started', projectId, conversationId, verified: true })
-    assert.equal(observed.prompt.length, thread ? 248 : 307)
+    assert.ok(observed.prompt.length < 400, 'the draft stays on one line of the 512-column terminal')
     assert.deepEqual(observed.writes, ['/help\r', '\x1b', `\x1b[200~${observed.prompt}\x1b[201~`, '\r'])
     savedPrompt = observed.prompt
   }
@@ -379,8 +379,28 @@ test('a fixed first turn sets the reservation and returns the native resume ID e
   assert.equal(settings.useG1Credits, false)
   assert.deepEqual(settings.trustedWorkspaces, [realpathSync(cwd)])
   assert.match(prompt, new RegExp(`TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login`))
-  assert.match(prompt, /tlda-fleet call inbox/)
+  assert.match(prompt, /then end your turn/)
+  assert.doesNotMatch(prompt, /tlda-fleet call inbox|assigned work/)
   assert.equal(signal, 'SIGHUP')
+})
+
+test('a first turn may run past four minutes, a resume may not, and neither waits forever', async t => {
+  const realNow = Date.now
+  let skipped = 0
+  t.mock.method(Date, 'now', () => realNow() + skipped)
+  // The turn is still running when the clock jumps, and ends shortly after.
+  const launch = async (minutes, thread) => {
+    skipped = 0
+    const { options, observed } = recordLaunch(t, { states: thread ? ['waiting', 'working'] : ['working', 'idle'], statusDelay: 900 })
+    const start = agyCloudStartHandlers(options)['agy-cloud-start']
+    const result = start({ projectId, workspaceId, conversationId: thread })
+    while (observed.writes.at(-1) !== '\r') await new Promise(resolve => setTimeout(resolve, 20))
+    skipped = minutes * 60_000
+    return result
+  }
+  assert.deepEqual(await launch(9), { state: 'started', projectId, conversationId, verified: true })
+  assert.deepEqual(await launch(10), { state: 'unknown', reason: 'provider-turn-unconfirmed' })
+  assert.deepEqual(await launch(4, conversationId), { state: 'unknown', reason: 'provider-turn-unconfirmed' })
 })
 
 test('a chosen AGY variant keeps its own effort on launch and resume with overages disabled', async t => {

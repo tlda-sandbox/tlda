@@ -171,6 +171,9 @@ On each named start and resume the launcher checks `agy login --status`
 under its own user. A browser sign-in alone does not sign in that CLI.
 Before submitting a prompt, Fleet checks the selected remote project and,
 on resume, the saved conversation ID in that same CLI session.
+A new worker's first turn only logs in. Fleet needs that turn to end before it
+can save the conversation ID, so it allows ten minutes for the workspace to
+start and log in, then wakes the worker for any work already sent.
 Fleet keeps each agent on its original launcher and project. Re-enable a
 paused route with the original sign-in and project to resume those agents.
 Changing the default only affects new launches. When converting

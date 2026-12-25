@@ -260,6 +260,28 @@ test('pending reservation survives login and binds only with independent launche
   assert.notEqual(calls[2][3].requestId, calls[1][3].requestId)
 })
 
+test('a new launch is waited for past ten minutes, a resume for five', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const proof = Promise.withResolvers()
+  const store = {}, waits = [], bound = []
+  Object.assign(store, { bindAgyConversation: async row => { bound.push(row) }, getInboxDeliveriesLimited: async () => [] })
+  const start = agyProcessStart((_daemon, _op, _params, { timeoutMs }) => { waits.push(timeoutMs); return proof.promise })
+  const spawns = new SpawnLibrarian({ loginDeadlineMs: 60_000 })
+  const mailboxes = new MailboxLibrarian()
+  const launch = createAgyCloudLaunch({ cloudJoin: { claim: async () => {} }, fleetStore: store, start, mailboxes, spawns,
+    report: () => {}, failShell: async () => {}, notify: async () => ({ ok: true }) })
+  const { agent_id: id, mailbox_id: box } = await launch({ ...args, launch: config })
+  t.mock.timers.tick(11 * 60_000)
+  // The worker's login and its launcher's answer both come as late as allowed.
+  spawns.observeLogin({ id })
+  proof.resolve(started)
+  await tick(); await tick()
+  assert.equal(mailboxes.get(box).status, 'completed')
+  assert.equal(bound[0].conversationId, conversationId)
+  await start({ daemonKey, projectId, workspaceId: randomUUID(), conversationId }, randomUUID())
+  assert.deepEqual(waits, [660_000, 300_000])
+})
+
 test('the protected AGY model survives login and is used for the next inbox turn', async t => {
   const { launch, login, store, mail, calls, wake } = setup(t)
   const model = 'gemini-helium-xhigh'

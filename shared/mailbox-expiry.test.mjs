@@ -76,3 +76,11 @@ test('settle before expiry cancels the timer', () => {
   librarian.complete(entry.id)
   assert.equal(timerIds().length, 0)
 })
+
+test('a mailbox is found with or without its prefix, and a wrong id still is not', () => {
+  const { librarian } = harness()
+  const entry = start(librarian)
+  assert.equal(librarian.get(entry.id.replace('mailbox:', '')), entry)
+  assert.equal(librarian.get(entry.id), entry)
+  assert.equal(librarian.get('other'), undefined)
+})
