@@ -10,6 +10,7 @@
 //
 // The lifecycle:
 //   created  when a notification wake is refused at the cap; one per agent
+//   updated  a later notice renews eligibility without changing queue order
 //   served   oldest first, one per free slot, when a census finds slots free
 //   dropped  when the agent runs by other means (another wake of it, or its
 //            session seen alive, which is also how its mail gets read), when
@@ -18,6 +19,8 @@
 //            daemon restarts (kept in memory only; the next notification
 //            defers again)
 // Each step is logged with its reason.
+import { agentCapEvidence } from './agent-cap.mjs'
+
 export const DEFERRED_WAKE_CAUSE = 'deferred notification wake'
 
 export function createDeferredNotificationWakes({
@@ -37,22 +40,37 @@ export function createDeferredNotificationWakes({
     return true
   }
 
+  function noticeTime(entry) {
+    const seen = Date.parse(entry.observedAt)
+    return Number.isFinite(seen) ? seen : entry.deferredAt
+  }
+
+  function refreshIfPending(agentId, observedAt) {
+    const entry = pending.get(agentId)
+    if (!entry) return false
+    // As at initial admission, an undated notification is current at receipt.
+    if (!Number.isFinite(Date.parse(observedAt))) observedAt = new Date(now()).toISOString()
+    if (Date.parse(observedAt) > noticeTime(entry)) entry.observedAt = observedAt
+    return true
+  }
+
   function stale(entry) {
     const limit = maxAgeMs()
     if (!limit) return false
-    const seen = Date.parse(entry.observedAt || '') || entry.deferredAt
-    return now() - seen > limit
+    return now() - noticeTime(entry) > limit
   }
 
   return {
     has: agentId => pending.has(agentId),
+    refreshIfPending,
     size: () => pending.size,
     entries: () => [...pending.entries()].map(([agentId, entry]) => ({ agentId, ...entry })),
 
-    defer(agentId, { observedAt = null, awake = null, cap = null } = {}) {
-      if (!agentId || pending.has(agentId)) return false
+    defer(agentId, { observedAt = null, census } = {}) {
+      if (!agentId || refreshIfPending(agentId, observedAt)) return false
       pending.set(agentId, { deferredAt: now(), observedAt })
-      log(`deferred notification wake created: agent=${agentId} awake=${awake ?? '?'} cap=${cap ?? '?'} queued=${pending.size}`)
+      log(`deferred notification wake created: agent=${agentId} awake=${census?.awake ?? '?'} cap=${census?.cap ?? '?'} queued=${pending.size}`
+        + (census ? agentCapEvidence(census) : ''))
       return true
     },
 
@@ -72,33 +90,44 @@ export function createDeferredNotificationWakes({
         const state = await census()
         if (!state?.probed) return { served: 0 }
         const alive = new Set(state.names || [])
-        for (const [agentId, entry] of [...pending]) {
-          const session = sessionOf(agentId)
-          if (session && alive.has(session)) drop(agentId, `running (session ${session} alive)`)
-          else if (stale(entry)) drop(agentId, `stale (notice older than ${Math.round(maxAgeMs() / 60000)}m)`)
-        }
         let free = state.cap === null || state.cap === undefined ? Infinity : state.cap - state.awake
         let served = 0
         for (const [agentId, entry] of [...pending]) {
-          if (free <= 0) break
-          pending.delete(agentId)
+          // Earlier launches can take minutes. Recheck the same queue entry
+          // immediately before its attempt, including drops during that wait.
+          if (pending.get(agentId) !== entry) continue
+          const session = sessionOf(agentId)
+          if (session && alive.has(session)) {
+            drop(agentId, `running (session ${session} alive)`)
+            continue
+          }
+          if (stale(entry)) {
+            drop(agentId, `stale (notice older than ${Math.round(maxAgeMs() / 60000)}m)`)
+            continue
+          }
+          if (free <= 0) continue
+          // Keep the entry in place while the launch awaits a slot. Another
+          // notice can renew it, or an independent wake can satisfy it.
+          const attemptedAt = noticeTime(entry)
           try {
             const result = await wake(agentId)
+            if (pending.get(agentId) === entry) pending.delete(agentId)
             served++
             free--
             log(`deferred notification wake served: agent=${agentId} waited=${Math.round((now() - entry.deferredAt) / 1000)}s`
               + (result?.alreadyAlive ? ' (already running)' : ''))
           } catch (error) {
-            if (error?.code === 'cap-refused') {
-              // Another launch took the slot first: keep its place at the front.
-              const rest = [...pending]
-              pending.clear()
-              pending.set(agentId, entry)
-              for (const [id, e] of rest) pending.set(id, e)
-              log(`deferred notification wake kept: agent=${agentId} reason=the freed slot was taken first`)
-              break
+            const full = error?.code === 'cap-refused'
+            if (full) free = 0
+            if (pending.get(agentId) !== entry) continue
+            if (full) {
+              log(`deferred notification wake kept: agent=${agentId} reason=cap-refused`
+                + (error.census ? agentCapEvidence(error.census) : ''))
+            } else if (noticeTime(entry) > attemptedAt) {
+              log(`deferred notification wake kept: agent=${agentId} reason=newer notice during failed wake: ${error?.message || error}`)
+            } else {
+              drop(agentId, `wake failed: ${error?.message || error}`)
             }
-            log(`deferred notification wake dropped: agent=${agentId} reason=wake failed: ${error?.message || error}`)
           }
         }
         return { served }

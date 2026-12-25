@@ -9066,6 +9066,7 @@ async function recordNotificationRemedy(agent, symptom, traceId, observedAt, dae
     if (traceId) {
       const queued = remedy?.queued === true
       const status = queued ? 'remedy-queued'
+        : remedy?.deferred ? 'remedy-deferred'
         : !remedy?.acted ? 'remedy-none'
         : remedy?.already_alive ? 'remedy-no-op'
         : 'remedy-applied'

@@ -32,14 +32,14 @@ function box({ cap = 2, running = ['fleet-a', 'fleet-b'], maxAgeMs = 20 * 60_000
   })
   const wakeAttempts = []
   async function notify(agentId, observedAt = new Date(clock).toISOString()) {
-    if (deferred.has(agentId)) return 'deferred-already'
+    if (deferred.refreshIfPending(agentId, observedAt)) return 'deferred-already'
     wakeAttempts.push(agentId)
     try {
       await wake(agentId, 'notification with no reader (no-channel)')
       return 'woken'
     } catch (error) {
       if (error?.code !== 'cap-refused') throw error
-      deferred.defer(agentId, { observedAt })
+      deferred.defer(agentId, { observedAt, census: error.census })
       return 'deferred'
     }
   }
@@ -49,6 +49,59 @@ function box({ cap = 2, running = ['fleet-a', 'fleet-b'], maxAgeMs = 20 * 60_000
     free: session => { sessions.names = sessions.names.filter(name => name !== session) },
   }
 }
+
+test('a fresh notice keeps its original place at the cap even if an older notice arrives late', async () => {
+  const b = box()
+  await b.notify('fleet:first')
+  const original = b.deferred.entries()[0]
+  b.tick(15 * 60_000)
+  await b.notify('fleet:second')
+  await b.notify('fleet:first')
+  await b.notify('fleet:first', original.observedAt)
+  b.tick(6 * 60_000)
+  b.free('fleet-a')
+  assert.equal(b.deferred.entries()[0].deferredAt, original.deferredAt)
+  assert.deepEqual(b.wakeAttempts, ['fleet:first', 'fleet:second'])
+  assert.deepEqual(await b.deferred.serve(), { served: 1 })
+  assert.deepEqual(b.woken, [`fleet:first (${DEFERRED_WAKE_CAUSE})`])
+  assert.deepEqual(b.deferred.entries().map(e => e.agentId), ['fleet:second'])
+})
+
+test('a missing timestamp counts from receipt without resetting the wait time', async () => {
+  const b = box()
+  await b.notify('fleet:first')
+  const start = b.deferred.entries()[0].deferredAt
+  b.tick(19 * 60_000)
+  await b.notify('fleet:first', null)
+  b.tick(2 * 60_000)
+  assert.equal(b.deferred.entries()[0].deferredAt, start)
+  b.free('fleet-a')
+  assert.deepEqual(await b.deferred.serve(), { served: 1 })
+})
+
+test('a slow earlier wake cannot revive an expired or independently satisfied notice', async () => {
+  let clock = 0
+  const attempts = []
+  const deferred = createDeferredNotificationWakes({
+    now: () => clock, maxAgeMs: () => 20 * 60_000,
+    census: async () => ({ probed: true, names: [], awake: 0, cap: 4 }),
+    wake: async id => {
+      attempts.push(id)
+      if (id === 'fleet:first') {
+        clock += 6 * 60_000
+        deferred.noteWoken('fleet:running', 'explicit wake')
+      }
+    },
+  })
+  deferred.defer('fleet:first')
+  deferred.defer('fleet:expires')
+  clock += 15 * 60_000
+  deferred.defer('fleet:running')
+  deferred.defer('fleet:recent')
+  await deferred.serve()
+  assert.deepEqual(attempts, ['fleet:first', 'fleet:recent'])
+  assert.equal(deferred.size(), 0)
+})
 
 test('a notification wake refused at the cap is served when a slot frees, and its burst makes one wake attempt', async () => {
   const b = box()
@@ -64,7 +117,10 @@ test('a notification wake refused at the cap is served when a slot frees, and it
   assert.deepEqual(await b.deferred.serve(), { served: 1 })
   assert.deepEqual(b.woken, [`fleet:sol (${DEFERRED_WAKE_CAUSE})`])
   assert.equal(b.deferred.size(), 0)
-  assert.ok(b.log.some(line => /created: agent=fleet:sol/.test(line)))
+  assert.equal(b.log.filter(line => line.includes('created:')).length, 1)
+  assert.match(b.log[0], /created: agent=fleet:sol awake=2 cap=2 queued=1/)
+  assert.match(b.log[0], /Runtime sessions: fleet-a, fleet-b/)
+  assert.doesNotMatch(b.log[0], /Nothing was queued/)
   assert.ok(b.log.some(line => /served: agent=fleet:sol waited=\d+s/.test(line)))
 })
 
@@ -128,6 +184,56 @@ test('a freed slot taken by another launch first keeps the deferred wake at the 
   refuse = false
   assert.deepEqual(await deferred.serve(), { served: 1 })
   assert.deepEqual(deferred.entries().map(e => e.agentId), ['fleet:second'])
+})
+
+test('a late cap refusal cannot recreate a wake already satisfied by another launch', async () => {
+  const queue = createDeferredNotificationWakes({
+    census: async () => ({ probed: true, names: [], awake: 0, cap: 1 }),
+    wake: async id => {
+      queue.noteWoken(id, 'explicit wake')
+      throw Object.assign(new Error('slot taken'), { code: 'cap-refused' })
+    },
+  })
+  queue.defer('fleet:first')
+  await queue.serve()
+  assert.equal(queue.size(), 0)
+})
+
+test('a second notice joins an in-flight wake and survives its failure', async () => {
+  let attempts = 0, joined
+  const queue = createDeferredNotificationWakes({
+    now: () => 1000,
+    census: async () => ({ probed: true, names: [], awake: 0, cap: 1 }),
+    wake: async id => {
+      if (++attempts === 1) {
+        joined = queue.refreshIfPending(id, new Date(2000).toISOString())
+        throw new Error('first launch failed')
+      }
+    },
+  })
+  queue.defer('fleet:first')
+  assert.deepEqual(await queue.serve(), { served: 0 })
+  assert.equal(joined, true)
+  assert.deepEqual(await queue.serve(), { served: 1 })
+  assert.equal(attempts, 2)
+  assert.equal(queue.size(), 0)
+})
+
+test('settling the previous wake leaves a replacement at its own position', async () => {
+  for (const refused of [true, false]) {
+    const queue = createDeferredNotificationWakes({
+      census: async () => ({ probed: true, names: [], awake: 0, cap: 1 }),
+      wake: async id => {
+        queue.noteWoken(id, 'explicit wake')
+        queue.defer(id)
+        if (refused) throw Object.assign(new Error('slot taken'), { code: 'cap-refused' })
+      },
+    })
+    queue.defer('fleet:first')
+    queue.defer('fleet:second')
+    await queue.serve()
+    assert.deepEqual(queue.entries().map(e => e.agentId), ['fleet:second', 'fleet:first'])
+  }
 })
 
 test('nothing is deferred twice, and an unprobed census serves nothing', async () => {
