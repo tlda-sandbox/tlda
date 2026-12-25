@@ -53,6 +53,13 @@ export function resolveScopeHeads(scopeHeadsFromJob, lifecycles, sourceRevision,
 
 export { projectRevisionStatus } from './project-revision-status.mjs'
 
+export function committedVersionOrigin(row) {
+  const { result } = row.version?.state === 'versioned' ? row.version : {}
+  if (!result?.shadowVersion || !(result.disposition === 'committed' ||
+    (result.disposition == null && Number.isFinite(result.buildReadyAt) && typeof result.forceEmpty === 'boolean'))) return null
+  return { shadowVersion: result.shadowVersion, acceptSeq: row.acceptSeq }
+}
+
 function initBare(gitDir) {
   return new Promise((resolve, reject) => {
     mkdirSync(gitDir, { recursive: true })
@@ -274,6 +281,12 @@ export function createSourceLifecycleStore({ root, project = 'project', readFile
         // make errors --wait return while this attempt is queued or running.
         const updatedAt = new Date().toISOString()
         const revision = { ...existing }
+        const origin = committedVersionOrigin(existing)
+        if (origin) {
+          // The next attempt gets its own status. The shadow commit still
+          // belongs to the attempt that made it, even if a retry reuses it.
+          revision.priorVersionOrigins = [...(existing.priorVersionOrigins || []), origin]
+        }
         delete revision.version
         value.revisionLifecycle[sourceRevision] = {
           ...revision,

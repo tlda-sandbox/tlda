@@ -47,6 +47,7 @@ export function setCompareRef(projectName, hash7) {
 import { tmpdir } from 'os'
 import { createHash } from 'crypto'
 import { projectDir, liveProjectDir, sourceDir, outputDir, readProject, sourceLifecycleStore } from './project-store.mjs'
+import { committedVersionOrigin } from './source-lifecycle.mjs'
 import { markdownVersionTriggerProjection } from '../../shared/markdown-volatile.mjs'
 import { parseBuildTreeTrailer } from '../../shared/build-tree-trailers.mjs'
 import { isOsMetadataPath } from '../../shared/source-manifest.mjs'
@@ -1036,16 +1037,18 @@ export async function historicalRenderInput(name, ref) {
   let producerAcceptSeq
   if (!named && repoDir === shadowRepoDir(name)) {
     const lifecycle = await sourceLifecycleStore(name)
-    const rows = lifecycle.listRevisionLifecycles(name).filter(row =>
+    const lifecycles = lifecycle.listRevisionLifecycles(name)
+    const rows = lifecycles.filter(row =>
       row.version?.state === 'versioned' && row.version.result?.shadowVersion === revision)
-    if (rows.length) {
-      // recordVersion's commit path records buildReadyAt and forceEmpty. Its
-      // reuse path records a disposition as well. A reused stamp cannot
-      // attribute the original history entry to the later accepted revision.
-      const origins = rows.filter(({ version: { result } }) => result.disposition === 'committed' ||
-        (result.disposition == null && Number.isFinite(result.buildReadyAt) && typeof result.forceEmpty === 'boolean'))
+    const origins = lifecycles.flatMap(row => {
+      const current = committedVersionOrigin(row)
+      return [...(row.priorVersionOrigins || []), current]
+        .filter(origin => origin?.shadowVersion === revision)
+        .map(origin => ({ sourceRevision: row.sourceRevision, acceptSeq: origin.acceptSeq }))
+    })
+    if (rows.length || origins.length) {
       if (origins.length !== 1) {
-        if (rows.length === 1 && rows[0].version.result.disposition === 'unchanged'
+        if (!origins.length && rows.length === 1 && rows[0].version.result.disposition === 'unchanged'
           && await matchesReusedBuild(lifecycle, rows[0], repoDir, revision)) {
           return { revision, repoDir, input: revision, named: false, timestamp }
         }
