@@ -480,10 +480,18 @@ export async function removeProjectSourceRecovery(name, id) {
 
 
 export async function deleteProject(name) {
-  assertProjectRestored(await readProject(name))
+  if (!projectFilesDb) throw new Error('project store is not initialized')
   const dir = resolveContainedPath(projectsDir, name)
   if (!existsSync(dir) || !statSync(dir).isDirectory()) {
     throw new Error(`Project "${name}" not found`)
+  }
+  // Check the same marker as readProject before yielding. An allowed delete
+  // must block new room loads immediately, and a refusal must leave pending
+  // saves alone. A leftover snapshot can have no project.json.
+  try {
+    assertProjectRestored(JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')))
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
   }
   return withRoomDisposed(`doc-${name}`, async () => {
     rmSync(dir, { recursive: true })

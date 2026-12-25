@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import express from 'express'
@@ -58,6 +58,22 @@ test('normal delete removes a snapshot residue whose metadata is already absent'
   await deleteProject('paper')
   flushAllRooms()
   assert.equal(existsSync(directory), false)
+})
+
+test('an offload refusal preserves the project, its open room and pending save', async t => {
+  const { room, directory } = await setup(t)
+  const path = join(directory, 'project.json')
+  const original = readFileSync(path, 'utf8')
+  const archived = JSON.stringify({ ...JSON.parse(original), archived: true, offloaded: {} })
+  writeFileSync(path, archived)
+  await assert.rejects(() => deleteProject('paper'), { code: 'PROJECT_RESTORE_REQUIRED', status: 409 })
+  assert.equal(readFileSync(path, 'utf8'), archived)
+  assert.equal(await getOrCreateRoom('doc-paper'), room)
+  assert.equal(room.isClosed(), false)
+  writeFileSync(path, original)
+  flushAllRooms()
+  const saved = JSON.parse(readFileSync(join(directory, 'sync-snapshot.json'), 'utf8'))
+  assert.ok(saved.documents.some(doc => doc.state.id === 'shape:test'))
 })
 
 test('delete waits for a snapshot write already in flight', async t => {
