@@ -209,9 +209,13 @@ test('overlapping sync calls share the two recovery slots', async t => {
     assert.equal(started.length, 2)
     allowed = new Set(dirs.slice(2))
     second = manager.sync()
+    // Registering runs Git for each checkout, two at a time, so it takes as
+    // long as the machine takes. Both recovery slots stay held throughout.
+    const registered = Date.now() + 10_000
+    while (manager.watchedProjects().length < 8 && Date.now() < registered) await delay(10)
+    assert.equal(manager.watchedProjects().length, 8, 'a later registration batch must not wait for network slots')
     await delay(100)
     assert.equal(started.length, 2, 'the second sync must wait for the manager-wide slots')
-    assert.equal(manager.watchedProjects().length, 8, 'a later registration batch must not wait for network slots')
   } finally { release(); await Promise.all([first, second]) }
   assert.equal(started.length, 8)
   assert.equal(peak, 2)
