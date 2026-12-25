@@ -131,11 +131,13 @@ export async function openPeople({ origin, appDir, dir }) {
     },
     /** What the agent writes in its own terminal, between tool calls. */
     helperWrites: text => activity({ tool: '_text', arg: text }),
-    startTool: (command, input = { command }) => {
+    /** What the agent thinks before it acts, where its harness shows that. */
+    helperThinks: text => activity({ tool: '_reasoning', arg: text, status: 'completed' }),
+    startTool: (command, input = { command }, tool = 'Bash') => {
       const correlationId = `call-${++calls}`
-      activity({ tool: 'Bash', arg: command, input, status: 'started', correlationId })
+      activity({ tool, arg: command, input, status: 'started', correlationId })
       return {
-        finish: result => activity({ tool: 'Bash', arg: command, input, status: 'completed', correlationId, result }),
+        finish: result => activity({ tool, arg: command, input, status: 'completed', correlationId, result }),
       }
     },
     sendImage: async (message, { width = 640, height = 420 } = {}) => {
