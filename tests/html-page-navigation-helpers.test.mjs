@@ -253,6 +253,7 @@ const BOOKS = [
     { item: 'homework/homework-07.qmd', name: 'homework-07', state: 'linked' },
     { item: 'decks/georgia-oct29.qmd', name: 'georgia-oct29', state: 'linked' },
     { item: 'decks/nsw-precision-nov05.qmd', name: 'nsw-precision-nov05', state: 'linked' },
+    { item: 'decks/released.qmd', name: 'released', state: 'no-project', retainedIndexSlide: 'decks/released.html' },
     { item: 'chapters/chapter-unbound.qmd', name: 'chapter-unbound', state: 'unbound' },
   ] },
 ]
@@ -276,6 +277,14 @@ test('a parent-relative deck link resolves through the primary book first', () =
     bookMemberLinkPath('../decks/georgia-oct29.html', HW6_PAGE, BOOKS),
     '/docs/georgia-oct29/decks/georgia-oct29.html',
   )
+})
+
+test('the primary index opens released archived slides with their own project', () => {
+  assert.equal(bookMemberLinkPath('decks/released.html', '/docs/qtm285-book/index.html', BOOKS),
+    '/docs/released/decks/released.html')
+  assert.equal(bookMemberLinkPath('readers/decks/released.html', '/docs/qtm285-book/index.html', BOOKS), null)
+  assert.equal(bookMemberLinkPath('../decks/released.html', HW6_PAGE, BOOKS), null)
+  assert.equal(bookMemberLinkPath('decks/released.html', '/docs/other-book/index.html', BOOKS), null)
 })
 
 test('no book member owns the file: the link is left to its own failure report', () => {

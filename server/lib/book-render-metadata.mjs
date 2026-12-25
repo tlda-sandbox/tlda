@@ -3,7 +3,7 @@ import { dirname, posix } from 'node:path'
 import MarkdownIt from 'markdown-it'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { bookRootsFrom, findQuartoProjectConfigSync, isAnyProjectConfig } from '../../shared/quarto-project-config.mjs'
-import { boundProjectSet, deriveBookCollections, hasRetainedBookPage, resolveBookMember } from './book-collections.mjs'
+import { boundProjectSet, deriveBookCollections, hasRetainedBookPage, resolveBookMember, retainedArchivedBookPage } from './book-collections.mjs'
 import { listProjects, readProject, readQuartoConfigAtRevision, sourceLifecycleStore } from './project-store.mjs'
 import { projectRevisionStatus } from './source-lifecycle.mjs'
 import { parseBuildTreeTrailer } from '../../shared/build-tree-trailers.mjs'
@@ -102,9 +102,7 @@ export async function readLinkedBookRenderMetadata(name, sourceRevision, paths, 
     // The primary book's projects can still render a released page after archival.
     // Only its metadata survives here. Archive still removes the project
     // from navigation and the release mark must be explicit in the source.
-    const archivedPage = member.state === 'no-project' && member.record?.archived && !member.record.completedBook
-      && member.record.documentRoots?.some(root => (typeof root === 'string' ? root : root.path) === path)
-      && hasRetainedBookPage(member.name, path) && await inPrimaryBook()
+    const archivedPage = Boolean(retainedArchivedBookPage(member, path)) && await inPrimaryBook()
     // A closed editing checkout retains its page and accepted source. The
     // member's own root identity and accepted revision supply this metadata;
     // a machine-local checkout binding supplies neither.

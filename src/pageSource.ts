@@ -171,6 +171,7 @@ export interface BookCollectionMember {
   level: 'part' | 'chapter'
   state: 'linked' | 'no-project' | 'root-mismatch' | 'unbound'
   completed?: boolean
+  retainedIndexSlide?: string
 }
 
 export interface BookCollection {

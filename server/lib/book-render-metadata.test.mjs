@@ -63,6 +63,33 @@ test('metadata and collection use the 28-member named build tree, not the 24-mem
   assert.equal(book.manifestConfigRevision, buildTree)
   assert.deepEqual(book.members.map(member => member.item), [...baseRoots, ...linkedRoots])
   assert.equal(book.members.filter(member => linkedRoots.includes(member.item) && member.state === 'linked').length, 4)
+
+  const archivedRoot = linkedRoots[0]
+  const archivedName = 'linked-0'
+  const slideFile = archivedRoot.replace(/\.qmd$/, '.html')
+  const archivedOutput = outputDir(archivedName)
+  mkdirSync(join(archivedOutput, 'decks'), { recursive: true })
+  writeFileSync(join(archivedOutput, slideFile), '<div class="reveal"></div>')
+  writeDocumentManifest(archivedOutput, createDocumentManifest({
+    format: 'qmd', documentFormat: 'slides', mainFile: archivedRoot,
+  }, [{ file: slideFile, width: 1041, height: 1000 }], {
+    view: { kind: 'slides', capabilities: { presentation: true, sourceMapping: false, searchableText: true } },
+  }))
+  await updateProject(archivedName, { archived: true })
+
+  const readDeck = async primary => (await deriveBookCollections({ primary })).collections
+    .find(collection => collection.owner === 'index').members.find(member => member.item === archivedRoot)
+  const archived = await readDeck('index')
+  assert.equal(archived.state, 'no-project')
+  assert.equal(archived.retainedIndexSlide, slideFile)
+  assert.equal((await readDeck(null)).retainedIndexSlide, undefined)
+
+  const archive = await sourceLifecycleStore(archivedName)
+  const archiveGit = await archive.gitRepository()
+  const withdrawn = await archiveGit.acceptRevision({ project: archivedName, parent: await archiveGit.head(archivedName),
+    files: [{ path: archivedRoot, content: '---\ntitle: Linked 0\nready: false\n---\n' }] })
+  archive.recordRevisionAdmission(archivedName, withdrawn, 2)
+  assert.equal((await readDeck('index')).retainedIndexSlide, undefined)
 })
 
 test('a missing or malformed named config tree refuses rather than reading an older proposal manifest', async t => {

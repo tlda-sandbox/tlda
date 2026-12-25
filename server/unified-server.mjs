@@ -7804,6 +7804,11 @@ app.use('/docs', async (req, res, next) => {
                 page = withUnpostedDecks(html, unpostedDecks(html, projects, parents[name] || name),
                   deck => servedMemberTitle(deck.name) || deck.title || deck.name)
               }
+              if (page.includes('readers/decks/')) {
+                const { bookIndexReaderLinks } = await import('./lib/book-member-redirect.mjs')
+                const { collections } = await deriveBookCollections()
+                page = bookIndexReaderLinks(page, name, { collections })
+              }
             }
             const injected = injectBridge(page, `/docs/${name}/`, await ownWorkUrlFor(req, filePath), { privatePageCapture: capturePolicy })
             res.type('html').send(injected)
