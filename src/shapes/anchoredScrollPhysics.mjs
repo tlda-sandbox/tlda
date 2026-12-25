@@ -242,11 +242,116 @@ function nestedSubBlockContainer(block, config = DEFAULT_SUBBLOCK_CONFIG) {
 }
 
 /**
- * Pure DOM structure check (zero layout reads) for whether a row has multiple
- * sub-blocks worth tracking across a straddle.
+ * Pure DOM structure check (zero layout reads) for whether a row has a
+ * passage worth tracking across a straddle.
  */
 export function rowHasTrackableSubBlocks(row, config = DEFAULT_SUBBLOCK_CONFIG) {
-  return topLevelSubBlockContainer(row, config) !== null
+  return topLevelSubBlockContainer(row, config) !== null || !!row.querySelector?.('.chat-line')
+}
+
+// An ordinary message is running text with some blocks in it, and none of it
+// carries an identifier, so its passage is a position in the text. Controls
+// that float beside the text or appear on their own are not part of it.
+const NOT_MESSAGE_TEXT = 'button, .semantic-operation-expanded-shell, .drag-handle'
+// Look a little below the edge too, for when the line at the edge is rewritten.
+const SECOND_PASSAGE_BELOW_PX = 200
+const PASSAGE_CHARS = 60
+
+function textBox(node, start, end) {
+  const range = node.ownerDocument.createRange()
+  range.setStart(node, start)
+  range.setEnd(node, end)
+  return range.getBoundingClientRect?.() ?? null
+}
+
+// First of `count` boxes, in reading order, that ends below `edge`. Boxes with
+// no height (hidden, or empty) are stepped over.
+function firstEndingBelow(count, boxAt, edge) {
+  let lo = 0
+  let hi = count - 1
+  let found = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    let at = mid
+    let box = boxAt(at)
+    while (!(box?.height > 0) && at < hi) box = boxAt(++at)
+    if (!(box?.height > 0)) hi = mid - 1
+    else if (box.bottom > edge) {
+      found = at
+      hi = mid - 1
+    } else lo = at + 1
+  }
+  return found
+}
+
+// The first character of the line of message text at `edge` (viewport px), or
+// of the next line when the edge falls in the space between two blocks.
+function messageTextAt(el, edge) {
+  const nodes = Array.from(el.childNodes).filter(node => node.nodeType === 3
+    ? /\S/.test(node.data) : node.nodeType === 1 && !node.matches(NOT_MESSAGE_TEXT))
+  const boxAt = i => nodes[i].nodeType === 3 ? textBox(nodes[i], 0, nodes[i].length) : nodes[i].getBoundingClientRect()
+  const first = firstEndingBelow(nodes.length, boxAt, edge)
+  for (let i = first; i >= 0 && i < nodes.length; i++) {
+    const node = nodes[i]
+    if (node.nodeType !== 3) {
+      const inside = messageTextAt(node, edge)
+      if (inside) return inside
+      continue
+    }
+    // The box of the first n characters only ever reaches further down.
+    const offset = firstEndingBelow(node.length, n => textBox(node, 0, n + 1), edge)
+    if (offset >= 0) return { node, offset }
+  }
+  return null
+}
+
+function captureMessagePassages(row, offsetInRow, scale) {
+  const line = row.querySelector('.chat-line')
+  const rowRect = row.getBoundingClientRect()
+  if (!line || !(rowRect.height > 0)) return null
+  const entries = []
+  for (const below of [0, SECOND_PASSAGE_BELOW_PX]) {
+    const at = messageTextAt(line, rowRect.top + (offsetInRow + below) * scale + 0.5)
+    const box = at && textBox(at.node, at.offset, at.offset + 1)
+    if (!(box?.height > 0) || entries.some(entry => entry.node === at.node && entry.offset === at.offset)) continue
+    entries.push({ kind: 'message', ...at, line, topInRow: (box.top - rowRect.top) / scale, bottomInRow: (box.bottom - rowRect.top) / scale })
+  }
+  return entries.length > 0 ? entries : null
+}
+
+function textPositionIn(root, index) {
+  const walker = root.ownerDocument.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */)
+  while (walker.nextNode()) {
+    if (index < walker.currentNode.length) return { node: walker.currentNode, offset: index }
+    index -= walker.currentNode.length
+  }
+  return null
+}
+
+/**
+ * Where the passage is now. A late resize leaves its text in place. A redraw
+ * detaches the old line with its text intact: if everything up to the passage,
+ * or everything from it on, is unchanged, its place is certain. A short ending
+ * such as "Yes." proves nothing. Then, and otherwise, its words must appear
+ * exactly once in both. Null rather than a guess.
+ */
+function messagePassageBox(row, { node, offset, line }) {
+  if (row.contains(node)) return offset < node.length ? textBox(node, offset, offset + 1) : null
+  const next = row.querySelector('.chat-line')
+  if (!next || !line.contains(node)) return null
+  let index = offset
+  const walker = line.ownerDocument.createTreeWalker(line, 4 /* NodeFilter.SHOW_TEXT */)
+  while (walker.nextNode() && walker.currentNode !== node) index += walker.currentNode.length
+  const before = line.textContent
+  const after = next.textContent
+  const words = before.slice(index, index + PASSAGE_CHARS)
+  let at = -1
+  if (after.startsWith(before.slice(0, index + words.length))) at = index
+  else if (before.length - index >= PASSAGE_CHARS && after.endsWith(before.slice(index))) at = after.length - (before.length - index)
+  else if (words.trim().length > 0 && after.indexOf(words) === after.lastIndexOf(words)
+    && before.indexOf(words) === before.lastIndexOf(words)) at = after.indexOf(words)
+  const found = at < 0 ? null : textPositionIn(next, at)
+  return found && textBox(found.node, found.offset, found.offset + 1)
 }
 
 function measureChildBoxInRow(child, rowRectTop, scale) {
@@ -316,9 +421,9 @@ function findCoveringChildIndex(children, rowRectTop, offsetInRow, scale) {
  */
 export function captureStraddleSubBlockAnchor(row, offsetInRow, scale = 1, config = DEFAULT_SUBBLOCK_CONFIG) {
   if (!row || !Number.isFinite(offsetInRow) || offsetInRow <= 0) return null
-  const topContainer = topLevelSubBlockContainer(row, config)
-  if (!topContainer) return null
   const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
+  const topContainer = topLevelSubBlockContainer(row, config)
+  if (!topContainer) return captureMessagePassages(row, offsetInRow, safeScale)
   const rowRect = row.getBoundingClientRect()
   if (!Number.isFinite(rowRect.height) || rowRect.height <= 0) return null
 
@@ -451,10 +556,14 @@ export function resolveStraddleSubBlock(row, entries, scale = 1, preReadRowRect 
   if (!Number.isFinite(rowRect.height) || rowRect.height <= 0) return null
   for (const entry of rekeyedPassage ? [rekeyedPassage.entry] : entries) {
     const hold = !!rekeyedPassage || entry.held
-    const el = rekeyedPassage?.element ?? locateSubBlockElement(row, entry)
-    if (!el || (rekeyedPassage && !row.contains(el))) continue
-    const rect = el.getBoundingClientRect()
-    if (!Number.isFinite(rect.height) || rect.height <= 0.5) continue
+    let rect
+    if (entry.kind === 'message') rect = messagePassageBox(row, entry)
+    else {
+      const el = rekeyedPassage?.element ?? locateSubBlockElement(row, entry)
+      if (!el || (rekeyedPassage && !row.contains(el))) continue
+      rect = el.getBoundingClientRect()
+    }
+    if (!rect || !Number.isFinite(rect.height) || rect.height <= 0.5) continue
     const newTopInRow = (rect.top - rowRect.top) / safeScale
     if (Number.isFinite(newTopInRow)) return {
       delta: newTopInRow - entry.topInRow,

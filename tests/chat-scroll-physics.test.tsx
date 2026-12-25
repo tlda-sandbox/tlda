@@ -277,7 +277,7 @@ async function setupStraddleDomHarness(initialZoom = 1) {
           width: 400 * zoom, height: hCss * zoom, toJSON: () => ({}),
         }
       }
-      if (this.classList?.contains('tool-run-card')) {
+      if (this.classList?.contains('tool-run-card') || this.classList?.contains('chat-line') || this.classList?.contains('message-root')) {
         const parentRow = this.closest('[data-chat-item-key]')
         const pKey = parentRow?.getAttribute('data-chat-item-key') ?? ''
         const topCss = translate + rowCssTop(pKey) - scrollTop
@@ -1198,6 +1198,144 @@ for (const redrawOnReturn of [false, true]) test(`live activity due to auto-fold
     assert.deepEqual(collapsed(), [true, true], 'both fold as soon as the chat follows again')
     await render(false, card('a', 'db0', [older, { ...older, _dbId: 'a-older-2' }]))
     assert.deepEqual(collapsed(), [true, true], 'a folded card stays folded')
+  } finally {
+    await h.cleanup(root)
+  }
+})
+
+// An ordinary message is mostly text with no paragraph elements around it:
+// lines in one text node, broken by the odd table or image. Growth out of
+// sight above the reader's line must not move that line.
+for (const zoom of [1, 0.75]) test(`a long ordinary message holds the reader's line when it grows out of sight, zoom ${zoom}`, async () => {
+  const LINE = 20
+  const h = await setupStraddleDomHarness(zoom)
+  // Lay text out as pre-wrap does: one line per newline, stacked in its block.
+  h.dom.window.Range.prototype.getBoundingClientRect = function (this: Range) {
+    const node = this.startContainer as Text
+    const block = node.parentElement!.closest('[data-block-id]')
+    const box = block?.getBoundingClientRect()
+    if (!box?.height) return { top: 0, bottom: 0, height: 0 } as DOMRect
+    const lineOf = (offset: number) => node.data.slice(0, offset).split('\n').length - 1
+    const top = box.top + lineOf(this.startOffset) * LINE * zoom
+    const bottom = box.top + (lineOf(Math.max(this.startOffset, this.endOffset - 1)) + 1) * LINE * zoom
+    return { top, bottom, height: bottom - top } as DOMRect
+  }
+  const root = h.createRoot(document.getElementById('root')!)
+  const listRef = h.createRef<{ scrollToTail: () => void }>()
+  const lines = (name: string, n: number) => Array.from({ length: n }, (_, i) => `${name} line ${i}, ${i * 7} rows`)
+  let intro = lines('intro', 10), body = lines('body', 60), imageHeight = LINE, version = 0
+  h.rowSimpleHeights.set('last', 900)
+  const render = () => {
+    const blocks = [{ id: 'intro', height: intro.length * LINE }, { id: 'image', height: imageHeight }, { id: 'body', height: body.length * LINE }]
+    for (const b of blocks) h.blockHeights.set(b.id, b.height)
+    const html = `<div class="chat-line"><span>10:24 PM V${++version}</span> <span data-block-id="intro">${intro.join('\n')}</span>`
+      + `<img data-block-id="image"><span data-block-id="body">${body.join('\n')}</span></div>`
+    const items = [{ key: 'before' }, { key: 'message', html, blocks }, { key: 'last' }]
+    h.setItems(items)
+    root.render(h.createElement(h.MessageList, {
+      ref: listRef, items, resetKey: 'ordinary-message',
+      renderItem: (item: { key: string; html?: string }) => h.createElement('div', {
+        className: 'message-root', dangerouslySetInnerHTML: { __html: item.html ?? item.key },
+      }),
+    }))
+  }
+  const y = (line: string) => h.paintedCssY('[data-block-id="body"]') + body.indexOf(line) * LINE
+  const near = (actual: number, expected: number, message: string) => assert.ok(Math.abs(actual - expected) <= 0.5, `${message}: ${actual}, not ${expected}`)
+  try {
+    await h.act(async () => render())
+    await h.act(async () => listRef.current!.scrollToTail())
+    await h.fireRowResize('message')
+    const scroller = document.querySelector('.fleet-chat-log-anchored') as HTMLElement
+    // before 100, intro 200, image 20: body starts at 320. Stop 5px into its line 20.
+    const edge = body[20], later = body[35]
+    await h.act(async () => {
+      noteReaderWheel(scroller)
+      scroller.scrollTop += 320 + 20 * LINE + 5 - h.readModelTop()
+      scroller.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+    near(y(edge), -5, 'the reader stops inside the message')
+
+    imageHeight = 320
+    h.blockHeights.set('image', imageHeight)
+    await h.fireRowResize('message')
+    near(y(edge), -5, 'an image loads out of sight above')
+
+    intro = [...lines('added', 6), ...intro]
+    await h.act(async () => render())
+    near(y(edge), -5, 'the sender adds lines at the start')
+
+    body = [...body.slice(0, 5), 'a line in the middle', 'and another', ...body.slice(5, 50), 'the end, rewritten']
+    await h.act(async () => render())
+    near(y(edge), -5, 'the sender edits above and below the reader at once')
+
+    // The line at the edge is itself rewritten, so a later one is the guide.
+    body = ['one more', ...body.map(line => line === edge ? 'the edge line, rewritten at length' : line)]
+    await h.act(async () => render())
+    near(y(later), 15 * LINE - 5, 'text further down holds when the line at the edge was rewritten')
+
+    // The edge falls in the space under the image, where there is no text.
+    await h.act(async () => {
+      noteReaderWheel(scroller)
+      scroller.scrollTop += h.paintedCssY('[data-block-id="image"]') + 40
+      scroller.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+    const firstY = y(body[0])
+    assert.ok(firstY > 0, 'the text starts below the edge')
+    intro = [...lines('more', 4), ...intro]
+    await h.act(async () => render())
+    near(y(body[0]), firstY, 'the next line is the guide when the edge falls between blocks')
+
+    // Growth on screen pushes what is below it down, and nothing above moves.
+    const at = body.indexOf(later), above = body[at - 3], aboveY = y(above)
+    body = [...body.slice(0, at), 'new on screen', ...body.slice(at)]
+    await h.act(async () => render())
+    near(y(above), aboveY, 'growth in view leaves the text above it')
+
+    // A message rewritten from end to end: there is nothing to hold on to.
+    const top = h.readModelTop()
+    intro = lines('other', 40), body = lines('different', 60)
+    await h.act(async () => render())
+    near(h.readModelTop(), top, 'with no certain match the list stays where it was')
+
+    // A very short last line at the edge, and an edit that rewrites everything
+    // before it but ends with the same word. Holding the end is right: the
+    // messages below, which fill the panel, do not move.
+    body = [...lines('body', 30), 'Yes.']
+    await h.act(async () => render())
+    await h.act(async () => {
+      noteReaderWheel(scroller)
+      scroller.scrollTop += y('Yes.') + 5
+      scroller.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+    near(y('Yes.'), -5, 'the reader stops at the last line of the message')
+    const below = () => h.paintedCssY('[data-chat-item-key="last"]')
+    for (const [what, next] of [
+      ['longer', [...lines('rewritten', 45), 'Yes.']],
+      ['shorter', [...lines('cut', 12), 'Yes.']],
+      ['longer, with the word at the end of another line', [...lines('again', 40), 'He said so too. Yes.']],
+    ] as const) {
+      const belowY = below()
+      body = [...next]
+      await h.act(async () => render())
+      near(below(), belowY, `what is below holds when the message is rewritten ${what}`)
+    }
+
+    // Added after the reader's line, ending with the same word again. The
+    // growth is on screen, so the line stays and what follows moves down.
+    body = [...lines('body', 30), 'Yes.']
+    await h.act(async () => render())
+    await h.act(async () => {
+      noteReaderWheel(scroller)
+      scroller.scrollTop += y('Yes.') + 5
+      scroller.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+    body = [...body, ...lines('added after', 6), 'Yes.']
+    await h.act(async () => render())
+    near(y('Yes.'), -5, 'a short line holds when the sender adds more after it')
   } finally {
     await h.cleanup(root)
   }
