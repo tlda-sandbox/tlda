@@ -1,4 +1,5 @@
 import hashlib
+from http.client import HTTPMessage
 import io
 import json
 import os
@@ -559,13 +560,18 @@ class LeanCacheTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unsafe cache path'):
                 CACHE['packages_directory'](docs, {'packagesDir': shared, 'packages': [dep]})
 
-    def test_create_only_header_is_given_to_the_sdk_before_signing(self):
-        handlers = {}
-        client = SimpleNamespace(meta=SimpleNamespace(events=SimpleNamespace(register=handlers.__setitem__)))
-        CACHE['R2'](client, 'example-bucket', 'lake-v1', ValueError)
-        request = SimpleNamespace(headers={})
-        handlers['before-sign.s3.PutObject'](request)
-        self.assertEqual(request.headers, {'If-None-Match': '*'})
+    def test_create_only_header_is_sent_once_when_two_prefixes_share_a_client(self):
+        handlers = []
+        register = lambda event, handler: handlers.append((event, handler))
+        client = SimpleNamespace(meta=SimpleNamespace(events=SimpleNamespace(register=register)))
+        for prefix in ('lake-v1', 'lake-sources-v1'):
+            CACHE['R2'](client, 'example-bucket', prefix, ValueError)
+        # Like the SDK's headers, assigning to an HTTPMessage appends.
+        request = SimpleNamespace(headers=HTTPMessage())
+        for event, handler in handlers:
+            self.assertEqual(event, 'before-sign.s3.PutObject')
+            handler(request)
+        self.assertEqual(request.headers.items(), [('If-None-Match', '*')])
 
     def test_mathlib_upstream_fetch_requires_a_no_build_miss(self):
         manifest = {'packages': [{'name': 'mathlib'}]}

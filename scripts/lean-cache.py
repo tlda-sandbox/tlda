@@ -146,7 +146,10 @@ class R2:
         self.client_error = client_error
         # Older botocore releases do not model IfNoneMatch for PutObject.
         # Add the documented header before the SDK signs the request.
+        # Each R2 on a shared client adds this handler, and assigning a header
+        # that is present would send it twice, which breaks the signature.
         def create_only(request, **_):
+            del request.headers['If-None-Match']
             request.headers['If-None-Match'] = '*'
 
         client.meta.events.register('before-sign.s3.PutObject', create_only)
@@ -565,7 +568,8 @@ def storage_errors():
         yield
     except ClientError as error:
         status = error.response.get('ResponseMetadata', {}).get('HTTPStatusCode')
-        raise ValueError(f'R2 {error.operation_name} failed with HTTP status {status}') from None
+        code = error.response.get('Error', {}).get('Code')
+        raise ValueError(f'R2 {error.operation_name} failed with HTTP status {status} ({code})') from None
     except BotoCoreError as error:
         raise ValueError(f'R2 cache request failed with {type(error).__name__}') from None
 
