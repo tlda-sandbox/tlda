@@ -43,6 +43,21 @@ stays settled.
   even if the requester is editing a document. Warn briefly about the reconnect,
   deploy, and verify the fix in the app without asking for a pause or a second
   confirmation. Honor quiet windows and any limits the requester sets.
+- **Run the release checks on the exact commit you will push,** whenever it
+  changes `src/`, `server/`, `daemon/` or `shared/` apart from tests:
+
+  ```bash
+  node bin/release-checks.mjs <commit> --checks chat,writing
+  ```
+
+  They try the real app: a private copy of that commit, in Chromium and WebKit,
+  with made-up people. `chat` checks that a chat you have scrolled up holds
+  still, and `writing` that no words are lost when a person and an agent edit
+  the same paper. Push only if it exits 0 and ends with "Nothing here blocks
+  the release." A check that could not run is not a pass. A later commit, even a
+  small one, needs its own run. A change that only looks unrelated to chat or
+  syncing is not a reason to skip them. See
+  [`tests/release-checks/README.md`](../tests/release-checks/README.md).
 - **Deploy through one deployer.** Two agents pushing independently cannot
   check each other's timing or each other's restarts.
 - Read `/api/build-info` and `/api/health` after the push, and confirm the
