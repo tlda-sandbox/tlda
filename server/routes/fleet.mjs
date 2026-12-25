@@ -14,6 +14,7 @@ import { announcePageJson } from '../../shared/pagination-announce.mjs'
 import fs from 'fs'
 import { missingLiteralLeanReference } from '../../shared/lean-line-reference.mjs'
 import { sendLeanSourcePage } from '../lib/lean-source-page.mjs'
+import { storeUpload } from '../lib/upload-store.mjs'
 import { readMarkdownHover, renderMarkdownHover } from '../lib/markdown-hover-preview.mjs'
 import path from 'path'
 import os from 'os'
@@ -190,10 +191,8 @@ export function persistUpload({ body, contentType = '', xFilename = null, upload
   // Never persist an empty upload — the bytes never arrived.
   if (!body || body.length === 0) return { error: 'empty upload — no file bytes received', status: 422 }
 
-  let name
-  if (origName) {
-    name = `${Date.now()}-${origName}`
-  } else {
+  let fileName = origName
+  if (!fileName) {
     let ext = 'png'
     if (body[0] === 0xFF && body[1] === 0xD8) ext = 'jpg'
     else if (body[0] === 0x47 && body[1] === 0x49) ext = 'gif'
@@ -202,11 +201,9 @@ export function persistUpload({ body, contentType = '', xFilename = null, upload
       const head = body.slice(0, 256).toString('utf8')
       if (head.includes('<svg') || (head.includes('<?xml') && head.includes('svg'))) ext = 'svg'
     }
-    name = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
+    fileName = `${Math.random().toString(36).slice(2, 8)}.${ext}`
   }
-  fs.mkdirSync(uploadDir, { recursive: true })
-  const filePath = path.join(uploadDir, name)
-  fs.writeFileSync(filePath, body)
+  const { name, path: filePath } = storeUpload({ uploadDir, fileName, body })
   return { value: { name, path: filePath, url: `/api/file?path=${encodeURIComponent(filePath)}` } }
 }
 
