@@ -216,6 +216,9 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
       if (after.chats !== before.chats) problems.push(`it made ${after.chats - before.chats} new chat${after.chats - before.chats > 1 ? 's' : ''} instead of only filtering this one`)
       if (after.mode !== before.mode) problems.push(`the chat was showing “${before.mode}” traffic and changed to “${after.mode}”`)
       return problems
+    } catch (error) {
+      await report.evidence('a name dropped, before the names panel closed', reader, await page.locator('.fleet-agents-shape:visible').allTextContents().catch(() => null))
+      throw error
     } finally {
       await page.evaluate(() => window.__tldraw_editor__.deleteShapes(['shape:checks-names'])).catch(() => {})
     }

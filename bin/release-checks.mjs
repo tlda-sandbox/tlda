@@ -57,6 +57,8 @@ try {
   if (tryout) cpSync(tryout, join(stage, 'your-script.mjs'))
   // The folder's files, without its history or anything Git ignores in it.
   if (folder) {
+    console.log(`Sending ${resolve(folder)} to the check machine, which other people use. It should be made up or already public; if it isn't, press Ctrl-C now.`)
+    execFileSync('sleep', ['5'])
     const files = spawnSync('git', ['-C', folder, 'ls-files', '-z', '-co', '--exclude-standard'], { encoding: 'utf8' })
     const names = files.status === 0 && files.stdout ? files.stdout.split('\0').filter(Boolean) : readdirSync(folder)
     for (const name of names) if (existsSync(join(folder, name))) cpSync(join(folder, name), join(stage, 'your-project', name), { recursive: true })
