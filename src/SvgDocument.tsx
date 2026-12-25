@@ -566,7 +566,10 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   const [layoutVersion, setLayoutVersion] = useState(0)
 
   // --- Screenshot capture state ---
-  const [screenshotCapture, setScreenshotCapture] = useState<import('./hooks/useYjsSignals').ScreenshotCaptureState | null>(null)
+  // Requests are drawn one at a time, in the order they came.
+  const [screenshotCaptures, setScreenshotCaptures] = useState<import('./hooks/useYjsSignals').ScreenshotCaptureState[]>([])
+  const addScreenshotCapture = useCallback((capture: import('./hooks/useYjsSignals').ScreenshotCaptureState) => setScreenshotCaptures(queue => [...queue, capture]), [])
+  const closeScreenshotCapture = useCallback(() => setScreenshotCaptures(queue => queue.slice(1)), [])
 
   // --- Panels local toggle (hide bottom panels locally) ---
   const [panelsLocal, setPanelsLocal] = useState(true)
@@ -757,7 +760,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     editorRef, editorMounted, document,
     proofDataRef, setProofDataReady, setProofFetchSeq,
     panelsLocalRef,
-    setScreenshotCapture,
+    addScreenshotCapture,
     onReloadResult: useCallback((result: ReloadResult | null) => {
       if (!result) {
         setRemapWarnings([])
@@ -1289,11 +1292,13 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     <>
       <div className="bottom-panels">
         {controls.beforePanels?.(controlState)}
-      {screenshotCapture && editorRef.current && (
+      {screenshotCaptures.length > 0 && editorRef.current && (
         <ScreenshotCapture
+          key={screenshotCaptures[0].requestTimestamp}
           mainEditor={editorRef.current}
-          capture={screenshotCapture}
-          onClose={() => setScreenshotCapture(null)}
+          capture={screenshotCaptures[0]}
+          waiting={screenshotCaptures.length > 1}
+          onClose={closeScreenshotCapture}
         />
       )}
       {panelsLocal && getFormatConfig(document.format).showScrollyOverlay && editorMounted && editorRef.current && (

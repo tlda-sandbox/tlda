@@ -2639,7 +2639,10 @@ const handleToolWithOutput = withToolOutput(async (request) => {
           } catch {
             cached = null; // 404 until the viewer replies — keep polling
           }
-          if ((cached?.data || cached?.error) && (cached.timestamp || 0) >= reqTs) { result = cached; break; }
+          // Another agent's picture can land while this one waits. A tab opened before
+          // replies named their request is judged by time alone, as it was.
+          const mine = cached?.requestTimestamp ? cached.requestTimestamp === reqTs : (cached?.timestamp || 0) >= reqTs;
+          if ((cached?.data || cached?.error) && mine) { result = cached; break; }
         }
         if (!result?.data) {
           deliverOperationMailboxCompletion(mailbox, 'failed', {
