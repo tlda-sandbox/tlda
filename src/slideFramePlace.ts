@@ -207,9 +207,11 @@ export async function resolveSlideFrame(path: string, place: Place, fetcher: typ
     : { deck: true, at: null, problem: `No ${slidePlaceLabel(place)} in ${path} as served now.` }
 }
 
+// The frame shows one slide. In a narrow one Reveal would lay the deck out as a
+// scrolling page and start it at slide one; an activation width of 0 stops that.
 export const frameSrc = (path: string, at: Address, library?: boolean) => {
   const sep = path.includes('?') ? '&' : '?'
-  return `${path}${sep}${library ? '_tldaLibrary=1&' : ''}_tldaH=${at.indexh}&_tldaV=${at.indexv}`
+  return `${path}${sep}${library ? '_tldaLibrary=1&' : ''}_tldaH=${at.indexh}&_tldaV=${at.indexv}&scrollActivationWidth=0`
 }
 // A section: the page itself, at its heading, source line, or top when fragmentless.
 export const sectionSrc = (frame: AnnotationViewerSlideFrame) => {

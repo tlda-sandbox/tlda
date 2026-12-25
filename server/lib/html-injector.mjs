@@ -3235,6 +3235,21 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
     return !deckModeFlag && isEmbedded;
   }
 
+  // The slide a deck address names, in Reveal's phone layout: #slide-id,
+  // #/slide-id, or #/h/v.
+  function slideNamedByHash(hash, doc, oneBased) {
+    var name = String(hash || '').replace(/^#\\/?/, '');
+    try { name = decodeURIComponent(name); } catch (e) { return null; }
+    var numbers = /^(\\d+)(?:\\/(\\d+))?(?:\\/\\d+)?$/.exec(name);
+    if (numbers) {
+      var base = oneBased ? 1 : 0;
+      return doc.querySelector('.slides section[data-index-h="' + Math.max(0, numbers[1] - base) +
+        '"][data-index-v="' + Math.max(0, (numbers[2] || base) - base) + '"]');
+    }
+    var element = name && (doc.getElementById(name) || doc.getElementById(name.split('/')[0]));
+    return element ? element.closest('.slides section') : null;
+  }
+
   function readSlideBackground() {
     // Effective color only: the theme var (--r-background-color) names what the
     // deck would paint opaque, not what shows once the containers go
@@ -4087,10 +4102,28 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
       '.reveal .slides section, .reveal .slides section.scrollable { overflow: visible !important; max-height: none !important; contain: none !important; }',
       'body.reveal-scroll[data-tlda-capture-isolated="1"] .scroll-page:not([data-tlda-capture-active="1"]), body[data-tlda-capture-isolated="1"] .reveal-scroll .scroll-page:not([data-tlda-capture-active="1"]) { visibility: hidden !important; pointer-events: none !important; }'
     );
+    // On a phone Reveal scrolls the deck inside <body>. Left visible by the
+    // rule above, <body> cannot scroll, and Reveal stays on slide one.
+    var opensAlone = window.parent === window && !deckMode;
+    if (opensAlone) styleRules.push(
+      'html:has(> body.reveal-scroll) { overflow: hidden !important; }',
+      'body.reveal-viewport.reveal-scroll { overflow-x: hidden !important; overflow-y: auto !important; }',
+    );
     if (!deckMode) styleRules = styleRules.concat(tldaNavHideRules);
     var style = document.createElement('style');
     style.textContent = styleRules.join('\\n');
     document.head.appendChild(style);
+
+    // Reveal turned to its phone layout before it read the address. Go to the
+    // slide's page itself: Reveal.slide() stops a slide short late in a deck.
+    if (opensAlone && Reveal.isScrollView && Reveal.isScrollView()) {
+      var opened = slideNamedByHash(window.__tldaOpenedHash, document, Reveal.getConfig().hashOneBasedIndex);
+      var openedPage = opened && opened.closest('.scroll-page');
+      if (openedPage) {
+        openedPage.scrollIntoView({ block: 'start', behavior: 'instant' });
+        history.replaceState(history.state, '', window.__tldaOpenedHash);
+      }
+    }
 
     // Read AFTER the rules above apply: reading earlier sees quarto's own
     // body background and caches it, and the +50ms report then posts that
@@ -5262,6 +5295,8 @@ const SLIDES_HEAD_SCRIPT = `
   // restore reveal's own section geometry rule by rule.
   var standaloneLayout = document.getElementById('tlda-standalone-deck-layout');
   if (standaloneLayout) standaloneLayout.remove();
+  // On a phone Reveal writes slide one over the address before the bridge runs.
+  window.__tldaOpenedHash = window.location.hash;
   // Reveal's layout notification bubbles from its wrapper. It is not a native
   // window resize: feeding it back into Reveal's window listener re-enters
   // layout. Install before Reveal binds, while retaining wrapper subscribers.
