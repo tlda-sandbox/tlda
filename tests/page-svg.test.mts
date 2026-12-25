@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
-import { PAGE_SVG, visiblePaperInk } from '../src/pageSvg.ts'
+import { PAGE_SVG, pageTextColumn, visiblePaperInk } from '../src/pageSvg.ts'
 
 test("a paper page's own SVG is found past the download button's icon", () => {
   const { document } = new JSDOM(`<div data-shape-id="shape:p1">
@@ -36,4 +36,19 @@ test('pan evidence distinguishes an empty page from its icons and a mounted pane
   content.getBoundingClientRect = () => new dom.window.DOMRect(0, 110, 80, 80)
   assert.deepEqual(measure(), { pages: 0, nodes: 0, emptyPageContainers: 0 })
   dom.window.close()
+})
+
+test("a page's text column is as wide as its lines are drawn, not as long as its paragraphs", () => {
+  const { document } = new JSDOM('<svg><defs><text id="glyph"/></defs><text id="paragraph" x="42"/><text id="line"/><text id="empty"/><text id="hidden"/></svg>').window
+  const svg = document.querySelector('svg')! as unknown as SVGSVGElement
+  const measures = (id: string, getBBox: () => unknown, length = 0) => Object.assign(document.getElementById(id)!, { getBBox, getComputedTextLength: () => length })
+  Object.defineProperty(svg, 'viewBox', { value: { baseVal: { x: -72, y: -72, width: 612, height: 792 } } })
+  assert.equal(pageTextColumn(svg), null, 'nothing can be measured yet')
+  // Measured on a real paper: one paragraph, 3176 units end to end.
+  measures('paragraph', () => ({ x: 27, width: 416 }), 3176)
+  measures('line', () => ({ x: 0, width: 471 }), 471)
+  measures('empty', () => ({ x: -500, width: 0 }))
+  measures('hidden', () => { throw new Error('not rendered') })
+  measures('glyph', () => ({ x: -900, width: 5000 }))
+  assert.deepEqual(pageTextColumn(svg), { left: 72 / 612, right: (72 + 471) / 612 })
 })
