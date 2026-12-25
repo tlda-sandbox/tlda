@@ -3,28 +3,10 @@ import { stopEventPropagation, type Editor, type TLShapeId } from 'tldraw'
 import type { AnchorDocument } from '../annotationSourceAnchor'
 import { ProjectContext } from '../PanelContext'
 import { linkifyArrowRefs, linkifyAtRefs, linkifyLeanPairs, type LabelRegionInfo } from '../docLinks'
-import { PDF_HEIGHT } from '../layoutConstants'
-import { SYNCTEX_VIEWBOX_OFFSET } from '../synctexAnchor'
 import { SPATIAL_MAP_ZOOM, SPATIAL_MID_ZOOM } from '../spatialDocumentWorld'
-// @ts-ignore — vanilla JS module
-import { getHumanId, getDeviceId, isDeviceReady } from '../fleet/fleet-data.mjs'
-import {
-  dispatchManagedAnnotationViewerHide,
-  dispatchManagedAnnotationViewerRequest,
-} from '../wm/annotation-viewer-surface'
+import { previewPaperPlace } from '../paperPlacePreview'
+import { dispatchManagedAnnotationViewerHide } from '../wm/annotation-viewer-surface'
 import { bindPreviewEyes, eyeOpenDelayMs, insertPreviewEyes } from '../previewEye'
-
-function currentManagedSurfaceOwner() {
-  if (!isDeviceReady()) return { userId: '', deviceId: '' }
-  return { userId: getHumanId(), deviceId: getDeviceId() }
-}
-
-function managedViewportSize() {
-  return {
-    w: typeof window === 'undefined' ? 1200 : window.innerWidth,
-    h: typeof window === 'undefined' ? 800 : window.innerHeight,
-  }
-}
 
 type Note = { id: TLShapeId; meta?: Record<string, unknown> }
 type InboxOrigin = { editor: Editor; id: TLShapeId }
@@ -87,33 +69,8 @@ export function useNoteLinks(editor: Editor, shape: Note, contentEl: HTMLDivElem
       docLinkHoverTimerRef.current = setTimeout(() => {
         const page = parseInt(target.dataset.refPage || '')
         const yTop = parseFloat(target.dataset.refYTop || '')
-        if (isNaN(page) || !pageDoc) return
-        const pageIdx = page - 1
-        if (pageIdx < 0 || pageIdx >= pageDoc.pages.length) return
-        const pageBounds = pageDoc.pages[pageIdx].bounds
-        const REGION_H = pageBounds.height * 0.3
-        let cy: number
-        if (!isNaN(yTop)) {
-          const scale = pageBounds.height / PDF_HEIGHT
-          // The build measures from inside the page's top margin.
-          cy = pageBounds.y + (yTop + SYNCTEX_VIEWBOX_OFFSET) * scale
-        } else {
-          cy = pageBounds.y + pageBounds.height / 2
-        }
-        const bounds = { x: pageBounds.x, y: cy - REGION_H / 2, w: pageBounds.width, h: REGION_H }
-        const chipRect = target.getBoundingClientRect()
-        const label = target.textContent?.trim() || `p.${page}`
-        dispatchManagedAnnotationViewerRequest({
-          surfaceKey: `${shape.id}:math-note-doc-link:${label}:${page}:${isNaN(yTop) ? 'page' : yTop}`,
-          bounds,
-          shapeIds: [],
-          label,
-          chipRect: { left: chipRect.left, top: chipRect.top, right: chipRect.right, bottom: chipRect.bottom, width: chipRect.width, height: chipRect.height },
-          owner: currentManagedSurfaceOwner(),
-          source: `${shape.id}:doc-link:${target.dataset.refValue || label}`,
-          viewport: managedViewportSize(),
-          pinned,
-        })
+        if (isNaN(page)) return
+        previewPaperPlace({ link: target, place: { page, pdfY: isNaN(yTop) ? undefined : yTop }, pages: pageDoc.pages, from: shape.id, pinned })
       }, delayMs)
   }, [pageDoc, shape.id])
 

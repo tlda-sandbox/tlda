@@ -54,6 +54,7 @@ import { initVoice, setVoiceTarget, resetTranscript, restartRecording, toggleRec
 // @ts-ignore — vanilla JS module
 import { getAgents, getHumanId, getHumanName, getDeviceId, getLastViewingContext, isDeviceReady, updateEventById, sendViewingContext, setViewingEnrichFn, setFleetEventsLiveTailPinned, clearFleetEventsLiveTailPinned, oldestBufferedEventCursor, requestEarlierBufferedChatHistory, chatTailWindowHandler, emptyChatOnlyState, recordBrowserActivityRendered, fleetDurable, fleetEphemeral, sendKey, getLastEventId, convertChatEvent, noteRenameFilterRewrite } from '../fleet/fleet-data.mjs'
 import { openOutlineLink } from '../outlineLink'
+import { previewPaperPlace } from '../paperPlacePreview'
 // Deliberately NOT calling forgetPanel() on unmount: a panel's tail state
 // surviving a remount is informative — the viewport-driven unmount at the bottom
 // of this file tears down every subscription, and a remount whose tail goes
@@ -4784,36 +4785,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRa
         }
         if (!resolved) return
 
-        // Convert resolved ref to canvas bounds for AnnotationViewer
-        const pageIdx = resolved.page - 1
-        if (pageIdx < 0 || pageIdx >= doc.pages.length) return
-        const pageBounds = doc.pages[pageIdx].bounds
-        const REGION_H = pageBounds.height * 0.3  // show ~30% of the page around the reference
-        let cy: number
-        if (resolved.pdfY != null) {
-          const scale = pageBounds.height / PDF_HEIGHT
-          cy = pageBounds.y + resolved.pdfY * scale
-        } else {
-          cy = pageBounds.y + pageBounds.height / 2
-        }
-        const bounds = {
-          x: pageBounds.x,
-          y: cy - REGION_H / 2,
-          w: pageBounds.width,
-          h: REGION_H,
-        }
-	        const chipRect = target.getBoundingClientRect()
-	        const label = target.textContent?.trim() || `p.${resolved.page}`
-	        dispatchManagedAnnotationViewerRequest({
-	          surfaceKey: `${shape.id}:doc-link:${label}:${resolved.page}:${resolved.pdfY ?? 'page'}`,
-	          bounds,
-	          shapeIds: [],
-	          label,
-	          chipRect: { left: chipRect.left, top: chipRect.top, right: chipRect.right, bottom: chipRect.bottom, width: chipRect.width, height: chipRect.height },
-	          owner: currentManagedSurfaceOwner(),
-	          source: `${shape.id}:doc-link:${target.dataset.refValue || label}`,
-	          viewport: managedViewportSize(),
-	        })
+        previewPaperPlace({ link: target, place: resolved, pages: doc.pages, from: shape.id })
 	      }, 800)
     }
 
