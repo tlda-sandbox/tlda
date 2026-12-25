@@ -23,7 +23,7 @@ function declarations(path, names) {
 const source = [
   declarations('../src/shapes/appReaderHost.tsx', ['isFleetDocviewShapeRecord', 'memberLayoutDocview']),
   declarations('../src/shapes/fleet-ownership.ts', ['isFleetShapeForOwnerKey', 'isMyFleetShape']),
-  declarations('../src/shapes/document-pages.ts', ['asShapeLike', 'isDocumentPageShape']),
+  declarations('../src/shapes/document-pages.ts', ['asShapeLike', 'isDocumentPageShape', 'isDocumentColumn']),
   declarations('../src/loaders/deckWriting.ts', ['DECK_WRITING_KIND', 'isDeckWritingShape']),
 ].join('\n')
 const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
@@ -103,6 +103,17 @@ test('ordinary document refs leave the verification panel available for Uses', (
 test('imported spatial documents do not expand the membership extent', () => {
   const imported = { ...document, id: 'shape:imported', x: -90000, meta: { spatialWorldDocument: true } }
   assert.equal(select(editor([panel('shape:far', { x: -24533 })], [document, imported])), undefined)
+})
+
+test('a panel beside any of the project\'s documents qualifies, and one between them does not', () => {
+  const notes = { ...document, id: 'shape:notes', x: 90800, props: { w: 800, h: 1200 }, meta: { spatialWorldDocument: true, materializedDoc: 'project' } }
+  for (const documents of [[document, notes], [notes]]) {
+    const beside = panel('shape:beside-notes', { x: 90258, y: -717 })
+    assert.equal(select(editor([beside], documents)), beside)
+    assert.equal(select(editor([panel('shape:between', { x: 45000, y: -717 })], documents)), undefined)
+  }
+  const besidePaper = panel('shape:beside-paper')
+  assert.equal(select(editor([besidePaper], [document, notes])), besidePaper)
 })
 
 test('no document or no owned panel still yields no selection', () => {
