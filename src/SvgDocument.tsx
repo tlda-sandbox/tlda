@@ -1566,9 +1566,9 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             // A dvisvgm <view> is a navigation viewport (nearly a full page tall),
             // not the labelled passage's bounds. Use its full box only when no
             // source-map page resolved; when the anchor sits on the resolved page,
-            // its top is hyperref's rendered destination, which trims preceding-
-            // paragraph bleed that SyncTeX attaches to \begin{equation}/\begin{...}
-            // without adopting the page-sized height.
+            // its top is hyperref's rendered destination. SyncTeX can record the
+            // passage's first line in the paragraph before it or the one after,
+            // so start at that destination without adopting the page-sized height.
             const candidateEntry = anchorIndex.get(anchorId)
             const entry = candidateEntry && (!targetName || document.pages.some(p => p.shapeId === candidateEntry.pageShapeId && p.targetName === targetName)) ? candidateEntry : undefined
             if (entry) {
@@ -1592,7 +1592,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
                   yBottom = Math.min(PDF_HEIGHT, viewTop + viewHeight)
                 }
               } else if (svgPageIdx + 1 === page && viewTop != null) {
-                if (hasSourceRegion && smMatch?.yBottom != null && viewTop > yTop && viewTop < yBottom) {
+                if (hasSourceRegion && smMatch?.yBottom != null && viewTop < yBottom) {
                   yTop = viewTop
                 } else if (!hasSourceRegion || smMatch?.yBottom == null || viewTop >= yBottom) {
                   yTop = viewTop

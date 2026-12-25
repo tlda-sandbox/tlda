@@ -69,6 +69,14 @@ test('a same-page hyperref <view> trims preceding-paragraph bleed from SyncTeX w
   assert.ok(Math.abs(reference.yBottom - 325.2) < 0.001, `expected preserved passage yBottom 325.2, got ${reference.yBottom}`)
 })
 
+test('a passage SyncTeX records below its own equation starts at the link destination', () => {
+  const reference = navigateWith(
+    { label: 'eq:depth', type: 'eq', number: '1', page: 1, yTop: 152.7, yBottom: 182.7 },
+    { anchorIndex: new Map([['loc426', { pageShapeId: 'page:one', viewBox: '-9 120 486 663.862' }]]) },
+  )
+  assert.deepEqual([reference.yTop, reference.yBottom], [192, 254.7])
+})
+
 test('an unmapped SVG anchor still navigates through its rendered destination', () => {
   const reference = navigateWith(null)
   assert.equal(reference.page, 1)
