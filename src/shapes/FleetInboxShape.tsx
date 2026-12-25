@@ -17,7 +17,10 @@ import {
   stopEventPropagation,
   useEditor,
   useValue,
+  type TLShapeId,
 } from 'tldraw'
+import { linkifyNote, useNoteLinks } from './useNoteLinks'
+import type { LabelRegionInfo } from '../docLinks'
 import { useToasts } from './shapeToasts'
 import { fleetInboxProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 import { fleetParticipantResolver } from '../fleet/participant-resolver'
@@ -144,7 +147,7 @@ interface RibbonTask {
 }
 
 interface DocNote {
-  id: string            // the math-note shape id (also the annotation-viewer target)
+  id: TLShapeId         // the math-note shape id (also the annotation-viewer target)
   text: string          // full note body, rendered in the detail view
   preview: string       // one-line text preview
   file: string
@@ -367,7 +370,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
   // Proof-dependency graph for this doc (proof-info.json `pairs[]`). The cascade
   // engine runs over it client-side, so structural invalidation needs no server
   // round-trip. Reloaded on a rebuild (the shared cache clears on signal:reload).
-  const [proofInfo, setProofInfo] = useState<{ pairs?: any[] } | null>(null)
+  const [proofInfo, setProofInfo] = useState<{ pairs?: any[]; labelRegions?: Record<string, LabelRegionInfo> } | null>(null)
   useEffect(() => {
     if (!projectName) return
     let live = true
@@ -934,7 +937,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
           <FleetTaskDetail task={activeItem.task} myId={myId} onAssign={assignTask} />
         ) : activeItem ? (
           <div className="fleet-inbox-modal-pop-wrap">
-            <ItemDetail item={activeItem} onApprove={approveNode} />
+            <ItemDetail item={activeItem} onApprove={approveNode} inboxId={shape.id} labels={proofInfo?.labelRegions} />
           </div>
         ) : (
           <InboxList
@@ -1243,17 +1246,29 @@ function InboxList(props: InboxListProps) {
   )
 }
 
-function ItemDetail({ item, onApprove }: { item: PaperDetailItem; onApprove: (t: NodeTask) => void }) {
+type InboxNoteContext = { inboxId: TLShapeId; labels?: Record<string, LabelRegionInfo> }
+
+function InboxNoteBody({ note, inboxId, labels }: InboxNoteContext & { note: DocNote }) {
+  const editor = useEditor()
+  const paper = (window as any).__tldraw_editor__ || editor
+  const shape = paper.getShape(note.id) ?? note
+  const [body, setBody] = useState<HTMLDivElement | null>(null)
+  const { handleDocLinkClick, handleContentKeyDown } = useNoteLinks(paper, shape, body, { editor, id: inboxId })
+  const html = linkifyNote(inboxRenderMarkdown(esc(note.text || note.preview || '(empty note)')), shape, labels ?? {})
+  return <div ref={setBody} className="fleet-inbox-detail-body" onClick={handleDocLinkClick}
+    onKeyDown={handleContentKeyDown} dangerouslySetInnerHTML={{ __html: html }} />
+}
+
+function ItemDetail({ item, onApprove, inboxId, labels }: InboxNoteContext & { item: PaperDetailItem; onApprove: (t: NodeTask) => void }) {
   const detailRef = useRef<HTMLDivElement>(null)
   useWheelScroll(detailRef)
 
   if (item.kind === 'note') {
     const note = item.note
-    const html = inboxRenderMarkdown(esc(note.text || note.preview || '(empty note)'))
     return (
       <div ref={detailRef} className="fleet-inbox-detail">
         <div className="fleet-inbox-detail-kicker">Open note</div>
-        <div className="fleet-inbox-detail-body" dangerouslySetInnerHTML={{ __html: html }} />
+        <InboxNoteBody note={note} inboxId={inboxId} labels={labels} />
         <div className="fleet-inbox-detail-meta">{note.line != null ? `line ${note.line}` : 'unanchored'}{note.file ? ` · ${note.file}` : ''}</div>
       </div>
     )
