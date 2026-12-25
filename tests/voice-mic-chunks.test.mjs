@@ -181,3 +181,31 @@ test('with quiet, or only a click, since the last final a send does not wait', a
     assert.equal((await pressEnterAfterFirstSentence(0.5, 20)).waited, false)
   } finally { __test.resetForVoiceTest() }
 })
+
+test('only sound sent to Deepgram for the current message makes a send wait', async () => {
+  const loud = async () => { for (let i = 0; i < 100; i++) mic.quantum(0.05); await wait(50) }
+  const firstSentence = () => {
+    __test.deepgramMessage({ type: 'transcript', epoch: __test.state().speechEpoch, text: 'Next', is_final: false })
+    __test.deepgramMessage({ type: 'transcript', epoch: __test.state().speechEpoch, text: 'Next.', is_final: true })
+  }
+  try {
+    // A hidden tab sends nothing, so nothing is owed for what the mic hears there.
+    await dictate(); firstSentence()
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    await loud()
+    delete document.hidden
+    assert.equal(submitWhenVoiceFinal(() => {}), false)
+
+    // Focusing the same composer again keeps what is owed; a message boundary clears it.
+    __test.resetForVoiceTest(); await dictate(); firstSentence(); await loud()
+    const textarea = [...document.querySelectorAll('textarea')].at(-1)
+    const handle = { getSendTargets: () => ['fleet:test'], getAgentNames: () => ({ 'fleet:test': 'test' }) }
+    setVoiceTarget(textarea, handle)
+    let submitted = false
+    assert.equal(submitWhenVoiceFinal(() => { submitted = true }), true)
+    await until(() => submitted)
+    __test.resetForVoiceTest(); await dictate(); firstSentence(); await loud()
+    __test.advanceSpeechEpoch('send')
+    assert.equal(submitWhenVoiceFinal(() => {}), false)
+  } finally { delete document.hidden; __test.resetForVoiceTest() }
+})

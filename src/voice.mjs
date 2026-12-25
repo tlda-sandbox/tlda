@@ -644,6 +644,7 @@ function advanceSpeechEpoch(reason) {
     _carriedSpeechEpoch = null
     _editShownInterim = ''
     _nativeComposition = null
+    _soundMsSinceFinal = 0
   } else {
     _carriedSpeechEpoch = _speechEpoch
     // After a second edit the visible interim is only the continuation.
@@ -2844,6 +2845,7 @@ export function highlightInterimStart(applyEdit) {
 export function releaseHighlightVoice(applyEdit) {
   if (_pendingVoiceSend?.highlight === applyEdit) {
     clearTimeout(_pendingVoiceSend.timer)
+    clearTimeout(_pendingVoiceSend.settleTimer)
     _pendingVoiceSend = null
   }
   if (!ownsHighlightVoice(applyEdit)) return
@@ -3901,6 +3903,7 @@ function resolvePendingVoiceSend(reason) {
   if (!pending) return
   _pendingVoiceSend = null
   clearTimeout(pending.timer)
+  clearTimeout(pending.settleTimer)
   showPendingTrickleWords()
   vlog('pending send resolved', { reason, waitedMs: Date.now() - pending.armedAt })
   pending.submit()
@@ -5508,8 +5511,9 @@ async function startDeepgramMic() {
       : performance.now()
     const level = pcmInputLevel(pcm)
     setMicInputLevel(level)
-    if (level >= UNANSWERED_SPEECH_LEVEL) _soundMsSinceFinal += pcm.byteLength / 32 // 16 kHz, 16-bit
-    sendDeepgramAudioChunk(pcm, capturedAt)
+    // Only audio on its way to Deepgram can have words still to come back.
+    const taken = sendDeepgramAudioChunk(pcm, capturedAt)
+    if (taken && level >= UNANSWERED_SPEECH_LEVEL) _soundMsSinceFinal += pcm.byteLength / 32 // 16 kHz, 16-bit
   }
   micStartPhase('audio-worklet-source-connect')
   source.connect(_deepgramWorklet)
@@ -6481,6 +6485,7 @@ export const __test = {
   replaceDeepgramMicStream(opts) { return replaceDeepgramMicStream(opts) },
   noteDeepgramPcmFrameForTest(hasNonZero, atMs) { _deepgramSuppressionMonitor?.notePcmFrame(hasNonZero, atMs) },
   resetForVoiceTest() {
+    _soundMsSinceFinal = 0
     _voiceFrames = newVoiceFrames()
     _voiceTransitions.reset()
     stopDeepgramBacklogDrain()
