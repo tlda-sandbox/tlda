@@ -1,4 +1,4 @@
-import { imageBitmapToDataUrl, WEBR_CDN_BASE_URL } from '../../deckRSession'
+import { imageBitmapToDataUrl, mountSharedPackageImage, WEBR_CDN_BASE_URL } from '../../deckRSession'
 import { classroomTableMarkdown } from '../../../server/lib/classroom-result-table.mjs'
 import {
   explicitParallelPlan,
@@ -7,7 +7,7 @@ import {
   needsFutureParallel,
   TLDA_WEBR_FUTURE_BACKEND_R,
 } from '../../../server/lib/classroom-webr-parallel.mjs'
-import { ClassroomWebRWorkerPool } from './classroom-webr-workers'
+import { ClassroomWebRWorkerPool, mountResourcesInWebR } from './classroom-webr-workers'
 
 const captureTables = `local({
   tables <- list()
@@ -72,31 +72,12 @@ async function resultTable(table) {
   return classroomTableMarkdown({ headings, rows, numeric, dimensions })
 }
 
-async function mountResourcesInWebR(webR, resources) {
-  if (!Array.isArray(resources) || !resources.length || !webR?.FS) return
-  const rootDir = (await webR.evalRString('getwd()').catch(() => '/home/web_user')) || '/home/web_user'
-  for (const relPath of resources) {
-    try {
-      const response = await fetch(new URL(relPath, location.href), { credentials: 'same-origin' })
-      if (!response.ok) continue
-      const bytes = new Uint8Array(await response.arrayBuffer())
-      const parts = relPath.split('/').filter(Boolean)
-      let dir = rootDir
-      for (const segment of parts.slice(0, -1)) {
-        dir = `${dir}/${segment}`
-        try { await webR.FS.mkdir(dir) } catch { /* directory may already exist */ }
-      }
-      await webR.FS.writeFile(`${dir}/${parts.at(-1)}`, bytes)
-    } catch {
-      // Best-effort resource mount; code that does not need this file still runs.
-    }
-  }
-}
-
 export function classroomNotebookR(setupByQuestion, {
   showTables = true,
   isPhone = false,
   getPreamble = () => [],
+  getSharedImage = () => null,
+  standalone = false,
   getResources = () => [],
   onWorkerChange = null,
 } = {}) {
@@ -207,16 +188,22 @@ export function classroomNotebookR(setupByQuestion, {
       const warnings = []
 
       if (!preambleInitialized) {
-        preambleInitialized = true
-        await mountResourcesInWebR(webR, getResources())
+        const image = getSharedImage()
+        if (image) {
+          const runtime = document.querySelector('script[src$="/live-runtime.js"]')
+          await mountSharedPackageImage(webR, runtime?.src, image, true)
+        }
+        await mountResourcesInWebR(webR, await workerPool.fetchResources())
         for (const chunk of getPreamble()) {
           if (!chunk?.trim()) continue
           try {
             await webR.evalRVoid(chunk)
           } catch (error) {
+            if (standalone) throw new Error(`Notebook setup failed. ${error.message}`)
             warnings.push(`Setup note: ${error.message}`)
           }
         }
+        preambleInitialized = true
       }
 
       const setup = setupByQuestion.get(question)

@@ -17,7 +17,7 @@ import {
 } from '../../extensions/hw-notebook/_extensions/hw-notebook/strip-solutions.mjs'
 import { renderStudentHomework } from '../../extensions/hw-notebook/_extensions/hw-notebook/render-handout.mjs'
 import { handoutDocumentReferences } from './classroom-handout-references.mjs'
-import { buildStandaloneZipBytes } from './classroom-standalone-notebook.mjs'
+import { buildStandaloneZipBytes, readStandaloneHandout } from './classroom-standalone-notebook.mjs'
 import { createLocalStandaloneAdapter } from '../../src/classroom/notebook/local-standalone-adapter.js'
 import { prepareClassroomQmdDraft } from './classroom-qmd-chunks.mjs'
 import {
@@ -203,6 +203,17 @@ test('localStandaloneAdapter reports honest tab-only status when storage is deni
   const unzipped = unzipSync(zipBytes)
   assert.match(Buffer.from(unzipped['storage-denied-hw/storage-denied-hw.qmd']).toString('utf8'), /My unrun in-memory edit 42\./)
   assert.equal(Buffer.from(unzipped['storage-denied-hw/data/input.csv']).toString('utf8'), 'x\n1\n2\n')
+  const handout = readStandaloneHandout(zipBytes, 'storage-denied-hw')
+  assert.equal(handout.length, 2)
+  assert.deepEqual(readStandaloneHandout(zipBytes, 'different-assignment'), [])
+  const draft = editedQmd.replace('Storage Test', 'Browser title').replace('My unrun in-memory edit 42.', 'One\ntwo')
+  const filled = unzipSync(buildStandaloneZipBytes({ stem: 'storage-denied-hw', documentText: draft, handout }))
+  assert.equal(new TextDecoder().decode(filled['storage-denied-hw/storage-denied-hw.qmd']),
+    editedQmd.replace('My unrun in-memory edit 42.', 'One\ntwo'))
+  assert.deepEqual(filled['storage-denied-hw/data/input.csv'], unzipped['storage-denied-hw/data/input.csv'])
+  assert.throws(() => buildStandaloneZipBytes({
+    stem: 'storage-denied-hw', documentText: draft.replace('ans-exr-1', 'ans-exr-2'), handout,
+  }), /different answer boxes/)
 
   // 2. Normal storage reload: edits persist across a fresh adapter instance
   const backingMap = new Map()
@@ -228,11 +239,14 @@ test('localStandaloneAdapter reports honest tab-only status when storage is deni
   assert.equal(firstStatuses.at(-1)?.msg, 'Saved locally in this browser')
 
   const reloadStatuses = []
+  const setup = ['```{r}', '#| setup: true', 'n <- 8', '```', ''].join('\n')
   const secondAdapter = createLocalStandaloneAdapter({
     notebookId: 'storage-ok-hw',
     indexedDbFactory: null,
     localStorageImpl: workingStorage,
-    fetchImpl: async () => new Response(baseQmd, { status: 200 }),
+    fetchImpl: async () => new Response(setup + baseQmd, { status: 200 }),
+    assetPaths: ['data/sample.csv', 'style.css', '../outside.csv', 'https://example.org/data.csv'],
+    rContext: JSON.stringify({ chunks: ['library(ggplot2)'] }),
     qmdUrl: 'storage-ok-hw.qmd',
   })
   const reloadedDraft = await secondAdapter.openDraft(
@@ -241,6 +255,9 @@ test('localStandaloneAdapter reports honest tab-only status when storage is deni
   )
   assert.equal(reloadStatuses.at(-1)?.msg, 'Restored local draft from this browser')
   assert.match(reloadedDraft.document, /My unrun in-memory edit 42\./)
+  assert.deepEqual(reloadedDraft.metadata.setupChunks, ['library(ggplot2)', 'n <- 8'])
+  assert.deepEqual(reloadedDraft.metadata.resources, ['data/sample.csv'])
+  assert.doesNotMatch(reloadedDraft.document, /n <- 8/)
 })
 
 test('buildStandaloneZipBytes uses staged solution-free baseFiles and overlays edited QMD and linked uploads', () => {

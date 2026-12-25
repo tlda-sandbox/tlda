@@ -1,7 +1,8 @@
-import { zipSync, strToU8 } from 'fflate'
+import { unzipSync, zipSync, strToU8 } from 'fflate'
 import { classroomAttachmentLinked, classroomLinkedAttachmentMessage, classroomLinkedPaths } from './classroom-library-links.mjs'
 import { validateCropMeta, validateSafeSvgMarkup } from './classroom-crop.mjs'
 import { CLASSROOM_TABLE_LIMIT } from './classroom-result-table.mjs'
+import { fillClassroomHandout } from './classroom-qmd-chunks.mjs'
 
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024
 const MAX_SVG_BYTES = 4 * 1024 * 1024
@@ -290,6 +291,23 @@ function normalizeArchiveRelativePath(rawPath) {
   return parts.join('/')
 }
 
+export function isNotebookResource(path) {
+  return typeof path === 'string' && normalizeArchiveRelativePath(path) === path &&
+    !path.includes(':') && /\.(?:csv|tsv|wav|rds|rdata|json|txt)$/i.test(path)
+}
+
+// The checked handout is also the base for a portable download. Only its
+// data directory is mounted in WebR. Render support stays inside the ZIP.
+export function readStandaloneHandout(bytes, stem) {
+  const files = unzipSync(bytes, {
+    filter: ({ name }) => name.startsWith(`${stem}/`) && normalizeArchiveRelativePath(name) === name &&
+      (name === `${stem}/solution-callout.lua` || !solutionPath.test(name)),
+  })
+  return Object.entries(files).map(([name, bytes]) => ({ path: name.slice(stem.length + 1), bytes }))
+}
+
+const solutionPath = /(?:^|[/. _-])solutions?(?:[/. _-]|$)/i
+
 /**
  * Package a standalone student draft `.qmd`, any staged solution-free
  * assignment dependencies (`baseFiles`, preserving relative paths), and every
@@ -301,14 +319,21 @@ export function buildStandaloneZipBytes({
   documentText = '',
   libraryRows = [],
   baseFiles = [],
+  handout = [],
 } = {}) {
   const folder = safeDownloadStem(stem)
   const files = {}
+  if (handout.length) {
+    const source = handout.find(file => file.path === `${folder}.qmd`)
+    if (!source) throw new Error(`The downloaded handout is missing ${folder}/${folder}.qmd.`)
+    documentText = fillClassroomHandout(new TextDecoder().decode(source.bytes), documentText)
+    for (const file of handout) files[`${folder}/${file.path}`] = file.bytes
+  }
   if (Array.isArray(baseFiles)) {
     for (const entry of baseFiles) {
       const rel = normalizeArchiveRelativePath(entry?.path)
       if (!rel) continue
-      if (/(?:^|[/. _-])solutions?(?:[/. _-]|$)/i.test(rel)) continue
+      if (solutionPath.test(rel)) continue
       const bytes = entry?.bytes instanceof Uint8Array
         ? entry.bytes
         : (typeof entry?.text === 'string' ? strToU8(entry.text) : null)

@@ -1,10 +1,12 @@
 import {
   buildStandaloneZipBytes,
   createStandaloneLibraryState,
+  isNotebookResource,
+  readStandaloneHandout,
   safeDownloadStem,
   synthesizeStandaloneQmd,
 } from '../../../server/lib/classroom-standalone-notebook.mjs'
-import { prepareClassroomQmdDraft } from '../../../server/lib/classroom-qmd-chunks.mjs'
+import { extractClassroomPreambleSetup, prepareClassroomQmdDraft } from '../../../server/lib/classroom-qmd-chunks.mjs'
 
 const STANDALONE_DB_NAME = 'tlda-standalone-notebook-v1'
 const DRAFT_STORE = 'drafts'
@@ -171,6 +173,8 @@ function readEmbeddedAssetPaths() {
 export function createLocalStandaloneAdapter({
   notebookId = '',
   qmdUrl = '',
+  handoutUrl = '',
+  rContext = '',
   documentTitle = '',
   questions = [],
   assetPaths = null,
@@ -188,6 +192,24 @@ export function createLocalStandaloneAdapter({
   let libraryState = null
   let libraryLoaded = null
   let cachedBaseFiles = null
+  let cachedHandout = null
+  const listed = Array.isArray(assetPaths) ? assetPaths : readEmbeddedAssetPaths()
+
+  // A posted book can already carry the assignment's data inside its handout.
+  // Only mount data from this assignment. Its QMD and scripts are never run.
+  async function loadHandout() {
+    if (!handoutUrl) return []
+    if (!cachedHandout) {
+      const url = new URL(handoutUrl, location.href)
+      if (url.origin !== location.origin) throw new Error(`The handout is on a different origin (${url.origin}).`)
+      const res = await fetchFn(url.href, { credentials: 'same-origin', redirect: 'error' })
+      if (!res.ok) throw new Error(`Could not load ${handoutUrl} (HTTP ${res.status}).`)
+      const files = readStandaloneHandout(new Uint8Array(await res.arrayBuffer()), stem)
+      if (!files.length) throw new Error(`${handoutUrl} has no files under ${stem}/.`)
+      cachedHandout = files
+    }
+    return cachedHandout
+  }
 
   async function ensureLibraryState() {
     if (libraryState) return libraryState
@@ -204,13 +226,12 @@ export function createLocalStandaloneAdapter({
   async function loadBaseAssetFiles() {
     if (Array.isArray(baseFiles)) return baseFiles
     if (cachedBaseFiles) return cachedBaseFiles
-    const listed = Array.isArray(assetPaths) ? assetPaths : readEmbeddedAssetPaths()
     if (!listed.length) return []
+    const loaded = []
     if (!fetchFn) {
       throw new Error('Cannot bundle assignment assets: fetch is unavailable in this environment.')
     }
     const baseHref = typeof location !== 'undefined' && location.href ? location.href : undefined
-    const loaded = []
     for (const relPath of listed) {
       const targetUrl = baseHref ? new URL(relPath, baseHref).href : relPath
       const res = await fetchFn(targetUrl, { credentials: 'same-origin' })
@@ -267,6 +288,15 @@ export function createLocalStandaloneAdapter({
         resolveInitialQmd(),
       ])
       const stored = storedResult?.value
+      // Setup belongs to the published assignment, even when restoring an older draft.
+      const context = rContext.trim() ? JSON.parse(rContext) : {}
+      const metadata = {
+        qmdFile: `${stem}.qmd`,
+        setupChunks: [...(context.chunks || []), ...extractClassroomPreambleSetup(initialRaw)],
+        sharedImage: context.sharedImage,
+        resources: listed.filter(isNotebookResource),
+        handoutData: async () => (await loadHandout()).filter(file => file.path.startsWith('data/') && isNotebookResource(file.path)),
+      }
       const restoredFromStorage = typeof stored?.document === 'string' && stored.document.trim().length > 0
       let currentDoc = prepare(restoredFromStorage ? stored.document : initialRaw)
       let timer = null
@@ -305,7 +335,7 @@ export function createLocalStandaloneAdapter({
 
       return {
         get document() { return currentDoc },
-        get metadata() { return { qmdFile: `${stem}.qmd`, setupChunks: [], resources: [] } },
+        metadata,
         update(nextDocument) {
           currentDoc = nextDocument
           updateStatus('Saving locally…')
@@ -349,15 +379,17 @@ export function createLocalStandaloneAdapter({
     },
 
     async buildZipBytes(documentText) {
-      const [state, resolvedBaseFiles] = await Promise.all([
+      const [state, resolvedBaseFiles, handout] = await Promise.all([
         ensureLibraryState(),
         loadBaseAssetFiles(),
+        loadHandout(),
       ])
       return buildStandaloneZipBytes({
         stem,
         documentText,
         libraryRows: state.snapshot(),
         baseFiles: resolvedBaseFiles,
+        handout,
       })
     },
 

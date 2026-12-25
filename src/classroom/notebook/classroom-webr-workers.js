@@ -9,6 +9,24 @@ import {
 
 let cachedWebRClass = null
 
+export async function mountResourcesInWebR(webR, resources) {
+  if (!Array.isArray(resources) || !resources.length || !webR?.FS) return
+  const rootDir = (await webR.evalRString('getwd()').catch(() => '/home/web_user')) || '/home/web_user'
+  for (const [relPath, bytes] of resources) {
+    try {
+      const parts = relPath.split('/').filter(Boolean)
+      let dir = rootDir
+      for (const segment of parts.slice(0, -1)) {
+        dir = `${dir}/${segment}`
+        try { await webR.FS.mkdir(dir) } catch { /* directory may already exist */ }
+      }
+      await webR.FS.writeFile(`${dir}/${parts.at(-1)}`, bytes)
+    } catch {
+      // Best-effort resource mount; code that does not need this file still runs.
+    }
+  }
+}
+
 async function loadWebRConstructor(baseUrl) {
   if (!cachedWebRClass) {
     const url = new URL('webr.mjs', baseUrl).href
@@ -121,9 +139,14 @@ export class ClassroomWebRWorkerPool {
   }
 
   async fetchResources() {
-    const list = this.getResources() || []
+    const list = await this.getResources() || []
     const entries = []
-    for (const relPath of list) {
+    for (const resource of list) {
+      if (resource.bytes instanceof Uint8Array) {
+        entries.push([resource.path, resource.bytes])
+        continue
+      }
+      const relPath = resource
       if (this.mountedResources.has(relPath)) {
         entries.push([relPath, this.mountedResources.get(relPath)])
         continue
@@ -144,20 +167,7 @@ export class ClassroomWebRWorkerPool {
   async bootWorker(w, WebR, resources, packages) {
     w.webR = new WebR({ baseUrl: this.baseUrl })
     await w.webR.init()
-    const rootDir = (await w.webR.evalRString('getwd()').catch(() => '/home/web_user')) || '/home/web_user'
-    for (const [relPath, bytes] of resources) {
-      try {
-        const parts = relPath.split('/').filter(Boolean)
-        let dir = rootDir
-        for (const segment of parts.slice(0, -1)) {
-          dir = `${dir}/${segment}`
-          try { await w.webR.FS.mkdir(dir) } catch { /* already exists */ }
-        }
-        await w.webR.FS.writeFile(`${dir}/${parts.at(-1)}`, bytes)
-      } catch {
-        // Best-effort resource mount.
-      }
-    }
+    await mountResourcesInWebR(w.webR, resources)
     if (packages.length) {
       await w.webR.installPackages(packages, { quiet: true })
     }
