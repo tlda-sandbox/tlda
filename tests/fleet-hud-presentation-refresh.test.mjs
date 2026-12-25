@@ -21,30 +21,30 @@ const PANELS = [
 ]
 
 test('Bug 1: rebaseFleetHudAnchorOnZoom preserves panel-to-slide gap across simultaneous zoom + pan on reload', () => {
-  const lastCam = { x: -42449.31, y: 2133.61, z: 0.98691198 }
+  const baseCam = { x: -42449.31, y: 2133.61, z: 0.98691198 }
   const cam = { x: -42415, y: 12, z: 1 }
   // While panned to y=2133.61 (z=0.98691198), the overlay camera sits at cameraY=896.79:
   // slide top is at screen y = 2133.61 * 0.98691198 = +2105.69, and the top-margin panels
   // sit at screen y = (-87..770) + 896.79 = +809.79..+1666.79 (438.9px above slide top).
-  const currentAnchor = { panOffset: 280.17, cameraY: 896.79 }
+  const anchor = { panOffset: 280.17, cameraY: 896.79 }
 
   // Counterfactual (pre-fix bug): resetting hudBaseCameraRef = cam while keeping
-  // currentAnchor untouched zeroes (mainCamera - baseCamera) and freezes cameraY at +896.79,
+  // anchor untouched zeroes (mainCamera - baseCamera) and freezes cameraY at +896.79,
   // stranding all top-margin panels on top of the slide when cam snaps back to y=12, z=1.
   assert.equal(
-    hudAnyPanelOnScreen(currentAnchor, PANELS, HUD_VIEWPORT),
+    hudAnyPanelOnScreen(anchor, PANELS, HUD_VIEWPORT),
     true,
-    'without zoom rebase, freezing currentAnchor at +896.79 strands the HUD panels on screen over the slide',
+    'without zoom rebase, freezing anchor at +896.79 strands the HUD panels on screen over the slide',
   )
 
   const rebased = rebaseFleetHudAnchorOnZoom({
     flowAxis: 'x',
-    currentAnchor,
+    anchor,
     cam,
-    lastCam,
+    baseCam,
     docNear: 0,
   })
-  assert.equal(rebased.panOffset, currentAnchor.panOffset)
+  assert.equal(rebased.panOffset, anchor.panOffset)
   // Screen-space delta of slide near edge (docNear = 0): 12 * 1 - 2133.61 * 0.98691198 = -2093.6853
   assert.ok(
     Math.abs(rebased.cameraY - -1196.8953) < 0.01,
@@ -57,25 +57,25 @@ test('Bug 1: rebaseFleetHudAnchorOnZoom preserves panel-to-slide gap across simu
   )
 
   // Verify exact screen-space gap invariance between panel far edge (y = 770) and slide top (docNear = 0):
-  const gapBefore = (770 + currentAnchor.cameraY) - (0 + lastCam.y) * lastCam.z
+  const gapBefore = (770 + anchor.cameraY) - (0 + baseCam.y) * baseCam.z
   const gapAfter = (770 + rebased.cameraY) - (0 + cam.y) * cam.z
   assert.ok(Math.abs(gapAfter - gapBefore) < 1e-9, 'panelEdgeScreen - docNearScreen is invariant across zoom + pan')
 })
 
 test('Bug 1 (vertical flow): rebaseFleetHudAnchorOnZoom translates panOffset along x when flowAxis is y', () => {
-  const lastCam = { x: 1400, y: -600, z: 0.8 }
+  const baseCam = { x: 1400, y: -600, z: 0.8 }
   const cam = { x: 200, y: -600, z: 1 }
-  const currentAnchor = { panOffset: 320, cameraY: 48 }
+  const anchor = { panOffset: 320, cameraY: 48 }
   const docNear = 100
   const rebased = rebaseFleetHudAnchorOnZoom({
     flowAxis: 'y',
-    currentAnchor,
+    anchor,
     cam,
-    lastCam,
+    baseCam,
     docNear,
   })
   assert.equal(rebased.cameraY, 48)
-  const gapBefore = (-400 + currentAnchor.panOffset) - (docNear + lastCam.x) * lastCam.z
+  const gapBefore = (-400 + anchor.panOffset) - (docNear + baseCam.x) * baseCam.z
   const gapAfter = (-400 + rebased.panOffset) - (docNear + cam.x) * cam.z
   assert.ok(Math.abs(gapAfter - gapBefore) < 1e-9)
 })
