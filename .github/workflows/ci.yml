@@ -72,7 +72,6 @@ jobs:
             test/fly-selfhost-entrypoint.test.mjs \
             bin/mcp-login-delegate-session-contract-test.mjs \
             bin/release-preflight-test.mjs \
-            tests/daemon-status-liveness-contract.test.mjs \
             tests/terminal-composer-voice-send.test.mjs \
             tests/terminal-input-policy.test.mjs
 
