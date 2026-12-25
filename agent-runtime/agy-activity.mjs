@@ -705,10 +705,26 @@ export function agyStepEvents(step, isNoise, now = () => new Date().toISOString(
       })
   // The record every other harness attaches, so a settle of this edit names
   // this agent (bin/fleet-daemon.mjs bufferActivity -> recordEdit).
-  if (conversationId && status === 'completed' && (tool === 'Edit' || tool === 'Write') && mapped && input?.file_path) {
-    const file = input.file_path
-    const change = tool === 'Write' ? textChange(file, '', input.content ?? '') : snippetChange(file, input.old_string ?? '', input.new_string ?? '')
-    input.edit_operation = editOperation(tool, `agy:${conversationId}#${step.idx ?? '?'}:${callId || id}`, [file], [change])
+  if (conversationId && status === 'completed') {
+    const chunks = rawName === 'multi_replace_file_content' ? args?.ReplacementChunks
+      : rawName === 'edit_file' ? args?.Edits : null
+    const file = input?.file_path ?? (Array.isArray(chunks) ? firstOf(args, 'TargetFile', 'Path') : null)
+    if (typeof file === 'string' && file) {
+      const replacements = Array.isArray(chunks) ? chunks : tool === 'Edit' ? [input] : []
+      const changes = replacements.flatMap(chunk => {
+        if (!chunk || typeof chunk !== 'object') return []
+        const before = firstOf(chunk, 'old_string', 'TargetContent', 'Target')
+        const after = firstOf(chunk, 'new_string', 'ReplacementContent', 'Replacement')
+        return typeof before === 'string' && typeof after === 'string' ? [snippetChange(file, before, after)] : []
+      })
+      if (tool === 'Write' && typeof input.content === 'string') changes.push(textChange(file, '', input.content))
+      if (changes.length) {
+        input = {
+          ...input, file_path: file,
+          edit_operation: editOperation(tool === 'Write' ? 'write' : 'edit', `agy:${conversationId}#${step.idx ?? '?'}:${callId || id}`, [file], changes),
+        }
+      }
+    }
   }
   const evt = { tool, arg: String(arg), ts, id, correlationId: id, status }
   if (durationMs != null) evt.duration = durationMs
