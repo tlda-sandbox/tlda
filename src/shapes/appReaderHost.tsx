@@ -54,7 +54,7 @@ import { isFleetHudHidden } from '../wm/fleet-hud-state'
 import { parseDocPlaceFragment } from '../../shared/doc-place.mjs'
 import { DeckMidLevel } from './DeckMidLevel'
 import { DocumentDownloadButton } from './DocumentDownloadButton'
-import { isDocumentPageShape } from './document-pages'
+import { isDocumentColumn, isDocumentPageShape } from './document-pages'
 import { isLeanVerificationDocView } from './docViewTarget'
 import { htmlFigureKeys, staleFigureShapeIds } from './figureReportInvalidation'
 import { openPaperDocumentLink } from './fleet-chat-markdown-open'
@@ -186,36 +186,40 @@ function memberLayoutDocview(editor: Editor): FleetDocviewShapeRecord | undefine
     return undefined
   }
   if (mine.length === 0) return undefined
-  let doc: { x: number; y: number; w: number; h: number } | null = null
+  // The built document's pages are one document, and each column beside them
+  // is another, 90,000 units away. The panels stand beside whichever one the
+  // reader is in, or was in when they were laid out.
+  const documents: { x: number; y: number; w: number; h: number }[] = []
   try {
     let minLeft = Infinity, minTop = Infinity, maxRight = -Infinity, maxBottom = -Infinity
     for (const s of editor.getCurrentPageShapes()) {
-      if (!isDocumentPageShape(s)) continue
+      const column = isDocumentColumn(s)
+      if (!column && !isDocumentPageShape(s)) continue
       const b = editor.getShapePageBounds(s.id)
       if (!b) continue
+      if (column) {
+        documents.push({ x: b.x, y: b.y, w: b.w, h: b.h })
+        continue
+      }
       if (b.x < minLeft) minLeft = b.x
       if (b.y < minTop) minTop = b.y
       if (b.x + b.w > maxRight) maxRight = b.x + b.w
       if (b.y + b.h > maxBottom) maxBottom = b.y + b.h
     }
     if (isFinite(minLeft) && isFinite(minTop) && isFinite(maxRight) && isFinite(maxBottom)) {
-      doc = { x: minLeft, y: minTop, w: maxRight - minLeft, h: maxBottom - minTop }
+      documents.push({ x: minLeft, y: minTop, w: maxRight - minLeft, h: maxBottom - minTop })
     }
   } catch {
-    doc = null
+    return undefined
   }
-  if (!doc) return undefined
   const placed = mine.filter(s => {
     try {
       const b = editor.getShapePageBounds(s.id)
       // Layout panels live in their owner's lane; compare in document coordinates.
       const offset = s.meta?.fleetLayoutOffset
-      return !!b && docviewInLayoutExtent(doc!, {
-        x: b.x - (offset?.x ?? 0),
-        y: b.y - (offset?.y ?? 0),
-        w: b.w,
-        h: b.h,
-      })
+      if (!b) return false
+      const panel = { x: b.x - (offset?.x ?? 0), y: b.y - (offset?.y ?? 0), w: b.w, h: b.h }
+      return documents.some(doc => docviewInLayoutExtent(doc, panel))
     } catch {
       return false
     }

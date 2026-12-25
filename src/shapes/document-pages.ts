@@ -39,7 +39,7 @@ export function isCanvasPageShape(s: unknown): boolean {
     type === 'image'
 }
 
-function isDocumentColumn(shape: TLShape): boolean {
+export function isDocumentColumn(shape: TLShape): boolean {
   // Declared columns carry the project name. Deck previews also have
   // spatialWorldDocument and materializedFile, but lack materializedDoc.
   const meta = shape.meta
