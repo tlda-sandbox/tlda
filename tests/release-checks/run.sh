@@ -5,6 +5,10 @@
 set -euo pipefail
 ROOT="$1"; COMMIT="$2"; shift 2
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# Two runs can overlap. One installs and builds at a time; the other waits.
+mkdir -p "$ROOT"; chmod 700 "$ROOT"
+exec 9> "$ROOT/building.lock"
+flock 9
 bash "$HERE/setup.sh" "$ROOT"
 
 export HOME="$ROOT/home" TMPDIR="$ROOT/tmp" PATH="$ROOT/tools/node/bin:$ROOT/tools/bin:$PATH"
@@ -33,6 +37,8 @@ fi
 touch "$APP"
 # Keep the four builds used most recently; each is about a gigabyte of memory.
 ls -1dt "$ROOT"/builds/*/ | tail -n +5 | xargs -r rm -rf
+
+exec 9>&-
 
 cd "$HERE"
 rm -rf "$HERE/results"
