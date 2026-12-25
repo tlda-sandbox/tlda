@@ -3217,6 +3217,8 @@ ${PREVIEW_EYE_BRIDGE}
   // would walk the whole deck. Standalone has no parent to drive it, so
   // locking there strands every deck on slide 1 with dead keys.
   var legacySlideLock = legacySlideLockApplies(deckMode, window.parent !== window);
+  // Read now: on a phone Reveal writes slide one over it while starting.
+  var openedHash = window.location.hash;
   var tldaWheelOwner = 'page';
   var tldaWheelViewportId = '';
   var slideBackground = null;
@@ -3233,6 +3235,22 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
   // fragments included).
   function legacySlideLockApplies(deckModeFlag, isEmbedded) {
     return !deckModeFlag && isEmbedded;
+  }
+
+  // The slide a deck address names: #slide-id, #/slide-id, or #/h/v.
+  function slideNamedByHash(hash, doc, reveal) {
+    var name = String(hash || '').replace(/^#\\/?/, '');
+    try { name = decodeURIComponent(name); } catch (e) { return null; }
+    var numbers = /^(\\d+)(?:\\/(\\d+))?(?:\\/\\d+)?$/.exec(name);
+    if (numbers) {
+      var base = reveal.getConfig().hashOneBasedIndex ? 1 : 0;
+      return { h: Math.max(0, numbers[1] - base), v: Math.max(0, (numbers[2] || base) - base) };
+    }
+    var element = name && (doc.getElementById(name) || doc.getElementById(name.split('/')[0]));
+    var section = element && element.closest('.slides section');
+    if (!section) return null;
+    var at = reveal.getIndices(section);
+    return { h: at.h, v: at.v || 0 };
   }
 
   function readSlideBackground() {
@@ -4087,10 +4105,23 @@ ${RENDERED_LINE_MEASUREMENT_BRIDGE}
       '.reveal .slides section, .reveal .slides section.scrollable { overflow: visible !important; max-height: none !important; contain: none !important; }',
       'body.reveal-scroll[data-tlda-capture-isolated="1"] .scroll-page:not([data-tlda-capture-active="1"]), body[data-tlda-capture-isolated="1"] .reveal-scroll .scroll-page:not([data-tlda-capture-active="1"]) { visibility: hidden !important; pointer-events: none !important; }'
     );
+    // On a phone Reveal scrolls the deck inside <body>. Left visible by the
+    // rule above, <body> cannot scroll, and Reveal stays on slide one.
+    var opensAlone = window.parent === window && !deckMode;
+    if (opensAlone) styleRules.push(
+      'html:has(> body.reveal-scroll) { overflow: hidden !important; }',
+      'body.reveal-viewport.reveal-scroll { overflow-x: hidden !important; overflow-y: auto !important; }',
+    );
     if (!deckMode) styleRules = styleRules.concat(tldaNavHideRules);
     var style = document.createElement('style');
     style.textContent = styleRules.join('\\n');
     document.head.appendChild(style);
+
+    // Reveal turned to its phone layout before it read the address.
+    if (opensAlone && Reveal.isScrollView && Reveal.isScrollView()) {
+      var opened = slideNamedByHash(openedHash, document, Reveal);
+      if (opened) Reveal.slide(opened.h, opened.v);
+    }
 
     // Read AFTER the rules above apply: reading earlier sees quarto's own
     // body background and caches it, and the +50ms report then posts that

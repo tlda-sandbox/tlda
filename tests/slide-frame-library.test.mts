@@ -42,13 +42,13 @@ test('resolveSlideFrame resolves placed slides without _tldaLibrary and .library
 
   const openRes = await resolveSlideFrame('/docs/p/deck.html', { kind: 'slide', slideId: 's-after' }, fetchServed)
   assert.deepEqual(openRes, { deck: true, at: { indexh: 1, indexv: 2 } })
-  assert.equal(frameSrc('/docs/p/deck.html', openRes.deck ? openRes.at! : { indexh: 0, indexv: 0 }, openRes.deck ? openRes.library : false), '/docs/p/deck.html?_tldaH=1&_tldaV=2')
+  assert.equal(frameSrc('/docs/p/deck.html', openRes.deck ? openRes.at! : { indexh: 0, indexv: 0 }, openRes.deck ? openRes.library : false), '/docs/p/deck.html?_tldaH=1&_tldaV=2&scrollActivationWidth=0')
 
   const libRes = await resolveSlideFrame('/docs/p/deck.html', { kind: 'slide', slideId: 's-lib' }, fetchServed)
   assert.deepEqual(libRes, { deck: true, at: { indexh: 1, indexv: 2 }, library: true })
   assert.equal(
     frameSrc('/docs/p/deck.html', libRes.deck ? libRes.at! : { indexh: 0, indexv: 0 }, libRes.deck ? libRes.library : false),
-    '/docs/p/deck.html?_tldaLibrary=1&_tldaH=1&_tldaV=2',
+    '/docs/p/deck.html?_tldaLibrary=1&_tldaH=1&_tldaV=2&scrollActivationWidth=0',
   )
 
   const secLibChildRes = await resolveSlideFrame('/docs/p/deck.html', { kind: 'slide', slideId: 'sec-lib-c1' }, fetchServed)
