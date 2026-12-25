@@ -404,7 +404,7 @@ function appFollowLink(page: ReaderPage, message: ReaderLinkMessage, renavigate:
     const bounds = mark?.type === 'highlight' && editor.getShapePageBounds(id)
     if (!bounds) return showNavigateToast(editor, page.shapeId, 'This highlight is no longer on the canvas.')
     recordPlaceDeparture(editor)
-    beginJump(editor, true).centerOnPoint(bounds.center)
+    beginJump(editor, { withSelection: true }).centerOnPoint(bounds.center)
     editor.select(id)
     return
   }

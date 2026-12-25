@@ -325,7 +325,7 @@ export async function jumpToPaperLeanEntry(
     onError?.(`Paper ⇄ Lean could not locate ${label} for ${target} on the canvas at ${new Date().toISOString()}.`)
     return false
   }
-  const jump = beginJump(editor)
+  const jump = beginJump(editor, { cameraOnly: true })
   const centerOnLean = (point: { x: number; y: number }) => {
     jump.centerOnPoint(point, { animation: { duration: 220 } })
     // A subsequent camera action owns its own animation.
