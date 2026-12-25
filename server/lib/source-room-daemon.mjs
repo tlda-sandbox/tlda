@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join } from 'path'
 import { execFile as execFileCb, spawnSync } from 'child_process'
 import { promisify } from 'util'
 import { atomicWrite } from '../../shared/atomic-write.mjs'
+import { safeRefPart } from '../../daemon/git-project-sync.mjs'
 import * as Y from 'yjs'
 import { diff } from '@codemirror/merge'
 import { sourceTextDiff } from './source-text-diff.mjs'
@@ -165,6 +166,20 @@ async function hasCommit(room, revision) {
     if (typeof error.code === 'number') return false
     throw error
   }
+}
+
+/**
+ * Whether accepted history has the write this guarded commit stands for. The
+ * commit itself stays in this checkout when only the requested files are
+ * published, so ask about the proposal made from it. Both refs move together
+ * when a write is submitted (submitRoomFiles in daemon/git-project-sync.mjs).
+ */
+async function guardAccepted(room, guard, accepted) {
+  if (await isWorkingAncestor(room, guard, accepted)) return true
+  const proposal = (await execFileAsync('git', ['for-each-ref', '--format=%(objectname)', `refs/tlda/project/${safeRefPart(room.project)}`], {
+    cwd: join(room.paths.root, 'working'), encoding: 'utf8',
+  })).stdout.trim()
+  return Boolean(proposal) && isWorkingAncestor(room, proposal, accepted)
 }
 
 // What a save recorded when it asked about an accepted commit its checkout had
@@ -663,7 +678,7 @@ export function createSourceRoomDaemon({
       // advance to -- and a later revision from elsewhere fast-forwards it only
       // when the checkout is clean. Read as pending after that, it held every
       // later revision away from an editor nobody had typed in.
-      const guardPending = guard.present && !(revision && await isWorkingAncestor(room, guard.revision, revision))
+      const guardPending = guard.present && !(revision && await guardAccepted(room, guard.revision, revision))
       const headValue = await workingRevisionValue(room, guard.revision)
       const behind = await acceptedIsBehind(room, revision, guard.revision)
       // Socket updates can run through every await above. Read their live value

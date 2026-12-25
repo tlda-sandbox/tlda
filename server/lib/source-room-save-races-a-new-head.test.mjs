@@ -177,6 +177,21 @@ test('another open file is brought up to date by the same catch-up', async t => 
   assert.equal(await ctx.source(), ORIGINAL.replace('First sentence.', PERSON))
 })
 
+test('an accepted write through the server does not keep later commits from an untouched editor', async t => {
+  const ctx = await setup(t)
+  const notes = await ctx.open('notes.qmd')
+  const written = await ctx.daemon.submitFiles('paper', { expectedRevision: ctx.accepted, editedBy: 'agent', files: [{ path: 'doc.qmd', content: ORIGINAL.replace('Middle.', 'Middle, by the agent.') }] })
+  assert.equal(written.status, 202, JSON.stringify(written.body))
+  await ctx.told()
+  // Text waiting in another file keeps the checkout from moving forward.
+  ctx.type('Notes.', 'Notes, not sent yet.', notes.room)
+  await ctx.agentSaves(agentLastLine)
+  await ctx.told()
+  assert.equal(ctx.room.ytext.toString(), await ctx.source())
+  assert.equal(ctx.room.blocked, false, 'nobody typed here, so there is no conflict')
+  assert.equal(notes.room.ytext.toString(), 'Notes, not sent yet.\n')
+})
+
 test('a fetch that fails is tried again, and the text then goes through', async t => {
   const ctx = await setup(t, { pushDelayMs: 40 })
   ctx.type('First sentence.', PERSON)
