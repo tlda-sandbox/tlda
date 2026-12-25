@@ -27,7 +27,7 @@ import os from 'os';
 import { isDeepStrictEqual } from 'node:util';
 import { taskStateDigest } from '../../shared/task-state-digest.mjs';
 import { isAgyCloudSessionId, matchesAgyLaunchRoute } from '../../shared/cloud-session-identity.mjs';
-import { recurringTimerFiring, timerFiringNoticeId } from '../../shared/timer-firing.mjs';
+import { firingOfTimer, timerFiringNoticeId } from '../../shared/timer-firing.mjs';
 import { isActualFleetActivity, isUsageLimitRefusal } from './fleet-event-activity.mjs';
 import { chatCounterpartsForCandidates, agentActivityPage } from './fleet-panel-queries.mjs';
 
@@ -6079,7 +6079,7 @@ export class FleetStore {
       }
       // A manual inbox wake has only an event ID. Resolve its occurrence in
       // this transaction, without promoting a stale explicit firing to a new one.
-      const occurrence = timerFiring ?? (agyLaunch && recurringTimerFiring(event));
+      const occurrence = timerFiring ?? (agyLaunch && firingOfTimer(event));
       if (occurrence && (occurrence.event_id !== eventId || !this.isUnreadTimerFiring(recipientId, occurrence))) {
         throw new Error('Timer firing is no longer unread');
       }
@@ -7260,7 +7260,6 @@ export class FleetStore {
     return Boolean(this.db.prepare(`
       SELECT 1 FROM recipients r JOIN events e ON e.id = r.event_id
       WHERE r.agent_id = ? AND r.event_id = ? AND r.read = 0 AND e.type = 'timer'
-        AND json_extract(e.metadata, '$.repeat_seconds') > 0
         AND json_extract(e.metadata, '$.timer_fire_notified_at') = ?
     `).get(agentId, event_id, fired_at));
   }

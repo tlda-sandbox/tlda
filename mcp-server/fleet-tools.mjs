@@ -141,7 +141,7 @@ import { createClaudeNoticeReceipts } from './lib/claude-notice-receipts.mjs';
 import { createChannelDiagnostics } from './lib/channel-diagnostics.mjs';
 import { createTerminalNoticeGate, isInboxNoticeText, isOrdinaryAgyMail } from './lib/terminal-notice-gate.mjs';
 import { enqueueCodexInboxNotice, findPendingCodexInboxDoorbell, isOrdinaryCodexInboxNotice } from './lib/codex-inbox-queue.mjs';
-import { recurringTimerFiring, timerFiringNoticeId } from '../shared/timer-firing.mjs';
+import { firingOfTimer, timerFiringNoticeId } from '../shared/timer-firing.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BIN = path.join(__dirname, 'bin');
@@ -5184,7 +5184,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
     const view = inboxViewForArgs(args);
 
     async function acknowledgeInboxPage(agent, messages) {
-      const firings = new Map(messages.map(message => [Number(message.id), recurringTimerFiring(message)]));
+      const firings = new Map(messages.map(message => [Number(message.id), firingOfTimer(message)]));
       const timerFirings = [...firings.values()].filter(Boolean);
       const ack = await mcpFleetTransport.ephemeral('ack-inbox', {
         agent,

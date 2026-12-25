@@ -24,7 +24,7 @@ import { jetstream } from '@nats-io/jetstream'
 import { FleetStore } from './fleet-store.mjs'
 import { NOTIFY_STREAM, notifyDurable } from '../../shared/fleet-notify-subjects.mjs'
 import { createTerminalNoticeGate } from '../../mcp-server/lib/terminal-notice-gate.mjs'
-import { recurringTimerFiring, timerFiringNoticeId } from '../../shared/timer-firing.mjs'
+import { firingOfTimer, timerFiringNoticeId } from '../../shared/timer-firing.mjs'
 import { openBrokerDaemon } from './test-support/broker-daemon.mjs'
 
 const NATS_SERVER = process.env.NATS_SERVER || 'nats-server'
@@ -371,7 +371,7 @@ test('successive task reminders stay deliverable after reading the same inbox ro
     const timer = firstInbox.messages.find(isReminder)
     assert.ok(timer)
     assert.equal(firstInbox.tasks.find(task => task.id === delegated.task_id)?.message, 'Resume the recurring wire task.')
-    const firstFiring = recurringTimerFiring(timer)
+    const firstFiring = firingOfTimer(timer)
     assert.deepEqual(firstFiring, first.timer_firing)
     assert.deepEqual(first.event_ids, [timer.id])
     assert.deepEqual((await ackFiring('ack-first-reminder', firstFiring)).event_ids, [timer.id])
@@ -389,7 +389,7 @@ test('successive task reminders stay deliverable after reading the same inbox ro
     assert.equal(await firingUnread('first-firing-superseded', firstFiring), false)
     assert.equal(await firingUnread('second-firing-still-unread', secondFiring), true)
     const secondInbox = await readInbox('second-task-inbox', 'recent')
-    assert.deepEqual(secondInbox.messages.filter(isReminder).map(recurringTimerFiring), [secondFiring])
+    assert.deepEqual(secondInbox.messages.filter(isReminder).map(firingOfTimer), [secondFiring])
     assert.deepEqual((await ackFiring('ack-second-reminder', secondFiring)).event_ids, [timer.id])
     assert.equal(await firingUnread('second-firing-acknowledged', secondFiring), false)
 
@@ -402,7 +402,30 @@ test('successive task reminders stay deliverable after reading the same inbox ro
     assert.equal(fired.notified, true)
     const oneShotNotice = (await held(agentId, 'ctl')).find(item => item.text.includes('One-shot wire control'))
     assert.deepEqual(oneShotNotice?.event_ids, [oneShot.id])
-    assert.equal(oneShotNotice?.timer_firing, undefined)
+    const oneShotFiring = oneShotNotice.timer_firing
+    assert.equal(oneShotFiring.event_id, oneShot.id)
+
+    // The reader has since read a whole inbox of newer mail.
+    gate.noteInboxRead({ agentId, harness: 'codex', eventIds: [oneShot.id + 1000], drainedAll: true })
+    assert.equal((await evaluate(oneShotNotice, [oneShot.id])).reason, 'below-inbox-watermark', 'its event id alone reads as old mail')
+    assert.equal(await firingUnread('one-shot-unread', oneShotFiring), true)
+    assert.equal((await evaluate(oneShotNotice)).action, 'deliver')
+
+    // Read, by an MCP that names the firing or by one started before one-shot
+    // timers had one, it stays read.
+    const row = (await readInbox('one-shot-inbox', 'recent')).messages.find(message => message.id === oneShot.id)
+    assert.deepEqual(firingOfTimer(row), oneShotFiring)
+    assert.deepEqual((await ackFiring('ack-one-shot', oneShotFiring)).event_ids, [oneShot.id])
+    assert.equal(await firingUnread('one-shot-read', oneShotFiring), false)
+    assert.deepEqual((await ackFiring('ack-one-shot-again', oneShotFiring)).event_ids, [])
+    const laterOneShot = await request(senderWs, 'set-second-one-shot', 'timer-set', {
+      agent: 'fleet:sender', to: 'recipient', message: 'Second one-shot',
+      fire_at: new Date(Date.now() + 60_000).toISOString(),
+    })
+    await request(senderWs, 'fire-second-one-shot', 'timer-fire', { event_id: laterOneShot.id })
+    const ackedById = (await held(agentId, 'ctl')).find(item => item.text.includes('Second one-shot')).timer_firing
+    assert.deepEqual((await request(senderWs, 'ack-by-id-only', 'ack-inbox', { agent: agentId, event_ids: [laterOneShot.id] })).event_ids, [laterOneShot.id])
+    assert.equal(await firingUnread('second-one-shot-read', ackedById), false)
   })
 })
 

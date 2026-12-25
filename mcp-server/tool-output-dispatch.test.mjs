@@ -12,7 +12,7 @@ import { pendingViewsFor } from './lib/view-result.mjs'
 import * as deck from './lib/deck-capture.mjs'
 import { operationMailboxStartedResult } from '../shared/operation-mailbox.mjs'
 import { leanBuildTool, validateLeanBuild } from '../shared/lean-build.mjs'
-import { recurringTimerFiring, timerFiringNoticeId } from '../shared/timer-firing.mjs'
+import { firingOfTimer, timerFiringNoticeId } from '../shared/timer-firing.mjs'
 import { resolveMarkdownSelectorBody } from './lib/markdown-selector-body.mjs'
 
 const dir = mkdtempSync(path.join(tmpdir(), 'output-dispatch-'))
@@ -241,7 +241,7 @@ test('native-child inbox persists before both ordinary and parent notification A
   const destination = path.join(dir, 'native-inbox.md')
   const nativeContext = vm.createContext({
     process: { env: { FLEET_HARNESS: 'codex' } },
-    recurringTimerFiring, timerFiringNoticeId,
+    firingOfTimer, timerFiringNoticeId,
     inboxViewForArgs, formatInboxText, formatInboxContent, _inboxBriefSeen: new Map(),
     activeAgentId: () => 'fleet:child', activeNativeBinding: () => ({ child_agent_id: 'fleet:child' }), PARENT_AGENT_ID: 'fleet:parent',
     resolveInboxMessage: async message => ({ ...message, line: message.text }),

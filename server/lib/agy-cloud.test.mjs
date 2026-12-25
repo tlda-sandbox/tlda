@@ -518,6 +518,29 @@ test('a failed inbox turn after binding leaves a joined worker and an unread eve
   assert.equal(calls.length, 2)
 })
 
+test('a one-shot timer reaches a cloud worker once, by its firing or by an inbox-only wake', async t => {
+  const { launch, login, store, mail, calls, wake } = setup(t, () => started)
+  const { agent_id: id } = await launch(args)
+  login(id)
+  await tick()
+  const before = calls.length
+  const fired = '2026-01-01T00:00:00.000Z'
+  const eventId = await mail(id, { timer_fire_notified_at: fired }, 'timer')
+  store.markEventUnread(eventId, id)
+  const signal = { sourceEventId: eventId, timerFiring: { event_id: eventId, fired_at: fired } }
+  assert.equal((await wake.notify(id, signal)).status, 'started')
+  assert.equal(store.getEventById(eventId).metadata.hosted_dispatch[id].firing, `timer:${eventId}:${fired}`)
+  assert.equal((await wake.notify(id, { sourceEventId: eventId })).dispatch.duplicate, true)
+  assert.equal((await wake.notify(id, signal)).dispatch.duplicate, true)
+  assert.equal(calls.length, before + 1)
+
+  const readId = await mail(id, { timer_fire_notified_at: fired }, 'timer')
+  store.markEventUnread(readId, id)
+  store.markEventsRead(id, [readId])
+  assert.equal((await wake.notify(id, { sourceEventId: readId, timerFiring: { event_id: readId, fired_at: fired } })).ok, false)
+  assert.equal(calls.length, before + 1)
+})
+
 test('a later firing replaces the refusal on the same timer, including an inbox-only wake', async t => {
   const { launch, login, store, mail, calls, wake } = setup(t, n => n === 2 ? { state: 'refused' } : started)
   const { agent_id: id } = await launch(args)

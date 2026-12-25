@@ -273,7 +273,7 @@ import { createServerPerfHistory } from './lib/server-perf-history.mjs'
 import { proxyDeepgramVoice } from './lib/deepgram-voice-proxy.mjs'
 import { resolveTimerParticipants, timerDeliveryFailureResult, timerTerminalInputFailureResult } from './lib/timer-routing.mjs'
 import { ServerTimerScheduler } from './lib/timer-scheduler.mjs'
-import { recurringTimerFiring, timerFiringNoticeId } from '../shared/timer-firing.mjs'
+import { firingOfTimer, timerFiringNoticeId } from '../shared/timer-firing.mjs'
 import { clearTrustedHeartbeatProbes, shouldSkipHeartbeatSweepForLag, shouldTerminateForMissedPong } from '../shared/fleet-ws-flow.mjs'
 import {
   DELIVERY_CHANNELS,
@@ -2117,7 +2117,7 @@ serverTimerScheduler = new ServerTimerScheduler({
     event?.from || null,
     event?.metadata?.trace_id || null,
     { sourceEventId: event?.id || null, sourceTaskId: event?.metadata?.task_id || null,
-      timerFiring: recurringTimerFiring(event), priority: 'urgent' },
+      timerFiring: firingOfTimer(event), priority: 'urgent' },
   ),
 })
 // Not awaited: this is module top level, where there is no async context to
