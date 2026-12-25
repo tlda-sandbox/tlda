@@ -3,7 +3,7 @@ import path from 'node:path'
 
 // Capture paths before the move, while aliases still resolve. Only current
 // working directories change: session identity, transcript paths and grants stay.
-export function prepareProjectAgentDirectoryMove({
+export async function prepareProjectAgentDirectoryMove({
   sourceDir,
   directoryName,
   destinationDir = null,
@@ -14,8 +14,14 @@ export function prepareProjectAgentDirectoryMove({
 }) {
   const from = fs.realpathSync(sourceDir)
   const to = destinationDir === null ? path.join(path.dirname(from), directoryName) : path.resolve(destinationDir)
+  // Thousands of agents share a few hundred directories.
+  const known = new Map()
   const relocated = cwd => {
     if (!cwd) return undefined
+    if (!known.has(cwd)) known.set(cwd, relocate(cwd))
+    return known.get(cwd)
+  }
+  const relocate = cwd => {
     let canonical
     try { canonical = fs.realpathSync(cwd) } catch { canonical = path.resolve(cwd) }
     const relative = path.relative(from, canonical)
@@ -47,21 +53,21 @@ export function prepareProjectAgentDirectoryMove({
       }
     }
   }
-  for (const facts of mintStore.list()) {
+  for (const facts of await mintStore.listWorkingDirectories()) {
     if (facts.envName !== envName) continue
-    const launchCwd = relocated(facts.launchRecipe?.cwd)
-    const processCwd = relocated(facts.processState?.cwd)
+    const launchCwd = relocated(facts.launchCwd)
+    const processCwd = relocated(facts.processCwd)
     if (launchCwd === undefined && processCwd === undefined) continue
     changes.push({
       label: `mint ${facts.mintId}`,
       apply: () => mintStore.updateWorkingDirectories(facts.mintId, { launchCwd, processCwd }),
       restore: () => mintStore.updateWorkingDirectories(facts.mintId, {
-        ...(launchCwd !== undefined ? { launchCwd: facts.launchRecipe.cwd } : {}),
-        ...(processCwd !== undefined ? { processCwd: facts.processState.cwd } : {}),
+        ...(launchCwd !== undefined ? { launchCwd: facts.launchCwd } : {}),
+        ...(processCwd !== undefined ? { processCwd: facts.processCwd } : {}),
       }),
     })
   }
-  for (const row of permissionLedger.listProcessBindings()) {
+  for (const row of permissionLedger.listProcessBindingSummaries()) {
     const cwd = row.envName === envName ? relocated(row.cwd) : undefined
     if (cwd === undefined) continue
     changes.push({
