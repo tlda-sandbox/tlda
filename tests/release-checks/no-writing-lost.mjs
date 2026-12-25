@@ -123,7 +123,7 @@ class Desk {
   }
 }
 
-export async function run({ browser, browserOrigin, network, project, screen, desk, report }) {
+export async function run({ browser, browserOrigin, network, project, screen, desk, report, only = '' }) {
   const writer = await Writer.open({ browser, origin: browserOrigin, project, screen })
   const everything = []
 
@@ -153,6 +153,7 @@ export async function run({ browser, browserOrigin, network, project, screen, de
     return problems
   }
   const step = async (name, body, { knownFault = false } = {}) => {
+    if (!name.includes(only)) return
     const outcome = { name, knownFault, places: [] }
     try {
       const problems = await body()

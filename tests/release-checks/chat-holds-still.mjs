@@ -52,7 +52,7 @@ export async function prepare({ copy, appDir, dir, settings }) {
   return { project, people, close: () => people.close() }
 }
 
-export async function run({ browser, browserOrigin: origin, project, screen, settings, people, report }) {
+export async function run({ browser, browserOrigin: origin, project, screen, settings, people, report, only = '' }) {
   const { mode, autoFoldSeconds } = SETTINGS[settings]
   const readers = await Promise.all(['one', 'two', 'three'].map(seat => Reader.open({ browser, origin, project, screen, seat, mode })))
   const [first, second, third] = readers
@@ -89,6 +89,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
   // Each step stands alone: one that cannot be set up is reported as such, and
   // the rest still run.
   const attempt = async (name, body, options = {}) => {
+    if (!name.includes(only)) return
     try { await body() } catch (error) { report.step({ name, ok: false, places: [], error: `could not set this up: ${error.message.split('\n')[0].slice(0, 400)}`, ...options }) }
   }
   // Between steps everyone goes back to the newest message. A chat too stuck

@@ -3,7 +3,8 @@
 //
 //   node check.mjs --app <built checkout> --work <folder> --out <folder>
 //     [--checks chat,writing] [--screens laptop,ipad,iphone]
-//     [--settings changed,standard] [--runs N] [--together N]
+//     [--settings changed,standard] [--only <words in a step's name>]
+//     [--runs N] [--together N]
 import { createRequire } from 'node:module'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -16,7 +17,7 @@ import * as noWritingLost from './no-writing-lost.mjs'
 const { values: options } = parseArgs({ options: {
   app: { type: 'string' }, work: { type: 'string' }, out: { type: 'string' }, playwright: { type: 'string' },
   checks: { type: 'string', default: 'chat,writing' }, screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
-  runs: { type: 'string', default: '1' }, together: { type: 'string', default: '3' },
+  only: { type: 'string', default: '' }, runs: { type: 'string', default: '1' }, together: { type: 'string', default: '3' },
 } })
 const appDir = resolve(options.app)
 const out = resolve(options.out)
@@ -60,7 +61,7 @@ async function oneRun({ check, screen, settings, run }) {
     browser = await playwright[SCREENS[screen].engine].launch()
     browsers.add(browser)
     await check.run({
-      ...prepared, browser, origin: copy.origin, browserOrigin: copy.browserOrigin, network: copy.network, screen, settings,
+      ...prepared, browser, origin: copy.origin, browserOrigin: copy.browserOrigin, network: copy.network, screen, settings, only: options.only,
       report: {
         step: outcome => result.steps.push(outcome),
         note: text => result.notes.push(text),
@@ -130,5 +131,6 @@ const errors = [...new Set(results.flatMap(result => result.pageErrors))]
 if (errors.length) console.log(`\nErrors the page reported (these don’t decide the result):\n${errors.slice(0, 10).map(error => `  ${error}`).join('\n')}`)
 const notes = [...new Set(results.flatMap(result => result.notes))]
 if (notes.length) console.log(`\nAlso seen (these don’t decide the result):\n${notes.slice(0, 10).map(note => `  ${note.slice(0, 200)}`).join('\n')}`)
-console.log(blocked ? '\nDON’T RELEASE: something above failed.' : '\nNothing here blocks the release.')
+if (options.only) console.log(`\nOnly the steps named “…${options.only}…” ran, so this can’t clear a release.`)
+console.log(blocked ? '\nDON’T RELEASE: something above failed.' : options.only ? '\nThose steps passed.' : '\nNothing here blocks the release.')
 process.exit(blocked ? 1 : 0)
