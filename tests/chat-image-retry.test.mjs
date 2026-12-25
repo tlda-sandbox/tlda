@@ -48,10 +48,10 @@ test('only retries chat images served by fleet file routes', () => {
 })
 
 test('settles on a quiet "image unavailable" marker after retries are exhausted', async () => {
-  // Skip's incident: the upload landed as a zero-byte file, so every retry
-  // reloads -> broken -> reloads -> blank -> broken (the flapping he saw). Once
-  // retries run out, the renderer must stop flapping and leave a quiet marker
-  // instead of a raw broken-image icon that keeps reserving image-sized space.
+  // The incident: the upload landed as a zero-byte file, so every retry reloads
+  // -> broken -> reloads -> blank -> broken (a visible flapping). Once retries
+  // run out, the renderer must stop flapping and leave a quiet marker instead
+  // of a raw broken-image icon that keeps reserving image-sized space.
   const dom = setupDom('<div id="log"><img class="chat-image" alt="shot.png" src="/api/file?path=%2Fapp%2Fserver%2Fpersist%2Fuploads%2Fshot.png"></div>')
   const log = dom.window.document.getElementById('log')
   const cleanup = installChatImageRetry(log, { baseDelayMs: 1, maxRetries: 2, baseHref: dom.window.location.href })

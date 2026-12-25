@@ -4,9 +4,9 @@
  * nothing.
  *
  * A delegate or report call that completed (a close is a report call) stays
- * left to its lifecycle card, as on main since 2026-11-11 (chat#10344028): the
- * server writes a delegate, report or task_done event for it, and that card is
- * what the chat draws. A call that failed made no card; it draws as the block.
+ * left to its lifecycle card: the server writes a delegate, report or task_done
+ * event for it, and that card is what the chat draws. A call that failed made
+ * no card; it draws as the block.
  *
  * The events are recorded ones (tests/fixtures/task-call-recorded-events.json).
  * The module is imported as a namespace so that, against a tree without the

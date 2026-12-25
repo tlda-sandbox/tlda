@@ -1,6 +1,5 @@
 /**
- * Regression & layout-read-count contracts for the Browser Hot Spots top 3
- * (chat#11204730):
+ * Regression & layout-read-count contracts for the Browser Hot Spots top 3:
  *   1. FleetChatShape.place (101s) — closed folds mount zero React roots, zero
  *      ResizeObservers, zero scroll listeners, and trigger zero layout reads;
  *      open folds batch reads per scroller in one rAF with zero offsetParent

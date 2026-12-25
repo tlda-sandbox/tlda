@@ -1,8 +1,7 @@
 /**
  * Arrivals inside the follow-off settle window must hold the reader still.
  *
- * Skip, 2026-09-29, while working: "someone made the fucking snap to bottom
- * super aggressive so its hard to scroll up. really awful feeling."
+ * Snapping to the bottom must not make it hard to scroll up.
  *
  * The anchored list gives a departure past the bottom tolerance a 250ms settle
  * window before committing follow-off, so an ordinary wheel-notch bounce can
@@ -12,19 +11,17 @@
  * silently cancelling the departure. Under a steady stream of arrivals
  * follow-off could never commit, so scrolling up felt like fighting the list.
  *
- * Renders the real MessageList in jsdom and drives real scroll events and
- * real item appends through it: an arrival inside the window holds position
- * and follow-off still commits; a bounce back to the bottom keeps following
- * with no transition; an arrival while sitting at the tail still follows.
- * Direction decides, not distance (Skip, 9/29): a 30px scroll up is a
- * departure even inside the wide radius, and a downward glide that reaches
- * the wide region re-engages even stopping short of the exact tail (Skip,
- * 9/30 — demanding a 5px landing stranded every glide that stopped 6px
- * short). A downward glide stopping short OUTSIDE the region still stays
- * off: reaching the region is what makes a glide bottom-bound. And the
- * follow pin holds the bottom (Skip, 10/11: compute bottom to bottom): a
- * tail shrink while following moves the list down with it, so no gap opens
- * below the newest message.
+ * Renders the real MessageList in jsdom and drives real scroll events and real
+ * item appends through it: an arrival inside the window holds position and
+ * follow-off still commits; a bounce back to the bottom keeps following with no
+ * transition; an arrival while sitting at the tail still follows. Direction
+ * decides, not distance: a 30px scroll up is a departure even inside the wide
+ * radius, and a downward glide that reaches the wide region re-engages even
+ * stopping short of the exact tail (demanding a 5px landing stranded every glide
+ * that stopped 6px short). A downward glide stopping short OUTSIDE the region
+ * still stays off: reaching the region is what makes a glide bottom-bound. And
+ * the follow pin holds the bottom: a tail shrink while following moves the list
+ * down with it, so no gap opens below the newest message.
  *
  * Run explicitly: `node --import tsx --test tests/chat-arrival-settle.test.tsx`.
  */
@@ -399,13 +396,12 @@ test('a downward glide stopping short outside the bottom region stays off-follow
 })
 
 test('a downward glide that reaches the bottom region re-engages follow', async () => {
-  // Skip, 2026-09-30: "i scroll down and i cant like hit the bottom, like i
-  // have to scroll back up and scroll down again." Re-engage used to demand
-  // landing within 5px of the tail, so a glide stopping 6px short stranded
-  // follow off with the jump button hidden. A downward gesture that reaches
-  // the wide region is bottom-bound and re-engages, even stopping short of
-  // the exact tail. The 9/29 yank cannot regress through this: only his hand
-  // re-engages, and a dwelling reader sits still.
+  // Re-engage used to demand landing within 5px of the tail, so a glide
+  // stopping 6px short stranded follow off with the jump button hidden. A
+  // downward gesture that reaches the wide region is bottom-bound and
+  // re-engages, even stopping short of the exact tail. The 9/29 yank cannot
+  // regress through this: only the reader's hand re-engages, and a dwelling
+  // reader sits still.
   const list = await mountList()
   try {
     await list.scrollBy(-100)
@@ -452,12 +448,11 @@ test('resuming follow reveals the whole footer before the next arrival', async (
 
 test('a tail shrink while following keeps the bottom on the bottom', async () => {
   // Following holds the newest message's bottom on the panel's bottom, both
-  // ways (Skip, 2026-10-11: compute bottom to bottom). A shrink at the tail
-  // moves the list down with it, so no gap opens below the newest message.
-  // The one-sided pin this replaces left that gap, and it was the blank strip
-  // and the whiteouts (Skip, 10/3: "big blank at the bottom"). The bounce it
-  // guarded against came from the thinking row changing height, which it no
-  // longer does.
+  // ways. A shrink at the tail moves the list down with it, so no gap opens
+  // below the newest message. The one-sided pin this replaces left that gap,
+  // and it was the blank strip and the whiteouts. The bounce it guarded
+  // against came from the thinking row changing height, which it no longer
+  // does.
   const list = await mountList()
   try {
     assert.equal(list.listRef.current.isAtTail(), true, 'starts following the tail')

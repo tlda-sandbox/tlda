@@ -24,7 +24,7 @@ for (const [i, action] of ['Added to', 'Delegated', 'Reported on', 'Closed'].ent
   test(`recorded ${events[i].metadata.tool} ${action}: one named block with owner and the actual message`, async () => {
     const item = convertChatEvent(structuredClone(events[i]))
     // A completed delegate or report (a close included) is left to its
-    // lifecycle card (2026-11-11, chat#10344028); only the append draws here.
+    // lifecycle card; only the append draws here.
     if (i === 0) {
       const initial = doc(renderActivityGroup([item], ctx))
       assert.equal(initial.querySelectorAll('.task-call-card').length, 1)

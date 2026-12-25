@@ -6,12 +6,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-// A recording is in the layer it was made in. Skip: "if you record in your
-// private layer, then it's in your private layer. If you do a recording in the
-// class layer, then it's there." So whoever may read the layer's room plays
-// it, whoever may write the room records there — the same answer live sync
-// gives for the room — and a returned sticky's copy is its student's because
-// it is in their layer.
+// A recording is in the layer it was made in. One made in a private layer is
+// in that private layer, and one made in the class layer is there. So whoever
+// may read the layer's room plays it, whoever may write the room records there
+// — the same answer live sync gives for the room — and a returned sticky's
+// copy is its student's because it is in their layer.
 //
 // GATING IS ON. With it off, a box with no class grants everybody every room,
 // and every refusal below would pass for the wrong reason. With it on, a

@@ -18,8 +18,8 @@ test('preview uses document Markdown renderer with headings, emphasis and math',
   assert.throws(() => renderMarkdownHover('text', 'script.js'), /Markdown or Quarto/)
 })
 
-// Skip, 2026-11-23: a Markdown doc opens in the annotation viewer at any size.
-// A 48 KB doc with math rendered to 1.38 MB, past the old client cap.
+// A Markdown doc opens in the annotation viewer at any size. A 48 KB doc with
+// math rendered to 1.38 MB, past the old client cap.
 test('an uploaded Markdown file over 128 KiB renders whole, with no size refusal', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'markdown-hover-'))
   try {

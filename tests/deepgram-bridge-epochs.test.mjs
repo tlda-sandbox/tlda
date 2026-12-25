@@ -146,10 +146,10 @@ test('an interim released by the backstop does not make later epoch advances car
   })
 })
 
-// Skip, chat#11040210: never discard speech because of normal user actions. A tap in
-// the composer advances the epoch with `edit: true`; the utterance the recognizer was
-// finishing then belongs to the new epoch (the client writes it at the cursor). A
-// send still carries it on the old epoch, so a message's tail stays with that message.
+// Speech is never discarded because of a normal user action. A tap in the composer
+// advances the epoch with `edit: true`; the utterance the recognizer was finishing
+// then belongs to the new epoch (the client writes it at the cursor). A send still
+// carries it on the old epoch, so a message's tail stays with that message.
 test('an edit advance stamps the in-flight utterance with the new epoch; a send advance still carries it', async () => {
   await withBridge(async ({ ws, waitFor }) => {
     ws.send(JSON.stringify({ type: 'speech_epoch', epoch: 1 }))

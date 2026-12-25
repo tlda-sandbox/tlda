@@ -1,8 +1,9 @@
-// Two people in one deck: Dan's keystrokes reach Skip's editor as room updates
-// while Skip is typing. A collaborator's update passes the `.locked` filter
-// (the lock is the author's rule for their own edits, and refusing a remote
-// update would split the editor from the room). Skip's own keystroke a moment
-// later is his, and the lock applies to it however soon it follows.
+// Two people in one deck: a collaborator's keystrokes reach the author's
+// editor as room updates while the author is typing. A collaborator's update
+// passes the `.locked` filter (the lock is the author's rule for their own
+// edits, and refusing a remote update would split the editor from the room).
+// The author's own keystroke a moment later is theirs, and the lock applies to
+// it however soon it follows.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test, { after } from 'node:test'
@@ -67,14 +68,16 @@ test('a keystroke into a locked slide lands, also right after a collaborator\'s 
   Y.applyUpdate(danDoc, Y.encodeStateAsUpdate(skipDoc))
   const skip = editor(skipDoc, 'skip'), dan = editor(danDoc, 'dan')
   try {
-    // Dan types on the open slide; it reaches Skip's editor.
+    // The collaborator types on the open slide; it reaches
+// the author's editor.
     const before = Y.encodeStateVector(danDoc)
     const open = dan.view.state.doc.toString().indexOf('- open bullet') + '- open bullet'.length
     dan.view.dispatch({ changes: { from: open, insert: ' (dan)' }, userEvent: 'input.type' })
     skip.receive(Y.encodeStateAsUpdate(danDoc, before))
     assert.match(skip.view.state.doc.toString(), /- open bullet \(dan\)/, 'the collaborator\'s edit arrives')
 
-    // In the same frame, Skip types into the locked slide.
+    // In the same frame, the author types into the locked
+// slide.
     const settled = skip.view.state.doc.toString().indexOf('- settled bullet') + '- settled bullet'.length
     skip.view.dispatch({ changes: { from: settled, insert: ' tampered' }, userEvent: 'input.type' })
     assert.match(skip.view.state.doc.toString(), /- settled bullet tampered/, 'Skip\'s own keystroke lands in the locked slide')

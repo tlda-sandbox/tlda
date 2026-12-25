@@ -7,7 +7,7 @@ import { PcmBacklog } from '../src/voice-indicator.mjs'
 // What a close was. Every `bridge WS closed` record carried `{recording}` and
 // nothing else, so a refused connection, an upstream drop after a working
 // session, and a clean shutdown were one indistinguishable line: 41 of them in
-// Skip's 2026-10-22 22:37-23:43 window with no way to tell them apart.
+// about an hour, with no way to tell them apart.
 //
 // Runs the production connection lifecycle in a VM with a stub transport. No
 // microphone, no server, no paid recognizer session.

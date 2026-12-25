@@ -51,15 +51,15 @@ test('the footer is one composer-style field showing the filter as ghost text, w
   const panel = readFileSync(new URL('../src/shapes/FleetAgentsShape.tsx', import.meta.url), 'utf8')
   assert.doesNotMatch(panel, />This project</, 'the "This project" footer button is gone (it came with 0791c9151, unasked)')
   assert.doesNotMatch(panel, /project: \$\{currentDoc\}/, 'a project filter reads as its plain summary')
-  // The field is the footer (chat#10975495): composer buttons, mint then filter,
-  // at rest too, and the applied filter as the field's ghost text. No filter row.
+  // The field is the footer: composer buttons, mint then filter, at rest too, and
+  // the applied filter as the field's ghost text. No filter row.
   assert.match(panel, /placeholder=\{!fieldOpen \? \(filteredRoster\.active \? filterSummary : 'filter agents'\)/)
   assert.match(panel, /<PersistentCornerButtonSlider className="fleet-composer-gutter fleet-agents-field-actions" onSelect=\{openFieldSelector\}>\s+<button[^>]*\s+data-composer-rail-action="mint"[\s\S]*?data-composer-rail-action="filter"/)
   assert.doesNotMatch(panel, /\{fieldOpen && <PersistentCornerButtonSlider/, 'the buttons show at rest')
   assert.match(panel, /useState<'mint' \| 'filter'>\('filter'\)/, 'the field is a filter until mint is chosen')
   assert.match(panel, /setFieldOpen\(false\)\s+setFieldMode\('filter'\)/, 'closing returns it to filter')
   assert.doesNotMatch(panel, /title="Clear agent filter"/, 'no filter row with its own ×')
-  // Skip asked for the project default (chat#10743780); it stays.
+  // The project default stays.
   assert.match(panel, /initialAgentPanelFilter\(getPref\('fleet-agents-filter'\), currentDoc, getPref\('fleet-agents-default-scope'\)\)/)
   assert.match(panel, /view\.sort === 'active' \? familyPlacementLeads\(shownAgents, childFolding\.parentByChildId, view\.asc\)/)
   assert.match(panel, /placedByTs=\{placementLeads\.get\(item\.agent\.id\)\?\._ts\}/)

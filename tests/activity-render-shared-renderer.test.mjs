@@ -1,15 +1,13 @@
 /**
  * Reader text renders the same wherever it appears.
  *
- * Skip, 2026-08-25: "re chat render, i was seeing `\(` and `\[ ` not get
- * rendered in, at least, like edit tool calls", and then the requirement:
- * "gotta make sure we're using the same rendering code throughout so everything
- * works everywhere."
+ * `\(` and `\[` were not rendered in edit tool calls. The same rendering code
+ * has to be used throughout so everything works everywhere.
  *
- * `\(…\)` and `\[…\]` are the probe on every path here, because they are what he
- * saw fail — a delimiter chat accepts and a card did not. The other half of the
+ * `\(…\)` and `\[…\]` are the probe on every path here, because they are what
+ * failed — a delimiter chat accepts and a card did not. The other half of the
  * requirement matters just as much and is asserted too: code stays code. A diff
- * of a .ts file must not be run through a prose renderer.
+ * of a.ts file must not be run through a prose renderer.
  */
 
 import assert from 'node:assert/strict'
@@ -25,10 +23,10 @@ import { activityEventMessage } from '../agent-runtime/activity-send.mjs'
 import { buildDaemonActivityRecord } from '../server/lib/daemon-activity-ingest.mjs'
 import { convertChatEvent } from '../src/fleet/convert-chat-event.mjs'
 // The chat renderer itself (src/fleet/utils.mjs) cannot be imported here: it
-// imports katex's stylesheet, and Node has no loader for .css. So the assertion
+// imports katex's stylesheet, and Node has no loader for.css. So the assertion
 // is on ROUTING, which is what the requirement actually is — the card must hand
 // its text to the renderer chat uses rather than render text itself — plus the
-// shared math normalizer, which is pure and is the thing Skip saw fail.
+// shared math normalizer, which is pure and is the thing that failed.
 import { normalizeChatDisplayMathDelimiters } from '../shared/chat-math-normalize.mjs'
 
 const RENDERED = '\u2713rendered\u2713'
@@ -67,7 +65,7 @@ test('a markdown edit diff goes through the chat renderer', () => {
 
   assert.equal(calls.length, 2, 'both sides of the diff went through it')
   assert.match(html, new RegExp(RENDERED), 'its output is what the card shows')
-  // The delimiters Skip saw survive as literals: normalized to chat's own.
+  // The delimiters that survived as literals: normalized to chat's own.
   assert.doesNotMatch(html, LITERAL_DELIMITERS)
   assert.match(html, /\$a \+ b\$/, 'inline math became chat inline math')
   assert.match(html, /\$\$c = d\$\$/, 'display math became chat display math')

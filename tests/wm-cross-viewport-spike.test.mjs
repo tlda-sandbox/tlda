@@ -2,15 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createWMCore } from '../src/wm/wm-core.ts'
 
-// SPIKE, not a feature. Skip, 10 July, about grading: "writing it on the window
-// manager. Properly. And if the window manager, like, doesn't support what we
-// need, maybe that's something to think about, like, putting in the window
-// manager. This is like a test case for that."
+// SPIKE, not a feature. Grading is written on the window manager, properly. If
+// the window manager lacks something it needs, that may belong in the window
+// manager. This is a test case for that.
 //
-// The feared gap was cross-viewport arrows: his solution in one viewport, the
-// student's answer in another, an arrow drawn between them. This exercises
-// whether wm-core can already map a point from one viewport-backed layer into
-// another, which is the coordinate half of that arrow.
+// The feared gap was cross-viewport arrows: the instructor's solution in one
+// viewport, the student's answer in another, an arrow drawn between them. This
+// exercises whether wm-core can already map a point from one viewport-backed
+// layer into another, which is the coordinate half of that arrow.
 //
 // It can. LayerBacking has a 'viewport' kind and layerToParent/parentToLayer
 // already route through ForkViewportAdapter — but nothing in the app implements

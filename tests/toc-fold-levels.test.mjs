@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { computeRealLevelFolded } from '../src/panels/tocFoldPolicy.ts'
 
-// Skip, 2026-10-02: "2 real levels, starting from the first level that has
-// more than one thing, open". Each fixture pins the initial folded-index set
-// for one outline shape; the fold-bites cases are the ones the old
-// fold-every-parent default gets wrong.
+// Two real levels are open, starting from the first level that has more than
+// one thing. Each fixture pins the initial folded-index set for one outline
+// shape; the fold-bites cases are the ones the old fold-every-parent default
+// gets wrong.
 const rows = (...levels) => levels.map(level => ({ level }))
 const folded = (...levels) => [...computeRealLevelFolded(rows(...levels))]
 

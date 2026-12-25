@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { applyLayerCapabilities, memberLayers, readerLayers, setLayerVisible, setWriteTarget, transferAvailability } from '../src/classroom/bookLayers.ts'
 
-// The two cardinalities, from Skip 02:08 EDT: "you select any number of layers
-// to be visible and one to be the current write target."
+// The two cardinalities: any number of layers can be visible, and one is the
+// current write target.
 //
 // These are the rules that rot quietly. A write target that is hidden, or two
 // layers that both take marks, does not throw — it puts someone's work
@@ -60,9 +60,8 @@ test('exactly one layer is the write target, always', () => {
 })
 
 test("anyone with an identity has the book's layer and their own, and nobody else's", () => {
-  // Skip, 2026-10-14, on an instructor page that mounted a layer per student
-  // on the roll: "i frankly dont need to have student layers at all for this;
-  // it's just packaging shit on a layer of mine and sending it".
+  // An instructor page does not need a layer per student: marking puts
+  // something on a layer of the instructor's own and sends it.
   const state = memberLayers()
   assert.equal(state.target, 'common')
   assert.deepEqual(state.layers.map(layer => layer.id), ['common', 'mine'])

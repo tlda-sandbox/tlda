@@ -8,8 +8,7 @@ test('the fleet guide is suppressed on every classroom document route', () => {
   assert.equal(shouldSuppressFleetGuide('?course=qtm285'), true)
   // The student's returned-homework surface. TocTab's link never carries
   // ?course= and the gradebook's "Open your work" link deletes it, so without
-  // this the guide auto-starts here for every fresh identity — the case Skip
-  // raised on 2026-09-28.
+  // this the guide auto-starts here for every fresh identity.
   assert.equal(shouldSuppressFleetGuide('?workspace=classroom-work&assignment=hw1'), true)
   assert.equal(shouldSuppressFleetGuide('?workspace=classroom-work&assignment=hw1&student=ada'), true)
   // The instructor's marking page is a course page.

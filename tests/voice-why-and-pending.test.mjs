@@ -2,12 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 
-// Skip, 2026-12-02: "I have asked for more info than just 'dead'", and, while
-// speech waits for text, "a line of underscores or whatever". The status word
-// replaces "mic live" and the HUD's second line says why, briefly; a tap steps
-// through the details in that line (chat#11042877: no extra rows, no wrapping). Under the composer, speech said and not yet written
-// shows where the text will land, in the composer, and what was lost goes to
-// the log and the mic details (Skip: "ghost text", nothing else on screen).
+// The HUD says more than "dead", and shows a line of underscores while speech waits for text. The status word replaces "mic live"
+// and the HUD's second line says why, briefly; a tap steps through the details in that line (no extra rows, no wrapping). Under the
+// composer, speech said and not yet written shows where the text will land, in the composer, and what was lost goes to the log and
+// the mic details.
 
 let mockGetUserMedia = async () => ({ getAudioTracks: () => [], getTracks: () => [] })
 let mockPermissionState = 'granted'

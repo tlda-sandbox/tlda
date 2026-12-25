@@ -1,8 +1,8 @@
-// "The doc-view surface simply accepted no click" (Skip, 2026-12-11). A clip
-// panel's pan cover lay over its content and took every click, so the printed
-// "(3.15)" in a HUD document view could not be followed. A completed click on
-// the cover now reaches the link under it, past the overlays drawn between;
-// a drag still pans and clicks nothing.
+// The doc-view surface used to accept no click. A clip panel's pan cover lay
+// over its content and took every click, so the printed "(3.15)" in a HUD
+// document view could not be followed. A completed click on the cover now
+// reaches the link under it, past the overlays drawn between; a drag still
+// pans and clicks nothing.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'

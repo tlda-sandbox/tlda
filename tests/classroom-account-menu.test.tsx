@@ -63,9 +63,9 @@ async function renderMenu(element: React.ReactElement) {
   return { host, unmount: async () => { await act(async () => { root.unmount() }); host.remove() } }
 }
 
-// Skip: passkey-only browser UX. Signed out, the one menu offers only Sign in
-// with passkey and Register for this class — no credential box, no switching,
-// no device transfer, none of the signed-in controls.
+// The browser signs in with passkeys only. Signed out, the one menu offers
+// only Sign in with passkey and Register for this class — no credential box,
+// no switching, no device transfer, none of the signed-in controls.
 test('the signed-out menu shows only passkey sign-in and registration', async () => {
   routes.clear()
   const React = await import('react')

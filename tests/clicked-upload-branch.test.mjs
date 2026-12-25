@@ -98,10 +98,9 @@ async function postParts(app, body) {
 }
 
 test('a click files the upload into the project branch and resolves that file directly', async () => {
-  // Skip, 2026-10-04: "it should be added to whatever fucking project i click
-  // on it from" and "we ONLY have live updating documents. that's the fucking
-  // design." The opened document is the branch file — versioned, editable,
-  // synced, in history — never a display copy under parts/.
+  // A file is added to the project it was clicked from, and every document
+  // updates live. The opened document is the branch file — versioned,
+  // editable, synced, in history — never a display copy under parts/.
   const { app, calls } = stubApp()
   const upload = writeUpload('1791406522606-register-proposals.md', '# Register proposals\n\nv1\n')
   const res = await postParts(app, {

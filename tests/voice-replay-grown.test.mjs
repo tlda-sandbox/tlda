@@ -91,9 +91,9 @@ test('Deepgram user edit accepts current transcript as-is and delivers the inter
     assert.equal(textarea.value, 'like Marina,yo')
 
     // The rule of Nov 6 (an edit retires the interrupted utterance's trailing
-    // speech) is replaced. Skip, chat#11040210: never discard speech because of
-    // normal user actions. The bridge stamps the utterance it was finishing with
-    // the edit's epoch, and its words land at the cursor, even mid-typing.
+    // speech) is replaced. Speech is never discarded because of a normal user
+    // action. The bridge stamps the utterance it was finishing with the edit's
+    // epoch, and its words land at the cursor, even mid-typing.
     __test.deepgramMessage({
       type: 'transcript',
       epoch: nextEpoch,

@@ -4,10 +4,11 @@ import express from 'express'
 import { ClassroomStore } from '../server/lib/classroom-store.mjs'
 import { createClassroomRouter } from '../server/routes/classroom.mjs'
 
-// This is the half that reaches someone other than Skip, so the tests are
-// about what must NOT come back: another student's work, and feedback he has
-// written but not returned. A draft leaking is the same class of fault as
-// returning the wrong marks — no error, plausible content, wrong person.
+// This is the half that reaches someone other than the instructor, so the
+// tests are about what must NOT come back: another student's work, and
+// feedback the instructor has written but not returned. A draft leaking is
+// the same class of fault as returning the wrong marks — no error, plausible
+// content, wrong person.
 
 let principal = { role: 'instructor' }
 

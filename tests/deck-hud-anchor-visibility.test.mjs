@@ -12,9 +12,9 @@ const { computeFleetHudDefaultAnchor } = await import('../src/overlays/fleet-hud
 //     acrossFlow = docNearScreen - marginGap - farEdge
 //     screen(farEdge) = farEdge + acrossFlow = docNearScreen - marginGap
 //
-// Skip, 2026-09-28, stated as a proportion: "bottom hud edge : top slide edge
-// :: right hud edge : left chapter edge." The paper case is the reference and
-// the deck case is it rotated — the first test below measures both gaps and
+// As a proportion, the HUD's bottom edge is to a slide's top edge as its right
+// edge is to a chapter's left edge. The paper case is the reference and the
+// deck case is it rotated — the first test below measures both gaps and
 // requires them equal. "Above the deck not on top": the band must not overlap
 // the slides.
 //
@@ -79,8 +79,8 @@ function paperAnchor({ boundsNear = -900, boundsExtent = 800, docNearScreen = 30
 }
 
 test('PROPORTION: the deck gap equals the paper gap, both one marginGap', () => {
-  // Skip's sentence as numbers: bottom-hud-edge : top-slide-edge must stand as
-  // right-hud-edge : left-chapter-edge. Room above the strip here (deck top at
+  // That proportion as numbers: bottom-hud-edge: top-slide-edge must stand as
+  // right-hud-edge: left-chapter-edge. Room above the strip here (deck top at
   // screen 800), so the rule applies unrescued.
   const deck = deckAnchor({ docNearScreen: 800 })
   assert.equal(deck.bottom, 800 - 55, 'deck far edge lands one marginGap above the strip top')
@@ -113,8 +113,8 @@ test('a deck band with room is visible and stays out of the slides', () => {
 test('no room: the band leaves with the margin, and that is correct', () => {
   // Deck top at screen 0 — the ebacba1d3 regime. The rule predicts bottom -55
   // and the function must agree with the measurement, not rescue against it:
-  // the HUD gets out of the way while he is presenting, and he swipes up to
-  // reach it. Invisible unless he wants it not to be.
+  // the HUD gets out of the way while someone is presenting, and they swipe
+  // up to reach it.
   const { top, bottom } = deckAnchor({ docNearScreen: 0 })
   assert.equal(bottom, -55, 'app-tester, pic-dev ebacba1d3: four panels at -55')
   assert.equal(top, -55 - 667, 'whole band above the viewport')
@@ -160,11 +160,11 @@ test('CONTROL: the paper band is on screen, and stays on screen', () => {
 // as before.
 //
 // And a live gate structurally cannot catch it: panels created moments before
-// measurement carry fresh anchors. Skip positions his own panels, so he is
-// precisely the person who would see no change at all.
+// measurement carry fresh anchors. Someone who positions their own panels
+// would see no change at all.
 //
-// His own record is axis 'y' (a chapter tuning), so the deck bump below does
-// not touch it: on chapters it still adopts, on decks it still re-derives.
+// A record with axis 'y' is a chapter tuning, so the deck bump below does not
+// touch it: on chapters it still adopts, on decks it still re-derives.
 
 const { ANCHOR_RULES, readStoredAnchor } = await import('../src/overlays/fleet-hud-anchor-rule.ts')
 

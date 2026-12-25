@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 // Every fold in the chat closes from the floating collapse control, so a fold
 // opened onto something long can be closed from its bottom without scrolling
-// back to the top of it. Skip: "letting you collapse shit even if it's long
-// enough you couldn't find a collapse button in the flow of the shit you
-// expanded."
+// back to the top of it. It works even when the fold is so long that you could
+// not find a collapse button in the flow.
 //
 // Runs against the real app served by `tlda-dev serve --loopback`, on recorded
 // events (fixtures/fold-collapse-recorded-events.json, read with

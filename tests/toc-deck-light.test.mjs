@@ -68,9 +68,9 @@ test('a row with no mark resolves to nothing — never to a default', () => {
   assert.equal(markForRow(marks, {}), undefined)
 })
 
-// The chip is a bare icon, not a badge: no box behind the glyph. Skip,
-// 2026-09-30: "supposed to be styled like our other icons; minimal." If the
-// bordered badge — or the native button gray it sat on — returns, this fails.
+// The chip is a bare icon, not a badge: no box behind the glyph. It is styled
+// like the other icons, minimal. If the bordered badge — or the native button
+// gray it sat on — returns, this fails.
 test('the deck chip carries no background or border', () => {
   const rule = css.match(/\.toc-deck-chip\s*\{[^}]*\}/s)
   assert.ok(rule, 'expected a .toc-deck-chip rule')

@@ -9,9 +9,8 @@ import { attachmentTokenHtml } from '../src/fleet/chat-render.mjs'
 import { sendLeanSourcePage } from '../server/lib/lean-source-page.mjs'
 import { markdownChipLines, sourcePlaceChipSource } from '../src/shapes/markdown-chip-hover.mjs'
 
-// Skip, reading his paper beside its Lean: "those file links you're giving me
-// are broken in the app. They don't actually include line numbers." An agent
-// names `revision/sections/appendix_published.tex:160` or
+// File links in chat keep their line numbers. An agent names
+// `revision/sections/appendix_published.tex:160` or
 // `checks/PerUnitReader.lean:432`; the line must survive to the chip.
 
 const cwd = mkdtempSync(join(tmpdir(), 'source-line-'))

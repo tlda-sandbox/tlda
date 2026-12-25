@@ -41,8 +41,8 @@ test('a centre page past the end of the set is a gap, not a document', () => {
   assert.deepEqual(documentInView([DECK, HW], 3, HW), { page: 2, held: HW })
 })
 
-// Skip, 2026-12-01: "it's supposed to be the current doc". A note opened on the
-// canvas beside the deck is under the viewport: its outline is the TOC.
+// The TOC is for the current document. A note opened on the canvas beside the
+// deck is under the viewport: its outline is the TOC.
 const box = (minX, minY, maxX, maxY) => ({ minX, minY, maxX, maxY })
 const deckStrip = { id: 'shape:deck', type: 'html-page', url: '/docs/p/decks/d.html?_tldaDeck=1&view=scroll', bounds: box(0, 0, 10000, 1000) }
 const deckWriting = { id: 'shape:deck-deck-writing', type: 'html-page', url: '/docs/p/decks/d.html', bounds: box(0, 2000, 3000, 6000), deckWriting: true }

@@ -1,7 +1,7 @@
-// Skip's S11, 2026-12-02: the on-screen keyboard "pops up on some but not all
-// canvas taps, not only when clicking into a text field". The keyboard opens
-// whenever a text field gains focus, so only a press on a text field may focus
-// one, and each time one is focused the client log says what was pressed.
+// The on-screen keyboard used to pop up on some canvas taps, not only when
+// clicking into a text field. The keyboard opens whenever a text field gains
+// focus, so only a press on a text field may focus one, and each time one is
+// focused the client log says what was pressed.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { registerHooks } from 'node:module'

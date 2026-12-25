@@ -6,14 +6,11 @@ import { readFileSync } from 'node:fs'
 // because both are about what a surface mounts rather than what a function
 // returns — and both were wrong in a way nobody could see from a green suite.
 //
-// Skip, 2026-09-02 03:44-03:45 EDT: "ps the layers ui is complete bullshit /
-// it's like / 'draft mode' / an old fucking thing / so get me real fking layers
-// please", and "yeah, the draft mode layer icons were suppsoed to be borrowed;
-// not the fking mode itself."
+// The layers UI showed the old draft mode instead of real layers. Only draft
+// mode's icons were meant to be borrowed.
 //
-// He was right and it was not the control's fault. The control he specified
-// existed; on his surface it could not render, and draft mode was the only
-// thing in that row.
+// It was not the control's fault. The control existed; on this surface it could
+// not render, and draft mode was the only thing in that row.
 
 const read = name => readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8')
 

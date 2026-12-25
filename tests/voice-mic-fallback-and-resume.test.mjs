@@ -2,8 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 
-// Two ways the app's own mic path lost the mic where other apps keep it
-// (Skip, 2026-12-02: "voice works in other apps. Why not this one?").
+// Two ways the app's own mic path lost the mic where other apps keep it.
 //  - S11: a saved microphone that is not connected failed every start with
 //    OverconstrainedError and read "mic dead"; the device's default mic now
 //    stands in, with a note, and the saved choice is kept.

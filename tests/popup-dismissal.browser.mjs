@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-// Every hover or preview popup closes by the one rule (Skip, chat#10686806):
-// opened by hover, it closes when the pointer leaves the link and the popup;
-// opened by a click or tap, it closes on any outside click or tap and on Esc;
-// and no popup blocks typing in or sending from the composer.
+// Every hover or preview popup closes by the one rule: opened by hover, it closes when the pointer leaves the link and
+// the popup; opened by a click or tap, it closes on any outside click or tap and on Esc; and no popup blocks typing in
+// or sending from the composer.
 //
 // One block of checks per popup type, on a desktop mouse and on a phone
 // (`isMobile`, `hasTouch`): the task, commit and file chip popovers, the

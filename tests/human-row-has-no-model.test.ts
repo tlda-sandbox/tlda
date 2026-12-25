@@ -1,16 +1,15 @@
-// "why am i listed as a sonnet agent" — Skip, 2026-09-19, looking at his own
-// row. Nothing had set a model on him; the panel supplied one.
+// A person's own row once listed them as a sonnet agent. Nothing had set a
+// model on them; the panel supplied one.
 //
 // The inference is right and stays: a blank model on an AGENT means the mint
 // took the daemon default, which was `sonnet` for the pre-2026-08-23
-// population, and showing a dash hid the one fact he asked for
-// ("I NEVER FUCKING WANT TO WORK WITH SONNET AGENTS", 2026-08-23).
+// population, and showing a dash hid the one fact the column is for.
 //
 // It is an inference about agents. A human's model is not blank because a
 // default filled it — humans are not minted and have no model — so reading
 // `sonnet` off the default is false rather than merely dim. These tests pin
 // both halves, because fixing the second by deleting the first would put back
-// the bug he asked for the column to solve.
+// the bug the column exists to solve.
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -28,7 +27,7 @@ test('a human row carries the human flag and no model', () => {
 })
 
 test('an agent with no recorded model still infers the daemon default', () => {
-  // The half that must NOT regress: this is the column he asked for.
+  // The half that must NOT regress: this is what the column is for.
   const row = toFleetAgentDirectoryRow({
     id: 'fleet:abc', friendly_name: 'worker', human: 0, last_seen: SEEN, metadata: {},
   })

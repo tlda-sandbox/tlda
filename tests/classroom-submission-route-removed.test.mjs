@@ -3,10 +3,8 @@ import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 
-// Skip, 2026-10-06, grading tonight: "the grading interface is meant to just
-// be the fucking solution"; "can we just not have... the wrong path, the
-// wrong page? The thing that confuses agents... that makes agents send me to
-// a fucking page I don't wanna be on."
+// The grading interface is the solution page itself. There must be no other
+// page to end up on by mistake.
 //
 // The wrong path was `?project=<submissionRef>`: a submission opened as a
 // document, reading the build record — so a failed build showed a

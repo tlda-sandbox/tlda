@@ -1,11 +1,10 @@
 /**
  * The "DM, tools hidden" rung keeps what the agent wrote in its terminal.
  *
- * Skip, 2026-11-14, chat#10481277 and chat#10481280: "I'm not getting terminal
- * text for this astra agent I'm working with ... I must get terminal text for
- * all agents. Because they sometimes think that's a communication to me." The
- * quiet rung dropped every activity event, and an agent's terminal prose is an
- * activity event (`tool: '_text'`), so it went with the tool calls.
+ * Terminal text must show for every agent, because agents sometimes address a
+ * person there. The quiet rung dropped every activity event, and an agent's
+ * terminal prose is an activity event (`tool: '_text'`), so it went with the
+ * tool calls.
  */
 
 import assert from 'node:assert/strict'

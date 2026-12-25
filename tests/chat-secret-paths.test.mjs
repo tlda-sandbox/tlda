@@ -12,8 +12,7 @@ test('known store, environment and private-key names are refused without opening
     '.config/gcloud/application_default_credentials.json', 'id_rsa', '.ssh/service.key']) {
     assert.throws(() => assertChatAttachmentPathAllowed(path.join('/nonexistent-example', file)), /Protected credential or secret path/)
   }
-  // Secrets are refused by location, not by file extension (Skip, Nov 24 2026:
-  // "Extensions are not relevant. Locations are.").
+  // Secrets are refused by location, not by file extension.
   for (const file of ['report.txt', 'plot.png', 'docs/credential-handling.md', 'config/default.yaml',
     'docs/table_design.key', 'service.key', 'tls-key.pem', 'bundle.p12', 'cert.pfx']) {
     assert.doesNotThrow(() => assertChatAttachmentPathAllowed(path.join('/nonexistent-example', file)))

@@ -14,8 +14,8 @@ import {
 // looks exactly like success. So each refusal below is paired with the
 // legitimate case it must NOT catch.
 //
-// Skip: "we just need to make sure acces to student jnfo is token gated." The
-// book and its common layer stay open to the shared read link.
+// Access to student information is token gated. The book and its common layer
+// stay open to the shared read link.
 
 const BOOK = 'doc-pic-book'
 const ADA = studentOverlayRoomId(BOOK, 'ada')
@@ -186,8 +186,8 @@ test('nobody, and an unresolvable answer, get nothing', () => {
 })
 
 test('the rule reads the identity, never the token', () => {
-  // Skip: tokens carry identity; auth is granted to identities in the app.
-  // A caller holding an rw token who resolves to a student is that student,
+  // Tokens carry identity; auth is granted to identities in the app. A
+  // caller holding an rw token who resolves to a student is that student,
   // and an identity-based rule cannot be talked out of that by the token.
   assert.equal(
     answerThreadAccess({ principal: student(OTHER), tokenLevel: 'rw', submissionOwnerId: OWNER }),
@@ -197,10 +197,9 @@ test('the rule reads the identity, never the token', () => {
 
 // A DEV SERVER HAS NO CLASSROOM.
 //
-// Skip, 2026-09-20: "testing is a dev server", "no auth, no nothing",
-// "classroom is a *published frontend*", and the grant itself — "on servers
-// without classroom grant a group containing literally everybody rw on
-// everything".
+// The testing server is a dev server with no auth, and classroom is a
+// published frontend. A server without a classroom grants everyone read and
+// write on everything.
 //
 // Both directions, because this is a GRANT and a grant that leaks is worse
 // than the bug it fixes. The pair is the point: the same room, the same

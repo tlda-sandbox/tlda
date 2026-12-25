@@ -11,7 +11,7 @@
 // rendered as nothing purely because its text opens with the marker. Measured
 // 2026-09-03: 100% suppressed every day back to at least 08-09, 515 of 515 on
 // 09-02, while the agent's reply rendered normally. So the panel showed answers to
-// messages it never drew, which is what Skip reported.
+// messages it never drew.
 //
 // A chat shape is "messages to this address". A row addressed to the agent belongs
 // in it.

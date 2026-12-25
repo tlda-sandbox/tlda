@@ -73,7 +73,7 @@ test('native hook wire refuses the reported Write, Edit and apply_patch deletion
   assert.equal(decideDeckSlideEdit({ toolName: 'Write', toolInput: { file_path: file, content: before } }).allow, true)
 })
 
-test('source submissions verify Skip approvals; human and unattributed local edits remain allowed', async () => {
+test('source submissions verify the owner\'s approvals; human and unattributed local edits remain allowed', async () => {
   const fleetStore = {
     findAgent: async id => ({ id, human: id === 'fleet:skip' }),
     getEventById: async id => ({ type: 'chat', from: id === 7 ? 'fleet:skip' : 'fleet:other' }),

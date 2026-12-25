@@ -31,9 +31,8 @@ function openDocument({ source, target, camera, positions, projectName = 'p' }) 
 const LONG = { id: 'a', documentRef: { id: 'a', path: 'long.md' }, bounds: { y: 0, h: 400000 } }
 const SHORT = { id: 'b', documentRef: { id: 'b', path: 'short.md' }, bounds: { y: 900000, h: 1200 } }
 
-// Skip, 2026-08-19 05:16 EDT: "when I ... click on a new project ... it takes me
-// to my current y position. In any other project, which usually is way fucking
-// below the project has any text."
+// Opening another project used to keep your current y position, which is usually
+// far below any text there.
 test('a deep position in a long document does not carry into a short one', () => {
   const camera = { x: 0, y: -300000, z: 0.5 }   // 300000 page units down `long`
   const { cameraY } = openDocument({ source: LONG, target: SHORT, camera, positions: {} })

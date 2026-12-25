@@ -61,8 +61,8 @@ test('arrival while static off-bottom preserves viewport offset; only scrollHeig
 
 // The two cases below previously named an `input` in the fixture, never passed
 // it to the function, and asserted the correction was written anyway — which is
-// the behaviour that put a jitter under Skip's finger. They were green from
-// `2965d1dfd` until this commit, across the whole regression.
+// the behaviour that put a jitter under the reader's finger. They were green
+// from `2965d1dfd` until this commit, across the whole regression.
 test('arrival during active wheel input defers the write and leaves the position alone', () => {
   const { before, after, result } = arrivalCase({
     currentAnchorTop: 64,
@@ -122,7 +122,7 @@ test('a held pointer inside the panel also defers the write', () => {
 
 test('input in flight covers the glide, not only a pointer that is down', () => {
   // An iOS momentum glide runs with the finger already lifted. Keying the guard
-  // on pointers-down alone deferred once against 211 corrections in Skip's
+  // on pointers-down alone deferred once against 211 corrections in one
   // session, which is what `cac819ee2` shipped.
   assert.equal(isReaderInputInFlight({ touchScrollActive: true, pointerHeldInPanel: false }), true)
   assert.equal(isReaderInputInFlight({ explicitScrollInput: true }), true)

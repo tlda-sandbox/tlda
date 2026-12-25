@@ -144,7 +144,7 @@ test('locks mark # sections and ## slides but never refuse a keystroke, Enter in
   assert.equal(inherited.state.doc.line(8).text, '- tampered')
 
   // 2. Enter at the end of a bullet in an own-locked slide inserts the newline
-  //    (Skip, 2026-11-30: Enter in a locked slide did nothing).
+  //    (Enter in a locked slide used to do nothing).
   const lockedBulletLine = state.doc.line(13)
   const enter = state.update({
     changes: { from: lockedBulletLine.to, insert: '\n' },

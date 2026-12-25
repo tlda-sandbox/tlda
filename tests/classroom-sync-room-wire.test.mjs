@@ -159,8 +159,8 @@ test('the sync socket asks who you are before letting you into a room', async t 
   assert.match(boClassroomOnlyIntoAda, /403/, `a student entered another student's layer: ${boClassroomOnlyIntoAda}`)
 
   // --- the accesses, without which the refusals prove nothing ---
-  // Skip's ruling is anonymous admission: no credential at all still reads
-  // the book. This assertion used to refuse; the flip IS the ruling.
+  // Admission is anonymous: no credential at all still reads the book.
+  // This assertion used to refuse, and now it does not.
   const noCredential = await upgrade(port, BOOK_ROOM, '')
   assert.match(noCredential, /101/, `an uncredentialed visitor was locked out of the book: ${noCredential}`)
 

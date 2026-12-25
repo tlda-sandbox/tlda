@@ -1,5 +1,5 @@
 // A TeX build error with no ref docview open: the click centers the canvas on
-// the error's place (chat#9648324: a click on a location must arrive there).
+// the error's place (a click on a location must arrive there).
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import test from 'node:test'

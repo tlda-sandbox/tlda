@@ -1,7 +1,6 @@
-// Skip, 2026-12-15, in `dot-claude`: chats arranged while zooming ended up over
-// the document. The HUD draws at the live camera whenever it renders, and the
-// zoom handler runs a frame later. A redraw in between must not count the
-// document's motion twice.
+// Chats arranged while zooming ended up over the document. The HUD draws at the
+// live camera whenever it renders, and the zoom handler runs a frame later. A
+// redraw in between must not count the document's motion twice.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { rebaseFleetHudAnchorOnZoom } from '../src/overlays/fleet-hud-anchor.ts'

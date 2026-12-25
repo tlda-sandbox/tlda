@@ -1,9 +1,9 @@
 /**
  * What a Bash card and a run of polls actually draw.
  *
- * Both of these are things Skip could see were wrong by looking at his chat —
- * a command running off the side, and thirty rows saying nothing — so the check
- * is on the rendered output rather than on the functions underneath it.
+ * Both of these are things a reader could see were wrong by looking at the chat
+ * — a command running off the side, and thirty rows saying nothing — so the
+ * check is on the rendered output rather than on the functions underneath it.
  */
 
 import assert from 'node:assert/strict'

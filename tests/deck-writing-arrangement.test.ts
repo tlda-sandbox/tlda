@@ -171,8 +171,8 @@ test('the presented deck keeps both arrangements at full detail, and only that d
 // Slides do not clip, ever. A sketch measures no slide height, so an
 // unmeasured tall slide is cropped by its frame -- so BOTH arrangements of the
 // presented deck stay at full detail, at every zoom. Narrowing this to the
-// presented shape alone clipped Skip's decks on 2026-11-03; that is what this
-// test exists to catch.
+// presented shape alone clipped real decks; that is what this test exists to
+// catch.
 test('both arrangements of the presented deck stay at full detail, so no slide can clip', () => {
   const { editor, document, primary, records } = setup()
   const writing = reconcileDeckWritingShape(editor, document, true)!

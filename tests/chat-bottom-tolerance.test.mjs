@@ -1,15 +1,15 @@
 // Two radii for the anchored list's bottom, because one radius failed both
 // ways. 9/28: at 1px for everything, follow flipped off on 29-40px
 // excursions during a live exchange — the go-to-bottom button appeared while
-// the last message was fully visible, arrivals stranded until Skip nudged
-// back to within 5px. 9/29: at 40px for everything, a deliberate 30px scroll
-// up still read as "at the bottom" and the next arrival yanked him back —
-// "someone made the snapping to bottom radius bigger."
+// the last message was fully visible, arrivals stranded until the reader
+// nudged back to within 5px. 9/29: at 40px for everything, a deliberate 30px
+// scroll up still read as "at the bottom" and the next arrival yanked them
+// back.
 //
 // So leaving follow is tight and direction-driven (any deliberate upward
 // scroll past 1px is a departure), while the cosmetic cases — the
 // go-to-bottom button, the goToTail settle, the persisted tail record — keep
-// the wide radius. Skip, 9/29: direction of motion decides, not distance.
+// the wide radius. Direction of motion decides, not distance.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -48,7 +48,7 @@ test('a one-line glance up (29px) still reads at-bottom for the button', () => {
   assert.equal(isAnchoredAtBottom(1000, 1029, PADDING_BOTTOM), true)
 })
 
-test('a 40px glance — Skip\'s largest sub-line excursion — reads at-bottom for the button', () => {
+test('a 40px glance — the largest sub-line excursion recorded — reads at-bottom for the button', () => {
   assert.equal(isAnchoredAtBottom(1000, 1040, PADDING_BOTTOM), true)
 })
 

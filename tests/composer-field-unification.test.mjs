@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
 
-// Composer unification (fleet:2438-mu23re2j): the chat composer and the terminal
-// hover composer share one ComposerField primitive. Smallest focused coverage:
-// one keyboard policy, both consumers, anchoring, and the terminal carryovers.
+// Composer unification: the chat composer and the terminal hover composer share
+// one ComposerField primitive. Smallest focused coverage: one keyboard policy,
+// both consumers, anchoring, and the terminal carryovers.
 
 test('one recording-gated keyboard policy lives in ComposerField', () => {
   const field = fs.readFileSync(new URL('../src/shapes/ComposerField.tsx', import.meta.url), 'utf8')

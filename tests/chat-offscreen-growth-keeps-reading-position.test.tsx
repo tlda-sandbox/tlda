@@ -1,11 +1,10 @@
-// Skip's invariant, mounted: a card ABOVE where he is reading can change size
-// without moving what is on his screen.
+// The invariant, mounted: a card ABOVE where someone is reading can change size
+// without moving what is on their screen.
 //
-// His report: "i try to read elsewhere and i can for a sec then it fuckign
-// replaces what i'm reading ... that's fkign broken behavior for offscreen shit
-// to displace onscreen no matter what". The card in question is a fleet search
-// results card — "Session Logs" is one of the fixed group labels. The nested
-// search root can change height without a render of MessageList.
+// Growth off screen must never displace what is on screen. The card in question
+// is a fleet search results card — "Session Logs" is one of the fixed group
+// labels. The nested search root can change height without a render of
+// MessageList.
 //
 // THE OBSERVER IS REAL HERE, DELIBERATELY. The sibling harness
 // (chat-anchored-flow-layout.test.tsx) stubs ResizeObserver as a no-op, which
@@ -202,9 +201,9 @@ test('offscreen resizes hold the message during departure and history reading, p
   realHeights.set('searchcard', 1400)
   await act(async () => { deliverResize(cardRow) })
 
-  // The invariant. Not "the number is close" — his complaint is that the thing
-  // he was reading was replaced, so the position must be held exactly, within
-  // the half-pixel the reconcile path itself uses as its own threshold.
+  // The invariant. Not "the number is close" — the failure is that what
+  // someone was reading was replaced, so the position must be held exactly,
+  // within the half-pixel the reconcile path itself uses as its own threshold.
   const afterY = readerRow.offsetTop - readModelTop()
   const moved = afterY - beforeY
   console.log(`RESULT modelTop=${readModelTop()} messageYBefore=${beforeY} messageYAfter=${afterY} moved=${moved}`)

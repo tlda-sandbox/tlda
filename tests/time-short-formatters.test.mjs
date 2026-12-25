@@ -1,7 +1,7 @@
-// timeShort was the largest main-thread hot spot in Skip's own browser
-// profiles (Nov 29 - Dec 2): each Date#toLocaleString(locales, options) call
-// builds a new Intl.DateTimeFormat. It now formats with one formatter per
-// output shape, and must produce exactly what those calls produced.
+// timeShort was the largest main-thread hot spot in real browser profiles
+// (Nov 29 - Dec 2): each Date#toLocaleString(locales, options) call builds a
+// new Intl.DateTimeFormat. It now formats with one formatter per output
+// shape, and must produce exactly what those calls produced.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { timeShort } from '../shared/time-short.mjs'

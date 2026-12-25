@@ -2,12 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 
-// Skip, 2026-12-02: "nothing he says is ever silently dropped". Every way said
-// speech is lost now says so, in the log and the mic details: queued
-// speech retired at a message boundary, a final said while he was editing, and
-// queued speech from an older epoch found when the queue drains. A tap is not
-// a message boundary: Skip, chat#11040210, never discard speech because of
-// normal user actions. Queued speech is carried over and lands at the cursor.
+// Nothing a person says is ever silently dropped. Every way said speech is
+// lost now says so, in the log and the mic details: queued speech retired at a
+// message boundary, a final said while someone was editing, and queued speech
+// from an older epoch found when the queue drains. A tap is not a message
+// boundary, so it discards nothing. Queued speech is carried over and lands at
+// the cursor.
 
 let mockGetUserMedia = async () => ({ getAudioTracks: () => [], getTracks: () => [] })
 let mockPermissionState = 'granted'

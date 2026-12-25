@@ -97,10 +97,9 @@ test('a tap in the composer carries queued speech into the new epoch, and the lo
     __test.enterEdit({ type: 'click', isTrusted: true })
 
     // The rule of Nov 6 and 9 (a tap accepts the transcript and the queued
-    // speech goes) is replaced. Skip, chat#11040210: never discard speech
-    // because of normal user actions; "blaming the tap is blaming the user".
-    // The epoch still advances, so the text lands at the cursor the tap set, and
-    // the queued speech goes with it.
+    // speech goes) is replaced. Speech is never discarded because of a normal
+    // user action. The epoch still advances, so the text lands at the cursor the
+    // tap set, and the queued speech goes with it.
     assert.equal(__test.state().speechEpoch, epoch + 1)
     const after = __test.backlogSnapshot()
     assert.equal(after.frames, 2)

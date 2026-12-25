@@ -193,7 +193,7 @@ test('captureRecordingTranscript merges multi-participant words across pause/res
 
   // Multi-speaker capture
   const multi = captureRecordingTranscript(1000, subscribe, 0)
-  // Alice sends an interim, Skip finalizes earlier words — Alice's interim must NOT be wiped by Skip's final.
+  // Alice sends an interim, Bob finalizes earlier words — Alice's interim must NOT be wiped by Bob's final.
   sink.result({
     final: false,
     words: [{ id: 'a:1', text: 'Draft', startMs: 1200, endMs: 1300, participantId: 'alice', participantName: 'Alice' }],

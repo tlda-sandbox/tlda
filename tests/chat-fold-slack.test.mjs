@@ -1,4 +1,4 @@
-// Content only a line or two past a fold height is shown whole (Skip, chat#10951649).
+// Content only a line or two past a fold height is shown whole.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
@@ -25,9 +25,9 @@ test('a task card one or two lines past its 12-line fold is shown whole', () => 
   assert.equal(card(16), true)
 })
 
-// Skip, chat#11044266: Gemini agents' thinking was "always getting folded with like one
-// line to unfold". Thinking rows kept their own 3-line / 240-character fold with no
-// slack; they ask the shared fold now.
+// Gemini agents' thinking was always folded with only one line left to unfold. Thinking
+// rows kept their own 3-line / 240-character fold with no slack; they ask the shared
+// fold now.
 const CTX = { agentLabel: id => id, getNickClass: () => 'nick', getAgents: () => [] }
 const thinking = text => {
   const html = renderActivityGroup([{ from: 'fleet:gemini', timestamp: '2026-12-02T10:00:00Z', _isReasoning: true, _reasoning: text }], CTX)
@@ -49,8 +49,8 @@ test('a fold measured in characters gets the same slack in lines of characters',
   assert.equal(foldsPastText('x'.repeat(961), { lines: 12, chars: 800 }), true)
 })
 
-// Skip, chat#11044877: "just add a fold limit for it like everything else". Thinking
-// rows fold at the reader's `fold-reasoning-lines`, with the same slack, 0 = never.
+// Thinking rows fold at the reader's `fold-reasoning-lines`, with the same slack, 0
+// = never.
 const thinkingAt = (text, reasoning) => {
   const html = renderActivityGroup([{ from: 'fleet:gemini', timestamp: '2026-12-02T10:00:00Z', _isReasoning: true, _reasoning: text }],
     { ...CTX, foldHeights: { reasoning } })

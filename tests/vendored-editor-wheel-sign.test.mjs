@@ -7,9 +7,8 @@ import { fileURLToPath } from 'node:url'
 // The fork's viewport wheel handler must ADD the normalized delta, the way
 // Editor.ts's 'wheel' case does. normalizeWheel already returns a negated delta
 // — `{ x: -deltaX, y: -deltaY }` — so subtracting it negates a second time and
-// the viewport pans opposite to the main canvas for the same gesture. Skip
-// reported that as "scrolling on the canvas and scrolling in the thing are
-// giving me opposite scroll directions"; it was fixed in -tlda.11.
+// the viewport pans opposite to the main canvas for the same gesture. It was
+// fixed in -tlda.11.
 //
 // This is a test rather than a line in docs/vendored-tldraw-editor.md because
 // the failure is silent. TldrawViewport.tsx does not exist upstream, so a

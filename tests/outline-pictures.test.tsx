@@ -1,4 +1,4 @@
-// Slide pictures in the outline and the 👁 viewer (Skip, 2026-11-17).
+// Slide pictures in the outline and the 👁 viewer.
 // - The Preview face's Pictures toggle, off by default, puts each built slide's
 //   picture under its title, like a storyboard; clicking one goes to that slide.
 // - The 👁 slide preview does not use them: a picture has every fragment shown and

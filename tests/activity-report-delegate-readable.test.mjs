@@ -2,10 +2,8 @@
  * A report or delegation reads as itself in the thread, and no argument line
  * ends in an ellipsis that cannot be opened.
  *
- * Skip, 2026-11-10 6:01 PM (chat#10307754-10307760), reading prec-scribe's
- * thread: "the report. i couldnt read it / the task delegation / i couldnt
- * read it / it's not there in raw form / the fucking top of some json garbage
- * is readable".
+ * In an agent's thread, the report and the task delegation could not be read:
+ * only the top of some raw JSON showed.
  */
 
 import assert from 'node:assert/strict'
@@ -27,10 +25,10 @@ const CTX = {
 const render = group => new JSDOM(renderActivityGroup(group, CTX)).window.document
 const summary = "Ana's five-slide package is applied and built (sample-deck build 8cb8c3, all five slides checked against the list, nothing left open)."
 
-// 2026-11-11 (chat#10344028): a report or delegation that happened is read in
-// its card, drawn from the report or delegate event. The call that made it is
-// the same act again, so it draws nothing; showing the brief there made every
-// Codex delegation appear twice, the second time as "sloppy garbage".
+// A report or delegation that happened is read in its card, drawn from the
+// report or delegate event. The call that made it is the same act again, so
+// it draws nothing; showing the brief there made every Codex delegation
+// appear twice.
 test('a report or delegation that happened is left to its card', () => {
   for (const call of [
     { _toolName: 'mcp__tlda__report', _toolInput: { task_id: 'fleet:a4f6-mwb95q6y', close: true, summary } },
@@ -107,9 +105,9 @@ test('the badge counts rows after repeated calls are merged', () => {
   assert.equal([...doc.querySelectorAll('.activity-count')].map(badge => badge.textContent).every(count => count === String(rows)), true)
 })
 
-// Skip, 2026-11-13 (chat#10453908): the row for delegate(help: true) showed
-// "listed delegation choices" and one line, "agy: gemini-flash -> ...", and
-// he could not tell whether that was the answer or a clipped rendering of it.
+// The row for delegate(help: true) showed "listed delegation choices" and one
+// line, "agy: gemini-flash -> ...", and a reader could not tell whether that
+// was the answer or a clipped rendering of it.
 const HELP = [
   'agy [effort low|medium|high, default medium]: opus-agy -> claude-opus-5-5',
   'claude [effort low|medium|high, default medium]: fable -> claude-fable-5-1, opus -> claude-opus-5-5, sonnet',

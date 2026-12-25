@@ -4,11 +4,11 @@ import express from 'express'
 import { ClassroomStore } from '../server/lib/classroom-store.mjs'
 import { createClassroomRouter } from '../server/routes/classroom.mjs'
 
-// Skip, 26 June: "once you've submitted an assignment the solution becomes
-// accessible to you." Documents are fetched by key, so whether that rule holds
-// is exactly whether solutionsDocKey appears in the response. A student who can
-// read the solutions before submitting makes the homework pointless, and the
-// leak is invisible from the instructor's side -- nothing looks wrong.
+// A student who has submitted an assignment can see its solution. Documents are
+// fetched by key, so whether that rule holds is exactly whether solutionsDocKey
+// appears in the response. A student who can read the solutions before
+// submitting makes the homework pointless, and the leak is invisible from the
+// instructor's side -- nothing looks wrong.
 
 let principal = { role: 'instructor' }
 

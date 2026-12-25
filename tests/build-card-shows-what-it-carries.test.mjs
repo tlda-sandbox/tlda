@@ -8,8 +8,7 @@ import { buildFailureRetentionText } from '../src/fleet/build-failure-retention.
 // reads the source the way the repo's other renderer tests do. What it pins is
 // not the markup but the fields: the server sends seven things on a build card
 // and the renderer read five of them, so a build that produced only warnings
-// drew a header and an empty body. Skip: "i can see build cards now but there's
-// bvasically no info in them."
+// drew a header and an empty body.
 const chat = readFileSync(new URL('../src/shapes/FleetChatShape.tsx', import.meta.url), 'utf8')
 const server = readFileSync(new URL('../server/unified-server.mjs', import.meta.url), 'utf8')
 const css = readFileSync(new URL('../src/shapes/fleet-chat.css', import.meta.url), 'utf8')
@@ -77,10 +76,9 @@ function rule(selector) {
   return css.slice(at, css.indexOf('}', at))
 }
 
-// Skip, on his deck's build card: "the build card somehow both folds and
-// wraps", "folds and clips", "very unhelpful". Folded, the header is the whole
-// card: one summary line of result, counts and time, which wraps on a narrow
-// panel instead of being cut off.
+// The build card used to both fold and wrap, which was no help. Folded, the
+// header is the whole card: one summary line of result, counts and time, which
+// wraps on a narrow panel instead of being cut off.
 test('the folded card is a summary line that is never cut off', () => {
   assert.match(card, /build-result-time/, 'the summary line says when the build finished')
   assert.match(rule('.fleet-chat-shape .build-result-header'), /flex-wrap:\s*wrap/)

@@ -141,9 +141,8 @@ test('handing in opens the source the same way it opens the solutions', () => {
   // The source is gated by the solutions rule rather than by a new one, so it
   // inherits "open once you have handed something in". That is deliberate: the
   // master holds the same worked answers the solutions render does, and gating
-  // it more strictly than the solutions themselves would be a different rule
-  // than the one Skip gave. Asserted so that changing it is a decision rather
-  // than a surprise.
+  // it more strictly than the solutions themselves would be a different rule.
+  // Asserted so that changing it is a decision rather than a surprise.
   const f = fixture()
   try {
     const student = { role: 'student', courseId: 'qtm285', studentId: 'ada' }

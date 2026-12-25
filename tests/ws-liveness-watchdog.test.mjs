@@ -3,14 +3,14 @@
 // When a deploy replaces the machine without a clean close, the browser's fleet
 // socket stays in readyState 1: no close event, no error, no data, and the
 // reconnect path is never entered. The composer keeps working and no message
-// ever arrives again. Skip has been reporting this as the app being broken;
-// there was nothing to see because nothing errored.
+// ever arrives again. It looks like the app being broken, and there is nothing
+// to see because nothing errored.
 //
-// Measured on his own session from client.log telemetry, filtering to samples
-// where the client believed it was connected: 440 over 60s of inbound silence,
-// 295 over two minutes, 93 over five, worst 10m25s. The worst episode shows as
-// a ramp -- 584s, 594s, 604s, 614s, 624s -- the 10s heartbeat firing into
-// nothing while `connected: true` held throughout.
+// Measured on one session from client.log telemetry, filtering to samples where
+// the client believed it was connected: 440 over 60s of inbound silence, 295
+// over two minutes, 93 over five, worst 10m25s. The worst episode shows as a
+// ramp -- 584s, 594s, 604s, 614s, 624s -- the 10s heartbeat firing into nothing
+// while `connected: true` held throughout.
 //
 // The heartbeat already existed. Its reply was never checked, _lastWsActivityAt
 // was recorded and read by nothing but telemetry, and the comment said

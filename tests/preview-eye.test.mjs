@@ -120,10 +120,10 @@ test('bound eyes open by the setting, close on leaving, and never press the link
   }
 })
 
-// Skip, on his iPhone: "I clicked the … eye on something … and the thing popped
-// up and then I clicked off, and it didn't go away." A phone sends the leave
-// path's `mouseout` only when the next tap lands on something it treats as
-// clickable, so a tap elsewhere has to close the preview by itself.
+// On a phone, a preview opened by clicking the eye did not go away when you
+// tapped elsewhere. A phone sends the leave path's `mouseout` only when the
+// next tap lands on something it treats as clickable, so a tap elsewhere has to
+// close the preview by itself.
 function boundTouch(mode = 'click') {
   const m = load('<p><a id="a" href="/x">task</a></p><div id="preview"><span id="inside">preview</span></div><div id="elsewhere">log</div><textarea id="composer"></textarea>', mode)
   m.insertPreviewEyes(m.root, 'a[href]')

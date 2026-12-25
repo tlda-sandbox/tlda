@@ -94,7 +94,7 @@ test('a link inside one target resolves to that target even when another target 
     // The supplement's own equation.3.23 is a different equation (S3.23 `eq:flat-weights`).
     assert.equal(sourceMap.resolveReference('loc1', 'equation.3.23', 'supplementary_appendix')?.label, 'eq:flat-weights')
     assert.equal(sourceMap.resolveReference('loc1', 'equation.3.23', 'supplementary_appendix')?.page, 54 + 30)
-    // A theorem, an assumption (the one Skip's docview held) and a section-style printed number.
+    // A theorem, an assumption (the one a docview held) and a section-style printed number.
     assert.equal(sourceMap.resolveReference('loc2', 'assumption.S1.2', 'supplementary_appendix')?.page, 54 + 11)
     assert.equal(sourceMap.resolveReference('loc2', 'assumption.S1.2', 'supplementary_appendix')?.yBottom, 668.1)
     assert.equal(sourceMap.resolveReference('loc2', 'assumption.S1.2', 'reading-through-s7')?.page, 54 + 199 + 9)

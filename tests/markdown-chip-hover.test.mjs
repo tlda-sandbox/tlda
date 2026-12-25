@@ -57,9 +57,8 @@ test('explicit Markdown upload previews remain distinct with an older share of t
   assert.deepEqual((await markdownChipViewerContent(editor, chip, { path }, context)).shapeIds, [oldPage.id])
 })
 
-// Skip, 2026-11-23, on a bare `todo-nov23.md` path in chat: "that garbage …
-// sure as fuck isn't an annotation viewer." Every chip kind that names a
-// Markdown file goes to the viewer, not to the raw-lines file preview.
+// Every chip kind that names a Markdown file goes to the viewer, not to the
+// raw-lines file preview.
 test('every chat chip kind that names a Markdown file routes to the Markdown viewer', async () => {
   const { JSDOM } = await import('jsdom')
   const { markdownChipSource, MARKDOWN_CHIP_SELECTOR } = await import('../src/shapes/markdown-chip-hover.mjs')
@@ -69,7 +68,7 @@ test('every chat chip kind that names a Markdown file routes to the Markdown vie
     document.body.innerHTML = html
     return document.body.querySelector(MARKDOWN_CHIP_SELECTOR)
   }
-  // The chips the chat renderer makes from a bare path, as in his message.
+  // The chips the chat renderer makes from a bare path.
   const bare = chipFor(autoDereferenceChatHtml('see /Users/you/work/ops/todo-nov23.md.'))
   assert.deepEqual(markdownChipSource(bare), { path: '/Users/you/work/ops/todo-nov23.md', url: undefined })
   const withLine = chipFor(autoDereferenceChatHtml('see notes/plan.md:12'))

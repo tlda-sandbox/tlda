@@ -1,9 +1,7 @@
 // Run against a production build (dist/) with Playwright's Chromium.
 //
-// Skip, 2026-12-02 (chat#11035655, iPad): "My book is already unfolded on the
-// index on open. Fold would make more sense, and a bigger fold icon would be a
-// bit more usable." And (chat#11036006): "might there be a button somewhere,
-// e.g. the TOC, that takes us to the app index page".
+// A book is folded when the index opens, and its fold icon is large enough to
+// use on an iPad. A button in the TOC goes to the index page.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
@@ -98,9 +96,9 @@ for (const phone of [false, true]) {
   })
 }
 
-// Skip, 2026-12-02 (chat#11040653): the index's settings menu was "powdery, with zero
-// contrast". PrefsTab's content is a `.doc-panel-content`, which the workspace panel
-// ghosts to 8% unless it is inside an open panel; the index drawer was not one.
+// The index's settings menu had almost no contrast. PrefsTab's content is a
+// `.doc-panel-content`, which the workspace panel ghosts to 8% unless it is inside an
+// open panel; the index drawer was not one.
 test('the index settings menu is the workspace settings panel, at full strength', async t => {
   const browser = await chromium.launch()
   t.after(() => browser.close())

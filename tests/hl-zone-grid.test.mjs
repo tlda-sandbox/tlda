@@ -94,7 +94,7 @@ test("zoneCellLabel: pencil colors read '<label> pen'", () => {
   assert.equal(zoneCellLabel('pencil', rowOf('select')), 'browse')
 })
 
-test("Skip's scenario: purple highlighter, move left, purple pencil", () => {
+test("one gesture after another: purple highlighter, move left, purple pencil", () => {
   const originRow = zoneOriginRow('highlight', 'violet')
   const originCol = zoneOriginCol('highlight')
   assert.equal(originCol, 'highlight')

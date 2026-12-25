@@ -16,9 +16,10 @@ test('activity-health transitions never chat a human; incident state stays in me
   const body = reconcileBody()
   // 2026-09-26: transition reports (watcher flaps that self-clear in a
   // second, per-agent fan-out on routine daemon restarts, incidents about
-  // long-idle agents) fired critical chats to Skip with no true-positive
-  // capacity. Neither the raise nor the clear chats; the metadata record
-  // remains the state that operators and projections read.
+  // long-idle agents) fired critical chats to the owner with no
+  // true-positive capacity. Neither the raise nor the clear chats; the
+  // metadata record remains the state that operators and projections
+  // read.
   assert.doesNotMatch(body, /reportFleetIncident\(/, 'raise must not chat a human')
   assert.doesNotMatch(body, /reportFleetIncidentClear\(/, 'clear must not chat a human')
   assert.match(body, /updateAgentActivityHealthIncidents/, 'metadata records stay')

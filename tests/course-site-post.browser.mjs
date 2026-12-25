@@ -1,9 +1,8 @@
 // Run against a production build (dist/) with Playwright's Chromium.
 //
-// Skip, 2026-12-02: a "Post to course site" control on the deck he is viewing,
-// next to Index in the panel header, and "please don't create something
-// disruptive": nothing shows unless he may post, one click only asks, the
-// second posts, and the outcome sits in the same place.
+// A quiet "Post to course site" control on the deck being viewed, next to
+// Index in the panel header: nothing shows unless the viewer may post, one
+// click only asks, the second posts, and the outcome sits in the same place.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chromium } from 'playwright'

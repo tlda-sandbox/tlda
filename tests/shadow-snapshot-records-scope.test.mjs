@@ -33,12 +33,11 @@ const BOOKKEEPING = new Set(['.gitignore', 'CLAUDE.md'])
  * so that it is visible and arguable, and so the test cannot excuse a file it
  * simply failed to record. Anything not on this list must be in the commit.
  *
- * pdf figures: Skip, 2026-07-26 — "We don't use PDF figures." / "The PDF thing
- * is fake. We rewrite the actual things to SVGs, and we use SVGs." The .pdf is
- * a generated intermediate; the .svg sibling carries the record. So dropping
- * the .pdf is correct — but only while the .svg is actually there, which is
- * what `recordedAs` below checks. A pdf dropped with no svg beside it is a
- * figure lost from that version.
+ * pdf figures: PDF figures are not used; figures are rewritten to SVG. The.pdf
+ * is a generated intermediate; the.svg sibling carries the record. So dropping
+ * the.pdf is correct — but only while the.svg is actually there, which is what
+ * `recordedAs` below checks. A pdf dropped with no svg beside it is a figure
+ * lost from that version.
  */
 const NOT_VERSIONED = [
   {

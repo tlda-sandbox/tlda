@@ -672,9 +672,9 @@ test('the picked row is marked in the list', async () => {
 
 // --- picking opens a closed solution callout ---
 //
-// Skip, 9/18: "hitting fwd/back like shoudld open the fking callout if it's
-// closed like; you don't see a sudent solution with the fking callout closed".
-// An answer beside a closed solution is marking against work he cannot see.
+// Moving between students opens the solution callout if it is closed. An
+// answer beside a closed solution is marking against work the instructor
+// cannot see.
 
 test('picking a student opens a closed solution callout', async () => {
   const doc = collapsibleChapter()

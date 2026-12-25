@@ -9,7 +9,7 @@ const PANE = [
   '  gpt-6-astra default · /private/tmp',
 ].join('\n')
 
-// Skip specified three parts. Each one is here because leaving it out has a
+// The report has three parts. Each one is here because leaving it out has a
 // named cost, so each gets its own assertion rather than one match on the whole
 // string.
 test('the report carries the evidence, when it was observed, and how to look again', () => {

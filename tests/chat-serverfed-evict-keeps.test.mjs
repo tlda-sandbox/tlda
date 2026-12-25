@@ -1,9 +1,9 @@
-// A server-fed buffer holds exactly what the server said belongs. An eviction
-// in the GLOBAL store must never strip it: the panel's rows are old (long out
-// of the 500-event window), the client predicate re-reads a roster that has
-// moved on (peer renamed, died, or paged out), and reconcile's remove-failing
-// loop would delete rows the intake can never restore — the panel blanks
-// while sitting and stays blank. (Skip 10/2: "chat blanks out if i let it sit".)
+// A server-fed buffer holds exactly what the server said belongs. An eviction in
+// the GLOBAL store must never strip it: the panel's rows are old (long out of
+// the 500-event window), the client predicate re-reads a roster that has moved
+// on (peer renamed, died, or paged out), and reconcile's remove-failing loop
+// would delete rows the intake can never restore — the panel blanks while
+// sitting and stays blank.
 //
 // Drives the real buffer lifecycle through public API only: create the
 // server-fed buffer, merge rows as a history page would, flip the client

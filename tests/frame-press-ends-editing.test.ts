@@ -1,8 +1,7 @@
 // A press on a slide or document page ends editing a shape, as a press on the
 // canvas does. The press lands in the document's iframe, so tldraw never sees
-// it; the iframe's bridge reports it as `tlda-pointerdown`. Skip on
-// conditioning-nov12, 2026-11-17: a sticky stayed in editing however often he
-// clicked the slide beside it.
+// it; the iframe's bridge reports it as `tlda-pointerdown`. A sticky
+// used to stay in editing however often you clicked the slide beside it.
 import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
 

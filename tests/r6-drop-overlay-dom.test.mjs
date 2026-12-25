@@ -55,7 +55,7 @@ test('R6 keeps the narrow-safe left column and tiles six equal tracks', () => {
 })
 
 test('SEE is one preview centered over the To/From quadrant, with no box, and it cannot blow out narrow widths', () => {
-  // Skip, 11-30: "one preview in the center of the to/from quadrant".
+  // One preview, in the center of the to/from quadrant.
   const rules = styleRules()
   const divider = declarationsFor(rules, 'fleet-filter-see-divider')
   const dividerValue = name => divider.map(rule => rule.style.getPropertyValue(name)).join(' ').trim()
@@ -81,7 +81,7 @@ test('Send, To and From take equal thirds; DM sits above Group; the added-candid
   assert.equal(rowOf('fleet-filter-send-zone'), '1 / 3', 'Send is the top third')
   assert.equal(paneRow('fleet-filter-pane-to'), '3 / 5', 'To is the middle third')
   assert.equal(paneRow('fleet-filter-pane-from'), '5 / 7', 'From is the bottom third')
-  // Skip, 11-30: "DM and group chat should swap places".
+  // DM and group chat have swapped places.
   assert.equal(rowOf('fleet-filter-dm-zone'), '1 / 4', 'DM is the top half of the left column')
   assert.equal(rowOf('fleet-filter-group-zone'), '4 / 7', 'Group is the bottom half of the left column')
   const dashed = declarationsFor(rules, 'is-dashed')

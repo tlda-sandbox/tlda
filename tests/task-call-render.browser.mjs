@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-// A task-append draws as one block in the real app; a completed delegate,
-// report or close call draws nothing and its lifecycle card shows it (the
-// 2026-11-11 suppression, chat#10344028); and an expanded block closes from the
-// thread card's floating collapse control (useFloatingCollapse), reachable
-// from the block's bottom.
+// A task-append draws as one block in the real app; a completed delegate, report
+// or close call draws nothing and its lifecycle card shows it; and an expanded
+// block closes from the thread card's floating collapse control
+// (useFloatingCollapse), reachable from the block's bottom.
 //
 // Runs against the real app served by `tlda-dev serve --loopback`, on recorded
 // events (fixtures/task-call-recorded-events.json) stored into that preview's

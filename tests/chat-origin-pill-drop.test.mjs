@@ -2,8 +2,8 @@
 // A pill dragged out of a CHAT must reach the WM drop system, like one dragged
 // from the agents panel.
 //
-// Skip's discriminator, 2026-08-11: dragging a label/agent pill from the agents
-// panel into chat filtering works; dragging the same pill from a chat does not.
+// What tells the two apart: dragging a label/agent pill from the agents panel
+// into chat filtering works; dragging the same pill from a chat does not.
 //
 // The cause was not drop-target resolution — it was that FleetChatShape never
 // called updateWMDrop/finishWMDrop at all, so a chat-origin drag never entered

@@ -1,11 +1,11 @@
 /**
  * "Chat only": an added choice on the chat's traffic rail that shows messages
  * and hides every activity row (tool calls, reasoning, terminal prose) and the
- * terminal rows. Dan's ask via Skip, 2026-11-23 (chat#10666888); decided as an
- * added option with the default and every existing rung unchanged.
+ * terminal rows. It is an added option, with the default and every existing
+ * rung unchanged.
  *
- * The existing rungs must keep terminal text (chat#10481280), so this file also
- * pins that the quiet rung and the default still show it.
+ * The existing rungs must keep terminal text, so this file also pins that the
+ * quiet rung and the default still show it.
  */
 
 import assert from 'node:assert/strict'

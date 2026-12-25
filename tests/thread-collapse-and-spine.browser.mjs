@@ -427,7 +427,7 @@ test('Tail pinning: ThinkingStatus stays 100% unclipped above composer across ar
     try { return !!(window.__tldraw_editor__ && window.__tldaCameraRestoredAt && window.__tldraw_editor__.getViewport('wm:fleet-hud')) } catch { return false }
   })
 
-  // Match Skip's larger One Light font size so ThinkingStatus is realistically tall.
+  // Match a larger One Light font size so ThinkingStatus is realistically tall.
   await page.evaluate(() => {
     localStorage.setItem('tlda-theme-family', '')
     document.documentElement.setAttribute('data-theme', 'light')

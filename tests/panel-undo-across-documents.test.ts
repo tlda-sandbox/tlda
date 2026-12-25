@@ -1,6 +1,6 @@
-// Skip, 2026-12-24, in `dot-claude`: opening a Markdown file carried the chats
-// to its column, then one undo put two of them back at the positions they had
-// beside the previous document, about a million pixels from the others.
+// Opening a Markdown file carried the chats to its column, then one undo put
+// two of them back at the positions they had beside the previous document,
+// about a million pixels from the others.
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test, { after } from 'node:test'

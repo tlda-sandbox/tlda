@@ -25,8 +25,8 @@ test('the same offset in two documents is the same distance below each top edge'
   )
 })
 
-// Skip's report: a long document carried its y into a short one and left him
-// below the end of the text. The camera that does that is the one this replaces.
+// A long document carried its y into a short one and left the reader below the
+// end of the text. The camera that does that is the one this replaces.
 test('opening an unread document lands at its top, not at the previous y', () => {
   const short = { y: 900000, h: 1200 }
   const carriedOverY = 40000

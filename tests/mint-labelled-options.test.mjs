@@ -1,5 +1,5 @@
-// Skip (chat#11015440, #11015457): machine, effort and seat are each a labelled
-// `key: value` mint option in one row; typing an option's name unfolds its values.
+// Machine, effort and seat are each a labelled `key: value` mint option in one
+// row; typing an option's name unfolds its values.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {

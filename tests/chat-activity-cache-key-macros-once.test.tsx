@@ -1,8 +1,8 @@
 // The activity-group render cache key sorts a preamble's macros once per
 // macros object, not once per activity group per rebuild of the chat's items.
 //
-// In Skip's profile (build 9c25c8b23) flushActivity was the heaviest function
-// in the tab, 13% of its JS, and the key's `Object.entries(macros).sort()` is
+// In one profile (build 9c25c8b23) flushActivity was the heaviest function in
+// the tab, 13% of its JS, and the key's `Object.entries(macros).sort()` is
 // what it spent it on: measured off the product, 3000 groups against a
 // 200-macro preamble cost ~470 ms per rebuild that way and ~2.4 ms built once.
 import assert from 'node:assert/strict'

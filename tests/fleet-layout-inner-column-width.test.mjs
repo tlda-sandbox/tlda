@@ -1,11 +1,9 @@
 /**
  * Every layout's document-adjacent column is the same width.
  *
- * Skip, 2026-08-25: "something is broken w/ default layout width calculation ---
- * the like, editing layout wiht chat over browser editor. like, that inner
- * column is wider than inner columns otherwise. all inner column widths are
- * supposed to be the same, calculated like in the 3col layout ... this is what
- * makes shit work on laptops."
+ * In the editing layout, with chat over a browser editor, the inner column was
+ * wider than the inner columns elsewhere. All of them are the same, calculated
+ * as in the 3col layout, and that is what makes layouts work on laptops.
  *
  * That width is `innerColumnW`, and it is the ADAPTIVE one: it shrinks so the
  * document and the layout both fit the screen. A layout that sized its column

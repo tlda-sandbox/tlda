@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 
-// Skip, homework-07 at 9dec1ab4 (chat#10485752): "your garbage app is folding
-// my fucking text and not folding my fucking R code". The fixture is the real
-// history: the window of homework/homework-07.qmd from line 1150 as it stood
-// at 2cdc22b1 (08:50), and the exact changes the server applied to the room's
-// Y.Text for each settled edit cluster through 9dec1ab4 (09:11) --
-// `@codemirror/merge`'s diff, applied last change first, as `replaceYText`
-// does. Window line 115 is file line 1264; window lines are file lines - 1149.
+// In homework-07 at 9dec1ab4 the editor folded text and did not fold R code.
+// The fixture is the real history: the window of homework/homework-07.qmd from
+// line 1150 as it stood at 2cdc22b1 (08:50), and the exact changes the server
+// applied to the room's Y.Text for each settled edit cluster through 9dec1ab4
+// (09:11) -- `@codemirror/merge`'s diff, applied last change first, as
+// `replaceYText` does. Window line 115 is file line 1264; window lines are
+// file lines - 1149.
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/homework-07-9dec1ab4-chunk-folds.json', import.meta.url), 'utf8')) as {
   base: string
   steps: Array<Array<{ from: number; to: number; insert: string }>>
@@ -85,7 +85,7 @@ test('counterfactual: without the structural folds the real 09:11 sync folds pro
   for (const step of fixture.steps) remote(step)
   assert.match(view.state.doc.line(PROSE_LINE).text, /^Suppose again that we know the standard error/)
   const now = await folds(view)
-  // Skip's screen: "Suppose agai … * pv.se", from column 12 of 1264 to the end of 1281.
+  // On screen: "Suppose agai … * pv.se", from column 12 of 1264 to the end of 1281.
   assert.ok(now.some(f => f.fromLine === PROSE_LINE && f.fromCol === 12 && f.toLine === 132 && view.state.doc.line(132).text.endsWith('* pv.se')),
     `the drifted fold is reproduced: ${JSON.stringify(now.map(f => [f.fromLine, f.fromCol, f.toLine, f.toCol]))}`)
   assert.ok(!now.some(f => f.fromLine === 152), 'p-value-intervals (file line 1301) is left open')

@@ -11,9 +11,9 @@ import {
 
 // qmd/markdown editor–canvas scroll coupling.
 //
-// Skip's complaint: the TeX editor tracks the canvas (what you see matches
-// your cursor) while the qmd/markdown CodeMirror editor is completely
-// decoupled from it. The reference behavior lives in
+// The complaint: the TeX editor tracks the canvas (what you see matches your
+// cursor) while the qmd/markdown CodeMirror editor is completely decoupled
+// from it. The reference behavior lives in
 // src/shapes/FleetSourceEditorShape.tsx: the canvas viewport resolves to a
 // tracked source anchor and the editor scrolls to it, and wheeling over the
 // editor moves the canvas camera to the matching source line.

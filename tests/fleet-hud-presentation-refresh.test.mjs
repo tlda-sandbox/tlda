@@ -8,7 +8,7 @@ import { hudAnyPanelOnScreen } from '../src/overlays/fleet-hud-anchor-rule.ts'
 import { deckLayout, documentForFit, fitZoomForBox, slideCamera, withMeasuredHeights } from '../src/loaders/deckLayout.ts'
 import { isDeckWritingShape } from '../src/loaders/deckWriting.ts'
 
-// Exact geometry from Skip's live iPad presentation session 6e78233e (2026-11-12).
+// Exact geometry from a live iPad presentation.
 const VIEWPORT = { width: 1366, height: 954 }
 const HUD_VIEWPORT = { w: 1366, h: 954 }
 const PANELS = [

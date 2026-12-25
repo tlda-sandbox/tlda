@@ -71,7 +71,7 @@ test('empty and non-string inputs come back as the empty string', () => {
   assert.equal(formatShellCommand(undefined), '')
 })
 
-test('the real shape from Skip’s chat becomes readable', () => {
+test('a real recorded shape becomes readable', () => {
   const one = 'cd ~/worktrees/x && npx eslint a.mjs b.mjs 2>&1 | tail -6; git add -A; git commit -q -m msg'
   assert.equal(
     formatShellCommand(one),

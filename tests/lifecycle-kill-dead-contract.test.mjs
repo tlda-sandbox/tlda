@@ -39,10 +39,10 @@ test('reanimate leaves the agent hibernating after wake failure; dead is never i
   assert.notEqual(catchStart, -1, 'wake failure should be handled before waiting for the route')
 
   const catchBody = wakeFailureBlock.slice(catchStart)
-  // Skip 2026-08-19, implemented by 860b56331: never infer death — a wake
-  // that fails leaves a live row with no process, which is what hibernating
-  // already means. A markDead here would be an unrequested write of the one
-  // flag only a request may set.
+  // Since 860b56331: never infer death — a wake that fails leaves a live
+  // row with no process, which is what hibernating already means. A
+  // markDead here would be an unrequested write of the one flag only a
+  // request may set.
   assert.doesNotMatch(catchBody, /markDead\(/, 'failed wake must not re-mark the agent dead')
   assert.match(
     catchBody,

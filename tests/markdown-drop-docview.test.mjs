@@ -67,11 +67,11 @@ test('dropped Markdown chips resolve the live document through the shared click 
 })
 
 test('the doc view is placed the way a dropped label places a chat', () => {
-  // Skip, 2026-09-18: "place it like the fking label drop places the chat".
-  // The label drop creates its panel at the gesture's page point and stops;
-  // the Markdown drop used to project that page point to screen and un-project
-  // it again through whichever viewport the frame named, which is the identity
-  // only while the HUD is closed.
+  // It is placed the way a label drop places a chat. The label drop creates
+  // its panel at the gesture's page point and stops; the Markdown drop used to
+  // project that page point to screen and un-project it again through
+  // whichever viewport the frame named, which is the identity only while the
+  // HUD is closed.
   const labelDrop = pill.match(
     /createFleetShape\(createEditor, 'fleet-chat', createPagePoint\.x, createPagePoint\.y, \{/,
   )

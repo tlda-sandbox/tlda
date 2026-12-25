@@ -3,7 +3,7 @@
  *
  * A TLS preview serves TWO certs by SNI, on purpose: `localhost`/`127.0.0.1`/
  * `::1` get the mkcert developer cert and every other name gets the tailnet
- * cert. git's CA store has Let's Encrypt and not Skip's mkcert root, so a
+ * cert. git's CA store has Let's Encrypt and not the local mkcert root, so a
  * self-push aimed at loopback dies:
  *
  *   fatal: unable to access 'https://127.0.0.1:5191/git/…':

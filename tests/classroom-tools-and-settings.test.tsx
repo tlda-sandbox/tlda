@@ -32,7 +32,7 @@ Object.assign(globalThis, { window: dom.window, document: dom.window.document, l
 
 const CLASSROOM_TOOLS = ['select', 'draw', 'highlight', 'eraser', 'arrow', 'laser', 'hand', 'text', 'rectangle', 'ellipse', 'line']
 
-// Skip: Classroom offers testing's presentation and annotation tools, not its
+// Classroom offers testing's presentation and annotation tools, not its
 // document editing or fleet tools.
 test('the Classroom toolbar is testing\'s tool list limited to presenting and annotating, in testing\'s order', async () => {
   const { classroomToolIds } = await import('../src/classroom/classroomTools')
@@ -118,9 +118,8 @@ test('the Classroom book panel has a settings tab with the reader settings and n
   await act(async () => { root.unmount() })
 })
 
-// Skip: the strip's controls "can be there. I just don't know why it's styled
-// like that", then: they go where his controls are in testing, the faded icon
-// stack at the bottom right.
+// The strip's controls go where they are in testing, in the faded icon stack
+// at the bottom right.
 test('the course controls sit behind one bottom-right icon, not a strip across the page', async () => {
   const source = readFileSync(new URL('../src/classroom/ClassroomApp.tsx', import.meta.url), 'utf8')
   assert.doesNotMatch(source, /className="classroom-toolbar"/, 'no strip across the top')

@@ -1,7 +1,7 @@
-// Skip, 2026-12-02 08:42:54Z: a chat pill dropped in the index page's chat threw
-// `Layer "document-page" is not defined` from WMCore.hitTest ← dropPillOnTarget.
-// The index and standalone-chat editors deliberately define no document layer;
-// a drop there is a drop in their root, and must find the chat under it.
+// A chat pill dropped in the index page's chat threw `Layer "document-page" is
+// not defined` from WMCore.hitTest ← dropPillOnTarget. The index and
+// standalone-chat editors deliberately define no document layer; a drop there is
+// a drop in their root, and must find the chat under it.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fleetInteractionFrame, fleetShapesUnderPointer } from '../src/wm/fleet-interaction-frame.ts'

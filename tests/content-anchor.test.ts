@@ -243,7 +243,7 @@ test('a non-mark record is never our own write', () => {
 // The one part of this diff with no coverage at all, and it has never been seen
 // in a browser: no mark has yet been inside a closed collapsible on any surface
 // tested. These are DEVELOPMENT evidence that it does what it claims, not
-// acceptance of Skip's ruling — that needs the composed UI.
+// acceptance of the behaviour — that needs the composed UI.
 
 import { renderFeedbackBadges } from '../src/classroom/useContentAnchoredMarks'
 

@@ -26,9 +26,8 @@ test('hud and list items notify; chat-only items do not', () => {
 })
 
 test('suggest chips never notify, wherever they present', () => {
-  // Contract changed 2026-09-30 at Skip's direction: suggest chips render
-  // inline in their chat, and flagging them hud/list spammed OS notifications
-  // (todd's "hand off" / "get qa" chips buzzing the iMac). Kind wins here.
+  // Suggest chips render inline in their chat, and flagging them hud/list
+  // spammed OS notifications. Kind wins here.
   assert.equal(shouldNotifyForItem(item({ kind: 'suggest', present: { chat: true } })), false)
   assert.equal(shouldNotifyForItem(item({ kind: 'suggest', present: { chat: true, hud: true } })), false)
   assert.equal(shouldNotifyForItem(item({ kind: 'suggest', present: { chat: true, list: true } })), false)

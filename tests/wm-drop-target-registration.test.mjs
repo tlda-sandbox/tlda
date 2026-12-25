@@ -1,9 +1,9 @@
 // A chat's pill drop target is registered against a specific DOM node. If that
 // node is replaced and the registration is not renewed, the resolver's
 // `!element.isConnected` check returns null forever after: the chat silently
-// stops opening its filter overlay, with no error and no log, recoverable only
-// by remount. Skip hit exactly that — "no overlay comes up, just doesnt do shit"
-// — while dropping onto the canvas kept working.
+// stops opening its filter overlay, with no error and no log, recoverable only by
+// remount. In that state no overlay comes up, while dropping onto the canvas kept
+// working.
 //
 // This is the silent-and-destructive class AGENTS.md keeps tests for: nothing
 // throws, nothing logs, and the only signal is a user saying a feature stopped.

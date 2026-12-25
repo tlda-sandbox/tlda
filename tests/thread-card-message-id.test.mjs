@@ -107,10 +107,10 @@ async function openFleetWire(port) {
   return { request, close: () => wire.close() }
 }
 
-// Skip's case: app-pm-jr's thread({message_id: 10675745}), activity#10675751.
-// The server holds the message it read and two neighbours between the same
+// The recorded thread({message_id: 10675745}) call, activity#10675751. The
+// server holds the message it read and two neighbours between the same
 // parties; the card's request must come back with that message and only it.
-test('the card request for Skip\'s recorded case returns the message the call read, from the server', async () => {
+test('the card request for the recorded case returns the message the call read, from the server', async () => {
   const event = captured.events.find(e => e.id === 10675751)
   assert.equal(event.metadata.input.message_id, captured.readMessage.id)
   const [request] = cardRequests(event)

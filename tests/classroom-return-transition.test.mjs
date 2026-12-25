@@ -93,10 +93,10 @@ test('control — an accepting server does publish', async () => {
 
 // --- what the marking layer takes the pointer for ---
 //
-// Skip: capture only while drawing; otherwise pointer, selection and scroll
-// reach the surface underneath. The direction of this rule is the whole point —
-// an exception-list captured every non-drawing tool in the app, which is the
-// opposite of what he asked for.
+// Capture only while drawing; otherwise pointer, selection and scroll reach the
+// surface underneath. The direction of this rule is the whole point — an
+// exception-list captured every non-drawing tool in the app, which is the
+// opposite of the rule.
 
 test('the marking layer captures for mark-making tools', () => {
   for (const tool of ['draw', 'highlight', 'eraser', 'math-note', 'voice-note']) {

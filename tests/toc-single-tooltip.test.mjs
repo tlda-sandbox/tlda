@@ -16,10 +16,10 @@ const end = tsx.indexOf('function renderRowTiming')
 assert.ok(start !== -1 && end !== -1 && end > start, 'expected renderCenterButton ahead of renderRowTiming')
 const block = tsx.slice(start, end)
 
-// Skip live, 2026-09-30: hovering a marked ToC row showed TWO tooltips saying
-// the same thing — the immediate panel-drawn pill plus the delayed native one.
-// A `title` on either element is the native duplicate: exactly one tooltip
-// mechanism per element, and it is the immediate one.
+// Hovering a marked ToC row once showed TWO tooltips saying the same thing —
+// the immediate panel-drawn pill plus the delayed native one. A `title` on
+// either element is the native duplicate: exactly one tooltip mechanism per
+// element, and it is the immediate one.
 test('no native title on the custom-tooltip elements', () => {
   assert.ok(!block.includes('title='), 'renderCenterButton carries a title= alongside data-why: two tooltips')
 })

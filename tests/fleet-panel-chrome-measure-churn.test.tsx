@@ -1,7 +1,7 @@
 // The HUD panel chrome does not re-measure for churn that cannot change it,
 // and does not re-copy the panel's custom properties on every measure.
 //
-// In Skip's profile of a canvas pan (build 9c25c8b23) FleetPanelChrome's
+// In one profile of a canvas pan (build 9c25c8b23) FleetPanelChrome's
 // measure() was 7% of the in-pan samples: it ran on inline-style writes to
 // <html>/<body> and on every pointerover/pointerout inside the panel — every
 // chat row the pointer crossed — and each run copied every custom property.
@@ -99,7 +99,7 @@ test('HUD chrome measures for its own state, not for document or row churn', asy
 
   // 4. Events in separate tasks between two frames measure once, in the frame.
   // Each event used to schedule its own microtask measure: a forced layout per
-  // event, which made this measure a top main-thread hot spot in Skip's profiles.
+  // event, which made this measure a top main-thread hot spot in real profiles.
   const frames: FrameRequestCallback[] = []
   const realFrame = globalThis.requestAnimationFrame
   globalThis.requestAnimationFrame = (fn: FrameRequestCallback) => frames.push(fn)

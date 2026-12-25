@@ -293,10 +293,11 @@ test('a link to another page of this build never opens a tab, and resolves once 
   }
 })
 
-// Skip clicked G's `[Open p. 21](/?project=idiosyncratic-randomization&page=21)`
-// in chat and got a new browser tab. A link to a page of the project being
-// read moves this reader there and records the place it left; a link to
-// another project is not claimed. Runs in the window the test above installed.
+// Clicking a link to a page, such as `[Open p.
+// 21](/?project=<project>&page=21)`, in chat used to give a new browser tab. A
+// link to a page of the project being read moves this reader there and records
+// the place it left; a link to another project is not claimed. Runs in the
+// window the test above installed.
 test('a chat link to a page of the open project moves this reader there and opens no tab', async () => {
   const { openProjectPageLink } = await import('../src/shapes/fleet-chat-markdown-open.ts')
   const win = globalThis.window as unknown as Window
@@ -337,10 +338,10 @@ test('a chat link to a page of the open project moves this reader there and open
   }
 })
 
-// Agents tell Skip "Definition S5.1" and he cannot click through to it. A
-// link to a paper item by its \label moves this reader to where it is
-// printed; a later target's label is found among that target's labels; an
-// unknown label is reported, never a dead click.
+// An agent's plain "Definition S5.1" cannot be clicked. A link to a paper
+// item by its \label moves this reader to where it is printed; a later
+// target's label is found among that target's labels; an unknown label is
+// reported, never a dead click.
 test('a chat link to a paper item by its label moves this reader to the printed item', async () => {
   const { openProjectPageLink, paperItemViewerContent } = await import('../src/shapes/fleet-chat-markdown-open.ts')
   const sourceMap = await import('../src/sourceMap.ts')

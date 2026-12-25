@@ -6,11 +6,11 @@ import { dirname, join } from 'node:path'
 import { zipSync } from 'fflate'
 import { strayAnswers, inspectSubmissionArchive, parseQmdReferences, missingAnswers, missingExercises } from '../server/lib/classroom-submission.mjs'
 
-// Both fixtures are Skip's own homework through his own bin/make-handout.py.
-// They are here because the two documents fail differently: in hw9 an answer
-// block is followed by the next exercise, and in week 0 it is followed by his
-// narrative prose and {r} chunks. A check built against either one alone looks
-// correct and is wrong on the other.
+// Both fixtures are real homework put through the course's own
+// bin/make-handout.py. They are here because the two documents fail
+// differently: in hw9 an answer block is followed by the next exercise, and in
+// week 0 it is followed by narrative prose and {r} chunks. A check built
+// against either one alone looks correct and is wrong on the other.
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures')
 const hw9 = readFileSync(join(fixtures, 'hw9-causality.handout.qmd'), 'utf8')
 const week0 = readFileSync(join(fixtures, 'week0-homework.handout.qmd'), 'utf8')

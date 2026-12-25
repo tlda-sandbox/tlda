@@ -2,12 +2,12 @@
 // row detached mid-render) costs nothing per activity tick, and its rows are
 // measured once they can be.
 //
-// Skip's tab locked up (client 1c3b7e6, 2026-12-11): getBoundingClientRect
-// 33% self time and fitKatexDisplayEquations 16% while agents' activity
-// arrived at ~19 messages/s. reconcileRowHeights put every row it could not
-// measure back into the dirty set "to retry next pass", so every such row was
-// re-measured and re-fitted on every items change, forever. The per-row
-// ResizeObserver already reports a row when it becomes measurable.
+// A tab locked up (client 1c3b7e6): getBoundingClientRect 33% self time and
+// fitKatexDisplayEquations 16% while agents' activity arrived at ~19
+// messages/s. reconcileRowHeights put every row it could not measure back
+// into the dirty set "to retry next pass", so every such row was re-measured
+// and re-fitted on every items change, forever. The per-row ResizeObserver
+// already reports a row when it becomes measurable.
 import assert from 'node:assert/strict'
 import { fitKatexDisplayEquations } from '../shared/katex-shrink-to-fit.mjs'
 import { registerHooks } from 'node:module'

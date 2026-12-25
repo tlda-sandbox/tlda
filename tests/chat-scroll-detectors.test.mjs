@@ -1,5 +1,5 @@
-// Units for the two chat-scroll detectors: the tab must name the bug itself
-// (Skip, 10/1). Time is injected, so every window below is exact.
+// Units for the two chat-scroll detectors: the tab must name the bug
+// itself. Time is injected, so every window below is exact.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {

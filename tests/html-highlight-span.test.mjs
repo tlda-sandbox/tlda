@@ -3,7 +3,7 @@ import test from 'node:test'
 import { locateSpanInLine, normalizeWithMap, spanFromCharHits } from '../src/htmlHighlightSpan.mjs'
 import { formatAnnotationRef } from '../mcp-server/format-annotation.mjs'
 
-// Skip's instance: in a markdown doc he marked the span
+// The instance: someone marked, in a markdown doc, the span
 // "their history; and source ranges" inside a longer paragraph.
 // The annotation captured the whole enclosing paragraph instead.
 const PARAGRAPH = 'Projects keep their history; and source ranges tell agents where to look when something breaks.'

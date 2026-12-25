@@ -1,7 +1,5 @@
 // A reference in chat with an address is a real link, so right-click gives the
-// browser's link menu. Skip, 2026-11-11 (chat#10332347): "i want them as links
-// with fking working right click behavior"; "the left click behavior isnt
-// meant to change".
+// browser's link menu. What a left click does has not changed.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'

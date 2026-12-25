@@ -1,9 +1,8 @@
-// A sticky collapsed while it is being edited. Skip on conditioning-nov12,
-// 2026-11-17: "i couldnt cick off it and then it's now just a frame". The
-// collapse dot sits over the note's first line, so a press meant for the text
-// collapsed the note; the editor stayed editing a shape that can no longer be
-// edited, and the canvas went on drawing the note's full rectangle around a
-// 10px dot.
+// A sticky collapsed while it is being edited. You could not click off it,
+// and then only a frame was left. The collapse dot sits over the note's first
+// line, so a press meant for the text collapsed the note; the editor stayed
+// editing a shape that can no longer be edited, and the canvas went on
+// drawing the note's full rectangle around a 10px dot.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'

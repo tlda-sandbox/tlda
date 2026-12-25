@@ -202,8 +202,7 @@ test('on the canvas, hovering a cue on a hover viewer asks the navigator for its
 
 // The Dec 1 spaghetti slide, in shape: six figure states as fragments --
 // sample, sample, sample + mean, then flip, flip, flip + mean -- and two cues
-// that each run through three of them (Skip: "sample sample sample+add mean;
-// with last sample randomize randomize randomize+add mean").
+// that each run through three of them.
 const SPAGHETTI = `<section id="good-evidence">
   <div class="r-stack">
     <div class="fragment fade-out" data-fragment-index="0">population</div>
