@@ -181,13 +181,12 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
       await people.amend(id, `${longer.text}\n\n${reading.text}`)
       await first.waitToArrive(longer.marks[4])
     }, {
-      knownFault: true,
       confirm: async () => {
         await first.read(reading.marks[0], 0.7)
         if (await first.position(longer.marks[4]) === null) throw new Error('the longer version was never shown')
       },
     })
-  }, { knownFault: true })
+  })
   await everyoneToNewest()
 
   await attempt('a card grows below what you’re reading', async () => {
