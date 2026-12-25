@@ -1195,14 +1195,14 @@ async function rpcUnlinkProjectSource({ project, sourceDir }) {
   return result
 }
 
-async function rpcRenameProjectDirectory({ project, directoryName, destinationDir = null, expectedSourceDir, bindingId }) {
+async function rpcRenameProjectDirectory({ project, directoryName, destinationDir = null, expectedSourceDir, bindingId, outer = false }) {
   const current = sourceSync.getSourceDir(project)
   const binding = sourceSync.bindingRecords().find(item => item.project === project)
   if (!current || current !== expectedSourceDir || binding?.bindingId !== bindingId) {
     throw new Error(`${project}: checkout binding changed (expected ${expectedSourceDir}, current ${current || 'unbound'}, bindingId ${binding?.bindingId || 'none'}); read GET /api/projects/${encodeURIComponent(project)}/directory or retry \`tlda project rename ${project} --dir ...\` with the current binding`)
   }
   const onMoved = await prepareProjectAgentDirectoryMove({
-    sourceDir: current,
+    sourceDir: outer ? path.dirname(fs.realpathSync(current)) : current,
     directoryName,
     destinationDir,
     envName: ACTIVE_ENV,
@@ -1210,7 +1210,7 @@ async function rpcRenameProjectDirectory({ project, directoryName, destinationDi
     permissionLedger,
     projectWorldsFile: PROJECT_WORLDS_FILE,
   })
-  const result = await sourceSync.renameDirectory(project, directoryName, { onMoved, destinationDir })
+  const result = await sourceSync.renameDirectory(project, directoryName, { onMoved, destinationDir, outer })
   try {
     const registration = await sendMsgWithReply({ type: 'source-bindings-set', source_bindings: sourceSync.bindingRecords() })
     if (!registration?.ok) throw new Error('server did not confirm the updated binding')
@@ -3009,7 +3009,10 @@ machineRpc.register({
     closeCompletedBookItem({ project, completedBook, sourceSync, unlinkSource: rpcUnlinkProjectSource }),
   'project-book-edit': ({ itemProject, completedBook, projectMetadata }) =>
     editCompletedBookItem({ project: itemProject, completedBook, projectMetadata, sourceSync, linkSource: rpcLinkProjectSource }),
-  'project-source-rename-directory': rpcRenameProjectDirectory,
+  'project-source-rename-directory': ({ outer: _, ...params }) => rpcRenameProjectDirectory(params),
+  // Its own operation, so that a daemon without it cannot rename the checkout
+  // itself instead of the directory it sits in.
+  'project-source-rename-outer-directory': params => rpcRenameProjectDirectory({ ...params, destinationDir: null, outer: true }),
   'project-source-rename-name': rpcRenameProjectName,
   // Every refusal of the rename above, changing nothing. Its own operation, so
   // that a daemon without it cannot take the question for the rename.

@@ -297,7 +297,7 @@ tlda project remote preflight <overleaf-remote> [--project <name>]
   'clear-cache': 'tlda project clear-cache <name> [--dry-run]\n\n  Delete the compiler caches carried into the project\'s builds (knitr chunk\n  caches, _freeze, .quarto state, LaTeX build-cache and biber PAR cache).\n  The build executor\'s copy is discarded at the project\'s next build, so\n  that build starts cold. Output and source are never touched.\n  With --dry-run, lists what would be deleted without deleting.',
   build:   'tlda build [name]\n\n  Submit the bound checkout and trigger its build.\n\ntlda build cancel <project>\n\n  Cancel the project\'s pending and running builds. Reports each submission,\n  revision and queue state. Running builds settle when the worker exits.\n\ntlda build <name> --accepted-revision <full SHA>\n\n  Retry the exact server-held accepted revision only when its recorded build failed or was killed.\n  Waits for this replacement attempt and returns its terminal outcome without submitting local edits.',
   delete:  'tlda project delete <name>\n\n  Delete a project and all its data.',
-  rename:  'tlda project rename [project] [--title "Title"] [--dir <name-or-path>]\n  tlda project rename <project> --name <new-name>\n\n  Update a project\'s display title, its linked checkout directory, or both.\n  Pass a single directory name to rename in place, or a path to move it.\n\n  --name renames the project itself: on the server, and in every linked\n  checkout (refs, branch, binding; a course item\'s directory and file). The\n  old name stays reserved and its links lead to the new one. A rename that\n  stops partway is finished by running the same command again.',
+  rename:  'tlda project rename [project] [--title "Title"] [--dir <name-or-path>]\n  tlda project rename <project> --outer-dir <name>\n  tlda project rename <project> --name <new-name>\n\n  Update a project\'s display title, its linked checkout directory, or both.\n  Pass a single directory name to rename in place, or a path to move it.\n\n  --outer-dir renames the directory the checkout sits in, when that directory\n  is a Git repository of its own and no other project is linked inside it.\n\n  --name renames the project itself: on the server, and in every linked\n  checkout (refs, branch, binding; a course item\'s directory and file). The\n  old name stays reserved and its links lead to the new one. A rename that\n  stops partway is finished by running the same command again.',
   server:  'tlda server [start|restart|stop|status|log|install|uninstall]\n\n  launchd supervises an installed server. Start and stop refuse rather than overriding that supervision; restart terminates the process and KeepAlive returns it. Config apply reconciles the service declaration.',
   bot:     'tlda bot [list|start|restart|stop|status|log|uninstall] [name]\n\n  One launchd bot manager keeps every declared bot running. Start and stop refuse; restart terminates the selected bot process and the manager returns it. Config apply reconciles the declaration.',
   env:     'tlda env\n\n  Show the configured environments and mark the active one.\n  Use --env <name> with any tlda command to select an environment for that run only.',
@@ -5417,13 +5417,14 @@ async function cmdMoveProject() {
 async function cmdRenameProject() {
   const name = getPositional(0) || await inferProjectName()
   const dirFlag = getFlag('dir')
+  const outerFlag = getFlag('outer-dir')
   const nameFlag = getFlag('name')
   const titleFlag = getFlag('title') ?? getPositional(1)
   if (nameFlag != null) {
     // The project's name itself: the server, its rows and every linked
     // checkout move to it, in phases (server/lib/project-rename-operation.mjs).
     const to = String(nameFlag).trim()
-    if (!name || !to || titleFlag != null || dirFlag != null) {
+    if (!name || !to || titleFlag != null || dirFlag != null || outerFlag != null) {
       console.error('Usage: tlda project rename <project> --name <new-name>   (--name runs on its own)')
       process.exit(1)
     }
@@ -5438,9 +5439,21 @@ async function cmdRenameProject() {
     }
     return
   }
-  if (!name || (!titleFlag && !dirFlag)) {
-    console.error('Usage: tlda project rename <project> [--title "Title"] [--dir <name-or-path>] | --name <new-name>')
+  if (!name || (!titleFlag && !dirFlag && !outerFlag)) {
+    console.error('Usage: tlda project rename <project> [--title "Title"] [--dir <name-or-path>] | --outer-dir <name> | --name <new-name>')
     process.exit(1)
+  }
+  if (outerFlag != null) {
+    const outerDirectoryName = String(outerFlag).trim()
+    if (dirFlag != null || titleFlag != null || !outerDirectoryName || /[/\\]/.test(outerDirectoryName)) {
+      console.error('Usage: tlda project rename <project> --outer-dir <name>   (a single directory name; --outer-dir runs on its own)')
+      process.exit(1)
+    }
+    const current = await api('GET', `/api/projects/${encodeURIComponent(name)}/directory`)
+    const moved = await api('PATCH', `/api/projects/${encodeURIComponent(name)}/directory`,
+      { outerDirectoryName, expectedSourceDir: current.sourceDir, bindingId: current.bindingId }, { timeoutMs: 10 * 60 * 1000 })
+    console.log(green(moved.renamed ? `Renamed ${moved.previousOuterDir} → ${moved.outerDir}; "${name}" is now at ${moved.sourceDir}` : `"${name}" is already in a directory named ${outerDirectoryName}: ${moved.sourceDir}`))
+    return
   }
   if (titleFlag != null) {
     const title = String(titleFlag).trim()
