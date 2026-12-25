@@ -225,8 +225,10 @@ export { loadNextAgentsPage, ensureFleetAgentsHeld }
 // Discover already-awake agents outside the first held page once per card.
 // Wait for the initial replacement before hydrating missing full rows; the
 // shared lookup then protects them against concurrent deltas and removals.
-export async function loadAwakeFleetAgents(): Promise<void> {
+// Returns the awake IDs; the missing rows arrive after it resolves.
+export async function loadAwakeFleetAgents(): Promise<string[]> {
   await ensureInit()
+  const awake: string[] = []
   let cursor: string | null = null
   do {
     const query = new URLSearchParams({ filter: 'awake & !human', limit: '200' })
@@ -235,9 +237,12 @@ export async function loadAwakeFleetAgents(): Promise<void> {
     if (!response.ok) throw new Error(`awake agent lookup http-${response.status}`)
     const page = await response.json()
     if (!Array.isArray(page.agents)) throw new Error('awake agent lookup returned no agents array')
-    ensureFleetAgentsHeld(page.agents.filter((agent: any) => !agent.pending).map((agent: any) => agent.id))
+    const ids = page.agents.filter((agent: any) => !agent.pending).map((agent: any) => agent.id)
+    ensureFleetAgentsHeld(ids)
+    awake.push(...ids)
     cursor = page.nextCursor || null
   } while (cursor)
+  return awake
 }
 
 // The held agents as they are now, for code that reads them at the moment
