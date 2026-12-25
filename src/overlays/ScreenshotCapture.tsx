@@ -14,14 +14,17 @@ import type { ScreenshotCaptureState } from '../hooks/useYjsSignals'
 interface ScreenshotCaptureProps {
   mainEditor: Editor
   capture: ScreenshotCaptureState
+  /** Another request is waiting for this one to finish. */
+  waiting: boolean
   onClose: () => void
 }
 
 export function ScreenshotCapture({
-  mainEditor, capture, onClose,
+  mainEditor, capture, waiting, onClose,
 }: ScreenshotCaptureProps) {
   const [panelEditor, setPanelEditor] = useState<Editor | null>(null)
   const capturedRef = useRef(false)
+  const [captured, setCaptured] = useState(false)
   const [fading, setFading] = useState(false)
 
   const bounds: ClipBounds = capture.bounds
@@ -62,7 +65,7 @@ export function ScreenshotCapture({
           reader.onload = () => resolve((reader.result as string).split(',')[1])
           reader.readAsDataURL(new Blob([buf], { type: 'image/png' }))
         })
-        writeSignal('signal:screenshot', { data: base64, mimeType: 'image/png' })
+        writeSignal('signal:screenshot', { data: base64, mimeType: 'image/png', requestTimestamp: capture.requestTimestamp })
         console.log(`[ScreenshotCapture] Captured ${Math.round(base64.length / 1024)}KB`)
 
         // Broadcast bounds so chat can show annotation viewer for this screenshot
@@ -73,16 +76,23 @@ export function ScreenshotCapture({
         })
       } catch (e) {
         console.warn('[ScreenshotCapture] Capture failed:', e)
-        writeSignal('signal:screenshot', { error: e instanceof Error ? e.message : String(e) })
+        writeSignal('signal:screenshot', { error: e instanceof Error ? e.message : String(e), requestTimestamp: capture.requestTimestamp })
       }
 
-      // Fade out after capture
-      setTimeout(() => setFading(true), 2000)
-      setTimeout(() => onClose(), 2500)
+      setCaptured(true)
     }
 
     doCapture()
-  }, [panelEditor, onClose])
+  }, [panelEditor, capture])
+
+  // Fade out after capture, or make way at once for a request that is waiting
+  useEffect(() => {
+    if (!captured) return
+    if (waiting) { onClose(); return }
+    const fade = setTimeout(() => setFading(true), 2000)
+    const close = setTimeout(onClose, 2500)
+    return () => { clearTimeout(fade); clearTimeout(close) }
+  }, [captured, waiting, onClose])
 
   return (
     <div

@@ -53,6 +53,8 @@ export interface ScreenshotCaptureState {
   bounds: { x: number; y: number; w: number; h: number }
   agent?: string
   timestamp: number
+  /** The request's own timestamp, returned with the picture so its sender can tell it apart. */
+  requestTimestamp: number
   /** When set, the capture's side editor renders ONLY shapes whose id is in this
    *  list or whose type is in shapeTypes — everything else (incl. the doc pages)
    *  is skipped. Lets an agent capture just the fleet chat without re-rendering
@@ -95,14 +97,14 @@ interface UseYjsSignalsParams {
   panelsLocalRef: React.MutableRefObject<boolean>
   onReloadResult?: (result: ReloadResult | null) => void
   onReloadError?: (message: string) => void
-  setScreenshotCapture?: (state: ScreenshotCaptureState | null) => void
+  addScreenshotCapture?: (capture: ScreenshotCaptureState) => void
 }
 
 export function useYjsSignals({
   editorRef, editorMounted, document,
   proofDataRef, setProofDataReady, setProofFetchSeq,
   panelsLocalRef: _panelsLocalRef,
-  onReloadResult, onReloadError, setScreenshotCapture,
+  onReloadResult, onReloadError, addScreenshotCapture,
 }: UseYjsSignalsParams) {
   const hasSynctex = !HTML_PAGE_FORMATS.has(document.format || '') && !['png', 'slides'].includes(document.format || '')
   const reloadObserverRef = useRef<DocVersionReloadObserver | null>(null)
@@ -426,11 +428,12 @@ export function useYjsSignals({
           captureBounds = { x: vp.x, y: vp.y, w: vp.w, h: vp.h }
         }
 
-        if (setScreenshotCapture) {
-          setScreenshotCapture({
+        if (addScreenshotCapture) {
+          addScreenshotCapture({
             bounds: captureBounds,
             agent: signal.agent,
             timestamp: Date.now(),
+            requestTimestamp: reqTs,
             shapeIds: reqIds.length ? reqIds : undefined,
             shapeTypes: reqTypes.length ? reqTypes : undefined,
           })
