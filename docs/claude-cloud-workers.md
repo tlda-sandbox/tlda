@@ -298,7 +298,7 @@ free disk per session):
   `--no-sandbox` argument and `proxy: { server: 'socks5://localhost:1055' }`.
 - **Setup changes reach sessions late.** The environment's setup script, and so
   `setup.sh`, runs only when the environment's cache is rebuilt: when its setup
-  script or allowed hosts change, or after about seven days
+  script or allowed hosts change, or after about two days
   ([environment caching](https://code.claude.com/docs/en/cloud-environments#environment-caching)).
   The tlda checkout the setup script cloned is part of that cache, so the
   SessionStart hook first brings it to origin's main
@@ -443,7 +443,11 @@ connection. These pieces give a session the tlda tools over the tailnet:
   script. It installs the hooks into user settings and registers
   `scripts/claude-cloud-worker/join.mjs` as the `tlda` MCP server at both user
   and local scope (`--scope user` and `--scope local`), pointed at the tailnet
-  proxy rather than the sandbox's egress proxy. It writes no secret; `join.mjs`
+  proxy rather than the sandbox's egress proxy. On an image without a `tlda`
+  command, `register-mcp.sh` puts one beside Node that starts the same server,
+  because the repository's own `.mcp.json` entry runs `tlda mcp`. The setup
+  also gives MCP servers 90 seconds to start instead of 30 (`MCP_TIMEOUT` in
+  user settings; Claude Code ignores it in the repository's own). It writes no secret; `join.mjs`
   inherits `TLDA_CLOUD_MACHINE` and the tailnet/server variables from the
   environment's secrets.
 - `scripts/claude-cloud-worker/toolchain.sh`, run by `setup.sh` before its npm

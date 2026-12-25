@@ -3,7 +3,7 @@
 #
 # The environment's setup script clones tlda once, into the environment's
 # cache, and the cache is rebuilt only when the setup script changes or after
-# about seven days. The hook and the tlda MCP server run that checkout, so
+# about two days. The hook and the tlda MCP server run that checkout, so
 # without this a session runs whatever revision the last cache build cloned.
 # Run by the SessionStart hook wrapper setup.sh writes, before it runs the
 # hook. Then, whatever happened to the checkout, its npm dependencies are
