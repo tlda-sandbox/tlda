@@ -20,6 +20,11 @@ const require = createRequire(import.meta.url)
 const { classroomSubmissionMetadata } = require('../extensions/tlda-classroom-positron/src/classroom-upload.js')
 
 const execFileAsync = promisify(execFile)
+
+// Outside a fleet writer context unless a step says otherwise, so a post is
+// never held for approval just because the suite runs inside an agent.
+const operatorEnv = Object.fromEntries(Object.entries(process.env)
+  .filter(([key]) => !['FLEET_ID', 'FLEET_NAME', 'FLEET_HARNESS', 'FLEET_TMUX_SESSION', 'TMUX'].includes(key)))
 const SERVED_SCRIPT = fileURLToPath(new URL('./class-publish-served.mjs', import.meta.url))
 const sha256 = text => createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex')
 
@@ -174,10 +179,6 @@ test('class-publish-served end-to-end: auxiliary .md roots, --stage-only on dirt
   git(site, 'remote', 'add', 'live', bare)
   git(site, 'push', '--quiet', '-u', 'live', 'main')
 
-  // Outside a fleet writer context unless a step says otherwise, so a post is
-  // never held for approval just because the suite runs inside an agent.
-  const operatorEnv = Object.fromEntries(Object.entries(process.env)
-    .filter(([key]) => !['FLEET_ID', 'FLEET_NAME', 'FLEET_HARNESS', 'FLEET_TMUX_SESSION', 'TMUX'].includes(key)))
   let runEnv = {}
   const runServed = async (...flags) => {
     try {
@@ -517,7 +518,7 @@ test('class-publish-served refuses a homework handout zip missing submission met
         process.execPath,
         [SERVED_SCRIPT, site, 'live', 'refs/heads/main', bare, 'homework-08', ...flags],
         {
-          env: { ...process.env, TLDA_CONFIG_DIR: configDir, TLDA_ENV: 'testing', TLDA_TOKEN_READ: 'test-token' },
+          env: { ...operatorEnv, TLDA_CONFIG_DIR: configDir, TLDA_ENV: 'testing', TLDA_TOKEN_READ: 'test-token' },
         },
       )
       return { status: 0, stdout, stderr }
@@ -537,6 +538,14 @@ test('class-publish-served refuses a homework handout zip missing submission met
   // 3. Positive control: packaged QMD derived from scaffoldCourseItem publishes and parses cleanly via Positron parser
   const handoutFromCreated = createdQmd.replace(/^withhold-solutions:.*\n/m, '') + '\n::: {.callout-answer}\n:::\n'
   writeDeliveryCache(handoutFromCreated)
+  const staged = await runHwPublish('--stage-only')
+  assert.equal(staged.status, 0, staged.stdout + staged.stderr)
+  const reviewDir = staged.stdout.match(/^Review checkout: (.+)$/m)?.[1]
+  assert.deepEqual(git(reviewDir, 'diff', '--cached', '--name-status').split('\n'), [
+    'A\tstatic/book/homework/handouts/homework-08-handout.zip',
+    'A\tstatic/book/homework/homework-08.html',
+  ])
+  assert.equal(git(site, 'rev-parse', 'HEAD'), initialHead, 'staging commits nothing')
   const published = await runHwPublish()
   assert.equal(published.status, 0, published.stdout + published.stderr)
   const publishedZip = readFileSync(join(site, 'static/book/homework/handouts/homework-08-handout.zip'))
