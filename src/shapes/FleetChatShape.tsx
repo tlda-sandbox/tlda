@@ -9482,7 +9482,7 @@ export function FleetChatFilterMode({
   const awakeChoiceCount = useMemo(() => filterRows.filter(row => !row.dimmed).length, [filterRows])
   const visibleFilterRows = useMemo(() => chatFilterAgentRows(filterRows, choiceQuery, choiceScope), [filterRows, choiceQuery, choiceScope])
   const matchingAgents = useMemo(() => visibleFilterRows.map(row => row.agent), [visibleFilterRows])
-  const families = useAgentDirectoryFamilies(matchingAgents, view, tasks, choiceQuery.trim())
+  const families = useAgentDirectoryFamilies(matchingAgents, view, choiceQuery.trim())
   // The rows above search the agents this page holds. Sleeping ones may not be
   // held yet, so ask the server too; its matches then join those rows.
   const findMoreRef = useRef<(() => void) | null>(null)
