@@ -186,6 +186,25 @@ export class MintStore {
     return this.db.prepare('SELECT * FROM daemon_mints').all().map(mintRow)
   }
 
+  // Every mint's two working directories, without decoding its launch payload
+  // (tens of kilobytes each, and thousands of mints), and handing the event
+  // loop back between small pages.
+  async listWorkingDirectories({ pageSize = 25 } = {}) {
+    const cwd = column => `CASE WHEN json_valid(${column}) THEN json_extract(${column}, '$.cwd') END`
+    const page = this.db.prepare(`
+      SELECT rowid, mint_id AS mintId, env_name AS envName, ${cwd('launch_recipe')} AS launchCwd, ${cwd('process_state')} AS processCwd
+      FROM daemon_mints WHERE rowid > ? ORDER BY rowid LIMIT ?
+    `)
+    const found = []
+    for (let after = 0; ;) {
+      const rows = page.all(after, pageSize)
+      if (!rows.length) return found
+      after = rows.at(-1).rowid
+      for (const { rowid: _, ...row } of rows) found.push(row)
+      await new Promise(resolve => setImmediate(resolve))
+    }
+  }
+
   updateWorkingDirectories(mintId, { launchCwd, processCwd }) {
     return this.db.transaction(() => {
       const facts = this.get(mintId)

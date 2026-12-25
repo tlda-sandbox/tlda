@@ -223,7 +223,7 @@ test('directory rename carries agent cwd through wake and leaves session identit
     [s.source]: 'paper',
     [untouchedDir]: 'untouched',
   }, null, 2) + '\n')
-  const onMoved = prepareProjectAgentDirectoryMove({
+  const onMoved = await prepareProjectAgentDirectoryMove({
     sourceDir: s.source,
     destinationDir,
     envName: 'testing',
@@ -251,7 +251,7 @@ test('directory rename carries agent cwd through wake and leaves session identit
     return facts.processState
   } })
   assert.equal((await wake({ fleet_id: 'fleet:ours' })).ok, true)
-  const rollbackAgents = prepareProjectAgentDirectoryMove({
+  const rollbackAgents = await prepareProjectAgentDirectoryMove({
     sourceDir: result.sourceDir,
     directoryName: 'refused-agent-move',
     envName: 'testing',
@@ -273,4 +273,34 @@ test('directory rename carries agent cwd through wake and leaves session identit
     [untouchedDir]: 'untouched',
   })
   assert.equal(await git(result.sourceDir, 'show', 'HEAD:main.md'), '# Document')
+})
+
+test('finding the agents in a directory decodes no launch payload and leaves the daemon answering', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'tlda-agent-directories-')))
+  const mints = new MintStore(path.join(root, 'mints.sqlite'), { defaultEnvName: 'testing' })
+  const ledger = new PermissionLedger(path.join(root, 'permissions.sqlite'))
+  t.after(async () => { mints.close(); await ledger.close(); await rm(root, { recursive: true, force: true }) })
+  const paper = path.join(root, 'paper'), elsewhere = path.join(root, 'elsewhere')
+  for (const dir of [path.join(paper, 'inner'), elsewhere]) fs.mkdirSync(dir, { recursive: true })
+  for (let i = 0; i < 120; i++) {
+    mints.ensure(`m${i}`)
+    mints.setFact(`m${i}`, 'env_name', 'testing')
+    mints.setFact(`m${i}`, 'launch_recipe', { cwd: i % 40 ? elsewhere : i ? path.join(paper, 'inner') : paper, payload: 'x'.repeat(60_000) })
+  }
+  mints.ensure('unreadable')
+  mints.setFact('unreadable', 'env_name', 'testing')
+  mints.setFact('unreadable', 'launch_recipe', 'not json')
+  t.mock.method(mints, 'list', () => { throw new Error('decoded every launch payload') })
+  let turns = 0, finished = false
+  const count = () => { if (!finished) { turns++; setImmediate(count) } }
+  setImmediate(count)
+  const moved = await prepareProjectAgentDirectoryMove({ sourceDir: paper, directoryName: 'renamed', envName: 'testing', mintStore: mints, permissionLedger: ledger })
+  finished = true
+  assert.ok(turns >= 4, `the event loop ran ${turns} times while 121 mints were read`)
+  const restore = moved()
+  const at = id => mints.get(id).launchRecipe.cwd
+  assert.deepEqual(['m0', 'm40', 'm80', 'm1'].map(at), [path.join(root, 'renamed'), path.join(root, 'renamed', 'inner'), path.join(root, 'renamed', 'inner'), elsewhere])
+  assert.equal(mints.get('m40').launchRecipe.payload.length, 60_000)
+  restore()
+  assert.deepEqual(['m0', 'm40'].map(at), [paper, path.join(paper, 'inner')])
 })

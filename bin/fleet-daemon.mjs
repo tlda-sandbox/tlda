@@ -1201,7 +1201,7 @@ async function rpcRenameProjectDirectory({ project, directoryName, destinationDi
   if (!current || current !== expectedSourceDir || binding?.bindingId !== bindingId) {
     throw new Error(`${project}: checkout binding changed (expected ${expectedSourceDir}, current ${current || 'unbound'}, bindingId ${binding?.bindingId || 'none'}); read GET /api/projects/${encodeURIComponent(project)}/directory or retry \`tlda project rename ${project} --dir ...\` with the current binding`)
   }
-  const onMoved = prepareProjectAgentDirectoryMove({
+  const onMoved = await prepareProjectAgentDirectoryMove({
     sourceDir: current,
     directoryName,
     destinationDir,
@@ -1244,7 +1244,7 @@ async function rpcRenameProjectName({ project, newName, expectedSourceDir, bindi
   const result = await sourceSync.renameProjectName(project, newName, { bookItem: courseItem })
   let directory = null
   if (courseItem && sourceSync.getSourceDir(newName) === expectedSourceDir) {
-    const onMoved = prepareProjectAgentDirectoryMove({
+    const onMoved = await prepareProjectAgentDirectoryMove({
       sourceDir: expectedSourceDir, directoryName: newName, destinationDir: null,
       envName: ACTIVE_ENV, mintStore, permissionLedger, projectWorldsFile: PROJECT_WORLDS_FILE,
     })
