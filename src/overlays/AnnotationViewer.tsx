@@ -166,6 +166,9 @@ export function AnnotationViewer({
     }
   }, [mainEditor])
 
+  // One component for the editor's life: a new one each render would remount the canvas.
+  const Canvas = useCallback((view: PreviewCanvas) => <AnnotationCanvas mainEditor={mainEditor} {...view} />, [mainEditor])
+
   return (
     <PreviewWindow
       leanDocView={leanDocView}
@@ -173,7 +176,7 @@ export function AnnotationViewer({
       goToCanvas={goToCanvas}
       onShow={onShow}
       onClose={onClose}
-      renderCanvas={view => <AnnotationCanvas mainEditor={mainEditor} {...view} />}
+      Canvas={Canvas}
     />
   )
 }
