@@ -5191,19 +5191,16 @@ const dataDiskHealth = createDataDiskHealth({
 const SOURCE_MAP_DIR = join(CONFIG_DIR, 'source-maps')
 let sourceMapArchive = { pending: true }
 let sourceMapCleanup = null
-// While false, the daily cleanup only reports what it would delete.
-const DELETE_UNUSED_SOURCE_MAPS = false
 
 async function cleanUpSourceMaps() {
   // This server's own build must be stamped before any build is judged by age.
   if (!sourceMapArchive.sha) return
   await markSourceMapsServed({ archiveDir: SOURCE_MAP_DIR, sha: sourceMapArchive.sha })
   const result = await pruneSourceMapArchive({ archiveDir: SOURCE_MAP_DIR,
-    references: clientEvidence.profileReferences(), currentSha: sourceMapArchive.sha,
-    dryRun: !DELETE_UNUSED_SOURCE_MAPS })
+    references: clientEvidence.profileReferences(), currentSha: sourceMapArchive.sha })
   sourceMapCleanup = { ...result, kept: result.kept.length, observedAt: new Date().toISOString() }
   recordServerPerfEvent('source-map-cleanup', sourceMapCleanup)
-  console.log(`[source-map-archive] ${result.dryRun ? 'would delete' : 'deleted'} ${result.deleted.length} old builds and ${result.empty.length} empty folders; kept ${result.kept.length}${result.blockedBy.length ? `; nothing can be deleted: ${result.blockedBy.join('; ')}` : ''}`)
+  console.log(`[source-map-archive] deleted ${result.deleted.length} old builds and ${result.empty.length} empty folders; kept ${result.kept.length}${result.blockedBy.length ? `; nothing can be deleted: ${result.blockedBy.join('; ')}` : ''}`)
 }
 
 // Older CPU windows carry a tab but no viewer. Join only an observed sample of
