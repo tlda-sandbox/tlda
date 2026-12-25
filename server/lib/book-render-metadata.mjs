@@ -88,20 +88,23 @@ export async function readLinkedBookRenderMetadata(name, sourceRevision, paths, 
       primary ??= (await deriveBookCollections({ primary: primaryOverride })).collections.find(collection => collection.primary) || { members: [] }
       return primary
     }
+    // The book itself, or a project in it such as its index.
+    const inPrimaryBook = async () => {
+      const book = await resolvePrimary()
+      return name === book.owner || book.members.some(entry => entry.name === name && entry.state === 'linked')
+    }
     if (member.record?.archived && member.record.completedBook) {
       const book = await resolvePrimary()
-      const callerInPrimary = name === book.owner
-        || book.members.some(entry => entry.name === name && entry.state === 'linked')
-      if (callerInPrimary && book.members.some(entry => entry.item === path && entry.name === member.name && entry.completed)) {
+      if (await inPrimaryBook() && book.members.some(entry => entry.item === path && entry.name === member.name && entry.completed)) {
         member = resolveBookMember(path, { records, boundProjects, owner: book.owner, primary: book.owner })
       }
     }
-    // The primary index can still render a released page after archival.
+    // The primary book's projects can still render a released page after archival.
     // Only its metadata survives here. Archive still removes the project
     // from navigation and the release mark must be explicit in the source.
     const archivedPage = member.state === 'no-project' && member.record?.archived && !member.record.completedBook
       && member.record.documentRoots?.some(root => (typeof root === 'string' ? root : root.path) === path)
-      && hasRetainedBookPage(member.name, path) && (await resolvePrimary()).owner === name
+      && hasRetainedBookPage(member.name, path) && await inPrimaryBook()
     // A closed editing checkout retains its page and accepted source. The
     // member's own root identity and accepted revision supply this metadata;
     // a machine-local checkout binding supplies neither.
