@@ -260,7 +260,9 @@ export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, Canvas, go
   useEffect(() => {
     const el = canvasWrapRef.current
     if (!el || !data) return
+    let pressed = false
     const onDown = (e: PointerEvent) => {
+      pressed = true
       clickStartRef.current = { x: e.clientX, y: e.clientY }
     }
     const onUp = (e: PointerEvent) => {
@@ -272,9 +274,17 @@ export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, Canvas, go
         pinPreview()
       }
     }
+    // A finger's press goes to the page inside a slide or Markdown preview, even
+    // though its frame takes no pointer events; only the click comes here.
+    const onClick = () => {
+      if (!pressed) pinPreview()
+      pressed = false
+    }
     el.addEventListener('pointerdown', onDown, { capture: true })
     el.addEventListener('pointerup', onUp, { capture: true })
+    el.addEventListener('click', onClick, { capture: true })
     return () => {
+      el.removeEventListener('click', onClick, { capture: true })
       el.removeEventListener('pointerdown', onDown, { capture: true })
       el.removeEventListener('pointerup', onUp, { capture: true })
     }
