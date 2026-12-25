@@ -158,7 +158,7 @@ test('every injected script is syntactically valid JavaScript', () => {
   assert.ok(scripts.length > 0, 'found no injected scripts to check')
 
   for (const { name, text } of scripts) {
-    const js = text.replace(/^\s*<script>/, '').replace(/<\/script>\s*$/, '').trim()
+    const js = text.replace(/^\s*<script\b[^>]*>/, '').replace(/<\/script>\s*$/, '').trim()
     if (!js) continue
     assert.doesNotThrow(
       () => new vm.Script(js),
