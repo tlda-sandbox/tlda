@@ -62,7 +62,7 @@ The rename checks everything first and refuses, changing nothing, when:
 - a linked checkout's machine is offline, or its daemon does not have the
   rename (the message names the daemon's version);
 - that daemon could not rename the checkout now: it is still starting (the
-  message says how many checkouts it has checked), the project is busy, a merge
+  message says how many checkouts it has opened and checked), the project is busy, a merge
   is in progress, or the new name's branch is taken.
 
 ## When a rename stops partway

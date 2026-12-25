@@ -195,8 +195,11 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     }
   }
   const starts = new Map()
-  // Each running `sync`: how many of its checkouts have finished starting.
+  // Each running `sync`: it opens every checkout, then checks each one.
   const activeSyncs = new Set()
+  // False until one `sync` has ended. A daemon connects before it has the
+  // project details its first one needs, and looks idle in between.
+  let syncedOnce = false
   const repositoryStarts = new Map()
   const repositoryRecoveries = new Map()
   // Lifetime tokens only; the bindings file remains the source of current data.
@@ -1319,8 +1322,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     const item = record(project) || record(newName)
     if (!item) throw new Error(`${project}: no linked checkout on this machine under "${project}" or "${newName}"`)
     if (item.sourceOwner) throw new Error(`${project}: its checkout belongs to ${item.sourceOwner}; it is renamed with that project`)
-    if (checkOnly && activeSyncs.size) {
-      const starting = [...activeSyncs].map(({ done, total }) => `${done} of ${total} linked checkouts checked`).join('; ')
+    if (checkOnly && (activeSyncs.size || !syncedOnce)) {
+      const starting = [...activeSyncs].map(({ opened, checked, total }) => `of ${total} linked checkouts, ${opened} opened and ${checked} checked`).join('; ') || 'it has not begun checking its linked checkouts'
       throw new Error(`${project} → ${newName} refused, nothing changed: this machine's daemon is still starting (${starting}). Run the same command once it has finished`)
     }
     const running = []
@@ -1423,9 +1426,9 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   }
 
   async function sync(projects = [], options = {}) {
-    const progress = { done: 0, total: 0 }
+    const progress = { opened: 0, checked: 0, total: 0 }
     activeSyncs.add(progress)
-    try { return await syncBindings(projects, options, progress) } finally { activeSyncs.delete(progress) }
+    try { return await syncBindings(projects, options, progress) } finally { activeSyncs.delete(progress); syncedOnce = true }
   }
 
   async function syncBindings(projects, { prepareOnly = false }, progress) {
@@ -1475,7 +1478,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
           if (error.code === 'ERR_SOURCE_START_CANCELLED') continue
           await reportSourceStartupWarning(item, `watcher initialization failed: ${error.message}`)
           failures.push(new Error(`${item.project}: ${error.message}`, { cause: error }))
-        }
+        } finally { progress.opened++ }
       }
     }
     await Promise.all(Array.from({ length: Math.min(GIT_CONCURRENCY, items.length) }, () => startNext()))
@@ -1492,7 +1495,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
             await reportSourceStartupWarning(runtime.item, `startup recovery failed: ${error.message}`)
             failures.push(new Error(`${runtime.item.project}: ${error.message}`, { cause: error }))
           }
-          progress.done++
+          progress.checked++
         }
       }
       await Promise.all(Array.from({ length: Math.min(GIT_CONCURRENCY, prepared.length) }, () => recoverNext()))
