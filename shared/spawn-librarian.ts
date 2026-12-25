@@ -183,14 +183,15 @@ export class SpawnLibrarian {
   // launch that is slow under load (Muse at load 33 took 92 s to reach
   // login, 2026-11-11) still completes its mint. Only a launch that has not
   // logged in LATE_LOGIN_TTL_MS after the deadline resolves login-timeout.
-  awaitLogin(input: { id: string; name: string; spec?: SpawnSpec; onDeadline?: () => void }): Promise<SpawnResult> {
+  awaitLogin(input: { id: string; name: string; spec?: SpawnSpec; deadlineMs?: number; onDeadline?: () => void }): Promise<SpawnResult> {
     const startedAt = this.now()
+    const deadlineMs = input.deadlineMs ?? this.loginDeadlineMs
     const pending: PendingSpawn = {
       id: input.id,
       name: input.name,
       spec: input.spec || {},
       startedAt,
-      deadlineAt: startedAt + this.loginDeadlineMs,
+      deadlineAt: startedAt + deadlineMs,
     }
     this.pendingSpawns.upsert(pending)
     return new Promise((resolve) => {
@@ -206,7 +207,7 @@ export class SpawnLibrarian {
         waiter.pastDeadline = true
         waiter.timer = this.setTimer(giveUp, LATE_LOGIN_TTL_MS)
         input.onDeadline?.()
-      }, this.loginDeadlineMs)
+      }, deadlineMs)
       this.waiters.set(input.id, { resolve, timer, pastDeadline: false })
     })
   }

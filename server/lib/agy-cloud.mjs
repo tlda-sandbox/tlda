@@ -11,6 +11,14 @@ const reasons = new Set([
   'provider-turn-unconfirmed', 'client-spawn-failed', 'launcher-failed',
 ])
 
+// The launcher allows a new launch ten minutes and a resume four
+// (daemon/agy-cloud-start.mjs), plus the account check and a clean exit.
+// Whatever waits on the launcher has to outlast it.
+const NEW_LAUNCH_TIMEOUT_MS = 660_000
+const RESUME_TIMEOUT_MS = 300_000
+// awaitLogin waits five more minutes after this before it gives up.
+const LOGIN_DEADLINE_MS = 420_000
+
 // Only offer a picker when the deployment identifies a single named AGY
 // machine. A connection is observable here. Login is verified at start.
 export function agyCloudAvailability(machines, daemonConnections) {
@@ -34,7 +42,8 @@ export function agyProcessStart(send) {
       ...(model !== undefined && { model }), ...(account !== undefined && { account }) }
     let result
     try {
-      result = await send(daemonKey, 'agy-cloud-start', params, { requestId, timeoutMs: 300_000 })
+      result = await send(daemonKey, 'agy-cloud-start', params, { requestId,
+        timeoutMs: conversationId ? RESUME_TIMEOUT_MS : NEW_LAUNCH_TIMEOUT_MS })
     } catch (error) {
       // A disconnect rejects an already sent RPC with the same NO_DAEMON
       // code. Only the sender's preflight throws the actual NoDaemonError.
@@ -73,7 +82,7 @@ export function createAgyCloudLaunch({ cloudJoin, fleetStore, start, mailboxes, 
     }
     const mailbox = mailboxes.start({ kind: 'spawn', ownerId: launchedBy,
       meta: { name, agentId, machineId: daemonKey, cloudProvider: 'agy', ...(account && { account }) } })
-    const login = spawns.awaitLogin({ id: agentId, name })
+    const login = spawns.awaitLogin({ id: agentId, name, deadlineMs: LOGIN_DEADLINE_MS })
     function settle(status, reason) {
       const detail = { agentId, label: name, ...(reason ? { reason } : {}) }
       const entry = status === 'completed' ? mailboxes.complete(mailbox.id, detail)
@@ -92,8 +101,9 @@ export function createAgyCloudLaunch({ cloudJoin, fleetStore, start, mailboxes, 
       if (!(await login).ok) throw new Error(`No matching Fleet login for ${agentId} on ${machine}`)
       await fleetStore.bindAgyConversation({ agentId, workspaceId, machine, operationId, conversationId: result.conversationId })
       settle('completed')
-      // A job may have arrived before the reservation had a route. A normal
-      // concurrent wake contends for the same unread event's dispatch claim.
+      // The first turn only logs in, so a job sent before the reservation had
+      // a route starts here. A normal concurrent wake contends for the same
+      // unread event's dispatch claim.
       void catchUp().catch(error => log(`[agy] ${agentId} joined but its inbox check failed: ${error.message}`))
     }
     async function catchUp() {

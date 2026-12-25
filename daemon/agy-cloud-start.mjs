@@ -11,6 +11,11 @@ import { AGY_CLOUD_MODELS, isAgyAccount } from '../shared/agy-cloud-model.mjs'
 
 const allowedFields = new Set(['projectId', 'workspaceId', 'conversationId', 'model', 'account'])
 const activeStates = new Set(['working', 'tool_use'])
+// The client is released when the submitted turn is confirmed. A new launch
+// must boot its workspace and finish its first turn, a resume only has to be
+// seen working. The server waits longer than this for the answer.
+const LAUNCH_LIMIT_MS = 600_000
+const RESUME_LIMIT_MS = 240_000
 const execFileAsync = promisify(execFile)
 const canonicalUuid = value => isAgyCloudSessionId(value) && value === value.toLowerCase()
 const gmailHandle = account => account.replaceAll('.', '')
@@ -192,8 +197,12 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient }) {
         trustedWorkspaces: [cwd],
         statusLine: { type: 'command', command, stack_with_default: true },
       })
-      const login = conversationId ? 'tlda-fleet call login' : `TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login`
-      const prompt = `Run \`${login}\`. If login succeeds, run \`tlda-fleet call inbox\` and handle assigned work there. To send a file, put a Markdown link to its absolute path outside backticks in the chat message and check the sent thread for the attachment.`
+      // The native conversation ID, which every later wake needs, is known only
+      // once the first turn ends. So that turn only logs in. The server wakes
+      // the worker for its first job as soon as the ID is saved.
+      const prompt = !conversationId
+        ? `Run \`TLDA_AGY_WORKSPACE_ID=${workspaceId} tlda-fleet call login\`, then end your turn. Do nothing else in this turn, even if the login reply says to check your inbox. Fleet will start a new turn when there is work for you.`
+        : `Run \`tlda-fleet call login\`. If login succeeds, run \`tlda-fleet call inbox\` and handle assigned work there. To send a file, put a Markdown link to its absolute path outside backticks in the chat message and check the sent thread for the attachment.`
       const clientEnv = { TERM: 'xterm-256color', PWD: cwd }
       for (const key of ['HOME', 'PATH', 'LANG', 'TMPDIR']) {
         if (env[key]) clientEnv[key] = env[key]
@@ -229,7 +238,7 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient }) {
       })
       client.onExit(result => { exit = result })
 
-      const deadline = Date.now() + 240_000
+      const deadline = Date.now() + (conversationId ? RESUME_LIMIT_MS : LAUNCH_LIMIT_MS)
       while (stage !== 'submitted' && !exit && Date.now() < deadline) {
         if (output.length > 2_000_000) return unknown('provider-project-unverified')
         const screen = stripVTControlCharacters(output)

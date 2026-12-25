@@ -96,7 +96,8 @@ export class MailboxLibrarian {
   }
 
   get(id: string): MailboxEntry | undefined {
-    return this.entries.get(id)
+    // People and agents copy an id without its `mailbox:` prefix.
+    return this.entries.get(id) ?? this.entries.get(`mailbox:${id}`)
   }
 
   private settle(id: string, status: MailboxStatus, patch: { result?: Record<string, unknown>; error?: string }): MailboxEntry | null {
