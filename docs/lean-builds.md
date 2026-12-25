@@ -36,6 +36,10 @@ machine. Set these in the daemon environment.
 - `TLDA_QTM_LEAN` is the absolute path of the launcher. It must accept
   `PROJECT LAKE_DIRECTORY --revision REVISION -- COMPANION` and write
   a check record beside the supplied compiler input.
+- Before updating the build machine's copy of `lean-cache.py`, add
+  `export TLDA_LEAN_SOURCES=github` to its `lake` wrapper. Without it, the
+  updated launcher stops fetching package sources from GitHub there, and that
+  machine is where new ones are uploaded from.
 - Both the input check and launcher require `python3` version 3.11 or newer.
   If the login shell selects an older version, set `TLDA_LEAN_BIN` to the
   absolute directory containing the intended `python3`. Only Lean builds
@@ -101,6 +105,18 @@ It verifies their size and SHA-256 against the inventory and installs
 independent files in the project's Lake cache. Allow space for one extra
 copy of each shared object per dependency scope in `.r2-dependency-objects`
 alongside the project caches. Restore staging is released before Lake starts.
+
+A managed workspace, where `TLDA_LEAN_CACHE_REQUIRED=1`, never fetches package
+sources from GitHub. Before Lake starts, the launcher places each missing Git
+dependency at its pinned commit from `lake-sources-v1/` in the same bucket. Git
+checks the contents against that commit. If the bucket lacks a package, the
+command stops and names the package and commit. Git's network transports are
+also turned off for every `lake` command there, so `lake update` cannot fetch a
+new version; change pins on another machine. To add the packages that a project
+pins, run `scripts/lean-sources.py lake-manifest.json` on a machine that may use
+GitHub, with the bucket settings above. The script fetches without credentials,
+so it accepts public packages only, and it never replaces a stored one. A managed
+machine that may use GitHub sets `TLDA_LEAN_SOURCES=github` in its wrapper.
 
 For a pinned Git dependency on `leanprover-community/mathlib4`, the launcher
 uses Mathlib’s upstream cache and skips publishing its outputs to R2. Existing

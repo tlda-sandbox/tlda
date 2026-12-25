@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import shutil
@@ -86,6 +87,93 @@ class LeanCacheTest(unittest.TestCase):
                     result = run(*args, **config)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, f"delegated: {' '.join(args)}\n")
+
+    def source_fixture(self, root):
+        """A package with history, its pinned commit, and that commit's pack."""
+        upstream = root / 'upstream'
+        git = lambda *args, **options: subprocess.run(
+            ['git', '-C', str(upstream), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args],
+            check=True, capture_output=True, **options).stdout
+        upstream.mkdir()
+        git('init', '--quiet')
+        for text in ('old', 'pinned'):
+            (upstream / 'Bounds.lean').write_text(f'-- {text}\n')
+            git('add', '.')
+            git('commit', '--quiet', '-m', text)
+        revision = git('rev-parse', 'HEAD').decode().strip()
+        pack = git('pack-objects', '--revs', '--stdout', '--shallow', input=f'--shallow {revision}\n{revision}\n'.encode())
+        manifest = {'name': 'Paper', 'packages': [
+            {'name': 'Bounds', 'type': 'git', 'rev': revision, 'url': 'https://github.com/example/bounds'}]}
+        return manifest, revision, pack
+
+    def test_sources_are_restored_at_the_pinned_commit_and_then_left_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            manifest, revision, pack = self.source_fixture(root)
+            storage = Storage()
+            storage.objects[CACHE['source_key']('Bounds', revision)] = pack
+            env = dict(os.environ, GIT_ALLOW_PROTOCOL='file')
+            sdk = {'botocore': SimpleNamespace(),
+                   'botocore.exceptions': SimpleNamespace(BotoCoreError=RuntimeError, ClientError=RuntimeError)}
+            asked = []
+
+            def storage_at(prefix):
+                asked.append(prefix)
+                return storage
+
+            with patch.dict('sys.modules', sdk):
+                CACHE['place_sources'](root, manifest, env, storage_at)
+                CACHE['place_sources'](root, manifest, env, storage_at)
+            self.assertEqual(asked, [CACHE['SOURCES_PREFIX']])
+            placed = root / '.lake/packages/Bounds'
+            self.assertEqual((placed / 'Bounds.lean').read_text(), '-- pinned\n')
+            self.assertEqual(sorted(path.name for path in placed.parent.iterdir()), ['Bounds'])
+            CACHE['check_git_dependencies'](root, manifest, env)
+            url = subprocess.check_output(['git', '-C', str(placed), 'remote', 'get-url', 'origin'], text=True).strip()
+            self.assertEqual(url, manifest['packages'][0]['url'])
+
+            other = {**manifest, 'packages': [{**manifest['packages'][0], 'rev': 'b' * 40}]}
+            with self.assertRaisesRegex(ValueError, f'Bounds is at {revision}.*expected {"b" * 40}'):
+                CACHE['place_sources'](root, other, env, storage_at)
+
+    def test_a_missing_or_damaged_source_stops_before_lake(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            manifest, revision, pack = self.source_fixture(root)
+            sdk = {'botocore': SimpleNamespace(),
+                   'botocore.exceptions': SimpleNamespace(BotoCoreError=RuntimeError, ClientError=RuntimeError)}
+            env = dict(os.environ)
+            storage = Storage()
+            with patch.dict('sys.modules', sdk):
+                with self.assertRaisesRegex(ValueError, f'Bounds at {revision}'):
+                    CACHE['place_sources'](root, manifest, env, lambda prefix: storage)
+                storage.objects[CACHE['source_key']('Bounds', revision)] = pack[:-30] + bytes(30)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    CACHE['place_sources'](root, manifest, env, lambda prefix: storage)
+            self.assertFalse((root / '.lake/packages/Bounds').exists())
+
+    def test_every_managed_lake_command_is_kept_off_github(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            launcher = Path(__file__).with_name('lean-cache.py').resolve()
+            lake = root / 'lake'
+            lake.write_text('#!/bin/sh\nprintf "%s|%s\\n" "$GIT_ALLOW_PROTOCOL" "$*"\n')
+            lake.chmod(0o700)
+
+            def run(*args, **config):
+                return subprocess.run([sys.executable, str(launcher), *args], cwd=root, capture_output=True, text=True,
+                                      env={'TLDA_REAL_LAKE': str(lake), 'PATH': os.environ['PATH']} | config)
+
+            managed = {'TLDA_LEAN_CACHE_REQUIRED': '1'}
+            self.assertEqual(run('env', 'lean').stdout, '|env lean\n')
+            self.assertEqual(run('update', **managed).stdout, 'file|update\n')
+            (root / 'lake-manifest.json').write_text(json.dumps({'name': 'Paper', 'packages': [
+                {'name': 'Bounds', 'type': 'git', 'rev': 'a' * 40, 'url': 'https://github.com/example/bounds'}]}))
+            self.assertEqual(run('--version', **managed).stdout, 'file|--version\n')
+            stopped = run('env', 'lean', **managed)
+            self.assertNotEqual(stopped.returncode, 0)
+            self.assertEqual(stopped.stdout, '')
+            self.assertEqual(run('env', 'lean', TLDA_LEAN_SOURCES='github', **managed).stdout, '|env lean\n')
 
     def restore_project(self, root, manifest, location, storage, *, abi='test ABI', lake_build=None):
         root.mkdir(exist_ok=True)
