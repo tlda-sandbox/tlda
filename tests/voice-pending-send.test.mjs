@@ -91,3 +91,63 @@ test('Enter during an interim shows every interim word, asks Deepgram to finaliz
     __test.setRecording(false)
   }
 })
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+async function pressEnterDuring(text) {
+  const { __test, setVoiceTarget, submitWhenVoiceFinal } = await import('../src/voice.mjs')
+  __test.resetForVoiceTest()
+  __test.forceDeepgram()
+  __test.setRecording(true)
+  document.body.replaceChildren()
+  const textarea = document.body.appendChild(document.createElement('textarea'))
+  setVoiceTarget(textarea, { getSendTargets: () => ['fleet:test'], getAgentNames: () => ({ 'fleet:test': 'test' }) })
+  __test.setRelaySocket({ readyState: 1, bufferedAmount: 0, send() {} })
+  const epoch = __test.state().speechEpoch
+  const hear = (text, flags = {}) => __test.deepgramMessage({ type: 'transcript', epoch, text, is_final: false, speech_final: false, from_finalize: false, ...flags })
+  const sent = []
+  hear(text)
+  assert.equal(submitWhenVoiceFinal(() => sent.push(textarea.value)), true)
+  return { hear, sent, done: () => __test.setRecording(false) }
+}
+
+test('a final for an earlier sentence does not send before the last sentence is heard', async () => {
+  const { hear, sent, done } = await pressEnterDuring('Send the note.')
+  try {
+    // As it happened: Enter, the earlier sentence's final, then the rest, then the answer.
+    hear('Send the note.', { is_final: true })
+    await wait(140)
+    hear('The weights are bounded.')
+    await wait(300)
+    assert.deepEqual(sent, [])
+    hear('The weights are bounded, and done.', { is_final: true, from_finalize: true })
+    assert.deepEqual(sent, ['Send the note. The weights are bounded, and done.'])
+  } finally { done() }
+})
+
+test('a plain final with nothing after it sends soon, without the full wait', async () => {
+  const { hear, sent, done } = await pressEnterDuring('Send the note.')
+  try {
+    hear('Send the note.', { is_final: true })
+    await wait(350)
+    assert.deepEqual(sent, ['Send the note.'])
+  } finally { done() }
+})
+
+test('the end of the utterance still sends at once', async () => {
+  const { hear, sent, done } = await pressEnterDuring('Send the note.')
+  try {
+    hear('Send the note.', { is_final: true, speech_final: true })
+    assert.deepEqual(sent, ['Send the note.'])
+  } finally { done() }
+})
+
+test('words that are never finished still go when the wait runs out', async () => {
+  const { hear, sent, done } = await pressEnterDuring('Send the note.')
+  try {
+    hear('Send the note.', { is_final: true })
+    hear('The weights')
+    await wait(1600)
+    assert.deepEqual(sent, ['Send the note. The weights'])
+  } finally { done() }
+})

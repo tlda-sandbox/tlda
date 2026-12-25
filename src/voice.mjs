@@ -3858,6 +3858,25 @@ function resolvePendingVoiceSend(reason) {
   pending.submit()
 }
 
+// How long a send waits for more words after a final that may close only an earlier
+// sentence. In the run that showed the fault, the next words came 143 ms after it.
+const PENDING_SEND_SETTLE_MS = 250
+
+// A final arrived while a send may be waiting. The Finalize's own answer, or the end of
+// the utterance, releases it. A plain segment final can be for an earlier sentence, with
+// the last one not heard yet: sending then lost that sentence. But usually it is all
+// there is, and the bridge drops an answer with no words in it, so holding out for one
+// would cost the full wait. Send unless more words show up shortly.
+function finalForPendingVoiceSend(msg) {
+  const pending = _pendingVoiceSend
+  if (!pending) return
+  if (msg.speech_final || msg.from_finalize) { resolvePendingVoiceSend('final'); return }
+  clearTimeout(pending.settleTimer)
+  pending.settleTimer = setTimeout(() => {
+    if (_pendingVoiceSend === pending && !_interim) resolvePendingVoiceSend('final, nothing after it')
+  }, PENDING_SEND_SETTLE_MS)
+}
+
 /** Enter's entry point. Returns true when the send has been DEFERRED — the caller must
  *  not submit and must not clear the field; this owns the submit from here. Returns false
  *  when there is nothing to wait for and the caller should submit normally. */
@@ -4549,7 +4568,7 @@ function deliverDeepgramTranscript(msg) {
             _interim = ''
             fillTextarea(_left + _right)
           }
-          if (msg.is_final) resolvePendingVoiceSend('final')
+          if (msg.is_final) finalForPendingVoiceSend(msg)
           return
         }
         msg.text = trimmed.text
@@ -4677,7 +4696,7 @@ function deliverDeepgramTranscript(msg) {
             _interim = ''
             fillTextarea(_left + _right)
           }
-          resolvePendingVoiceSend('final')
+          finalForPendingVoiceSend(msg)
           return
         }
         if (stripped.dropped) {
@@ -4726,7 +4745,7 @@ function deliverDeepgramTranscript(msg) {
           _interim = ''
           fillTextarea(_left + _right)
         }
-        resolvePendingVoiceSend('final')
+        finalForPendingVoiceSend(msg)
         return
       }
       transcribe(processed)
@@ -4835,7 +4854,7 @@ function deliverDeepgramTranscript(msg) {
 
     if (_accumulator?.highlight) {
       fillTextarea(_left + deepgramInterimSeparator(_left, _interim) + _interim)
-      if (msg.is_final && (!_interim || msg.speech_final || msg.from_finalize)) resolvePendingVoiceSend('final')
+      if (msg.is_final) finalForPendingVoiceSend(msg)
       return
     }
     const leftTrimmed = (_left + (_deepgramInterim ? ' ' + postProcessTranscript(_deepgramInterim) : '')).trim()
@@ -4880,9 +4899,7 @@ function deliverDeepgramTranscript(msg) {
     // revision has to be in the field before it runs or the send carries the interim
     // again and the whole mechanism is decorative.
     //
-    // A segment final that left a continuation on screen has not finished the
-    // utterance; the Finalize's own answer, or the speech_final, will.
-    if (msg.is_final && (!_interim || msg.speech_final || msg.from_finalize)) resolvePendingVoiceSend('final')
+    if (msg.is_final) finalForPendingVoiceSend(msg)
   } catch (err) {
     console.warn('voice: deepgram message error', err)
   }
