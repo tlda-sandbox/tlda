@@ -100,11 +100,18 @@ after verifying their bytes with SHA-256. First occurrences are independent
 copies, never hardlinks to served assets. Each build keeps its paths and manifest.
 Asset requests wait at most three seconds from archive startup;
 after that they proceed, with one warning and a timestamped server event giving
-the elapsed archive time if it has not finished. All archived maps are kept:
-a stale tab may still upload a profile
-against an older build. A rebuild at the same source revision does not establish
+the elapsed archive time if it has not finished. A rebuild at the same source revision does not establish
 byte identity with a previously served bundle. Archive failures are recorded in
 server events and the live-perf diagnostics response.
+
+Once a day, after the profile digest, the server looks for builds whose maps
+nothing can need. It keeps the build being served, every build served in the
+last fourteen days (a tab left open may still upload a profile against one), and
+every build a retained CPU window or triggered profile names. Nothing qualifies
+while a retained profile names no build. The cleanup currently only reports what
+it would delete, as a `source-map-cleanup` server event and in the live-perf
+diagnostics response; `DELETE_UNUSED_SOURCE_MAPS` in `server/unified-server.mjs`
+turns deleting on.
 
 The server keeps every continuous CPU window for fourteen days, gzip-compressed,
 at the existing sampling interval. Decompress a window before opening it in a

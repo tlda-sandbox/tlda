@@ -4,12 +4,13 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { archiveServedSourceMaps, pruneSourceMapArchive } from './source-map-archive.mjs'
+import { archiveServedSourceMaps, markSourceMapsServed, pruneSourceMapArchive } from './source-map-archive.mjs'
 
 const A = 'a'.repeat(40)
 const B = 'b'.repeat(40)
 const C = 'c'.repeat(40)
 const D = 'd'.repeat(40)
+const DAY = 24 * 60 * 60_000
 
 function dist(root, label) {
   const assets = join(root, 'assets')
@@ -39,7 +40,6 @@ test('archives the served build maps with bundle and map hashes, idempotently', 
 async function archiveOf(root) {
   const archive = join(root, 'archive')
   for (const [sha, label] of [[A, 'a'], [B, 'b'], [C, 'c']]) {
-    // All "served" long ago: time must not matter to pruning.
     await archiveServedSourceMaps({ distDir: dist(join(root, `d${label}`), label), archiveDir: archive, buildSha: sha, now: () => new Date('2020-01-01T00:00:00Z') })
   }
   mkdirSync(join(archive, D), { recursive: true }) // no manifest: unknown provenance
@@ -79,14 +79,8 @@ test('consecutive releases share carried map storage while both manifests resolv
     writeFileSync(join(secondDist, 'assets', 'app-old.js.map'), 'served assets may change')
     assertManifestResolves(archive, A)
     assertManifestResolves(archive, B)
-    const legacy = join(root, 'client.log')
-    writeFileSync(legacy, 'legacy profile evidence')
-    const blocked = await pruneSourceMapArchive({ archiveDir: archive, references: clean, legacyEvidence: [legacy], currentSha: B })
-    assert.deepEqual(blocked.deleted, [])
-    assert.ok(blocked.blockedBy.some(reason => reason.includes('legacy evidence')))
-    // If retention later permits deleting A, B's identical map remains readable.
-    rmSync(legacy)
-    const pruned = await pruneSourceMapArchive({ archiveDir: archive, references: clean, currentSha: B })
+    // Once A is old enough to delete, B's identical map remains readable.
+    const pruned = await pruneSourceMapArchive({ archiveDir: archive, references: clean, currentSha: B, now: () => Date.now() + 15 * DAY })
     assert.deepEqual(pruned.deleted, [A])
     assertManifestResolves(archive, B)
   } finally { rmSync(root, { recursive: true, force: true }) }
@@ -134,32 +128,47 @@ test('a linked partial from an interrupted archive cannot overwrite an older map
 
 const clean = { shortShas: new Set([B.slice(0, 9)]), unattributed: 0, complete: true }
 
-test('prune deletes only builds no retained evidence names; never by time; unknown provenance kept', async () => {
+test('prune deletes builds that are old and that no retained profile names', async () => {
   const root = mkdtempSync(join(tmpdir(), 'maps-'))
   try {
     const archive = await archiveOf(root)
-    const result = await pruneSourceMapArchive({ archiveDir: archive, references: clean, currentSha: C })
-    assert.deepEqual(result.deleted, [A])
-    assert.ok(!existsSync(join(archive, A)) && existsSync(join(archive, B)) && existsSync(join(archive, C)))
-    assert.deepEqual(result.unknownProvenance, [D])
-    assert.ok(existsSync(join(archive, D)))
+    writeFileSync(join(archive, D, 'app-d.js.map'), '{}') // maps without a manifest: unknown provenance
+    const E = 'e'.repeat(40)
+    mkdirSync(join(archive, E))
+    const options = { archiveDir: archive, references: clean, currentSha: C }
+    const wouldDelete = await pruneSourceMapArchive({ ...options, dryRun: true })
+    assert.deepEqual([wouldDelete.deleted, wouldDelete.empty], [[A], [E]])
+    for (const sha of [A, B, C, D, E]) assert.ok(existsSync(join(archive, sha)), 'a dry run deletes nothing')
+    const result = await pruneSourceMapArchive(options)
+    assert.deepEqual([result.deleted, result.empty, result.unknownProvenance], [[A], [E], [D]])
+    assert.deepEqual([A, B, C, D, E].map(sha => existsSync(join(archive, sha))), [false, true, true, true, false])
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-for (const [label, input] of [
-  ['an unattributed (nosha) retained file', { references: { ...clean, unattributed: 2 } }],
-  ['an incomplete evidence scan', { references: { ...clean, complete: false } }],
-  ['legacy evidence on disk', { references: clean, legacy: true }],
+test('prune keeps a build for fourteen days after it was last served, not after its server started', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'maps-'))
+  try {
+    const archive = await archiveOf(root) // every server started on 2020-01-01
+    const lastServed = Date.parse('2020-02-01T00:00:00Z')
+    await markSourceMapsServed({ archiveDir: archive, sha: A, now: () => new Date(lastServed) })
+    assertManifestResolves(archive, A)
+    const pruneAt = days => pruneSourceMapArchive({ archiveDir: archive, references: clean, currentSha: C, now: () => lastServed + days * DAY })
+    assert.deepEqual((await pruneAt(13.9)).deleted, [])
+    assert.deepEqual((await pruneAt(14)).deleted, [A])
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+for (const [label, references] of [
+  ['a retained profile that names no build', { ...clean, unattributed: 2 }],
+  ['an incomplete evidence scan', { ...clean, complete: false }],
 ]) {
   test(`prune deletes nothing while there is ${label}`, async () => {
     const root = mkdtempSync(join(tmpdir(), 'maps-'))
     try {
       const archive = await archiveOf(root)
-      const legacy = join(root, 'client-profiles')
-      if (input.legacy) { mkdirSync(legacy); writeFileSync(join(legacy, 'profile-old.cpuprofile'), '{}') }
-      const result = await pruneSourceMapArchive({ archiveDir: archive, references: input.references, legacyEvidence: [legacy, join(root, 'client.log')], currentSha: C })
+      const result = await pruneSourceMapArchive({ archiveDir: archive, references, currentSha: C })
       assert.deepEqual(result.deleted, [])
-      assert.ok(result.blockedBy.length > 0)
+      assert.equal(result.blockedBy.length, 1)
       assert.ok(existsSync(join(archive, A)))
     } finally { rmSync(root, { recursive: true, force: true }) }
   })

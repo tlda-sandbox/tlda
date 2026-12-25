@@ -103,12 +103,17 @@ test('the schedule summarizes each past day without a digest, oldest first, and 
     const now = () => new Date('2026-12-02T10:30:00Z')
     assert.deepEqual(await daysToSummarize({ baseDir: base, today: '2026-12-02' }), ['2026-11-30', '2026-12-01'], 'today and summarized days are skipped')
     const ran = [], sent = []
+    let after = 0
     const schedule = startProfileDigestSchedule({ baseDir: base, repo: '/repo', script: '/bin/digest', now,
-      run: async ({ day }) => { ran.push(day); return `digest ${day}\n` }, send: async (text, meta) => { sent.push([text, meta]) }, log: { warn() {} } })
+      run: async ({ day }) => { ran.push(day); return `digest ${day}\n` }, send: async (text, meta) => { sent.push([text, meta]) }, afterRun: async () => { after += 1 }, log: { warn() {} } })
     try {
       await schedule.runOnce()
       assert.deepEqual(ran, ['2026-11-30', '2026-12-01'])
       assert.deepEqual(sent, [['digest 2026-12-01', { type: 'profile_digest', days: ['2026-11-30', '2026-12-01'] }]])
+      assert.equal(after, 1)
+      for (const d of ['2026-11-30', '2026-12-01']) writeFileSync(join(base, 'client-evidence', 'digests', 'human', `${d}.json`), '{}')
+      await schedule.runOnce()
+      assert.deepEqual([ran.length, after], [2, 2], 'the daily work runs on a day with nothing to summarize')
     } finally { schedule.stop() }
     const at = new Date('2026-12-02T03:00:00')
     assert.equal(msUntil(at, 5, 30), 2.5 * 3600_000)

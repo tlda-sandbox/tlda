@@ -10,19 +10,20 @@
 //   <archiveDir>/<sha40>/manifest.json
 //   <archiveDir>/<sha40>/<asset>.js.map
 //
-// The archive is pruned conservatively, and never by time. A build's maps are
-// deleted only when the client evidence store has finished scanning, NO retained
-// evidence of either audience is unattributed (`nosha`: an old client that did
-// not say which build it ran), no legacy evidence remains (the pre-store
-// `client-profiles/` windows, `client.log*`, `client-profile.jsonl`, which carry
-// no build in their names), and no retained file names the build's sha. A
-// stale tab can run a build for days after the server stopped serving it, so
-// when the server last served a build says nothing about whether a record needs
-// its map. A build whose manifest cannot be read is never deleted; it is listed.
+// Once a day the server deletes the builds nothing can need any more. A build is
+// kept while it is being served, for `SOURCE_MAP_KEEP_MS` after it was last
+// served, and for as long as a retained CPU window or triggered profile names
+// it. The days after serving are for tabs left open on an old build, which can
+// still send a profile of it. Nothing is deleted while the evidence scan is
+// unfinished or a retained profile names no build, because that profile could
+// need any of them. A build whose manifest cannot be read is never deleted; it
+// is listed. An empty directory holds nothing to keep and is removed.
 
 import { createHash } from 'node:crypto'
-import { link, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { link, lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+
+export const SOURCE_MAP_KEEP_MS = 14 * 24 * 60 * 60_000
 
 async function sha256File(path) {
   return createHash('sha256').update(await readFile(path)).digest('hex')
@@ -155,25 +156,33 @@ export async function archiveServedSourceMaps({ distDir, archiveDir, buildSha, d
 }
 
 /**
- * Delete archived builds no retained evidence can refer to. Returns what was
- * kept and why, so retention is stated exactly.
+ * Record that the archived build `sha` is still being served. Archiving stamps
+ * a build when its server starts, and a server can run one build for weeks.
+ */
+export async function markSourceMapsServed({ archiveDir, sha, now = () => new Date() }) {
+  const path = join(archiveDir, sha, 'manifest.json')
+  const manifest = { ...JSON.parse(await readFile(path, 'utf8')), lastServedAt: now().toISOString() }
+  await writeFile(`${path}.partial`, `${JSON.stringify(manifest, null, 2)}\n`)
+  await rename(`${path}.partial`, path)
+}
+
+/**
+ * Delete archived builds nothing can need any more. Returns what was kept and
+ * why, so retention is stated exactly.
  *
  * @param {object} options
  * @param {string} options.archiveDir
  * @param {{shortShas: Set<string>, unattributed: number, complete: boolean}} options.references
- *   from clientEvidence.references()
- * @param {string[]} [options.legacyEvidence]  paths of pre-store evidence (directories or files);
- *   any that exists and is non-empty blocks all deletion
- * @param {string|null} [options.currentSha]  never deleted
+ *   from clientEvidence.profileReferences()
+ * @param {string|null} options.currentSha  the build being served; never deleted
+ * @param {number} [options.keepMs]  how long after it was last served a build is kept
+ * @param {boolean} [options.dryRun]  delete nothing; `deleted` and `empty` list what would go
+ * @param {() => number} [options.now]
  */
-export async function pruneSourceMapArchive({ archiveDir, references, legacyEvidence = [], currentSha = null }) {
-  const result = { kept: [], deleted: [], unknownProvenance: [], blockedBy: [] }
+export async function pruneSourceMapArchive({ archiveDir, references, currentSha, keepMs = SOURCE_MAP_KEEP_MS, dryRun = false, now = () => Date.now() }) {
+  const result = { dryRun, kept: [], deleted: [], empty: [], unknownProvenance: [], blockedBy: [] }
   if (!references?.complete) result.blockedBy.push('client evidence scan not complete')
-  if (references?.unattributed > 0) result.blockedBy.push(`${references.unattributed} retained evidence file(s) name no build`)
-  for (const path of legacyEvidence) {
-    const present = await stat(path).then(async s => (s.isDirectory() ? (await readdir(path)).length > 0 : s.size > 0), () => false)
-    if (present) result.blockedBy.push(`legacy evidence present at ${path}`)
-  }
+  if (references?.unattributed > 0) result.blockedBy.push(`${references.unattributed} retained profile(s) name no build`)
   let entries
   try { entries = await readdir(archiveDir) } catch (error) {
     if (error.code === 'ENOENT') return result
@@ -181,15 +190,24 @@ export async function pruneSourceMapArchive({ archiveDir, references, legacyEvid
   }
   for (const sha of entries) {
     if (!/^[a-f\d]{40}$/.test(sha)) continue
-    try { JSON.parse(await readFile(join(archiveDir, sha, 'manifest.json'), 'utf8')) } catch {
+    const dir = join(archiveDir, sha)
+    if (sha !== currentSha && (await readdir(dir)).length === 0) {
+      if (!dryRun) await rmdir(dir)
+      result.empty.push(sha)
+      continue
+    }
+    let lastServedAt = NaN
+    try { lastServedAt = Date.parse(JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')).lastServedAt) } catch { /* listed below */ }
+    if (!Number.isFinite(lastServedAt)) {
       result.unknownProvenance.push(sha)
       continue
     }
     const reasons = [...result.blockedBy]
     if (sha === currentSha) reasons.push('currently served')
-    if (references?.shortShas?.has(sha.slice(0, 9))) reasons.push('named by retained evidence')
+    if (now() - lastServedAt < keepMs) reasons.push('served recently')
+    if (references?.shortShas?.has(sha.slice(0, 9))) reasons.push('named by a retained profile')
     if (reasons.length) { result.kept.push({ sha, reasons }); continue }
-    await rm(join(archiveDir, sha), { recursive: true, force: true })
+    if (!dryRun) await rm(dir, { recursive: true, force: true })
     result.deleted.push(sha)
   }
   return result

@@ -87,7 +87,7 @@ export function shaToken(loadedSha) {
   return typeof loadedSha === 'string' && /^[a-f\d]{9,40}$/.test(loadedSha) ? loadedSha.slice(0, 9) : 'nosha'
 }
 
-const SHA_IN_NAME = /-(?:cpu|live|trig)-([a-f\d]{9}|nosha)(?:[-.])/
+const PROFILE_BUILD = /-(?:cpu|trig)-([a-f\d]{9}|nosha)(?:[-.])/
 
 /**
  * @param {object} options
@@ -352,16 +352,18 @@ export function createClientEvidenceStore({
       }
     },
     /**
-     * What retained evidence can refer to, from names alone: the short shas
-     * named, and how many retained files name no build at all.
+     * The builds whose source maps retained profiles need, from names alone: the
+     * short shas named, and how many profiles name no build at all. Live samples
+     * hold no stack frames, so they need no maps and are not counted.
      */
-    references() {
+    profileReferences() {
       const shas = new Set()
       let unattributed = 0
       for (const pool of Object.values(pools)) {
         for (const name of pool.files.keys()) {
-          const m = name.match(SHA_IN_NAME)
-          if (!m || m[1] === 'nosha') unattributed += 1
+          const m = name.match(PROFILE_BUILD)
+          if (!m) continue
+          if (m[1] === 'nosha') unattributed += 1
           else shas.add(m[1])
         }
       }

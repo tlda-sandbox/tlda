@@ -162,7 +162,7 @@ test('unresolved audience goes to the human pool and is counted', async () => {
     assert.equal(res.statusCode, 200)
     assert.equal(res.body.audience, 'human')
     assert.equal(res.body.unresolved, 1)
-    assert.equal(store.references().unattributed, 1, 'a window naming no build is reported as unattributed')
+    assert.equal(store.profileReferences().unattributed, 1, 'a window naming no build is reported as unattributed')
   } finally { rmSync(base, { recursive: true, force: true }) }
 })
 
@@ -255,7 +255,11 @@ test('triggered profiles are retained per audience and build', async () => {
     const store = createClientEvidenceStore({ baseDir: base, minFreeBytes: 0, fs: fsWith(), log: silent })
     await store.appendTriggeredProfile({ audience: 'human', at: at(3), loadedSha: SHA, text: '{"kind":"longtask-profile"}\n' })
     assert.deepEqual(readdirSync(pool(base, 'human')).map(f => f.slice(13)), [`-trig-${SHA.slice(0, 9)}.jsonl`])
-    assert.deepEqual([...store.references().shortShas], [SHA.slice(0, 9)])
+    // A live sample names a build too, or none, but has no stack to read back.
+    await store.appendLive({ audience: 'human', at: at(3), loadedSha: 'e'.repeat(40), text: '{}\n' })
+    await store.appendLive({ audience: 'human', at: at(3), loadedSha: null, text: '{}\n' })
+    const references = store.profileReferences()
+    assert.deepEqual([[...references.shortShas], references.unattributed], [[SHA.slice(0, 9)], 0])
   } finally { rmSync(base, { recursive: true, force: true }) }
 })
 

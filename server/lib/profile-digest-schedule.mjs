@@ -50,9 +50,11 @@ function runDigestChild({ script, baseDir, day, repo }) {
  * @param {string} o.repo        the checkout, for naming functions by their source at a build
  * @param {string} o.script      bin/client-profile-digest.mjs
  * @param {(text: string, metadata: object) => Promise<unknown>} o.send   delivery of the digest
+ * @param {(days: string[]) => Promise<unknown>} [o.onDigest]   runs when at least one day was summarized
+ * @param {() => Promise<unknown>} [o.afterRun]   runs every day, summarized or not
  * @param {number} [o.hour]      local hour to run (default 5:30, before the teaching day)
  */
-export function startProfileDigestSchedule({ baseDir, repo, script, send, onDigest, hour = 5, minute = 30, run = runDigestChild, now = () => new Date(), log = console }) {
+export function startProfileDigestSchedule({ baseDir, repo, script, send, onDigest, afterRun, hour = 5, minute = 30, run = runDigestChild, now = () => new Date(), log = console }) {
   let timer = null
   let running = null
   const status = { lastRunAt: null, lastDays: [], lastError: null, nextRunAt: null }
@@ -79,6 +81,13 @@ export function startProfileDigestSchedule({ baseDir, repo, script, send, onDige
           await onDigest(status.lastDays)
         } catch (error) {
           log.warn?.(`[profile-digest] post-digest trim failed: ${error.message}`)
+        }
+      }
+      if (afterRun) {
+        try {
+          await afterRun()
+        } catch (error) {
+          log.warn?.(`[profile-digest] work after the daily run failed: ${error.message}`)
         }
       }
       if (digest) await send(digest.trim(), { type: 'profile_digest', days: status.lastDays })

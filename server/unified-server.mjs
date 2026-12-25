@@ -92,7 +92,7 @@ import { createRuntimeErrorCardFanin } from './lib/runtime-error-card-fanin.mjs'
 import { createClientProfileWindowHandler } from './lib/client-profile-window-sink.mjs'
 import { startProfileDigestSchedule } from './lib/profile-digest-schedule.mjs'
 import { createClientEvidenceStore, DEFAULT_MIN_FREE_BYTES } from './lib/client-evidence-store.mjs'
-import { archiveServedSourceMaps, createSourceMapArchiveGate } from './lib/source-map-archive.mjs'
+import { archiveServedSourceMaps, createSourceMapArchiveGate, markSourceMapsServed, pruneSourceMapArchive } from './lib/source-map-archive.mjs'
 import { profileIdentity } from '../shared/client-profile-metadata.mjs'
 import { createRotatingAppender } from '../shared/rotating-log.mjs'
 import { BARE_METADATA, resolveAssetAsync } from '../shared/doc-assets.mjs'
@@ -5177,6 +5177,8 @@ const profileDigest = startProfileDigestSchedule({
   script: join(__dirname, '..', 'bin', 'client-profile-digest.mjs'),
   send: (text, metadata) => tellAppLane(text, metadata),
   onDigest: () => clientEvidence.trimNow('human'),
+  // After the digest, which reads the maps.
+  afterRun: () => cleanUpSourceMaps(),
 })
 const dataDiskHealth = createDataDiskHealth({
   dbPath: fleetStore.resolvedDbPath,
@@ -5184,7 +5186,23 @@ const dataDiskHealth = createDataDiskHealth({
   clientEvidenceMinFreeBytes: DEFAULT_MIN_FREE_BYTES,
   sendChat: payload => dispatchInternalChat(payload),
 })
+const SOURCE_MAP_DIR = join(CONFIG_DIR, 'source-maps')
 let sourceMapArchive = { pending: true }
+let sourceMapCleanup = null
+// While false, the daily cleanup only reports what it would delete.
+const DELETE_UNUSED_SOURCE_MAPS = false
+
+async function cleanUpSourceMaps() {
+  // This server's own build must be stamped before any build is judged by age.
+  if (!sourceMapArchive.sha) return
+  await markSourceMapsServed({ archiveDir: SOURCE_MAP_DIR, sha: sourceMapArchive.sha })
+  const result = await pruneSourceMapArchive({ archiveDir: SOURCE_MAP_DIR,
+    references: clientEvidence.profileReferences(), currentSha: sourceMapArchive.sha,
+    dryRun: !DELETE_UNUSED_SOURCE_MAPS })
+  sourceMapCleanup = { ...result, kept: result.kept.length, observedAt: new Date().toISOString() }
+  recordServerPerfEvent('source-map-cleanup', sourceMapCleanup)
+  console.log(`[source-map-archive] ${result.dryRun ? 'would delete' : 'deleted'} ${result.deleted.length} old builds and ${result.empty.length} empty folders; kept ${result.kept.length}${result.blockedBy.length ? `; nothing can be deleted: ${result.blockedBy.join('; ')}` : ''}`)
+}
 
 // Older CPU windows carry a tab but no viewer. Join only an observed sample of
 // that tab; never infer a person from the token shared by automated browsers.
@@ -5437,6 +5455,7 @@ app.get('/api/diagnostics/live-perf', requireRead, async (req, res) => {
     clientEvidence: clientEvidence.snapshot(),
     profileDigest: profileDigest.status(),
     sourceMaps: sourceMapArchive,
+    sourceMapCleanup,
   })
 })
 
@@ -8119,14 +8138,14 @@ const appTitle = (() => {
 const escapeHtmlText = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 if (existsSync(distDir)) {
   // Capture before exposing built assets, unless the bounded wait expires.
-  // Keep all archived maps: stale tabs and legacy profiles can still refer to
-  // builds no longer served here.
+  // Maps outlive the build they came with, for tabs left open on it; the daily
+  // cleanup decides when they go.
   // Register the request gate synchronously; do not suspend module evaluation
   // while broker callbacks and other startup work can already run.
   const sourceMapsReady = (async () => {
     try {
       sourceMapArchive = await archiveServedSourceMaps({ distDir,
-        archiveDir: join(CONFIG_DIR, 'source-maps'), buildSha: profileBuild.buildInfo?.gitSha,
+        archiveDir: SOURCE_MAP_DIR, buildSha: profileBuild.buildInfo?.gitSha,
         dirty: profileBuild.buildInfo?.dirty })
     } catch (error) {
       sourceMapArchive = { error: error.message, observedAt: new Date().toISOString() }
