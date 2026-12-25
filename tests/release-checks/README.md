@@ -19,10 +19,11 @@ of the server and message broker with empty data, listening on `127.0.0.1` only
 | `writer.mjs` | Opens the source editor and types in it. |
 | `chat-holds-still.mjs` | `chat`: nothing moves, goes blank or opens a gap while scrolled up. |
 | `chat-does-what-you-ask.mjs` | `actions`: older messages, sending, switching and dragging. |
+| `chat-stays-at-the-end.mjs` | `end`: at the bottom of a chat you stay there, and the down arrow takes you back. |
 | `no-writing-lost.mjs` | `writing`: a person and an agent edit one paper, and every word arrives. |
 | `try.mjs` | Runs your own script instead of the checks; see below. |
 
-Options: `--checks chat,actions,writing`, `--screens laptop,ipad,iphone`,
+Options: `--checks chat,actions,end,writing`, `--screens laptop,ipad,iphone`,
 `--settings changed,standard`, `--only <words in a step's name>`, `--runs N`,
 `--together N`.
 Recordings and screenshots of failures go to `.scratch/release-checks/`.

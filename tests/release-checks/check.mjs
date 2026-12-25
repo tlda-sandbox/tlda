@@ -2,7 +2,7 @@
 // and says in plain words what passed and what failed. Started by run.sh.
 //
 //   node check.mjs --app <built checkout> --work <folder> --out <folder>
-//     [--checks chat,actions,writing] [--screens laptop,ipad,iphone]
+//     [--checks chat,actions,end,writing] [--screens laptop,ipad,iphone]
 //     [--settings changed,standard] [--only <words in a step's name>]
 //     [--runs N] [--together N]
 import { createRequire } from 'node:module'
@@ -18,7 +18,7 @@ import * as noWritingLost from './no-writing-lost.mjs'
 
 const { values: options } = parseArgs({ options: {
   app: { type: 'string' }, work: { type: 'string' }, out: { type: 'string' }, playwright: { type: 'string' },
-  checks: { type: 'string', default: 'chat,actions,writing' }, screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
+  checks: { type: 'string', default: 'chat,actions,end,writing' }, screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
   only: { type: 'string', default: '' }, runs: { type: 'string', default: '1' }, together: { type: 'string', default: '3' },
 } })
 const appDir = resolve(options.app)

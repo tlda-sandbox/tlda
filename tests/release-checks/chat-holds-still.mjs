@@ -90,11 +90,13 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
   // the rest still run.
   const attempt = async (name, body, options = {}) => {
     if (!name.includes(only)) return
+    for (const reader of readers) reader.doing = name
     try { await body() } catch (error) { report.step({ name, ok: false, places: [], error: `could not set this up: ${error.message.split('\n')[0].slice(0, 400)}`, ...options }) }
   }
   // Between steps everyone goes back to the newest message. A chat too stuck
   // for that is opened again, so one failure doesn't spoil the steps after it.
   const everyoneToNewest = () => Promise.all(readers.map(async reader => {
+    if (reader.doing) reader.doing = `getting back to the end after: ${reader.doing}`
     try { await reader.toNewest() } catch (error) { report.note(`${error.message}; opened the page again`); await reader.load() }
   }))
   // An activity card keeps its countdown for a while after its last arrival.

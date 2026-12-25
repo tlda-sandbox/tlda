@@ -51,9 +51,10 @@ stays settled.
   ```
 
   They try the real app: a private copy of that commit, in Chromium and WebKit,
-  with made-up people. A chat you have scrolled up has to hold still; older
-  messages, sending, switching people and dragging have to work; and no words
-  may be lost when a person and an agent edit the same paper.
+  with made-up people. A chat you have scrolled up has to hold still, and one at
+  its newest message has to stay there. Older messages, sending, switching
+  people and dragging have to work. No words may be lost when a person and an
+  agent edit the same paper.
 
   Push only if it exits 0 and ends with "Nothing here blocks the release." A
   check that could not run is not a pass. A later commit, even a small one, needs

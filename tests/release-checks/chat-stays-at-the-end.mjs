@@ -112,7 +112,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     await reader.waitToArrive(newest.mark)
     const frames = await reader.recordOpening(newest.mark)
     const verdict = judgeFollowing(frames, { restingGap: reader.restingGap })
-    if (verdict.awayMs > 100) { verdict.ok = false; verdict.problems.push(`the last line was out of place for ${verdict.awayMs} ms after the words first showed`) }
+    if (verdict.awayMs > 50) { verdict.ok = false; verdict.problems.push(`the last line was out of place for ${verdict.awayMs} ms after the words first showed`) }
     return { ...verdict, where: 'as it opens', recorded: frames }
   })
 
