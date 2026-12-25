@@ -327,6 +327,8 @@ function markdownTagForThread(messages: any[]): InboxMarkdownTag | undefined {
   return undefined
 }
 
+const INBOX_PRESS_SELECTOR = '.fleet-inbox-thread, .fleet-inbox-task, .fleet-inbox-node, .fleet-inbox-note, button'
+
 export class FleetInboxShapeUtil extends BaseBoxShapeUtil<any> {
   static override type = 'fleet-inbox' as const
   static override props = fleetInboxProps
@@ -843,6 +845,13 @@ function FleetInboxInner({ shape }: { shape: any }) {
       <div
         ref={containerRef}
         className="fleet-shape fleet-inbox-shape"
+        // A row or button here handles the lift itself and keeps it from the
+        // canvas. The canvas then has to miss the press too: its context menu
+        // starts a long-press timer on a finger or pen going down, and opened
+        // over the panel 0.7 s after every tap because it never heard the lift.
+        onPointerDown={(e) => {
+          if (e.pointerType !== 'mouse' && (e.target as Element).closest(INBOX_PRESS_SELECTOR)) e.stopPropagation()
+        }}
         style={{
           ...styleVars,
           width: '100%',
