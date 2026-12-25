@@ -136,9 +136,22 @@ test('a check refuses while linked checkouts are still starting, saying how far 
   const dir = world.items['alpha-item']
   const ask = () => world.rename({ project: 'alpha-item', newName: 'gamma-item', expectedSourceDir: dir, bindingId: world.bindingId('alpha-item'), checkOnly: true })
   const starting = world.manager.sync([], { prepareOnly: true })
-  await assert.rejects(ask(), /refused, nothing changed: this machine's daemon is still starting \(\d of 2 linked checkouts checked\)/)
+  await assert.rejects(ask(), /refused, nothing changed: this machine's daemon is still starting \(of 2 linked checkouts, \d opened and 0 checked\)/)
   await starting
   assert.equal((await ask()).ready, true)
+})
+
+test('a check refuses before the daemon has begun checking its checkouts', async t => {
+  const world = await fixture(t)
+  // The same bindings under a daemon that has connected and started nothing.
+  const restarted = createGitSyncManager({ bindingsFile: path.join(world.root, 'bindings.json'), daemonId: 'test:test', server: 'http://127.0.0.1:9', log: { info() {}, warn() {}, error() {} } })
+  t.after(() => restarted.closeAll())
+  const before = state(world)
+  await assert.rejects(restarted.renameProjectName('alpha-item', 'gamma-item', { checkOnly: true }),
+    /refused, nothing changed: this machine's daemon is still starting \(it has not begun checking its linked checkouts\)/)
+  assert.deepEqual(state(world), before)
+  await restarted.sync([], { prepareOnly: true })
+  assert.equal((await restarted.renameProjectName('alpha-item', 'gamma-item', { checkOnly: true })).ready, true)
 })
 
 test('a guard that does not match the binding refuses, changing nothing', async t => {

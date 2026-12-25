@@ -117,7 +117,7 @@ test('a rename runs all four phases: the server moves, the daemon follows, clien
 test('a checkout its daemon cannot rename now refuses before the server changes anything, and the same command works once it can', async t => {
   const w = await world(t)
   const before = w.snapshot()
-  w.state.notReady = 'this machine\'s daemon is still starting (31 of 94 linked checkouts checked). Run the same command once it has finished'
+  w.state.notReady = 'this machine\'s daemon is still starting (of 94 linked checkouts, 94 opened and 31 checked). Run the same command once it has finished'
   await assert.rejects(w.operation({ from: 'deck-a', to: 'deck-b' }), error => {
     assert.equal(error.message, `deck-a → deck-b refused, nothing changed: the daemon mini:testing, for /work/deck-a: ${w.state.notReady}`)
     assert.equal(error.resumable, false)
