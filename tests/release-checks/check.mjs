@@ -2,26 +2,38 @@
 // and says in plain words what passed and what failed. Started by run.sh.
 //
 //   node check.mjs --app <built checkout> --work <folder> --out <folder>
-//     [--screens laptop,ipad,iphone] [--settings changed,standard] [--runs N]
+//     [--checks chat,writing] [--screens laptop,ipad,iphone]
+//     [--settings changed,standard] [--runs N] [--together N]
 import { createRequire } from 'node:module'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { createDocument, saveSettings, startCopy, writeJson } from './app-copy.mjs'
-import { openPeople, READER } from './people.mjs'
+import { startCopy, writeJson } from './app-copy.mjs'
 import { SCREENS } from './reader.mjs'
 import * as chatHoldsStill from './chat-holds-still.mjs'
+import * as noWritingLost from './no-writing-lost.mjs'
 
 const { values: options } = parseArgs({ options: {
   app: { type: 'string' }, work: { type: 'string' }, out: { type: 'string' }, playwright: { type: 'string' },
-  screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
+  checks: { type: 'string', default: 'chat,writing' }, screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
   runs: { type: 'string', default: '1' }, together: { type: 'string', default: '3' },
 } })
 const appDir = resolve(options.app)
 const out = resolve(options.out)
 mkdirSync(out, { recursive: true })
 const playwright = createRequire(join(resolve(options.playwright), 'package.json'))('playwright')
-const check = chatHoldsStill
+const known = [chatHoldsStill, noWritingLost]
+const checks = options.checks.split(',').map(id => {
+  const check = known.find(item => item.id === id)
+  if (!check) { console.error(`There is no check called ${id}. The checks are: ${known.map(item => item.id).join(', ')}`); process.exit(2) }
+  return check
+})
+// What a check runs under, out of what was asked for and what it has.
+const variants = check => {
+  const settings = options.settings.split(',').filter(name => check.SETTINGS[name])
+  return (settings.length ? settings : Object.keys(check.SETTINGS)).flatMap(setting =>
+    options.screens.split(',').filter(screen => check.screens.includes(screen)).map(screen => ({ check, settings: setting, screen })))
+}
 
 const copies = new Set()
 const browsers = new Set()
@@ -33,25 +45,22 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, async
 
 const slug = text => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 80)
 
-async function oneRun({ screen, settings, run }) {
-  const name = `${screen}-${settings}-${run}`
+async function oneRun({ check, screen, settings, run }) {
+  const name = `${check.id}-${screen}-${settings}-${run}`
   const dir = join(resolve(options.work), name)
   const kept = join(out, name)
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true }); mkdirSync(kept, { recursive: true })
-  const result = { screen, settings, run, steps: [], pageErrors: [], notes: [] }
-  let copy, people, browser
+  const result = { check: check.id, screen, settings, run, steps: [], pageErrors: [], notes: [] }
+  let copy, prepared, browser
   try {
-    copy = await startCopy({ appDir, dir })
+    copy = await startCopy({ appDir, dir, withDaemon: check.id === 'writing' })
     copies.add(copy)
-    const project = await createDocument(copy.origin)
-    people = await openPeople({ origin: copy.origin, appDir, dir })
-    await saveSettings(copy.origin, READER.id, check.SETTINGS[settings].prefs)
-    await check.writeHistory(people)
+    prepared = await check.prepare({ copy, appDir, dir, settings })
     browser = await playwright[SCREENS[screen].engine].launch()
     browsers.add(browser)
     await check.run({
-      browser, origin: copy.origin, project, screen, settings, people,
+      ...prepared, browser, origin: copy.origin, browserOrigin: copy.browserOrigin, network: copy.network, screen, settings,
       report: {
         step: outcome => result.steps.push(outcome),
         note: text => result.notes.push(text),
@@ -65,11 +74,11 @@ async function oneRun({ screen, settings, run }) {
     })
   } catch (error) {
     result.error = String(error?.stack || error).slice(0, 3000)
-    if (copy) writeFileSync(join(kept, 'server.log'), copy.tail('server'))
+    if (copy) for (const name of ['server', 'daemon']) writeFileSync(join(kept, `${name}.log`), copy.tail(name))
     const pages = browser?.contexts().flatMap(context => context.pages()) || []
     for (const [index, page] of pages.entries()) await page.screenshot({ path: join(kept, `page-${index + 1}.png`) }).catch(() => {})
   } finally {
-    people?.close()
+    prepared?.close()
     if (browser) { browsers.delete(browser); await browser.close().catch(() => {}) }
     if (copy) { await copy.stop(); copies.delete(copy) }
     rmSync(dir, { recursive: true, force: true })
@@ -82,7 +91,7 @@ async function oneRun({ screen, settings, run }) {
 
 const jobs = []
 for (let run = 1; run <= Number(options.runs); run++) {
-  for (const settings of options.settings.split(',')) for (const screen of options.screens.split(',')) jobs.push({ screen, settings, run })
+  for (const check of checks) for (const variant of variants(check)) jobs.push({ ...variant, run })
 }
 const results = []
 const waiting = [...jobs]
@@ -92,11 +101,11 @@ await Promise.all(Array.from({ length: Math.min(Number(options.together), jobs.l
 await stopEverything()
 writeJson(join(out, 'results.json'), results)
 
-console.log(`\n${check.title}`)
 let blocked = false
-for (const settings of options.settings.split(',')) {
-  for (const screen of options.screens.split(',')) {
-    const runs = results.filter(result => result.screen === screen && result.settings === settings)
+for (const check of checks) {
+  console.log(`\n${check.title}`)
+  for (const { settings, screen } of variants(check)) {
+    const runs = results.filter(result => result.check === check.id && result.screen === screen && result.settings === settings)
     console.log(`\n${SCREENS[screen].label}, ${check.SETTINGS[settings].label}${runs.length > 1 ? `, ${runs.length} runs` : ''}`)
     for (const result of runs.filter(item => item.error)) {
       blocked = true

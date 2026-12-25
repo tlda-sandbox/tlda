@@ -4,10 +4,14 @@
 // places. Things happen in the conversation, and every painted frame of all
 // three is recorded. A step also has to show that the thing really happened: a
 // message that never arrived is a failure, not stillness.
+import { createDocument, saveSettings } from './app-copy.mjs'
+import { openPeople, READER } from './people.mjs'
 import { judge, Reader } from './reader.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+export const id = 'chat'
+export const screens = ['laptop', 'ipad', 'iphone']
 export const title = 'While you’re scrolled up in chat, nothing moves, goes blank or opens a gap'
 
 /** Settings a check runs under. `mode` is what the chat panel shows. */
@@ -27,7 +31,7 @@ export const SETTINGS = {
 }
 
 /** Enough conversation that a chat opens with older messages still to load. */
-export async function writeHistory(people) {
+async function writeHistory(people) {
   for (let turn = 0; turn < 60; turn++) {
     await people.readerSays(people.passagesOf(1, 1 + turn % 2).text)
     if (turn % 3 === 0) {
@@ -40,7 +44,15 @@ export async function writeHistory(people) {
   }
 }
 
-export async function run({ browser, origin, project, screen, settings, people, report }) {
+export async function prepare({ copy, appDir, dir, settings }) {
+  const project = await createDocument(copy.origin)
+  const people = await openPeople({ origin: copy.origin, appDir, dir })
+  await saveSettings(copy.origin, READER.id, SETTINGS[settings].prefs)
+  await writeHistory(people)
+  return { project, people, close: () => people.close() }
+}
+
+export async function run({ browser, browserOrigin: origin, project, screen, settings, people, report }) {
   const { mode, autoFoldSeconds } = SETTINGS[settings]
   const readers = await Promise.all(['one', 'two', 'three'].map(seat => Reader.open({ browser, origin, project, screen, seat, mode })))
   const [first, second, third] = readers

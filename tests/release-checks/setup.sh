@@ -60,4 +60,17 @@ if [ ! -e tools/libs/.ready ]; then
   done
   touch tools/libs/.ready
 fi
+# What linking and building a paper needs that the machine lacks.
+if [ ! -e tools/paper/.ready ]; then
+  rm -rf tmp/debs tools/paper; mkdir -p tmp/debs tools/paper
+  (cd tmp/debs && apt-get download latexmk git-filter-repo preview-latex-style >/dev/null)
+  for deb in tmp/debs/*.deb; do dpkg-deb -x "$deb" tools/paper; done
+  rm -rf tmp/debs
+  paper="$ROOT/tools/paper/usr"
+  printf '#!/bin/sh\nPYTHONPATH="%s" exec python3 -m git_filter_repo "$@"\n' "$paper/lib/python3/dist-packages" > tools/bin/git-filter-repo
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$paper/bin/latexmk" > tools/bin/latexmk
+  chmod +x tools/bin/git-filter-repo tools/bin/latexmk
+  touch tools/paper/.ready
+fi
+
 echo "tools ready in $ROOT: node $(node --version), $(nats-server --version), playwright $PLAYWRIGHT_VERSION"

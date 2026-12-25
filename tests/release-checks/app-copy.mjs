@@ -4,7 +4,7 @@
 // stop() ends every process it started.
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
+import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -31,14 +31,37 @@ function listeners(groups) {
 
 const isLocal = address => address.startsWith('127.') || address.startsWith('[::1]')
 
-export async function startCopy({ appDir, dir, natsServer = 'nats-server' }) {
+/**
+ * The browser's way to the copy, which a check can cut and restore like a lost
+ * connection: every open connection drops and new ones are refused.
+ */
+async function openNetwork(port, target) {
+  const open = new Set()
+  let down = false
+  const relay = createServer(near => {
+    if (down) { near.destroy(); return }
+    const far = connect(target, '127.0.0.1')
+    for (const [from, to] of [[near, far], [far, near]]) {
+      open.add(from)
+      from.on('error', () => {})
+      from.on('close', () => { open.delete(from); to.destroy() })
+      from.pipe(to)
+    }
+  })
+  await new Promise((resolve, reject) => { relay.once('error', reject); relay.listen(port, '127.0.0.1', resolve) })
+  const drop = () => { for (const socket of open) socket.destroy() }
+  return { cut: () => { down = true; drop() }, restore: () => { down = false }, close: () => { down = true; drop(); relay.close() } }
+}
+
+export async function startCopy({ appDir, dir, natsServer = 'nats-server', withDaemon = false }) {
   const configDir = join(dir, 'config')
   for (const sub of ['config', 'projects', 'uploads', 'home']) mkdirSync(join(dir, sub), { recursive: true })
-  const [port, brokerPort, brokerWsPort] = await unusedPorts(3)
+  const [port, brokerPort, brokerWsPort, browserPort] = await unusedPorts(4)
   const origin = `http://127.0.0.1:${port}`
+  const browserOrigin = `http://127.0.0.1:${browserPort}`
   // Built from nothing, so no setting or credential of the caller reaches it.
   const env = {
-    PATH: process.env.PATH, LANG: 'C.UTF-8', HOME: join(dir, 'home'), TMPDIR: process.env.TMPDIR || '/tmp',
+    PATH: process.env.PATH, ...(process.env.TEXMFHOME ? { TEXMFHOME: process.env.TEXMFHOME } : {}), LANG: 'C.UTF-8', HOME: join(dir, 'home'), TMPDIR: process.env.TMPDIR || '/tmp',
     TLDA_CONFIG_DIR: configDir, TLDA_FLEET_DB: join(configDir, 'fleet.db'),
     PROJECTS_DIR: join(dir, 'projects'), TLDA_UPLOAD_DIR: join(dir, 'uploads'),
     HOST: '127.0.0.1', PORT: String(port),
@@ -47,11 +70,12 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server' }) {
   }
   const setup = args => execFileSync(process.execPath, args, {
     cwd: appDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...env, TLDA_PUBLIC_ORIGIN: origin, TLDA_MACHINE_ID: 'checks', TLDA_BROKER_PORT: String(brokerPort), TLDA_BROKER_WS_PORT: String(brokerWsPort) },
+    env: { ...env, TLDA_PUBLIC_ORIGIN: browserOrigin, TLDA_MACHINE_ID: 'checks', TLDA_BROKER_PORT: String(brokerPort), TLDA_BROKER_WS_PORT: String(brokerWsPort) },
   })
   setup(['cli/tlda.mjs', 'config', 'init'])
   setup(['scripts/configure-selfhost-fly.mjs'])
 
+  const network = await openNetwork(browserPort, port)
   const groups = []
   const launch = (name, command, args, extraEnv = {}) => {
     const log = openSync(join(dir, `${name}.log`), 'a')
@@ -60,6 +84,7 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server' }) {
     return child
   }
   const stop = async () => {
+    network.close()
     for (const signal of ['SIGTERM', 'SIGKILL']) {
       for (const group of groups) { try { process.kill(-group, signal) } catch { /* already gone */ } }
       if (signal === 'SIGTERM') await sleep(1500)
@@ -85,7 +110,15 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server' }) {
     const open = addresses.filter(address => !isLocal(address))
     if (open.length) throw new Error(`The copy of tlda accepts connections from other machines on ${open.join(', ')}; stopped it.`)
     if (!addresses.length) throw new Error('Could not see which addresses the copy of tlda listens on, so could not confirm it is private; stopped it.')
-    return { origin, port, dir, appDir, configDir, stop, tail, groups, addresses }
+    // The daemon a person's or agent's own machine runs. It watches linked
+    // checkouts and sends what changes in them. Its tmux is private too: the
+    // machine's own sessions are none of its business.
+    const machine = { TLDA_ENV: 'loopback', TMUX_TMPDIR: join(dir, 'home') }
+    if (withDaemon) launch('daemon', process.execPath, ['bin/fleet-daemon.mjs'], machine)
+    const cli = (args, cwd) => execFileSync(process.execPath, [join(appDir, 'cli/tlda.mjs'), ...args], {
+      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 180_000, env: { ...env, ...machine },
+    })
+    return { origin, browserOrigin, network, port, dir, appDir, configDir, env, stop, tail, cli, groups, addresses }
   } catch (error) {
     await stop()
     throw error

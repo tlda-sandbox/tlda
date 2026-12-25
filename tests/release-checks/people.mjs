@@ -26,26 +26,10 @@ const SENTENCES = [
   'I left the measurements in the notebook so you can check them against yours.',
 ]
 
-export async function openPeople({ origin, appDir, dir }) {
-  const requireFromApp = createRequire(join(appDir, 'package.json'))
-  const WebSocket = requireFromApp('ws')
-  const load = path => import(pathToFileURL(join(appDir, path)).href)
-  const { openBrokerDaemon } = await load('server/lib/test-support/broker-daemon.mjs')
-  const { sendActivityEvents } = await load('agent-runtime/activity-send.mjs')
-
-  let passages = 0
-  let sentence = 0
-  const passage = (sentences = 2, prefix = 'q') => {
-    const mark = `${prefix}${String(++passages).padStart(5, '0')}`
-    const text = Array.from({ length: sentences }, () => SENTENCES[sentence++ % SENTENCES.length]).join(' ')
-    return { mark, text: `${mark} ${text}` }
-  }
-  const passagesOf = (count, sentences = 2, prefix = 'q') => {
-    const list = Array.from({ length: count }, () => passage(sentences, prefix))
-    return { marks: list.map(item => item.mark), text: list.map(item => item.text).join('\n\n') }
-  }
-
-  const connect = () => new Promise((resolve, reject) => {
+/** Opens a fleet connection to the copy, as an agent's tools or a browser do. */
+function openLine({ origin, appDir }) {
+  const WebSocket = createRequire(join(appDir, 'package.json'))('ws')
+  return new Promise((resolve, reject) => {
     const socket = new WebSocket(`${origin.replace(/^http/, 'ws')}/ws/fleet`)
     const waiting = new Map()
     socket.once('error', reject)
@@ -70,11 +54,37 @@ export async function openPeople({ origin, appDir, dir }) {
       }),
     }))
   })
+}
 
-  const readerLine = await connect()
-  await readerLine.ask('register', { agent_id: READER.id, name: READER.name, human: true })
+async function openReaderLine(where) {
+  const line = await openLine(where)
+  await line.ask('register', { agent_id: READER.id, name: READER.name, human: true })
+  return line
+}
+
+/** Makes the reader known to the copy, as signing in the first time does. */
+export async function registerReader(where) { (await openReaderLine(where)).close() }
+
+export async function openPeople({ origin, appDir, dir }) {
+  const load = path => import(pathToFileURL(join(appDir, path)).href)
+  const { openBrokerDaemon } = await load('server/lib/test-support/broker-daemon.mjs')
+  const { sendActivityEvents } = await load('agent-runtime/activity-send.mjs')
+
+  let passages = 0
+  let sentence = 0
+  const passage = (sentences = 2, prefix = 'q') => {
+    const mark = `${prefix}${String(++passages).padStart(5, '0')}`
+    const text = Array.from({ length: sentences }, () => SENTENCES[sentence++ % SENTENCES.length]).join(' ')
+    return { mark, text: `${mark} ${text}` }
+  }
+  const passagesOf = (count, sentences = 2, prefix = 'q') => {
+    const list = Array.from({ length: count }, () => passage(sentences, prefix))
+    return { marks: list.map(item => item.mark), text: list.map(item => item.text).join('\n\n') }
+  }
+
+  const readerLine = await openReaderLine({ origin, appDir })
   const daemon = await openBrokerDaemon({ brokerHttpUrl: origin, dir, machineId: MACHINE, envName: ENVIRONMENT })
-  const helperLine = await connect()
+  const helperLine = await openLine({ origin, appDir })
   const seat = { agent_id: HELPER.id, machine_id: MACHINE, env_name: ENVIRONMENT }
   await helperLine.ask('reserve-shell', { ...seat, name: HELPER.name })
   await helperLine.ask('login', seat)

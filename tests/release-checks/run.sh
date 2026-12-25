@@ -8,6 +8,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 bash "$HERE/setup.sh" "$ROOT"
 
 export HOME="$ROOT/home" TMPDIR="$ROOT/tmp" PATH="$ROOT/tools/node/bin:$ROOT/tools/bin:$PATH"
+export TEXMFHOME="$ROOT/tools/paper/usr/share/texmf"
 export PLAYWRIGHT_BROWSERS_PATH="$ROOT/tools/browsers" PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1
 APP="$ROOT/builds/$COMMIT"
 if [ ! -e "$APP/.built" ]; then
