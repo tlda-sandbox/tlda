@@ -8,7 +8,7 @@ import { getHudEditor } from '../wm/editor-host-bridge'
 import { FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
 import { openProjectName } from '../openProjectName'
 import { appendToken } from '../authToken'
-import { INDEX_EDITOR_PAGE_ID } from '../fleet/index-editor'
+import { CHAT_DOC_LINK_SELECTOR, CHAT_FILE_SELECTOR, chatPlaceLink } from '../tlda-ui/chatLinks'
 import { sourceChipFallbackTitle } from '../../shared/markdown-title.mjs'
 import { parseDocPlace } from '../../shared/doc-place.mjs'
 import { paperItemName } from '../../shared/paper-item-link.mjs'
@@ -42,15 +42,6 @@ import { followCommit, writeTransientPart } from './shared-transient-part'
 import { MARKDOWN_CHIP_SELECTOR, chipFileTitle, markdownChipSource, markdownChipViewerContent, loadMarkdownChipPreview, sourcePlaceChipSource } from './markdown-chip-hover.mjs'
 
 export type OpenedDocument = { shapeId?: TLShapeId; externalUrl?: string; focusError?: string }
-
-export function chatRecordReference(target: HTMLElement) {
-  const element = target.closest<HTMLElement>('.ref-chip[data-token]')
-  if (!element) return null
-  const task = element.dataset.taskRef
-  if (task) return { element, value: task, pillType: 'task' }
-  const event = parseCanonicalEventReference(element.dataset.token)
-  return event ? { element, value: event.canonical, pillType: 'msg' } : null
-}
 
 /** Keep the opening point in client coordinates until we know the destination layer. */
 export async function openChatRecordReference(editor: Editor, screen: { x: number; y: number }, reference: string) {
@@ -86,34 +77,6 @@ export async function openChatRecordReference(editor: Editor, screen: { x: numbe
     return createHudPanel(editor, 'fleet-chat', rect, { filter: conversation }, { homeMessage })
   }
   return createMiniChat(editor, clientPointToPage(editor, screen), conversation, homeMessage, { composer: true })
-}
-
-/** A document link in chat: what a tap or drag puts on the canvas. */
-export const CHAT_DOC_LINK_SELECTOR = 'a.chat-link[data-doc-url]'
-
-/**
- * The link stays a browser link; only a primary tap/drag opens its card. The
- * card shows `data-doc-url`, the rendered page, at the href's place: an app
- * route presents that same page, and a link with no place opens at its top.
- */
-export function chatPlaceLink(target: HTMLElement) {
-  const element = target.closest<HTMLAnchorElement>(CHAT_DOC_LINK_SELECTOR)
-  if (!element) return null
-  const href = element.getAttribute('href') || ''
-  const address = new URL(href, window.location.href)
-  if (address.origin !== window.location.origin) return null
-  const parsed = parseDocPlace(`${element.dataset.docUrl || ''}${address.hash}`)
-  if (!parsed) return null
-  // Cards focus at the first line of a range, using the same included-file
-  // address as a search result. Keep the original build in the page URL.
-  const placeHref = !parsed.place
-    ? parsed.url
-    : parsed.place.kind === 'line'
-      ? `${parsed.url}#L${parsed.place.line}${parsed.place.file ? `@${parsed.place.file}` : ''}`
-      : `${parsed.url}#${parsed.fragment}`
-  const title = element.textContent?.trim() || href
-  const card = docPlaceCard(placeHref, title)
-  return card ? { element, href, placeHref, card } : null
 }
 
 /**
@@ -593,11 +556,7 @@ export function openChatPlaceLink(editor: Editor, target: HTMLElement, beside?: 
   const place = chatPlaceLink(target)
   if (!place) return false
   const mainEditor = (window as Window & { __tldraw_editor__?: Editor }).__tldraw_editor__ || editor
-  if (mainEditor.getCurrentPageId() === INDEX_EDITOR_PAGE_ID) {
-    window.open(appendToken(new URL(place.href, window.location.href).toString()), '_blank', 'noopener,noreferrer')
-    return true
-  }
-  if (focusSourcePlace(mainEditor, place.placeHref, place.card.title)) return true
+  if (focusSourcePlace(mainEditor, place.placeHref, place.title)) return true
   mainEditor.markHistoryStoppingPoint()
   const rect = (beside || place.element).getBoundingClientRect()
   const point = { x: rect.right + 16, y: place.element.getBoundingClientRect().top }
@@ -605,9 +564,9 @@ export function openChatPlaceLink(editor: Editor, target: HTMLElement, beside?: 
   if (!beginChipOpen(place.element, key)) return true
   const prefetched = hoveredDocumentSources.get(place.element) || takeSharedDocument(place.placeHref)
   hoveredDocumentSources.delete(place.element)
-  void openChatDocument(mainEditor, point, place.placeHref, place.card.title, prefetched, 'click', undefined, showError)
+  void openChatDocument(mainEditor, point, place.placeHref, place.title, prefetched, 'click', undefined, showError)
     .catch(error => {
-      const message = `Could not open ${place.card.title}: ${error instanceof Error ? error.message : String(error)}`
+      const message = `Could not open ${place.title}: ${error instanceof Error ? error.message : String(error)}`
       log.error('chat-document', message, { href: place.placeHref })
       showError?.(message)
     })
@@ -1015,7 +974,7 @@ export async function openChatMarkdownColumn(options: MarkdownColumnOptions): Pr
 
 export function openMarkdownChipFromTarget(options: OpenMarkdownChipOptions): boolean {
   const { target, stopPropagation, openMarkdownColumn, showError } = options
-  const mdChip = target.closest(`.ref-chip-doc, .md-file-card, ${MARKDOWN_CHIP_SELECTOR}`) as HTMLElement | null
+  const mdChip = target.closest(CHAT_FILE_SELECTOR) as HTMLElement | null
   if (!mdChip) return false
 
   const chipUrl = (mdChip as HTMLElement).dataset.url || ''

@@ -177,7 +177,8 @@ import { clientPointToPage } from '../wm/viewport-coordinates'
 import { fleetInteractionFrame, fleetPointerEventPagePoint, type FleetInteractionFrame } from '../wm/fleet-interaction-frame'
 import { useFleetInteractionFrame } from '../wm/useFleetInteractionFrame'
 import { cancelWMDrop, finishWMDrop, registerWMDropTarget, updateWMDrop, type WMDropPayload } from '../wm/drop-targets'
-import { CHAT_DOC_LINK_SELECTOR, chatPlaceLink, chatRecordReference, openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchChatDocument, forgetPrefetchedChatDocument, noteSharedChatMessages, preopenSharedChatDocuments, openChatMarkdownColumn, openMarkdownChipFromTarget as openMarkdownChipFromTargetElement, openProjectPageLink, paperItemViewerContent, openSourceLineChip, openSourcePlaceChip } from './fleet-chat-markdown-open'
+import { CHAT_DOC_LINK_SELECTOR, chatPlaceLink, chatRecordReference, followLink, type ChatLinkActions } from '../tlda-ui/chatLinks'
+import { openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchChatDocument, forgetPrefetchedChatDocument, noteSharedChatMessages, preopenSharedChatDocuments, openChatMarkdownColumn, openMarkdownChipFromTarget as openMarkdownChipFromTargetElement, openProjectPageLink, paperItemViewerContent, openSourceLineChip, openSourcePlaceChip } from './fleet-chat-markdown-open'
 import { MINI_CHAT_TYPE, miniChatClassName } from './miniChatType'
 import { consumeBulletContexts, subscribeBulletContext, getBulletContexts } from '../stores/bulletContextStore'
 import { clearComposerDraft, peekClearedComposerDraft, stashClearedComposerDraft, takeClearedComposerDraft, dropClearedComposerDraft } from '../stores/composerDraftStore'
@@ -3361,9 +3362,9 @@ function showYankToast(toasts: Pick<ReturnType<typeof useToasts>, 'addToast' | '
 }
 
 export type FleetChatDragCanvas = { editor: Editor; frame: FleetInteractionFrame }
-type FleetChatMountedProps = { shape: any; maximize?: PanelMaximizeControl; senderDragCanvas?: FleetChatDragCanvas }
+type FleetChatMountedProps = { shape: any; maximize?: PanelMaximizeControl; senderDragCanvas?: FleetChatDragCanvas; links?: Partial<ChatLinkActions> }
 
-function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: FleetChatMountedProps & { showUnreadRail: boolean }) {
+function FleetChatInner({ shape, maximize, senderDragCanvas, links, showUnreadRail }: FleetChatMountedProps & { showUnreadRail: boolean }) {
   const toasts = useToasts()
   const { addToast } = toasts
   // The chat log's listeners are registered once; they read the current one.
@@ -4576,46 +4577,30 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     pending: boolean
     error: string | null
   }>(null)
-  const handleAgentTap = useCallback((target: HTMLElement): boolean => {
-    const ref = (target.closest('.agent-nick[data-agent-id]') as HTMLElement | null)?.dataset.agentId
-    if (!ref) return false
-    const glyph = target.closest('.agent-mode-glyph') as HTMLElement | null
-    if (glyph) {
-      const rect = glyph.getBoundingClientRect()
-      // Opening is idempotent: the tap and the browser's follow-up click both land here.
-      setModePicker({
-        agentId: ref,
-        mode: glyph.dataset.mode || '',
-        left: rect.left,
-        top: rect.bottom + 2,
-        pending: false,
-        error: null,
-      })
-      return true
-    }
-    const agent = findReferencedAgent(ref, getAgents())
-    if (agent) focusExistingAgentChat(editor, fleetAgentExactName(agent))
-    return true
-  }, [editor])
+  const openAgentMode = useCallback((agentId: string, glyph: HTMLElement) => {
+    const rect = glyph.getBoundingClientRect()
+    // Opening is idempotent: the tap and the browser's follow-up click both land here.
+    setModePicker({
+      agentId,
+      mode: glyph.dataset.mode || '',
+      left: rect.left,
+      top: rect.bottom + 2,
+      pending: false,
+      error: null,
+    })
+  }, [])
 
-  const handleRecordTap = useCallback((target: HTMLElement): boolean => {
-    const reference = chatRecordReference(target)
-    if (!reference) return false
-    // Consume both a claimed tap and its browser click. A shared message
-    // opens as a panel only when dragged onto open canvas.
-    if (reference.pillType === 'msg') return true
+  const openTask = useCallback((taskId: string, element: HTMLElement) => {
     const mainEditor = (window as Window & { __tldraw_editor__?: Editor }).__tldraw_editor__ || editor
-    const beside = (shapeContainerRef.current || reference.element).getBoundingClientRect()
-    const at = reference.element.getBoundingClientRect()
-    void openChatRecordReference(mainEditor, { x: beside.right + 16, y: at.top }, reference.value)
-      .catch(error => addToast({ title: `Could not open ${reference.value}: ${error instanceof Error ? error.message : String(error)}`, severity: 'error' }))
-    return true
+    const beside = (shapeContainerRef.current || element).getBoundingClientRect()
+    const at = element.getBoundingClientRect()
+    void openChatRecordReference(mainEditor, { x: beside.right + 16, y: at.top }, taskId)
+      .catch(error => addToast({ title: `Could not open ${taskId}: ${error instanceof Error ? error.message : String(error)}`, severity: 'error' }))
   }, [addToast, editor])
 
   // A theorem, page or label recognized in the text of a message.
-  const followRecognizedReference = useCallback((element: HTMLElement): boolean => {
-    const target = element.closest('.doc-link') as HTMLElement | null
-    if (!target || !doc) return false
+  const followRecognizedReference = useCallback((target: HTMLElement): boolean => {
+    if (!doc) return false
 
     const refType = target.dataset.refType
 
@@ -4653,36 +4638,33 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     return true
   }, [doc, refResolver, labelRegions, editor])
 
-  // What a click on anything in chat opens. This is the only list: a click asks
-  // it, and so does a press on something draggable that never became a drag.
-  // 'browser' means the link is left for the browser to open.
-  const followChatLink = useCallback((target: HTMLElement): 'opened' | 'browser' | null => {
+  // What a click on anything in chat opens. A click asks this, and so does a
+  // press on something draggable that never became a drag. The page hosting the
+  // chat supplies `links` for whatever it does differently.
+  const followChatLink = useCallback((pressed: HTMLElement) => {
     const showError = (message: string) => { addToast({ title: message, severity: 'error' }) }
     const beside = shapeContainerRef.current
-    if (openChatPlaceLink(editor, target, beside, showError)) return 'opened'
-    // A link to a page of the project being read moves this reader there.
-    if (openProjectPageLink(editor, target, doc, showError)) return 'opened'
-    const link = target.closest('.chat-link') as HTMLAnchorElement | null
-    if (link?.href) {
+    return followLink(pressed, {
+      openPage: link => { openChatPlaceLink(editor, link.element, beside, showError) },
+      // A link to a page of the project being read moves this reader there.
+      goToProjectPlace: link => openProjectPageLink(editor, link, doc, showError),
       // An outline link opens its outline here, over the chat it was sent in.
-      if (openOutlineLink(link.href)) return 'opened'
-      // Safari can refuse a tab opened as the finger lifts. The browser's own
-      // click on the link then opens it.
-      return window.open(link.href, '_blank') ? 'opened' : 'browser'
-    }
-    const annotation = target.closest('.ref-chip-annotation') as HTMLElement | null
-    if (annotation) {
-      showAnnotationChip(annotation, true)
-      return 'opened'
-    }
-    return openSourceLineChip(target)
-      || openMarkdownChipFromTarget(target, () => {})
-      || openSourcePlaceChip(editor, target, beside, showError)
-      || openChatFileCard(editor, target, beside)
-      || handleRecordTap(target)
-      || handleAgentTap(target)
-      || followRecognizedReference(target) ? 'opened' : null
-  }, [addToast, doc, editor, followRecognizedReference, handleAgentTap, handleRecordTap, openMarkdownChipFromTarget, showAnnotationChip])
+      openOutline: openOutlineLink,
+      showAnnotation: chip => showAnnotationChip(chip, true),
+      openFile: target => openSourceLineChip(target)
+        || openMarkdownChipFromTarget(target, () => {})
+        || openSourcePlaceChip(editor, target, beside, showError)
+        || openChatFileCard(editor, target, beside),
+      openTask,
+      openAgent: agentId => {
+        const agent = findReferencedAgent(agentId, getAgents())
+        if (agent) focusExistingAgentChat(editor, fleetAgentExactName(agent))
+      },
+      openAgentMode,
+      showReference: followRecognizedReference,
+      ...links,
+    })
+  }, [addToast, doc, editor, followRecognizedReference, links, openAgentMode, openMarkdownChipFromTarget, openTask, showAnnotationChip])
   // The drag handlers stay attached while a document loads or changes.
   const followChatLinkRef = useRef(followChatLink)
   followChatLinkRef.current = followChatLink
@@ -7361,7 +7343,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       if (place) {
         drag = {
           pillId: null, pillType: 'doc', value: `tlda:${place.placeHref}`,
-          displayName: place.card.title, color: '#9370db', content: place.href,
+          displayName: place.title, color: '#9370db', content: place.href,
           startX: e.clientX, startY: e.clientY,
           started: false, captureEl: logEl, pointerId: e.pointerId,
         }
@@ -8791,7 +8773,7 @@ function useUnreadRailSubscription(enabled: boolean) {
  * `EditorContext` — including the index editor, which has no canvas behind it —
  * can render this directly. See src/fleet/index-editor.ts.
  */
-export function FleetChatMounted({ shape, maximize, senderDragCanvas }: FleetChatMountedProps) {
+export function FleetChatMounted({ shape, maximize, senderDragCanvas, links }: FleetChatMountedProps) {
   const editor = useEditor()
   const identity = useFleetIdentity()
   const unreadRailMode = useSyncExternalStore(
@@ -8814,7 +8796,7 @@ export function FleetChatMounted({ shape, maximize, senderDragCanvas }: FleetCha
   // visible symptom is a flash even when the chat is idle, and the remount also
   // rebuilds the message/rendering hooks. Keep the chat mounted; the inner
   // render cache and live-store views handle event-side cost.
-  return <FleetChatInner shape={shape} maximize={maximize} senderDragCanvas={senderDragCanvas} showUnreadRail={showUnreadRail} />
+  return <FleetChatInner shape={shape} maximize={maximize} senderDragCanvas={senderDragCanvas} links={links} showUnreadRail={showUnreadRail} />
 }
 
 export const FleetChatComponent = memo(function FleetChatComponent({ shape }: { shape: any }) {

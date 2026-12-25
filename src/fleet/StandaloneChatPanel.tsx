@@ -24,7 +24,9 @@ import { EditorContext, TldrawUiToastsProvider, useValue } from 'tldraw'
 import { FleetChatMounted, type FleetChatDragCanvas } from '../shapes/FleetChatShape'
 import { IndexPreviewWindow } from '../overlays/IndexPreviewWindow'
 import type { PanelMaximizeControl } from '../shapes/FleetPanelChrome'
-import { asEditorContextValue, createIndexEditor, type IndexEditorShape } from './index-editor'
+import { asEditorContextValue, createIndexEditor, type IndexEditor, type IndexEditorShape } from './index-editor'
+import { indexChatLinks } from './index-chat-links'
+import type { ChatLinkActions } from '../tlda-ui/chatLinks'
 import { useFleetIdentity } from '../fleet-data-adapter'
 import { isPhoneScreen } from '../phoneViewport'
 import { postLivePerf } from '../livePerfUpload'
@@ -68,6 +70,8 @@ type StandaloneChatProps = {
   panelKey?: string
   maximize?: PanelMaximizeControl
   senderDragCanvas?: FleetChatDragCanvas
+  /** What this page does differently with a link in the chat. */
+  links?: (editor: IndexEditor, chatId: string) => Partial<ChatLinkActions>
 }
 
 // Where the visual viewport and the maximized panel were, read-only, at each
@@ -192,7 +196,7 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
   // The slot stays in the index layout so expanding its child never changes
   // the page's scroll range. The editor and its chat stay mounted in place.
   return <div ref={slot} className={`index-top-chat${maximized ? ' index-chat-maximized' : ''}${phone ? ' index-chat-phone' : ''}`}>
-    <StandaloneChatPanel {...props} panelKey="index" maximize={{ maximized, toggle: () => setMaximized(value => !value) }} />
+    <StandaloneChatPanel {...props} panelKey="index" links={indexChatLinks} maximize={{ maximized, toggle: () => setMaximized(value => !value) }} />
     {/* Inside the slot: a maximized chat hides everything on the index beside it. */}
     <IndexPreviewWindow />
   </div>
@@ -206,6 +210,7 @@ export function StandaloneChatPanel({
   panelKey = 'index',
   maximize,
   senderDragCanvas,
+  links,
 }: StandaloneChatProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const identity = useFleetIdentity()
@@ -291,6 +296,7 @@ export function StandaloneChatPanel({
   }, [editor, shapeId, identity.id])
 
   const shape = useValue('standalone-chat-shape', () => editor.getShape(shapeId), [editor, shapeId])
+  const linkActions = useMemo(() => links?.(editor, shapeId), [editor, links, shapeId])
   const contextValue = useMemo(() => asEditorContextValue(editor), [editor])
 
   return (
@@ -298,7 +304,7 @@ export function StandaloneChatPanel({
       {shape && (
         <EditorContext.Provider value={contextValue}>
           <TldrawUiToastsProvider>
-            <FleetChatMounted shape={shape} maximize={maximize} senderDragCanvas={senderDragCanvas} />
+            <FleetChatMounted shape={shape} maximize={maximize} senderDragCanvas={senderDragCanvas} links={linkActions} />
           </TldrawUiToastsProvider>
         </EditorContext.Provider>
       )}

@@ -73,7 +73,6 @@ function setup(html = '', overrides = {}, fetchImpl = null) {
   const imports = {
     '../../shared/inflight-coalesce.mjs': { coalesceInflight },
     '../authToken': { appendToken: url => url },
-    '../fleet/index-editor': { INDEX_EDITOR_PAGE_ID: 'page:index' },
     '../logger': { log: { error() {}, warn() {} } },
     './FleetPillShape': {
       createMarkdownDocviewFromContent: async (...args) => markdownPanels.push(args),
@@ -124,7 +123,12 @@ function setup(html = '', overrides = {}, fetchImpl = null) {
     ...overrides,
   }
   const api = {}
+  let links
   const requireFrom = name => {
+    if (name === '../tlda-ui/chatLinks') {
+      if (!links) runInNewContext(compile(read('../tlda-ui/chatLinks.ts')), { exports: links = {}, ...globals, require: requireFrom })
+      return links
+    }
     if (name === './shared-transient-part') {
       const transient = {}
       runInNewContext(compile(read('shared-transient-part.ts')), { exports: transient, ...globals, require: requireFrom })
@@ -134,7 +138,7 @@ function setup(html = '', overrides = {}, fetchImpl = null) {
     return imports[name]
   }
   runInNewContext(compile(read('fleet-chat-markdown-open.ts')), { exports: api, ...globals, require: requireFrom })
-  return { dom, globals, imports, api, opened, tabs, markdownPanels, requests, target: dom.window.document.querySelector('main').firstElementChild }
+  return { dom, globals, imports, api, links: requireFrom('../tlda-ui/chatLinks'), opened, tabs, markdownPanels, requests, target: dom.window.document.querySelector('main').firstElementChild }
 }
 
 const settled = () => new Promise(resolve => setImmediate(resolve))
@@ -699,7 +703,7 @@ function pointerHarness(html) {
   const state = setup(html)
   const claimed = []
   const globals = {
-    ...state.globals, CHAT_DOC_LINK_SELECTOR: state.api.CHAT_DOC_LINK_SELECTOR, chatPlaceLink: state.api.chatPlaceLink, chatRecordReference: state.api.chatRecordReference,
+    ...state.globals, CHAT_DOC_LINK_SELECTOR: state.links.CHAT_DOC_LINK_SELECTOR, chatPlaceLink: state.links.chatPlaceLink, chatRecordReference: state.links.chatRecordReference,
     logEl: state.dom.window.document.querySelector('main'),
     editor: { getCurrentToolId: () => 'select', markEventAsHandled() {}, getShape: () => undefined },
     isSelectedRef: { current: false }, agentNamesRef: { current: {} }, agentExactNamesRef: { current: {} },
@@ -774,11 +778,10 @@ test('current, historical and included-file place links open in a browser tab wi
   ]) {
     const h = pointerHarness(`<a class="chat-link" data-doc-url="${href.split('#')[0]}" data-line="420" href="${href}"><em>this place</em></a>`)
     h.down(0)
-    const place = h.api.chatPlaceLink(h.target.firstElementChild)
+    const place = h.links.chatPlaceLink(h.target.firstElementChild)
     assert.equal(h.claimed[0].value, `tlda:${place.placeHref}`)
-    assert.equal(place.card.url, href.split('#')[0])
-    assert.equal(place.card.line, 420)
-    if (href.includes('@')) assert.equal(place.card.file, 'shared/example.qmd')
+    assert.equal(place.placeHref, new URL(expectedUrl).pathname + new URL(expectedUrl).hash)
+    assert.equal(place.title, 'this place')
     const editor = { markHistoryStoppingPoint() {}, getCurrentPageId: () => 'page:main' }
     assert.equal(h.api.openChatPlaceLink(editor, h.target), true)
     await settled()
@@ -792,9 +795,9 @@ test('slide and fragment links retain their exact place when opened in a browser
   for (const href of ['/docs/course/deck.html#their-peers', '/docs/course/deck.html#their-peers:frame-2', '/docs/course/history/shadow-abcdef1/quarto/deck.html#their-peers:frame-2']) {
     const h = pointerHarness(`<a class="chat-link" data-doc-url="${href.split('#')[0]}" data-slide="their-peers" href="${href}">Peers</a>`)
     h.down(0)
-    const place = h.api.chatPlaceLink(h.target)
+    const place = h.links.chatPlaceLink(h.target)
     assert.equal(h.claimed[0].value, `tlda:${href}`)
-    assert.equal(place.card.url, href)
+    assert.equal(place.placeHref, href)
     assert.equal(h.api.openChatPlaceLink({ markHistoryStoppingPoint() {}, getCurrentPageId: () => 'page:main' }, h.target), true)
     await settled()
     assert.equal(h.opened.length, 0, 'no inline-doc card created')
@@ -809,7 +812,7 @@ test('external, project, and build-internal _assets links are not document place
     '<a class="chat-link" data-doc-url="/docs/nsw-book-demo/_assets/mx89ylos-1/reader/decks/nsw-identification-nov03.html" href="/docs/nsw-book-demo/_assets/mx89ylos-1/reader/decks/nsw-identification-nov03.html">deck</a>',
   ]) {
     const h = setup(html)
-    assert.equal(h.api.chatPlaceLink(h.target), null)
+    assert.equal(h.links.chatPlaceLink(h.target), null)
   }
   assert.equal(parseDocPlace('/docs/nsw-book-demo/_assets/mx89ylos-1/reader/decks/nsw-identification-nov03.html'), null)
   const h = renderedSearchHarness([conversationResult('[deck](/docs/nsw-book-demo/_assets/mx89ylos-1/reader/decks/nsw-identification-nov03.html)')])
@@ -1308,43 +1311,23 @@ test('a name tap can switch a conversation but cannot create one on desktop', ()
   assert.equal(focus(editor, 'writer'), existing.id)
 })
 
-test('a shared message tap is consumed without opening a panel, while a task tap opens the task', () => {
-  const start = chatSource.indexOf('const handleRecordTap =')
-  const end = chatSource.indexOf('const followRecognizedReference =', start)
-  const opened = []
+// The shared list, run with actions that record what was asked for.
+const nothingHere = { goToProjectPlace: () => false, openOutline: () => false, openFile: () => false, showReference: () => false }
+function followsWith(actions = {}, open = () => ({})) {
   const h = setup('')
-  const tap = runInNewContext(compile(chatSource.slice(start, end) + '\nhandleRecordTap'), {
-    useCallback: fn => fn, window: {}, editor: {}, shapeContainerRef: { current: null },
-    chatRecordReference: h.api.chatRecordReference, addToast: assert.fail,
-    openChatRecordReference: async (_, __, ref) => opened.push(ref),
-  })
-  for (const ref of ['chat#10000001', '#10000001', 'fleet:abcd-mw123456']) {
-    const target = new JSDOM(autoDereferenceChatHtml(ref)).window.document.querySelector('.ref-chip')
-    assert.equal(tap(target), true)
-  }
-  assert.deepEqual(opened, ['fleet:abcd-mw123456'])
-})
-
-// The one list, run with stand-ins that record which opener claimed the element.
-function followsWith({ claims = () => false, open = () => ({}) } = {}) {
-  const start = chatSource.indexOf('const followChatLink =')
-  const end = chatSource.indexOf('const followChatLinkRef', start)
   const calls = []
-  const opener = name => (...args) => {
-    const target = args.find(arg => arg?.closest)
-    if (!claims(name, target)) return false
-    calls.push(name)
-    return true
-  }
-  const names = ['openChatPlaceLink', 'openProjectPageLink', 'openSourceLineChip', 'openMarkdownChipFromTarget', 'openSourcePlaceChip', 'openChatFileCard', 'handleRecordTap', 'handleAgentTap', 'followRecognizedReference']
-  const follow = runInNewContext(compile(chatSource.slice(start, end) + '\nfollowChatLink'), {
-    useCallback: fn => fn, editor: {}, doc: {}, shapeContainerRef: { current: null }, addToast: assert.fail,
-    openOutlineLink: href => href.includes('outline=') && !!calls.push('outline'),
-    showAnnotationChip: (chip, pinned) => calls.push(`annotation ${chip.id}${pinned ? ' pinned' : ''}`),
-    window: { open: href => { calls.push(`tab ${href}`); return open(href) } },
-    ...Object.fromEntries(names.map(name => [name, opener(name)])),
-  })
-  return { calls, names, follow: html => follow(new JSDOM(html).window.document.querySelector('[data-pressed]')) }
+  h.dom.window.open = href => { calls.push(`tab ${href}`); return open(href) }
+  const said = target => target.id || target.href || (target.element ? target.placeHref : target)
+  const recorded = Object.fromEntries(['openPage', 'goToProjectPlace', 'openOutline', 'showAnnotation', 'openFile', 'openTask', 'openAgent', 'openAgentMode', 'showReference']
+    .map(name => [name, target => {
+      const answer = { ...nothingHere, ...actions }[name]?.(target)
+      if (answer !== false) calls.push(`${name} ${said(target)}`)
+      return answer
+    }]))
+  return { calls, follow: html => {
+    h.dom.window.document.body.innerHTML = html
+    return h.links.followLink(h.dom.window.document.querySelector('[data-pressed]') || h.dom.window.document.body.firstElementChild, recorded)
+  } }
 }
 
 test('a link in chat opens once: here, in a tab, or left to the browser when it refuses the tab', () => {
@@ -1352,27 +1335,44 @@ test('a link in chat opens once: here, in a tab, or left to the browser when it 
   const allowed = followsWith()
   assert.equal(allowed.follow(outside), 'opened')
   assert.deepEqual(allowed.calls, ['tab https://example.org/'])
-  assert.equal(followsWith({ open: () => null }).follow(outside), 'browser')
-  const outline = followsWith()
-  assert.equal(outline.follow('<a class="chat-link" data-pressed href="https://example.org/?outline=main.tex">outline</a>'), 'opened')
-  assert.deepEqual(outline.calls, ['outline'])
+  assert.equal(followsWith({}, () => null).follow(outside), 'browser')
+  const outline = followsWith({ openOutline: href => href.includes('outline=') })
+  assert.equal(outline.follow('<a class="chat-link" href="https://example.org/?outline=main.tex">outline</a>'), 'opened')
+  assert.deepEqual(outline.calls, ['openOutline https://example.org/?outline=main.tex'])
+  const place = followsWith({ goToProjectPlace: () => true })
+  assert.equal(place.follow('<a class="chat-link" id="here" href="/?project=course&page=2">page 2</a>'), 'opened')
+  assert.deepEqual(place.calls, ['goToProjectPlace here'])
 })
 
-test('an annotation chip opens in the viewer and stays there; plain words open nothing', () => {
-  const chip = followsWith()
-  assert.equal(chip.follow('<span class="ref-chip ref-chip-annotation" id="note"><i data-pressed>Proof note</i></span>'), 'opened')
-  assert.deepEqual(chip.calls, ['annotation note pinned'])
-  const words = followsWith()
-  assert.equal(words.follow('<p data-pressed>words</p>'), null)
-  assert.deepEqual(words.calls, [])
-})
-
-test('each kind of reference is claimed by one opener, and none after it runs', () => {
-  for (const name of followsWith().names) {
-    const link = followsWith({ claims: asked => asked === name })
-    assert.equal(link.follow('<span data-pressed>reference</span>'), 'opened')
-    assert.deepEqual(link.calls, [name])
+test('each kind of link asks the frontend for one thing', () => {
+  const claims = { openFile: () => true, showReference: () => true }
+  for (const [html, asked] of [
+    ['<a class="chat-link" data-doc-url="/docs/course/chapter.html" href="/docs/course/app/chapter.html#L7">chapter</a>', 'openPage /docs/course/app/chapter.html#L7'],
+    ['<span class="ref-chip ref-chip-annotation" id="note"><i data-pressed>Proof note</i></span>', 'showAnnotation note'],
+    ['<span class="ref-chip ref-chip-doc" id="file" data-path="notes/proposal.md">proposal.md</span>', 'openFile file'],
+    ['<span class="file-line-ref" id="line" data-file="chapter.qmd" data-line="7">chapter.qmd:7</span>', 'openFile line'],
+    ['<span class="agent-nick" data-agent-id="fleet:writer"><b data-pressed>writer</b></span>', 'openAgent fleet:writer'],
+    ['<span class="agent-nick" data-agent-id="fleet:writer"><i class="agent-mode-glyph" data-pressed>●</i></span>', 'openAgentMode fleet:writer'],
+    ['<span class="doc-link" id="theorem">Theorem 4</span>', 'showReference theorem'],
+  ]) {
+    const link = followsWith(claims)
+    assert.equal(link.follow(html), 'opened')
+    assert.deepEqual(link.calls, [asked])
   }
+})
+
+test('plain words, and a reference to nothing here, open nothing', () => {
+  for (const html of ['<p>words</p>', '<span class="doc-link">Theorem 99</span>', '<span class="ref-chip-doc">file</span>']) {
+    const words = followsWith()
+    assert.equal(words.follow(html), null)
+    assert.deepEqual(words.calls, [])
+  }
+})
+
+test('a shared message tap is consumed without opening a panel, while a task tap opens the task', () => {
+  const tap = followsWith()
+  for (const ref of ['chat#10000001', '#10000001', 'fleet:abcd-mw123456']) assert.equal(tap.follow(autoDereferenceChatHtml(ref)), 'opened')
+  assert.deepEqual(tap.calls, ['openTask fleet:abcd-mw123456'])
 })
 
 test('a click and a press that never became a drag use the same list, and the browser does not repeat a link they followed', () => {

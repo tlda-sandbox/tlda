@@ -170,9 +170,11 @@ test('a paper frame resolves generated page paths only for its targets and opens
   }
 })
 
-test('index editor implements markHistoryStoppingPoint and opens standalone chat document/file links in a tab', async () => {
+test('on the index, page and file links open a tab, a task opens nothing, and an agent name points the one chat at that agent', async () => {
   const dom = new JSDOM(`<!doctype html><div>
     <a id="doc-link" class="chat-link" data-doc-url="/docs/course/notes.html" href="/app/course/notes.html#intro">Intro notes</a>
+    <span id="task" class="ref-chip" data-token="fleet:abcd-mw123456" data-task-ref="fleet:abcd-mw123456">a task</span>
+    <span id="agent" class="agent-nick" data-agent-id="fleet:writer">writer</span>
     <span id="file-chip" class="ref-chip-doc" data-url="/api/file?path=%2Ftmp%2Ffigure.pdf">figure.pdf</span>
   </div>`, { url: 'https://app.example.test/' })
   ;(dom.window as unknown as { __TLDA_CONFIG__: Record<string, unknown> }).__TLDA_CONFIG__ = {
@@ -223,18 +225,33 @@ test('index editor implements markHistoryStoppingPoint and opens standalone chat
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: dom.window.localStorage })
 
   const { asEditorContextValue, createIndexEditor } = await import('../src/fleet/index-editor.ts')
-  const { openChatFileCard, openChatPlaceLink } = await import('../src/shapes/fleet-chat-markdown-open.ts')
+  const { openChatFileCard } = await import('../src/shapes/fleet-chat-markdown-open.ts')
+  const { indexChatLinks } = await import('../src/fleet/index-chat-links.ts')
+  const { followLink } = await import('../src/tlda-ui/chatLinks.ts')
+  const { getAgents } = await import('../src/fleet/fleet-data.mjs')
 
-  const indexEditor = createIndexEditor()
+  const indexEditor = createIndexEditor([{ id: 'shape:index-chat-test', type: 'fleet-chat', x: 0, y: 0, props: { filter: [] } }])
   assert.equal(indexEditor.markHistoryStoppingPoint(), 'index-mark')
 
   const editor = asEditorContextValue(indexEditor)
   const docLink = dom.window.document.getElementById('doc-link')!
   const fileChip = dom.window.document.getElementById('file-chip')!
 
-  assert.equal(openChatPlaceLink(editor, docLink), true)
+  const unexpected = (name: string) => () => assert.fail(`${name} is not what was clicked`)
+  const actions = {
+    goToProjectPlace: () => false, openOutline: () => false, openFile: () => false, showReference: () => false,
+    showAnnotation: unexpected('showAnnotation'), openAgentMode: unexpected('openAgentMode'),
+    openPage: unexpected('openPage'), openTask: unexpected('openTask'), openAgent: unexpected('openAgent'),
+    ...indexChatLinks(indexEditor, 'shape:index-chat-test'),
+  }
+  assert.equal(followLink(docLink, actions), 'opened')
   assert.equal(openChatFileCard(editor, fileChip), true)
-  assert.equal(indexEditor.getCurrentPageShapes().length, 0, 'must not create invisible canvas shapes in index editor')
+  assert.equal(followLink(dom.window.document.getElementById('task')!, actions), 'opened')
+  ;(getAgents() as unknown[]).push({ id: 'fleet:writer', friendly_name: 'writer' })
+  assert.equal(followLink(dom.window.document.getElementById('agent')!, actions), 'opened')
+  const shapes = indexEditor.getCurrentPageShapes()
+  assert.equal(shapes.length, 1, 'must not create invisible canvas shapes in index editor')
+  assert.match(JSON.stringify(shapes[0].props.filter), /writer/)
   assert.deepEqual(opened, [
     ['https://app.example.test/app/course/notes.html#intro', '_blank', 'noopener,noreferrer'],
     ['https://app.example.test/api/file?path=%2Ftmp%2Ffigure.pdf', '_blank', 'noopener,noreferrer'],
