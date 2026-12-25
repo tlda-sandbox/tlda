@@ -4,7 +4,7 @@ import * as realFs from 'node:fs/promises'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createClientEvidenceStore, clientEvidenceDirFor } from './client-evidence-store.mjs'
+import { clientEvidenceLimits, createClientEvidenceStore, clientEvidenceDirFor, volumeBytes } from './client-evidence-store.mjs'
 import { createClientProfileWindowHandler, clientProfileDirFor } from './client-profile-window-sink.mjs'
 import { createClientLogHandler } from './client-log-sink.mjs'
 
@@ -279,6 +279,47 @@ test('startup scan derives totals from files already on disk and trims them olde
   } finally { rmSync(base, { recursive: true, force: true }) }
 })
 
+test('over the pool budget, triggered profiles outlast older ordinary evidence but not without bound', async () => {
+  const left = async (files, options) => {
+    const base = mkdtempSync(join(tmpdir(), 'evidence-'))
+    try {
+      const dir = pool(base, 'human')
+      mkdirSync(dir, { recursive: true })
+      for (const [name, bytes] of files) writeFileSync(join(dir, name), 'x'.repeat(bytes))
+      const store = createClientEvidenceStore({ baseDir: base, minFreeBytes: 0, recentWriteMs: 0, fs: fsWith(), log: silent, ...options })
+      store.start()
+      await store.settle()
+      return readdirSync(dir).sort()
+    } finally { rmSync(base, { recursive: true, force: true }) }
+  }
+  const live = day => `2026-11-0${day}T00-live-nosha.jsonl`
+  const trig = day => `2026-11-0${day}T00-trig-abcdef012.jsonl`
+  const cpu = day => `2026-11-0${day}T00-00-00-000Z-cpu-abcdef012-t.cpuprofile`
+  assert.deepEqual(await left([[trig(1), 500], [live(2), 4000], [live(3), 4000], [live(4), 4000]], { budgets: { human: 9000 }, rawProfileBudgetBytes: 1e9 }),
+    [trig(1), live(3), live(4)].sort(), 'the freeze is oldest, and an ordinary sample went instead')
+  assert.deepEqual(await left([[trig(1), 900], [trig(2), 900], [live(3), 4000], [live(4), 4000]], { budgets: { human: 9000 }, rawProfileBudgetBytes: 1e9 }),
+    [trig(2), live(3), live(4)].sort(), 'freezes beyond a tenth of the pool go first, oldest first')
+  assert.deepEqual(await left([[live(1), 4000], [cpu(2), 2000], [cpu(3), 2000], [live(4), 2000]], { budgets: { human: 9000 }, rawProfileBudgetBytes: 2000 }),
+    [live(1), cpu(3), live(4)].sort(), 'windows beyond their own budget go before older samples, summarized or not')
+})
+
+test('default limits are a share of the volume up to fixed maximums, and a set variable wins', t => {
+  const GiB = 1024 ** 3
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^TLDA_(CLIENT|BROWSER)_/.test(key)))
+  t.mock.property(process, 'env', env)
+  const maximums = { budgets: { human: 30 * GiB, agent: GiB / 4 }, rawProfileBudgetBytes: 3 * GiB, minFreeBytes: 40 * GiB, warningMinFreeBytes: 40 * GiB }
+  assert.deepEqual(clientEvidenceLimits(4000 * GiB), maximums)
+  assert.deepEqual(clientEvidenceLimits(null), maximums, 'an unmeasured volume')
+  assert.deepEqual(clientEvidenceLimits(20e9), { budgets: { human: 6e8, agent: 1.5e8 }, rawProfileBudgetBytes: 1.8e8, minFreeBytes: 2e9, warningMinFreeBytes: 2e9 })
+  env.TLDA_CLIENT_EVIDENCE_MIN_FREE_BYTES = '5000'
+  assert.deepEqual([clientEvidenceLimits(20e9).minFreeBytes, clientEvidenceLimits(20e9).warningMinFreeBytes], [5000, 5000])
+  env.TLDA_BROWSER_RECORDING_MIN_FREE_BYTES = '4000'
+  env.TLDA_CLIENT_EVIDENCE_HUMAN_MAX_BYTES = '7000'
+  const set = clientEvidenceLimits(20e9)
+  assert.deepEqual([set.minFreeBytes, set.warningMinFreeBytes, set.budgets.human], [4000, 5000, 7000])
+  assert.ok(volumeBytes(tmpdir()) > 0)
+  assert.equal(volumeBytes(join(tmpdir(), 'not-created', 'yet')), volumeBytes(tmpdir()), 'a first start, before the directory exists')
+})
 
 // Raw windows are summarized into a daily digest and then pruned first: a
 // raw-profile budget, oldest first, never a day without its digest; and at the
