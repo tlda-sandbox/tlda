@@ -68,6 +68,11 @@ function getDocumentPageBounds(editor: Editor) {
   return getFleetLayoutDocumentBounds(editor, twoMarginHud(editor) ? 'both-margins' : undefined)
 }
 
+function hudDocumentOrigin(editor: Editor) {
+  const bounds = getDocumentPageBounds(editor)
+  return bounds && { x: bounds.minLeft, y: bounds.minTop }
+}
+
 /**
  * Is the HUD still reachable on the axis it is pinned to?
  *
@@ -598,6 +603,7 @@ export function FleetHUD({
   // and must not be re-derived (positioned true).
   const hudAnchorPositionedRef = useRef(false)
   const hudBaseCameraRef = useRef<{ x: number; y: number; z: number }>(mainEditor.getCamera())
+  const hudDocumentOriginRef = useRef<{ x: number; y: number } | null>(null)
   const [cameraReady, setCameraReady] = useState(isDocumentCameraRestored)
   const [guideActive, setGuideActive] = useState(false)
   const lastHudDiagSigRef = useRef('')
@@ -886,7 +892,12 @@ export function FleetHUD({
     resetBaseCamera?: boolean; syncViewport?: boolean; storedMargins?: FleetMargins | null;
   } = {}) => {
     hudAnchorRef.current = anchor
-    if (options.resetBaseCamera !== false) hudBaseCameraRef.current = mainEditor.getCamera()
+    if (options.resetBaseCamera !== false) {
+      hudBaseCameraRef.current = mainEditor.getCamera()
+      // Zoom about the document the panels were anchored to. A camera jump
+      // can pass other columns without carrying the panels to any of them.
+      hudDocumentOriginRef.current = hudDocumentOrigin(mainEditor)
+    }
     if (options.storedMargins !== undefined) marginOffsetsRef.current = options.storedMargins
     configureHudCamera(anchor, mainEditor.getCamera(), options.storedMargins !== undefined || hudAnchorPositionedRef.current, options.syncViewport !== false)
     if (options.syncViewport !== false) {
@@ -1525,9 +1536,8 @@ export function FleetHUD({
         const t0 = probe.isEnabled('hud') ? performance.now() : 0
         const flowAxis = marginScene ? 'y' : fleetHudLayoutAxis(mainEditor)
         if (!marginScene && cam.z !== hudBaseCameraRef.current.z) {
-          const docBounds = getDocumentPageBounds(mainEditor)
-          const marginAxis = crossAxis(flowAxis)
-          const docNear = docBounds ? (marginAxis === 'x' ? docBounds.minLeft : docBounds.minTop) : null
+          hudDocumentOriginRef.current ??= hudDocumentOrigin(mainEditor)
+          const docNear = hudDocumentOriginRef.current?.[crossAxis(flowAxis)] ?? null
           // Start from the held anchor and the camera it was taken at. The
           // overlay may already have been drawn at the new camera, and adding
           // the document's motion to that counts it twice.

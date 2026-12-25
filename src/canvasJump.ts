@@ -4,6 +4,7 @@ import { sendCanvasPageShapesToBack } from './shapes/document-pages'
 import { suppressFleetHudCameraTracking } from './wm/fleet-hud-state'
 
 type Camera = { x: number; y: number; z: number }
+type JumpOptions = { withSelection?: boolean; cameraOnly?: boolean }
 type Visit = {
   pageId: TLPageId
   camera: Camera
@@ -33,11 +34,16 @@ export function jumpHistory(editor: Editor, world: World) {
   return reader.history
 }
 
-function snapshot(editor: Editor, { currentSpatialDocument, spatialNavigationDocuments }: World, landing?: Camera, withSelection = false): Visit {
+function snapshot(
+  editor: Editor,
+  { currentSpatialDocument, spatialNavigationDocuments }: World,
+  landing: Camera | undefined,
+  { withSelection, cameraOnly }: JumpOptions,
+): Visit {
   const { x, y, z } = editor.getCamera()
   return {
     pageId: editor.getCurrentPageId(), camera: { x, y, z }, landing,
-    spatialDocumentId: currentSpatialDocument(editor, spatialNavigationDocuments(editor))?.id,
+    ...(cameraOnly ? {} : { spatialDocumentId: currentSpatialDocument(editor, spatialNavigationDocuments(editor))?.id }),
     ...(withSelection ? { selectedShapeIds: editor.getSelectedShapeIds() } : {}),
   }
 }
@@ -45,7 +51,7 @@ function snapshot(editor: Editor, { currentSpatialDocument, spatialNavigationDoc
 // Take the departure before changing pages. Record the destination supplied
 // to tldraw, so a scroll during an animation cannot change Recenter. A late
 // anchor measurement refines that same jump until the next navigation.
-export function beginJump(editor: Editor, withSelection = false) {
+export function beginJump(editor: Editor, options: JumpOptions = {}) {
   // Only a mounted reader owns history. Other editor surfaces can also
   // use these navigation helpers and have no controls to consume a stack.
   const reader = histories.get(editor)
@@ -56,11 +62,11 @@ export function beginJump(editor: Editor, withSelection = false) {
   }
   const { history, world } = reader
   const before = history.get()
-  const from = snapshot(editor, world, before.landing, withSelection)
+  const from = snapshot(editor, world, before.landing, options)
   let current = before
   const arrive = ({ x, y, z }: Camera = editor.getCamera()) => {
     if (editor.isDisposed || history.get() !== current) return false
-    if (!withSelection && current === before && from.pageId === editor.getCurrentPageId()
+    if (!options.withSelection && current === before && from.pageId === editor.getCurrentPageId()
       && from.camera.x === x && from.camera.y === y && from.camera.z === z) return true
     current = { back: [...before.back, from], forward: [], landing: { x, y, z } }
     history.set(current)
@@ -93,7 +99,11 @@ export function followJump(editor: Editor, direction: 'back' | 'forward' | 'cent
   const view = state[direction].at(-1)
   if (!view || !editor.getPage(view.pageId)) return
   const other = direction === 'back' ? 'forward' : 'back'
-  const departing = snapshot(editor, world, state.landing, !!view.selectedShapeIds)
+  // A pan can change the nearest document without ever moving the Fleet
+  // panels. Keep that same scope on the inverse trip.
+  const departing = snapshot(editor, world, state.landing, {
+    withSelection: !!view.selectedShapeIds, cameraOnly: view.spatialDocumentId === undefined,
+  })
   history.set({
     ...state, landing: view.landing,
     [direction]: state[direction].slice(0, -1),
@@ -102,7 +112,7 @@ export function followJump(editor: Editor, direction: 'back' | 'forward' | 'cent
 
   sendCanvasPageShapesToBack(editor)
   suppressFleetHudCameraTracking()
-  const docs = world.spatialNavigationDocuments(editor)
+  const docs = view.spatialDocumentId === undefined ? [] : world.spatialNavigationDocuments(editor)
   const source = docs.find(doc => doc.id === departing.spatialDocumentId)
   const target = docs.find(doc => doc.id === view.spatialDocumentId)
   if (editor.getCurrentPageId() !== view.pageId) editor.setCurrentPage(view.pageId)

@@ -298,6 +298,7 @@ export async function jumpToPaperLeanEntry(
     paperOffsetX,
     paperOffsetY,
     keepCamera = false,
+    minimumZoom,
     pulse = true,
     onError,
   }: {
@@ -310,6 +311,8 @@ export async function jumpToPaperLeanEntry(
     /** Only the column moves, by the reading offset: the view never pans or
      *  zooms, and when the column cannot be brought level, `onError` says why. */
     keepCamera?: boolean
+    /** An Inbox link can start at map scale, where no Lean frame can load. */
+    minimumZoom?: number
     /** Flash the entry's heading on arrival; off for a quiet re-levelling. */
     pulse?: boolean
     onError?: (message: string) => void
@@ -325,7 +328,7 @@ export async function jumpToPaperLeanEntry(
     onError?.(`Paper ⇄ Lean could not locate ${label} for ${target} on the canvas at ${new Date().toISOString()}.`)
     return false
   }
-  const jump = beginJump(editor)
+  const jump = beginJump(editor, { cameraOnly: true })
   const centerOnLean = (point: { x: number; y: number }) => {
     jump.centerOnPoint(point, { animation: { duration: 220 } })
     // A subsequent camera action owns its own animation.
@@ -395,6 +398,15 @@ export async function jumpToPaperLeanEntry(
     return placement.moveBy(leanX - x, leanY - y)
   }
 
+  if (minimumZoom && !keepCamera) {
+    const { w, h } = editor.getViewportScreenBounds()
+    const z = Math.max(minimumZoom, Math.min(1, w / initialBounds.w))
+    jump.setCamera({
+      x: w / (2 * z) - initialBounds.x - initialBounds.w / 2,
+      y: h / (2 * z) - initialBounds.y - Math.min(120, initialBounds.h) / 2,
+      z,
+    })
+  }
   let element = findEntry(section, target, label)
   if (!element) {
     const waiting = whenHtmlIframeLoaded(section.shapeId, '')
@@ -493,13 +505,19 @@ export const LEAN_PAIR_PREFIX = 'lean:'
  * An authored pairing followed: a note anchored to a printed passage links a
  * column entry (`[->lean:<qualified>]`, or a paper item's label). The entry's
  * statement comes level with the passage by this tab's reading offset; the
- * view and the paper stay where they are. The passage is the canvas point
+ * view and the paper stay where they are for an on-paper note. The Inbox
+ * follows the link from outside the paper. The passage is the canvas point
  * the note's source anchor resolves to now, so following the link again after
  * other reading or a rebuild brings the same pairing back.
  */
 export async function alignPaperLeanEntryWithPassage(
   editor: Editor,
-  { label, passage, onError }: { label: string; passage: { x?: number; y: number }; onError: (message: string) => void },
+  { label, passage, inbox, onError }: {
+    label: string
+    passage: { x?: number; y: number }
+    inbox?: { minimumZoom?: number }
+    onError: (message: string) => void
+  },
 ): Promise<boolean> {
   if (!canJumpToLean(editor, onError)) return false
   const sections = getPaperLeanSections(editor)
@@ -527,7 +545,8 @@ export async function alignPaperLeanEntryWithPassage(
     paperShapeId: page.id,
     paperOffsetY: passage.y - bounds.y,
     ...(passage.x !== undefined ? { paperOffsetX: passage.x - bounds.x } : {}),
-    keepCamera: true,
+    keepCamera: !inbox,
+    minimumZoom: inbox?.minimumZoom,
     onError,
   })
 }

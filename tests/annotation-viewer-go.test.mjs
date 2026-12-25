@@ -102,6 +102,20 @@ test('the pinned Go control is wired to the tested action and errors have an in-
   assert.match(source, /disabled=\{opening\}/)
 })
 
+test('a camera jump across nearest documents leaves the Inbox in place through Back and Forward', () => {
+  const h = harness()
+  const before = { ...h.editor.getCamera() }
+  const destination = { x: -389, y: -18914, z: 0.5 }
+  h.beginJump(h.editor, { cameraOnly: true }).setCamera(destination)
+  h.world.currentSpatialDocument = () => ({ id: 'shape:opened' })
+  h.handleBack()
+  assert.deepEqual(h.editor.getCamera(), before)
+  h.world.currentSpatialDocument = () => ({ id: 'shape:source' })
+  h.handleForward()
+  assert.deepEqual(h.editor.getCamera(), destination)
+  assert.deepEqual(h.calls.activated, [])
+})
+
 test('frame Go opens in the workspace, then Back/Forward restore previous and destination views', async () => {
   const h = harness()
   const before = { ...h.editor.getCamera() }

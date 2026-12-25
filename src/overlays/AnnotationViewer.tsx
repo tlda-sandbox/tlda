@@ -74,7 +74,7 @@ export function AnnotationViewer({
     const sourceDocument = currentSpatialDocument(mainEditor, documents)
     const targetDocument = documents.find(document => document.id === shapeId)
     recordPlaceDeparture(mainEditor)
-    const jump = beginJump(mainEditor, true)
+    const jump = beginJump(mainEditor, { withSelection: true })
     sendCanvasPageShapesToBack(mainEditor)
     suppressFleetHudCameraTracking()
     if (sourceDocument && targetDocument) {

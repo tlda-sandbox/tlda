@@ -676,9 +676,16 @@ body.power-light-mode :is(.fleet-inbox-sort-btn.active, .fleet-inbox-filter-btn.
   margin-bottom: 4px;
 }
 .fleet-inbox-detail-body {
+  overflow-wrap: anywhere;
   font-size: 12px;
   line-height: 1.45;
   opacity: var(--ui-tone-active);
+}
+.fleet-inbox-detail-body .doc-link:not(.doc-link-unresolved) {
+  cursor: pointer;
+}
+.fleet-inbox-detail-body .lean-pair-link {
+  white-space: normal !important;
 }
 .fleet-inbox-detail-body p {
   margin: 0 0 8px;

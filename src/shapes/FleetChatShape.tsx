@@ -6078,7 +6078,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
           if (noteShape) {
             const bounds = mainEd.getShapePageBounds(noteShape.id)
             if (bounds) {
-              beginJump(mainEd, true).centerOnPoint({ x: bounds.midX, y: bounds.midY }, { animation: { duration: 300 } })
+              beginJump(mainEd, { withSelection: true }).centerOnPoint({ x: bounds.midX, y: bounds.midY }, { animation: { duration: 300 } })
               mainEd.select(noteShape.id)
               setTimeout(() => {
                 const el = document.querySelector(`[data-shape-id="${sid}"]`)
