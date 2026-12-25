@@ -60,6 +60,7 @@ import { installProjectLayerModel } from './wm/project-layer-model'
 import { log } from './logger'
 import { firstDeclaredRootNode, placeEveryProjectDocument } from './projectDocumentPlacement'
 import { focusSpatialDocument } from './spatialDocumentWorld'
+import { beginFirstLanding, endFirstLanding } from './firstLanding'
 import { dispatchShapeRenderError } from './shape-error-surface'
 import { ClusterShapeUtil } from './shapes/ClusterShape'
 import { EditCardShapeUtil } from './shapes/EditCardShape'
@@ -1746,6 +1747,9 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           if (restoredEditorRef.current !== editor) {
             restoredEditorRef.current = editor
             const session = loadSession()
+            const placesDocuments = PAGES_FROM !== 'files' && !editor.getIsReadonly()
+            // The automatic panel layout waits for this: see firstLanding.ts.
+            if (placesDocuments && !isPresentation && !session?.camera) beginFirstLanding(editor)
             const restoreTimer = setTimeout(() => {
               if (session?.pageId) {
                 // Restore TLDraw page (multipage HTML) before restoring camera
@@ -1828,12 +1832,14 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
               // place, no saved view -- lands on the first declared root. The
               // writing app only: a published reader neither lists nor writes.
               const firstVisit = !(initialCamera && !resumeEntry) && !session?.camera
-              if (PAGES_FROM !== 'files' && !editor.getIsReadonly()) {
+              if (!firstVisit) endFirstLanding(editor)
+              if (placesDocuments) {
                 placeEveryProjectDocument(editor, document.name).then(({ documents, roots, nodes }) => {
                   if (!firstVisit || isPresentation) return
                   const first = firstDeclaredRootNode(roots, documents, nodes)
-                  if (first && first.documentRef.kind !== 'primary') focusSpatialDocument(editor, first)
+                  if (first && first.documentRef.kind !== 'primary') focusSpatialDocument(editor, first, { glide: false })
                 }).catch(error => log.warn('documents', `${document.name}: its documents were not placed`, { error: String(error) }))
+                  .finally(() => endFirstLanding(editor))
               }
               if (initialCamera && !isPresentation) {
                 try { window.history.replaceState({ ...window.history.state, tldaReaderRoom: roomId }, '') } catch { /* restricted history */ }
