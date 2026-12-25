@@ -585,8 +585,7 @@ function declaredRoots(roots, primary, format = null) {
 // (server/lib/project-creation.mjs). A person's request carries none of it.
 //
 // A project made through `tlda-dev` is a developer's fixture, so it is a test
-// copy: agents make these constantly, and Skip's index is a phone-sized list.
-// "just make tlda-dev create archived projects."
+// copy and stays off the index.
 function projectCreationFields() {
   const agent = modeIdentityCandidates()[0] || process.env.FLEET_NAME
   return {

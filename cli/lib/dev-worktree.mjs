@@ -1468,8 +1468,8 @@ export async function seedScratchProject(base, branch, rwToken = null) {
   }
   const created = await post('/api/projects', {
     name, title: `Scratch (${branch})`, documentRoots: [{ path: 'main.md', format: 'markdown' }],
-    // Skip: "they should definitely just be archived by construction." It is
-    // real enough to render and build, but it is not one of his projects.
+    // Archived as it is created: real enough to render and build, but not a
+    // project anyone wants on the index.
     test: true,
   })
   if (!created) return null
