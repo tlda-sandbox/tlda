@@ -277,7 +277,7 @@ async function setupStraddleDomHarness(initialZoom = 1) {
           width: 400 * zoom, height: hCss * zoom, toJSON: () => ({}),
         }
       }
-      if (this.classList?.contains('tool-run-card')) {
+      if (this.classList?.contains('tool-run-card') || this.classList?.contains('chat-line') || this.classList?.contains('message-root')) {
         const parentRow = this.closest('[data-chat-item-key]')
         const pKey = parentRow?.getAttribute('data-chat-item-key') ?? ''
         const topCss = translate + rowCssTop(pKey) - scrollTop
@@ -1198,6 +1198,81 @@ for (const redrawOnReturn of [false, true]) test(`live activity due to auto-fold
     assert.deepEqual(collapsed(), [true, true], 'both fold as soon as the chat follows again')
     await render(false, card('a', 'db0', [older, { ...older, _dbId: 'a-older-2' }]))
     assert.deepEqual(collapsed(), [true, true], 'a folded card stays folded')
+  } finally {
+    await h.cleanup(root)
+  }
+})
+
+// An ordinary message has no block identifiers. Growth out of sight above the
+// reader's place in it must not move what they are reading.
+for (const zoom of [1, 0.75]) test(`a long ordinary message holds the reader's place when it grows out of sight, zoom ${zoom}`, async () => {
+  const h = await setupStraddleDomHarness(zoom)
+  const root = h.createRoot(document.getElementById('root')!)
+  const listRef = h.createRef<{ scrollToTail: () => void }>()
+  const text: Record<string, string> = { intro: 'Intro', image: 'Picture', spot: 'The spot being read', next: 'What follows' }
+  let blocks: SubBlock[] = [
+    { id: 'intro', height: 200 }, { id: 'image', height: 20 }, { id: 'spot', height: 200 },
+    { id: 'next', height: 200 }, { id: 'after', height: 900 },
+  ]
+  const render = () => {
+    for (const b of blocks) h.blockHeights.set(b.id, b.height)
+    const html = '<div class="chat-line"><span>10:24 PM</span> '
+      + blocks.map(b => `<p data-block-id="${b.id}">${text[b.id] ?? b.id}</p>`).join('') + '</div>'
+    const items = [{ key: 'before' }, { key: 'message', html, blocks: [...blocks] }, { key: 'last' }]
+    h.setItems(items)
+    root.render(h.createElement(h.MessageList, {
+      ref: listRef, items, resetKey: 'ordinary-message',
+      renderItem: (item: { key: string; html?: string }) => h.createElement('div', {
+        className: 'message-root', dangerouslySetInnerHTML: { __html: item.html ?? item.key },
+      }),
+    }))
+  }
+  const y = (id: string) => h.paintedCssY(`[data-block-id="${id}"]`)
+  const near = (actual: number, expected: number, message: string) => assert.ok(Math.abs(actual - expected) <= 0.5, `${message}: ${actual}, not ${expected}`)
+  try {
+    await h.act(async () => render())
+    await h.act(async () => listRef.current!.scrollToTail())
+    await h.fireRowResize('message')
+    const scroller = document.querySelector('.fleet-chat-log-anchored') as HTMLElement
+    // before 100, intro 200, image 20: the spot starts at 320. Stop 50px into it.
+    await h.act(async () => {
+      noteReaderWheel(scroller)
+      scroller.scrollTop += 370 - h.readModelTop()
+      scroller.dispatchEvent(new h.dom.window.Event('scroll', { bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+    near(y('spot'), -50, 'the reader stops inside the message')
+
+    blocks = blocks.map(b => b.id === 'image' ? { ...b, height: 320 } : b)
+    h.blockHeights.set('image', 320)
+    await h.fireRowResize('message')
+    near(y('spot'), -50, 'an image loads out of sight above')
+
+    blocks = [{ id: 'added', height: 150 }, ...blocks]
+    await h.act(async () => render())
+    near(y('spot'), -50, 'the sender adds a paragraph out of sight above')
+
+    // The paragraph at the edge is itself edited, so the next one is the guide.
+    const nextY = y('next')
+    text.spot = 'The spot being read, edited'
+    blocks = [{ id: 'added2', height: 90 }, ...blocks]
+    await h.act(async () => render())
+    near(y('next'), nextY, 'the next paragraph holds when the one at the edge was edited')
+
+    // Growth on screen pushes what is below it down, and nothing above moves.
+    const spotY = y('spot')
+    blocks = blocks.map(b => b.id === 'next' ? { ...b, height: 260 } : b)
+    h.blockHeights.set('next', 260)
+    await h.fireRowResize('message')
+    near(y('spot'), spotY, 'growth in view leaves the text above it')
+
+    // Every paragraph rewritten to the same words: nothing can be told apart.
+    const top = h.readModelTop()
+    for (const b of blocks) text[b.id] = 'same'
+    blocks = [{ id: 'added3', height: 70 }, ...blocks]
+    text.added3 = 'same'
+    await h.act(async () => render())
+    near(h.readModelTop(), top, 'with no certain match the list stays where it was')
   } finally {
     await h.cleanup(root)
   }

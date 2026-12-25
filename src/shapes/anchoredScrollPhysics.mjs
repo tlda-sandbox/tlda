@@ -241,12 +241,62 @@ function nestedSubBlockContainer(block, config = DEFAULT_SUBBLOCK_CONFIG) {
   return null
 }
 
+// An ordinary message is plain rendered markdown: its blocks carry no
+// identifiers. These tags stack vertically, so they can be searched by position.
+const MESSAGE_BLOCK_TAGS = new Set(['P', 'DIV', 'UL', 'OL', 'LI', 'DL', 'DT', 'DD', 'PRE', 'BLOCKQUOTE', 'TABLE', 'THEAD',
+  'TBODY', 'TR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'FIGURE', 'IMG', 'HR', 'DETAILS', 'SECTION'])
+
+function messageBlocksIn(el) {
+  return el.tagName === 'TR' || el.tagName === 'PRE' ? [] : Array.from(el.children).filter(child => MESSAGE_BLOCK_TAGS.has(child.tagName))
+}
+
 /**
- * Pure DOM structure check (zero layout reads) for whether a row has multiple
+ * Pure DOM structure check (zero layout reads) for whether a row has
  * sub-blocks worth tracking across a straddle.
  */
 export function rowHasTrackableSubBlocks(row, config = DEFAULT_SUBBLOCK_CONFIG) {
-  return topLevelSubBlockContainer(row, config) !== null
+  return topLevelSubBlockContainer(row, config) !== null || !!row.querySelector?.('p, li, pre, tr, h1, h2, h3, h4, h5, h6, img')
+}
+
+/**
+ * The smallest block of an ordinary message at `offsetInRow`, then the next
+ * two below it. Each entry keeps the element itself. A late resize leaves it
+ * in place, and a redraw leaves it detached with its text still readable, so
+ * nothing but positions is read here, on the scroll path.
+ */
+function captureMessageBlocks(row, offsetInRow, scale) {
+  const rowRect = row.getBoundingClientRect()
+  if (!Number.isFinite(rowRect.height) || rowRect.height <= 0) return null
+  const levels = []
+  for (let el = row, depth = 0; depth < 10; depth++) {
+    const blocks = messageBlocksIn(el)
+    const hit = findCoveringChildIndex(blocks, rowRect.top, offsetInRow, scale)
+    if (!hit) break
+    levels.push({ blocks, hit })
+    el = blocks[hit.index]
+  }
+  if (levels.length === 0) return null
+  const entryFor = (el, box) => ({ kind: 'message', el, topInRow: box.top, bottomInRow: box.bottom })
+  const deepest = levels[levels.length - 1]
+  const entries = [entryFor(deepest.blocks[deepest.hit.index], deepest.hit.box)]
+  for (let d = levels.length - 1; d >= 0 && entries.length < 3; d--) {
+    const { blocks, hit } = levels[d]
+    for (let i = hit.index + 1; i < blocks.length && entries.length < 3; i++) {
+      const box = measureChildBoxInRow(blocks[i], rowRect.top, scale)
+      if (box.height > 0.5) entries.push(entryFor(blocks[i], box))
+    }
+  }
+  return entries
+}
+
+// The same block after a redraw: same kind, same content, and only one of it.
+function locateMessageBlock(row, { el }) {
+  if (row.contains(el)) return el
+  const text = el.textContent
+  const same = Array.from(row.querySelectorAll(el.tagName)).filter(candidate => (text
+    ? candidate.textContent === text
+    : el.tagName === 'IMG' && candidate.getAttribute('src') === el.getAttribute('src')))
+  return same.length === 1 ? same[0] : null
 }
 
 function measureChildBoxInRow(child, rowRectTop, scale) {
@@ -316,9 +366,9 @@ function findCoveringChildIndex(children, rowRectTop, offsetInRow, scale) {
  */
 export function captureStraddleSubBlockAnchor(row, offsetInRow, scale = 1, config = DEFAULT_SUBBLOCK_CONFIG) {
   if (!row || !Number.isFinite(offsetInRow) || offsetInRow <= 0) return null
-  const topContainer = topLevelSubBlockContainer(row, config)
-  if (!topContainer) return null
   const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
+  const topContainer = topLevelSubBlockContainer(row, config)
+  if (!topContainer) return captureMessageBlocks(row, offsetInRow, safeScale)
   const rowRect = row.getBoundingClientRect()
   if (!Number.isFinite(rowRect.height) || rowRect.height <= 0) return null
 
@@ -411,6 +461,7 @@ export function resolveRekeyedPassage(slice, entries) {
 
 function locateSubBlockElement(row, entry) {
   if (!row || !entry) return null
+  if (entry.kind === 'message') return locateMessageBlock(row, entry)
   if (entry.attr && entry.value != null) {
     const selector = attributeSelector(entry)
     return entry.held ? uniqueTopLevel(row.querySelectorAll(selector)) : row.querySelector(selector)
