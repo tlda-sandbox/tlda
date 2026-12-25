@@ -26,7 +26,7 @@ import {
 } from '../shared/config.mjs'
 import { tldaFetch } from '../shared/http-client.mjs'
 import { BOOK_OWNED_REASON, BOOK_OWNED_REMEDY, partitionDropped } from '../shared/dropped-documents.mjs'
-import { MODES as INTERACTION_MODES, MODE_LABELS as INTERACTION_MODE_LABELS } from '../shared/agent-mode.mjs'
+import { MODES as INTERACTION_MODES, MODE_LABELS as INTERACTION_MODE_LABELS, modeIdentityCandidates } from '../shared/agent-mode.mjs'
 import { daemonLifecycleSocketPath, daemonStateSuffix } from '../shared/daemon-socket-path.mjs'
 import { DEV_COMMANDS } from './lib/dev-commands.mjs'
 import { checkoutRemoteUrl, classSiteRefusal, configuredPublicationTarget, publicationWorkflowInputs, publishFilePreview, publishReviewedClassSite, pushTreeToPreviewBox, remoteIsConfiguredTarget, resolvePreviewMachine, stagePublishedTree } from './lib/publish-class-site.mjs'
@@ -319,6 +319,10 @@ COMMAND_HELP.config += '\n  Enabling an absent Classroom publication input requi
 COMMAND_HELP.config += '\n\n  --only fly-readers --from <deployment-owned server.yaml>\n  --expect-server <installed SHA-256> --expect-daemon <installed SHA-256>\n  applies only classroomReaderUrls through the configured guarded Fly receiver.\n  Both installed hashes are required. --dry-run reads and validates without cutover.'
 COMMAND_HELP.config += '\n  --authorize-cloud-account <new-machine> explicitly authorizes a new Claude\n  account directory through the provider browser login before role changes.\n  Existing native logins are reused; prior credentials or account profiles are not replaced.'
 
+// The commands that create projects, and what an agent running one must add.
+const AGENT_CREATION_HELP = '\n\n  An agent creating a project adds one of:\n    --approval chat#<id>  the message in which a person asked for it; one message\n                          covers every project the command creates\n    --test                a test copy: it opens from its link and stays off the index\n  Nothing changes for a person, or for a project that already exists.'
+for (const command of ['link', 'scratch', 'book', 'classroom']) COMMAND_HELP[command] += AGENT_CREATION_HELP
+
 // Flags that take a value (--flag value). All others are boolean.
 const VALUE_FLAGS = new Set([
   'server', 'dir', 'title', 'main', 'debounce', 'token', 'format', 'revision',
@@ -564,17 +568,6 @@ async function apiAt(server, method, path, body = null, { timeoutMs = 30000, tok
   return tldaFetch(path, { method, body, timeoutMs, server, token })
 }
 
-// A project created through `tlda-dev` is a developer's fixture, so it is
-// archived on arrival. Agents make these constantly — proof sandboxes, format
-// probes, a scratch that turned out to target the live server — and every one
-// of them landed in Skip's index, which is a phone-sized list whose point is
-// the history view. He archived 48 by hand on 7/30 and asked for the source to
-// stop: "just make tlda-dev create archived projects."
-//
-// Archiving after create rather than passing a flag, deliberately: it needs no
-// server change, so it takes effect against an already-deployed server. A
-// failure here is not worth failing a create over — the project exists and the
-// clutter is the lesser problem — so it warns and carries on.
 // The roots a project is created or relinked with: `primary` first, with
 // `format` its own format when one is given. A project has no main file or
 // format of its own -- the first root is its landing document.
@@ -587,15 +580,36 @@ function declaredRoots(roots, primary, format = null) {
   return (named ? [named, ...list] : list).map(root => root.format ? root : root.path)
 }
 
-async function createProjectApi(body) {
-  const project = await api('POST', '/api/projects', body)
-  if (!process.env.TLDA_DEV_CLI) return project
-  try {
-    await api('PATCH', `/api/projects/${body.name}/archive`, { archived: true })
-  } catch (e) {
-    console.warn(yellow(`  Warning: could not archive dev project "${body.name}" — ${e.message}`))
+// What the server needs to decide whether this command may create a project: an
+// agent says who it is and cites the message asking for the project
+// (server/lib/project-creation.mjs). A person's request carries none of it.
+//
+// A project made through `tlda-dev` is a developer's fixture, so it is a test
+// copy: agents make these constantly, and Skip's index is a phone-sized list.
+// "just make tlda-dev create archived projects."
+function projectCreationFields() {
+  const agent = modeIdentityCandidates()[0] || process.env.FLEET_NAME
+  return {
+    ...(process.env.TLDA_DEV_CLI || hasFlag('test') ? { test: true } : {}),
+    ...(agent ? { actor: agent, ...(hasFlag('approval') ? { approval_id: String(getFlag('approval') ?? '') } : {}) } : {}),
   }
-  return project
+}
+
+async function createProjectApi(body) {
+  return api('POST', '/api/projects', { ...body, ...projectCreationFields() })
+}
+
+// The same decision, before a command changes anything else on its way to
+// creating a project. A server from before the check answers 404 and has
+// nothing to refuse.
+async function requireProjectCreationAllowed() {
+  const fields = projectCreationFields()
+  if (!fields.actor) return
+  try {
+    await api('GET', `/api/projects/creation-check?${new URLSearchParams(fields)}`)
+  } catch (error) {
+    if (error?.status !== 404) throw error
+  }
 }
 
 // What `tlda project link` prints when the project already existed and the server
@@ -1298,6 +1312,7 @@ async function cmdBookLinkManifest() {
       console.log(`  ${dim('=')} ${name} ${dim(`(exists, left alone) ${item}`)}`)
       continue
     }
+    if (!created.length && !failed.length) await requireProjectCreationAllowed()
     const worktree = join(dir, '_projects', name)
     const branch = `tlda/${name}`
     try {
@@ -1457,6 +1472,7 @@ async function cmdCreate() {
     ? await api('GET', `/api/projects/${encodeURIComponent(name)}`).catch(() => null)
     : null
   if (!name || (rootArgs.length === 0 && !existingProject)) { console.error('Usage: tlda project link <name> <root> [root ...] [--version <branch>@<commit>]'); process.exit(1) }
+  if (!existingProject) await requireProjectCreationAllowed()
 
   // An existing project's FORMAT and main file come from the project, the same
   // as its roots. Re-inferring them on a relink is how relinking a markdown
@@ -1718,7 +1734,7 @@ async function cmdCreate() {
     console.log(dim(`  Main file: ${mainFile}`))
 
     try {
-      const project = await api('POST', '/api/projects', { name, title, documentRoots: declaredRoots(projectDocumentRoots, mainFile, 'qmd'), expectedDocumentRoots, relink: true })
+      const project = await createProjectApi({ name, title, documentRoots: declaredRoots(projectDocumentRoots, mainFile, 'qmd'), expectedDocumentRoots, relink: true })
       console.log(green(project.relinked ? relinkedMessage(name, project) : `Created Quarto project "${name}".`))
     } catch (e) {
       if (e.message.includes('already exists')) {
@@ -4777,6 +4793,15 @@ async function cmdClassroomSetup() {
   const solutionsVersion = getFlag('solutions-version')
   const quartoBin = getFlag('quarto-bin') || 'quarto'
   const handoutGenerator = requiredClassroomSetupFlag('handout-generator')
+  for (const name of [sourceDocKey, handoutDocKey, solutionsDocKey]) {
+    const existing = await api('GET', `/api/projects/${encodeURIComponent(name)}`).catch(error => {
+      if (error?.status !== 404) throw error
+      return null
+    })
+    if (existing) continue
+    await requireProjectCreationAllowed()
+    break
+  }
   let classroomToken = null
   if (instructorTokenFile) {
     const tokenPath = resolve(instructorTokenFile)
@@ -5102,7 +5127,7 @@ const CLASSROOM_NEW_USAGE = `Usage: tlda classroom new <${CLASSROOM_NEW_KINDS.jo
   it deliberately has no session. Refuses, before writing anything, when the
   item already exists on main, on any tlda/* branch, in any checkout, or as a project.
 
-  --course-dir  Any checkout of the course repository (default: the current directory).`
+  --course-dir  Any checkout of the course repository (default: the current directory).${AGENT_CREATION_HELP}`
 
 async function cmdClassroomNew() {
   if (hasFlag('help')) {
@@ -5131,6 +5156,7 @@ async function cmdClassroomNew() {
     console.error(red(`Project ${name} already exists on ${getServer()}; nothing was created`))
     process.exit(1)
   }
+  await requireProjectCreationAllowed()
   let item
   try {
     item = scaffoldCourseItem({

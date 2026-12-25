@@ -103,6 +103,29 @@ Unrelated files and commits that changed only those files do not become document
 versions. If the checkout already contains mirrored tlda history, that history
 is carried instead.
 
+#### When an agent creates a project
+
+An agent that creates a project says why, by adding one of these to
+`tlda project link`, `tlda project scratch`, `tlda book link`,
+`tlda classroom new` or `tlda classroom setup`:
+
+- `--approval chat#<id>` cites the chat message in which a person on this server
+  asked for the project. One message covers every project the command creates.
+- `--test` makes a test copy. It is archived as it is created, so it never
+  appears on the index. It still opens from its link, syncs and builds, and
+  nothing removes it later. Restoring or starring it on the index makes it an
+  ordinary project.
+
+Without either, the server refuses and the command changes nothing. To share a
+draft or a report, an agent sends the Markdown file in chat.
+
+Nothing changes for a person, or for an agent working on a project that already
+exists. Everything created through `tlda-dev` is a test copy.
+
+This catches mistakes; it is not access control. The server believes the agent
+identity a command sends (`FLEET_ID`), and treats a request that sends none as a
+person's.
+
 The local path belongs only to this machine's daemon binding. The daemon watches
 the checkout and sends revision-checked source transactions to the server. The
 link puts the checkout on `tlda/<project>` when Git can do that without forcing

@@ -1468,6 +1468,9 @@ export async function seedScratchProject(base, branch, rwToken = null) {
   }
   const created = await post('/api/projects', {
     name, title: `Scratch (${branch})`, documentRoots: [{ path: 'main.md', format: 'markdown' }],
+    // Skip: "they should definitely just be archived by construction." It is
+    // real enough to render and build, but it is not one of his projects.
+    test: true,
   })
   if (!created) return null
   const pushed = await post(`/api/projects/${name}/source-room/files`, {
@@ -1498,19 +1501,5 @@ export async function seedScratchProject(base, branch, rwToken = null) {
     editedBy: 'tlda-dev serve',
   })
   if (!pushed) return null
-  // Archived by construction. Skip: "they should definitely just be archived by
-  // construction." A preview's scratch document is real enough to render and
-  // build, but it is not one of his projects and should never appear beside
-  // them. Archiving at birth is what keeps the index clean without anything
-  // having to remember to clean up later — the alternative, deleting on
-  // teardown, only works if teardown runs, and a preview outlives the agent
-  // that started it often enough that it would not.
-  try {
-    await fetch(`${base}/api/projects/${name}/archive`, {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json', ...authHeaders },
-      body: JSON.stringify({ archived: true }),
-    })
-  } catch { /* the project is usable either way; archiving is tidiness */ }
   return name
 }
