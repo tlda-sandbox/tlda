@@ -371,6 +371,25 @@ To set up the MCP after completing the steps above, run this.
 tlda config mcp-setup
 ```
 
+Before you start your first Claude agent, run Claude once by hand. On a new
+computer, Claude Code stops to ask some questions, and an agent that meets one
+waits until a person answers it.
+
+1. Run `claude`, choose a theme, and sign in.
+2. The starter configuration leaves Claude's own permission checks on. If you
+   change `daemon.yaml` to start Claude with `--dangerously-skip-permissions`,
+   Claude runs commands without asking you first. It shows a warning about that
+   once. Run `claude --dangerously-skip-permissions`, read the warning, and
+   accept it only if that is what you want. The answer selected at the start is
+   "No, exit".
+
+If you have set `agentConfigDir`, tlda's agents use the `claude` folder inside it
+instead of your usual Claude settings. Do both steps with `CLAUDE_CONFIG_DIR` set
+to that folder.
+
+If agents stop starting later, run `claude` by hand again. It will show whether
+you need to sign in again or whether its settings file has an error.
+
 tlda has its own coordination tools, and things work better when agents use
 them because tlda controls the lifecycle end to end. But tlda does not ask
 agents to stop using the more familiar coordination tools built into their
