@@ -596,8 +596,9 @@ export async function alignPaperLeanEntryWithPrinted(
  * A paper item the column has no entry for (`[data-paper-label]`, a
  * definition's "printed as (A.3) · p. 44") is shown where the paper prints
  * it, by the navigator a `\ref` click inside the paper uses: the passage in
- * the reader's reference view, with no camera or column movement. When the
- * paper cannot show it, `onError` says what is known.
+ * the reader's reference view, with no camera or column movement, or a move to
+ * the passage when no viewer is on screen. When the paper cannot show it,
+ * `onError` says what is known.
  */
 export function showPaperPlace(link: HTMLElement, onError: (message: string) => void): boolean {
   const { paperLabel: label = '', paperTarget: target = '', paperName: name = label, paperPage: page = '' } = link.dataset
