@@ -2639,12 +2639,14 @@ const handleToolWithOutput = withToolOutput(async (request) => {
           } catch {
             cached = null; // 404 until the viewer replies — keep polling
           }
-          if (cached?.data && (cached.timestamp || 0) >= reqTs) { result = cached; break; }
+          if ((cached?.data || cached?.error) && (cached.timestamp || 0) >= reqTs) { result = cached; break; }
         }
         if (!result?.data) {
           deliverOperationMailboxCompletion(mailbox, 'failed', {
             label: `${projectName}${labelTag}`,
-            error: 'No viewer responded — open the document in a browser first',
+            error: result?.error
+              ? `The open tab could not draw it: ${result.error}`
+              : 'No viewer responded — open the document in a browser first',
           });
           return;
         }

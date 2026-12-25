@@ -1323,6 +1323,19 @@ function PaperProse({ project, filename, text }: { project: string; filename: st
  * carries the authoring layers (what a rebuild changed, source line numbers,
  * a history comparison).
  */
+// Version columns and compare pages load their own text.
+function isCurrentBuildPage({ id, props }: { id: string; props: { compareRef?: string; compareHash7?: string } }): boolean {
+  return !id.includes('col-') && !id.includes('compare-page-') && !props.compareHash7 && !props.compareRef
+}
+
+/** A page's own SVG, wherever the reader is: the newest build's for a current page. */
+export async function loadSvgPageText(editor: Editor, shape: { id: string; props: { pageIndex: number; compareRef?: string; compareHash7?: string } }): Promise<string | undefined> {
+  const url = isCurrentBuildPage(shape) ? getPageUrl(shape.props.pageIndex) : undefined
+  const build = readSvgBuild(editor)
+  const text = url ? await fetchCachedSvgPage(url, build.hash?.slice(0, 7), { buildReadyAt: build.readyAt }) : null
+  return text ?? getSvgText(shape.id)
+}
+
 function useAppSvgPage(page: ReaderSvgPage, isNearViewport: boolean, content: RefObject<HTMLDivElement | null>): SvgPageHost {
   const { editor } = page
   // The page's shape, as the bodies below have always read it.
@@ -1379,8 +1392,7 @@ function useAppSvgPage(page: ReaderSvgPage, isNearViewport: boolean, content: Re
   // Abort in-flight fetches when the page leaves the viewport (prevents backlog on fast scroll).
   // Skip compare pages — they have their own fetch logic above.
   useEffect(() => {
-    if (!isNearViewport || !projectName || shape.id.includes('col-') || shape.id.includes('compare-page-') ||
-        shape.props.compareHash7 || shape.props.compareRef) return
+    if (!isNearViewport || !projectName || !isCurrentBuildPage(shape)) return
     const controller = new AbortController()
 
     const fetchNearPage = async () => {
