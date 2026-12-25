@@ -378,6 +378,10 @@ test('edges: what Lean says a statement uses is compared with what the paper cit
   }).rows
   // No uses in the record: not measured, never a match.
   assert.deepEqual(at(withUses(null), 'thm:main').lean.edges, { measured: false })
+  // A conclusion without a matching paper label still belongs to the statement.
+  const empty = at(withUses({ edges: { main: [] }, conclusions: { main: ['UnmappedResult'] } }), 'thm:main').lean
+  assert.deepEqual(empty.edges.direct, [{ name: 'main', assumptions: [], conclusions: ['UnmappedResult'] }])
+  assert.deepEqual(empty.blocks[0].check, at(withUses(null), 'thm:main').lean.blocks[0].check)
   const edges = at(withUses({ edges: { main: ['Conditions', 'Second', 'Selection'], Conditions: [], Second: [], Selection: [] }, truncated: false }), 'thm:main').lean.edges
   // as:b is mapped and used; as:d is a field of Conditions and a member of
   // the cited section; as:a, as:c and the section itself map to nothing.

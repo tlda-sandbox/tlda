@@ -243,6 +243,24 @@ test('a theorem\'s edges are told as its mapping story under its statement, and 
   assert.doesNotMatch(paperLeanMarkdown(record), /Edges, for|class="lean-map"/)
 })
 
+test('project-local statement dependencies distinguish absent, empty and truncated maps', () => {
+  const render = (edges, cites = []) => paperLeanMarkdown({ ...record, rows: record.rows.map(r => r.key === 'A'
+    ? { ...r, cites, lean: { ...r.lean, edges } } : r) })
+  const measured = { measured: true, agree: [], paperOnly: [], leanOnly: [], unmapped: [],
+    direct: [{ name: 'thmA', assumptions: [], conclusions: ['Demo.Result'] }] }
+  const absent = render({ measured: false })
+  assert.match(absent, /Project-local statement dependencies · map unavailable/)
+  assert.doesNotMatch(absent, /Assumptions · none/)
+  const empty = render(measured)
+  assert.match(empty, /Assumptions · none<br>Conclusions · <code>Demo\.Result<\/code>/)
+  assert.doesNotMatch(empty, /map unavailable|edges match|incomplete/)
+  const partial = render({ ...measured, truncated: true, paperOnly: ['S'] }, ['S'])
+  assert.match(partial, /incomplete \(graph truncated\)/)
+  assert.match(partial, /0 agree, 0 differ unexplained, 1 incomplete/)
+  assert.doesNotMatch(partial, /edges match|neither assumes nor concludes/)
+  for (const text of [absent, empty, partial]) assert.match(text, /✓ checked/)
+})
+
 test('a result Lean states that no body result reaches is shown beside its page and counted', () => {
   const lean = record.rows[0].lean
   const withStandalone = { ...record, rows: record.rows.map(r => r.key === 'U'

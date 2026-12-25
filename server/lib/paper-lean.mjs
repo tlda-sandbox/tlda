@@ -1048,6 +1048,7 @@ const SECTION_STYLE = `<style>
 .lean-item:hover .lean-link { border-bottom-color: rgba(37,99,235,0.6); }
 .lean-map { margin: 6px 0 12px; font-size: 0.84em; color: #374151; }
 .lean-map-head { color: #57606a; margin-bottom: 3px; }
+.lean-map code { overflow-wrap: anywhere; }
 .lean-map table { border-collapse: collapse; width: 100%; }
 .lean-map td { padding: 2px 8px 2px 0; vertical-align: top; border-top: 1px solid rgba(100,116,139,0.12); }
 .lean-map td.lean-map-lean { font-family: 'SF Mono', 'Fira Mono', monospace; font-size: 0.95em; color: #24292f; overflow-wrap: anywhere; }
@@ -1081,18 +1082,33 @@ function dominantNamespace(record) {
 const isCompactEquationStub = (row, folded) =>
   row.kind === 'equation' && row.lean.pairing === 'none' && !(folded.get(row.key)?.length)
 
-/** One item: what Lean states for it, its status and where the block is. */
+/** The probe reports declarations in the statement, independently of the proof's axioms. */
+function statementDependencies(edges) {
+  if (!edges) return []
+  const title = 'Project-local statement dependencies'
+  const names = list => list == null ? 'unavailable' : list.length
+    ? list.map(name => `<code>${escapeHtml(name)}</code>`).join(', ') : 'none'
+  const lines = (edges.direct || []).map(entry => {
+    const endpoint = edges.direct.length > 1 ? `<code>${escapeHtml(entry.name)}</code> · ` : ''
+    return `${endpoint}Assumptions · ${names(entry.assumptions)}<br>Conclusions · ${names(entry.conclusions)}`
+  })
+  const status = edges.truncated ? ' · incomplete (graph truncated)' : !edges.measured ? ' · map unavailable' : ''
+  if (!lines.length && !status) return []
+  return [`<div class="lean-map"><div class="lean-map-head">${title}${status}</div>${lines.join('<br>')}</div>`, '']
+}
+
+// A truncated traversal can miss a citation, so it cannot settle a comparison.
+const comparable = edges => edges?.measured && !edges.truncated
+
 /** What the check record says about a theorem's edges against the paper's. */
 function edgeMarks(edges, nameOf) {
-  if (!edges) return []
-  if (!edges.measured) return ['<span style="color: #6a737d;">○ edges not measured: no fresh check record of what its statement uses</span>']
+  if (!comparable(edges)) return []
   const list = keys => keys.map(k => escapeHtml(nameOf(k))).join(', ')
   const marks = []
   if (edges.paperOnly.length) marks.push(`<span style="color: #9a5b00; font-weight: 600;">≠ the paper cites, Lean's statement does not use:</span> ${list(edges.paperOnly)}`)
   if (edges.leanOnly.length) marks.push(`<span style="color: #9a5b00; font-weight: 600;">≠ Lean's statement uses, the paper does not cite:</span> ${list(edges.leanOnly)}`)
   if (edges.unmapped.length) marks.push(`<span style="color: #6a737d;">cited with no Lean counterpart:</span> ${list(edges.unmapped)}`)
-  if (!edges.paperOnly.length && !edges.leanOnly.length) marks.push(`**↔ edges match${edges.agree.length ? ` (${edges.agree.length})` : ''}**`)
-  if (edges.truncated) marks.push('<span style="color: #6a737d;">(Lean graph truncated)</span>')
+  if (edges.agree.length && !edges.paperOnly.length && !edges.leanOnly.length) marks.push(`**↔ edges match (${edges.agree.length})**`)
   return marks
 }
 
@@ -1112,7 +1128,7 @@ const isObject = row => row?.kind === 'equation' || row?.kind === 'definition' |
 
 /** Whether a theorem's edges differ from its statement's citations in a way
  * to read: a cited item Lean does not use, or a hypothesis Lean adds. */
-export const edgesDiffer = (edges, rowOf) => edges?.measured && (edges.paperOnly.length > 0 || edges.leanOnly.some(k => !isObject(rowOf(k))))
+export const edgesDiffer = (edges, rowOf) => comparable(edges) && (edges.paperOnly.length > 0 || edges.leanOnly.some(k => !isObject(rowOf(k))))
 
 const STORY = {
   agree: ['agree', "↔ cited, and Lean's statement assumes it"],
@@ -1149,7 +1165,7 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
   }
   const lines = []
   const add = (key, story, names = leanNames(key), extra = {}) => lines.push({ key, story, names, link: nextLink(), ...extra })
-  if (edges.measured) {
+  if (comparable(edges)) {
     for (const k of edges.agree) add(k, 'agree')
     for (const k of edges.concluded || []) add(k, 'concluded')
     for (const k of edges.paperOnly) add(k, 'paperOnly')
@@ -1179,9 +1195,9 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
   if (!lines.length) return null
   const links = new Map()
   for (const line of lines) for (const name of line.names) if (!links.has(name.token)) links.set(name.token, line.link)
-  const head = edges.measured
+  const head = comparable(edges)
     ? "Mapping · what the statement cites ⇄ what Lean's statement assumes or concludes"
-    : "Mapping · what the statement cites, and its Lean counterparts · Lean's side not measured: no fresh check record of what its statement uses"
+    : "Mapping · what the statement cites, and its Lean counterparts · Lean's side not measured"
   // Compared with the print as this Lean quoted it, when the paper has changed since.
   const staleHead = row.lean.blocks.some(block => block.kind === 'theorem' && printStale(block))
     ? ' · compared with the statement as this Lean quoted it; the paper has changed it since' : ''
@@ -1200,9 +1216,10 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
     return `<tr data-lk="${line.link}"><td>${paper}</td><td class="lean-map-lean">${lean}</td><td class="${tone}">${escapeHtml(text)}</td><td class="lean-accept"></td></tr>`
   })
   const style = `<style>${lines.map(l => `main:has([data-lk="${l.link}"]:hover) [data-lk="${l.link}"]`).join(',\n')} { background: rgba(37,99,235,0.16); border-radius: 3px; }</style>`
-  return { links, html: `<div class="lean-map">${style}<div class="lean-map-head">${escapeHtml(head + staleHead)}${edges.truncated ? ' · Lean graph truncated' : ''}</div><table>${cells.join('')}</table></div>` }
+  return { links, html: `<div class="lean-map">${style}<div class="lean-map-head">${escapeHtml(head + staleHead)}</div><table>${cells.join('')}</table></div>` }
 }
 
+/** One item: what Lean states for it, its status and where the block is. */
 function itemMarkdown(row, { resultsAbout = false, note = '', rootNamespace = null, uses = [], nameOf = k => k.split('\u0000')[1], rowOf = () => null, chip = null, nextLink = null, defs = null, printedAt = null } = {}) {
   const out = []
   const lean = row.lean
@@ -1336,6 +1353,7 @@ function itemMarkdown(row, { resultsAbout = false, note = '', rootNamespace = nu
     }
     out.push(...printedAtLines(block, row.target, printedAt))
   }
+  out.push(...statementDependencies(lean.edges))
   if (story) out.push(story.html, '')
   if (row.kind === 'claim') for (const block of lean.blocks.filter(b => b.kind === 'structure')) {
     const fieldCount = block.fields?.length || 0
@@ -1437,11 +1455,13 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
   // paper's, differ, or have no check record that says.
   // Counted over what the column shows, so every theorem counted has a place.
   const withEdges = [...shown, ...[...folded.values()].flat()].filter(r => r.lean?.edges)
-  const differ = withEdges.filter(r => edgesDiffer(r.lean.edges, k => rowByKey.get(k)))
+  const complete = withEdges.filter(r => comparable(r.lean.edges))
+  const differ = complete.filter(r => edgesDiffer(r.lean.edges, k => rowByKey.get(k)))
   const unmeasured = withEdges.filter(r => !r.lean.edges.measured).length
-  const explainedCount = withEdges.filter(r => !edgesDiffer(r.lean.edges, k => rowByKey.get(k)) && Object.keys(r.lean.edges.explained || {}).length).length
+  const incomplete = withEdges.length - complete.length - unmeasured
+  const explainedCount = complete.filter(r => !edgesDiffer(r.lean.edges, k => rowByKey.get(k)) && Object.keys(r.lean.edges.explained || {}).length).length
   const edgeSummary = withEdges.length
-    ? `Edges, for ${withEdges.length} mapped theorem${withEdges.length === 1 ? '' : 's'}, against what each statement cites: ${withEdges.length - differ.length - unmeasured - explainedCount} agree, ${explainedCount ? `${explainedCount} differ with a reason in the Lean, ` : ''}${differ.length} differ unexplained${differ.length ? ` (${differ.map(itemName).join(', ')})` : ''}, ${unmeasured} not measured.`
+    ? `Edges, for ${withEdges.length} mapped theorem${withEdges.length === 1 ? '' : 's'}, against what each statement cites: ${complete.length - differ.length - explainedCount} agree, ${explainedCount ? `${explainedCount} differ with a reason in the Lean, ` : ''}${differ.length} differ unexplained${differ.length ? ` (${differ.map(itemName).join(', ')})` : ''}, ${incomplete ? `${incomplete} incomplete, ` : ''}${unmeasured} not measured.`
     : ''
   const shownKeys = new Set(shown.map(r => r.key))
   // A chip goes to an item the column draws; a section has no entry of its own.

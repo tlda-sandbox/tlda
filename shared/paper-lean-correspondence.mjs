@@ -743,6 +743,13 @@ export function edgeCorrespondence(row, { usesByCompanion, itemByDeclaration, ta
   const viaUnused = both.filter(k => k in via && mappedKeys.has(k) && !reached.has(k) && !concluded.has(k))
   return {
     measured: true,
+    // The paper comparison below drops names without a corresponding citation.
+    // Keep each endpoint's direct statement dependencies, including empty lists.
+    direct: theorems.map((block, i) => ({
+      name: block.qualified,
+      assumptions: graphs[i].edges[block.qualified],
+      conclusions: graphs[i].conclusions?.[block.qualified] ?? null,
+    })),
     agree,
     // What the statement cites and Lean's statement concludes rather than
     // assumes: a construction or a verification providing it.
