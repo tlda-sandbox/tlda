@@ -1632,10 +1632,8 @@ export class FleetStore {
     // label — and it is the next application that is rejected. The count is
     // logged rather than repaired, because which of them is on call is not a
     // question this migration can answer.
-    // `chief` joined on 2026-09-12 04:10 EDT, on the same reasoning and in the
-    // same breath as the documentation of the seat: "we should do the makeing
-    // chief and on-call both singleton (non-friendlyname) labels". A seat that
-    // two living agents can hold is not a seat.
+    // `chief` is singleton for the same reason: a seat that two living agents
+    // can hold is not a seat.
     const _labelDefNow = new Date().toISOString();
     const _declareSingleton = this.db.prepare(`
       INSERT INTO label_definitions (label, singleton, created_at, created_by, singleton_set_at, singleton_set_by)

@@ -422,7 +422,7 @@ function lockEnv(lockPath = lockFile()) {
 // ---- hard disable (the owner's kill switch) ----
 //
 // A sentinel file that, while present, makes `tlda-dev pw` REFUSE to open or drive
-// any pooled browser for ANYONE. This is the "no windows on my screen" lock:
+// any pooled browser for ANYONE. This is the lock that keeps browser windows off the screen:
 // agents (and eliza's reaper) all reach the browser through this wrapper, so
 // gating every launch/drive path here is a single chokepoint. Only `status`,
 // `unlock`, `reap`, and `help` work while disabled. Created by `tlda-dev pw lock`,

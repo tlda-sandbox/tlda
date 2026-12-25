@@ -1,7 +1,7 @@
 // The stall probe's mirror image: a panel whose rows collapse to zero with the
 // filter unchanged must name itself in client.log. A refilter legitimately
-// empties the list; same-filter N→0 is the "chat blanks out if i let it sit"
-// report, and the record carries the memo's input length so the first question
+// empties the list; same-filter N→0 is a chat that blanks out when left
+// alone, and the record carries the memo's input length so the first question
 // — buffer wiped (input 0) or render dropped held rows (input nonzero) — is
 // answered without a second instrument.
 import assert from 'node:assert/strict'

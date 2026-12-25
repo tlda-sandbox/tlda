@@ -124,8 +124,8 @@ export class EditCardShapeUtil extends BaseBoxShapeUtil<any> {
     filesJson: T.string,
     editorsJson: T.string,
     // What the edit did, from the server. The card is named for this and did
-    // not carry it: it named the file and the time, and his verdict was that
-    // zero edits were visible in the bridge.
+    // not carry it: it named the file and the time, so no edit was visible in
+    // the bridge.
     changeJson: T.string,
     note: T.string,
     // Who wrote the note. Empty when there is no note. A person's judgment and

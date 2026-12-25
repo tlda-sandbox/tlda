@@ -4,8 +4,8 @@ import { daemonAddress } from '../../shared/agent-move-target.mjs'
 //
 // This used to go to `project.lastSourceMachineId` — one machine, overwritten on
 // every push. So with two people editing, only whoever pushed last received the
-// server's version and everyone else silently fell behind. The spec is "if it's
-// edited on any connected machine, it goes to you", so it goes to all of them.
+// server's version and everyone else silently fell behind. An edit on
+// any connected machine should reach every other, so it goes to all of them.
 //
 // Every connected daemon is offered the mirror. A daemon that does not watch the
 // project, or whose sourceDir is not a git repo, rejects it itself — that is not

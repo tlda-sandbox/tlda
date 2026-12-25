@@ -32,8 +32,7 @@ test('grouped qmd slides produce a navigable chapter and slide TOC', async () =>
  * error anywhere. These two halves are the whole rule — a declared content page
  * must error, and a structural entry, which declares no file, must not.
  *
- * Fixtures are disposable, per AGENTS.md §"NEVER DISCUSS HIS PAPERS. VERIFY ON
- * A NEW PROJECT".
+ * Fixtures are disposable; no real paper is used.
  */
 test('a declared page whose HTML was not produced fails the build', async () => {
   const outputDir = mkdtempSync(join(tmpdir(), 'tlda-toc-missing-page-'))

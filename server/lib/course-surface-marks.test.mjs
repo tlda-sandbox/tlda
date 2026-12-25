@@ -46,15 +46,11 @@ test('the colour is how far the CURRENT version has got', () => {
   assert.equal(markForRow({ app: 'a', preview: null, live: null }).stage, 'here-only')
 })
 
-// "not on preview because its like, just changed and hasnt made it over the
-// network red no triangle". In-flight is not an error, slow is not an error,
-// absent is not an error. He edits constantly, so a triangle on every page in
-// transit would cry wolf until he stopped reading the column — which is how
-// these marks became unreadable the first time.
-// "its mot an error until you know there is an error". Ambiguity is a reason to
-// try, not a failure — and he edits constantly, so triangling every row that is
-// merely behind would put a column of errors in front of him nearly always,
-// until he stopped reading it. That is how this went invisible the first time.
+// A page that has just changed and is not on preview yet is red, with no
+// triangle. In-flight is not an error, slow is not an error, absent is not an
+// error. It is not an error until there is known to be one, and ambiguity is a
+// reason to try. An author edits constantly, so a triangle on every page in
+// transit would cry wolf until they stopped reading the column.
 test('nothing derives a triangle from absence, staleness or being behind', () => {
   for (const row of [
     { app: 'a', preview: 'b', live: 'b' },
@@ -68,7 +64,7 @@ test('nothing derives a triangle from absence, staleness or being behind', () =>
   }
 })
 
-// "try failed → now you know". Only a known outcome makes a triangle, and it is
+// A failed try is a known outcome. Only a known outcome makes a triangle, and it is
 // named at the link the attempt was trying to cross.
 test('a known failure makes the triangle, at the link it happened on', () => {
   const render = markForRow({ app: 'a', preview: 'b', live: 'b', failure: 'chapter.qmd failed to render' })
@@ -80,8 +76,8 @@ test('a known failure makes the triangle, at the link it happened on', () => {
   assert.equal(publish.errorAt, 'live', 'it got to preview, so the attempt that failed was the next one')
 })
 
-// "unkown is an error state dude" — and now it can say WHICH surface, rather
-// than only that one could not be reached.
+// Unknown is an error state, and it says WHICH surface could not be reached
+// rather than only that one could not.
 test('a surface nobody could ask has no stage and names itself', () => {
   const mark = markForRow({ app: 'a', preview: undefined, live: 'a' })
   assert.equal(mark.stage, null, 'we cannot say how far it got')

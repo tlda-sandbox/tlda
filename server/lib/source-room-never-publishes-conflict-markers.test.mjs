@@ -179,8 +179,8 @@ test('reconciling a stale room onto a conflicting revision never publishes confl
 })
 
 test('a held edit is announced to the editor so the file can be marked', async () => {
-  // SKIP ASKED FOR THIS, 2026-08-26 10:58:16 EDT: when two people change the
-  // same lines, mark the affected file in the editor.
+  // When two people change the same lines, the affected file is marked in the
+  // editor.
   //
   // It needs its own test because the mark used to happen BY ACCIDENT. The
   // conflicted merge text was written into the document, the client saw

@@ -153,8 +153,8 @@ test('every gradebook submission entry opens the solution chapter, never the sub
       assert.doesNotMatch(href, /markingAssignment/, `no entry carries the deleted canvas param: ${href}`)
     }
     // The assignment with a book page opens that page, and names no student:
-    // the student is picked on the page. "THERE IS SUPPOSED TO BE A URL FOR A
-    // SINGLE HW WHERE I HAVE THE ABILITY TO MARK."
+    // the student is picked on the page. One homework has one URL where it can
+    // be marked.
     const full = anchors.find(anchor => anchor.textContent.includes('Open submitted work')
       && anchor.closest('tr').textContent.includes('Full homework'))
     assert.ok(full, 'the submitted assignment has an entry link')

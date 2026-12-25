@@ -1,7 +1,6 @@
 // The static analog of a page, over a real socket against a real server.
 //
-// This exists because the app breaks: "I designed for the app to break. Cause
-// all the evidence is that it does break." So the thing under test is not only
+// This exists for when the app breaks. So the thing under test is not only
 // that `/static/<project>/<source>.qmd` resolves — it is that it resolves
 // WITHOUT the canvas. Nothing here opens a room, a viewer, or a sync socket;
 // the fixture is a projects directory and a page-info.json, which is all the

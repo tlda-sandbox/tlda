@@ -3515,7 +3515,7 @@ async function startBot(unit) {
     ...(Object.keys(declaredEnv).length ? ['--bot-env', JSON.stringify(declaredEnv)] : []),
   ], unit)
   if (code === 0) return code
-  // "AND IF YOU FAIL, WAKE". If the ledger has this model under some other name
+  // If the mint fails, wake. If the ledger has this model under some other name
   // the wake starts it; if it has nothing, `wake` says so, and that is the honest
   // end of it — the name belongs to something that is not this bot and there is
   // nobody to wake. Launching anyway would only add a second inert process.

@@ -59,7 +59,7 @@
 // So every cycle now fetches the rendered pages and fails on a page that does
 // not come back as a real SVG. The demo makes real edits to a real project.
 //
-// NEVER POINTED AT ANYTHING OF HIS
+// NEVER POINTED AT ANYONE'S REAL WORK
 //
 // Driving a browser at a project writes fleet shapes into that project's room
 // (six per launch), and this edits files. It therefore refuses any project whose

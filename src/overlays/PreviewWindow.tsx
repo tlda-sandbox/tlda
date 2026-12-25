@@ -114,8 +114,7 @@ export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, Canvas, go
   // refitting the declaration to the new width changed the size of the text
   // (0.813 → 1.125 on a real paper).
   const [openedWidth, setOpenedWidth] = useState(650)
-  // Where the reader dragged the viewer, held until it closes. Skip, 2026-12-10:
-  // "To what extent would it be hard to make the annotation viewer repositionable?"
+  // Where the reader dragged the viewer, held until it closes.
   const [moved, setMoved] = useState<{ left: number; top: number } | null>(null)
   useEffect(() => { if (!data) setMoved(null) }, [data])
   const [opening, setOpening] = useState(false)

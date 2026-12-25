@@ -3,8 +3,8 @@
  * project on a real branch.
  *
  * Specified in docs/source-authority-state-machine.md §"Getting the work back
- * out: the merge operation". Every rule this file implements traces to a
- * message in the 2026-08-22 14:30–14:53 EDT conversation, cited in that table.
+ * out: the merge operation". The table there says which of the rules this file
+ * implements are settled.
  *
  * WHY IT IS A REPLAY AND NOT A MERGE. The shadow repository is built by cloning
  * the project repo and running `git-filter-repo --path` (server/lib/shadow-repo.mjs,

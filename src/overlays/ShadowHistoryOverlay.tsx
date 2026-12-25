@@ -64,10 +64,10 @@ interface Props {
   onStep: (dir: 'older' | 'newer') => void
   /** Jump straight to the oldest build, instead of stepping to it. */
   onJumpOldest?: () => void
-  /* What to do with the version you have scrubbed to. His, 2026-09-12: the
-     compare affordances "can just be on the same control as the scrubber for
-     versions", rather than behind a button in the table of contents that
-     "replicates the version wheel that already exists". Undefined while there
+  /* What to do with the version you have scrubbed to. The
+     compare affordances sit on the same control as the version scrubber, rather
+     than behind a button in the table of contents that would replicate it.
+     Undefined while there
      is no version selected, which is when neither action means anything. */
   onToggleWholeDocumentDiff?: () => void
   wholeDocumentDiffVisible?: boolean

@@ -11,14 +11,13 @@ const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
 // it builds is checked in the app, not here.
 
 test('the gradebook opens the homework page, not a mode and not a student', () => {
-  // "It's just supposed to look like the ordinary solution chapter — it is the
-  // solution chapter — and it's not a mode." The link once sent him to
+  // The page is the ordinary solution chapter, not a mode. The link once went to
   // `?workspace=classroom-problems`, which is that mode.
   // The code, not the word: the comment above the fix names the mode it removed,
   // and a bare /classroom-problems/ matches that comment and fails on the fix.
   assert.doesNotMatch(gradebook, /next\.set\('workspace', 'classroom-problems'\)/)
-  // And it names the homework, never the student: "THERE IS SUPPOSED TO BE A
-  // URL FOR A SINGLE HW WHERE I HAVE THE ABILITY TO MARK." The student is
+  // And it names the homework, never the student: one homework has one URL where
+  // it can be marked. The student is
   // picked on the page, exercise by exercise.
   assert.doesNotMatch(gradebook, /markingStudent/)
   assert.doesNotMatch(gradebook, /next\.set\('student', studentId\)/)

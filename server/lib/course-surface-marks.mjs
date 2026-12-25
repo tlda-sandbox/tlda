@@ -155,9 +155,9 @@ export function markForRow({
     error,
     errorAt,
     // NAME THE TARGET RATHER THAN CALLING IT "the class site". Where a course
-    // publishes is configured, and on 2026-09-20 it was his test site while he
-    // reviewed it -- so "the class site is serving what you wrote" was a
-    // sentence reading as reassurance about a site he did not mean. A row that
+    // publishes is configured, and it can be a test site during review -- so
+    // "the class site is serving what you wrote" would read as reassurance
+    // about a site the reader did not mean. A row that
     // names what it compared stays true when somebody flips `publication.url`,
     // and a reader who was not there can tell which surface answered.
     // Do not name a destination this project does not have. "on preview, not

@@ -126,8 +126,7 @@ const KEYWORDS = [
 // secrets and runtime settings are never read from YAML or a generic config.
 //
 // To widen the recognition window so Deepgram stops cutting off / revising the
-// tail of an utterance ("it keeps eating parts of my text… make our window
-// bigger"), raise endpointing and utterance_end_ms on the connection.
+// tail of an utterance, raise endpointing and utterance_end_ms on the connection.
 const DEFAULT_LISTEN_OPTIONS = {
   model: 'nova-3',
   language: 'en',

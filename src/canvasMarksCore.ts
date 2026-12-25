@@ -517,8 +517,7 @@ export function drawsGroupMeans(fig: Pick<FigureDescriptor, 'annotate' | 'lattic
  * solution.grid's summaries, computed from live dots: per-column group
  * means as pointranges plus the two overall means as horizontal lines.
  * Reproduces the chapter's geometry, not a new design — dodge
- * x+.02*(2w-1), fixed arms ±.08 ("don't worry about the length of the
- * arms"), dashed overall lines. Columns are the two departments: live x
+ * x+.02*(2w-1), fixed arms ±.08 (their length carries no meaning), dashed overall lines. Columns are the two departments: live x
  * is continuous, so a dot belongs to its nearest column (x<0.5 → 0,
  * else 1; an exact 0.5 reads as department 1). Empty groups draw
  * nothing; a singleton draws its point with no arms.

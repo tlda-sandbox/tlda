@@ -19,9 +19,8 @@
 // A resolution stored at mint would freeze the labels an agent held at that
 // moment, so a label gained afterwards would silently stop delivering.
 //
-// He raised `any(my_labels)` as the nicer spelling and then settled for this
-// one with a tech-debt note ("as long as the schema is in place and all the
-// stuff works, that's fine"), because the grammar has no fold operator and
+// `any(my_labels)` would be a nicer spelling. This one is used because the
+// grammar has no fold operator and
 // inventing one for a single use was not worth it.
 export const DEFAULT_SUBSCRIPTION_QUERY = 'to:my_labels'
 export const DEFAULT_SUBSCRIPTION_POLICY = 'immediate'

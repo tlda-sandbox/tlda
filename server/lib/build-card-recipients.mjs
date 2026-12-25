@@ -21,8 +21,7 @@ export const APP_LANE_LABEL = 'on-call'
 export const APP_LANE_ADDRESS = 'on-call & !human & !bot'
 
 //
-// A person's save is not theirs to hear about either: guidance, app section,
-// "An agent's build error ... is never shown or sent to him". A browser edit
+// A person's save is not theirs to hear about either. A browser edit
 // by a person goes to the agents working on the project, like a save with no
 // saver, but it is attributed, so the app lane is not told.
 //

@@ -22,8 +22,7 @@ const { computeFleetHudDefaultAnchor } = await import('../src/overlays/fleet-hud
 // top edge sat at screen 0 and four of six panels reported `bottom: -55`. With
 // marginGap 55 the rule predicts -55 exactly. At deck-top 0 there is no visible
 // margin, so the band is off screen — and that is the behaviour, not a defect:
-// "i can swipe up to the hud if i want to see it. that's the point. invisible
-// unless you want it not to be." No clamp, no pin, no rescue, in any direction.
+// a reader who wants the HUD swipes up to it. No clamp, no pin, no rescue, in any direction.
 // The model below is therefore checked against the live surface rather than
 // assumed.
 
@@ -92,8 +91,8 @@ test('PROPORTION: the deck gap equals the paper gap, both one marginGap', () => 
   assert.equal(800 - deck.bottom, 300 - paper.bottom, 'the two ratios match')
 })
 
-test("his framing: the band sits in the canvas above the strip, on screen", () => {
-  // His 5:38 shot parks the strip top ~288 down with empty canvas above. A
+test("the band sits in the canvas above the strip, on screen", () => {
+  // A real view parks the strip top ~288 down with empty canvas above. A
   // 200px band belongs at bottom 233, top 33: clear of the slides, fully
   // visible, no rescue.
   const { anchor, top, bottom } = deckAnchor({ docNearScreen: 288, boundsExtent: 200 })
