@@ -99,11 +99,17 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
 
   await step('scrolling up keeps bringing in older messages', async () => {
     const height = await page.evaluate(() => window.__painted.panel().clientHeight)
-    const deadline = Date.now() + 150_000
+    // Stuck and slow are different: give up only when nothing older has come
+    // into view for a while, however long the whole way up takes.
+    const started = Date.now()
+    let top = null
+    let since = Date.now()
     while (await reader.position(oldest.mark) === null) {
-      if (Date.now() > deadline) {
-        const seen = await page.evaluate(() => window.__painted.visibleMarks())
-        return [`scrolling up stopped at ${seen[0]?.mark}, after ${reader.olderPages} pages of older messages, and never reached the first message`]
+      const now = (await page.evaluate(() => window.__painted.visibleMarks()))[0]?.mark ?? null
+      if (now !== top) { top = now; since = Date.now() }
+      if (Date.now() - since > 25_000 || Date.now() - started > 480_000) {
+        const why = Date.now() - since > 25_000 ? 'nothing older appeared for 25 seconds' : 'it was still going after 8 minutes'
+        return [`scrolling up got to ${top} after ${reader.olderPages} pages of older messages and never reached the first message: ${why}`]
       }
       await reader.scroll(-height * 0.9)
       await sleep(70)
