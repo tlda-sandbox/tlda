@@ -1,4 +1,4 @@
-// Criterion 8: Skip's default notice text is byte-identical to the quote in
+// Criterion 8: the default notice text is byte-identical to the quote in
 // docs/spec/reread-notice.md — diffed here, not eyeballed. The spec carries the
 // quote as four `> ` lines; the default is those lines joined with spaces.
 import assert from 'node:assert/strict'

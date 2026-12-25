@@ -32,8 +32,8 @@ function decodeSemanticDescriptor(html) {
 }
 
 // The rows are the picture: first 3, the gap marker, the last 2, and one
-// control. Skip: "they were supposed to render literally the same thing out of
-// the database... so they're not supposed to fucking have changed the UI."
+// control. They draw the same thing from the same database, so the UI did not
+// change.
 test('a long thread draws the picture: front, gap marker, tail, one control', () => {
   const html = renderThreadRows(threadRows(1, 16), ctx)
 
@@ -45,9 +45,8 @@ test('a long thread draws the picture: front, gap marker, tail, one control', ()
   assert.equal((html.match(/pretty-expand-btn/g) || []).length, 1)
 })
 
-// Skip, having seen five and three on screen: "it can't be five messages, it's
-// gotta be like three, two." Pin the two sizes, not their sum -- a total alone
-// cannot tell one split from another.
+// Five is too many; it is three and two. Pin the two sizes, not their sum -- a
+// total alone cannot tell one split from another.
 test('the range shows three on top and two below', () => {
   const html = renderThreadRows(threadRows(1, 16), ctx)
   const head = html.slice(0, html.indexOf('pretty-expand-btn'))
@@ -64,8 +63,8 @@ test('the range shows three on top and two below', () => {
   for (const n of [15, 16]) assert.match(tail, new RegExp(`message ${n}\\b`))
 })
 
-// Skip: "we can make it a preference, like, how many messages." The defaults are
-// what he settled on; the card reads whatever the user set.
+// How many messages is a preference with these defaults; the card reads whatever
+// the user set.
 test('the range sizes come from the preference when set', () => {
   const html = renderThreadRows(threadRows(1, 16), { ...ctx, threadRange: { front: 1, tail: 1 } })
   const head = html.slice(0, html.indexOf('pretty-expand-btn'))
@@ -192,10 +191,8 @@ test('the thread rerun evaluates me as the recorded caller', () => {
   assert.equal(task.filters.filterExpression, 'me <> fleet:owner')
 })
 
-// Skip, 2026-08-19 05:37 EDT: "the search you just did returned four results.
-// Nonetheless, there's a button that says show all results. That does nothing
-// other than turn into a collapse button ... If there's nothing to expand, don't
-// put a fucking expand button."
+// When a search returned four results and shows four, there is nothing to
+// expand, so there is no expand button.
 //
 // A search card shows every result it has. The clipped preview it used to expand
 // FROM -- `max-height: 12em` with a fade -- was deleted in b1c3c8a7b because it
@@ -250,9 +247,7 @@ test('a long bash tool call labels the card once', () => {
 
 // The renderer test above cannot see the control wrapped around its HTML. That
 // was the exact hole which let a green suite ship Collapse on every collapsed
-// card. Skip, 8/02 12:25:11 PM EDT, correcting himself on the next line: "your
-// collapse button should be invisible when the card isn't collapsed." / "When
-// the card is collapsed,"
+// card. The collapse button is invisible while the card is collapsed.
 //
 // Pin the mechanism that ships. Visibility is a CSS rule keyed on
 // `thread-middle-open`, set on the shell by the expand click, the restore pass
@@ -286,9 +281,8 @@ test('a collapsed thread does not render the floating collapse control', () => {
 // the rows among the VIEW's `.pretty-more-rows`. Those agree only while a row
 // holds exactly one expand button -- and a thread whose front rows carry a
 // search activity renders a second one, so the marker was written under
-// `:pretty:1` and read back under `:pretty:0`. Skip, 8/12 17:15:36 EDT: "I got
-// the collapse button, but nothing else changed other than a flicker. So it
-// grew instantaneously and then collapsed back."
+// `:pretty:1` and read back under `:pretty:0`. On screen, the card grew at
+// once and then collapsed back.
 //
 // The pairing is now in the markup, so pin the markup.
 test('the gap marker and its rows name each other without counting siblings', () => {

@@ -19,12 +19,11 @@ import { renderActivityGroup, renderEditDiff, renderCodeCard } from '../src/flee
 // that misses the cache is re-rendered, and before this test three ids in this
 // file were `Math.random()`, so a miss could never produce an identical string.
 //
-// Measured on Skip's own tab on 2026-08-22: activity cards whose `data-msg-id`
-// was unchanged received new `browserMountedAtMs` stamps five times, 3-4 cards
-// at once, always one agent's cards while other agents' cards were untouched.
-// Every member here is deterministic on purpose: if the fixture varied, a
-// failure would not distinguish a non-deterministic renderer from a
-// non-deterministic test.
+// Measured in a real tab: activity cards whose `data-msg-id` was unchanged
+// received new `browserMountedAtMs` stamps five times, 3-4 cards at once, always
+// one agent's cards while other agents' cards were untouched. Every member here
+// is deterministic on purpose: if the fixture varied, a failure would not
+// distinguish a non-deterministic renderer from a non-deterministic test.
 const ctx = {
   agentLabel: id => id,
   getNickClass: () => 'nick-agent-0',

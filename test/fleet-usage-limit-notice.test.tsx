@@ -183,10 +183,9 @@ test('an agent with no recorded account gets no move offer, and the notice says 
   } finally { await view.unmount() }
 })
 
-// Skip, 2026-12-01 (chat#11020020): the agent's own line read "You've hit
-// your 5-hour limit · resets 5:10am (America/New_York)" while the card under
-// it said "Reset time unknown", in a run of fragments that was neither a
-// paragraph nor a list.
+// The agent's own line read "You've hit your 5-hour limit · resets 5:10am
+// (America/New_York)" while the card under it said "Reset time unknown", in
+// a run of fragments that was neither a paragraph nor a list.
 const REFUSAL = "You've hit your 5-hour limit · resets 5:10am (America/New_York)"
 const OBSERVED = '2026-12-01T07:55:00.000Z' // 2:55 AM in New York
 

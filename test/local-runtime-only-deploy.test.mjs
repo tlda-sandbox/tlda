@@ -172,8 +172,9 @@ test('docs and hooks name the real option/ref contract', () => {
   const liveDeploy = fs.readFileSync(path.join(root, 'docs/live-deploy.md'), 'utf8')
   const pre = fs.readFileSync(PRE_RECEIVE, 'utf8')
   const post = fs.readFileSync(POST_RECEIVE_DEPLOY, 'utf8')
-  // The invariant lives in docs/live-deploy.md (repo AGENTS.md is Skip's file;
-  // agents leave it alone) plus the event-scoped copy owned outside this repo.
+  // The invariant lives in docs/live-deploy.md (the repository's AGENTS.md
+  // belongs to its owner; agents leave it alone) plus the event-scoped copy
+  // owned outside this repo.
   assert.ok(liveDeploy.includes(`-o ${OPTION}`), 'docs/live-deploy.md names the push option')
   assert.ok(liveDeploy.includes(DAEMON_REF), 'live-deploy.md names the runtime ref')
   assert.ok(liveDeploy.includes('runtimeRoot'), 'live-deploy.md names runtimeRoot')

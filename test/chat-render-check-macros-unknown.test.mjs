@@ -1,13 +1,13 @@
 // The lint must not report a failed measurement as a fact about someone's setup.
 //
-// `checkChatRender` used to take `macros = {}`, and every failure upstream --
-// a 2s fetch timeout, an unbuilt project, a non-ok response -- also produced
-// `{}`. So "could not read your preamble" and "your preamble is empty" arrived
+// `checkChatRender` used to take `macros = {}`, and every failure upstream -- a
+// 2s fetch timeout, an unbuilt project, a non-ok response -- also produced `{}`.
+// So "could not read your preamble" and "your preamble is empty" arrived
 // identically, and the lint chose the second wording: "you have no project
-// preamble set". An agent working in /Users/you/work/bregman-lower-bound got
-// that sentence while 56 macros sat in the project's artifact, made two
-// redundant configuration() calls and filed a report. Skip set his preamble
-// twice for the same reason.
+// preamble set". An agent working in one paper's folder got that sentence while
+// 56 macros sat in the project's artifact, made two redundant configuration()
+// calls and filed a report. A person set their preamble twice for the same
+// reason.
 //
 // Its own words for what it wanted instead: "a correct instrument would have
 // said 'macros didn't load' and I'd have shrugged and used plain LaTeX

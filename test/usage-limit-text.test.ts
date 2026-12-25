@@ -6,7 +6,7 @@ import { usageLimitPeriod, usageLimitReset } from '../src/fleet/usage-limit-text
 const at = (iso: string) => Date.parse(iso)
 
 test('a reset clock in a named zone is the first such time after the refusal', () => {
-  // Skip's screenshot, 2026-12-01: observed 2:55 AM EST.
+  // Observed at 2:55 AM EST.
   assert.deepEqual(usageLimitReset("You've hit your 5-hour limit · resets 5:10am (America/New_York)", '2026-12-01T07:55:00Z'),
     { kind: 'time', atMs: at('2026-12-01T10:10:00Z') })
   // Observed in the evening: the reset is the next morning.

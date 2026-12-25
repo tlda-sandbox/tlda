@@ -4,9 +4,8 @@ import test from 'node:test'
 
 import { readViewportScale, watchViewportScale, type ViewportScaleReading } from '../src/index-viewport-scale.ts'
 
-// Skip, 2026-12-02 (chat#11032809): his phone got stuck zoomed on the index and
-// nothing recorded the page's scale, so iOS zoom and our layout could not be
-// told apart.
+// A phone got stuck zoomed on the index and nothing recorded the page's scale,
+// so iOS zoom and our layout could not be told apart.
 
 function fakeViewport(scale = 1) {
   const target = new EventTarget()
@@ -41,10 +40,10 @@ test('a page that opens zoomed says so', () => {
   assert.equal(readViewportScale(null), null)
 })
 
-// Skip's phone, 2026-12-04 (index-chat-viewport rows): after a rotation or a
-// toolbar change the page sat at scrollY 50 / offsetTop 50 with the keyboard
-// closed, and touches landed about 50px above what was drawn. With the keyboard
-// open iOS legitimately scrolls (offsetTop 378, scrollY 378) to the field.
+// Seen on a phone: after a rotation or a toolbar change the page sat at scrollY
+// 50 / offsetTop 50 with the keyboard closed, and touches landed about 50px
+// above what was drawn. With the keyboard open iOS legitimately scrolls
+// (offsetTop 378, scrollY 378) to the field.
 function fakePage(scrollY: number, focused: string | null) {
   const page = {
     scrollY,

@@ -172,8 +172,8 @@ test('right-link pointer presses and releases stay out of the canvas while other
 })
 
 // The counterfactual, kept in the suite. The same tree WITHOUT our handler must
-// cancel the right-click on the link — that is the defect Skip reported, and a
-// suite that cannot reproduce it is not evidence the fix works.
+// cancel the right-click on the link — that is the reported defect, and a suite
+// that cannot reproduce it is not evidence the fix works.
 function AppWithoutFix() {
   return (
     <ContextMenu.Root modal={false}>

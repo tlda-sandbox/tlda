@@ -40,7 +40,8 @@ test('equal filters share one key regardless of term or clause order', async () 
 test('an event is evaluated once per distinct filter, not once per subscription', async () => {
   const subs = makeSubs();
   const filter = [[['from', 'chief2']]];
-  // Nineteen panels in ONE tab, one filter — Skip's actual shape.
+  // Nineteen panels in ONE tab, one filter, which is a shape seen
+// in real use.
   const tab = { id: 'tab' };
   for (let i = 0; i < 19; i++) subs.subscribe(tab, `panel-${i}`, filter, { humanId: SKIP });
 
@@ -123,7 +124,7 @@ test('dm: is scoped per subscriber, and two humans on one filter cost two evalua
 
   const matched = await subs.match(chat(CHIEF.id, SKIP));
   assert.deepEqual(matched.map((m) => m.subId), ['skip-panel'],
-    "a DM to Skip must not be delivered to another human's dm panel");
+    "a DM to one person must not be delivered to another human's dm panel");
   assert.equal(matched.evaluations, 2, 'one evaluation per distinct (filter, human)');
 });
 
@@ -211,11 +212,11 @@ test('unsubscribing one panel keeps the connection alive for its others', async 
 // --- structural guard: one predicate, not two ---
 
 test('verdict() is the only place membership is decided', async () => {
-  // Skip: "the filtering code should just be one fucking thing. Not two
-  // fucking things that use the same object." Sharing the evaluator is not
-  // enough — two call sites that each decide membership are two
-  // implementations, and two implementations drift. That is how live and
-  // history ended up dropping different sets of protocol messages.
+  // Filtering is one piece of code, not two that share an object. Sharing
+  // the evaluator is not enough — two call sites that each decide
+  // membership are two implementations, and two implementations drift.
+  // That is how live and history ended up dropping different sets of
+  // protocol messages.
   //
   // This asserts it structurally rather than by convention: the module may
   // call the evaluator exactly once, inside verdict(). match() delegates.

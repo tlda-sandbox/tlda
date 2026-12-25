@@ -29,9 +29,9 @@ function delegate(overrides = {}) {
   }
 }
 
-// Skip, 2026-09-26: the delegate card wrapped its title a letter per line on
-// his phone. The header is the readable summary — description, routing,
-// schedule — and the full message + criteria sit behind an expand toggle.
+// The delegate card once wrapped its title a letter per line on a phone. The
+// header is the readable summary — description, routing, schedule — and the
+// full message + criteria sit behind an expand toggle.
 test('a delegate card header carries description, routing, and drag affordance', () => {
   const html = renderChatLine(delegate(), ctx)
   assert.match(html, /lifecycle-card lc-delegate/)

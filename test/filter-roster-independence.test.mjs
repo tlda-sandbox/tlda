@@ -8,11 +8,10 @@
 //
 // In the browser that roster is `_agents`: at most 100 rows per page out of a
 // fleet of 500+, with hibernating agents deliberately not hydrated. Every one
-// of Skip's 19 chat panels filters by friendly name, so a panel whose agent had
-// fallen out of the loaded pages matched nothing at all — while the radio HUD,
-// which compares raw ids and consults no roster, kept showing the same
-// messages. That is the "the messages were fucking there, I was seeing them in
-// radio" report, reduced to a pure function.
+// of a person's 19 chat panels filters by friendly name, so a panel whose agent
+// had fallen out of the loaded pages matched nothing at all — while the radio
+// HUD, which compares raw ids and consults no roster, kept showing the same
+// messages. This is that case, reduced to a pure function.
 //
 // These assertions pin the defect rather than pretend it away. When evaluation
 // runs server-side against the authoritative, unpaginated roster, the partial

@@ -1,5 +1,5 @@
 /**
- * The place stack, against Skip's specification.
+ * The place stack, against its specification.
  *
  * > we maintain a place stack. Right? … there's a place stack can go forward
  * > and back in. Like, a browser has that.

@@ -139,9 +139,9 @@ test('a real scroll up away from the bottom still stops follow', () => {
 })
 
 test('Virtuoso re-anchor after reaching bottom cannot disable follow', () => {
-  // Exact production sequence from Skip's panel at 2026-08-07T16:29:54Z:
-  // the reader had just reached true bottom, then Virtuoso shifted scrollTop
-  // upward 661px without a wheel/touch/pointer gesture.
+  // Exact production sequence from a real panel: the reader had just reached
+  // true bottom, then Virtuoso shifted scrollTop upward 661px without a
+  // wheel/touch/pointer gesture.
   const out = decideFollowTransition(
     {
       top: 37455,

@@ -133,9 +133,9 @@ test('a bot already in the ledger under another name is woken, not minted', asyn
   }
 })
 
-// Skip, 2026-08-19 03:01 EDT: "the fucking bot manager should restart on fucking
-// code change too." The bot here is healthy and its pidfile is live — the ONLY
-// reason it is stopped is that its tree changed, which is the whole behaviour.
+// The bot manager restarts a bot when its code changes. The bot here is healthy
+// and its pidfile is live — the ONLY reason it is stopped is that its tree
+// changed, which is the whole behaviour.
 test('a code change stops a healthy bot so the ordinary start path brings it back', async () => {
   const { dir, home, configDir } = configure()
   const bot = spawn('/bin/sh', ['-c', 'sleep 60'])

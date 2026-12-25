@@ -3,9 +3,9 @@
 // gating on, the real MCP (fleet-tools) with its harness notices recorded, and
 // a daemon socket recording what the server asks of it.
 //
-// The model under test (Skip, 2026-10-24): mail is directed, an agent is
-// notified when its subscription matches, and sleep is transparent -- a
-// notification to an agent nobody is reading for wakes it through its daemon.
+// The model under test: mail is directed, an agent is notified when its
+// subscription matches, and sleep is transparent -- a notification to an agent
+// nobody is reading for wakes it through its daemon.
 import '../server/lib/test-support/wire-env.mjs'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'

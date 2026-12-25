@@ -42,7 +42,8 @@ test('classifyTaskAgentHealth fires pending-pickup, keyed to `at`, once a deferr
   const nowMs = Date.parse('2026-07-30T15:44:19.000Z')
   const task = {
     status: 'pending',
-    delegated_at: '2026-07-30T09:00:00.000Z', // matches the 387m-ago report Skip flagged
+    delegated_at: '2026-07-30T09:00:00.000Z', // matches a real report from 387 minutes
+// before
     metadata: { at: '2026-07-30T15:44:19.000Z' }, // notify just fired
   }
   const agent = { id: 'a1', friendly_name: 'a1', last_seen: '2026-07-30T15:53:00.000Z', runtime_status: { kind: 'ai', status: 'awake' } }
