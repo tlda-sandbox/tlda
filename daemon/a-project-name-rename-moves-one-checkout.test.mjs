@@ -36,7 +36,7 @@ function fixture(t, { lastStarted = 'beta-item' } = {}) {
   git(course, 'init', '-q', '-b', 'main')
   fs.writeFileSync(path.join(course, 'README.md'), '# course\n')
   git(course, 'add', '-A'); git(course, 'commit', '-q', '-m', 'course')
-  const manager = createGitSyncManager({ bindingsFile: path.join(root, 'bindings.json'), daemonId: 'test:test', server: 'http://127.0.0.1:9', log: quiet })
+  const manager = createGitSyncManager({ bindingsFile: path.join(root, 'bindings.json'), daemonId: 'test:test', server: 'http://127.0.0.1:9', token: 'transport-token', log: quiet })
   const items = {}
   for (const name of ['alpha-item', 'beta-item']) {
     const dir = path.join(course, '_projects', name)
@@ -154,6 +154,7 @@ test('a remote that names the old project is moved to the new one', async t => {
   const result = await world.manager.renameProjectName('alpha-item', 'gamma-item')
   assert.equal(result.steps.find(step => step.step === 'set-remote').action, 'set')
   assert.match(snapshot(world).remotes['alpha-item'], /\/git\/gamma-item$/)
+  assert.equal(git(world.items['alpha-item'], 'remote', 'get-url', 'tlda'), 'http://127.0.0.1:9/git/gamma-item', 'the address in the checkout carries no credentials')
   const again = await world.manager.renameProjectName('alpha-item', 'gamma-item')
   assert.deepEqual(again.steps.map(step => step.action), ['already', 'already', 'already', 'already', 'already'], 'a second run finds everything done')
 })
