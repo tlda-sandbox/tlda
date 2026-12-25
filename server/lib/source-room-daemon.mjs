@@ -173,6 +173,8 @@ async function hasCommit(room, revision) {
  * commit itself stays in this checkout when only the requested files are
  * published, so ask about the proposal made from it. Both refs move together
  * when a write is submitted (submitRoomFiles in daemon/git-project-sync.mjs).
+ * After that, a room's checkout moves the ref only onto a revision that has its
+ * branch commit too (fastForwardToAcceptedHead).
  */
 async function guardAccepted(room, guard, accepted) {
   if (await isWorkingAncestor(room, guard, accepted)) return true
