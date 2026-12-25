@@ -125,7 +125,8 @@ So the sequence after a wake is:
    a resumed Claude is given no prompt.
 3. **The server** hands over the notifications: they wait on the broker for
    the agent's consumer, which a Claude's MCP binds once Claude has listed the
-   MCP's tools, showing each notice again until the agent calls a tool
+   MCP's tools, showing each notice again until Claude's session file records
+   it or the agent calls a tool
    (`mcp-server/fleet-tools.mjs` `noteClientListedTools`,
    `mcp-server/lib/broker-inbox.mjs`; see [the message broker](messaging-broker.md)).
    That notice is what starts a woken Claude's first turn.

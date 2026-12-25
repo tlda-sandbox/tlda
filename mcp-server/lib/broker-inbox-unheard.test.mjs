@@ -4,7 +4,7 @@
 // made, and the notice published, from a child process as the server would.
 import assert from 'node:assert/strict'
 import { execFile, spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 
 import { createBrokerInbox } from './broker-inbox.mjs'
+import { createClaudeNoticeReceipts } from './claude-notice-receipts.mjs'
 import { readerSymptom } from '../../server/lib/fleet-broker.mjs'
 
 const NATS_SERVER = process.env.NATS_SERVER || 'nats-server'
@@ -265,4 +266,85 @@ test('ordinary supersession preserves a pending write and the newer retry state'
   for (const deadline = Date.now() + 10_000; !delivered && Date.now() < deadline;) await sleep(50)
   assert.ok(delivered)
   assert.deepEqual(failures, [], 'old completion cannot erase the pending write from a newer notice')
+})
+
+// A Claude as its MCP server sees it: a session file it writes each received
+// notice to, in the shape Claude Code 2 writes them. `listening` is whether
+// its channel handler has registered; `wire` is what the notice carries.
+function claudeSession(t, { withFile = true } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'claude-notice-receipts-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const project = join(dir, 'projects', '-Users-someone-work-garden')
+  mkdirSync(project, { recursive: true })
+  const file = join(project, 'a-session.jsonl')
+  const wire = { eventIds: ['timer:7:2026-01-02T03:04:05.678Z'], publishedAtMs: 1767323045700 }
+  const line = ({ eventIds, publishedAtMs }) => JSON.stringify({
+    type: 'queue-operation', operation: 'enqueue', timestamp: '2026-01-02T03:04:06.000Z', sessionId: 'a-session',
+    content: `<channel source="tlda" event_type="notification" priority="urgent" eventIds="${JSON.stringify(eventIds).replaceAll('"', '&quot;')}" unread="1" publishedAtMs="${publishedAtMs}" fromBroker="true">\n📬 Check your inbox().\n</channel>`,
+  }) + '\n'
+  const session = {
+    shown: 0, listening: true, wire,
+    write: notice => appendFileSync(file, line(notice)),
+    surface: async () => { session.shown++; session.firstShownAt ??= Date.now(); if (withFile && session.listening) session.write(wire); return true },
+  }
+  if (withFile) writeFileSync(file, JSON.stringify({ type: 'user', message: { content: 'an earlier turn' } }) + '\n')
+  const receipts = createClaudeNoticeReceipts({ env: { CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_SESSION_ID: 'a-session' } })
+  session.receipts = { position: receipts.position, received: (_payload, _info, position) => receipts.received(wire, position) }
+  return session
+}
+
+async function showTo(t, agentId, session, { heard = () => false, delays = [400, 400] } = {}) {
+  const { wsUrl, publish } = await broker(t, agentId)
+  const inbox = createBrokerInbox({ url: wsUrl, agentId, surface: session.surface, receipts: session.receipts, heard, unheardRetryDelaysMs: delays })
+  t.after(() => inbox.stop())
+  await inbox.start()
+  await publish('📬 Check your inbox().', 'ctl')
+}
+
+test('a Claude that received the notice but can call no tool is shown it once', { skip, timeout: 60_000 }, async (t) => {
+  const session = claudeSession(t)
+  await showTo(t, 'fleet:at-its-limit', session)
+  await sleep(4000)
+  assert.equal(session.shown, 1)
+})
+
+test('a tool call before the repeat is due leaves it at one showing', { skip, timeout: 60_000 }, async (t) => {
+  const session = claudeSession(t)
+  await showTo(t, 'fleet:quick-tool-call', session, { heard: () => session.firstShownAt !== undefined && Date.now() > session.firstShownAt + 300, delays: [1000, 1000] })
+  await sleep(4000)
+  assert.equal(session.shown, 1)
+})
+
+test('a notice Claude never received is shown again, whatever else its session file holds', { skip, timeout: 60_000 }, async (t) => {
+  const session = claudeSession(t)
+  session.listening = false
+  session.write(session.wire) // the same notice, received before this showing
+  const surface = session.surface
+  session.surface = async () => {
+    const shown = await surface()
+    session.write({ ...session.wire, publishedAtMs: session.wire.publishedAtMs + 1 }) // a later one
+    return shown
+  }
+  await showTo(t, 'fleet:not-listening-yet', session)
+  await sleep(4000)
+  assert.equal(session.shown, 3, 'the first showing and one per retry')
+})
+
+test('a lost notice is shown again even after a turn something else started', { skip, timeout: 60_000 }, async (t) => {
+  const session = claudeSession(t)
+  session.listening = false
+  let heard = false
+  await showTo(t, 'fleet:woken-by-a-person', session, { heard: () => heard, delays: [1000, 1000] })
+  for (const deadline = Date.now() + 5000; !session.shown && Date.now() < deadline;) await sleep(20)
+  heard = true
+  session.listening = true
+  await sleep(4000)
+  assert.equal(session.shown, 2)
+})
+
+test('without a session file the notice is shown again as before', { skip, timeout: 60_000 }, async (t) => {
+  const session = claudeSession(t, { withFile: false })
+  await showTo(t, 'fleet:no-session-file', session)
+  await sleep(4000)
+  assert.equal(session.shown, 3)
 })

@@ -137,6 +137,7 @@ import { matchesLocalParentThread, parentTranscriptContainsToolUse, sessionMayHa
 import { normalizeThreadFilterExpression } from './lib/thread-filter-normalize.mjs';
 import { regionTransferDiff, transferRegion } from './lib/region-transfer.mjs';
 import { brokerSocketUrl, createBrokerInbox } from './lib/broker-inbox.mjs';
+import { createClaudeNoticeReceipts } from './lib/claude-notice-receipts.mjs';
 import { createChannelDiagnostics } from './lib/channel-diagnostics.mjs';
 import { createTerminalNoticeGate, isInboxNoticeText, isOrdinaryAgyMail } from './lib/terminal-notice-gate.mjs';
 import { enqueueCodexInboxNotice, findPendingCodexInboxDoorbell, isOrdinaryCodexInboxNotice } from './lib/codex-inbox-queue.mjs';
@@ -8574,6 +8575,25 @@ let _brokerInboxAgentId = null;
 let _channelDiagnostics = null;
 const TERMINAL_NOTICE_DELIVERIES = { agy: AGY_NOTIFY_DELIVERIES, codex: CODEX_NOTIFY_DELIVERIES };
 
+// What tells one published notice from another, as its channel tag carries it.
+function brokerNoticeIdentity(payload, info) {
+  return {
+    eventIds: payload.timer_firing ? [timerFiringNoticeId(payload.timer_firing)] : payload.event_ids ?? payload.eventIds,
+    publishedAtMs: payload.publishedAtMs ?? (Number.isFinite(Number(info?.timestampNanos)) && Number(info.timestampNanos) > 0
+      ? Math.floor(Number(info.timestampNanos) / 1e6)
+      : undefined),
+  };
+}
+
+// What a Claude's session file says it received (broker-inbox `receipts`).
+export function claudeBrokerReceipts() {
+  const receipts = createClaudeNoticeReceipts({ log: line => process.stderr.write(line + '\n') });
+  return {
+    position: () => receipts.position(),
+    received: (payload, info, position) => receipts.received(brokerNoticeIdentity(payload, info), position),
+  };
+}
+
 // What the broker inbox hands each notification to.
 export async function surfaceBrokerNotice(payload, hold = {}, info = null) {
   const timerFiring = payload.timer_firing;
@@ -8584,7 +8604,7 @@ export async function surfaceBrokerNotice(payload, hold = {}, info = null) {
     if (verdict?.timer_firing_unread === false) return true;
     if (verdict?.timer_firing_unread !== true) return 'hold';
   }
-  const eventIds = timerFiring ? [timerFiringNoticeId(timerFiring)] : payload.event_ids ?? payload.eventIds;
+  const { eventIds, publishedAtMs } = brokerNoticeIdentity(payload, info);
   return deliverChannelNotice(payload.text, {
     event_type: 'notification',
     priority: payload.priority,
@@ -8595,9 +8615,7 @@ export async function surfaceBrokerNotice(payload, hold = {}, info = null) {
       ? `${info.stream}/${info.streamSequence}/${info.timestampNanos}` : null,
     unread: payload.unread,
     msgId: payload.msgId,
-    publishedAtMs: payload.publishedAtMs ?? (Number.isFinite(Number(info?.timestampNanos)) && Number(info.timestampNanos) > 0
-      ? Math.floor(Number(info.timestampNanos) / 1e6)
-      : undefined),
+    publishedAtMs,
     fromBroker: true,
   }, hold);
 }
@@ -8617,7 +8635,10 @@ async function ensureBrokerInbox() {
     surface: surfaceBrokerNotice,
     // Until a Claude has called a tool, a notice shown may have reached no
     // listener; it is handed back and shown again (see `_clientListedTools`).
+    // Not if its session file shows it arrived: a Claude at its usage limit
+    // gets every notice and can call no tool.
     heard: () => _clientHasRequested || !claudeHarness(),
+    receipts: claudeHarness() ? claudeBrokerReceipts() : null,
     log: line => process.stderr.write(line + '\n'),
     diagnostic: (event, detail) => { void _channelDiagnostics?.record(event, detail); },
     ...(TERMINAL_NOTICE_DELIVERIES[harness] ? {
