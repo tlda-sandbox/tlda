@@ -1310,7 +1310,7 @@ test('a name tap can switch a conversation but cannot create one on desktop', ()
 
 test('a shared message tap is consumed without opening a panel, while a task tap opens the task', () => {
   const start = chatSource.indexOf('const handleRecordTap =')
-  const end = chatSource.indexOf('const handleDocLinkClick =', start)
+  const end = chatSource.indexOf('const followRecognizedReference =', start)
   const opened = []
   const h = setup('')
   const tap = runInNewContext(compile(chatSource.slice(start, end) + '\nhandleRecordTap'), {
@@ -1325,18 +1325,78 @@ test('a shared message tap is consumed without opening a panel, while a task tap
   assert.deepEqual(opened, ['fleet:abcd-mw123456'])
 })
 
-test('claimed taps use the same record and agent actions as clicks and suppress the subsequent browser click', () => {
-  const body = functionSource('FleetChatShape.tsx', 'onPointerUp', 'const drag = dragRef.current')
-  for (const handler of ['handleRecordTap', 'handleAgentTap']) {
-    assert.ok(body.includes(handler + '(downTargetEl)'))
-    assert.ok(chatSource.includes(handler + '(e.target as HTMLElement)'))
+// The one list, run with stand-ins that record which opener claimed the element.
+function followsWith({ claims = () => false, open = () => ({}) } = {}) {
+  const start = chatSource.indexOf('const followChatLink =')
+  const end = chatSource.indexOf('const followChatLinkRef', start)
+  const calls = []
+  const opener = name => (...args) => {
+    const target = args.find(arg => arg?.closest)
+    if (!claims(name, target)) return false
+    calls.push(name)
+    return true
   }
-  assert.match(body, /openChatPlaceLink\(editor, downTargetEl/)
-  assert.match(body, /openChatFileCard\(editor, downTargetEl/, 'a tapped non-Markdown file opens its card')
+  const names = ['openChatPlaceLink', 'openProjectPageLink', 'openSourceLineChip', 'openMarkdownChipFromTarget', 'openSourcePlaceChip', 'openChatFileCard', 'handleRecordTap', 'handleAgentTap', 'followRecognizedReference']
+  const follow = runInNewContext(compile(chatSource.slice(start, end) + '\nfollowChatLink'), {
+    useCallback: fn => fn, editor: {}, doc: {}, shapeContainerRef: { current: null }, addToast: assert.fail,
+    openOutlineLink: href => href.includes('outline=') && !!calls.push('outline'),
+    showAnnotationChip: (chip, pinned) => calls.push(`annotation ${chip.id}${pinned ? ' pinned' : ''}`),
+    window: { open: href => { calls.push(`tab ${href}`); return open(href) } },
+    ...Object.fromEntries(names.map(name => [name, opener(name)])),
+  })
+  return { calls, names, follow: html => follow(new JSDOM(html).window.document.querySelector('[data-pressed]')) }
+}
+
+test('a link in chat opens once: here, in a tab, or left to the browser when it refuses the tab', () => {
+  const outside = '<a class="chat-link" href="https://example.org/"><b data-pressed>page</b></a>'
+  const allowed = followsWith()
+  assert.equal(allowed.follow(outside), 'opened')
+  assert.deepEqual(allowed.calls, ['tab https://example.org/'])
+  assert.equal(followsWith({ open: () => null }).follow(outside), 'browser')
+  const outline = followsWith()
+  assert.equal(outline.follow('<a class="chat-link" data-pressed href="https://example.org/?outline=main.tex">outline</a>'), 'opened')
+  assert.deepEqual(outline.calls, ['outline'])
+})
+
+test('an annotation chip opens in the viewer and stays there; plain words open nothing', () => {
+  const chip = followsWith()
+  assert.equal(chip.follow('<span class="ref-chip ref-chip-annotation" id="note"><i data-pressed>Proof note</i></span>'), 'opened')
+  assert.deepEqual(chip.calls, ['annotation note pinned'])
+  const words = followsWith()
+  assert.equal(words.follow('<p data-pressed>words</p>'), null)
+  assert.deepEqual(words.calls, [])
+})
+
+test('each kind of reference is claimed by one opener, and none after it runs', () => {
+  for (const name of followsWith().names) {
+    const link = followsWith({ claims: asked => asked === name })
+    assert.equal(link.follow('<span data-pressed>reference</span>'), 'opened')
+    assert.deepEqual(link.calls, [name])
+  }
+})
+
+test('a click and a press that never became a drag use the same list, and the browser does not repeat a link they followed', () => {
+  const body = functionSource('FleetChatShape.tsx', 'onPointerUp', 'const drag = dragRef.current')
+  assert.ok(body.includes('followChatLinkRef.current(downTargetEl)'))
+  const handler = chatSource.slice(chatSource.indexOf('const handleDocLinkClick ='), chatSource.indexOf('  }, [followChatLink])'))
+  assert.ok(handler.includes('followChatLink(e.target as HTMLElement)'))
   assert.ok(body.indexOf('suppressNativeChipClickUntilRef.current =') < body.indexOf('if (!drag.started)'), 'both tap and drag consume a synthesized click')
   const click = chatSource.slice(chatSource.indexOf('const onClick = (e: Event) => {'), chatSource.indexOf("el.addEventListener('pointerdown', onPointerDown)"))
   assert.ok(click.includes('closest?.(CHAT_DOC_LINK_SELECTOR)'), 'document links are recognized by the shared selector')
   assert.ok(click.indexOf('closest?.(CHAT_DOC_LINK_SELECTOR)') < click.indexOf('suppressNativeChipClickUntilRef.current'), 'cancel navigation even when suppressing a click')
+
+  // Run the click that follows a press, for a followed link and for an unfollowed one.
+  for (const followed of [true, false]) {
+    let cancelled = 0
+    const onClick = runInNewContext(compile(click.slice(0, click.lastIndexOf('}') + 1) + '\nonClick'), {
+      CHAT_DOC_LINK_SELECTOR: 'a.chat-link[data-doc-url]', lastTouchHandled: 1000, Date,
+      suppressNativeChipClickUntilRef: { current: 0 }, pressFollowedLinkRef: { current: followed },
+      handleDocLinkClick: () => assert.fail('the press already handled this link'),
+    })
+    const target = new JSDOM('<a class="chat-link" href="https://example.org/">page</a>').window.document.querySelector('a')
+    onClick({ target, timeStamp: 1100, button: 0, preventDefault: () => { cancelled++ } })
+    assert.equal(cancelled, followed ? 1 : 0)
+  }
 })
 
 test('a mini chat reads its old home record on remount without changing the subscription paging boundary', async () => {

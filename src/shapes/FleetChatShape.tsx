@@ -3769,8 +3769,6 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
   ctxRef.current = ctx
   const semanticOperationPageSize = Math.max(5, Number(getPref('semantic-operation-page-size')) || 40)
 
-  const docRef = useRef<typeof doc>(doc)
-  useEffect(() => { docRef.current = doc }, [doc])
   const shapeContainerRef = useRef<HTMLDivElement | null>(null)
 
   const openMarkdownColumn = useCallback((title: string, sourceEl: HTMLElement, source?: { path?: string; section?: string; url?: string }) => {
@@ -4533,23 +4531,30 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     })
   }, [allItems.length, chatEventBufferKey, chatLogEl, chatMessages.length, filterKey, rawActivityItemKeys, shape.id])
   // Anchored scroll — only mount DOM nodes for visible messages.
-  // Handle clicks on ref-chip annotations → navigate to canvas bounds
-  const handleRefChipClick = useCallback((e: React.MouseEvent) => {
-    const chip = (e.target as HTMLElement).closest('.ref-chip-annotation') as HTMLElement | null
-    if (!chip) return
+  // An annotation chip shows its place in the viewer. The eye before it and a
+  // click on its words ask for the same thing; the click keeps it open.
+  const showAnnotationChip = useCallback((chip: HTMLElement, pinned: boolean) => {
     const boundsStr = chip.dataset.bounds
-    if (boundsStr) {
-      const [x, y, w, h] = boundsStr.split(',').map(Number)
-      if ([x, y, w, h].every(n => isFinite(n))) {
-        e.stopPropagation()
-        editor.zoomToBounds({ x: x - 20, y: y - 20, w: w + 40, h: h + 40 }, { animation: { duration: 300 } })
-        const shapeRef = chip.dataset.shapeRef
-        if (shapeRef) {
-          try { editor.select(shapeRef as any) } catch {}
-        }
-      }
-    }
-  }, [editor])
+    if (!boundsStr) return
+    const [x, y, w, h] = boundsStr.split(',').map(Number)
+    if (![x, y, w, h].every(n => isFinite(n))) return
+    const dotEl = chip.querySelector('.ref-chip-dot') as HTMLElement | null
+    const shapeIds = [chip.dataset.shapeRef, chip.dataset.highlightRef].filter((id): id is string => !!id)
+    // Anchor viewer to the chip element, not the cursor
+    const chipRect = chip.getBoundingClientRect()
+    dispatchManagedAnnotationViewerRequest({
+      surfaceKey: `${shape.id}:annotation:${chip.dataset.shapeRef || chip.dataset.highlightRef || boundsStr}`,
+      bounds: { x, y, w, h },
+      shapeIds,
+      label: chip.textContent?.trim() || 'Annotation',
+      color: dotEl?.style.background || undefined,
+      chipRect: { left: chipRect.left, top: chipRect.top, right: chipRect.right, bottom: chipRect.bottom, width: chipRect.width, height: chipRect.height },
+      owner: currentManagedSurfaceOwner(),
+      source: `${shape.id}:annotation-chip`,
+      viewport: managedViewportSize(),
+      ...(pinned ? { pinned: true } : {}),
+    })
+  }, [shape.id])
 
   const openMarkdownChipFromTarget = useCallback((target: HTMLElement, stopPropagation: () => void): boolean => {
     return openMarkdownChipFromTargetElement({
@@ -4607,39 +4612,93 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     return true
   }, [addToast, editor])
 
-  // Handle clicks on doc-link spans
+  // A theorem, page or label recognized in the text of a message.
+  const followRecognizedReference = useCallback((element: HTMLElement): boolean => {
+    const target = element.closest('.doc-link') as HTMLElement | null
+    if (!target || !doc) return false
+
+    const refType = target.dataset.refType
+
+    let resolved: ResolvedRef | null = null
+
+    if (refType === 'label') {
+      // Label-based ref — page/y are in data attributes
+      const page = parseInt(target.dataset.refPage || '')
+      const yTop = parseFloat(target.dataset.refYTop || '')
+      if (!isNaN(page)) {
+        resolved = { page, pdfY: !isNaN(yTop) ? yTop : undefined }
+      }
+    } else if (refResolver) {
+      const refValue = target.dataset.refValue || ''
+      const envType = target.dataset.envType
+      const ref: DocRef = { type: refType as DocRef['type'], value: refValue, text: target.textContent || '', envType }
+      resolved = refResolver(ref)
+    }
+
+    if (!resolved) return false
+
+    const canvasPos = refToCanvas(resolved, doc.pages, PDF_HEIGHT)
+    if (!canvasPos) return false
+
+    // Update docview shape directly if one exists
+    const mainEd = (window as any).__tldraw_editor__ || editor
+    const lbl = target.dataset.refLabel || resolved.label || ''
+    const region = labelRegions[lbl]
+    const top = resolved.pdfY ?? (region?.page === resolved.page ? region.yTop : 0)
+    const bottom = resolved.pdfYBottom ?? (region?.page === resolved.page ? region.yBottom : top + 200)
+    if (updateReferenceDocviews(mainEd, {
+      label: lbl, page: resolved.page, yTop: top,
+      yBottom: bottom, title: target.textContent || lbl || `p.${resolved.page}`,
+    }) === 0) beginJump(mainEd).centerOnPoint(canvasPos, { animation: { duration: 300 } })
+    return true
+  }, [doc, refResolver, labelRegions, editor])
+
+  // What a click on anything in chat opens. This is the only list: a click asks
+  // it, and so does a press on something draggable that never became a drag.
+  // 'browser' means the link is left for the browser to open.
+  const followChatLink = useCallback((target: HTMLElement): 'opened' | 'browser' | null => {
+    const showError = (message: string) => { addToast({ title: message, severity: 'error' }) }
+    const beside = shapeContainerRef.current
+    if (openChatPlaceLink(editor, target, beside, showError)) return 'opened'
+    // A link to a page of the project being read moves this reader there.
+    if (openProjectPageLink(editor, target, doc, showError)) return 'opened'
+    const link = target.closest('.chat-link') as HTMLAnchorElement | null
+    if (link?.href) {
+      // An outline link opens its outline here, over the chat it was sent in.
+      if (openOutlineLink(link.href)) return 'opened'
+      // Safari can refuse a tab opened as the finger lifts. The browser's own
+      // click on the link then opens it.
+      return window.open(link.href, '_blank') ? 'opened' : 'browser'
+    }
+    const annotation = target.closest('.ref-chip-annotation') as HTMLElement | null
+    if (annotation) {
+      showAnnotationChip(annotation, true)
+      return 'opened'
+    }
+    return openSourceLineChip(target)
+      || openMarkdownChipFromTarget(target, () => {})
+      || openSourcePlaceChip(editor, target, beside, showError)
+      || openChatFileCard(editor, target, beside)
+      || handleRecordTap(target)
+      || handleAgentTap(target)
+      || followRecognizedReference(target) ? 'opened' : null
+  }, [addToast, doc, editor, followRecognizedReference, handleAgentTap, handleRecordTap, openMarkdownChipFromTarget, showAnnotationChip])
+  // The drag handlers stay attached while a document loads or changes.
+  const followChatLinkRef = useRef(followChatLink)
+  followChatLinkRef.current = followChatLink
+  // A press has already followed the link under it, so the click the browser
+  // sends afterwards must not open the address again.
+  const pressFollowedLinkRef = useRef(false)
+
   const handleDocLinkClick = useCallback((e: React.MouseEvent) => {
     if (e.button !== 0) return
     if ((e.target as HTMLElement).closest('a[href]') && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return
-    if (openChatPlaceLink(editor, e.target as HTMLElement, shapeContainerRef.current, message => addToast({ title: message, severity: 'error' }))) {
-      e.preventDefault()
+    const followed = followChatLink(e.target as HTMLElement)
+    if (followed) {
+      if (followed === 'opened') e.preventDefault()
       e.stopPropagation()
       return
     }
-    // A link to a page of the project being read moves this reader there.
-    if (openProjectPageLink(editor, e.target as HTMLElement, doc, message => addToast({ title: message, severity: 'error' }))) {
-      e.preventDefault()
-      e.stopPropagation()
-      return
-    }
-    // Plain URL links — open in new tab (TLDraw intercepts native <a> navigation)
-    const chatLink = (e.target as HTMLElement).closest('.chat-link') as HTMLAnchorElement | null
-    // An outline link opens its outline here, over the chat it was sent in.
-    if (chatLink?.href && openOutlineLink(chatLink.href)) { e.preventDefault(); e.stopPropagation(); return }
-    // Safari can refuse a tab opened as the finger lifts. The browser's own
-    // click on the link then opens it, so cancel that only once a tab is open.
-    if (chatLink?.href) { if (window.open(chatLink.href, '_blank')) e.preventDefault(); return }
-
-    // Also check for annotation chip clicks
-    const chipTarget = (e.target as HTMLElement).closest('.ref-chip-annotation')
-    if (chipTarget) { handleRefChipClick(e); return }
-
-    if (openSourceLineChip(e.target as HTMLElement)) { e.preventDefault(); e.stopPropagation(); return }
-    if (openMarkdownChipFromTarget(e.target as HTMLElement, () => e.stopPropagation())) return
-    if (openSourcePlaceChip(editor, e.target as HTMLElement, shapeContainerRef.current, message => addToast({ title: message, severity: 'error' }))) { e.preventDefault(); e.stopPropagation(); return }
-    if (openChatFileCard(editor, e.target as HTMLElement, shapeContainerRef.current)) { e.preventDefault(); e.stopPropagation(); return }
-    if (handleRecordTap(e.target as HTMLElement)) { e.preventDefault(); e.stopPropagation(); return }
-    if (handleAgentTap(e.target as HTMLElement)) { e.stopPropagation(); return }
 
     // Copy button on code blocks and unified Bash tool headers
     const copyBtn = (e.target as HTMLElement).closest('.code-block-copy') as HTMLElement | null
@@ -4661,45 +4720,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       }
       return
     }
-
-    const target = (e.target as HTMLElement).closest('.doc-link') as HTMLElement | null
-    if (!target || !doc) return
-
-    const refType = target.dataset.refType
-
-    let resolved: ResolvedRef | null = null
-
-    if (refType === 'label') {
-      // Label-based ref — page/y are in data attributes
-      const page = parseInt(target.dataset.refPage || '')
-      const yTop = parseFloat(target.dataset.refYTop || '')
-      if (!isNaN(page)) {
-        resolved = { page, pdfY: !isNaN(yTop) ? yTop : undefined }
-      }
-    } else if (refResolver) {
-      const refValue = target.dataset.refValue || ''
-      const envType = target.dataset.envType
-      const ref: DocRef = { type: refType as DocRef['type'], value: refValue, text: target.textContent || '', envType }
-      resolved = refResolver(ref)
-    }
-
-    if (!resolved) return
-
-    const canvasPos = refToCanvas(resolved, doc.pages, PDF_HEIGHT)
-    if (!canvasPos) return
-
-    e.stopPropagation()
-    // Update docview shape directly if one exists
-    const mainEd = (window as any).__tldraw_editor__ || editor
-    const lbl = target.dataset.refLabel || resolved.label || ''
-    const region = labelRegions[lbl]
-    const top = resolved.pdfY ?? (region?.page === resolved.page ? region.yTop : 0)
-    const bottom = resolved.pdfYBottom ?? (region?.page === resolved.page ? region.yBottom : top + 200)
-    if (updateReferenceDocviews(mainEd, {
-      label: lbl, page: resolved.page, yTop: top,
-      yBottom: bottom, title: target.textContent || lbl || `p.${resolved.page}`,
-    }) === 0) beginJump(mainEd).centerOnPoint(canvasPos, { animation: { duration: 300 } })
-  }, [doc, refResolver, labelRegions, editor, handleRefChipClick, openMarkdownChipFromTarget, handleAgentTap, handleRecordTap, addToast])
+  }, [followChatLink])
 
   const inputAreaRef = useRef<HTMLDivElement>(null)
   const terminalTopRef = useRef<HTMLDivElement>(null)
@@ -5293,32 +5314,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     // from the eye before the chip (src/previewEye.ts).
     function onAnnotationOver(chip: HTMLElement) {
       if (annotationHoverTimerRef.current) clearTimeout(annotationHoverTimerRef.current)
-      annotationHoverTimerRef.current = setTimeout(() => {
-        const boundsStr = chip.dataset.bounds
-        if (!boundsStr) return
-        const [x, y, w, h] = boundsStr.split(',').map(Number)
-        if (![x, y, w, h].every(n => isFinite(n))) return
-        // Extract label and color from the chip
-        const label = chip.textContent?.trim() || 'Annotation'
-        const dotEl = chip.querySelector('.ref-chip-dot') as HTMLElement | null
-        const color = dotEl?.style.background || undefined
-        const shapeIds: string[] = []
-        if (chip.dataset.shapeRef) shapeIds.push(chip.dataset.shapeRef)
-	        if (chip.dataset.highlightRef) shapeIds.push(chip.dataset.highlightRef)
-	        // Anchor viewer to the chip element, not the cursor
-	        const chipRect = chip.getBoundingClientRect()
-	        dispatchManagedAnnotationViewerRequest({
-	          surfaceKey: `${shape.id}:annotation:${chip.dataset.shapeRef || chip.dataset.highlightRef || boundsStr}`,
-	          bounds: { x, y, w, h },
-	          shapeIds,
-	          label,
-	          color,
-	          chipRect: { left: chipRect.left, top: chipRect.top, right: chipRect.right, bottom: chipRect.bottom, width: chipRect.width, height: chipRect.height },
-	          owner: currentManagedSurfaceOwner(),
-	          source: `${shape.id}:annotation-chip`,
-	          viewport: managedViewportSize(),
-	        })
-	      }, 500)
+      annotationHoverTimerRef.current = setTimeout(() => showAnnotationChip(chip, false), 500)
     }
 
     function onAnnotationOut(related: Element | null) {
@@ -5336,7 +5332,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       unbindAnnotationEyes()
       if (annotationHoverTimerRef.current) clearTimeout(annotationHoverTimerRef.current)
     }
-  }, [chatLogEl, shape.id])
+  }, [chatLogEl, showAnnotationChip])
 
   const agentHover = useFleetAgentHoverActions()
   const agentByIdRef = useRef(agentById)
@@ -7141,7 +7137,6 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
     // means a drag-to-scroll that lifts off on a chip does NOT fire an open;
     // the timestamp dedupe stops a mouse `click` from double-firing.
     let downX = 0, downY = 0, lastTouchHandled = 0
-    let tapOpenedLink = false
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
       downX = e.clientX; downY = e.clientY
@@ -7156,7 +7151,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       if (Math.abs(e.clientX - downX) > 16 || Math.abs(e.clientY - downY) > 16) return
       lastTouchHandled = e.timeStamp
       handleDocLinkClick(e as any)
-      tapOpenedLink = e.defaultPrevented
+      pressFollowedLinkRef.current = e.defaultPrevented
     }
     const onClick = (e: Event) => {
       // A reference is a real link now (chat-render.mjs referenceTag), so a
@@ -7171,11 +7166,10 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
         if (mouse.metaKey || mouse.ctrlKey || mouse.shiftKey || mouse.altKey || mouse.button !== 0) return
         e.preventDefault()
       }
-      if (Date.now() < suppressNativeChipClickUntilRef.current) return
-      if (e.timeStamp - lastTouchHandled < 700) {
-        // The tap already followed this link. Left alone, the browser would
-        // open its address a second time, in a new tab.
-        if (tapOpenedLink && (e.target as Element | null)?.closest?.('.chat-link')) e.preventDefault()
+      if (Date.now() < suppressNativeChipClickUntilRef.current || e.timeStamp - lastTouchHandled < 700) {
+        // Left alone, the browser would open a followed link's address a
+        // second time, in a new tab.
+        if (pressFollowedLinkRef.current && (e.target as Element | null)?.closest?.('.chat-link')) e.preventDefault()
         return
       }
       handleDocLinkClick(e as any)
@@ -7903,6 +7897,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       dragRef.current = null
       restoreHeldTouchAction()
       suppressNativeChipClickUntilRef.current = Date.now() + 700
+      pressFollowedLinkRef.current = false
       if (!drag.started) {
         if (drag.held) {
           downTargetEl = null
@@ -7914,13 +7909,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
         // for every pointer type; suppress a follow-up native mouse click if the
         // browser still emits one.
         if (downTargetEl) {
-          if (!openChatPlaceLink(editor, downTargetEl, shapeContainerRef.current, message => addToast({ title: message, severity: 'error' }))
-            && !openProjectPageLink(editor, downTargetEl, docRef.current, message => addToast({ title: message, severity: 'error' }))
-            && !handleRecordTap(downTargetEl)
-            && !handleAgentTap(downTargetEl)
-            && !openSourceLineChip(downTargetEl)
-            && !openMarkdownChipFromTarget(downTargetEl, () => {})
-            && !openSourcePlaceChip(editor, downTargetEl, shapeContainerRef.current, message => addToast({ title: message, severity: 'error' }))) openChatFileCard(editor, downTargetEl, shapeContainerRef.current)
+          pressFollowedLinkRef.current = followChatLinkRef.current(downTargetEl) === 'opened'
         }
         downTargetEl = null
         return
@@ -7987,7 +7976,7 @@ function FleetChatInner({ shape, maximize, senderDragCanvas, showUnreadRail }: F
       document.removeEventListener('pointerup', clearPendingPointer, { capture: true })
       document.removeEventListener('pointercancel', clearPendingPointer, { capture: true })
     }
-  }, [addToast, chatLogEl, editor, interactionFrame, senderDragEditor, senderDragFrame, handleAgentTap, handleRecordTap, openMarkdownChipFromTarget, suppressSkillHoverDuringChatDrag])
+  }, [addToast, chatLogEl, editor, interactionFrame, senderDragEditor, senderDragFrame, suppressSkillHoverDuringChatDrag])
 
   // Deleting an in-flight pill belongs to unmount alone, so it is its own effect.
   // It used to sit in the cleanup above, which re-runs on every dep change --
