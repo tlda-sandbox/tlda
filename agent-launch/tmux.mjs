@@ -1014,6 +1014,10 @@ export function claudeStartupDialogAction(pane = '', { cwd } = {}) {
 // A question can be on screen briefly while Claude redraws after a key.
 const UNKNOWN_QUESTION_MS = 15_000
 
+// The conversation is on screen, so Claude has started. A question now (a
+// usage limit, a permission) belongs to the running agent, not to its launch.
+const conversationShown = pane => /^\s*⎿|^❯ .*Call login\(\)/m.test(pane)
+
 export async function dismissDevchannels(session, {
   // Deadline clears the measured maximum: a loaded box took 80 seconds
   // (ten presses over 80s at load 60) to clear one dialog, so anything at
@@ -1052,8 +1056,10 @@ export async function dismissDevchannels(session, {
     try {
       const pane = await read()
       const dialog = pane != null && checkClaudeWorkspace(pane, cwd)
-      if (dialog) await send(dialog.key)
-      return dialog?.key === 'Enter'
+      if (!dialog || !await send(dialog.key)) return false
+      if (dialog.key !== 'Enter') return false
+      console.log(`[claude-startup] trusted ${JSON.stringify(cwd)} for ${session}`)
+      return true
     } finally {
       lock?.release()
     }
@@ -1075,6 +1081,7 @@ export async function dismissDevchannels(session, {
       }
       const action = claudeStartupDialogAction(pane, { cwd })
       if (!action && dialogAwaitingKeypress(pane)) {
+        if (conversationShown(pane)) return false
         waitingSince ??= now()
         if (now() - waitingSince >= UNKNOWN_QUESTION_MS) {
           onStartupProblem?.({ stopped: false, text: pane.trim() })

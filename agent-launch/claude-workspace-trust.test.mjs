@@ -264,4 +264,17 @@ test('a question the launcher does not answer is passed on once, and never answe
   const passing = observeStartup(({ now }) => now < 10_000 ? question : composer)
   assert.equal(await passing.done, false)
   assert.deepEqual(passing.problems, [], 'one that clears by itself is not reported')
+  // Captured from an agent that woke on an account at its limit.
+  const limited = observeStartup(answered(currentDialog(), `
+❯ 💻 Call login() with the tlda MCP server. Then call inbox() to check for a pending task.
+  ⎿  You've hit your monthly spend limit · your weekly limit resets 3pm (America/New_York)
+
+  What do you want to do?
+❯ 1. Stop and wait for limit to reset
+  2. Upgrade your plan
+
+  Enter to confirm · Esc to cancel
+`))
+  assert.equal(await limited.done, false)
+  assert.deepEqual(limited.problems, [], 'an agent already running at its usage limit has started')
 })
