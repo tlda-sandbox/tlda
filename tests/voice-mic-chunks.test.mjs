@@ -1,0 +1,137 @@
+// The real capture worklet behind a fake microphone, feeding the real voice
+// code: audio reaches the page in chunks, and none of it is lost or cut off.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import vm from 'node:vm'
+import { JSDOM } from 'jsdom'
+
+const RATE = 48000
+const QUANTUM = 128
+const source = readFileSync(new URL('../public/deepgram-capture-worklet.js', import.meta.url), 'utf8')
+
+function newProcessor(post) {
+  const scope = { sampleRate: RATE, currentFrame: 0, AudioWorkletProcessor: class { port = { postMessage: post } } }
+  let Processor
+  vm.runInNewContext(source, Object.assign(scope, { registerProcessor: (_name, ctor) => { Processor = ctor } }))
+  const processor = new Processor()
+  const quantum = value => {
+    processor.process([value === null ? [] : [new Float32Array(QUANTUM).fill(value)]])
+    scope.currentFrame += QUANTUM
+  }
+  return { processor, quantum }
+}
+const samples = message => [...new Int16Array(message.pcm ?? message)]
+const isPcm = message => message.pcm || message.byteLength
+
+test('chunks carry the same samples and clock as single quanta, and a gap is never bridged', () => {
+  const single = [], chunked = []
+  const a = newProcessor(m => single.push(m)), b = newProcessor(m => chunked.push(m))
+  a.processor.port.onmessage({ data: { type: 'capture-clock' } })
+  b.processor.port.onmessage({ data: { type: 'capture-clock', chunkMs: 20 } })
+  for (let i = 0; i < 100; i++) for (const mic of [a, b]) mic.quantum(i === 50 ? null : (i % 40) / 50)
+  b.processor.port.onmessage({ data: { type: 'flush', id: 1 } })
+
+  assert.equal(single.length, 99)
+  assert.ok(chunked.filter(isPcm).length <= 15, `${chunked.length} messages`)
+  assert.deepEqual(chunked.filter(isPcm).flatMap(samples), single.flatMap(samples))
+  // Every chunk ends where one of the single quanta did, so a word's time is unchanged.
+  const ends = new Set(single.map(m => m.endTime))
+  for (const m of chunked.filter(isPcm)) assert.ok(ends.has(m.endTime), String(m.endTime))
+  assert.ok(chunked.some(m => m.endTime === 50 * QUANTUM / RATE), 'audio before the gap is posted at the gap')
+  assert.equal(chunked.at(-1).flushed, 1)
+})
+
+let mic = null
+let workletAnswers = true
+const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://example.test/?pw=1', pretendToBeVisual: true })
+const track = { label: 'Microphone', muted: false, enabled: true, readyState: 'live', getSettings: () => ({ sampleRate: 16000, channelCount: 1 }), stop() {} }
+dom.window.__TLDA_CONFIG__ = {
+  name: 'voice-mic-chunks-test',
+  database: { http: 'https://example.test', ws: 'wss://example.test' },
+  store: { http: 'https://example.test', ws: 'wss://example.test' },
+  licenseKey: '',
+}
+Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+  userAgent: 'Mozilla/5.0 Chrome/125 Safari/537.36', maxTouchPoints: 0, sendBeacon: () => true,
+  permissions: { query: async () => ({ state: 'granted' }) },
+  mediaDevices: { getUserMedia: async () => ({ getAudioTracks: () => [track], getTracks: () => [track] }), addEventListener() {}, removeEventListener() {} },
+} })
+const realSetInterval = globalThis.setInterval
+Object.assign(globalThis, {
+  window: dom.window, document: dom.window.document, location: dom.window.location, localStorage: dom.window.localStorage,
+  Event: dom.window.Event, Blob: dom.window.Blob, MutationObserver: dom.window.MutationObserver,
+  requestAnimationFrame: cb => setTimeout(() => cb(Date.now()), 0), cancelAnimationFrame: id => clearTimeout(id),
+  setInterval: (...args) => { const timer = realSetInterval(...args); timer?.unref?.(); return timer },
+  BroadcastChannel: class { postMessage() {} close() {} },
+  fetch: async () => ({ ok: true, json: async () => ({}) }),
+  WebSocket: { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 },
+  AudioContext: class {
+    state = 'running'; currentTime = 0; audioWorklet = { addModule: async () => {} }
+    async resume() {} async close() {}
+    createMediaStreamSource() { return { connect() {}, disconnect() {} } }
+  },
+  // Messages cross between the page and the audio thread asynchronously.
+  AudioWorkletNode: class {
+    constructor() {
+      const port = this.port = { onmessage: null, postMessage: data => setTimeout(() => { if (workletAnswers || data.type !== 'flush') mic.processor.port.onmessage({ data }) }, 0) }
+      mic = newProcessor(data => setTimeout(() => port.onmessage?.({ data }), 0))
+    }
+    disconnect() {}
+  },
+})
+const { __test, setVoiceTarget, submitWhenVoiceFinal } = await import('../src/voice.mjs')
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+async function dictate() {
+  __test.resetForVoiceTest()
+  __test.forceDeepgram()
+  __test.setRecording(true)
+  const textarea = document.body.appendChild(document.createElement('textarea'))
+  setVoiceTarget(textarea, { getSendTargets: () => ['fleet:test'], getAgentNames: () => ({ 'fleet:test': 'test' }) })
+  const sent = []
+  __test.setRelaySocket({ readyState: 1, bufferedAmount: 0, send: data => {
+    const entry = typeof data === 'string' ? JSON.parse(data).type : new Int16Array(data)
+    if (entry !== 'log') sent.push(entry)
+  } })
+  await __test.startDeepgramMic()
+  await wait(5)
+  // Ten quanta is one chunk and part of the next.
+  for (let i = 0; i < 10; i++) mic.quantum(0.25)
+  await wait(5)
+  __test.deepgramMessage({ type: 'transcript', epoch: __test.state().speechEpoch, text: 'last syllable', is_final: false })
+  return sent
+}
+const finish = () => __test.deepgramMessage({ type: 'transcript', epoch: __test.state().speechEpoch, text: 'last syllable.', is_final: true, from_finalize: true })
+const heard = sent => sent.filter(x => typeof x !== 'string').reduce((sum, pcm) => sum + pcm.length, 0)
+const spoken = Math.ceil(10 * QUANTUM / 3)
+
+test('Enter sends the last partial chunk before it asks for the final words', async () => {
+  let submitted = false
+  try {
+    const sent = await dictate()
+    assert.ok(heard(sent) > 0 && heard(sent) < spoken, 'part of the speech is still in the worklet')
+    assert.equal(submitWhenVoiceFinal(() => { submitted = true }), true)
+    await wait(20)
+    assert.equal(sent.at(-1), 'finalize')
+    assert.equal(sent.filter(x => x === 'finalize').length, 1)
+    assert.ok(Math.abs(heard(sent) - spoken) <= 1, `${heard(sent)} of ${spoken} samples`)
+    await wait(60)
+    assert.equal(sent.filter(x => x === 'finalize').length, 1, 'the fallback does not ask twice')
+    finish()
+    assert.equal(submitted, true)
+  } finally { __test.resetForVoiceTest() }
+})
+
+test('a worklet that never answers does not hold up a send', async () => {
+  workletAnswers = false
+  let submitted = false
+  try {
+    const sent = await dictate()
+    assert.equal(submitWhenVoiceFinal(() => { submitted = true }), true)
+    await wait(80)
+    assert.equal(sent.at(-1), 'finalize')
+    finish()
+    assert.equal(submitted, true)
+  } finally { workletAnswers = true; __test.resetForVoiceTest() }
+})
