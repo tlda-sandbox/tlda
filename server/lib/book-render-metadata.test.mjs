@@ -257,7 +257,8 @@ test('the immutable source resolver requires manifest membership, absence, exact
   const secondaryTree = await secondaryGit.acceptRevision({ project: 'secondary', files, message: 'build inputs' })
   const secondaryCarrier = await secondaryGit.acceptRevision({ project: 'secondary', parent: secondaryTree, files, message: buildTreeMessageBody(secondaryTree) })
   secondaryStore.recordRevisionAdmission('secondary', secondaryCarrier, 1)
-  await assert.rejects(readLinkedBookRenderMetadata('secondary', secondaryCarrier, ['chapters/member.qmd'], { primary: 'index' }),
+  const readAs = (project, carrier) => readLinkedBookRenderMetadata(project, carrier, ['chapters/member.qmd'], { primary: 'index' })
+  await assert.rejects(readAs('secondary', secondaryCarrier),
     /no readable, root-matching.*no-project/, 'a secondary carrier cannot consume the completed primary-book item')
   // A linked member of the primary book (e.g. a sibling chapter or homework
   // building inside the primary book) CAN resolve completed primary-book siblings.
@@ -273,6 +274,17 @@ test('the immutable source resolver requires manifest membership, absence, exact
   await assert.rejects(readLinkedBookRenderMetadata('sibling', siblingCarrier, ['chapters/member.qmd'], { primary: 'other-book' }),
     /no readable, root-matching.*no-project/, 'a linked member does not resolve completed items under a different primary')
   assert.deepEqual((await read(['chapters/member.qmd']))[0], input, 'the primary carrier still reads it')
+
+  // The same holds for a released page archived without being completed: a
+  // project in the book reads it, one outside is refused, and so is an
+  // unreleased page.
+  await updateProject('member', { completedBook: undefined })
+  await assert.rejects(readAs('sibling', siblingCarrier), /lacks ready: true/)
+  const rereleased = await memberGit.acceptRevision({ project: 'member', parent: restored,
+    files: [{ path: 'chapters/member.qmd', content: '---\ntitle: Retained\nready: true\n---\nPrivate body' }], message: 'released again' })
+  memberStore.recordRevisionAdmission('member', rereleased, 4)
+  assert.deepEqual((await readAs('sibling', siblingCarrier))[0].metadata, { title: 'Retained', ready: true })
+  await assert.rejects(readAs('secondary', secondaryCarrier), /no readable, root-matching.*no-project/)
   rmSync(join(out, 'member.html'))
   await assert.rejects(read(['chapters/member.qmd']), /no readable, root-matching.*no-project/, 'cached membership cannot invent a removed retained page')
 })
