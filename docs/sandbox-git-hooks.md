@@ -35,10 +35,11 @@ git -C <repository> config --local remote.sandbox.tldaSandboxPushOnly refs/heads
 
 An empty, malformed, or repeated setting blocks all hook pushes to that
 remote. Automatic tag following is disabled for a restricted push. An absent
-setting leaves all ordinary branch tips eligible. On a
-restricted remote, a project rename can publish the new branch if it is the
-selected ref and leaves the old remote branch in place. Exclusions still apply
-to the selected ref.
+setting leaves all ordinary branch tips eligible. When the selected ref is a
+project's work branch and the project is renamed, the setting (and a matching
+`remote.<name>.push`) changes to the new branch, which replaces the old one on
+the remote. A remote restricted to any other ref is left as it is and logged as
+not renamed. Exclusions still apply to the selected ref.
 
 An existing sync retains exclusive ownership of its destination refs. Before
 installing alongside one, record every exact destination or trailing-star
@@ -65,8 +66,8 @@ repository, remote, destination ref, commit, push results and failures. A
 legacy-owned ref is logged as skipped before authentication or network work.
 Diverged branches, including `main`, fail with Git's refusal inline: the worker
 never force-pushes branch tips, merges, or retries a failed push. A project
-rename on an unrestricted remote can delete the old branch with a lease if
-its remote tip is contained in the new branch and both refs are eligible.
+rename can delete the old branch with a lease if the new branch is on the
+remote, holds the old remote tip, and both refs are eligible.
 After a rejected push, it reads the remote tip once. An exact match to the
 requested commit is recorded as pushed; a different or unreadable remote tip
 remains a failure with both observations inline.

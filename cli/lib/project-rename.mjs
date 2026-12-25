@@ -27,6 +27,10 @@ export function renameReportLines(report) {
       detail = (phase.followed || []).map(f => `${f.daemonKey} ${f.sourceDir}`).join('; ') || 'no linked checkouts'
     }
     lines.push(`${PHASE_TITLES[phase.phase] || phase.phase}${detail ? `: ${detail}` : ''}`)
+    for (const { sandbox } of phase.followed || []) {
+      if (sandbox?.error) lines.push(`GitHub branch NOT renamed: ${sandbox.error}`)
+      else if (sandbox?.launched) lines.push(`GitHub branch: being renamed in the background; the result goes to ${sandbox.log || 'the checkout’s .git/sandbox-push.log'}`)
+    }
   }
   return lines
 }

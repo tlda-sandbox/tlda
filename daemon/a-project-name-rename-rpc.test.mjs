@@ -63,10 +63,10 @@ async function fixture(t) {
   await manager.sync(Object.keys(items).map(name => ({ name, mainFile: `${name}.qmd` })), { prepareOnly: true })
   const sent = []
   let reply = { ok: true }
-  const rename = new Function('sourceSync', 'sendMsgWithReply', 'path', 'prepareProjectAgentDirectoryMove', 'ACTIVE_ENV', 'mintStore', 'permissionLedger', 'PROJECT_WORLDS_FILE', `
+  const rename = new Function('sourceSync', 'sendMsgWithReply', 'fs', 'path', 'prepareProjectAgentDirectoryMove', 'ACTIVE_ENV', 'mintStore', 'permissionLedger', 'PROJECT_WORLDS_FILE', `
     ${handlerSource}
     return rpcRenameProjectName;
-  `)(manager, async message => { sent.push(message); if (reply instanceof Error) throw reply; return reply }, path, () => () => null, 'test', null, null, null)
+  `)(manager, async message => { sent.push(message); if (reply instanceof Error) throw reply; return reply }, fs, path, () => () => null, 'test', null, null, null)
   const bindingId = name => manager.bindingRecords().find(item => item.project === name).bindingId
   return {
     root, course, manager, items, sent, rename, bindingId,
@@ -103,6 +103,42 @@ test('a course item is renamed with its directory, registered, and watched again
   assert.equal(courseItemLinkRefusal({ project: 'gamma-item', sourceDir: moved }), null, 'the item sits where a course item named gamma-item belongs')
   assert.equal(git(moved, 'ls-files', '*.qmd'), 'gamma-item.qmd', 'a course item\'s file carries its new name (D5)')
   assert.equal(git(moved, 'status', '--porcelain'), '', 'the working tree is clean')
+})
+
+test('a check runs every refusal and changes nothing, ready or not', async t => {
+  const world = await fixture(t)
+  const dir = world.items['alpha-item']
+  const ask = params => world.rename({ project: 'alpha-item', newName: 'gamma-item', expectedSourceDir: dir, bindingId: world.bindingId('alpha-item'), checkOnly: true, ...params })
+  const before = state(world)
+  assert.equal((await ask()).ready, true)
+  assert.deepEqual(state(world), before)
+  await assert.rejects(ask({ bindingId: 'not-the-binding' }), /refused, nothing changed: expected binding/)
+
+  const taken = path.join(world.course, '_projects', 'gamma-item')
+  fs.mkdirSync(taken)
+  await assert.rejects(ask(), /refused, nothing changed: .*_projects\/gamma-item already exists/)
+  fs.rmdirSync(taken)
+
+  const mergeHead = git(dir, 'rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD')
+  fs.writeFileSync(mergeHead, `${git(dir, 'rev-parse', 'HEAD')}\n`)
+  await assert.rejects(ask(), /refused, nothing changed: a merge is in progress/)
+  fs.rmSync(mergeHead)
+
+  git(world.course, 'branch', 'tlda/gamma-item', 'main')
+  await assert.rejects(ask(), /refused, nothing changed: refs\/heads\/tlda\/gamma-item already exists/)
+  git(world.course, 'branch', '-D', 'tlda/gamma-item')
+  assert.deepEqual(state(world), before)
+  assert.equal(world.sent.length, 0)
+})
+
+test('a check refuses while linked checkouts are still starting, saying how far it is', async t => {
+  const world = await fixture(t)
+  const dir = world.items['alpha-item']
+  const ask = () => world.rename({ project: 'alpha-item', newName: 'gamma-item', expectedSourceDir: dir, bindingId: world.bindingId('alpha-item'), checkOnly: true })
+  const starting = world.manager.sync([], { prepareOnly: true })
+  await assert.rejects(ask(), /refused, nothing changed: this machine's daemon is still starting \(\d of 2 linked checkouts checked\)/)
+  await starting
+  assert.equal((await ask()).ready, true)
 })
 
 test('a guard that does not match the binding refuses, changing nothing', async t => {

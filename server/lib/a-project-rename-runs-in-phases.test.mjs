@@ -47,7 +47,7 @@ async function world(t, { daemon = 'current', primaryBook = null, stopAt = null 
   const checkout = '/work/deck-a'
   const calls = []
   const events = []
-  const state = { connected: daemon !== 'offline', followed: false, failFollow: null }
+  const state = { connected: daemon !== 'offline', followed: false, failFollow: null, notReady: null }
   const operation = createProjectRenameOperation({
     projectsDir,
     bindingsFor: name => Object.values(readRegistry().bindings).filter(binding => binding.project === name),
@@ -62,6 +62,12 @@ async function world(t, { daemon = 'current', primaryBook = null, stopAt = null 
         assert.equal(params.bindingId, 'b1')
         state.followed = true
         return { renamed: true, sourceDir: checkout }
+      }
+      if (op === 'project-source-rename-check') {
+        if (daemon === 'no-check') throw new Error('unknown op: project-source-rename-check')
+        assert.deepEqual([params.expectedSourceDir, params.bindingId], [checkout, 'b1'])
+        if (state.notReady) throw new Error(`${params.project} → ${params.newName} refused, nothing changed: ${state.notReady}`)
+        return { ready: true }
       }
       if (op === 'project-source-directory') {
         const bound = state.followed ? 'deck-b' : 'deck-a'
@@ -106,6 +112,44 @@ test('a rename runs all four phases: the server moves, the daemon follows, clien
   assert.equal(w.classroom.db.prepare('SELECT solutions_doc_key FROM assignments').get().solutions_doc_key, 'deck-b')
   assert.equal(w.state.followed, true)
   assert.deepEqual(w.events, [{ event: 'project-renamed', payload: { from: 'deck-a', to: 'deck-b' } }])
+})
+
+test('a checkout its daemon cannot rename now refuses before the server changes anything, and the same command works once it can', async t => {
+  const w = await world(t)
+  const before = w.snapshot()
+  w.state.notReady = 'this machine\'s daemon is still starting (31 of 94 linked checkouts checked). Run the same command once it has finished'
+  await assert.rejects(w.operation({ from: 'deck-a', to: 'deck-b' }), error => {
+    assert.equal(error.message, `deck-a → deck-b refused, nothing changed: the daemon mini:testing, for /work/deck-a: ${w.state.notReady}`)
+    assert.equal(error.resumable, false)
+    return true
+  })
+  assert.deepEqual(w.snapshot(), before)
+  assert.deepEqual(w.events, [])
+  assert.ok(!w.calls.some(call => call.op === 'project-source-rename-name' && call.params.project), 'the daemon was not asked to rename')
+  w.state.notReady = null
+  await w.operation({ from: 'deck-a', to: 'deck-b' })
+  assert.equal(w.state.followed, true)
+})
+
+test('a half-finished rename whose daemon is busy says it is still waiting, and can be run again', async t => {
+  const w = await world(t, { stopAt: 'phase-1' })
+  await assert.rejects(w.operation({ from: 'deck-a', to: 'deck-b' }), /stopped after phase-1/)
+  w.state.notReady = 'deck-a is busy (a settle is in flight)'
+  await assert.rejects(w.operation({ from: 'deck-a', to: 'deck-b' }), error => {
+    assert.match(error.message, /^deck-a → deck-b is still waiting for its checkout: the daemon mini:testing, for \/work\/deck-a: deck-a is busy/)
+    assert.equal(error.resumable, true)
+    return true
+  })
+  w.state.notReady = null
+  await w.operation({ from: 'deck-a', to: 'deck-b' })
+  assert.equal(w.state.followed, true)
+})
+
+test('a daemon that cannot say whether it is ready refuses, changing nothing', async t => {
+  const w = await world(t, { daemon: 'no-check' })
+  const before = w.snapshot()
+  await assert.rejects(w.operation({ from: 'deck-a', to: 'deck-b' }), /refused, nothing changed: the daemon mini:testing, for \/work\/deck-a: its version 2026\.11\.27 cannot say whether it is ready/)
+  assert.deepEqual(w.snapshot(), before)
 })
 
 test('phase 0 refuses, changing nothing: offline daemon, daemon without the RPC, queued build, primary book', async t => {

@@ -2,7 +2,8 @@
 //
 //   0. Refuse before anything changes: a name that is taken or reserved, the
 //      configured primary book, a build queued or running, a linked checkout
-//      whose daemon is offline or does not have the rename RPC.
+//      whose daemon is offline or does not have the rename RPC, or which
+//      that daemon would refuse to rename now (it is asked, changing nothing).
 //   1. The server (S3 + S4), under both names' project-store locks (sorted),
 //      the publication serialization and the build admissions, with the
 //      source room closed: the directory moves (the commit point), then the
@@ -26,6 +27,7 @@ import {
 export const RENAME_PHASES = ['phase-0', 'phase-1', 'phase-2', 'phase-3']
 
 const UNKNOWN_OP = /unknown op: project-source-rename-name/
+const UNKNOWN_CHECK = /unknown op: project-source-rename-check/
 
 function writeJson(path, value) {
   const pending = `${path}.rename-${process.pid}-${Date.now()}`
@@ -90,6 +92,14 @@ export function createProjectRenameOperation(deps) {
       }
       const where = await sendDaemon(binding.daemonKey, 'project-source-directory', { project: from })
         .catch(() => sendDaemon(binding.daemonKey, 'project-source-directory', { project: to }))
+      try {
+        await sendDaemon(binding.daemonKey, 'project-source-rename-check', { project: from, newName: to, expectedSourceDir: where.sourceDir, bindingId: where.bindingId })
+      } catch (error) {
+        const reason = UNKNOWN_CHECK.test(error.message)
+          ? `its version ${version} cannot say whether it is ready to rename; update the daemon first`
+          : error.message.replace(`${from} → ${to} refused, nothing changed: `, '')
+        throw new Error(`${from} → ${to} ${begun.state === 'start' ? 'refused, nothing changed' : 'is still waiting for its checkout'}: the daemon ${binding.daemonKey}, for ${where.sourceDir}: ${reason}`)
+      }
       checkouts.push({ ...binding, sourceDir: where.sourceDir, bindingId: where.bindingId })
     }
     done('phase-0', { state: begun.state, checkouts: checkouts.map(({ daemonKey, bindingId, sourceDir }) => ({ daemonKey, bindingId, sourceDir })) })
@@ -129,7 +139,7 @@ export function createProjectRenameOperation(deps) {
     for (const checkout of checkouts) {
       try {
         const result = await sendDaemon(checkout.daemonKey, 'project-source-rename-name', { project: from, newName: to, expectedSourceDir: checkout.sourceDir, bindingId: checkout.bindingId })
-        followed.push({ daemonKey: checkout.daemonKey, bindingId: checkout.bindingId, sourceDir: result.sourceDir })
+        followed.push({ daemonKey: checkout.daemonKey, bindingId: checkout.bindingId, sourceDir: result.sourceDir, ...(result.sandbox ? { sandbox: result.sandbox } : {}) })
       } catch (error) {
         throw Object.assign(new Error(`${from} → ${to}: the server has renamed ${from} to ${to}, but the daemon ${checkout.daemonKey} has not followed for checkout ${checkout.bindingId} at ${checkout.sourceDir}: ${error.message}. The same rename, run again, finishes it.`), { phase: 'phase-2', report })
       }

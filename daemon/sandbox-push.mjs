@@ -262,12 +262,22 @@ async function pushLockedBranches(common, updates, remotes) {
   }
 }
 
+// A remote restricted to the renamed branch is restricted to its new name.
+async function followRestriction(common, name, oldRef, newRef) {
+  await execFile('git', ['--git-dir', common, 'config', '--local', '--replace-all', `remote.${name}.tldaSandboxPushOnly`, newRef])
+  const pushes = await gitValues(common, `remote.${name}.push`)
+  if (pushes.length === 1 && pushes[0] === `${oldRef}:${oldRef}`) {
+    await execFile('git', ['--git-dir', common, 'config', '--local', '--replace-all', `remote.${name}.push`, `${newRef}:${newRef}`])
+  }
+}
+
 // A project rename moves its work branch from `oldRef` to `newRef` locally
 // (daemon/project-name-rename.mjs). Branch deletions are otherwise never
 // pushed; this one is, because the rename made it. On each sandbox remote the
-// new branch is pushed first, then the old one is deleted, but only when its
-// remote tip is already in the new branch (so the deletion loses nothing),
-// leased on that tip, and not excluded for another pusher.
+// new branch is pushed first, then the old one is deleted, but only when the
+// new one is there and holds the old one's remote tip (so the deletion loses
+// nothing), leased on that tip, and not excluded for another pusher. Every
+// remote left as it is says so.
 async function followRename(common, oldRef, newRef) {
   const report = (state, target, detail = '') => console.log(JSON.stringify({
     observedAt: new Date().toISOString(), state, repository: common, operation: 'rename', ...target, detail,
@@ -283,12 +293,20 @@ async function followRename(common, oldRef, newRef) {
   }
   const deleteRemotes = await withSandboxPushLock(common, async remotes => {
     const renameRemotes = remotes.filter(remote => {
-      // Moving a branch would change two refs on a single-ref remote.
-      if (remote.only !== undefined) return false
+      const target = { remote: remote.name, url: remote.url, oldRef, newRef }
+      if (remote.only !== undefined && remote.only !== oldRef && remote.only !== newRef) {
+        report('skipped', target, `Not renamed: this remote is restricted to ${remote.only || 'an unreadable or repeated remote.*.tldaSandboxPushOnly value'}`)
+        return false
+      }
       if (!ownsBranch(oldRef, remote.excludes)) return true
-      report('legacy-owned', { remote: remote.name, url: remote.url, oldRef, newRef })
+      report('legacy-owned', target, `Not renamed: ${oldRef} is excluded for another pusher`)
       return false
     })
+    for (const remote of renameRemotes) {
+      if (remote.only !== oldRef || ownsBranch(newRef, remote.excludes)) continue
+      await followRestriction(common, remote.name, oldRef, newRef)
+      for (const same of remotes) if (same.name === remote.name) same.only = newRef
+    }
     const pushRemotes = renameRemotes.length ? remotes : remotes.filter(remote => remote.only === newRef)
     await pushLockedBranches(common, [{ ref: newRef, commit: newLocal }], pushRemotes)
     return renameRemotes.filter(remote => !ownsBranch(newRef, remote.excludes))
@@ -302,9 +320,14 @@ async function followRename(common, oldRef, newRef) {
   for (const remote of deleteRemotes) {
     const target = { remote: remote.name, url: remote.url, oldRef, newRef }
     try {
-      const listed = (await execFile('git', ['--git-dir', common, 'ls-remote', '--refs', remote.url, oldRef], { env, encoding: 'utf8', timeout: 15000 })).stdout.trim()
-      const remoteTip = listed.split('\t')[0] || null
+      const listed = (await execFile('git', ['--git-dir', common, 'ls-remote', '--refs', remote.url, oldRef, newRef], { env, encoding: 'utf8', timeout: 15000 })).stdout
+      const tips = new Map(listed.trim().split('\n').filter(Boolean).map(line => line.split('\t').reverse()))
+      const remoteTip = tips.get(oldRef) || null
       if (!remoteTip) { report('deleted', target, 'The remote has no old branch'); continue }
+      if (!tips.has(newRef)) {
+        report('failed', target, `Kept: ${newRef} is not on the remote, so its ${oldRef} (${remoteTip}) stays`)
+        continue
+      }
       const contained = await execFile('git', ['--git-dir', common, 'merge-base', '--is-ancestor', remoteTip, newRef], { encoding: 'utf8' })
         .then(() => true, () => false)
       if (!contained) {
@@ -331,7 +354,7 @@ export async function launchSandboxRename(cwd, oldRef, newRef, { spawnImpl = nul
       detached: true, stdio: ['ignore', log.fd, log.fd], env: repositoryEnvironment(),
     })
     child.unref?.()
-    return { launched: true, common, child }
+    return { launched: true, common, child, log: path.join(common, 'sandbox-push.log') }
   } finally { await log.close() }
 }
 

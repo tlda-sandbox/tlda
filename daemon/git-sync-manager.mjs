@@ -195,6 +195,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     }
   }
   const starts = new Map()
+  // Each running `sync`: how many of its checkouts have finished starting.
+  const activeSyncs = new Set()
   const repositoryStarts = new Map()
   const repositoryRecoveries = new Map()
   // Lifetime tokens only; the bindings file remains the source of current data.
@@ -1309,15 +1311,22 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   // project-name-rename.mjs). A busy runtime refuses it; an idle one is
   // stopped, and started again under the new name afterwards, whether or not
   // the rename finished. Re-running after a stop finishes the rename, so
-  // either name finds the binding.
-  async function renameProjectName(project, newName, { afterStep, bookItem = false } = {}) {
+  // either name finds the binding. `checkOnly` runs every refusal and changes
+  // nothing; the server asks for it before it renames anything itself. It also
+  // refuses while checkouts are still starting: the restart at the end of a
+  // rename would wait behind all of them.
+  async function renameProjectName(project, newName, { afterStep, bookItem = false, checkOnly = false } = {}) {
     const item = record(project) || record(newName)
     if (!item) throw new Error(`${project}: no linked checkout on this machine under "${project}" or "${newName}"`)
     if (item.sourceOwner) throw new Error(`${project}: its checkout belongs to ${item.sourceOwner}; it is renamed with that project`)
+    if (checkOnly && activeSyncs.size) {
+      const starting = [...activeSyncs].map(({ done, total }) => `${done} of ${total} linked checkouts checked`).join('; ')
+      throw new Error(`${project} → ${newName} refused, nothing changed: this machine's daemon is still starting (${starting}). Run the same command once it has finished`)
+    }
     const running = []
     for (const name of [project, newName]) {
       const runtime = runtimes.get(name)
-      if (runtime?.startupRecovery) await runtime.startupRecovery.catch(() => {})
+      if (runtime?.startupRecovery && !checkOnly) await runtime.startupRecovery.catch(() => {})
       const busy = [
         movingProjects.has(name) && 'its directory is moving',
         projectOperations.has(name) && 'a source operation is running',
@@ -1334,6 +1343,15 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     const merging = await rawExecFile('git', ['rev-parse', '--verify', '-q', 'MERGE_HEAD'], { cwd: item.sourceDir, encoding: 'utf8' })
       .then(({ stdout }) => stdout.trim(), () => null)
     if (merging) throw new Error(`${project} → ${newName} refused, nothing changed: a merge is in progress in ${item.sourceDir} (MERGE_HEAD ${merging})`)
+    if (checkOnly) {
+      const checkGit = async args => (await rawExecFile('git', args, { cwd: item.sourceDir, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })).stdout
+      if (bookItem) await planBookItemRename({ sourceDir: item.sourceDir, from: project, to: newName, git: checkGit })
+      return renameLocalProjectName({
+        sourceDir: item.sourceDir, from: project, to: newName, git: checkGit, readBindings: load, writeBindings: save,
+        remoteUrl: projectRemoteUrl(newName, item.server || null), oldRemoteUrl: projectRemoteUrl(project, item.server || null),
+        credentialFree: credentialFreeGitUrl, checkOnly: true,
+      })
+    }
     movingProjects.add(project); movingProjects.add(newName)
     let renameError = null
     try {
@@ -1384,7 +1402,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
         log.warn(`${project} → ${newName}: the sandbox branch rename could not start: ${error.message}`)
         sandbox = { launched: false, error: error.message }
       }
-      return { ...result, sandbox: { launched: Boolean(sandbox?.launched), ...(sandbox?.error ? { error: sandbox.error } : {}) } }
+      return { ...result, sandbox: { launched: Boolean(sandbox?.launched), ...(sandbox?.log ? { log: sandbox.log } : {}), ...(sandbox?.error ? { error: sandbox.error } : {}) } }
     } catch (error) {
       renameError = error
       throw error
@@ -1404,7 +1422,13 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     }
   }
 
-  async function sync(projects = [], { prepareOnly = false } = {}) {
+  async function sync(projects = [], options = {}) {
+    const progress = { done: 0, total: 0 }
+    activeSyncs.add(progress)
+    try { return await syncBindings(projects, options, progress) } finally { activeSyncs.delete(progress) }
+  }
+
+  async function syncBindings(projects, { prepareOnly = false }, progress) {
     const startedAt = Date.now()
     const byName = new Map(projects.map(project => [project.name, project]))
     const failures = []
@@ -1416,6 +1440,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     // runtime, no watcher, and no line anywhere.
     const items = records().filter(item => !item.sourceOwner
       && (typeof ownsSourceDir !== 'function' || ownsSourceDir(item.sourceDir)))
+    progress.total = items.length
     const prepared = []
     let next = 0
     // Recovery may wait on a remote push. Do not leave every later binding
@@ -1467,6 +1492,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
             await reportSourceStartupWarning(runtime.item, `startup recovery failed: ${error.message}`)
             failures.push(new Error(`${runtime.item.project}: ${error.message}`, { cause: error }))
           }
+          progress.done++
         }
       }
       await Promise.all(Array.from({ length: Math.min(GIT_CONCURRENCY, prepared.length) }, () => recoverNext()))

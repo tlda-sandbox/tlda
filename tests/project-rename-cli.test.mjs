@@ -22,6 +22,13 @@ test('each phase is printed, with what it did', () => {
   ])
 })
 
+test('the GitHub branch rename is named, with where its result goes, or why it did not start', () => {
+  const line = sandbox => renameReportLines({ phases: [{ phase: 'phase-2', followed: [{ daemonKey: 'mini:testing', sourceDir: '/work/deck-b', sandbox }] }] }).slice(1)
+  assert.deepEqual(line({ launched: true, log: '/work/deck-b/.git/sandbox-push.log' }), ['GitHub branch: being renamed in the background; the result goes to /work/deck-b/.git/sandbox-push.log'])
+  assert.deepEqual(line({ launched: false, error: 'no space left' }), ['GitHub branch NOT renamed: no space left'])
+  assert.deepEqual(line({ launched: false }), [])
+})
+
 test('a rename that stopped after the server moved prints the command that finishes it', () => {
   const stopped = Object.assign(new Error('deck-a → deck-b: the server has renamed deck-a to deck-b, but the daemon mini:testing has not followed'), { body: { resumable: true } })
   assert.deepEqual(renameFailureLines(stopped, 'deck-a', 'deck-b'), [stopped.message, 'To finish it, run again: tlda project rename deck-a --name deck-b'])

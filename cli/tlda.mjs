@@ -5456,7 +5456,7 @@ async function cmdRenameProject() {
     const body = isBareName
       ? { directoryName: target, expectedSourceDir: current.sourceDir, bindingId: current.bindingId }
       : { destinationDir: resolve(target), expectedSourceDir: current.sourceDir, bindingId: current.bindingId }
-    const moved = await api('PATCH', `/api/projects/${encodeURIComponent(name)}/directory`, body)
+    const moved = await api('PATCH', `/api/projects/${encodeURIComponent(name)}/directory`, body, { timeoutMs: 10 * 60 * 1000 })
     console.log(green(`Renamed directory for "${name}": ${current.sourceDir} → ${moved.sourceDir}`))
   }
 }

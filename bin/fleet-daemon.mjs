@@ -1227,7 +1227,7 @@ async function rpcRenameProjectDirectory({ project, directoryName, destinationDi
 // course item's `_projects/<old>` directory to `_projects/<new>`, then
 // registers the binding again. Each part reads the checkout first, so the
 // server re-sends the same request after any stop.
-async function rpcRenameProjectName({ project, newName, expectedSourceDir, bindingId }) {
+async function rpcRenameProjectName({ project, newName, expectedSourceDir, bindingId, checkOnly = false }) {
   if (!project || !newName || !expectedSourceDir || !bindingId) throw new Error('project, newName, expectedSourceDir and bindingId are required')
   const binding = sourceSync.bindingRecords().find(item => item.project === project)
     || sourceSync.bindingRecords().find(item => item.project === newName)
@@ -1237,6 +1237,10 @@ async function rpcRenameProjectName({ project, newName, expectedSourceDir, bindi
   const movedDir = courseItem ? path.join(path.dirname(expectedSourceDir), newName) : null
   if (!binding || binding.bindingId !== bindingId || (binding.sourceDir !== expectedSourceDir && binding.sourceDir !== movedDir)) {
     throw new Error(`${project} → ${newName} refused, nothing changed: expected binding ${bindingId} at ${expectedSourceDir}; this machine has ${binding ? `${binding.project} → ${binding.sourceDir} (binding ${binding.bindingId})` : `no binding for ${project} or ${newName}`}`)
+  }
+  if (checkOnly) {
+    if (courseItem && binding.sourceDir === expectedSourceDir && fs.existsSync(movedDir)) throw new Error(`${project} → ${newName} refused, nothing changed: ${movedDir} already exists`)
+    return sourceSync.renameProjectName(project, newName, { bookItem: courseItem, checkOnly })
   }
   const result = await sourceSync.renameProjectName(project, newName, { bookItem: courseItem })
   let directory = null
@@ -3010,6 +3014,9 @@ machineRpc.register({
     editCompletedBookItem({ project: itemProject, completedBook, projectMetadata, sourceSync, linkSource: rpcLinkProjectSource }),
   'project-source-rename-directory': rpcRenameProjectDirectory,
   'project-source-rename-name': rpcRenameProjectName,
+  // Every refusal of the rename above, changing nothing. Its own operation, so
+  // that a daemon without it cannot take the question for the rename.
+  'project-source-rename-check': params => rpcRenameProjectName({ ...params, checkOnly: true }),
   'course-site-post': params => courseSitePost.start(params),
   'course-site-post-status': params => courseSitePost.status(params),
   'lean-build': params => leanBuilds.start(params),

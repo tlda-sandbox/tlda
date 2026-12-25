@@ -173,8 +173,13 @@ test('a rename keeps the old sandbox ref when the replacement is outside the sel
   const s = await setup(t)
   await renameLocally(s)
   const before = await s.sandboxBranches()
-  await s.git(s.repo, 'config', ONLY, OLD)
-  await s.worker('rename', [s.common, OLD, NEW])
+  for (const other of ['refs/heads/tlda/elsewhere', 'not a ref']) {
+    await s.git(s.repo, 'config', ONLY, other)
+    const [skipped, ...rest] = await s.worker('rename', [s.common, OLD, NEW])
+    assert.deepEqual([skipped.state, skipped.operation, rest], ['skipped', 'rename', []])
+    assert.match(skipped.detail, /^Not renamed: this remote is restricted to /)
+    assert.equal(await s.git(s.repo, 'config', ONLY), other)
+  }
   assert.deepEqual(await s.sandboxBranches(), before)
 
   await s.git(s.repo, 'config', '--unset', ONLY)
@@ -183,11 +188,36 @@ test('a rename keeps the old sandbox ref when the replacement is outside the sel
   assert.deepEqual(reports.map(report => report.state), ['legacy-owned'])
   assert.deepEqual(await s.sandboxBranches(), before)
 
-  await s.git(s.repo, 'config', '--unset', 'remote.sandbox.tldaSandboxPushExclude')
-  await s.git(s.repo, 'config', ONLY, NEW)
-  const tip = await s.git(s.repo, 'rev-parse', NEW)
+  await s.git(s.repo, 'config', ONLY, OLD)
   await s.worker('rename', [s.common, OLD, NEW])
-  assert.deepEqual(await s.sandboxBranches(), [before[0], `${NEW} ${tip}`, before[1]])
+  assert.equal(await s.git(s.repo, 'config', ONLY), OLD, 'an excluded replacement leaves the restriction alone')
+  assert.deepEqual(await s.sandboxBranches(), before)
+})
+
+test('a remote restricted to the renamed branch follows it, and a re-run finishes a stopped one', async t => {
+  for (const restriction of [OLD, NEW]) {
+    const s = await setup(t)
+    const tip = await renameLocally(s)
+    const unrelated = (await s.sandboxBranches()).find(line => line.startsWith('refs/heads/unrelated '))
+    await s.git(s.repo, 'config', ONLY, restriction)
+    await s.git(s.repo, 'config', 'remote.sandbox.push', `${restriction}:${restriction}`)
+    const reports = await s.worker('rename', [s.common, OLD, NEW])
+    assert.deepEqual(reports.map(report => report.state), ['pushing', 'pushed', 'deleted'])
+    assert.equal(await s.git(s.repo, 'config', '--get-all', ONLY), NEW)
+    assert.equal(await s.git(s.repo, 'config', '--get-all', 'remote.sandbox.push'), `${NEW}:${NEW}`)
+    assert.deepEqual(await s.sandboxBranches(), [`${NEW} ${tip}`, unrelated])
+  }
+})
+
+test('the old branch stays when the new one did not reach the remote', async t => {
+  const s = await setup(t)
+  await renameLocally(s)
+  const before = await s.sandboxBranches()
+  await fs.writeFile(path.join(s.bare, 'hooks', 'pre-receive'), '#!/bin/sh\ngrep -q gamma-item && exit 1\nexit 0\n', { mode: 0o755 })
+  const reports = await s.worker('rename', [s.common, OLD, NEW])
+  assert.deepEqual(reports.map(report => report.state), ['pushing', 'failed', 'failed'])
+  assert.match(reports.at(-1).detail, /^Kept: refs\/heads\/tlda\/gamma-item is not on the remote/)
+  assert.deepEqual(await s.sandboxBranches(), before)
 })
 
 test('installed Git hooks push the exact selection and leave an unrestricted remote independent', async t => {
@@ -273,6 +303,7 @@ test('the launcher starts the worker detached on the common Git directory, and o
   const spawnImpl = (file, args, options) => { spawned.push({ file, args, detached: options.detached }); return { unref() {} } }
   const result = await launchSandboxRename(s.repo, 'refs/heads/tlda/alpha-item', 'refs/heads/tlda/gamma-item', { spawnImpl })
   assert.equal(result.launched, true)
+  assert.equal(result.log, path.join(s.common, 'sandbox-push.log'))
   assert.deepEqual(spawned, [{ file: process.execPath, args: [entry, 'rename', s.common, 'refs/heads/tlda/alpha-item', 'refs/heads/tlda/gamma-item'], detached: true }])
   await s.git(s.repo, 'remote', 'remove', 'sandbox')
   assert.deepEqual(await launchSandboxRename(s.repo, 'refs/heads/tlda/alpha-item', 'refs/heads/tlda/gamma-item', { spawnImpl }), { launched: false })

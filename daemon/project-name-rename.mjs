@@ -26,9 +26,10 @@ export const RENAME_STEPS = ['create-new-refs', 'move-head', 'set-remote', 'reke
  * @param remoteUrl   the `tlda` remote URL for the new name, with credentials
  * @param credentialFree  (url) => url without credentials, for comparing and for
  *                        what is written to the checkout's configuration
+ * @param checkOnly   run every refusal below and stop before changing anything
  * @param afterStep   test hook, called with each step's name once it is done
  */
-export async function renameLocalProjectName({ sourceDir, from, to, git, readBindings, writeBindings, remoteUrl, oldRemoteUrl, credentialFree, afterStep = () => {} }) {
+export async function renameLocalProjectName({ sourceDir, from, to, git, readBindings, writeBindings, remoteUrl, oldRemoteUrl, credentialFree, checkOnly = false, afterStep = () => {} }) {
   if (!from || !to || from === to) throw new Error(`rename needs two different names (got "${from}" and "${to}")`)
   if (!NAME.test(to)) throw new Error(`"${to}" is not a project name: it must match ${NAME}`)
   const oldPart = safeRefPart(from)
@@ -79,6 +80,7 @@ export async function renameLocalProjectName({ sourceDir, from, to, git, readBin
   // `tlda` remote names whichever item started last, and each start sets it
   // again for its own project. It is rewritten here only when it names the
   // old project; naming another project, it is left for that project.
+  if (checkOnly) return { ready: true, from, to, sourceDir }
 
   const report = []
   const done = (step, action) => { report.push({ step, action }); afterStep(step) }

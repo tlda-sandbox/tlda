@@ -32,7 +32,8 @@ checkout's directory) are separate renames.
   the rename's report.
 - **A sandbox branch** `tlda/<old>` on a sandbox remote is replaced by
   `tlda/<new>`; the old branch is deleted only when everything on it is already
-  in the new one.
+  in the new one. This runs in the background; the command names the log that
+  records what it did, including any remote it left alone.
 - **Open tabs** on the project move to the new name.
 
 ## What the old name does afterwards
@@ -58,7 +59,10 @@ The rename checks everything first and refuses, changing nothing, when:
 - the project is the server's configured primary book;
 - a build of it is queued or running (rename once it finishes);
 - a linked checkout's machine is offline, or its daemon does not have the
-  rename (the message names the daemon's version).
+  rename (the message names the daemon's version);
+- that daemon could not rename the checkout now: it is still starting (the
+  message says how many checkouts it has checked), the project is busy, a merge
+  is in progress, or the new name's branch is taken.
 
 ## When a rename stops partway
 
