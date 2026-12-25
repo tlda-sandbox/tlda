@@ -7,7 +7,7 @@ import { renamedToMessage } from '../../shared/project-renamed.mjs'
 
 const READ = new Set(['GET', 'HEAD'])
 // `/api/projects/<segment>` routes whose first segment is not a project name.
-const PROJECT_ROUTE_LITERALS = new Set(['meta', 'history', 'health', 'events', 'archived', 'book-collections', 'lifecycle-reconciliation'])
+const PROJECT_ROUTE_LITERALS = new Set(['meta', 'history', 'health', 'events', 'archived', 'book-collections', 'lifecycle-reconciliation', 'creation-check'])
 
 function decodeSegment(segment) {
   try {

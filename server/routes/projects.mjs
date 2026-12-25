@@ -107,6 +107,7 @@ import { createProjectPartRecord, isSourcePart } from '../../shared/project-part
 import { sourcePartOutputFile, sourcePartsIndex } from '../lib/source-parts-index.mjs'
 import { CopyLiveRoomError, copyLiveRoomSnapshot } from '../lib/copy-live-room.mjs'
 import { CopySubmissionTreeError, copySubmissionTree } from '../lib/copy-submission-tree.mjs'
+import { projectCreationRefusal } from '../lib/project-creation.mjs'
 import { readDocumentSummaries, readOriginManifestFrom } from '../lib/root-manifests.mjs'
 
 const router = Router()
@@ -589,6 +590,18 @@ function isDevbotHealthProbe(body) {
   )
 }
 
+// Whether POST / below would create a project for this caller, asked before a
+// command that changes other things first (a worktree, a GitHub repository).
+router.get('/creation-check', requireRead, async (req, res) => {
+  try {
+    const refusal = await projectCreationRefusal(req.app.locals.fleetStore, { ...req.query, test: req.query.test === 'true' })
+    if (refusal) return res.status(403).json({ error: refusal })
+    res.json({ ok: true })
+  } catch (error) {
+    res.status(500).json({ error: error.message })
+  }
+})
+
 // Create project
 router.post('/', requireOperatorWrite, async (req, res) => {
   try {
@@ -648,8 +661,10 @@ router.post('/', requireOperatorWrite, async (req, res) => {
       return res.status(200).json({ ...project, relinked: true, removedRoots })
     }
     const devbotProbe = isDevbotHealthProbe(req.body)
-    const created = createProject({ name, title, documentRoots })
-    const project = devbotProbe ? await updateProject(created.name, { archived: true }) : created
+    const test = req.body.test === true
+    const refusal = devbotProbe ? null : await projectCreationRefusal(req.app.locals.fleetStore, req.body)
+    if (refusal) return res.status(403).json({ error: refusal })
+    const project = createProject({ name, title, documentRoots, archived: devbotProbe || test, test })
     await (await sourceLifecycleStore(project.name)).gitRepository()
     emitGlobalEvent('project-changed', { name: project.name })
     res.status(201).json(project)
@@ -1879,7 +1894,8 @@ router.patch('/:name/archive', requireOperatorWrite, async (req, res) => {
     const result = await serializeProjectStoreOperation(req.params.name, async () => {
       if (completeBook !== true) {
         refuseCompletedBookItem(await readProject(req.params.name))
-        return { project: await updateProject(req.params.name, { archived: !!archived }) }
+        // Taking a test copy off the archive keeps it: it is an ordinary project now.
+        return { project: await updateProject(req.params.name, { archived: !!archived, ...(archived ? {} : { test: undefined }) }) }
       }
       const start = await bookActionContext(req.params.name, false, { requireMember: 'if-member' })
       const send = req.app?.locals?.sendProjectSourceDaemon
@@ -2035,7 +2051,7 @@ router.patch('/:name/star', requireOperatorWrite, async (req, res) => {
   try {
     const { starred } = req.body
     const updates = { starred: !!starred }
-    if (updates.starred) updates.archived = false
+    if (updates.starred) Object.assign(updates, { archived: false, test: undefined })
     // Starring unarchives, so a completed book item returns only through Edit.
     const project = await serializeProjectStoreOperation(req.params.name, async () => {
       if (updates.starred) refuseCompletedBookItem(await readProject(req.params.name))

@@ -8,10 +8,8 @@ import projectRoutes from './projects.mjs'
 import { initAuth } from '../lib/auth.mjs'
 import { initProjectStore, closeProjectStore, readProject } from '../lib/project-store.mjs'
 
-// Creating a project is admitted by the bearer check alone. Whether the fleet
-// has humans in it, who the caller says it is, and which message it cites do
-// not decide it. A fleet store with a live human is present, as on every real
-// server, which seeds its owner as a human at startup.
+// A request that names no caller is admitted by the bearer check alone. What an agent's request must add is covered by
+// cli/project-creation-check.test.mjs.
 test('project creation admits a gated server token and refuses a missing or unknown one', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'project-create-access-'))
   const previous = { rw: process.env.TLDA_TOKEN_RW, read: process.env.TLDA_TOKEN_READ, agent: process.env.TLDA_TOKEN_AGENT }
@@ -23,9 +21,7 @@ test('project creation admits a gated server token and refuses a missing or unkn
   const app = express()
   app.use(express.json())
   app.locals.fleetStore = {
-    liveHumans: () => [{ id: 'fleet:owner', friendly_name: 'owner' }],
     resolveHumanByToken: () => null,
-    getEventById: () => null,
   }
   app.use('/api/projects', projectRoutes)
   const server = app.listen(0, '127.0.0.1')
@@ -43,7 +39,7 @@ test('project creation admits a gated server token and refuses a missing or unkn
   const base = `http://127.0.0.1:${server.address().port}/api/projects`
   const post = (name, { headers = {}, query = '' } = {}) => fetch(`${base}${query}`, {
     method: 'POST', headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify({ name, title: name, mainFile: 'main.md', format: 'markdown' }),
+    body: JSON.stringify({ name, title: name, documentRoots: [{ path: 'main.md', format: 'markdown' }] }),
   })
 
   const refused = [
@@ -65,19 +61,19 @@ test('project creation admits a gated server token and refuses a missing or unkn
 
 // dev-bot's ephemeral health probes are admitted archived so they never clutter
 // the active picker; an ordinary project is not.
-test('a dev-bot health probe is created archived and an ordinary project is not, with or without an old CLI\'s actor and approval_id', async t => {
+test('a dev-bot health probe is created archived, whoever sends it, and an ordinary project is not', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'project-create-probe-'))
   initAuth({ tokenGating: false })
   await initProjectStore(dir)
   const app = express()
   app.use(express.json())
-  app.locals.fleetStore = { liveHumans: () => [{ id: 'fleet:owner', friendly_name: 'owner' }] }
+  app.locals.fleetStore = { resolveHumanByToken: () => null }
   app.use('/api/projects', projectRoutes)
   const server = app.listen(0, '127.0.0.1')
   await new Promise(resolve => server.once('listening', resolve))
   t.after(async () => { await new Promise(resolve => server.close(resolve)); await closeProjectStore(); rmSync(dir, { recursive: true, force: true }) })
   const post = body => fetch(`http://127.0.0.1:${server.address().port}/api/projects`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mainFile: 'index.md', format: 'markdown', ...body }),
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ documentRoots: [{ path: 'index.md', format: 'markdown' }], ...body }),
   })
   const probe = await post({ name: 'devbot-materialize-8fadd543', title: 'Devbot file materialization probe' })
   assert.equal(probe.status, 201, await probe.clone().text())
@@ -86,13 +82,7 @@ test('a dev-bot health probe is created archived and an ordinary project is not,
   assert.equal(ordinary.status, 201, await ordinary.clone().text())
   assert.notEqual((await ordinary.json()).archived, true)
 
-  // Receiver first: a CLI from before the gate's removal still sends actor and
-  // approval_id on every create. The route reads neither, so neither refuses a
-  // create or changes what a dev-bot probe is.
-  const oldCli = await post({ name: 'from-an-old-cli', title: 'From an old CLI', actor: 'fleet:agent', approval_id: 8 })
-  assert.equal(oldCli.status, 201, await oldCli.clone().text())
-  assert.notEqual((await oldCli.json()).archived, true)
-  const oldCliProbe = await post({ name: 'devbot-render-8fadd543-markdown', title: 'Devbot markdown render probe', actor: 'fleet:agent', approval_id: 8 })
-  assert.equal(oldCliProbe.status, 201, await oldCliProbe.clone().text())
-  assert.equal((await oldCliProbe.json()).archived, true)
+  const agentProbe = await post({ name: 'devbot-render-8fadd543-markdown', title: 'Devbot markdown render probe', actor: 'fleet:agent' })
+  assert.equal(agentProbe.status, 201, await agentProbe.clone().text())
+  assert.equal((await agentProbe.json()).archived, true)
 })

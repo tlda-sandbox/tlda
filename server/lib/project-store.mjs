@@ -226,7 +226,11 @@ export async function readQuartoConfigAtRevision(project, revision) {
 // no default root: a caller that names none does not know one, and an invented
 // one is a fact the build would then trust. Undeclared is a state the build
 // tolerates; declared-and-absent is an error.
-export function createProject({ name, title, documentRoots = null }) {
+//
+// A test copy (`test`) is archived in the record it is created with. It is
+// never on the index, nothing archives it later, and it opens, syncs and builds
+// from its link like any other archived project.
+export function createProject({ name, title, documentRoots = null, archived = false, test = false }) {
   const dir = join(projectsDir, name)
   if (projectStoreReservations.has(name) || existsSync(join(dir, 'project.json'))) {
     throw new Error(`Project "${name}" already exists`)
@@ -246,6 +250,8 @@ export function createProject({ name, title, documentRoots = null }) {
     createdAt: new Date().toISOString(),
     lastBuild: null,
     buildStatus: 'none',
+    ...(archived || test ? { archived: true } : {}),
+    ...(test ? { test: true } : {}),
   }
 
   writeFileSync(join(dir, 'project.json'), JSON.stringify(project, null, 2))
