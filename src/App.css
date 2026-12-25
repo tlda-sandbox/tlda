@@ -1246,7 +1246,7 @@ html[data-theme="dark"] .identity-auto-notice {
 }
 .highlight-voice-actions { display: flex; gap: 6px; }
 .highlight-voice-card summary { cursor: pointer; padding: 6px 4px; color: #b9bfcc; }
-.highlight-inline-source { max-height: 30vh; overflow: auto; font: 12px/1.5 monospace; }
+.highlight-inline-source { max-height: 30vh; overflow: auto; overscroll-behavior: contain; touch-action: pan-y; font: 12px/1.5 monospace; }
 .highlight-inline-source .hl-source-card-header { flex-wrap: wrap; overflow-wrap: anywhere; }
 .highlight-voice-card button, .hl-comment-actions button {
   min-width: 44px;
