@@ -76,6 +76,16 @@ test('a task its notification closed holds nothing: the idle session is hibernat
   assert.equal(verdict.reason, 'local-idle-confirmed')
 })
 
+test('a direct stop receipt closes only its own job, and a failed stop leaves it running', async t => {
+  const h = harness(t, [
+    now => startedShell(now - 5000, 'first'),
+    now => startedShell(now - 4000, 'second'),
+    now => ({ type: 'user', timestamp: iso(now - 3000), toolUseResult: { task_id: 'first', task_type: 'local_bash', message: 'Successfully stopped task: first (command)' } }),
+    now => ({ type: 'user', timestamp: iso(now - 2000), toolUseResult: { task_id: 'second', task_type: 'local_bash', message: 'Stop failed' } }),
+  ])
+  assert.deepEqual((await h.idleFor(1_200_000)).tasks, ['second'])
+})
+
 test('a task open past the cap no longer holds the seat, and the hibernate names it', async t => {
   const h = harness(t, [now => startedShell(now - BACKGROUND_TASK_CAP_MS + 60_000, 'bgstale1')])
   // After 1200 s the task started more than the cap ago.

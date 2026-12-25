@@ -74,6 +74,10 @@ export function extractClaudeStatusFacts(record, state, sessionId) {
     state.idleCompaction = record.uuid
     return null
   }
+  // Claude can write unthreaded bookkeeping (e.g. data-flow-records)
+  // between the boundary and its direct child. An API request is work.
+  if (state.idleCompaction && record.uuid == null && METADATA_TYPES.has(record.type)
+    && record.type !== 'api-request') return null
   if (!state.turnId && record.type === 'user' && record.isCompactSummary === true
     && state.idleCompaction != null && record.parentUuid === state.idleCompaction) {
     state.idleCompaction = null

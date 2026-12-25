@@ -17,10 +17,11 @@ import { assertTerminalTextInputAllowed } from '../shared/terminal-input-policy.
 import { systemMessage } from '../shared/terminal-system-markers.mjs'
 import { exactTmuxTarget, exactTmuxTargets, exactTmuxWindowTarget } from '../shared/tmux-target.mjs'
 import { mspInterruptSession, readMuseServeSessionState } from '../agent-runtime/muse-serve-ops.mjs'
-import { findLiveSessionProcess as defaultFindLiveSessionProcess } from '../agent-launch/tmux.mjs'
+import { findLiveSessionProcess as defaultFindLiveSessionProcess, tmuxServerAbsent } from '../agent-launch/tmux.mjs'
 
 const execFileP = promisify(execFile)
 const SAFE_SESSION_RE = /^[^\s:\x00-\x1f]+$/
+const AUTOMATIC_HIBERNATION_DEADLINE_MS = 10_000
 const QUEUED_LINE_RE = /^\s*←\s/
 const ANSI_SGR_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
 const AGY_QUEUED_HINT_RE = /\(alt\+m to send immediately\)|Press up to edit queued messages/i
@@ -592,7 +593,7 @@ export function createTerminalRpc({
       })
       return { ok: true, sessions: processes.map(row => row.session), processes }
     } catch (e) {
-      if (/no server running|no sessions/i.test(e.stderr || '')) return { ok: true, sessions: [], processes: [] }
+      if (tmuxServerAbsent(e)) return { ok: true, sessions: [], processes: [] }
       throw e
     }
   }
@@ -660,6 +661,9 @@ export function createTerminalRpc({
   async function rpcKillSession(args = {}) {
     const endpoint = resolveTerminalEndpoint(args, { allowUnavailable: true })
     const { unavailable, reason, agentId } = endpoint
+    const automatic = args.automatic_hibernation !== undefined
+    let observedPid
+    const probeLiveProcess = findLiveSessionProcess ?? (execFileImpl === execFileP ? defaultFindLiveSessionProcess : null)
     let tmuxSession = endpoint.tmuxSession
     let resolvedViaMintRow = false
     let mint = null
@@ -697,25 +701,139 @@ export function createTerminalRpc({
       resolvedViaMintRow = true
     }
     checkSession(tmuxSession)
-    if (args.automatic_hibernation !== undefined) {
+    const killedAgentId = endpoint.agentId || args?.agent_id || args?.agentId || null
+    const targetSessionId = endpoint.sessionId || mint?.sessionId || args?.session_id || args?.sessionId || null
+    const targetMintId = mint?.mintId || args?.mint_id || args?.mintId || null
+    const targetHarness = endpoint.sessionKind || mint?.harness || null
+    const readStoppedProcess = () => probeLiveProcess({
+      harness: targetHarness, sessionId: targetSessionId, mintId: targetMintId, fleetId: killedAgentId, daemonKey,
+      ...(observedPid ? { observedPid } : {}),
+    })
+
+    // `tmux kill-session` sends SIGHUP and returns before the child harness
+    // process finishes exiting in `ps`. A caller that wakes the session right
+    // after `kill-session` (e.g. `move-account` or `restart-agent-mcp`) checks
+    // `assertSessionNotAlreadyRunning` via `findLiveSessionProcess`; wait
+    // briefly for the killed process to leave the process table first.
+    async function checkProcessExit() {
+      if (typeof probeLiveProcess !== 'function' || !(targetSessionId || targetMintId || killedAgentId)) return null
+      const deadline = Date.now() + Math.max(0, Number(killExitTimeoutMs) || 0)
+      const pollMs = Math.max(5, Number(killExitPollMs) || 50)
+      while (automatic || Date.now() < deadline) {
+        let live
+        try {
+          live = await readStoppedProcess()
+        } catch (error) {
+          if (automatic) return { ok: false, unknown: true, reason: 'automatic-hibernation-exit-probe-failed', error: error.message, observedAtMs: Date.now() }
+          break
+        }
+        if (!live) break
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) {
+          if (automatic) return { ok: false, unknown: true, reason: 'automatic-hibernation-process-still-observed', pid: live.pid, observedAtMs: Date.now() }
+          break
+        }
+        await new Promise(resolve => setTimeout(resolve, automatic ? Math.min(remaining, pollMs) : pollMs))
+      }
+      return null
+    }
+
+    async function stopIfIdle() {
       const thresholdSeconds = args.automatic_hibernation?.idle_seconds
       if (!Number.isSafeInteger(thresholdSeconds) || thresholdSeconds <= 0 || !guardAutomaticHibernation) {
         return { ok: true, held: true, reason: 'automatic-hibernation-condition-unavailable', observedAtMs: Date.now() }
       }
+      const requestedAt = args.automatic_hibernation.requested_at_ms
+      const expired = () => ({ ok: true, held: true, reason: 'automatic-hibernation-expired', requestedAt, observedAtMs: Date.now() })
+      // Todd stops waiting after ten seconds. Keep the input claim bounded
+      // even when a harness proof never answers.
+      const remainingMs = requestedAt + AUTOMATIC_HIBERNATION_DEADLINE_MS - Date.now()
+      if (!Number.isSafeInteger(requestedAt) || remainingMs <= 0) return expired()
+      let timer
       let decision
       try {
-        decision = await guardAutomaticHibernation({ agentId: agentId || args.agent_id || args.agentId, tmuxSession, thresholdSeconds })
+        const deadline = new Promise(resolve => {
+          timer = setTimeout(() => resolve(expired()), Math.min(remainingMs, AUTOMATIC_HIBERNATION_DEADLINE_MS))
+        })
+        decision = await Promise.race([
+          guardAutomaticHibernation({ agentId: agentId || args.agent_id || args.agentId, tmuxSession, thresholdSeconds }),
+          deadline,
+        ])
       } catch (error) {
         return { ok: true, held: true, reason: 'automatic-hibernation-probe-failed', error: error.message, observedAtMs: Date.now() }
+      } finally {
+        clearTimeout(timer)
       }
       if (!decision || decision.held !== false) return { ok: true, held: true, ...decision }
+      // A durable request can arrive after a wake has reused the same name.
+      // tmux has second resolution, so the same second is ambiguous.
+      const terminal = decision.terminal
+      const observedAtMs = Date.now()
+      if (observedAtMs - requestedAt >= AUTOMATIC_HIBERNATION_DEADLINE_MS) return expired()
+      if (!Number.isSafeInteger(terminal?.created) ||
+          terminal.created <= 0 || terminal.created >= Math.floor(requestedAt / 1000) ||
+          !/^\$\d+$/.test(terminal.id) || !/^\d+$/.test(terminal.serverPid) || !/^\d+$/.test(terminal.panePid)) {
+        return { ok: true, held: true, reason: 'terminal-generation-unconfirmed', requestedAt, terminal, observedAtMs: Date.now() }
+      }
+      // A resumed transcript can still end in the previous process's idle
+      // turn. Bound that evidence by the actual tmux session's lifetime,
+      // rounding its second-resolution birth time up to avoid an early stop.
+      const ageSeconds = Math.floor(Math.min(requestedAt, observedAtMs) / 1000) - terminal.created - 1
+      if (ageSeconds < thresholdSeconds) {
+        return { ok: true, held: true, reason: 'terminal-younger-than-idle-threshold',
+          ageSeconds, thresholdSeconds, requestedAt, terminal, observedAtMs }
+      }
+      observedPid = decision.runtimePid
+      if (typeof probeLiveProcess !== 'function') {
+        return { ok: true, held: true, reason: 'automatic-hibernation-exit-probe-unavailable', observedAtMs: Date.now() }
+      }
       const current = resolveTerminalEndpoint(args, { allowUnavailable: true })
       if (current.unavailable || current.tmuxSession !== tmuxSession || current.sessionId !== endpoint.sessionId) {
         return { ok: true, held: true, reason: 'terminal-binding-changed', observedAtMs: Date.now() }
       }
       checkTmuxOwner(current.agentId, current.sessionId, tmuxSession)
+      // Check inside tmux immediately before the stop. Session ids are
+      // unique only within one tmux server. Never fall back to the name.
+      const { id, serverPid, panePid } = terminal
+      const match = `#{==:#{pid}/#{pane_pid}/#{session_attached}/#{session_windows}/#{window_panes},${serverPid}/${panePid}/0/1/1}`
+      if (Date.now() - requestedAt >= AUTOMATIC_HIBERNATION_DEADLINE_MS) return expired()
+      try {
+        const { stdout } = await tmux('if-shell', '-F', '-t', id, match, `kill-session -t '${id}'`, 'display-message -p held')
+        if (stdout.trim() === 'held') {
+          return { ok: true, held: true, reason: 'terminal-changed-before-stop', terminal, observedAtMs: Date.now() }
+        }
+      } catch (e) {
+        if (!tmuxSessionAlreadyGone(e)) throw e
+        return { ok: false, unknown: true, reason: 'automatic-hibernation-session-already-absent', observedAtMs: Date.now() }
+      }
+      return null
     }
-    const killedAgentId = endpoint.agentId || args?.agent_id || args?.agentId || null
+    if (automatic) {
+      let inputLock
+      try {
+        inputLock = await acquirePaneInputLock(tmuxSession, { timeoutMs: 0, op: 'automatic-hibernation', allowTakeover: false, log })
+      } catch (error) {
+        const reason = error.code === 'PANE_INPUT_LOCK_TIMEOUT' ? 'pane-input-lock-busy' : 'pane-input-lock-unavailable'
+        return { ok: true, held: true, reason, error: error.message, observedAtMs: Date.now() }
+      }
+      try {
+        const held = await stopIfIdle()
+        if (held) return held
+      } finally {
+        inputLock.release()
+      }
+      const unknown = await checkProcessExit()
+      if (unknown) return unknown
+      let inventory
+      try {
+        inventory = await rpcListSessions()
+      } catch (error) {
+        return { ok: false, unknown: true, reason: 'automatic-hibernation-inventory-failed', error: error.message, observedAtMs: Date.now() }
+      }
+      if (inventory.sessions.includes(tmuxSession)) {
+        return { ok: false, unknown: true, reason: 'automatic-hibernation-session-still-observed', observedAtMs: Date.now() }
+      }
+    }
     // The binding names one session, and during startup it is not the only
     // record of where this agent runs: the mint row names the session the
     // launch created, and a refused login names the session the process
@@ -724,7 +842,7 @@ export function createTerminalRpc({
     // after launch went on to log in). Those other names are killed too, but
     // only once the session's own processes are observed carrying this
     // agent's fleet id -- a recorded name alone never authorises a kill.
-    const extraSessions = args.automatic_hibernation === undefined && killedAgentId
+    const extraSessions = !automatic && killedAgentId
       ? await observedExtraSessions({ agentId: killedAgentId, primary: tmuxSession, resolvedViaMintRow, hint: args.tmux_session || args.tmuxSession || null })
       : []
     for (const extra of extraSessions) {
@@ -735,43 +853,20 @@ export function createTerminalRpc({
       }
       alivenessCache.set(extra, false)
     }
-    try {
-      await tmux('kill-session', '-t', tmuxSession)
-    } catch (e) {
-      if (!tmuxSessionAlreadyGone(e)) throw e
-      alivenessCache.set(tmuxSession, false)
-      if (killedAgentId) onSessionKilled?.(killedAgentId)
-      await onSessionInventoryChanged('kill-session-already-absent')
-      const survivors = await survivingSessions(extraSessions)
-      if (survivors.length) return stillRunning(survivors)
-      if (extraSessions.length) return { ok: true, killed_sessions: extraSessions, reason: `recorded session ${tmuxSession} was already absent` }
-      return { ok: true, already_unavailable: true, reason: 'tmux session already absent' }
-    }
-    // `tmux kill-session` sends SIGHUP and returns before the child harness
-    // process finishes exiting in `ps`. A caller that wakes the session right
-    // after `kill-session` (e.g. `move-account` or `restart-agent-mcp`) checks
-    // `assertSessionNotAlreadyRunning` via `findLiveSessionProcess`; wait
-    // briefly for the killed process to leave the process table first.
-    const probeLiveProcess = findLiveSessionProcess ?? (execFileImpl === execFileP ? defaultFindLiveSessionProcess : null)
-    if (typeof probeLiveProcess === 'function') {
-      const targetSessionId = endpoint.sessionId || mint?.sessionId || args?.session_id || args?.sessionId || null
-      const targetMintId = mint?.mintId || args?.mint_id || args?.mintId || null
-      const targetHarness = endpoint.sessionKind || mint?.harness || null
-      if (targetSessionId || targetMintId || killedAgentId) {
-        const deadline = Date.now() + Math.max(0, Number(killExitTimeoutMs) || 0)
-        const pollMs = Math.max(5, Number(killExitPollMs) || 50)
-        while (Date.now() < deadline) {
-          const live = await probeLiveProcess({
-            harness: targetHarness,
-            sessionId: targetSessionId,
-            mintId: targetMintId,
-            fleetId: killedAgentId,
-            daemonKey,
-          }).catch(() => null)
-          if (!live) break
-          await new Promise(resolve => setTimeout(resolve, pollMs))
-        }
+    if (!automatic) {
+      try {
+        await tmux('kill-session', '-t', tmuxSession)
+      } catch (e) {
+        if (!tmuxSessionAlreadyGone(e)) throw e
+        alivenessCache.set(tmuxSession, false)
+        if (killedAgentId) onSessionKilled?.(killedAgentId)
+        await onSessionInventoryChanged('kill-session-already-absent')
+        const survivors = await survivingSessions(extraSessions)
+        if (survivors.length) return stillRunning(survivors)
+        if (extraSessions.length) return { ok: true, killed_sessions: extraSessions, reason: `recorded session ${tmuxSession} was already absent` }
+        return { ok: true, already_unavailable: true, reason: 'tmux session already absent' }
       }
+      await checkProcessExit()
     }
     alivenessCache.set(tmuxSession, false)
     if (killedAgentId) onSessionKilled?.(killedAgentId)
@@ -781,13 +876,7 @@ export function createTerminalRpc({
       if (survivors.length) return stillRunning(survivors)
       return { ok: true, killed_sessions: [tmuxSession, ...extraSessions], ...(resolvedViaMintRow ? { resolved_via: 'mint-row' } : {}) }
     }
-    if (args.automatic_hibernation !== undefined) {
-      const inventory = await rpcListSessions()
-      if (inventory.sessions.includes(tmuxSession)) {
-        return { ok: false, unknown: true, reason: 'automatic-hibernation-process-still-observed', observedAtMs: Date.now() }
-      }
-      return { ok: true, hibernated: true, observedAtMs: Date.now() }
-    }
+    if (automatic) return { ok: true, hibernated: true, observedAtMs: Date.now() }
     return resolvedViaMintRow ? { ok: true, resolved_via: 'mint-row' } : { ok: true }
   }
 

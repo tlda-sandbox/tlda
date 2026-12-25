@@ -105,6 +105,7 @@ export async function acquirePaneInputLock(session, {
   pollMs = PANE_INPUT_ACQUIRE_POLL_MS,
   op = 'input',
   breakGlass = false,
+  allowTakeover = true,
   dir = paneInputLockDir(),
   log = console,
 } = {}) {
@@ -143,7 +144,7 @@ export async function acquirePaneInputLock(session, {
     const owner = readOwner(lockPath)
     const age = owner?.since ? Date.now() - owner.since : Infinity
     const dead = !owner || pidDead(owner.pid)
-    if (dead || age > stealAfterMs) {
+    if (allowTakeover && (dead || age > stealAfterMs)) {
       // Atomic takeover: exactly one contender renames the stale claim away.
       const staleName = `${lockPath}.stale.${token}`
       try {

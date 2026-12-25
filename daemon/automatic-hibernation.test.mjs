@@ -16,6 +16,7 @@ import { NEED_NATS, startTestBroker } from '../server/lib/test-support/broker.mj
 import { createTerminalRpc as currentTerminalRpc } from './terminal-rpc.mjs'
 import { paneReadyForInput } from '../agent-runtime/status-classifier.mjs'
 import { claudeRateLimitMenu } from './agent-status.mjs'
+import { acquirePaneInputLock, PANE_INPUT_LOCK_ENV_DIR } from '../shared/pane-input-lock.mjs'
 
 // The same behavioral assertion can run against the original kill handler,
 // read from Git in memory. No old service or second runtime is started.
@@ -283,7 +284,8 @@ test('transport hold: an unanswered request past the drought holds, an answer re
   assert.equal(progress.inspect().usable, true)
 })
 
-function killHarness(guardAutomaticHibernation) {
+const observedTerminal = { id: '$27', created: 1000, serverPid: '42', panePid: '55' }
+function killHarness(guardAutomaticHibernation, options = {}) {
   const calls = []
   const row = { id: 'fleet:a', sessionId: 'session-a', tmuxSession: 'fleet-a' }
   const rpc = createTerminalRpc({
@@ -291,12 +293,59 @@ function killHarness(guardAutomaticHibernation) {
     onSessionInventoryChanged() {},
     resolveTerminalAgent: () => row,
     validateTmuxOwner: () => true,
-    guardAutomaticHibernation,
+    guardAutomaticHibernation: guardAutomaticHibernation && (async args => ({
+      terminal: observedTerminal, ...await guardAutomaticHibernation(args),
+    })),
+    findLiveSessionProcess: async () => null,
     execFileImpl: async (_command, args) => { calls.push(args); return { stdout: '' } },
+    ...options,
   })
   return { rpc, calls, row }
 }
-const automatic = { agent_id: 'fleet:a', automatic_hibernation: { idle_seconds: 1200 } }
+const automatic = { agent_id: 'fleet:a', get automatic_hibernation() { return { idle_seconds: 1200, requested_at_ms: Date.now() } } }
+
+test('a delayed automatic stop cannot target an unobserved or newer session under the same name', async () => {
+  const now = Math.floor(Date.now() / 1000)
+  const request = { ...automatic, automatic_hibernation: { idle_seconds: 1200, requested_at_ms: now * 1000 } }
+  for (const terminal of [null, { ...observedTerminal, created: now }, { ...observedTerminal, created: now + 1 }]) {
+    const h = killHarness(async () => ({ held: false, terminal }))
+    assert.equal((await h.rpc.handlers['kill-session'](request)).reason, 'terminal-generation-unconfirmed')
+    assert.deepEqual(h.calls, [])
+  }
+  const h = killHarness(async () => ({ held: false }))
+  const oldRequest = { ...automatic, automatic_hibernation: { idle_seconds: 1200 } }
+  assert.equal((await h.rpc.handlers['kill-session'](oldRequest)).held, true)
+  const expired = { ...automatic, automatic_hibernation: { idle_seconds: 1200, requested_at_ms: Date.now() - 10001 } }
+  assert.equal((await h.rpc.handlers['kill-session'](expired)).reason, 'automatic-hibernation-expired')
+  assert.deepEqual(h.calls, [])
+})
+
+test('a fresh request cannot spend an earlier process’s idle time on a newly woken terminal', async t => {
+  const now = 2_000_000_999
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const created = Math.floor(now / 1000)
+  // The restored transcript is already 1851 seconds idle. Even a positive
+  // local check cannot establish that the new terminal has been idle that long.
+  for (const age of [5, 1199, 1200, 1201]) {
+    const terminal = { ...observedTerminal, created: created - age }
+    const h = killHarness(async () => ({ held: false, idleSinceMs: now - 1_851_000, terminal }))
+    const result = await h.rpc.handlers['kill-session'](automatic)
+    if (age <= 1200) {
+      assert.equal(result.reason, 'terminal-younger-than-idle-threshold', String(age))
+      assert.equal(result.held, true)
+      assert.deepEqual(h.calls, [])
+    } else {
+      assert.equal(result.hibernated, true)
+    }
+  }
+})
+
+test('tmux detecting a changed pane or attached client at stop time holds without announcing exit', async () => {
+  const h = killHarness(async () => ({ held: false }), {
+    execFileImpl: async () => ({ stdout: 'held\n' }),
+  })
+  assert.equal((await h.rpc.handlers['kill-session'](automatic)).reason, 'terminal-changed-before-stop')
+})
 
 test('automatic busy condition holds at the actual kill handler without invoking tmux kill', async () => {
   const h = killHarness(async () => ({ held: true, reason: 'harness-turn-open' }))
@@ -305,14 +354,113 @@ test('automatic busy condition holds at the actual kill handler without invoking
   assert.equal(h.calls.some(args => args[0] === 'kill-session'), false)
 })
 
+function isolatePaneInputLock(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'hibernate-input-'))
+  const previousDir = process.env[PANE_INPUT_LOCK_ENV_DIR]
+  process.env[PANE_INPUT_LOCK_ENV_DIR] = dir
+  t.after(() => {
+    if (previousDir === undefined) delete process.env[PANE_INPUT_LOCK_ENV_DIR]
+    else process.env[PANE_INPUT_LOCK_ENV_DIR] = previousDir
+    rmSync(dir, { recursive: true, force: true })
+  })
+}
+
+test('automatic hibernation holds while a writer owns its pane and excludes input through the stop', async t => {
+  isolatePaneInputLock(t)
+  let probed = 0
+  const calls = []
+  const { rpc, row } = killHarness(async () => { probed++; return { held: false } }, {
+    execFileImpl: async (_command, args) => {
+      calls.push(args[0])
+      if (args[0] === 'if-shell') {
+        await assert.rejects(acquirePaneInputLock('fleet-a', { timeoutMs: 0 }), { code: 'PANE_INPUT_LOCK_TIMEOUT' })
+      }
+      return { stdout: '' }
+    },
+  })
+  const writer = await acquirePaneInputLock(row.tmuxSession, { timeoutMs: 0, op: 'test-writer' })
+  try {
+    const held = await rpc.handlers['kill-session'](automatic)
+    assert.equal(held.reason, 'pane-input-lock-busy')
+    assert.equal(probed, 0)
+    assert.deepEqual(calls, [])
+  } finally {
+    writer.release()
+  }
+  assert.equal((await rpc.handlers['kill-session'](automatic)).hibernated, true)
+  const afterStop = await acquirePaneInputLock(row.tmuxSession, { timeoutMs: 0 })
+  afterStop.release()
+
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  const started = Promise.withResolvers()
+  const proof = Promise.withResolvers()
+  const slow = killHarness(() => { started.resolve(); return proof.promise })
+  const stop = slow.rpc.handlers['kill-session'](automatic)
+  await started.promise
+  t.mock.timers.tick(10_000)
+  assert.equal((await stop).reason, 'automatic-hibernation-expired')
+  const afterExpiry = await acquirePaneInputLock(row.tmuxSession, { timeoutMs: 0 })
+  afterExpiry.release()
+  proof.resolve({ held: false })
+  assert.deepEqual(slow.calls, [])
+})
+
 test('truly idle condition kills then observes disappearance; manual kill bypasses the automatic guard', async () => {
   const h = killHarness(async () => ({ held: false }))
   assert.equal((await h.rpc.handlers['kill-session'](automatic)).hibernated, true)
-  assert.deepEqual(h.calls.map(args => args[0]), ['kill-session', 'list-sessions'])
+  assert.deepEqual(h.calls.map(args => args[0]), ['if-shell', 'list-sessions'])
+  assert.deepEqual(h.calls[0].slice(1, 4), ['-F', '-t', '$27'])
+  assert.match(h.calls[0][4], /42\/55\/0\/1\/1/)
+  assert.equal(h.calls[0][5], "kill-session -t '$27'")
 
   const manual = killHarness(() => { throw new Error('manual operation must not consult automatic policy') })
   assert.equal((await manual.rpc.handlers['kill-session']({ agent_id: 'fleet:a' })).ok, true)
   assert.deepEqual(manual.calls.map(args => args[0]), ['kill-session'])
+})
+
+test('an absent pane cannot confirm automatic hibernation while the process survives or its probe fails', async () => {
+  for (const outcome of ['exited', 'running', 'unreadable']) {
+    const killed = []
+    let probedPid
+    const h = killHarness(async () => ({ held: false, runtimePid: '1234' }), {
+      onSessionKilled: id => killed.push(id),
+      killExitTimeoutMs: 1, killExitPollMs: 5,
+      findLiveSessionProcess: async ({ observedPid }) => {
+        probedPid = observedPid
+        if (outcome === 'unreadable') throw new Error('process snapshot unavailable')
+        return outcome === 'running' ? { pid: 1234 } : null
+      },
+    })
+    const result = await h.rpc.handlers['kill-session'](automatic)
+    assert.equal(probedPid, '1234')
+    assert.equal(Boolean(result.hibernated), outcome === 'exited', outcome)
+    assert.equal(Boolean(result.unknown), outcome !== 'exited', outcome)
+    assert.deepEqual(killed, outcome === 'exited' ? ['fleet:a'] : [])
+  }
+})
+
+test('a missing exit probe holds before attempting a stop', async () => {
+  const h = killHarness(async () => ({ held: false }), { findLiveSessionProcess: null })
+  const result = await h.rpc.handlers['kill-session'](automatic)
+  assert.equal(result.held, true)
+  assert.deepEqual(h.calls, [])
+})
+
+test('an unconfirmed terminal exit never announces hibernation', async () => {
+  for (const outcome of ['present', 'unreadable']) {
+    const killed = []
+    const h = killHarness(async () => ({ held: false }), {
+      onSessionKilled: id => killed.push(id),
+      execFileImpl: async (_command, [op]) => {
+        if (op === 'if-shell') return { stdout: '' }
+        if (outcome === 'unreadable') throw new Error('inventory unavailable')
+        return { stdout: 'fleet-a\t1234\n' }
+      },
+    })
+    const result = await h.rpc.handlers['kill-session'](automatic)
+    assert.equal(result.unknown, true)
+    assert.deepEqual(killed, [])
+  }
 })
 
 test('unknown guard, malformed condition, and a binding race all hold without killing', async () => {

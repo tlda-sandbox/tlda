@@ -12392,7 +12392,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       }
       const result = await sendDaemonDurable(seat.daemon_key, 'kill-session', {
         ...terminalRpcPayload(agent, seat),
-        ...(condition !== undefined ? { automatic_hibernation: { idle_seconds: condition.idle_seconds } } : {}),
+        ...(condition !== undefined ? { automatic_hibernation: { idle_seconds: condition.idle_seconds, requested_at_ms: Date.now() } } : {}),
       })
       if (result?.held || result?.unknown) {
         reply({ agent: agent.friendly_name || agent.id, ...result })

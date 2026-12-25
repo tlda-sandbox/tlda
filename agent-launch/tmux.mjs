@@ -460,6 +460,7 @@ export async function readOpenFiles(pids, { exec = execFileP } = {}) {
 
 export async function findLiveSessionProcess({
   harness = null,
+  observedPid = null,
   sessionId = null,
   mintId = null,
   fleetId = null,
@@ -486,6 +487,12 @@ export async function findLiveSessionProcess({
     excludePid,
   })
   if (match) return match
+  // Once the terminal exits, its child can outlive the parent that carried
+  // the session arguments. A surviving PID can veto an exit, never select
+  // a process to stop.
+  if (observedPid != null && argsByPid.has(String(observedPid))) {
+    return { pid: String(observedPid), matchedBy: 'observed-pid' }
+  }
 
   if (
     openFileCandidatePids.length > 0
@@ -558,9 +565,15 @@ export function runtimeStateFromProcessList(panePids, psText) {
       const daemonKey = envValue('FLEET_DAEMON_KEY')
       const fleetId = envValue('FLEET_ID')
       const envName = envValue('TLDA_ENV')
-      const mcp = walkSubtree(children.get(pid) || [], children)
-        .some(child => /mcp-server[/\\](?:index|fleet-server)\.mjs|(?:^|[/\\])tlda-mcp(?:\s|$)/.test(argsByPid.get(child) || ''))
-      return { runtime: true, mcp, daemonKey, fleetId, envName }
+      const descendants = walkSubtree(children.get(pid) || [], children)
+      const mcp = descendants.some(child => /mcp-server[/\\](?:index|fleet-server)\.mjs|(?:^|[/\\])tlda-mcp(?:\s|$)/.test(argsByPid.get(child) || ''))
+      // The code host and MCP server outlive individual turns. Their children
+      // can still be running a command after the harness has returned to idle.
+      const workPid = isHarnessRuntimeForKind(args, 'codex') && descendants.find(child => {
+        const { executable, entrypoint } = parseProcessCommand(argsByPid.get(child) || '')
+        return !/(?:^|[/\\])(?:codex-code-mode-host|tlda-mcp|mcp-server[/\\](?:index|fleet-server)\.mjs)$/.test(entrypoint || executable)
+      })
+      return { runtime: true, runtimePid: pid, mcp, daemonKey, fleetId, envName, ...(workPid ? { workPid } : {}) }
     }
   }
   return { runtime: false, mcp: false, daemonKey: null, fleetId: null, envName: null }
@@ -576,7 +589,7 @@ export function runtimeStateFromProcessList(panePids, psText) {
 // A caller about to do something irreversible must require `probed`.
 export async function sessionRuntimeState(session, { tmuxSocket = process.env.TMUX_SOCKET || null } = {}) {
   try {
-    const panes = await tmux(tmuxSocket, 'list-panes', '-t', exactTmuxTarget(session), '-F', '#{pane_pid} #{session_attached}')
+    const panes = await tmux(tmuxSocket, 'list-panes', '-t', exactTmuxTarget(session), '-F', '#{pane_pid} #{session_attached} #{session_id} #{session_created} #{pid}')
     const rows = panes.stdout.trim().split('\n').map(line => line.trim().split(/\s+/)).filter(row => row[0])
     const panePids = rows.map(row => row[0])
     const attached = rows.some(row => Number(row[1]) > 0)
@@ -587,7 +600,9 @@ export async function sessionRuntimeState(session, { tmuxSocket = process.env.TM
     // shellOnly is reported only for a session no client is viewing: a person
     // at that prompt may be about to type.
     const bareShell = !state.runtime && shellOnlyPanes(panePids, psText)
-    return { ...state, bareShell, attached, shellOnly: bareShell && !attached, probed: true }
+    const [panePid, , id, created, serverPid] = rows[0]
+    const terminal = rows.length === 1 ? { id, created: Number(created), serverPid, panePid } : null
+    return { ...state, terminal, bareShell, attached, shellOnly: bareShell && !attached, probed: true }
   } catch {
     // Missing tmux sessions or ps failures mean no confirmed runtime.
   }

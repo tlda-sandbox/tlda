@@ -148,6 +148,7 @@ import { EditOperationStore } from '../daemon/edit-operation-store.mjs'
 import { reconcileDaemonRoster } from '../daemon/roster-reconcile.mjs'
 import { createAgentLauncher } from '../agent-launch/agent-launch.mjs'
 import { evictNoticeFor, exitCodeForEvictNotice } from '../daemon/evict-notice.mjs'
+import { BACKGROUND_TASK_CAP_MS } from '../daemon/harness-background-work.mjs'
 import { launchMetadataFromRecipe, launchMintProcess, spawnOptionMetadata } from '../agent-launch/index.mjs'
 import { permissionMetadata } from '../agent-launch/permissions.mjs'
 import { ensureModesForLiveAgents, rebuildModeFiles, removeModeFiles, setModeForAgent } from '../agent-launch/agent-mode-file.mjs'
@@ -1620,19 +1621,29 @@ terminalRpc = createTerminalRpc({
     const transport = transportProgress.inspect()
     if (!transport.usable) return hold(transport.reason, { transport })
     const process = await sessionRuntimeState(tmuxSession, { tmuxSocket: TMUX_SOCKET })
+    if (process.attached) return hold('terminal-attached')
     // A harness that exited and left its pane at a bare shell is already down.
     // Launches never replace a live pane, so without this the session sits
     // forever: every wake fails on it and every hibernation holds
     // (classroom-deputy-sol, 2026-12-05: 125 failed wakes in one night).
     if (process.probed && !process.runtime && process.shellOnly) {
-      return { held: false, reason: 'shell-only-session', observedAtMs: Date.now() }
+      return { held: false, reason: 'shell-only-session', terminal: process.terminal, observedAtMs: Date.now() }
     }
     if (!process.probed || !process.runtime) return hold('working-process-unconfirmed')
+    if ((process.fleetId && process.fleetId !== agentId) ||
+        (process.daemonKey && process.daemonKey !== `${MACHINE_ID}:${ACTIVE_ENV}`)) {
+      return hold('working-process-owner-mismatch', { pid: process.runtimePid })
+    }
     const activity = await agentStatus.inspectIdle(agentId, thresholdSeconds, tmuxSession)
     if (activity.held) return activity
+    // A command that outlives its turn holds the seat for as long as any other
+    // background job may, so a stuck one cannot keep the agent awake for good.
+    if (process.workPid && activity.idleSeconds * 1000 < BACKGROUND_TASK_CAP_MS) {
+      return hold('background-process-open', { pid: process.workPid, idleSeconds: activity.idleSeconds })
+    }
     const latestTransport = transportProgress.inspect()
     if (!_serverReady || !latestTransport.usable) return hold(latestTransport.reason, { transport: latestTransport })
-    return activity
+    return { ...activity, runtimePid: process.runtimePid, terminal: process.terminal }
   },
   detectPrompt: promptPlan.detectPrompt,
   stripAnsi: promptPlan.stripAnsi,
