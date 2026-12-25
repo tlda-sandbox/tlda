@@ -155,6 +155,22 @@ async function isWorkingAncestor(room, ancestor, descendant) {
   }
 }
 
+/** Whether this room's checkout has fetched `revision`. */
+async function hasCommit(room, revision) {
+  try {
+    await execFileAsync('git', ['cat-file', '-e', `${revision}^{commit}`], { cwd: join(room.paths.root, 'working') })
+    return true
+  } catch (error) {
+    // Git ran and did not find it. A failure to run Git answers nothing.
+    if (typeof error.code === 'number') return false
+    throw error
+  }
+}
+
+// What a save recorded when it asked about an accepted commit its checkout had
+// not fetched yet. The commit arrives later, so the hold describes nothing.
+const UNFETCHED_COMMIT_HOLD = /^Command failed: git merge-base --is-ancestor [0-9a-f]{40} [0-9a-f]{40}\nfatal: Not a valid commit name [0-9a-f]{40}\s*$/
+
 async function acceptedIsBehind(room, accepted, working) {
   if (!working || working === accepted) return false
   if (!accepted) return true
@@ -402,7 +418,8 @@ export function createSourceRoomDaemon({
     // integrity hold. Recheck the bytes; keep every other recorded hold.
     const staleLookup = fingerprint && state.writeError?.trimEnd() ===
       `Command failed: git ls-tree -z ${workingRevision} -- ${filePath}\nfatal: Not a valid object name ${workingRevision}`
-    const writeError = staleLookup ? null : state.writeError || null
+    const unfetchedCommit = UNFETCHED_COMMIT_HOLD.test(state.writeError || '')
+    const writeError = staleLookup || unfetchedCommit ? null : state.writeError || null
     const ydoc = new Y.Doc()
     const ytext = ydoc.getText('source')
     try {
@@ -425,7 +442,10 @@ export function createSourceRoomDaemon({
           : state.submission?.submittedRevision
             ? [{ revision: state.submission.submittedRevision, contentHash: state.submission.contentHash }]
             : [],
-        blocked: Boolean(state.blocked), workingPresent: state.workingPresent !== false,
+        // That hold also set `blocked`. The base it kept lets opening the room
+        // merge again, which finds any real conflict.
+        blocked: unfetchedCommit ? hasConflictMarkers(ytext.toString()) : Boolean(state.blocked),
+        recovering: unfetchedCommit, workingPresent: state.workingPresent !== false,
         writeError,
         writeErrorKind: writeError ? (state.writeErrorKind || roomErrorKind(writeError)) : null,
         guardedPending: false, guardError: null, timer: null, baseHash: null,
@@ -444,7 +464,20 @@ export function createSourceRoomDaemon({
     let sharedGitInFlight = false
     try {
       if (room.writeError && !retryTransport) throw new Error(`${project}:${filePath}: retained room could not save its working file: ${room.writeError}`)
-      const disk = workingValue(paths.working)
+      let disk = workingValue(paths.working)
+      if (room.recovering && room.baseVerified && !sameValue(disk, roomValue(room))) {
+        // Typing during that hold was kept in the room record and not in the
+        // working file. Keep the file's older text beside the room, and go on
+        // from what the person last saw.
+        if (disk.present) {
+          const preserved = join(paths.root, `working-preserved-${Date.now()}`, filePath)
+          mkdirSync(dirname(preserved), { recursive: true })
+          writeFileSync(preserved, disk.text)
+        }
+        if (room.workingPresent) atomicWrite(paths.working, ytext.toString())
+        else rmSync(paths.working, { force: true })
+        disk = roomValue(room)
+      }
       const before = existsSync(join(paths.root, 'working', '.git'))
         ? await workingGuard(room) : { revision: null, present: false }
       const beforeValue = before.revision ? await workingRevisionValue(room, before.revision) : { present: false, text: '' }
@@ -541,6 +574,10 @@ export function createSourceRoomDaemon({
     // over the file. That is what "it doesn't display the code" is.
       const reconciled = bootstrapEmpty ? { ok: true } : await reconcileRoomToRevision(room, lifecycle, currentRevision, { retryTransport })
       if (!reconciled.ok) throw new Error(reconciled.error)
+      if (room.recovering) {
+        room.recovering = false
+        room.submission = reconciled.pending ? newSubmission(room) : null
+      }
       if (!existing) ydoc.on('update', (update, origin) => {
         broadcast(room, { type: 'update', update: Buffer.from(update).toString('base64') })
         if (origin === SERVER_ORIGIN) return
@@ -1177,6 +1214,21 @@ export function createSourceRoomDaemon({
       `its build ${build?.state || 'not yet admitted'})`
   }
 
+  /**
+   * The server can accept a revision before this checkout has fetched it: the
+   * notice of a new head waits its turn behind a save already under way. Do
+   * what that notice will do, so the save is compared with a revision Git has.
+   * Calling a missing commit "not an ancestor" instead would leave the room
+   * standing on a base it cannot read.
+   */
+  async function catchUpToHead(room, lifecycle, accepted) {
+    if (!accepted || await hasCommit(room, accepted)) return
+    await gitSyncManagerForProject(room.project).headChanged(room.project, accepted)
+    if (!await hasCommit(room, accepted)) throw new Error(`the accepted revision ${accepted.slice(0, 12)} has not reached this editor's checkout`)
+    const others = await reconcileOpenRooms(room.project, lifecycle, accepted, room)
+    if (!others.ok) log.error?.(`[source-room] ${others.error}`)
+  }
+
   async function flushCurrentRoom(room) {
     // A held room publishes nothing. An editor that asked is still answered:
     // it showed "Syncing..." when it sent the flush and nothing else replaces
@@ -1204,6 +1256,19 @@ export function createSourceRoomDaemon({
     if (outstanding) {
       room.flushWanted = room.flushWanted || wanted
       broadcast(room, { type: 'status', status: 'waiting', file: room.filePath, sourceRevision: room.heldRevision, error: outstanding })
+      return
+    }
+    try {
+      await catchUpToHead(room, lifecycle, accepted)
+    } catch (error) {
+      // Nothing was compared or sent, so nothing is wrong with the text.
+      const reason = `could not fetch the accepted source; trying again: ${error?.message || error}`
+      room.flushWanted = room.flushWanted || wanted
+      room.submission ||= newSubmission(room)
+      room.submission.attempts += 1
+      await scheduleRetry(room, reason)
+      broadcast(room, { type: 'status', status: 'waiting', file: room.filePath, sourceRevision: room.heldRevision, error: reason })
+      log.error?.(`[source-room] ${room.project}:${room.filePath} ${reason}`)
       return
     }
     const reconciled = await reconcileRoomToRevision(room, lifecycle, accepted)
