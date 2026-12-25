@@ -40,7 +40,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile as execFileCb } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -87,7 +87,7 @@ exit 0
   chmodSync(hook, 0o755)
 }
 
-async function projectWithTwoPublishingTrees(root) {
+async function projectWithTwoPublishingTrees(root, { sharedHead = true } = {}) {
   const remote = join(root, 'server.git')
   const checkout = join(root, 'checkout')
   const room = join(root, 'projects', 'paper', '.source-room', 'working')
@@ -105,11 +105,12 @@ async function projectWithTwoPublishingTrees(root) {
   }
 
   // One accepted head, shared — they are the same project.
-  const head = (await git(checkout, ['rev-parse', 'HEAD'])).stdout.trim()
-  await git(checkout, ['push', '-q', 'tlda', `${head}:refs/tlda/source/paper`])
+  const first = sharedHead ? checkout : room
+  const head = (await git(first, ['rev-parse', 'HEAD'])).stdout.trim()
+  await git(first, ['push', '-q', 'tlda', `${head}:refs/tlda/source/paper`])
   for (const dir of [checkout, room]) {
     await git(dir, ['fetch', '-q', 'tlda', '+refs/tlda/source/paper:refs/tlda/fetched/paper'])
-    await git(dir, ['update-ref', 'refs/tlda/project/paper', head])
+    await git(dir, ['update-ref', 'refs/tlda/project/paper', sharedHead ? head : 'HEAD'])
     await git(dir, ['checkout', '-q', '-b', 'tlda/paper'])
   }
   installAncestryRule(remote)
@@ -142,6 +143,30 @@ async function acceptNewestProposal(remote, daemonId) {
   return revision
 }
 
+async function publishRoomEdit(t, options) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tlda-two-trees-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { remote, checkout, room } = await projectWithTwoPublishingTrees(root, options)
+  writeFileSync(join(room, 'paper.md'), BASE.replace('bravo', 'bravo-FROM-BROWSER'))
+  const roomPush = await syncFor(room, remote, 'source-room').editClusterSettled()
+  assert.equal(roomPush.ok, true, JSON.stringify(roomPush))
+  const accepted = await acceptNewestProposal(remote, 'source-room')
+  assert.match(await publishedText(remote), /bravo-FROM-BROWSER/)
+  await git(checkout, ['fetch', '-q', 'tlda', 'refs/tlda/source/paper'])
+  return { remote, checkout, accepted }
+}
+
+test('when the two trees share a revision, the merged proposal preserves both edits', async t => {
+  const { remote, checkout, accepted } = await publishRoomEdit(t, { sharedHead: true })
+  await git(checkout, ['merge-base', '--is-ancestor', 'HEAD', accepted])
+  writeFileSync(join(checkout, 'paper.md'), BASE.replace('hotel', 'hotel-FROM-DISK'))
+  const diskPush = await syncFor(checkout, remote, 'daemon-a').editClusterSettled()
+  assert.equal(diskPush.ok, true, JSON.stringify(diskPush))
+  await git(remote, ['merge-base', '--is-ancestor', accepted, diskPush.revision])
+  const merged = (await git(remote, ['show', `${diskPush.revision}:paper.md`])).stdout
+  assert.equal(merged, BASE.replace('bravo', 'bravo-FROM-BROWSER').replace('hotel', 'hotel-FROM-DISK'))
+})
+
 // The two trees here share no history: each was initialised on its own, so the
 // room's accepted revision and the person's checkout have no common commit.
 // Which lineage the project keeps is an operator decision, not a sync step
@@ -149,17 +174,10 @@ async function acceptNewestProposal(remote, daemonId) {
 // second publish is REFUSED, by name, with the decision it needs, and nothing
 // is lost: the browser edit stays in the document and the person's edit stays
 // in their checkout.
-test('when two trees of one project share no history, the second publish is refused by name and neither edit is lost', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tlda-two-trees-')))
-  const { remote, checkout, room } = await projectWithTwoPublishingTrees(root)
-
+test('when two trees of one project share no history, the second publish is refused by name and neither edit is lost', async t => {
   // THE BROWSER SIDE writes in the room's tree and publishes first.
-  writeFileSync(join(room, 'paper.md'), BASE.replace('bravo', 'bravo-FROM-BROWSER'))
-  const roomPush = await syncFor(room, remote, 'source-room').editClusterSettled()
-  assert.notEqual(roomPush?.ok, false, `the room published: ${JSON.stringify(roomPush)}`)
-  const accepted = await acceptNewestProposal(remote, 'source-room')
-  assert.match(await publishedText(remote), /bravo-FROM-BROWSER/,
-    'the browser edit is in the document at this point')
+  const { remote, checkout, accepted } = await publishRoomEdit(t, { sharedHead: false })
+  await assert.rejects(git(checkout, ['merge-base', 'HEAD', accepted]), error => error.code === 1)
 
   // THE PERSON edits a different line in their own, unrelated checkout.
   writeFileSync(join(checkout, 'paper.md'), BASE.replace('hotel', 'hotel-FROM-DISK'))

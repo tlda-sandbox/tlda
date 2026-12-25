@@ -113,8 +113,20 @@ test('daemon process verdicts drive the roster status with no interpretation', N
       assert.equal(await runtimeStatus(port, 'fleet:live'), 'hibernating')
       ws.send(JSON.stringify({ type: 'process-liveness', agent_id: 'fleet:live', alive: true }))
       assert.equal(await waitForStatus(port, 'fleet:live', 'awake'), 'awake')
+      // Rediscovery after a server restart can carry an older completed turn.
+      // A process started after an observed stop must not inherit that age.
+      const idleSeconds = async () => (await getJson(`https://127.0.0.1:${port}/api/fleet/trusted-idle`)).idleSecondsByAgent['fleet:live']
+      ws.send(JSON.stringify({ type: 'agent-status', agent_id: 'fleet:live', activity: 'idle',
+        idle_since: new Date(Date.now() - 1_313_000).toISOString() }))
+      const deadline = Date.now() + 15_000
+      while (await idleSeconds() < 1300 && Date.now() < deadline) await sleep(50)
+      assert.ok(await idleSeconds() >= 1300)
       ws.send(JSON.stringify({ type: 'process-liveness', agent_id: 'fleet:live', alive: false }))
       assert.equal(await waitForStatus(port, 'fleet:live', 'hibernating'), 'hibernating')
+      ws.send(JSON.stringify({ type: 'process-liveness', agent_id: 'fleet:live', alive: true }))
+      assert.equal(await waitForStatus(port, 'fleet:live', 'awake'), 'awake')
+      const afterWake = await idleSeconds()
+      assert.ok(afterWake >= 0 && afterWake < 30, `new process credited with ${afterWake} idle seconds`)
     } finally {
       await ws.close()
     }

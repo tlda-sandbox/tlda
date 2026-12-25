@@ -125,6 +125,7 @@ test('Bug 2a & 2b: SlidesNavigator keeps navKey stable across slide-count growth
   const frame = { contentWindow: { postMessage() {} } }
 
   const context = {
+    linked: false,
     editor: {
       getShape: () => ({ id: 'shape:deck', type: 'html-page' }),
       getCamera: () => ({ ...camera }),

@@ -22,6 +22,8 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import vm from 'node:vm'
 import { JSDOM } from 'jsdom'
+import { PREVIEW_EYE_BRIDGE } from './html-injector.mjs'
+import * as markdownFenceWheel from '../../shared/markdown-fence-wheel.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const INJECTOR = join(here, 'html-injector.mjs')
@@ -32,7 +34,9 @@ function extractBridge() {
   assert.ok(m, 'SLIDES_BRIDGE_SCRIPT is gone from html-injector.mjs')
   const open = src.indexOf('`', m.index)
   const end = src.indexOf('\n`\n', open)
-  const text = new vm.Script('`' + src.slice(open + 1, end) + '`').runInNewContext({ RENDERED_LINE_MEASUREMENT_BRIDGE: '' })
+  const text = new vm.Script('`' + src.slice(open + 1, end) + '`').runInNewContext({
+    RENDERED_LINE_MEASUREMENT_BRIDGE: '', PREVIEW_EYE_BRIDGE, ...markdownFenceWheel,
+  })
   return text.replace(/^\s*<script>/, '').replace(/<\/script>\s*$/, '')
 }
 

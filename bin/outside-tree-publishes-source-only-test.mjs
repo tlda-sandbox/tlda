@@ -19,7 +19,7 @@ const MAIN = '\\documentclass{article}\\begin{document}Hello\\end{document}'
 async function runWorker({ changedFile, content }) {
   const root = mkdtempSync(join(tmpdir(), 'tlda-outside-tree-'))
   await initProjectStore(root)
-  createProject({ name: 'paper', mainFile: 'main.tex', format: 'svg' })
+  createProject({ name: 'paper', documentRoots: ['main.tex'] })
   // `pages` non-zero, and set through updateProject because createProject does
   // not carry it. A project on 0 pages returns `initial-svg-build` and never
   // reaches the relevant-files test at all — which is what this fixture did on

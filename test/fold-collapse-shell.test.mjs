@@ -88,13 +88,14 @@ test('a live thinking-only group gets a countdown when enabled, and tools do not
   assert.match(updated, /activity-latest-prose">Later prose</)
 })
 
-test('a shortened tool-call row (activity#10669117) folds with the floating collapse', () => {
+test('a long subagent brief (activity#10669117) folds with the floating collapse', () => {
   const html = renderActivityGroup([item(10669117)], ctx)
-  const opening = foldOpening(html, 'tool-line-expandable')
-  assert.match(opening, /^<div class="[^"]*\bfold-collapsible\b/)
-  assert.match(html, /<div class="semantic-operation-expanded-shell fold-collapse-shell" data-fold-kind="tool-line"><\/div><span class="drag-handle"/)
-  // The row's own click toggles it; a press on the control must not reach it.
-  assert.match(html, /onclick="if\(event\.target\.closest\('\.fold-collapse-shell'\)\)return;/)
+  assertShell(foldOpening(html, 'subagent-brief-wrap'), 'code')
+  assert.match(html, /class="code-block-toggle"[^>]*>11 lines — show all/)
+  assert.match(html, /subagent-brief-body fold-body code-collapsed/)
+})
+
+test('shortened tool calls expose the floating collapse only when expanded', () => {
   assert.match(css, /\.tool-line\.fold-collapsible\.tool-line-expanded > \.fold-collapse-shell/)
 })
 

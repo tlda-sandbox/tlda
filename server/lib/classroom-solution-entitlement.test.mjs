@@ -38,6 +38,9 @@ function withStore(fn) {
   const store = new ClassroomStore(join(root, 'classroom.db'))
   store.upsertCourse({ id: COURSE, title: 'QTM 285', preferredName: 'Instructor' })
   store.upsertCourse({ id: OTHER_COURSE, title: 'QTM 220', preferredName: 'Instructor' })
+  for (const courseId of [COURSE, OTHER_COURSE]) {
+    store.registerInstructor({ courseId, displayName: 'Instructor', universityLogin: 'prof', token: 'prof-' + courseId })
+  }
   store.registerStudent({ courseId: COURSE, preferredName: 'Ada', universityLogin: 'ada', enrollmentToken: 'tok-ada' })
   store.registerStudent({ courseId: COURSE, preferredName: 'Biko', universityLogin: 'biko', enrollmentToken: 'tok-biko' })
   store.registerStudent({ courseId: OTHER_COURSE, preferredName: 'Cleo', universityLogin: 'cleo', enrollmentToken: 'tok-cleo' })
@@ -49,10 +52,12 @@ function withStore(fn) {
 }
 
 const assignmentOf = store => store.getAssignment(ASSIGNMENT)
+const instructorOf = courseId => ({ role: 'instructor', courseId, instructorId: courseId + ':prof' })
 
 test('an instructor of the course sees the solutions', () => {
   withStore(store => {
-    assert.equal(store.maySeeSolutionsFor(assignmentOf(store), { role: 'instructor', courseId: COURSE }), true)
+    assert.equal(store.maySeeSolutionsFor(assignmentOf(store), instructorOf(COURSE)), true)
+    assert.equal(store.maySeeSolutionsFor(assignmentOf(store), { role: 'instructor', courseId: COURSE }), false)
   })
 })
 
@@ -88,14 +93,12 @@ test('handing in elsewhere earns nothing here', () => {
       role: 'student', studentId: OTHER_COURSE_STUDENT, courseId: OTHER_COURSE,
     }), false)
     // And an instructor of that other course is not an instructor of this one.
-    assert.equal(store.maySeeSolutionsFor(assignmentOf(store), {
-      role: 'instructor', courseId: OTHER_COURSE,
-    }), false)
+    assert.equal(store.maySeeSolutionsFor(assignmentOf(store), instructorOf(OTHER_COURSE)), false)
   })
 })
 
 test('no assignment means no solutions', () => {
   withStore(store => {
-    assert.equal(store.maySeeSolutionsFor(null, { role: 'instructor', courseId: COURSE }), false)
+    assert.equal(store.maySeeSolutionsFor(null, instructorOf(COURSE)), false)
   })
 })

@@ -9,6 +9,7 @@ import { PREVIEW_EYE_BRIDGE, injectBridge, injectSlidesBridge } from './html-inj
 import { EMBEDDED_PAGE_CHROME_CSS } from '../../shared/html-snapshot-resources.mjs'
 import { OVERLAY_SVG_ATTRIBUTES, OVERLAY_SVG_ELEMENTS } from '../../shared/overlay-svg.mjs'
 import { readSlideMarks } from '../../shared/slide-marks.mjs'
+import * as markdownFenceWheel from '../../shared/markdown-fence-wheel.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const INJECTOR = join(here, 'html-injector.mjs')
@@ -42,7 +43,7 @@ function injectedScripts() {
     // The slides bridge interpolates the rendered-lines bridge; stub it like
     // the sibling deck tests do, since syntax is what's under test here.
     const real = new vm.Script('`' + raw + '`').runInNewContext({
-      RENDERED_LINE_MEASUREMENT_BRIDGE: '', PREVIEW_EYE_BRIDGE,
+      RENDERED_LINE_MEASUREMENT_BRIDGE: '', PREVIEW_EYE_BRIDGE, ...markdownFenceWheel,
       EMBEDDED_PAGE_CHROME_CSS,
     })
     found.push({ name: m[1], text: real })

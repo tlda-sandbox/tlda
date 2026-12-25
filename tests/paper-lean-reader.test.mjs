@@ -99,6 +99,7 @@ test('paper citations use the column and existing pinned cards still read and re
     './DocumentDownloadButton': { DocumentDownloadButton: () => null } }, true)
   const visibility = load('../src/paperLeanVisibility.ts', {})
   const paperLeanJump = load('../src/paperLeanJump.ts', {
+    './canvasJump': load('../src/canvasJump.ts', {}, true),
     '../shared/paper-lean-anchor.mjs': await import('../shared/paper-lean-anchor.mjs'),
     './htmlIframeRegistry': { htmlIframeElements: new Map() },
     './html-page-navigation-helpers': { ANCHOR_RESOLVE_TIMEOUT_MS: 60_000 },

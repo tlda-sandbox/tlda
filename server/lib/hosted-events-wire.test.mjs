@@ -11,7 +11,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { waitForSandboxServer, watchSpawnedChild } from '../../cli/lib/dev-worktree.mjs'
+import { spawnDetachedServer } from '../../cli/lib/server-start.mjs'
 import { ResilientWS, rejectWsRequests, startWsRequest } from '../../shared/fleet-transport.mjs'
+import { parseStartupMarkers, STARTUP_TRACE_FLAG } from '../../shared/startup-trace.mjs'
 import { createHostedEvents, HOSTED_EVENT_NAME, MCP_VERSION } from './hosted-events.mjs'
 import { createCloudFleetClient } from '../../scripts/cloud-fleet.mjs'
 import { formatAttentionReceipt } from '../../shared/inbox-attention.mjs'
@@ -19,7 +22,23 @@ import { formatAttentionReceipt } from '../../shared/inbox-attention.mjs'
 const repo = fileURLToPath(new URL('../..', import.meta.url))
 const sleep = ms => new Promise(resolveSleep => setTimeout(resolveSleep, ms))
 
-test('real chat dispatch preserves immediate, hold, urgent, batch, observer, and unread semantics for a hosted route', { timeout: 45000 }, async () => {
+function startWireServer(port, logPath, baseEnv) {
+  let startup
+  const pid = spawnDetachedServer({ serverScript: join(repo, 'server/unified-server.mjs'), port, logFile: logPath,
+    baseEnv, env: { [STARTUP_TRACE_FLAG]: '1' },
+    onSpawn: child => { startup = watchSpawnedChild(child) } })
+  return { pid, startup }
+}
+
+async function observeWireReadiness(t, startup, base, logPath) {
+  const ready = await waitForSandboxServer(startup, base, logPath, { timeoutMs: 30000 })
+  const markers = parseStartupMarkers(readFileSync(logPath, 'utf8'))
+  const listening = markers.find(({ phase, edge }) => phase === 'listen' && edge === 'callback')
+  assert.ok(listening, 'Health must come from the disposable server that just started')
+  t.diagnostic(`listen at ${listening.elapsedMs} ms, health at ${ready.elapsedMs} ms`)
+}
+
+test('real chat dispatch preserves immediate, hold, urgent, batch, observer, and unread semantics for a hosted route', { timeout: 45000 }, async t => {
   assert.equal(resolve(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: repo, encoding: 'utf8' }).trim()), resolve(repo), 'Launch the server from this test source tree')
   assert.equal(existsSync(join(repo, '.env')), false, 'Use a clean checkout without repository .env')
   const state = mkdtempSync(join(tmpdir(), 'tlda-hosted-wire-'))
@@ -56,14 +75,13 @@ test('real chat dispatch preserves immediate, hold, urgent, batch, observer, and
   }
   store.close()
   if (oldConfig === undefined) delete process.env.TLDA_CONFIG_DIR; else process.env.TLDA_CONFIG_DIR = oldConfig
-  let pid, wire
+  const logPath = join(state, 'server.log')
+  let pid, startup, wire
   try {
-    const start = `import {spawnDetachedServer} from ${JSON.stringify(join(repo, 'cli/lib/server-start.mjs'))}; console.log(spawnDetachedServer({serverScript:${JSON.stringify(join(repo, 'server/unified-server.mjs'))},port:${port},logFile:${JSON.stringify(join(state, 'server.log'))},reclaimPort:false}));`
-    pid = Number(execFileSync(process.execPath, ['--input-type=module', '-e', start], { cwd: repo, env, encoding: 'utf8', timeout: 10000 }).trim())
+    ({ pid, startup } = startWireServer(port, logPath, env))
+    await observeWireReadiness(t, startup, base, logPath)
     async function get(route) { const r = await fetch(base + route, { headers: { authorization: 'Bearer ' + operator }, signal: AbortSignal.timeout(5000) }); assert.equal(r.status, 200); return await r.json() }
-    let healthy = false
-    for (let i = 0; i < 150; i++) { try { const h = await get('/api/health'); assert.deepEqual(h.machines, []); healthy = true; break } catch {} await sleep(100) }
-    assert.ok(healthy, readFileSync(join(state, 'server.log'), 'utf8'))
+    assert.deepEqual((await get('/api/health')).machines, [])
     const hostedHeaders = { authorization: 'Bearer ' + env.HOSTED_TEST_0, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': MCP_VERSION, 'mcp-method': 'tools/call', 'mcp-name': 'hosted_binding' }
     const hostedBody = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'hosted_binding', arguments: {}, _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_VERSION, 'io.modelcontextprotocol/clientInfo': { name: 'wire-test', version: '1' }, 'io.modelcontextprotocol/clientCapabilities': {} } } })
     const mapped = await fetch(base + '/mcp/hosted', { method: 'POST', headers: hostedHeaders, body: hostedBody })
@@ -204,11 +222,11 @@ test('real chat dispatch preserves immediate, hold, urgent, batch, observer, and
     assert.deepEqual(contextRetry.event_ids, contextResult.event_ids)
     assert.equal((await get('/api/events/chat/' + contextResult.event_ids[0])).event.metadata.preambleRef.version, 'v1')
   } catch (error) {
-    error.message += '\nDisposable unified-server log:\n' + readFileSync(join(state, 'server.log'), 'utf8')
+    if (existsSync(logPath)) error.message += '\nDisposable unified-server log:\n' + readFileSync(logPath, 'utf8')
     throw error
   } finally {
     wire?.close()
-    if (pid) {
+    if (pid && !startup?.exit) {
       try { process.kill(pid, 'SIGTERM') } catch (error) { if (error.code !== 'ESRCH') throw error }
       let alive = true
       for (let i = 0; i < 100; i++) {
@@ -230,10 +248,10 @@ test('real chat dispatch preserves immediate, hold, urgent, batch, observer, and
   }
 })
 
-test('real server distinguishes default fallback, unbound exposure and authenticated discovery with no callback approval', { timeout: 45000 }, async () => {
-  assert.equal(resolve(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: repo, encoding: 'utf8' }).trim()), resolve(repo))
-  assert.equal(existsSync(join(repo, '.env')), false)
-  for (const mode of ['default', 'exposed', 'discovery']) {
+for (const mode of ['default', 'exposed', 'discovery']) {
+  test(`real server distinguishes default fallback, unbound exposure and authenticated discovery with no callback approval (${mode})`, { timeout: 45000 }, async t => {
+    assert.equal(resolve(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: repo, encoding: 'utf8' }).trim()), resolve(repo))
+    assert.equal(existsSync(join(repo, '.env')), false)
     const exposed = mode !== 'default', bound = mode === 'discovery'
     const state = mkdtempSync(join(tmpdir(), 'tlda-hosted-exposure-'))
     const configDir = join(state, 'config'); mkdirSync(configDir)
@@ -259,20 +277,11 @@ test('real server distinguishes default fallback, unbound exposure and authentic
         if (oldConfig === undefined) delete process.env.TLDA_CONFIG_DIR; else process.env.TLDA_CONFIG_DIR = oldConfig
       }
     }
-    let pid
+    const logPath = join(state, 'server.log')
+    let pid, startup
     try {
-      const start = `import {spawnDetachedServer} from ${JSON.stringify(join(repo, 'cli/lib/server-start.mjs'))}; console.log(spawnDetachedServer({serverScript:${JSON.stringify(join(repo, 'server/unified-server.mjs'))},port:${port},logFile:${JSON.stringify(join(state, 'server.log'))},reclaimPort:false}));`
-      pid = Number(execFileSync(process.execPath, ['--input-type=module', '-e', start], { cwd: repo, env, encoding: 'utf8', timeout: 10000 }).trim())
-      let healthy = false, healthFailure = 'no health response observed'
-      for (let i = 0; i < 150; i++) {
-        try {
-          const r = await fetch(base + '/api/health', { headers: { authorization: 'Bearer ' + operator }, signal: AbortSignal.timeout(5000) })
-          if (r.ok) { healthy = true; break }
-          healthFailure = `HTTP ${r.status}`
-        } catch (error) { healthFailure = error.cause?.code || error.message }
-        await sleep(100)
-      }
-      assert.ok(healthy, `Health probe ${base}/api/health did not become ready: ${healthFailure}\n${readFileSync(join(state, 'server.log'), 'utf8')}`)
+      ({ pid, startup } = startWireServer(port, logPath, env))
+      await observeWireReadiness(t, startup, base, logPath)
       const url = base + '/mcp/hosted'
       const get = await fetch(url)
       // A clean source worktree has no generated client HTML, so its ordinary
@@ -319,10 +328,10 @@ test('real server distinguishes default fallback, unbound exposure and authentic
         assert.equal(browser.status, 403)
       }
     } catch (error) {
-      error.message += '\nDisposable unified-server log:\n' + readFileSync(join(state, 'server.log'), 'utf8')
+      if (existsSync(logPath)) error.message += '\nDisposable unified-server log:\n' + readFileSync(logPath, 'utf8')
       throw error
     } finally {
-      if (pid) {
+      if (pid && !startup?.exit) {
         try { process.kill(pid, 'SIGTERM') } catch (error) { if (error.code !== 'ESRCH') throw error }
         let alive = true
         for (let i = 0; i < 100; i++) {
@@ -334,5 +343,5 @@ test('real server distinguishes default fallback, unbound exposure and authentic
       }
       rmSync(state, { recursive: true, force: true })
     }
-  }
-})
+  })
+}

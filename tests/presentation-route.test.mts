@@ -173,21 +173,16 @@ test('a mode switch keeps the classroom marker and nothing else', () => {
   )
 })
 
-test('the TocTab load path derives pairing from page-info when it loads a toc.json', async () => {
+test('each TocTab path pairs toc.json with page-info before showing rows', async () => {
   const { readFileSync } = await import('node:fs')
-  // The live defect on served `41fe8a77a`: the ordinary book path rendered the
-  // book's toc.json with zero deck chips because only one load branch derived the
-  // pairing from page-info. The book branch (`loadHtmlToc(book.bookName)`) was
-  // deleted with book-as-project (f48411510, 2026-10-07: a book is derived from
-  // its members), so the single-document path is the one place a loaded toc.json
-  // becomes rows. It must pass through `enrichTocWithPageInfo`, and nothing that
-  // loads a toc.json for a non-deck may set the rows without it.
+  // The book once lost its deck chips because only one path paired the rows.
+  // Check the slides and document paths independently.
   const src = readFileSync(new URL('../src/panels/TocTab.tsx', import.meta.url), 'utf8')
   assert.equal(src.includes('loadHtmlToc(book.bookName)'), false, 'the deleted book branch must not come back unpaired')
-  const callSites = src.match(/enrichTocWithPageInfo\(toc, pages\)/g) ?? []
-  assert.equal(callSites.length, 1, 'the one load path derives the pairing')
-  const lastLoad = src.lastIndexOf('await loadHtmlToc(')
-  const derivedAt = src.indexOf('enrichTocWithPageInfo(toc, pages)')
-  assert.ok(lastLoad < derivedAt, 'the derivation follows the load')
-  assert.equal(src.slice(lastLoad, derivedAt).includes('setHtmlToc('), false, 'the rows are not set from the raw toc.json before the derivation')
+  const loads = src.split('await loadHtmlToc(').slice(1)
+  assert.ok(loads.length > 0)
+  for (const load of loads) {
+    const pairing = load.indexOf('enrichTocWithPageInfo(toc, pages)')
+    assert.ok(pairing >= 0 && pairing < load.indexOf('setHtmlToc('), 'derive the pairing before setting rows')
+  }
 })

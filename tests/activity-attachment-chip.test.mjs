@@ -38,7 +38,13 @@ test('argument expansion preserves attachment chips and chip clicks do not toggl
   const doc = new JSDOM(renderActivityGroup([row], ctx), { runScripts: 'dangerously' }).window.document
   const line = doc.querySelector('.tool-line-expandable')
   assert.ok(line)
+  assert.ok(line.classList.contains('fold-collapsible'))
+  const shell = line.querySelector(':scope > .fold-collapse-shell[data-fold-kind="tool-line"]')
+  assert.equal(shell, line.firstElementChild)
   line.click()
+  assert.ok(line.classList.contains('tool-line-expanded'))
+  // A click on the floating control must not also toggle the row beneath it.
+  shell.click()
   assert.ok(line.classList.contains('tool-line-expanded'))
   const chip = line.querySelector('.ref-chip[data-url]')
   assert.ok(chip)

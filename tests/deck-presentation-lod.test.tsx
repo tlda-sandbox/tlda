@@ -12,8 +12,8 @@ import { arrivalCameraX, arrivalReadingOffset, cameraYForReadingOffset, readingO
 
 // Exercise the shipped render branch with lightweight children. The native app
 // check separately uses the real deck; these children let us detect remounts.
-const source = readFileSync(new URL('../src/shapes/HtmlPageShape.tsx', import.meta.url), 'utf8')
-const parsed = ts.createSourceFile('HtmlPageShape.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+const source = readFileSync(new URL('../src/document-pages/HtmlPageView.tsx', import.meta.url), 'utf8')
+const parsed = ts.createSourceFile('HtmlPageView.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
 const component = parsed.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'SpatialLodHtmlPage')
 assert.ok(component, 'shipped SpatialLodHtmlPage found')
 const compiled = ts.transpileModule(component.getText(parsed), {
@@ -34,16 +34,20 @@ test('presentation keeps its iframe across map zoom; leaving presentation restor
   function MapPagePlaceholder() { return <div data-map-placeholder /> }
   function HTMLContainer({ children }: React.PropsWithChildren) { return <div>{children}</div> }
   function DeckMidLevel() { return <div data-mid-level /> }
+  const host = {
+    useExporting: () => false,
+    pageCompanions: (_shape: unknown, level: string) => level === 'mid' ? <DeckMidLevel /> : null,
+  }
   const Render = vm.runInNewContext(`${compiled}; SpatialLodHtmlPage`, {
-    React, HtmlPageComponent, MapPagePlaceholder, HTMLContainer, DeckMidLevel,
-    ExportPlayback: {}, useContext: () => false, useEditor: () => editor,
+    React, HtmlPageComponent, MapPagePlaceholder, HTMLContainer,
+    useViewportFullDetail: () => false, useEditor: () => editor,
     useVisibilityViewportId: () => viewportId, useValue: (_name: string, read: () => unknown) => read(),
     getOptionalVisibilityViewport: () => ({ camera: { z: zoom } }),
     spatialLodLevelForZoom: (z: number) => z <= 0.28 ? 'map' : z <= 0.5 ? 'mid' : 'full',
-    isDeckPresentationActive: (_editor: unknown, id: string) => active && id === 'shape:deck',
+    deckArrangementLevel: (_editor: unknown, shape: { id: string }, level: string) => active && shape.id === 'shape:deck' ? 'full' : level,
   })
   const root = createRoot(document.getElementById('root')!)
-  const render = () => React.act(async () => root.render(<Render shape={{ id: 'shape:deck', props: { url: '/deck?_tldaDeck=1' } }} />))
+  const render = () => React.act(async () => root.render(<Render host={host} shape={{ id: 'shape:deck', props: { url: '/deck?_tldaDeck=1' } }} />))
   try {
     await render()
     const frame = document.querySelector('iframe')

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import lockfile from 'proper-lockfile'
@@ -304,9 +305,8 @@ test('normal publisher overlap is excluded across refresh and publication succee
 test('normal writer starting during refresh waits until the new client is served', { timeout: 30000 }, async t => {
   const root = scratch(t), live = await aLiveTree(root), options = refreshOptions(root, live)
   const { writerOptions, install } = await normalPublisher(root, options)
-  const originalLock = lockfile.lock
   let writer, stateRequests = 0, writerAcquiredState = false, clientReleasedState = false
-  t.mock.method(lockfile, 'lock', async (path, settings) => {
+  const observe = originalLock => async (path, settings) => {
     if (path === options.statePath) {
       const request = ++stateRequests
       const release = await originalLock(path, settings)
@@ -335,7 +335,13 @@ test('normal writer starting during refresh waits until the new client is served
       writer.catch(() => {}) // A counterfactual is still awaited below after cleanup.
     }
     return release
-  })
+  }
+  // The server can resolve its own installation of proper-lockfile. Observe
+  // both callers, letting each acquire the actual filesystem lock as usual.
+  const publisher = createRequire(new URL('../../server/lib/preview-integration.mjs', import.meta.url))
+  for (const library of new Set([lockfile, publisher('proper-lockfile')])) {
+    t.mock.method(library, 'lock', observe(library.lock))
+  }
   try {
     const result = await refresh(options)
     assert.ok(writer, 'a real normal publisher overlapped the client operation')

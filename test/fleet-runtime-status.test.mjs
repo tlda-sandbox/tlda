@@ -130,6 +130,7 @@ test('fleet-table summary rows preserve hydrated runtime_status', () => {
     route: { daemon_key: 'mini:testing' },
     route_state: 'daemon-disconnected',
     route_reason: 'daemon-disconnected',
+    evidence: { liveness: 'dead' },
   }
   const agent = {
     id: 'fleet:unavailable',
