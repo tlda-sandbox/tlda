@@ -66,13 +66,13 @@ test('Deepgram user edit accepts current transcript as-is and delivers the inter
     __test.deepgramMessage({
       type: 'transcript',
       epoch,
-      text: 'like Alyssa,',
+      text: 'like Marina,',
       is_final: true,
     })
-    assert.equal(textarea.value, 'like Alyssa,')
+    assert.equal(textarea.value, 'like Marina,')
 
     // User types 'yo' — accepts current transcript as-is and advances speechEpoch
-    textarea.value = 'like Alyssa,yo'
+    textarea.value = 'like Marina,yo'
     textarea.setSelectionRange(textarea.value.length, textarea.value.length)
     __test.enterEdit({ type: 'input', isTrusted: true, inputType: 'insertText', data: 'y' })
     __test.enterEdit({ type: 'input', isTrusted: true, inputType: 'insertText', data: 'o' })
@@ -88,7 +88,7 @@ test('Deepgram user edit accepts current transcript as-is and delivers the inter
       is_final: true,
       speech_final: true,
     })
-    assert.equal(textarea.value, 'like Alyssa,yo')
+    assert.equal(textarea.value, 'like Marina,yo')
 
     // The rule of Nov 6 (an edit retires the interrupted utterance's trailing
     // speech) is replaced. Skip, chat#11040210: never discard speech because of
@@ -97,17 +97,17 @@ test('Deepgram user edit accepts current transcript as-is and delivers the inter
     __test.deepgramMessage({
       type: 'transcript',
       epoch: nextEpoch,
-      text: 'like, vile behavior',
+      text: 'like, lovely weather',
       is_final: false,
     })
     __test.deepgramMessage({
       type: 'transcript',
       epoch: nextEpoch,
-      text: 'This is just, like, vile behavior.',
+      text: 'This is just, like, lovely weather.',
       is_final: true,
       speech_final: true,
     })
-    assert.match(textarea.value, /^like Alyssa,yo ?This is just, like, vile behavior\.$/)
+    assert.match(textarea.value, /^like Marina,yo ?This is just, like, lovely weather\.$/)
     assert.equal(__test.state().speechEpoch, nextEpoch, 'no further epoch is retired')
   } finally {
     __test.setRecording(false)
@@ -172,11 +172,11 @@ test('Deepgram prefix-interim restatement and final echo do not duplicate commit
   const voice = await import('../src/voice.mjs')
   const { __test, setVoiceTarget, stripCommittedEchoPrefix } = voice
 
-  const committed = "here i'm gonna give you a fucking project"
+  const committed = "here i'm gonna give you a different picture"
   assert.equal(stripCommittedEchoPrefix("Here. I'm gonna give you", committed), null)
-  assert.equal(stripCommittedEchoPrefix("Here. I'm gonna give you a fucking project.", committed), null)
+  assert.equal(stripCommittedEchoPrefix("Here. I'm gonna give you a different picture.", committed), null)
   assert.deepEqual(
-    stripCommittedEchoPrefix("Here. I'm gonna give you a fucking project. Hello.", committed),
+    stripCommittedEchoPrefix("Here. I'm gonna give you a different picture. Hello.", committed),
     { text: 'Hello.', dropped: 8 },
   )
   assert.deepEqual(
@@ -200,11 +200,11 @@ test('Deepgram prefix-interim restatement and final echo do not duplicate commit
     __test.deepgramMessage({
       type: 'transcript',
       epoch,
-      text: "Here. I'm gonna give you a fucking project.",
+      text: "Here. I'm gonna give you a different picture.",
       is_final: true,
       speech_final: false,
     })
-    assert.equal(textarea.value, "Here. I'm gonna give you a fucking project.")
+    assert.equal(textarea.value, "Here. I'm gonna give you a different picture.")
 
     // UtteranceEnd arrives between clauses
     __test.deepgramMessage({ type: 'utterance_end', epoch })
@@ -217,25 +217,25 @@ test('Deepgram prefix-interim restatement and final echo do not duplicate commit
       is_final: false,
       speech_final: false,
     })
-    assert.equal(textarea.value, "Here. I'm gonna give you a fucking project.")
+    assert.equal(textarea.value, "Here. I'm gonna give you a different picture.")
 
     __test.deepgramMessage({
       type: 'transcript',
       epoch,
-      text: "Here. I'm gonna give you a fucking project.",
+      text: "Here. I'm gonna give you a different picture.",
       is_final: false,
       speech_final: false,
     })
-    assert.equal(textarea.value, "Here. I'm gonna give you a fucking project.")
+    assert.equal(textarea.value, "Here. I'm gonna give you a different picture.")
 
     __test.deepgramMessage({
       type: 'transcript',
       epoch,
-      text: "Here. I'm gonna give you a fucking project.",
+      text: "Here. I'm gonna give you a different picture.",
       is_final: true,
       speech_final: false,
     })
-    assert.equal(textarea.value, "Here. I'm gonna give you a fucking project.")
+    assert.equal(textarea.value, "Here. I'm gonna give you a different picture.")
   } finally {
     __test.setRecording(false)
   }
