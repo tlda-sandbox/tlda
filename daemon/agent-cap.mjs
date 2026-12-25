@@ -81,22 +81,25 @@ export function agentCapCommandPlan(positional) {
   return { action: 'set', cap: Number(raw) }
 }
 
-export function agentCapRefusal(operation, {
-  cap = NO_CAP, awake = null, daemonKey = null, probeError = null,
-  runtimeSessions = [], launches = [], uncertain = [], observedAt = null,
+export function agentCapEvidence({
+  runtimeSessions = [], launches = [], uncertain = [], probeError = null, observedAt = null,
 } = {}) {
-  if (cap === NO_CAP) return null
-  const where = daemonKey || 'this daemon'
-  const evidence = ` Runtime sessions: ${runtimeSessions.join(', ') || '(none)'}. `
+  return ` Runtime sessions: ${runtimeSessions.join(', ') || '(none)'}. `
     + `In-flight launches: ${launches.join(', ') || '(none)'}. `
     + `Uncertain probes: ${uncertain.join('; ') || probeError || '(none)'}.`
     + (observedAt ? ` Observed at ${observedAt}.` : '')
+}
+
+export function agentCapRefusal(operation, census = {}) {
+  const { cap = NO_CAP, awake = null, daemonKey = null } = census
+  if (cap === NO_CAP || (awake !== null && awake < cap)) return null
+  const where = daemonKey || 'this daemon'
+  const evidence = agentCapEvidence(census)
   if (awake === null) {
     return `${operation} refused: agent cap is ${cap} and the runtime/tmux probe for ${where} failed, `
       + 'so the number of awake agents is unknown. An unknown count is refused rather than '
       + `read as an empty box.${evidence}`
   }
-  if (awake < cap) return null
   return `${operation} refused: ${awake} slot${awake === 1 ? '' : 's'} occupied on ${where}, cap is ${cap}. `
     + 'Nothing was queued — this launch is declined, not deferred. '
     + `Hibernate one, or raise the ceiling with \`tlda agent cap ${awake + 1}\`.${evidence}`
@@ -289,7 +292,7 @@ export function createAgentCapGate({
         const state = await observeRuntimesLocked()
         const runtimes = new Set(state.names || [])
         const pending = [...inFlight].filter(slot => !hasLaunchedRuntime(state, slot))
-        const refusal = agentCapRefusal(operation, {
+        const census = {
           cap,
           awake: state.probed ? runtimes.size + pending.length : null,
           daemonKey,
@@ -297,8 +300,9 @@ export function createAgentCapGate({
           launches: pending.map(slot => `${slot.operation} ${slot.name || '(unnamed)'}${slot.session ? ` [${slot.session}]` : ' [session not assigned]'}`),
           uncertain: [...(state.uncertain || []), ...pending.filter(slot => slot.retained).map(slot => `${slot.session}: termination unverified (${slot.retainedReason})`)],
           observedAt: state.observedAt,
-        })
-        if (refusal) throw Object.assign(new Error(refusal), { code: 'cap-refused' })
+        }
+        const refusal = agentCapRefusal(operation, census)
+        if (refusal) throw Object.assign(new Error(refusal), { code: 'cap-refused', census })
       }
       return takeSlot(operation, launch)
     })

@@ -448,6 +448,20 @@ test('a queued report is not recorded as a remedy that did nothing', NEED_NATS, 
   assert.equal(status, 'remedy-queued')
 })
 
+test('the trace distinguishes a wake deferred by the daemon from an undelivered report', NEED_NATS, async () => {
+  const status = await remedyTraceFor(message => message.op === 'notification-symptom'
+    ? { ok: true, recorded: true, acted: false, action: null, deferred: true }
+    : { ok: true })
+  assert.equal(status, 'remedy-deferred')
+})
+
+test('a recorded symptom without a pending wake still has no remedy', NEED_NATS, async () => {
+  const status = await remedyTraceFor(message => message.op === 'notification-symptom'
+    ? { ok: true, recorded: true, acted: false, action: null }
+    : { ok: true })
+  assert.equal(status, 'remedy-none')
+})
+
 // A pending shell past its login deadline is an unreachable agent; one inside it
 // has a process being made right now, and reporting it would race every spawn.
 test('a shell PAST its login deadline reaches its daemon as no-channel', NEED_NATS, async () => {

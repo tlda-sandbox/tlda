@@ -1417,7 +1417,7 @@ async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, 
     lastSuggestRestartByAgent.set(agent_id, Date.now())
   }
 
-  if (actionForSymptom(symptom) === 'ensure-process' && deferredWakes.has(agent_id)) {
+  if (actionForSymptom(symptom) === 'ensure-process' && deferredWakes.refreshIfPending(agent_id, observed_at)) {
     log.warn(`[notification-symptom] ${agent_id}: ${symptom} -> not acted (its wake is deferred until a slot frees)`)
     return { ok: true, agent_id, symptom, recorded: true, acted: false, action: null, deferred: true }
   }
@@ -1473,15 +1473,15 @@ async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, 
     }
     return { ok: true, agent_id, symptom, recorded: true, acted: true, action: performed, already_alive: wakeResult?.alreadyAlive ?? null }
   } catch (e) {
+    if (e?.code === 'cap-refused' && actionForSymptom(symptom) === 'ensure-process') {
+      deferredWakes.defer(agent_id, { observedAt: observed_at || null, census: e.census })
+      return { ok: true, agent_id, symptom, recorded: true, acted: false, action: null, deferred: true }
+    }
     // Reported, not thrown, and NOT death. The server is not waiting on this and
     // decides nothing from it; a remedy that failed is this machine's problem to
     // show in its own log, and the next symptom report will try again because
     // both actions converge. See AGENTS.md §"DEATH IS A FLAG IN THE DATABASE".
     log.warn(`[notification-symptom] ${agent_id}: remedy failed: ${e?.message || e}`)
-    if (e?.code === 'cap-refused' && actionForSymptom(symptom) === 'ensure-process') {
-      deferredWakes.defer(agent_id, { observedAt: observed_at || null })
-      return { ok: true, agent_id, symptom, recorded: true, acted: false, action: null, deferred: true }
-    }
     return { ok: false, agent_id, symptom, recorded: true, acted: false, error: e?.message || String(e) }
   }
 }
