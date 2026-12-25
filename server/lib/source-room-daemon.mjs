@@ -1755,7 +1755,6 @@ export function createSourceRoomDaemon({
         room.ydoc.destroy()
         rooms.delete(key)
       }
-      for (const key of editors.keys()) if (key.startsWith(`${project}\0`)) editors.delete(key)
       await closeGitSyncManager?.(project)
     },
     closeAll() {
