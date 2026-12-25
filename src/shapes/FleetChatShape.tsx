@@ -9055,7 +9055,7 @@ function SendHint({
   const sendRef = useRef<HTMLButtonElement>(null)
   const [pointed, setPointed] = useState<'mic' | 'send' | null>(null)
   const dragRef = useRef<{
-    pointerId: number; startX: number; startY: number; step: number
+    pointerId: number; pointerType: string; startX: number; startY: number; step: number
     tier: number; moved: boolean; chatTop: number | null; armedAt: number
     axis?: 'slide' | 'pull'
   } | null>(null)
@@ -9079,13 +9079,24 @@ function SendHint({
   // guessed.
   const onPointerDown = useCallback((e: React.PointerEvent) => {
     stopEventPropagation(e)
-    if (e.button !== 0 || !e.isPrimary || dragRef.current) {
-      const held = dragRef.current
+    const held = dragRef.current
+    // A new primary down of the same type supersedes a gesture whose end
+    // never reached the button. A pen and a finger can both be primary, so
+    // one gives way to the other only once neither button still holds it.
+    const stillDown = held && [micRef, sendRef].some(ref => ref.current?.hasPointerCapture(held.pointerId))
+    if (e.button !== 0 || !e.isPrimary || (held && held.pointerType !== e.pointerType && stillDown)) {
       sendTapLog('down ignored', {
         pointerId: e.pointerId, pointerType: e.pointerType, button: e.button, isPrimary: e.isPrimary,
         heldPointerId: held?.pointerId ?? null, heldForMs: held ? Math.round(performance.now() - held.armedAt) : null,
       })
       return
+    }
+    if (held) {
+      dragRef.current = null
+      setDragTier(0)
+      sendTapLog('replaced unfinished gesture', {
+        heldPointerId: held.pointerId, pointerId: e.pointerId, heldForMs: Math.round(performance.now() - held.armedAt),
+      })
     }
     e.preventDefault() // Keep the textarea's focus and selection during a tap or pull.
     setPointed(e.currentTarget === micRef.current ? 'mic' : 'send')
@@ -9095,7 +9106,7 @@ function SendHint({
     const chatEl = (e.currentTarget as HTMLElement).closest('.fleet-chat-shape, .tl-shape') as HTMLElement | null
     const chatRect = chatEl ? chatEl.getBoundingClientRect() : null
     const chatTop = chatRect && chatRect.height > 0 ? chatRect.top : null
-    dragRef.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, step, tier: 0, moved: false, chatTop, armedAt: performance.now() }
+    dragRef.current = { pointerId: e.pointerId, pointerType: e.pointerType, startX: e.clientX, startY: e.clientY, step, tier: 0, moved: false, chatTop, armedAt: performance.now() }
     let captured = true
     try {
       ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
