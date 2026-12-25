@@ -16,6 +16,7 @@ import {
   CACHE_DIR_NAMES,
   ORPHAN_MIN_AGE_MS,
 } from './pw-profiles.mjs'
+import { trackedSourceFiles } from '../../bin/lib/tracked-source.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(HERE, '..', '..')
@@ -192,7 +193,6 @@ test('collectOrphanProfiles skips symlinks and dedupes roots', () => {
 // trips on any new FILE.
 
 const WALK_DIRS = ['cli', 'agent-runtime', 'agent-launch', 'server', 'bin', 'daemon', 'mcp-server', 'shared']
-const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'scratch'])
 const KNOWN_PRODUCER_FILES = [
   'bin/tlda-url-handler.applescript',
   'cli/lib/pw-reap-cold.mjs',
@@ -207,22 +207,26 @@ const CONTEXT_RE = /profile|chrome|browser|playwright|user-data/i
 // `ud-` mid-word (e.g. `cloud-based`) is not a scheme claim.
 const BOUNDARY_RE = /[\s\-_./"'=:$*{`([\\]/
 
+// The files the tripwires below read. Asked of Git, not of the filesystem.
+//
+// This was a `readdirSync` walk whose skip list was
+// `{node_modules, dist, .git, scratch}` -- so it descended into
+// `server/projects/`, the gitignored tlda document data, and the tripwire then
+// `readFileSync`-ed everything it found. Measured 2026-10-31: **13,538 files
+// and 6.82 GB read, of which 9,290 files and 5.55 GB were document data.**
+// That is the whole reason this file took 312 seconds against the test
+// runner's 120-second budget; it was not testing too much, it was reading
+// other people's chapters.
+//
+// It was also wrong, not merely slow. The tripwire asserts the discovered
+// producer set equals KNOWN_PRODUCER_FILES, so the moment any linked document
+// contained the string `user-data-dir`, this test would fail -- a verdict
+// depending on which projects happen to be linked. Three lint guards had the
+// identical defect and were repaired the same way on the same day; see
+// `bin/lib/tracked-source.mjs` for why Git is the right source of this list.
 function walkFiles() {
-  const out = []
-  const visit = (dir) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (e.isDirectory()) {
-        if (!SKIP_DIRS.has(e.name)) visit(join(dir, e.name))
-      } else if (e.isFile() && !/\.test\.[cm]?[jt]s$/.test(e.name)) {
-        out.push(join(dir, e.name))
-      }
-    }
-  }
-  for (const d of WALK_DIRS) {
-    const full = join(ROOT, d)
-    if (fs.existsSync(full)) visit(full)
-  }
-  return out
+  return trackedSourceFiles({ roots: WALK_DIRS, match: /^(?!.*\.test\.[cm]?[jt]s$)/ })
+    .map((rel) => join(ROOT, rel))
 }
 
 function codeLines(src) {
