@@ -47,16 +47,18 @@ stays settled.
   changes `src/`, `server/`, `daemon/` or `shared/` apart from tests:
 
   ```bash
-  node bin/release-checks.mjs <commit> --checks chat,writing
+  node bin/release-checks.mjs <commit>
   ```
 
   They try the real app: a private copy of that commit, in Chromium and WebKit,
-  with made-up people. `chat` checks that a chat you have scrolled up holds
-  still, and `writing` that no words are lost when a person and an agent edit
-  the same paper. Push only if it exits 0 and ends with "Nothing here blocks
-  the release." A check that could not run is not a pass. A later commit, even a
-  small one, needs its own run. A change that only looks unrelated to chat or
-  syncing is not a reason to skip them. See
+  with made-up people. A chat you have scrolled up has to hold still; older
+  messages, sending, switching people and dragging have to work; and no words
+  may be lost when a person and an agent edit the same paper.
+
+  Push only if it exits 0 and ends with "Nothing here blocks the release." A
+  check that could not run is not a pass. A later commit, even a small one, needs
+  its own run. A change that only looks unrelated to chat or syncing is not a
+  reason to skip them. See
   [`tests/release-checks/README.md`](../tests/release-checks/README.md).
 - **Deploy through one deployer.** Two agents pushing independently cannot
   check each other's timing or each other's restarts.

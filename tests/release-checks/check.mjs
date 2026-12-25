@@ -17,7 +17,7 @@ import * as noWritingLost from './no-writing-lost.mjs'
 
 const { values: options } = parseArgs({ options: {
   app: { type: 'string' }, work: { type: 'string' }, out: { type: 'string' }, playwright: { type: 'string' },
-  checks: { type: 'string', default: 'chat,writing' }, screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
+  checks: { type: 'string', default: 'chat,actions,writing' }, screens: { type: 'string', default: 'laptop,ipad,iphone' }, settings: { type: 'string', default: 'changed' },
   only: { type: 'string', default: '' }, runs: { type: 'string', default: '1' }, together: { type: 'string', default: '3' },
 } })
 const appDir = resolve(options.app)
