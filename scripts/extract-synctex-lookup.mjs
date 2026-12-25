@@ -23,6 +23,7 @@ import { createReadStream } from 'fs'
 import { createGunzip } from 'zlib'
 import { createInterface } from 'readline'
 import { dirname, basename, join, resolve } from 'path'
+import { pageText } from './synctex-page.mjs'
 
 /** Resolve path and follow symlinks (e.g. /tmp → /private/tmp on macOS) */
 function realResolve(...args) {
@@ -98,6 +99,7 @@ if (inputFiles.length > 0) {
 // Parse synctex.gz in a single pass
 const inputMap = new Map()  // synctex input ID → resolved file path
 let currentPage = 0
+let pageLines = []
 const lineData = new Map()  // "key" → { page, x, y }  (first occurrence wins)
 
 // Synctex units: coordinates are in sp (scaled points). 1 sp = 1/65536 pt, 1 pt = 1/72.27 in
@@ -150,41 +152,29 @@ for await (const line of rl) {
   // Page boundaries
   if (line.startsWith('{')) {
     currentPage = parseInt(line.slice(1)) || 0
+    pageLines = []
     continue
   }
   if (line.startsWith('}')) {
+    for (const record of pageText(pageLines)) recordPosition(record)
+    currentPage = 0
     continue
   }
+  if (currentPage) pageLines.push(line)
+}
 
-  // Content records: x, h, v, g, k all have format TYPE<input>,<line>:<x>,<y>...
+function recordPosition({ type, input: inputId, line: lineNum, x: rawX, y: rawY }) {
   // We care about x (character), h (horizontal box), v (vertical box)
   // These give us the position of source line content on the page.
-  const type = line[0]
-  if (type !== 'x' && type !== 'h' && type !== 'v') continue
-  if (currentPage === 0) continue
-
-  // Parse: TYPE<inputId>,<lineNum>:<x>,<y>[,...]
-  const colonIdx = line.indexOf(':')
-  if (colonIdx === -1) continue
-  const commaIdx = line.indexOf(',')
-  if (commaIdx === -1 || commaIdx > colonIdx) continue
-
-  const inputId = parseInt(line.slice(1, commaIdx))
-  const lineNum = parseInt(line.slice(commaIdx + 1, colonIdx))
-  if (isNaN(inputId) || isNaN(lineNum) || lineNum <= 0) continue
+  if (type !== 'x' && type !== 'h' && type !== 'v') return
+  if (lineNum <= 0) return
 
   const filePath = inputMap.get(inputId)
-  if (!filePath) continue
+  if (!filePath) return
 
   // Only process our source files (skip system .sty/.cls files)
   const wantedLine = readingInputs.get(inputId)?.get(lineNum)
-  if (!sourceLines.has(filePath) && !wantedLine) continue
-
-  // Parse coordinates
-  const coords = line.slice(colonIdx + 1).split(',')
-  const rawX = parseInt(coords[0])
-  const rawY = parseInt(coords[1])
-  if (isNaN(rawX) || isNaN(rawY)) continue
+  if (!sourceLines.has(filePath) && !wantedLine) return
 
   // Convert to points
   const scale = unit * magnification / 1000 / 65536
@@ -196,7 +186,7 @@ for await (const line of rl) {
     const pages = readingPoints.get(wantedLine)
     if (!pages.has(currentPage)) pages.set(currentPage, { page: currentPage, y })
   }
-  if (!sourceLines.has(filePath)) continue
+  if (!sourceLines.has(filePath)) return
   // Build lookup key
   const isMainFile = filePath === realResolve(texPath)
   const key = isMainFile ? `${lineNum}` : `${basename(filePath)}:${lineNum}`
