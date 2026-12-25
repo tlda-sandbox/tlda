@@ -138,9 +138,8 @@ export function viewerLoginUrl(base, docName, token) {
  *
  * `tlda project share` used to print a token-login URL for every server. On a
  * server that does not gate by token, that link carried a credential nobody
- * needs and logged its opener in as a token identity the server never checks.
- * Skip, 2026-10-21: "in servers that don't use token auth maybe don't use
- * fking tokens in share".
+ * needs and logged its opener in as a token identity the server never checks. A
+ * server without token auth now gets a link without a token.
  *
  * The server states its own mode: `GET /api/auth/me` with no credential answers
  * 200 (`dev: true`) when token gating is off — `resolveIdentity` returns the

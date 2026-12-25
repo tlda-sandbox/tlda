@@ -724,8 +724,8 @@ class TestGrammarReport(unittest.TestCase):
         self.assertEqual(g.prod_counts[("Slide", ("Bullets", "Picture"))], 0)
 
 
-class TestSkipClarificationsAndBadGallery(unittest.TestCase):
-    """Tests for Skip's chat#10426722, #10426847, #10426977 and bad-slide-gallery."""
+class TestClarificationsAndBadGallery(unittest.TestCase):
+    """Tests for clarified slide rules and the bad-slide gallery."""
 
     def _parse(self, body: str):
         import tempfile
@@ -1027,7 +1027,7 @@ class TestSkipClarificationsAndBadGallery(unittest.TestCase):
 
 class TestWritingGuideRules(unittest.TestCase):
     """Rules from the slide-writing guide. Each bad case is a before version
-    Skip complained about; each good case is the version he accepted."""
+    that was rejected; each good case is the version that was accepted."""
 
     def _rules(self, body: str, suffix: str = ".qmd") -> dict:
         import tempfile
@@ -1194,7 +1194,7 @@ class TestWritingGuideRules(unittest.TestCase):
             self.assertNotIn("katex-starred-macro", good)
 
     def test_broken_math_delimiters_forbidden_vs_valid_math(self):
-        # 1. Display block closed with single $ (chat#10647524 / 5cb16faac)
+        # 1. Display block closed with single $ (5cb16faac)
         bad_mixed = self._rules(
             "## Variance\n\n![](figs/v.png)\n\n"
             "$$\n\\begin{aligned}\nx &= 1\n\\end{aligned}\n$\n")

@@ -27,17 +27,17 @@
  * the full command line immediately before the signal, and only pids that
  * re-verify as browser mains are signalled.
  *
- * CANDIDACY is an opt-in allowlist on user-data-dir, shared with the
- * orphan sweep (`pw-profiles.mjs`, single home for the scheme table): only
+ * CANDIDACY is an opt-in allowlist on user-data-dir, shared with the orphan
+ * sweep (`pw-profiles.mjs`, single home for the scheme table): only
  * `mcp-temp` (per-agent MCP browsers) is ever reaped. Pool profiles are
- * recognized and explicitly refused — the pool has lease machinery with
- * idle policies and holds multiple agents' tabs plus warm classroom state,
- * so its lifecycle belongs to that path. Other playwright-cli session
- * profiles and the voice-lane debug profile are likewise recognized and
- * refused by name. Anything else (unknown profile, no user-data-dir) is
- * refused by the allowlist. Skip's browser is exempt by this construction:
- * it is not on the list, so no code path can name it, regardless of
- * whether it ever runs on a fleet box.
+ * recognized and explicitly refused — the pool has lease machinery with idle
+ * policies and holds multiple agents' tabs plus warm classroom state, so its
+ * lifecycle belongs to that path. Other playwright-cli session profiles and
+ * the voice-lane debug profile are likewise recognized and refused by name.
+ * Anything else (unknown profile, no user-data-dir) is refused by the
+ * allowlist. A person's own browser is exempt by this construction: it is not
+ * on the list, so no code path can name it, regardless of whether it ever
+ * runs on a fleet box.
  *
  * POST-REAP PRUNE: a reaped profile's `Cache` / `Code Cache` are disposable
  * (~1.5GB against ~60MB of real state at the heavy end) and regenerate, so

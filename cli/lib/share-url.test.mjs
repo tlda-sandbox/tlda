@@ -5,8 +5,7 @@
  * Measured 2026-10-21: the testing server answers `/api/auth/me` with 200 and
  * `dev: true` to a request carrying no credential (token gating off), while the
  * pic server answers 401 (gating on). `share` printed a token-login URL for
- * both. Skip: "in servers that don't use token auth maybe don't use fking
- * tokens in share".
+ * both. A server without token auth should get a link without a token.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'

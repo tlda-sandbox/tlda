@@ -664,9 +664,9 @@ export function copyClassroomFiles(root, destinationRoot, includeFile) {
  *
  * So the index is rewritten to this project's own pages rather than copied.
  * Nothing here asks whether a page is a solution, and nothing is withheld:
- * Skip, 2026-09-12, *"i do want them to have access to stuff that is available
- * to them, i.e. solutions that have been handed back"*. Where a solutions
- * project is published its index goes with it and stays searchable.
+ * students should have access to what is available to them, including
+ * solutions that have been handed back. Where a solutions project is published
+ * its index goes with it and stays searchable.
  *
  * Dropping the file instead would leave the search box on the published page
  * fetching something that is not there.

@@ -12,7 +12,8 @@
  * `tlda server start` (non-launchd path) and `tlda-dev serve` both call this, so
  * the worktree dev server is daemonized exactly like the real one instead of
  * hand-rolling a parallel spawn (which is the very thing that crashes). The
- * launchd path on Skip's machine does NOT use this — launchd owns that instance.
+ * launchd path on a supervised machine does NOT use this — launchd owns that
+ * instance.
  */
 
 import { spawn, execSync } from 'child_process'

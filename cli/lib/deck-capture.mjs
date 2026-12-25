@@ -62,15 +62,15 @@ const PROJECT_ROOT = join(HERE, '..', '..')
  * Capture session theme: light, always. The bridged deck renders transparent
  * (the bridge kills quarto's sole light layer), so captures ground on the
  * session's canvas color, and dark-on-dark text (#131516 on #0f0f1a, ~1.1:1)
- * is unreadable; the light canvas reproduces Skip's live reads. A browser
- * colorScheme cannot pin this on its own: the app forces automated browsers
- * (navigator.webdriver — true in this runner's Playwright browser — or
- * ?pw=1) to a stored dark scheme before React mounts (src/main.tsx), and the
- * stored scheme, not prefers-color-scheme, decides the rendered canvas. The
- * runner therefore seeds the app's stored theme family and scheme light with
- * an init script before app initialization, and fails the run when the seed
- * did not take. CAPTURE_COLOR_SCHEME remains as the media fallback for any
- * path that resolves through 'system'. Grounding logic is unchanged: an
+ * is unreadable; the light canvas reproduces what a reader sees live. A
+ * browser colorScheme cannot pin this on its own: the app forces automated
+ * browsers (navigator.webdriver — true in this runner's Playwright browser —
+ * or ?pw=1) to a stored dark scheme before React mounts (src/main.tsx), and
+ * the stored scheme, not prefers-color-scheme, decides the rendered canvas.
+ * The runner therefore seeds the app's stored theme family and scheme light
+ * with an init script before app initialization, and fails the run when the
+ * seed did not take. CAPTURE_COLOR_SCHEME remains as the media fallback for
+ * any path that resolves through 'system'. Grounding logic is unchanged: an
  * ungroundable capture still fails rather than guessing.
  */
 export const CAPTURE_COLOR_SCHEME = 'light'

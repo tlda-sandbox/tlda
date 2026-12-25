@@ -255,13 +255,13 @@ const PW_CWD = canonicalWorkspace()
 const CANONICAL_HASH = createHash('sha1').update(PW_CWD).digest('hex').slice(0, 16)
 
 // Each agent gets its own TAB in its assigned shared window. An earlier design gave
-// each agent its own window.open() popup so a background tab couldn't suspend
-// its paint — but under automation window.open is popup-BLOCKED, and the
-// fallback then stranded the agent on a `data:`/`about:blank` tab that every
-// verb misfired onto (blank screenshots, editor:false). Tabs are safe because
-// the pw lock serializes verbs: selectMyTab() makes an agent's tab the current
-// (painting) tab before its verb runs, so "only the active tab paints" never
-// bites. We never call bringToFront, so no tab raises over Skip.
+// each agent its own window.open() popup so a background tab couldn't suspend its
+// paint — but under automation window.open is popup-BLOCKED, and the fallback then
+// stranded the agent on a `data:`/`about:blank` tab that every verb misfired onto
+// (blank screenshots, editor:false). Tabs are safe because the pw lock serializes
+// verbs: selectMyTab() makes an agent's tab the current (painting) tab before its
+// verb runs, so "only the active tab paints" never bites. We never call
+// bringToFront, so no tab raises over the person's window.
 
 // Verbs the wrapper owns — agents must not drive browser/tab lifecycle directly.
 const BLOCKED_VERBS = new Set([
@@ -419,7 +419,7 @@ function lockEnv(lockPath = lockFile()) {
   return { ...process.env, TLDA_PW_LOCK: lockPath }
 }
 
-// ---- hard disable (Skip's kill switch) ----
+// ---- hard disable (the owner's kill switch) ----
 //
 // A sentinel file that, while present, makes `tlda-dev pw` REFUSE to open or drive
 // any pooled browser for ANYONE. This is the "no windows on my screen" lock:
@@ -1007,14 +1007,14 @@ function sessionUserDataDir() {
 }
 
 // A SIGKILLed Chrome never writes a clean exit, so its profile keeps
-// `profile.exit_type: Crashed` and every relaunch replays the "browser
-// crashed, restore?" bubble over Skip. The kill paths that do this are routine:
-// voice's kill-playwright/restart-chrome endpoints (unified-server.mjs),
-// the voice-reset URL handler (bin/tlda-url-handler.applescript), and reap
-// below. Clearing the flag while no browser holds the profile means the next
-// launch reads a clean exit and stays bubble-free. Safe to call on a live
-// profile too — Chrome rewrites Preferences on quit, and a missed clear just
-// means the bubble, not data loss.
+// `profile.exit_type: Crashed` and every relaunch replays the "browser crashed,
+// restore?" bubble over the person's window. The kill paths that do this are
+// routine: voice's kill-playwright/restart-chrome endpoints
+// (unified-server.mjs), the voice-reset URL handler
+// (bin/tlda-url-handler.applescript), and reap below. Clearing the flag while
+// no browser holds the profile means the next launch reads a clean exit and
+// stays bubble-free. Safe to call on a live profile too — Chrome rewrites
+// Preferences on quit, and a missed clear just means the bubble, not data loss.
 // Exported for tests; takes an explicit dir + logger so it stays pure.
 export function clearCrashFlag(userDataDir, { warn = () => {} } = {}) {
   if (!userDataDir) return false
@@ -1855,7 +1855,8 @@ export async function cmdPw(args, repoRoot) {
     return
   }
 
-  // Skip's kill switch: lock / unlock the whole pooled browser surface for everyone.
+  // The owner's kill switch: lock / unlock the whole pooled browser surface for
+// everyone.
   if (verb === 'lock') {
     writeDisable(me, rest.join(' '))
     // Take the browser down too, so a lock issued while it's up clears the screen.
@@ -2029,8 +2030,9 @@ export async function cmdPw(args, repoRoot) {
     try {
       // ensureOpen runs INSIDE the lock so concurrent agents can't each launch /
       // recover the browser at once. That race is what produced the kill+reopen
-      // thrash — every reopen raises a headed window over Skip. Serialized, only
-      // the first agent opens; the rest find it up and reuse it (no raise).
+      // thrash — every reopen raises a headed window over the person's work.
+      // Serialized, only the first agent opens; the rest find it up and reuse it
+      // (no raise).
       reapAlienSessionProcesses()
       ensureOpen(repoRoot)
       const idx = selectMyTab()
@@ -2129,8 +2131,8 @@ export async function cmdPw(args, repoRoot) {
   // ---- forwarded verb: short lock → ensure open → select my tab → forward ----
   // ensureOpen runs INSIDE the lock (not before it) so two agents arriving at
   // once can't both launch/recover the browser — that race is what kill+reopened
-  // the window and raised it over Skip. The first holder opens; the rest wait,
-  // then find it up and just reuse their tab.
+  // the window and raised it over the person's work. The first holder opens; the
+  // rest wait, then find it up and just reuse their tab.
   const verbLock = lockWithWait(repoRoot, me)
   if (!verbLock.ok) {
     if (verbLock.filesystemError) {

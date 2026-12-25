@@ -1,13 +1,13 @@
 /**
  * Send what the app is serving to the class site.
  *
- * Skip's definition, 2026-09-19: *"'publishing' means preview — which matches
- * testing which, daemon not being broken, matches disk — gets sent to the class
- * site."* So this takes THE BUILT TREE THE SERVER IS ALREADY SERVING and puts
- * those bytes on the site. It does not render, it does not rebuild from a
- * committed revision, and it does not read a release contract. Each of those is
- * an indirection between what he looked at and what his class gets, and the gap
- * inside one of them is where stale solutions lived.
+ * Publishing sends the preview to the class site: what the server shows, which
+ * matches what is on disk. So this takes THE BUILT TREE THE SERVER IS ALREADY
+ * SERVING and puts those bytes on the site. It does not render, it does not
+ * rebuild from a committed revision, and it does not read a release contract.
+ * Each of those is an indirection between what the instructor looked at and
+ * what the class gets, and the gap inside one of them is where stale solutions
+ * lived.
  *
  * The bytes come from the addresses that already serve them —
  * `/docs/<project>/static/<path>` — checked against the hashes the server
@@ -216,9 +216,9 @@ export async function publishFilePreview({ fileBaseUrl, project, fetchImpl = fet
 /**
  * Identify a student-facing destination before publication.
  *
- * Publishing there requires Skip's explicit authorization. The CLI checks this
- * result and requires --yes-the-class-site to record that authorization for
- * this invocation; it still checks the course's configured destination.
+ * Publishing there requires the owner's explicit authorization. The CLI checks
+ * this result and requires --yes-the-class-site to record that authorization
+ * for this invocation; it still checks the course's configured destination.
  *
  * The guard exists BECAUSE the command is short. The manual crossing this
  * replaces took a build, a copy and a push, and every one of those was a place
@@ -230,18 +230,17 @@ const CLASS_SITE_REPOSITORIES = [/qtm285\.github\.io/i]
 /**
  * The repository the course says it publishes to.
  *
- * Configured, not passed in. Skip: he thought the publication remote was
- * configured somewhere, and it is — `course-release.json` carries
+ * Configured, not passed in: `course-release.json` carries
  * `publication.repository`, and `build-site.py` already refuses to assemble
  * into a repository the course does not name. Reading the SAME field means the
  * two producers refuse the same way instead of holding two opinions about where
  * this course publishes.
  *
- * His "plan is junk on the fs" ruling was about the plan — the stage-then-
- * deploy contract, the release ids, the per-artifact CHANGE rows. `publication`
- * is not that. It is two strings naming a destination, and a second place to
- * record the destination is how a status display and a publish command come to
- * disagree about what "published" means.
+ * The plan was dropped as clutter on disk — the stage-then-deploy contract, the
+ * release ids, the per-artifact CHANGE rows. `publication` is not that. It is
+ * two strings naming a destination, and a second place to record the
+ * destination is how a status display and a publish command come to disagree
+ * about what "published" means.
  */
 export function configuredPublicationTarget(courseRelease) {
   const repository = courseRelease?.publication?.repository
@@ -408,8 +407,8 @@ async function readIfHtml(root, path) {
  * `output-file:` renames, solutions pages sharing a master, and decks living
  * outside the chapter tree, because it never asks what produced a file, only
  * whether anything still points at it. A withdrawal is then exactly "nothing
- * references it", which is mechanically true of a page Skip withdrew and
- * mechanically false of a page a producer failed to make.
+ * references it", which is mechanically true of a page the instructor withdrew
+ * and mechanically false of a page a producer failed to make.
  *
  * Their instance is the one a source mapping would have missed: four figures
  * under `chapter-sampling-without-replacement_files/` are referenced by
@@ -457,17 +456,17 @@ export async function deletionsFromPublish({ staging, checkout, subdirectory, ro
 /**
  * Replace the class site's published tree with the staged one.
  *
- * WHOLESALE, not a merge. A page he withdrew has to disappear from the site;
- * copying over the top leaves it there, serving itself to the class — the same
- * failure as a stale solution, arriving by omission instead of by age.
+ * WHOLESALE, not a merge. A page the instructor withdrew has to disappear from
+ * the site; copying over the top leaves it there, serving itself to the class —
+ * the same failure as a stale solution, arriving by omission instead of by age.
  *
  * But the site is assembled by SEVERAL producers — the book build, the decks
  * build, the solutions render — and this command carries what ONE of them is
  * serving, so a wholesale replacement can wholesale-delete what the others put
- * there. On this course that set is not hypothetical: it is the solutions pages
- * Skip asked not to vanish "until the app works consistently for my students",
- * and the bootstrap deck from the 62-deletion incident. So wholesale is kept
- * and the removals are SPLIT: see `deletionsFromPublish`.
+ * there. On this course that set is not hypothetical: it is the solutions
+ * pages, which have to stay until the app works consistently for students, and
+ * the bootstrap deck from the 62-deletion incident. So wholesale is kept and
+ * the removals are SPLIT: see `deletionsFromPublish`.
  */
 export async function writePublishedTree({ staging, checkout, subdirectory, allowDeletions = false, wholeTreeInputs = null, resumeReviewed = false }) {
   if (!existsSync(join(checkout, '.git'))) {

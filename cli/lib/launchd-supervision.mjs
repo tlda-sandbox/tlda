@@ -27,9 +27,8 @@ export function launchctlFailureMessage(error) {
 
 /**
  * launchd fails a bootstrap with errno 5 (EIO) transiently — the same plist
- * bootstraps on the next attempt with nothing else changed. Skip hit this four
- * times on 2026-08-10 and wrote a retry loop at his own terminal to get past it;
- * this is that loop, in the code, so the retry is not his job.
+ * bootstraps on the next attempt with nothing else changed. This retries in the
+ * code, so nobody has to write that loop at a terminal.
  */
 export function isLaunchdBootstrapIoError(error) {
   const stderr = error?.stderr?.toString?.() || ''

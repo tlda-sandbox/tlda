@@ -1,11 +1,11 @@
 /**
  * Worktree-relative `tlda-dev` mirrors.
  *
- * Skip's rule: `tlda-dev <cmd>` is the worktree-relative mirror of `tlda <cmd>`.
- * Where `tlda project share` shares the *live* :5176 server (token, real rooms),
- * `tlda-dev serve` / `tlda-dev share` stand up and share THIS worktree's branch,
- * reachable from Skip's other devices, with the SPA's injected config pointed at
- * the reachable host — and NO token.
+ * `tlda-dev <cmd>` is the worktree-relative mirror of `tlda <cmd>`. Where `tlda
+ * project share` shares the *live*:5176 server (token, real rooms), `tlda-dev serve`
+ * / `tlda-dev share` stand up and share THIS worktree's branch, reachable from your
+ * other devices, with the SPA's injected config pointed at the reachable host — and
+ * NO token.
  *
  * How the three recurring traps are closed:
  *
@@ -30,8 +30,8 @@
  *
  * Isolation: the preview gets its own projects dir + fleet DB (room snapshots live
  * under PROJECTS_DIR, so sharing the live one would corrupt real rooms). `--project`
- * copies one project in so Skip can open a real document; otherwise it's the UI
- * shell. Nothing touches the live :5176 server or its rooms.
+ * copies one project in so you can open a real document; otherwise it's the UI
+ * shell. Nothing touches the live:5176 server or its rooms.
  */
 
 import { spawn, spawnSync, execFileSync } from 'child_process'
@@ -1060,13 +1060,13 @@ export async function cmdServeWorktree(args) {
 
   // No --project: seed a scratch document so the preview opens on something.
   //
-  // Skip: "it just does what agents are doing now automatically." What agents do
-  // now is hand-create a throwaway project so their preview isn't a blank
-  // canvas — which is why ~/work/tlda/server/projects has accumulated
-  // inbox-test, inbox-test2, chat-scroll-proof-341d, hud-perf-ec59 and fifty
-  // more. The junk is the workaround for the empty preview, so automating it is
-  // what stops it: this one is created through the preview's own API, lands in
-  // the preview's own projects dir, and goes when the preview goes.
+  // This does automatically what agents were doing by hand. That was to
+  // hand-create a throwaway project so their preview isn't a blank canvas —
+  // which is why ~/work/tlda/server/projects has accumulated inbox-test,
+  // inbox-test2, chat-scroll-proof-341d, hud-perf-ec59 and fifty more. The junk
+  // is the workaround for the empty preview, so automating it is what stops it:
+  // this one is created through the preview's own API, lands in the preview's
+  // own projects dir, and goes when the preview goes.
   //
   // Not fabricated on disk — created and built the same way an agent would, so
   // it cannot drift from what a real build produces.
@@ -1315,10 +1315,10 @@ export function sweepOrphanPreviewDirs() {
 
 // ---- idle-preview reaper (access-based) ----
 
-// Skip's rule: a dev server nobody has been *using* for ~15 minutes is
-// abandoned. Using, not owning, not running — a preview whose process is alive
-// tells you nothing, which is why the lease reaper (renewing on process
-// liveness) could never reap an abandoned one.
+// A dev server nobody has been *using* for ~15 minutes is abandoned. Using,
+// not owning, not running — a preview whose process is alive tells you
+// nothing, which is why the lease reaper (renewing on process liveness) could
+// never reap an abandoned one.
 const PREVIEW_IDLE_MS = parseInt(process.env.REAPER_PREVIEW_IDLE_MS, 10) || 15 * 60_000
 
 // First-observed-idle, keyed by pid:port. In a short-lived CLI process this is
@@ -1334,8 +1334,8 @@ const _previewIdleSince = new Map()
  * Deliberately does not look at what the client is. Only the server end is
  * local, so any check on the client process can see local clients only, and
  * would report a preview as idle while it is being read from another machine.
- * Previews exist to be opened from Skip's iPad and phone over Tailscale, so
- * that check would reap the page he is reading. Anyone holding a connection
+ * Previews exist to be opened from an iPad or phone over Tailscale, so that
+ * check would reap the page someone is reading. Anyone holding a connection
  * counts, wherever they are.
  */
 function previewClientsByPidPort() {

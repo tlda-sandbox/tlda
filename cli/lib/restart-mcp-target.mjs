@@ -9,9 +9,9 @@
 
 import { retiredRefusalMessage } from '../../daemon/retired-refusal.mjs'
 
-// A retired identity stays dead: Skip's rule is that agents he has killed do
-// not come back, and the daemon's wake refuses them for the same reason. A
-// restart is a hibernate and a wake, so it refuses them too.
+// A retired identity stays dead: agents a person has killed do not come
+// back, and the daemon's wake refuses them for the same reason. A restart is
+// a hibernate and a wake, so it refuses them too.
 const retiredRefusal = row => retiredRefusalMessage(row, row.mintId)
 
 /**

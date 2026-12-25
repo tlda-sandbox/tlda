@@ -533,8 +533,8 @@ export async function applyRescue(projectName, opts = {}) {
   // tip. These would block the merge ("would overwrite untracked files").
   // We add+commit them on the rescue branch so the merge sees them as
   // committed-on-our-side rather than as untracked obstacles. Files that
-  // are untracked AND not present on upstream are left alone (Skip's rule:
-  // if neither side tracks them, they stay untracked).
+  // are untracked AND not present on upstream are left alone (if neither
+  // side tracks them, they stay untracked).
   const upstreamPaths = new Set(
     (sh(`git -C "${plan.diag.sourceDir}" ls-tree -r --name-only "${plan.diag.upstream.ref}"`) || '')
       .split('\n').filter(Boolean)

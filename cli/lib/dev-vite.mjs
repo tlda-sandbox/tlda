@@ -113,7 +113,7 @@ export async function startWorktreeVite({ worktreeDir, port, serverPort = null, 
   if (!viteBin) throw new Error('vite binary not found (worktree or main repo node_modules)')
 
   // Bind all interfaces so a Tailscale URL printed by tlda-dev is actually
-  // reachable from Skip's machine. Serve HTTP here: the mkcert cert is
+  // reachable from other machines. Serve HTTP here: the mkcert cert is
   // localhost-only, so HTTPS on a 100.x Tailscale IP is a broken browser URL.
   const child = spawn(viteBin, ['--port', String(port), '--host', '0.0.0.0'], {
     cwd: worktreeDir,

@@ -552,8 +552,8 @@ def _bullet_nodes(tree: Node) -> list[Node]:
 
 
 # ---------------------------------------------------------------------------
-# Rule-level slide diagnostics (Skip's chat#10426722, #10426847, #10426977
-# and bad-slide-gallery.md / low-content-slide-catalog.md)
+# Rule-level slide diagnostics (from bad-slide-gallery.md and
+# low-content-slide-catalog.md)
 # ---------------------------------------------------------------------------
 
 _COMPLEX_TITLE_CONNECTORS = {
@@ -912,8 +912,8 @@ def _find_unscaled_display_delimiter(math_body: str) -> str | None:
 
 
 def _is_proof_pause(slide: Slide, pause_idx: int) -> bool:
-    """Allow Skip's explicit `Claim. ... Proof. pause.` step pattern
-    (chat#10640673) without weakening bare narrative pause detection."""
+    """Allow the explicit `Claim. ... Proof. pause.` step pattern
+    without weakening bare narrative pause detection."""
     prior_text_units = [
         p for p in slide.units[:pause_idx]
         if p.kind in ("bullet", "paragraph") and p.text.strip()
@@ -934,7 +934,7 @@ def evaluate_slide_rules(slide: Slide) -> list[dict]:
     diagnostics: list[dict] = []
     is_deck = getattr(slide, "is_deck", True)
 
-    # 1. Title checks (chat#10426722, chat#10426977, low-content-slide-catalog)
+    # 1. Title checks (low-content-slide-catalog)
     if slide.title:
         if "(alt)" in slide.title.lower():
             diagnostics.append({
@@ -994,11 +994,11 @@ def evaluate_slide_rules(slide: Slide) -> list[dict]:
             "evidence": f"## {slide.title}",
         })
 
-    # 3. Text between slide title and figure (chat#10426722: forbidden)
-    #    Note: slide.units title has kind == "title" and is ignored by
-    #    _picture_above_text; prose/bullets in an earlier sibling `.column`
-    #    are BESIDE the figure (not above it). Only bullet/paragraph units
-    #    vertically above a figure trigger text-above-figure.
+    # 3. Text between slide title and figure (forbidden) Note: slide.units
+    #    title has kind == "title" and is ignored by _picture_above_text;
+    #    prose/bullets in an earlier sibling `.column` are BESIDE the
+    #    figure (not above it). Only bullet/paragraph units vertically
+    #    above a figure trigger text-above-figure.
     if is_deck:
         for img_idx, img_unit in enumerate(slide.units):
             if img_unit.kind != "image":
@@ -1107,7 +1107,7 @@ def evaluate_slide_rules(slide: Slide) -> list[dict]:
                     "evidence": nxt.text[:100],
                 })
 
-    # 6. Unanticipated fragment (bad-slide-gallery #3, chat#10633123: forbidden on decks)
+    # 6. Unanticipated fragment (bad-slide-gallery #3: forbidden on decks)
     if is_deck:
         for idx, u in enumerate(slide.units):
             if u.kind == "pause":
@@ -1253,8 +1253,8 @@ def evaluate_slide_rules(slide: Slide) -> list[dict]:
                 "evidence": txt[:80],
             })
 
-    # 9. Rules from the slide-writing guide built from Skip's before/after
-    #    reactions (Oct 27 - Nov 14 decks and Homework 7).
+    # 9. Rules from the slide-writing guide built from an instructor's
+    #    before/after reactions to real decks.
     m_col = _EXPLAIN_COLUMN_RE.search(raw_source)
     if m_col:
         diagnostics.append({

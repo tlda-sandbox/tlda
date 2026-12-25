@@ -77,8 +77,9 @@ test('profileOf classifies fleet profiles; pool recognized, other refused', () =
   assert.equal(profileOf('--user-data-dir=/Users/skip/Library/Caches/ms-playwright/daemon/x/ud-shared-2-chrome-for-testing foo'), 'pool:shared-2-chrome-for-testing')
   assert.equal(profileOf('--user-data-dir=/Users/skip/Library/Caches/ms-playwright/daemon/x/ud-abtest-chrome-for-testing foo'), 'session:abtest-chrome-for-testing')
   assert.equal(profileOf('--user-data-dir=/Users/skip/.chrome-debug foo'), 'voice')
-  // Skip-like: a Chrome main with a non-fleet profile is 'other' — the
-  // allowlist refuses it by construction, no URL check needed.
+  // A person's own browser: a Chrome main with a non-fleet profile is
+  // 'other' — the allowlist refuses it by construction, no URL check
+  // needed.
   assert.equal(profileOf('--user-data-dir=/Users/skip/Library/Application Support/Google/Chrome foo'), 'other')
   assert.equal(profileOf('--no-user-data-dir here'), 'unknown')
 })

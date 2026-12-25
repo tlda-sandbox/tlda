@@ -18,7 +18,7 @@
  *   voice     `.chrome-debug` — the voice lane's debug Chrome. Recognized
  *             and refused; never a reap candidate.
  *   protected browser homes outside candidacy (ms-playwright/daemon leftovers
- *             that match no scheme, Skip's Chrome home). Refused, never
+ *             that match no scheme, a person's Chrome home). Refused, never
  *             touched. Belt over braces: no candidate pattern reaches them.
  *   candidate per-agent MCP temps (`playwright_chromiumdev_profile-*`).
  *             The only verdict any verb acts on.

@@ -124,7 +124,7 @@ test('an existing project does not require a source, and gets past argument hand
   const project = 'rootless-relink'
   {
 
-    // A project that declares NO document roots — the state 18 of Skip's
+    // A project that declares NO document roots — a state many real
     // projects are in, and the one that had no way through this verb.
     const created = await fetch(`${base}/api/projects`, {
       method: 'POST', headers: { 'content-type': 'application/json' },

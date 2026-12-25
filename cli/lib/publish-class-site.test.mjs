@@ -405,8 +405,8 @@ test('a checkout with no origin answers null rather than throwing', async () => 
 // The site is assembled by several producers -- the book build, the decks
 // build, the solutions render -- and this command carries what ONE of them is
 // serving. On this course the difference is not hypothetical: it is the
-// solutions pages Skip asked not to vanish "until the app works consistently
-// for my students", and the bootstrap deck from the 62-deletion incident.
+// solutions pages, which have to stay until the app works consistently for
+// students, and the bootstrap deck from the 62-deletion incident.
 test('a publish that would take another producers pages off the site refuses and names them', async () => {
   const checkout = classSite()
   const staging = mkdtempSync(join(tmpdir(), 'tlda-staging-'))
