@@ -1,10 +1,32 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { runtimeStateFromProcessList, runtimeSessionsFromProcessList, listRuntimeSessionNames, tmuxServerAbsent } from './tmux.mjs'
+import { findLiveSessionProcess, runtimeStateFromProcessList, runtimeSessionsFromProcessList, listRuntimeSessionNames, tmuxServerAbsent } from './tmux.mjs'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 
 const panes = 'probe\t0\t100\t%1'
+
+test('a Codex shell job remains visible after the turn closes, including under a tool host', () => {
+  const ps = '100 1 /opt/bin/codex\n101 100 node /opt/mcp-server/index.mjs\n102 100 /opt/bin/codex-code-mode-host'
+  assert.equal(runtimeStateFromProcessList(['100'], ps).workPid, undefined)
+  for (const parent of ['100', '101', '102']) {
+    const busy = runtimeStateFromProcessList(['100'], ps + `\n103 ${parent} /bin/sh -c echo /opt/mcp-server/index.mjs`)
+    assert.equal(busy.workPid, '103')
+  }
+})
+
+test('exit probes retain a reparented harness whose session arguments disappeared', async () => {
+  const state = runtimeStateFromProcessList(['100'], '100 1 /bin/zsh\n101 100 /opt/bin/claude --model example')
+  assert.equal(state.runtimePid, '101')
+  const probe = (ps, observedPid) => findLiveSessionProcess({
+    harness: 'claude', sessionId: 'session-a', observedPid, readProcessSnapshot: async () => ps,
+  })
+  const survivor = '101 1 /opt/bin/claude --model example'
+  assert.equal(await probe(survivor), null)
+  assert.equal((await probe(survivor, state.runtimePid)).pid, '101')
+  assert.equal(await probe('102 1 /opt/bin/claude --model example', state.runtimePid), null)
+  assert.equal((await probe('103 1 /opt/bin/claude --resume session-a', state.runtimePid)).pid, '103')
+})
 
 test('only an observed absent tmux server permits an empty census', () => {
   const missing = {code:1,stderr:'error connecting to /private/tmp/tmux-501/default (No such file or directory)\n'}

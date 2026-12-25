@@ -98,6 +98,27 @@ test('queued input during the final transcript wait vetoes idle without another 
   }
 })
 
+test('a background work read cannot authorize a stop past new activity, a rebind or typed input', async () => {
+  for (const change of ['none', 'work', 'binding', 'pane']) {
+    const agent = { id: 'fleet:a', tmux_session: 's', session_id: 'old' }
+    let pane = '❯\n? for shortcuts'
+    const status = createAgentStatus({
+      getAgents: () => [agent], getAdmit: () => e => { status.consumeActivity(e.agentId, e.activity, e); return { activity: false } },
+      harnessForAgent: () => ({ kind: 'claude' }), isConnected: () => true, statusScanMs: 1000, now: () => 2_000_000,
+      getTranscriptEvidence: async () => ({ held: false, binding: 'old', completedTurnNow: true, completedAtMs: 0 }),
+      capturePane: async () => ({ stdout: pane }), sendMsg() {},
+      getBackgroundWork: async () => {
+        if (change === 'work') status.consumeActivity(agent.id, 'thinking', { source: 'transcript', atMs: 2_000_000, transcriptBinding: 'old', recordKey: 1, turnId: 'new' })
+        if (change === 'binding') agent.session_id = 'new'
+        if (change === 'pane') pane = '❯ unsent input\n? for shortcuts'
+        return { openTasks: [] }
+      },
+    })
+    const result = await status.inspectIdle(agent.id, 1200, 's')
+    assert.equal(result.held, change !== 'none', change)
+  }
+})
+
 test('the final pane wait still rejects intervening work or a changed binding', async () => {
   for (const change of ['work', 'binding']) {
     const agents = [{ id: 'fleet:a', tmux_session: 's', session_id: 'old' }]

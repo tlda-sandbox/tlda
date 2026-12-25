@@ -82,6 +82,12 @@ async function openDaemon(broker, dir, { onRpc }) {
   ws.on('message', raw => {
     const message = JSON.parse(String(raw))
     if (message.type !== 'rpc') return
+    // Welcome also sends the course membership mirror. Acknowledge it
+    // separately so it neither consumes nor counts as a kill-session reply.
+    if (message.op === 'sync-course-lock') {
+      ws.send(JSON.stringify({ type: 'rpc-reply', id: message.id, result: { ok: true } }))
+      return
+    }
     rpcs.push(message)
     void Promise.resolve().then(() => onRpc(message)).then(
       result => ws.send(JSON.stringify({ type: 'rpc-reply', id: message.id, result })),
@@ -148,7 +154,7 @@ function runtimeStatusRows(dbPath) {
   }
 }
 
-async function runHibernate({ killSessionReply, verdict = null }) {
+async function runHibernate({ killSessionReply, verdict = null, automatic = false }) {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-hibernate-authority-'))
   const dbPath = join(dir, 'fleet.db')
   await seedAgent(dbPath)
@@ -161,7 +167,8 @@ async function runHibernate({ killSessionReply, verdict = null }) {
     await waitForServer(child)
     daemon = await openDaemon(broker, dir, { onRpc: () => killSessionReply })
     client = await openFleetClient(port)
-    const frame = await client.request({ type: 'hibernate-session', agent: AGENT_ID })
+    const frame = await client.request({ type: 'hibernate-session', agent: AGENT_ID,
+      ...(automatic ? { automatic_hibernation: { idle_seconds: 1200 } } : {}) })
     // Read the durable rows while the server is still up but after it replied.
     await new Promise(resolve => setTimeout(resolve, 250))
     const rows = runtimeStatusRows(dbPath)
@@ -210,6 +217,22 @@ test('NEGATIVE: hibernate on a no-ledger agent errors, writes no status, and sen
     [],
     `no runtime status may be written for an agent nothing was done to; got ${JSON.stringify(rows)}`,
   )
+})
+
+test('automatic hibernation forwards a surviving process as unconfirmed without changing status', { timeout: 180_000, ...NEED_NATS }, async () => {
+  const reason = 'automatic-hibernation-process-still-observed'
+  const { frame, rpcs, rows } = await runHibernate({
+    automatic: true, killSessionReply: { ok: false, unknown: true, reason, pid: 1234 },
+  })
+  assert.deepEqual(rpcs.map(rpc => rpc.op), ['kill-session'])
+  const condition = rpcs[0].automatic_hibernation
+  assert.equal(condition.idle_seconds, 1200)
+  assert.ok(Number.isSafeInteger(condition.requested_at_ms) && condition.requested_at_ms <= Date.now())
+  assert.equal(frame.result?.unknown, true)
+  assert.equal(frame.result?.reason, reason)
+  assert.equal(frame.result?.ok, false)
+  assert.equal(frame.result?.hibernated, undefined)
+  assert.deepEqual(rows, [])
 })
 
 test('POSITIVE CONTROL: hibernate acks the kill, writes nothing itself, and records the daemon verdict', { timeout: 180_000, ...NEED_NATS }, async () => {

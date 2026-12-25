@@ -573,10 +573,14 @@ export function createAgentStatus({
       invalidateIdle(agentId)
       return hold('transcript-completion-lost')
     }
-    // Composer input need not produce a transcript or activity revision. The
-    // last proof may have waited for an entire sweep, so its preceding pane
-    // cannot authorize hibernation. No proof wait follows this final veto.
+    // A session waiting on its own background job or wakeup has closed its
+    // turn and looks idle, and is not: hibernating it kills that work. Read
+    // before the pane and inside the same revision check, so work, a rebind or
+    // typed input that arrives during the read still vetoes the stop.
     const beforePaneRevision = facts.revision
+    const work = getBackgroundWork ? await getBackgroundWork(agentId, now()) : null
+    // Composer input need not produce a transcript or activity revision, and
+    // the reads above can wait, so the pane is captured last.
     let finalPane
     try {
       finalPane = capturePane ? (await capturePane(agent.tmux_session)).stdout
@@ -597,10 +601,6 @@ export function createAgentStatus({
     }
     const idleSeconds = Math.max(0, Math.floor((now() - Math.max(facts.idleSince, facts.lastWorkAt ?? 0)) / 1000))
     if (idleSeconds < thresholdSeconds) return { ...hold('local-idle-threshold'), idleSeconds, thresholdSeconds }
-    // A session waiting on its own background job or wakeup has closed its
-    // turn and looks idle, and is not: hibernating it kills that work. Asked
-    // last, after every other gate, so its cost is paid once per hibernate.
-    const work = getBackgroundWork ? await getBackgroundWork(agentId, now()) : null
     // An unreadable transcript is not evidence of work: it holds only while the
     // session has been idle for less than the background-task cap, and past it
     // the hibernate goes ahead with the reason named on its result.

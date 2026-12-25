@@ -123,6 +123,17 @@ test('compaction while waiting for input leaves the closed turn completed', () =
     { type: 'system', subtype: 'informational', uuid: 'notice', parentUuid: 'skills', content: 'Compacted while idle' },
   ]
   assert.equal(completedAtEnd([...closedTurn, ...idleCompaction]), true)
+  const [boundary, summary] = idleCompaction
+  const bookkeeping = { type: 'data-flow-records', v: 1, records: [], timestamp: undefined }
+  assert.equal(completedAtEnd([...closedTurn, boundary, bookkeeping, summary]), true)
+  assert.equal(completedAtEnd([...closedTurn, boundary, bookkeeping,
+    { ...summary, parentUuid: 'unrelated' }]), false)
+  assert.equal(completedAtEnd([...closedTurn, boundary, bookkeeping,
+    { type: 'api-request' }, summary]), false)
+  assert.equal(completedAtEnd([...closedTurn, boundary, bookkeeping,
+    { type: 'queue-operation', operation: 'enqueue' }, summary]), false)
+  assert.equal(completedAtEnd([...closedTurn, boundary, bookkeeping,
+    { type: 'user', uuid: 'user-b', parentUuid: 'boundary', message: { content: 'work' } }, summary]), false)
   // A real prompt afterwards opens a turn as usual.
   assert.equal(completedAtEnd([...closedTurn, ...idleCompaction,
     { type: 'user', uuid: 'user-b', parentUuid: 'notice', message: { content: 'next prompt' } }]), false)

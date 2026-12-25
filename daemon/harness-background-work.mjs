@@ -13,6 +13,8 @@
 //   - its end: a queued `<task-notification>` naming that `<task-id>` with a
 //     terminal `<status>` (completed, failed, killed, stopped, …). A Monitor's
 //     events are notifications without a terminal status, and do not end it;
+//     Stopping a task directly answers its caller instead, with a receipt that
+//     names the `task_id`, and queues no notification;
 //   - a wakeup: a tool result whose `toolUseResult.scheduledFor` is the epoch
 //     ms it fires at.
 //
@@ -46,6 +48,8 @@ export function pendingHarnessWork(records, nowMs, capMs = BACKGROUND_TASK_CAP_M
       const id = typeof result.backgroundTaskId === 'string' ? result.backgroundTaskId
         : typeof result.taskId === 'string' ? result.taskId : null
       if (id) open.set(id, { id, startedAtMs: Number.isFinite(at) ? at : null })
+      if (typeof result.task_id === 'string' && result.task_type && typeof result.message === 'string'
+        && result.message.startsWith(`Successfully stopped task: ${result.task_id}`)) open.delete(result.task_id)
       if (Number.isFinite(result.scheduledFor)) wakeupDueAtMs = result.scheduledFor
     }
     const body = text(record)
