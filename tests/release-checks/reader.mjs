@@ -167,7 +167,7 @@ async function placePanel(page, { panel, mode, mine }) {
 
 export class Reader {
   /** @param {{browser: import('playwright').Browser, origin: string, project: string, screen: string, seat: string, mode: string}} options */
-  static async open({ browser, origin, project, screen, seat, mode }) {
+  static async open({ browser, origin, project, screen, seat, mode, before = null }) {
     const reader = new Reader()
     const { context: contextOptions, panel, engine } = SCREENS[screen]
     Object.assign(reader, { seat, screen, touch: engine === 'webkit', arrived: new Set(), pageErrors: [], notes: [], olderPages: 0, held: null })
@@ -180,6 +180,7 @@ export class Reader {
       localStorage.setItem('tlda-device-id', device)
       localStorage.setItem('fleet-hud-expanded', '1')
     }, `checks-${seat}`)
+    if (before) await page.addInitScript(before)
     // The page's own connection to the copy's server, passed through untouched.
     // A check can hold back a page of older messages, as a slow network would.
     await page.routeWebSocket(/\/ws\/fleet/, socket => {

@@ -34,7 +34,7 @@ export async function prepare({ copy, appDir, dir, settings }) {
 
 // Runs in the page: a finger or mouse press, a drag through points, a release.
 // Playwright has no touch drag, so on touch screens these events are made here.
-async function dragInPage({ from, path, touch }) {
+export async function dragInPage({ from, path, touch }) {
   const pointer = (type, { x, y }, target) => target.dispatchEvent(new PointerEvent(type, {
     bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: 41, isPrimary: true,
     pointerType: touch ? 'touch' : 'mouse', button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1,
