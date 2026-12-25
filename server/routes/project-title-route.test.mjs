@@ -40,7 +40,7 @@ test('project title can be corrected, persists, and refuses an empty or non-stri
     try {
       const created = await fetch(base, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'fixture', title: 'Old Title', mainFile: 'main.tex', format: 'svg' }),
+        body: JSON.stringify({ name: 'fixture', title: 'Old Title', documentRoots: ['main.tex'] }),
       })
       assert.equal(created.status, 201)
       globalEvents.length = 0
@@ -97,6 +97,14 @@ test('project title can be corrected, persists, and refuses an empty or non-stri
         destinationDir: '/course/_projects/paper', expectedSourceDir: directory.sourceDir, bindingId: directory.bindingId,
       } })
       assert.deepEqual(globalEvents, [{ name: 'fixture' }])
+      for (const body of [{ outerDirectoryName: '../up' }, { outerDirectoryName: '' }, { outerDirectoryName: 'outer', directoryName: 'paper' },
+        { outerDirectoryName: 'outer', destinationDir: '/elsewhere/paper' }]) {
+        assert.equal((await move({ ...body, expectedSourceDir: directory.sourceDir, bindingId: directory.bindingId })).status, 400, JSON.stringify(body))
+      }
+      assert.equal((await move({ outerDirectoryName: 'outer', expectedSourceDir: directory.sourceDir, bindingId: directory.bindingId })).status, 200)
+      assert.deepEqual(requests.at(-1), { name: 'fixture', operation: 'project-source-rename-outer-directory', params: {
+        directoryName: 'outer', expectedSourceDir: directory.sourceDir, bindingId: directory.bindingId,
+      } })
 
       // Plain Archive/Unarchive keeps its existing response and cannot enter the
       // completed-book Edit path or invoke a source daemon.

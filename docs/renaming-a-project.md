@@ -13,6 +13,19 @@ A new name is lowercase letters, digits and hyphens, starting with a letter or
 digit. `--name` runs on its own; `--title` (the display title) and `--dir` (the
 checkout's directory) are separate renames.
 
+When a checkout sits inside another repository's directory, as a paper kept
+beside its analysis code does, this renames the directory around it:
+
+```sh
+tlda project rename <project> --outer-dir <name>
+```
+
+The checkout, everything else in the directory, the agents working anywhere in
+it and both repositories' worktrees move together, and a step that fails puts
+all of it back. It refuses, changing nothing, unless that directory is the
+checkout's direct parent, is the top of its own Git repository, and holds no
+other linked project, or while Git is busy in either repository.
+
 ## What moves
 
 - **On the server:** the project's directory and record, its revision history

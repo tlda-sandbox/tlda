@@ -1189,7 +1189,34 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     return { unlinked: true, project, sourceDir: existingDir }
   }
 
-  async function renameDirectory(project, directoryName, { onMoved = null, destinationDir = null } = {}) {
+  const isInside = (parent, directory) => {
+    const relative = path.relative(parent, directory)
+    return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
+  }
+
+  // The directory a checkout sits in, when renaming that one moves nothing
+  // else tlda knows about: the checkout's direct parent, itself the top of a
+  // Git repository, with no other project linked anywhere inside it.
+  async function outerDirectoryOf(project, checkout) {
+    const outer = path.dirname(checkout)
+    const refuse = reason => { throw new Error(`${project}: outer directory ${outer} was not renamed: ${reason}`) }
+    const top = await rawExecFile('git', ['rev-parse', '--show-toplevel'], { cwd: outer, encoding: 'utf8' })
+      .then(({ stdout }) => fs.promises.realpath(stdout.trim()), () => null)
+    if (top !== outer) refuse(top ? `it is inside the Git repository ${top}, not the top of its own` : 'it is not a Git repository')
+    const others = records().filter(binding => binding.project !== project && isInside(outer, checkoutIdentity(binding.sourceDir)))
+    if (others.length) refuse(`${others.length === 1 ? 'another project is' : `${others.length} other projects are`} linked inside it (${others.slice(0, 5).map(binding => binding.project).join(', ')}${others.length > 5 ? ', …' : ''})`)
+    for (const directory of [outer, checkout]) {
+      const { stdout } = await rawExecFile('git', ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'], { cwd: directory, encoding: 'utf8' })
+      const [gitDir, commonDir] = await Promise.all(stdout.trim().split('\n').map(dir => fs.promises.realpath(dir)))
+      if (!isInside(outer, commonDir)) refuse(`${directory} is a worktree of the repository at ${commonDir}, outside it`)
+      if (fs.existsSync(path.join(gitDir, 'index.lock'))) refuse(`Git is busy in ${directory} (${path.join(gitDir, 'index.lock')} exists)`)
+    }
+    return outer
+  }
+
+  // With `outer`, the directory that moves is the one the checkout sits in.
+  async function renameDirectory(project, directoryName, { onMoved = null, destinationDir = null, outer = false } = {}) {
+    if (outer && destinationDir !== null) throw new Error('An outer directory is renamed in place; give it a name, not a destination')
     if (destinationDir !== null && (typeof destinationDir !== 'string' || !path.isAbsolute(destinationDir)
       || destinationDir !== destinationDir.trim() || destinationDir.includes('\0') || directoryName)) {
       throw new Error('A move requires one absolute destination directory, without a directory name')
@@ -1201,22 +1228,20 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     const item = record(project)
     if (!item) throw new Error(`${project}: no linked checkout on this machine`)
     if (item.sourceOwner) throw new Error(`${project}: its checkout belongs to ${item.sourceOwner}; rename that project’s directory`)
-    const from = await fs.promises.realpath(item.sourceDir)
+    const checkout = await fs.promises.realpath(item.sourceDir)
+    const from = outer ? await outerDirectoryOf(project, checkout) : checkout
     const to = destinationDir === null ? path.join(path.dirname(from), directoryName) : path.resolve(destinationDir)
-    if (from === to) return { renamed: false, project, sourceDir: from }
+    if (from === to) return { renamed: false, project, sourceDir: checkout }
     try {
       await fs.promises.lstat(to)
       throw new Error(`Cannot rename ${from} to ${to}: destination already exists`)
     } catch (error) { if (error.code !== 'ENOENT') throw error }
     const all = load()
     const current = all[project]
-    if (!current || checkoutIdentity(typeof current === 'string' ? current : current.sourceDir) !== from) {
+    if (!current || checkoutIdentity(typeof current === 'string' ? current : current.sourceDir) !== checkout) {
       throw new Error(`${project}: checkout binding changed; directory ${from} was not renamed`)
     }
-    const affected = records().filter(binding => {
-      const relative = path.relative(from, checkoutIdentity(binding.sourceDir))
-      return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
-    })
+    const affected = records().filter(binding => isInside(from, checkoutIdentity(binding.sourceDir)))
     const destinations = new Map(affected.map(binding => [binding.project,
       path.join(to, path.relative(from, checkoutIdentity(binding.sourceDir)))]))
     for (const binding of affected) {
@@ -1231,19 +1256,24 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       const git = await fs.promises.stat(path.join(source, '.git'))
       if (git.isFile()) await rawExecFile('git', ['worktree', 'move', source, destination], { cwd: source })
       else {
-        const { stdout } = await rawExecFile('git', ['worktree', 'list', '--porcelain', '-z'], { cwd: source, encoding: 'utf8' })
-        const worktrees = stdout.split('\0').filter(field => field.startsWith('worktree '))
-          .map(field => field.slice('worktree '.length)).filter(directory => directory !== source)
-          .map(directory => {
-            const relative = path.relative(source, directory)
-            return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
-              ? path.join(destination, relative) : directory
-          })
+        // An outer directory holds two repositories when the checkout in it
+        // is one of its own; the worktrees of each are repaired.
+        const nested = outer ? path.relative(from, checkout) : ''
+        const nestedGit = !nested ? null : await fs.promises.stat(path.join(source, nested, '.git')).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+        const repositories = nestedGit?.isDirectory() ? ['', nested] : ['']
+        const repairs = []
+        for (const repository of repositories) {
+          const { stdout } = await rawExecFile('git', ['worktree', 'list', '--porcelain', '-z'], { cwd: path.join(source, repository), encoding: 'utf8' })
+          repairs.push({ repository, worktrees: stdout.split('\0').filter(field => field.startsWith('worktree '))
+            .map(field => field.slice('worktree '.length)).filter(directory => directory !== path.join(source, repository))
+            .map(directory => isInside(source, directory) ? path.join(destination, path.relative(source, directory)) : directory) })
+        }
         await fs.promises.rename(source, destination)
-        try { await rawExecFile('git', ['worktree', 'repair', ...worktrees], { cwd: destination }) }
-        catch (error) {
+        try {
+          for (const { repository, worktrees } of repairs) await rawExecFile('git', ['worktree', 'repair', ...worktrees], { cwd: path.join(destination, repository) })
+        } catch (error) {
           await fs.promises.rename(destination, source)
-          await rawExecFile('git', ['worktree', 'repair'], { cwd: source })
+          for (const { repository } of repairs) await rawExecFile('git', ['worktree', 'repair'], { cwd: path.join(source, repository) })
           throw error
         }
       }
@@ -1306,7 +1336,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
         `${project}: directory ${moved ? `was renamed to ${to}` : `remains at ${from}`}, but source watching could not restart for ${restartFailures.map(error => error.message).join('; ')}`,
       )
     }
-    return { renamed: true, project, previousSourceDir: from, sourceDir: to, projects: affected.map(binding => binding.project) }
+    return { renamed: true, project, previousSourceDir: checkout, sourceDir: destinations.get(project),
+      ...(outer ? { previousOuterDir: from, outerDir: to } : {}), projects: affected.map(binding => binding.project) }
   }
 
   // The daemon side of a project rename: this checkout's refs, work branch,

@@ -1766,20 +1766,22 @@ router.get('/:name/directory', requireRead, async (req, res) => {
 })
 
 router.patch('/:name/directory', requireOperatorWrite, async (req, res) => {
-  const { directoryName, destinationDir = null, expectedSourceDir, bindingId } = req.body || {}
-  const validDestination = destinationDir !== null
+  const { destinationDir = null, outerDirectoryName, expectedSourceDir, bindingId } = req.body || {}
+  const outer = outerDirectoryName !== undefined
+  const directoryName = outer ? outerDirectoryName : req.body?.directoryName
+  const validDestination = outer && (destinationDir !== null || req.body.directoryName !== undefined) ? false : destinationDir !== null
     ? typeof destinationDir === 'string' && isAbsolute(destinationDir) && destinationDir === destinationDir.trim()
       && !destinationDir.includes('\0') && !directoryName
     : typeof directoryName === 'string' && !!directoryName.trim() && directoryName === directoryName.trim()
       && directoryName !== '.' && directoryName !== '..' && !/[/\\\0]/.test(directoryName)
   if (!validDestination || typeof expectedSourceDir !== 'string' || !expectedSourceDir || typeof bindingId !== 'string' || !bindingId) {
-    return res.status(400).json({ error: 'One directory name or absolute destination, and the current source directory and binding, are required' })
+    return res.status(400).json({ error: 'One directory name, outer directory name or absolute destination, and the current source directory and binding, are required' })
   }
   try {
     if (!await readProject(req.params.name)) return res.status(404).json({ error: 'Project not found' })
     const send = req.app?.locals?.sendProjectSourceDaemon
     if (!send) return res.status(503).json({ error: 'Project source daemon routing is not configured' })
-    const renamed = await send(req.params.name, 'project-source-rename-directory', {
+    const renamed = await send(req.params.name, outer ? 'project-source-rename-outer-directory' : 'project-source-rename-directory', {
       ...(destinationDir === null ? { directoryName } : { destinationDir }), expectedSourceDir, bindingId,
     })
     emitGlobalEvent('project-changed', { name: req.params.name })

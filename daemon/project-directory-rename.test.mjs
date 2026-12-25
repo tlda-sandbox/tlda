@@ -275,6 +275,145 @@ test('directory rename carries agent cwd through wake and leaves session identit
   assert.equal(await git(result.sourceDir, 'show', 'HEAD:main.md'), '# Document')
 })
 
+// A paper that is its own repository, inside another repository that does not
+// track it: survival/survival-paper. Each has unsaved work and a worktree.
+async function nestedSetup(t) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'tlda-outer-rename-')))
+  const outer = path.join(root, 'outer'), paper = path.join(outer, 'paper')
+  for (const [dir, file] of [[outer, 'analysis.R'], [paper, 'main.md']]) {
+    await mkdir(dir, { recursive: true })
+    await git(dir, 'init', '-q', '-b', 'main')
+    await git(dir, 'config', 'user.name', 'Outer rename test')
+    await git(dir, 'config', 'user.email', 'test@example.test')
+    await writeFile(path.join(dir, file), `${file}\n`)
+    await git(dir, 'add', file)
+    await git(dir, 'commit', '-qm', file)
+  }
+  await git(paper, 'checkout', '-qb', 'tlda/paper')
+  await git(outer, 'worktree', 'add', '-qb', 'outer-extra', path.join(root, 'outer-extra'))
+  await git(paper, 'worktree', 'add', '-qb', 'paper-extra', path.join(outer, 'paper-extra'))
+  await writeFile(path.join(outer, 'analysis.R'), 'edited\n')
+  await writeFile(path.join(outer, 'notes.txt'), 'untracked\n')
+  await writeFile(path.join(paper, 'loose.txt'), 'untracked\n')
+  const bindingsFile = path.join(root, 'bindings.json')
+  const manager = createGitSyncManager({ bindingsFile, daemonId: 'outer-rename-test', server: 'http://unused.example.test',
+    remoteUrlFor: () => path.join(root, 'remote.git'), automaticEdits: false, watch: () => ({ close() {} }), log: { info() {}, warn() {}, error() {} } })
+  t.after(async () => { await manager.closeAll(); await rm(root, { recursive: true, force: true }) })
+  manager.bindSource('paper', paper, { documentRoots: ['main.md'] })
+  await manager.sync([{ name: 'paper' }], { prepareOnly: true })
+  const state = async at => Object.fromEntries(await Promise.all([['outer', at], ['paper', path.join(at, 'paper')], ['outerExtra', path.join(root, 'outer-extra')], ['paperExtra', path.join(at, 'paper-extra')]]
+    .map(async ([name, dir]) => [name, [await git(dir, 'rev-parse', 'HEAD'), await git(dir, 'status', '--porcelain'), await git(dir, 'branch', '--show-current')]])))
+  return { root, outer, paper, manager, bindingsFile, state }
+}
+
+test('an outer directory is renamed with the paper repository inside it, its agents, and every worktree', async t => {
+  const s = await nestedSetup(t)
+  const mints = new MintStore(path.join(s.root, 'mints.sqlite'), { defaultEnvName: 'testing' })
+  const ledger = new PermissionLedger(path.join(s.root, 'permissions.sqlite'))
+  t.after(async () => { mints.close(); await ledger.close() })
+  for (const [id, cwd] of [['in-outer', s.outer], ['in-paper', s.paper]]) {
+    mints.ensure(id)
+    mints.setFact(id, 'env_name', 'testing')
+    mints.setFact(id, 'launch_recipe', { cwd })
+  }
+  const before = await s.state(s.outer)
+  assert.match(before.outer[1], /analysis\.R/, 'positive control: the outer repository has unsaved work')
+  const binding = s.manager.bindingRecords()[0]
+  const move = async (from, name) => s.manager.renameDirectory('paper', name, { outer: true,
+    onMoved: await prepareProjectAgentDirectoryMove({ sourceDir: from, directoryName: name, envName: 'testing', mintStore: mints, permissionLedger: ledger }) })
+  const renamed = path.join(s.root, 'renamed')
+  const result = await move(s.outer, 'renamed')
+  assert.deepEqual([result.previousOuterDir, result.outerDir, result.sourceDir], [s.outer, renamed, path.join(renamed, 'paper')])
+  assert.deepEqual(await s.state(renamed), before)
+  assert.equal(await readFile(path.join(renamed, 'notes.txt'), 'utf8'), 'untracked\n')
+  assert.deepEqual(['in-outer', 'in-paper'].map(id => mints.get(id).launchRecipe.cwd), [renamed, path.join(renamed, 'paper')])
+  assert.equal(s.manager.bindingRecords()[0].bindingId, binding.bindingId)
+  assert.deepEqual(s.manager.watchedProjects(), [{ project: 'paper', sourceDir: path.join(renamed, 'paper') }])
+  await assert.rejects(stat(s.outer), { code: 'ENOENT' })
+  // The same command with the old name puts it back.
+  await move(renamed, 'outer')
+  assert.deepEqual(await s.state(s.outer), before)
+  assert.deepEqual(['in-outer', 'in-paper'].map(id => mints.get(id).launchRecipe.cwd), [s.outer, s.paper])
+})
+
+test('an outer directory is renamed when the checkout is a plain folder of its repository, and rolls back', async t => {
+  const s = await setup(t)
+  const plain = path.join(s.repository, 'paper')
+  await mkdir(plain)
+  await writeFile(path.join(plain, 'inner.md'), '# Inner\n')
+  await git(s.repository, 'add', 'paper')
+  await git(s.repository, 'commit', '-qm', 'inner document')
+  s.manager.unbindSource('paper', s.source)
+  s.manager.bindSource('paper', plain, { documentRoots: ['inner.md'] })
+  const status = await git(s.repository, 'status', '--porcelain')
+  const renamed = path.join(s.root, 'renamed')
+  const original = fs.renameSync
+  const refusing = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === s.bindingsFile) throw new Error('Binding write refused for test')
+    return original(from, to)
+  })
+  await assert.rejects(s.manager.renameDirectory('paper', 'renamed', { outer: true }), /Binding write refused/)
+  refusing.mock.restore()
+  assert.equal(await git(s.repository, 'status', '--porcelain'), status)
+  const result = await s.manager.renameDirectory('paper', 'renamed', { outer: true })
+  assert.deepEqual([result.outerDir, result.sourceDir], [renamed, path.join(renamed, 'paper')])
+  assert.equal(await git(renamed, 'status', '--porcelain'), status)
+  assert.equal(await readFile(path.join(renamed, 'paper', 'inner.md'), 'utf8'), '# Inner\n')
+  assert.equal(s.manager.getSourceDir('paper'), path.join(renamed, 'paper'))
+})
+
+test('a failed binding write rolls an outer directory rename back', async t => {
+  const s = await nestedSetup(t)
+  const before = await s.state(s.outer)
+  const original = fs.renameSync
+  const refusing = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === s.bindingsFile) throw new Error('Binding write refused for test')
+    return original(from, to)
+  })
+  let restored = 0
+  await assert.rejects(s.manager.renameDirectory('paper', 'renamed', { outer: true, onMoved: () => () => { restored++ } }), /Binding write refused/)
+  refusing.mock.restore()
+  assert.equal(restored, 1, 'the agents were put back')
+  assert.deepEqual(await s.state(s.outer), before)
+  assert.equal(s.manager.getSourceDir('paper'), s.paper)
+  await assert.rejects(stat(path.join(s.root, 'renamed')), { code: 'ENOENT' })
+})
+
+test('an outer directory rename refuses a parent it may not move, changing nothing', async t => {
+  const s = await nestedSetup(t)
+  const before = await s.state(s.outer)
+  const rename = () => s.manager.renameDirectory('paper', 'renamed', { outer: true })
+
+  for (const [dir, where] of [[s.outer, 'outer'], [s.paper, 'paper']]) {
+    const lock = path.join(dir, '.git', 'index.lock')
+    await writeFile(lock, '')
+    await assert.rejects(rename(), new RegExp(`Git is busy in .*${where} \\(`))
+    await rm(lock)
+  }
+
+  const other = path.join(s.outer, 'other-paper')
+  await mkdir(other)
+  await git(other, 'init', '-q', '-b', 'main')
+  s.manager.bindSource('other', other, { documentRoots: ['main.md'] })
+  await assert.rejects(rename(), /another project is linked inside it \(other\)/)
+  s.manager.unbindSource('other', other)
+  await rm(other, { recursive: true })
+
+  await assert.rejects(s.manager.renameDirectory('paper', undefined, { outer: true, destinationDir: path.join(s.root, 'elsewhere') }), /renamed in place/)
+  assert.deepEqual(await s.state(s.outer), before)
+
+  const gitDir = path.join(s.outer, '.git'), aside = path.join(s.root, 'outer-git')
+  await fs.promises.rename(gitDir, aside)
+  await assert.rejects(rename(), /was not renamed: it is not a Git repository/)
+  await fs.promises.rename(aside, gitDir)
+  await git(s.root, 'init', '-q', '-b', 'main')
+  await fs.promises.rename(gitDir, aside)
+  await assert.rejects(rename(), /it is inside the Git repository .*, not the top of its own/)
+  await fs.promises.rename(aside, gitDir)
+  assert.deepEqual(await s.state(s.outer), before)
+  assert.equal(s.manager.getSourceDir('paper'), s.paper)
+})
+
 test('finding the agents in a directory decodes no launch payload and leaves the daemon answering', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'tlda-agent-directories-')))
   const mints = new MintStore(path.join(root, 'mints.sqlite'), { defaultEnvName: 'testing' })
