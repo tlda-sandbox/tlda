@@ -3883,6 +3883,19 @@ function voiceTailAwaitingFinal() {
   return _backend === 'deepgram' && _state === 'speech' && !!_interim
 }
 
+// Everything on screen can be final while the last sentence has not come back at all:
+// he says "Send the note. Thanks." and presses Enter with only the first part shown.
+// Sending then left the rest out, and it was dropped when it arrived. So the mic keeps
+// count of the sound heard since the last final. A tenth of a second is a word, not a
+// click; the level is the one at which the meter calls the mic audible.
+const UNANSWERED_SPEECH_LEVEL = 0.035
+const UNANSWERED_SPEECH_MS = 100
+let _soundMsSinceFinal = 0
+
+function voiceSpeechUnanswered() {
+  return _backend === 'deepgram' && _state === 'speech' && _soundMsSinceFinal >= UNANSWERED_SPEECH_MS
+}
+
 function resolvePendingVoiceSend(reason) {
   const pending = _pendingVoiceSend
   if (!pending) return
@@ -3893,6 +3906,27 @@ function resolvePendingVoiceSend(reason) {
   pending.submit()
 }
 
+// How long a send waits for words Deepgram may still owe. On the live bridge the first
+// of them came 70 to 300 ms after Enter.
+const PENDING_SEND_SETTLE_MS = 400
+
+function settlePendingVoiceSend(pending) {
+  clearTimeout(pending.settleTimer)
+  pending.settleTimer = setTimeout(() => {
+    if (_pendingVoiceSend === pending && !_interim) resolvePendingVoiceSend('nothing more heard')
+  }, PENDING_SEND_SETTLE_MS)
+}
+
+// A final arrived while a send may be waiting. Only the answer to our own Finalize sends
+// at once. Any other final, even one that ends an utterance, can be for an earlier
+// sentence with the last one not heard yet. Usually it is all there is, and the bridge
+// drops an answer with no words in it, so send unless more words show up shortly.
+function finalForPendingVoiceSend(msg) {
+  if (!_pendingVoiceSend) return
+  if (msg.from_finalize) resolvePendingVoiceSend('final')
+  else settlePendingVoiceSend(_pendingVoiceSend)
+}
+
 /** Enter's entry point. Returns true when the send has been DEFERRED — the caller must
  *  not submit and must not clear the field; this owns the submit from here. Returns false
  *  when there is nothing to wait for and the caller should submit normally. */
@@ -3900,7 +3934,8 @@ export function submitWhenVoiceFinal(submit) {
   // A second Enter while one is pending is the same send, not another one. Swallow it —
   // returning false would submit the provisional text this exists to avoid.
   if (_pendingVoiceSend) return true
-  if (!voiceTailAwaitingFinal()) return false
+  const tail = voiceTailAwaitingFinal()
+  if (!tail && !voiceSpeechUnanswered()) return false
   showPendingTrickleWords()
   const waitMs = getPref('voice-finalize-wait-ms')
   // Ask Deepgram to commit the utterance now. Without this the wait ran to the
@@ -3909,13 +3944,14 @@ export function submitWhenVoiceFinal(submit) {
   // The send is armed either way: the backstop below submits if no final comes, and
   // finalizeRequested=false in the log records that this wait has no Finalize behind it.
   const finalizeRequested = requestDeepgramFinalize()
-  vlog('send pending on final', { interimLen: (_interim || '').length, waitMs, finalizeRequested })
+  vlog('send pending on final', { interimLen: (_interim || '').length, waitMs, finalizeRequested, soundMsSinceFinal: Math.round(_soundMsSinceFinal) })
   _pendingVoiceSend = {
     submit,
     highlight: _accumulator?.highlight ? _accumulator.applyEdit : null,
     armedAt: Date.now(),
     timer: setTimeout(() => resolvePendingVoiceSend('backstop elapsed'), waitMs),
   }
+  if (!tail) settlePendingVoiceSend(_pendingVoiceSend)
   return true
 }
 
@@ -4538,6 +4574,7 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
     }
 
     markVoiceResult()
+    if (msg.is_final) _soundMsSinceFinal = 0
     if (_nativeComposition) {
       const { results } = _nativeComposition
       if (results.length && !results.at(-1).is_final) results.pop()
@@ -4576,7 +4613,7 @@ function deliverDeepgramTranscript(msg) {
             _interim = ''
             fillTextarea(_left + _right)
           }
-          if (msg.is_final) resolvePendingVoiceSend('final')
+          if (msg.is_final) finalForPendingVoiceSend(msg)
           return
         }
         msg.text = trimmed.text
@@ -4704,7 +4741,7 @@ function deliverDeepgramTranscript(msg) {
             _interim = ''
             fillTextarea(_left + _right)
           }
-          resolvePendingVoiceSend('final')
+          finalForPendingVoiceSend(msg)
           return
         }
         if (stripped.dropped) {
@@ -4753,7 +4790,7 @@ function deliverDeepgramTranscript(msg) {
           _interim = ''
           fillTextarea(_left + _right)
         }
-        resolvePendingVoiceSend('final')
+        finalForPendingVoiceSend(msg)
         return
       }
       transcribe(processed)
@@ -4862,7 +4899,7 @@ function deliverDeepgramTranscript(msg) {
 
     if (_accumulator?.highlight) {
       fillTextarea(_left + deepgramInterimSeparator(_left, _interim) + _interim)
-      if (msg.is_final && (!_interim || msg.speech_final || msg.from_finalize)) resolvePendingVoiceSend('final')
+      if (msg.is_final) finalForPendingVoiceSend(msg)
       return
     }
     const leftTrimmed = (_left + (_deepgramInterim ? ' ' + postProcessTranscript(_deepgramInterim) : '')).trim()
@@ -4907,9 +4944,7 @@ function deliverDeepgramTranscript(msg) {
     // revision has to be in the field before it runs or the send carries the interim
     // again and the whole mechanism is decorative.
     //
-    // A segment final that left a continuation on screen has not finished the
-    // utterance; the Finalize's own answer, or the speech_final, will.
-    if (msg.is_final && (!_interim || msg.speech_final || msg.from_finalize)) resolvePendingVoiceSend('final')
+    if (msg.is_final) finalForPendingVoiceSend(msg)
   } catch (err) {
     console.warn('voice: deepgram message error', err)
   }
@@ -5471,7 +5506,9 @@ async function startDeepgramMic() {
     const capturedAt = Number.isFinite(e.data?.endTime) && _deepgramContext
       ? performance.now() - Math.max(0, _deepgramContext.currentTime - e.data.endTime) * 1000
       : performance.now()
-    setMicInputLevel(pcmInputLevel(pcm))
+    const level = pcmInputLevel(pcm)
+    setMicInputLevel(level)
+    if (level >= UNANSWERED_SPEECH_LEVEL) _soundMsSinceFinal += pcm.byteLength / 32 // 16 kHz, 16-bit
     sendDeepgramAudioChunk(pcm, capturedAt)
   }
   micStartPhase('audio-worklet-source-connect')

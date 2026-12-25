@@ -11,7 +11,7 @@ const QUANTUM = 128
 const source = readFileSync(new URL('../public/deepgram-capture-worklet.js', import.meta.url), 'utf8')
 
 function newProcessor(post) {
-  const scope = { sampleRate: RATE, currentFrame: 0, AudioWorkletProcessor: class { port = { postMessage: post } } }
+  const scope = { ArrayBuffer, Int16Array, sampleRate: RATE, currentFrame: 0, AudioWorkletProcessor: class { port = { postMessage: post } } }
   let Processor
   vm.runInNewContext(source, Object.assign(scope, { registerProcessor: (_name, ctor) => { Processor = ctor } }))
   const processor = new Processor()
@@ -82,6 +82,8 @@ Object.assign(globalThis, {
 })
 const { __test, setVoiceTarget, submitWhenVoiceFinal } = await import('../src/voice.mjs')
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+// For things that must happen: a fixed wait fails when the machine stalls for as long.
+async function until(done) { for (let i = 0; i < 400 && !done(); i++) await wait(5) }
 
 async function dictate() {
   __test.resetForVoiceTest()
@@ -98,7 +100,7 @@ async function dictate() {
   await wait(5)
   // Ten quanta is one chunk and part of the next.
   for (let i = 0; i < 10; i++) mic.quantum(0.25)
-  await wait(5)
+  await until(() => heard(sent) > 0)
   __test.deepgramMessage({ type: 'transcript', epoch: __test.state().speechEpoch, text: 'last syllable', is_final: false })
   return sent
 }
@@ -112,7 +114,7 @@ test('Enter sends the last partial chunk before it asks for the final words', as
     const sent = await dictate()
     assert.ok(heard(sent) > 0 && heard(sent) < spoken, 'part of the speech is still in the worklet')
     assert.equal(submitWhenVoiceFinal(() => { submitted = true }), true)
-    await wait(20)
+    await until(() => sent.includes('finalize'))
     assert.equal(sent.at(-1), 'finalize')
     assert.equal(sent.filter(x => x === 'finalize').length, 1)
     assert.ok(Math.abs(heard(sent) - spoken) <= 1, `${heard(sent)} of ${spoken} samples`)
@@ -129,9 +131,53 @@ test('a worklet that never answers does not hold up a send', async () => {
   try {
     const sent = await dictate()
     assert.equal(submitWhenVoiceFinal(() => { submitted = true }), true)
-    await wait(80)
+    await until(() => sent.includes('finalize'))
     assert.equal(sent.at(-1), 'finalize')
     finish()
     assert.equal(submitted, true)
   } finally { workletAnswers = true; __test.resetForVoiceTest() }
+})
+
+// The mic says quanta at one level, then Deepgram finishes the first sentence, then the mic
+// goes on. Enter is pressed with only that finished sentence on screen.
+async function pressEnterAfterFirstSentence(level, quanta) {
+  const audio = await dictate()
+  const hear = (text, flags) => __test.deepgramMessage({ type: 'transcript', epoch: __test.state().speechEpoch, text, is_final: false, ...flags })
+  hear('Send the note.', { is_final: true })
+  for (let i = 0; i < quanta; i++) mic.quantum(level)
+  const all = (10 + quanta - 8) * QUANTUM / 3 // all but what may still be in the worklet
+  await until(() => heard(audio) >= all)
+  const sent = []
+  const textarea = [...document.querySelectorAll('textarea')].at(-1)
+  return { hear, sent, waited: submitWhenVoiceFinal(() => sent.push(textarea.value)) }
+}
+
+test('Enter waits for a last sentence the mic heard and Deepgram has not returned', async () => {
+  try {
+    const { hear, sent, waited } = await pressEnterAfterFirstSentence(0.05, 100)
+    assert.equal(waited, true)
+    await wait(200)
+    hear('Thanks')
+    await wait(400)
+    assert.deepEqual(sent, [])
+    hear('Thanks.', { is_final: true, from_finalize: true })
+    assert.deepEqual(sent, ['Send the note. Thanks.'])
+  } finally { __test.resetForVoiceTest() }
+})
+
+test('sound that turns out not to be words holds a send only briefly', async () => {
+  try {
+    const { sent, waited } = await pressEnterAfterFirstSentence(0.05, 100)
+    assert.equal(waited, true)
+    await until(() => sent.length)
+    assert.deepEqual(sent, ['Send the note.'])
+  } finally { __test.resetForVoiceTest() }
+})
+
+test('with quiet, or only a click, since the last final a send does not wait', async () => {
+  try {
+    assert.equal((await pressEnterAfterFirstSentence(0.002, 200)).waited, false)
+    __test.resetForVoiceTest()
+    assert.equal((await pressEnterAfterFirstSentence(0.5, 20)).waited, false)
+  } finally { __test.resetForVoiceTest() }
 })
