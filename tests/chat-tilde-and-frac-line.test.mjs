@@ -164,6 +164,26 @@ test('a long deletion keeps every equation inside the struck passage', () => {
   assert.match(passage.querySelector('del').textContent, /^The theorem states.*that group grows\.$/s)
 })
 
+test('deleting a suffix including its leading space leaves intervening sections intact', () => {
+  const passage = render([
+    '> Keep $x$~~ (old citation)~~. Keep this~~ extra clause~~ **instead**.',
+    '',
+    '> Keep the conclusion~~ (old reference)~~.',
+    '',
+    '## Next section',
+    '',
+    '- **Keep this heading**',
+    '  > Keep this paragraph.',
+    '',
+    '- Appendix',
+    '  > Keep this~~ (old note)~~.',
+  ].join('\n'))
+  assert.deepEqual([...passage.querySelectorAll('del')].map(d => d.textContent),
+    [' (old citation)', ' extra clause', ' (old reference)', ' (old note)'])
+  assert.equal(passage.querySelector('h2 del, del strong, del .katex'), null)
+  assert.doesNotMatch(passage.textContent, /~~/)
+})
+
 test('deletions cross soft breaks, paragraphs and display math while preserving Markdown', () => {
   const passage = render([
     'Keep ~~delete `~~literal~~` and *emphasis*',
