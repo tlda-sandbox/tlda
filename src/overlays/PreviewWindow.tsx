@@ -125,6 +125,8 @@ export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, Canvas, go
   const openSequenceRef = useRef(0)
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const clickStartRef = useRef<{ x: number; y: number } | null>(null)
+  // The preview that last saw a press of its own.
+  const pressedRef = useRef<ViewerData | null>(null)
   // Each definition keeps its viewer placement, size and last reading position.
   type Hop = { data: ViewerData; size: { w: number; h: number }; openedWidth: number; moved: { left: number; top: number } | null; camera: { x: number; y: number; z: number } | null }
   const hopsRef = useRef<{ back: Hop[]; forward: Hop[] }>({ back: [], forward: [] })
@@ -518,6 +520,7 @@ export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, Canvas, go
           field.focus()
           return
         }
+        pressedRef.current = data
         if (shouldLetResizeHandleOwnEvent(e)) return
         if (shouldLetPreviewCanvasPan(e)) {
           clickStartRef.current = { x: e.clientX, y: e.clientY }
@@ -545,6 +548,13 @@ export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, Canvas, go
         }
         if (shouldLetPreviewCanvasPan(e)) return
         stopEventPropagation(e)
+      }}
+      // A finger's press goes to the page inside a slide or Markdown preview, even
+      // though its frame takes no pointer events; only the click comes here.
+      onClickCapture={(e) => {
+        const pressed = pressedRef.current === data
+        pressedRef.current = null
+        if (!pressed && state === 'hovering' && e.target instanceof Element && e.target.closest('.annotation-viewer-canvas')) pinPreview()
       }}
       onPointerCancelCapture={(e) => {
         if (shouldLetCanvasOwnEvent(e)) return

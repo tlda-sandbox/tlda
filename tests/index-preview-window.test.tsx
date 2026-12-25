@@ -95,6 +95,18 @@ test('Escape or a press elsewhere closes a preview that is not pinned', async ()
   }
 })
 
+test('a click with no press pins a preview, and a drag does not', async () => {
+  const canvas = () => document.querySelector('.annotation-viewer-canvas')!
+  const send = (type: string, x: number) => canvas().dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, clientX: x, clientY: 0 }))
+  await request(slide, false)
+  await act(async () => { send('pointerdown', 0); send('pointerup', 80); send('click', 80) })
+  assert.equal(has('[aria-label="Close viewer"]'), false, 'dragged')
+  // A tap: the page inside the frame took the press, so only the click comes.
+  await act(async () => { send('click', 0) })
+  assert.equal(has('[aria-label="Close viewer"]'), true, 'tapped')
+  await click('[aria-label="Close viewer"]')
+})
+
 test('a place on a canvas opens nothing, and leaves an open preview alone', async () => {
   await request(undefined)
   assert.equal(shown(), undefined)
