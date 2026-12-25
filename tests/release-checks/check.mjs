@@ -13,6 +13,7 @@ import { startCopy, writeJson } from './app-copy.mjs'
 import { SCREENS } from './reader.mjs'
 import * as chatHoldsStill from './chat-holds-still.mjs'
 import * as chatDoesWhatYouAsk from './chat-does-what-you-ask.mjs'
+import * as chatStaysAtTheEnd from './chat-stays-at-the-end.mjs'
 import * as noWritingLost from './no-writing-lost.mjs'
 
 const { values: options } = parseArgs({ options: {
@@ -24,7 +25,7 @@ const appDir = resolve(options.app)
 const out = resolve(options.out)
 mkdirSync(out, { recursive: true })
 const playwright = createRequire(join(resolve(options.playwright), 'package.json'))('playwright')
-const known = [chatHoldsStill, chatDoesWhatYouAsk, noWritingLost]
+const known = [chatHoldsStill, chatDoesWhatYouAsk, chatStaysAtTheEnd, noWritingLost]
 const checks = options.checks.split(',').map(id => {
   const check = known.find(item => item.id === id)
   if (!check) { console.error(`There is no check called ${id}. The checks are: ${known.map(item => item.id).join(', ')}`); process.exit(2) }

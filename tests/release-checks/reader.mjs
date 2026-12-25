@@ -90,7 +90,8 @@ function installRecorder() {
   window.__painted = {
     panel, find, visibleMarks,
     start: mark => { state.mark = mark; state.frames = []; const recording = ++latest; state.recording = recording; requestAnimationFrame(() => frame(recording)) },
-    stop: () => { state.recording = 0; return state.frames },
+    // A busy page can deliver one frame's report after the next one's.
+    stop: () => { state.recording = 0; return state.frames.sort((a, b) => a.at - b.at) },
     count: () => state.frames.length,
     position: mark => {
       const text = find(mark)
@@ -174,7 +175,7 @@ export class Reader {
     const page = reader.page = await reader.context.newPage()
     page.setDefaultTimeout(20_000)
     page.on('pageerror', error => reader.pageErrors.push(String(error?.message || error).slice(0, 300)))
-    page.on('console', message => { if (message.text().includes('[chat-scroll]')) reader.notes.push(message.text().slice(0, 300)) })
+    page.on('console', message => { if (message.text().includes('[chat-scroll]')) reader.notes.push(`${message.text().slice(0, 300)}${reader.doing ? ` (during: ${reader.doing})` : ''}`) })
     await page.addInitScript(device => {
       localStorage.setItem('tlda-device-id', device)
       localStorage.setItem('fleet-hud-expanded', '1')
@@ -230,6 +231,9 @@ export class Reader {
     const rest = await this.record(null, () => sleep(300))
     const line = rest.at(-1)
     if (!line?.following || line.underLastLine === null) throw new Error(`The chat did not open at its newest message (${screen}, ${seat}): ${JSON.stringify(line)}`)
+    // The panel's own padding is about 5 px. A chat that opens with its last line
+    // further off than that is wrong already, and is no standard to judge by.
+    if (Math.abs(line.underLastLine) > 10) throw new Error(`The chat opened with its last line ${Math.round(line.underLastLine)} px from the bottom (${screen}, ${seat})`)
     this.restingGap = line.underLastLine
   }
 
@@ -369,4 +373,36 @@ export function judge(frames, { restingGap, mayMove = false, briefBlankMs = 0 })
   const gap = most(over)
   if (gap > 1) problems.push(`a ${Math.round(gap)} px gap opened below the last line for ${lasted(frame => over(frame) > 1)} ms`)
   return { ok: !problems.length, problems, moved, missing, blank, blankMs, briefBlank, gap, frames: painted.length, at: painted.length ? Math.round(painted.length / ((painted.at(-1).at - start.at) / 1000)) : 0 }
+}
+
+/**
+ * What a recording shows of a chat that is following its newest message: the
+ * last line should stay at the bottom, and the text should only ever move up as
+ * messages arrive, never up and then back down. `extra` lists what else to say.
+ */
+export function judgeFollowing(frames, { restingGap }) {
+  const painted = frames.filter(frame => frame.panel)
+  const problems = []
+  if (painted.length < 10) problems.push(`only ${painted.length} frames were recorded, too few to judge`)
+  if (painted.length < frames.length) problems.push(`the whole panel was missing for ${frames.length - painted.length} frames`)
+  const lasted = is => Math.round(painted.reduce((sum, frame, i) => sum + (is(frame) && painted[i + 1] ? painted[i + 1].at - frame.at : 0), 0))
+  // The furthest the text fell back from the highest it had got.
+  let highest = null
+  let bounce = 0
+  let bounceAt = null
+  for (const frame of painted) {
+    if (frame.top === null) { highest = null; continue }
+    if (highest === null || frame.top < highest) highest = frame.top
+    else if (frame.top - highest > bounce) { bounce = frame.top - highest; bounceAt = Math.round(frame.at - painted[0].at) }
+  }
+  if (bounce > 1) problems.push(`the text moved up and then back down ${Math.round(bounce)} px`)
+  const away = frame => frame.underLastLine === null || Math.abs(frame.underLastLine - restingGap) > 2
+  const awayMs = lasted(away)
+  const last = painted.at(-1)
+  if (last && away(last)) problems.push(`it ended ${last.underLastLine === null ? 'with the last line out of sight' : `with the last line ${Math.round(last.underLastLine - restingGap)} px from where it belongs`}`)
+  if (last && !last.following) problems.push('it stopped following the newest message')
+  const blank = painted.reduce((most, frame) => Math.max(most, frame.blank), 0)
+  const blankMs = lasted(frame => frame.blank > 8)
+  if (blank > 8) problems.push(`${Math.round(blank)} px of the panel went blank for ${blankMs} ms`)
+  return { ok: !problems.length, problems, bounce, bounceAt, awayMs, blank, blankMs, frames: painted.length }
 }
