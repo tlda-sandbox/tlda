@@ -522,12 +522,16 @@ function matchProofsToStatements(statements, proofs) {
 function mapLinesToRegions(startLine, endLine) {
   const pageRanges = new Map() // page -> { yMin, yMax }
 
+  let entries = []
   for (let line = startLine; line <= endLine; line++) {
     // Use lineToKey mapping for multi-file lookup support
-    const key = lineToKey[line - 1] || line.toString()
-    const entry = lookup.lines[key]
-    if (!entry) continue
+    const entry = lookup.lines[lineToKey[line - 1] || line.toString()]
+    if (entry) entries.push(entry)
+  }
+  // A borrowed entry is where the paragraph before the item is printed.
+  if (entries.some(entry => !entry.borrowed)) entries = entries.filter(entry => !entry.borrowed)
 
+  for (const entry of entries) {
     const page = entry.page
     if (!pageRanges.has(page)) {
       pageRanges.set(page, { yMin: entry.y, yMax: entry.y })

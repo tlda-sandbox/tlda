@@ -7,6 +7,11 @@
  * page's outermost box. Everything else on the page keeps the line it was
  * typeset from, so the box holding all of that is the text, and what bears
  * the shipping line outside it is the header or footer.
+ *
+ * TeX also stamps the start of each printed line of a paragraph with the source
+ * line the paragraph ended on, such as a \begin{equation} right under it. Those
+ * records are `borrowed`: words from an earlier source line follow them on the
+ * same printed line.
  */
 const RECORD = /^([[(xhvkg$])(\d+),(\d+):(-?\d+),(-?\d+)/
 
@@ -34,7 +39,23 @@ export function pageText(lines) {
   }
   // Lines of a paragraph are horizontal boxes; the text is a vertical one.
   while (text && !text.vertical) text = text.parent
-  if (!text) return records
   const inText = found => { while (found && found !== text) found = found.parent; return !!found }
-  return records.filter(record => !record.furniture || inText(record.box))
+  const kept = text ? records.filter(record => !record.furniture || inText(record.box)) : records
+  markBorrowed(kept)
+  return kept
+}
+
+function markBorrowed(records) {
+  const earliest = new Map()   // printed line -> input -> earliest source line after this record
+  for (let i = records.length - 1; i >= 0; i--) {
+    const record = records[i]
+    let row = record.box
+    if (row.vertical) continue
+    while (row.parent && !row.parent.vertical) row = row.parent
+    if (!earliest.has(row)) earliest.set(row, new Map())
+    const lines = earliest.get(row)
+    const after = lines.get(record.input) ?? Infinity
+    record.borrowed = after < record.line
+    lines.set(record.input, Math.min(after, record.line))
+  }
 }
