@@ -6,12 +6,12 @@ import path from 'node:path'
 
 import { launchMintProcess } from './index.mjs'
 
-// Task fleet:8488-mx4y3fca. Agents minted before their project named a lane have
-// their session in the default ~/.claude tree. `tlda agent wake <a> --center team`
-// refused them ("requires a configured Claude lane"), and a plain wake billed to
-// whatever token the daemon's shell exported (Max, from ~/.zshenv on the Mini)
-// whatever the account switch said. Placing one on an account now moves its
-// session into that account's copy of the project's lane, and resumes it there.
+// Agents minted before their project named a lane have their session in the
+// default ~/.claude tree. `tlda agent wake <a> --center team` refused them
+// ("requires a configured Claude lane"), and a plain wake billed to whatever token
+// the daemon's shell exported (Max, from ~/.zshenv on the Mini) whatever the
+// account switch said. Placing one on an account now moves its session into that
+// account's copy of the project's lane, and resumes it there.
 
 const SID = '0b5a1c2e-3d4f-4a5b-8c6d-7e8f9a0b1c2d'
 const ENCODED_CWD = '-Users-example-work-survival'

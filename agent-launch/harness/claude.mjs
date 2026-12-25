@@ -22,8 +22,8 @@ import { stableRuntimePath } from '../stable-runtime-path.mjs'
 import { loadModelGuidance } from '../model-guidance.mjs'
 
 // Marked as a system message: the daemon types this into the terminal at spawn,
-// and an unmarked line there reads back as something Skip typed — 328 rows of
-// this prompt are stored in his history as him.
+// and an unmarked line there reads back as something the owner typed; many rows
+// of this prompt were stored in their history that way.
 const LOGIN_PROMPT = `${SYSTEM_MARKER} Call login() with the tlda MCP server. Then call inbox() to check for a pending task.`
 const FENCE_TMP_ROOT = '/tmp/tlda-fence-env'
 const execFileP = promisify(execFile)
@@ -82,11 +82,10 @@ export function resolveModelSelection(model, options = {}) {
 
 export const HOOK_TIMEOUT_SECONDS = 30
 // A UserPromptSubmit hook holds the person's prompt until it finishes, so its
-// limit is the longest they can be made to wait on a loaded box. Skip,
-// 2026-11-10 4:50 AM, with the Mini at load 37: "DO YOU THINK YOUR STUPID
-// FUCKING HOOKS ARE MAYBE SLOWING MY WORK DOWN". The prompt hooks only fetch
-// the presence line and post a nudge; losing one on a slow box costs nothing
-// the next hook does not recover.
+// limit is the longest they can be made to wait on a loaded box. Under heavy
+// load that wait is noticeable. The prompt hooks only fetch the presence line
+// and post a nudge; losing one on a slow box costs nothing the next hook does
+// not recover.
 export const PROMPT_HOOK_TIMEOUT_SECONDS = 3
 
 export function buildCmd({

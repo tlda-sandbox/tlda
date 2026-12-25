@@ -6,7 +6,7 @@
 // symlink, so a path built from import.meta.url names the release directory
 // itself. Baked into an agent's launch config, that path outlives the release:
 // release GC deleted it under a running session, and every tool call then
-// failed in its hook (tuesday-fixer, 2026-12-02: "Cannot find module
+// failed in its hook("Cannot find module
 // …/testing-releases/f63cebbe5…/bin/agent-mode-hook.mjs"). Named through the
 // runtime root, the same file follows the current release.
 //

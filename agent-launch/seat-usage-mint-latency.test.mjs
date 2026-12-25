@@ -1,8 +1,8 @@
 // A mint reads the seat reading its daemon holds and never waits on a probe.
-// Measured live on testing (#10965495): every delegate mint waited up to 10 s
-// on a spawn-availability probe with usage, and `tlda agent models` took
-// 10-27 s, because the reading was fetched, not read. The availability probe
-// alone took 7.5 s on the Mini at load 16.
+// Measured live on testing: every delegate mint waited up to 10 s on a
+// spawn-availability probe with usage, and `tlda agent models` took 10-27 s,
+// because the reading was fetched, not read. The availability probe alone
+// took 7.5 s on the Mini at load 16.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { cachedSeatUsage, probeSpawnAvailability } from './availability.mjs'

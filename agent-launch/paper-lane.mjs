@@ -4,8 +4,8 @@ import path from 'node:path'
 import { claudeAccounts, claudeLaneName } from './claude-center.mjs'
 import { projectDaemonOverridePath, readDaemonConfigForCwd } from './permission-ledger.mjs'
 
-// Paper checkouts run on the math lane (Skip, chat#10664669). A paper is a
-// project with a TeX document root.
+// Paper checkouts run on the math lane. A paper is a project with a TeX
+// document root.
 
 function rootPath(root) {
   return typeof root === 'string' ? root : root?.path

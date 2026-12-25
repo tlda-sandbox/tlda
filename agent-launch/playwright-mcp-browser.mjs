@@ -129,7 +129,7 @@ export const MCP_BROWSER_IDLE_TIMEOUT_MS = 30 * 60_000
  * deep-merges over the CLI flags; verified 2026-09-27 with a CLI+config
  * spawn). Today that is only the LocalNetworkAccessChecks disable — see the
  * config file for what it turns off, why, and the residual. Fleet agent
- * browsers only: nothing on Skip's own browser path reads this file.
+ * browsers only: nothing on a person's own browser path reads this file.
  *
  * `--idle-timeout` bounds the browser's lifetime by use, not by the server's
  * — see the constant above for the measured why.
@@ -150,7 +150,7 @@ export function playwrightMcpBrowserArgs(deps = {}) {
  * Permission profiles whose agents launch with no Playwright MCP server at
  * all — no server process and, more importantly, no browser tool in the
  * agent's tool list. A browser tool's output is enormously token-heavy, and
- * for writing work the tool is pure waste: Skip, 2026-10-07.
+ * for writing work the tool is pure waste.
  *
  * This is a deny list on the resolved grant's profile name, not a
  * lane/cwd/model proxy: each of those is wrong in a different case. Both

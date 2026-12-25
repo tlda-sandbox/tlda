@@ -369,21 +369,21 @@ export function createAgentLauncher({
       // the seat is launched. Do not "default a grant"; do not proceed and let
       // the seatbelt sort it out.
       //
-      // WHY THIS EXISTS, AND WHY YOU MUST NOT REMOVE OR LOOSEN IT: on 2026-07-10
-      // grant-less spawns were let through. Every agent born that way inherited an
-      // empty-write seatbelt (fence-seatbelt.mjs: empty allowWrite → `deny
-      // file-write* (subpath "/")` = deny ALL writes). The result was a fleet of
-      // agents that were ALIVE — they registered, they answered chat — but were
+      // WHY THIS EXISTS, AND WHY YOU MUST NOT REMOVE OR LOOSEN IT: on
+      // 2026-07-10 grant-less spawns were let through. Every agent born that way
+      // inherited an empty-write seatbelt (fence-seatbelt.mjs: empty allowWrite →
+      // `deny file-write* (subpath "/")` = deny ALL writes). The result was a fleet
+      // of agents that were ALIVE — they registered, they answered chat — but were
       // fully caged: they could not write a file, run a command, or take a single
-      // recovery action. Every recovery agent that night was stillborn this way.
-      // It tortured Skip for hours and looked like "the models are broken" when the
-      // real cause was infra handing out empty grants. An agent that is alive but
-      // cannot act is worse than no agent: it consumes a seat, answers, and does
-      // nothing. Skip's rule, verbatim: "Spawning an agent without any grant at all
-      // is an error." Refuse loudly. A deliberately minimal/read-only profile that
-      // someone actually specified still passes — this only catches the accidental
-      // empty. If you are here to weaken this because a spawn is being refused, the
-      // fix is to specify a real profile/grant, NOT to delete this guard.
+      // recovery action. Every recovery agent that night was stillborn this way. It
+      // took hours to diagnose, and looked like broken models when the real cause
+      // was infra handing out empty grants. An agent that is alive but cannot act
+      // is worse than no agent: it consumes a seat, answers, and does nothing.
+      // Spawning an agent without any grant is an error. Refuse loudly. A
+      // deliberately minimal/read-only profile that someone actually specified
+      // still passes — this only catches the accidental empty. If you are here to
+      // weaken this because a spawn is being refused, the fix is to specify a real
+      // profile/grant, NOT to delete this guard.
       // ────────────────────────────────────────────────────────────────────────
       if (permissionSetConfersNothing(grant.permissionSet)
         && !isIntentionalEmptyPermissionSet(grant.permissionSet)) {
@@ -400,7 +400,7 @@ export function createAgentLauncher({
     // The requester asked for a profile and got a narrower one. Logged and traced
     // here; told to the requester by the server, which is the only party that
     // knows who asked. NOT a `daemon-warning` — those go to the server owner, and
-    // a routine clamp is not Skip's business.
+    // a routine clamp is not the owner's business.
     const clampLine = permissionClampLine(grant.permissionClamp)
     if (clampLine) log.warn(`${agentName}: ${clampLine}`)
     trace('grant', {

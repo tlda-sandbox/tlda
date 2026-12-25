@@ -86,8 +86,8 @@ test('asked for usage, each harness and each declared Claude account carries its
   assert.deepEqual(withUsage.harnesses.claude.accounts.map(a => [a.name, a.usage?.status ?? null]), [['max', null], ['team', 'exhausted']])
 })
 
-// The mint panel's seat choice (Skip, chat#11015440) says which account a launch
-// selecting none bills to.
+// The mint panel's seat choice says which account a launch selecting none bills
+// to.
 test('the declared default Claude account is named beside the accounts', async t => {
   const { root, config } = lane()
   t.after(() => rmSync(root, { recursive: true, force: true }))

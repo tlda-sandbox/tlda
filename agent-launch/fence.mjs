@@ -78,10 +78,9 @@ const FENCE_AGENT_WRITE_ROOTS = [
   '~/.npm/_npx',
   '~/.zcompdump*',
 ]
-// Skip's fleet policy is broad write with narrow denies: fleet event 811370
-// says agents write everything except chat. Chat is SQLite, so the filesystem
-// fence denies the DB and sidecar files directly while normal chat still goes
-// through the server.
+// The fleet policy is broad write with narrow denies: agents write everything
+// except chat. Chat is SQLite, so the filesystem fence denies the DB and
+// sidecar files directly while normal chat still goes through the server.
 const FENCE_BROAD_WRITE_ROOTS = ['/']
 const FENCE_AGENT_READ_ROOTS = [
   ...FENCE_TEMP_ROOTS,
@@ -157,9 +156,9 @@ const FENCE_DENY_WRITE = [
 // it — refusing `git worktree add`, `init` and `clone` at `.git` creation,
 // measured on the Air walk 2026-09-27. That would ship one third of the git
 // posture as a side effect of a secrets repair; the posture is one pending
-// decision of Skip's (fence-p3-decision.md), so the bare rule stays out until
-// he rules. `**/.git` is now void by removal rather than by emitter bug —
-// identical from the outside, intended rather than accidental.
+// decision for the owner, so the bare rule stays out until it is made.
+// `**/.git` is now void by removal rather than by emitter bug — identical
+// from the outside, intended rather than accidental.
 const FENCE_GIT_READONLY_DENY = ['**/.git/**', '**/.git/worktrees/**']
 const FENCE_COMMAND_DENY = []
 const FENCE_CODE_ALLOWED_DOMAINS = [
@@ -428,11 +427,11 @@ function fenceLogPath(policy) {
 }
 
 export function wrapSandboxCmd(cmd, policy, opts = {}) {
-  // Fence stripped out (Skip's call, 2026-07-02): the sandbox wrapper
-  // over-restricted every spawned agent — no `ps`, no `~/.fly`, no git
-  // worktrees — and repeatedly blocked agents from doing real work, including
-  // fixing the fence itself. Launch daemon-spawned agent commands UNWRAPPED by
-  // default. SpawnDirect can opt into the real wrapper as the isolated testbed.
+  // Fence stripped out (2026-07-02): the sandbox wrapper over-restricted every
+  // spawned agent — no `ps`, no `~/.fly`, no git worktrees — and repeatedly
+  // blocked agents from doing real work, including fixing the fence itself.
+  // Launch daemon-spawned agent commands UNWRAPPED by default. SpawnDirect can
+  // opt into the real wrapper as the isolated testbed.
   if (!opts.enforce) return cmd
   if (!policy) return cmd
   const runner = policy.runner || {}
