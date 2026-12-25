@@ -175,6 +175,15 @@ const ALLOWED = {
       + 'not the fleet hello, acknowledgment or replay protocol carried by fleet transport. '
       + 'This bounded acceptance driver must exercise the actual IDE controls.',
   },
+  'tests/release-checks/people.mjs': {
+    count: 1,
+    category: 'tooling',
+    reason: 'The release checks\' made-up people speak the /ws/fleet request/reply envelope to a private copy of tlda '
+      + 'built from the commit being checked, which can be older or newer than this checkout. They take `ws` from that '
+      + 'build\'s package.json because the harness runs on the check machine with no install of its own. Fleet transport '
+      + 'is deliberately not used: it reconnects, replays and retries, so a message the copy dropped or stored twice '
+      + 'would be repaired by the client instead of failing the check, and the build\'s own transport is part of what is checked.',
+  },
   // --- wire tests: the socket IS the thing under test ----------------------
   //
   // Each of these drives a real endpoint to prove frames cross it. Routing them
