@@ -13,13 +13,13 @@ Line references are `server/lib/fleet-store.mjs` unless stated otherwise.
 
 ## Part 1 — The intended model
 
-Three statements, in Skip's words. This is the design.
+Three statements. This is the design.
 
 **One namespace.**
 
-> Friendly names are labels with a unique living occupant. So friendly names and
-> other labels share a namespace — the only distinction is that only one living
-> agent may occupy a friendly name.
+Friendly names are labels with a unique living occupant. So friendly names and
+other labels share a namespace. The only distinction is that only one living agent
+may occupy a friendly name.
 
 A friendly name, an ordinary label, a reserved routing word, an agent id and
 `human` are all entries in one space of tokens. A filter expression cannot tell
@@ -29,16 +29,10 @@ a separate category.
 
 **Status is a label too.**
 
-> in a sense, status is just a fucking label too.
-
 `awake`, `hibernating`, `dead`, `here`, `away` are a more granular form of the
 same thing, not a second concept living beside labels.
 
 **Labeling is recorded as events; labels are computed.**
-
-> I was not thinking that labels should be recorded historically. I was thinking
-> that labeling *events* should be recorded historically. And then labels should
-> be computed.
 
 The events are the record. Everything else — the current set, the history — is a
 fold over them. A table holding folded results is a cache.
@@ -127,16 +121,15 @@ the **liveness edge**, not on `dead`. An agent that slept six hours is recorded 
 `hibernating` across them. **The live and historical paths agree on runtime
 status, and the lexical property holds.**
 
-Skip's question — *"hibernation, like, waking? Is not an event. That's
-surprising."* — has a precise answer: hibernating **is** recorded, but **not as an
-event**. It is written straight to a span.
+Waking and hibernating are not events, which can surprise a reader. Hibernating
+**is** recorded, but **not as an event**. It is written straight to a span.
 
 ### One of three is a fold; two are shadows
 
 That is the distance between the model and the system, and it is the answer to
 "why does this feel half-and-half." Labels go event → fold. Names and status are
 written directly. **Both are correct today. Neither is a defect.** But only labels
-have the property Skip specified, and anyone unifying these needs to know which
+have the property the model asks for, and anyone unifying these needs to know which
 is which before starting.
 
 What realizing status-as-events would actually cost, so nobody reads this as an
@@ -146,10 +139,8 @@ write that decision down. Today that decision lives in the liveness tracker and
 goes straight to a span. Turning it into a log means giving the tracker an event
 writer and folding it back.
 
-And it is not urgent, which Skip has settled:
-
-> we don't have to be perfectly accurate in terms of history, but we can do the
-> backfill really easily.
+And it is not urgent. History does not have to be perfectly accurate, and the
+backfill is easy.
 
 One human, effectively always here. The historical gap is cheap to repair if it
 ever matters.
@@ -217,10 +208,7 @@ and the lexical rule are one statement. Under dynamic scope the same query would
 return different history depending on when it ran.
 
 **This is not a gap and must not be reported as one.** It is the expensive thing,
-done on purpose:
-
-> It turns out implementing lexical scope is harder than implementing dynamic
-> scope… it took fucking work to implement lexical scope.
+done on purpose: lexical scope is harder to implement than dynamic scope.
 
 The machinery is `TemporalMembership` in `server/lib/filter-subscriptions.mjs` — a
 per-filter temporal table, extended forward by live events and backward only
@@ -229,8 +217,7 @@ projected onto an old message.
 
 ## Who reads `name_history`
 
-Asked because it was worth asking — *"name history, I think, was written to do
-that — I don't actually know that we need to do [it] at all anymore."* Checked by
+It is worth asking whether the table is still needed at all. This was checked by
 grepping the call sites rather than reasoning from the name.
 
 **It is load-bearing, in three current places**, and the reason is the same
@@ -309,23 +296,13 @@ than by looking.
 
 ## Singleton labels
 
-A **singleton label** is a label at most one living agent may hold. Skip,
-2026-09-01 03:55 EDT:
-
-> labels should be, at creation time, marked singleton or not
->
-> like we alreayd have the mechanism for friendlynames
->
-> then firendlynames would just be like, effetively singleton labels
->
-> but i'm thinking like on-call — perhaps we don't want multiple on-call agents
->
-> so if you try to apply on-call and someone has it, you get an error telling
-> you that like, if you really mean it, strip it and then apply it
+A **singleton label** is a label at most one living agent may hold. A label is
+marked singleton or not when it is created, and friendly names behave like
+singleton labels. Applying `on-call` while someone has it gives an error that says:
+if you really mean it, strip it there and then apply it here.
 
 So it is **reject and name the holder**, never an implicit move. An atomic move
-was proposed in that same exchange and withdrawn within twenty seconds; it is a
-rejected route, not an open question.
+was considered and rejected; it is not an open question.
 
 `label_definitions` holds the property. It is **not** a fold over events, and
 that asymmetry is the point: which agents hold a label is computed from labeling
@@ -342,16 +319,14 @@ with the rule above — the register/login path strips rather than throwing, in
 `upsertAgent`, because that path has no caller to raise to. Without that strip,
 login is a way around the rule.
 
-**`on-call` is singleton by migration**, per his "we should like make on-call
-singleton as a migration or wahtever / obvs". The migration declares the rule and
+**`on-call` is singleton by migration.** The migration declares the rule and
 touches nobody's labels: several living holders today keep it and the next
 application is what is refused. Which of them is actually on call is not a
 question a migration can answer, so it logs the count and leaves them alone.
 
 **What was deliberately not built:** friendly names are not reimplemented on top
-of this. He described the relationship — names are effectively singleton labels —
-he did not ask for the enforcement to move off `idx_agents_live_name`, and moving
-it is the schema change §"The namespace already exists as a projection" is about.
+of this. Names are effectively singleton labels, but the enforcement stays on
+`idx_agents_live_name`. Moving it is the schema change §"The namespace already exists as a projection" is about.
 
 ### The addressability rule
 

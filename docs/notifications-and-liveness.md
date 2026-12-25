@@ -8,29 +8,15 @@ It did not exist. That is why the two rules it contains were stranded in
 system, not how the system is built — and why every agent that needed the design
 reconstructed it from the code instead. The code contradicts it.
 
-Skip, 2026-08-22 14:24 EDT, on where this does not go:
-
-> Fleet Agents is supposed to be the fucking community. Behavior document,
-
-> It is not a system design document,
-
-> But, yes, it should get the fucking words straight. But, also, it's not the
-> fucking design document for the fucking system,
+The fleet agent guide describes how to behave in the community. It should use the
+right words, but it is not the design document for the system.
 
 So `fleet-agents.md` keeps its job and gets its vocabulary corrected against this
 document. It does not absorb this one.
 
-**Everything normative below is Skip's, dictated in chat on 2026-08-22 between
-14:00 and 14:27 EDT, quoted with its timestamp.** Where something is open, this
-document says so rather than inventing the answer.
+Where something is open, this document says so rather than inventing the answer.
 
 ## The two words, and they are not the same word
-
-Skip, 14:00:12 EDT, correcting the vocabulary before anything else:
-
-> Too weak means to take an agent who does not have a process right, who is does
-> not have a running process on this machine. And start up a fucking process that
-> they live in,
 
 | word | means |
 |---|---|
@@ -52,13 +38,8 @@ to a stronger word than it earned.
 
 ## Notification: one path, and there is no second one
 
-Skip, 14:01:36 EDT:
-
-> So notifications are always meant to go from the fucking server to the fucking
-> MCP directly. What the MCP does with them depends on what the fucking harness
-> affords. We call this a channel no matter whether it's the fucking Claude
-> harness, like, channel mechanism. Or the fucking TMUX SendText. From MCP to
-> pane.
+Notifications always go from the server directly to the agent's MCP. What the MCP
+does with them depends on what the harness affords.
 
 ```
 server ──notification──▶ agent's MCP ──channel──▶ agent
@@ -74,23 +55,14 @@ harness affords, and that surfacing is called the channel** — the Claude harne
 channel mechanism and a tmux `send-keys` into the agent's pane are the same thing
 at this layer, differing only in affordance.
 
-**The daemon is not in this path.** Skip, 14:06:23 EDT:
-
-> Like, that's a rule. Like, why are we pushing notifications to the demon ever?
-> We don't. That's a rule,
-
-Stated as the rule it is:
+**The daemon is not in this path.** The rule:
 
 > **The daemon delivers no notifications. Ever.**
 
 ## Liveness: what the daemon is for
 
 The daemon owns machine-local process state — it is the thing that knows what
-processes exist on its machine — and it has **two** jobs. Skip, 14:07:25 EDT,
-correcting a read-back that had given it only the first:
-
-> No process. Make one unresponsive process. Fucking fix it. Right? Have you
-> tried turning it off and turning it back on again, basically,
+processes exist on its machine — and it has **two** jobs:
 
 | condition | daemon action |
 |---|---|
@@ -101,21 +73,10 @@ Both are machine-local liveness. Neither is delivery.
 
 ### A wake carries no mail, because login is where mail is handed over
 
-Skip's first statement of this, 14:05:22 EDT, made the wake atomic with its mail:
-
-> Ensure the demon's wake notification can indeed say, like, wake the fuck up.
-> Here are your messages. Okay? But, like, that is an atomic action. If you are
-> not waking a fucking agent, you are not telling them they have fucking
-> messages.
-
-He then replaced it with something simpler, 14:06:12 EDT, and **this later
-version is the design**:
-
-> So in all of this, the only time the demon delivers any fucking notifications
-> or when it wakes agents. And maybe it just doesn't. Maybe the demon just
-> doesn't deliver notifications. The demon just fucking wakes an agent up. And
-> then the server, you know, then they log in. And the server is like, here are
-> your fucking notifications. That's probably the design,
+An earlier design made the wake atomic with its mail: the daemon would start the
+agent and hand it its messages in one action. The design is now simpler. The
+daemon only starts the process. The agent then logs in, and the server hands over
+its notifications.
 
 So the sequence after a wake is:
 
@@ -131,33 +92,23 @@ So the sequence after a wake is:
    `mcp-server/lib/broker-inbox.mjs`; see [the message broker](messaging-broker.md)).
    That notice is what starts a woken Claude's first turn.
 
-The atomicity rule from 14:05 survives as the thing this construction makes
-unrepresentable: **the daemon never tells an agent it has messages, because it
-never mentions messages at all.** There is exactly one place a notification can
-be lost rather than two.
+The earlier design's rule, that an agent which is not being woken is never told it
+has messages by the daemon, now holds by construction: **the daemon never
+mentions messages at all.** There is exactly one place a notification can be lost
+rather than two.
 
 ## The back-off: the server reports a symptom, the daemon decides the remedy
 
 When the notification is not acknowledged in time, the server does **not** try
 another way to deliver it. It tells that agent's daemon that something is wrong
-on that daemon's machine. Skip, 14:05:22 EDT:
+on that daemon's machine, and the daemon looks into it. The daemon is not a
+sideband or a back-off route for messages.
 
-> the fucking server sends that agent's daemon a message saying, I am not getting
-> a response or whatever at this level. Like, this is your machine. Look into it.
-> He is not and was never meant to be a fucking sideband communication mechanism.
-> Or back off communication mechanism.
-
-And 14:09:21 EDT, on the content of that message and the division of authority:
-
-> And so it's the demon's business to know what fucking processes there are so
-> the server doesn't need to, like, switch on fucking anything. It just needs to
-> say, hey. Like, this is the response I got on my socket, which might be the
-> fucking socket is closed. Or might just be a fail a failure of the MCP DAC. Or
-> might be the MCP acting and then nothing fucking ever coming back. It sends
-> those messages to the daemon.
+The daemon's business is to know what processes there are, so the server only says
+what response it got.
 
 **The server reports what it observed. It never selects a remedy, and it never
-switches on anything.** The three symptoms he enumerated:
+switches on anything.** The three symptoms:
 
 - the socket is closed;
 - the MCP ack failed;
@@ -180,13 +131,6 @@ keeps happening.
 
 ### Every daemon action is idempotent, so the server need remember nothing
 
-Skip, 14:09:21 EDT, continuing:
-
-> And the demon's behavior is effectively it's just idempotent. Right? It's like,
-> okay. Like, the process is gone. Create a process. If not, no op. Right? Or You
-> know, even in a sense, hibernate and wake is idempotent. Right? Because it's
-> like, nothing is lost. It's just a blip in the agent's running process.
-
 Process gone → create one. Process there → no-op. Hibernate-and-wake loses
 nothing; it is a blip in a running process, and the session survives it.
 
@@ -197,15 +141,9 @@ once.
 
 ### The timeout is configuration, not code
 
-Skip, 14:26:34 EDT, the constraint he attached to the request for this document:
-
-> We don't need some fucking epicycle on epicycle. System where the server
-> decides what to do. Based on status information it's getting from the fucking
-> demon. The server just fucking reports problems to the daemon when it sees fit.
-> Meaning the server has some fucking time out after which it says to the daemon,
-> like, I didn't get an act after x seconds. A time out that is hopefully
-> specified somewhere in the fucking configuration files, not in the fucking
-> code,
+The server reports problems to the daemon when it sees fit. It does not decide what
+to do from status it gets from the daemon. The only thing it needs is a timeout,
+and that belongs in a configuration file, not in the code.
 
 The rule is one line: **no ack within *x* → the notice is delivered again, and
 the server reports `channel-silent` to that agent's daemon on its next notice.**
@@ -238,12 +176,8 @@ no logging: it is sitting in its own context window. Under this design the secon
 form should never occur, which makes it a direct detector for the rule being
 violated.
 
-**Do not make the two forms look alike.** Skip, 14:20:40 EDT, then correcting his
-own wording at 14:21:23 EDT:
-
-> Oh, sorry. I didn't mean mean to make them look uniform. I meant to make it
-> clear that this was, like, an irregular message being delivered by a different
-> mechanism,
+**Do not make the two forms look alike.** It should be clear that a message was
+irregular and came by a different mechanism.
 
 So an out-of-band delivery gets a **loud marker saying it arrived by the wrong
 mechanism**. The tell today is an *absence* — no tag — and an absence is easy to
@@ -262,8 +196,7 @@ plainly:
   processes exist, does not decide what should be restarted, and does not switch
   anything on. It reports what its socket did. This is the existing boundary in
   [Current architecture](current-main-architecture.md), applied here.
-- **No remedy selection by the server.** *"This is your machine, look into it"* is
-  the entire message.
+- **No remedy selection by the server.** What it saw is the entire message.
 - **No wake that carries mail, and no mail that arrives without a wake.** The
   daemon does not speak about messages.
 - **No timeout in code.**
@@ -273,22 +206,13 @@ plainly:
 ## Synchronization races are not defects
 
 An awake agent that polls `inbox()` will sometimes read a message before its
-notice lands, and then the notice arrives with nothing behind it. Skip, 14:11:10
-EDT:
-
-> I think what you're seeing is a synchronization failure. Right? It's like it's
-> like you happen to check your inbox and then you got a notification. Later.
-> It's not a bug. Right? There's just no way we can serialize these operations.
-> They're not really under our control,
+notice lands, and then the notice arrives with nothing behind it. That is a
+synchronization race, not a bug: nothing here can serialize the two operations.
 
 Do not build serialization for this, and do not read a stale-looking `📬` as
 evidence of a delivery defect on its own. What makes it worse is the thing this
-design removes. Skip, 14:12:02 EDT:
-
-> So I think the fundamental problem, right, is, like, these synchronization
-> failures get worse and worse when we start going into these weird backup
-> mechanisms that are not supposed to exist. And when the server starts locking
-> up, or the mini starts locking up, or anything starts locking up,
+design removes: a backup mechanism, especially when a server or a machine is
+overloaded.
 
 The second delivery path makes the race both more frequent and more confusing: a
 late back-off delivery arrives after the channel already worked and the agent
@@ -323,7 +247,7 @@ which the server relays as a broadcast and a control-plane trace.
 
 ## What is not settled
 
-These are open, and they are Skip's or an owner's to settle rather than an
+These are open, and they are the project owner's to settle rather than an
 implementer's to infer.
 
 1. **Whether the ack wait should differ by harness kind.** Today it is one value,
@@ -344,7 +268,7 @@ implementer's to infer.
    with `dead: true` and no process:
 
    ```
-   chat      → refused, loudly:  "No recipients matched: fleet:82fd355d"
+   chat      → refused, loudly:  "No recipients matched: fleet:00000000"
                 trace: chat.ingress/received, then nothing
 
    delegate  → accepted, silently: a task was created
@@ -380,7 +304,7 @@ implementer's to infer.
    metadata.shell: true
    ```
 
-   and the roster answering *"resolves to fleet:82fd355d but has no live roster
+   and the roster answering *"resolves to fleet:00000000 but has no live roster
    row — known to the store, absent from the registry."* A surface reading the
    runtime projection reports dead; stored metadata is not a current status
    source.

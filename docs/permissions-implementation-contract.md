@@ -1,18 +1,6 @@
 # Permissions Implementation Contract
 
-Source pointers:
-
-- Fleet chat `permissions-canon-reader` → `stabilizer`, 2026-07-16
-  14:04:14 EDT, message `1349001` (full canon).
-- Fleet chat `stabilizer` → `permissions-canon-reader`, 2026-07-16
-  14:05:34 EDT (acceptance).
-- Fleet chat Skip correction, 2026-07-16, message `1350116` (printer
-  authority).
-- Fleet chat chief correction, 2026-07-16, message `1350129` (printer
-  authority).
-- Local transcription: `scratch/skip-permissions-canon.md`.
-
-This contract resolves the canon's open local intersection question. It does
+This contract resolves the open question of how local grants intersect. It does
 not settle the deferred cross-box mapping schema.
 
 ## Objects
@@ -55,7 +43,7 @@ synonymous request/grant fields are forbidden.
 
 Printing permission detail is optional and observational. The printer may omit
 the line when it cannot produce one of the legal coherent forms below. If
-printed, it must name a complete real object using Skip's vocabulary:
+printed, it must name a complete real object using the configured vocabulary:
 
 - a configured profile name, for example `permissions: wd`;
 - an honest intersection of configured profile names, for example
@@ -76,7 +64,7 @@ resolution and enforcement upstream, independently of display.
 
 - Every configured profile includes the basic-usability region needed for
   fleet communication.
-- When Skip requests a grant, implement the grant directly. Do not substitute
+- When the server's owner requests a grant, implement the grant directly. Do not substitute
   a workaround, fallback store, compatibility path, sandbox bypass dance, or
   retained implementer restriction.
 - Permission-to-mint is separate from permissions-at-mint and remains tied

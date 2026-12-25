@@ -56,8 +56,7 @@ the mechanism:
 
 ## Getting the work back out: the merge operation
 
-> **THE COMMAND IS `tlda project merge`.** Skip, 2026-09-02 02:27:01 EDT: *"also
-> it should be tlda project merge probably yes?"* The 2026-08-22 candidate
+> **THE COMMAND IS `tlda project merge`.** An earlier version
 > spelled it as a top-level `tlda merge`; that spelling is refused and points
 > here, the same as every other command that lives under its noun.
 >
@@ -208,27 +207,26 @@ participants, rather than per surface.
 
 ### Where each rule above comes from
 
-This section was specified from one conversation, 2026-08-22 14:30–14:53 EDT.
-Every normative statement traces to a message in it, and the three that do not
-come from Skip directly are marked **inferred** rather than presented as his.
+These rules were settled together on 2026-08-22. The three that were not decided
+directly are marked **inferred**.
 
-| rule | source |
+| rule | status |
 | --- | --- |
-| replay the patches one by one onto a clean copy of the target, then merge | Skip, 14:33:57 |
-| the operation is `git am` | Skip, 14:46:31 |
-| new shas are fine; what matters is that commits are matchable | Skip, 14:36:34 |
+| replay the patches one by one onto a clean copy of the target, then merge | settled |
+| the operation is `git am` | settled |
+| new shas are fine; what matters is that commits are matchable | settled |
 | matching is by `patch-id` | **inferred.** Matching by commit metadata/tagging was requested; `patch-id` was proposed as a zero-metadata alternative and left open. See the open point below. |
-| marching forward, not all at once | Skip, 14:47:18 |
-| `--ff-only` plays the whole sequence atomically; the default plays until a merge is required, stops, and is called again after resolution | Skip, 14:47:45 |
-| `--ff-only` applies to a scratch ref | Skip, 14:49:03 — "Yes. Scratch ref. Of course" |
-| one operation, in the CLI and usable on the server | Skip, 14:41:10 |
-| one module with two call sites rather than two copies | **inferred.** Put to him at 14:41:41; he did not respond to that point specifically. |
-| the server runs `--ff-only`; on failure it hands the branch off, an agent resolves it on a box and submits the finished branch, and the server fast-forwards that | Skip, 14:43:16 |
-| the server can therefore never hold a conflicted or half-merged git state | **inferred** as the consequence, stated at 14:44:10; Skip endorsed the scratch-ref half of it at 14:49:03 |
-| a paused `am` is not transportable, so what comes back is a finished branch | put to him at 14:47:50; Skip, 14:48:18 — "Oh, yeah. Of course." |
-| the browser editor is another box with a daemon | Skip, 14:44:59 |
-| the operation shells out to `git`, so every participant's daemon is a real process | Skip, 14:46:18 and 14:46:31 |
-| Overleaf reached either through the author's own repository or directly when configured that way | Skip, 14:41:10 |
+| marching forward, not all at once | settled |
+| `--ff-only` plays the whole sequence atomically; the default plays until a merge is required, stops, and is called again after resolution | settled |
+| `--ff-only` applies to a scratch ref | settled |
+| one operation, in the CLI and usable on the server | settled |
+| one module with two call sites rather than two copies | **inferred.** Proposed, and not answered specifically. |
+| the server runs `--ff-only`; on failure it hands the branch off, an agent resolves it on a box and submits the finished branch, and the server fast-forwards that | settled |
+| the server can therefore never hold a conflicted or half-merged git state | **inferred** as the consequence; the scratch-ref half of it is settled |
+| a paused `am` is not transportable, so what comes back is a finished branch | settled |
+| the browser editor is another box with a daemon | settled |
+| the operation shells out to `git`, so every participant's daemon is a real process | settled |
+| Overleaf reached either through the author's own repository or directly when configured that way | settled |
 
 ### Open — not settled, and not for an implementer to choose
 
@@ -237,7 +235,7 @@ come from Skip directly are marked **inferred** rather than presented as his.
 **`tlda project merge` has two call sites specified and one written. The CLI path is
 built and proven; the server path is not written at all.** Nobody should read
 "`tlda project merge` exists" as meaning the server can call it — it cannot, and the
-reason is not effort. It is these two, and both are Skip's:
+reason is not effort. It is these two, and both are the project owner's to decide:
 
 - **Which repository the server lands on.** §"Where each rule above comes from"
   records Overleaf reached *either* through the author's own repository *or*
@@ -266,7 +264,7 @@ Answering them is the whole of the remaining work for the unattended path.
   §"A revision is a commit" — a checkout that has never been mirrored does not
   have the ref, and today that is every checkout. `--from <repo>` replays from a
   repository already on the box. **When that trigger is restored the choice is
-  live again and is still Skip's**; nothing here forecloses it.
+  live again and is still the project owner's**; nothing here forecloses it.
 - **Whether the pairing is recorded or recomputed.** `patch-id` recomputes it for
   nothing; an `am` trailer carrying the shadow sha records it. Both were raised;
   neither was chosen. **The branch recomputes**, because recording requires a
@@ -374,10 +372,8 @@ currently reached at all:
 | unstaged edit | the branch advances and records the **accepted** version; their file on disk is untouched and reads afterwards as an uncommitted modification |
 | staged conflicting change | **refused** — `validateTargetIndex` throws, the branch does not move, and `refs/tlda/mirrored` does not advance |
 
-Recording the accepted version rather than skipping the file is Skip's ruling,
-2026-08-11 19:41:53 EDT, asked in plain terms whether the snapshot should record
-the version that was built or skip the file: *"The version that was built,
-please."*
+The snapshot records the accepted version, the one that was built, rather than
+skipping the file. That is deliberate.
 
 **Nothing in the mirror writes a working-tree file.** The verbs it runs are
 `bundle`, `cat-file`, `commit-tree`, `fetch`, `hash-object`, `log`, `ls-files`,

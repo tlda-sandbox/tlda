@@ -43,7 +43,7 @@ where an agent looks for material before writing anything fresh. `.unplaced` and
 
 ```markdown
 ::: {.notes}
-::: {.discussion version="d087b90" source="skip <> deck-writer, Nov 12 4:10–5:30 PM"}
+::: {.discussion version="d087b90" source="author <> deck-writer, Nov 12"}
 What was said about this slide, word for word.
 :::
 :::

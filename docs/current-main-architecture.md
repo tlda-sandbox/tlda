@@ -259,7 +259,7 @@ points at, and **they do not all point at the same checkout.** As of 2026-08-18:
 | `com.tlda.fleet-daemon.pic` | `~/work/tlda` |
 
 Read the plist rather than this table — that is the authority, and this line has
-already been stale once. `testing` is the environment Skip uses, so the one most
+already been stale once. `testing` is the environment in daily use, so the one most
 likely to be reasoned about is the one that is not in the shared checkout.
 Grepping `~/work/tlda` for the code a testing daemon is running answers a question
 about a different tree.
@@ -398,8 +398,8 @@ a refresh loses it, and so does closing the tab.
 `EmergencyDumpButton` in the table-of-contents panel (and `<EmergencyDumpRescue>`
 on the fatal-error screens in `src/SvgDocument.tsx`) is the exit — it reads
 `editor.store` locally and downloads a Markdown file with no network in the path.
-It exists because Skip spent fifteen minutes hand-copying stranded iPad notes on
-2026-08-12, screenshots being the only alternative he could find.
+Without it, the only way to save stranded notes is to copy them out by hand or take
+screenshots.
 
 ### A schema change on deploy stops a long-lived tab forever
 
@@ -441,30 +441,10 @@ history. The workspace follows the reader to the destination. Side-by-side
 columns are explicit comparison space; ordinary documents are not laid out as
 one horizontally pannable sheet.
 
-**The map is the canvas, zoomed out. It is not a component.** Skip has specified
-this repeatedly and it has been reimplemented as a custom widget each time, which
-is why it keeps being wrong. His words:
-
-> the fucking map is just the fucking entire canvas or zo[omed out] … That's the
-> fucking map. The inset is just a fucking picture in picture view of the canvas
-> at that fucking Zoom level,
-
-> Not complicated,
-
-> Not a custom component. Just that,
-
-And when he first specified it, 7/29 21:44 → `chief13`, verified against the
-event record:
-
-> Oh, also, obviously, we don't want a map button. In the project tab. Come on,
-> guy. I mean, you know me better than that. What we want is a picture in picture
-> viewer. Of the fucking map.
-
-> Like, right now, we have this sort of go return notion So I guess go on the
-> picture in picture viewer that is the map … zooms the fuck out. … And then gives
-> you an arrow to return.
-
-> I thought the map was just gonna be the canvas zoomed out.
+**The map is the canvas, zoomed out. It is not a component.** It has been
+reimplemented as a custom widget more than once, which is why it keeps being wrong.
+The inset is a picture-in-picture view of the canvas at that zoom level, and the
+Project tab has no separate map button.
 
 So: the Project tab carries an always-present picture-in-picture of the canvas at
 a zoomed-out level. Go zooms the main canvas out to it; a return arrow restores

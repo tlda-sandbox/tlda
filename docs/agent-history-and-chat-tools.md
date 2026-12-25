@@ -13,8 +13,8 @@ Every local MCP tool accepts `output`. Omit it or pass `"context"` to keep the
 usual response. Pass a file path to save the response's text directly:
 
 ```text
-thread(message_id: "chat#9800804", output: "/tmp/accepted.md")
-search(query: "id:9800804", output: "/tmp/search.md")
+thread(message_id: "chat#1234567", output: "/tmp/accepted.md")
+search(query: "id:1234567", output: "/tmp/search.md")
 ref(project: "example", file: "paper.md", output: "/tmp/source.md")
 ```
 
@@ -51,7 +51,7 @@ other, in both directions, oldest first. Use it to recover what you were asked.
 
 - `thread(task_id: ...)` reads one task's history.
 - `thread(message_id: ...)` reads one message by the id `inbox()` or `chat()`
-  printed (`9800804` or `chat#9800804`).
+  printed (`1234567` or `chat#1234567`).
 - `thread(filter: "A <> B")` reads a conversation between two other parties.
   `filter: "from:skip"` is Skip talking to everyone, which is rarely what you
   want.
@@ -70,10 +70,10 @@ Adjacent terms and filters auto-conjoin with `&`, matching the browser search
 box (`autoConjoin: true`):
 
 ```text
-from:skip since:2d "candy"
-from:skip & since:2d & "candy"
+from:skip since:2d "sampling"
+from:skip & since:2d & "sampling"
 agent:(reviewer | writer) & before:1d
-id:9800804
+id:1234567
 ```
 
 `id:<number>` returns the whole message rather than a snippet. `since` and
@@ -87,7 +87,7 @@ When Skip plans in chat, mark the words that are his current ask, the words a
 later message replaced, and the words you cannot place.
 
 ```text
-chat_mark(message_id: 9800804, quote: "exact words", status: "live")
+chat_mark(message_id: 1234567, quote: "exact words", status: "live")
 ```
 
 - `status` is `live` (green: current), `cut` (black: replaced by a later
@@ -120,10 +120,10 @@ slide. Read this instead of the thread when building or checking a deck.
 `since` limits it to marks on messages from that time on.
 
 ```text
-Plan for candy-oct27, from his marked messages (live green, cut black, question orange; ✎ = his mark):
+Plan for sample-deck, from his marked messages (live green, cut black, question orange; ✎ = his mark):
 
 slide #estimating-it
-  live  chat#9800804  "chat marks"
+  live  chat#1234567  "chat marks"
 ```
 
 When the deck has no marks it says so and gives the number of marked messages

@@ -43,11 +43,8 @@ what gets *published* — a revision is what the server builds and versions, and
 it deliberately excludes files that are not part of any document. The branch is
 what the author *stands on*.
 
-Skip, 2026-08-23: *"OBVIOUSLY YOU FUCKING WANT A FUCKING BRANCH WITH YOUR SHIT
-ON IT."*
-
-That was answered by renaming the chain into `refs/heads/`, which gave it a
-branch's name without making it a branch. Measured on a checkout holding
+An author wants a branch with their own work on it. An earlier attempt renamed the
+chain into `refs/heads/`, which gave it a branch's name without making it a branch. Measured on a checkout holding
 `demo.md` and `notes.txt`, both tracked and committed: the branch contained
 `demo.md` alone. A branch that would delete your files if you checked it out is
 one nobody checks out — so nobody stood where the daemon was writing, every
@@ -58,8 +55,8 @@ somewhere no git operation could succeed.
 
 ## When the daemon commits, and when it does not
 
-Skip, 2026-08-25: *"if you have a daemon-managed branch checked out — it
-commits, and pushes, and all that shit. otherwise it doesn't."*
+If you have a daemon-managed branch checked out, the daemon commits and pushes.
+Otherwise it does not.
 
 - **On the work branch:** every settle commits the author's tracked tree to
   their branch, resets their index to it, and pushes a filtered revision.

@@ -42,7 +42,7 @@ A fenced agent shell's global Git configuration (`GIT_CONFIG_GLOBAL`, written by
 sends `https://github.com` requests to `bin/git-credential-github-app.mjs`, which
 answers with a short-lived installation token of the agent App assigned to the
 repository owner (`shared/github-app.mjs`). No App is assigned to `qtm285`:
-publishing the live course site needs Skip's word, so a fenced shell never holds
+publishing the live course site needs the owner's approval, so a fenced shell never holds
 a token that can push there.
 
 `agent-launch/fence-bin/gh` is first on a fenced shell's PATH. With
@@ -84,7 +84,7 @@ denial are separate failures; report the observed operation and sanitized error.
 Do not create or rotate a token to diagnose them.
 
 [Overleaf preview and manual push](overleaf-push-approval.md) explains how to
-review changes and cite Skip’s explicit permission. The authentication
+review changes and cite the owner’s explicit permission. The authentication
 examples above are for reading the remote. The manual push runs on the daemon
 that owns the linked checkout and uses that daemon’s Git credential route.
 

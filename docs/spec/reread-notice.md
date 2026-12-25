@@ -29,9 +29,8 @@ reminder.
 editing.** Placement is the whole mechanism — the thing to reread sits right next
 to the means to fix it (amend for chat, re-edit for file edits).
 
-Placement is also why a session-start reminder is not a substitute. The agent
-that failed that night already had the rule loaded (id:9111027): *"A warning at
-session start is what I already had and ignored."*
+Placement is also why a session-start reminder is not a substitute. An agent that
+made this mistake already had the rule loaded at session start and ignored it.
 
 ## Surface 1 — `chat()` result
 
@@ -54,7 +53,7 @@ block, both already load-bearing there:
   message is the most load-bearing fact on an accepted send" (comment at
   `:4232`). The reread notice must not displace it.
 - Real defects (render validity, launder) must stay **above** an unconditional
-  notice. An always-present section that pushes a "Skip will see broken output"
+  notice. An always-present section that pushes a broken-output
   warning down the result is a regression in the thing those checks exist for.
 
 So: append after the existing conditional sections, before the queued-operation
@@ -78,13 +77,11 @@ pre-edit block is the rejected route.
 in a build session is thousands of notices and is how the notice gets trained
 into noise — which is the failure mode this spec is most exposed to. Default to
 prose/content surfaces (`.qmd`, `.md`, `.tex`, `.Rmd`) and let configuration
-widen or narrow it. `homework-trimmer` proposed it as a hook "on course content"
-(id:9111019) and Skip did not widen that.
+widen or narrow it.
 
 ## Configuration
 
-Skip's example was *"a format string in the daemon config"* — an example, not a
-mandate, so one key with a sensible default rather than a subsystem.
+One key with a sensible default, rather than a subsystem.
 
 **`DAEMON_CONFIG_TOP_LEVEL_KEYS` in `shared/daemon-config-schema.mjs` is a CLOSED
 allow-list and this is the dangerous part of the change.** The comment at
@@ -104,7 +101,7 @@ Proposed key, absent = the default text above, empty string = off:
 
 ```yaml
 rereadNotice:
-  text: "<format string; default is Skip's test verbatim>"
+  text: "<format string; default is the text above, verbatim>"
   surfaces: [edit]                # which surfaces print it ([chat, edit] opts chat in)
   editExtensions: [qmd, md, tex, Rmd]
 ```
@@ -118,8 +115,7 @@ Format-string placeholder: `{amend}` expands to the
 `chat({ amend_id: <id>, message: "…" })` call. A text with no placeholder prints
 as-is — the placeholder is an affordance, not a requirement.
 
-**Project overrides tolerate the key but do not honor it** (settled by
-`app-consultant-4`, id:9111390). `rereadNotice` is allow-listed in
+**Project overrides tolerate the key but do not honor it** . `rereadNotice` is allow-listed in
 `PROJECT_DAEMON_OVERRIDE_TOP_LEVEL_KEYS` so a project carrying it cannot break
 mints — that is all acceptance 7 requires — but resolution reads base
 `daemon.yaml` only. A project value is silently unused. Nobody asked for
@@ -148,28 +144,19 @@ Each of these must be able to fail for the thing it claims:
 7. A mint succeeds with the key present in the project's `.tlda-daemon.yaml`.
    This is the check that catches the 2026-07-25 failure mode.
 
-## Whose call is whose
+## What is settled and what is a default
 
-Every blockquote above is Skip verbatim with its message id. **Everything below is
-mine, not his — he did not rule on any of it, so treat it as a default to be
-argued with rather than a constraint:**
+The default text is settled and ships verbatim. **These are defaults to be argued
+with rather than constraints:**
 
-- Scoping the edit surface to prose extensions by default. His test says "making
-  an edit" without qualification; `homework-trimmer` proposed "on course
-  content" (id:9111019) and he did not widen or narrow that. I chose the narrower
-  default because firing on every code edit is how the notice becomes noise.
+- Scoping the edit surface to prose extensions. Firing on every code edit is how
+  the notice becomes noise.
 - Making the surface list and the extension list configurable, rather than only
-  the text. His example was a format string; the rest is my reading of
-  "configurably".
+  the text.
 - Putting the notice *below* the render-validity and launder sections.
 - The shape of the config key, its nesting, and the `{amend}` placeholder.
-- Reading "a generic warning" (id:9111023) as *unconditional*. He said generic,
-  which rules out the regex; he did not say the words "every call". The
-  unconditional reading comes from id:9111024 going unchallenged and from
-  id:9111027 — placement is what the session-start version lacked.
-
-If any of those is wrong, it is wrong cheaply; none of it is load-bearing on his
-test, which ships verbatim.
+- Printing the notice on every call, without conditions. Placement is what a
+  session-start version lacks.
 
 ## Explicitly out of scope
 
@@ -178,4 +165,4 @@ test, which ships verbatim.
 - Any new registry, journal, or lint framework. This is one section on an
   existing warning string and one hook. `AGENTS.md`: a symptom authorizes fixing
   the symptom, not an adjacent architecture.
-- Rewording Skip's test. It ships verbatim as the default.
+- Rewording the notice. It ships verbatim as the default.

@@ -1,9 +1,8 @@
 # Settings controls: how they go dead, and how to check
 
 A settings control that writes a value nobody reads is worse than a missing
-setting. Skip changes it, nothing happens, and the conclusion available to him is
-that the app is broken — see `AGENTS.md` §"He designs. He does not read the code
-either". This file is the standing check against that, and the four ways it has
+setting. A person changes it, nothing happens, and the only conclusion open to them
+is that the app is broken. This file is the standing check against that, and the four ways it has
 actually happened here.
 
 An audit on 2026-08-12 found **8 of 45 controls in the settings panel inert**.
@@ -173,12 +172,11 @@ are doing.
 **Check the stored values first, and check the right store.** `readability-profiles`
 is server-backed in the `fleet_prefs` table, not `localStorage` — a `localStorage`
 read cannot distinguish "no stored value" from "wrong place to look", and reporting
-the second as the first is an assertion about code Skip cannot check. Read it off
-the box that serves him — as of 2026-10-07 that is the office iMac, and the read
-is a plain GET (the tailnet is the boundary; no token):
+the second as the first is an assertion about code the reader cannot check. Read it
+off the server that person uses. The read is a plain GET (the tailnet is the boundary; no token):
 
 ```sh
-curl -sS 'https://tlda.cormorant-matrix.ts.net/api/fleet/prefs/readability-profiles?user=<fleet-id>'
+curl -sS 'https://<your-server>/api/fleet/prefs/readability-profiles?user=<fleet-id>'
 ```
 
 **Prefer a wiring that is invisible at the default.** `--fleet-line-height` was
