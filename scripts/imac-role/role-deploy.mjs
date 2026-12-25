@@ -201,6 +201,28 @@ async function run(name, command, args, options = {}) {
   await child.result
   checkAbort()
 }
+// Parse every module in one process. Starting `node --check` once per file took
+// two and a half minutes for about 2,100 files, most of a release's time.
+async function checkSyntax(tree, files) {
+  stage = `syntax of ${files.length} modules`
+  recentOutput = ''
+  emit(`step: ${stage}`)
+  const child = startChild(process.execPath, ['--experimental-vm-modules', '--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `
+import { readFileSync } from 'node:fs'
+import { SourceTextModule } from 'node:vm'
+const files = readFileSync(0, 'utf8').split('\\0').filter(Boolean)
+let failed = 0
+for (const file of files) {
+  try { new SourceTextModule(readFileSync(file, 'utf8'), { identifier: file }) }
+  catch (error) { failed++; console.error(file + ': ' + error.stack) }
+}
+console.log('parsed ' + files.length + ' modules, ' + failed + ' failed')
+if (failed || !files.length) process.exitCode = 1
+`], { cwd: tree })
+  child.stdin.end(files.join('\0'))
+  await child.result
+  checkAbort()
+}
 function digest(path) { return createHash('sha256').update(readFileSync(path)).digest('hex') }
 // The role's installed scripts. The candidate checkout is their only source:
 // a deploy replaces the checkout, so anything installed from elsewhere drifts.
@@ -844,7 +866,7 @@ async function pre() {
     const files = git(attempt.candidate, ['ls-files', 'server', 'bin', 'shared', 'daemon', 'mcp-server', 'scripts', 'agent-launch', 'agent-runtime'])
       .split('\n').filter(file => file.endsWith('.mjs'))
     if (!files.some(file => file.startsWith('server/'))) throw new Error('candidate has no server .mjs files to validate')
-    for (const file of files) await run(`syntax ${file}`, process.execPath, ['--check', join(attempt.candidate, file)])
+    await checkSyntax(attempt.candidate, files)
     const receiver = readFileSync(join(attempt.candidate, 'server/routes/preview-copy.mjs'), 'utf8')
     if (!receiver.includes('TLDA_PREVIEW_COPY_HOST') || !receiver.includes('peerCheckFor')) throw new Error('candidate receiver lacks required loopback support')
     writeFileSync(join(attempt.candidate, 'server/build-info.json'), `${JSON.stringify({ gitSha: sha, sha, ref: 'main', branch: 'main', dirty: false, checkoutPath: checkout, builtAt: new Date().toISOString() }, null, 2)}\n`)
