@@ -92,13 +92,14 @@ test('class-publish-served end-to-end: auxiliary .md roots, --stage-only on dirt
     + '</div></div></body></html>'
 
   let sourceRevision = null
+  let isTest = false
   let documentRoots = [{ path: 'decks/ordinary-sampling-ii-nov17.qmd', format: 'qmd' }]
   let onInventory = () => {}
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')
     if (url.pathname === '/api/projects/ordinary-sampling-ii-nov17') {
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ name: 'ordinary-sampling-ii-nov17', documentRoots }))
+      res.end(JSON.stringify({ name: 'ordinary-sampling-ii-nov17', documentRoots, ...(isTest ? { test: true } : {}) }))
       return
     }
     if (url.pathname === '/api/projects/ordinary-sampling-ii-nov17/published-tree') {
@@ -194,6 +195,12 @@ test('class-publish-served end-to-end: auxiliary .md roots, --stage-only on dirt
     }
   }
 
+  isTest = true
+  const testCopy = await runServed('--stage-only')
+  assert.notEqual(testCopy.status, 0)
+  assert.match(testCopy.stderr, /ordinary-sampling-ii-nov17 is a test copy, so it cannot be posted/)
+  isTest = false
+
   const matchingRoots = documentRoots
   documentRoots = [...matchingRoots, { path: 'decks/other.qmd', format: 'qmd' }]
   let fetchedMismatchedInventory = false
@@ -211,6 +218,7 @@ test('class-publish-served end-to-end: auxiliary .md roots, --stage-only on dirt
   assert.equal(staged.status, 0, staged.stdout + staged.stderr)
   const reviewDir = staged.stdout.match(/^Review checkout: (.+)$/m)?.[1]
   assert.ok(reviewDir && existsSync(reviewDir), staged.stdout)
+  assert.match(staged.stdout, /^contents list: /m, 'the post says what it changes in the contents list')
   assert.equal(readFileSync(join(site, 'dirty-local.txt'), 'utf8'), 'in-progress local file')
   rmSync(join(site, 'dirty-local.txt'))
 

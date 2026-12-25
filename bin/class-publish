@@ -1,6 +1,6 @@
 #!/bin/sh
-# class-publish <website-remote> [--refresh <book-project> | --refresh-app-links] [--dry-run | --stage-only]
-# Post a selected item's served build, or reconcile the configured course inventory.
+# class-publish <website-remote> [--refresh <book-project> | --refresh-app-links | --contents-list] [--dry-run | --stage-only]
+# Post a selected item's served build, or reconcile the configured course inventory. --contents-list only shows how the site's contents list differs from the course's.
 set -eu
 # A guarded review only reads the destination before consent. Even a Git
 # status refresh from the course resolver must leave the index alone.
@@ -8,11 +8,12 @@ if [ -n "${FLEET_ID:-}${FLEET_NAME:-}${FLEET_HARNESS:-}${FLEET_TMUX_SESSION:-}${
   export GIT_OPTIONAL_LOCKS=0
 fi
 die() { printf 'class-publish: %s\n' "$*" >&2; exit 1; }
-RECONCILE=; REMOTE=; DRY=; STAGE=; REFRESH=; APP_LINKS=
+RECONCILE=; REMOTE=; DRY=; STAGE=; REFRESH=; APP_LINKS=; CONTENTS=
 while [ $# -gt 0 ]; do
   case $1 in
     --dry-run|-n) DRY=--dry-run; shift ;;
     --stage-only) STAGE=--stage-only; shift ;;
+    --contents-list) CONTENTS=1; shift ;;
     --reconcile-review)
       [ -z "$RECONCILE" ] && [ $# -gt 1 ] || die '--reconcile-review requires one event ID'
       RECONCILE=$2; shift 2
@@ -56,6 +57,11 @@ fi
 INDEX=$(printf '%s\n' "$RESOLVED" | sed -n '1p')
 COURSE=$(printf '%s\n' "$RESOLVED" | sed -n '2p')
 [ -n "$INDEX" ] && [ -n "$COURSE" ] || die "cannot resolve course main and index worktrees"
+if [ -n "$CONTENTS" ]; then
+  [ -z "$REFRESH$DRY$STAGE$APP_LINKS$RECONCILE" ] || die '--contents-list only shows a comparison, so it takes no other option'
+  DEST=$(python3 "$COURSE/bin/resolve-publish-destination.py" "$COURSE" "$REMOTE") || exit 1
+  exec node "$APP/bin/class-publish-served.mjs" --contents-list "$(printf '%s\n' "$DEST" | sed -n '1p')" "$INDEX"
+fi
 [ -f "$COURSE/bin/publish-item.sh" ] || die "$COURSE (course main) has no internal class publisher"
 # The course script must be the function library this wrapper sources. An
 # older executable version run by sourcing would execute its own main body

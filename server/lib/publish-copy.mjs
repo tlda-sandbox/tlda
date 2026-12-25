@@ -369,14 +369,17 @@ function siteAppRedirects(root, pages, courseId) {
   })
 }
 
-async function writePublishedSiteReader(root, document, courseId, pages) {
+async function writePublishedSiteReader(root, document, courseId, pages, postedFiles = null) {
   if (!document?.name || !document.record) throw new Error('Published-site reader requires its existing document record')
   if (typeof courseId !== 'string' || !courseId.trim()) throw new Error('Published-site reader requires its explicit classroom courseId')
   const updated = { name: document.name, record: { ...document.record, classroomCourseId: courseId,
     pages: pages.length, pageFiles: pages.map(page => page.file) } }
+  const readJson = async file => existsSync(join(root, file)) ? JSON.parse(await readFile(join(root, file), 'utf8')) : null
+  const [previousPages, previousToc] = await Promise.all([readJson('page-info.json'), readJson('toc.json')])
+  const before = previousPages && previousToc ? { pages: previousPages, toc: previousToc } : null
   await writeFile(join(root, 'page-info.json'), `${JSON.stringify(pages, null, 2)}\n`)
   writeDocumentManifest(root, createCourseDocumentManifest(pages, ''))
-  await writeFile(join(root, 'toc.json'), `${JSON.stringify(extractHtmlToc(root, pages), null, 2)}\n`)
+  await writeFile(join(root, 'toc.json'), `${JSON.stringify(await siteToc(root, pages, before, postedFiles), null, 2)}\n`)
   await writeFile(join(root, 'manifest.json'), `${JSON.stringify({ documents: { [updated.name]: updated.record } }, null, 2)}\n`)
   const redirects = siteAppRedirects(root, pages, courseId)
   for (const [appFile, stub] of redirects) {
@@ -402,94 +405,154 @@ async function decoratePublishedSitePages(root, pages, courseId) {
   }
 }
 
+async function bookManifestEntry(root, kept, file, sourceFile) {
+  const html = await readFile(join(root, 'static/book', file), 'utf8')
+  // A deck is marked as one, so the reader gives it the same deck treatment
+  // a page found by the scan gets (`readPublishedSitePages`).
+  return {
+    ...(kept || { file, ...(isRevealDeck(html) ? { variant: 'slides' } : {}), source: { type: 'project-source', format: 'qmd', file: sourceFile } }),
+    title: pageTitle(html, file),
+  }
+}
+
 /**
- * Rewrite the posted book manifest so each member is titled by its own posted
- * page and, given the book's declared entries, so its membership and order
- * are the current `book.chapters` rather than whatever the last full render
- * left. `entries` is `declaredEntriesOfRevision`'s answer: `{ path }` per
- * declared `.qmd`, in declaration order.
- *
- * Titles are always re-read from the posted pages by the extension's rule
- * (`shared/page-title.mjs`), never carried over: a title a render once got
- * wrong would otherwise stay wrong through every later post.
- *
- * With entries, a declared root is listed when its page is posted
- * (`static/book/<root>.html`), with any other pages the existing manifest
- * attributes to the same source (a homework's solutions page) beside it in
- * their existing order. A declared root with no posted page is left out, and
- * a posted page no root declares is no longer a member: it stays on the site,
- * reachable by its link, outside the book's order. Without entries the order
- * and membership stay as they were.
- *
- * A deck that opts into a reading view is published with that view as its
- * chapter: the course publisher places the reader's rendered tree under
- * `static/book/readers/`, so a root's reading page is `readers/<root>.html`.
- * When it is posted, it is the root's entry, titled by its own title block,
- * and the deck's page is left out of the order. The deck page stays on the
- * site, linked from the reading page, like any page outside the order.
+ * The page a declared root is listed by. A deck that opts into a reading view
+ * is published with that view beside it, at `static/book/readers/<root>.html`;
+ * when that is posted it stands for the root, and the deck's own page is
+ * reached from it.
  */
-async function writeBookManifest(root, entries = null) {
-  const manifestRel = resolvePublishedBookManifest(root)
-  if (!manifestRel) return null
-  const path = join(root, manifestRel)
-  const existing = JSON.parse(await readFile(path, 'utf8'))
-  const previous = Array.isArray(existing?.pages) ? existing.pages : []
-  const pages = []
-  const listed = new Set()
+function declaredBookPage(root, sourceFile) {
+  const own = sourceFile.replace(/\.qmd$/i, '.html')
+  const file = [`readers/${own}`, own].find(candidate => existsSync(join(root, 'static/book', candidate)))
+  return { own, file }
+}
+
+/**
+ * What the contents list would be if the site took the course's whole
+ * `book.chapters`: membership, order and titles. Nothing writes this. It is
+ * what `class-publish <remote> --contents-list` compares the site with, since
+ * changing the whole list is a decision of its own, not part of posting a page.
+ *
+ * A declared root is listed when its page is posted, with any other pages the
+ * existing list attributes to the same source (a homework's solutions page)
+ * beside it in their existing order. A posted page no root declares is not
+ * listed; it stays on the site, reachable by its link.
+ */
+export async function courseContentsList(siteDir, entries) {
+  const root = resolve(siteDir)
+  const { pages: previous } = await readBookManifest(root)
+  const pages = [], listed = new Set()
   const add = async (file, sourceFile) => {
-    if (listed.has(file)) return
-    const kept = previous.find(page => page?.file === file)
-    const posted = join(root, 'static/book', file)
-    if (!existsSync(posted)) {
-      // Not posted: an old entry stays as it was (the reader skips it); a
-      // declared root with no page is not listed.
-      if (kept && !entries) { listed.add(file); pages.push(kept) }
-      return
-    }
+    if (listed.has(file) || !existsSync(join(root, 'static/book', file))) return
     listed.add(file)
-    const html = await readFile(posted, 'utf8')
-    // A deck is marked as one, so the reader gives it the same deck treatment
-    // a page found by the scan gets (`readPublishedSitePages`).
-    pages.push({
-      ...(kept || { file, ...(isRevealDeck(html) ? { variant: 'slides' } : {}), source: { type: 'project-source', format: 'qmd', file: sourceFile } }),
-      title: pageTitle(html, file),
-    })
+    pages.push(await bookManifestEntry(root, previous.find(page => page?.file === file), file, sourceFile))
   }
-  if (entries) {
-    for (const { path: sourceFile } of entries) {
-      const own = sourceFile.replace(/\.qmd$/i, '.html')
-      const reader = `readers/${own}`
-      if (existsSync(join(root, 'static/book', reader))) {
-        await add(reader, sourceFile)
-        listed.add(own)
-      } else {
-        await add(own, sourceFile)
-      }
-      for (const page of previous) {
-        if (page?.source?.file === sourceFile && typeof page.file === 'string') await add(page.file, sourceFile)
-      }
+  for (const { path: sourceFile } of entries) {
+    const { own, file } = declaredBookPage(root, sourceFile)
+    if (file) await add(file, sourceFile)
+    if (file !== own) listed.add(own)
+    for (const page of previous) {
+      if (page?.source?.file === sourceFile && typeof page.file === 'string') await add(page.file, sourceFile)
     }
-    if (!pages.length) throw new Error(`None of the book's ${entries.length} declared entries has a posted page under static/book; ${manifestRel} left as it was`)
-  } else {
-    for (const page of previous) if (typeof page?.file === 'string') await add(page.file, page.source?.file)
   }
-  const text = `${JSON.stringify({ ...existing, pages }, null, 2)}\n`
-  if (text !== await readFile(path, 'utf8')) await writeFile(path, text)
-  return manifestRel
+  if (!pages.length) throw new Error(`None of the course's ${entries.length} declared entries has a posted page under static/book`)
+  return { previous, pages }
+}
+
+async function readBookManifest(root) {
+  const rel = resolvePublishedBookManifest(root)
+  if (!rel) return { rel: null, manifest: null, pages: [] }
+  const manifest = JSON.parse(await readFile(join(root, rel), 'utf8'))
+  return { rel, manifest, pages: Array.isArray(manifest?.pages) ? manifest.pages : [] }
+}
+
+/**
+ * Bring the posted book manifest up to date with the pages this post placed,
+ * and leave every other entry as it is. `posted` names them under
+ * `static/book/`; `entries` is `declaredEntriesOfRevision`'s answer, the
+ * course's order.
+ *
+ * A listed page keeps its place and is titled again from its own bytes. A new
+ * page that the course declares goes after the nearest earlier declared page
+ * already listed, so it lands where it is taught. The rest of the list does
+ * not follow the course here: the course's order can be ahead of the site's,
+ * and one post must not publish that. Returns a line for each change.
+ */
+async function updateBookManifest(root, posted, entries = []) {
+  const { rel, manifest, pages: previous } = await readBookManifest(root)
+  if (!rel) return { rel, changes: [] }
+  const pages = [...previous], changes = []
+  const at = file => pages.findIndex(page => page?.file === file)
+  const roots = entries.map(({ path }) => ({ path, ...declaredBookPage(root, path) }))
+  // Every listed page of a declared root, by the source it records or its name.
+  const listedOf = ({ path, own }) => pages.flatMap((page, index) =>
+    page?.source?.file === path || page?.file === own || page?.file === `readers/${own}` ? [index] : [])
+  const retitle = async (index, file, sourceFile) => {
+    const before = pages[index]
+    pages[index] = await bookManifestEntry(root, before.file === file ? before : null, file, sourceFile)
+    if (before.file !== file) changes.push(`${before.file} is now listed by ${file}`)
+    else if (before.title !== pages[index].title) changes.push(`${file} is now titled ${JSON.stringify(pages[index].title)}, not ${JSON.stringify(before.title)}`)
+  }
+  for (const [position, declared] of roots.entries()) {
+    const { path, own, file } = declared
+    if (!file || (!posted.has(own) && !posted.has(file))) continue
+    if (at(file) >= 0) await retitle(at(file), file, path)
+    else if (at(own) >= 0) await retitle(at(own), file, path)
+    else {
+      const neighbor = roots.slice(0, position).reverse().map(listedOf).find(found => found.length)
+      const index = neighbor ? neighbor.at(-1) + 1 : 0
+      pages.splice(index, 0, await bookManifestEntry(root, null, file, path))
+      changes.push(`${file} is added${index ? ` after ${pages[index - 1].file}` : ' first'}`)
+    }
+  }
+  const declaredFiles = new Set(roots.flatMap(({ own, file }) => file ? [own, file] : []))
+  for (const file of posted) {
+    if (declaredFiles.has(file) || !existsSync(join(root, 'static/book', file))) continue
+    if (at(file) >= 0) await retitle(at(file), file, pages[at(file)].source?.file)
+  }
+  const text = `${JSON.stringify({ ...manifest, pages }, null, 2)}\n`
+  if (JSON.stringify(pages) !== JSON.stringify(previous)) await writeFile(join(root, rel), text)
+  return { rel, changes }
+}
+
+/** Keep what the site already says about each page this post did not place. */
+async function keepUnpostedPages(root, available, postedFiles) {
+  const path = join(root, 'page-info.json')
+  if (!existsSync(path)) return available
+  const kept = new Map(JSON.parse(await readFile(path, 'utf8')).map(page => [page.file, page]))
+  return available.map(page => postedFiles.has(page.file) ? page : kept.get(page.file) ?? page)
+}
+
+/** The same for the headings: only a posted page's are read again. */
+async function siteToc(root, pages, before, postedFiles) {
+  const toc = extractHtmlToc(root, pages)
+  if (!before || !postedFiles) return toc
+  const kept = new Map(before.pages.map((page, index) => [page.file, before.toc.filter(row => row.page === index + 1)]))
+  return pages.flatMap((page, index) => {
+    const own = toc.filter(row => row.page === index + 1)
+    if (postedFiles.has(page.file) || !kept.has(page.file)) return own
+    return kept.get(page.file).map(row => ({ ...row, page: index + 1 }))
+  })
 }
 
 /**
  * The normal per-item publisher calls the SAME metadata/link step after
- * placement. It first rewrites the posted book manifest (`writeBookManifest`):
- * titles from the posted pages always, and the book's order when its declared
- * entries are given.
+ * placement. `decorateFiles` names the pages it placed. Only their entries in
+ * the contents list, the page list and the headings change; `bookEntries`, the
+ * course's declared order, says where a new one goes. Without `decorateFiles`
+ * every page is read again.
  */
 export async function refreshPublishedSiteReader(siteDir, { decorateFiles = null, bookEntries = null } = {}) {
   const root = resolve(siteDir)
-  if (!existsSync(join(root, 'app.html'))) return { files: [], pages: 0, skipped: [] }
-  const manifestRel = resolvePublishedBookManifest(root)
+  if (!existsSync(join(root, 'app.html'))) return { files: [], pages: 0, skipped: [], listChanges: [] }
+  const existing = await readBookManifest(root)
+  const manifestRel = existing.rel
   const manifestBefore = manifestRel ? await readFile(join(root, manifestRel), 'utf8') : null
-  await writeBookManifest(root, bookEntries)
+  const placed = decorateFiles ?? existing.pages.filter(page => typeof page?.file === 'string').map(page => `static/book/${page.file}`)
+  const { changes: listChanges } = await updateBookManifest(root,
+    new Set(placed.filter(file => file.startsWith('static/book/')).map(file => file.slice('static/book/'.length))), bookEntries ?? [])
+  // Said here so that both publishing routes show it before they push.
+  console.log(listChanges.length ? listChanges.map(change => `contents list: ${change}`).join('\n') : 'contents list: no change')
   const manifestChanged = Boolean(manifestRel) && manifestBefore !== await readFile(join(root, manifestRel), 'utf8')
   const current = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'))
   const entries = Object.entries(current.documents || {})
@@ -498,20 +561,21 @@ export async function refreshPublishedSiteReader(siteDir, { decorateFiles = null
   const courseId = document.record.classroomCourseId
   if (typeof courseId !== 'string' || !courseId.trim()) throw new Error('Installed app reader has no declared classroomCourseId; nothing refreshed')
   const { stdout } = await promisify(execFile)('git', ['-C', root, 'ls-files', '-z', '--', 'static'], { maxBuffer: 16 * 1024 * 1024 })
-  const { available, skipped } = await readPublishedSitePages(root, stdout.split('\0').filter(Boolean))
-  const redirects = siteAppRedirects(root, available, courseId)
-  const candidates = ['page-info.json', 'document-manifest.json', 'toc.json', 'manifest.json', ...redirects.keys(), ...available.map(page => page.file)]
-  const digest = async file => existsSync(join(root, file)) ? createHash('sha256').update(await readFile(join(root, file))).digest('hex') : null
-  const before = new Map(await Promise.all(candidates.map(async file => [file, await digest(file)])))
+  const { available: read, skipped } = await readPublishedSitePages(root, stdout.split('\0').filter(Boolean))
   const decorateSet = decorateFiles === null ? null : new Set(decorateFiles.flatMap(file => {
     const match = /^static\/book\/decks\/(.+\.html?)$/i.exec(file)
     return match ? [file, `static/book/readers/decks/${match[1]}`] : [file]
   }))
+  const available = decorateSet === null ? read : await keepUnpostedPages(root, read, decorateSet)
+  const redirects = siteAppRedirects(root, available, courseId)
+  const candidates = ['page-info.json', 'document-manifest.json', 'toc.json', 'manifest.json', ...redirects.keys(), ...available.map(page => page.file)]
+  const digest = async file => existsSync(join(root, file)) ? createHash('sha256').update(await readFile(join(root, file))).digest('hex') : null
+  const before = new Map(await Promise.all(candidates.map(async file => [file, await digest(file)])))
   await decoratePublishedSitePages(root, decorateSet === null ? available
     : available.filter(page => decorateSet.has(page.file)), courseId)
-  await writePublishedSiteReader(root, document, courseId, available)
+  await writePublishedSiteReader(root, document, courseId, available, decorateSet)
   const changed = await Promise.all(candidates.map(async file => before.get(file) !== await digest(file) ? file : null))
-  return { files: [...(manifestChanged ? [manifestRel] : []), ...changed.filter(Boolean)], pages: available.length, skipped }
+  return { files: [...(manifestChanged ? [manifestRel] : []), ...changed.filter(Boolean)], pages: available.length, skipped, listChanges }
 }
 
 /** Prepare already-published bytes through the ordinary file-copy pipeline. */

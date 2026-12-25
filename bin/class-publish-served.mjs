@@ -17,7 +17,7 @@ import { assertNoWalkthrough } from '../shared/deck-workflow.mjs'
 import { bookGit, bookSourceBindings, localMountedPath } from '../cli/lib/book-path.mjs'
 import { acquireDestinationCheckoutLock, isPendingPublicationAhead, stagePublishedTree } from '../cli/lib/publish-class-site.mjs'
 import { injectPublicationBridge } from '../server/lib/html-injector.mjs'
-import { refreshPublishedSiteReader } from '../server/lib/publish-copy.mjs'
+import { courseContentsList, refreshPublishedSiteReader } from '../server/lib/publish-copy.mjs'
 import { QUARTO_CONFIG_NAMES, declaredEntriesOfRevision } from '../server/lib/build-quarto-project.mjs'
 import { assertCleanHandoutArchive } from '../server/lib/student-companions.mjs'
 import { assertNoTeachingNotes, stripTeachingNotes } from '../shared/teaching-notes-strip.mjs'
@@ -142,6 +142,24 @@ function staleReview(message, priorObservedAt, before, after) {
   }))
 }
 
+/** What taking the course's whole contents list would change. Changes nothing. */
+export async function describeContentsList(site, courseCheckout) {
+  const { previous, pages } = await courseContentsList(site, declaredBookEntriesAt(courseCheckout).entries)
+  const names = new Set(previous.map(page => page.file)), next = new Map(pages.map(page => [page.file, page]))
+  const added = pages.filter(page => !names.has(page.file)), removed = previous.filter(page => !next.has(page.file))
+  const kept = previous.filter(page => next.has(page.file)).map(page => page.file)
+  const reordered = kept.join('\n') !== pages.filter(page => names.has(page.file)).map(page => page.file).join('\n')
+  const retitled = previous.filter(page => next.has(page.file) && next.get(page.file).title !== page.title)
+  return [
+    `The site lists ${previous.length} pages. The course's own list has ${pages.length} of the pages posted there.`,
+    ...added.map(page => `in    ${page.file}  ${page.title}`),
+    ...removed.map(page => `out   ${page.file}  ${page.title ?? ''}`.trimEnd()),
+    ...retitled.map(page => `title ${page.file}  ${next.get(page.file).title} (now ${page.title})`),
+    `The pages in both lists are in ${reordered ? 'a different' : 'the same'} order.`,
+    'Nothing was changed. No command applies this yet: switching the whole list needs its own approval.',
+  ]
+}
+
 export async function runServedPublish(argv) {
   // Each phase's wall time goes to stderr, so a real post reports where its
   // minutes went without changing what stdout says.
@@ -171,7 +189,7 @@ export async function runServedPublish(argv) {
   }
   const allBindings = bookSourceBindings(CONFIG_DIR, daemonStateSuffix(environment))
   const { matched: bindings, roots } = resolveQmdProjectRoots(allBindings, project)
-  // Every post republishes the book's order, so read it before anything is fetched.
+  // The course's order says where a new page goes. Read it before anything is fetched.
   const book = committedBookEntries(allBindings, bindings)
   console.log(`book order: ${book.entries.length} declared entries from ${book.from} at ${book.revision.slice(0, 12)}`)
   const base = getServerUrl(environment).replace(/\/$/, '')
@@ -183,6 +201,7 @@ export async function runServedPublish(argv) {
   }
   const projectInfoPath = `/api/projects/${encodeURIComponent(project)}?include=page-info`
   const record = await read(projectInfoPath)
+  if (record.test === true) throw new Error(`${project} is a test copy, so it cannot be posted: its page has the same name as the real one and would replace it`)
   const servedRoots = qmdRootPaths(record.documentRoots)
   if (servedRoots.size !== roots.size || [...roots].some(root => !servedRoots.has(root))) {
     throw new Error(`${project}: served QMD roots differ from the existing binding. `
@@ -435,7 +454,9 @@ export async function runServedPublish(argv) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    await runServedPublish(process.argv.slice(2))
+    const [mode, ...rest] = process.argv.slice(2)
+    if (mode === '--contents-list') console.log((await describeContentsList(...rest)).join('\n'))
+    else await runServedPublish([mode, ...rest])
   } catch (error) {
     console.error(`class-publish: ${error.message}`)
     process.exitCode = 1
