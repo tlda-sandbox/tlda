@@ -120,6 +120,7 @@ import { createDeferredNotificationWakes, DEFERRED_WAKE_CAUSE } from '../daemon/
 import { clearChannelGap, noteChannelGapNoOp } from '../daemon/channel-unreachable.mjs'
 import {
   createJsonlProcessBindingReconciler,
+  oncePerTurn,
   jsonlProcessBindingSignature,
   projectJsonlAgentsFromProcessBindings,
 } from '../daemon/jsonl-local-bindings.mjs'
@@ -3301,10 +3302,10 @@ function reconcileJsonlProcessBindings(reason) {
     })
 }
 
-_onPermissionLedgerProcessBindingChange = () => {
+_onPermissionLedgerProcessBindingChange = oncePerTurn(() => {
   if (!_serverReady) return
   reconcileJsonlProcessBindings('permission-ledger-session-binding')
-}
+})
 
 async function handleServerMessage(msg) {
   if (machineRpc.handleReply(msg)) return
