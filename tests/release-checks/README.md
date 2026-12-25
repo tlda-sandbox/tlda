@@ -1,0 +1,31 @@
+# Release checks
+
+`node bin/release-checks.mjs <commit>` tries the real app before a release and
+prints what passed and what failed. Exit 0 means nothing blocks the release. It
+never releases anything.
+
+It sends the commit's source to the check machine through `qtm-run`, builds it
+there as a release does, and runs `check.mjs`. Each run starts a private copy
+of the server and message broker with empty data, listening on `127.0.0.1` only
+(the run stops if anything else is open), and stops them when it ends.
+
+| File | What it does |
+|---|---|
+| `setup.sh <folder>` | Installs Node, the broker, both browsers and WebKit's missing libraries in one folder, without root. Every run calls it, so a cleared `/dev/shm` rebuilds itself. |
+| `run.sh` | Builds the commit, or reuses its build, and starts the checks. |
+| `app-copy.mjs` | Starts and stops the private copy. |
+| `people.mjs` | The made-up reader and agent, and what they send. |
+| `reader.mjs` | Opens the page, scrolls it, and records every painted frame. |
+| `chat-holds-still.mjs` | Item 1: nothing moves, goes blank or opens a gap while scrolled up. |
+
+Options: `--screens laptop,ipad,iphone`, `--settings changed,standard`, `--runs N`.
+Recordings and screenshots of failures go to `.scratch/release-checks/`.
+
+## Limits
+
+- WebKit on Linux is not Safari on an iPad. Its finger scrolling is imitated:
+  touch events plus the same scroll distance, with no glide.
+- Positions come from an IntersectionObserver, because reading them in an
+  animation frame sees text before the list has corrected itself.
+- A step marked `knownFault` prints on its own line and doesn't block. Remove
+  the mark in the release that fixes it.

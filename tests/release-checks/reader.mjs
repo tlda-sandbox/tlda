@@ -1,0 +1,367 @@
+// One person reading a chat in the real page: opens it, scrolls it, and records
+// what is painted on every frame.
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+export const SCREENS = {
+  laptop: { engine: 'chromium', label: 'Chromium, laptop', context: { viewport: { width: 1440, height: 900 } }, panel: { x: 110, y: 90, w: 560, h: 620 } },
+  ipad: { engine: 'webkit', label: 'WebKit, iPad', context: { viewport: { width: 1194, height: 834 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }, panel: { x: 110, y: 90, w: 520, h: 600 } },
+  iphone: { engine: 'webkit', label: 'WebKit, iPhone', context: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true }, panel: { x: 12, y: 90, w: 366, h: 600 } },
+}
+
+// Runs in the page. Positions are read by an IntersectionObserver made afresh
+// on each frame: its first report carries the geometry the browser is about to
+// paint, after resize observers have made their corrections. Reading in the
+// animation frame itself would see text mid-move and report jumps nobody sees.
+function installRecorder() {
+  if (window.__painted) return
+  const panel = () => {
+    let best = null
+    let area = 0
+    for (const log of document.querySelectorAll('.fleet-chat-log-anchored')) {
+      const box = log.getBoundingClientRect()
+      const seen = Math.max(0, Math.min(box.right, innerWidth) - Math.max(box.left, 0)) * Math.max(0, Math.min(box.bottom, innerHeight) - Math.max(box.top, 0))
+      if (seen > area) { area = seen; best = log }
+    }
+    return best
+  }
+  const find = mark => {
+    const log = panel()
+    if (!log) return null
+    const words = document.createTreeWalker(log, NodeFilter.SHOW_TEXT, { acceptNode: node => node.data.includes(mark) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP })
+    for (let node = words.nextNode(); node; node = words.nextNode()) {
+      const element = node.parentElement
+      // The one-line summary on a folded card repeats the text it hides.
+      if (element.closest('.activity-latest-prose')) continue
+      if (element.getClientRects().length) return element
+    }
+    return null
+  }
+  const visibleMarks = () => {
+    const log = panel()
+    if (!log) return []
+    const frame = log.getBoundingClientRect()
+    const seen = []
+    const words = document.createTreeWalker(log, NodeFilter.SHOW_TEXT)
+    for (let node = words.nextNode(); node; node = words.nextNode()) {
+      const mark = /\bq\d{5}\b/.exec(node.data)?.[0]
+      const element = node.parentElement
+      if (!mark || element.closest('.activity-latest-prose') || !element.getClientRects().length) continue
+      seen.push({ mark, top: element.getBoundingClientRect().top - frame.top })
+    }
+    return seen
+  }
+  let latest = 0
+  const state = { recording: 0, frames: [], mark: null }
+  const frame = recording => {
+    if (state.recording !== recording) return
+    const log = panel()
+    const at = performance.now()
+    if (!log) { state.frames.push({ at, panel: false }); requestAnimationFrame(() => frame(recording)); return }
+    const text = state.mark ? find(state.mark) : null
+    // The list draws only the rows near the panel, and holds the space of the
+    // others with a spacer above and one below. A spacer inside the panel is
+    // blank space. These elements outlive every redraw; rows do not, and a row
+    // added while this frame is being laid out would be missed.
+    const list = log.querySelector('.fleet-chat-anchored-slice')
+    const above = log.querySelector('[data-anchor-spacer="top"]')
+    const below = log.querySelector('[data-anchor-spacer="bottom"]')
+    const observer = new IntersectionObserver(entries => {
+      observer.disconnect()
+      if (state.recording !== recording) return
+      const boxes = new Map(entries.map(entry => [entry.target, entry.boundingClientRect]))
+      const box = boxes.get(log)
+      const end = boxes.get(list)
+      if (!box || !end) return
+      const inside = spacer => { const s = boxes.get(spacer); return s ? Math.max(0, Math.min(s.bottom, box.bottom) - Math.max(s.top, box.top)) : 0 }
+      const atEnd = (boxes.get(below)?.height ?? 1) < 1
+      // Redrawn since the frame began: look for the same words where they are now.
+      const textBox = text?.isConnected ? boxes.get(text) : state.mark ? find(state.mark)?.getBoundingClientRect() : null
+      state.frames.push({
+        at, panel: true,
+        top: textBox && (textBox.width || textBox.height) ? textBox.top - box.top : null,
+        blank: Math.max(inside(above), inside(below), atEnd ? 0 : Math.min(box.height, box.bottom - end.bottom), 0),
+        underLastLine: atEnd ? box.bottom - end.bottom : null,
+        height: box.height, following: log.hasAttribute('data-chat-tail-pinned'),
+      })
+    })
+    for (const target of [log, list, above, below, text]) if (target) observer.observe(target)
+    requestAnimationFrame(() => frame(recording))
+  }
+  window.__painted = {
+    panel, find, visibleMarks,
+    start: mark => { state.mark = mark; state.frames = []; const recording = ++latest; state.recording = recording; requestAnimationFrame(() => frame(recording)) },
+    stop: () => { state.recording = 0; return state.frames },
+    count: () => state.frames.length,
+    position: mark => {
+      const text = find(mark)
+      const log = panel()
+      return text && log ? text.getBoundingClientRect().top - log.getBoundingClientRect().top : null
+    },
+    // Playwright cannot scroll a touch page with a finger, so this sends the
+    // page the touch events a drag makes and moves the list by the same amount.
+    finger: async distance => {
+      const log = panel()
+      const box = log.getBoundingClientRect()
+      const x = box.left + box.width / 2
+      let y = box.top + box.height / 2
+      const touch = type => {
+        const point = { identifier: 1, target: log, clientX: x, clientY: y, pageX: x, pageY: y }
+        // WebKit has touch events here but refuses to construct a Touch.
+        let finger = point
+        try { finger = new Touch(point) } catch { /* the plain point carries the same fields */ }
+        const points = type === 'touchend' ? [] : [finger]
+        let event
+        try { event = new TouchEvent(type, { bubbles: true, cancelable: true, touches: points, targetTouches: points, changedTouches: points }) }
+        catch { event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: points, targetTouches: points, changedTouches: points }) }
+        log.dispatchEvent(event)
+      }
+      touch('touchstart')
+      const steps = Math.max(1, Math.ceil(Math.abs(distance) / 60))
+      for (let step = 0; step < steps; step++) {
+        await new Promise(resolve => requestAnimationFrame(resolve))
+        y -= distance / steps
+        touch('touchmove')
+        log.scrollTop += distance / steps
+      }
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      touch('touchend')
+    },
+  }
+}
+
+// The app lays out a new reader's own panels. Keep the chat it made, close the
+// rest, and put it where the whole panel is on screen and clear of the tools.
+async function placePanel(page, { panel, mode, mine }) {
+  const { x, y, w, h } = panel
+  await page.waitForFunction(owner => window.__tldraw_editor__.getCurrentPageShapes()
+    .some(shape => shape.type === 'fleet-chat' && shape.props.deviceId === owner && document.querySelector(`[data-shape-id="${shape.id}"] .fleet-chat-log`)), mine, { timeout: 60_000 })
+  await page.evaluate(({ size, mode, mine }) => {
+    const editor = window.__tldraw_editor__
+    const own = editor.getCurrentPageShapes().filter(shape => shape.type.startsWith('fleet-') && shape.props.deviceId === mine)
+    const chat = own.find(shape => shape.type === 'fleet-chat')
+    editor.deleteShapes(own.filter(shape => shape !== chat).map(shape => shape.id))
+    editor.updateShape({ id: chat.id, type: chat.type, props: { ...size, filter: [[['dm', 'gardener']]], trafficMode: mode } })
+    window.__checksPanel = { id: chat.id }
+  }, { size: { w, h }, mode, mine })
+  // The app also moves its panels as it settles, so move this one only when it
+  // has stopped, and stop when it has stayed put.
+  return page.waitForFunction(({ x, y, w }) => {
+    const editor = window.__tldraw_editor__
+    const held = window.__checksPanel
+    const shape = editor.getShape(held.id)
+    const drawn = [...document.querySelectorAll(`[data-shape-id="${held.id}"]`)].find(item => item.querySelector('.fleet-chat-log'))
+    if (!drawn) return false
+    const box = drawn.getBoundingClientRect()
+    const still = held.last && Math.abs(held.last[0] - box.left) < 1 && Math.abs(held.last[1] - box.top) < 1
+    held.last = [box.left, box.top]
+    if (!still) { held.stays = 0; return false }
+    const [dx, dy] = [x - box.left, y - box.top]
+    if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return ++held.stays >= 3
+    const scale = box.width / w
+    editor.updateShape({ id: shape.id, type: shape.type, x: shape.x + dx / scale, y: shape.y + dy / scale })
+    held.last = null
+    return false
+  }, { x, y, w }, { polling: 250, timeout: 20_000 }).then(() => true, () => false)
+}
+
+export class Reader {
+  /** @param {{browser: import('playwright').Browser, origin: string, project: string, screen: string, seat: string, mode: string}} options */
+  static async open({ browser, origin, project, screen, seat, mode }) {
+    const reader = new Reader()
+    const { context: contextOptions, panel, engine } = SCREENS[screen]
+    Object.assign(reader, { seat, screen, touch: engine === 'webkit', arrived: new Set(), pageErrors: [], notes: [], olderPages: 0, held: null })
+    reader.context = await browser.newContext(contextOptions)
+    const page = reader.page = await reader.context.newPage()
+    page.setDefaultTimeout(20_000)
+    page.on('pageerror', error => reader.pageErrors.push(String(error?.message || error).slice(0, 300)))
+    page.on('console', message => { if (message.text().includes('[chat-scroll]')) reader.notes.push(message.text().slice(0, 300)) })
+    await page.addInitScript(device => {
+      localStorage.setItem('tlda-device-id', device)
+      localStorage.setItem('fleet-hud-expanded', '1')
+    }, `checks-${seat}`)
+    // The page's own connection to the copy's server, passed through untouched.
+    // A check can hold back a page of older messages, as a slow network would.
+    await page.routeWebSocket(/\/ws\/fleet/, socket => {
+      const server = socket.connectToServer()
+      socket.onMessage(message => server.send(message))
+      server.onMessage(message => {
+        const text = String(message)
+        const older = text.includes('"filter-events"') && /"requestBefore":"/.test(text)
+        const deliver = () => {
+          for (const [mark] of text.matchAll(/[qz]\d{5}/g)) reader.arrived.add(mark)
+          if (older) reader.olderPages++
+          socket.send(message)
+        }
+        if (older && reader.held) reader.held.push(deliver)
+        else deliver()
+      })
+    })
+    Object.assign(reader, { origin, project, mode, panel })
+    await reader.load()
+    return reader
+  }
+
+  /** Opens the page, or opens it again if the chat has got stuck. */
+  async load() {
+    const { page, origin, project, screen, seat, mode, panel } = this
+    let placed = false
+    for (let attempt = 1; !placed; attempt++) {
+      await page.goto(`${origin}/?project=${project}&pw=1&name=reader`)
+      await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+      placed = await placePanel(page, { panel, mode, mine: `checks-${seat}` })
+      if (!placed && attempt === 3) throw new Error(`The chat panel could not be put on screen (${screen}, ${seat})`)
+    }
+    await page.evaluate(installRecorder)
+    await page.waitForFunction(() => window.__painted.visibleMarks().length > 0, null, { timeout: 30_000 }).catch(async () => {
+      const seen = await page.evaluate(id => {
+        const editor = window.__tldraw_editor__
+        const shape = editor.getShape(window.__checksPanel?.id || id)
+        return {
+          shape: shape && { x: shape.x, y: shape.y, props: shape.props, hidden: editor.isShapeHidden(shape) },
+          drawn: !!document.querySelector(`[data-shape-id="${id}"]`), logs: document.querySelectorAll('.fleet-chat-log-anchored').length,
+          text: window.__painted.panel()?.textContent.slice(0, 200), kinds: editor.getCurrentPageShapes().map(item => item.type),
+          camera: editor.getCamera(), stored: { ...localStorage },
+        }
+      }, `shape:checks-${seat}`)
+      throw new Error(`The chat panel never showed a message (${screen}, ${seat}). On the page: ${JSON.stringify(seen)}`)
+    })
+    await this.settle()
+    // What the end of a chat normally looks like here, to compare against.
+    const rest = await this.record(null, () => sleep(300))
+    const line = rest.at(-1)
+    if (!line?.following || line.underLastLine === null) throw new Error(`The chat did not open at its newest message (${screen}, ${seat}): ${JSON.stringify(line)}`)
+    this.restingGap = line.underLastLine
+  }
+
+  position(mark) { return this.page.evaluate(m => window.__painted.position(m), mark) }
+
+  async scroll(distance) {
+    if (this.touch) return this.page.evaluate(d => window.__painted.finger(d), distance)
+    const box = await this.page.evaluate(() => { const b = window.__painted.panel().getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 } })
+    await this.page.mouse.move(box.x, box.y)
+    await this.page.mouse.wheel(0, distance)
+  }
+
+  /** Waits until nothing on screen has moved for a while. */
+  async settle(quiet = 400) {
+    const deadline = Date.now() + 15_000
+    let before = null
+    let since = Date.now()
+    while (Date.now() < deadline) {
+      const now = JSON.stringify((await this.page.evaluate(() => window.__painted.visibleMarks())).map(({ mark, top }) => [mark, Math.round(top)]))
+      if (now !== before) { before = now; since = Date.now() } else if (Date.now() - since >= quiet) return
+      await sleep(50)
+    }
+    throw new Error(`The chat never came to rest (${this.screen}, ${this.seat})`)
+  }
+
+  /** Scrolls, as a person would, until `mark` sits `fraction` of the way down the panel. */
+  async read(mark, fraction = 0.35) {
+    const height = await this.page.evaluate(() => window.__painted.panel().clientHeight)
+    const deadline = Date.now() + 90_000
+    while (Date.now() < deadline) {
+      const top = await this.position(mark)
+      if (top !== null) {
+        const off = top - height * fraction
+        if (Math.abs(off) < 24) {
+          await this.settle()
+          const rested = await this.position(mark)
+          if (rested !== null && Math.abs(rested - height * fraction) < 40) return
+          continue
+        }
+        await this.scroll(Math.max(-height * 0.8, Math.min(height * 0.8, off)))
+      } else {
+        const seen = (await this.page.evaluate(() => window.__painted.visibleMarks())).map(item => item.mark).sort()
+        // Marks count up through the conversation, so they say which way to go.
+        await this.scroll(!seen.length || mark < seen[0] ? -height * 0.8 : height * 0.8)
+      }
+      await sleep(90)
+    }
+    throw new Error(`Could not scroll to ${mark} (${this.screen}, ${this.seat}); on screen: ${(await this.page.evaluate(() => window.__painted.visibleMarks())).map(item => item.mark).join(' ')}`)
+  }
+
+  /** Back to the newest message: scrolls down, then presses the arrow if that stalls. */
+  async toNewest() {
+    const height = await this.page.evaluate(() => window.__painted.panel().clientHeight)
+    const following = () => this.page.evaluate(() => window.__painted.panel().hasAttribute('data-chat-tail-pinned'))
+    const where = async () => JSON.stringify((await this.page.evaluate(() => window.__painted.visibleMarks())).at(-1))
+    const deadline = Date.now() + 90_000
+    let before = null
+    while (Date.now() < deadline) {
+      if (await following()) { await this.settle(); return }
+      const now = await where()
+      if (now !== before) await this.scroll(height * 0.9)
+      else if (await this.page.locator('.fleet-go-bottom:visible').count()) await this.press('.fleet-go-bottom:visible').catch(() => {})
+      else await this.scroll(-80)
+      before = now
+      await sleep(120)
+    }
+    throw new Error(`Could not get back to the newest message (${this.screen}, ${this.seat})`)
+  }
+
+  /** Records every painted frame while `during` runs. */
+  async record(mark, during) {
+    await this.startRecording(mark)
+    try { await during() } finally { this.lastFrames = await this.stopRecording() }
+    return this.lastFrames
+  }
+  async startRecording(mark) {
+    await this.page.evaluate(m => window.__painted.start(m), mark)
+    await this.page.waitForFunction(() => window.__painted.count() >= 5)
+  }
+  stopRecording() { return this.page.evaluate(() => window.__painted.stop()) }
+
+  async waitToArrive(mark, ms = 15_000) {
+    const deadline = Date.now() + ms
+    while (!this.arrived.has(mark)) {
+      if (Date.now() > deadline) throw new Error(`${mark} never reached the page (${this.screen}, ${this.seat})`)
+      await sleep(20)
+    }
+  }
+  /** Scrolls up a little, and returns the passage then being read. */
+  async readNearNewest(distance = 170) {
+    await this.scroll(-distance)
+    await this.settle()
+    const height = await this.page.evaluate(() => window.__painted.panel().clientHeight)
+    const seen = (await this.page.evaluate(() => window.__painted.visibleMarks())).filter(item => item.top > 10 && item.top < height * 0.8)
+    if (!seen.length) throw new Error(`No text on screen just above the newest message (${this.screen}, ${this.seat})`)
+    return seen[0].mark
+  }
+  holdOlder() { this.held = [] }
+  releaseOlder() { const held = this.held || []; this.held = null; for (const deliver of held) deliver(); return held.length }
+  async press(selector) {
+    const target = this.page.locator(selector).first()
+    if (this.touch) await target.tap({ timeout: 5000 }); else await target.click({ timeout: 5000 })
+  }
+  close() { return this.context.close() }
+}
+
+/**
+ * What a recording shows, against how it looked just before.
+ * `moved` is the furthest the text being read got from where it was, in
+ * pixels. `mayMove` is for a step where the reader's own press moves it.
+ */
+export function judge(frames, { restingGap, mayMove = false }) {
+  const painted = frames.filter(frame => frame.panel)
+  const start = painted[0]
+  const problems = []
+  if (painted.length < 10) problems.push(`only ${painted.length} frames were recorded, too few to judge`)
+  if (painted.length < frames.length) problems.push(`the whole panel was missing for ${frames.length - painted.length} frames`)
+  if (start?.following) problems.push('the chat was still at its newest message, so nobody was scrolled up')
+  if (start && start.top === null) problems.push('the text to follow was not on screen at the start')
+  // How long something lasted: each frame stays up until the next one.
+  const lasted = is => Math.round(painted.reduce((sum, frame, i) => sum + (is(frame) && painted[i + 1] ? painted[i + 1].at - frame.at : 0), 0))
+  const most = value => painted.reduce((top, frame) => Math.max(top, value(frame)), 0)
+  const moved = start?.top == null ? 0 : painted.reduce((far, frame) => frame.top !== null && Math.abs(frame.top - start.top) > Math.abs(far) ? frame.top - start.top : far, 0)
+  const missing = painted.filter(frame => frame.top === null).length
+  if (!mayMove) {
+    if (Math.abs(moved) > 1) problems.push(`the text being read moved ${Math.round(Math.abs(moved))} px ${moved > 0 ? 'down' : 'up'}`)
+    if (missing) problems.push(`the text being read disappeared for ${lasted(frame => frame.top === null)} ms`)
+  }
+  const blank = most(frame => frame.blank)
+  if (blank > 8) problems.push(`${Math.round(blank)} px of the panel went blank for ${lasted(frame => frame.blank > 8)} ms`)
+  const over = frame => frame.underLastLine === null ? 0 : frame.underLastLine - restingGap
+  const gap = most(over)
+  if (gap > 1) problems.push(`a ${Math.round(gap)} px gap opened below the last line for ${lasted(frame => over(frame) > 1)} ms`)
+  return { ok: !problems.length, problems, moved, missing, blank, gap, frames: painted.length, at: painted.length ? Math.round(painted.length / ((painted.at(-1).at - start.at) / 1000)) : 0 }
+}
