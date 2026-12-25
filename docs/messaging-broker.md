@@ -92,7 +92,10 @@ first request or 60s after start. It reads `ctl` ahead of `msg`, surfaces each
 notice through the harness channel, and acknowledges it. Until a Claude has
 called a tool, a notice shown may have reached no listener, so it is handed
 back and shown again after 15, 30, 60, 120 and 240s, then acknowledged; a
-woken Claude has no prompt, and this notice starts its first turn. A notice the harness
+woken Claude has no prompt, and this notice starts its first turn. It is not
+shown again once Claude's own session file records that it arrived
+(`mcp-server/lib/claude-notice-receipts.mjs`): a Claude at its usage limit
+receives every notice and can call no tool. A notice the harness
 could not surface is negatively acknowledged with a delay and comes back; a
 malformed one is terminated. A notice taken and never answered (the process
 died holding it) is redelivered after `ackWait`.

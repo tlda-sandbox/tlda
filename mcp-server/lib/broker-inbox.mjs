@@ -54,6 +54,12 @@ export function createBrokerInbox({
   // handler may register after the MCP shows a notice, and the notice is then
   // gone with no error; its first tool call is the proof it listens.
   heard = () => true,
+  // What the harness itself records of the notices it received, looked at
+  // before one shown unheard is shown again: `position()` is where that record
+  // ends now, `received(payload, info, position)` whether the notice was added
+  // to it since. A tool call is no substitute: it can come from a turn
+  // something else started, after the notice was lost.
+  receipts = null,
   unheardRetryDelaysMs = UNHEARD_RETRY_DELAYS_MS,
   // How many failed showings before a notification is given up on and
   // terminated, and what to record when that happens. Unbounded by default.
@@ -121,6 +127,8 @@ export function createBrokerInbox({
       return
     }
     let surfaced = false
+    let received = false
+    let position = null
     let failure = 'the harness declined it'
     const key = m.subject.endsWith('.msg') ? m.subject : `${m.subject}\0${m.seq}`
     let state = deliveryState.get(key)
@@ -139,7 +147,9 @@ export function createBrokerInbox({
         catch (error) { log(`[broker-inbox] could not renew notification: ${error.message}`) }
       }, Math.max(1, Math.floor(ackWaitMs / 3)))
       renewal.unref?.()
-      surfaced = await surface(payload, state, m.info)
+      if (receipts && state.shownFrom !== undefined) received = await receipts.received(payload, m.info, state.shownFrom)
+      if (receipts && !received && !heard()) position = await receipts.position()
+      surfaced = received || await surface(payload, state, m.info)
       if (surfaced === 'hold') {
         state.heldSinceMs ??= Date.now()
         try { m.nak(holdRecheckMs) } catch (error) { if (!stopped) log(`[broker-inbox] could not hand back a held notification (subject ${m.subject}): ${error.message}`) }
@@ -163,7 +173,9 @@ export function createBrokerInbox({
     }
     // After stop() the connection is closed and the broker will redeliver
     // whatever was not acknowledged; there is nothing to report.
-    if (surfaced && !heard()) {
+    if (received) log(`[broker-inbox] the harness already has a notification (subject ${m.subject}); not showing it again`)
+    if (surfaced && !received && !heard()) {
+      if (receipts) state.shownFrom ??= position
       const attempt = m.info?.deliveryCount || 1
       if (attempt <= unheardRetryDelaysMs.length) {
         const delayMs = unheardRetryDelaysMs[attempt - 1]

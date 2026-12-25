@@ -5,7 +5,7 @@
 // without progress); the inbox, the harness surface and the panes are real.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -28,7 +28,7 @@ writeFileSync(join(configDir, 'daemon.yaml'), [
 
 const { createBrokerInbox } = await import('./lib/broker-inbox.mjs')
 const { NOTIFY_STREAM, notifySubject } = await import('../shared/fleet-notify-subjects.mjs')
-const { surfaceBrokerNotice, initFleet, recordInboxNoticeRead, __resetTerminalNoticeGateForTest, __closeFleetChannelForTest } = await import('./fleet-tools.mjs')
+const { surfaceBrokerNotice, claudeBrokerReceipts, initFleet, recordInboxNoticeRead, __resetTerminalNoticeGateForTest, __closeFleetChannelForTest } = await import('./fleet-tools.mjs')
 // initFleet opens the fleet channel, which would keep reconnecting to nothing.
 test.after(() => __closeFleetChannelForTest())
 
@@ -331,6 +331,38 @@ for (const held of [false, true]) {
     assert.equal(record.deliveryCount, 1)
   })
 }
+
+// At its usage limit a Claude takes every notice and calls no tool. What it
+// writes to its session file is the channel message fleet-tools sent it.
+test('claude: a notice its session file shows it received is not sent again, though it called no tool', { timeout: 30_000 }, async t => {
+  harnessEnv(t, 'claude')
+  const claudeDir = mkdtempSync(join(tmpdir(), 'claude-config-'))
+  const saved = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CLAUDE_CODE_SESSION_ID: process.env.CLAUDE_CODE_SESSION_ID }
+  Object.assign(process.env, { CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_CODE_SESSION_ID: 'limited' })
+  t.after(() => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value } })
+  const project = join(claudeDir, 'projects', '-garden')
+  mkdirSync(project, { recursive: true })
+  const escape = text => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
+  const sent = []
+  let listening = false
+  initFleet({ notification: async ({ params: { content, meta } }) => {
+    sent.push(content)
+    if (!listening) { listening = true; return }
+    const attributes = Object.entries(meta).map(([key, value]) => ` ${key}="${escape(value)}"`).join('')
+    appendFileSync(join(project, 'limited.jsonl'), JSON.stringify({ type: 'queue-operation', operation: 'enqueue', content: `<channel source="tlda"${attributes}>\n${content}\n</channel>` }) + '\n')
+  } })
+  const broker = fakeBroker()
+  const inbox = createBrokerInbox({
+    url: 'ws://broker.invalid', agentId: AGENT, surface: surfaceBrokerNotice, loadClient: broker.client,
+    heard: () => false, receipts: claudeBrokerReceipts(), unheardRetryDelaysMs: [200, 200, 200, 200], log: () => {},
+  })
+  t.after(() => inbox.stop())
+  await inbox.start()
+  const record = broker.publish({ text: 'Stop: the build is broken.', eventIds: ['chat#9007'], cls: 'ctl' })
+  assert.ok(await until(() => record.acked), 'acknowledged')
+  await sleep(1000)
+  assert.equal(sent.length, 2, 'the lost first showing, then the one Claude received')
+})
 
 // --- Codex ---------------------------------------------------------------
 
