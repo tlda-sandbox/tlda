@@ -746,7 +746,7 @@ export function createFleetRouter({ fleetStore, broadcastEvent, broadcastState, 
     try {
       let knownProjects = []
       let projectParents = {}
-      if (req.query.project || String(req.query.options) === '1') {
+      if (req.query.project || req.query.find || String(req.query.options) === '1') {
         knownProjects = (await listProjects()).map(project => project.name)
         projectParents = req.app.locals.projectPickerParents?.() || {}
         // Use precisely the visible picker's hierarchy, including the primary

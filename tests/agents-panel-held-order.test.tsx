@@ -103,13 +103,14 @@ async function loadPicker(live: Record<string, unknown>) {
     ...model, ...order, sortableAgent, useHeldOrder, agentDisplayLabel: model.fleetAgentDisplayLabel,
     useState: React.useState, useRef: React.useRef, useCallback: React.useCallback, useMemo: React.useMemo,
     useEffect: React.useEffect, useLayoutEffect: React.useLayoutEffect, useSyncExternalStore: React.useSyncExternalStore,
-    ROW_CLOCK_MS: 10000, FILTER_LIST_LOAD_MS: 60, agentId: (row: Row) => row.id, loadAwakeFleetAgents: async () => [], ...live,
+    ROW_CLOCK_MS: 10000, FILTER_LIST_LOAD_MS: 60, FILTER_SEARCH_PAUSE_MS: 20, agentId: (row: Row) => row.id, loadAwakeFleetAgents: async () => [],
+    findFleetAgents: async () => null, ...live,
   }
   const usePicker = new Function(...Object.keys(deps), stripTypeScriptTypes(`
     ${hooks.replaceAll('export function', 'function')}
     function usePicker(choiceAgents, choiceQuery, choiceScope, tasks) {
       ${picker}
-      return { families, view, setView, visibleFilterRows, getTasksForAgent, setOrderSettled }
+      return { families, view, setView, visibleFilterRows, getTasksForAgent, setOrderSettled, findMoreRef }
     }
   `) + '\nreturn usePicker')(...Object.values(deps))
   return { usePicker, order }
@@ -179,6 +180,55 @@ test('the Filter tab sorts its first load into place as it arrives, then holds',
   await missing.wait(120)
   assert.equal(await missing.show(a, b, d), 'bda', 'an agent that never arrives does not keep the list moving')
   await missing.close()
+})
+
+test('searching the Filter tab asks the server for agents the page does not hold', async t => {
+  const metadata = { projects: [], spawnModels: [] }
+  const hover = { subscribe: () => () => {}, getDirectoryMetadata: () => metadata }
+  const asked: { text: string; cursor: string | null; signal: AbortSignal }[] = []
+  let fail = false
+  const { usePicker } = await loadPicker({
+    getPref: () => ({ sort: 'name', asc: true }), useFleetAgentHoverActions: () => hover,
+    findFleetAgents: async (text: string, cursor: string | null, signal: AbortSignal) => {
+      asked.push({ text, cursor, signal })
+      if (fail) throw new Error('offline')
+      return cursor ? null : 'page-2'
+    },
+  })
+  t.mock.method(console, 'warn', () => {})
+  const none: never[] = []
+  let state: ReturnType<typeof usePicker>
+  function Probe({ query }: { query: string }) {
+    const current = usePicker(none, query, 'all', none)
+    React.useLayoutEffect(() => { state = current })
+    return null
+  }
+  const root = createRoot(document.getElementById('root')!)
+  t.after(() => act(async () => root.unmount()))
+  const type = (query: string) => act(async () => root.render(h(Probe, { query })))
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 60)) })
+  const more = async () => { await act(async () => state.findMoreRef.current()) ; await settle() }
+  const calls = () => asked.map(call => [call.text, call.cursor])
+
+  await type('')
+  await settle()
+  assert.deepEqual(calls(), [], 'an empty box searches nothing')
+  await type('pro')
+  await type('proof ')
+  await settle()
+  assert.deepEqual(calls(), [['proof', null]], 'only the finished word is searched')
+  await more()
+  await more()
+  assert.deepEqual(calls(), [['proof', null], ['proof', 'page-2']], 'scrolling reads the rest, once')
+  fail = true
+  await type('other')
+  assert.equal(asked[0].signal.aborted, true, 'typing on cancels the earlier search')
+  await settle()
+  fail = false
+  await more()
+  assert.deepEqual(calls().slice(2), [['other', null], ['other', null]], 'a failed search is tried again')
+  await type('')
+  assert.equal(state!.findMoreRef.current, null, 'a cleared box pages the list as before')
 })
 
 test('chat folds a large family, searches behind it, and restores the fold and held sort', async () => {

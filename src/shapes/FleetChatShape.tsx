@@ -97,7 +97,7 @@ import { ACTIVITY_DELIVERY_STAGES } from '../../shared/activity-delivery-counter
 import { chatFilterAgentRows, fleetAgentExactName, fleetAgentListed, formatFleetAgentSpawnOptions, getFleetAgentNickColor } from './FleetAgentDirectoryModel'
 import { clickColumn, normalizeAgentsView } from './fleet-agent-panel-order'
 import { choiceTaskChips } from './fleet-task-inbox.mjs'
-import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
+import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, findFleetAgents, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
 import { rankSearchResults } from '../fleet/search-query'
 import { semanticSearchRequest, threadSearchRequests } from '../fleet/thread-search-request.mjs'
 // @ts-ignore — vanilla JS module
@@ -9495,6 +9495,8 @@ function FleetUnreadAgentRail({
 // How long the Filter tab goes on sorting its first load into place, from the
 // first name listed: on a slow page nothing arrives for longer than this.
 const FILTER_LIST_LOAD_MS = 5000
+// How long typing pauses before the Filter tab searches the server.
+const FILTER_SEARCH_PAUSE_MS = 250
 
 /** Filter mode — uses native click listeners to bypass tldraw event interception */
 export function FleetChatFilterMode({
@@ -9564,6 +9566,34 @@ export function FleetChatFilterMode({
   const visibleFilterRows = useMemo(() => chatFilterAgentRows(filterRows, choiceQuery, choiceScope), [filterRows, choiceQuery, choiceScope])
   const matchingAgents = useMemo(() => visibleFilterRows.map(row => row.agent), [visibleFilterRows])
   const families = useAgentDirectoryFamilies(matchingAgents, view, tasks, choiceQuery.trim())
+  // The rows above search the agents this page holds. Sleeping ones may not be
+  // held yet, so ask the server too; its matches then join those rows.
+  const findMoreRef = useRef<(() => void) | null>(null)
+  const findText = choiceQuery.trim()
+  useEffect(() => {
+    if (!findText) return
+    const controller = new AbortController()
+    let cursor: string | null = null
+    let busy = false
+    let done = false
+    const find = async () => {
+      if (busy || done) return
+      busy = true
+      try {
+        cursor = await findFleetAgents(findText, cursor, controller.signal)
+        done = !cursor
+      } catch (error) {
+        // Typing on cancels a search. After a real failure the held agents are
+        // still searched, and scrolling the list tries again.
+        if (!controller.signal.aborted) console.warn('[fleet-chat] agent search failed:', error)
+      } finally {
+        busy = false
+      }
+    }
+    const wait = window.setTimeout(find, FILTER_SEARCH_PAUSE_MS)
+    findMoreRef.current = find
+    return () => { window.clearTimeout(wait); controller.abort(); findMoreRef.current = null }
+  }, [findText])
   const { startDrag } = usePillDrag()
 
   useEffect(() => {
@@ -10111,7 +10141,8 @@ export function FleetChatFilterMode({
                 setOrderSettled(true)
                 const el = e.currentTarget
                 if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
-                  void loadNextAgentsPage()
+                  if (findMoreRef.current) findMoreRef.current()
+                  else void loadNextAgentsPage()
                 }
               }}
             >
