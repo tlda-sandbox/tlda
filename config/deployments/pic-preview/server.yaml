@@ -18,10 +18,10 @@ appName: PIC preview
 #
 # So gating is off here, and that is the deliberate difference from pic. It is
 # the whole reason the surface can be opened by a plain link: with gating on,
-# every way in carries `?token=`, and a token in a URL persists into the
-# browser profile it is opened in and changes who that person is in their own
-# app. A tailscale-auth link is what was asked for and this is what makes one
-# possible. `live` — the box Skip works on — is configured the same way.
+# every way in carries `?token=`, and a token in a URL persists into the browser
+# profile it is opened in and changes who that person is in their own app. A
+# tailscale-auth link is what was asked for and this is what makes one possible.
+# `live` — the box in daily use — is configured the same way.
 #
 # With gating off, shared bearer admission resolves to the operator identity;
 # classroom membership is checked separately. This box must never be funneled.

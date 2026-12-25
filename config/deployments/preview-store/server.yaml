@@ -3,19 +3,11 @@
 appName: PIC preview
 
 # GATED, LIKE THE PUBLISHED SITE, BECAUSE IT IS THE PUBLISHED SITE WITH A
-# DIFFERENT CONFIG PATCHED IN. Skip, 2026-09-21: *"a preview matches the fking
-# published version"*, following *"i never said the preview store was
-# ungated"*. So the preview has no auth posture of its own to decide: its
-# static half is public-read exactly as the published one is, and its store is
-# gated and per-person identically to the live store. Same mechanism, same
-# settings, which is also what makes switching one over to the other trivial.
-#
-# THIS FILE PREVIOUSLY SAID THE OPPOSITE IN HIS NAME. It read "nobody asked for
-# the token gate and it is on its way out", attributed to a ruling of his. He
-# had said nobody asked for token auth and that it is trivially disabled in
-# config; turning it off *here*, on a funnelled box, was my inference wearing
-# his name. Recorded rather than quietly deleted, because a wrong attribution
-# in a config comment is how one becomes a constraint nobody can trace.
+# DIFFERENT CONFIG PATCHED IN. A preview matches the published version. So the
+# preview has no auth posture of its own to decide: its static half is
+# public-read exactly as the published one is, and its store is gated and
+# per-person identically to the live store. Same mechanism, same settings,
+# which is also what makes switching one over to the other trivial.
 tokenGating: true
 
 tokensFromEnvironmentOnly: true
