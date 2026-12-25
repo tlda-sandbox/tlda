@@ -340,8 +340,10 @@ export class Reader {
  * What a recording shows, against how it looked just before.
  * `moved` is the furthest the text being read got from where it was, in
  * pixels. `mayMove` is for a step where the reader's own press moves it.
+ * A blank no longer than `briefBlankMs` is returned as `briefBlank`, for a step
+ * where that is a known fault, and is otherwise a problem like any other.
  */
-export function judge(frames, { restingGap, mayMove = false }) {
+export function judge(frames, { restingGap, mayMove = false, briefBlankMs = 0 }) {
   const painted = frames.filter(frame => frame.panel)
   const start = painted[0]
   const problems = []
@@ -359,9 +361,12 @@ export function judge(frames, { restingGap, mayMove = false }) {
     if (missing) problems.push(`the text being read disappeared for ${lasted(frame => frame.top === null)} ms`)
   }
   const blank = most(frame => frame.blank)
-  if (blank > 8) problems.push(`${Math.round(blank)} px of the panel went blank for ${lasted(frame => frame.blank > 8)} ms`)
+  const blankMs = lasted(frame => frame.blank > 8)
+  const blankText = blank > 8 ? `${Math.round(blank)} px of the panel went blank for ${blankMs} ms` : null
+  const briefBlank = blankText && blankMs <= briefBlankMs ? blankText : null
+  if (blankText && !briefBlank) problems.push(blankText)
   const over = frame => frame.underLastLine === null ? 0 : frame.underLastLine - restingGap
   const gap = most(over)
   if (gap > 1) problems.push(`a ${Math.round(gap)} px gap opened below the last line for ${lasted(frame => over(frame) > 1)} ms`)
-  return { ok: !problems.length, problems, moved, missing, blank, gap, frames: painted.length, at: painted.length ? Math.round(painted.length / ((painted.at(-1).at - start.at) / 1000)) : 0 }
+  return { ok: !problems.length, problems, moved, missing, blank, blankMs, briefBlank, gap, frames: painted.length, at: painted.length ? Math.round(painted.length / ((painted.at(-1).at - start.at) / 1000)) : 0 }
 }

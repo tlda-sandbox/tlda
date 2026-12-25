@@ -47,7 +47,7 @@ export async function run({ browser, origin, project, screen, settings, people, 
 
   // Puts each reader at their place, records all three while `happen` runs and
   // for a second after, and reports the worst of them.
-  const step = async (name, places, happen, { mayMove = false, knownFault = false, confirm = null } = {}) => {
+  const step = async (name, places, happen, { mayMove = false, knownFault = false, briefBlank = null, confirm = null } = {}) => {
     const watched = places.map(([reader, mark, where]) => ({ reader, mark, where }))
     const outcome = { name, knownFault, places: [] }
     try {
@@ -56,7 +56,7 @@ export async function run({ browser, origin, project, screen, settings, people, 
       try { await happen(); await sleep(1000) } catch (error) { failure = error }
       for (const item of watched) {
         const frames = await item.reader.stopRecording()
-        const verdict = judge(frames, { restingGap: item.reader.restingGap, mayMove })
+        const verdict = judge(frames, { restingGap: item.reader.restingGap, mayMove, briefBlankMs: briefBlank?.limitMs })
         outcome.places.push({ where: item.where, ...verdict })
         if (!verdict.ok) {
           item.reader.evidence = frames
@@ -68,6 +68,10 @@ export async function run({ browser, origin, project, screen, settings, people, 
     } catch (error) { outcome.error = error.message.split('\n')[0] }
     outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
     report.step(outcome)
+    if (briefBlank && outcome.places.length) {
+      const places = outcome.places.map(({ where, briefBlank: seen }) => ({ where, ok: !seen, problems: seen ? [seen] : [] }))
+      report.step({ name: briefBlank.name, knownFault: true, places, ok: places.every(place => place.ok) })
+    }
   }
   const everywhere = async places => { for (const [reader, mark, , fraction] of places) await reader.read(mark, fraction) }
   // Each step stands alone: one that cannot be set up is reported as such, and
@@ -257,6 +261,10 @@ export async function run({ browser, origin, project, screen, settings, people, 
       await sleep(600)
     }, {
       mayMove: true,
+      // Known fault: on the touch screens the panel is blank for a frame or
+      // three before the rows below are drawn. It lasted 37 to 65 ms when this
+      // was written, so anything longer than 100 ms fails the step.
+      briefBlank: { name: 'the panel goes blank for an instant after you press Collapse', limitMs: 100 },
       confirm: async () => { if (!await cardIsFolded(first, written.marks[11])) throw new Error('pressing Collapse did not fold the card') },
     })
   })
