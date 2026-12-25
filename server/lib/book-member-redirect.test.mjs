@@ -7,7 +7,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { bookMemberDocPath, collectionNames } from '../../shared/book-member-link.mjs'
-import { bookMemberRedirect } from './book-member-redirect.mjs'
+import { bookIndexReaderLinks, bookMemberRedirect } from './book-member-redirect.mjs'
+import { createDocumentManifest, writeDocumentManifest } from './document-manifest.mjs'
 
 // The real collection shape (book-collections.mjs deriveOne): an owner, its
 // members with their resolved state, and its decks.
@@ -20,6 +21,7 @@ const COURSE = {
     { item: 'homework/homework-calibration.qmd', name: 'homework-calibration', state: 'linked', completed: true },
     { item: 'references.qmd', name: 'references', state: 'linked' },
     { item: 'decks/chapter-many-groups-slides.qmd', name: 'chapter-many-groups-slides', state: 'linked' },
+    { item: 'decks/released.qmd', name: 'released', state: 'no-project', retainedIndexSlide: 'decks/released.html' },
     { item: 'chapters/chapter-unbound.qmd', name: 'chapter-unbound', state: 'unbound' },
   ],
   decks: [{ item: 'decks/georgia-oct29.qmd', name: 'georgia-oct29', state: 'linked' }],
@@ -44,12 +46,12 @@ test('a sibling chapter, references page and completed homework go to their own 
     '/docs/homework-calibration/homework/homework-calibration-solutions.html')
 })
 
-test('the index, a member the book names though not linked, reaches decks and their reading pages', () => {
+test('a member reaches decks and their reading pages, and the index reaches decks though not linked', () => {
   assert.equal(bookMemberRedirect('index', 'decks/chapter-many-groups-slides.html', { collections: BOOKS }),
     '/docs/chapter-many-groups-slides/decks/chapter-many-groups-slides.html')
   assert.equal(bookMemberRedirect('index', 'decks/georgia-oct29.html', { collections: BOOKS }),
     '/docs/georgia-oct29/decks/georgia-oct29.html')
-  assert.equal(bookMemberRedirect('index', 'readers/decks/chapter-many-groups-slides.html', { collections: BOOKS }),
+  assert.equal(bookMemberRedirect('chapter-sampling', 'readers/decks/chapter-many-groups-slides.html', { collections: BOOKS }),
     '/docs/chapter-many-groups-slides/readers/decks/chapter-many-groups-slides.html')
 })
 
@@ -64,6 +66,55 @@ test('a deck\'s own reading-page miss goes to its reader companion', t => {
   // Without a companion record there is nothing to send it to.
   mkdirSync(join(out, 'empty'))
   assert.equal(bookMemberRedirect('chapter-many-groups-slides', 'readers/decks/chapter-many-groups-slides.html', { collections: BOOKS, outputRoot: join(out, 'empty') }), null)
+})
+
+test('only the primary index links to a released archived slide deck', () => {
+  // The book serves its index, and so does the project index.qmd is edited in.
+  for (const from of [COURSE.owner, 'index']) {
+    assert.equal(bookMemberRedirect(from, 'decks/released.html', { collections: BOOKS }),
+      '/docs/released/decks/released.html')
+  }
+  for (const from of ['chapter-sampling', OTHER.owner]) {
+    assert.equal(bookMemberRedirect(from, 'decks/released.html', { collections: BOOKS }), null)
+  }
+  assert.equal(bookMemberRedirect(COURSE.owner, 'readers/decks/released.html', { collections: BOOKS }), null)
+})
+
+test('the index and its reader route require the same available companion', t => {
+  const out = mkdtempSync(join(tmpdir(), 'tlda-index-reader-'))
+  t.after(() => rmSync(out, { recursive: true, force: true }))
+  const name = 'georgia-oct29'
+  const root = `decks/${name}.qmd`
+  const file = `decks/${name}.html`
+  const reader = `_assets/build-1/reader/${file}`
+  const archiveHref = 'readers/decks/released.html'
+  const currentHref = `readers/${file}`
+  const sourceRevision = 'a'.repeat(40)
+  mkdirSync(join(out, 'decks'))
+  mkdirSync(join(out, '_assets/build-1/reader/decks'), { recursive: true })
+  writeFileSync(join(out, file), '<div class="reveal"></div>')
+  writeDocumentManifest(out, createDocumentManifest({ format: 'qmd', documentFormat: 'slides', mainFile: root }, [
+    { file, width: 1041, height: 1000, source: { file: root }, build: { buildId: 'build-1', sourceRevision } },
+  ], { view: { kind: 'slides', capabilities: { presentation: true, sourceMapping: false, searchableText: true } } }))
+  const marker = { kind: 'reader', root, sourceRevision, buildId: 'build-1', file: reader }
+  writeFileSync(join(out, 'reader-companion.json'), JSON.stringify(marker))
+  const options = { collections: BOOKS, projectOutput: project => project === name ? out : join(out, 'missing') }
+  const slides = '<a href="decks/released.html">slides</a>'
+  const index = `<p><a href="${archiveHref}"><em>Archived</em></a> ${slides}</p>`
+    + `<p><a href="${currentHref}#start">Current</a></p>`
+  assert.equal(bookIndexReaderLinks(index, COURSE.owner, options), `<p><em>Archived</em> ${slides}</p><p>Current</p>`)
+  assert.equal(bookMemberRedirect(COURSE.owner, currentHref, options), null)
+
+  writeFileSync(join(out, reader), '<main>Current reader</main>')
+  const destination = `/docs/${name}/${currentHref}`
+  assert.equal(bookIndexReaderLinks(index, COURSE.owner, options),
+    `<p><em>Archived</em> ${slides}</p><p><a href="${destination}#start">Current</a></p>`)
+  assert.equal(bookMemberRedirect(COURSE.owner, currentHref, options), destination)
+  assert.equal(bookMemberRedirect('index', currentHref, options), destination)
+  assert.equal(bookIndexReaderLinks(index, 'index', options), bookIndexReaderLinks(index, COURSE.owner, options))
+  assert.equal(bookIndexReaderLinks(index, OTHER.owner, options), index)
+  writeFileSync(join(out, 'reader-companion.json'), JSON.stringify({ ...marker, sourceRevision: 'b'.repeat(40) }))
+  assert.equal(bookMemberRedirect(COURSE.owner, currentHref, options), null)
 })
 
 test('negative controls: still a 404', () => {

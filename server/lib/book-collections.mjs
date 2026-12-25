@@ -82,15 +82,43 @@ export function boundProjectSet() {
 
 // Closing a local editing checkout does not close its published page. Read
 // only this item's own output, with the root and page declared by its builder.
-export function hasRetainedBookPage(name, item) {
+function retainedBookPage(name, item, format) {
   try {
     const out = outputDir(name)
-    return readProjectDocuments(out).some(document => document.manifest.pages.some(page =>
-      pageRootOf(document, page) === item
-      && statSync(resolveContainedPath(out, page.file)).isFile()))
+    for (const document of readProjectDocuments(out)) {
+      if (format && document.manifest.document?.format !== format) continue
+      const page = document.manifest.pages.find(page => pageRootOf(document, page) === item
+        && statSync(resolveContainedPath(out, page.file)).isFile())
+      if (page) return page
+    }
   } catch {
     // Unreadable output cannot establish readability; retain the unbound row.
-    return false
+    return null
+  }
+  return null
+}
+
+export function hasRetainedBookPage(name, item) {
+  return Boolean(retainedBookPage(name, item))
+}
+
+export function retainedArchivedBookPage({ name, record, state }, item, format) {
+  return state === 'no-project' && record?.archived && !record.completedBook && rootBound(record, item)
+    ? retainedBookPage(name, item, format) : null
+}
+
+async function releasedIndexSlide(member, item) {
+  const page = retainedArchivedBookPage(member, item, 'slides')
+  if (!page?.file.endsWith('.html')) return undefined
+  try {
+    const lifecycle = await sourceLifecycleStore(member.name)
+    const { sourceRevision } = projectRevisionStatus(lifecycle.listRevisionLifecycles(member.name))
+    const source = sourceRevision && (await lifecycle.readRevisionFiles(sourceRevision, [item])).get(item)
+    if (!source) return undefined
+    const { bookRenderMetadata } = await import('./book-render-metadata.mjs')
+    if (bookRenderMetadata(source.toString('utf8'), item).metadata.ready === true) return page.file
+  } catch {
+    return undefined
   }
 }
 
@@ -225,6 +253,8 @@ async function deriveOne(name, records, boundProjects, primary = configuredPrima
   const members = []
   for (const item of items) {
     const resolved = resolveBookMember(item, { owner: name, primary, records, boundProjects })
+    const retainedIndexSlide = name === primary && item.startsWith('decks/')
+      ? await releasedIndexSlide(resolved, item) : undefined
     members.push({
       item,
       name: resolved.name,
@@ -237,6 +267,7 @@ async function deriveOne(name, records, boundProjects, primary = configuredPrima
       level: levels.get(item) || 'chapter',
       state: resolved.state,
       ...(resolved.completed ? { completed: true } : {}),
+      ...(retainedIndexSlide ? { retainedIndexSlide } : {}),
     })
   }
   // The decks the book's slides profile lists, each resolved to its own

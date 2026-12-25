@@ -194,8 +194,9 @@ export function findNavigateTargetShape(
 
 /** The slice of a book collection a link needs: which project owns which course file. */
 export type BookMembershipLike = {
+  owner?: string
   primary?: boolean
-  members: readonly { item: string; name: string; state: string }[]
+  members: readonly { item: string; name: string; state: string; retainedIndexSlide?: string }[]
   // The book's decks, each its own project (book-collections.mjs).
   decks?: readonly { item: string; name: string; state: string }[]
 }
@@ -226,14 +227,18 @@ export function bookMemberLinkPath(
 ): string | null {
   if (!targetPath || !sourceUrl || /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(targetPath)) return null
   let resolved: string
+  let indexOwner: string | null = null
   try {
-    resolved = new URL(targetPath, new URL(sourceUrl, 'http://tlda.invalid')).pathname
+    const source = new URL(sourceUrl, 'http://tlda.invalid')
+    const index = source.pathname.match(/^\/docs\/([^/]+)\/(?:app\/)?index\.html$/)
+    if (index) indexOwner = decodeURIComponent(index[1])
+    resolved = new URL(targetPath, source).pathname
   } catch {
     return null
   }
   const served = resolved.match(/^\/docs\/[^/]+\/(.+\.html)$/)
   if (!served) return null
-  return bookMemberDocPath(decodeURIComponent(served[1]), collections)
+  return bookMemberDocPath(decodeURIComponent(served[1]), collections, { indexOwner })
 }
 
 /**
