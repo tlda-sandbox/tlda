@@ -116,9 +116,10 @@ export function handleSvgPageLinkClick(
   if (!externalHref || DISALLOWED_SVG_HREF_SCHEME.test(externalHref.trim())) return false
   e.preventDefault()
   e.stopPropagation()
-  // dvisvgm emits page-file fragments; xr-hyper emits companion PDF links.
+  // dvisvgm emits page-file fragments. xr-hyper names the companion's PDF when
+  // \externaldocument gives it, and otherwise its DVI, as `file:supplement.dvi`.
   // Only a declared document target may consume one as an internal reference.
-  const documentLink = /^([^/#?]+?)(-page-\d+\.svg(?:\.tmp)?|\.pdf)#(.+)$/.exec(externalHref)
+  const documentLink = /^(?:file:)?([^/#?]+?)(-page-\d+\.svg(?:\.tmp)?|\.pdf|\.dvi)#(.+)$/.exec(externalHref)
   if (documentLink) {
     const [, targetName, kind, anchor] = documentLink
     const title = hrefTarget.getAttribute('data-title') || anchor

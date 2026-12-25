@@ -1,5 +1,6 @@
-import type { Editor } from 'tldraw'
+import type { Editor, TLShapeId } from 'tldraw'
 import { beginJump } from './canvasJump'
+import { recordPlaceDeparture } from './placeStack'
 import type { BuildError } from './useYjsSync'
 import { loadLookup } from './synctexLookup'
 import { lookupSourceLine, pdfToEditorCanvas, SYNCTEX_VIEWBOX_OFFSET } from './synctexAnchor'
@@ -17,6 +18,28 @@ export interface DocviewReference {
 
 export function updateReferenceDocviews(editor: Editor, reference: DocviewReference): number {
   return updateOwnedReferenceDocviews(editor, reference, isMyFleetShape)
+}
+
+/**
+ * Take the reader to a place in a paper, a third of the way down the screen,
+ * for a reference with no viewer to show it in. The page keeps its place across
+ * the screen, so a phone's fit to the text survives the move.
+ */
+export function goToPaperReference(editor: Editor, pageShapeId: TLShapeId, yTop: number): boolean {
+  const target = editor.getShapePageBounds(pageShapeId)
+  if (!target) return false
+  const view = editor.getViewportPageBounds()
+  const y = target.y + yTop / PDF_HEIGHT * target.h
+  const from = editor.getCurrentPageShapes()
+    .filter(shape => (shape.type as string) === 'svg-page')
+    .flatMap(shape => editor.getShapePageBounds(shape.id) ?? [])
+    .find(page => page.containsPoint(view.center))
+  recordPlaceDeparture(editor)
+  beginJump(editor).centerOnPoint({
+    x: from ? target.x + view.center.x - from.x : target.center.x,
+    y: y + view.h / 6,
+  }, { animation: { duration: 300 } })
+  return true
 }
 
 export async function showBuildErrorInReferenceDocviews(
