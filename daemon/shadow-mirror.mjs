@@ -497,9 +497,8 @@ async function preserveAuthorCommit({ sourceDir, project, hash, sourceScope, log
       // writing, and it used to abort the entire checkpoint — which is why
       // eiv-paper had NEVER mirrored and balancing-act-jose stopped on 2026-08-04.
       //
-      // Skip ruled on this directly, 2026-08-11 19:41:53 EDT, asked in plain terms
-      // whether the saved snapshot should record the version that was built or
-      // skip the file: "The version that was built, please."
+      // The saved snapshot records the version that was built; it does not
+      // skip the file.
       //
       // Recording it cannot touch their edit. This function commits through a TEMP
       // index (GIT_INDEX_FILE) via read-tree/update-index/write-tree/commit-tree,

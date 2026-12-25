@@ -4,8 +4,8 @@
 // Notification is the channel's, end to end: server -> the agent's MCP -> the
 // agent. This module used to carry a second route — `tell()` typing
 // `params.notify_text` into the pane, on three branches where the process was
-// already alive, which is not a wake in any sense. Skip, 14:06:23: "why are we
-// pushing notifications to the demon ever? We don't. That's a rule."
+// already alive, which is not a wake in any sense. Notifications are never
+// pushed to the daemon.
 //
 // A wake now says nothing about messages. The agent comes up, calls `login()`,
 // and the server hands over the mail — which is what makes it impossible for a
@@ -96,9 +96,8 @@ export function createDaemonWakeCore({
     // stored recipe is for, and it is the same call resume already makes, with
     // `resumeId` null instead of a session to attach to.
     //
-    // Skip, 2026-08-12 00:12 EDT: "the idea is, like, mint would finish minting a
-    // fucking agent that was, like, partially minted" — with "wake is idempotent,
-    // that's the design" (08-09 23:24) already true of everything below this line.
+    // Mint finishes an agent that was partially minted. Wake is idempotent by
+    // design, and that is already true of everything below this line.
     //
     // Without a recipe there is nothing to finish, and that is the real
     // unresumable case. Three mints hit the old throw on 08-12 alone.

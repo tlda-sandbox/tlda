@@ -109,10 +109,10 @@ test('an empty revision with object document roots captures its first document',
   })
   manager.bindSource('item', checkout, { documentRoots: [{ path: 'main.md', format: 'markdown' }] })
   // Since 97b014d31 a settle captures the untracked files its roots reference,
-  // and Skip decided on 2026-11-29 that this holds for a checkout with no
-  // commits too: the first document is captured at startup, with no `git add`.
-  // The object roots must still be read as paths (the crash this test caught
-  // said "Received an instance of Object").
+  // and this holds for a checkout with no commits too: the first document is
+  // captured at startup, with no `git add`. The object roots must still be
+  // read as paths (the crash this test caught said "Received an instance of
+  // Object").
   await manager.sync([{ name: 'item', mainFile: 'main.md' }])
   await until(() => submissions.length > 0 || warnings.some(value => value.includes('Received an instance of Object')))
   assert.equal(await git(checkout, ['diff', '--cached', '--name-only']), '', 'nothing was left staged for the person')

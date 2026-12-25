@@ -19,9 +19,8 @@
  *
  * **Threading the caller's server through the push is deliberately narrower than
  * reordering the link.** `bindSource` runs after adoption is confirmed so that a
- * failed link leaves nothing behind — `fleet-daemon.mjs` cites Skip for that,
- * *"the answer is we do not lose data in this fucking app"* — and that ordering
- * must not move to fix a URL.
+ * failed link leaves nothing behind — `fleet-daemon.mjs` explains why, since the
+ * app does not lose data — and that ordering must not move to fix a URL.
  *
  * The control is the ordinary case: with no `--server`, nothing changes and the
  * daemon's own server is still used.

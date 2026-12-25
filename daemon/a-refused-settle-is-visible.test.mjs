@@ -2,10 +2,9 @@
  * **A refused settle must not flood, and a working checkout must stay silent.**
  *
  * A checkout standing on a branch the daemon does not manage is refused
- * `not-on-work-branch`. The refusal is correct and stays — Skip's rule is *"if
- * you have a daemon-managed branch checked out, it commits, and pushes, and all
- * that shit. otherwise it doesn't."* **Nothing here pushes a branch the daemon
- * does not manage.**
+ * `not-on-work-branch`. The refusal is correct and stays — with a daemon-managed
+ * branch checked out the daemon commits and pushes, and otherwise it does not.
+ * **Nothing here pushes a branch the daemon does not manage.**
  *
  * The refusal was inaudible: the person edits, the daemon commits, their tree
  * goes clean, nothing errors, and the project never receives a revision.
@@ -340,11 +339,11 @@ test('the refusal carries the project, both branches, and the fix', async () => 
  * notice with no state). A save that pushes is announced by the server's
  * admission, so the daemon says nothing more for it.
  *
- * **The shape is Skip's, not a contrivance:** a checkout that has been syncing
- * gets moved off its work branch, an edit is refused, and checking the branch
- * back out must reach the readers. A checkout that has NEVER settled has no
- * watched members, so an edit there reaches no settle at all and this path is
- * still silent for it — that gap is the file's own docstring and is unchanged.
+ * **The shape comes from real use:** a checkout that has been syncing gets moved
+ * off its work branch, an edit is refused, and checking the branch back out must
+ * reach the readers. A checkout that has NEVER settled has no watched members, so
+ * an edit there reaches no settle at all and this path is still silent for it —
+ * that gap is the file's own docstring and is unchanged.
  */
 test('a refusal is raised on an edit, and going back to the work branch is noticed without one', async t => {
   const { root, dir, remote, project } = await checkoutOn('tlda/paper', 'paper')

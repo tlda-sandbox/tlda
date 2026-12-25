@@ -142,8 +142,8 @@ export function safeRefPart(value) {
  * working tree; a person standing anywhere else sees the daemon commit to a
  * branch they are not on, and is dirty against their own from the first edge.
  *
- * Skip, 2026-08-25: "if you have a daemon-managed branch checked out — it
- * commits, and pushes, and all that shit. otherwise it doesn't."
+ * With a daemon-managed branch checked out, it commits and pushes. Otherwise
+ * it does not.
  */
 export function projectBranchRef(project) {
   return `refs/heads/tlda/${safeRefPart(project)}`
@@ -175,8 +175,7 @@ export function createGitProjectSync({
   const bindingPart = safeRefPart(bindingId)
   // TWO refs, because there are two objects. Conflating them is what broke this.
   //
-  // Skip, 2026-08-23: "there is meant to be a branch tracking" ... "OBVIOUSLY
-  // YOU FUCKING WANT A FUCKING BRANCH WITH YOUR SHIT ON IT".
+  // A tracking branch exists so that your work is on a branch.
   //
   // That was answered by RENAMING the revision chain into `refs/heads/`, which
   // gave it a branch's name without making it a branch. The chain is the
@@ -189,8 +188,8 @@ export function createGitProjectSync({
   // so the daemon committed to a branch the person was not on, their own branch
   // never moved, and their working tree was dirty against it from the first edit
   // — which is why `git checkout` and `tlda project remote pull` both refused
-  // forever. Skip, 2026-08-25: "if you have a daemon-managed branch checked out
-  // — it commits, and pushes, and all that shit. otherwise it doesn't."
+  // forever. With a daemon-managed branch checked out the daemon commits and
+  // pushes; otherwise it does not.
   //
   //   revisionRef   the chain. Filtered, internal, never a branch. It is the
   //                 parent of the next revision, what recover() re-pushes after
@@ -218,14 +217,13 @@ export function createGitProjectSync({
   // is otherwise indistinguishable from progress there).
   let settleCycle = 0
   let configuredRoots = []
-  // A project's documents are exactly its declared roots (Skip, 2026-11-30:
-  // "all docs were supposed to be equal"); `mainFile` is only the document
-  // opened by default and adds nothing here. It used to add a TeX primary when
-  // the declarations held none, and only when this runtime had been told it:
-  // a runtime started from the bindings file was not, and eiv-paper published 3
-  // of its 118 files. The server declares main files as roots
-  // (project-store declareMainFileRoots), so nothing here depends on which
-  // start path ran.
+  // A project's documents are exactly its declared roots, and all of them are
+  // equal; `mainFile` is only the document opened by default and adds nothing
+  // here. It used to add a TeX primary when the declarations held none, and
+  // only when this runtime had been told it: a runtime started from the
+  // bindings file was not, and eiv-paper published 3 of its 118 files. The
+  // server declares main files as roots (project-store declareMainFileRoots),
+  // so nothing here depends on which start path ran.
   function setDocumentRoots(values = []) {
     configuredRoots = [...new Set(values
       .map(value => typeof value?.path === 'string' && value.path ? value.path : value)
@@ -1278,24 +1276,23 @@ export function createGitProjectSync({
       for (const candidate of candidates) {
         if (/\.qmd$/i.test(candidate)) {
           // A QMD DOCUMENT GETS THE ORDINARY WALK, the same one `.md` has always had.
-          // Skip settled what a member is on 2026-10-04: *"it's not referred to by
-          // code, it's referred to by the fucking spec files"*. A file named only by
-          // `_quarto.yml` or a `_metadata.yml` — the theme, the katex bundle, lua
-          // filters — is a REQUIREMENT the build satisfies, not content the author
-          // wrote, so it is not a project member. That is why this does not use the
-          // extraction closure: that closure deliberately follows spec references,
-          // because materializing a standalone project needs them.
+          // A member is a file the content refers to, not one only the spec files
+          // refer to. A file named only by `_quarto.yml` or a `_metadata.yml` — the
+          // theme, the katex bundle, lua filters — is a REQUIREMENT the build
+          // satisfies, not content the author wrote, so it is not a project member.
+          // That is why this does not use the extraction closure: that closure
+          // deliberately follows spec references, because materializing a standalone
+          // project needs them.
           //
-          // His test, run on the course: no `.qmd` mentions `katex-assets` at all. Its
-          // only referrers are `_quarto_book.yml`, `_quarto-linear.yml`,
-          // `decks/_metadata.yml` and two `bin/` checkers.
-          // The exclude is the walker's, not a filter on its result: an excluded
-          // file's own references must not enter the closure either.
-          // SUPPRESSED IN THE WALK, not filtered from its result, which is what §5
-          // means by "active suppression": the walk does not traverse across the edge,
-          // so neither the other item NOR anything only it reaches joins this project.
-          // Filtering the result afterwards would leave a sibling chapter's own
-          // dependencies behind in the closure.
+          // Checked on a real course: no `.qmd` mentions `katex-assets` at
+          // all. Its only referrers are `_quarto_book.yml`, `_quarto-linear.yml`,
+          // `decks/_metadata.yml` and two `bin/` checkers. The exclude is the
+          // walker's, not a filter on its result: an excluded file's own references
+          // must not enter the closure either. SUPPRESSED IN THE WALK, not filtered
+          // from its result, which is what §5 means by "active suppression": the walk
+          // does not traverse across the edge, so neither the other item NOR anything
+          // only it reaches joins this project. Filtering the result afterwards would
+          // leave a sibling chapter's own dependencies behind in the closure.
           //
           // The candidate itself is never excluded — it is this project's live root,
           // and it is a manifest item too.
@@ -1307,10 +1304,9 @@ export function createGitProjectSync({
             requiredButNotMember.add(item.path)
             log.info?.(missingDependencyMessage(candidate, item))
           }
-          // LIBRARY IS PRESENT AND DEAD, NOT ABSENT. Skip, 2026-10-04: *"it's present
-          // but dead."* Cutting it from the closure broke a real render — his
-          // chapter-standard-deviation does `{{< include shared/shared-code.qmd >}}` on
-          // line 6, and the build failed with `could not find file …/shared/shared-code.qmd`
+          // LIBRARY IS PRESENT AND DEAD, NOT ABSENT. Cutting it from the closure broke a
+          // real render — one chapter does `{{< include shared/shared-code.qmd >}}` on line
+          // 6, and the build failed with `could not find file …/shared/shared-code.qmd`
           // because the file was no longer a member. Present so the include resolves.
           //
           // THE DEAD HALF NEEDS NOTHING HERE, because it already exists at invalidation.
@@ -1319,12 +1315,12 @@ export function createGitProjectSync({
           //
           //     return row.liveRoots.filter(root => changed.has(normalize(root)))
           //
-          // A library file is not a root, so editing one already triggers no compile.
-          // SPEC §8 — *"we just don't rebuild shit because the library has changed"* —
-          // is enforced where invalidation happens, and membership was never the place
-          // for it. The cross-item cut above is different: it keeps a sibling chapter's
-          // whole subtree out of this project, and nothing includes a manifest item, so
-          // it cannot break a render the way this did.
+          // A library file is not a root, so editing one already triggers no
+          // compile. SPEC §8, which says a library change does not trigger a rebuild, is
+          // enforced where invalidation happens, and membership was never the place for it.
+          // The cross-item cut above is different: it keeps a sibling chapter's whole
+          // subtree out of this project, and nothing includes a manifest item, so it cannot
+          // break a render the way this did.
           const live = new Set(closure.files)
           // Declared members: content no walk can find, because nothing in the text
           // refers to it. Reported when a declaration names something absent, rather
@@ -2376,8 +2372,8 @@ export function createGitProjectSync({
     const settleT0 = Date.now()
     const outcome = (status, revision = null) => log.info?.(`${project}: settle cycle ${cycle} (${explicitOperation}) outcome=${status} revision=${revision ? revision.slice(0, 12) : '-'} in ${Date.now() - settleT0}ms`)
     await adoptWorkBranch()
-    // Skip, 2026-08-25: "if you have a daemon-managed branch checked out — it
-    // commits, and pushes, and all that shit. otherwise it doesn't."
+    // With a daemon-managed branch checked out, it commits and pushes. Otherwise
+    // it does not.
     //
     // It used to commit and push regardless, to a branch the author was not
     // standing on. That is what left every checkout permanently dirty against
@@ -3454,12 +3450,12 @@ export function createGitProjectSync({
    * full settled tree it names) into the work branch, on disk, so the next
    * settle descends from the accepted head.
    *
-   * Measured on Skip's deck, 2026-10-20 23:47 to 2026-10-21 02:26: the in-app
-   * editor's revisions were accepted at 23:44 and nothing merged them into his
-   * worktree, so all 96 proposals from it that night were refused WrongHead and
-   * none of his edits built. `fastForwardToAcceptedHead` handles only the case
-   * where his branch is strictly behind; this handles the one where both sides
-   * moved, which is what two editors on one project produce.
+   * Measured on a real deck: the in-app editor's revisions were accepted and
+   * nothing merged them into the author's worktree, so all 96 later proposals
+   * from it were refused WrongHead and none of those edits built.
+   * `fastForwardToAcceptedHead` handles only the case where the work branch is
+   * strictly behind; this handles the one where both sides moved, which is what
+   * two editors on one project produce.
    *
    * The merge is computed with `merge-tree`, so a conflict touches nothing: no
    * markers reach the disk, the result names the files, and the person's own
@@ -3882,7 +3878,7 @@ export function createGitProjectSync({
 
   // RELINE: the work branch moves to a chosen commit -- a rebuild on the
   // collaborator's history, say -- the working tree follows, and the move is
-  // settled at once. Skip, 2026-11-30: "if chaos happens we can unfuck things."
+  // settled at once. This is the way out when a project's history is in a mess.
   //
   // No server authority is needed: a revision's first parent is the previous
   // revision, so the next one descends from the accepted head whatever the

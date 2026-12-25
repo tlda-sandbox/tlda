@@ -4,7 +4,7 @@ import { restartPreflight, retiredRefusal } from './retired-refusal.mjs'
 
 // rpcRestart runs this before it kills a session; its wake goes straight to
 // wakeMint, which does not check retirement, so this is the boundary that keeps
-// an agent Skip killed from coming back through a restart.
+// an agent a person killed from coming back through a restart.
 const store = rows => ({ resolve: id => rows[id] || null })
 const dead = { mintId: 'm-dead', fleetId: 'fleet:dead', friendlyName: 'old-writer', processState: { retired: true } }
 const live = { mintId: 'm-live', fleetId: 'fleet:live', friendlyName: 'deck-stability', processState: {} }

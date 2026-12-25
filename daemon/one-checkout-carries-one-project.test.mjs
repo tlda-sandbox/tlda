@@ -1,14 +1,12 @@
 /**
  * **One checkout carries one project.**
  *
- * Skip, 2026-08-27: *"maybe let's just disallow that"* / *"like, just clone
- * right?"*
+ * Two projects sharing one checkout are not allowed; clone instead.
  *
- * **What sharing one costs, measured before he ruled.** A checkout stands on
- * exactly ONE work branch, and a project syncs only while its own branch is
- * checked out — *"if you have a daemon-managed branch checked out, it commits,
- * and pushes, and all that shit. otherwise it doesn't."* So of N projects bound
- * to one directory, N-1 never sync.
+ * **What sharing one costs, measured.** A checkout stands on exactly ONE work
+ * branch, and a project syncs only while its own branch is checked out —
+ * otherwise the daemon neither commits nor pushes. So of N projects bound to one
+ * directory, N-1 never sync.
  *
  * **And the person is told nothing.** The edit commits, the working tree is
  * clean, no command errors, and the only trace is `proposal not accepted:

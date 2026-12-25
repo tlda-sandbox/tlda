@@ -1,6 +1,6 @@
-// A retired identity does not get a process. Skip's rule is that agents he has
-// killed stay dead; the server marks them retired and the daemon refuses to give
-// them a process. Every path that starts a process asks here: `rpcWake`, and
+// A retired identity does not get a process. Agents a person has killed stay
+// dead; the server marks them retired and the daemon refuses to give them a
+// process. Every path that starts a process asks here: `rpcWake`, and
 // `rpcRestart` before it kills anything, since a restart is a kill and a wake
 // and its wake goes straight to `wakeMint`.
 //

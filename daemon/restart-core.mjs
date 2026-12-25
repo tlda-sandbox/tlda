@@ -8,8 +8,8 @@ import { restartPreflight, retiredRefusal } from './retired-refusal.mjs'
 export function createRestart({ store, killSession, listSessions, wakeMint, announceWake = async () => {} }) {
   return async function restart(params = {}) {
     // Refuse a retired identity before the kill: the wake below goes straight to
-    // wakeMint, which does not ask, and a restart must not revive an agent Skip
-    // killed.
+    // wakeMint, which does not ask, and a restart must not revive an agent a
+    // person killed.
     const { agentId, mintId } = restartPreflight({ store, params })
     const killed = await killSession({
       agent_id: agentId,

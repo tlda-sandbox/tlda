@@ -32,9 +32,9 @@ const DURABLE_TYPES = new Set([
   'wake-base-resolved',
 ])
 
-// A heartbeat is not activity (Skip: "a heartbeat is not activity"; "we dont
-// drop activity dude"). The server assigns these to single overwritten fields,
-// so every one but the newest per agent is superseded before anything reads it.
+// A heartbeat is not activity, and activity is never dropped. The server
+// assigns these to single overwritten fields, so every one but the newest per
+// agent is superseded before anything reads it.
 const STATE_TYPES = new Set([
   'activity-health',
   'agent-status',

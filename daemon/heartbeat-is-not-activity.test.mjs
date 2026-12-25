@@ -1,14 +1,12 @@
 // A heartbeat is not activity, and the delivery tier has to know the difference.
 //
-// Skip, 2026-08-18: "a heartbeat is not activity", and on the rest of the queue
-// "we dont drop activity dude" -- a lost activity event is data loss, "mostly
-// ignorable but if its the wrong event not good", and nothing at write time
-// knows which one will matter. So activity is durable and only the heartbeat is
-// not.
+// A heartbeat is not activity. A lost activity event is data loss: most could be
+// ignored, but some matter, and nothing at write time knows which one will
+// matter. So activity is durable and only the heartbeat is not.
 //
 // The two are named as if they were the same thing. `activity-health` is a
 // periodic liveness claim the server assigns to one overwritten field;
-// `activity-event` is a tool call, which is one of Skip's cards. A
+// `activity-event` is a tool call, which is one of the cards a reader sees. A
 // classification built from the names put them in the same tier three times in
 // twenty minutes. This file is the guard against the fourth.
 //
@@ -26,7 +24,7 @@ test('the heartbeat is a state, kept newest-only, not a durable record', () => {
   assert.deepEqual(daemonRoute({ type: 'activity-health', agent_id: 'fleet:a' }), { kind: 'state', key: 'fleet:a' })
 })
 
-test('everything Skip called activity stays durable', () => {
+test('everything that counts as activity stays durable', () => {
   assert.equal(daemonRoute({ type: 'activity-event', agent_id: 'fleet:a' }).kind, 'durable')
 })
 

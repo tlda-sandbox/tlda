@@ -175,10 +175,10 @@ async function mergeItemBranchIntoCourseMain({ project, course, branch, revision
 
 // The book is built from its own work branch in the course checkout
 // (tlda/<book>), while items merge into course main in its own worktree. Without
-// this step the book never saw a completed item: qtm285-book was built from Nov
-// 19's source for 13 days while course main moved on (fleet task
-// fleet:8bb1-mx6a8kw7). An ordinary merge, never a reset or a forced one; a
-// course checkout that is itself on main already carries it.
+// this step the book never saw a completed item: one book was built from old
+// source for 13 days while course main moved on. An ordinary merge, never a
+// reset or a forced one; a course checkout that is itself on main already
+// carries it.
 async function mergeCourseMainIntoBook({ book, course }) {
   const branch = await git(course.sourceDir, 'symbolic-ref', '--short', 'HEAD')
   if (branch === 'main') return

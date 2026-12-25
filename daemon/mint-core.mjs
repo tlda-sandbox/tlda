@@ -17,9 +17,8 @@ function emitLifecycle(onLifecycleEvent, event, data = {}) {
 // here at mint time is a second answer to a question the declaration already
 // answers, free to drift from it the moment anyone edits the file.
 //
-// Skip, 2026-08-19: "there shouldn't be a fucking bot recipe. Bots use fucking
-// mint and wake like everybody else. The whole recipe garbage is just a recipe
-// for fucking disaster."
+// There is no separate bot recipe. Bots use mint and wake like everything
+// else.
 //
 // The bot recipe and the wake recipe were different things sharing one field,
 // which is why this reads as deleting a whole concept and is in fact deleting

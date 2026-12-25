@@ -2,11 +2,11 @@
  * **A checkout whose history has diverged from the accepted head must get its
  * next save published, not refused forever.**
  *
- * Measured on Skip's deck, 2026-10-20 23:47 → 2026-10-21 02:26: another editor
- * (the in-app source room) had its revisions accepted at 23:44; from then on
- * every one of 96 proposals from his worktree was answered `WrongHead`, and
- * nothing in the daemon merged the accepted inputs into the checkout, so the
- * next save was WrongHead too. Two and a half hours of his edits never built.
+ * Measured on a real deck: another editor (the in-app source room) had its
+ * revisions accepted; from then on every one of 96 proposals from the author's
+ * worktree was answered `WrongHead`, and nothing in the daemon merged the
+ * accepted inputs into the checkout, so the next save was WrongHead too. Two
+ * and a half hours of edits never built.
  *
  * The shape, with two NATIVE checkouts of one project (the room is not needed
  * to reproduce it): B edits one line and is accepted. A, which never saw B's

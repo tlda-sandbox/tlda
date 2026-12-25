@@ -170,10 +170,10 @@ test('when the two trees share a revision, the merged proposal preserves both ed
 // The two trees here share no history: each was initialised on its own, so the
 // room's accepted revision and the person's checkout have no common commit.
 // Which lineage the project keeps is an operator decision, not a sync step
-// (738a2f97a; Skip, 2026-11-29: keep refusing unrelated histories). So the
-// second publish is REFUSED, by name, with the decision it needs, and nothing
-// is lost: the browser edit stays in the document and the person's edit stays
-// in their checkout.
+// (738a2f97a: unrelated histories are refused). So the second publish is
+// REFUSED, by name, with the decision it needs, and nothing is lost: the
+// browser edit stays in the document and the person's edit stays in their
+// checkout.
 test('when two trees of one project share no history, the second publish is refused by name and neither edit is lost', async t => {
   // THE BROWSER SIDE writes in the room's tree and publishes first.
   const { remote, checkout, accepted } = await publishRoomEdit(t, { sharedHead: false })

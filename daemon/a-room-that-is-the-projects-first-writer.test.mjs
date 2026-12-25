@@ -77,9 +77,9 @@ const syncFor = (working, remote) => createGitProjectSync({
 })
 
 // Since 97b014d31 a settle captures the untracked files its document roots
-// reference, and Skip decided on 2026-11-29 that this applies to a checkout
-// with no commits too. So the first document in a zero-commit tree becomes a
-// proposal; an untracked file the roots do not reference still stays out.
+// reference, and this applies to a checkout with no commits too. So the
+// first document in a zero-commit tree becomes a proposal; an untracked file
+// the roots do not reference still stays out.
 test('in a zero-commit tree, the untracked document root is captured and nothing else is', async () => {
   const root = mkdtempSync(join(tmpdir(), 'tlda-room-first-writer-'))
   const { remote, working } = await roomForAProjectWithNoRevision(root)

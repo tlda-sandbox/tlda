@@ -83,8 +83,8 @@ test('a document the editor never opened survives a browser edit', async () => {
     const sync = appSync(working)
     await sync.headChanged(head)
     // The editor's tree is a NORMAL CHECKOUT ON THE PROJECT BRANCH, which is
-    // the whole design. Skip, 2026-08-26: "the browser editor is another
-    // daemon. like any other" / "NORMAL FUCKING PROJECT BRANCH".
+    // the whole design. The browser editor is another daemon, like any
+    // other.
     const stood = await sync.standOnWorkBranch()
     assert.ok(stood?.ok, `it stands on its project branch (got ${JSON.stringify(stood)})`)
 

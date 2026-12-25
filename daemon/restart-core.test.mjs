@@ -4,7 +4,7 @@ import { createRestart } from './restart-core.mjs'
 
 // A restart checks retirement before the kill, but the kill and the session
 // inventory are awaited before the wake. An agent retired during those awaits
-// must not be woken: the retirement is Skip killing it.
+// must not be woken: the retirement is a person killing it.
 function harness() {
   const row = { mintId: 'm1', fleetId: 'fleet:one', friendlyName: 'deck-stability', processState: {} }
   let releaseKill
@@ -23,7 +23,8 @@ test('an agent retired while its kill is in flight is left hibernated, not woken
   const { row, releaseKill, calls, restart } = harness()
   const pending = restart({ mint_id: 'm1', agent_id: 'fleet:one', tmux_session: 'fleet-deck-stability' })
   await new Promise(resolve => setImmediate(resolve))
-  row.processState = { retired: true }       // Skip kills it while the kill is paused
+  row.processState = { retired: true }       // A person kills it while the kill is
+// paused
   releaseKill()
   const result = await pending
   assert.deepEqual(calls, [['kill', 'm1']], 'the wake was never called')

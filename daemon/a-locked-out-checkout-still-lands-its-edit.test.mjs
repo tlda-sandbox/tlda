@@ -52,11 +52,11 @@
  * conflict, the divergence is HELD and REPORTED — no winner is chosen here,
  * because that is merge semantics and not a test's to decide.
  *
- * **Superseded in part by `1a9256a5a` (2026-10-21).** The checkout's HEAD is
- * no longer kept off the merge: a checkout that has moved now has the accepted
+ * **Superseded in part by `1a9256a5a` (2026-10-21).** The checkout's HEAD is no
+ * longer kept off the merge: a checkout that has moved now has the accepted
  * revision's build inputs MERGED into its work branch, as a merge commit, so
  * that its next settle descends from the accepted head (96 proposals refused
- * WrongHead on Skip's deck before it). The tests below follow that rule. What
+ * WrongHead on a real deck before it). The tests below follow that rule. What
  * still holds, and is what they assert: the person's edit lands, both sides'
  * non-conflicting changes survive, nothing is staged in their index, and a real
  * conflict is held and named, never dropped. The published revision names its

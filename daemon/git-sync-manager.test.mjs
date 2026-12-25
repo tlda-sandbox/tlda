@@ -134,9 +134,8 @@ test('existing tlda remote is reconciled without attempting to add it again', as
 
 test('two projects submit to their owning project remotes', async t => {
   // ONE CHECKOUT EACH. This used to bind both projects to a single checkout,
-  // which Skip disallowed on 2026-08-27 -- *"maybe let's just disallow that"* /
-  // *"like, just clone right?"* -- because a checkout stands on ONE work branch,
-  // so of N projects sharing it, N-1 silently never sync.
+  // which is no longer allowed, because a checkout stands on ONE work branch, so
+  // of N projects sharing it, N-1 silently never sync.
   //
   // The shared directory was never this test's subject: what it checks is that
   // each project submits to ITS OWN remote through `remoteUrlFor`. That is worth

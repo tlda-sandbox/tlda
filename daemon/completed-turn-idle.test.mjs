@@ -444,9 +444,9 @@ test('agy completion needs its own conversation binding', async () => {
     h.advance(25 * 60_000)
     assert.equal((await h.inspect()).held, false)
     // Forgotten idle facts (what a daemon restart leaves) are restored from
-    // the store's completed turn, measured from when that turn ended: Skip,
-    // 2026-11-10, "Todd is supposed to do fucking hibernation", and starting
-    // the clock at the first reading after every restart meant none happened.
+    // the store's completed turn, measured from when that turn ended.
+    // Hibernation depends on this: starting the clock at the first reading
+    // after every restart meant none happened.
     h.status.invalidateIdle()
     const restored = await h.inspect()
     assert.equal(restored.held, false, JSON.stringify(restored))

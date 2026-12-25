@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { describeSyncRefusal } from './git-sync-manager.mjs'
 
-// 2026-10-20: every save of Skip's deck was refused WrongHead for two and a
-// half hours and the only words anywhere were the status name. The sentence
-// has to carry both revisions, say that nothing has built, and give the
+// Every save of a real deck was once refused WrongHead for two and a half
+// hours and the only words anywhere were the status name. The sentence has
+// to carry both revisions, say that nothing has built, and give the
 // command. This pins that.
 test('a WrongHead refusal names both revisions, the consequence, and the merge command', () => {
   const sourceDir = '/Users/skip/work/teaching/qtm285-materials/_projects/chapter-quality-assurance-slides'
