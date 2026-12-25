@@ -24,7 +24,8 @@ export const RENAME_STEPS = ['create-new-refs', 'move-head', 'set-remote', 'reke
  * @param git         async (args) => stdout, run in sourceDir; throws on failure
  * @param readBindings, writeBindings   the daemon's source-bindings object
  * @param remoteUrl   the `tlda` remote URL for the new name, with credentials
- * @param credentialFree  (url) => url without credentials, for comparing
+ * @param credentialFree  (url) => url without credentials, for comparing and for
+ *                        what is written to the checkout's configuration
  * @param afterStep   test hook, called with each step's name once it is done
  */
 export async function renameLocalProjectName({ sourceDir, from, to, git, readBindings, writeBindings, remoteUrl, oldRemoteUrl, credentialFree, afterStep = () => {} }) {
@@ -100,7 +101,7 @@ export async function renameLocalProjectName({ sourceDir, from, to, git, readBin
   } else done('move-head', standing === newBranch ? 'already' : `not on the work branch (${standing || 'detached'})`)
 
   // 3. The transport remote names the new project.
-  if (remoteState === 'old') { await git(['remote', 'set-url', 'tlda', remoteUrl]); done('set-remote', 'set') }
+  if (remoteState === 'old') { await git(['remote', 'set-url', 'tlda', credentialFree(remoteUrl)]); done('set-remote', 'set') }
   else done('set-remote', remoteState === 'new' ? 'already' : remoteState === 'absent' ? 'absent; set on the next start' : 'names another project (shared configuration); left as it is')
 
   // 4. The binding is keyed by the new name; its binding id is kept.
