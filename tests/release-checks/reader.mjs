@@ -303,6 +303,29 @@ export class Reader {
     throw new Error(`Could not get back to the newest message (${this.screen}, ${this.seat})`)
   }
 
+  /**
+   * Opens the page again with the recorder already running, as a reload does,
+   * and returns every painted frame from the moment the chat appears.
+   */
+  async recordOpening(mark, ms = 5000) {
+    await this.page.addInitScript(`if (sessionStorage.getItem('checks-record')) {
+      const mark = sessionStorage.getItem('checks-record')
+      sessionStorage.removeItem('checks-record')
+      const begin = () => { (${installRecorder.toString()})(); window.__painted.start(mark) }
+      if (document.body) begin(); else document.addEventListener('DOMContentLoaded', begin)
+    }`)
+    await this.page.evaluate(mark => sessionStorage.setItem('checks-record', mark), mark)
+    const panel = await this.page.evaluate(() => window.__checksPanel)
+    await this.page.reload()
+    await this.page.waitForFunction(() => window.__painted?.visibleMarks().length > 0, null, { timeout: 60_000 })
+    await this.page.waitForTimeout(ms)
+    const frames = await this.stopRecording()
+    await this.page.evaluate(panel => { window.__checksPanel = panel }, panel)
+    // Nothing to judge until the first words are painted.
+    const first = frames.findIndex(frame => frame.panel && frame.top !== null)
+    return first < 0 ? [] : frames.slice(first)
+  }
+
   /** Records every painted frame while `during` runs. */
   async record(mark, during) {
     await this.startRecording(mark)

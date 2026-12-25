@@ -44,7 +44,8 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
       outcome.places = [].concat(seen).map(place => ({ where: 'at the newest message', ...place }))
       outcome.ok = outcome.places.every(place => place.ok)
     } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 400); outcome.ok = false }
-    if (!outcome.ok) await report.evidence(name, reader, frames)
+    if (!outcome.ok) await report.evidence(name, reader, frames || outcome.places.map(place => place.recorded))
+    for (const place of outcome.places) delete place.recorded
     report.step(outcome)
     reader.doing = `getting back to the end after: ${name}`
     try { await reader.toNewest() } catch (error) { report.note(error.message); await reader.load() }
@@ -102,6 +103,17 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     if (await reader.position(newest.marks[3]) === null) problems.push('the newest message is not on screen after pressing it')
     if (await arrow.count()) problems.push('the arrow stayed after pressing it')
     return { ok: !problems.length, problems }
+  })
+
+  // Last, because the page lays its panels out afresh when it opens.
+  await step('opening the page again lands on the newest message', async () => {
+    const newest = people.passage(1)
+    await people.helperSays(newest.text)
+    await reader.waitToArrive(newest.mark)
+    const frames = await reader.recordOpening(newest.mark)
+    const verdict = judgeFollowing(frames, { restingGap: reader.restingGap })
+    if (verdict.awayMs > 100) { verdict.ok = false; verdict.problems.push(`the last line was out of place for ${verdict.awayMs} ms after the words first showed`) }
+    return { ...verdict, where: 'as it opens', recorded: frames }
   })
 
   report.page([reader])
