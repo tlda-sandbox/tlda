@@ -7,8 +7,8 @@
 // app. So each audience has its own directory and byte budget, and trimming one
 // never touches the other.
 //
-//   <baseDir>/client-evidence/human/   default budget 30 GiB
-//   <baseDir>/client-evidence/agent/   default budget 256 MiB
+//   <baseDir>/client-evidence/human/   default budget 3% of the volume, at most 30 GiB
+//   <baseDir>/client-evidence/agent/   default budget a quarter of that, at most 256 MiB
 //
 // Every name starts with its time and carries the client build it was recorded
 // against (9-char sha, or `nosha` when the client did not say):
@@ -35,8 +35,9 @@
 // goes over budget, one trim is queued after the response, single-flight per
 // pool. The startup scan is asynchronous and yields between batches.
 
+import { statfsSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 export const AUDIENCES = Object.freeze(['human', 'agent'])
 const GiB = 1024 ** 3
@@ -49,19 +50,48 @@ function envNumber(name, fallback) {
   return Number.isFinite(value) && value > 0 ? value : fallback
 }
 
-export const DEFAULT_BUDGETS = Object.freeze({
-  human: envNumber('TLDA_CLIENT_EVIDENCE_HUMAN_MAX_BYTES', 30 * GiB),
-  agent: envNumber('TLDA_CLIENT_EVIDENCE_AGENT_MAX_BYTES', 256 * MiB),
-})
-// Raw CPU windows of a day are summarized into a daily digest
-// (client-profile-digest.mjs) and are then the first thing to go: they are
-// kept under this budget, oldest first, and a window whose day has no digest
-// yet is never deleted by it. 3 GiB is about two days of one person's windows.
-export const DEFAULT_RAW_PROFILE_BUDGET_BYTES = envNumber('TLDA_CLIENT_PROFILE_RAW_MAX_BYTES', 3 * GiB)
-// The legacy reserve anchors the server-data warning and defaults browser recording.
-export const DEFAULT_MIN_FREE_BYTES = envNumber('TLDA_CLIENT_EVIDENCE_MIN_FREE_BYTES', 40 * GiB)
+/**
+ * The store's default limits on a volume of `totalBytes`: a share of the volume,
+ * up to a fixed maximum, so a small server neither fills its disk with evidence
+ * nor sits permanently below its free-space floor. A set environment variable
+ * wins. A volume that could not be measured (null) gets the maximums.
+ *
+ * Raw CPU windows of a day are summarized into a daily digest
+ * (client-profile-digest.mjs) and are then the first thing to go: they are kept
+ * under `rawProfileBudgetBytes`, oldest first, and a window whose day has no
+ * digest yet is never deleted by it. 3 GiB is about two days of one person's
+ * windows.
+ *
+ * `minFreeBytes` stops browser recording; `warningMinFreeBytes` anchors the
+ * server-data warning and is the recording floor unless that is set separately.
+ */
+export function clientEvidenceLimits(totalBytes) {
+  const total = totalBytes ?? Infinity
+  const human = envNumber('TLDA_CLIENT_EVIDENCE_HUMAN_MAX_BYTES', Math.min(30 * GiB, Math.floor(total * 0.03)))
+  const warningMinFreeBytes = envNumber('TLDA_CLIENT_EVIDENCE_MIN_FREE_BYTES', Math.min(40 * GiB, Math.floor(total * 0.10)))
+  return {
+    budgets: {
+      human,
+      agent: envNumber('TLDA_CLIENT_EVIDENCE_AGENT_MAX_BYTES', Math.min(256 * MiB, Math.floor(human / 4))),
+    },
+    rawProfileBudgetBytes: envNumber('TLDA_CLIENT_PROFILE_RAW_MAX_BYTES', Math.min(3 * GiB, Math.floor(human * 0.30))),
+    minFreeBytes: envNumber('TLDA_BROWSER_RECORDING_MIN_FREE_BYTES', warningMinFreeBytes),
+    warningMinFreeBytes,
+  }
+}
 
-const recordingMinFreeBytes = envNumber('TLDA_BROWSER_RECORDING_MIN_FREE_BYTES', DEFAULT_MIN_FREE_BYTES)
+/**
+ * Size of the volume that holds `dir`, or will once it is created; null when it
+ * cannot be measured.
+ */
+export function volumeBytes(dir) {
+  try {
+    const s = statfsSync(dir)
+    return s.blocks * s.bsize || null
+  } catch (error) {
+    return error.code === 'ENOENT' && dirname(dir) !== dir ? volumeBytes(dirname(dir)) : null
+  }
+}
 
 export function clientEvidenceDirFor(baseDir) {
   return join(baseDir, 'client-evidence')
@@ -73,6 +103,11 @@ export function clientProfileDigestDir(baseDir, audience) {
 }
 
 const isRawWindow = name => name.endsWith('.cpuprofile')
+const isTriggered = name => /-trig-[^-]+\.jsonl$/.test(name)
+// Triggered profiles outlast ordinary evidence while they fit in this share of
+// their pool. Without a bound they would in time crowd everything else out, and
+// each one also keeps its build's source maps.
+const TRIGGERED_SHARE = 0.10
 const dayOf = name => name.slice(0, 10)
 
 const stampOf = date => date.toISOString().replace(/[:.]/g, '-')
@@ -92,6 +127,7 @@ const PROFILE_BUILD = /-(?:cpu|trig)-([a-f\d]{9}|nosha)(?:[-.])/
 /**
  * @param {object} options
  * @param {string} options.baseDir
+ * @param {object} [options.limits]          clientEvidenceLimits(); the options below override it
  * @param {{human?: number, agent?: number}} [options.budgets]
  * @param {number} [options.minFreeBytes]
  * @param {number} [options.recentWriteMs]   a trim spares files written this recently
@@ -101,10 +137,11 @@ const PROFILE_BUILD = /-(?:cpu|trig)-([a-f\d]{9}|nosha)(?:[-.])/
  */
 export function createClientEvidenceStore({
   baseDir,
-  budgets = DEFAULT_BUDGETS,
-  minFreeBytes = recordingMinFreeBytes,
+  limits = clientEvidenceLimits(volumeBytes(baseDir)),
+  budgets = limits.budgets,
+  minFreeBytes = limits.minFreeBytes,
   recentWriteMs = 60_000,
-  rawProfileBudgetBytes = DEFAULT_RAW_PROFILE_BUDGET_BYTES,
+  rawProfileBudgetBytes = limits.rawProfileBudgetBytes,
   fs = fsp,
   now = () => Date.now(),
   log = console,
@@ -123,7 +160,7 @@ export function createClientEvidenceStore({
   const rawBytes = pool => { let n = 0; for (const [name, size] of pool.files) if (isRawWindow(name)) n += size; return n }
   const pools = {}
   for (const audience of AUDIENCES) {
-    const max = Number(budgets[audience] ?? DEFAULT_BUDGETS[audience])
+    const max = Number(budgets[audience] ?? limits.budgets[audience])
     if (!(max > 0)) throw new Error(`client evidence budget for ${audience} must be positive`)
     pools[audience] = {
       audience, dir: join(root, audience), maxBytes: max,
@@ -255,13 +292,34 @@ export function createClientEvidenceStore({
     return dropped
   }
 
+  // The oldest of `names` whose removal brings them within `bytes`.
+  function overShare(pool, names, bytes) {
+    let held = names.reduce((sum, name) => sum + (pool.files.get(name) ?? 0), 0)
+    return names.filter(name => {
+      if (held <= bytes) return false
+      held -= pool.files.get(name) ?? 0
+      return true
+    })
+  }
+
+  // Oldest first, except that triggered profiles go last. Raw windows and
+  // triggered profiles beyond their own share go before anything else.
+  function trimOrder(pool, names) {
+    const triggered = names.filter(isTriggered)
+    const first = [...overShare(pool, names.filter(isRawWindow), rawProfileBudgetBytes),
+      ...overShare(pool, triggered, pool.maxBytes * TRIGGERED_SHARE)]
+    return new Set([...first, ...names.filter(name => !isTriggered(name)), ...triggered])
+  }
+
   async function trim(pool) {
     await scan(pool)
     let dropped = await trimRaw(pool)
     const names = [...pool.files.keys()].sort()
+    const newest = names.at(-1)
     // Never the newest, and never one written in the last recentWriteMs.
-    for (const name of names.slice(0, -1)) {
+    for (const name of trimOrder(pool, names)) {
       if (pool.total <= pool.maxBytes) break
+      if (name === newest) continue
       if (now() - (pool.lastWrite.get(name) ?? -Infinity) < recentWriteMs) continue
       await withFile(pool, name, async () => {
         if (now() - (pool.lastWrite.get(name) ?? -Infinity) < recentWriteMs) return

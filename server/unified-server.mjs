@@ -91,7 +91,7 @@ import { createClientLogHandler } from './lib/client-log-sink.mjs'
 import { createRuntimeErrorCardFanin } from './lib/runtime-error-card-fanin.mjs'
 import { createClientProfileWindowHandler } from './lib/client-profile-window-sink.mjs'
 import { startProfileDigestSchedule } from './lib/profile-digest-schedule.mjs'
-import { createClientEvidenceStore, DEFAULT_MIN_FREE_BYTES } from './lib/client-evidence-store.mjs'
+import { clientEvidenceLimits, createClientEvidenceStore, volumeBytes } from './lib/client-evidence-store.mjs'
 import { archiveServedSourceMaps, createSourceMapArchiveGate, markSourceMapsServed, pruneSourceMapArchive } from './lib/source-map-archive.mjs'
 import { profileIdentity } from '../shared/client-profile-metadata.mjs'
 import { createRotatingAppender } from '../shared/rotating-log.mjs'
@@ -5166,7 +5166,8 @@ app.get('/api/auth/me', async (req, res) => {
 // gets forwarded here automatically. See project guidance on client logging.
 const CLIENT_LOG_FILE = join(homedir(), '.config', 'tlda', 'client.log')
 const CLIENT_PROFILE_FILE = join(homedir(), '.config', 'tlda', 'client-profile.jsonl')
-const clientEvidence = createClientEvidenceStore({ baseDir: CONFIG_DIR })
+const evidenceLimits = clientEvidenceLimits(volumeBytes(CONFIG_DIR))
+const clientEvidence = createClientEvidenceStore({ baseDir: CONFIG_DIR, limits: evidenceLimits })
 clientEvidence.start()
 // Once a day, off-peak, the day's browser profiles are summarized into a digest
 // for the app lane; a summarized day's raw windows are then what the evidence
@@ -5183,7 +5184,7 @@ const profileDigest = startProfileDigestSchedule({
 const dataDiskHealth = createDataDiskHealth({
   dbPath: fleetStore.resolvedDbPath,
   config: serverRuntimeConfig.diskHealth,
-  clientEvidenceMinFreeBytes: DEFAULT_MIN_FREE_BYTES,
+  clientEvidenceMinFreeBytes: evidenceLimits.warningMinFreeBytes,
   sendChat: payload => dispatchInternalChat(payload),
 })
 const SOURCE_MAP_DIR = join(CONFIG_DIR, 'source-maps')

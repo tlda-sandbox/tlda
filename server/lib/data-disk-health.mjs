@@ -10,6 +10,7 @@ export { diskHealthConfig }
 export function createDataDiskHealth({ dbPath, config, clientEvidenceMinFreeBytes, sendChat, measure = statfs, now = () => new Date(), statePath = `${dbPath}.disk-health.json`, log = console }) {
   const { intervalMs, alertsEnabled } = diskHealthConfig(config)
   const GiB = 1024 ** 3
+  const inGiB = bytes => Number((bytes / GiB).toFixed(1))
   if (!Number.isFinite(clientEvidenceMinFreeBytes) || clientEvidenceMinFreeBytes < 0) throw new Error('client evidence disk floor is required')
   const evidenceThreshold = clientEvidenceMinFreeBytes + 2 * GiB
   const legacyThresholds = [10_000_000_000, 5_000_000_000] // decimal GB
@@ -92,7 +93,7 @@ export function createDataDiskHealth({ dbPath, config, clientEvidenceMinFreeByte
       }
       const observation = snapshot
       const label = key === 'evidence'
-        ? `${thresholdBytes / GiB} GiB (warning baseline ${clientEvidenceMinFreeBytes / GiB} GiB; re-arms at ${(thresholdBytes + GiB) / GiB} GiB)`
+        ? `${inGiB(thresholdBytes)} GiB (warning baseline ${inGiB(clientEvidenceMinFreeBytes)} GiB; re-arms at ${inGiB(thresholdBytes + GiB)} GiB)`
         : thresholdBytes === key ? `${key / 1e9} GB` : `${(thresholdBytes / 1e9).toFixed(2)} GB (${volumeShare[key] * 100}% of this ${(observation.totalBytes / 1e9).toFixed(1)} GB volume, in place of ${key / 1e9} GB)`
       const message = `Server-data disk space below ${label}: ${observation.freeBytes} bytes available of ${observation.totalBytes} at ${observation.observedAt}.`
       try {

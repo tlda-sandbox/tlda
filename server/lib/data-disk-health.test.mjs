@@ -73,7 +73,7 @@ test('browser recording override preserves the legacy warning and enforces the r
 
   env.TLDA_BROWSER_RECORDING_MIN_FREE_BYTES = String(15 * GiB)
   const overridden = await import('./client-evidence-store.mjs?override')
-  const f = fixture({ clientEvidenceMinFreeBytes: overridden.DEFAULT_MIN_FREE_BYTES })
+  const f = fixture({ clientEvidenceMinFreeBytes: overridden.clientEvidenceLimits(null).warningMinFreeBytes })
   f.free(21 * GiB)
   await f.monitor.check()
   assert.equal(f.sent[0]?.metadata.thresholdBytes, 22 * GiB)

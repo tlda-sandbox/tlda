@@ -3,9 +3,12 @@
 The sampler (`src/selfProfiler.ts`) requests 30-second windows (`WINDOW_MS =
 30_000`) and 4,500 samples per browser buffer (`MAX_BUFFER_SIZE = 4500`), with
 20 retained browser windows (`MAX_RETAINED_WINDOWS = 20`). The server retains
-human CPU windows, triggered profiles and live samples together under a 30 GiB
-budget. Agent and automated-browser evidence has a separate 256 MiB budget. Trimming removes the
-oldest files within each audience; agent traffic cannot evict human evidence.
+human CPU windows, triggered profiles and live samples together under a budget of
+3% of the volume, at most 30 GiB. Agent and automated-browser evidence has a
+separate budget of a quarter of that, at most 256 MiB. Trimming removes the oldest
+files within each audience; agent traffic cannot evict human evidence. Triggered
+profiles, which record freezes, are removed after everything else, except that
+those beyond a tenth of the budget go first.
 Metadata is co-retained in each profile. Sampling rates are unchanged.
 Records whose viewer is not yet known also use the human pool, so identity
 loading cannot expose a person's early recordings to agent-pool eviction.
@@ -125,5 +128,6 @@ identify time, record kind and loaded build; an unknown build is `nosha`.
 The diagnostics response reports pool sizes, scan completeness, write failures,
 disk-floor refusals, server history writes and source-map capture. Older client
 profile files are left intact. New evidence writes refuse when the latest disk
-measurement is below 40 GiB free; that measurement is cached for thirty seconds.
+measurement is below 10% of the volume free, or 40 GiB on a larger volume; that
+measurement is cached for thirty seconds.
 A refusal is an explicit failed upload, never an acknowledgment.
