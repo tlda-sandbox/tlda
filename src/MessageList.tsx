@@ -1660,18 +1660,42 @@ export function MessageList<T extends MessageListItem>({
   }, [tailTop, viewportHeight, heightVersion, itemKeySignature, lastItemKey])
 
   // Reversal-detector sampling. heightVersion and scrollVersion move on every
-  // setModelTop, viewport apply, and reconcile, so this sees the settled
-  // modelTop after every move whatever path made it — including the direct ref
-  // writes that bypass setModelTop. Declared after the commit and reconcile
-  // effects so one flush samples once, post-pin. Record-only.
+  // setModelTop, viewport apply, and reconcile, so this hears of every move
+  // whatever path made it, including the direct ref writes that bypass
+  // setModelTop. It samples once per frame, after the paint: a new row lands at
+  // its estimated height and is measured before the browser paints, and
+  // sampling between the two reported a jump nobody saw. Record-only.
+  const reversalSampleRef = useRef<{ frame: number, task: ReturnType<typeof setTimeout> | undefined } | null>(null)
+  const sampleReversalRef = useRef<() => void>(() => {})
   useLayoutEffect(() => {
-    const evt = reversalDetector.noteSample({
-      top: modelTopRef.current,
-      tail: tailTop(),
-      following: tailModeRef.current,
+    sampleReversalRef.current = () => {
+      const evt = reversalDetector.noteSample({
+        top: modelTopRef.current,
+        tail: tailTop(),
+        following: tailModeRef.current,
+      })
+      if (evt) emitChatScrollDetector('arrival-reversal', evt)
+    }
+  }, [emitChatScrollDetector, reversalDetector, tailTop])
+  useLayoutEffect(() => {
+    if (reversalSampleRef.current) return
+    const pending: NonNullable<typeof reversalSampleRef.current> = { frame: 0, task: undefined }
+    reversalSampleRef.current = pending
+    // The frame callback runs before the paint; a task it queues runs after.
+    pending.frame = requestAnimationFrame(() => {
+      pending.task = setTimeout(() => {
+        reversalSampleRef.current = null
+        sampleReversalRef.current()
+      })
     })
-    if (evt) emitChatScrollDetector('arrival-reversal', evt)
-  }, [heightVersion, scrollVersion, emitChatScrollDetector, reversalDetector, tailTop])
+  }, [heightVersion, scrollVersion])
+  useEffect(() => () => {
+    if (reversalSampleRef.current) {
+      cancelAnimationFrame(reversalSampleRef.current.frame)
+      clearTimeout(reversalSampleRef.current.task)
+      reversalSampleRef.current = null
+    }
+  }, [])
 
   // Sample the DOM after the commit's layout effects have positioned the slice.
   // During a history trim the rows and model top can change before the slice
