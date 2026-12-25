@@ -1,6 +1,7 @@
 import type { Editor, TLShape } from 'tldraw'
 import { isMyFleetShape } from './fleet-ownership'
 import type { Axis } from './document-flow-axis'
+import { movePanelsInHistory } from './fleet-layout-history'
 
 export type WrapDocumentBounds = { x: number; y: number; w: number; h: number }
 
@@ -165,6 +166,8 @@ export function planFleetLayoutWrap({
  * Move this device's fleet panels so they wrap around `target` the way they
  * wrapped around `source`. Layout bookkeeping rather than a document edit, so
  * it stays off the undo stack like every other write to fleet layout state.
+ * What is already on the stack moves too, so undo cannot take a panel back to
+ * the document you left.
  */
 export function wrapFleetLayoutAroundDocument(
   editor: Editor,
@@ -173,16 +176,20 @@ export function wrapFleetLayoutAroundDocument(
   includeShape: (shape: TLShape) => boolean = () => true,
   sourceCenterX?: number,
 ): FleetLayoutWrapPlan {
+  const isPanel = (shape: TLShape) => isMyFleetShape(shape) && includeShape(shape)
+  const panelOf = (shape: TLShape, w: number): FleetLayoutWrapPanel => ({
+    id: shape.id, x: shape.x, y: shape.y, w,
+    side: shape.meta?.fleetMargin === 'left' || shape.meta?.fleetMargin === 'right'
+      ? shape.meta.fleetMargin : undefined,
+  })
   const shapes = new Map<string, TLShape>()
   const panels: FleetLayoutWrapPanel[] = []
   for (const shape of editor.getCurrentPageShapes()) {
-    if (!isMyFleetShape(shape) || !includeShape(shape)) continue
+    if (!isPanel(shape)) continue
     const bounds = editor.getShapePageBounds(shape.id)
     if (!bounds) continue
     shapes.set(shape.id, shape)
-    const side = shape.meta?.fleetMargin === 'left' || shape.meta?.fleetMargin === 'right'
-      ? shape.meta.fleetMargin : undefined
-    panels.push({ id: shape.id, x: shape.x, y: shape.y, w: bounds.w, side })
+    panels.push(panelOf(shape, bounds.w))
   }
   const plan = planFleetLayoutWrap({ panels, source, target, sourceCenterX })
   if (plan.moves.length > 0) {
@@ -194,6 +201,12 @@ export function wrapFleetLayoutAroundDocument(
         y: move.y,
       })))
     }, { history: 'ignore' })
+    movePanelsInHistory(editor, shape => {
+      if (!isPanel(shape)) return shape
+      const w = (shape.props as { w?: number }).w ?? 0
+      const [move] = planFleetLayoutWrap({ panels: [panelOf(shape, w)], source, target, sourceCenterX }).moves
+      return move ? { ...shape, x: move.x, y: move.y } : shape
+    })
   }
   return plan
 }

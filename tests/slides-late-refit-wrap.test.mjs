@@ -39,7 +39,7 @@ function scenario({ shared = true, userMoved = false, viewingWriting = false, mi
   const frame = { contentWindow: { postMessage() {} } }
   const wrapModule = { exports: {} }
   runInNewContext(ts.transpileModule(readFileSync(new URL('../src/shapes/fleet-layout-wrap.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-    { module: wrapModule, exports: wrapModule.exports, require: () => ({ isMyFleetShape: () => true }) })
+    { module: wrapModule, exports: wrapModule.exports, require: () => ({ isMyFleetShape: () => true, movePanelsInHistory() {} }) })
   const editor = {
     getShape: () => ({ id: 'deck', type: 'html-page' }),
     getCurrentPageShapes: () => panels,
