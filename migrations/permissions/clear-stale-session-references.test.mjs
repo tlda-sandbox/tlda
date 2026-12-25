@@ -11,7 +11,7 @@ import {
 
 // Two stale identities name a bot's session in both stores; the bot is the
 // identity actually running there. Each test is one of the review's
-// counterexamples (task fleet:b0df-mwcg0hy2) or the case it must not break.
+// counterexamples or the case it must not break.
 
 function scratch(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clear-stale-sessions-'))
