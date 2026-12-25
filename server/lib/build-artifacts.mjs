@@ -383,10 +383,10 @@ export async function referenceArtifactOnBranch({ project, root, fromBranch, toB
  * rebuild. That distinction is `4fe93d792`'s and it stands; what changes here
  * is only that absent BYTES stop being counted among them.
  *
- * ALSO NOT IN THIS LIST: deliberate eviction. Nothing on disk distinguishes an
- * evicted artifact from one that disappeared, because nothing evicts yet. The
- * missing information is a marker written where the removal happens, naming who
- * removed the bytes and when; it belongs to whatever does the evicting.
+ * ALSO NOT IN THIS LIST: deliberate eviction. After each completed build,
+ * `bin/reclaim-build-caches.mjs` removes every build that is neither selected
+ * nor the newest of its root. It leaves no marker, so nothing on disk
+ * distinguishes an evicted build from one that disappeared.
  */
 
 /**
