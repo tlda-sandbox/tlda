@@ -138,4 +138,4 @@ This is the *medium* — the substrate that makes the mirror principle technical
 
 ---
 
-*See also: `mirror-principle.md`, `agent-experience.md`, `skip-experience.md`. Authoritative configuration and current commands: `~/work/tlda/CLAUDE.md`.*
+*See also: `mirror-principle.md`, `agent-experience.md`. Authoritative configuration and current commands: `~/work/tlda/CLAUDE.md`.*

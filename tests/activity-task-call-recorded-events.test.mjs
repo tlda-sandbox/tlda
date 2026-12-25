@@ -1,7 +1,7 @@
 /**
  * A task-append draws as one block in an agent's session: what happened, the
- * task's name, its owner, then the message. Skip, 2026-11-23 2:23 AM, on a
- * task-append: "some opaque bullshit … it has a number". Approved at 4:10 AM.
+ * task's name, its owner, then the message. A bare task number tells a reader
+ * nothing.
  *
  * A delegate or report call that completed (a close is a report call) stays
  * left to its lifecycle card, as on main since 2026-11-11 (chat#10344028): the

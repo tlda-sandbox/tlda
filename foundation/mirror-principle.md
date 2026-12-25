@@ -10,7 +10,7 @@ The orienting belief that organizes everything tlda is and does.
 
 ## What this means
 
-There are two parties working in tlda: Skip (a human, with hands, eyes, voice, RSI) and agents (programs, with tools, context windows, and sampling drift). They are working *together* — on the same documents, in the same conversations, with the same goals.
+There are two parties working in tlda: Skip (a human, with hands, eyes, voice) and agents (programs, with tools, context windows, and sampling drift). They are working *together* — on the same documents, in the same conversations, with the same goals.
 
 Good collaboration requires each party to see what the other is doing. Not summaries, not status reports — actual surfaces that show, in real time, what the other party is experiencing.
 
@@ -95,4 +95,4 @@ The principle is short enough to hold in working memory. The mirror is the test.
 
 ---
 
-*See also: `agent-experience.md`, `skip-experience.md`, `tlda-as-medium.md`.*
+*See also: `agent-experience.md`, `tlda-as-medium.md`.*
