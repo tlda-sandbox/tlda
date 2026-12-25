@@ -276,9 +276,9 @@ export function createMuseRecordParser() {
         // pretty-print bodies are made of; the muse parser used to drop it,
         // so those cards could never fire for muse. Emit one tool_result
         // block per id-bearing result — the extractor's noise and pretty
-        // gates decide what Skip sees, and id-less results would be dropped
-        // downstream anyway. Observed across 836 results in the wild:
-        // {text, tool_call_id, tool_call_index} with no image parts;
+        // gates decide what the reader sees, and id-less results would be
+        // dropped downstream anyway. Observed across 836 results in the
+        // wild: {text, tool_call_id, tool_call_index} with no image parts;
         // revisit if image-bearing results appear.
         //
         // The batch also releases what the terminal could not say: a shell

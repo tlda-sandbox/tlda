@@ -264,8 +264,8 @@ export function createActivityExtractor({ now = () => Date.now(), maxPendingTool
                   _semanticOutputHandle: outputHandle,
                   // The card the reader wants is the one that STARTED the
                   // command, so carry its tool_use id and not just its text.
-                  // Skip, 2026-08-25: "can we have a hover to the actual cmd?
-                  // like the bash card? do we have a reference to it?"
+                  // A reader can then hover through to the command's own
+                  // card.
                   ...(parent.id ? { _semanticWaitingOnId: parent.id } : {}),
                 }
               : { ...input, _semanticOutputHandle: outputHandle }

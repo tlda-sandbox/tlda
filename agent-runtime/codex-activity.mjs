@@ -40,12 +40,12 @@ import { activityResult } from '../shared/activity-result.mjs'
 import { isToolSchemaLookup } from '../shared/activity-tool-classification.mjs'
 
 // Native Codex tool name → Claude vocabulary, so a Codex agent's activity
-// stream reads identically to a Claude agent's (Skip's call, 2026-06-15:
-// "use the Claude vocabulary, it's so much easier to understand").
-// VERIFIED against real rollouts: exec_command, update_plan. The rest are
-// Codex's documented native tools, mapped best-effort; any name NOT in this
-// map falls through to its literal Codex name (so an unmapped/renamed tool
-// shows honestly rather than as a wrong guess).
+// stream reads identically to a Claude agent's (the Claude vocabulary is
+// easier to understand). VERIFIED against real rollouts: exec_command,
+// update_plan. The rest are Codex's documented native tools, mapped
+// best-effort; any name NOT in this map falls through to its literal Codex
+// name (so an unmapped/renamed tool shows honestly rather than as a wrong
+// guess).
 const NATIVE_NAME_MAP = {
   // verified (observed in rollouts):
   exec: 'Bash',

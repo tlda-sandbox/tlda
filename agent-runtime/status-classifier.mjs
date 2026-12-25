@@ -10,9 +10,9 @@
 import { resolveGooseStatus } from './goose-kick.mjs'
 import { isObservableDaemonProcessBinding } from './daemon-process-binding.mjs'
 
-// claude / codex spinner + chrome. Skip: "they all have the same spinner
-// behavior, just a different regex" — so the per-harness difference lives ONLY
-// in classifyPane, not in the machine around it.
+// claude / codex spinner + chrome. The spinner behavior is the same and only
+// the regex differs, so the per-harness difference lives ONLY in classifyPane,
+// not in the machine around it.
 export const THINKING_SPINNER_RE = /[A-Z][a-z]+ing…/
 export const INTERRUPT_HINT_RE = /esc to interrupt/
 export const COMPACTING_RE = /Compacting conversation/
