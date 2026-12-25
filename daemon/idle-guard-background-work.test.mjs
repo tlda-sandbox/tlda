@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { createAgentStatus } from './agent-status.mjs'
 import { createEvidenceAdmission } from './agent-evidence.mjs'
-import { pendingHarnessWork, readTranscriptWindow, BACKGROUND_TASK_CAP_MS } from './harness-background-work.mjs'
+import { pendingHarnessWork, readTranscriptWindow, seatInUse, BACKGROUND_TASK_CAP_MS } from './harness-background-work.mjs'
 
 const iso = ms => new Date(ms).toISOString()
 const startedShell = (atMs, id) => ({ type: 'user', timestamp: iso(atMs), message: { content: [{ type: 'tool_result', tool_use_id: `toolu_${id}`, content: `Command running in background with ID: ${id}.` }] },
@@ -111,4 +111,12 @@ test('an unreadable transcript holds only under the cap; past it the hibernate g
   const released = await long.idleFor(BACKGROUND_TASK_CAP_MS + 60_000)
   assert.equal(released.held, false, JSON.stringify(released))
   assert.equal(released.backgroundWorkUnreadablePastCap, 'EACCES: transcript unreadable')
+})
+
+test('an open terminal or a running command holds the seat for two idle hours and no longer', () => {
+  const cap = BACKGROUND_TASK_CAP_MS / 1000
+  assert.equal(seatInUse({}, 1200), null)
+  assert.equal(seatInUse({ attached: true }, cap - 1), 'terminal-attached')
+  assert.equal(seatInUse({ workPid: '103' }, cap - 1), 'background-process-open')
+  assert.equal(seatInUse({ attached: true, workPid: '103' }, cap), null)
 })

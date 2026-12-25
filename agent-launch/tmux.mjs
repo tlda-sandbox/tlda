@@ -600,8 +600,8 @@ export async function sessionRuntimeState(session, { tmuxSocket = process.env.TM
     // shellOnly is reported only for a session no client is viewing: a person
     // at that prompt may be about to type.
     const bareShell = !state.runtime && shellOnlyPanes(panePids, psText)
-    const [panePid, , id, created, serverPid] = rows[0]
-    const terminal = rows.length === 1 ? { id, created: Number(created), serverPid, panePid } : null
+    const [panePid, clients, id, created, serverPid] = rows[0]
+    const terminal = rows.length === 1 ? { id, created: Number(created), serverPid, panePid, clients: Number(clients) } : null
     return { ...state, terminal, bareShell, attached, shellOnly: bareShell && !attached, probed: true }
   } catch {
     // Missing tmux sessions or ps failures mean no confirmed runtime.

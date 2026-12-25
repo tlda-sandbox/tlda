@@ -794,8 +794,10 @@ export function createTerminalRpc({
       checkTmuxOwner(current.agentId, current.sessionId, tmuxSession)
       // Check inside tmux immediately before the stop. Session ids are
       // unique only within one tmux server. Never fall back to the name.
-      const { id, serverPid, panePid } = terminal
-      const match = `#{==:#{pid}/#{pane_pid}/#{session_attached}/#{session_windows}/#{window_panes},${serverPid}/${panePid}/0/1/1}`
+      // A client that attached since the check vetoes the stop; one that was
+      // already there was weighed by the check.
+      const { id, serverPid, panePid, clients = 0 } = terminal
+      const match = `#{==:#{pid}/#{pane_pid}/#{session_attached}/#{session_windows}/#{window_panes},${serverPid}/${panePid}/${Number(clients) || 0}/1/1}`
       if (Date.now() - requestedAt >= AUTOMATIC_HIBERNATION_DEADLINE_MS) return expired()
       try {
         const { stdout } = await tmux('if-shell', '-F', '-t', id, match, `kill-session -t '${id}'`, 'display-message -p held')
